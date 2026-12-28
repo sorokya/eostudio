@@ -1486,6 +1486,83 @@ fn save_continuation_exit_is_dropped_on_cancel_and_exits_after_keep_mine() {
 }
 
 #[test]
+fn r5_background_save_is_ignored_by_watcher_before_save_finishes() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let Some((mut h, _temp, _hooks)) = open_watch_fixture(
+        "r5-watch-background-save",
+        &[("sword", "Sword"), ("shield", "Shield")],
+    ) else {
+        eprintln!("skipping r5_background_save_is_ignored_by_watcher_before_save_finishes");
+        return;
+    };
+    let sword = open_record(&mut h, "sword");
+    let shield = open_record(&mut h, "shield");
+    make_studio_edit(&mut h, &sword, "Saved Sword");
+    make_studio_edit(&mut h, &shield, "Saved Shield");
+    let hold = Arc::new(AtomicBool::new(true));
+    let hold_after = Arc::new(AtomicBool::new(true));
+    h.send(Msg::Work(WorkMsg::SetAsyncSaveForTest {
+        enabled: true,
+        hold: Some(hold.clone()),
+        hold_after: Some(hold_after.clone()),
+    }));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    hold.store(false, Ordering::SeqCst);
+    let sword_path = project_path(&h, "items/sword.toml");
+    let shield_path = project_path(&h, "items/shield.toml");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let sword_text = fs::read_to_string(&sword_path).unwrap_or_default();
+        let shield_text = fs::read_to_string(&shield_path).unwrap_or_default();
+        if sword_text.contains("Saved Sword") && shield_text.contains("Saved Shield") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "worker did not write both files");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let root = h.app().open.as_ref().unwrap().path.clone();
+    let root_text = root.to_string_lossy().into_owned();
+    for path in ["items/sword.toml", "items/shield.toml"] {
+        assert!(
+            h.app()
+                .open
+                .as_ref()
+                .unwrap()
+                .project
+                .matches_seen_content(&NativeFs, &root_text, path),
+            "worker recorded the expected hash for {path} before replacing it"
+        );
+    }
+    let before = h.app().watch.batch_count;
+    assert!(
+        wait_until(&mut h, Duration::from_secs(5), |app| {
+            app.watch.batch_count > before
+        }),
+        "the watcher delivered the save's own batch"
+    );
+    assert!(
+        h.app().changed_on_disk_dialog.is_none(),
+        "the studio's own background save does not look like an external change"
+    );
+    assert!(
+        h.app().open.as_ref().unwrap().project.is_dirty(),
+        "the save is still running while its completion is held"
+    );
+    hold_after.store(false, Ordering::SeqCst);
+    assert!(
+        wait_until(&mut h, Duration::from_secs(10), |app| {
+            app.open
+                .as_ref()
+                .is_some_and(|open| !open.project.is_dirty())
+        }),
+        "the held save finishes cleanly"
+    );
+}
+
+#[test]
 #[ignore = "perf: run on the Windows host with --ignored"]
 fn r2_files_perf_external_reload_one_record_and_thousand_pngs() {
     let Some(server) = eostudio_testdata::server() else {

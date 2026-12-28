@@ -168,6 +168,8 @@ pub enum WorkMsg {
         token: u64,
         result: Result<ImportJobOk, String>,
     },
+    /// The Save changes? prompt before importing into the open project.
+    ImportPromptResult(bevel::ModalResult),
 
     // Schema update dialog.
     SchemaUpdatePreset(usize),
@@ -220,6 +222,19 @@ pub enum WorkMsg {
     SettingsReopenLastProject(bool),
     SettingsShowStartPage(bool),
     SettingsResult(ModalResult),
+
+    /// A background save finished its crash-safe writes.
+    SaveFinished {
+        token: u64,
+        report: eostudio_core::project::SaveRunReport,
+    },
+    /// Test hook: turn on asynchronous saves and optionally hold the worker.
+    #[cfg(test)]
+    SetAsyncSaveForTest {
+        enabled: bool,
+        hold: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+        hold_after: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    },
 
     // Shared background job progress.
     JobProgress {

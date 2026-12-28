@@ -18,6 +18,8 @@ pub enum UnsavedAction {
     Exit,
     /// Open or create another project (`SwitchPromptResult`).
     Switch,
+    /// Import into the open project (`ImportPromptResult`).
+    Import,
 }
 
 /// Shows the unsaved-changes prompt. `items` lists the unsaved documents or a
@@ -67,6 +69,9 @@ pub fn show_unsaved_dialog(
             }
             UnsavedAction::Exit => Msg::Document(DocumentMsg::ExitPromptResult(result)),
             UnsavedAction::Switch => Msg::Menu(MenuMsg::SwitchPromptResult(result)),
+            UnsavedAction::Import => Msg::Work(
+                crate::dialogs::messages::WorkMsg::ImportPromptResult(result),
+            ),
         });
     form.add(
         Label::new(heading)

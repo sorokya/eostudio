@@ -3213,3 +3213,67 @@ fn r6_build_result_status_links_and_summary_both_sizes() {
         assert!(!h.ui()[status].panel_visible(crate::shell::status::FOLDER_LINK));
     }
 }
+
+#[test]
+fn r5_import_rechecks_edits_made_while_saving() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping r5_import_rechecks_edits_made_while_saving: server data missing");
+        return;
+    };
+    let temp = TempDir::new("r5-import-during-save");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config dir");
+    real_import_test_project(&server, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    wait_for_open(&mut h);
+    let _ = h.render();
+    let item_key = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .tables
+        .get("items")
+        .and_then(|items| items.keys().next().cloned())
+        .expect("an item");
+    let item_doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: item_key,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
+    let _ = h.render();
+    open_import_dialog(&mut h);
+    add_import_paths(&mut h, &[server.join("pub/dat001.eif")]);
+    let row_index = import_row_index(&h, "Items");
+    select_import_row(&mut h, row_index);
+    h.send(Msg::Work(WorkMsg::ImportExisting(true)));
+    let _ = h.render();
+    let hold = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    h.send(Msg::Work(WorkMsg::SetAsyncSaveForTest {
+        enabled: true,
+        hold: Some(hold.clone()),
+        hold_after: None,
+    }));
+    let _ = h.render();
+    let ok = h.app().import_dialog.as_ref().unwrap().ok;
+    h.click_widget(ok);
+    let _ = h.render();
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc: item_doc.clone(),
+        path: FieldPath::new("name"),
+        value: "Edited During Import Save".to_owned(),
+        coalesce: false,
+    }));
+    let _ = h.render();
+    hold.store(false, std::sync::atomic::Ordering::SeqCst);
+    let dont = wait_for_visible_button(&mut h, "Don't Save");
+    h.click_widget(dont);
+    wait_for_import(&mut h, Some(&project_dir));
+    assert!(
+        h.app().import_dialog.is_none(),
+        "the import continues after Don't Save without asking again"
+    );
+}

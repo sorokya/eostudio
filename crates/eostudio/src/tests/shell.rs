@@ -1801,6 +1801,575 @@ fn perf_save_after_one_edit_writes_one_file() {
     perf_budget("save after one edit", save_ms, 100.0, true);
 }
 
+fn r5_visible_button(h: &mut Harness<App>, caption: &str) -> Option<Handle<Button<Msg>>> {
+    h.widgets::<Button<Msg>>().into_iter().find(|button| {
+        let text = h.ui()[*button].caption().replace('&', "");
+        text == caption && h.widget_rect(*button).is_some()
+    })
+}
+
+fn r5_wait_visible_button(h: &mut Harness<App>, caption: &str) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if r5_visible_button(h, caption).is_some() {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        let _ = h.wait_for_message(Duration::from_millis(20));
+        let _ = h.render();
+    }
+}
+
+type R5ExitSaveFixture = (
+    Harness<App>,
+    TempDir,
+    TestHooks,
+    DocKey,
+    std::sync::Arc<std::sync::atomic::AtomicBool>,
+);
+
+/// Starts a held asynchronous save from an Exit prompt after one edit.
+fn r5_start_exit_save(label: &str) -> Option<R5ExitSaveFixture> {
+    use crate::dialogs::messages::WorkMsg;
+    let (mut h, temp, hooks, project) = g1_import_project(label)?;
+    let key = npc_with_drops(&project).expect("an NPC with drops");
+    let doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let edit = |h: &mut Harness<App>, value: &str| {
+        h.send(Msg::Editor(EditorMsg::Str {
+            doc: doc.clone(),
+            path: FieldPath::new("name"),
+            value: value.to_owned(),
+            coalesce: false,
+        }));
+        let _ = h.render();
+    };
+    edit(&mut h, "Saved First");
+    let hold = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    h.send(Msg::Work(WorkMsg::SetAsyncSaveForTest {
+        enabled: true,
+        hold: Some(hold.clone()),
+        hold_after: None,
+    }));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Exit));
+    let _ = h.render();
+    let save = r5_visible_button(&mut h, "Save").expect("unsaved prompt Save");
+    h.click_widget(save);
+    let _ = h.render();
+    edit(&mut h, "Edited During Save");
+    Some((h, temp, hooks, doc, hold))
+}
+
+#[test]
+fn r5_save_then_exit_rechecks_edits_made_during_save() {
+    let Some((mut h, _temp, _hooks, _doc, hold)) = r5_start_exit_save("r5-exit-during-save") else {
+        eprintln!("skipping r5_save_then_exit_rechecks_edits_made_during_save: test data missing");
+        return;
+    };
+    let main_form = h.app().form;
+    hold.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert!(
+        r5_wait_visible_button(&mut h, "Don't Save"),
+        "the exit after a save asks about edits made while saving"
+    );
+    assert!(
+        h.form_state(main_form).is_some(),
+        "the app stays open until the question is answered"
+    );
+    let dont = r5_visible_button(&mut h, "Don't Save").expect("Don't Save");
+    h.click_widget(dont);
+    let _ = h.render();
+    assert_eq!(
+        h.form_state(main_form),
+        None,
+        "Don't Save continues the waiting exit without asking again"
+    );
+}
+
+#[test]
+fn r5_save_then_close_project_rechecks_edits_made_during_save() {
+    use crate::dialogs::messages::WorkMsg;
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r5-close-during-save") else {
+        eprintln!("skipping r5_save_then_close_project_rechecks_edits: test data missing");
+        return;
+    };
+    let key = npc_with_drops(&project).expect("an NPC with drops");
+    let doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let edit = |h: &mut Harness<App>, value: &str| {
+        h.send(Msg::Editor(EditorMsg::Str {
+            doc: doc.clone(),
+            path: FieldPath::new("name"),
+            value: value.to_owned(),
+            coalesce: false,
+        }));
+        let _ = h.render();
+    };
+    edit(&mut h, "Saved First");
+    let hold = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    h.send(Msg::Work(WorkMsg::SetAsyncSaveForTest {
+        enabled: true,
+        hold: Some(hold.clone()),
+        hold_after: None,
+    }));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::CloseProject));
+    let _ = h.render();
+    let save = r5_visible_button(&mut h, "Save").expect("unsaved prompt Save");
+    h.click_widget(save);
+    let _ = h.render();
+    edit(&mut h, "Edited During Save");
+    hold.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert!(
+        r5_wait_visible_button(&mut h, "Don't Save"),
+        "closing the project after a save asks about new edits"
+    );
+    assert!(
+        h.app().open.is_some(),
+        "the project stays open until the question is answered"
+    );
+    let dont = r5_visible_button(&mut h, "Don't Save").expect("Don't Save");
+    h.click_widget(dont);
+    let _ = h.render();
+    assert!(
+        h.app().open.is_none(),
+        "Don't Save continues closing the project without asking again"
+    );
+}
+
+#[test]
+fn r5_save_then_switch_rechecks_edits_made_during_save() {
+    use crate::dialogs::messages::WorkMsg;
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r5-switch-during-save") else {
+        eprintln!("skipping r5_save_then_switch_rechecks_edits: test data missing");
+        return;
+    };
+    let key = npc_with_drops(&project).expect("an NPC with drops");
+    let doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key,
+    };
+    let other = project_root(&h);
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let edit = |h: &mut Harness<App>, value: &str| {
+        h.send(Msg::Editor(EditorMsg::Str {
+            doc: doc.clone(),
+            path: FieldPath::new("name"),
+            value: value.to_owned(),
+            coalesce: false,
+        }));
+        let _ = h.render();
+    };
+    edit(&mut h, "Saved First");
+    let hold = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    h.send(Msg::Work(WorkMsg::SetAsyncSaveForTest {
+        enabled: true,
+        hold: Some(hold.clone()),
+        hold_after: None,
+    }));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::OpenRecent(other)));
+    let _ = h.render();
+    let save = r5_visible_button(&mut h, "Save").expect("unsaved prompt Save");
+    h.click_widget(save);
+    let _ = h.render();
+    edit(&mut h, "Edited During Save");
+    hold.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert!(
+        r5_wait_visible_button(&mut h, "Don't Save"),
+        "switching projects after a save asks about new edits"
+    );
+    let dont = r5_visible_button(&mut h, "Don't Save").expect("Don't Save");
+    h.click_widget(dont);
+    let _ = h.render();
+    let pending_load = h.app().pending_load;
+    let open_some = h.app().open.is_some();
+    let status_handle = h.app().status;
+    let status_text = h.ui()[status_handle]
+        .text(crate::shell::status::MESSAGE)
+        .map(str::to_owned);
+    let debug_state =
+        format!("pending_load={pending_load:?} open={open_some} status={status_text:?}");
+    assert!(
+        h.app().pending_load.is_some() || h.app().open.is_none(),
+        "Don't Save continues switching projects without asking again: {debug_state}"
+    );
+}
+
+fn project_root(h: &Harness<App>) -> PathBuf {
+    h.app().open.as_ref().expect("open project").path.clone()
+}
+
+#[test]
+fn r5_edits_during_save_keep_document_and_title_markers_in_step() {
+    use crate::dialogs::messages::WorkMsg;
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r5-markers-during-save") else {
+        eprintln!(
+            "skipping r5_edits_during_save_keep_document_and_title_markers: test data missing"
+        );
+        return;
+    };
+    let key = npc_with_drops(&project).expect("an NPC with drops");
+    let doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let edit = |h: &mut Harness<App>, value: &str| {
+        h.send(Msg::Editor(EditorMsg::Str {
+            doc: doc.clone(),
+            path: FieldPath::new("name"),
+            value: value.to_owned(),
+            coalesce: false,
+        }));
+        let _ = h.render();
+    };
+    edit(&mut h, "Saved First");
+    let hold = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    h.send(Msg::Work(WorkMsg::SetAsyncSaveForTest {
+        enabled: true,
+        hold: Some(hold.clone()),
+        hold_after: None,
+    }));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    edit(&mut h, "Edited During Save");
+    hold.store(false, std::sync::atomic::Ordering::SeqCst);
+    let status_handle = h.app().status;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let message = h.ui()[status_handle]
+            .text(crate::shell::status::MESSAGE)
+            .map(str::to_owned);
+        if message.as_deref() == Some("Project saved") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "background save timed out");
+        let _ = h.wait_for_message(Duration::from_millis(20));
+        let _ = h.render();
+    }
+    let panel = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .map(|document| document.panel)
+        .expect("npc panel");
+    assert!(
+        h.app().open.as_ref().unwrap().project.is_dirty(),
+        "project stays dirty after an edit during the save"
+    );
+    assert!(h.app().has_unsaved_changes(), "the app has unsaved changes");
+    assert!(
+        h.ui()[panel].is_dirty(),
+        "the document tab keeps its dirty marker"
+    );
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .is_some_and(|document| document.dirty),
+        "the document stays dirty until the second save"
+    );
+    // Saving again clears the markers and writes the second edit.
+    h.send(Msg::Work(WorkMsg::SetAsyncSaveForTest {
+        enabled: false,
+        hold: None,
+        hold_after: None,
+    }));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    assert!(
+        !h.app().open.as_ref().unwrap().project.is_dirty(),
+        "project is clean after saving again"
+    );
+    assert!(!h.app().has_unsaved_changes(), "no unsaved changes remain");
+    assert!(
+        !h.ui()[panel].is_dirty(),
+        "the document tab dirty marker clears"
+    );
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .is_some_and(|document| !document.dirty),
+        "the document is clean after saving again"
+    );
+}
+
+fn r5_write_small_project(dir: &Path, title: &str, item_key: &str) {
+    use eostudio_core::project::{Project, blank_record};
+    let mut project = Project::from_preset("0.3.x", title).expect("preset");
+    let schema = project.schema("items").expect("items schema").clone();
+    let mut item = blank_record(&schema);
+    item.insert("name".into(), Value::Str(format!("{item_key} name")));
+    let key = Key::new(item_key).expect("item key");
+    project.insert_record("items", key.clone(), item);
+    project
+        .lock
+        .insert_if_missing("items", key, 1)
+        .expect("lock id");
+    project.mark_lock_dirty();
+    let root = dir.to_string_lossy().into_owned();
+    project.save(&NativeFs, &root).expect("save small project");
+}
+
+#[test]
+fn r5_project_replaced_during_save_is_not_touched_by_finish_save() {
+    use crate::dialogs::messages::WorkMsg;
+    let temp = TempDir::new("r5-replace-during-save");
+    let config = temp.path.join("config");
+    let project_a = temp.path.join("project-a");
+    let project_b = temp.path.join("project-b");
+    fs::create_dir_all(&config).expect("config dir");
+    r5_write_small_project(&project_a, "Project A", "item_a");
+    r5_write_small_project(&project_b, "Project B", "item_b");
+    let _hooks = TestHooks::set(Some(config), Some(project_a.clone()));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "project A load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+    let _ = h.render();
+    let item_a = Key::new("item_a").unwrap();
+    let doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: item_a.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc: doc.clone(),
+        path: FieldPath::new("name"),
+        value: "A edited before save".to_owned(),
+        coalesce: false,
+    }));
+    let _ = h.render();
+    let hold = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let hold_after = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    h.send(Msg::Work(WorkMsg::SetAsyncSaveForTest {
+        enabled: true,
+        hold: Some(hold.clone()),
+        hold_after: Some(hold_after.clone()),
+    }));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    hold.store(false, std::sync::atomic::Ordering::SeqCst);
+    // Wait until A's file was written while the save completion is still held.
+    let a_path = project_a.join("items/item_a.toml");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !fs::read_to_string(&a_path)
+        .unwrap_or_default()
+        .contains("A edited before save")
+    {
+        assert!(Instant::now() < deadline, "A file was not written");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // Switch to Project B, discarding the still-unsaved edit in the old window.
+    h.send(Msg::Menu(MenuMsg::OpenRecent(project_b.clone())));
+    let _ = h.render();
+    let dont = r5_visible_button(&mut h, "Don't Save").expect("switch prompt Don't Save");
+    h.click_widget(dont);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !h
+        .app()
+        .open
+        .as_ref()
+        .is_some_and(|open| open.path == project_b)
+    {
+        assert!(Instant::now() < deadline, "Project B did not open");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+        let _ = h.render();
+    }
+    hold_after.store(false, std::sync::atomic::Ordering::SeqCst);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while h.app().save_in_progress_for_test() && Instant::now() < deadline {
+        let _ = h.wait_for_message(Duration::from_millis(20));
+        let _ = h.render();
+    }
+    assert!(
+        !h.app().save_in_progress_for_test(),
+        "the old save finished"
+    );
+    let open = h.app().open.as_ref().expect("Project B stays open");
+    assert_eq!(open.path, project_b);
+    assert!(!open.project.is_dirty(), "Project B stays clean");
+    assert_eq!(
+        open.project.disk_baseline_hash("items/item_a.toml"),
+        None,
+        "the old save did not record its paths in the new project"
+    );
+}
+
+#[test]
+fn r5_two_waiting_close_actions_are_kept_in_order() {
+    use crate::dialogs::messages::WorkMsg;
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r5-two-waiting-actions") else {
+        eprintln!("skipping r5_two_waiting_close_actions_are_kept_in_order: test data missing");
+        return;
+    };
+    let key = npc_with_drops(&project).expect("an NPC with drops");
+    let doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc: doc.clone(),
+        path: FieldPath::new("name"),
+        value: "Saved Before Close".to_owned(),
+        coalesce: false,
+    }));
+    let _ = h.render();
+    let hold = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    h.send(Msg::Work(WorkMsg::SetAsyncSaveForTest {
+        enabled: true,
+        hold: Some(hold.clone()),
+        hold_after: None,
+    }));
+    let _ = h.render();
+    let main_form = h.app().form;
+    // Close Project then Exit while the save is still running: both wait, in order.
+    h.send(Msg::Menu(MenuMsg::CloseProject));
+    let _ = h.render();
+    let save = r5_visible_button(&mut h, "Save").expect("close prompt Save");
+    h.click_widget(save);
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Exit));
+    let _ = h.render();
+    hold.store(false, std::sync::atomic::Ordering::SeqCst);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while h.app().save_in_progress_for_test() && Instant::now() < deadline {
+        let _ = h.wait_for_message(Duration::from_millis(20));
+        let _ = h.render();
+    }
+    let _ = h.render();
+    assert_eq!(
+        h.form_state(main_form),
+        None,
+        "Exit queued behind Close Project still runs after the save"
+    );
+}
+
+#[test]
+fn r5_saving_shows_saving_and_exit_waits_for_background_flush() {
+    use crate::dialogs::messages::WorkMsg;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!(
+            "skipping r5_saving_shows_saving_and_exit_waits_for_background_flush: test data is missing"
+        );
+        return;
+    };
+    let temp = TempDir::new("r5-async-save");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    import_test_project(&server, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    let project = h.app().open.as_ref().expect("open project").project.clone();
+    let key = npc_with_drops(&project).expect("an NPC with drops");
+    let doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let name_edit = match w2_editor(&h, &doc).fields.get(&FieldPath::new("name")) {
+        Some(FieldBinding::Str { widget }) => *widget,
+        other => panic!("name binding: {other:?}"),
+    };
+    h.ui()[name_edit].set_text("Background Saved");
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc: doc.clone(),
+        path: FieldPath::new("name"),
+        value: "Background Saved".to_owned(),
+        coalesce: false,
+    }));
+    let _ = h.render();
+    let hold = std::sync::Arc::new(AtomicBool::new(true));
+    h.send(Msg::Work(WorkMsg::SetAsyncSaveForTest {
+        enabled: true,
+        hold: Some(hold.clone()),
+        hold_after: None,
+    }));
+    let _ = h.render();
+    let status = h.app().status;
+    let message = |h: &mut Harness<App>| {
+        h.ui()[status]
+            .text(crate::shell::status::MESSAGE)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let path = project_dir.join(format!("npcs/{}.toml", key.as_str()));
+    let before = fs::read_to_string(&path).expect("saved NPC file");
+    assert!(!before.contains("Background Saved"));
+
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    assert_eq!(
+        message(&mut h),
+        "Saving...",
+        "status shows the background flush"
+    );
+    assert!(
+        !fs::read_to_string(&path)
+            .expect("old NPC file")
+            .contains("Background Saved"),
+        "the file is not written while the flush is held"
+    );
+    let main_form = h.app().form;
+    h.send(Msg::Menu(MenuMsg::Exit));
+    let _ = h.render();
+    assert!(
+        h.form_state(main_form).is_some(),
+        "exit waits while the save is still flushing"
+    );
+
+    hold.store(false, Ordering::SeqCst);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while h.form_state(main_form).is_some() && Instant::now() < deadline {
+        let _ = h.wait_for_message(Duration::from_millis(20));
+        let _ = h.render();
+    }
+    assert_eq!(
+        h.form_state(main_form),
+        None,
+        "exit continues once the background save finishes"
+    );
+    assert!(
+        fs::read_to_string(&path)
+            .expect("written NPC file")
+            .contains("Background Saved"),
+        "the background save wrote the new contents before exiting"
+    );
+}
+
 #[test]
 #[ignore = "perf: run with cargo xtask perf"]
 fn perf_idle_requests_no_redraw_or_timers() {

@@ -54,6 +54,10 @@ const FONT: &[u8] = include_bytes!("../../../../bevel/assets/fonts/wine-ms-sans-
 const WINDOW_WIDTH: i32 = 1100;
 const WINDOW_HEIGHT: i32 = 720;
 
+/// After targeted per-key edits, wait for this much typing silence before
+/// running the full derived-surface refresh once.
+const TYPING_REFRESH_PAUSE: Duration = Duration::from_millis(300);
+
 /// A loaded project together with its derived reference index and validation findings.
 #[derive(Debug, Clone)]
 pub struct OpenProject {
@@ -256,6 +260,12 @@ pub(crate) enum PendingAfterSave {
     GitAction {
         kind: crate::msg::GitConfirmKind,
     },
+    /// A Git action waiting for an active background save before it even asks
+    /// about unsaved changes.
+    GitRequest {
+        kind: crate::msg::GitConfirmKind,
+        extra_protected: Vec<String>,
+    },
 }
 
 /// A project switch waiting for the Save / Don't Save / Cancel prompt.
@@ -268,6 +278,129 @@ pub(crate) enum PendingSwitch {
         preset: String,
         git_init: bool,
     },
+}
+
+/// Appends a waiting action, keeping Exit and Close Project last.
+fn push_waiting_action(actions: &mut Vec<PendingAfterSave>, action: PendingAfterSave) {
+    let closes = matches!(
+        action,
+        PendingAfterSave::Exit | PendingAfterSave::CloseProject
+    );
+    if closes {
+        actions.push(action);
+    } else {
+        let at = actions
+            .iter()
+            .position(|waiting| {
+                matches!(
+                    waiting,
+                    PendingAfterSave::Exit | PendingAfterSave::CloseProject
+                )
+            })
+            .unwrap_or(actions.len());
+        actions.insert(at, action);
+    }
+}
+
+/// State of one background save: the prepared file operations, the document
+/// save points captured when it started, and an action to continue afterwards.
+#[derive(Debug)]
+struct ActiveSave {
+    token: u64,
+    root: String,
+    ops: Vec<eostudio_core::project::SaveOp>,
+    snapshots: Vec<DocumentSaveSnapshot>,
+    excluded: BTreeSet<String>,
+    generation: u64,
+    revision_at_start: u64,
+    after: Vec<PendingAfterSave>,
+}
+
+/// Per-document save state captured when a save starts, so edits made while
+/// the background flush runs stay dirty.
+#[derive(Debug)]
+struct DocumentSaveSnapshot {
+    key: DocKey,
+    save_point: eostudio_core::edit::SavePoint,
+    save_cursor: usize,
+    quest_saved: Option<(String, eostudio_quest::Dialect)>,
+}
+
+/// Background save state. `again` queues one more save when Save is pressed
+/// while a flush is still running.
+#[derive(Debug, Default)]
+struct SaveState {
+    next_token: u64,
+    active: Option<ActiveSave>,
+    again: bool,
+    queued_excluded: Vec<String>,
+    queued_after: Vec<PendingAfterSave>,
+    #[cfg(test)]
+    async_in_tests: bool,
+    #[cfg(test)]
+    hold: Option<Arc<AtomicBool>>,
+    #[cfg(test)]
+    hold_after: Option<Arc<AtomicBool>>,
+}
+
+/// A single-field edit that should refresh only the surfaces that depend on
+/// the changed field instead of every open editor.
+#[derive(Debug, Clone)]
+enum TargetedRefresh {
+    /// More than one distinct targeted edit arrived in one message; the whole
+    /// derived-surface refresh must run instead.
+    Full,
+    RecordField {
+        doc: DocKey,
+        target: RecordRef,
+        paths: Vec<FieldPath>,
+    },
+    QuestMeta {
+        key: Key,
+    },
+    QuestSource {
+        doc: DocKey,
+        key: Key,
+    },
+}
+
+impl TargetedRefresh {
+    /// Combines two targeted edits from the same message. Compatible edits
+    /// merge their changed paths; anything else needs the full refresh.
+    fn merge(self, other: Self) -> Self {
+        match (self, other) {
+            (
+                Self::RecordField {
+                    doc,
+                    target,
+                    mut paths,
+                },
+                Self::RecordField {
+                    doc: other_doc,
+                    target: other_target,
+                    paths: other_paths,
+                },
+            ) if doc == other_doc && target == other_target => {
+                for path in other_paths {
+                    if !paths.contains(&path) {
+                        paths.push(path);
+                    }
+                }
+                Self::RecordField { doc, target, paths }
+            }
+            (Self::QuestMeta { key }, Self::QuestMeta { key: other_key }) if key == other_key => {
+                Self::QuestMeta { key }
+            }
+            (
+                Self::QuestSource { doc, key },
+                Self::QuestSource {
+                    doc: other_doc,
+                    key: other_key,
+                },
+            ) if doc == other_doc && key == other_key => Self::QuestSource { doc, key },
+            _ => Self::Full,
+        }
+    }
 }
 
 /// The application shell state.
@@ -382,12 +515,20 @@ pub struct App {
     pending_app_close: Option<PendingAppClose>,
     /// The visible "ID Lock Repaired" prompt, replaced if another repair happens.
     lock_repair_prompt: Option<FormId>,
+    /// An import waiting for the Save changes? prompt answer.
+    pending_import: Option<Box<crate::shell::build::ImportRequest>>,
     /// Opening or creating another project waiting for the save-changes prompt.
     pending_switch: Option<PendingSwitch>,
     /// Action to continue after a save triggered by closing/exiting/switching/importing.
     pending_after_save: Option<PendingAfterSave>,
     /// Files a pending excluding save must leave untouched on disk.
     pending_after_save_excluded: Vec<String>,
+    /// A field edit waiting for end-of-message targeted refresh.
+    pending_targeted_refresh: Option<TargetedRefresh>,
+    /// Debounced full refresh after targeted per-key edits.
+    typing_refresh_timer: Option<bevel::TimerId>,
+    /// Background save state.
+    save_state: SaveState,
     /// Reusable chooser for a tile with several stacked spawns/items.
     pub(crate) map_pick: Handle<PickList<Msg>>,
     pub(crate) map_pick_targets: Vec<map_doc::TileTarget>,
@@ -678,9 +819,13 @@ impl Application for App {
             closed_tabs: Vec::new(),
             pending_app_close: None,
             lock_repair_prompt: None,
+            pending_import: None,
             pending_switch: None,
             pending_after_save: None,
             pending_after_save_excluded: Vec::new(),
+            pending_targeted_refresh: None,
+            typing_refresh_timer: None,
+            save_state: SaveState::default(),
             map_pick,
             map_pick_targets: Vec::new(),
             map_pick_from: None,
@@ -798,11 +943,13 @@ impl Application for App {
         self.sync_active_map_edit(ui);
         let revision = self.open.as_ref().map(|open| open.project.revision());
         self.handle_message(message, ui);
+        let targeted = self.pending_targeted_refresh.take();
+
         self.sync_active_map_edit(ui);
         self.sync_preview_promotions(ui);
         let revision_changed = revision != self.open.as_ref().map(|open| open.project.revision());
         let live_stroke = self.has_live_map_stroke();
-        if revision_changed || self.deferred_paint_refresh {
+        if revision_changed || self.deferred_paint_refresh || targeted.is_some() {
             if live_stroke {
                 self.deferred_paint_refresh = true;
             } else {
@@ -811,8 +958,24 @@ impl Application for App {
                 if revision_changed || deferred {
                     self.promote_active_preview(ui);
                 }
-                if revision_changed || deferred {
-                    self.refresh_after_project_revision(ui);
+                match targeted {
+                    Some(TargetedRefresh::Full) => {
+                        self.cancel_typing_refresh(ui);
+                        self.refresh_after_project_revision(ui);
+                    }
+                    Some(refresh) if !deferred => {
+                        self.refresh_after_targeted_edit(ui, refresh);
+                        self.schedule_typing_refresh(ui);
+                    }
+                    Some(_) => {
+                        self.cancel_typing_refresh(ui);
+                        self.refresh_after_project_revision(ui);
+                    }
+                    None if revision_changed || deferred => {
+                        self.cancel_typing_refresh(ui);
+                        self.refresh_after_project_revision(ui);
+                    }
+                    None => {}
                 }
                 if deferred {
                     self.refresh_live_references(ui);
@@ -825,6 +988,53 @@ impl Application for App {
         self.sync_start_visibility(ui);
         self.check_start_data_changes(ui);
         crate::recovery::on_app_update(self, ui);
+    }
+}
+
+/// Refreshes only the open record editors showing a reference to the
+/// changed record (a name change updates the label in those fields/cells).
+#[allow(clippy::too_many_arguments)]
+fn refresh_target_referencing_editors(
+    documents: &mut [Document],
+    ui: &mut Ui<Msg>,
+    project: &Project,
+    refs: &RefIndex,
+    service: Option<&eostudio::thumbs::ThumbService>,
+    table: &str,
+    key: &Key,
+    skip: Option<&DocKey>,
+) {
+    let sites = refs.refs_to(table, key).to_vec();
+    for site in sites {
+        let source_doc = match &site.source {
+            Source::Record { table: st, key: sk } => DocKey::Record {
+                table: st.clone(),
+                key: sk.clone(),
+            },
+            Source::Attached {
+                owner_table,
+                owner_key,
+                ..
+            } => DocKey::Record {
+                table: owner_table.clone(),
+                key: owner_key.clone(),
+            },
+            Source::Map { .. } | Source::Quest { .. } => continue,
+        };
+        if skip.is_some_and(|skip| *skip == source_doc) {
+            continue;
+        }
+        let path = match &site.source {
+            Source::Attached { table, index, .. } => {
+                FieldPath::new(format!("{table}[{index}].{}", site.path.as_str()))
+            }
+            _ => site.path.clone(),
+        };
+        if let Some(document) = documents.iter_mut().find(|d| d.key == source_doc)
+            && let Some(editor) = document.editor.as_mut()
+        {
+            record_editor::refresh_referenced_path(ui, editor, project, service, &path);
+        }
     }
 }
 
@@ -910,6 +1120,15 @@ impl App {
             return;
         }
         self.refresh_open_record_editors(ui);
+        let compare_keys: Vec<DocKey> = self
+            .documents
+            .iter()
+            .filter(|document| document.compare.is_some())
+            .map(|document| document.key.clone())
+            .collect();
+        for key in compare_keys {
+            crate::compare_doc::refresh_compare_document(self, ui, &key);
+        }
         if let Some(open) = self.open.as_ref() {
             let project = open.project.clone();
             let panels: Vec<(Handle<bevel::DockPanel>, DocKey)> = self
@@ -936,6 +1155,186 @@ impl App {
         self.sync_problem_status(ui);
         self.refresh_commands(ui);
         self.sync_caption(ui);
+    }
+
+    /// Refreshes only the surfaces that depend on one edited field: the
+    /// active editor's affected widgets and any open editor showing a reference
+    /// to the changed record. Tree row, tab title and the references list are
+    /// updated by their own paths; unrelated editors are left alone.
+    fn refresh_after_targeted_edit(&mut self, ui: &mut Ui<Msg>, refresh: TargetedRefresh) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let project = Arc::clone(&open.project);
+        let refs = Arc::clone(&open.refs);
+        let service = self.ref_ui.service();
+        match refresh {
+            TargetedRefresh::Full => {}
+            TargetedRefresh::RecordField { doc, target, paths } => {
+                if let Some(document) = self.documents.iter_mut().find(|d| d.key == doc)
+                    && let Some(editor) = document.editor.as_mut()
+                {
+                    record_editor::refresh_after_field_change(
+                        ui, editor, &project, service, &paths,
+                    );
+                }
+                refresh_target_referencing_editors(
+                    &mut self.documents,
+                    ui,
+                    &project,
+                    &refs,
+                    service,
+                    &target.table,
+                    &target.key,
+                    Some(&doc),
+                );
+                // Open maps show names of referenced records in their entity
+                // lists; refresh those docks after the model changed.
+                if self.documents.iter().any(|document| {
+                    document
+                        .map
+                        .as_ref()
+                        .is_some_and(|map| map.edit.active_stroke.is_none())
+                }) {
+                    self.refresh_map_docks(ui);
+                }
+            }
+            TargetedRefresh::QuestMeta { key } => {
+                self.tree
+                    .refresh_quest_row(ui, &mut self.project_tree, &project, &key);
+                refresh_target_referencing_editors(
+                    &mut self.documents,
+                    ui,
+                    &project,
+                    &refs,
+                    service,
+                    "quests",
+                    &key,
+                    None,
+                );
+            }
+            TargetedRefresh::QuestSource { doc, key } => {
+                self.tree
+                    .refresh_quest_row(ui, &mut self.project_tree, &project, &key);
+                refresh_target_referencing_editors(
+                    &mut self.documents,
+                    ui,
+                    &project,
+                    &refs,
+                    service,
+                    "quests",
+                    &key,
+                    Some(&doc),
+                );
+            }
+        }
+        self.refresh_search_after_revision(ui);
+        self.find_project_revision_changed(ui);
+    }
+
+    /// Stops the pending typing-pause full refresh, if any.
+    fn cancel_typing_refresh(&mut self, ui: &mut Ui<Msg>) {
+        if let Some(timer) = self.typing_refresh_timer.take() {
+            ui.kill_timer(timer);
+        }
+    }
+
+    /// Restarts the typing-pause timer so one full refresh runs after the
+    /// user stops typing for [`TYPING_REFRESH_PAUSE`].
+    fn schedule_typing_refresh(&mut self, ui: &mut Ui<Msg>) {
+        self.cancel_typing_refresh(ui);
+        self.typing_refresh_timer = Some(ui.set_timer(
+            TYPING_REFRESH_PAUSE,
+            Msg::Project(ProjectMsg::TypingRefreshPause),
+        ));
+    }
+
+    /// Runs a pending pause refresh immediately, for example before a tab
+    /// change so the newly shown tab sees the current derived state.
+    fn flush_pending_typing_refresh(&mut self, ui: &mut Ui<Msg>) {
+        if self.typing_refresh_timer.take().is_none() {
+            return;
+        }
+        if self.open.is_none() {
+            return;
+        }
+        if self.has_live_map_stroke() {
+            self.deferred_paint_refresh = true;
+            return;
+        }
+        self.refresh_after_project_revision(ui);
+        self.refresh_live_references(ui);
+    }
+
+    /// Commits multiple targeted edits from one message, merging compatible
+    /// ones and promoting a conflict to a full refresh.
+    fn note_targeted_refresh(&mut self, refresh: TargetedRefresh) {
+        self.pending_targeted_refresh = Some(match self.pending_targeted_refresh.take() {
+            Some(existing) => existing.merge(refresh),
+            None => refresh,
+        });
+    }
+
+    /// Handles the typing-pause timer: one full refresh, never during a map
+    /// paint stroke (the stroke-end deferred refresh covers it instead).
+    fn typing_refresh_pause(&mut self, ui: &mut Ui<Msg>) {
+        self.typing_refresh_timer = None;
+        if self.open.is_none() {
+            return;
+        }
+        if self.has_live_map_stroke() {
+            self.deferred_paint_refresh = true;
+            return;
+        }
+        self.refresh_after_project_revision(ui);
+    }
+
+    /// Applies a quest metadata title change without rebuilding every open
+    /// document and the whole Project tree, which would make typing in the
+    /// title box slow and steal focus on the first key.
+    pub(crate) fn apply_quest_meta_command(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        key: &Key,
+        command: Command,
+        coalesce: bool,
+    ) -> Result<(), String> {
+        {
+            let Some(open) = self.open.as_ref() else {
+                return Err("No project open".to_owned());
+            };
+            command
+                .validate(&open.project)
+                .map_err(|error| format!("Invalid value: {error}"))?;
+        }
+        let Some(applied) = self.edit_project(|project, refs| command.apply(project, refs)) else {
+            return Err("No project open".to_owned());
+        };
+        applied.map_err(|error| format!("Edit failed: {error}"))?;
+        self.project_undo.push(command, coalesce);
+        self.schedule_validation(
+            ui,
+            Some(RecordRef::new("quests".to_owned(), key.clone())),
+            false,
+        );
+        self.refresh_commands(ui);
+        self.sync_caption(ui);
+        Ok(())
+    }
+
+    /// Marks a quest metadata title edit for targeted refresh (tree row and
+    /// tab title) instead of refreshing every open editor.
+    pub(crate) fn note_quest_meta_edit(&mut self, key: Key) {
+        self.note_targeted_refresh(TargetedRefresh::QuestMeta { key });
+    }
+
+    /// Marks a quest source edit for targeted refresh (tree row and any open
+    /// record editor referencing the quest) instead of refreshing every editor.
+    pub(crate) fn note_quest_source_edit(&mut self, key: Key) {
+        self.note_targeted_refresh(TargetedRefresh::QuestSource {
+            doc: DocKey::Quest(key.clone()),
+            key,
+        });
     }
 
     /// Routes one project mutation through `edit_project_fields`, keeping the
@@ -1157,6 +1556,7 @@ impl App {
             DockMsg::CloseRequested(id) => self.request_close_panel(ui, &id),
             DockMsg::Activate(id) => {
                 self.finish_live_map_strokes(ui);
+                self.flush_pending_typing_refresh(ui);
                 if matches!(id.as_str(), dock::PROBLEMS_ID | dock::OUTPUT_ID) {
                     self.restore_problems_height(ui);
                 }
@@ -1516,19 +1916,43 @@ impl App {
 
     /// Whether closing the project or exiting would lose unsaved edits.
     pub(crate) fn has_unsaved_changes(&self) -> bool {
-        self.open
-            .as_ref()
-            .is_some_and(|open| open.project.is_dirty())
-            || self.documents.iter().any(|document| document.dirty)
-            || self.any_invalid_input()
+        self.has_unsaved_changes_excluding(&BTreeSet::new())
+    }
+
+    /// Whether changes outside `excluded` are still unsaved. Paths the user
+    /// knowingly left out of a save do not count.
+    fn has_unsaved_changes_excluding(&self, excluded: &BTreeSet<String>) -> bool {
+        let project = self.open.as_ref().map(|open| open.project.as_ref());
+        let project_dirty = project.is_some_and(|project| {
+            if excluded.is_empty() {
+                project.is_dirty()
+            } else {
+                project
+                    .pending_save_paths()
+                    .iter()
+                    .any(|path| !excluded.contains(path))
+            }
+        });
+        project_dirty
+            || self.documents.iter().any(|document| {
+                (document.dirty || self.document_has_invalid_input(document))
+                    && !crate::shell::git_reload::document_is_excluded(
+                        project,
+                        &document.key,
+                        excluded,
+                    )
+            })
+            || (excluded.is_empty() && self.any_invalid_input())
     }
 
     /// Human-readable list of what would be lost on close or exit.
-    fn unsaved_items(&self) -> Vec<String> {
+    fn unsaved_items_excluding(&self, excluded: &BTreeSet<String>) -> Vec<String> {
         let project = self.open.as_ref().map(|open| open.project.as_ref());
         let mut items: Vec<String> = Vec::new();
         for document in &self.documents {
-            if document.dirty || self.document_has_invalid_input(document) {
+            if (document.dirty || self.document_has_invalid_input(document))
+                && !crate::shell::git_reload::document_is_excluded(project, &document.key, excluded)
+            {
                 let title = document_title(project, &document.key);
                 if !items.contains(&title) {
                     items.push(title);
@@ -1539,6 +1963,9 @@ impl App {
             && project.is_dirty()
         {
             for path in project.pending_save_paths() {
+                if excluded.contains(&path) {
+                    continue;
+                }
                 let title = crate::display::changed_path_title(Some(project), &path);
                 if !items.contains(&title) {
                     items.push(title);
@@ -1552,14 +1979,22 @@ impl App {
     }
 
     fn request_close_project(&mut self, ui: &mut Ui<Msg>) {
+        self.request_close_project_excluding(ui, &BTreeSet::new());
+    }
+
+    fn request_close_project_excluding(&mut self, ui: &mut Ui<Msg>, excluded: &BTreeSet<String>) {
         self.finish_live_map_strokes(ui);
         let _ = self.commit_focused_edit(ui);
-        if !self.has_unsaved_changes() {
+        if self.wait_for_active_save(PendingAfterSave::CloseProject) {
+            return;
+        }
+        if !self.has_unsaved_changes_excluding(excluded) {
             self.close_project_now(ui);
             return;
         }
-        let items = self.unsaved_items();
+        let items = self.unsaved_items_excluding(excluded);
         self.pending_app_close = Some(PendingAppClose::Project);
+        self.pending_after_save_excluded = excluded.iter().cloned().collect();
         dialogs::unsaved::show_unsaved_dialog(
             ui,
             self.form,
@@ -1570,14 +2005,22 @@ impl App {
     }
 
     fn request_exit(&mut self, ui: &mut Ui<Msg>) {
+        self.request_exit_excluding(ui, &BTreeSet::new());
+    }
+
+    fn request_exit_excluding(&mut self, ui: &mut Ui<Msg>, excluded: &BTreeSet<String>) {
         self.finish_live_map_strokes(ui);
         let _ = self.commit_focused_edit(ui);
-        if !self.has_unsaved_changes() {
+        if self.wait_for_active_save(PendingAfterSave::Exit) {
+            return;
+        }
+        if !self.has_unsaved_changes_excluding(excluded) {
             self.exit_now(ui);
             return;
         }
-        let items = self.unsaved_items();
+        let items = self.unsaved_items_excluding(excluded);
         self.pending_app_close = Some(PendingAppClose::Exit);
+        self.pending_after_save_excluded = excluded.iter().cloned().collect();
         dialogs::unsaved::show_unsaved_dialog(
             ui,
             self.form,
@@ -1591,21 +2034,21 @@ impl App {
         let Some(action) = self.pending_app_close.take() else {
             return;
         };
-        match action {
-            PendingAppClose::Project => match result {
-                ModalResult::Yes => {
-                    self.save_project_for(ui, PendingAfterSave::CloseProject);
+        let excluded = std::mem::take(&mut self.pending_after_save_excluded);
+        let after = match action {
+            PendingAppClose::Project => PendingAfterSave::CloseProject,
+            PendingAppClose::Exit => PendingAfterSave::Exit,
+        };
+        match result {
+            ModalResult::Yes => {
+                if excluded.is_empty() {
+                    self.save_project_for(ui, after);
+                } else {
+                    self.save_project_excluding_after(ui, &excluded, after);
                 }
-                ModalResult::No => self.close_project_now(ui),
-                _ => {}
-            },
-            PendingAppClose::Exit => match result {
-                ModalResult::Yes => {
-                    self.save_project_for(ui, PendingAfterSave::Exit);
-                }
-                ModalResult::No => self.exit_now(ui),
-                _ => {}
-            },
+            }
+            ModalResult::No => self.run_after_save(ui, after),
+            _ => {}
         }
     }
 
@@ -1712,6 +2155,7 @@ impl App {
 
     fn handle_project(&mut self, ui: &mut Ui<Msg>, message: ProjectMsg) {
         match message {
+            ProjectMsg::TypingRefreshPause => self.typing_refresh_pause(ui),
             ProjectMsg::OpenDialogPath(path) => self.open_dialog_path = path,
             ProjectMsg::OpenDialogBrowse => self.show_browse_dialog(ui),
             ProjectMsg::OpenDialogRecent(index) => {
@@ -2637,9 +3081,18 @@ impl App {
     /// Opens or creates another project, asking Save / Don't Save / Cancel first when the
     /// current project has unsaved edits (matching Close Project and Exit).
     pub(crate) fn request_project_switch(&mut self, ui: &mut Ui<Msg>, target: PendingSwitch) {
+        self.request_project_switch_excluding(ui, target, &BTreeSet::new());
+    }
+
+    fn request_project_switch_excluding(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        target: PendingSwitch,
+        excluded: &BTreeSet<String>,
+    ) {
         self.finish_live_map_strokes(ui);
         let _ = self.commit_focused_edit(ui);
-        if self.open.is_none() || !self.has_unsaved_changes() {
+        if self.open.is_none() || !self.has_unsaved_changes_excluding(excluded) {
             self.complete_project_switch(ui, target);
             return;
         }
@@ -2647,8 +3100,9 @@ impl App {
             PendingSwitch::OpenProject(_) => "Save changes before opening another project?",
             PendingSwitch::NewProject { .. } => "Save changes before creating a new project?",
         };
-        let items = self.unsaved_items();
+        let items = self.unsaved_items_excluding(excluded);
         self.pending_switch = Some(target);
+        self.pending_after_save_excluded = excluded.iter().cloned().collect();
         dialogs::unsaved::show_unsaved_dialog(
             ui,
             self.form,
@@ -2662,11 +3116,58 @@ impl App {
         let Some(target) = self.pending_switch.take() else {
             return;
         };
+        let excluded = std::mem::take(&mut self.pending_after_save_excluded);
         match result {
             ModalResult::Yes => {
-                self.save_project_for(ui, PendingAfterSave::Switch(target));
+                let after = PendingAfterSave::Switch(target);
+                if excluded.is_empty() {
+                    self.save_project_for(ui, after);
+                } else {
+                    self.save_project_excluding_after(ui, &excluded, after);
+                }
             }
             ModalResult::No => self.complete_project_switch(ui, target),
+            _ => {}
+        }
+    }
+
+    fn request_import_after_save(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        request: Box<crate::shell::build::ImportRequest>,
+        excluded: &BTreeSet<String>,
+    ) {
+        if !self.has_unsaved_changes_excluding(excluded) {
+            self.launch_import_request(ui, *request);
+            return;
+        }
+        let items = self.unsaved_items_excluding(excluded);
+        self.pending_import = Some(request);
+        self.pending_after_save_excluded = excluded.iter().cloned().collect();
+        dialogs::unsaved::show_unsaved_dialog(
+            ui,
+            self.form,
+            "Save changes before importing into this project?",
+            &items,
+            dialogs::unsaved::UnsavedAction::Import,
+        );
+    }
+
+    pub(crate) fn finish_import_prompt(&mut self, ui: &mut Ui<Msg>, result: ModalResult) {
+        let Some(request) = self.pending_import.take() else {
+            return;
+        };
+        let excluded = std::mem::take(&mut self.pending_after_save_excluded);
+        match result {
+            ModalResult::Yes => {
+                let after = PendingAfterSave::Import(request);
+                if excluded.is_empty() {
+                    self.save_project_for(ui, after);
+                } else {
+                    self.save_project_excluding_after(ui, &excluded, after);
+                }
+            }
+            ModalResult::No => self.launch_import_request(ui, *request),
             _ => {}
         }
     }
@@ -2999,17 +3500,14 @@ impl App {
             crate::watch::show_save_conflicts(self, ui, &conflicts);
             return false;
         }
-        if self.save_now_excluding(ui, &excluded) {
-            self.pending_after_save_excluded.clear();
-            if let Some(action) = self.pending_after_save.take() {
-                self.run_after_save(ui, action);
-            }
-            true
-        } else {
+        let action = self.pending_after_save.take();
+        self.pending_after_save_excluded.clear();
+        let started = self.request_save(ui, &excluded, action);
+        if !started {
             self.pending_after_save = None;
             self.pending_after_save_excluded.clear();
-            false
         }
+        started
     }
 
     /// Saves then performs `action`, or keeps it pending behind the Changed on
@@ -3024,12 +3522,9 @@ impl App {
             crate::watch::show_save_conflicts(self, ui, &conflicts);
             return false;
         }
-        if self.save_project_now(ui) {
-            self.run_after_save(ui, action);
-            true
-        } else {
-            false
-        }
+        self.pending_after_save = None;
+        self.pending_after_save_excluded.clear();
+        self.request_save(ui, &[], Some(action))
     }
 
     pub(crate) fn cancel_after_save(&mut self) {
@@ -3051,6 +3546,31 @@ impl App {
             PendingAfterSave::GitAction { kind } => {
                 crate::shell::git_panel::run_git_action_after_save(self, ui, &kind)
             }
+            PendingAfterSave::GitRequest {
+                kind,
+                extra_protected,
+            } => crate::shell::git_panel::request_reloading_action(self, ui, kind, extra_protected),
+        }
+    }
+
+    /// After a save, re-check for edits made while it was running: closing,
+    /// switching and importing ask again instead of discarding them.
+    fn continue_after_save(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        action: PendingAfterSave,
+        excluded: &BTreeSet<String>,
+    ) {
+        match action {
+            PendingAfterSave::Exit => self.request_exit_excluding(ui, excluded),
+            PendingAfterSave::CloseProject => self.request_close_project_excluding(ui, excluded),
+            PendingAfterSave::Switch(target) => {
+                self.request_project_switch_excluding(ui, target, excluded)
+            }
+            PendingAfterSave::Import(request) => {
+                self.request_import_after_save(ui, request, excluded)
+            }
+            other => self.run_after_save(ui, other),
         }
     }
 
@@ -3073,18 +3593,16 @@ impl App {
             crate::watch::show_save_conflicts(self, ui, &conflicts);
             return false;
         }
-        if self.save_now_excluding(ui, excluded_paths) {
-            self.run_after_save(ui, action);
-            true
-        } else {
-            false
-        }
+        self.pending_after_save = None;
+        self.pending_after_save_excluded.clear();
+        self.request_save(ui, excluded_paths, Some(action))
     }
 
     /// Called by the Git reload path after replacing the open project: drop
     /// any build result, Changed on Disk dialog, pending continuation and
     /// recovery snapshot that belonged to the previous project state.
     pub(crate) fn after_project_reloaded(&mut self, ui: &mut Ui<Msg>) {
+        self.cancel_typing_refresh(ui);
         self.open_generation = self.open_generation.wrapping_add(1);
         self.build_state.project_changed();
         crate::shell::status::clear_build_links(ui, self.status);
@@ -3096,13 +3614,32 @@ impl App {
         crate::recovery::clear_snapshot(self, ui);
     }
 
-    /// Performs the save after any Changed on Disk conflicts were resolved
-    /// (or when Save was chosen as Keep Mine).
-    pub(crate) fn save_project_now(&mut self, ui: &mut Ui<Msg>) -> bool {
-        self.save_now_excluding(ui, &[])
+    /// Starts a save, or queues one more save if a background save is already
+    /// flushing the previous edit.
+    fn request_save(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        excluded_paths: &[String],
+        action: Option<PendingAfterSave>,
+    ) -> bool {
+        if self.save_state.active.is_some() {
+            self.save_state.again = true;
+            self.save_state.queued_excluded = excluded_paths.to_vec();
+            if let Some(action) = action {
+                push_waiting_action(&mut self.save_state.queued_after, action);
+            }
+            return true;
+        }
+        let after = action.into_iter().collect::<Vec<_>>();
+        self.start_save_now(ui, excluded_paths, after)
     }
 
-    fn save_now_excluding(&mut self, ui: &mut Ui<Msg>, excluded_paths: &[String]) -> bool {
+    fn start_save_now(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        excluded_paths: &[String],
+        after: Vec<PendingAfterSave>,
+    ) -> bool {
         let Some(root) = self
             .open
             .as_ref()
@@ -3115,42 +3652,168 @@ impl App {
             return false;
         }
         let excluded: BTreeSet<String> = excluded_paths.iter().cloned().collect();
-        let Some(result) =
-            self.edit_project(|project, _| project.save_excluding(&NativeFs, &root, &excluded))
-        else {
+        let (ops, revision, seen) = match self.open.as_ref() {
+            Some(open) => (
+                open.project.prepare_save_excluding(&excluded),
+                open.project.revision(),
+                open.project.seen_content_tracker(),
+            ),
+            None => return false,
+        };
+        let snapshots = self.capture_save_snapshots(&excluded);
+        self.save_state.next_token = self.save_state.next_token.wrapping_add(1);
+        let token = self.save_state.next_token;
+        self.save_state.active = Some(ActiveSave {
+            token,
+            root: root.clone(),
+            ops: ops.clone(),
+            snapshots,
+            excluded: excluded.clone(),
+            generation: self.open_generation,
+            revision_at_start: revision,
+            after,
+        });
+        status::set_message(ui, self.status, "Saving...");
+        #[cfg(test)]
+        let run_sync = !self.save_state.async_in_tests;
+        #[cfg(not(test))]
+        let run_sync = false;
+        if run_sync {
+            let report = eostudio_core::project::run_save_ops_tracking(
+                &NativeFs,
+                &root,
+                &ops,
+                false,
+                Some(&seen),
+            );
+            return self.finish_save_job(ui, token, report);
+        }
+        #[cfg(test)]
+        let hold = self.save_state.hold.clone();
+        #[cfg(test)]
+        let hold_after = self.save_state.hold_after.clone();
+        let _ = ui.spawn(async move {
+            #[cfg(test)]
+            if let Some(hold) = hold {
+                while hold.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+            let report = eostudio_core::project::run_save_ops_tracking(
+                &NativeFs,
+                &root,
+                &ops,
+                false,
+                Some(&seen),
+            );
+            #[cfg(test)]
+            if let Some(hold) = hold_after {
+                while hold.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+            Msg::Work(crate::dialogs::messages::WorkMsg::SaveFinished { token, report })
+        });
+        true
+    }
+
+    fn capture_save_snapshots(&self, excluded: &BTreeSet<String>) -> Vec<DocumentSaveSnapshot> {
+        let project = self.open.as_ref().map(|open| open.project.as_ref());
+        self.documents
+            .iter()
+            .filter(|document| {
+                !crate::shell::git_reload::document_is_excluded(project, &document.key, excluded)
+            })
+            .map(|document| DocumentSaveSnapshot {
+                key: document.key.clone(),
+                save_point: document.undo.save_point(),
+                save_cursor: document.undo.cursor(),
+                quest_saved: document
+                    .quest
+                    .as_ref()
+                    .map(|quest| (quest.current.clone(), quest.dialect)),
+            })
+            .collect()
+    }
+
+    fn apply_save_snapshots(&mut self, ui: &mut Ui<Msg>, snapshots: &[DocumentSaveSnapshot]) {
+        let mut paint_marks = Vec::new();
+        for snapshot in snapshots {
+            let Some(document) = self
+                .documents
+                .iter_mut()
+                .find(|document| document.key == snapshot.key)
+            else {
+                continue;
+            };
+            if let Some((saved, dialect)) = &snapshot.quest_saved {
+                if let Some(quest) = document.quest.as_mut() {
+                    quest.saved = saved.clone();
+                    quest.saved_dialect = *dialect;
+                    document.dirty =
+                        quest.current != quest.saved || quest.dialect != quest.saved_dialect;
+                }
+            } else {
+                document.save_point = snapshot.save_point;
+                document.save_cursor = snapshot.save_cursor;
+                document.dirty = !document.undo.is_clean_at(snapshot.save_point);
+                if !document.dirty
+                    && let Some(paint) = document.paint.as_mut()
+                {
+                    paint.mark_saved();
+                    paint_marks.push(document.key.clone());
+                }
+            }
+            let panel = document.panel;
+            let dirty = document.dirty;
+            ui.set_panel_dirty(panel, dirty);
+        }
+        for key in paint_marks {
+            if let Some(document) = self.documents.iter().find(|document| document.key == key)
+                && let Some(paint) = document.paint.as_ref()
+            {
+                crate::gfx_paint_doc::refresh_paint_marks(ui, paint);
+            }
+        }
+    }
+
+    /// Applies the result of a background (or synchronous test) save on the UI
+    /// thread, then continues any waiting action.
+    pub(crate) fn finish_save_job(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        token: u64,
+        report: eostudio_core::project::SaveRunReport,
+    ) -> bool {
+        let Some(active) = self.save_state.active.take() else {
             return false;
         };
-        match result {
-            Ok(()) => {
+        if active.token != token {
+            self.save_state.active = Some(active);
+            return false;
+        }
+        let mut active = active;
+        let current_root = self
+            .open
+            .as_ref()
+            .map(|open| open.path.to_string_lossy().into_owned());
+        if active.generation != self.open_generation
+            || current_root.as_deref() != Some(active.root.as_str())
+        {
+            self.log_output(ui, "Finished saving the previous project".to_owned());
+            status::set_message(ui, self.status, "Finished saving the previous project");
+            self.save_state.again = false;
+            self.save_state.queued_after.clear();
+            self.pending_after_save = None;
+            self.pending_after_save_excluded.clear();
+            return false;
+        }
+        let result =
+            self.edit_project(|project, _| project.finish_save(&active.root, &active.ops, report));
+        let success = match result {
+            Some(Ok(())) => {
                 self.watch.on_project_saved(ui);
-                let project = self.open.as_ref().map(|open| open.project.clone());
-                let mut paint_saved = Vec::new();
-                for (index, document) in self.documents.iter_mut().enumerate() {
-                    if crate::shell::git_reload::document_is_excluded(
-                        project.as_deref(),
-                        &document.key,
-                        &excluded,
-                    ) {
-                        continue;
-                    }
-                    document.save_point = document.undo.save_point();
-                    document.save_cursor = document.undo.cursor();
-                    document.dirty = false;
-                    let panel = document.panel;
-                    ui.set_panel_dirty(panel, false);
-                    if let Some(paint) = document.paint.as_mut() {
-                        paint.mark_saved();
-                        paint_saved.push(index);
-                    }
-                }
-                for index in paint_saved {
-                    if let Some(paint) = self.documents[index].paint.as_ref() {
-                        crate::gfx_paint_doc::refresh_paint_marks(ui, paint);
-                    }
-                }
-                crate::quest_doc::mark_saved_except(self, &excluded);
-                // After the tabs are marked saved, so only work that was really left
-                // out counts as unsaved.
+                self.apply_save_snapshots(ui, &active.snapshots);
                 crate::recovery::after_save(self, ui);
                 status::set_message(ui, self.status, "Project saved");
                 self.log_output(ui, "Saved project".to_owned());
@@ -3160,7 +3823,7 @@ impl App {
                 self.schedule_validation(ui, None, true);
                 true
             }
-            Err(error) => {
+            Some(Err(error)) => {
                 let detail = match &error {
                     ProjectError::Save { path, message } => {
                         let project = self.open.as_ref().map(|open| open.project.as_ref());
@@ -3184,10 +3847,78 @@ impl App {
                 );
                 false
             }
+            None => false,
+        };
+        if !success {
+            self.pending_after_save = None;
+            self.pending_after_save_excluded.clear();
+            self.save_state.queued_after.clear();
         }
+        let again = std::mem::take(&mut self.save_state.again);
+        let queued_excluded = std::mem::take(&mut self.save_state.queued_excluded);
+        let queued_after = std::mem::take(&mut self.save_state.queued_after);
+        if again && success {
+            let mut actions = std::mem::take(&mut active.after);
+            for action in queued_after {
+                push_waiting_action(&mut actions, action);
+            }
+            let _ = self.start_save_now(ui, &queued_excluded, actions);
+        } else if success {
+            for action in active.after.drain(..) {
+                self.continue_after_save(ui, action, &active.excluded);
+            }
+        }
+        success
+    }
+
+    #[cfg(test)]
+    pub(crate) fn save_in_progress_for_test(&self) -> bool {
+        self.save_state.active.is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_async_save_for_test(
+        &mut self,
+        enabled: bool,
+        hold: Option<Arc<AtomicBool>>,
+        hold_after: Option<Arc<AtomicBool>>,
+    ) {
+        self.save_state.async_in_tests = enabled;
+        self.save_state.hold = hold;
+        self.save_state.hold_after = hold_after;
+    }
+
+    /// Queues an action to run after the active background save completes.
+    /// Returns false when no save is running so the caller runs at once.
+    pub(crate) fn defer_after_active_save(&mut self, action: PendingAfterSave) -> bool {
+        let Some(active) = self.save_state.active.as_mut() else {
+            return false;
+        };
+        push_waiting_action(&mut active.after, action);
+        true
+    }
+
+    /// While a background save is still flushing exactly the current state,
+    /// closing waits for it instead of prompting again or exiting early.
+    fn wait_for_active_save(&mut self, action: PendingAfterSave) -> bool {
+        let current_revision = self.open.as_ref().map(|open| open.project.revision());
+        let invalid = self.any_invalid_input();
+        let Some(active) = self.save_state.active.as_mut() else {
+            return false;
+        };
+        if Some(active.revision_at_start) != current_revision || invalid {
+            return false;
+        }
+        push_waiting_action(&mut active.after, action);
+        true
     }
 
     fn close_project_now(&mut self, ui: &mut Ui<Msg>) {
+        if let Some(active) = self.save_state.active.as_mut() {
+            push_waiting_action(&mut active.after, PendingAfterSave::CloseProject);
+            return;
+        }
+        self.cancel_typing_refresh(ui);
         self.open_generation = self.open_generation.wrapping_add(1);
         self.build_state.project_changed();
         crate::shell::status::clear_build_links(ui, self.status);
@@ -3432,6 +4163,7 @@ impl App {
     }
 
     fn open_document_mode(&mut self, key: DocKey, ui: &mut Ui<Msg>, preview: bool) {
+        self.flush_pending_typing_refresh(ui);
         if let DocKey::Map(map_key) = &key {
             let map_key = map_key.clone();
             self.open_map_at_with_view_mode(ui, &map_key, None, preview, None, None);
@@ -3733,6 +4465,7 @@ impl App {
     }
 
     fn activate_document(&mut self, ui: &mut Ui<Msg>, key: &DocKey) {
+        self.flush_pending_typing_refresh(ui);
         let Some(index) = self.documents.iter().position(|doc| &doc.key == key) else {
             self.open_document(key.clone(), ui);
             return;
@@ -5680,7 +6413,7 @@ impl App {
     ) -> bool {
         let result = self.apply_new_value_checked_with_prefix(ui, key, path, new, coalesce, prefix);
         match result {
-            Ok(()) => {
+            Ok(_) => {
                 self.refresh_fields_for_doc(ui, key);
                 true
             }
@@ -5702,7 +6435,7 @@ impl App {
         path: FieldPath,
         new: Value,
         coalesce: bool,
-    ) -> Result<(), String> {
+    ) -> Result<Vec<FieldPath>, String> {
         self.apply_new_value_checked_with_prefix(ui, key, path, new, coalesce, Vec::new())
     }
 
@@ -5714,7 +6447,7 @@ impl App {
         new: Value,
         coalesce: bool,
         prefix: Vec<Command>,
-    ) -> Result<(), String> {
+    ) -> Result<Vec<FieldPath>, String> {
         let Some(index) = self
             .documents
             .iter()
@@ -5732,9 +6465,10 @@ impl App {
         let old = edit::value_at_editor(&open.project, &target, &path)
             .map_err(|error| format!("Edit failed: {error}"))?;
         if old == new {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let mut commands = prefix;
+        let mut changed_paths = vec![path.clone()];
         let dependents = edit::polymorphic_dependent_changes(&open.project, &target, &path, &new);
         commands.push(Command::SetValue {
             target: target.clone(),
@@ -5752,17 +6486,19 @@ impl App {
             }
             commands.push(Command::SetValue {
                 target: target.clone(),
-                path: dependent_path,
+                path: dependent_path.clone(),
                 old: dependent_old,
                 new: dependent_new,
             });
+            changed_paths.push(dependent_path);
         }
         let command = if commands.len() == 1 {
             commands.pop().unwrap_or(Command::Composite(Vec::new()))
         } else {
             Command::Composite(commands)
         };
-        self.execute_command(ui, key, command, coalesce)
+        self.execute_command(ui, key, command, coalesce)?;
+        Ok(changed_paths)
     }
 
     /// Sets or clears a field's inline validation message, keeping any typed
@@ -5829,9 +6565,24 @@ impl App {
         coalesce: bool,
     ) -> bool {
         match self.apply_new_value_checked(ui, doc, path.clone(), new, coalesce) {
-            Ok(()) => {
+            Ok(mut changed_paths) => {
                 self.set_record_field_error(ui, doc, &path, None);
-                self.refresh_fields_for_doc(ui, doc);
+                if changed_paths.is_empty() {
+                    changed_paths.push(path);
+                }
+                let target = self
+                    .documents
+                    .iter()
+                    .find(|document| &document.key == doc)
+                    .and_then(|document| document.editor.as_ref())
+                    .map(|editor| editor.target.clone());
+                if let Some(target) = target {
+                    self.note_targeted_refresh(TargetedRefresh::RecordField {
+                        doc: doc.clone(),
+                        target,
+                        paths: changed_paths,
+                    });
+                }
                 true
             }
             Err(message) => {
@@ -7669,7 +8420,7 @@ impl App {
                                 Value::Int(rate),
                                 false,
                             ) {
-                                Ok(()) => {
+                                Ok(_) => {
                                     self.clear_grid_cell_error(&doc, &path, row, col);
                                     self.refresh_fields_for_doc(ui, &doc);
                                     self.refresh_grid_for_doc(ui, &doc, &path);
@@ -10489,6 +11240,10 @@ impl App {
     }
 
     fn exit_now(&mut self, ui: &mut Ui<Msg>) {
+        if let Some(active) = self.save_state.active.as_mut() {
+            push_waiting_action(&mut active.after, PendingAfterSave::Exit);
+            return;
+        }
         crate::recovery::end_session(self, ui);
         self.pending_app_close = None;
         // A normal exit while an automatic load is still running is not a crash.

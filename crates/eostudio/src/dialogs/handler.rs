@@ -39,6 +39,26 @@ impl App {
                 let result = result.clone();
                 self.handle_import_finished(ui, token, result);
             }
+            WorkMsg::ImportPromptResult(result) => {
+                let result = *result;
+                self.finish_import_prompt(ui, result);
+            }
+            WorkMsg::SaveFinished { token, report } => {
+                let token = *token;
+                let report = report.clone();
+                self.finish_save_job(ui, token, report);
+            }
+            #[cfg(test)]
+            WorkMsg::SetAsyncSaveForTest {
+                enabled,
+                hold,
+                hold_after,
+            } => {
+                let enabled = *enabled;
+                let hold = hold.clone();
+                let hold_after = hold_after.clone();
+                self.set_async_save_for_test(enabled, hold, hold_after);
+            }
             WorkMsg::SchemaUpdatePreset(_)
             | WorkMsg::SchemaUpdateToggle(_, _)
             | WorkMsg::SchemaUpdateCheckAll

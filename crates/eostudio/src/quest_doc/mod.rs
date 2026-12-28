@@ -1560,10 +1560,15 @@ fn after_source_changed(app: &mut App, ui: &mut Ui<Msg>, index: usize) {
             ui.set_panel_title(panel, title);
         }
     }
-    app.schedule_validation(ui, Some(RecordRef::new("quests".to_owned(), key)), false);
+    app.schedule_validation(
+        ui,
+        Some(RecordRef::new("quests".to_owned(), key.clone())),
+        false,
+    );
     app.refresh_commands(ui);
     app.refresh_window_menu(ui);
     app.sync_caption(ui);
+    app.note_quest_source_edit(key);
 }
 
 fn word_char(ch: char) -> bool {
@@ -1845,20 +1850,6 @@ pub(crate) fn reset_for_reload(
     quest.graph_stale = true;
     ui[quest.memo].set_text(text);
     quest.caret = 0;
-}
-
-/// Updates quest saved points except for quests whose files were kept dirty.
-pub fn mark_saved_except(app: &mut App, excluded: &std::collections::BTreeSet<String>) {
-    for document in &mut app.documents {
-        if let Some(quest) = document.quest.as_mut() {
-            let path = format!("quests/{}.{}", quest.key, quest.dialect.extension());
-            if excluded.contains(&path) {
-                continue;
-            }
-            quest.saved = quest.current.clone();
-            quest.saved_dialect = quest.dialect;
-        }
-    }
 }
 
 /// Resets every open quest document to the current project source and
@@ -2768,18 +2759,23 @@ fn update_quest_meta_field(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, title:
     };
     match built {
         Ok(command) => {
-            if let Err(error) = app.execute_project_command_coalesced(ui, command, true) {
+            if let Err(error) = app.apply_quest_meta_command(ui, &quest_key, command, true) {
                 status::set_message(ui, app.status, format!("Metadata edit failed: {error}"));
             } else if let Some(project) = app.open.as_ref().map(|open| open.project.clone()) {
                 let title = crate::tooltips::quest_display_name(&project, &quest_key);
                 if let Some(index) = doc_index(app, key) {
                     let panel = app.documents[index].panel;
                     ui.set_panel_title(panel, title);
+                    let revision = project.revision();
                     if let Some(quest) = app.documents[index].quest.as_mut() {
                         sync_header(ui, quest, &project);
+                        // A metadata title edit does not change the quest source,
+                        // so the quest environment and chips stay valid.
+                        quest.snapshot_revision = revision;
                     }
                 }
                 app.refresh_window_menu(ui);
+                app.note_quest_meta_edit(quest_key.clone());
             }
         }
         Err(error) => {
