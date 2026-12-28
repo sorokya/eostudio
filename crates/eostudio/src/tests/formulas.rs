@@ -892,3 +892,73 @@ fn r4_formula_context_scopes_variables_catalog_and_status_meaning() {
         "Maximum HP"
     );
 }
+
+#[test]
+fn r4_round2_formula_contexts_accept_original_and_eoserv_variables() {
+    use eostudio_core::formulas::{FormulaDiagnosticKind, FormulaField};
+    let hp = FormulaField::Named("hp".into());
+    let warnings = |field: &FormulaField, expr: &str| -> Vec<String> {
+        eostudio_core::formulas::check_expression_for(field, expr)
+            .into_iter()
+            .filter(|issue| issue.kind == FormulaDiagnosticKind::UnexpectedVariable)
+            .map(|issue| issue.message)
+            .collect()
+    };
+    assert!(
+        warnings(&hp, "base_hp + adj_str").is_empty(),
+        "hp receives adjusted stats from EOSERV"
+    );
+    assert_eq!(
+        warnings(&hp, "npc_armor"),
+        vec!["this formula does not receive npc_armor".to_owned()]
+    );
+    assert_eq!(
+        warnings(&hp, "base_hp + level + adj_con + equip_bonus_hp"),
+        Vec::<String>::new()
+    );
+
+    let defaults = eostudio_core::formulas::Formulas::defaults();
+    for (field, _) in defaults.items() {
+        let expr = defaults.get(&field).expect("default formula");
+        assert!(
+            warnings(&field, expr).is_empty(),
+            "{} default formula warns: {:?}",
+            field,
+            warnings(&field, expr)
+        );
+    }
+
+    let candidates = [
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../../etheos/data/formulas.ini"),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../etheos/data/formulas.ini"),
+    ];
+    let Some(path) = candidates.iter().find(|path| path.is_file()) else {
+        eprintln!("skipping etheos formulas.ini import check: file not found");
+        return;
+    };
+    let text = fs::read_to_string(path).expect("read etheos formulas.ini");
+    let (imported, _) = eostudio_core::eoserv_formulas::formulas_from_eoserv_ini(&text)
+        .expect("import formulas.ini");
+    for (field, _) in imported.items() {
+        let expr = imported.get(&field).expect("imported formula");
+        assert!(
+            warnings(&field, expr).is_empty(),
+            "imported {} formula warns: {:?} ({expr})",
+            field,
+            warnings(&field, expr)
+        );
+    }
+    let mut project = Project::from_preset("0.3.x", "Formula context test").expect("preset");
+    project.formulas = imported;
+    let refs = eostudio_core::index::RefIndex::build(&project);
+    let problems = eostudio_core::validate::validate(&project, &refs);
+    let context_warnings: Vec<&eostudio_core::validate::Problem> = problems
+        .iter()
+        .filter(|problem| problem.code == eostudio_core::validate::FORMULA_UNEXPECTED_VARIABLE)
+        .collect();
+    assert!(
+        context_warnings.is_empty(),
+        "imported formulas.ini produces no context warnings: {context_warnings:?}"
+    );
+}
