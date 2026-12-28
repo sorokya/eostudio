@@ -472,12 +472,12 @@ fn show_outfit_dialog(
             }),
     );
 
-    add_outfit_label(&mut form, "Colour:", y_colour);
+    add_outfit_label(&mut form, "Color:", y_colour);
     let colour_items: Vec<String> = (1..=10).map(|n| n.to_string()).collect();
     let colour = form.add(
         ComboBox::new()
             .style(ComboStyle::DropDownList)
-            .accessible_name("Colour")
+            .accessible_name("Color")
             .items(colour_items)
             .bounds(OUTFIT_CONTROL_X, y_colour, control_width, OUTFIT_ROW_HEIGHT)
             .on_change({

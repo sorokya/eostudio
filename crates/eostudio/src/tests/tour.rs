@@ -4712,9 +4712,17 @@ fn ux_audit_tour() {
                         .and_then(|palette| palette.help_title);
                     let palette_title =
                         palette_title.map(|label| h.ui()[label].caption().to_owned());
+                    let expected_title = h
+                        .app()
+                        .documents
+                        .iter()
+                        .find(|document| document.key == doc)
+                        .and_then(|document| document.map.as_ref())
+                        .and_then(|map| {
+                            crate::map_edit::entity_edit::mode_title(&map.edit, &schema)
+                        });
                     assert_eq!(
-                        palette_title.as_deref(),
-                        Some(layer_def.label.as_str()),
+                        palette_title, expected_title,
                         "{screen}: the palette shows the {label} form"
                     );
                     tour.shot(

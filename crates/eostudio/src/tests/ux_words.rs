@@ -145,6 +145,11 @@ fn scan_visible_text(h: &mut Harness<App>, context: &str, problems: &mut Vec<Str
                 "{context}: {widget} has a question-mark glyph: {text:?}"
             ));
         }
+        if text.contains("Colour") || text.contains("colour") {
+            problems.push(format!(
+                "{context}: {widget} uses British spelling: {text:?}"
+            ));
+        }
     };
     macro_rules! scan {
         ($ty:ty, $label:expr) => {{

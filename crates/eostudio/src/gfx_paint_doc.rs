@@ -2697,7 +2697,7 @@ pub fn build_gfx_paint_document(
     let current_swatch = ui.add(
         tool_strip,
         Canvas::new()
-            .accessible_name("Current Colour")
+            .accessible_name("Current Color")
             .bounds(12, 154, 36, 36),
     );
 
@@ -2842,7 +2842,7 @@ pub fn build_gfx_paint_document(
     }
     let colour_label = ui.add(
         side_panel,
-        Label::new("Colours")
+        Label::new("Colors")
             .show_accel_char(false)
             .bounds(8, 272, 212, 14),
     );
@@ -2852,7 +2852,7 @@ pub fn build_gfx_paint_document(
         side_panel,
         Canvas::new()
             .focusable(true)
-            .accessible_name("Colour Palette")
+            .accessible_name("Color Palette")
             .bounds(8, 286, 212, 54)
             .on_mouse(move |event| match event.kind {
                 MouseKind::Down(MouseButton::Left) => Some(Msg::Paint(PaintMsg::PaletteMouse {
@@ -2898,7 +2898,7 @@ pub fn build_gfx_paint_document(
         Edit::new("#ff0000")
             .max_length(7)
             .placeholder("#rrggbb")
-            .accessible_name("Hex Colour")
+            .accessible_name("Hex Color")
             .bounds(34, 344, 70, 21)
             .on_change({
                 let doc = doc_key.clone();
@@ -2912,9 +2912,9 @@ pub fn build_gfx_paint_document(
     );
     let more_button = ui.add(
         side_panel,
-        Button::new("More Colours\u{2026}")
-            .accessible_name("More Colours")
-            .hint("Choose any colour")
+        Button::new("More Colors\u{2026}")
+            .accessible_name("More Colors")
+            .hint("Choose any color")
             .bounds(108, 344, 112, 22)
             .on_click(Msg::Paint(PaintMsg::MoreColours {
                 doc: doc_key.clone(),
@@ -3290,7 +3290,7 @@ impl App {
                 status::set_message(
                     ui,
                     self.status,
-                    format!("Colour #{:02x}{:02x}{:02x}", color[0], color[1], color[2]),
+                    format!("Color #{:02x}{:02x}{:02x}", color[0], color[1], color[2]),
                 );
             }
             PaintMsg::PaletteMouse { doc, event } => {
@@ -3317,7 +3317,7 @@ impl App {
                     status::set_message(
                         ui,
                         self.status,
-                        format!("Colour #{:02x}{:02x}{:02x}", color[0], color[1], color[2]),
+                        format!("Color #{:02x}{:02x}{:02x}", color[0], color[1], color[2]),
                     );
                 }
             }

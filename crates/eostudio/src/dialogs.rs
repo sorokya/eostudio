@@ -1591,7 +1591,7 @@ pub fn gfx_frame_slot_name(file: &str, slot: usize, resource: u32) -> String {
             _ => format!("Frame {}", slot + 1),
         },
         Some(LibraryLayout::Sheets(SheetKind::Hair | SheetKind::Boots)) => {
-            format!("Colour {} frame {}", slot / 4 + 1, slot % 4 + 1)
+            format!("Color {} frame {}", slot / 4 + 1, slot % 4 + 1)
         }
         Some(LibraryLayout::Sheets(_)) => format!("Frame {}", slot + 1),
         _ => "Bitmap".to_owned(),
@@ -1668,19 +1668,19 @@ impl GfxPreparedImage {
         if self.alpha_pixels > 0 {
             if self.keyed {
                 out.push(format!(
-                    "Alpha/semi-transparent pixels: {} converted to the black colour key.",
+                    "Alpha/semi-transparent pixels: {} converted to the black color key.",
                     self.alpha_pixels
                 ));
             } else {
                 out.push(format!(
-                    "Alpha/semi-transparent pixels: {} found; this library has no colour key, so the alpha channel is discarded.",
+                    "Alpha/semi-transparent pixels: {} found; this library has no color key, so the alpha channel is discarded.",
                     self.alpha_pixels
                 ));
             }
         }
         if self.keyed && self.key_colour_pixels > 0 {
             out.push(format!(
-                "Key colour used as real colour: {} pure black pixel(s) will become transparent.",
+                "Key color used as real color: {} pure black pixel(s) will become transparent.",
                 self.key_colour_pixels
             ));
         }

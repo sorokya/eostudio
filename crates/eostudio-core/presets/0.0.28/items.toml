@@ -234,7 +234,7 @@ default = "Normal"
 label = "Special"
 group = "General"
 tab = "General"
-help = "Item rarity flag that colours the name and sets special rules: 0 normal, 1 rare, 2 legendary, 3 unique, 4 lore (cannot be dropped, traded or put in a chest), 5 cursed (cannot be unequipped until a cure-curse item is used). Values 1-3 only change the name colour."
+help = "Item rarity flag that colors the name and sets special rules: 0 normal, 1 rare, 2 legendary, 3 unique, 4 lore (cannot be dropped, traded or put in a chest), 5 cursed (cannot be unequipped until a cure-curse item is used). Values 1-3 only change the name color."
 order = 5
 
 # eo-verity server/src/game/Packets.cpp:2678-2714 (Heal), 8481-8853 (wearable bonuses);
@@ -584,8 +584,8 @@ role = "graphic:gfx024"
 help = "Effect number played on the character when the potion is used (0-239); larger values play nothing."
 [[fields.cases]]
 when = { field = "type", values = ["HairDye"] }
-label = "Hair colour"
-help = "Hair colour number applied when the dye is used (0-252)."
+label = "Hair color"
+help = "Hair color number applied when the dye is used (0-252)."
 [[fields.cases]]
 when = { field = "type", values = ["Key"] }
 label = "Key number"

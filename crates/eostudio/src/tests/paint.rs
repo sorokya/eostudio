@@ -235,7 +235,7 @@ fn r3_paint_opens_new_layout_without_composite_or_frame_layers() {
     );
     assert!(h.find::<Canvas<Msg>>("Paint Canvas").is_some());
     assert!(h.find::<Canvas<Msg>>("Layers of This Frame").is_some());
-    assert!(h.find::<Canvas<Msg>>("Colour Palette").is_some());
+    assert!(h.find::<Canvas<Msg>>("Color Palette").is_some());
     assert!(h.find::<Canvas<Msg>>("Frames").is_some());
     check_no_help_tooltip(&mut h, &key);
     // Opening from the graphics library still works.
@@ -1703,6 +1703,48 @@ fn r3_paint_layer_rename_duplicate_reorder_merge_and_delete() {
         1,
         "a frame always keeps one layer"
     );
+}
+
+#[test]
+fn r5_paint_canvas_is_centred() {
+    for (width, height, label) in [(1024, 768, "1024"), (1920, 1080, "1920")] {
+        let Some((mut h, _temp, _hooks, project)) =
+            open_review_project(&format!("r5-paint-centre-{label}"), width, height)
+        else {
+            eprintln!("skipping r5_paint_canvas_is_centred: test data is missing");
+            return;
+        };
+        let id = project.gfx_ids("gfx021").into_iter().next().unwrap_or(1);
+        let key = open_paint(&mut h, "gfx021", id);
+        let _ = h.render();
+        let paint = paint_doc(&h, &key);
+        let rect = h.widget_rect(paint.canvas).expect("canvas visible");
+        assert_eq!(
+            (rect.width, rect.height),
+            paint.canvas_size,
+            "{label}: the paint canvas layout uses its real widget size"
+        );
+        let frame = paint
+            .frames
+            .get(paint.current_frame)
+            .expect("current frame");
+        let (iw, ih) = (frame.rect.width, frame.rect.height);
+        let zoom = i32::try_from(paint.zoom).unwrap_or(1).max(1);
+        let top_left = paint.canvas_point_for_pixel(0, 0);
+        let bottom_right = paint.canvas_point_for_pixel(iw.saturating_sub(1), ih.saturating_sub(1));
+        let frame_cx2 = top_left.x + bottom_right.x;
+        let frame_cy2 = top_left.y + bottom_right.y;
+        let canvas_cx2 = rect.width;
+        let canvas_cy2 = rect.height;
+        assert!(
+            (frame_cx2 - canvas_cx2).abs() <= 2 && (frame_cy2 - canvas_cy2).abs() <= 2,
+            "{label}: the frame is centred in the paint canvas: frame centre ({}, {}), canvas centre ({}, {}) (zoom {zoom})",
+            frame_cx2 as f32 / 2.0,
+            frame_cy2 as f32 / 2.0,
+            canvas_cx2 as f32 / 2.0,
+            canvas_cy2 as f32 / 2.0,
+        );
+    }
 }
 
 #[test]

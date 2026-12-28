@@ -1545,7 +1545,7 @@ fn r6_outfit_dialog_is_real_controls_and_fully_keyboard_operable() {
         (gender, "Gender"),
         (skin, "Skin"),
         (hair, "Hair"),
-        (colour, "Colour"),
+        (colour, "Color"),
     ] {
         let accessible = h.accessible(combo).expect("combo accessible info");
         assert_eq!(accessible.role, bevel::Role::ComboBox, "{name} role");
@@ -1611,7 +1611,7 @@ fn r6_outfit_dialog_is_real_controls_and_fully_keyboard_operable() {
 
     h.press_key(InputKey::Tab, Modifiers::NONE);
     let _ = h.render();
-    assert!(h.has_focus(colour), "Tab reaches Colour");
+    assert!(h.has_focus(colour), "Tab reaches Color");
     choose_combo_with_keyboard(&mut h, colour, 1);
     assert_eq!(source.project_outfit().hair_color, 1);
     let scene = h.ui()[character_viewport].renderer().scene().clone();

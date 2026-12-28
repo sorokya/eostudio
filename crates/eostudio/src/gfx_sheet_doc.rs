@@ -928,7 +928,7 @@ pub fn build_gfx_sheet_document(
         ),
         (
             "Clear Frame",
-            "Clear the selected frame(s) to the client's transparent colour key",
+            "Clear the selected frame(s) to the client's transparent color key",
             358,
             26,
             94,

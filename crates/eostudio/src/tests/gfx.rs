@@ -2601,3 +2601,75 @@ fn r6_missing_library_warnings_stay_single_through_incremental_edits() {
         "a full check still shows one warning per absent library"
     );
 }
+
+#[test]
+fn r5_used_by_shows_several_rows_at_1024() {
+    let Some((mut h, _temp, _hooks, project)) = open_review_project("r5-used-by-rows", 1024, 768)
+    else {
+        eprintln!("skipping r5_used_by_shows_several_rows_at_1024: test data is missing");
+        return;
+    };
+    let file = ["gfx003", "gfx004", "gfx006", "gfx007"]
+        .into_iter()
+        .find(|file| !project.gfx_ids(file).is_empty())
+        .expect("a map graphics library");
+    let doc = DocKey::Gfx(file.to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    let row = {
+        let gfx = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.gfx.as_ref())
+            .expect("graphics document");
+        gfx.entries
+            .iter()
+            .enumerate()
+            .find_map(|(index, _entry)| {
+                let usages = gfx.usage.get(index).map_or(0, Vec::len);
+                (usages >= 4).then(|| {
+                    gfx.visible
+                        .iter()
+                        .position(|visible| *visible == index)
+                        .unwrap_or(index)
+                })
+            })
+            .expect("an entry used by several records or maps")
+    };
+    h.send(Msg::Gfx(GfxMsg::DocSelect {
+        doc: doc.clone(),
+        row,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    let gfx = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.gfx.as_ref())
+        .expect("graphics document");
+    let scroll = gfx.used_by_scroll;
+    let panel = gfx.used_by;
+    let links = gfx.usage_links.clone();
+    let preview = gfx.preview;
+    let scroll_rect = h.widget_rect(scroll).expect("Used by list visible");
+    let panel_rect = h.widget_rect(panel).expect("Used by panel visible");
+    let preview_rect = h.widget_rect(preview).expect("preview visible");
+    assert!(
+        links.len() >= 4,
+        "the selected entry is used by several records: {}",
+        links.len()
+    );
+    assert!(
+        scroll_rect.height >= 3 * 20,
+        "Used By shows several rows at 1024: scroll {scroll_rect:?} in panel {panel_rect:?}"
+    );
+    assert!(
+        panel_rect.y >= preview_rect.bottom(),
+        "Used By sits below the preview without overlap: preview {preview_rect:?}, panel {panel_rect:?}"
+    );
+}

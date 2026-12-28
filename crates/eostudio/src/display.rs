@@ -1934,7 +1934,7 @@ fn enum_attr_label(attr: &str) -> String {
         "gender_field" => "Gender field",
         "previews" => "Previews",
         "icon" => "Icon",
-        "color" => "Colour",
+        "color" => "Color",
         "glyph" => "Glyph",
         "label" => "Label",
         "cursor" => "Cursor",

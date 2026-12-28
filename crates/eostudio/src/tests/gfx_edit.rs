@@ -522,7 +522,7 @@ fn m6_b_replace_warnings_alpha_key_depth_and_undo() {
         assert!(
             warnings
                 .iter()
-                .any(|w| w.contains("Key colour used as real colour"))
+                .any(|w| w.contains("Key color used as real color"))
         );
         let info = h.ui()[info].caption().to_owned();
         assert!(
