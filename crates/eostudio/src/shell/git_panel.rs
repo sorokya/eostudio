@@ -2231,8 +2231,6 @@ fn finish_confirm(
     }
     if result == bevel::ModalResult::Cancel {
         app.cancel_remaining_after_save_actions();
-    } else {
-        app.run_pending_after_save_actions(ui);
     }
 }
 

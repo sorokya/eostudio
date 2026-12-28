@@ -968,6 +968,7 @@ impl Application for App {
         }
         self.capture_active_map_edit(ui);
         crate::recovery::on_app_update(self, ui);
+        self.run_pending_after_save_actions(ui);
     }
 }
 
@@ -1816,7 +1817,7 @@ impl App {
                     },
                 );
             }
-            _ => {}
+            _ => self.cancel_remaining_after_save_actions(),
         }
     }
 
@@ -1842,7 +1843,7 @@ impl App {
                 self.revert_document(ui, &key);
                 self.close_document_now(ui, &key);
             }
-            _ => {}
+            _ => self.cancel_remaining_after_save_actions(),
         }
     }
 
@@ -1954,6 +1955,7 @@ impl App {
     }
 
     fn request_close_project(&mut self, ui: &mut Ui<Msg>) {
+        self.cancel_remaining_after_save_actions();
         self.request_close_project_excluding(ui, &BTreeSet::new());
     }
 
@@ -1980,6 +1982,7 @@ impl App {
     }
 
     fn request_exit(&mut self, ui: &mut Ui<Msg>) {
+        self.cancel_remaining_after_save_actions();
         self.request_exit_excluding(ui, &BTreeSet::new());
     }
 
@@ -2021,7 +2024,6 @@ impl App {
                 } else {
                     self.save_project_excluding_after(ui, &excluded, after);
                 }
-                self.run_pending_after_save_actions(ui);
             }
             ModalResult::No => {
                 let after = match action {
@@ -2029,7 +2031,6 @@ impl App {
                     PendingAppClose::Exit => PendingAfterSave::Exit { discard: true },
                 };
                 self.run_after_save(ui, after);
-                self.run_pending_after_save_actions(ui);
             }
             _ => self.cancel_remaining_after_save_actions(),
         }
@@ -2778,6 +2779,7 @@ impl App {
     /// Opens or creates another project, asking Save / Don't Save / Cancel first when the
     /// current project has unsaved edits (matching Close Project and Exit).
     pub(crate) fn request_project_switch(&mut self, ui: &mut Ui<Msg>, target: PendingSwitch) {
+        self.cancel_remaining_after_save_actions();
         self.request_project_switch_excluding(ui, target, &BTreeSet::new());
     }
 
@@ -2822,12 +2824,8 @@ impl App {
                 } else {
                     self.save_project_excluding_after(ui, &excluded, after);
                 }
-                self.run_pending_after_save_actions(ui);
             }
-            ModalResult::No => {
-                self.complete_project_switch(ui, target);
-                self.run_pending_after_save_actions(ui);
-            }
+            ModalResult::No => self.complete_project_switch(ui, target),
             _ => self.cancel_remaining_after_save_actions(),
         }
     }
@@ -2867,12 +2865,8 @@ impl App {
                 } else {
                     self.save_project_excluding_after(ui, &excluded, after);
                 }
-                self.run_pending_after_save_actions(ui);
             }
-            ModalResult::No => {
-                self.launch_import_request(ui, *request);
-                self.run_pending_after_save_actions(ui);
-            }
+            ModalResult::No => self.launch_import_request(ui, *request),
             _ => self.cancel_remaining_after_save_actions(),
         }
     }
@@ -3134,7 +3128,6 @@ impl App {
             self.notify_lock_repaired(ui);
         }
         crate::recovery::project_opened(self, ui, Path::new(&path));
-        self.run_pending_after_save_actions(ui);
     }
 
     fn report_open_error(
@@ -3249,13 +3242,12 @@ impl App {
 
     fn start_after_save_actions(
         &mut self,
-        ui: &mut Ui<Msg>,
+        _ui: &mut Ui<Msg>,
         actions: Vec<PendingAfterSave>,
         excluded: &BTreeSet<String>,
     ) {
         self.pending_after_save_remaining = actions;
         self.pending_after_save_remaining_excluded = excluded.clone();
-        self.run_pending_after_save_actions(ui);
     }
 
     /// Runs waiting post-save actions one at a time, stopping when one opens a
@@ -3649,6 +3641,11 @@ impl App {
     #[cfg(test)]
     pub(crate) fn save_in_progress_for_test(&self) -> bool {
         self.save_state.active.is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_pending_after_save_actions_for_test(&self) -> bool {
+        !self.pending_after_save_remaining.is_empty()
     }
 
     #[cfg(test)]
