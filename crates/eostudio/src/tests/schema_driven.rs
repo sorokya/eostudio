@@ -942,7 +942,9 @@ fn m48_b2_type_aware_fields_group_help_and_equipment_gender() {
             let tab = editor
                 .tab_layouts
                 .iter()
-                .find(|tab| tab.caption == caption)
+                .find(|tab| {
+                    tab.caption == caption || tab.caption.starts_with(&format!("{caption} ("))
+                })
                 .unwrap_or_else(|| panic!("{caption} tab"));
             assert!(!tab.enabled.get(), "{caption} tab disabled for Quest NPC");
             let sheet = tab.sheet.expect("tab sheet");

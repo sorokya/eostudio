@@ -3602,7 +3602,11 @@ fn build_list_cell(
     }
 
     let noun = field_label(field).to_lowercase();
-    let empty_text = format!("No {noun} yet. Add a row, or paste rows from a spreadsheet.");
+    let empty_text = if help.is_empty() {
+        format!("No {noun} yet. Add a row, or paste rows from a spreadsheet.")
+    } else {
+        format!("{help}\nNo {noun} yet. Add a row, or paste rows from a spreadsheet.")
+    };
     let empty_label = Some(
         ui.add(
             group,
