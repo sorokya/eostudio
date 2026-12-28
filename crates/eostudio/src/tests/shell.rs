@@ -2837,6 +2837,196 @@ fn r5_other_waiting_actions_are_dropped_after_project_replacement() {
     );
 }
 
+type R5SwitchExitFixture = (
+    Harness<App>,
+    TempDir,
+    TestHooks,
+    PathBuf,
+    std::sync::Arc<std::sync::atomic::AtomicBool>,
+);
+
+fn r5_start_switch_save_exit_then_edit(label: &str) -> Option<R5SwitchExitFixture> {
+    use crate::dialogs::messages::WorkMsg;
+    let temp = TempDir::new(label);
+    let config = temp.path.join("config");
+    let project_a = temp.path.join("project-a");
+    let project_b = temp.path.join("project-b");
+    fs::create_dir_all(&config).expect("config dir");
+    r5_write_small_project(&project_a, "Project A", "item_a");
+    r5_write_small_project(&project_b, "Project B", "item_b");
+    let hooks = TestHooks::set(Some(config), Some(project_a.clone()));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "Project A load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+    let item_a = Key::new("item_a").unwrap();
+    let doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: item_a,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let edit = |h: &mut Harness<App>, value: &str| {
+        h.send(Msg::Editor(EditorMsg::Str {
+            doc: doc.clone(),
+            path: FieldPath::new("name"),
+            value: value.to_owned(),
+            coalesce: false,
+        }));
+        let _ = h.render();
+    };
+    edit(&mut h, "Saved First");
+    let hold = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    h.send(Msg::Work(WorkMsg::SetAsyncSaveForTest {
+        enabled: true,
+        hold: Some(hold.clone()),
+        hold_after: None,
+    }));
+    let _ = h.render();
+    // Switch Project asks Save; save starts held with the Switch action waiting.
+    h.send(Msg::Menu(MenuMsg::OpenRecent(project_b.clone())));
+    let _ = h.render();
+    let save = r5_visible_button(&mut h, "Save").expect("switch prompt Save");
+    h.click_widget(save);
+    let _ = h.render();
+    assert!(h.app().save_in_progress_for_test());
+    // Exit while the save still matches the model: queued behind Switch.
+    h.send(Msg::Menu(MenuMsg::Exit));
+    let _ = h.render();
+    assert!(
+        r5_visible_button(&mut h, "Save").is_none(),
+        "Exit waits for the active save without asking"
+    );
+    edit(&mut h, "Edited During Save");
+    Some((h, temp, hooks, project_b, hold))
+}
+
+fn r5_visible_dialog_headings(h: &mut Harness<App>) -> Vec<String> {
+    let labels: Vec<Handle<Label>> = h.widgets::<Label>();
+    let mut headings = Vec::new();
+    for label in labels {
+        if h.widget_rect(label).is_some() {
+            let caption = h.ui()[label].caption().to_owned();
+            if caption.starts_with("Save changes before") {
+                headings.push(caption);
+            }
+        }
+    }
+    headings
+}
+
+#[test]
+fn r5_waiting_switch_and_exit_show_one_question_and_cancel_drops_the_rest() {
+    let Some((mut h, _temp, _hooks, project_b, hold)) =
+        r5_start_switch_save_exit_then_edit("r5-switch-exit-cancel")
+    else {
+        eprintln!(
+            "skipping r5_waiting_switch_and_exit_show_one_question_and_cancel_drops_the_rest: test data missing"
+        );
+        return;
+    };
+    let main_form = h.app().form;
+    let project_a = project_root(&h);
+    hold.store(false, std::sync::atomic::Ordering::SeqCst);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let headings = r5_visible_dialog_headings(&mut h);
+        if !headings.is_empty() || Instant::now() >= deadline {
+            break;
+        }
+        let _ = h.wait_for_message(Duration::from_millis(20));
+        let _ = h.render();
+    }
+    let headings = r5_visible_dialog_headings(&mut h);
+    assert_eq!(
+        headings,
+        vec!["Save changes before opening another project?".to_owned()],
+        "only the first waiting action's question is shown: {headings:?}"
+    );
+    let cancel = r5_visible_button(&mut h, "Cancel").expect("switch prompt Cancel");
+    h.click_widget(cancel);
+    let _ = h.render();
+    assert!(
+        r5_visible_dialog_headings(&mut h).is_empty(),
+        "Cancel drops the waiting Exit instead of showing a second question"
+    );
+    assert!(
+        h.app()
+            .open
+            .as_ref()
+            .is_some_and(|open| open.path == project_a),
+        "Cancel keeps the original project open"
+    );
+    assert!(
+        r5_visible_button(&mut h, "Save").is_none(),
+        "no stale prompt remains after Cancel"
+    );
+    // The dropped Exit did not fire; asking to Exit now shows one normal prompt.
+    h.send(Msg::Menu(MenuMsg::Exit));
+    let _ = h.render();
+    assert!(
+        r5_visible_dialog_headings(&mut h)
+            .iter()
+            .any(|heading| heading.contains("exiting EO Studio")),
+        "a fresh Exit still asks about the unsaved edit"
+    );
+    let cancel = r5_visible_button(&mut h, "Cancel").expect("Exit prompt Cancel");
+    h.click_widget(cancel);
+    let _ = h.render();
+    let _ = project_b;
+    assert!(h.form_state(main_form).is_some());
+}
+
+#[test]
+fn r5_waiting_switch_and_exit_run_in_order_after_answers() {
+    let Some((mut h, _temp, _hooks, project_b, hold)) =
+        r5_start_switch_save_exit_then_edit("r5-switch-exit-after-answer")
+    else {
+        eprintln!(
+            "skipping r5_waiting_switch_and_exit_run_in_order_after_answers: test data missing"
+        );
+        return;
+    };
+    let main_form = h.app().form;
+    hold.store(false, std::sync::atomic::Ordering::SeqCst);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let headings = r5_visible_dialog_headings(&mut h);
+        if !headings.is_empty() || Instant::now() >= deadline {
+            break;
+        }
+        let _ = h.wait_for_message(Duration::from_millis(20));
+        let _ = h.render();
+    }
+    let headings = r5_visible_dialog_headings(&mut h);
+    assert_eq!(
+        headings,
+        vec!["Save changes before opening another project?".to_owned()],
+        "the Switch question appears first, without the Exit question: {headings:?}"
+    );
+    let dont = r5_visible_button(&mut h, "Don't Save").expect("switch prompt Don't Save");
+    h.click_widget(dont);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while h.form_state(main_form).is_some() && Instant::now() < deadline {
+        let _ = h.wait_for_message(Duration::from_millis(20));
+        let _ = h.render();
+    }
+    assert_eq!(
+        h.form_state(main_form),
+        None,
+        "after Don't Save switches, the waiting Exit runs and closes the app"
+    );
+    assert!(
+        h.app()
+            .open
+            .as_ref()
+            .is_some_and(|open| open.path == project_b),
+        "the Switch action completed before the Exit action"
+    );
+}
+
 #[test]
 fn r5_two_waiting_close_actions_are_kept_in_order() {
     use crate::dialogs::messages::WorkMsg;
