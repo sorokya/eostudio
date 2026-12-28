@@ -16,6 +16,7 @@ pub(crate) mod refs;
 pub(crate) mod side;
 pub(crate) mod translate;
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use bevel::{
@@ -857,6 +858,7 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
     let menu_doc = doc_key.clone();
     let menu_chips = chip_meta.clone();
     let menu_issues = issue_meta.clone();
+    let menu_analysis = analysis_meta.clone();
     let mut body = Memo::new(text.clone())
         .accessible_name("Quest source")
         .word_wrap(false)
@@ -929,8 +931,9 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
             let env = snapshot.env()?;
             env.record_card(chip.kind, &chip.key)
         })
+        .context_menu_edit_commands(false)
         .context_menu_items(move |info, _point| {
-            context_menu_items_for(&menu_doc, info, &menu_chips, &menu_issues)
+            context_menu_items_for(&menu_doc, info, &menu_chips, &menu_issues, &menu_analysis)
         })
         .on_completion({
             let doc = doc_key.clone();
@@ -1403,13 +1406,71 @@ fn restore_snapshot(ui: &mut Ui<Msg>, quest: &mut QuestDoc, snapshot: &QuestSnap
     quest.last_edit = None;
 }
 
+fn menu_access_letter(caption: &str) -> Option<char> {
+    let mut chars = caption.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '&' {
+            let next = chars.next()?;
+            if next != '&' {
+                return Some(next.to_ascii_lowercase());
+            }
+        }
+    }
+    None
+}
+
+fn unique_access_caption(text: &str, used: &mut BTreeSet<char>) -> String {
+    let escaped = text.replace('&', "&&");
+    for (index, ch) in escaped.char_indices() {
+        if !ch.is_alphanumeric() {
+            continue;
+        }
+        let lower = ch.to_ascii_lowercase();
+        if used.insert(lower) {
+            let mut out = String::with_capacity(escaped.len() + 1);
+            out.push_str(&escaped[..index]);
+            out.push('&');
+            out.push(ch);
+            out.push_str(&escaped[index + ch.len_utf8()..]);
+            return out;
+        }
+    }
+    escaped
+}
+
 fn context_menu_items_for(
     doc: &DocKey,
     info: bevel::MemoMenuInfo,
     chips: &Arc<Mutex<Vec<highlight::ChipRef>>>,
     issues: &Arc<Mutex<Vec<issues::QuestIssue>>>,
+    analysis: &Arc<Mutex<Arc<Analysis>>>,
 ) -> Vec<bevel::MenuItem<Msg>> {
     use bevel::MenuItem;
+    let edit_commands = [
+        (
+            crate::shell::commands::CommandId::Cut,
+            info.has_selection && !info.read_only,
+        ),
+        (crate::shell::commands::CommandId::Copy, info.has_selection),
+        (
+            crate::shell::commands::CommandId::Paste,
+            info.clipboard_has_text && !info.read_only,
+        ),
+        (
+            crate::shell::commands::CommandId::Delete,
+            info.has_selection && !info.read_only,
+        ),
+        (
+            crate::shell::commands::CommandId::SelectAll,
+            !info.empty && !info.all_selected,
+        ),
+    ];
+    let mut used = BTreeSet::new();
+    for (id, _) in &edit_commands {
+        if let Some(letter) = menu_access_letter(&crate::shell::commands::spec_for(*id).caption) {
+            used.insert(letter);
+        }
+    }
     let mut items: Vec<MenuItem<Msg>> = Vec::new();
     if let Some(index) = info.chip
         && let Some(chip) = chips
@@ -1418,48 +1479,65 @@ fn context_menu_items_for(
             .get(index)
             .cloned()
     {
-        let name = chip.display.clone();
-        items.push(
-            MenuItem::new(format!("&Open {name}"))
-                .shortcut(bevel::Shortcut::key(bevel::Key::F(12)))
-                .on_click(Msg::Quest(QuestMsg::OpenReference {
-                    doc: doc.clone(),
-                    kind: chip.kind,
-                    key: chip.key.clone(),
-                })),
-        );
-        items.push(
-            MenuItem::new("C&hange\u{2026}")
-                .shortcut(bevel::Shortcut::new(
-                    bevel::Key::Enter,
-                    bevel::Modifiers::CTRL,
-                ))
-                .on_click(Msg::Quest(QuestMsg::ChangeReference {
-                    doc: doc.clone(),
-                    span_start: chip.span.start,
-                    span_end: chip.span.end,
-                    kind: chip.kind,
-                    param: chip.param,
-                })),
-        );
-        items.push(
-            MenuItem::new(format!("Find &All Uses of {name} in This Quest")).on_click(Msg::Quest(
-                QuestMsg::FindUses {
-                    doc: doc.clone(),
-                    kind: chip.kind,
-                    key: chip.key.clone(),
-                },
-            )),
-        );
-        items.push(
-            MenuItem::new(format!("Show {name} in Project &Tree")).on_click(Msg::Quest(
-                QuestMsg::ShowInProjectTree {
-                    doc: doc.clone(),
-                    kind: chip.kind,
-                    key: chip.key.clone(),
-                },
-            )),
-        );
+        let name = chip.display.replace('&', "&&");
+        let open = MenuItem::new(format!("&Open '{name}'"))
+            .shortcut(bevel::Shortcut::key(bevel::Key::F(12)))
+            .on_click(Msg::Quest(QuestMsg::OpenReference {
+                doc: doc.clone(),
+                kind: chip.kind,
+                key: chip.key.clone(),
+            }));
+        used.insert('o');
+        items.push(open);
+        let change = MenuItem::new("C&hange\u{2026}")
+            .shortcut(bevel::Shortcut::new(
+                bevel::Key::Enter,
+                bevel::Modifiers::CTRL,
+            ))
+            .on_click(Msg::Quest(QuestMsg::ChangeReference {
+                doc: doc.clone(),
+                span_start: chip.span.start,
+                span_end: chip.span.end,
+                kind: chip.kind,
+                param: chip.param,
+            }));
+        used.insert('h');
+        items.push(change);
+        let find = MenuItem::new("Find &References").on_click(Msg::Quest(QuestMsg::FindUses {
+            doc: doc.clone(),
+            kind: chip.kind,
+            key: chip.key.clone(),
+        }));
+        used.insert('r');
+        items.push(find);
+    } else if let Some(occurrence) = {
+        let guard = analysis.lock().unwrap_or_else(|error| error.into_inner());
+        state_at(&guard.parsed, info.byte_index).filter(|occurrence| {
+            guard
+                .ast()
+                .state(guard.dialect(), &occurrence.state)
+                .is_some()
+        })
+    } {
+        let name = occurrence.state.replace('&', "&&");
+        let goto = MenuItem::new(format!("&Go to State '{name}'"))
+            .shortcut(bevel::Shortcut::key(bevel::Key::F(12)))
+            .on_click(Msg::Quest(QuestMsg::GotoState { doc: doc.clone() }));
+        used.insert('g');
+        items.push(goto);
+        let find = MenuItem::new("Find &References")
+            .shortcut(bevel::Shortcut::new(
+                bevel::Key::F(12),
+                bevel::Modifiers::SHIFT,
+            ))
+            .on_click(Msg::Quest(QuestMsg::FindReferences { doc: doc.clone() }));
+        used.insert('r');
+        items.push(find);
+        let rename = MenuItem::new("Rename &State\u{2026}")
+            .shortcut(bevel::Shortcut::key(bevel::Key::F(2)))
+            .on_click(Msg::Quest(QuestMsg::RenameState { doc: doc.clone() }));
+        used.insert('s');
+        items.push(rename);
     }
     let fixes: Vec<issues::QuestFix> = {
         let guard = issues.lock().unwrap_or_else(|error| error.into_inner());
@@ -1474,9 +1552,10 @@ fn context_menu_items_for(
             items.push(MenuItem::separator());
         }
         for fix in fixes {
+            let caption = unique_access_caption(&fix.title, &mut used);
             if let Some(choose) = fix.choose {
                 items.push(
-                    MenuItem::new(fix.title).on_click(Msg::Quest(QuestMsg::ChooseAt {
+                    MenuItem::new(caption).on_click(Msg::Quest(QuestMsg::ChooseAt {
                         doc: doc.clone(),
                         span_start: choose.span_start,
                         span_end: choose.span_end,
@@ -1485,7 +1564,7 @@ fn context_menu_items_for(
                 );
             } else if !fix.edits.is_empty() {
                 items.push(
-                    MenuItem::new(fix.title).on_click(Msg::Quest(QuestMsg::RunQuickFix {
+                    MenuItem::new(caption).on_click(Msg::Quest(QuestMsg::RunQuickFix {
                         doc: doc.clone(),
                         edits: fix.edits,
                     })),
@@ -1496,10 +1575,11 @@ fn context_menu_items_for(
     if !items.is_empty() {
         items.push(MenuItem::separator());
     }
-    items.push(
-        MenuItem::new("&Insert Reference\u{2026}")
-            .on_click(Msg::Quest(QuestMsg::InsertReference { doc: doc.clone() })),
-    );
+    for (id, enabled) in edit_commands {
+        let mut spec = crate::shell::commands::spec_for(id);
+        spec.enabled = enabled;
+        items.push(spec.menu_item());
+    }
     items
 }
 

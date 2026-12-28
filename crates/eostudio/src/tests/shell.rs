@@ -6917,6 +6917,8 @@ fn r5_help_lists_every_quest_editor_key_and_fits_the_dialog() {
         .find(|text| text.contains("Shift+F12") && text.contains("F2"))
         .unwrap_or_else(|| panic!("quest editor help body: {labels:?}"));
     for key in [
+        "Ctrl+click",
+        "right-click",
         "Ctrl+Space",
         "F12",
         "Shift+F12",

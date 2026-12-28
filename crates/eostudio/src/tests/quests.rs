@@ -3031,12 +3031,9 @@ fn r3_quest_references_are_live_in_text() {
         .map(|(caption, _)| caption.replace('&', ""))
         .collect();
     for expected in [
-        format!("Open {item_name}"),
+        format!("Open '{item_name}'"),
         "Change…".to_owned(),
-        format!("Find All Uses of {item_name} in This Quest"),
-        format!("Show {item_name} in Project Tree"),
-        "Insert Reference…".to_owned(),
-        "Undo".to_owned(),
+        "Find References".to_owned(),
         "Cut".to_owned(),
         "Copy".to_owned(),
         "Paste".to_owned(),
@@ -3061,7 +3058,7 @@ fn r3_quest_references_are_live_in_text() {
             .and_then(|(_, shortcut)| shortcut.clone())
     };
     assert_eq!(
-        shortcut_for(&format!("Open {item_name}")).as_deref(),
+        shortcut_for(&format!("Open '{item_name}'")).as_deref(),
         Some(bevel::Shortcut::key(InputKey::F(12)).to_string().as_str()),
         "Open shows F12"
     );
@@ -5174,6 +5171,421 @@ state begin\n{\n\tdesc \"Start\"\n\trule InputNpc(1) goto finish\n\taction SetSt
         doc: doc.clone(),
         result: ModalResult::Cancel,
     }));
+    let _ = h.render();
+}
+
+fn choose_open_menu_item(h: &mut Harness<App>, needle: &str) {
+    let items = h.menu_items();
+    let index = items
+        .iter()
+        .position(|(caption, enabled)| *enabled && caption.replace('&', "").contains(needle))
+        .unwrap_or_else(|| panic!("menu item {needle} in {items:?}"));
+    for _ in 0..=index {
+        h.press_key(InputKey::Down, Modifiers::NONE);
+    }
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    let _ = h.render();
+}
+
+#[test]
+fn r7_quest_text_context_menu_caret_commands_and_quick_fixes() {
+    let Some((mut h, _temp, _hooks, _project, (source, key, item_key, item_name))) =
+        load_fixture_sized("r7-quest-menu", 1024, 768, |project| {
+            let item = first_key(project, "items");
+            let source = format!(
+                "main\n{{\n\tquestname \"Menu\"\n\tversion 2\n}}\n\n\
+state begin\n{{\n\tdesc \"Start\"\n\taction GiveItem(@item:{}, 1)\n\trule InputNpc(1) goto finish\n\taction SetState(\"finish\")\n\trule InputNpc(2) goto missing_state\n\taction End()\n}}\n\n\
+state finish\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n",
+                item.as_str()
+            );
+            let key = Key::new("r7_menu").expect("valid quest key");
+            project.insert_quest(
+                key.clone(),
+                QuestSource {
+                    dialect: QuestDialect::EoPlus,
+                    text: source.clone(),
+                },
+            );
+            let item_name = crate::display::record_name(project, "items", &item);
+            (source, key, item, item_name)
+        })
+    else {
+        eprintln!(
+            "skipping r7_quest_text_context_menu_caret_commands_and_quick_fixes: test data is missing"
+        );
+        return;
+    };
+    let doc = open_quest(&mut h, &key);
+    let memo = quest_memo(&h, &doc);
+    wait_for_thumbs(&mut h);
+    let _ = h.render();
+    let _ = h.render();
+    h.focus_widget(memo);
+    h.ui()[memo].set_caret(0);
+    h.ui().set_clipboard_text("");
+    let _ = h.render();
+
+    let state_point = text_point_at(&mut h, memo, &source, "finish");
+    let state_byte = source.find("goto finish").unwrap() + "goto ".len();
+    let state_char = source[..state_byte].chars().count();
+    h.right_click(state_point);
+    let _ = h.render();
+    assert!(
+        (state_char..state_char + "finish".len()).contains(&h.ui()[memo].caret()),
+        "right-click puts the caret on the state name: {} vs {state_char}",
+        h.ui()[memo].caret()
+    );
+    let raw = h.menu_items_with_shortcuts();
+    let captions: Vec<String> = raw
+        .iter()
+        .map(|(caption, _)| caption.replace('&', ""))
+        .collect();
+    assert_eq!(
+        &captions[..3],
+        &[
+            "Go to State 'finish'".to_owned(),
+            "Find References".to_owned(),
+            "Rename State\u{2026}".to_owned(),
+        ],
+        "state menu starts with the state commands: {captions:?}"
+    );
+    for expected in ["Cut", "Copy", "Paste", "Delete", "Select All"] {
+        assert!(
+            captions.iter().any(|caption| caption == expected),
+            "state menu has {expected}: {captions:?}"
+        );
+    }
+    for forbidden in ["Find All Uses", "Show in Project Tree", "Insert Reference"] {
+        assert!(
+            !captions.iter().any(|caption| caption.contains(forbidden)),
+            "state menu has no unrelated {forbidden}: {captions:?}"
+        );
+    }
+    let mut access = BTreeSet::new();
+    for (caption, _) in &raw {
+        let mut chars = caption.chars();
+        let mut key_char = None;
+        while let Some(ch) = chars.next() {
+            if ch == '&' {
+                if let Some(next) = chars.next() {
+                    if next != '&' {
+                        key_char = Some(next.to_ascii_lowercase());
+                    }
+                }
+            }
+        }
+        let key_char =
+            key_char.unwrap_or_else(|| panic!("menu item {caption:?} has an access key"));
+        assert!(
+            access.insert(key_char),
+            "access keys are unique, duplicate {key_char:?} in {captions:?}"
+        );
+    }
+    let shortcut_for = |caption: &str| {
+        raw.iter()
+            .find(|(text, _)| text.replace('&', "") == caption)
+            .and_then(|(_, shortcut)| shortcut.clone())
+    };
+    assert_eq!(
+        shortcut_for("Go to State 'finish'").as_deref(),
+        Some(bevel::Shortcut::key(InputKey::F(12)).to_string().as_str()),
+        "Go to State shows F12"
+    );
+    assert_eq!(
+        shortcut_for("Find References").as_deref(),
+        Some(
+            bevel::Shortcut::new(InputKey::F(12), Modifiers::SHIFT)
+                .to_string()
+                .as_str()
+        ),
+        "Find References shows Shift+F12"
+    );
+    assert_eq!(
+        shortcut_for("Rename State\u{2026}").as_deref(),
+        Some(bevel::Shortcut::key(InputKey::F(2)).to_string().as_str()),
+        "Rename State shows F2"
+    );
+    for edit in ["Cut", "Copy", "Paste", "Delete", "Select All"] {
+        assert!(
+            shortcut_for(edit).is_some(),
+            "{edit} shows its shortcut: {:?}",
+            shortcut_for(edit)
+        );
+    }
+    let enabled = |caption: &str| {
+        h.menu_items()
+            .into_iter()
+            .find(|(text, _)| text.replace('&', "") == caption)
+            .map(|(_, enabled)| enabled)
+            .unwrap_or_else(|| panic!("menu item {caption}"))
+    };
+    assert!(!enabled("Cut") && !enabled("Copy") && !enabled("Delete"));
+    assert!(!enabled("Paste"), "empty clipboard grays Paste");
+    assert!(enabled("Select All"));
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+
+    // Choosing Go to State uses the same command as F12.
+    h.right_click(state_point);
+    let _ = h.render();
+    choose_open_menu_item(&mut h, "Go to State 'finish'");
+    let definition_byte = source.find("state finish").expect("finish definition") + "state ".len();
+    let definition_start = source[..definition_byte].chars().count();
+    assert_eq!(
+        h.ui()[memo].selection(),
+        (definition_start, definition_start + "finish".len())
+    );
+
+    // A selection under the pointer stays; outside it the click puts the caret there.
+    let sel_start = source[..state_byte].chars().count();
+    let sel_end = sel_start + "finish".len();
+    h.ui()[memo].select(sel_start, sel_end);
+    h.right_click(state_point);
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[memo].selection(),
+        (sel_start, sel_end),
+        "right-click inside the selection keeps it"
+    );
+    let selection_captions = h.menu_items();
+    let enabled_in = |caption: &str| {
+        selection_captions
+            .iter()
+            .find(|(text, _)| text.replace('&', "") == caption)
+            .map(|(_, enabled)| *enabled)
+            .unwrap_or_else(|| panic!("menu item {caption}"))
+    };
+    assert!(enabled_in("Cut") && enabled_in("Copy") && enabled_in("Delete"));
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+
+    let other_point = text_point_at(&mut h, memo, &source, "state begin");
+    h.right_click(other_point);
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[memo].selection(),
+        {
+            let index = h.ui()[memo].caret();
+            (index, index)
+        },
+        "right-click outside the selection puts the caret there"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+
+    // All selected grays Select All; pasting text enables Paste.
+    h.ui()[memo].select_all();
+    h.ui().set_clipboard_text("clip");
+    h.right_click(state_point);
+    let _ = h.render();
+    let all_captions = h.menu_items();
+    let enabled_all = |caption: &str| {
+        all_captions
+            .iter()
+            .find(|(text, _)| text.replace('&', "") == caption)
+            .map(|(_, enabled)| *enabled)
+            .unwrap_or_else(|| panic!("menu item {caption}"))
+    };
+    assert!(!enabled_all("Select All"), "all selected grays Select All");
+    assert!(enabled_all("Paste"), "clipboard text enables Paste");
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+    h.ui()[memo].select(0, 0);
+    h.ui().set_clipboard_text("");
+    let _ = h.render();
+
+    // On a reference the menu opens Open, Change and Find References with the record's name.
+    let token = format!("@item:{}", item_key.as_str());
+    let chip_point = chip_center(&mut h, memo, &source, &token);
+    h.right_click(chip_point);
+    let _ = h.render();
+    let chip_index = source[..source.find(&token).unwrap()].chars().count();
+    assert!(
+        (chip_index..chip_index + token.chars().count()).contains(&h.ui()[memo].caret()),
+        "right-click on a reference puts the caret on it"
+    );
+    let chip_raw = h.menu_items_with_shortcuts();
+    let chip_captions: Vec<String> = chip_raw
+        .iter()
+        .map(|(caption, _)| caption.replace('&', ""))
+        .collect();
+    assert_eq!(
+        &chip_captions[..3],
+        &[
+            format!("Open '{item_name}'"),
+            "Change\u{2026}".to_owned(),
+            "Find References".to_owned(),
+        ],
+        "reference menu starts with the reference commands: {chip_captions:?}"
+    );
+    for forbidden in ["Find All Uses", "Show in Project Tree", "Insert Reference"] {
+        assert!(
+            !chip_captions
+                .iter()
+                .any(|caption| caption.contains(forbidden)),
+            "reference menu has no unrelated {forbidden}: {chip_captions:?}"
+        );
+    }
+    let chip_shortcut = |caption: &str| {
+        chip_raw
+            .iter()
+            .find(|(text, _)| text.replace('&', "") == caption)
+            .and_then(|(_, shortcut)| shortcut.clone())
+    };
+    assert_eq!(
+        chip_shortcut(&format!("Open '{item_name}'")).as_deref(),
+        Some(bevel::Shortcut::key(InputKey::F(12)).to_string().as_str())
+    );
+    assert_eq!(
+        chip_shortcut("Change\u{2026}").as_deref(),
+        Some(
+            bevel::Shortcut::new(InputKey::Enter, Modifiers::CTRL)
+                .to_string()
+                .as_str()
+        )
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+
+    // Quick fixes appear on an unknown state, before the edit commands.
+    let missing_point = text_point_at(&mut h, memo, &source, "missing_state");
+    h.right_click(missing_point);
+    let _ = h.render();
+    let missing_captions: Vec<String> = h
+        .menu_items()
+        .into_iter()
+        .map(|(caption, _)| caption.replace('&', ""))
+        .collect();
+    let create_index = missing_captions
+        .iter()
+        .position(|caption| caption == "Create State 'missing_state'")
+        .unwrap_or_else(|| panic!("Create State quick fix in {missing_captions:?}"));
+    let cut_index = missing_captions
+        .iter()
+        .position(|caption| caption == "Cut")
+        .expect("Cut");
+    assert!(
+        create_index < cut_index,
+        "quick fixes come before the edit commands"
+    );
+    choose_open_menu_item(&mut h, "Create State 'missing_state'");
+    let created = quest_current(&h, &doc);
+    assert!(
+        created.contains("state missing_state"),
+        "quick fix appends the missing state: {created}"
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(quest_current(&h, &doc), source);
+
+    // Shift+F10 and the Menu key open the menu at the caret.
+    h.focus_widget(memo);
+    h.ui()[memo].set_caret(state_char);
+    h.send(Msg::Quest(QuestMsg::CaretMoved {
+        doc: doc.clone(),
+        caret: state_char,
+    }));
+    let _ = h.render();
+    h.press_key(InputKey::F(10), Modifiers::SHIFT);
+    let _ = h.render();
+    let shift_f10: Vec<String> = h
+        .menu_items()
+        .into_iter()
+        .map(|(caption, _)| caption.replace('&', ""))
+        .collect();
+    assert!(
+        shift_f10
+            .iter()
+            .any(|caption| caption == "Go to State 'finish'"),
+        "Shift+F10 opens the state menu at the caret: {shift_f10:?}"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+    h.press_key(InputKey::ContextMenu, Modifiers::NONE);
+    let _ = h.render();
+    let menu_key: Vec<String> = h
+        .menu_items()
+        .into_iter()
+        .map(|(caption, _)| caption.replace('&', ""))
+        .collect();
+    assert!(
+        menu_key
+            .iter()
+            .any(|caption| caption == "Go to State 'finish'"),
+        "the Menu key opens the state menu at the caret: {menu_key:?}"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+}
+
+#[test]
+fn r7_jump_quest_menus_and_underlined_state_screenshots() {
+    let Some((mut h, _temp, _hooks, _project, (source, key))) = load_fixture_sized(
+        "r7-jump-shots",
+        1024,
+        768,
+        |project| {
+            let item = first_key(project, "items");
+            let source = format!(
+                "main\n{{\n\tquestname \"Review Quest\"\n\tversion 2\n}}\n\n\
+state begin\n{{\n\tdesc \"Talk to the keeper\"\n\taction AddNpcText(@npc:keeper, \"Hello there.\")\n\taction GiveItem(@item:{}, 2)\n\trule InputNpc(1) goto finish\n\taction SetState(\"finish\")\n\taction End()\n}}\n\n\
+state finish\n{{\n\tdesc \"All done\"\n\taction End()\n}}\n",
+                item.as_str()
+            );
+            let key = Key::new("r7_shots").expect("valid quest key");
+            project.insert_quest(
+                key.clone(),
+                QuestSource {
+                    dialect: QuestDialect::EoPlus,
+                    text: source.clone(),
+                },
+            );
+            (source, key)
+        },
+    ) else {
+        eprintln!(
+            "skipping r7_jump_quest_menus_and_underlined_state_screenshots: test data is missing"
+        );
+        return;
+    };
+    let doc = open_quest(&mut h, &key);
+    let memo = quest_memo(&h, &doc);
+    wait_for_thumbs(&mut h);
+    let _ = h.render();
+    let _ = h.render();
+    h.focus_widget(memo);
+
+    // Underlined state while Ctrl is held.
+    let state_point = text_point_at(&mut h, memo, &source, "finish");
+    h.hold(Modifiers::CTRL);
+    h.pointer_move(state_point);
+    let _ = h.render();
+    assert_eq!(h.cursor(), bevel::Cursor::Hand);
+    save_app_screenshot(&mut h, "r7-underlined-state-1024.png");
+    h.hold(Modifiers::NONE);
+    h.pointer_leave();
+    let _ = h.render();
+
+    // Right-click menu on the state name.
+    h.right_click(state_point);
+    let _ = h.render();
+    assert!(!h.menu_items().is_empty());
+    save_app_screenshot(&mut h, "r7-quest-state-menu-1024.png");
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+
+    // Right-click menu on a reference chip.
+    let token_byte = source.find("@item:").unwrap();
+    let token_end = source[token_byte..]
+        .find(|ch: char| ch == ',' || ch == ')' || ch.is_whitespace())
+        .map_or(source.len(), |offset| token_byte + offset);
+    let token = &source[token_byte..token_end];
+    let chip_point = chip_center(&mut h, memo, &source, token);
+    h.right_click(chip_point);
+    let _ = h.render();
+    assert!(!h.menu_items().is_empty());
+    save_app_screenshot(&mut h, "r7-quest-reference-menu-1024.png");
+    h.press_key(InputKey::Escape, Modifiers::NONE);
     let _ = h.render();
 }
 

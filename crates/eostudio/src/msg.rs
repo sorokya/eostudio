@@ -2037,12 +2037,14 @@ pub enum QuestMsg {
         key: String,
     },
     /// Select a record in the project tree.
+    #[allow(dead_code)]
     ShowInProjectTree {
         doc: DocKey,
         kind: eostudio_quest::RefKind,
         key: String,
     },
     /// Insert Reference… (menu, right click, shortcut).
+    #[allow(dead_code)]
     InsertReference { doc: DocKey },
     /// Show or hide the side panel.
     ToggleSide { doc: DocKey },
