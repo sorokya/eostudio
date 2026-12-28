@@ -115,71 +115,83 @@ fn warp_fill_art(color_index: u8) -> Rgba8 {
     image
 }
 
-/// Draws one coloured warp marker (32x16 diamond with a right chevron).
-/// Pattern 0 is solid, 1 outline, 2 a contrasting inner ring, 3 striped.
+const WARP_MARKER_OUTLINE: [u8; 3] = [24, 24, 34];
+const WARP_MARKER_SHAPE_LIMIT: i32 = 480;
+
+fn warp_marker_metric(x: i32, y: i32) -> i32 {
+    let dx = ((2 * x + 1) - 32).abs();
+    let dy = ((2 * y + 1) - 16).abs();
+    dx * 16 + dy * 32
+}
+
+fn warp_marker_inside(x: i32, y: i32) -> bool {
+    (0..32).contains(&x)
+        && (0..16).contains(&y)
+        && warp_marker_metric(x, y) <= WARP_MARKER_SHAPE_LIMIT
+}
+
+fn warp_marker_outline(x: i32, y: i32) -> bool {
+    warp_marker_inside(x, y)
+        && [(1, 0), (-1, 0), (0, 1), (0, -1)]
+            .into_iter()
+            .any(|(dx, dy)| !warp_marker_inside(x + dx, y + dy))
+}
+
+fn warp_marker_ring_outer(x: i32, y: i32) -> bool {
+    // Ring 1 pixels sit next to the dark outline.
+    warp_marker_inside(x, y)
+        && !warp_marker_outline(x, y)
+        && [(1, 0), (-1, 0), (0, 1), (0, -1)]
+            .into_iter()
+            .any(|(dx, dy)| warp_marker_outline(x + dx, y + dy))
+}
+
+fn warp_marker_ring(x: i32, y: i32) -> bool {
+    // Ring 2 sits just inside ring 1.
+    warp_marker_inside(x, y)
+        && !warp_marker_outline(x, y)
+        && !warp_marker_ring_outer(x, y)
+        && [(1, 0), (-1, 0), (0, 1), (0, -1)]
+            .into_iter()
+            .any(|(dx, dy)| warp_marker_ring_outer(x + dx, y + dy))
+}
+
+/// Draws one coloured warp marker (32x16 diamond with a right arrow).
+/// Every pattern has a one-pixel dark outline; pattern 0 is solid, 1 has a
+/// white outer inner ring, 2 a white inner ring and 3 a dotted white ring.
 fn warp_marker_art(color_index: u8, pattern: u8) -> Rgba8 {
     const CLEAR: [u8; 4] = [0, 0, 0, 255];
     let fill = WARP_PALETTE[usize::from(color_index) % WARP_PALETTE.len()];
-    let edge = [fill[0] / 3, fill[1] / 3, fill[2] / 3];
     let luminance = 299 * u32::from(fill[0]) + 587 * u32::from(fill[1]) + 114 * u32::from(fill[2]);
-    let detail = if luminance > 120_000 {
-        [24, 24, 34]
+    let detail = if luminance > 140_000 {
+        WARP_MARKER_OUTLINE
     } else {
-        [250, 250, 240]
+        [255, 255, 255]
     };
-    let shade = [fill[0] / 2 + 24, fill[1] / 2 + 24, fill[2] / 2 + 24];
+    let white = [255, 255, 255];
     let mut image = Rgba8::filled(32, 16, CLEAR);
     for y in 0..16i32 {
         for x in 0..32i32 {
-            let dx = ((2 * x + 1) - 32).abs();
-            let dy = ((2 * y + 1) - 16).abs();
-            let metric = dx * 16 + dy * 32;
-            if metric > 512 {
+            if !warp_marker_inside(x, y) {
                 continue;
             }
-            let rim = metric > 512 - 96;
-            let pixel = match pattern % 4 {
-                0 => {
-                    if rim {
-                        edge
-                    } else {
-                        fill
-                    }
-                }
-                1 => {
-                    if rim {
-                        edge
-                    } else if metric > 512 - 180 {
-                        fill
-                    } else {
-                        continue;
-                    }
-                }
-                2 => {
-                    if rim {
-                        edge
-                    } else if metric > 512 - 150 {
-                        detail
-                    } else if metric > 512 - 210 {
-                        edge
-                    } else {
-                        fill
-                    }
-                }
-                _ => {
-                    if rim {
-                        edge
-                    } else if ((x / 3) + (y / 2)) % 2 == 0 {
-                        fill
-                    } else {
-                        shade
-                    }
+            let pixel = if warp_marker_outline(x, y) {
+                WARP_MARKER_OUTLINE
+            } else {
+                let ring1 = warp_marker_ring_outer(x, y);
+                let ring2 = warp_marker_ring(x, y);
+                match pattern % 4 {
+                    0 => fill,
+                    1 if ring1 => white,
+                    2 if ring2 => white,
+                    3 if ring1 && (x + y) % 2 == 0 => white,
+                    _ => fill,
                 }
             };
             image.set_pixel(x as u32, y as u32, [pixel[0], pixel[1], pixel[2], 255]);
         }
     }
-    // Right-pointing chevron, drawn in the contrasting detail colour.
+    // Right-pointing arrow, dark on light fills and white on dark fills.
     for i in 0..4 {
         for j in 0..=i {
             let x = 14 + i;
@@ -202,17 +214,17 @@ fn warp_marker_art(color_index: u8, pattern: u8) -> Rgba8 {
 fn warp_invalid_art() -> Rgba8 {
     const CLEAR: [u8; 4] = [0, 0, 0, 255];
     let fill = WARP_INVALID_COLOR;
-    let edge = [0x42, 0x42, 0x4c];
     let mut image = Rgba8::filled(32, 16, CLEAR);
     for y in 0..16i32 {
         for x in 0..32i32 {
-            let dx = ((2 * x + 1) - 32).abs();
-            let dy = ((2 * y + 1) - 16).abs();
-            let metric = dx * 16 + dy * 32;
-            if metric > 512 {
+            if !warp_marker_inside(x, y) {
                 continue;
             }
-            let pixel = if metric > 512 - 96 { edge } else { fill };
+            let pixel = if warp_marker_outline(x, y) {
+                WARP_MARKER_OUTLINE
+            } else {
+                fill
+            };
             image.set_pixel(x as u32, y as u32, [pixel[0], pixel[1], pixel[2], 255]);
         }
     }
@@ -1265,5 +1277,64 @@ mod tests {
         cache.insert(c, Some(image));
         assert!(cache.get(&b).is_none());
         assert!(cache.get(&c).is_some());
+    }
+    #[test]
+    fn r7_warp_markers_have_dark_outline_and_colour_fill() {
+        let outline = [24, 24, 34];
+        for (color, rgb) in eostudio_render::map::WARP_PALETTE.iter().enumerate() {
+            for pattern in 0..eostudio_render::map::WARP_PATTERN_COUNT {
+                let reference = eostudio_render::map::warp_marker_ref(color as u8, pattern);
+                let image = synthetic_bitmap(reference).expect("warp marker bitmap");
+                assert_eq!((image.width, image.height), (32, 16));
+                let pixels = image.pixels.as_chunks::<4>().0;
+                let mut shape = 0usize;
+                let mut colored = 0usize;
+                let mut dark_outline = 0usize;
+                let mut white = 0usize;
+                for pixel in pixels {
+                    if pixel[..3] == [0, 0, 0] {
+                        continue;
+                    }
+                    shape += 1;
+                    if pixel[..3] == *rgb {
+                        colored += 1;
+                    }
+                    if pixel[..3] == outline {
+                        dark_outline += 1;
+                    }
+                    if pixel[..3] == [255, 255, 255] {
+                        white += 1;
+                    }
+                }
+                assert!(
+                    dark_outline > 0,
+                    "color {color} pattern {pattern}: dark outline"
+                );
+                let luminance =
+                    299 * u32::from(rgb[0]) + 587 * u32::from(rgb[1]) + 114 * u32::from(rgb[2]);
+                let arrow = if luminance > 140_000 {
+                    outline
+                } else {
+                    [255, 255, 255]
+                };
+                assert_eq!(
+                    image
+                        .pixel(14, 7)
+                        .map(|pixel| [pixel[0], pixel[1], pixel[2]]),
+                    Some(arrow),
+                    "color {color} pattern {pattern}: contrasting arrow"
+                );
+                if pattern % 4 != 0 {
+                    assert!(
+                        white > 0,
+                        "color {color} pattern {pattern}: white inner ring"
+                    );
+                }
+                assert!(
+                    colored * 100 >= shape * 40,
+                    "color {color} pattern {pattern}: {colored}/{shape} colored pixels >= 40%"
+                );
+            }
+        }
     }
 }

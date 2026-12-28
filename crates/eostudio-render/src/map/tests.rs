@@ -1013,7 +1013,24 @@ fn r7_map_warp_styles_sort_local_groups_and_repeat_patterns() {
 #[test]
 fn r7_map_warp_palette_is_distinct_and_colour_blind_readable() {
     let palette = crate::map::WARP_PALETTE;
-    assert_eq!(palette.len(), 12);
+    assert_eq!(
+        palette,
+        [
+            [0, 114, 255],
+            [255, 214, 0],
+            [220, 30, 30],
+            [0, 200, 220],
+            [255, 130, 0],
+            [150, 60, 220],
+            [120, 220, 60],
+            [255, 120, 190],
+            [255, 255, 255],
+            [20, 60, 150],
+            [180, 90, 20],
+            [0, 130, 90],
+        ],
+        "warp palette in destination order (brown brightened for colour blindness)"
+    );
     let luminance = |c: [u8; 3]| {
         let channel = |v: u8| {
             let v = f64::from(v) / 255.0;
@@ -1061,17 +1078,16 @@ fn r7_map_warp_palette_is_distinct_and_colour_blind_readable() {
                 [f64::from(a[0]), f64::from(a[1]), f64::from(a[2])],
                 [f64::from(b[0]), f64::from(b[1]), f64::from(b[2])],
             );
-            assert!(rgb > 40.0, "colours {i} and {j} are distinct");
+            assert!(rgb > 60.0, "colours {i} and {j} differ clearly: {rgb:.1}");
             let protan = distance(simulate(a, true), simulate(b, true));
             let deutan = distance(simulate(a, false), simulate(b, false));
-            let lum = (luminance(a) - luminance(b)).abs();
             assert!(
-                protan > 30.0 || lum > 0.25,
-                "pair {i}/{j} readable under protanopia"
+                protan > 30.0,
+                "pair {i}/{j} readable under protanopia: {protan:.1}"
             );
             assert!(
-                deutan > 30.0 || lum > 0.25,
-                "pair {i}/{j} readable under deuteranopia"
+                deutan > 30.0,
+                "pair {i}/{j} readable under deuteranopia: {deutan:.1}"
             );
         }
     }
@@ -1086,7 +1102,7 @@ fn r7_map_warp_palette_is_distinct_and_colour_blind_readable() {
         .filter(|pair| pair[1] - pair[0] > 0.02)
         .count();
     assert!(
-        steps >= 8,
+        steps >= 6,
         "the palette spans several brightness steps: {steps}"
     );
 }

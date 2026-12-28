@@ -28,18 +28,20 @@ pub const WARP_INVALID_MARKER: u32 =
 /// Twelve clearly different marker colours: distinct in brightness as well as
 /// hue and separated under red-green colour-blindness simulation.
 pub const WARP_PALETTE: [[u8; 3]; WARP_COLOR_COUNT] = [
-    [0x44, 0x77, 0xaa],
-    [0xdd, 0xcc, 0x77],
-    [0xcc, 0x33, 0x11],
-    [0x66, 0xcc, 0xee],
-    [0x33, 0x22, 0x88],
-    [0xee, 0x77, 0x33],
-    [0x44, 0xaa, 0x99],
-    [0xbb, 0x55, 0x66],
-    [0xcc, 0xbb, 0x44],
-    [0x88, 0x22, 0x55],
-    [0xaa, 0x33, 0x77],
-    [0xff, 0xff, 0xff],
+    [0, 114, 255],
+    [255, 214, 0],
+    [220, 30, 30],
+    [0, 200, 220],
+    [255, 130, 0],
+    [150, 60, 220],
+    [120, 220, 60],
+    [255, 120, 190],
+    [255, 255, 255],
+    [20, 60, 150],
+    // The owner's deep brown [140, 70, 20] was brightened to [180, 90, 20]
+    // so it stays distinct from red [220, 30, 30] under deuteranopia.
+    [180, 90, 20],
+    [0, 130, 90],
 ];
 
 /// Grey used for a warp marker whose destination is missing or unknown.
