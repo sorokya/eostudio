@@ -436,6 +436,82 @@ fn start_page_dashboard_actions_recent_documents_problems_git_quick_create() {
 }
 
 #[test]
+fn start_page_multi_target_build_reports_each_target_truthfully() {
+    let temp = TempDir::new("r5-start-multi-build");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("config dir");
+    let mut project = Project::from_preset("0.3.x", "Two Targets").expect("preset");
+    project
+        .manifest
+        .targets
+        .retain(|name, _| matches!(name.as_str(), "client" | "vanilla" | "eoserv"));
+    project
+        .manifest
+        .targets
+        .get_mut("vanilla")
+        .expect("vanilla target")
+        .output = "blocked_output".to_owned();
+    project
+        .save(&NativeFs, &project_dir.to_string_lossy())
+        .expect("save project");
+    fs::write(project_dir.join("blocked_output"), b"not a folder").expect("block output folder");
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1024, 768).expect("GPU adapter");
+    wait_open(&mut h);
+    h.send(Msg::Menu(MenuMsg::BuildAll));
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let _ = h.wait_for_message(Duration::from_millis(50));
+        let done = h.app().build_state.active_token.is_none()
+            && h.app().build_state.target_results.contains_key("client");
+        if done {
+            break;
+        }
+        assert!(Instant::now() < deadline, "build did not finish");
+    }
+    settle(&mut h);
+    let results = &h.app().build_state.target_results;
+    let client = results.get("client").expect("client result");
+    let vanilla = results.get("vanilla").expect("vanilla result");
+    let eoserv = results.get("eoserv").expect("eoserv result");
+    assert!(
+        client.outcome.starts_with("Built, "),
+        "first target built: {}",
+        client.outcome
+    );
+    assert_eq!(vanilla.outcome, "Failed", "failing target is Failed");
+    assert_eq!(
+        eoserv.outcome, "Not reached",
+        "a target after the failure is not reported as built or failed"
+    );
+    h.send(Msg::Menu(MenuMsg::ShowStartPage));
+    settle(&mut h);
+    h.send(Msg::Start(StartMsg::Tick));
+    settle(&mut h);
+    let page = h.app().start_page.clone().expect("start page");
+    let list = page.build_list;
+    let mut statuses = Vec::new();
+    for index in 0..h.ui()[list].len() {
+        let item = h.ui()[list].item(index);
+        statuses.push((item.text(0).to_owned(), item.text(2).to_owned()));
+    }
+    let status_of = |label: &str| {
+        statuses
+            .iter()
+            .find(|(target, _)| target == label)
+            .map(|(_, status)| status.as_str())
+            .expect("target row")
+    };
+    assert!(
+        status_of("Client").starts_with("Built, "),
+        "client row shows what it built"
+    );
+    assert_eq!(status_of("Vanilla Server"), "Failed");
+    assert_eq!(status_of("EOSERV Server"), "Not reached");
+}
+
+#[test]
 fn start_page_tab_order_moves_left_to_right_and_reaches_every_control() {
     let (mut h, _temp, _hooks, _dir) = open_empty_project("r5-start-tab");
     let page = h.app().start_page.clone().expect("start page");
@@ -544,11 +620,24 @@ fn start_page_build_button_records_target_result() {
         .cloned()
         .expect("client build status");
     assert!(
-        status.outcome.starts_with("Built"),
-        "result: {}",
+        status.outcome.starts_with("Built, "),
+        "result says what was built: {}",
         status.outcome
     );
-    assert!(!status.time.is_empty(), "build time recorded");
+    let parts: Vec<u32> = status
+        .time
+        .split(':')
+        .filter_map(|part| part.parse().ok())
+        .collect();
+    assert_eq!(parts.len(), 3, "build time is HH:MM:SS: {}", status.time);
+    let built_secs = i64::from(parts[0]) * 3600 + i64::from(parts[1]) * 60 + i64::from(parts[2]);
+    let now = bevel::Time::now();
+    let now_secs = i64::from(now.hour) * 3600 + i64::from(now.minute) * 60 + i64::from(now.second);
+    let diff = (built_secs - now_secs).rem_euclid(86_400);
+    assert!(
+        diff.min(86_400 - diff) <= 5,
+        "build time {built_secs}s is local time near {now_secs}s"
+    );
     h.send(Msg::Menu(MenuMsg::ShowStartPage));
     settle(&mut h);
     h.send(Msg::Start(StartMsg::Tick));

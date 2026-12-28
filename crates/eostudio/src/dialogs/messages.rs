@@ -87,11 +87,23 @@ pub struct BuildJobOk {
 #[derive(Debug, Clone)]
 pub enum BuildJobFail {
     /// Validation errors blocked the build; the user may override and build anyway.
-    Validation(ValidationSummary),
+    Validation {
+        summary: ValidationSummary,
+        /// Targets that finished before the failing one, in target order.
+        results: Vec<(String, BuildResult)>,
+        /// The target whose validation failed, when it is one of several.
+        failed: Option<String>,
+    },
     /// The user cancelled the export/build.
     Cancelled,
     /// Any other build/export error.
-    Error(String),
+    Error {
+        message: String,
+        /// Targets that finished before the failing one, in target order.
+        results: Vec<(String, BuildResult)>,
+        /// The target that failed, when it is one of several.
+        failed: Option<String>,
+    },
 }
 
 /// Outcome of a successful import background job.

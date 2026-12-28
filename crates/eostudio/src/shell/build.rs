@@ -151,12 +151,17 @@ impl BuildState {
     }
 
     fn record_target_results(&mut self, names: &[String], outcome: impl Fn(&str) -> String) {
+        let outcomes: Vec<String> = names.iter().map(|name| outcome(name)).collect();
+        self.record_target_outcomes(names, &outcomes);
+    }
+
+    fn record_target_outcomes(&mut self, names: &[String], outcomes: &[String]) {
         let time = build_clock_time();
         let mut changed = false;
-        for name in names {
+        for (name, outcome) in names.iter().zip(outcomes.iter()) {
             let entry = TargetBuildStatus {
                 time: time.clone(),
-                outcome: outcome(name),
+                outcome: outcome.clone(),
             };
             if self.target_results.get(name) != Some(&entry) {
                 changed = true;
@@ -170,12 +175,50 @@ impl BuildState {
 }
 
 fn build_clock_time() -> String {
-    let seconds = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_secs())
-        .unwrap_or(0);
-    let day = seconds % 86_400;
-    format!("{:02}:{:02}:{:02}", day / 3600, (day % 3600) / 60, day % 60)
+    let now = bevel::Time::now();
+    format!("{:02}:{:02}:{:02}", now.hour, now.minute, now.second)
+}
+
+fn built_outcome(changed_files: usize) -> String {
+    if changed_files == 0 {
+        "Built, no changes".to_owned()
+    } else {
+        format!("Built, {} changed", files_phrase(changed_files))
+    }
+}
+
+fn blocked_outcome(errors: usize) -> String {
+    if errors == 1 {
+        "Blocked by 1 error".to_owned()
+    } else {
+        format!("Blocked by {errors} errors")
+    }
+}
+
+/// Outcomes for targets in request order: completed ones use their real result,
+/// the failing target gets `failure`, and targets after it are "Not reached".
+fn build_outcomes(
+    names: &[String],
+    results: &[(String, BuildResult)],
+    failed: Option<&str>,
+    failure: &str,
+) -> Vec<String> {
+    let failed_index = failed
+        .and_then(|failed| names.iter().position(|name| name == failed))
+        .unwrap_or(results.len());
+    names
+        .iter()
+        .enumerate()
+        .map(|(index, _name)| {
+            if let Some((_, result)) = results.get(index) {
+                built_outcome(result.changed_files)
+            } else if index == failed_index {
+                failure.to_owned()
+            } else {
+                "Not reached".to_owned()
+            }
+        })
+        .collect()
 }
 
 /// Filesystem passed to the background build: refuses writes once cancelled
@@ -544,10 +587,22 @@ fn run_import_job(
     })
 }
 
-fn build_error_failure(error: BuildError) -> BuildJobFail {
+fn build_error_failure(
+    error: BuildError,
+    results: Vec<(String, BuildResult)>,
+    failed: Option<String>,
+) -> BuildJobFail {
     match error {
-        BuildError::Validation(summary) => BuildJobFail::Validation(summary),
-        other => BuildJobFail::Error(other.to_string()),
+        BuildError::Validation(summary) => BuildJobFail::Validation {
+            summary,
+            results,
+            failed,
+        },
+        other => BuildJobFail::Error {
+            message: other.to_string(),
+            results,
+            failed,
+        },
     }
 }
 
@@ -602,9 +657,11 @@ fn run_build_job(
             let mut out = Vec::new();
             for name in names {
                 let Some(target) = project.manifest.targets.get(name).cloned() else {
-                    return Err(BuildJobFail::Error(format!(
-                        "unknown build target `{name}`"
-                    )));
+                    return Err(BuildJobFail::Error {
+                        message: format!("unknown build target `{name}`"),
+                        results: Vec::new(),
+                        failed: Some(name.clone()),
+                    });
                 };
                 out.push((name.clone(), target));
             }
@@ -613,13 +670,15 @@ fn run_build_job(
         JobRequest::Export { label, target } => vec![(label.clone(), target.clone())],
     };
     if targets.is_empty() {
-        return Err(BuildJobFail::Error(
-            "project has no [targets.<name>] build targets".to_owned(),
-        ));
+        return Err(BuildJobFail::Error {
+            message: "project has no [targets.<name>] build targets".to_owned(),
+            results: Vec::new(),
+            failed: None,
+        });
     }
     let total = targets.len().max(1) as i32;
     let mut results: Vec<(String, BuildResult)> = Vec::new();
-    for (index, (_name, target)) in targets.iter().enumerate() {
+    for (index, (name, target)) in targets.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
             job_fs.cleanup();
             return Err(BuildJobFail::Cancelled);
@@ -685,7 +744,7 @@ fn run_build_job(
                 if cancel.load(Ordering::Relaxed) {
                     return Err(BuildJobFail::Cancelled);
                 }
-                return Err(build_error_failure(error));
+                return Err(build_error_failure(error, results, Some(name.clone())));
             }
         }
     }
@@ -1056,14 +1115,17 @@ impl App {
                 self.build_state.output_counts = Some((errors, warnings));
                 crate::shell::badges::update_output(self, ui);
                 if !is_export {
-                    let results_by_name: Vec<(String, usize)> = names
+                    let outcomes: Vec<String> = names
                         .iter()
-                        .zip(job.results.iter())
-                        .map(|(name, (_, result))| (name.clone(), result.changed_files))
+                        .enumerate()
+                        .map(|(index, _name)| {
+                            job.results
+                                .get(index)
+                                .map(|(_, result)| built_outcome(result.changed_files))
+                                .unwrap_or_else(|| "Built".to_owned())
+                        })
                         .collect();
-                    let _ = results_by_name;
-                    self.build_state
-                        .record_target_results(&names, |_| "Built".to_owned());
+                    self.build_state.record_target_outcomes(&names, &outcomes);
                 }
                 let verb = if is_export { "Exported" } else { "Built" };
                 for (label, result) in &job.results {
@@ -1093,7 +1155,11 @@ impl App {
                 self.refresh_commands(ui);
                 self.refresh_window_menu(ui);
             }
-            Err(BuildJobFail::Validation(summary)) => {
+            Err(BuildJobFail::Validation {
+                summary,
+                results,
+                failed,
+            }) => {
                 if let Some((request, is_export)) = active {
                     self.build_state.pending_override = Some((request, is_export));
                 }
@@ -1119,8 +1185,13 @@ impl App {
                 self.build_state.output_counts = Some((summary.errors, summary.warnings));
                 crate::shell::badges::update_output(self, ui);
                 if !is_export {
-                    self.build_state
-                        .record_target_results(&names, |_| "Blocked".to_owned());
+                    let outcomes = build_outcomes(
+                        &names,
+                        &results,
+                        failed.as_deref(),
+                        &blocked_outcome(summary.errors),
+                    );
+                    self.build_state.record_target_outcomes(&names, &outcomes);
                 }
                 self.log_output(ui, format!("Build blocked: {}", summary));
                 let mut content = LossContent::new(
@@ -1138,12 +1209,16 @@ impl App {
                 ));
             }
             Err(BuildJobFail::Cancelled) => unreachable!("cancelled handled above"),
-            Err(BuildJobFail::Error(error)) => {
+            Err(BuildJobFail::Error {
+                message: error,
+                results,
+                failed,
+            }) => {
                 self.build_state.output_counts = Some((1, 0));
                 crate::shell::badges::update_output(self, ui);
                 if !is_export {
-                    self.build_state
-                        .record_target_results(&names, |_| "Failed".to_owned());
+                    let outcomes = build_outcomes(&names, &results, failed.as_deref(), "Failed");
+                    self.build_state.record_target_outcomes(&names, &outcomes);
                 }
                 self.log_output(ui, format!("Build failed: {error}"));
                 let labels: Vec<String> = names
@@ -1475,6 +1550,38 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
         dir
+    }
+
+    #[test]
+    fn build_result_wording_describes_each_target() {
+        assert_eq!(built_outcome(0), "Built, no changes");
+        assert_eq!(built_outcome(1), "Built, 1 file changed");
+        assert_eq!(built_outcome(12), "Built, 12 files changed");
+        assert_eq!(blocked_outcome(1), "Blocked by 1 error");
+        assert_eq!(blocked_outcome(3), "Blocked by 3 errors");
+        let names = vec!["a".to_owned(), "b".to_owned(), "c".to_owned()];
+        let results = vec![(
+            "A".to_owned(),
+            BuildResult {
+                format: TargetFormat::Client,
+                output_dir: "out".to_owned(),
+                files: Vec::new(),
+                changed_files: 12,
+                losses: eostudio_formats::loss::LossReport::new("c", "s", ""),
+                validation: ValidationSummary::default(),
+                migrations: Vec::new(),
+                id_mapping: eostudio_core::idlock::IdMapping::default(),
+                notes: Vec::new(),
+            },
+        )];
+        assert_eq!(
+            build_outcomes(&names, &results, Some("b"), "Failed"),
+            vec!["Built, 12 files changed", "Failed", "Not reached"]
+        );
+        assert_eq!(
+            build_outcomes(&names, &[], Some("a"), "Blocked by 3 errors"),
+            vec!["Blocked by 3 errors", "Not reached", "Not reached"]
+        );
     }
 
     #[test]
