@@ -615,6 +615,7 @@ fn refresh_levels_table(
     doc: &mut FormulaDoc,
     field: &FormulaField,
     edited: &str,
+    edited_calculable: bool,
     max_level: i32,
 ) {
     let default_expr = formulas::Formulas::default_expr(field).unwrap_or_default();
@@ -627,9 +628,13 @@ fn refresh_levels_table(
         let default_value = default_parsed
             .as_ref()
             .and_then(|parsed| evaluate_at(parsed, doc, level));
-        let edited_value = edited_parsed
-            .as_ref()
-            .and_then(|parsed| evaluate_at(parsed, doc, level));
+        let edited_value = if edited_calculable {
+            edited_parsed
+                .as_ref()
+                .and_then(|parsed| evaluate_at(parsed, doc, level))
+        } else {
+            None
+        };
         let default_text = default_value
             .map(|value| value.to_string())
             .unwrap_or_else(|| "\u{2014}".to_owned());
@@ -648,7 +653,7 @@ fn refresh_levels_table(
                 (text, true)
             }
             (Some(_), Some(_)) => ("Changed".to_owned(), true),
-            _ => (String::new(), false),
+            _ => ("\u{2014}".to_owned(), false),
         };
         cells.push(vec![
             level.to_string(),
@@ -700,7 +705,14 @@ pub fn refresh_formula_doc(ui: &mut Ui<Msg>, doc: &mut FormulaDoc, project: &Pro
         ui[doc.doc_label].set_caption(comment);
         let diagnostics = formulas::check_expression(&expr);
         ui[doc.expression_edit].set_decorations(formula_decorations(&expr, &diagnostics));
-        refresh_levels_table(ui, doc, &field, &expr, project.formulas.max_level);
+        refresh_levels_table(
+            ui,
+            doc,
+            &field,
+            &expr,
+            diagnostics.is_empty(),
+            project.formulas.max_level,
+        );
         match Expr::parse(&expr) {
             Err(error) => {
                 doc.variable_names.clear();

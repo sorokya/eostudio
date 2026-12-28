@@ -725,6 +725,35 @@ fn r4_formula_errors_problems_squiggles_wrapping_and_build_refusal() {
         "changed results are marked"
     );
 
+    // A formula with an unknown variable cannot be calculated: Edited and
+    // Difference show a dash at every level, matching Result.
+    h.send(Msg::Formula(FormulaMsg::ExpressionChanged {
+        doc: doc.clone(),
+        text: "1 + nope".to_owned(),
+    }));
+    let _ = h.render();
+    let result_label = h
+        .app()
+        .documents
+        .iter()
+        .find(|d| d.key == doc)
+        .and_then(|d| d.formula.as_ref())
+        .map(|f| f.result_label)
+        .expect("formula result label");
+    assert_eq!(h.ui()[result_label].caption(), "Result: \u{2014}");
+    for row in 0..h.ui()[levels_grid].rows() {
+        assert_eq!(
+            h.ui()[levels_grid].cell(row, 2),
+            "\u{2014}",
+            "Edited shows a dash at row {row}"
+        );
+        assert_eq!(
+            h.ui()[levels_grid].cell(row, 3),
+            "\u{2014}",
+            "Difference shows a dash at row {row}"
+        );
+    }
+
     // An unparseable formula is refused by the build with a plain explanation.
     let mut project = (*h.app().open.as_ref().unwrap().project).clone();
     project.formulas.set(
