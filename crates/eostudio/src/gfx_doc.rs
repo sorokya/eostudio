@@ -6,7 +6,7 @@
 //! actions, paperdoll sheets on a default character, looping spell effects,
 //! map item icon/ground pairs and static tile/object bitmaps.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
 use bevel::{
@@ -14,7 +14,7 @@ use bevel::{
     ImageList, ImageView, Label, LinkLabel, ListItem, ListView, ListViewStyle, MouseKind, Panel,
     Point, ScrollBox, Tooltip, Ui, Viewport,
 };
-use eostudio::thumbs::{ThumbKey, ThumbService, record_icon};
+use eostudio::thumbs::{ThumbKey, ThumbService, ThumbSize, record_icon};
 use eostudio_core::gfx_lib::{self, GfxEntry, LibraryLayout, SheetKind};
 use eostudio_core::gfx_usage::{self, MapUsageCache, MapUsageIndex};
 use eostudio_core::index::Source;
@@ -174,6 +174,9 @@ pub struct GfxDocument {
     pub play_button: Handle<Button<Msg>>,
     pub loop_button: Handle<Button<Msg>>,
     pub images: ImageList,
+    /// Every entry's reserved image-list slot (blank until its thumbnail arrives).
+    pub image_slots: HashMap<u32, usize>,
+    /// Entries whose thumbnails have arrived (by entry id -> image index).
     pub image_indices: HashMap<u32, usize>,
     tooltip_model: Arc<Mutex<GfxDocTooltipModel>>,
     /// Most common real ground tile for `gfx008`–`gfx024` previews.
@@ -214,6 +217,43 @@ struct SyncedControls {
     playing: bool,
     looping: bool,
     resources_mode: bool,
+}
+
+/// Reserves one image-list slot per entry immediately (so the grid shows at
+/// once) and asks the background thumbnail service for each picture; cached
+/// thumbnails are inserted right away and the rest arrive via `ThumbReady`.
+fn placeholder_thumbnails(
+    _project: &Project,
+    file: &str,
+    entries: &[GfxEntry],
+    thumbs: Option<&ThumbService>,
+) -> (ImageList, HashMap<u32, usize>, HashMap<u32, usize>) {
+    let mut images = ImageList::new(GFX_THUMB_SIZE, GFX_THUMB_SIZE);
+    let blank = Image::from_rgba(
+        GFX_THUMB_SIZE,
+        GFX_THUMB_SIZE,
+        vec![0; (GFX_THUMB_SIZE * GFX_THUMB_SIZE * 4) as usize],
+    )
+    .expect("blank thumbnail");
+    let mut image_slots = HashMap::with_capacity(entries.len());
+    let mut image_indices = HashMap::new();
+    for entry in entries {
+        let slot = images.push(blank.clone());
+        image_slots.insert(entry.id, slot);
+    }
+    if let Some(thumbs) = thumbs {
+        for entry in entries {
+            if let Some(image) = thumbs.request_entry(file, entry, ThumbSize::Large64) {
+                if let Some(&slot) = image_slots.get(&entry.id) {
+                    images.set(slot, image);
+                }
+                if let Some(&slot) = image_slots.get(&entry.id) {
+                    image_indices.insert(entry.id, slot);
+                }
+            }
+        }
+    }
+    (images, image_slots, image_indices)
 }
 
 /// Builds a graphics library document panel and its state.
@@ -352,10 +392,7 @@ pub fn build_gfx_document(
     let body_skins = gfx_preview::body_skins(source);
     let entries = gfx_lib::group_entries_with_body_skins(file, &ids, body_skins);
     let map_index = gfx_usage::is_map_library(project, file).then(|| map_usage.get(project));
-    let usage: Vec<Vec<GfxUsage>> = entries
-        .iter()
-        .map(|entry| records_using_indexed(project, file, entry.id, map_index))
-        .collect();
+    let usage = entries_usage(project, file, &entries, map_index);
     let tooltip_model = Arc::new(Mutex::new(GfxDocTooltipModel {
         file: file.to_owned(),
         display_name: project.gfx_display_name(file),
@@ -416,6 +453,10 @@ pub fn build_gfx_document(
                         row,
                     })
                 }
+            })
+            .on_scroll({
+                let doc = doc_key.clone();
+                move |_| Msg::Gfx(GfxMsg::DocScroll { doc: doc.clone() })
             })
             .on_activate({
                 let doc = doc_key.clone();
@@ -686,14 +727,8 @@ pub fn build_gfx_document(
             .bounds(0, 20, 420, 14),
     );
 
-    let mut images = ImageList::new(GFX_THUMB_SIZE, GFX_THUMB_SIZE);
-    let mut image_indices = HashMap::new();
-    for entry in &entries {
-        if let Some(image) = gfx_preview::entry_thumbnail(project, source, file, entry) {
-            let index = images.push(image);
-            image_indices.insert(entry.id, index);
-        }
-    }
+    let (images, image_slots, image_indices) =
+        placeholder_thumbnails(project, file, &entries, thumbs);
 
     let mut document = GfxDocument {
         file: file.to_owned(),
@@ -727,6 +762,7 @@ pub fn build_gfx_document(
         play_button,
         loop_button,
         images,
+        image_slots,
         image_indices,
         tooltip_model,
         iso_ground,
@@ -748,6 +784,7 @@ pub fn build_gfx_document(
     ui[document.list].set_images(document.images.clone());
     document.selected = (!document.entries.is_empty()).then_some(0);
     refresh_list(ui, &mut document);
+    request_visible_thumbnails(ui, &mut document, thumbs);
     refresh_document(ui, &mut document, project, source, thumbs);
     (panel, document)
 }
@@ -799,7 +836,11 @@ fn list_items(ui: &Ui<Msg>, document: &GfxDocument) -> Vec<ListItem> {
             let id = entry.id;
             let caption =
                 truncate_caption(ui, &entry_caption(document, entry_index), caption_width);
-            match document.image_indices.get(&id) {
+            match document
+                .image_slots
+                .get(&id)
+                .or_else(|| document.image_indices.get(&id))
+            {
                 Some(index) => ListItem::new(caption).image(*index),
                 None => ListItem::new(caption),
             }
@@ -827,6 +868,55 @@ fn entry_matches(document: &GfxDocument, entry_index: usize, query: &str) -> boo
             || usage.key.as_str().to_lowercase().contains(query)
             || usage.table.to_lowercase().contains(query)
     })
+}
+
+/// Asks the thumbnail service for the thumbnails of the rows currently visible
+/// in the grid first (promoting any already queued), and inserts cached ones
+/// immediately. Called on open, scroll, selection and reload.
+pub fn request_visible_thumbnails(
+    ui: &mut Ui<Msg>,
+    document: &mut GfxDocument,
+    thumbs: Option<&ThumbService>,
+) {
+    let Some(thumbs) = thumbs else {
+        return;
+    };
+    let count = document.visible.len();
+    if count == 0 {
+        return;
+    }
+    let (cols, page) = if let Some(rect) = ui.widget_rect(document.list) {
+        let (cols, page, _) = icon_grid_geometry(ui, rect.width, rect.height, count);
+        (cols, page)
+    } else {
+        (1, 16)
+    };
+    let top = document.top_band.min(count.saturating_sub(1));
+    let first_row = top.saturating_mul(cols);
+    let last_row = (top.saturating_add(page)).saturating_mul(cols).min(count);
+    let mut entries = Vec::with_capacity(last_row.saturating_sub(first_row));
+    for row in (first_row..last_row).rev() {
+        let Some(&entry_index) = document.visible.get(row) else {
+            continue;
+        };
+        let Some(entry) = document.entries.get(entry_index) else {
+            continue;
+        };
+        if document.image_indices.contains_key(&entry.id) {
+            continue;
+        }
+        entries.push(entry.clone());
+    }
+    for entry in entries {
+        if let Some(image) =
+            thumbs.request_entry_priority(&document.file, &entry, ThumbSize::Large64)
+            && let Some(&slot) = document.image_slots.get(&entry.id)
+            && document.images.set(slot, image.clone())
+        {
+            document.image_indices.insert(entry.id, slot);
+            ui[document.list].set_image(slot, image);
+        }
+    }
 }
 
 /// Recomputes the filtered row list and selection after a filter edit.
@@ -900,6 +990,7 @@ pub fn select_entry(
         );
         document.top_band = top;
     }
+    request_visible_thumbnails(ui, document, thumbs);
     refresh_document(ui, document, project, source, thumbs);
 }
 
@@ -1231,7 +1322,7 @@ fn rebuild_entries(
     ui: &mut Ui<Msg>,
     document: &mut GfxDocument,
     project: &Project,
-    source: &AppBitmapSource,
+    thumbs: Option<&ThumbService>,
 ) {
     let ids = project.gfx_ids(&document.file);
     let entries = if document.resources_mode {
@@ -1239,30 +1330,20 @@ fn rebuild_entries(
     } else {
         gfx_lib::group_entries_with_body_skins(&document.file, &ids, document.body_skins)
     };
-    let usage: Vec<Vec<GfxUsage>> = entries
-        .iter()
-        .map(|entry| {
-            if gfx_lib::library_info(&document.file)
-                .is_some_and(|info| info.layout == LibraryLayout::CharacterBodies)
-            {
-                Vec::new()
-            } else {
-                records_using(project, &document.file, entry.id)
-            }
-        })
-        .collect();
-    let mut images = ImageList::new(GFX_THUMB_SIZE, GFX_THUMB_SIZE);
-    let mut image_indices = HashMap::new();
-    for entry in &entries {
-        if let Some(image) = gfx_preview::entry_thumbnail(project, source, &document.file, entry) {
-            let index = images.push(image);
-            image_indices.insert(entry.id, index);
-        }
-    }
+    let usage = if gfx_lib::library_info(&document.file)
+        .is_some_and(|info| info.layout == LibraryLayout::CharacterBodies)
+    {
+        vec![Vec::new(); entries.len()]
+    } else {
+        entries_usage(project, &document.file, &entries, None)
+    };
+    let (images, image_slots, image_indices) =
+        placeholder_thumbnails(project, &document.file, &entries, thumbs);
     document.entries = entries;
     document.usage = usage;
     document.usage_links_for = None;
     document.images = images;
+    document.image_slots = image_slots;
     document.image_indices = image_indices;
     ui[document.list].set_images(document.images.clone());
     if let Ok(mut model) = document.tooltip_model.lock() {
@@ -1294,7 +1375,7 @@ pub fn reload_document(
             .position(|visible| *visible == index)
     });
     let old_top = document.top_band;
-    rebuild_entries(ui, document, project, source);
+    rebuild_entries(ui, document, project, thumbs);
     if let Some(id) = old_selected_id {
         document.selected = document
             .entries
@@ -1337,6 +1418,7 @@ pub fn reload_document(
         );
         document.top_band = top;
     }
+    request_visible_thumbnails(ui, document, thumbs);
     refresh_document(ui, document, project, source, thumbs);
 }
 
@@ -1592,11 +1674,18 @@ pub fn handle_message(
         GfxMsg::DocFilter { text, .. } => {
             document.filter = text.clone();
             refresh_list(ui, document);
+            document.top_band = ui[document.list].top_row();
+            request_visible_thumbnails(ui, document, thumbs);
             refresh_document(ui, document, project, source, thumbs);
         }
         GfxMsg::DocGridHover { row, .. } => {
             let _ = row;
             document.top_band = ui[document.list].top_row();
+            request_visible_thumbnails(ui, document, thumbs);
+        }
+        GfxMsg::DocScroll { .. } => {
+            document.top_band = ui[document.list].top_row();
+            request_visible_thumbnails(ui, document, thumbs);
         }
         GfxMsg::DocPreviewHover { hovered, .. } => {
             if document.preview_hovered != *hovered {
@@ -1656,6 +1745,7 @@ pub fn handle_message(
                     document.top_band = actual;
                 }
             }
+            request_visible_thumbnails(ui, document, thumbs);
             refresh_document(ui, document, project, source, thumbs);
         }
         GfxMsg::DocDirection { direction, .. } => {
@@ -1700,11 +1790,12 @@ pub fn handle_message(
                     .and_then(|index| document.entries.get(index))
                     .map(|entry| entry.id);
                 document.resources_mode = *raw;
-                rebuild_entries(ui, document, project, source);
+                rebuild_entries(ui, document, project, thumbs);
                 document.selected = old_id
                     .and_then(|id| document.entries.iter().position(|entry| entry.id == id))
                     .or_else(|| (!document.entries.is_empty()).then_some(0));
                 refresh_list(ui, document);
+                request_visible_thumbnails(ui, document, thumbs);
                 refresh_document(ui, document, project, source, thumbs);
             }
         }
@@ -1738,6 +1829,108 @@ pub fn handle_message(
         _ => return false,
     }
     true
+}
+
+/// Usage lists for every entry of `file`, computed in one pass over the
+/// project's table rows (and the already-built map index when this is a map
+/// library), rather than scanning all tables once per entry.
+fn entries_usage(
+    project: &Project,
+    file: &str,
+    entries: &[GfxEntry],
+    map_index: Option<&MapUsageIndex>,
+) -> Vec<Vec<GfxUsage>> {
+    let mut by_value = records_using_all(project, file);
+    entries
+        .iter()
+        .map(|entry| {
+            let mut usage = Vec::new();
+            if let Some(index) = map_index {
+                for use_entry in index.usage(file, entry.id) {
+                    usage.push(GfxUsage {
+                        table: "maps".to_owned(),
+                        key: use_entry.map.clone(),
+                        name: use_entry.name.clone(),
+                        position: Some((use_entry.x, use_entry.y)),
+                    });
+                }
+            }
+            if let Some(mut records) = by_value.remove(&entry.id) {
+                usage.append(&mut records);
+            }
+            sort_usages(&mut usage);
+            usage
+        })
+        .collect()
+}
+
+/// All record usages of `file`'s graphics values in one pass over the tables.
+fn records_using_all(project: &Project, file: &str) -> BTreeMap<u32, Vec<GfxUsage>> {
+    let doll_kind = gfx_usage::library_equipment_slot(file);
+    let mut by_value: BTreeMap<u32, Vec<GfxUsage>> = BTreeMap::new();
+    for (table, records) in &project.tables {
+        let Some(schema) = project.schema(table) else {
+            continue;
+        };
+        let matching_fields: Vec<&str> = schema
+            .fields
+            .iter()
+            .filter(|field| {
+                field.roles.iter().any(|role| match role {
+                    Role::Graphic(Some(gfx_file)) => gfx_file == file,
+                    Role::DollGraphic => doll_kind.is_some(),
+                    _ => false,
+                })
+            })
+            .map(|field| field.name.as_str())
+            .collect();
+        if matching_fields.is_empty() {
+            continue;
+        }
+        let name_field = schema.fields.iter().find(|field| field.role(&Role::Name));
+        for (key, record) in records {
+            if doll_kind.is_some() && !item_slot_matches(schema, record, doll_kind) {
+                continue;
+            }
+            let mut values = BTreeSet::new();
+            for field in &matching_fields {
+                if let Some(Value::Int(raw)) = record.get(*field)
+                    && *raw >= 0
+                    && let Ok(value) = u32::try_from(*raw)
+                {
+                    values.insert(value);
+                }
+            }
+            if values.is_empty() {
+                continue;
+            }
+            let name = name_field
+                .and_then(|field| record.get(&field.name))
+                .and_then(|value| match value {
+                    Value::Str(text) if !text.trim().is_empty() => Some(text.clone()),
+                    _ => None,
+                })
+                .unwrap_or_else(|| key.as_str().to_owned());
+            for value in values {
+                by_value.entry(value).or_default().push(GfxUsage {
+                    table: table.clone(),
+                    key: key.clone(),
+                    name: name.clone(),
+                    position: None,
+                });
+            }
+        }
+    }
+    by_value
+}
+
+fn sort_usages(usages: &mut [GfxUsage]) {
+    usages.sort_by(|left, right| {
+        left.table
+            .cmp(&right.table)
+            .then_with(|| left.key.as_str().cmp(right.key.as_str()))
+            .then_with(|| left.position.cmp(&right.position))
+    });
 }
 
 /// Records using graphic value `value` in the given library, found purely by
@@ -1810,12 +2003,7 @@ fn records_using_indexed(
             }
         }
     }
-    out.sort_by(|left, right| {
-        left.table
-            .cmp(&right.table)
-            .then_with(|| left.key.as_str().cmp(right.key.as_str()))
-            .then_with(|| left.position.cmp(&right.position))
-    });
+    sort_usages(&mut out);
     out
 }
 
@@ -1996,10 +2184,96 @@ pub fn apply_thumb_ready(
         let Some(gfx) = document.gfx.as_mut() else {
             continue;
         };
+        if let Some(entry_id) = key.entry_id()
+            && gfx.file == key.gfx_file
+            && let Some(&slot) = gfx.image_slots.get(&entry_id)
+            && gfx.entries.iter().any(|entry| entry.id == entry_id)
+            && gfx.images.set(slot, image.clone())
+        {
+            gfx.image_indices.insert(entry_id, slot);
+            ui[gfx.list].set_image(slot, image.clone());
+        }
         for (handle, icon_key) in &gfx.usage_link_icons {
             if icon_key == key {
                 ui[*handle].set_image(Some(image.clone()));
             }
         }
     }
+}
+
+/// Re-requests the thumbnails of entries whose bitmap changed without rebuilding
+/// the entry list, usage or project tree. Returns false when the change added
+/// or removed entries, so the caller should do a full reload.
+pub fn apply_bitmaps_changed(
+    ui: &mut Ui<Msg>,
+    document: &mut GfxDocument,
+    project: &Project,
+    source: &AppBitmapSource,
+    thumbs: Option<&ThumbService>,
+    changed_resources: &[u32],
+) -> bool {
+    let layout = gfx_lib::library_info(&document.file).map(|info| info.layout);
+    let all_entry_ids: Vec<u32> = if layout == Some(LibraryLayout::CharacterBodies) {
+        document.entries.iter().map(|entry| entry.id).collect()
+    } else {
+        changed_resources
+            .iter()
+            .filter_map(|resource| {
+                gfx_lib::entry_id_for_resource(&document.file, *resource)
+                    .or_else(|| (layout == Some(LibraryLayout::Resources)).then_some(*resource))
+            })
+            .collect()
+    };
+    if all_entry_ids.is_empty() {
+        return false;
+    }
+    for &entry_id in &all_entry_ids {
+        let Some(entry) = document.entries.iter().find(|entry| entry.id == entry_id) else {
+            return false;
+        };
+        if layout != Some(LibraryLayout::CharacterBodies) {
+            for resource in changed_resources {
+                let belongs = match layout {
+                    Some(LibraryLayout::Resources) => entry_id == *resource,
+                    Some(LibraryLayout::OffsetResources { .. }) => {
+                        gfx_lib::entry_id_for_resource(&document.file, *resource) == Some(entry_id)
+                    }
+                    Some(LibraryLayout::Sheets(_)) => {
+                        gfx_lib::entry_id_for_resource(&document.file, *resource) == Some(entry_id)
+                    }
+                    _ => false,
+                };
+                if belongs
+                    && !entry.resources.contains(resource)
+                    && layout != Some(LibraryLayout::Resources)
+                {
+                    return false;
+                }
+            }
+        }
+        let entry = entry.clone();
+        if let Some(thumbs) = thumbs {
+            if let Some(image) =
+                thumbs.request_entry_priority(&document.file, &entry, ThumbSize::Large64)
+                && let Some(&slot) = document.image_slots.get(&entry.id)
+                && document.images.set(slot, image.clone())
+            {
+                document.image_indices.insert(entry.id, slot);
+                ui[document.list].set_image(slot, image);
+            }
+        }
+    }
+    if let Ok(mut model) = document.tooltip_model.lock() {
+        for entry_id in &all_entry_ids {
+            model.images.remove(entry_id);
+        }
+    }
+    let selected_affected = document
+        .selected
+        .and_then(|index| document.entries.get(index))
+        .is_some_and(|entry| all_entry_ids.contains(&entry.id));
+    if selected_affected {
+        refresh_document(ui, document, project, source, thumbs);
+    }
+    true
 }

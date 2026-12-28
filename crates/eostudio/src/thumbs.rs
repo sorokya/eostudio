@@ -16,13 +16,17 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 
 use bevel::{Image, Sender};
+use eostudio_core::gfx_ids;
+use eostudio_core::gfx_lib::{self, GfxEntry, LibraryLayout, SheetKind};
 use eostudio_core::project::{Fs, GFX_DIR, Project, SeenContentTracker};
 use eostudio_core::record::{Record, Value};
 use eostudio_core::schema::Role;
-use eostudio_core::{gfx_ids, gfx_lib};
 use eostudio_egf::bitmap::Rgba8Image;
 use eostudio_egf::png::decode_png;
-use eostudio_render::effects::{record_icon_bitmap, record_icon_source_rect};
+use eostudio_render::effect_timing;
+use eostudio_render::effects::{
+    EffectLayer, effect_flags, record_icon_bitmap, record_icon_source_rect,
+};
 use thiserror::Error;
 
 use crate::table_icons;
@@ -41,6 +45,8 @@ pub enum ThumbSize {
     Small16,
     /// A 32x32 image (large-icon lists and pickers).
     Large32,
+    /// A 64x64 image (graphics library documents).
+    Large64,
     /// The resource's own dimensions, with the colour key applied.
     Native,
 }
@@ -51,6 +57,7 @@ impl ThumbSize {
         match self {
             Self::Small16 => Some(16),
             Self::Large32 => Some(32),
+            Self::Large64 => Some(64),
             Self::Native => None,
         }
     }
@@ -64,6 +71,8 @@ pub struct ThumbKey {
     pub size: ThumbSize,
 }
 
+const ENTRY_KEY_BIT: u32 = 0x8000_0000;
+
 impl ThumbKey {
     pub fn new(gfx_file: impl Into<String>, resource_id: u32, size: ThumbSize) -> Self {
         Self {
@@ -71,6 +80,26 @@ impl ThumbKey {
             resource_id,
             size,
         }
+    }
+
+    /// A graphics-library entry thumbnail key (distinct from a record-icon
+    /// resource key even when the ids coincide).
+    pub fn entry(gfx_file: impl Into<String>, entry_id: u32, size: ThumbSize) -> Self {
+        Self {
+            gfx_file: gfx_file.into(),
+            resource_id: ENTRY_KEY_BIT | (entry_id & !ENTRY_KEY_BIT),
+            size,
+        }
+    }
+
+    /// Whether this key asks for a whole graphics-library entry thumbnail.
+    pub fn is_entry(&self) -> bool {
+        self.resource_id & ENTRY_KEY_BIT != 0
+    }
+
+    /// The graphics entry id of an entry thumbnail key.
+    pub fn entry_id(&self) -> Option<u32> {
+        self.is_entry().then_some(self.resource_id & !ENTRY_KEY_BIT)
     }
 }
 
@@ -265,6 +294,15 @@ fn scale_keyed_thumbnail(
         ThumbSize::Large32 => Ok(scale_to_fit(
             decoded,
             32,
+            if key_black {
+                [0, 0, 0, 0]
+            } else {
+                [0, 0, 0, 255]
+            },
+        )),
+        ThumbSize::Large64 => Ok(scale_to_fit(
+            decoded,
+            64,
             if key_black {
                 [0, 0, 0, 0]
             } else {
@@ -579,6 +617,8 @@ struct Shared {
     /// In-memory bitmap bytes for unsaved graphics edits (M6 B). `Some(None)`
     /// marks a bitmap removed until the project is saved or the edit undone.
     overrides: Mutex<GfxOverrideMap>,
+    /// The stored resources of graphics-library entries being thumbnailed.
+    entry_resources: Mutex<HashMap<(String, u32), Vec<u32>>>,
 }
 
 /// Whether a thumbnail key can be affected by changing one graphics resource.
@@ -588,6 +628,13 @@ struct Shared {
 fn key_affected_by(gfx_file: &str, changed_resource: u32, key: &ThumbKey) -> bool {
     if key.gfx_file != gfx_file {
         return false;
+    }
+    if let Some(entry_id) = key.entry_id() {
+        return match gfx_lib::library_info(gfx_file).map(|info| info.layout) {
+            Some(LibraryLayout::CharacterBodies) => true,
+            Some(LibraryLayout::Resources) => entry_id == changed_resource,
+            _ => gfx_lib::entry_id_for_resource(gfx_file, changed_resource) == Some(entry_id),
+        };
     }
     if key.resource_id == changed_resource {
         return true;
@@ -603,6 +650,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 fn decode_key(shared: &Shared, key: &ThumbKey) -> Result<(Image, usize), ThumbError> {
+    if key.is_entry() {
+        return decode_entry_key(shared, key);
+    }
     let rect = record_icon_source_rect(&key.gfx_file).map(|rect| gfx_ids::SourceRect {
         x: rect.x as u32,
         y: rect.y as u32,
@@ -677,6 +727,278 @@ fn decode_key(shared: &Shared, key: &ThumbKey) -> Result<(Image, usize), ThumbEr
     let image = make_image(width, height, pixels).map_err(|message| ThumbError::Decode {
         gfx_file: key.gfx_file.clone(),
         resource_id: key.resource_id,
+        message,
+    })?;
+    Ok((image, (width as usize) * (height as usize)))
+}
+
+fn raw_resource(shared: &Shared, file: &str, resource_id: u32) -> Option<Rgba8Image> {
+    let override_bytes = {
+        let overrides = lock(&shared.overrides);
+        overrides.get(&(file.to_owned(), resource_id)).cloned()
+    };
+    let bytes = match override_bytes {
+        Some(Some(bytes)) => bytes,
+        Some(None) => return None,
+        None => shared.source.png_bytes(file, resource_id).ok()?,
+    };
+    decode_png(&bytes).ok()
+}
+
+fn crop_rgba8(image: &Rgba8Image, x: u32, y: u32, width: u32, height: u32) -> Option<Rgba8Image> {
+    if width == 0 || height == 0 || x >= image.width || y >= image.height {
+        return None;
+    }
+    let width = width.min(image.width - x);
+    let height = height.min(image.height - y);
+    let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+    for row in 0..height {
+        let start = (((y + row) * image.width + x) * 4) as usize;
+        let end = start + (width * 4) as usize;
+        pixels.extend_from_slice(image.pixels.get(start..end)?);
+    }
+    Some(Rgba8Image {
+        width,
+        height,
+        pixels,
+    })
+}
+
+fn key_entry_image(image: &mut Rgba8Image, key_black: bool, pixel_key: Option<[u8; 3]>) {
+    let pixel_key = pixel_key.filter(|key| *key != [0, 0, 0]);
+    for pixel in image.pixels.as_chunks_mut::<4>().0 {
+        if key_black {
+            let keyed = (pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0)
+                || pixel_key.is_some_and(|key| pixel[..3] == key);
+            if keyed {
+                pixel.copy_from_slice(&[0, 0, 0, 0]);
+            } else {
+                pixel[3] = 255;
+            }
+        } else {
+            pixel[3] = 255;
+        }
+    }
+}
+
+fn entry_alpha_bounds(image: &Rgba8Image) -> Option<(u32, u32, u32, u32)> {
+    let mut min_x = u32::MAX;
+    let mut min_y = u32::MAX;
+    let mut max_x = 0;
+    let mut max_y = 0;
+    let mut any = false;
+    for y in 0..image.height {
+        for x in 0..image.width {
+            let at = ((y * image.width + x) * 4) as usize;
+            let Some(pixel) = image.pixels.get(at..at + 4) else {
+                continue;
+            };
+            if pixel[3] == 0 {
+                continue;
+            }
+            any = true;
+            min_x = min_x.min(x);
+            min_y = min_y.min(y);
+            max_x = max_x.max(x);
+            max_y = max_y.max(y);
+        }
+    }
+    if any {
+        Some((min_x, min_y, max_x - min_x + 1, max_y - min_y + 1))
+    } else {
+        None
+    }
+}
+
+fn decode_entry_key(shared: &Shared, key: &ThumbKey) -> Result<(Image, usize), ThumbError> {
+    let file = key.gfx_file.as_str();
+    let entry_id = key.entry_id().ok_or_else(|| ThumbError::Decode {
+        gfx_file: file.to_owned(),
+        resource_id: key.resource_id,
+        message: "not an entry key".to_owned(),
+    })?;
+    let layout = gfx_lib::library_info(file)
+        .map(|info| info.layout)
+        .ok_or_else(|| ThumbError::Decode {
+            gfx_file: file.to_owned(),
+            resource_id: entry_id,
+            message: "unknown graphics library".to_owned(),
+        })?;
+    let resources = lock(&shared.entry_resources)
+        .get(&(file.to_owned(), entry_id))
+        .cloned()
+        .unwrap_or_else(|| gfx_lib::entry_resources(file, entry_id));
+    let entry = GfxEntry {
+        id: entry_id,
+        resources: resources.clone(),
+    };
+    let key_black = gfx_lib::uses_black_color_key(file);
+    let mut cache: HashMap<u32, Option<Rgba8Image>> = HashMap::new();
+    let mut load_raw = |resource: u32| -> Option<Rgba8Image> {
+        if let Some(cached) = cache.get(&resource) {
+            return cached.clone();
+        }
+        let image = raw_resource(shared, file, resource);
+        cache.insert(resource, image.clone());
+        image
+    };
+    let keyed = match layout {
+        LibraryLayout::Sheets(SheetKind::Effect) => {
+            let graphic = i64::from(entry_id);
+            let effect_id = u8::try_from(graphic.saturating_sub(1)).ok();
+            let timing = effect_id.and_then(effect_timing);
+            let flags = effect_id.and_then(effect_flags);
+            let layers = gfx_ids::spell_effect_layers(graphic);
+            match (timing, flags, layers) {
+                (Some(timing), Some(flags), Some(ids)) => {
+                    let frames = u32::from(timing.frames.max(1));
+                    let mut best: Option<(usize, Rgba8Image)> = None;
+                    for layer in EffectLayer::ALL {
+                        if !flags.enabled(layer) {
+                            continue;
+                        }
+                        let resource = ids[layer.resource_offset() as usize];
+                        if !entry.resources.contains(&resource) {
+                            continue;
+                        }
+                        let Some(raw) = load_raw(resource) else {
+                            continue;
+                        };
+                        for frame in 0..frames {
+                            let Some(rect) =
+                                gfx_ids::effect_frame_rect(raw.width, raw.height, frames, frame)
+                            else {
+                                continue;
+                            };
+                            let Some(mut crop) =
+                                crop_rgba8(&raw, rect.x, rect.y, rect.width, rect.height)
+                            else {
+                                continue;
+                            };
+                            key_entry_image(&mut crop, true, None);
+                            let opaque = crop
+                                .pixels
+                                .as_chunks::<4>()
+                                .0
+                                .iter()
+                                .filter(|pixel| pixel[3] != 0)
+                                .count();
+                            if best
+                                .as_ref()
+                                .is_none_or(|(best_opaque, _)| opaque > *best_opaque)
+                            {
+                                best = Some((opaque, crop));
+                            }
+                        }
+                    }
+                    best.map(|(_, image)| image)
+                }
+                _ => None,
+            }
+        }
+        LibraryLayout::Sheets(kind) if gfx_lib::paperdoll_slot(file) == Some(kind) => {
+            let hat = kind == SheetKind::Hat;
+            let mut first = None;
+            let mut chosen = None;
+            for &resource in &entry.resources {
+                let pixel_key = if hat {
+                    load_raw(resource).and_then(|raw| {
+                        if raw.width > 1 && raw.height > 32 {
+                            let at = ((32 * raw.width + 1) * 4) as usize;
+                            raw.pixels
+                                .get(at..at + 3)
+                                .map(|pixel| [pixel[0], pixel[1], pixel[2]])
+                        } else {
+                            None
+                        }
+                    })
+                } else {
+                    None
+                };
+                let Some(mut image) = load_raw(resource) else {
+                    continue;
+                };
+                key_entry_image(&mut image, key_black, pixel_key);
+                if first.is_none() {
+                    first = Some(image.clone());
+                }
+                if image
+                    .pixels
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|pixel| pixel[3] != 0)
+                {
+                    chosen = Some(image);
+                    break;
+                }
+            }
+            chosen.or(first)
+        }
+        LibraryLayout::Sheets(SheetKind::Npc) => npc_representative_frame(
+            i64::from(entry_id),
+            |resource| {
+                let mut image = load_raw(resource)?;
+                key_entry_image(&mut image, key_black, None);
+                Some(image)
+            },
+            |image| {
+                image
+                    .pixels
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|pixel| pixel[3] != 0)
+            },
+        )
+        .map(|(_, image)| image),
+        LibraryLayout::CharacterBodies => {
+            if entry_id < gfx_lib::BODY_SKIN_COUNT {
+                load_raw(101).and_then(|raw| {
+                    let crop = crop_rgba8(&raw, 0, 58 * entry_id, 18, 58)?;
+                    let mut image = crop;
+                    key_entry_image(&mut image, true, None);
+                    Some(image)
+                })
+            } else {
+                load_raw(entry_id).map(|mut image| {
+                    key_entry_image(&mut image, key_black, None);
+                    image
+                })
+            }
+        }
+        LibraryLayout::Sheets(_)
+        | LibraryLayout::OffsetResources { .. }
+        | LibraryLayout::Resources => (|| {
+            let primary = entry.primary_resource(file)?;
+            let mut image = load_raw(primary)?;
+            if let Some(rect) = gfx_ids::source_rect(file)
+                && let Some(cropped) = crop_rgba8(&image, rect.x, rect.y, rect.width, rect.height)
+            {
+                image = cropped;
+            }
+            key_entry_image(&mut image, key_black, None);
+            Some(image)
+        })(),
+    };
+    let keyed = keyed.ok_or_else(|| ThumbError::Decode {
+        gfx_file: file.to_owned(),
+        resource_id: entry_id,
+        message: "the entry has no decodable picture".to_owned(),
+    })?;
+    let target = key.size.box_size().unwrap_or(64);
+    let background = if key_black {
+        [0, 0, 0, 0]
+    } else {
+        [0, 0, 0, 255]
+    };
+    let cropped = entry_alpha_bounds(&keyed)
+        .and_then(|(x, y, w, h)| crop_rgba8(&keyed, x, y, w, h))
+        .unwrap_or(keyed);
+    let (width, height, pixels) = scale_to_fit(&cropped, target, background);
+    let image = make_image(width, height, pixels).map_err(|message| ThumbError::Decode {
+        gfx_file: file.to_owned(),
+        resource_id: entry_id,
         message,
     })?;
     Ok((image, (width as usize) * (height as usize)))
@@ -774,6 +1096,7 @@ impl ThumbService {
             source,
             deliver: Mutex::new(Box::new(delivery)),
             overrides: Mutex::new(HashMap::new()),
+            entry_resources: Mutex::new(HashMap::new()),
         });
         let worker_count = config.worker_threads.max(1);
         let mut workers = Vec::with_capacity(worker_count);
@@ -806,19 +1129,60 @@ impl ThumbService {
     /// A key already pending is not scheduled twice; its single
     /// [`ThumbReady`] message covers every caller.
     pub fn request(&self, key: ThumbKey) -> Option<Image> {
+        self.request_with_priority(key, false)
+    }
+
+    /// Requests a graphics-library entry's 64 px representative thumbnail.
+    pub fn request_entry(
+        &self,
+        gfx_file: &str,
+        entry: &GfxEntry,
+        size: ThumbSize,
+    ) -> Option<Image> {
+        lock(&self.shared.entry_resources)
+            .insert((gfx_file.to_owned(), entry.id), entry.resources.clone());
+        let key = ThumbKey::entry(gfx_file, entry.id, size);
+        self.request_with_priority(key, false)
+    }
+
+    /// Requests a graphics-library entry thumbnail ahead of the background fill
+    /// (for a row the user is looking at).
+    pub fn request_entry_priority(
+        &self,
+        gfx_file: &str,
+        entry: &GfxEntry,
+        size: ThumbSize,
+    ) -> Option<Image> {
+        lock(&self.shared.entry_resources)
+            .insert((gfx_file.to_owned(), entry.id), entry.resources.clone());
+        let key = ThumbKey::entry(gfx_file, entry.id, size);
+        self.request_with_priority(key, true)
+    }
+
+    fn request_with_priority(&self, key: ThumbKey, priority: bool) -> Option<Image> {
         let mut state = lock(&self.shared.state);
         if let Some(image) = state.cache.get(&key) {
             return Some(image);
         }
-        let scheduled = if !state.pending.contains_key(&key) {
+        let mut scheduled = false;
+        if let Some(&generation) = state.pending.get(&key) {
+            if priority && let Some(position) = state.queue.iter().position(|(k, _)| k == &key) {
+                if let Some(item) = state.queue.remove(position) {
+                    state.queue.push_front(item);
+                }
+            }
+            let _ = generation;
+        } else {
             state.next_generation = state.next_generation.wrapping_add(1);
             let generation = state.next_generation;
             state.pending.insert(key.clone(), generation);
-            state.queue.push_back((key, generation));
-            true
-        } else {
-            false
-        };
+            if priority {
+                state.queue.push_front((key, generation));
+            } else {
+                state.queue.push_back((key, generation));
+            }
+            scheduled = true;
+        }
         drop(state);
         if scheduled {
             self.shared.ready.notify_one();

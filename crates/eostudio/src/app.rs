@@ -6222,7 +6222,21 @@ impl App {
         ui: &mut Ui<Msg>,
         effects: &[ProjectEffect],
     ) -> Option<String> {
-        let mut changed_gfx_files: Vec<String> = Vec::new();
+        let tree_handle = self.project_tree;
+        let mut changed_gfx_files: Vec<(String, Vec<u32>, bool)> = Vec::new();
+        let mut note_change = |file: &str, id: u32, reloaded: bool| {
+            if let Some(entry) = changed_gfx_files
+                .iter_mut()
+                .find(|(name, _, _)| name == file)
+            {
+                if !entry.1.contains(&id) {
+                    entry.1.push(id);
+                }
+                entry.2 |= reloaded;
+            } else {
+                changed_gfx_files.push((file.to_owned(), vec![id], reloaded));
+            }
+        };
         for effect in effects {
             match effect {
                 ProjectEffect::GfxChanged { file, changes } => {
@@ -6234,9 +6248,8 @@ impl App {
                             thumbs.set_bitmap(file, *id, png.clone());
                         }
                         self.tree.set_gfx_bitmap(file, *id, png.clone());
-                    }
-                    if !changed_gfx_files.contains(file) {
-                        changed_gfx_files.push(file.clone());
+                        self.tree.refresh_gfx_bitmap(ui, tree_handle, file, *id);
+                        note_change(file, *id, false);
                     }
                 }
                 ProjectEffect::GfxReloaded { file, ids } => {
@@ -6248,6 +6261,8 @@ impl App {
                             thumbs.clear_bitmap(file, *id);
                         }
                         self.tree.clear_gfx_bitmap(file, *id);
+                        self.tree.refresh_gfx_bitmap(ui, tree_handle, file, *id);
+                        note_change(file, *id, true);
                     }
                     for document in &mut self.documents {
                         if let DocKey::GfxPaint {
@@ -6259,22 +6274,16 @@ impl App {
                             paint.invalidate_thumbs();
                         }
                     }
-                    if !changed_gfx_files.contains(file) {
-                        changed_gfx_files.push(file.clone());
-                    }
                 }
                 _ => {}
             }
         }
-        if let Some(open) = self.open.as_ref() {
-            let model = crate::shell::project_tree::build_model_for_app(
-                &open.project,
-                self.bitmaps.as_ref(),
-            );
-            self.tree.update_model(ui, &mut self.project_tree, model);
-        }
-        for file in changed_gfx_files {
-            self.refresh_gfx_doc(ui, &DocKey::Gfx(file));
+        for (file, ids, reloaded) in changed_gfx_files {
+            if reloaded {
+                self.refresh_gfx_doc(ui, &DocKey::Gfx(file));
+            } else {
+                self.apply_gfx_changed_file(ui, &file, &ids);
+            }
         }
         let notices = self
             .edit_project(|project, _| project.take_gfx_layer_notices())
@@ -6282,6 +6291,53 @@ impl App {
         self.log_gfx_layer_notices(ui, notices);
         self.schedule_validation(ui, None, false);
         None
+    }
+
+    /// Applies a changed-bitmap edit to open graphics documents: the library
+    /// document updates only the affected entry (no entry-list or project-tree
+    /// rebuild) and open sheet/paint documents reload their frames.
+    fn apply_gfx_changed_file(&mut self, ui: &mut Ui<Msg>, file: &str, resources: &[u32]) {
+        let Some((project, root)) = self.open.as_ref().map(|open| {
+            (
+                open.project.clone(),
+                open.path.to_string_lossy().into_owned(),
+            )
+        }) else {
+            return;
+        };
+        let Some(source) = self.bitmaps.clone() else {
+            return;
+        };
+        let App {
+            documents, ref_ui, ..
+        } = self;
+        let thumbs = ref_ui.service();
+        for document in documents.iter_mut() {
+            match &document.key {
+                DocKey::Gfx(doc_file) if doc_file == file => {
+                    if let Some(gfx) = document.gfx.as_mut()
+                        && !gfx_doc::apply_bitmaps_changed(
+                            ui, gfx, &project, &source, thumbs, resources,
+                        )
+                    {
+                        gfx_doc::reload_document(ui, gfx, &project, &source, thumbs);
+                    }
+                }
+                DocKey::GfxSheet { file: doc_file, .. } if doc_file == file => {
+                    if let Some(sheet) = document.sheet.as_mut() {
+                        crate::gfx_sheet_doc::reload_sheet_document(ui, sheet, &project, &source);
+                    }
+                }
+                DocKey::GfxPaint { file: doc_file, .. } if doc_file == file => {
+                    if let Some(paint) = document.paint.as_mut() {
+                        crate::gfx_paint_doc::reload_paint_document(
+                            ui, paint, &project, &root, &source,
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 
     fn log_gfx_layer_notices(&mut self, ui: &mut Ui<Msg>, notices: Vec<(String, u32)>) {

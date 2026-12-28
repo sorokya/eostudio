@@ -69,6 +69,29 @@ impl Row {
     }
 }
 
+/// Whether a tree thumbnail key shows the changed resource. Record icons for
+/// sheet libraries (such as NPCs) use a frame resource, so any resource of the
+/// same entry affects the icon.
+fn thumbnail_affected_by(key: &ThumbKey, file: &str, resource_id: u32) -> bool {
+    if key.gfx_file != file {
+        return false;
+    }
+    if key.resource_id == resource_id {
+        return true;
+    }
+    if key.is_entry() {
+        return match gfx_lib::library_info(file).map(|info| info.layout) {
+            Some(gfx_lib::LibraryLayout::CharacterBodies) => true,
+            Some(gfx_lib::LibraryLayout::Resources) => key.entry_id() == Some(resource_id),
+            _ => gfx_lib::entry_id_for_resource(file, resource_id) == key.entry_id(),
+        };
+    }
+    let Some(entry) = gfx_lib::entry_id_for_resource(file, resource_id) else {
+        return false;
+    };
+    gfx_lib::entry_id_for_resource(file, key.resource_id) == Some(entry)
+}
+
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Model {
     sections: Vec<Section>,
@@ -427,6 +450,9 @@ pub(crate) struct ProjectTreeState {
     last_filter_us: u128,
     /// Documents waiting for the Open Many confirmation dialog.
     pending_open_many: Option<Vec<DocKey>>,
+    /// Number of times the tree widget was rebuilt (test instrumentation).
+    #[cfg(test)]
+    pub(crate) refresh_count: u64,
 }
 
 impl ProjectTreeState {
@@ -450,6 +476,8 @@ impl ProjectTreeState {
             widget_images_version: 0,
             last_filter_us: 0,
             pending_open_many: None,
+            #[cfg(test)]
+            refresh_count: 0,
         }
     }
 
@@ -471,16 +499,59 @@ impl ProjectTreeState {
         if let Some(service) = self.service.as_ref() {
             service.set_bitmap(file, resource_id, png);
         }
-        let affected = |key: &ThumbKey| {
-            key.gfx_file == file
-                && (key.resource_id == resource_id
-                    || (file == "gfx021"
-                        && gfx_lib::entry_id_for_resource(file, resource_id).is_some()
-                        && gfx_lib::entry_id_for_resource(file, resource_id)
-                            == gfx_lib::entry_id_for_resource(file, key.resource_id)))
-        };
+        let affected = |key: &ThumbKey| thumbnail_affected_by(key, file, resource_id);
         self.thumb_indices.retain(|key, _| !affected(key));
         self.pending.retain(|key| !affected(key));
+    }
+
+    /// Re-requests and refreshes the tree rows whose icon shows the changed
+    /// bitmap, in place, without rebuilding the tree.
+    pub(crate) fn refresh_gfx_bitmap(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        tree_handle: Handle<TreeView<Msg>>,
+        file: &str,
+        resource_id: u32,
+    ) {
+        if self.service.is_none() {
+            return;
+        }
+        let mut keys = Vec::new();
+        for section in &self.model.sections {
+            for row in &section.rows {
+                if let Some(key) = &row.thumb
+                    && thumbnail_affected_by(key, file, resource_id)
+                    && !keys.contains(key)
+                {
+                    keys.push(key.clone());
+                }
+            }
+        }
+        for row in &self.model.extra_roots {
+            if let Some(key) = &row.thumb
+                && thumbnail_affected_by(key, file, resource_id)
+                && !keys.contains(key)
+            {
+                keys.push(key.clone());
+            }
+        }
+        let mut ready = Vec::new();
+        let mut pending = Vec::new();
+        if let Some(service) = self.service.as_ref() {
+            for key in keys {
+                if let Some(image) = service.request(key.clone()) {
+                    ready.push((key, image));
+                } else {
+                    pending.push(key);
+                }
+            }
+        }
+        for key in pending {
+            self.pending.insert(key);
+        }
+        for (key, image) in ready {
+            self.apply_thumbnail(ui, tree_handle, key, image);
+        }
     }
 
     /// Drops the tree's overrides/cached icons for one externally reloaded
@@ -489,14 +560,7 @@ impl ProjectTreeState {
         if let Some(service) = self.service.as_ref() {
             service.clear_bitmap(file, resource_id);
         }
-        let affected = |key: &ThumbKey| {
-            key.gfx_file == file
-                && (key.resource_id == resource_id
-                    || (file == "gfx021"
-                        && gfx_lib::entry_id_for_resource(file, resource_id).is_some()
-                        && gfx_lib::entry_id_for_resource(file, resource_id)
-                            == gfx_lib::entry_id_for_resource(file, key.resource_id)))
-        };
+        let affected = |key: &ThumbKey| thumbnail_affected_by(key, file, resource_id);
         self.thumb_indices.retain(|key, _| !affected(key));
         self.pending.retain(|key| !affected(key));
     }
@@ -826,6 +890,10 @@ impl ProjectTreeState {
 
     /// Rebuilds the TreeView roots/children from the model and current filter.
     fn refresh_tree(&mut self, ui: &mut Ui<Msg>, tree_handle: &mut Handle<TreeView<Msg>>) {
+        #[cfg(test)]
+        {
+            self.refresh_count += 1;
+        }
         if self.model.sections.is_empty() && self.model.extra_roots.is_empty() {
             self.tooltip_context
                 .lock()

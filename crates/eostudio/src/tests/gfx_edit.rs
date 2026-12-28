@@ -2646,3 +2646,314 @@ fn r4_libraries_previews_and_library_zoom_pan_with_touchpad_and_pinch() {
         zoomed
     );
 }
+
+#[test]
+fn r4_libraries_large_library_opens_with_grid_before_thumbnails_finish() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r4-library-open") else {
+        eprintln!(
+            "skipping r4_libraries_large_library_opens_with_grid_before_thumbnails_finish: test data is missing"
+        );
+        return;
+    };
+    let (file, entry_count) = project
+        .gfx_file_names()
+        .into_iter()
+        .filter_map(|file| {
+            let ids = project.gfx_ids(file);
+            let entries =
+                gfx_lib::group_entries_with_body_skins(file, &ids, gfx_lib::BODY_SKIN_COUNT);
+            (!entries.is_empty()).then_some((file.to_owned(), entries.len()))
+        })
+        .max_by_key(|(_, count)| *count)
+        .expect("a graphics library");
+    assert!(
+        entry_count >= 100,
+        "the largest library in the test data should be big enough to matter: {file} ({entry_count})"
+    );
+    let doc = DocKey::Gfx(file.clone());
+    let started = Instant::now();
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let open_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let _ = h.render();
+    let (list, visible_len) = {
+        let gfx = h.app().documents[doc_index(&h, &doc)]
+            .gfx
+            .as_ref()
+            .expect("graphics document");
+        assert_eq!(gfx.entries.len(), entry_count, "all entries are listed");
+        assert_eq!(
+            gfx.image_slots.len(),
+            entry_count,
+            "every entry has a reserved image slot immediately"
+        );
+        assert_eq!(
+            gfx.images.len(),
+            entry_count,
+            "the grid image list has a slot for every entry"
+        );
+        (gfx.list, gfx.visible.len())
+    };
+    assert_eq!(
+        h.ui()[list].len(),
+        visible_len,
+        "the grid shows every filtered entry immediately"
+    );
+    let pending = h
+        .app()
+        .ref_ui
+        .service
+        .as_ref()
+        .map_or(0, |service| service.pending_len());
+    eprintln!(
+        "open largest graphics library {file} ({entry_count} entries): {open_ms:.3} ms, {pending} thumbnails pending"
+    );
+    assert!(
+        pending > 0,
+        "thumbnails decode in the background instead of blocking the open"
+    );
+    // Scrolling the grid asks for the newly visible rows without rebuilding it.
+    let rect = h.widget_rect(list).expect("graphics grid visible");
+    h.wheel(
+        Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2),
+        -8,
+    );
+    let _ = h.render();
+    let top_row = h.ui()[list].top_row();
+    assert!(
+        top_row > 0,
+        "the wheel scrolled the large-icon grid: {top_row}"
+    );
+    let gfx = h.app().documents[doc_index(&h, &doc)]
+        .gfx
+        .as_ref()
+        .expect("graphics document");
+    assert_eq!(
+        gfx.entries.len(),
+        entry_count,
+        "scrolling keeps the entries"
+    );
+    w2_settle_thumbs(&mut h);
+    let gfx = h.app().documents[doc_index(&h, &doc)]
+        .gfx
+        .as_ref()
+        .expect("graphics document");
+    assert_eq!(
+        gfx.image_indices.len(),
+        entry_count,
+        "every entry thumbnail arrives in the background"
+    );
+    assert!(
+        (0..entry_count).all(|index| {
+            let entry = &gfx.entries[index];
+            gfx.image_slots
+                .get(&entry.id)
+                .is_some_and(|slot| gfx.image_indices.get(&entry.id) == Some(slot))
+        }),
+        "ready thumbnails fill their reserved slots"
+    );
+}
+
+#[test]
+fn r4_libraries_paint_edit_updates_only_its_library_entry_and_never_rebuilds_tree() {
+    let Some((mut h, _temp, _hooks, _project)) = g1_import_project("r4-library-incremental") else {
+        eprintln!(
+            "skipping r4_libraries_paint_edit_updates_only_its_library_entry_and_never_rebuilds_tree: test data is missing"
+        );
+        return;
+    };
+    let doc = DocKey::Gfx("gfx021".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    w2_settle_thumbs(&mut h);
+    let row = {
+        let gfx = h.app().documents[doc_index(&h, &doc)]
+            .gfx
+            .as_ref()
+            .expect("graphics document");
+        gfx.visible
+            .iter()
+            .position(|index| !gfx.usage[*index].is_empty())
+            .expect("a used NPC sheet")
+    };
+    h.send(Msg::Gfx(GfxMsg::DocSelect {
+        doc: doc.clone(),
+        row,
+    }));
+    let _ = h.render();
+    w2_settle_thumbs(&mut h);
+    let (
+        entry_id,
+        other_id,
+        links_before,
+        other_slot,
+        other_pixels,
+        selected_slot,
+        selected_before,
+    ) = {
+        let gfx = h.app().documents[doc_index(&h, &doc)]
+            .gfx
+            .as_ref()
+            .expect("graphics document");
+        assert!(!gfx.usage_links.is_empty(), "the entry has Used by links");
+        let selected_index = gfx.selected.expect("selected entry");
+        let entry = &gfx.entries[selected_index];
+        let other = gfx
+            .entries
+            .iter()
+            .find(|candidate| candidate.id != entry.id)
+            .expect("another entry");
+        let selected_slot = *gfx.image_slots.get(&entry.id).expect("selected slot");
+        let other_slot = *gfx.image_slots.get(&other.id).expect("other slot");
+        (
+            entry.id,
+            other.id,
+            gfx.usage_links.clone(),
+            other_slot,
+            gfx.images
+                .get(other_slot)
+                .expect("other thumb")
+                .rgba()
+                .to_vec(),
+            selected_slot,
+            gfx.images
+                .get(selected_slot)
+                .expect("selected thumb")
+                .rgba()
+                .to_vec(),
+        )
+    };
+    assert_ne!(entry_id, other_id);
+    let tree_refreshes = h.app().tree.refresh_count;
+
+    // Paint a new picture into the same entry through Paint.
+    let external = bevel::Image::from_rgba(
+        7,
+        5,
+        vec![220, 40, 160, 255]
+            .iter()
+            .copied()
+            .cycle()
+            .take(7 * 5 * 4)
+            .collect(),
+    )
+    .expect("replacement picture");
+    h.set_clipboard_image(external);
+    let paint_doc = DocKey::GfxPaint {
+        file: "gfx021".to_owned(),
+        id: entry_id,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(paint_doc.clone())));
+    let _ = h.render();
+    h.send(Msg::Paint(PaintMsg::Action {
+        doc: paint_doc,
+        action: PaintAction::Paste,
+    }));
+    let _ = h.render();
+    w2_settle_thumbs(&mut h);
+
+    assert_eq!(
+        h.app().tree.refresh_count,
+        tree_refreshes,
+        "a paint edit never rebuilds the project tree"
+    );
+    let gfx = h.app().documents[doc_index(&h, &doc)]
+        .gfx
+        .as_ref()
+        .expect("graphics document");
+    assert_eq!(
+        gfx.usage_links, links_before,
+        "the library entry's Used by widgets are kept, not rebuilt"
+    );
+    assert!(
+        gfx.usage_links_for.is_some(),
+        "the selected entry stays selected without a full reload"
+    );
+    assert_eq!(
+        gfx.images
+            .get(*gfx.image_slots.get(&other_id).expect("other slot"))
+            .expect("other thumb")
+            .rgba()
+            .to_vec(),
+        other_pixels,
+        "unrelated entry thumbnails are untouched"
+    );
+    assert_ne!(
+        gfx.image_indices.get(&entry_id).copied(),
+        None,
+        "the changed entry thumbnail is re-requested"
+    );
+    let selected_after = gfx
+        .images
+        .get(*gfx.image_slots.get(&entry_id).expect("selected slot"))
+        .expect("selected thumb")
+        .rgba()
+        .to_vec();
+    assert_ne!(
+        selected_after, selected_before,
+        "the changed entry's thumbnail is refreshed without rebuilding the rest"
+    );
+    assert_eq!(
+        *gfx.image_slots.get(&entry_id).expect("selected slot"),
+        selected_slot,
+        "the entry keeps its reserved thumbnail slot"
+    );
+    assert_eq!(
+        other_slot,
+        *gfx.image_slots.get(&other_id).expect("other slot")
+    );
+}
+
+#[test]
+#[ignore = "perf: run with cargo xtask perf"]
+fn perf_open_largest_graphics_library() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping perf_open_largest_graphics_library: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping perf_open_largest_graphics_library: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("r4-perf-library-open");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    import_test_project_with_client(&server, &client_dir, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1920, 1080).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    let project = h.app().open.as_ref().expect("open project").project.clone();
+    let (file, entry_count) = project
+        .gfx_file_names()
+        .into_iter()
+        .filter_map(|file| {
+            let ids = project.gfx_ids(file);
+            let entries =
+                gfx_lib::group_entries_with_body_skins(file, &ids, gfx_lib::BODY_SKIN_COUNT);
+            (!entries.is_empty()).then_some((file.to_owned(), entries.len()))
+        })
+        .max_by_key(|(_, count)| *count)
+        .expect("a graphics library");
+    let doc = DocKey::Gfx(file.clone());
+    let started = Instant::now();
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+    let pending = h
+        .app()
+        .ref_ui
+        .service
+        .as_ref()
+        .map_or(0, |service| service.pending_len());
+    eprintln!(
+        "perf open largest graphics library {file} ({entry_count} entries): {elapsed:.3} ms, {pending} thumbnails pending"
+    );
+    let gfx = h.app().documents[doc_index(&h, &doc)]
+        .gfx
+        .as_ref()
+        .expect("graphics document");
+    assert_eq!(gfx.entries.len(), entry_count);
+    assert_eq!(gfx.image_slots.len(), entry_count);
+    perf_budget("open the largest graphics library", elapsed, 100.0, true);
+}
