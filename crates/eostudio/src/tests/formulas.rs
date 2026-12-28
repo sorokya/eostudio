@@ -125,22 +125,38 @@ fn formulas_document_edit_error_fix_undo_and_save() {
         );
     }
 
-    // Undo reverts the typing burst; redo brings the fixed expression back.
-    h.send(Msg::Menu(MenuMsg::Undo));
-    {
+    // Undo walks back word by word to the default; redo restores the edit.
+    let default_expr = eostudio_core::formulas::Formulas::default_expr(
+        &eostudio_core::formulas::FormulaField::Named("hit_rate".into()),
+    )
+    .expect("default hit_rate");
+    let mut undo_steps = 0;
+    while {
         let open = h.app().open.as_ref().unwrap();
-        assert!(
-            open.project
-                .formulas
-                .get(&eostudio_core::formulas::FormulaField::Named(
-                    "hit_rate".into()
-                ))
-                .unwrap()
-                .contains("target_evade"),
-            "undo should restore the default hit_rate expression"
-        );
+        open.project
+            .formulas
+            .get(&eostudio_core::formulas::FormulaField::Named(
+                "hit_rate".into(),
+            ))
+            .is_some_and(|expr| expr != default_expr)
+    } && undo_steps < 20
+    {
+        h.send(Msg::Menu(MenuMsg::Undo));
+        let _ = h.render();
+        undo_steps += 1;
     }
-    h.send(Msg::Menu(MenuMsg::Redo));
+    assert_eq!(
+        h.app().open.as_ref().unwrap().project.formulas.get(
+            &eostudio_core::formulas::FormulaField::Named("hit_rate".into())
+        ),
+        Some(default_expr.as_str()),
+        "undo should restore the default hit_rate expression"
+    );
+    assert!(undo_steps > 1, "typing is undone by words, not one session");
+    for _ in 0..undo_steps {
+        h.send(Msg::Menu(MenuMsg::Redo));
+        let _ = h.render();
+    }
     {
         let open = h.app().open.as_ref().unwrap();
         assert_eq!(
@@ -184,6 +200,30 @@ fn formulas_document_edit_error_fix_undo_and_save() {
             ))
             .unwrap()
             .contains("target_evade")
+    );
+
+    // Undo removes one typed word at a time.
+    h.focus_widget(expr_edit);
+    h.press_key(InputKey::Char('a'), Modifiers::CTRL);
+    h.type_text("1 2");
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    let after_word_undo = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .formulas
+        .get(&eostudio_core::formulas::FormulaField::Named(
+            "hit_rate".into(),
+        ))
+        .map(str::to_owned)
+        .unwrap_or_default();
+    assert_eq!(
+        after_word_undo, "1 ",
+        "undo removes the last word, not one letter and not the whole typing"
     );
 
     // The Tools menu keeps Options and has no simulator entry.
@@ -417,15 +457,15 @@ fn w8_formula_editor_result_position_reset_and_scrolling_both_sizes() {
                 && reset_samples_rect.y >= grid_rect.bottom(),
             "{label}: Reset Sample Values {reset_samples_rect:?} is with the sample grid {grid_rect:?}"
         );
-        // The expression scrolls horizontally instead of breaking mid-token.
+        // Long expressions wrap so the whole formula stays readable.
         assert!(
-            !h.ui()[expression_edit].word_wrap_on(),
-            "{label}: the expression editor should scroll rather than wrap tokens"
+            h.ui()[expression_edit].word_wrap_on(),
+            "{label}: long expressions wrap instead of running off one line"
         );
         assert_eq!(
             h.ui()[expression_edit].scroll_bars_value(),
-            bevel::ScrollBars::Both,
-            "{label}: the expression editor has both scroll bars"
+            bevel::ScrollBars::Vertical,
+            "{label}: the expression editor scrolls vertically"
         );
         let full_expression = h.ui()[expression_edit].text().to_owned();
         assert!(
@@ -493,4 +533,236 @@ fn w8_formula_editor_result_position_reset_and_scrolling_both_sizes() {
             "{label}: Reset Formula to Default restores the default expression"
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// r4-texts: formula validation, squiggles, completion, catalog, wrapping,
+// level comparisons and build refusal.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn r4_formula_errors_problems_squiggles_wrapping_and_build_refusal() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping r4_formula_errors: test data is missing");
+        return;
+    };
+    let temp = TempDir::new("r4-formula-errors");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config");
+    import_test_project(&server, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 760).expect("a GPU adapter");
+    assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    let form = h.app().form;
+    h.ui().set_form_size(form, 1100, 760);
+    let doc = DocKey::Formulas;
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    let hit_rate = h
+        .app()
+        .documents
+        .iter()
+        .find(|d| d.key == doc)
+        .and_then(|d| d.formula.as_ref())
+        .and_then(|f| {
+            f.items
+                .iter()
+                .position(|(field, _)| field.to_string() == "hit_rate")
+        })
+        .expect("hit_rate formula");
+    h.send(Msg::Formula(FormulaMsg::Select {
+        doc: doc.clone(),
+        row: hit_rate,
+    }));
+    let _ = h.render();
+    let expr_edit = h
+        .app()
+        .documents
+        .iter()
+        .find(|d| d.key == doc)
+        .and_then(|d| d.formula.as_ref())
+        .expect("formulas doc")
+        .expression_edit;
+    assert!(
+        h.ui()[expr_edit].word_wrap_on(),
+        "long formulas wrap instead of running off one line"
+    );
+    // Variables and functions complete with their meanings, and the clickable
+    // catalogue lists them beside the formula.
+    h.focus_widget(expr_edit);
+    h.press_key(InputKey::Char('a'), Modifiers::CTRL);
+    h.type_text("acc");
+    h.press_key(InputKey::Char(' '), Modifiers::CTRL);
+    let _ = h.render();
+    assert!(
+        h.ui()[expr_edit].completion_open(),
+        "completion opens on Ctrl+Space"
+    );
+    assert_eq!(
+        h.ui()[expr_edit].completion_selected(),
+        Some("accuracy"),
+        "typing the start of a variable completes it"
+    );
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    let _ = h.render();
+    assert!(
+        h.ui()[expr_edit].text().starts_with("accuracy"),
+        "completion inserts the variable: {:?}",
+        h.ui()[expr_edit].text()
+    );
+    let (catalog_list, levels_grid) = {
+        let formula = h
+            .app()
+            .documents
+            .iter()
+            .find(|d| d.key == doc)
+            .and_then(|d| d.formula.as_ref())
+            .expect("formulas doc");
+        (formula.catalog_list, formula.levels_grid)
+    };
+    assert!(
+        h.ui()[catalog_list].len() > 80,
+        "the clickable list carries variables and functions"
+    );
+    h.send(Msg::Formula(FormulaMsg::InsertSymbol {
+        doc: doc.clone(),
+        name: "level".to_owned(),
+        function: false,
+    }));
+    let _ = h.render();
+    assert!(
+        h.ui()[expr_edit].text().contains("level"),
+        "a clicked catalogue name inserts into the expression"
+    );
+
+    // An unknown variable is marked while typing and reported in Problems.
+    h.focus_widget(expr_edit);
+    h.press_key(InputKey::Char('a'), Modifiers::CTRL);
+    h.type_text("accuracy + nope");
+    let _ = h.render();
+    assert!(
+        !h.ui()[expr_edit].decorations().is_empty(),
+        "the unknown name is squiggled while typing"
+    );
+    h.run_timers_after(Duration::from_millis(300));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !h
+        .app()
+        .problem_state
+        .all
+        .iter()
+        .any(|problem| problem.message.contains("nope"))
+    {
+        assert!(Instant::now() < deadline, "formula validation timed out");
+        let _ = h.wait_for_message(Duration::from_millis(100));
+    }
+    let problem = h
+        .app()
+        .problem_state
+        .all
+        .iter()
+        .find(|problem| problem.message.contains("nope"))
+        .cloned()
+        .expect("unknown formula variable appears in Problems");
+    assert_eq!(
+        crate::display::problem_location(
+            h.app().open.as_ref().map(|open| open.project.as_ref()),
+            &problem
+        ),
+        "Hit chance",
+        "Problems names the formula by display name"
+    );
+    let row = h
+        .app()
+        .problem_state
+        .view
+        .iter()
+        .position(|row| row.problem.message.contains("nope"))
+        .expect("problem row");
+    h.send(Msg::Problems(ProblemsMsg::Activate(row)));
+    let _ = h.render();
+    let selected = h
+        .app()
+        .documents
+        .iter()
+        .find(|d| d.key == doc)
+        .and_then(|d| d.formula.as_ref())
+        .map(|f| f.selected);
+    assert_eq!(selected, Some(hit_rate), "Problems jumps to the formula");
+
+    // The level table compares default and edited results and marks changes.
+    let exp_to_level = h
+        .app()
+        .documents
+        .iter()
+        .find(|d| d.key == doc)
+        .and_then(|d| d.formula.as_ref())
+        .and_then(|f| {
+            f.items
+                .iter()
+                .position(|(field, _)| field.to_string() == "exp_to_level")
+        })
+        .expect("exp_to_level formula");
+    h.send(Msg::Formula(FormulaMsg::Select {
+        doc: doc.clone(),
+        row: exp_to_level,
+    }));
+    h.send(Msg::Formula(FormulaMsg::ExpressionChanged {
+        doc: doc.clone(),
+        text: "1".to_owned(),
+    }));
+    let _ = h.render();
+    assert!(h.ui()[levels_grid].rows() > 2, "level comparison has rows");
+    let changed_row = (0..h.ui()[levels_grid].rows())
+        .find(|row| h.ui()[levels_grid].cell(*row, 1) != h.ui()[levels_grid].cell(*row, 2));
+    let changed_row = changed_row.expect("edited formula differs from default at some level");
+    assert_ne!(h.ui()[levels_grid].cell(changed_row, 3), "");
+    assert_eq!(
+        h.ui()[levels_grid].cell_color(changed_row, 2),
+        Some(TextColor::Role(ColorRole::Link)),
+        "changed results are marked"
+    );
+
+    // An unparseable formula is refused by the build with a plain explanation.
+    let mut project = (*h.app().open.as_ref().unwrap().project).clone();
+    project.formulas.set(
+        &eostudio_core::formulas::FormulaField::Named("hit_rate".into()),
+        "accuracy <".into(),
+    );
+    let target = project.manifest.targets["vanilla"].clone();
+    let fs = eostudio_core::project::MemoryFs::default();
+    let result = eostudio_formats::build::run_export(
+        &mut project,
+        &target,
+        &eostudio_formats::build::BuildOptions {
+            fs: &fs,
+            project_root: "/project",
+            allow_errors: false,
+            renumber: false,
+        },
+    );
+    let summary = match result {
+        Err(eostudio_formats::build::BuildError::Validation(summary)) => summary,
+        Err(other) => panic!("the broken formula was not a validation refusal: {other}"),
+        Ok(_) => panic!("the broken formula did not block the build"),
+    };
+    let formula_problem = summary
+        .problems
+        .iter()
+        .find(|problem| problem.message.contains("cannot be read"))
+        .expect("broken formula is in the build validation summary");
+    let display_project = Some(h.app().open.as_ref().unwrap().project.as_ref());
+    let location = crate::display::problem_location(display_project, formula_problem);
+    let message = crate::display::problem_message(display_project, formula_problem);
+    assert_eq!(
+        location, "Hit chance",
+        "build refusal names the formula plainly"
+    );
+    assert!(
+        !location.contains("hit_rate") && !message.contains('`'),
+        "plain build message: {location}: {message}"
+    );
+    assert!(message.contains("read"), "clear explanation: {message}");
 }

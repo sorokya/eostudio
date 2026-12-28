@@ -200,37 +200,43 @@ pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
     let editors = [
         (
             "Map Editor",
-            "Right- or middle-drag pans; wheel zooms; B Brush, E Eraser, G Fill, I Eye Dropper, \
-             S Select; Alt+Left/Right history; Enter or double-click follows a warp.",
+            "Right- or middle-drag pans; wheel zooms; B Brush, E Eraser, G Fill, I Eye Dropper, S Select; Alt+Left/Right history; Enter follows a warp.",
         ),
         (
             "Map Selection",
-            "Drag to select; Ctrl+C/X/V copy, cut, paste; Delete clears; drag a handle to \
-             resize or the middle to move; Esc cancels.",
+            "Drag to select; Ctrl+C/X/V copy, cut, paste; Delete clears; drag a handle to resize or the middle to move; Esc cancels.",
         ),
         (
             "Graphics Library",
-            "Double-click opens an entry; Add, Replace, Remove and Export act on the selected \
-             entry; drop a PNG or BMP to add or replace.",
+            "Double-click opens an entry; Add, Replace, Remove and Export act on it; drop a PNG or BMP to add or replace.",
         ),
         (
             "Paint Editor",
-            "S Select, M Move, P Pencil, B Brush, E Eraser, F Fill, I Eye Dropper, L Line, \
-             R Rectangle; [ ] size; + - zoom; PgUp/PgDn frame; middle-drag pans.",
+            "S Select, M Move, P Pencil, B Brush, E Eraser, F Fill, I Eye Dropper, L Line, R Rectangle; [ ] size; + - zoom; PgUp/PgDn frame.",
         ),
         (
             "Frame Grid",
-            "Arrow keys move; Ctrl+click adds frames; Ctrl+wheel zooms; drop a PNG on a \
-             frame to replace it.",
+            "Arrow keys move; Ctrl+click adds frames; Ctrl+wheel zooms; drop a PNG on a frame to replace it.",
         ),
         (
             "Quest Editor and Graph",
-            "Ctrl+Space completes; F12 goes to a state; Shift+F12 finds references; F2 renames. \
-             On the graph drag to pan, + and - zoom, 0 fits.",
+            "Ctrl+Space completes; F12 goes to a state; Shift+F12 finds references; F2 renames. On the graph drag to pan, + - zoom, 0 fits.",
+        ),
+        (
+            "Formulas",
+            "Ctrl+Space completes variables and functions; click a name to insert it; Ctrl+Z undoes one word at a time.",
+        ),
+        (
+            "Client Strings",
+            "Pick source and translation languages; Ctrl+Enter saves and moves to the next missing line; Ctrl+Z undoes by word.",
         ),
         (
             "Help Pages",
-            "Edit the source on the left; click a link in the preview to open that page.",
+            "Insert Link picks a page by title; Title and Bold tag the line; Ctrl+Space completes tags; the preview follows the caret.",
+        ),
+        (
+            "Schema Editor",
+            "Add Field asks for label, name, type, reference, group and file layout; dropdown cells keep invalid values with the reason.",
         ),
     ];
     let mut y = 110;
@@ -246,9 +252,9 @@ pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
                 .show_accel_char(false)
                 .word_wrap(true)
                 .auto_size(false)
-                .bounds(530, y + 15, 390, 42),
+                .bounds(530, y + 15, 390, 28),
         );
-        y += 59;
+        y += 48;
     }
     form.add(
         Label::new(
@@ -259,7 +265,7 @@ pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
         .word_wrap(true)
         .auto_size(false)
         .text_color(ColorRole::GrayText)
-        .bounds(530, y + 8, 390, 32),
+        .bounds(530, y + 6, 390, 32),
     );
     form.add(
         Button::new("&Close")

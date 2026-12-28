@@ -29,6 +29,7 @@ mod shell;
 mod strings_doc;
 #[cfg(test)]
 mod tests;
+mod text_undo;
 mod tooltips;
 mod watch;
 

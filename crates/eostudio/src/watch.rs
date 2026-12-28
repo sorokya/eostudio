@@ -942,6 +942,7 @@ fn apply_report(app: &mut App, ui: &mut Ui<Msg>, report: ReloadReport) {
         effects.push(ProjectEffect::SchemaChanged {
             table,
             fields: Vec::new(),
+            refresh_tree: true,
         });
     }
     if let Some(bitmaps) = app.bitmaps.as_ref()

@@ -4,8 +4,10 @@
 use std::collections::BTreeMap;
 
 use bevel::{
-    Align, Button, Canvas, ColorRole, Grid, GridColumn, GroupBox, Handle, Label, ListBox, Memo,
-    ScrollBars, ScrollBox, Ui,
+    Align, Button, Canvas, Color, ColorRole, Column, CompletionContext, CompletionItem,
+    CompletionKind, CompletionStyle, Decoration, DecorationStyle, Grid, GridColumn, GroupBox,
+    Handle, Label, ListBox, ListItem, ListView, ListViewStyle, Memo, ScrollBars, ScrollBox,
+    TextColor, Ui,
 };
 use eostudio_core::formula::{BorlandRng, Expr, Value as FormulaValue, Vars};
 use eostudio_core::formulas::{self, FormulaField};
@@ -46,8 +48,73 @@ pub struct FormulaDoc {
     pub result_label: Handle<Label>,
     pub reset_button: Handle<Button<Msg>>,
     pub reset_samples_button: Handle<Button<Msg>>,
+    /// Clickable list of formula variables and functions with their meanings.
+    pub catalog_group: Handle<GroupBox>,
+    pub catalog_list: Handle<ListView<Msg>>,
+    /// Level comparison of the default and edited formula.
+    pub levels_group: Handle<GroupBox>,
+    pub levels_grid: Handle<Grid<Msg>>,
     pub width: i32,
     pub height: i32,
+}
+
+/// One clickable entry in the formula helper list.
+fn formula_symbols() -> Vec<(String, String, String, bool)> {
+    let mut out = Vec::new();
+    for (name, description) in formulas::VARIABLES {
+        out.push((
+            (*name).to_owned(),
+            (*name).to_owned(),
+            (*description).to_owned(),
+            false,
+        ));
+    }
+    for function in eostudio_core::formula::FUNCTIONS {
+        out.push((
+            function.usage.to_owned(),
+            function.name.to_owned(),
+            function.description.to_owned(),
+            true,
+        ));
+    }
+    out
+}
+
+fn completion_source()
+-> impl Fn(&CompletionContext<'_>) -> Vec<CompletionItem> + Send + Sync + 'static {
+    move |context| {
+        let prefix = context.prefix.to_lowercase();
+        if !prefix.is_empty() && prefix.chars().next().is_some_and(|ch| ch.is_ascii_digit()) {
+            return Vec::new();
+        }
+        let matches = |text: &str| {
+            prefix.is_empty()
+                || text
+                    .split(|ch: char| !(ch.is_alphanumeric() || ch == '_'))
+                    .filter(|word| !word.is_empty())
+                    .any(|word| word.to_lowercase().starts_with(&prefix))
+        };
+        let mut items = Vec::new();
+        for (name, description) in formulas::VARIABLES {
+            if matches(name) {
+                items.push(
+                    CompletionItem::new(*name, CompletionKind::Field)
+                        .detail(*description)
+                        .match_text(*name),
+                );
+            }
+        }
+        for function in eostudio_core::formula::FUNCTIONS {
+            if matches(function.name) {
+                items.push(
+                    CompletionItem::new(function.name, CompletionKind::Method)
+                        .detail(function.description)
+                        .match_text(format!("{} {}", function.name, function.usage)),
+                );
+            }
+        }
+        items
+    }
 }
 
 /// Builds the Formulas document body into `scroll`.
@@ -114,9 +181,12 @@ pub fn build_formula_document(
         formula_group,
         Memo::new("")
             .accessible_name("Expression")
-            .word_wrap(false)
-            .scroll_bars(ScrollBars::Both)
-            .bounds(8, GROUP_INSET, 320, 220)
+            .word_wrap(true)
+            .scroll_bars(ScrollBars::Vertical)
+            .completion_style(CompletionStyle::IntelliSense)
+            .completion_source(completion_source())
+            .auto_completion(true)
+            .bounds(8, GROUP_INSET, 320, 140)
             .on_change({
                 let doc = doc.clone();
                 move |text| {
@@ -196,6 +266,79 @@ pub fn build_formula_document(
             })),
     );
 
+    let catalog_group = ui.add(
+        scroll,
+        GroupBox::new("Variables and Functions").bounds(0, 0, 280, 160),
+    );
+    let symbols_info = formula_symbols();
+    let symbols: Vec<(String, bool)> = symbols_info
+        .iter()
+        .map(|(_, name, _, function)| (name.clone(), *function))
+        .collect();
+    let catalog_items: Vec<ListItem> = symbols_info
+        .iter()
+        .map(|(usage, _name, meaning, _function)| {
+            ListItem::new(usage.clone())
+                .subitem(meaning.clone())
+                .hint(meaning.clone())
+        })
+        .collect();
+    let catalog_list = ui.add(
+        catalog_group,
+        ListView::new()
+            .accessible_name("Variables and Functions")
+            .style(ListViewStyle::Report)
+            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
+            .row_select(true)
+            .show_header(true)
+            .hint("Click a name to insert it at the caret")
+            .column(Column::new("Name").width(110))
+            .column(Column::new("Meaning"))
+            .items(catalog_items)
+            .bounds(8, GROUP_INSET, 264, 134)
+            .on_click({
+                let doc = doc.clone();
+                let symbols = symbols.clone();
+                move |row| {
+                    let (name, function) = symbols.get(row).cloned().unwrap_or_default();
+                    Msg::Formula(FormulaMsg::InsertSymbol {
+                        doc: doc.clone(),
+                        name,
+                        function,
+                    })
+                }
+            })
+            .on_activate({
+                let doc = doc.clone();
+                let symbols = symbols.clone();
+                move |row| {
+                    let (name, function) = symbols.get(row).cloned().unwrap_or_default();
+                    Msg::Formula(FormulaMsg::InsertSymbol {
+                        doc: doc.clone(),
+                        name,
+                        function,
+                    })
+                }
+            }),
+    );
+    let levels_group = ui.add(
+        scroll,
+        GroupBox::new("Results by Level").bounds(0, 0, 320, 160),
+    );
+    let levels_grid = ui.add(
+        levels_group,
+        Grid::new()
+            .accessible_name("Results by level")
+            .row_select(false)
+            .indicator(false)
+            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
+            .column(GridColumn::new("Level").width(56).read_only())
+            .column(GridColumn::new("Default").width(76).read_only())
+            .column(GridColumn::new("Edited").width(76).read_only())
+            .column(GridColumn::new("Difference").width(76).read_only())
+            .bounds(8, GROUP_INSET, 304, 134),
+    );
+
     let mut document = FormulaDoc {
         scroll,
         list,
@@ -213,6 +356,10 @@ pub fn build_formula_document(
         result_label,
         reset_button,
         reset_samples_button,
+        catalog_group,
+        catalog_list,
+        levels_group,
+        levels_grid,
         width: 780,
         height: 540,
     };
@@ -230,34 +377,37 @@ pub fn layout_formula_doc(ui: &mut Ui<Msg>, doc: &FormulaDoc, width: i32, height
     let list_w = LIST_W;
     let body_top = BODY_TOP;
     let body_h = (height - body_top - 12).max(220);
-    ui[doc.list_group].set_bounds(CONTENT_X, body_top, list_w, body_h);
+    let gap = GAP;
+    let bottom_h = (body_h / 3).clamp(96, 182);
+    let top_h = (body_h - bottom_h - gap).max(190);
+    ui[doc.list_group].set_bounds(CONTENT_X, body_top, list_w, top_h);
     ui[doc.list].set_bounds(
         6,
         GROUP_INSET,
         (list_w - 12).max(40),
-        (body_h - GROUP_INSET - 6).max(40),
+        (top_h - GROUP_INSET - 6).max(40),
     );
 
-    let right_x = CONTENT_X + list_w + GAP;
+    let right_x = CONTENT_X + list_w + gap;
     let right_w = (width - right_x - CONTENT_X).max(260);
-    let samples_w = ((right_w - GAP) * 38 / 100)
+    let samples_w = ((right_w - gap) * 38 / 100)
         .clamp(220, 440)
         .min((right_w - 150).max(140));
-    let expr_w = (right_w - GAP - samples_w).max(140);
-    let samples_x = right_x + expr_w + GAP;
-    ui[doc.formula_group].set_bounds(right_x, body_top, expr_w, body_h);
-    ui[doc.sample_group].set_bounds(samples_x, body_top, samples_w, body_h);
+    let expr_w = (right_w - gap - samples_w).max(140);
+    let samples_x = right_x + expr_w + gap;
+    ui[doc.formula_group].set_bounds(right_x, body_top, expr_w, top_h);
+    ui[doc.sample_group].set_bounds(samples_x, body_top, samples_w, top_h);
 
     // Expression group: memo on top; reset action directly below it; error
     // line and description at the bottom.
     let expr_inner = (expr_w - GROUP_INSET).max(100);
     let reset_h = 23;
-    let reset_y = (body_h - 8 - reset_h).max(GROUP_INSET);
+    let reset_y = (top_h - 8 - reset_h).max(GROUP_INSET);
     ui[doc.reset_button].set_bounds(8, reset_y, 170.min(expr_inner), reset_h);
     let error_h = 32;
     let error_y = (reset_y - 6 - error_h).max(GROUP_INSET);
     let doc_y_floor = GROUP_INSET;
-    let doc_h = 72.min((error_y - 6 - doc_y_floor).max(16));
+    let doc_h = 60.min((error_y - 6 - doc_y_floor).max(16));
     let doc_y = (error_y - 6 - doc_h).max(doc_y_floor);
     let expr_y = GROUP_INSET;
     let expr_h = (doc_y - 6 - expr_y).max(48);
@@ -269,7 +419,7 @@ pub fn layout_formula_doc(ui: &mut Ui<Msg>, doc: &FormulaDoc, width: i32, height
     // under it so inputs and output read together.
     let sample_inner = (samples_w - GROUP_INSET).max(100);
     let sample_btn_h = 23;
-    let sample_btn_y = (body_h - 8 - sample_btn_h).max(GROUP_INSET);
+    let sample_btn_y = (top_h - 8 - sample_btn_h).max(GROUP_INSET);
     let result_h = 18;
     let result_y = (sample_btn_y - 6 - result_h).max(GROUP_INSET);
     let grid_y = GROUP_INSET;
@@ -282,6 +432,38 @@ pub fn layout_formula_doc(ui: &mut Ui<Msg>, doc: &FormulaDoc, width: i32, height
     let value_w = (grid_inner - name_w).max(40);
     ui[doc.variables_grid].set_column_width(0, name_w);
     ui[doc.variables_grid].set_column_width(1, value_w);
+
+    // Below: clickable variable/function list beside the level comparison table.
+    let bottom_y = body_top + top_h + gap;
+    let left_w = ((width - CONTENT_X * 2 - gap) * 42 / 100).clamp(200, 420);
+    let right_w = (width - CONTENT_X * 2 - gap - left_w).max(180);
+    ui[doc.catalog_group].set_bounds(CONTENT_X, bottom_y, left_w, bottom_h);
+    ui[doc.levels_group].set_bounds(CONTENT_X + left_w + gap, bottom_y, right_w, bottom_h);
+    let catalog_inner_w = (left_w - 16).max(100);
+    let catalog_inner_h = (bottom_h - GROUP_INSET - 6).max(44);
+    ui[doc.catalog_list].set_bounds(8, GROUP_INSET, catalog_inner_w, catalog_inner_h);
+    let metrics = ui.theme_metrics();
+    let catalog_border = metrics.field_border.max(0) * 2;
+    let catalog_usable = (catalog_inner_w - catalog_border - metrics.scrollbar_size.max(0)).max(80);
+    let name_w = 112.min(catalog_usable / 2);
+    ui[doc.catalog_list].set_column_width(0, name_w);
+    ui[doc.catalog_list].set_column_width(1, (catalog_usable - name_w).max(40));
+    let levels_inner_w = (right_w - 16).max(100);
+    let levels_inner_h = (bottom_h - GROUP_INSET - 6).max(44);
+    ui[doc.levels_grid].set_bounds(8, GROUP_INSET, levels_inner_w, levels_inner_h);
+    let levels_border = metrics.field_border.max(0) * 2;
+    let levels_usable = (levels_inner_w - levels_border).max(80);
+    let col_w = (levels_usable / 4).max(40);
+    let mut remaining = levels_usable;
+    for col in 0..4 {
+        let width = if col == 3 {
+            remaining
+        } else {
+            col_w.min(remaining)
+        };
+        ui[doc.levels_grid].set_column_width(col, width);
+        remaining -= width;
+    }
 }
 
 fn default_sample_text(name: &str) -> String {
@@ -317,6 +499,148 @@ fn sentence(text: &str) -> String {
     out
 }
 
+fn level_rows(max_level: i32) -> Vec<i32> {
+    let max_level = max_level.max(1);
+    let mut rows = vec![1, 10, 50, 100, max_level];
+    rows.retain(|level| *level > 0 && *level <= max_level);
+    rows.sort_unstable();
+    rows.dedup();
+    rows
+}
+
+fn sample_vars(parsed: &Expr, doc: &FormulaDoc, level: i32) -> Option<Vars> {
+    let mut vars = Vars::new();
+    for name in parsed.variables() {
+        if name == "level" {
+            vars.insert(name, FormulaValue::Number(f64::from(level)));
+            continue;
+        }
+        let text = doc
+            .sample_inputs
+            .get(&name)
+            .cloned()
+            .unwrap_or_else(|| default_sample_text(&name));
+        vars.insert(name, parse_sample_value(&text).ok()?);
+    }
+    Some(vars)
+}
+
+fn evaluate_at(parsed: &Expr, doc: &FormulaDoc, level: i32) -> Option<FormulaValue> {
+    let vars = sample_vars(parsed, doc, level)?;
+    let mut rng = BorlandRng::seeded(1);
+    parsed.eval(&vars, &mut rng).ok()
+}
+
+fn byte_line_col(text: &str, byte: usize) -> (usize, usize) {
+    let byte = byte.min(text.len());
+    let prefix = &text[..byte];
+    let line = prefix.bytes().filter(|byte| *byte == b'\n').count();
+    let line_start = prefix.rfind('\n').map_or(0, |index| index + 1);
+    let col = text[line_start..byte].chars().count();
+    (line, col)
+}
+
+fn formula_decorations(
+    source: &str,
+    diagnostics: &[formulas::FormulaDiagnostic],
+) -> Vec<Decoration> {
+    let error = Color::rgb(0xc0_00_00);
+    let mut decorations = Vec::new();
+    for diagnostic in diagnostics {
+        let (line, start) = byte_line_col(source, diagnostic.pos);
+        let end_byte = (diagnostic.pos + diagnostic.len.max(1)).min(source.len());
+        let (end_line, mut end) = byte_line_col(source, end_byte);
+        let line_start = source[..diagnostic.pos.min(source.len())]
+            .rfind('\n')
+            .map_or(0, |index| index + 1);
+        let line_len = source[line_start..]
+            .split('\n')
+            .next()
+            .map_or(0, |line| line.chars().count());
+        let mut start = start;
+        if end_line != line {
+            end = line_len;
+        }
+        if line_len == 0 {
+            continue;
+        }
+        if start >= line_len {
+            start = line_len.saturating_sub(1);
+        }
+        end = end.max(start + 1).min(line_len);
+        if end > start {
+            decorations.push(
+                Decoration::new((line, start, end), DecorationStyle::Squiggle(error))
+                    .hint(diagnostic.message.clone()),
+            );
+        }
+    }
+    decorations
+}
+
+fn refresh_levels_table(
+    ui: &mut Ui<Msg>,
+    doc: &mut FormulaDoc,
+    field: &FormulaField,
+    edited: &str,
+    max_level: i32,
+) {
+    let default_expr = formulas::Formulas::default_expr(field).unwrap_or_default();
+    let default_parsed = Expr::parse(&default_expr).ok();
+    let edited_parsed = Expr::parse(edited).ok();
+    let levels = level_rows(max_level);
+    let mut cells = Vec::with_capacity(levels.len());
+    let mut differences = Vec::with_capacity(levels.len());
+    for level in levels {
+        let default_value = default_parsed
+            .as_ref()
+            .and_then(|parsed| evaluate_at(parsed, doc, level));
+        let edited_value = edited_parsed
+            .as_ref()
+            .and_then(|parsed| evaluate_at(parsed, doc, level));
+        let default_text = default_value
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "\u{2014}".to_owned());
+        let edited_text = edited_value
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "\u{2014}".to_owned());
+        let (difference, differs) = match (default_value, edited_value) {
+            (Some(left), Some(right)) if left == right => (String::new(), false),
+            (Some(FormulaValue::Number(left)), Some(FormulaValue::Number(right))) => {
+                let delta = right - left;
+                let text = if delta.fract() == 0.0 && delta.abs() < 1.0e15 {
+                    format!("{:+}", delta as i64)
+                } else {
+                    format!("{delta:+}")
+                };
+                (text, true)
+            }
+            (Some(_), Some(_)) => ("Changed".to_owned(), true),
+            _ => (String::new(), false),
+        };
+        cells.push(vec![
+            level.to_string(),
+            default_text,
+            edited_text,
+            difference,
+        ]);
+        differences.push(differs);
+    }
+    ui[doc.levels_grid].set_cells(cells);
+    let rows = ui[doc.levels_grid].rows();
+    for row in 0..rows {
+        for col in 0..4 {
+            let color = if differences.get(row).copied().unwrap_or(false) && (col == 2 || col == 3)
+            {
+                Some(TextColor::Role(ColorRole::Link))
+            } else {
+                None
+            };
+            ui[doc.levels_grid].set_cell_color(row, col, color);
+        }
+    }
+}
+
 /// Refreshes the formula preview and labels from the model.
 pub fn refresh_formula_doc(ui: &mut Ui<Msg>, doc: &mut FormulaDoc, project: &Project) {
     if doc.items.is_empty() {
@@ -332,6 +656,9 @@ pub fn refresh_formula_doc(ui: &mut Ui<Msg>, doc: &mut FormulaDoc, project: &Pro
         }
         let comment = project.formulas.doc(&field).unwrap_or("").to_owned();
         ui[doc.doc_label].set_caption(comment);
+        let diagnostics = formulas::check_expression(&expr);
+        ui[doc.expression_edit].set_decorations(formula_decorations(&expr, &diagnostics));
+        refresh_levels_table(ui, doc, &field, &expr, project.formulas.max_level);
         match Expr::parse(&expr) {
             Err(error) => {
                 doc.variable_names.clear();
@@ -344,6 +671,32 @@ pub fn refresh_formula_doc(ui: &mut Ui<Msg>, doc: &mut FormulaDoc, project: &Pro
                 ui[doc.result_label].set_caption("Result: \u{2014}");
             }
             Ok(parsed) => {
+                if let Some(issue) = diagnostics.first() {
+                    doc.variable_names = parsed
+                        .variables()
+                        .into_iter()
+                        .filter(|name| formulas::is_known_variable(name))
+                        .collect();
+                    let cells: Vec<Vec<String>> = doc
+                        .variable_names
+                        .iter()
+                        .map(|name| {
+                            let value = doc
+                                .sample_inputs
+                                .entry(name.clone())
+                                .or_insert_with(|| default_sample_text(name));
+                            vec![name.clone(), value.clone()]
+                        })
+                        .collect();
+                    ui[doc.variables_grid].set_cells(cells);
+                    ui[doc.error_label].set_caption(format!(
+                        "This formula can't be calculated: {}",
+                        sentence(&issue.message)
+                    ));
+                    ui[doc.error_label].set_visible(true);
+                    ui[doc.result_label].set_caption("Result: \u{2014}");
+                    return;
+                }
                 doc.variable_names = parsed.variables();
                 let cells: Vec<Vec<String>> = doc
                     .variable_names
@@ -455,13 +808,22 @@ impl App {
                 if old == text {
                     return;
                 }
+                if let Some(document) = self.documents.iter_mut().find(|d| d.key == doc) {
+                    let continues = document.text_edit_continues(&old, &text);
+                    if !continues {
+                        document.undo.seal();
+                    }
+                }
                 let command = eostudio_core::edit::Command::SetFormula {
                     field,
                     old,
                     new: text,
                 };
                 match self.execute_command(ui, &doc, command, true) {
-                    Ok(()) => self.refresh_formula_document(ui, &doc),
+                    Ok(()) => {
+                        self.refresh_formula_document(ui, &doc);
+                        self.schedule_validation(ui, None, false);
+                    }
                     Err(error) => status::set_message(ui, self.status, error),
                 }
             }
@@ -485,13 +847,19 @@ impl App {
                     return;
                 };
                 if old != default {
+                    if let Some(document) = self.documents.iter_mut().find(|d| d.key == doc) {
+                        document.reset_text_edit();
+                    }
                     let command = eostudio_core::edit::Command::SetFormula {
                         field,
                         old,
                         new: default,
                     };
                     match self.execute_command(ui, &doc, command, false) {
-                        Ok(()) => self.refresh_formula_document(ui, &doc),
+                        Ok(()) => {
+                            self.refresh_formula_document(ui, &doc);
+                            self.schedule_validation(ui, None, false);
+                        }
                         Err(error) => status::set_message(ui, self.status, error),
                     }
                 } else {
@@ -523,6 +891,79 @@ impl App {
                     if let Some(open) = self.open.as_ref() {
                         refresh_formula_doc(ui, formula_doc, &open.project);
                     }
+                }
+            }
+            FormulaMsg::InsertSymbol {
+                doc,
+                name,
+                function,
+            } => {
+                if name.is_empty() {
+                    return;
+                }
+                let spec = self
+                    .documents
+                    .iter()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.formula.as_ref())
+                    .and_then(|formula_doc| formula_doc.items.get(formula_doc.selected).cloned());
+                let Some((field, _)) = spec else {
+                    return;
+                };
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                let Some(old) = open.project.formulas.get(&field).map(str::to_owned) else {
+                    return;
+                };
+                let insertion = if function {
+                    format!("{name}()")
+                } else {
+                    name.clone()
+                };
+                let (start, end) = {
+                    let Some(formula_doc) = self
+                        .documents
+                        .iter()
+                        .find(|document| document.key == doc)
+                        .and_then(|document| document.formula.as_ref())
+                    else {
+                        return;
+                    };
+                    let edit = formula_doc.expression_edit;
+                    let (start, end) = ui[edit].selection();
+                    (ui[edit].byte_at_char(start), ui[edit].byte_at_char(end))
+                };
+                let mut new_text = old.clone();
+                new_text.replace_range(start..end, &insertion);
+                let new_text_chars_before = new_text[..start].chars().count();
+                let caret_char =
+                    new_text_chars_before + insertion.chars().count() - usize::from(function);
+                if let Some(formula_doc) = self
+                    .documents
+                    .iter()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.formula.as_ref())
+                {
+                    let edit = formula_doc.expression_edit;
+                    ui[edit].replace_byte_range(start, end, &insertion);
+                    ui[edit].set_caret(caret_char);
+                    ui.focus(edit);
+                }
+                if let Some(document) = self.documents.iter_mut().find(|d| d.key == doc) {
+                    document.reset_text_edit();
+                }
+                let command = eostudio_core::edit::Command::SetFormula {
+                    field,
+                    old,
+                    new: new_text,
+                };
+                match self.execute_command(ui, &doc, command, false) {
+                    Ok(()) => {
+                        self.refresh_formula_document(ui, &doc);
+                        self.schedule_validation(ui, None, false);
+                    }
+                    Err(error) => status::set_message(ui, self.status, error),
                 }
             }
         }

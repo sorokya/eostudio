@@ -351,6 +351,17 @@ pub enum SchemaMsg {
         doc: DocKey,
         name: Option<String>,
     },
+    /// An option changed in the Add Field dialog.
+    AddFieldOption {
+        doc: DocKey,
+        key: AddFieldOption,
+        value: String,
+    },
+    /// The Add Field dialog closed.
+    AddFieldResult {
+        doc: DocKey,
+        result: ModalResult,
+    },
     RemoveField {
         doc: DocKey,
     },
@@ -525,6 +536,17 @@ pub enum SchemaMsg {
     },
 }
 
+/// Which field in the Add Field dialog changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AddFieldOption {
+    Label,
+    Name,
+    Type,
+    Ref,
+    Group,
+    Store,
+}
+
 /// Events from the Formulas document (formula editor and sample variables).
 #[derive(Debug, Clone)]
 pub enum FormulaMsg {
@@ -552,6 +574,12 @@ pub enum FormulaMsg {
         doc: DocKey,
         row: usize,
         text: String,
+    },
+    /// A variable or function name was clicked in the formula helper list.
+    InsertSymbol {
+        doc: DocKey,
+        name: String,
+        function: bool,
     },
 }
 
@@ -1640,6 +1668,25 @@ pub enum StringsMsg {
         width: i32,
         height: i32,
     },
+    /// Choose the source language in the translator view.
+    SourceLanguage {
+        doc: DocKey,
+        row: usize,
+    },
+    /// Choose the translation language in the translator view.
+    TargetLanguage {
+        doc: DocKey,
+        row: usize,
+    },
+    /// Show only rows still missing a translation in the chosen language.
+    UntranslatedFilter {
+        doc: DocKey,
+        checked: bool,
+    },
+    /// Ctrl+Enter in the translation editor: save and go to the next missing one.
+    TranslateNext {
+        doc: DocKey,
+    },
 }
 
 /// Events from a quest editor document (M8 C).
@@ -1796,6 +1843,22 @@ pub enum HelpDocMsg {
         doc: DocKey,
         width: i32,
         height: i32,
+    },
+    /// The source caret moved; keep the preview on the matching line.
+    CaretMoved { doc: DocKey, caret: usize },
+    /// Open the page picker for the Insert Link button.
+    OpenLinkPicker { doc: DocKey },
+    /// A page was chosen from the link picker.
+    LinkPicked { doc: DocKey, row: usize },
+    /// The link picker was dismissed.
+    LinkPickCancel,
+    /// Insert a line tag (`title` or `bold`) at the start of the current line.
+    InsertTag { doc: DocKey, tag: String },
+    /// Answer to the broken-link offer to create the missing page.
+    CreateLinkPageResult {
+        doc: DocKey,
+        target: String,
+        result: ModalResult,
     },
 }
 

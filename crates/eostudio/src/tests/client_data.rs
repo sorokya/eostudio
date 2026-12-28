@@ -1545,18 +1545,18 @@ fn fb5_client_dialog_and_ui_texts_are_multilingual_language_columns() {
     }));
     let _ = h.render();
     assert_eq!(h.ui()[grid].hint_text(), long_text);
-    let detail_editor = h
+    let source_editor = h
         .app()
         .documents
         .iter()
         .find(|document| document.key == dialog)
         .and_then(|document| document.strings.as_ref())
-        .map(|strings| strings.detail_editor)
-        .expect("detail editor");
+        .map(|strings| strings.source_editor)
+        .expect("source editor");
     assert_eq!(
-        h.ui()[detail_editor].text(),
+        h.ui()[source_editor].text(),
         long_text,
-        "detail pane shows the full selected cell"
+        "translator view shows the full source text beside its translation"
     );
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: dialog.clone(),
@@ -2352,20 +2352,20 @@ fn w9_detail_pane_edits_full_text_and_refuses_invalid_input() {
     assert_eq!(h.ui()[detail_editor].text(), long_text);
     assert_eq!(h.ui()[detail_error].caption(), "");
 
-    // Typing in the detail editor coalesces into one undo step for that cell.
-    h.send(Msg::Strings(StringsMsg::DetailChanged {
-        doc: doc.clone(),
-        text: "Edited ".to_owned(),
-    }));
-    let _ = h.render();
-    h.send(Msg::Strings(StringsMsg::DetailChanged {
-        doc: doc.clone(),
-        text: "Edited full credit text".to_owned(),
-    }));
-    let _ = h.render();
+    // Typing in the detail editor coalesces by word, not letter or session.
+    let edited = "Edited full credit text";
+    let mut text = String::new();
+    for ch in edited.chars() {
+        text.push(ch);
+        h.send(Msg::Strings(StringsMsg::DetailChanged {
+            doc: doc.clone(),
+            text: text.clone(),
+        }));
+        let _ = h.render();
+    }
     assert_eq!(
         project_edf(&current_project(&h), "strings/dat001.toml").lines[long_index],
-        "Edited full credit text"
+        edited
     );
     let (len, cursor) = h
         .app()
@@ -2374,9 +2374,22 @@ fn w9_detail_pane_edits_full_text_and_refuses_invalid_input() {
         .find(|document| document.key == doc)
         .map(|document| (document.undo.len(), document.undo.cursor()))
         .expect("doc");
-    assert_eq!((len, cursor), (1, 1), "typing burst is one undo step");
-    assert_eq!(h.ui()[detail_editor].text(), "Edited full credit text");
+    assert_eq!(
+        (len, cursor),
+        (5, 5),
+        "the first replacement and each typed word are undo steps"
+    );
+    assert_eq!(h.ui()[detail_editor].text(), edited);
     h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(
+        project_edf(&current_project(&h), "strings/dat001.toml").lines[long_index],
+        "Edited full credit ",
+        "one undo removes the last word only"
+    );
+    for _ in 0..4 {
+        h.send(Msg::Menu(MenuMsg::Undo));
+    }
     let _ = h.render();
     assert_eq!(
         project_edf(&current_project(&h), "strings/dat001.toml").lines[long_index],
@@ -2541,6 +2554,11 @@ fn w9_detail_pane_edits_full_text_and_refuses_invalid_input() {
         )
     };
     let english = project_edf(&current_project(&h), "strings/dat005.toml");
+    h.send(Msg::Strings(StringsMsg::TargetLanguage {
+        doc: dialog.clone(),
+        row: 0,
+    }));
+    let _ = h.render();
     h.ui()[dialog_grid].select(Some((0, 2)));
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: dialog.clone(),
@@ -4095,4 +4113,423 @@ fn r2_paste_ignores_one_trailing_line_break_from_other_programs() {
         "an empty last cell copied inside EO Studio stays empty"
     );
     let _ = grid;
+}
+
+// ---------------------------------------------------------------------------
+// r4-texts: translator view, untranslated filter, Ctrl+Enter and warnings.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn r4_translations_side_by_side_filter_progress_shortcuts_and_warnings() {
+    let Some((mut h, _temp, _hooks, _project)) = load_fixture_with("r4-translations", |project| {
+        let english = "strings/dat005.toml";
+        let bytes = project
+            .client_files
+            .get(english)
+            .cloned()
+            .expect("English dialog file");
+        let mut edf = edf_project_from_toml(english, &bytes).expect("parse English");
+        edf.lines[0] = "Hello %s [name]".to_owned();
+        let updated = edf_project_to_toml(&edf).expect("serialise English");
+        project.insert_client_file(english.to_owned(), updated);
+
+        let dutch = "strings/dat007.toml";
+        let bytes = project
+            .client_files
+            .get(dutch)
+            .cloned()
+            .expect("Dutch dialog file");
+        let mut edf = edf_project_from_toml(dutch, &bytes).expect("parse Dutch");
+        edf.lines[0] = "Hallo".to_owned();
+        edf.lines[1].clear();
+        edf.lines.pop();
+        let updated = edf_project_to_toml(&edf).expect("serialise Dutch");
+        project.insert_client_file(dutch.to_owned(), updated);
+    }) else {
+        eprintln!("skipping r4_translations: test data is missing");
+        return;
+    };
+    let doc = DocKey::Text("strings/dat005.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    let (
+        grid,
+        source_combo,
+        target_combo,
+        source_editor,
+        detail_editor,
+        detail_warning,
+        untranslated_check,
+        progress_label,
+    ) = {
+        let strings = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.strings.as_ref())
+            .expect("strings document");
+        (
+            strings.grid,
+            strings.source_combo,
+            strings.target_combo,
+            strings.source_editor,
+            strings.detail_editor,
+            strings.detail_warning,
+            strings.untranslated_check,
+            strings.progress_label,
+        )
+    };
+    assert!(h.ui()[source_combo].is_visible());
+    assert!(h.ui()[target_combo].is_visible());
+    assert_eq!(h.ui()[source_combo].len(), 4);
+    assert_eq!(h.ui()[target_combo].len(), 4);
+    let source_rect = h.widget_rect(source_editor).expect("source editor visible");
+    let target_rect = h
+        .widget_rect(detail_editor)
+        .expect("translation editor visible");
+    assert!(
+        source_rect.right() <= target_rect.x,
+        "source and translation sit side by side: {source_rect:?} / {target_rect:?}"
+    );
+
+    h.ui()[grid].select(Some((0, 1)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: doc.clone(),
+        row: 0,
+    }));
+    let _ = h.render();
+    assert_eq!(h.ui()[source_editor].text(), "Hello %s [name]");
+    assert_eq!(h.ui()[detail_editor].text(), "Hallo");
+    let warning = h.ui()[detail_warning].caption().to_owned();
+    assert!(
+        h.ui()[detail_warning].is_visible() && warning.contains("%s") && warning.contains('['),
+        "missing placeholder and special characters warn: {warning}"
+    );
+    assert_eq!(
+        h.ui()[progress_label].caption(),
+        "136 of 138 translated",
+        "progress counts translated rows for the chosen language"
+    );
+    assert_eq!(
+        h.ui()[untranslated_check].caption(),
+        "Untranslated (2)",
+        "the filter shows its count"
+    );
+
+    // The Untranslated filter narrows the grid to rows still missing a translation.
+    h.send(Msg::Strings(StringsMsg::UntranslatedFilter {
+        doc: doc.clone(),
+        checked: true,
+    }));
+    let _ = h.render();
+    let visible = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.strings.as_ref())
+        .map(|strings| strings.visible.clone())
+        .expect("strings visible rows");
+    assert_eq!(visible, vec![0, 137]);
+    assert_eq!(h.ui()[grid].rows(), 2);
+    h.send(Msg::Strings(StringsMsg::UntranslatedFilter {
+        doc: doc.clone(),
+        checked: false,
+    }));
+    let _ = h.render();
+
+    // Ctrl+Enter saves the translation and moves to the next missing one.
+    h.ui()[grid].select(Some((0, 4)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: doc.clone(),
+        row: 0,
+    }));
+    let _ = h.render();
+    assert_eq!(h.ui()[detail_editor].text(), "");
+    h.focus_widget(detail_editor);
+    h.type_text("Probeer later");
+    let _ = h.render();
+    h.press_key(InputKey::Enter, Modifiers::CTRL);
+    let _ = h.render();
+    let dutch = project_edf(&current_project(&h), "strings/dat007.toml");
+    assert_eq!(
+        dutch.lines.get(1).map(String::as_str),
+        Some("Probeer later"),
+        "Ctrl+Enter saves the edited translation"
+    );
+    let strings = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.strings.as_ref())
+        .expect("strings document");
+    assert_eq!(strings.selected, Some(137), "moves to the next missing row");
+    assert_eq!(h.ui()[detail_editor].text(), "");
+
+    // Each side has its own language chooser.
+    h.ui()[grid].select(Some((0, 1)));
+    h.send(Msg::Strings(StringsMsg::SelectLine {
+        doc: doc.clone(),
+        row: 0,
+    }));
+    let _ = h.render();
+    h.send(Msg::Strings(StringsMsg::TargetLanguage {
+        doc: doc.clone(),
+        row: 3,
+    }));
+    let _ = h.render();
+    let portuguese = project_edf(&current_project(&h), "strings/dat011.toml");
+    assert_eq!(h.ui()[target_combo].selection(), Some(3));
+    assert_eq!(h.ui()[detail_editor].text(), portuguese.lines[0]);
+    h.send(Msg::Strings(StringsMsg::SourceLanguage {
+        doc: doc.clone(),
+        row: 1,
+    }));
+    let _ = h.render();
+    assert_eq!(h.ui()[source_combo].selection(), Some(1));
+    assert_eq!(h.ui()[source_editor].text(), "Hallo");
+
+    // The fixed-position dialog table keeps only Add at End and Clear.
+    assert!(button_with_caption(&mut h, "Add at End").is_some());
+    assert!(button_with_caption(&mut h, "Clear").is_some());
+    for caption in ["Insert Above", "Remove", "Move Up", "Move Down"] {
+        assert!(
+            button_with_caption(&mut h, caption).is_none(),
+            "{caption} is hidden on a fixed-position table"
+        );
+    }
+
+    // Placeholder and special-character checks are also unit-testable.
+    let warnings = crate::strings_doc::translation_warnings("Hi %s ~ [x]", "Hallo");
+    let joined = warnings.join(" ");
+    assert!(joined.contains("%s"), "{joined}");
+    assert!(joined.contains("~") && joined.contains('['), "{joined}");
+    assert!(crate::strings_doc::translation_warnings("Hi %s ~ [x]", "Hallo %s ~ [x]").is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// r4-texts: help page buttons, tag completion, link picker, create page and
+// preview following the caret.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn r4_help_buttons_completion_picker_create_page_and_preview_follow() {
+    let Some((mut h, _temp, _hooks, _project)) = load_fixture("r4-help-editing") else {
+        eprintln!("skipping r4_help_buttons: test data is missing");
+        return;
+    };
+    let doc = DocKey::Text("help/buttons.txt".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    let (memo, link_button, title_button, bold_button, link_picker, scroll) = {
+        let help = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.help.as_ref())
+            .expect("help document");
+        (
+            help.memo,
+            help.link_button,
+            help.title_button,
+            help.bold_button,
+            help.link_picker,
+            help.scroll,
+        )
+    };
+    assert!(button_with_caption(&mut h, "Insert Link").is_some());
+    assert!(button_with_caption(&mut h, "Title").is_some());
+    assert!(button_with_caption(&mut h, "Bold").is_some());
+
+    // Typing no longer writes an Output line per key.
+    h.send(Msg::HelpDoc(HelpDocMsg::TextChanged {
+        doc: doc.clone(),
+        text: "Hello world\n".to_owned(),
+    }));
+    let _ = h.render();
+    let output_before = h.app().output_lines.len();
+    h.focus_widget(memo);
+    h.ui()[memo].set_caret(11);
+    h.type_text("x");
+    let _ = h.render();
+    assert_eq!(
+        h.app().output_lines.len(),
+        output_before,
+        "typing does not log an Output line per key"
+    );
+    assert!(
+        !h.app()
+            .output_lines
+            .iter()
+            .any(|line| line.starts_with("Edited help/"))
+    );
+
+    // Title and Bold turn the current line into the matching line tag.
+    h.ui()[memo].set_caret(2);
+    h.click_widget(title_button);
+    let _ = h.render();
+    let title_source = help_source(
+        h.app().open.as_ref().unwrap().project.as_ref(),
+        "help/buttons.txt",
+    );
+    assert!(
+        title_source.starts_with("<title>Hello worldx"),
+        "Title prefixes the line: {title_source:?}"
+    );
+    h.click_widget(bold_button);
+    let _ = h.render();
+    let bold_source = help_source(
+        h.app().open.as_ref().unwrap().project.as_ref(),
+        "help/buttons.txt",
+    );
+    assert!(
+        bold_source.starts_with("<bold>Hello worldx"),
+        "Bold replaces the line tag: {bold_source:?}"
+    );
+
+    // Tag completion offers the EHF tags.
+    h.ui()[memo].set_text("<bo");
+    h.focus_widget(memo);
+    h.ui()[memo].set_caret(3);
+    h.press_key(InputKey::Char(' '), Modifiers::CTRL);
+    let _ = h.render();
+    assert!(h.ui()[memo].completion_open(), "tag completion opens");
+    assert_eq!(
+        h.ui()[memo].completion_selected(),
+        Some("<bold>"),
+        "typing the start of a tag filters to it"
+    );
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    let _ = h.render();
+    assert_eq!(h.ui()[memo].text(), "<bold>");
+
+    // Insert Link picks a page by its title.
+    h.send(Msg::HelpDoc(HelpDocMsg::TextChanged {
+        doc: doc.clone(),
+        text: "\n".to_owned(),
+    }));
+    let _ = h.render();
+    h.focus_widget(memo);
+    h.ui()[memo].set_caret(0);
+    h.click_widget(link_button);
+    let _ = h.render();
+    assert!(h.ui()[link_picker].is_open(), "page picker opens");
+    let row = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.help.as_ref())
+        .and_then(|help| {
+            help.link_pages
+                .iter()
+                .position(|(_, title)| title == "Buttons")
+        })
+        .expect("Buttons page in picker");
+    h.send(Msg::HelpDoc(HelpDocMsg::LinkPicked {
+        doc: doc.clone(),
+        row,
+    }));
+    let _ = h.render();
+    let linked = help_source(
+        h.app().open.as_ref().unwrap().project.as_ref(),
+        "help/buttons.txt",
+    );
+    assert!(
+        linked.contains("<link buttons>Buttons"),
+        "link inserts the chosen page title: {linked:?}"
+    );
+
+    // A broken link offers to create the missing page.
+    let broken = append_help_line(&linked, "<link nowhere>Missing page");
+    h.send(Msg::HelpDoc(HelpDocMsg::TextChanged {
+        doc: doc.clone(),
+        text: broken,
+    }));
+    let _ = h.render();
+    let link_row = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.help.as_ref())
+        .and_then(|help| {
+            help.preview
+                .iter()
+                .position(|line| line.link.as_deref() == Some("nowhere"))
+        })
+        .expect("broken link preview row");
+    h.send(Msg::HelpDoc(HelpDocMsg::PreviewClick {
+        doc: doc.clone(),
+        x: 60,
+        y: 4 + link_row as i32 * 14 + 2,
+    }));
+    let _ = h.render();
+    let create = button_with_caption(&mut h, "Create This Page")
+        .expect("broken link offers Create This Page");
+    h.click_widget(create);
+    let _ = h.render();
+    let _ = h.render();
+    assert!(
+        current_project(&h)
+            .client_files
+            .contains_key("help/nowhere.txt"),
+        "Create This Page adds the missing page"
+    );
+
+    // Undo in the help source removes one typed word at a time.
+    h.send(Msg::Document(DocumentMsg::Activate(doc.clone())));
+    let _ = h.render();
+    h.send(Msg::HelpDoc(HelpDocMsg::TextChanged {
+        doc: doc.clone(),
+        text: "one\n".to_owned(),
+    }));
+    let _ = h.render();
+    h.focus_widget(memo);
+    h.ui()[memo].set_caret(3);
+    h.type_text(" two");
+    let _ = h.render();
+    assert_eq!(
+        help_source(
+            h.app().open.as_ref().unwrap().project.as_ref(),
+            "help/buttons.txt"
+        ),
+        "one two\n"
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(
+        help_source(
+            h.app().open.as_ref().unwrap().project.as_ref(),
+            "help/buttons.txt"
+        ),
+        "one \n",
+        "undo removes the last word only"
+    );
+
+    // The preview follows the caret down a long page.
+    let long_source: String = (0..90)
+        .map(|index| format!("<normal noicon>Line {index}\n"))
+        .collect();
+    h.send(Msg::HelpDoc(HelpDocMsg::TextChanged {
+        doc: doc.clone(),
+        text: long_source,
+    }));
+    let _ = h.render();
+    let end = h.ui()[memo].text().chars().count();
+    h.ui()[memo].set_caret(end);
+    h.send(Msg::HelpDoc(HelpDocMsg::CaretMoved {
+        doc: doc.clone(),
+        caret: end,
+    }));
+    let _ = h.render();
+    assert!(
+        h.ui()[scroll].position().y > 0,
+        "preview scrolls to the caret line"
+    );
 }

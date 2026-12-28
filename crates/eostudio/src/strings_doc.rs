@@ -33,8 +33,9 @@
 //! message and reported in Problems for existing project files.
 
 use bevel::{
-    Align, Alignment, Anchors, Bevel, Button, Canvas, ColorRole, DockPanel, Edit, Grid, GridColumn,
-    GroupBox, Handle, Label, LinkLabel, Memo, Menu, MenuItem, Panel, Point, ScrollBars, Ui,
+    Align, Alignment, Anchors, Bevel, Button, Canvas, CheckBox, Color, ColorRole, ComboBox,
+    ComboStyle, DockPanel, Edit, Grid, GridColumn, GroupBox, Handle, Label, LinkLabel, Memo, Menu,
+    MenuItem, Panel, Point, ScrollBars, Ui,
 };
 use eostudio_core::edit::Command;
 use eostudio_core::project::Project;
@@ -58,7 +59,7 @@ const MIN_LANGUAGE_COL_WIDTH: i32 = 80;
 /// Initial width of a language column before the grid fills its body.
 const LANGUAGE_COL_WIDTH: i32 = 180;
 /// Height of the selected-cell detail pane below the grid.
-const DETAIL_HEIGHT: i32 = 170;
+const DETAIL_HEIGHT: i32 = 224;
 
 /// How a string table's rows are presented, resolved from `schema/strings.toml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -150,6 +151,22 @@ pub struct StringsDoc {
     pub detail_label: Handle<Label>,
     pub detail_editor: Handle<Memo<Msg>>,
     pub detail_error: Handle<Label>,
+    /// Translator view controls (shown for multilingual grouped documents).
+    pub source_label: Handle<Label>,
+    pub source_combo: Handle<ComboBox<Msg>>,
+    pub target_label: Handle<Label>,
+    pub target_combo: Handle<ComboBox<Msg>>,
+    pub source_editor: Handle<Memo<Msg>>,
+    pub untranslated_check: Handle<CheckBox<Msg>>,
+    pub progress_label: Handle<Label>,
+    pub detail_warning: Handle<Label>,
+    /// Chosen source and target language column indices for the translator view.
+    pub source_lang: usize,
+    pub target_lang: usize,
+    pub untranslated_filter: bool,
+    /// Row counts for the translator progress label.
+    pub translated_count: usize,
+    pub untranslated_count: usize,
     /// Grid column of the selected cell (0 is the No. column).
     pub selected_col: usize,
     /// Derived pages replace the grid with a read-only explanation page.
@@ -404,33 +421,359 @@ fn validate_strings_text(mode: &StringsMode, text: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Placeholder and special-character tokens in one source string.
+fn translation_tokens(text: &str) -> (Vec<String>, Vec<char>) {
+    let chars: Vec<char> = text.chars().collect();
+    let mut placeholders = Vec::new();
+    let mut special = Vec::new();
+    let mut index = 0usize;
+    while index < chars.len() {
+        let ch = chars[index];
+        let mut placeholder_len = 0usize;
+        if ch == '%' {
+            let mut cursor = index + 1;
+            if matches!(chars.get(cursor), Some('%')) {
+                placeholder_len = 2;
+            } else {
+                while chars
+                    .get(cursor)
+                    .is_some_and(|c| c.is_ascii_digit() || *c == '$')
+                {
+                    cursor += 1;
+                }
+                while chars
+                    .get(cursor)
+                    .is_some_and(|c| matches!(c, '-' | '+' | ' ' | '#' | '0' | '.'))
+                {
+                    cursor += 1;
+                }
+                if chars.get(cursor).is_some_and(|c| {
+                    matches!(
+                        c,
+                        's' | 'd' | 'i' | 'u' | 'f' | 'x' | 'X' | 'o' | 'c' | 'e' | 'E' | 'g' | 'G'
+                    )
+                }) {
+                    placeholder_len = cursor + 1 - index;
+                }
+            }
+        } else if ch == '}' || ch == ')' || ch == ']' {
+            // Closing characters are handled as part of an opening token or as punctuation.
+        } else if ch == '$'
+            && matches!(
+                chars.get(index + 1),
+                Some('{') | Some('0'..='9') | Some('a'..='z') | Some('A'..='Z')
+            )
+        {
+            let mut cursor = index + 1;
+            if matches!(chars.get(cursor), Some('{')) {
+                cursor += 1;
+                while cursor < chars.len() && chars[cursor] != '}' {
+                    cursor += 1;
+                }
+                if cursor < chars.len() && cursor > index + 2 {
+                    placeholder_len = cursor + 1 - index;
+                }
+            } else {
+                while cursor < chars.len()
+                    && (chars[cursor].is_alphanumeric() || matches!(chars[cursor], '_' | '.'))
+                {
+                    cursor += 1;
+                }
+                if cursor > index + 1 {
+                    placeholder_len = cursor - index;
+                }
+            }
+        } else if ch == '{'
+            && let Some(close) = chars[index + 1..].iter().position(|c| *c == '}')
+        {
+            let inside = index + 1..index + 1 + close;
+            if inside.clone().any(|at| !chars[at].is_whitespace()) {
+                placeholder_len = close + 2;
+            }
+        }
+        if placeholder_len > 0 {
+            let token: String = chars[index..index + placeholder_len].iter().collect();
+            placeholders.push(token);
+            index += placeholder_len;
+            continue;
+        }
+        if !ch.is_alphanumeric() && !ch.is_whitespace() {
+            special.push(ch);
+        }
+        index += 1;
+    }
+    (placeholders, special)
+}
+
+/// Warnings for placeholders and special characters present in the source but
+/// missing in its translation.
+pub fn translation_warnings(source: &str, translation: &str) -> Vec<String> {
+    let mut warnings = Vec::new();
+    let (source_placeholders, source_special) = translation_tokens(source);
+    let mut missing_placeholders: Vec<String> = Vec::new();
+    for token in source_placeholders {
+        let required = source.matches(&token).count();
+        let present = translation.matches(&token).count();
+        if present < required && !missing_placeholders.contains(&token) {
+            missing_placeholders.push(token);
+        }
+    }
+    if !missing_placeholders.is_empty() {
+        let list = missing_placeholders
+            .iter()
+            .map(|token| format!("'{token}'"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        warnings.push(format!(
+            "The translation is missing the placeholder {list}."
+        ));
+    }
+    let mut missing_special: Vec<(char, usize)> = Vec::new();
+    for ch in &source_special {
+        let required = source_special.iter().filter(|c| *c == ch).count();
+        let present = translation.chars().filter(|c| c == ch).count();
+        if present < required && !missing_special.iter().any(|(seen, _)| seen == ch) {
+            missing_special.push((*ch, required));
+        }
+    }
+    if !missing_special.is_empty() {
+        let list = missing_special
+            .iter()
+            .map(|(ch, _)| format!("'{ch}'"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let noun = if missing_special.len() == 1 {
+            "character"
+        } else {
+            "characters"
+        };
+        warnings.push(format!(
+            "The translation is missing the special {noun} {list}."
+        ));
+    }
+    warnings
+}
+
+fn row_translated(doc: &StringsDoc, row: usize, source_lang: usize, target_lang: usize) -> bool {
+    let StringsMode::Group { layout, .. } = &doc.mode else {
+        return true;
+    };
+    if source_lang == target_lang {
+        return true;
+    }
+    let Some(group) = doc.group.as_ref() else {
+        return true;
+    };
+    let parts = layout.lines_per_row();
+    let source = group.columns.get(source_lang);
+    let target = group.columns.get(target_lang);
+    let (Some(source), Some(target)) = (source, target) else {
+        return true;
+    };
+    for part in 0..parts {
+        let index = row * parts + part;
+        let src = source.lines.get(index).map(String::as_str).unwrap_or("");
+        if src.trim().is_empty() {
+            continue;
+        }
+        let trg = target.lines.get(index).map(String::as_str).unwrap_or("");
+        if trg.trim().is_empty() {
+            return false;
+        }
+    }
+    true
+}
+
+fn translation_counts(doc: &StringsDoc) -> (usize, usize) {
+    let total = doc.row_count();
+    let translated = (0..total)
+        .filter(|row| row_translated(doc, *row, doc.source_lang, doc.target_lang))
+        .count();
+    (translated, total.saturating_sub(translated))
+}
+
+fn set_combo(ui: &mut Ui<Msg>, combo: Handle<ComboBox<Msg>>, items: &[String], selected: usize) {
+    ui[combo].set_items(items.iter().cloned());
+    ui[combo].select(Some(selected));
+}
+
+fn layout_detail_panel(ui: &mut Ui<Msg>, doc: &StringsDoc, panel_width: i32) {
+    let grouped = matches!(doc.mode, StringsMode::Group { .. });
+    let width = (panel_width.max(360) - 4).max(280);
+    if grouped {
+        let combo_w = ((width - 220) / 2).clamp(80, 160);
+        let source_combo_x = 52;
+        let target_label_x = source_combo_x + combo_w + 12;
+        let target_combo_x = target_label_x + 72;
+        ui[doc.source_label].set_bounds(6, 8, 46, 14);
+        ui[doc.source_combo].set_bounds(source_combo_x, 4, combo_w, 21);
+        ui[doc.target_label].set_bounds(target_label_x, 8, 70, 14);
+        ui[doc.target_combo].set_bounds(target_combo_x, 4, combo_w, 21);
+        ui[doc.untranslated_check].set_bounds(6, 30, 150, 18);
+        ui[doc.progress_label].set_bounds(162, 32, (width - 164).max(80), 16);
+        let gap = 6;
+        let half = ((width - 12 - gap) / 2).max(100);
+        ui[doc.source_editor].set_bounds(6, 52, half, 114);
+        ui[doc.detail_editor].set_bounds(
+            6 + half + gap,
+            52,
+            (width - 12 - half - gap).max(100),
+            114,
+        );
+        ui[doc.detail_warning].set_bounds(6, 170, width - 12, 18);
+        ui[doc.detail_error].set_bounds(6, 188, width - 12, 18);
+    } else {
+        ui[doc.detail_label].set_bounds(8, 6, width - 16, 18);
+        ui[doc.detail_editor].set_bounds(8, 28, width - 16, 138);
+        ui[doc.detail_error].set_bounds(8, 170, width - 16, 30);
+    }
+}
+
+fn detail_target_col(doc: &StringsDoc) -> usize {
+    match &doc.mode {
+        StringsMode::Group { layout, .. } => {
+            let parts = layout.lines_per_row();
+            let part = if matches!(layout, StringGroupLayout::Pairs) {
+                doc.selected_col.saturating_sub(1) % parts
+            } else {
+                0
+            };
+            1 + doc.target_lang * parts + part
+        }
+        _ => doc.selected_col.max(1),
+    }
+}
+
 /// Updates the detail pane's heading and full-text editor for the selected
-/// cell without disturbing the inline error message.
-fn refresh_detail(ui: &mut Ui<Msg>, doc: &StringsDoc) {
+/// cell (or the translator view for multilingual grouped documents).
+fn refresh_detail(ui: &mut Ui<Msg>, doc: &mut StringsDoc) {
     let derived = matches!(doc.mode, StringsMode::Derived { .. });
     ui[doc.detail_group].set_visible(!derived);
     if derived {
         return;
     }
-    if let Some(row) = doc.selected {
-        let column_count = ui[doc.grid].columns().len();
-        let col = doc
-            .selected_col
-            .clamp(1, column_count.saturating_sub(1).max(1));
-        let text = cell_text(doc, row, col).unwrap_or_default();
-        if ui[doc.detail_editor].text() != text {
-            ui[doc.detail_editor].set_text(text);
+    let grouped = matches!(doc.mode, StringsMode::Group { .. });
+    if !grouped {
+        ui[doc.source_label].set_visible(false);
+        ui[doc.source_combo].set_visible(false);
+        ui[doc.target_label].set_visible(false);
+        ui[doc.target_combo].set_visible(false);
+        ui[doc.untranslated_check].set_visible(false);
+        ui[doc.progress_label].set_visible(false);
+        ui[doc.source_editor].set_visible(false);
+        ui[doc.detail_warning].set_visible(false);
+        ui[doc.detail_label].set_visible(true);
+        ui[doc.detail_editor].set_visible(true);
+        layout_detail_panel(ui, doc, doc.width);
+        if let Some(row) = doc.selected {
+            let column_count = ui[doc.grid].columns().len();
+            let col = doc
+                .selected_col
+                .clamp(1, column_count.saturating_sub(1).max(1));
+            let text = cell_text(doc, row, col).unwrap_or_default();
+            if ui[doc.detail_editor].text() != text {
+                ui[doc.detail_editor].set_text(text);
+            }
+            let caption = detail_caption(doc, row, col);
+            if ui[doc.detail_label].caption() != caption {
+                ui[doc.detail_label].set_caption(caption);
+            }
+            ui[doc.detail_editor].set_read_only(false);
+        } else {
+            if !ui[doc.detail_editor].text().is_empty() {
+                ui[doc.detail_editor].set_text("");
+            }
+            ui[doc.detail_label].set_caption("Select a row to see and edit its full text");
         }
-        let caption = detail_caption(doc, row, col);
-        if ui[doc.detail_label].caption() != caption {
-            ui[doc.detail_label].set_caption(caption);
+        return;
+    }
+
+    let (layout, columns) = match &doc.mode {
+        StringsMode::Group {
+            layout, columns, ..
+        } => (*layout, columns.clone()),
+        _ => return,
+    };
+    if columns.is_empty() {
+        return;
+    }
+    if doc.source_lang >= columns.len() {
+        doc.source_lang = 0;
+    }
+    if doc.target_lang >= columns.len() {
+        doc.target_lang = columns.len().saturating_sub(1);
+    }
+    let language_names: Vec<String> = columns
+        .iter()
+        .map(|(language, _)| language.clone())
+        .collect();
+    set_combo(ui, doc.source_combo, &language_names, doc.source_lang);
+    set_combo(ui, doc.target_combo, &language_names, doc.target_lang);
+    ui[doc.detail_label].set_visible(false);
+    ui[doc.source_label].set_visible(true);
+    ui[doc.source_combo].set_visible(true);
+    ui[doc.target_label].set_visible(true);
+    ui[doc.target_combo].set_visible(true);
+    ui[doc.untranslated_check].set_visible(true);
+    ui[doc.progress_label].set_visible(true);
+    ui[doc.source_editor].set_visible(true);
+    ui[doc.detail_editor].set_visible(true);
+    layout_detail_panel(ui, doc, doc.width);
+
+    let (translated, untranslated) = translation_counts(doc);
+    doc.translated_count = translated;
+    doc.untranslated_count = untranslated;
+    let total = doc.row_count();
+    let progress = format!("{translated} of {total} translated");
+    if ui[doc.progress_label].caption() != progress {
+        ui[doc.progress_label].set_caption(progress);
+    }
+    let check_caption = format!("Untranslated ({untranslated})");
+    if ui[doc.untranslated_check].caption() != check_caption {
+        ui[doc.untranslated_check].set_caption(check_caption);
+    }
+    if ui[doc.untranslated_check].is_checked() != doc.untranslated_filter {
+        ui[doc.untranslated_check].set_checked(doc.untranslated_filter);
+    }
+
+    if let Some(row) = doc.selected {
+        let parts = layout.lines_per_row();
+        let part = if matches!(layout, StringGroupLayout::Pairs) {
+            doc.selected_col.saturating_sub(1) % parts
+        } else {
+            0
+        };
+        let source_col = 1 + doc.source_lang * parts + part;
+        let target_col = 1 + doc.target_lang * parts + part;
+        let source_text = cell_text(doc, row, source_col).unwrap_or_default();
+        let target_text = cell_text(doc, row, target_col).unwrap_or_default();
+        if ui[doc.source_editor].text() != source_text {
+            ui[doc.source_editor].set_text(source_text.clone());
+        }
+        if ui[doc.detail_editor].text() != target_text {
+            ui[doc.detail_editor].set_text(target_text.clone());
         }
         ui[doc.detail_editor].set_read_only(false);
+        ui[doc.source_editor].set_read_only(true);
+        let warnings = if target_text.trim().is_empty() {
+            Vec::new()
+        } else {
+            translation_warnings(&source_text, &target_text)
+        };
+        let warning = warnings.join(" ");
+        if ui[doc.detail_warning].caption() != warning {
+            ui[doc.detail_warning].set_caption(warning);
+        }
+        ui[doc.detail_warning].set_visible(!warnings.is_empty());
     } else {
-        if ui[doc.detail_editor].text() != "" {
+        if !ui[doc.source_editor].text().is_empty() {
+            ui[doc.source_editor].set_text("");
+        }
+        if !ui[doc.detail_editor].text().is_empty() {
             ui[doc.detail_editor].set_text("");
         }
-        ui[doc.detail_label].set_caption("Select a row to see and edit its full text");
+        ui[doc.detail_warning].set_caption("");
+        ui[doc.detail_warning].set_visible(false);
     }
 }
 
@@ -793,8 +1136,92 @@ pub fn build_strings_document(
         Label::new("Select a row to see and edit its full text")
             .show_accel_char(false)
             .auto_size(false)
-            .align(Align::Top)
-            .bounds(0, 0, 0, 18),
+            .bounds(8, 6, 300, 18),
+    );
+    let source_label = ui.add(
+        detail_group,
+        Label::new("Source:")
+            .show_accel_char(false)
+            .bounds(6, 8, 48, 14)
+            .visible(false),
+    );
+    let source_combo = ui.add(
+        detail_group,
+        ComboBox::new()
+            .accessible_name("Source language")
+            .style(ComboStyle::DropDownList)
+            .hint("Language shown on the source side")
+            .bounds(56, 4, 130, 21)
+            .visible(false)
+            .on_change({
+                let doc = doc_key.clone();
+                move |row| {
+                    Msg::Strings(StringsMsg::SourceLanguage {
+                        doc: doc.clone(),
+                        row: row.unwrap_or(0),
+                    })
+                }
+            }),
+    );
+    let target_label = ui.add(
+        detail_group,
+        Label::new("Translation:")
+            .show_accel_char(false)
+            .bounds(196, 8, 70, 14)
+            .visible(false),
+    );
+    let target_combo = ui.add(
+        detail_group,
+        ComboBox::new()
+            .accessible_name("Translation language")
+            .style(ComboStyle::DropDownList)
+            .hint("Language shown on the translation side")
+            .bounds(268, 4, 130, 21)
+            .visible(false)
+            .on_change({
+                let doc = doc_key.clone();
+                move |row| {
+                    Msg::Strings(StringsMsg::TargetLanguage {
+                        doc: doc.clone(),
+                        row: row.unwrap_or(0),
+                    })
+                }
+            }),
+    );
+    let untranslated_check = ui.add(
+        detail_group,
+        CheckBox::new("Untranslated (0)")
+            .accessible_name("Untranslated")
+            .hint("Show only rows with a missing translation")
+            .bounds(6, 30, 150, 18)
+            .visible(false)
+            .on_change({
+                let doc = doc_key.clone();
+                move |checked| {
+                    Msg::Strings(StringsMsg::UntranslatedFilter {
+                        doc: doc.clone(),
+                        checked,
+                    })
+                }
+            }),
+    );
+    let progress_label = ui.add(
+        detail_group,
+        Label::new("")
+            .show_accel_char(false)
+            .auto_size(false)
+            .bounds(164, 32, 240, 16)
+            .visible(false),
+    );
+    let detail_warning = ui.add(
+        detail_group,
+        Label::new("")
+            .show_accel_char(false)
+            .auto_size(false)
+            .word_wrap(true)
+            .text_color(Color::rgb(0x9a_5a_00))
+            .bounds(6, 178, 400, 20)
+            .visible(false),
     );
     let detail_error = ui.add(
         detail_group,
@@ -803,18 +1230,41 @@ pub fn build_strings_document(
             .auto_size(false)
             .word_wrap(true)
             .text_color(ColorRole::ErrorText)
-            .align(Align::Bottom)
-            .bounds(0, 0, 0, 30),
+            .bounds(8, 178, 400, 20),
+    );
+    let source_editor = ui.add(
+        detail_group,
+        Memo::new("")
+            .accessible_name("Source text")
+            .read_only(true)
+            .word_wrap(true)
+            .scroll_bars(ScrollBars::Vertical)
+            .bounds(6, 54, 250, 118)
+            .visible(false),
     );
     let detail_editor = ui.add(
         detail_group,
         Memo::new("")
-            .accessible_name("Selected text")
-            .align(Align::Client)
+            .accessible_name("Translation text")
             .word_wrap(true)
             .want_return(false)
             .scroll_bars(ScrollBars::Vertical)
-            .bounds(0, 0, 0, 0)
+            .bounds(8, 28, 400, 140)
+            .on_key({
+                let doc = doc_key.clone();
+                move |event| {
+                    if event.pressed
+                        && event.modifiers.ctrl
+                        && !event.modifiers.alt
+                        && !event.modifiers.logo
+                        && event.key == bevel::Key::Enter
+                    {
+                        Some(Msg::Strings(StringsMsg::TranslateNext { doc: doc.clone() }))
+                    } else {
+                        None
+                    }
+                }
+            })
             .on_change({
                 let doc = doc_key.clone();
                 move |text| {
@@ -927,6 +1377,10 @@ pub fn build_strings_document(
                 }
             }),
     );
+    let default_target_lang = match &mode {
+        StringsMode::Group { columns, .. } if columns.len() > 1 => 1,
+        _ => 0,
+    };
     let mut document = StringsDoc {
         file: file.clone(),
         mode,
@@ -952,6 +1406,19 @@ pub fn build_strings_document(
         detail_label,
         detail_editor,
         detail_error,
+        source_label,
+        source_combo,
+        target_label,
+        target_combo,
+        source_editor,
+        untranslated_check,
+        progress_label,
+        detail_warning,
+        source_lang: 0,
+        target_lang: default_target_lang,
+        untranslated_filter: false,
+        translated_count: 0,
+        untranslated_count: 0,
         selected_col: 1,
         derived_page,
         derived_explanation,
@@ -981,9 +1448,13 @@ impl StringsDoc {
                 self.visible.clear();
                 return;
             };
-            self.visible = (0..group.row_count)
+            let row_count = group.row_count;
+            let source_lang = self.source_lang;
+            let target_lang = self.target_lang;
+            let untranslated_only = self.untranslated_filter;
+            self.visible = (0..row_count)
                 .filter(|&row| {
-                    needle.is_empty()
+                    let matches_text = needle.is_empty()
                         || (row + 1).to_string().contains(&needle)
                         || group.columns.iter().any(|column| {
                             column
@@ -992,7 +1463,10 @@ impl StringsDoc {
                                 .skip(row * parts)
                                 .take(parts)
                                 .any(|line| line.to_lowercase().contains(&needle))
-                        })
+                        });
+                    let matches_translation =
+                        !untranslated_only || !row_translated(self, row, source_lang, target_lang);
+                    matches_text && matches_translation
                 })
                 .collect();
             return;
@@ -1577,7 +2051,7 @@ impl App {
                 let Some((actual, col)) = self.strings_doc_state(&doc).and_then(|strings| {
                     strings
                         .selected
-                        .map(|row| (row, strings.selected_col.max(1)))
+                        .map(|row| (row, detail_target_col(strings)))
                 }) else {
                     return;
                 };
@@ -1705,6 +2179,7 @@ impl App {
                 strings.width = width;
                 strings.height = height;
                 resize_columns(ui, strings);
+                layout_detail_panel(ui, strings, width);
             }
             StringsMsg::EditCell {
                 doc,
@@ -2018,6 +2493,135 @@ impl App {
                     },
                     "Sort is not available for this document",
                 );
+            }
+            StringsMsg::SourceLanguage { doc, row } => {
+                let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+                    return;
+                };
+                let Some(strings) = self
+                    .documents
+                    .iter_mut()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.strings.as_mut())
+                else {
+                    return;
+                };
+                let count = match &strings.mode {
+                    StringsMode::Group { columns, .. } => columns.len(),
+                    _ => 0,
+                };
+                if count > 0 {
+                    strings.source_lang = row.min(count - 1);
+                    refresh_strings_doc(ui, strings, &project);
+                }
+            }
+            StringsMsg::TargetLanguage { doc, row } => {
+                let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+                    return;
+                };
+                let Some(strings) = self
+                    .documents
+                    .iter_mut()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.strings.as_mut())
+                else {
+                    return;
+                };
+                let layout = match &strings.mode {
+                    StringsMode::Group {
+                        layout, columns, ..
+                    } if !columns.is_empty() => Some((*layout, columns.len())),
+                    _ => None,
+                };
+                if let Some((layout, count)) = layout {
+                    let parts = layout.lines_per_row();
+                    let part = if matches!(layout, StringGroupLayout::Pairs) {
+                        strings.selected_col.saturating_sub(1) % parts
+                    } else {
+                        0
+                    };
+                    strings.target_lang = row.min(count - 1);
+                    strings.selected_col = 1 + strings.target_lang * parts + part;
+                    refresh_strings_doc(ui, strings, &project);
+                }
+            }
+            StringsMsg::UntranslatedFilter { doc, checked } => {
+                let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+                    return;
+                };
+                let Some(strings) = self
+                    .documents
+                    .iter_mut()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.strings.as_mut())
+                else {
+                    return;
+                };
+                strings.untranslated_filter = checked;
+                refresh_strings_doc(ui, strings, &project);
+                if strings
+                    .selected
+                    .is_none_or(|index| !strings.visible.contains(&index))
+                {
+                    strings.selected = strings.visible.first().copied();
+                    refresh_strings_doc(ui, strings, &project);
+                }
+            }
+            StringsMsg::TranslateNext { doc } => {
+                let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+                    return;
+                };
+                let pending = self
+                    .documents
+                    .iter()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.strings.as_ref())
+                    .and_then(|strings| {
+                        let selected = strings.selected?;
+                        let col = detail_target_col(strings);
+                        let current = cell_text(strings, selected, col).unwrap_or_default();
+                        let editor = strings.detail_editor;
+                        let text = ui[editor].text().to_owned();
+                        Some((selected, col, current != text, text))
+                    });
+                let Some((selected, col, changed, text)) = pending else {
+                    return;
+                };
+                if changed {
+                    self.apply_strings_cell(ui, doc.clone(), selected, col, text, true);
+                }
+                let Some(strings) = self
+                    .documents
+                    .iter_mut()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.strings.as_mut())
+                else {
+                    return;
+                };
+                let total = strings.row_count();
+                let source = strings.source_lang;
+                let target = strings.target_lang;
+                let next = (selected + 1..total).chain(0..selected).find(|row| {
+                    strings.visible.contains(row) && !row_translated(strings, *row, source, target)
+                });
+                if let Some(row) = next {
+                    strings.selected = Some(row);
+                    if let Some(visible_row) =
+                        strings.visible.iter().position(|index| *index == row)
+                    {
+                        let column_count = ui[strings.grid].columns().len();
+                        let col = col.min(column_count.saturating_sub(1).max(1));
+                        ui[strings.grid].select(Some((visible_row, col)));
+                        ui[strings.grid].ensure_visible((visible_row, col));
+                    }
+                    refresh_strings_doc(ui, strings, &project);
+                    let editor = strings.detail_editor;
+                    ui.focus(editor);
+                    status::set_message(ui, self.status, format!("Moved to entry {}", row + 1));
+                } else {
+                    refresh_strings_doc(ui, strings, &project);
+                    status::set_message(ui, self.status, "No more missing translations");
+                }
             }
         }
     }
@@ -2410,6 +3014,25 @@ impl App {
                 return;
             }
         };
+        if let Some(document) = self.documents.iter_mut().find(|d| d.key == doc) {
+            let continues = if from_detail {
+                let old_cell = document
+                    .strings
+                    .as_ref()
+                    .and_then(|strings| cell_text(strings, actual, col))
+                    .unwrap_or_default();
+                let continues = document.text_edit_continues(&old_cell, &text);
+                if !continues {
+                    document.undo.seal();
+                }
+                continues
+            } else {
+                document.reset_text_edit();
+                document.undo.seal();
+                false
+            };
+            let _ = continues;
+        }
         if let Err(error) = self.execute_command(ui, &doc, command, from_detail) {
             if !from_detail
                 && let Some(project) = self.open.as_ref().map(|open| open.project.clone())

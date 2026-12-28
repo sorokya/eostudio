@@ -6336,6 +6336,18 @@ impl App {
         ui: &mut Ui<Msg>,
         effects: &[ProjectEffect],
     ) -> Option<String> {
+        // Commands without document effects (new maps, graphics renames) still
+        // change the tree, so only a pure description edit skips the refresh.
+        let refresh_tree = effects.is_empty()
+            || effects.iter().any(|effect| {
+                !matches!(
+                    effect,
+                    ProjectEffect::SchemaChanged {
+                        refresh_tree: false,
+                        ..
+                    }
+                )
+            });
         let tree_had_focus = self.tree_or_filter_focused(ui);
         let mut active_key = self.active_document_key(ui);
         let mut notice: Option<String> = None;
@@ -6544,7 +6556,7 @@ impl App {
                         ui.close(dialog.form);
                     }
                 }
-                ProjectEffect::SchemaChanged { table, fields } => {
+                ProjectEffect::SchemaChanged { table, fields, .. } => {
                     let affected = self
                         .open
                         .as_ref()
@@ -6670,11 +6682,13 @@ impl App {
             ui.activate_panel(panel);
         }
         if let Some(open) = self.open.as_ref() {
-            let model = crate::shell::project_tree::build_model_for_app(
-                &open.project,
-                self.bitmaps.as_ref(),
-            );
-            self.tree.update_model(ui, &mut self.project_tree, model);
+            if refresh_tree {
+                let model = crate::shell::project_tree::build_model_for_app(
+                    &open.project,
+                    self.bitmaps.as_ref(),
+                );
+                self.tree.update_model(ui, &mut self.project_tree, model);
+            }
             let panels: Vec<(Handle<DockPanel>, DocKey)> = self
                 .documents
                 .iter()
@@ -10334,6 +10348,9 @@ pub(crate) enum ProjectEffect {
     SchemaChanged {
         table: String,
         fields: Vec<SchemaFieldPath>,
+        /// False for metadata-only edits (description, hints, defaults) that
+        /// leave every project tree row unchanged.
+        refresh_tree: bool,
     },
     GfxChanged {
         file: String,
@@ -10795,6 +10812,7 @@ fn command_effects(command: &Command, applying: bool) -> Vec<ProjectEffect> {
         Command::Schema(command) => vec![ProjectEffect::SchemaChanged {
             table: command.table().to_owned(),
             fields: command.touched_fields(),
+            refresh_tree: !command.is_metadata_only(),
         }],
         Command::SetGfxBitmap {
             file,
