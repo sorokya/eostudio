@@ -1459,6 +1459,8 @@ enum R5UndoEnd {
     UndoRedo,
 }
 
+type R5UndoCase<'a> = (&'a str, Box<dyn Fn(&Project, &MemoryFs) -> Command + 'a>);
+
 fn r5_layer_snapshot(frame: &crate::gfx_layers::GfxFrameLayers) -> crate::edit::GfxLayersSnapshot {
     use crate::edit::GfxLayerSnapshot;
     crate::edit::GfxLayersSnapshot {
@@ -1857,7 +1859,7 @@ fn real_undo_while_save_is_held_is_not_lost_for_any_kind() {
         }
     };
 
-    let cases: Vec<(&str, Box<dyn Fn(&Project, &MemoryFs) -> Command>)> = vec![
+    let cases: Vec<R5UndoCase<'_>> = vec![
         ("record edit", Box::new(item_edit)),
         ("record create", Box::new(item_create)),
         ("record delete", Box::new(item_delete)),
