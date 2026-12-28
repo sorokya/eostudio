@@ -19,6 +19,7 @@ use crate::app::OpenProject;
 use crate::documents::DocKey;
 use crate::map_doc::LayerToggle;
 use crate::map_edit::{MapEditMsg, tools::Tool};
+use crate::outfit::OutfitSlot;
 
 #[derive(Debug, Clone)]
 #[allow(clippy::large_enum_variant)] // project commands keep full records/maps for revert
@@ -1332,6 +1333,15 @@ pub enum PreviewMsg {
         doc: DocKey,
         action: CharacterAction,
     },
+    /// Open the normal record picker for one outfit slot.
+    ItemOutfitPick {
+        doc: DocKey,
+        slot: OutfitSlot,
+    },
+    /// Clear the saved outfit and return to the edited piece alone.
+    ItemOutfitClear {
+        doc: DocKey,
+    },
     SpellPlay {
         doc: DocKey,
         playing: bool,
@@ -1369,6 +1379,8 @@ impl PreviewMsg {
             | Self::ItemHair { doc, .. }
             | Self::ItemHairColour { doc, .. }
             | Self::ItemAction { doc, .. }
+            | Self::ItemOutfitPick { doc, .. }
+            | Self::ItemOutfitClear { doc, .. }
             | Self::SpellPlay { doc, .. }
             | Self::SpellLoop { doc, .. }
             | Self::CurveAllocation { doc, .. }

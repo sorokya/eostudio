@@ -3589,3 +3589,99 @@ fn r3_paint_wide_frame_grid_scrolls_sideways_only_when_needed() {
         "a long sheet scrolls sideways when its columns exceed the strip: {grid:?} in {scroll:?}"
     );
 }
+
+#[test]
+fn r6_paint_preview_shows_project_outfit_and_paints_live() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r6-paint-outfit") else {
+        eprintln!(
+            "skipping r6_paint_preview_shows_project_outfit_and_paints_live: test data is missing"
+        );
+        return;
+    };
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let armor_key =
+        super::items::outfit_slot_candidates(&project, &source, crate::outfit::OutfitSlot::Armor)
+            .into_iter()
+            .next()
+            .expect("an armour item");
+    let hat_key =
+        super::items::outfit_slot_candidates(&project, &source, crate::outfit::OutfitSlot::Hat)
+            .into_iter()
+            .next()
+            .expect("a hat item");
+    let hat_value = {
+        let record = &project.tables["items"][&hat_key];
+        eostudio_render::doll_from_item(
+            record,
+            project.schema("items").expect("items schema"),
+            eostudio_render::EquipSlot::Hat,
+        )
+        .expect("hat doll graphic")
+        .value
+    };
+    let paint_key = open_paint(&mut h, "gfx015", hat_value as u32);
+    let paint_preview = paint_doc(&h, &paint_key).preview;
+    let scene = h.ui()[paint_preview].renderer().scene().clone();
+    assert!(
+        scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src.gfx == eostudio_render::CHARACTER_CELL_GFX),
+        "paint preview draws the composed character cell"
+    );
+    let before_outfit = raster_preview(&mut h, &paint_key);
+
+    // Choosing a different worn piece in the item preview updates an already
+    // open Paint preview to show the full outfit.
+    let item_doc = m47_v1_open_record(&mut h, "items", &hat_key);
+    let _ = h.render();
+    super::items::pick_outfit_with_picker(
+        &mut h,
+        &item_doc,
+        &project,
+        crate::outfit::OutfitSlot::Armor,
+        &armor_key,
+    );
+    let _ = h.render();
+    let after_outfit = raster_preview(&mut h, &paint_key);
+    assert_ne!(
+        after_outfit, before_outfit,
+        "Paint preview shows the selected armour piece"
+    );
+
+    // Painting the current paperdoll sheet updates the in-game preview as the
+    // stroke is in progress, with the rest of the outfit still worn.
+    let frame = paint_doc(&h, &paint_key).frames[0].rect;
+    let from = (1u32, frame.height / 2);
+    let to = (frame.width.saturating_sub(2), frame.height / 2);
+    let a = paint_doc(&h, &paint_key).canvas_point_for_pixel(from.0, from.1);
+    let b = paint_doc(&h, &paint_key).canvas_point_for_pixel(to.0, to.1);
+    send_mouse(
+        &mut h,
+        &paint_key,
+        MouseKind::Down(bevel::MouseButton::Left),
+        a,
+        bevel::MouseButton::Left,
+    );
+    send_mouse(
+        &mut h,
+        &paint_key,
+        MouseKind::Move,
+        b,
+        bevel::MouseButton::Left,
+    );
+    let _ = h.render();
+    let during_stroke = raster_preview(&mut h, &paint_key);
+    assert_ne!(
+        during_stroke, after_outfit,
+        "painted pixels update the Paint preview live"
+    );
+    send_mouse(
+        &mut h,
+        &paint_key,
+        MouseKind::Up(bevel::MouseButton::Left),
+        b,
+        bevel::MouseButton::Left,
+    );
+    let _ = h.render();
+}

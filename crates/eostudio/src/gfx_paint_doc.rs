@@ -1628,20 +1628,36 @@ fn refresh_preview_with_project(
             entry_resources(project, &doc.file, doc.entry_id)
         },
     };
-    let scene = gfx_preview::entry_preview_scene(
-        source,
-        &doc.file,
-        &entry,
-        Direction::Down,
-        NpcAction::Stand,
-        CharacterAction::Stand,
-        0,
-        0,
-        doc.iso_ground,
-        false,
-        false,
-    )
-    .unwrap_or_default();
+    let scene = if let Some(sheet_kind) = gfx_lib::paperdoll_slot(&doc.file) {
+        let outfit = source.project_outfit();
+        gfx_preview::paperdoll_scene_with_outfit(
+            source,
+            doc.iso_ground,
+            project,
+            &outfit,
+            &doc.file,
+            sheet_kind,
+            doc.entry_id,
+            Direction::Down,
+            CharacterAction::Stand,
+            0,
+        )
+    } else {
+        gfx_preview::entry_preview_scene(
+            source,
+            &doc.file,
+            &entry,
+            Direction::Down,
+            NpcAction::Stand,
+            CharacterAction::Stand,
+            0,
+            0,
+            doc.iso_ground,
+            false,
+            false,
+        )
+        .unwrap_or_default()
+    };
     let (view_w, view_h) = doc.preview_size;
     let scale = (f64::from(view_w) / 220.0)
         .min(f64::from(view_h) / 200.0)
@@ -1654,6 +1670,17 @@ fn refresh_preview_with_project(
         zoom_percent,
     );
     ui[doc.preview].renderer_mut().set_scene(scene, camera);
+}
+
+/// Refreshes only the in-game preview panel of a Paint document, so outfit
+/// changes show there without disturbing the canvas or frame state.
+pub(crate) fn refresh_paint_preview(
+    ui: &mut Ui<Msg>,
+    doc: &GfxPaintDocument,
+    project: &Project,
+    source: &AppBitmapSource,
+) {
+    refresh_preview_with_project(ui, doc, project, source);
 }
 
 fn update_paint_labels(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {

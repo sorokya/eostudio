@@ -23,6 +23,7 @@ mod loss_doc;
 mod map_doc;
 mod map_edit;
 mod msg;
+mod outfit;
 mod quest_doc;
 mod recovery;
 mod schema_doc;

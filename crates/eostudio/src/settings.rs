@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::map_doc::{MapPosition, MapViewState};
+use crate::outfit::OutfitSettings;
 
 /// Maximum number of recent projects remembered.
 pub const RECENT_LIMIT: usize = 10;
@@ -105,6 +106,9 @@ pub struct Settings {
     /// Quest editor side panel visibility and width per project.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub quest_side_panels: BTreeMap<String, QuestPanelPrefs>,
+    /// Equipment-preview outfit (chosen worn items and appearance) per project.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub project_outfits: BTreeMap<String, OutfitSettings>,
     /// Remembered Problems dock height in logical pixels (`None` uses the 120 px default).
     #[serde(default)]
     pub problems_dock_height: Option<i32>,
@@ -148,6 +152,7 @@ impl Default for Settings {
             project_grid_columns: BTreeMap::new(),
             project_workspace: BTreeMap::new(),
             quest_side_panels: BTreeMap::new(),
+            project_outfits: BTreeMap::new(),
             problems_dock_height: None,
             map_view: MapViewState::default(),
             default_projects_folder: String::new(),
@@ -303,6 +308,23 @@ impl Settings {
         }
         self.dock_layout_size = if layout.is_some() { size } else { None };
         self.dock_layout = layout;
+    }
+
+    /// Remembered equipment-preview outfit for `project`.
+    pub fn outfit_for(&self, project: &str) -> OutfitSettings {
+        self.project_outfits
+            .get(project)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Saves (or clears) the equipment-preview outfit for `project`.
+    pub fn set_outfit(&mut self, project: &str, outfit: OutfitSettings) {
+        if outfit == OutfitSettings::default() {
+            self.project_outfits.remove(project);
+        } else {
+            self.project_outfits.insert(project.to_owned(), outfit);
+        }
     }
 
     /// Remembered editor tabs for `project`.

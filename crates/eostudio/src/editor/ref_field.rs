@@ -36,6 +36,7 @@ use crate::app::App;
 use crate::documents::{DocKey, Document};
 use crate::editor::record::{self, FieldBinding};
 use crate::msg::{EditorMsg, Msg, RefMsg};
+use crate::outfit::{self, OutfitSlot};
 use crate::shell::status;
 
 const ROW_HEIGHT: i32 = 21;
@@ -74,6 +75,11 @@ pub enum PickerValueKind {
     /// where one picker edits every record of an entity stack (a chest key).
     Lookup {
         apply_all: bool,
+    },
+    /// An equipment-preview outfit slot: the chosen item key (or `None` for
+    /// "(none)") goes to the project outfit, not to a record field.
+    Outfit {
+        slot: OutfitSlot,
     },
 }
 
@@ -935,6 +941,40 @@ impl RecordPicker {
         });
     }
 
+    /// Opens the normal item picker filtered to one equipment slot, preselected
+    /// to the slot's current outfit item.
+    #[allow(clippy::too_many_arguments)]
+    pub fn open_outfit(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        project: &Project,
+        service: Option<&ThumbService>,
+        doc: DocKey,
+        slot: OutfitSlot,
+        current: Option<&Key>,
+        anchor: Rect,
+    ) {
+        let (entries, rows) = build_outfit_picker_rows(project, slot, service);
+        let selected = current
+            .and_then(|key| {
+                entries
+                    .iter()
+                    .position(|entry| entry.key.as_ref() == Some(key))
+            })
+            .or(Some(0));
+        ui[self.pick].set_rows(rows);
+        ui.open_pick_list(self.pick, anchor);
+        if let Some(index) = selected {
+            ui[self.pick].select(Some(index));
+        }
+        self.session = Some(PickerSession {
+            doc,
+            path: FieldPath::default(),
+            entries,
+            value_kind: PickerValueKind::Outfit { slot },
+        });
+    }
+
     /// Takes the active session after a pick or cancel.
     pub fn take_session(&mut self) -> Option<PickerSession> {
         self.session.take()
@@ -964,6 +1004,27 @@ impl RecordPicker {
             }
         }
     }
+}
+
+fn build_outfit_picker_rows(
+    project: &Project,
+    slot: OutfitSlot,
+    service: Option<&ThumbService>,
+) -> (Vec<PickerEntry>, Vec<PickRow>) {
+    let (entries, rows) = build_picker_rows(project, "items", service);
+    let mut kept_entries = Vec::new();
+    let mut kept_rows = Vec::new();
+    for (entry, row) in entries.into_iter().zip(rows) {
+        let keep = match &entry.key {
+            None => true,
+            Some(key) => outfit::item_matches_slot(project, slot, key),
+        };
+        if keep {
+            kept_entries.push(entry);
+            kept_rows.push(row);
+        }
+    }
+    (kept_entries, kept_rows)
 }
 
 /// Rows for a pure map picker (coordinate picker selector): maps only, no
@@ -1322,6 +1383,16 @@ impl App {
                 let Some(session) = self.ref_ui.picker.take_session() else {
                     return;
                 };
+                if let PickerValueKind::Outfit { slot } = &session.value_kind {
+                    let slot = *slot;
+                    let key = session
+                        .entries
+                        .get(index)
+                        .and_then(|entry| entry.key.clone());
+                    self.ref_ui.picker.close(ui);
+                    outfit::pick_outfit_slot(self, ui, slot, key);
+                    return;
+                }
                 let Some(entry) = session.entries.get(index) else {
                     return;
                 };
@@ -1347,6 +1418,7 @@ impl App {
                         None => Value::Int(0),
                     },
                     PickerValueKind::Lookup { .. } => Value::Int(entry.value.unwrap_or(0)),
+                    PickerValueKind::Outfit { .. } => Value::Ref(RefValue::None),
                 };
                 if matches!(session.doc, DocKey::Map(_)) {
                     if let PickerValueKind::Lookup { apply_all } = &session.value_kind {
@@ -1411,6 +1483,10 @@ impl App {
                 let Some(session) = self.ref_ui.picker.take_session() else {
                     return;
                 };
+                if matches!(&session.value_kind, PickerValueKind::Outfit { .. }) {
+                    self.ref_ui.picker.close(ui);
+                    return;
+                }
                 let grid_path = self.grid_path_for_cell(&session.doc, &session.path);
                 if let Some(grid_path) = grid_path {
                     self.focus_grid_for_doc(ui, &session.doc, &grid_path);

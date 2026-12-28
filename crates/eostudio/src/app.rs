@@ -2511,6 +2511,7 @@ impl App {
         {
             bitmaps.set_map_schema(schema);
         }
+        bitmaps.set_project_outfit(self.settings.outfit_for(&project_key));
         self.bitmaps = Some(bitmaps);
         self.watch.attach(ui, Path::new(&path));
         // The notes are taken after the new project is installed, and via the
@@ -9138,6 +9139,11 @@ impl App {
     }
 
     fn handle_preview_message(&mut self, ui: &mut Ui<Msg>, message: PreviewMsg) {
+        if let PreviewMsg::ItemOutfitPick { doc, slot } = &message {
+            crate::outfit::open_outfit_picker(self, ui, doc, *slot);
+            return;
+        }
+        let outfit_changed = crate::outfit::preview_message_changes_outfit(&message);
         let doc = message.doc().clone();
         let Some(index) = self
             .documents
@@ -9178,6 +9184,9 @@ impl App {
             &open.project,
             &message,
         );
+        if outfit_changed {
+            crate::outfit::outfit_changed(self, ui);
+        }
     }
 
     fn panel_handle(&self, kind: PanelKind) -> (Handle<DockPanel>, &'static str) {
