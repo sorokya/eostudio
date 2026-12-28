@@ -3854,6 +3854,163 @@ fn r7_saving_unchanged_graphics_with_backdrops_keeps_identical_bytes() {
 }
 
 #[test]
+fn r7_drag_point2_paint_edit_offsets_is_off_by_default_and_drags_when_on() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-paint-edit-offsets") else {
+        eprintln!("skipping r7_drag_point2_paint_edit_offsets: test data is missing");
+        return;
+    };
+    let Some(entry) = gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"))
+        .into_iter()
+        .find(|entry| {
+            project.tables.get("npcs").is_some_and(|npcs| {
+                npcs.values().any(|record| {
+                    record.get("graphic_id") == Some(&Value::Int(i64::from(entry.id)))
+                })
+            })
+        })
+        .or_else(|| {
+            gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"))
+                .into_iter()
+                .next()
+        })
+    else {
+        eprintln!("skipping r7_drag_point2_paint_edit_offsets: no NPC graphic");
+        return;
+    };
+    let key = open_paint(&mut h, "gfx021", entry.id);
+    let _ = h.render();
+    let button = h
+        .find::<Button<Msg>>("Edit Offsets")
+        .expect("Edit Offsets button");
+    assert!(!h.ui()[button].is_checked());
+    assert!(!paint_doc(&h, &key).edit_offsets);
+    let view = paint_doc(&h, &key).client_view;
+    let find_point = |h: &mut Harness<App>| -> Option<Point> {
+        let _ = h.render();
+        let rect = h.widget_rect(view)?;
+        let project = h.app().open.as_ref()?.project.clone();
+        let source = h.app().bitmaps.clone()?;
+        let tables = source.client_tables();
+        let outfit = source.project_outfit();
+        let paint = paint_doc(h, &key);
+        let subject = crate::gfx_paint_doc::client_subject(paint, &project)?;
+        for y in (4..(rect.height - 4)).step_by(3) {
+            for x in (4..(rect.width - 4)).step_by(3) {
+                if let Some(hit) = paint.client_state.offset_hit(
+                    &project,
+                    &source,
+                    &subject,
+                    &outfit,
+                    (x, y),
+                    false,
+                ) && hit.group == eostudio_core::client_tables::ClientGroup::Npc
+                    && !hit.label.contains("Name Tag")
+                {
+                    return Some(Point::new(rect.x + x, rect.y + y));
+                }
+            }
+        }
+        None
+    };
+    let point = find_point(&mut h).expect("NPC offset hit in Paint");
+    h.pointer_move(point);
+    let _ = h.render();
+    assert_eq!(
+        h.cursor(),
+        bevel::Cursor::Arrow,
+        "Edit Offsets off: hovering does not offer dragging"
+    );
+    // Clicking while off still moves the sample place, not an offset.
+    let table_before = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .client_tables
+        .npc
+        .iter()
+        .find(|row| row.id == entry.id as u16)
+        .unwrap()
+        .clone();
+    h.click_widget(button);
+    let _ = h.render();
+    assert!(paint_doc(&h, &key).edit_offsets);
+    assert!(h.ui()[button].is_checked());
+    let label = paint_doc(&h, &key).client_edit_label;
+    assert!(h.ui()[label].is_visible());
+    let view_rect = h.widget_rect(view).expect("view visible");
+    let label_rect = h.widget_rect(label).expect("edit line visible");
+    assert!(
+        label_rect.y >= view_rect.bottom() - 2,
+        "the edit line sits under the view: {label_rect:?} / {view_rect:?}"
+    );
+    let point = find_point(&mut h).expect("NPC offset hit after enabling");
+    h.pointer_move(point);
+    let _ = h.render();
+    assert_eq!(h.cursor(), bevel::Cursor::Grab);
+    let line = h.ui()[label].caption().to_owned();
+    assert!(
+        line.contains("Used by") && line.contains("NPC"),
+        "edit line names the thing and its users: {line:?}"
+    );
+    let stats_before = paint_doc(&h, &key).client_state.stats();
+    let undo_before = h.app().documents[doc_index(&h, &key)].undo.len();
+    let to = Point::new(point.x + 16, point.y + 8);
+    h.pointer_move(point);
+    h.mouse_button(bevel::MouseButton::Left, true);
+    h.pointer_move(to);
+    let _ = h.render();
+    h.mouse_button(bevel::MouseButton::Left, false);
+    let _ = h.render();
+    let after = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .client_tables
+        .npc
+        .iter()
+        .find(|row| row.id == entry.id as u16)
+        .unwrap()
+        .clone();
+    assert!(
+        after.x != table_before.x || after.y != table_before.y,
+        "dragging edits the NPC offsets at once"
+    );
+    assert_eq!(
+        h.app().documents[doc_index(&h, &key)].undo.len(),
+        undo_before + 1,
+        "one drag is one undo step"
+    );
+    let stats_after = paint_doc(&h, &key).client_state.stats();
+    assert_eq!(
+        stats_after.map_builds, stats_before.map_builds,
+        "a drag step keeps the map scene cached"
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    let restored = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .client_tables
+        .npc
+        .iter()
+        .find(|row| row.id == entry.id as u16)
+        .unwrap()
+        .clone();
+    assert_eq!((restored.x, restored.y), (table_before.x, table_before.y));
+    h.click_widget(button);
+    let _ = h.render();
+    assert!(!paint_doc(&h, &key).edit_offsets);
+    assert!(!h.ui()[button].is_checked());
+}
+
+#[test]
 fn r7_paint_client_view_sits_beside_canvas_on_by_default() {
     let Some((mut h, _temp, _hooks, _project)) = g1_import_project("r7-client-view-layout") else {
         eprintln!(

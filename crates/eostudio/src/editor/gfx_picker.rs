@@ -839,6 +839,21 @@ impl App {
             self.open_client_place_picker(ui, doc.clone());
             return;
         }
+        if let GfxMsg::DocClientEvent { doc, event } = &message {
+            match event {
+                crate::client_view::ClientViewEvent::Mouse(event) => {
+                    if self.handle_gfx_client_mouse(ui, doc, event) {
+                        return;
+                    }
+                }
+                crate::client_view::ClientViewEvent::Key(event) => {
+                    if self.handle_gfx_client_key(ui, doc, event) {
+                        return;
+                    }
+                }
+                _ => {}
+            }
+        }
         match message {
             GfxMsg::OpenPicker { doc, path } => self.open_gfx_picker(ui, doc, path),
             GfxMsg::PickerFilter(text) => {

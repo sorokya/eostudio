@@ -126,6 +126,8 @@ pub struct Document {
     /// coalesces while a different value starts a new undo step.
     pub last_client_tables_field:
         Option<(eostudio_core::client_tables::ClientGroup, String, String)>,
+    /// Client tables before the current Client View offset drag began.
+    pub client_drag_before: Option<eostudio_core::client_tables::ClientTables>,
     /// The state of a graphics library document.
     pub gfx: Option<GfxDocument>,
     /// The state of a frame grid sheet document.
@@ -177,6 +179,7 @@ impl Document {
             formula,
             client_drawing: None,
             last_client_tables_field: None,
+            client_drag_before: None,
             gfx: None,
             sheet: None,
             paint: None,

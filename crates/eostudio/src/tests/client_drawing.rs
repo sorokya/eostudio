@@ -962,6 +962,471 @@ fn r7_drag_point1_library_documents_show_live_client_view_and_toolbar() {
     assert_eq!(h.ui()[target].len(), 2);
 }
 
+fn find_offset_point(
+    h: &mut Harness<App>,
+    doc: &DocKey,
+    view: bevel::Handle<bevel::Viewport<Msg, eostudio_render::gpu::SceneViewport>>,
+    want: impl Fn(&crate::client_view::OffsetHit) -> bool,
+) -> Option<Point> {
+    let _ = h.render();
+    let rect = h.widget_rect(view)?;
+    let project = h.app().open.as_ref()?.project.clone();
+    let source = h.app().bitmaps.clone()?;
+    let tables = source.client_tables();
+    let outfit = source.project_outfit();
+    let document = h.app().documents.iter().find(|d| &d.key == doc)?;
+    let (state, subject) = if let Some(gfx) = document.gfx.as_ref() {
+        (
+            &gfx.client_state,
+            crate::gfx_doc::client_subject_for(gfx, &tables),
+        )
+    } else if let Some(paint) = document.paint.as_ref() {
+        (
+            &paint.client_state,
+            crate::gfx_paint_doc::client_subject(paint, &project),
+        )
+    } else {
+        return None;
+    };
+    let subject = subject?;
+    for y in (4..(rect.height - 4)).step_by(3) {
+        for x in (4..(rect.width - 4)).step_by(3) {
+            if let Some(hit) = state.offset_hit(&project, &source, &subject, &outfit, (x, y), false)
+                && want(&hit)
+            {
+                return Some(Point::new(rect.x + x, rect.y + y));
+            }
+        }
+    }
+    None
+}
+
+fn drag_steps(h: &mut Harness<App>, from: Point, dx: i32, dy: i32, shift: bool) -> Point {
+    let to = Point::new(from.x + dx, from.y + dy);
+    h.pointer_move(from);
+    if shift {
+        h.hold_shift(true);
+    }
+    h.mouse_button(bevel::MouseButton::Left, true);
+    h.pointer_move(to);
+    let _ = h.render();
+    h.mouse_button(bevel::MouseButton::Left, false);
+    if shift {
+        h.hold_shift(false);
+    }
+    to
+}
+
+#[test]
+fn r7_drag_point2_drag_offsets_snap_status_undo_cancel_mirror_effect_and_labels() {
+    let Some((mut h, _temp, _hooks, project)) = open_review_project("r7-drag-point2", 1024, 768)
+    else {
+        eprintln!("skipping r7_drag_point2: test data is missing");
+        return;
+    };
+    if !project.graphics.files.contains_key("gfx021")
+        || !project.graphics.files.contains_key("gfx024")
+    {
+        eprintln!("skipping r7_drag_point2: graphics test data is missing");
+        return;
+    }
+    let Some((_npc_key, npc_graphic)) = find_target_for_table(&project, "npcs", Some("gfx021"))
+    else {
+        eprintln!("skipping r7_drag_point2: no NPC graphic");
+        return;
+    };
+    let npc_id = npc_graphic.parse::<u16>().expect("npc id");
+    let doc = open_gfx_document(&mut h, "gfx021", npc_id as u32);
+    h.send(Msg::Gfx(GfxMsg::DocAnimate {
+        doc: doc.clone(),
+        animate: false,
+    }));
+    let _ = h.render();
+    let preview = h
+        .app()
+        .documents
+        .iter()
+        .find(|d| d.key == doc)
+        .and_then(|d| d.gfx.as_ref())
+        .expect("gfx doc")
+        .preview;
+    let from = find_offset_point(&mut h, &doc, preview, |hit| {
+        hit.group == ClientGroup::Npc && !hit.label.contains("Name Tag")
+    })
+    .expect("the NPC figure is draggable");
+    let hint = |h: &mut Harness<App>| -> String {
+        let _ = h.render();
+        h.app()
+            .documents
+            .iter()
+            .find(|d| d.key == doc)
+            .and_then(|d| d.gfx.as_ref())
+            .unwrap()
+            .client_state
+            .hovered_offset()
+            .map(|hit| hit.label.clone())
+            .unwrap_or_default()
+    };
+    let label = hint(&mut h);
+    // Hover shows a hand cursor and a thin outline.
+    h.pointer_move(from);
+    let _ = h.render();
+    assert_eq!(h.cursor(), bevel::Cursor::Grab);
+    assert!(
+        !h.ui()[preview].renderer().scene().lines.is_empty(),
+        "hovering draws an outline"
+    );
+    let old = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .client_tables
+        .npc
+        .iter()
+        .find(|row| row.id == npc_id)
+        .unwrap()
+        .clone();
+    let undo_before = doc_undo_len(&h, &doc);
+    // At 200% a 20x10 screen drag moves 10x5 game pixels.
+    drag_steps(&mut h, from, 20, 10, false);
+    let row = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .client_tables
+        .npc
+        .iter()
+        .find(|row| row.id == npc_id)
+        .unwrap()
+        .clone();
+    assert_eq!((row.x, row.y), (old.x + 10, old.y + 5));
+    let status = status_message_text(&mut h);
+    assert!(
+        status.contains(&label)
+            && status.contains(&format!("X {}", old.x + 10))
+            && status.contains(&format!("Y {}", old.y + 5)),
+        "status during/after drag: {status:?} (label {label:?})"
+    );
+    assert_eq!(
+        doc_undo_len(&h, &doc),
+        undo_before + 1,
+        "one drag is one undo step"
+    );
+    // The number fields follow the drag.
+    let spin0 = h
+        .app()
+        .documents
+        .iter()
+        .find(|d| d.key == doc)
+        .and_then(|d| d.gfx.as_ref())
+        .and_then(|g| g.client_drawing.as_ref())
+        .unwrap()
+        .rows[0]
+        .spin;
+    assert_eq!(h.ui()[spin0].get_value(), old.x + 10);
+    // A click without movement changes nothing.
+    h.pointer_move(from);
+    h.mouse_button(bevel::MouseButton::Left, true);
+    h.mouse_button(bevel::MouseButton::Left, false);
+    let _ = h.render();
+    assert_eq!(h.app().documents.len() > 0, true);
+    assert_eq!(doc_undo_len(&h, &doc), undo_before + 1);
+    // Undo restores the original offsets.
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    let restored = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .client_tables
+        .npc
+        .iter()
+        .find(|row| row.id == npc_id)
+        .unwrap()
+        .clone();
+    assert_eq!((restored.x, restored.y), (old.x, old.y));
+
+    // Esc cancels a drag and leaves no undo step.
+    let from = find_offset_point(&mut h, &doc, preview, |hit| {
+        hit.group == ClientGroup::Npc && !hit.label.contains("Name Tag")
+    })
+    .expect("figure");
+    let undo_before = doc_undo_len(&h, &doc);
+    h.pointer_move(from);
+    h.mouse_button(bevel::MouseButton::Left, true);
+    h.pointer_move(Point::new(from.x + 20, from.y));
+    let _ = h.render();
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    h.mouse_button(bevel::MouseButton::Left, false);
+    let _ = h.render();
+    let after_cancel = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .client_tables
+        .npc
+        .iter()
+        .find(|row| row.id == npc_id)
+        .unwrap()
+        .clone();
+    assert_eq!((after_cancel.x, after_cancel.y), (old.x, old.y));
+    assert!(
+        doc_undo_len(&h, &doc) <= undo_before,
+        "cancelling records no extra undo step"
+    );
+
+    // Mirrored directions: the figure follows the pointer, stored x flips sign.
+    for (direction, x_sign) in [
+        (eostudio_render::Direction::Down, 1),
+        (eostudio_render::Direction::Left, 1),
+        (eostudio_render::Direction::Up, -1),
+        (eostudio_render::Direction::Right, -1),
+    ] {
+        h.send(Msg::Gfx(GfxMsg::DocDirection {
+            doc: doc.clone(),
+            direction,
+        }));
+        let _ = h.render();
+        let before = h
+            .app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .client_tables
+            .npc
+            .iter()
+            .find(|row| row.id == npc_id)
+            .unwrap()
+            .clone();
+        let point = find_offset_point(&mut h, &doc, preview, |hit| {
+            hit.group == ClientGroup::Npc && !hit.label.contains("Name Tag")
+        })
+        .unwrap_or_else(|| panic!("figure in {direction:?}"));
+        drag_steps(&mut h, point, 12, 8, false);
+        let after = h
+            .app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .client_tables
+            .npc
+            .iter()
+            .find(|row| row.id == npc_id)
+            .unwrap()
+            .clone();
+        assert_eq!(
+            (after.x - before.x, after.y - before.y),
+            (6 * x_sign, 4),
+            "direction {direction:?}"
+        );
+        h.send(Msg::Menu(MenuMsg::Undo));
+        let _ = h.render();
+    }
+    h.send(Msg::Gfx(GfxMsg::DocDirection {
+        doc: doc.clone(),
+        direction: eostudio_render::Direction::Down,
+    }));
+
+    // Name tag drag edits name_height (up/down only).
+    let tag_point = find_offset_point(&mut h, &doc, preview, |hit| hit.label.contains("Name Tag"))
+        .expect("name tag handle");
+    let before = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .client_tables
+        .npc
+        .iter()
+        .find(|row| row.id == npc_id)
+        .unwrap()
+        .clone();
+    drag_steps(&mut h, tag_point, 12, -10, false);
+    let after = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .client_tables
+        .npc
+        .iter()
+        .find(|row| row.id == npc_id)
+        .unwrap()
+        .clone();
+    assert_eq!(after.x, before.x);
+    assert_eq!(after.name_height, before.name_height + 5);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+
+    // Effects: drag one frame, Shift drags every frame, and On NPC uses npc offsets.
+    let effect_id = gfx_lib::group_entries("gfx024", &project.gfx_ids("gfx024"))
+        .into_iter()
+        .map(|entry| entry.id)
+        .find(|id| {
+            project
+                .client_tables
+                .effect(id.saturating_sub(1) as u8)
+                .is_some_and(|row| row.frames >= 2)
+        })
+        .unwrap_or(1);
+    let effect_doc = open_gfx_document(&mut h, "gfx024", effect_id);
+    h.send(Msg::Gfx(GfxMsg::DocPlay {
+        doc: effect_doc.clone(),
+        playing: false,
+    }));
+    let _ = h.render();
+    let effect_view = h
+        .app()
+        .documents
+        .iter()
+        .find(|d| d.key == effect_doc)
+        .and_then(|d| d.gfx.as_ref())
+        .unwrap()
+        .preview;
+    let effect_point = find_offset_point(&mut h, &effect_doc, effect_view, |hit| {
+        hit.group == ClientGroup::Effect
+    })
+    .expect("effect handle");
+    let before = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .client_tables
+        .effects
+        .iter()
+        .find(|row| row.id == effect_id as u16)
+        .unwrap()
+        .clone();
+    drag_steps(&mut h, effect_point, 8, 4, false);
+    let after = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .client_tables
+        .effects
+        .iter()
+        .find(|row| row.id == effect_id as u16)
+        .unwrap()
+        .clone();
+    assert_eq!(
+        after.character_offsets[0].x,
+        before.character_offsets[0].x + 4
+    );
+    assert_eq!(
+        after.character_offsets[0].y,
+        before.character_offsets[0].y + 2
+    );
+    if after.character_offsets.len() > 1 {
+        assert_eq!(after.character_offsets[1], before.character_offsets[1]);
+    }
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::ResetAll {
+        doc: effect_doc.clone(),
+    }));
+    let _ = h.render();
+    let effect_point = find_offset_point(&mut h, &effect_doc, effect_view, |hit| {
+        hit.group == ClientGroup::Effect
+    })
+    .expect("effect handle after reset");
+    let before = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .client_tables
+        .effects
+        .iter()
+        .find(|row| row.id == effect_id as u16)
+        .unwrap()
+        .clone();
+    drag_steps(&mut h, effect_point, 8, 4, true);
+    let after = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .client_tables
+        .effects
+        .iter()
+        .find(|row| row.id == effect_id as u16)
+        .unwrap()
+        .clone();
+    for (frame, (old, new)) in before
+        .character_offsets
+        .iter()
+        .zip(after.character_offsets.iter())
+        .enumerate()
+    {
+        assert_eq!(
+            (new.x - old.x, new.y - old.y),
+            (4, 2),
+            "Shift drags all frames: frame {frame}"
+        );
+    }
+    // Reset to Client Default through the reset command restores the table.
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::ResetOffset {
+        doc: effect_doc.clone(),
+        group: ClientGroup::Effect,
+        key: effect_id.to_string(),
+        fields: vec!["character_0_x".to_owned(), "character_0_y".to_owned()],
+    }));
+    let _ = h.render();
+    let reset = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .client_tables
+        .effects
+        .iter()
+        .find(|row| row.id == effect_id as u16)
+        .unwrap()
+        .clone();
+    assert_eq!(
+        reset.character_offsets[0],
+        default_value(
+            &h.app().open.as_ref().unwrap().project.client_tables,
+            ClientGroup::Effect,
+            &effect_id.to_string(),
+            "character_0_x"
+        )
+        .as_i64()
+        .map(|x| eostudio_core::client_tables::Point::new(x as i32, reset.character_offsets[0].y))
+        .unwrap()
+    );
+    h.send(Msg::Gfx(GfxMsg::DocEffectTarget {
+        doc: effect_doc.clone(),
+        on_npc: true,
+    }));
+    let _ = h.render();
+    let on_npc = h
+        .app()
+        .documents
+        .iter()
+        .find(|d| d.key == effect_doc)
+        .and_then(|d| d.gfx.as_ref())
+        .unwrap();
+    assert_eq!(on_npc.effect_target, crate::client_view::EffectTarget::Npc);
+}
+
 #[test]
 fn r7_client_drawing_screenshots_both_sizes() {
     for (width, height, size) in [(1024, 768, "1024"), (1920, 1080, "1920")] {

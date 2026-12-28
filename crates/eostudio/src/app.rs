@@ -1499,6 +1499,7 @@ impl App {
                         self.handle_problems(ui, crate::msg::ProblemsMsg::PlacesMenu { row });
                     }
                 } else if !git_panel::list_keyboard_context_menu(self, ui, point)
+                    && !crate::client_view::client_offset_context_menu(self, ui, point)
                     && !crate::map_edit::context_menu::map_context_menu(self, ui, point)
                     && !crate::editor::grid_ops::grid_context_menu(self, ui, point)
                     && !git_panel::editor_context_menu(self, ui, point)

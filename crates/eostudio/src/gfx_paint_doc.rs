@@ -288,6 +288,7 @@ pub struct PaintClientToolbar {
     pub place: Handle<Button<Msg>>,
     pub random: Handle<Button<Msg>>,
     pub layer: Handle<Button<Msg>>,
+    pub edit_offsets: Handle<Button<Msg>>,
 }
 
 /// Initial Client View state handed to a new Paint document from the user's
@@ -357,6 +358,9 @@ pub struct GfxPaintDocument {
     client_split_span: i32,
     client_drag: Option<(i32, i32)>,
     pub client_state: ClientView,
+    /// Whether dragging drawing offsets in the Client View is enabled.
+    pub edit_offsets: bool,
+    pub client_edit_label: Handle<Label>,
     layers_scroll_size: (i32, i32),
     pub palette_width: i32,
     pub buttons: PaintButtons,
@@ -1999,7 +2003,7 @@ fn paperdoll_pose(kind: SheetKind, offset: u32) -> (Direction, CharacterAction, 
     }
 }
 
-fn client_subject(doc: &GfxPaintDocument, project: &Project) -> Option<ClientSubject> {
+pub(crate) fn client_subject(doc: &GfxPaintDocument, project: &Project) -> Option<ClientSubject> {
     let frame = doc.frames.get(doc.current_frame)?;
     let file = doc.file.as_str();
     let resource = frame.resource;
@@ -2299,6 +2303,29 @@ pub(crate) fn refresh_paint_preview(
     refresh_client_view(ui, doc, project, source);
 }
 
+fn update_paint_edit_label(ui: &mut Ui<Msg>, doc: &GfxPaintDocument, project: &Project) {
+    let label = doc.client_edit_label;
+    if ui[label].is_visible() != doc.edit_offsets {
+        ui[label].set_visible(doc.edit_offsets);
+    }
+    if !doc.edit_offsets {
+        return;
+    }
+    let text = if let Some(hit) = doc.client_state.hovered_offset() {
+        let target = crate::client_drawing::Target::new(hit.group, hit.key.clone());
+        format!(
+            "{} \u{00b7} {}",
+            hit.label,
+            crate::client_drawing::used_by_hint(project, &target)
+        )
+    } else {
+        "Drag an offset in the view".to_owned()
+    };
+    if ui[label].caption() != text {
+        ui[label].set_caption(text);
+    }
+}
+
 fn update_paint_labels(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
     let percentage = doc.zoom.saturating_mul(100);
     let text = format!("{percentage}%");
@@ -2335,6 +2362,9 @@ fn update_paint_buttons(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
     }
     if ui[doc.buttons.client_view].is_checked() != doc.client_view_visible {
         ui[doc.buttons.client_view].set_checked(doc.client_view_visible);
+    }
+    if ui[doc.client_toolbar.edit_offsets].is_checked() != doc.edit_offsets {
+        ui[doc.client_toolbar.edit_offsets].set_checked(doc.edit_offsets);
     }
     let body = &doc.body_controls;
     if ui[body.show].is_visible() != doc.body_worn {
@@ -2400,6 +2430,7 @@ fn refresh_paint_ui(
     draw_current_swatch(ui, doc);
     update_frame_grid_geometry(ui, doc);
     refresh_client_view(ui, doc, project, source);
+    update_paint_edit_label(ui, doc, project);
 }
 
 fn refresh_paint_colour_ui(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
@@ -3011,12 +3042,16 @@ pub fn layout_paint_document(
     ui[doc.client_divider].set_bounds(tool_w + left_w, 0, CLIENT_DIVIDER_WIDTH, height);
     ui[doc.client_divider].set_visible(doc.client_view_visible);
     layout_client_toolbar(ui, doc, right_w);
+    let edit_label_h = if doc.edit_offsets { 18 } else { 0 };
     ui[doc.client_view].set_bounds(
         0,
         CLIENT_TOOLBAR_HEIGHT,
         right_w,
-        (height - CLIENT_TOOLBAR_HEIGHT).max(1),
+        (height - CLIENT_TOOLBAR_HEIGHT - edit_label_h).max(1),
     );
+    if doc.edit_offsets {
+        ui[doc.client_edit_label].set_bounds(6, height - 17, (right_w - 12).max(20), 14);
+    }
     draw_client_divider(ui, doc);
 
     let pad = 6;
@@ -3104,10 +3139,12 @@ fn layout_client_toolbar(ui: &mut Ui<Msg>, doc: &GfxPaintDocument, width: i32) {
     ui[bar].set_bounds(0, 0, width, CLIENT_TOOLBAR_HEIGHT);
     let shared = doc.client_layer_available;
     let layer_w = if shared { 16 } else { 0 };
+    let edit_w = 78;
     let icon_count = 11;
-    let icon_w = ((width - layer_w - 24) / icon_count).clamp(14, 18);
-    let zoom_w = (width - layer_w - icon_w * icon_count).clamp(24, 40);
-    let total = icon_w * icon_count + zoom_w + layer_w;
+    let available = (width - layer_w - edit_w - 2).max(icon_count * 14 + 22);
+    let icon_w = ((available - 22) / icon_count).clamp(14, 18);
+    let zoom_w = (available - icon_w * icon_count).clamp(22, 40);
+    let total = icon_w * icon_count + zoom_w + layer_w + edit_w;
     let mut x = ((width - total) / 2).max(0);
     let mut place = |ui: &mut Ui<Msg>, handle: Handle<Button<Msg>>, w: i32| {
         ui[handle].set_bounds(x, 1, w, CLIENT_TOOLBAR_HEIGHT - 2);
@@ -3131,6 +3168,12 @@ fn layout_client_toolbar(ui: &mut Ui<Msg>, doc: &GfxPaintDocument, width: i32) {
     } else {
         ui[layer].set_bounds(0, 1, 0, 0);
     }
+    ui[doc.client_toolbar.edit_offsets].set_bounds(
+        x.saturating_add(2),
+        1,
+        (edit_w - 2).max(20),
+        CLIENT_TOOLBAR_HEIGHT - 2,
+    );
 }
 
 fn draw_client_divider(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
@@ -4046,6 +4089,24 @@ pub fn build_gfx_paint_document(
             .bounds(0, 1, 18, 22)
             .on_click(action_msg(ClientViewAction::NextLayer)),
     );
+    let toolbar_edit_offsets = ui.add(
+        client_toolbar_bar,
+        Button::new("Edit Offsets")
+            .toggle(true)
+            .checked(false)
+            .accessible_name("Edit Offsets")
+            .hint("Drag drawing offsets in the view")
+            .bounds(0, 1, 76, 22)
+            .on_toggle({
+                let doc = doc_key.clone();
+                move |checked| {
+                    Msg::Paint(PaintMsg::EditOffsets {
+                        doc: doc.clone(),
+                        checked,
+                    })
+                }
+            }),
+    );
     let client_toolbar = PaintClientToolbar {
         bar: client_toolbar_bar,
         zoom_out: toolbar_zoom_out,
@@ -4058,6 +4119,7 @@ pub fn build_gfx_paint_document(
         place: toolbar_place,
         random: toolbar_random,
         layer: toolbar_layer,
+        edit_offsets: toolbar_edit_offsets,
     };
     let client_callback_key = doc_key.clone();
     let client_view = client_view::build_viewport(
@@ -4070,6 +4132,13 @@ pub fn build_gfx_paint_document(
                 event,
             })
         }),
+    );
+    let client_edit_label = ui.add(
+        client_panel,
+        Label::new("")
+            .show_accel_char(false)
+            .visible(false)
+            .bounds(4, 0, 100, 14),
     );
     let buttons = PaintButtons {
         tools: tool_buttons,
@@ -4116,6 +4185,8 @@ pub fn build_gfx_paint_document(
         client_split_span: 0,
         client_drag: None,
         client_state: client_init.view,
+        edit_offsets: false,
+        client_edit_label,
         client_toolbar,
         client_layer_available,
         body_show: client_init.show_body,
@@ -4716,6 +4787,43 @@ impl App {
                     status::set_message(ui, self.status, message);
                 }
             }
+            PaintMsg::EditOffsets { doc, checked } => {
+                let Some(source) = self.bitmaps.clone() else {
+                    return;
+                };
+                let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+                    return;
+                };
+                let mut viewport = None;
+                if let Some(paint) = paint_doc_mut(&mut self.documents, &doc) {
+                    paint.edit_offsets = checked;
+                    if !checked {
+                        paint.client_state.clear_offset_edit_state();
+                    }
+                    viewport = Some(paint.client_view);
+                    let (width, height) = paint.view_size;
+                    layout_paint_document(ui, paint, width, height);
+                    refresh_client_view(ui, paint, &project, &source);
+                    update_paint_edit_label(ui, paint, &project);
+                    update_paint_buttons(ui, paint);
+                }
+                if let Some(viewport) = viewport {
+                    ui[viewport].set_cursor(if checked {
+                        bevel::Cursor::Grab
+                    } else {
+                        bevel::Cursor::Arrow
+                    });
+                }
+                status::set_message(
+                    ui,
+                    self.status,
+                    if checked {
+                        "Edit Offsets on"
+                    } else {
+                        "Edit Offsets off"
+                    },
+                );
+            }
             PaintMsg::ClientEvent { doc, event } => {
                 let Some(open) = self.open.as_ref() else {
                     return;
@@ -4725,6 +4833,7 @@ impl App {
                 };
                 let project = open.project.clone();
                 let source = source.clone();
+                let mut edit_outcome = None;
                 let (status_msg, save_prefs) = {
                     let Some(paint) = paint_doc_mut(&mut self.documents, &doc) else {
                         return;
@@ -4748,39 +4857,60 @@ impl App {
                             }
                         }
                         ClientViewEvent::Key(event) => {
-                            refresh = true;
-                            if event.pressed && !event.modifiers.ctrl {
-                                match event.key {
-                                    bevel::Key::Char('+') | bevel::Key::Char('=')
-                                        if paint.client_state.zoom_in(&project, None) =>
-                                    {
-                                        status_msg = Some(format!(
-                                            "Client View zoom {}%",
-                                            paint.client_state.zoom
-                                        ));
-                                        save_prefs = true;
+                            if let Some(cancel) = paint.client_state.cancel_edit_key(&event) {
+                                edit_outcome = Some(cancel);
+                                refresh = true;
+                            } else {
+                                refresh = true;
+                                if event.pressed && !event.modifiers.ctrl {
+                                    match event.key {
+                                        bevel::Key::Char('+') | bevel::Key::Char('=')
+                                            if paint.client_state.zoom_in(&project, None) =>
+                                        {
+                                            status_msg = Some(format!(
+                                                "Client View zoom {}%",
+                                                paint.client_state.zoom
+                                            ));
+                                            save_prefs = true;
+                                        }
+                                        bevel::Key::Char('-')
+                                            if paint.client_state.zoom_out(&project, None) =>
+                                        {
+                                            status_msg = Some(format!(
+                                                "Client View zoom {}%",
+                                                paint.client_state.zoom
+                                            ));
+                                            save_prefs = true;
+                                        }
+                                        bevel::Key::Char('0')
+                                            if paint.client_state.reset_zoom(&project) =>
+                                        {
+                                            status_msg = Some("Client View zoom 100%".to_owned());
+                                            save_prefs = true;
+                                        }
+                                        _ => {}
                                     }
-                                    bevel::Key::Char('-')
-                                        if paint.client_state.zoom_out(&project, None) =>
-                                    {
-                                        status_msg = Some(format!(
-                                            "Client View zoom {}%",
-                                            paint.client_state.zoom
-                                        ));
-                                        save_prefs = true;
-                                    }
-                                    bevel::Key::Char('0')
-                                        if paint.client_state.reset_zoom(&project) =>
-                                    {
-                                        status_msg = Some("Client View zoom 100%".to_owned());
-                                        save_prefs = true;
-                                    }
-                                    _ => {}
                                 }
                             }
                         }
                         ClientViewEvent::Mouse(event) => {
-                            let outcome = paint.client_state.handle_mouse(&project, &event);
+                            let subject = client_subject(paint, &project);
+                            let outfit = source.project_outfit();
+                            let outcome = match subject.as_ref() {
+                                Some(subject) => paint.client_state.handle_mouse_with(
+                                    &project,
+                                    &source,
+                                    subject,
+                                    &outfit,
+                                    paint.edit_offsets,
+                                    &event,
+                                ),
+                                None => paint.client_state.handle_mouse(&project, &event),
+                            };
+                            if let Some(edit) = outcome.edit.clone() {
+                                edit_outcome = Some(edit);
+                                refresh = true;
+                            }
                             if outcome.changed {
                                 refresh = true;
                                 if let Some(place) = outcome.place_changed.as_ref() {
@@ -4812,8 +4942,36 @@ impl App {
                     if refresh {
                         refresh_client_view(ui, paint, &project, &source);
                     }
+                    update_paint_edit_label(ui, paint, &project);
+                    update_paint_buttons(ui, paint);
                     (status_msg, save_prefs)
                 };
+                let viewport = paint_doc_ref(&self.documents, &doc).map(|paint| paint.client_view);
+                if let Some(viewport) = viewport {
+                    let cursor = paint_doc_ref(&self.documents, &doc)
+                        .map(|paint| paint.client_state.edit_cursor())
+                        .unwrap_or(bevel::Cursor::Arrow);
+                    ui[viewport].set_cursor(cursor);
+                }
+                let edit_move = matches!(
+                    edit_outcome,
+                    Some(crate::client_view::ClientEditOutcome::DragMove { .. })
+                );
+                if let Some(edit) = edit_outcome {
+                    self.apply_client_edit_outcome(ui, &doc, Some(edit));
+                    if edit_move {
+                        let project_now = self
+                            .open
+                            .as_ref()
+                            .map(|open| open.project.clone())
+                            .unwrap_or(project);
+                        let source_now = self.bitmaps.clone().unwrap_or(source);
+                        if let Some(paint) = paint_doc_mut(&mut self.documents, &doc) {
+                            update_paint_edit_label(ui, paint, &project_now);
+                            refresh_client_view(ui, paint, &project_now, &source_now);
+                        }
+                    }
+                }
                 if save_prefs {
                     self.persist_paint_client_prefs(ui, &doc);
                 }

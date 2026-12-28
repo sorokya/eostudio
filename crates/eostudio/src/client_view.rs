@@ -12,18 +12,24 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bevel::{
-    Button, Handle, KeyEvent, MouseButton, MouseEvent, MouseKind, Panel, ScrollZoom,
+    Button, Cursor, Handle, KeyEvent, MouseButton, MouseEvent, MouseKind, Panel, ScrollZoom,
     ScrollZoomAction, Ui, Viewport,
 };
-use eostudio_core::client_tables::{PoseAction, PoseGender, PoseSide};
+use eostudio_core::client_tables::{
+    ClientGroup, ClientTables, PlaceId, PoseAction, PoseGender, PoseSide, defaults_03x_shared,
+    defaults_0028_shared,
+};
 use eostudio_core::gfx_lib::{self, SheetKind};
 use eostudio_core::keys::Key;
 use eostudio_core::map_model::map_tile_size;
 use eostudio_core::project::Project;
 use eostudio_core::schema::{Anchor, DrawPass, GraphicLayerDef};
-use eostudio_render::effects::swing_effect_sprites;
 use eostudio_render::effects::{
     EffectAnchor, EffectLayer, effect_sprites_with_clock, ground_item_sprites,
+};
+use eostudio_render::effects::{
+    HealthBarPose, HealthBarTarget, health_bar_sprites, npc_balloon_position, npc_name_position,
+    player_balloon_position, player_name_position, player_text_position, swing_effect_sprites,
 };
 use eostudio_render::gpu::SceneViewport;
 use eostudio_render::map::{MapHooks, MapRenderOptions, MapSceneCache};
@@ -66,6 +72,13 @@ impl ClientPlace {
     pub fn tile(&self) -> (i32, i32) {
         (self.x, self.y)
     }
+}
+
+/// Which actor the Labels view shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LabelActor {
+    Npc,
+    Player,
 }
 
 /// Which actor an effect preview sits on.
@@ -121,6 +134,8 @@ pub enum ClientSubject {
         action: CharacterAction,
         frame: u8,
     },
+    /// A sample actor with its editable labels.
+    Labels { actor: LabelActor },
     /// A map graphic library frame placed in its schema layer.
     MapGraphic {
         file: String,
@@ -302,7 +317,8 @@ impl SceneSubjectKind {
             ClientSubject::Paperdoll { .. }
             | ClientSubject::Body { .. }
             | ClientSubject::Effect { .. }
-            | ClientSubject::Pose { .. } => Self::Character,
+            | ClientSubject::Pose { .. }
+            | ClientSubject::Labels { .. } => Self::Character,
         }
     }
 }
@@ -384,32 +400,64 @@ struct ClientDrag {
     zoom: u16,
 }
 
-/// Hover and drag state for direct offset editing (filled in point 2).
+/// One editable field pair (x or y may be absent for a one-axis handle).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OffsetFieldPair {
+    pub x_field: Option<String>,
+    pub y_field: Option<String>,
+    pub x_sign: i32,
+    pub y_sign: i32,
+}
+
+/// One editable place in the Client View.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OffsetHit {
+    pub group: ClientGroup,
+    pub key: String,
+    pub label: String,
+    pub rect: (i32, i32, i32, i32),
+    /// The primary pair's current stored value and client default.
+    pub value: (i32, i32),
+    pub default_value: (i32, i32),
+    pub x_sign: i32,
+    pub y_sign: i32,
+    /// One pair per affected field; usually one, or all frames with Shift.
+    pub fields: Vec<OffsetFieldPair>,
+}
+
+/// One drag step or lifecycle event from direct offset editing.
+#[derive(Debug, Clone)]
+pub enum ClientEditOutcome {
+    DragStart(OffsetHit),
+    DragMove {
+        hit: OffsetHit,
+        /// Pointer movement in whole game pixels since the drag began.
+        screen_delta: (i32, i32),
+    },
+    DragEnd {
+        hit: OffsetHit,
+        committed: bool,
+    },
+    DragCancel(OffsetHit),
+}
+
+struct EditContext<'a> {
+    source: &'a AppBitmapSource,
+    subject: &'a ClientSubject,
+    outfit: &'a OutfitSettings,
+}
+
 #[derive(Debug, Clone, Default)]
 struct ClientOffsetEdit {
     hovered: Option<OffsetHit>,
     drag: Option<OffsetDragState>,
 }
 
-/// One editable place in the Client View.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OffsetHit {
-    pub group: eostudio_core::client_tables::ClientGroup,
-    pub key: String,
-    pub fields: Vec<String>,
-    pub label: String,
-    pub rect: (i32, i32, i32, i32),
-    pub value: (i32, i32),
-    pub default_value: (i32, i32),
-    pub x_sign: i32,
-    pub y_sign: i32,
-}
-
 #[derive(Debug, Clone)]
 struct OffsetDragState {
+    start_hit: OffsetHit,
     hit: OffsetHit,
     start: (i32, i32),
-    applied: (i32, i32),
     active: bool,
 }
 
@@ -432,6 +480,7 @@ pub struct ClientMouseOutcome {
     pub changed: bool,
     pub place_changed: Option<ClientPlace>,
     pub zoom_changed: bool,
+    pub edit: Option<ClientEditOutcome>,
 }
 
 /// The client view's interactive state, independent of Paint.
@@ -838,13 +887,64 @@ impl ClientView {
         Some((next.key.clone(), next.label.clone()))
     }
 
-    /// Handles one pointer event on the Client View viewport.
+    /// Handles one pointer event on the Client View viewport without offset
+    /// editing (used by tests and simple callers).
     pub fn handle_mouse(&mut self, project: &Project, event: &MouseEvent) -> ClientMouseOutcome {
+        self.handle_mouse_impl(project, event, None)
+    }
+
+    /// Handles one pointer event with optional direct offset editing.
+    #[allow(clippy::too_many_arguments)]
+    pub fn handle_mouse_with(
+        &mut self,
+        project: &Project,
+        source: &AppBitmapSource,
+        subject: &ClientSubject,
+        outfit: &OutfitSettings,
+        editing: bool,
+        event: &MouseEvent,
+    ) -> ClientMouseOutcome {
+        let ctx = editing.then_some(EditContext {
+            source,
+            subject,
+            outfit,
+        });
+        self.handle_mouse_impl(project, event, ctx)
+    }
+
+    fn handle_mouse_impl(
+        &mut self,
+        project: &Project,
+        event: &MouseEvent,
+        edit: Option<EditContext<'_>>,
+    ) -> ClientMouseOutcome {
         let mut outcome = ClientMouseOutcome::default();
         let point = (event.position.x, event.position.y);
         match event.kind {
             MouseKind::Down(MouseButton::Left) => {
-                if let Some(place) = self.place_at_point(project, point) {
+                let hit = edit.and_then(|ctx| {
+                    self.offset_hit(
+                        project,
+                        ctx.source,
+                        ctx.subject,
+                        ctx.outfit,
+                        point,
+                        event.modifiers.shift,
+                    )
+                });
+                if let Some(hit) = hit {
+                    let start_hit = hit.clone();
+                    self.edit.hovered = Some(hit.clone());
+                    self.edit.drag = Some(OffsetDragState {
+                        start_hit: hit.clone(),
+                        hit,
+                        start: point,
+                        active: false,
+                    });
+                    self.drag = None;
+                    outcome.edit = Some(ClientEditOutcome::DragStart(start_hit));
+                    outcome.changed = true;
+                } else if let Some(place) = self.place_at_point(project, point) {
                     self.place = Some(place.clone());
                     outcome.changed = true;
                     outcome.place_changed = Some(place);
@@ -859,20 +959,74 @@ impl ClientView {
                     });
                 }
             }
+            MouseKind::Up(MouseButton::Left) => {
+                if let Some(drag) = self.edit.drag.take() {
+                    let committed = drag.active;
+                    let hit = drag.hit.clone();
+                    self.drag = None;
+                    outcome.edit = Some(ClientEditOutcome::DragEnd { hit, committed });
+                    outcome.changed = true;
+                } else {
+                    self.drag = None;
+                }
+            }
             MouseKind::Up(_) => {
                 self.drag = None;
             }
             MouseKind::Move => {
-                if let Some(drag) = self.drag
+                if let Some(drag) = self.edit.drag.as_mut() {
+                    let zoom = f64::from(self.zoom.clamp(ZOOM_MIN, ZOOM_MAX));
+                    let dx = f64::from(point.0.saturating_sub(drag.start.0)) * 100.0 / zoom;
+                    let dy = f64::from(point.1.saturating_sub(drag.start.1)) * 100.0 / zoom;
+                    let screen_delta = (dx.round() as i32, dy.round() as i32);
+                    if screen_delta != (0, 0) {
+                        drag.active = true;
+                    }
+                    let start_hit = &drag.start_hit;
+                    let mut hit = start_hit.clone();
+                    hit.value = (
+                        start_hit
+                            .value
+                            .0
+                            .saturating_add(screen_delta.0.saturating_mul(start_hit.x_sign)),
+                        start_hit
+                            .value
+                            .1
+                            .saturating_add(screen_delta.1.saturating_mul(start_hit.y_sign)),
+                    );
+                    hit.rect = (
+                        start_hit.rect.0.saturating_add(screen_delta.0),
+                        start_hit.rect.1.saturating_add(screen_delta.1),
+                        start_hit.rect.2,
+                        start_hit.rect.3,
+                    );
+                    drag.hit = hit.clone();
+                    if drag.active {
+                        outcome.edit = Some(ClientEditOutcome::DragMove { hit, screen_delta });
+                        outcome.changed = true;
+                    }
+                } else if let Some(pan) = self.drag
                     && (event.buttons.middle || event.buttons.right)
                 {
-                    let dx = point.0.saturating_sub(drag.start.0);
-                    let dy = point.1.saturating_sub(drag.start.1);
-                    let camera = map_doc::pan_camera_for_drag(drag.camera, drag.zoom, dx, dy);
+                    let dx = point.0.saturating_sub(pan.start.0);
+                    let dy = point.1.saturating_sub(pan.start.1);
+                    let camera = map_doc::pan_camera_for_drag(pan.camera, pan.zoom, dx, dy);
                     if Some(camera) != self.resolved_camera(project) {
                         self.camera = Some(camera);
                         outcome.changed = true;
                     }
+                } else if let Some(ctx) = edit {
+                    let hit =
+                        self.offset_hit(project, ctx.source, ctx.subject, ctx.outfit, point, false);
+                    if hit != self.edit.hovered {
+                        self.edit.hovered = hit;
+                        outcome.changed = true;
+                    }
+                }
+            }
+            MouseKind::Leave => {
+                if self.edit.drag.is_none() && self.edit.hovered.take().is_some() {
+                    outcome.changed = true;
                 }
             }
             MouseKind::Wheel(delta) if delta != 0 => {
@@ -946,6 +1100,438 @@ impl ClientView {
         outcome
     }
 
+    /// Handles Esc while dragging an offset: cancels the drag and returns the
+    /// outcome for the app to revert the temporary edit.
+    pub fn cancel_edit_key(&mut self, event: &KeyEvent) -> Option<ClientEditOutcome> {
+        if !event.pressed || event.key != bevel::Key::Escape {
+            return None;
+        }
+        let drag = self.edit.drag.take()?;
+        Some(ClientEditOutcome::DragCancel(drag.hit))
+    }
+
+    /// Clears hover and drag editing state (turning Edit Offsets off).
+    pub fn clear_offset_edit_state(&mut self) {
+        self.edit.hovered = None;
+        self.edit.drag = None;
+    }
+
+    /// Whether an offset drag is active.
+    pub fn edit_drag_active(&self) -> bool {
+        self.edit.drag.is_some()
+    }
+
+    /// The pointer shape for offset editing.
+    pub fn edit_cursor(&self) -> Cursor {
+        if self.edit.drag.is_some() {
+            Cursor::Grabbing
+        } else if self.edit.hovered.is_some() {
+            Cursor::Grab
+        } else {
+            Cursor::Arrow
+        }
+    }
+
+    /// The currently hovered offset handle.
+    pub fn hovered_offset(&self) -> Option<&OffsetHit> {
+        if self.edit.drag.is_some() {
+            self.edit.drag.as_ref().map(|drag| &drag.hit)
+        } else {
+            self.edit.hovered.as_ref()
+        }
+    }
+
+    /// Recomputes the hovered handle after tables changed (spinner edits).
+    #[allow(clippy::too_many_arguments)]
+    pub fn refresh_offset_hover(
+        &mut self,
+        project: &Project,
+        source: &AppBitmapSource,
+        subject: &ClientSubject,
+        outfit: &OutfitSettings,
+        point: Option<(i32, i32)>,
+    ) {
+        if self.edit.drag.is_some() {
+            return;
+        }
+        self.edit.hovered =
+            point.and_then(|point| self.offset_hit(project, source, subject, outfit, point, false));
+    }
+
+    /// Finds the editable offset handle at a viewport point.
+    #[allow(clippy::too_many_arguments)]
+    pub fn offset_hit(
+        &self,
+        project: &Project,
+        source: &AppBitmapSource,
+        subject: &ClientSubject,
+        outfit: &OutfitSettings,
+        point: (i32, i32),
+        all_frames: bool,
+    ) -> Option<OffsetHit> {
+        let (world_x, world_y) = self.point_to_world(project, point);
+        let probe = (world_x.floor() as i32, world_y.floor() as i32);
+        let anchor = self.subject_anchor(project);
+        let tables = source.client_tables();
+        let defaults = default_client_tables(&tables.preset);
+        let in_rect = |rect: (i32, i32, i32, i32)| -> bool {
+            probe.0 >= rect.0
+                && probe.0 < rect.0.saturating_add(rect.2)
+                && probe.1 >= rect.1
+                && probe.1 < rect.1.saturating_add(rect.3)
+        };
+        match subject {
+            ClientSubject::Npc {
+                graphic,
+                direction,
+                action,
+                frame,
+            } => {
+                let row = tables.npc(*graphic)?;
+                let default_row = defaults.npc(*graphic)?;
+                let name = first_record_name_for_graphic(project, "npcs", "gfx021", *graphic)
+                    .unwrap_or_else(|| "NPC".to_owned());
+                let place_origin = (
+                    anchor.0.saturating_sub(eostudio_render::map::VIEW_ORIGIN_X),
+                    anchor.1.saturating_sub(eostudio_render::map::VIEW_ORIGIN_Y),
+                );
+                let tag = npc_name_position(&tables, place_origin, row.name_height, 54, 12);
+                let tag_rect = (tag.0, tag.1, 54, 12);
+                if in_rect(tag_rect) {
+                    return Some(OffsetHit {
+                        group: ClientGroup::Npc,
+                        key: graphic.to_string(),
+                        label: format!("{name} Name Tag"),
+                        rect: tag_rect,
+                        value: (0, row.name_height),
+                        default_value: (0, default_row.name_height),
+                        x_sign: 0,
+                        y_sign: -1,
+                        fields: vec![OffsetFieldPair {
+                            x_field: None,
+                            y_field: Some("name_height".to_owned()),
+                            x_sign: 0,
+                            y_sign: -1,
+                        }],
+                    });
+                }
+                let sprites =
+                    npc_sprites(*graphic, *direction, *action, *frame, anchor, None, source);
+                let bounds = crate::editor::preview::sprite_bounds(&sprites, source)?;
+                let rect = bounds_rect(&bounds);
+                if !in_rect(rect) {
+                    return None;
+                }
+                let attack = *action == NpcAction::Attack && *frame == 1;
+                let x_sign = if direction.is_mirrored() { -1 } else { 1 };
+                if attack {
+                    let y_sign = if direction.is_front_side() { 1 } else { -1 };
+                    Some(OffsetHit {
+                        group: ClientGroup::Npc,
+                        key: graphic.to_string(),
+                        label: name,
+                        rect,
+                        value: (row.attack_x, row.attack_y),
+                        default_value: (default_row.attack_x, default_row.attack_y),
+                        x_sign,
+                        y_sign,
+                        fields: vec![OffsetFieldPair {
+                            x_field: Some("attack_x".to_owned()),
+                            y_field: Some("attack_y".to_owned()),
+                            x_sign,
+                            y_sign,
+                        }],
+                    })
+                } else {
+                    Some(OffsetHit {
+                        group: ClientGroup::Npc,
+                        key: graphic.to_string(),
+                        label: name,
+                        rect,
+                        value: (row.x, row.y),
+                        default_value: (default_row.x, default_row.y),
+                        x_sign,
+                        y_sign: 1,
+                        fields: vec![OffsetFieldPair {
+                            x_field: Some("x".to_owned()),
+                            y_field: Some("y".to_owned()),
+                            x_sign,
+                            y_sign: 1,
+                        }],
+                    })
+                }
+            }
+            ClientSubject::Effect {
+                graphic,
+                frame,
+                target,
+                ..
+            } => {
+                let effect_id = u8::try_from(graphic.saturating_sub(1)).ok()?;
+                let row = tables.effect(effect_id)?;
+                let default_row = defaults.effect(effect_id)?;
+                let effect_anchor = match target {
+                    EffectTarget::Character => EffectAnchor::Actor(anchor),
+                    EffectTarget::Npc => EffectAnchor::Npc(anchor),
+                };
+                let mut sprites = Vec::new();
+                for layer in EffectLayer::ALL {
+                    sprites.extend(effect_sprites_with_clock(
+                        *graphic,
+                        *frame,
+                        effect_anchor,
+                        layer,
+                        source,
+                        self.clock,
+                    ));
+                }
+                let bounds = crate::editor::preview::sprite_bounds(&sprites, source)?;
+                let rect = bounds_rect(&bounds);
+                if !in_rect(rect) {
+                    return None;
+                }
+                let (prefix, offsets, default_offsets) = match target {
+                    EffectTarget::Character => (
+                        "character",
+                        &row.character_offsets,
+                        &default_row.character_offsets,
+                    ),
+                    EffectTarget::Npc => ("npc", &row.npc_offsets, &default_row.npc_offsets),
+                };
+                let frame_index = *frame as usize;
+                let value = offsets.get(frame_index).copied().unwrap_or_default();
+                let default_value = default_offsets
+                    .get(frame_index)
+                    .copied()
+                    .unwrap_or_default();
+                let mut fields = Vec::new();
+                fields.push(OffsetFieldPair {
+                    x_field: Some(format!("{prefix}_{frame_index}_x")),
+                    y_field: Some(format!("{prefix}_{frame_index}_y")),
+                    x_sign: 1,
+                    y_sign: 1,
+                });
+                if all_frames {
+                    let count = usize::try_from(row.frames).unwrap_or(0).max(offsets.len());
+                    for index in 0..count {
+                        if index == frame_index {
+                            continue;
+                        }
+                        fields.push(OffsetFieldPair {
+                            x_field: Some(format!("{prefix}_{index}_x")),
+                            y_field: Some(format!("{prefix}_{index}_y")),
+                            x_sign: 1,
+                            y_sign: 1,
+                        });
+                    }
+                }
+                let name = first_record_name_for_graphic(project, "spells", "gfx024", *graphic)
+                    .unwrap_or_else(|| "Effect".to_owned());
+                Some(OffsetHit {
+                    group: ClientGroup::Effect,
+                    key: graphic.to_string(),
+                    label: name,
+                    rect,
+                    value: (value.x, value.y),
+                    default_value: (default_value.x, default_value.y),
+                    x_sign: 1,
+                    y_sign: 1,
+                    fields,
+                })
+            }
+            ClientSubject::Pose {
+                pose,
+                side,
+                gender,
+                direction,
+                action,
+                frame,
+            } => {
+                let (appearance, equipment) = subject_character(project, source, outfit, subject)?;
+                let cell_sprites = character_sprites(
+                    appearance, equipment, *direction, *action, *frame, anchor, source,
+                );
+                let cell = cell_sprites.first()?;
+                let layers = eostudio_render::character_layer_plan(
+                    &tables, appearance, equipment, *direction, *action, *frame,
+                );
+                let row = tables.pose(*pose, *side, *gender)?;
+                let default_row = defaults.pose(*pose, *side, *gender)?;
+                let x_sign = if direction.is_mirrored() { -1 } else { 1 };
+                for layer in layers.iter().rev() {
+                    let Some(pose_layer) = pose_layer_of(layer, &tables, &equipment, *pose, *frame)
+                    else {
+                        continue;
+                    };
+                    let (width, height) = match layer.crop {
+                        Some(crop) if crop.width > 0 && crop.height > 0 => {
+                            (crop.width, crop.height)
+                        }
+                        _ => match source.size(layer.bitmap()) {
+                            Some((w, h)) => {
+                                (i32::try_from(w).unwrap_or(0), i32::try_from(h).unwrap_or(0))
+                            }
+                            None => continue,
+                        },
+                    };
+                    let (x, y) = if cell.flip_x {
+                        (
+                            cell.dst
+                                .0
+                                .saturating_add(eostudio_render::PLAYER_FRAME_WIDTH)
+                                .saturating_sub(layer.offset.0)
+                                .saturating_sub(width),
+                            cell.dst.1.saturating_add(layer.offset.1),
+                        )
+                    } else {
+                        (
+                            cell.dst.0.saturating_add(layer.offset.0),
+                            cell.dst.1.saturating_add(layer.offset.1),
+                        )
+                    };
+                    let rect = (x, y, width, height);
+                    if !in_rect(rect) {
+                        continue;
+                    }
+                    let value = pose_layer.offset(&row.offsets);
+                    let default_value = pose_layer.offset(&default_row.offsets);
+                    let (prefix, label) = pose_layer.field();
+                    return Some(OffsetHit {
+                        group: ClientGroup::Pose,
+                        key: format!("{}.{}.{}", pose.key(), side.key(), gender.key()),
+                        label: label.to_owned(),
+                        rect,
+                        value: (value.x, value.y),
+                        default_value: (default_value.x, default_value.y),
+                        x_sign,
+                        y_sign: 1,
+                        fields: vec![OffsetFieldPair {
+                            x_field: Some(format!("{prefix}_x")),
+                            y_field: Some(format!("{prefix}_y")),
+                            x_sign,
+                            y_sign: 1,
+                        }],
+                    });
+                }
+                None
+            }
+            ClientSubject::Labels { actor } => {
+                for (id, rect, label) in
+                    label_hit_boxes(project, &tables, &defaults, *actor, anchor, source)
+                {
+                    if in_rect(rect) {
+                        let value = tables.place(id);
+                        let default_value = defaults.place(id);
+                        return Some(OffsetHit {
+                            group: ClientGroup::Place,
+                            key: id.key().to_owned(),
+                            label,
+                            rect,
+                            value: (value.x, value.y),
+                            default_value: (default_value.x, default_value.y),
+                            x_sign: 1,
+                            y_sign: 1,
+                            fields: vec![OffsetFieldPair {
+                                x_field: Some("x".to_owned()),
+                                y_field: Some("y".to_owned()),
+                                x_sign: 1,
+                                y_sign: 1,
+                            }],
+                        });
+                    }
+                }
+                None
+            }
+            ClientSubject::Paperdoll { .. }
+            | ClientSubject::Body { .. }
+            | ClientSubject::GroundItem { .. }
+            | ClientSubject::MapGraphic { .. }
+            | ClientSubject::Picture { .. } => None,
+        }
+    }
+
+    fn point_to_world(&self, project: &Project, point: (i32, i32)) -> (f64, f64) {
+        let zoom = f64::from(self.zoom.clamp(ZOOM_MIN, ZOOM_MAX));
+        let camera = self
+            .resolved_camera(project)
+            .unwrap_or_else(|| self.camera.unwrap_or((0.0, 0.0)));
+        (
+            camera.0 + f64::from(point.0) * 100.0 / zoom,
+            camera.1 + f64::from(point.1) * 100.0 / zoom,
+        )
+    }
+
+    fn subject_anchor(&self, project: &Project) -> (i32, i32) {
+        let cache = self
+            .cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if cache.initialized {
+            return cache.anchor;
+        }
+        drop(cache);
+        if let Some(place) = self.resolved_place(project) {
+            eostudio_render::map::tile_to_view((0, 0), place.tile())
+        } else {
+            (0, 0)
+        }
+    }
+
+    fn scene_extra_lines(
+        &self,
+        project: &Project,
+        source: &AppBitmapSource,
+        subject: &ClientSubject,
+        outfit: &OutfitSettings,
+    ) -> Vec<Line> {
+        let mut lines = Vec::new();
+        let tables = source.client_tables();
+        let defaults = default_client_tables(&tables.preset);
+        if let ClientSubject::Labels { actor } = subject {
+            let anchor = self.subject_anchor(project);
+            for (id, rect, _) in
+                label_hit_boxes(project, &tables, &defaults, *actor, anchor, source)
+            {
+                let color = match id {
+                    PlaceId::NpcName | PlaceId::PlayerName | PlaceId::PlayerText => [235, 235, 235],
+                    PlaceId::NpcBalloon | PlaceId::PlayerBalloon => [255, 230, 140],
+                    PlaceId::NpcHealth
+                    | PlaceId::NpcHealthFill
+                    | PlaceId::PlayerHealth
+                    | PlaceId::PlayerHealthFloor
+                    | PlaceId::PlayerHealthChair => [90, 220, 110],
+                    _ => [240, 100, 100],
+                };
+                lines.extend(outline_lines(rect, color, 230));
+            }
+        }
+        let _ = outfit;
+        let hit = self.hovered_offset();
+        if let Some(hit) = hit {
+            lines.extend(outline_lines(hit.rect, [255, 255, 255], 235));
+            if hit.value != hit.default_value {
+                let dx = hit
+                    .default_value
+                    .0
+                    .saturating_sub(hit.value.0)
+                    .saturating_mul(hit.x_sign);
+                let dy = hit
+                    .default_value
+                    .1
+                    .saturating_sub(hit.value.1)
+                    .saturating_mul(hit.y_sign);
+                let original = (
+                    hit.rect.0.saturating_add(dx),
+                    hit.rect.1.saturating_add(dy),
+                    hit.rect.2,
+                    hit.rect.3,
+                );
+                lines.extend(outline_lines(original, [165, 165, 165], 150));
+            }
+        }
+        lines
+    }
+
     /// Tile under a logical viewport point on the current sample map.
     pub fn place_at_point(&self, project: &Project, point: (i32, i32)) -> Option<ClientPlace> {
         let place = self.resolved_place(project)?;
@@ -998,6 +1584,7 @@ impl ClientView {
     ) -> ClientUpdate {
         let place = self.resolved_place(project);
         let zoom = self.zoom.clamp(ZOOM_MIN, ZOOM_MAX);
+        let extra_lines = self.scene_extra_lines(project, source, subject, outfit);
         let key = SceneKey {
             place: place.clone(),
             view_size: self.view_size,
@@ -1052,6 +1639,8 @@ impl ClientView {
             cache.place = built.place;
             cache.anchor = built.anchor;
             cache.subject_slot = built.subject_slot;
+            let mut full_scene = built.scene;
+            full_scene.lines.extend(extra_lines);
             cache.initialized = true;
             cache.scene_builds += 1;
             if built.built_map {
@@ -1079,7 +1668,7 @@ impl ClientView {
                 }
             }
             return ClientUpdate {
-                full: Some((built.scene, built.camera)),
+                full: Some((full_scene, built.camera)),
                 replace: None,
                 invalidate,
                 lines: None,
@@ -1129,11 +1718,13 @@ impl ClientView {
             }
         }
         cache.live_updates += 1;
+        let mut lines = cache.scene.lines.clone();
+        lines.extend(extra_lines);
         ClientUpdate {
             full: None,
             replace,
             invalidate,
-            lines: None,
+            lines: Some(lines),
         }
     }
 
@@ -1562,6 +2153,14 @@ fn subject_character(
             appearance.skin = clamp_skin(appearance.skin);
             Some((appearance, dressed.equipment(project, None)))
         }
+        ClientSubject::Labels {
+            actor: LabelActor::Player,
+        } => {
+            let dressed = dressed_outfit(project, outfit);
+            let mut appearance = dressed.appearance(Gender::Female);
+            appearance.skin = clamp_skin(appearance.skin);
+            Some((appearance, dressed.equipment(project, None)))
+        }
         _ => None,
     }
 }
@@ -1680,8 +2279,322 @@ fn subject_sprites_at(
             }
             sprites
         }
+        ClientSubject::Labels { actor } => {
+            let tables = source.client_tables();
+            let mut sprites = Vec::new();
+            match actor {
+                LabelActor::Npc => {
+                    sprites.extend(npc_sprites(
+                        1,
+                        Direction::Down,
+                        NpcAction::Stand,
+                        0,
+                        anchor,
+                        None,
+                        source,
+                    ));
+                    let head = tables.npc(1).map_or(0, |row| row.name_height);
+                    sprites.extend(health_bar_sprites(
+                        source,
+                        HealthBarTarget::Npc,
+                        HealthBarPose::Normal,
+                        (anchor.0, anchor.1.saturating_sub(head)),
+                        50,
+                        0,
+                    ));
+                }
+                LabelActor::Player => {
+                    if let Some((appearance, equipment)) =
+                        subject_character(project, source, outfit, subject)
+                    {
+                        sprites.extend(character_sprites(
+                            appearance,
+                            equipment,
+                            Direction::Down,
+                            CharacterAction::Stand,
+                            0,
+                            anchor,
+                            source,
+                        ));
+                    }
+                    let char_anchor = tables.place(PlaceId::CharacterAnchor);
+                    sprites.extend(health_bar_sprites(
+                        source,
+                        HealthBarTarget::Player,
+                        HealthBarPose::Normal,
+                        (
+                            anchor.0.saturating_add(char_anchor.x),
+                            anchor.1.saturating_add(char_anchor.y),
+                        ),
+                        50,
+                        0,
+                    ));
+                }
+            }
+            sprites
+        }
         ClientSubject::MapGraphic { .. } | ClientSubject::Picture { .. } => Vec::new(),
     }
+}
+
+fn default_client_tables(preset: &str) -> Arc<ClientTables> {
+    if preset == "0.0.28" {
+        defaults_0028_shared()
+    } else {
+        defaults_03x_shared()
+    }
+}
+
+fn bounds_rect(bounds: &crate::editor::preview::SpriteBounds) -> (i32, i32, i32, i32) {
+    let x = bounds.min_x.floor() as i32;
+    let y = bounds.min_y.floor() as i32;
+    let right = bounds.max_x.ceil() as i32;
+    let bottom = bounds.max_y.ceil() as i32;
+    (x, y, (right - x).max(1), (bottom - y).max(1))
+}
+
+fn graphic_field_value(
+    project: &Project,
+    table: &str,
+    record: &eostudio_core::record::Record,
+    gfx_file: &str,
+) -> Option<i64> {
+    let schema = project.schema(table)?;
+    for field in &schema.fields {
+        if field.roles.iter().any(|role| {
+            matches!(
+                role,
+                eostudio_core::schema::Role::Graphic(Some(file)) if file.as_str() == gfx_file
+            )
+        }) && let Some(eostudio_core::record::Value::Int(value)) = record.get(&field.name)
+        {
+            return Some(*value);
+        }
+    }
+    None
+}
+
+fn first_record_name_for_graphic(
+    project: &Project,
+    table: &str,
+    gfx_file: &str,
+    graphic: i64,
+) -> Option<String> {
+    let records = project.tables.get(table)?;
+    let key = records.iter().find_map(|(key, record)| {
+        (graphic_field_value(project, table, record, gfx_file) == Some(graphic))
+            .then_some(key.clone())
+    })?;
+    Some(crate::display::record_name(project, table, &key))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PoseLayer {
+    Hair,
+    Body,
+    Boots,
+    Armor,
+    Hat,
+    HandShield,
+    BackItem,
+    Kind,
+    KindLate,
+}
+
+impl PoseLayer {
+    fn field(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Hair => ("hair", "Hair"),
+            Self::Body => ("body", "Body"),
+            Self::Boots => ("boots", "Boots"),
+            Self::Armor => ("armor", "Armor"),
+            Self::Hat => ("hat", "Hat"),
+            Self::HandShield => ("hand_shield", "Held Shield"),
+            Self::BackItem => ("back_item", "Back Item"),
+            Self::Kind => ("kind", "Extra Part (First)"),
+            Self::KindLate => ("kind_late", "Extra Part (Second)"),
+        }
+    }
+
+    fn offset(
+        self,
+        offsets: &eostudio_core::client_tables::PoseOffsets,
+    ) -> eostudio_core::client_tables::Point {
+        match self {
+            Self::Hair => offsets.hair,
+            Self::Body => offsets.body,
+            Self::Boots => offsets.boots,
+            Self::Armor => offsets.armor,
+            Self::Hat => offsets.hat,
+            Self::HandShield => offsets.hand_shield,
+            Self::BackItem => offsets.back_item,
+            Self::Kind => offsets.kind,
+            Self::KindLate => offsets.kind_late,
+        }
+    }
+}
+
+fn pose_layer_of(
+    layer: &eostudio_render::CharacterLayer,
+    tables: &ClientTables,
+    equipment: &Equipment,
+    pose: PoseAction,
+    frame: u8,
+) -> Option<PoseLayer> {
+    let layer = match layer.gfx {
+        8 if layer.resource == 109 => {
+            if pose == PoseAction::Walk && frame >= 2 {
+                PoseLayer::KindLate
+            } else {
+                PoseLayer::Kind
+            }
+        }
+        8 => PoseLayer::Body,
+        9 | 10 => PoseLayer::Hair,
+        11 | 12 => PoseLayer::Boots,
+        13 | 14 => PoseLayer::Armor,
+        15 | 16 => PoseLayer::Hat,
+        17 | 18 => return None,
+        19 | 20 => {
+            let on_back = equipment
+                .shield
+                .and_then(|doll| tables.shield(doll.value))
+                .is_some_and(|row| row.on_back);
+            if on_back {
+                PoseLayer::BackItem
+            } else {
+                PoseLayer::HandShield
+            }
+        }
+        _ => return None,
+    };
+    Some(layer)
+}
+
+fn label_hit_boxes(
+    project: &Project,
+    tables: &ClientTables,
+    _defaults: &ClientTables,
+    actor: LabelActor,
+    anchor: (i32, i32),
+    source: &AppBitmapSource,
+) -> Vec<(PlaceId, (i32, i32, i32, i32), String)> {
+    let mut boxes = Vec::new();
+    let _ = project;
+    let view_x = eostudio_render::map::VIEW_ORIGIN_X;
+    let view_y = eostudio_render::map::VIEW_ORIGIN_Y;
+    match actor {
+        LabelActor::Npc => {
+            let graphic = 1i64;
+            let head = tables.npc(graphic).map_or(0, |row| row.name_height);
+            let npc_anchor = tables.place(PlaceId::NpcAnchor);
+            let place_origin = (
+                anchor.0.saturating_sub(view_x),
+                anchor.1.saturating_sub(view_y),
+            );
+            let name_pos = npc_name_position(tables, place_origin, head, 54, 12);
+            boxes.push((
+                PlaceId::NpcName,
+                (name_pos.0, name_pos.1, 54, 12),
+                PlaceId::NpcName.label().to_owned(),
+            ));
+            let balloon_pos = npc_balloon_position(tables, place_origin, head, 56, 28);
+            boxes.push((
+                PlaceId::NpcBalloon,
+                (balloon_pos.0, balloon_pos.1, 56, 28),
+                PlaceId::NpcBalloon.label().to_owned(),
+            ));
+            let label_origin = (
+                anchor.0.saturating_add(npc_anchor.x),
+                anchor.1.saturating_add(npc_anchor.y).saturating_sub(head),
+            );
+            let bars = health_bar_sprites(
+                source,
+                HealthBarTarget::Npc,
+                HealthBarPose::Normal,
+                label_origin,
+                50,
+                0,
+            );
+            let health_rect = crate::editor::preview::sprite_bounds(&bars, source)
+                .map(|bounds| bounds_rect(&bounds))
+                .unwrap_or_else(|| {
+                    let place = tables.place(PlaceId::NpcHealth);
+                    (label_origin.0 + place.x, label_origin.1 + place.y, 40, 7)
+                });
+            boxes.push((
+                PlaceId::NpcHealth,
+                health_rect,
+                PlaceId::NpcHealth.label().to_owned(),
+            ));
+            for id in [PlaceId::NpcDamageMiss, PlaceId::NpcDamageDigits] {
+                let place = tables.place(id);
+                boxes.push((
+                    id,
+                    (label_origin.0 + place.x, label_origin.1 + place.y, 24, 12),
+                    id.label().to_owned(),
+                ));
+            }
+        }
+        LabelActor::Player => {
+            let gender = 0;
+            let place_origin = (
+                anchor.0.saturating_sub(view_x),
+                anchor.1.saturating_sub(view_y),
+            );
+            let pos = player_name_position(tables, place_origin, gender, 54, 12);
+            boxes.push((
+                PlaceId::PlayerName,
+                (pos.0, pos.1, 54, 12),
+                PlaceId::PlayerName.label().to_owned(),
+            ));
+            let pos = player_text_position(tables, place_origin, gender, 54, 12);
+            boxes.push((
+                PlaceId::PlayerText,
+                (pos.0, pos.1, 54, 12),
+                PlaceId::PlayerText.label().to_owned(),
+            ));
+            let pos = player_balloon_position(tables, place_origin, gender, 56, 28);
+            boxes.push((
+                PlaceId::PlayerBalloon,
+                (pos.0, pos.1, 56, 28),
+                PlaceId::PlayerBalloon.label().to_owned(),
+            ));
+            let char_anchor = tables.place(PlaceId::CharacterAnchor);
+            let health_origin = (
+                anchor.0.saturating_add(char_anchor.x),
+                anchor.1.saturating_add(char_anchor.y),
+            );
+            let bars = health_bar_sprites(
+                source,
+                HealthBarTarget::Player,
+                HealthBarPose::Normal,
+                health_origin,
+                50,
+                0,
+            );
+            let health_rect = crate::editor::preview::sprite_bounds(&bars, source)
+                .map(|bounds| bounds_rect(&bounds))
+                .unwrap_or_else(|| {
+                    let place = tables.place(PlaceId::PlayerHealth);
+                    (health_origin.0 + place.x, health_origin.1 + place.y, 40, 7)
+                });
+            boxes.push((
+                PlaceId::PlayerHealth,
+                health_rect,
+                PlaceId::PlayerHealth.label().to_owned(),
+            ));
+            for id in [PlaceId::PlayerDamageMiss, PlaceId::PlayerDamageDigits] {
+                let place = tables.place(id);
+                boxes.push((
+                    id,
+                    (health_origin.0 + place.x, health_origin.1 + place.y, 24, 12),
+                    id.label().to_owned(),
+                ));
+            }
+        }
+    }
+    boxes
 }
 
 struct SubjectHooks<'a> {
@@ -1757,6 +2670,8 @@ impl MapHooks for SubjectHooks<'_> {
                 ClientSubject::Paperdoll { .. }
                     | ClientSubject::Body { .. }
                     | ClientSubject::Effect { .. }
+                    | ClientSubject::Pose { .. }
+                    | ClientSubject::Labels { .. }
             )
         {
             self.push_subject(anchor, scene);
@@ -1776,6 +2691,8 @@ impl MapHooks for SubjectHooks<'_> {
                 ClientSubject::Paperdoll { .. }
                     | ClientSubject::Body { .. }
                     | ClientSubject::Effect { .. }
+                    | ClientSubject::Pose { .. }
+                    | ClientSubject::Labels { .. }
             )
     }
 
@@ -2163,4 +3080,407 @@ pub fn apply_client_update<M: 'static + Send + Clone>(
 /// clashing with its `action` closure parameter.
 mod client_view_action {
     pub use crate::msg::ClientViewAction;
+}
+
+/// User-facing status line for an offset drag: `Fox: X 3, Y -16`.
+pub fn offset_status(hit: &OffsetHit) -> String {
+    let primary = hit.fields.first();
+    let has_x = primary.is_some_and(|pair| pair.x_field.is_some());
+    let has_y = primary.is_some_and(|pair| pair.y_field.is_some());
+    match (has_x, has_y) {
+        (true, true) => format!("{}: X {}, Y {}", hit.label, hit.value.0, hit.value.1),
+        (true, false) => format!("{}: X {}", hit.label, hit.value.0),
+        (false, true) => format!("{}: Y {}", hit.label, hit.value.1),
+        (false, false) => hit.label.clone(),
+    }
+}
+
+impl crate::app::App {
+    fn client_doc_index(&self, doc: &crate::documents::DocKey) -> Option<usize> {
+        self.documents
+            .iter()
+            .position(|document| &document.key == doc)
+    }
+
+    /// Applies one direct offset-drag outcome as coalesced undo steps.
+    pub(crate) fn apply_client_edit_outcome(
+        &mut self,
+        ui: &mut bevel::Ui<crate::msg::Msg>,
+        doc: &crate::documents::DocKey,
+        outcome: Option<ClientEditOutcome>,
+    ) -> bool {
+        let Some(outcome) = outcome else {
+            return false;
+        };
+        match outcome {
+            ClientEditOutcome::DragStart(hit) => {
+                let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+                    return false;
+                };
+                if let Some(index) = self.client_doc_index(doc)
+                    && let Some(document) = self.documents.get_mut(index)
+                {
+                    document.client_drag_before = Some(project.client_tables.clone());
+                    document.last_client_tables_field = None;
+                    document.undo.seal();
+                }
+                crate::shell::status::set_message(ui, self.status, offset_status(&hit));
+                false
+            }
+            ClientEditOutcome::DragMove { hit, screen_delta } => {
+                let Some(index) = self.client_doc_index(doc) else {
+                    return false;
+                };
+                let Some(before) = self.documents[index].client_drag_before.clone() else {
+                    return false;
+                };
+                let Some(current) = self
+                    .open
+                    .as_ref()
+                    .map(|open| open.project.client_tables.clone())
+                else {
+                    return false;
+                };
+                let mut after = before.clone();
+                for pair in &hit.fields {
+                    if let Some(field) = &pair.x_field
+                        && pair.x_sign != 0
+                        && let Some(old) = before
+                            .field_value(hit.group, &hit.key, field)
+                            .and_then(|value| value.as_i64())
+                    {
+                        let value = old.saturating_add(
+                            i64::from(screen_delta.0).saturating_mul(i64::from(pair.x_sign)),
+                        );
+                        after.set_field(
+                            hit.group,
+                            &hit.key,
+                            field,
+                            eostudio_core::client_tables::FieldValue::Int(value),
+                        );
+                    }
+                    if let Some(field) = &pair.y_field
+                        && pair.y_sign != 0
+                        && let Some(old) = before
+                            .field_value(hit.group, &hit.key, field)
+                            .and_then(|value| value.as_i64())
+                    {
+                        let value = old.saturating_add(
+                            i64::from(screen_delta.1).saturating_mul(i64::from(pair.y_sign)),
+                        );
+                        after.set_field(
+                            hit.group,
+                            &hit.key,
+                            field,
+                            eostudio_core::client_tables::FieldValue::Int(value),
+                        );
+                    }
+                }
+                if after != current {
+                    let command = eostudio_core::edit::Command::SetClientTables {
+                        before: current,
+                        after,
+                    };
+                    if let Err(error) = self.execute_command(ui, doc, command, true) {
+                        crate::shell::status::set_message(ui, self.status, error);
+                        return false;
+                    }
+                    self.refresh_client_tables_active_doc(ui, doc);
+                }
+                crate::shell::status::set_message(ui, self.status, offset_status(&hit));
+                true
+            }
+            ClientEditOutcome::DragEnd { hit, committed } => {
+                if let Some(index) = self.client_doc_index(doc) {
+                    self.documents[index].client_drag_before = None;
+                    self.documents[index].last_client_tables_field = None;
+                    if committed {
+                        self.documents[index].undo.seal();
+                    }
+                }
+                if committed {
+                    crate::shell::status::set_message(ui, self.status, offset_status(&hit));
+                }
+                true
+            }
+            ClientEditOutcome::DragCancel(hit) => {
+                if let Some(index) = self.client_doc_index(doc) {
+                    let had_edit = self.documents[index].client_drag_before.is_some()
+                        && self.documents[index].undo.undo_command().is_some();
+                    self.documents[index].client_drag_before = None;
+                    self.documents[index].last_client_tables_field = None;
+                    if had_edit {
+                        self.undo_and_drop_last_document_command(ui, index);
+                        self.refresh_client_tables_active_doc(ui, doc);
+                    }
+                }
+                let _ = hit;
+                crate::shell::status::set_message(ui, self.status, "Offset change cancelled");
+                true
+            }
+        }
+    }
+
+    /// Updates the bitmap source tables and the active document's fields and
+    /// Client View without rebuilding the map scene.
+    pub(crate) fn refresh_client_tables_active_doc(
+        &mut self,
+        ui: &mut bevel::Ui<crate::msg::Msg>,
+        doc: &crate::documents::DocKey,
+    ) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let generation = open.project.client_tables_generation();
+        let tables = open.project.client_tables.clone();
+        let project = open.project.clone();
+        let Some(source) = self.bitmaps.as_ref().cloned() else {
+            return;
+        };
+        source.set_client_tables(&tables);
+        self.bitmaps_tables_generation = generation;
+        let thumbs = self.ref_ui.service();
+        for document in &mut self.documents {
+            if &document.key != doc {
+                continue;
+            }
+            if let Some(gfx) = document.gfx.as_mut() {
+                crate::gfx_doc::refresh_document(ui, gfx, &project, &source, thumbs);
+            } else if let Some(paint) = document.paint.as_mut() {
+                crate::gfx_paint_doc::refresh_paint_preview(ui, paint, &project, &source);
+            } else if let Some(drawing) = document.client_drawing.as_ref() {
+                crate::client_drawing::refresh_document(ui, drawing, &project, &source);
+            }
+            break;
+        }
+    }
+
+    /// Resets named fields of one client drawing entry to their defaults.
+    pub(crate) fn reset_client_offset(
+        &mut self,
+        ui: &mut bevel::Ui<crate::msg::Msg>,
+        doc: &crate::documents::DocKey,
+        group: ClientGroup,
+        key: &str,
+        fields: &[String],
+    ) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let project = open.project.clone();
+        let before = project.client_tables.clone();
+        let mut after = before.clone();
+        let mut changed = false;
+        for field in fields {
+            changed |= after.reset_field(group, key, field);
+        }
+        if !changed {
+            return;
+        }
+        if let Some(index) = self.client_doc_index(doc) {
+            self.documents[index].last_client_tables_field = None;
+        }
+        let command = eostudio_core::edit::Command::SetClientTables { before, after };
+        if let Err(error) = self.execute_command(ui, doc, command, false) {
+            crate::shell::status::set_message(ui, self.status, error);
+            return;
+        }
+        self.refresh_after_client_tables_edit(ui);
+    }
+}
+
+impl crate::app::App {
+    /// Handles a Client View mouse event in a graphics library document,
+    /// including direct offset dragging.
+    pub(crate) fn handle_gfx_client_mouse(
+        &mut self,
+        ui: &mut bevel::Ui<crate::msg::Msg>,
+        doc: &crate::documents::DocKey,
+        event: &MouseEvent,
+    ) -> bool {
+        let Some(index) = self.client_doc_index(doc) else {
+            return false;
+        };
+        let (Some(project), Some(source)) = (
+            self.open.as_ref().map(|open| open.project.clone()),
+            self.bitmaps.as_ref().cloned(),
+        ) else {
+            return false;
+        };
+        let Some(subject) = self
+            .documents
+            .get(index)
+            .and_then(|document| document.gfx.as_ref())
+            .and_then(|gfx| {
+                let tables = source.client_tables();
+                crate::gfx_doc::client_subject_for(gfx, &tables)
+            })
+        else {
+            return false;
+        };
+        let outfit = source.project_outfit();
+        let outcome = {
+            let Some(gfx) = self.documents[index].gfx.as_mut() else {
+                return false;
+            };
+            gfx.client_state
+                .handle_mouse_with(&project, &source, &subject, &outfit, true, event)
+        };
+        let viewport = self.documents[index].gfx.as_ref().map(|gfx| gfx.preview);
+        if let Some(viewport) = viewport {
+            let cursor = self.documents[index]
+                .gfx
+                .as_ref()
+                .map(|gfx| gfx.client_state.edit_cursor())
+                .unwrap_or(bevel::Cursor::Arrow);
+            ui[viewport].set_cursor(cursor);
+        }
+        let edit_move = matches!(outcome.edit, Some(ClientEditOutcome::DragMove { .. }));
+        if let Some(edit) = outcome.edit.clone() {
+            self.apply_client_edit_outcome(ui, doc, Some(edit));
+        }
+        if outcome.changed && !edit_move {
+            let thumbs = self.ref_ui.service();
+            if let Some(gfx) = self
+                .documents
+                .get_mut(index)
+                .and_then(|document| document.gfx.as_mut())
+            {
+                crate::gfx_doc::refresh_document(ui, gfx, &project, &source, thumbs);
+            }
+        }
+        true
+    }
+
+    /// Cancels an offset drag with Esc in a graphics document, returning
+    /// whether the key was used.
+    pub(crate) fn handle_gfx_client_key(
+        &mut self,
+        ui: &mut bevel::Ui<crate::msg::Msg>,
+        doc: &crate::documents::DocKey,
+        event: &KeyEvent,
+    ) -> bool {
+        let Some(index) = self.client_doc_index(doc) else {
+            return false;
+        };
+        let Some(edit) = self
+            .documents
+            .get_mut(index)
+            .and_then(|document| document.gfx.as_mut())
+            .and_then(|gfx| gfx.client_state.cancel_edit_key(event))
+        else {
+            return false;
+        };
+        self.apply_client_edit_outcome(ui, doc, Some(edit));
+        let (Some(project), Some(source)) = (
+            self.open.as_ref().map(|open| open.project.clone()),
+            self.bitmaps.as_ref().cloned(),
+        ) else {
+            return true;
+        };
+        let thumbs = self.ref_ui.service();
+        if let Some(gfx) = self
+            .documents
+            .get_mut(index)
+            .and_then(|document| document.gfx.as_mut())
+        {
+            crate::gfx_doc::refresh_document(ui, gfx, &project, &source, thumbs);
+        }
+        true
+    }
+}
+
+/// Opens the "Reset to Client Default" context menu when `point` (form
+/// client coordinates) lies over an editable Client View offset.
+pub(crate) fn client_offset_context_menu(
+    app: &mut crate::app::App,
+    ui: &mut bevel::Ui<crate::msg::Msg>,
+    point: bevel::Point,
+) -> bool {
+    let Some(origin) = ui.form_client_origin(app.form) else {
+        return false;
+    };
+    let Some(open) = app.open.as_ref() else {
+        return false;
+    };
+    let Some(source) = app.bitmaps.as_ref().cloned() else {
+        return false;
+    };
+    let project = open.project.clone();
+    let tables = source.client_tables();
+    let outfit = source.project_outfit();
+    for document in &app.documents {
+        enum View<'a> {
+            Gfx(&'a crate::gfx_doc::GfxDocument),
+            Paint(&'a crate::gfx_paint_doc::GfxPaintDocument),
+        }
+        let (rect, view, editing) = if let Some(gfx) = document.gfx.as_ref() {
+            (ui.widget_rect(gfx.preview), View::Gfx(gfx), true)
+        } else if let Some(paint) = document.paint.as_ref() {
+            (
+                ui.widget_rect(paint.client_view),
+                View::Paint(paint),
+                paint.edit_offsets && paint.client_view_visible,
+            )
+        } else {
+            continue;
+        };
+        if !editing {
+            continue;
+        }
+        let Some(rect) = rect else { continue };
+        let rect = rect.translate(bevel::Point::new(-origin.x, -origin.y));
+        if !rect.contains(point) {
+            continue;
+        }
+        let local = (point.x - rect.x, point.y - rect.y);
+        let (state, subject) = match view {
+            View::Gfx(gfx) => {
+                let subject = crate::gfx_doc::client_subject_for(gfx, &tables);
+                (&gfx.client_state, subject)
+            }
+            View::Paint(paint) => {
+                let subject = crate::gfx_paint_doc::client_subject(paint, &project);
+                (&paint.client_state, subject)
+            }
+        };
+        let Some(subject) = subject else { continue };
+        let Some(hit) = state.offset_hit(&project, &source, &subject, &outfit, local, false) else {
+            continue;
+        };
+        let mut fields = Vec::new();
+        for pair in &hit.fields {
+            if let Some(field) = &pair.x_field
+                && !fields.contains(field)
+            {
+                fields.push(field.clone());
+            }
+            if let Some(field) = &pair.y_field
+                && !fields.contains(field)
+            {
+                fields.push(field.clone());
+            }
+        }
+        if fields.is_empty() {
+            continue;
+        }
+        let changed = hit.value != hit.default_value;
+        let doc = document.key.clone();
+        let group = hit.group;
+        let key = hit.key.clone();
+        let item = bevel::MenuItem::new("Reset to Client Default")
+            .enabled(changed)
+            .on_click(crate::msg::Msg::ClientDrawing(
+                crate::msg::ClientDrawingMsg::ResetOffset {
+                    doc,
+                    group,
+                    key,
+                    fields,
+                },
+            ));
+        let menu = bevel::Menu::new().item(item);
+        ui.popup_menu(app.form, menu, point);
+        return true;
+    }
+    false
 }

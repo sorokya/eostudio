@@ -1536,6 +1536,66 @@ pub fn reload_document(
     refresh_document(ui, document, project, source, thumbs);
 }
 
+/// The Client View subject for an editable graphics document.
+pub(crate) fn client_subject_for(
+    document: &GfxDocument,
+    tables: &eostudio_core::client_tables::ClientTables,
+) -> Option<ClientSubject> {
+    let entry = document
+        .selected
+        .and_then(|index| document.entries.get(index))?;
+    let graphic = i64::from(entry.id);
+    let (frame, effect_frame) = match document.kind {
+        GfxDocKind::Npc => (npc_frame(document, tables, graphic), 0),
+        GfxDocKind::Paperdoll(_) | GfxDocKind::Bodies => (character_frame(document), 0),
+        GfxDocKind::Effect => (0, effect_frame(document, tables, graphic)),
+        _ => (0, 0),
+    };
+    let gender = if gfx_lib::paperdoll_is_male(&document.file) {
+        Gender::Male
+    } else {
+        Gender::Female
+    };
+    Some(match document.kind {
+        GfxDocKind::Npc => ClientSubject::Npc {
+            graphic,
+            direction: document.direction,
+            action: document.npc_action,
+            frame,
+        },
+        GfxDocKind::Paperdoll(kind) => ClientSubject::Paperdoll {
+            kind,
+            value: entry.id,
+            gender,
+            direction: document.direction,
+            action: document.character_action,
+            frame,
+        },
+        GfxDocKind::Bodies => ClientSubject::Body {
+            skin: entry.id,
+            gender: if document.male {
+                Gender::Male
+            } else {
+                Gender::Female
+            },
+            direction: document.direction,
+            action: document.character_action,
+            frame,
+        },
+        GfxDocKind::Effect => ClientSubject::Effect {
+            graphic,
+            frame: effect_frame,
+            direction: document.direction,
+            target: document.effect_target,
+        },
+        _ => ClientSubject::Picture {
+            file: document.file.clone(),
+            resource: entry.primary_resource(&document.file).unwrap_or(entry.id),
+            src_rect: None,
+        },
+    })
+}
+
 /// Rebuilds the detail pane preview and labels from the current selection.
 pub fn refresh_document(
     ui: &mut Ui<Msg>,

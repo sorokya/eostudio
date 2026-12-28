@@ -91,6 +91,13 @@ pub enum ClientDrawingMsg {
     ResetField { doc: DocKey, row: usize },
     /// Every value of the current entry was reset to the client default.
     ResetAll { doc: DocKey },
+    /// Reset the named client drawing fields of one entry to their defaults.
+    ResetOffset {
+        doc: DocKey,
+        group: eostudio_core::client_tables::ClientGroup,
+        key: String,
+        fields: Vec<String>,
+    },
     /// Open the Export Client Drawing dialog.
     ExportOpen,
     /// The export dialog chose a format row.
@@ -1048,6 +1055,11 @@ pub enum PaintMsg {
     ClientAction {
         doc: DocKey,
         action: ClientViewAction,
+    },
+    /// The Edit Offsets button in Paint's Client View toolbar was toggled.
+    EditOffsets {
+        doc: DocKey,
+        checked: bool,
     },
     /// A slow Client View map scene finished building on a worker thread.
     ClientSceneReady {

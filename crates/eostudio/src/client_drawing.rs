@@ -1297,6 +1297,14 @@ impl App {
             ClientDrawingMsg::ResetAll { doc } => {
                 self.reset_client_drawing_all(ui, &doc);
             }
+            ClientDrawingMsg::ResetOffset {
+                doc,
+                group,
+                key,
+                fields,
+            } => {
+                self.reset_client_offset(ui, &doc, group, &key, &fields);
+            }
             ClientDrawingMsg::ExportOpen
             | ClientDrawingMsg::ExportFormat(_)
             | ClientDrawingMsg::ExportOutput(_)
