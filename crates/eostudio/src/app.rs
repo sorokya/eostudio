@@ -641,9 +641,14 @@ pub struct App {
     map_sizes_active: bool,
     /// Whether the map workspace layout and bottom auto-hide are active.
     map_workspace_active: bool,
-    /// Bottom dock panels auto-hidden for the map workspace, restored when a
-    /// non-map document becomes active again.
+    /// Full map context text currently mirrored into the main status bar
+    /// while the narrow map strip shows a short form.
+    map_context_status_shown: Option<String>,
+    /// Bottom dock panels auto-hidden for the map workspace, in their tab
+    /// order, restored when a non-map document becomes active again.
     map_auto_hidden_panels: Vec<String>,
+    /// The bottom dock tab that was active before the map workspace hid them.
+    map_bottom_active: Option<String>,
     /// A live paint stroke deferred the derived-surface and dock refresh; run
     /// it once the stroke finishes.
     deferred_paint_refresh: bool,
@@ -885,7 +890,9 @@ impl Application for App {
             map_workspace_sizes: None,
             map_sizes_active: false,
             map_workspace_active: false,
+            map_context_status_shown: None,
             map_auto_hidden_panels: Vec::new(),
+            map_bottom_active: None,
             deferred_paint_refresh: false,
             map_edit_shared: crate::map_edit::SharedEditState::default(),
             map_edit_active_map: None,
@@ -941,6 +948,9 @@ impl Application for App {
             self.handled_messages += 1;
         }
         self.sync_active_map_edit(ui);
+        let status_before = ui[self.status]
+            .text(crate::shell::status::MESSAGE)
+            .map(str::to_owned);
         let revision = self.open.as_ref().map(|open| open.project.revision());
         self.handle_message(message, ui);
         let targeted = self.pending_targeted_refresh.take();
@@ -987,6 +997,11 @@ impl Application for App {
         self.track_recent_document(ui);
         self.sync_start_visibility(ui);
         self.check_start_data_changes(ui);
+        let status_changed = ui[self.status]
+            .text(crate::shell::status::MESSAGE)
+            .map(str::to_owned)
+            != status_before;
+        self.sync_map_context_status(ui, status_changed);
         crate::recovery::on_app_update(self, ui);
     }
 }
@@ -1069,6 +1084,50 @@ impl App {
             self.apply_shared_map_edit(ui);
         }
         self.map_edit_active_map = active;
+    }
+
+    /// Mirrors the full map context into the main status bar while the narrow
+    /// map strip shows a short form; clears it again when the short form ends.
+    /// A message set during this update (for example a paste result) wins until
+    /// the context changes again.
+    fn sync_map_context_status(&mut self, ui: &mut Ui<Msg>, status_changed: bool) {
+        let active = self.active_document_key(ui);
+        let compact_full = active
+            .as_ref()
+            .and_then(|key| {
+                self.documents
+                    .iter()
+                    .find(|document| &document.key == key)
+                    .and_then(|document| document.map.as_ref())
+            })
+            .filter(|map| map.status_context_compact && !map.status_full_context.is_empty())
+            .map(|map| map.status_full_context.clone());
+        if let Some(full) = compact_full {
+            if self.map_context_status_shown.as_deref() != Some(full.as_str()) {
+                let current = ui[self.status]
+                    .text(crate::shell::status::MESSAGE)
+                    .unwrap_or("")
+                    .to_owned();
+                let current_is_hint = self.status_hint.as_deref() == Some(current.as_str());
+                // Entering a compact map workspace replaces the previous message
+                // once; a message set in this update (such as a paste result) wins
+                // over the new context and stays until the context changes again.
+                let replace = match self.map_context_status_shown.as_deref() {
+                    None => true,
+                    Some(shown) => {
+                        current.is_empty() || current == shown || current_is_hint || !status_changed
+                    }
+                };
+                if replace {
+                    crate::shell::status::set_message(ui, self.status, full.clone());
+                }
+                self.map_context_status_shown = Some(full);
+            }
+        } else if let Some(previous) = self.map_context_status_shown.take()
+            && ui[self.status].text(crate::shell::status::MESSAGE) == Some(previous.as_str())
+        {
+            crate::shell::status::set_message(ui, self.status, "");
+        }
     }
 
     fn capture_active_map_edit(&mut self, ui: &Ui<Msg>) {
@@ -4488,17 +4547,17 @@ impl App {
 
     /// Updates the active record editor's help pane for `focused`, used by the form's
     /// focus-change message and by programmatic focus paths.
-    fn refresh_help_after_focus(&self, ui: &mut Ui<Msg>, focused: Option<WidgetId>) {
+    fn refresh_help_after_focus(&mut self, ui: &mut Ui<Msg>, focused: Option<WidgetId>) {
         let active = ui[self.dock].active_document_id().map(str::to_owned);
         let Some(editor) = self
             .documents
-            .iter()
+            .iter_mut()
             .find(|document| {
                 document.editor.is_some()
                     && (document.open && document.key.panel_id() == active.as_deref().unwrap_or("")
                         || active.is_none())
             })
-            .and_then(|document| document.editor.as_ref())
+            .and_then(|document| document.editor.as_mut())
         else {
             return;
         };
@@ -5345,7 +5404,7 @@ impl App {
 
     /// The map editor's default arrangement: one right-hand tab group with the
     /// dynamic layer palette/properties, Entity List and Map Properties tabs.
-    fn map_docks_layout(&self, mut layout: DockLayout) -> DockLayout {
+    fn map_docks_layout(&self, mut layout: DockLayout, host_width: Option<i32>) -> DockLayout {
         const MAP_PANELS: [&str; 4] = [
             crate::map_edit::palette::PALETTE_PANEL_ID,
             crate::map_edit::entity_list::ENTITY_LIST_PANEL_ID,
@@ -5426,19 +5485,25 @@ impl App {
                     pinned: false,
                 });
             }
-            // Map documents give the canvas more room than record editors:
-            // a narrower Project dock while the Palette / Properties column
-            // keeps its full palette width; the bottom dock is auto-hidden
-            // separately for the map workspace.
-            layout.sizes.left = 144;
-            layout.sizes.right = crate::map_edit::palette::PALETTE_WIDTH;
+            // Map documents keep the Project tree at its current width (also a
+            // width the user set). The map panels on the right give way first
+            // when the window is narrow, leaving the tree and canvas usable.
+            let minimum_document = 520;
+            let splitters = 6;
+            let right = if let Some(width) = host_width {
+                crate::map_edit::palette::PALETTE_WIDTH
+                    .min((width - layout.sizes.left - splitters - minimum_document).max(180))
+            } else {
+                crate::map_edit::palette::PALETTE_WIDTH
+            };
+            layout.sizes.right = right;
         }
         layout
     }
 
     fn default_layout_with_map_docks(&self) -> Option<DockLayout> {
         let layout = self.default_layout.clone()?;
-        Some(self.map_docks_layout(layout))
+        Some(self.map_docks_layout(layout, None))
     }
 
     /// Applies a layout while keeping the currently open document tabs and their
@@ -5568,7 +5633,8 @@ impl App {
                 .or_else(|| self.default_layout.clone())
             {
                 let before = current.sizes;
-                let layout = self.map_docks_layout(current);
+                let host_width = ui.widget_rect(self.dock).map(|rect| rect.width);
+                let layout = self.map_docks_layout(current, host_width);
                 let applied = layout.sizes;
                 self.apply_layout_keep_documents(ui, layout);
                 self.map_workspace_sizes = Some((before, applied));
@@ -5577,44 +5643,84 @@ impl App {
         }
     }
 
+    fn bottom_dock_panel(&self, id: &str) -> Option<Handle<DockPanel>> {
+        match id {
+            crate::shell::dock::PROBLEMS_ID => Some(self.problems_panel),
+            crate::shell::dock::OUTPUT_ID => Some(self.output_panel),
+            crate::shell::dock::FIND_ID => Some(self.find_panel),
+            crate::shell::dock::GIT_ID => Some(self.git_panel),
+            _ => None,
+        }
+    }
+
     /// Auto-hides the bottom dock panels while a map workspace is active so
     /// the canvas gets the height without showing an empty Problems table.
     fn hide_map_bottom_docks(&mut self, ui: &mut Ui<Msg>) {
         let host = self.dock;
-        let mut hidden = Vec::new();
-        for (id, panel) in [
+        let panels = [
             (crate::shell::dock::PROBLEMS_ID, self.problems_panel),
             (crate::shell::dock::OUTPUT_ID, self.output_panel),
             (crate::shell::dock::FIND_ID, self.find_panel),
             (crate::shell::dock::GIT_ID, self.git_panel),
-        ] {
-            if ui[host].is_panel_closed(id) != Some(false)
-                || ui[host].is_panel_hidden(id) == Some(true)
-                || ui[host].panel_side(id) != Some(bevel::DockSide::Bottom)
-                || ui[host].is_panel_pinned(id) != Some(true)
+        ];
+        let ids: Vec<&str> = panels.iter().map(|(id, _)| *id).collect();
+        let mut order: Vec<String> = ids.iter().map(|id| (*id).to_owned()).collect();
+        if let Some(layout) = ui.dock_layout(host) {
+            let mut ranked: Vec<(u32, u32, String)> = layout
+                .panels
+                .iter()
+                .filter(|panel| ids.contains(&panel.id.as_str()))
+                .map(|panel| (panel.group, panel.order, panel.id.clone()))
+                .collect();
+            if !ranked.is_empty() {
+                ranked.sort();
+                order = ranked.into_iter().map(|(_, _, id)| id).collect();
+            }
+        }
+        let active_before = order
+            .iter()
+            .find(|id| ui[host].is_panel_active(id) == Some(true))
+            .cloned();
+        let mut hidden = Vec::new();
+        for id in order {
+            let Some(panel) = panels
+                .iter()
+                .find(|(panel_id, _)| *panel_id == id.as_str())
+                .map(|(_, panel)| *panel)
+            else {
+                continue;
+            };
+            if ui[host].is_panel_closed(&id) != Some(false)
+                || ui[host].is_panel_hidden(&id) == Some(true)
+                || ui[host].panel_side(&id) != Some(bevel::DockSide::Bottom)
+                || ui[host].is_panel_pinned(&id) != Some(true)
             {
                 continue;
             }
             if ui.set_panel_auto_hidden(panel, true) {
-                hidden.push(id.to_owned());
+                hidden.push(id);
             }
         }
+        self.map_bottom_active = active_before.filter(|id| hidden.contains(id));
         self.map_auto_hidden_panels = hidden;
     }
 
     /// Docks the bottom panels auto-hidden by the map workspace back to their
-    /// previous bottom tab group.
+    /// previous bottom tab group, in their old tab order and with the same tab
+    /// in front.
     fn restore_map_bottom_docks(&mut self, ui: &mut Ui<Msg>) {
         let hidden = std::mem::take(&mut self.map_auto_hidden_panels);
-        for id in hidden.into_iter().rev() {
-            let panel = match id.as_str() {
-                crate::shell::dock::PROBLEMS_ID => self.problems_panel,
-                crate::shell::dock::OUTPUT_ID => self.output_panel,
-                crate::shell::dock::FIND_ID => self.find_panel,
-                crate::shell::dock::GIT_ID => self.git_panel,
-                _ => continue,
+        let active = self.map_bottom_active.take();
+        for id in hidden {
+            let Some(panel) = self.bottom_dock_panel(&id) else {
+                continue;
             };
             ui.set_panel_auto_hidden(panel, false);
+        }
+        if let Some(id) = active
+            && let Some(panel) = self.bottom_dock_panel(&id)
+        {
+            ui.activate_panel(panel);
         }
     }
 
@@ -9529,7 +9635,7 @@ impl App {
                 if result == bevel::ModalResult::Ok {
                     self.apply_map_resize(ui, &doc, width, height, anchor);
                 } else {
-                    status::set_message(ui, self.status, "Resize cancelled");
+                    status::set_message(ui, self.status, "Resize canceled");
                     self.refresh_properties_dock(ui);
                 }
                 return;

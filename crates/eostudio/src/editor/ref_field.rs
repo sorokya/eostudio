@@ -1790,7 +1790,7 @@ impl App {
         None
     }
 
-    fn focus_grid_for_doc(&self, ui: &mut Ui<Msg>, doc: &DocKey, path: &FieldPath) {
+    fn focus_grid_for_doc(&mut self, ui: &mut Ui<Msg>, doc: &DocKey, path: &FieldPath) {
         let Some(grid) = self
             .documents
             .iter()
@@ -1805,13 +1805,13 @@ impl App {
         self.refresh_help_for_focused_doc(ui, doc);
     }
 
-    fn refresh_help_for_focused_doc(&self, ui: &mut Ui<Msg>, doc: &DocKey) {
+    fn refresh_help_for_focused_doc(&mut self, ui: &mut Ui<Msg>, doc: &DocKey) {
         let focused = ui.focused();
         let Some(editor) = self
             .documents
-            .iter()
+            .iter_mut()
             .find(|document| &document.key == doc)
-            .and_then(|document| document.editor.as_ref())
+            .and_then(|document| document.editor.as_mut())
         else {
             return;
         };
@@ -2356,7 +2356,7 @@ impl App {
         }
     }
 
-    fn focus_ref_field(&self, ui: &mut Ui<Msg>, doc: &DocKey, path: &FieldPath) {
+    fn focus_ref_field(&mut self, ui: &mut Ui<Msg>, doc: &DocKey, path: &FieldPath) {
         let Some(field) = self
             .documents
             .iter()

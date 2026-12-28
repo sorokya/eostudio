@@ -141,9 +141,25 @@ fn check_dialog(h: &mut Harness<App>, label: &str, form: FormId) {
             ));
         }
     }
+    let full_bleed_content = children.iter().any(|(_, rect)| {
+        rect.bottom() >= client.height - 1
+            && rect.width >= client.width - 2
+            && rect.height >= client.height / 2
+    });
+    if !full_bleed_content
+        && let Some((lowest_name, lowest)) = children.iter().max_by_key(|(_, rect)| rect.bottom())
+    {
+        let gap = client.height - lowest.bottom();
+        if !(8..=16).contains(&gap) {
+            bad.push(format!(
+                "lowest control {lowest_name:?} {lowest:?} has {gap} px below it, expected 8..=16 (client {}x{})",
+                client.width, client.height
+            ));
+        }
+    }
     if !bad.is_empty() {
         let message = format!(
-            "{label}: dialog children outside the client area:\n  {}",
+            "{label}: dialog children outside the client area or badly margined:\n  {}",
             bad.join("\n  ")
         );
         eprintln!("{message}");
@@ -814,6 +830,34 @@ fn exercise_project_dialogs(label: &str, font: Option<bevel::Font>) -> bool {
     settle(&mut h);
     assert!(h.app().coord_picker.is_none());
 
+    // Preview Outfit dialog beside the item preview.
+    h.send(Msg::Preview(crate::msg::PreviewMsg::ItemOutfitOpen {
+        doc: item_doc.clone(),
+    }));
+    settle(&mut h);
+    let form = h
+        .app()
+        .outfit_dialog
+        .as_ref()
+        .map(|dialog| dialog.form)
+        .expect("Preview Outfit dialog opens");
+    check_dialog(&mut h, "Preview Outfit", form);
+    check_and_escape(&mut h, "Preview Outfit");
+    assert!(h.app().outfit_dialog.is_none());
+
+    // Compare With record picker for the open record.
+    h.send(Msg::Compare(crate::msg::CompareMsg::PickFromActive));
+    settle(&mut h);
+    let form = h
+        .app()
+        .compare_pick
+        .as_ref()
+        .map(|picker| picker.form)
+        .expect("Compare With dialog opens");
+    check_dialog(&mut h, "Compare With", form);
+    check_and_escape(&mut h, "Compare With");
+    assert!(h.app().compare_pick.is_none());
+
     // Smart graphic picker from an item's graphic field.
     let graphic_item = m47_v1_sorted_keys(&project, "items")
         .into_iter()
@@ -1169,8 +1213,8 @@ fn exercise_project_dialogs(label: &str, font: Option<bevel::Font>) -> bool {
                 Msg::Help(HelpMsg::MessageBoxClosed)
             });
         settle(&mut h);
-        check_dialog(&mut h, "Colour dialog", form);
-        check_and_escape(&mut h, "Colour dialog");
+        check_dialog(&mut h, "Color dialog", form);
+        check_and_escape(&mut h, "Color dialog");
 
         let dialog = crate::dialogs::changed_on_disk::show_changed_on_disk_dialog(
             h.ui(),

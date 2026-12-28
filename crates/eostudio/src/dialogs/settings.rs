@@ -54,7 +54,7 @@ pub fn show_settings_dialog(
     settings: &Settings,
 ) -> SettingsDialog {
     let width = 640;
-    let height = 610;
+    let height = 587;
     let mut form = ui
         .form()
         .caption("Options")
@@ -129,6 +129,7 @@ pub fn show_settings_dialog(
     );
 
     let recent_group = form.add(GroupBox::new("Recent Projects").bounds(12, 178, width - 24, 174));
+    let recent_button_x = width - 24 - 12 - 96;
     let recent_list = form.add_to(
         recent_group,
         ListView::new()
@@ -136,14 +137,14 @@ pub fn show_settings_dialog(
             .accessible_name("Recent Projects")
             .row_select(true)
             .show_header(false)
-            .column(Column::new("Project").width(492))
+            .column(Column::new("Project").width(recent_button_x - 8 - 12))
             .items(recent_items(&settings.recent_projects))
-            .bounds(12, 24, 500, 116),
+            .bounds(12, 24, recent_button_x - 8 - 12, 116),
     );
     form.add_to(
         recent_group,
         Button::new("&Clear Recent")
-            .bounds(520, 24, 96, 23)
+            .bounds(recent_button_x, 24, 96, 23)
             .on_click(Msg::Work(WorkMsg::SettingsClearRecent)),
     );
     form.add_to(
@@ -205,13 +206,13 @@ pub fn show_settings_dialog(
         Button::new("&OK")
             .default(true)
             .modal_result(bevel::ModalResult::Ok)
-            .bounds(width - 12 - 75 - 8 - 78, height - 53, 75, 23),
+            .bounds(width - 12 - 75 - 8 - 78, height - 35, 75, 23),
     );
     form.add(
         Button::new("Cancel")
             .cancel(true)
             .modal_result(bevel::ModalResult::Cancel)
-            .bounds(width - 12 - 78, height - 53, 78, 23),
+            .bounds(width - 12 - 78, height - 35, 78, 23),
     );
     form.ui()[projects_edit].select(0, 0);
     form.ui()[import_edit].select(0, 0);

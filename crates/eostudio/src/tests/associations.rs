@@ -174,7 +174,7 @@ fn choose_association_npc(
             best = Some((score, key, behavior, spawns));
         }
     }
-    let (_, key, behavior, spawns) = best.expect("the test data has a spawn or behaviour NPC");
+    let (_, key, behavior, spawns) = best.expect("the test data has a spawn or behavior NPC");
     (key, behavior, spawns)
 }
 
@@ -207,20 +207,20 @@ fn m5_d_reference_groups_and_links() {
         !spawn_rows.is_empty(),
         "the chosen reference NPC has map spawns: {npc_key}"
     );
-    let (behavior_table, behavior_key) = behavior_target.clone().expect("behaviour target");
+    let (behavior_table, behavior_key) = behavior_target.clone().expect("behavior target");
     let npc_schema = initial.schema("npcs").expect("npcs schema");
     let npc_record = initial.tables["npcs"].get(&npc_key).expect("NPC record");
     let behavior_field = npc_schema
         .fields
         .iter()
         .find(|field| field.role(&Role::BehaviorId))
-        .expect("behaviour field");
+        .expect("behavior field");
     let behavior_group_caption = behavior_field
         .presentation_for(npc_record)
         .label
         .filter(|label| !label.is_empty())
         .or_else(|| behavior_field.hints.label.clone())
-        .unwrap_or_else(|| "Behaviour".to_owned());
+        .unwrap_or_else(|| "Behavior".to_owned());
     let behavior_target_name = test_display_name(&initial, &behavior_table, &behavior_key);
 
     // A real NPC with a spawn stack/amount above one exercises the count suffix.
@@ -289,11 +289,11 @@ fn m5_d_reference_groups_and_links() {
         !npc_groups
             .iter()
             .any(|caption| caption.starts_with(&format!("{behavior_group_caption} ("))),
-        "outgoing behaviour ref is not listed: {npc_groups:?}"
+        "outgoing behavior ref is not listed: {npc_groups:?}"
     );
     assert!(
         !npc_captions.contains(&behavior_target_name) || spawn_rows.contains(&behavior_target_name),
-        "outgoing behaviour target is not repeated in references"
+        "outgoing behavior target is not repeated in references"
     );
     assert_eq!(
         npc_captions, spawn_rows,
@@ -348,7 +348,7 @@ fn m5_d_reference_groups_and_links() {
         .find(|document| document.key == map_doc)
         .and_then(|document| document.map.as_ref())
         .expect("clicking a spawn row opens the map");
-    assert_eq!(opened_map.center, tile, "map opens centred on the tile");
+    assert_eq!(opened_map.center, tile, "map opens centered on the tile");
     assert_eq!(opened_map.highlight, Some(tile), "spawn tile highlighted");
 
     // A real item fallback group: "Used by" keeps the readable source captions.
@@ -1393,4 +1393,145 @@ fn m5_f_refreshed_references_layout_matches_fresh_editor_and_count_shrinks() {
         refreshed.max_scroll, fresh.max_scroll,
         "refreshed scroll content height matches a freshly opened editor"
     );
+}
+
+#[test]
+fn r5_reference_heading_and_attach_button_do_not_overlap_narrow() {
+    let Some((mut h, _temp, _hooks, project)) = open_review_project("r5-refs-narrow", 1024, 768)
+    else {
+        eprintln!(
+            "skipping r5_reference_heading_and_attach_button_do_not_overlap_narrow: test data is missing"
+        );
+        return;
+    };
+    let filler_key = m47_v1_sorted_keys(&project, "items")
+        .into_iter()
+        .next()
+        .expect("an item");
+    let check = |h: &mut Harness<App>, doc: &DocKey, label: &str| -> bool {
+        let Some(editor) = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| &document.key == doc)
+            .and_then(|document| document.editor.as_ref())
+        else {
+            return false;
+        };
+        let Some(button) = editor.references.attach_button else {
+            return false;
+        };
+        let heading = editor.references.heading;
+        let Some(heading_rect) = h.widget_rect(heading) else {
+            return false;
+        };
+        let Some(button_rect) = h.widget_rect(button) else {
+            return false;
+        };
+        assert!(
+            heading_rect.right() <= button_rect.x,
+            "{label}: heading {heading_rect:?} must not overlap Attach button {button_rect:?}"
+        );
+        let heading_caption = h.ui()[heading].caption().to_owned();
+        assert!(
+            h.ui().text_size(&heading_caption, false).width <= heading_rect.width,
+            "{label}: heading caption {heading_caption:?} fits its {heading_rect:?}"
+        );
+        let button_caption = h.ui()[button].caption().to_owned();
+        assert!(
+            h.ui().text_size(&button_caption, false).width <= button_rect.width,
+            "{label}: button caption {button_caption:?} fits its {button_rect:?}"
+        );
+        true
+    };
+    let mut checked = 0;
+    for table in ["inns", "shops", "skill_masters"] {
+        let key = m47_v1_sorted_keys(&project, table)
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| panic!("a {table} record"));
+        // Normal width at 1024x768.
+        h.send(Msg::Document(DocumentMsg::CloseAll));
+        let _ = h.render();
+        let doc = m47_v1_open_record(&mut h, table, &key);
+        w2_settle_thumbs(&mut h);
+        let _ = h.render();
+        let _ = h.render();
+        if check(&mut h, &doc, &format!("{table} at 1024")) {
+            checked += 1;
+        }
+        // Narrow split group: the record sits in the left half.
+        let filler = m47_v1_open_record(&mut h, "items", &filler_key);
+        let _ = h.render();
+        let _ = h.render();
+        h.send(Msg::Menu(MenuMsg::SplitEditor));
+        let _ = h.render();
+        let _ = h.render();
+        let dock = h.app().dock;
+        assert!(h.ui()[dock].is_document_area_split());
+        assert!(
+            check(&mut h, &doc, &format!("{table} in a split view")),
+            "{table}: references panel visible in split view"
+        );
+        h.send(Msg::Menu(MenuMsg::CloseSplit));
+        let _ = h.render();
+        let _ = (filler, doc);
+        checked += 1;
+    }
+    assert_eq!(
+        checked, 6,
+        "inns, shops and skill masters checked normally and split"
+    );
+}
+
+#[test]
+fn r5_short_record_box_references_use_the_free_width() {
+    let Some((mut h, _temp, _hooks, project)) =
+        open_review_project("r5-short-record-refs", 1024, 768)
+    else {
+        eprintln!(
+            "skipping r5_short_record_box_references_use_the_free_width: test data is missing"
+        );
+        return;
+    };
+    let key = m47_v1_sorted_keys(&project, "classes")
+        .into_iter()
+        .find(|key| {
+            crate::editor::associations::reference_groups(
+                &project,
+                &h.app().open.as_ref().expect("open").refs,
+                "classes",
+                key,
+            )
+            .iter()
+            .any(|group| !group.rows.is_empty())
+        })
+        .expect("a class with references");
+    let doc = m47_v1_open_record(&mut h, "classes", &key);
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+    let _ = h.render();
+    let editor = w2_editor(&h, &doc);
+    let group_rect = h
+        .widget_rect(editor.record_group())
+        .expect("class Record group");
+    let refs_rect = h
+        .widget_rect(editor.references.panel)
+        .expect("class references panel");
+    assert!(
+        refs_rect.width >= 300,
+        "Referenced by grows into the free Record width: {refs_rect:?} in {group_rect:?}"
+    );
+    for (link, full) in editor
+        .references
+        .links
+        .iter()
+        .zip(&editor.references.captions)
+    {
+        assert_eq!(
+            h.ui()[*link].caption(),
+            full.as_str(),
+            "each reference row shows its full caption instead of an ellipsis"
+        );
+    }
 }

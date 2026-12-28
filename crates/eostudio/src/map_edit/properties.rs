@@ -1545,7 +1545,7 @@ pub fn show_resize_confirm_dialog(
     }
     let undo_y = cursor + 4;
     let buttons_y = undo_y + 16 + 16;
-    let height_px = buttons_y + 23 + 32;
+    let height_px = buttons_y + 23 + 12;
     let doc_key = doc.clone();
     let mut form = ui
         .form()

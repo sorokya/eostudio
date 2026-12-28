@@ -17,7 +17,9 @@ use eostudio_core::edit::{FieldPath, RecordRef};
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
 use eostudio_core::validate::{
-    self, LINKABLE_NUMBERS, Location, MISSING_GRAPHICS_LIBRARY, Problem, Severity,
+    self, CHEST_OFF_MAP, COORD_OFF_MAP, LINKABLE_NUMBERS, Location, MISSING_GRAPHICS_LIBRARY,
+    Problem, SIGN_OFF_MAP, SPAWN_OFF_MAP, Severity, TILE_OFF_MAP, WARP_OFF_MAP,
+    WARP_TARGET_OFF_MAP,
 };
 
 use crate::app::App;
@@ -474,7 +476,24 @@ fn problem_group_key(project: Option<&Project>, problem: &Problem) -> String {
         Location::GfxLibrary { file } => format!("gfxlib:{file}"),
     };
     let message = crate::display::problem_message(project, problem);
-    format!("{}|{}|{message}", problem.code, identity)
+    // Off-map findings on a map repeat the same sentence per coordinate; group
+    // them per map and code so one map is one row with its places in the menu.
+    let map_off_miss = matches!(&problem.location, Location::Map { .. })
+        && matches!(
+            problem.code,
+            CHEST_OFF_MAP
+                | SPAWN_OFF_MAP
+                | SIGN_OFF_MAP
+                | WARP_OFF_MAP
+                | TILE_OFF_MAP
+                | WARP_TARGET_OFF_MAP
+                | COORD_OFF_MAP
+        );
+    if map_off_miss {
+        format!("{}|{identity}", problem.code)
+    } else {
+        format!("{}|{identity}|{message}", problem.code)
+    }
 }
 
 /// Splits a problem file location `path:line` into the path and optional line.
@@ -779,6 +798,9 @@ impl App {
                 self.refresh_problems_view(ui);
             }
             ProblemsMsg::SelectionChanged => {
+                if let Some(row) = ui[self.problem_state.list].selection() {
+                    self.show_problem_status(ui, row);
+                }
                 self.refresh_problem_buttons(ui);
             }
             ProblemsMsg::PlacesForSelected => {
@@ -799,6 +821,7 @@ impl App {
             ProblemsMsg::Activate(row) => self.activate_problem_row(ui, row),
             ProblemsMsg::Preview(row) => {
                 self.activate_problem_row_mode(ui, row, true);
+                self.show_problem_status(ui, row);
                 // Previewing from a single click keeps keyboard focus in the Problems list.
                 ui.focus(self.problem_state.list);
             }
@@ -1090,6 +1113,20 @@ impl App {
         )));
         self.problem_state.view = view;
         self.refresh_problem_buttons(ui);
+    }
+
+    /// Shows the selected problem row's whole text in the status bar so a
+    /// message cut off by a narrow dock keeps its full wording one click away.
+    fn show_problem_status(&self, ui: &mut Ui<Msg>, row: usize) {
+        let Some(entry) = self.problem_state.view.get(row) else {
+            return;
+        };
+        let text = if entry.location.trim().is_empty() {
+            entry.message.clone()
+        } else {
+            format!("{} \u{2014} {}", entry.location, entry.message)
+        };
+        status::set_message(ui, self.status, text);
     }
 
     fn refresh_problem_buttons(&mut self, ui: &mut Ui<Msg>) {

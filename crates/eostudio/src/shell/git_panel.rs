@@ -1076,7 +1076,7 @@ pub(crate) fn project_opened(app: &mut App, ui: &mut Ui<Msg>, path: &Path) {
             }
             // Give the Git panel room for the grouped list when the user has no
             // saved layout yet.
-            let git_height = crate::shell::dock::bottom_panel_height(ui, app.dock, 30, 210, 280);
+            let git_height = crate::shell::dock::bottom_panel_height(ui, app.dock, 30, 230, 280);
             if layout.is_none()
                 && let Some(mut layout) = ui.dock_layout(app.dock)
                 && layout.sizes.bottom < git_height
@@ -2137,7 +2137,7 @@ fn show_abort_confirmation(app: &mut App, ui: &mut Ui<Msg>) {
         .map(|entry| display_name(app, &entry.path))
         .collect();
     let mut detail = String::from(
-        "The merge will be cancelled. Changes brought in from the other branch and any conflict resolutions will be lost:",
+        "The merge will be canceled. Changes brought in from the other branch and any conflict resolutions will be lost:",
     );
     for name in names.iter().take(8) {
         detail.push_str("\n  \u{2022} ");
@@ -2275,7 +2275,7 @@ fn show_git_confirm(
     let heading_y = 14;
     let detail_y = 40;
     let buttons_y = detail_y + detail_height + 14;
-    let height = buttons_y + 23 + 26;
+    let height = buttons_y + 23 + 12;
     let default_index = if purpose == GitConfirmPurpose::ConfirmAction {
         buttons.len().saturating_sub(1)
     } else {
@@ -2713,13 +2713,13 @@ pub(crate) fn show_branch_dialog(app: &mut App, ui: &mut Ui<Msg>, kind: GitBranc
                     .default(true)
                     .modal_result(ModalResult::Ok)
                     .enabled(!others.is_empty())
-                    .bounds(width - 12 - 75 - 8 - 78, height - 30 - 23, 75, 23),
+                    .bounds(width - 12 - 75 - 8 - 78, height - 35, 75, 23),
             );
             form.add(
                 Button::new("Cancel")
                     .cancel(true)
                     .modal_result(ModalResult::Cancel)
-                    .bounds(width - 12 - 78, height - 30 - 23, 78, 23),
+                    .bounds(width - 12 - 78, height - 35, 78, 23),
             );
             form.ui().focus(combo);
             app.git.dialog = Some(BranchDialog {
@@ -2779,13 +2779,13 @@ pub(crate) fn show_branch_dialog(app: &mut App, ui: &mut Ui<Msg>, kind: GitBranc
                     .default(true)
                     .modal_result(ModalResult::Ok)
                     .enabled(false)
-                    .bounds(width - 12 - 75 - 8 - 78, height - 30 - 23, 75, 23),
+                    .bounds(width - 12 - 75 - 8 - 78, height - 35, 75, 23),
             );
             form.add(
                 Button::new("Cancel")
                     .cancel(true)
                     .modal_result(ModalResult::Cancel)
-                    .bounds(width - 12 - 78, height - 30 - 23, 78, 23),
+                    .bounds(width - 12 - 78, height - 35, 78, 23),
             );
             form.ui().focus(edit);
             app.git.dialog = Some(BranchDialog {

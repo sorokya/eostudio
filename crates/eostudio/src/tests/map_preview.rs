@@ -943,7 +943,7 @@ fn m7_b2_context_menu_copies_each_layer_and_follows_warp() {
     assert_eq!(
         base_state.center,
         (4, 5),
-        "Follow warp centres the destination map on the warp target"
+        "Follow warp centers the destination map on the warp target"
     );
 }
 
@@ -1117,7 +1117,7 @@ fn fb5_maps_blank_ground_hover_preview_draws_background_tile_and_cursor() {
         .count();
     assert_eq!(
         blank_tiles, 9,
-        "a background-coloured tile is drawn over every brush cell"
+        "a background-colored tile is drawn over every brush cell"
     );
     let cursors = scene
         .sprites
@@ -1129,10 +1129,10 @@ fn fb5_maps_blank_ground_hover_preview_draws_background_tile_and_cursor() {
         .count();
     assert_eq!(cursors, 1, "the usual EO tile cursor is still drawn");
     let image = eostudio_render::rasterise(&scene, &source, 420, 320, camera);
-    let pixel = image.pixel(210, 160).expect("centre pixel");
+    let pixel = image.pixel(210, 160).expect("center pixel");
     assert_eq!(
         pixel[..3],
         eostudio_render::CLIENT_CLEAR,
-        "the hovered blank ground cell shows the background colour"
+        "the hovered blank ground cell shows the background color"
     );
 }

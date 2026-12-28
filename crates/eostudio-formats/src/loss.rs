@@ -41,7 +41,12 @@ impl LossAction {
 
 impl fmt::Display for LossAction {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
+        f.write_str(match self {
+            Self::Dropped => "dropped",
+            Self::Approximated => "approximated",
+            Self::Normalised => "normalized",
+            Self::Defaulted => "defaulted",
+        })
     }
 }
 
@@ -241,7 +246,7 @@ impl LossReport {
             self.mode, self.source, self.target
         ));
         out.push_str(&format!(
-            "summary: {} issue(s): {} dropped, {} approximated, {} normalised, {} defaulted\n",
+            "summary: {} issue(s): {} dropped, {} approximated, {} normalized, {} defaulted\n",
             self.summary.total,
             self.summary.dropped,
             self.summary.approximated,
@@ -339,9 +344,12 @@ mod tests {
         assert_eq!(report.result, "loss");
         let json = report.to_json();
         assert!(json.contains("\"issues\""));
-        assert!(json.contains("\"action\": \"normalised\""));
+        assert!(json.contains(&format!(
+            "\"action\": \"{}\"",
+            LossAction::Normalised.as_str()
+        )));
         let text = report.to_text();
-        assert!(text.contains("[normalised] drop-rate-normalised"));
+        assert!(text.contains("[normalized] drop-rate-normalised"));
         assert!(text.contains("(5000/64000 -> 0/64000)"));
     }
 }

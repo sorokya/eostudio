@@ -1283,7 +1283,7 @@ fn synthetic_hat_black_pixels_cut_through_hair_and_key_pixels_leave_it() {
         assert_eq!(
             at(36, 14),
             hair,
-            "{direction:?}: key-coloured hat pixel leaves hair underneath"
+            "{direction:?}: key-colored hat pixel leaves hair underneath"
         );
         assert_eq!(at(34, 14), hat_art, "{direction:?}: opaque hat pixel shows");
     }
@@ -1853,7 +1853,7 @@ fn real_data_npc_and_character_contact_sheets() {
         }
     }
     let (hat_equipment, black_over_hair, key_over_hair, hair_color) =
-        real_found.expect("a shipped hat with black and key-coloured pixels over hair");
+        real_found.expect("a shipped hat with black and key-colored pixels over hair");
     for direction in [Direction::Down, Direction::Right] {
         let sprites = character_sprites(
             appearance,
@@ -1888,7 +1888,7 @@ fn real_data_npc_and_character_contact_sheets() {
         assert_eq!(
             sample(key_over_hair),
             hair_color,
-            "{direction:?}: real hat key colour leaves hair underneath"
+            "{direction:?}: real hat key color leaves hair underneath"
         );
     }
 }

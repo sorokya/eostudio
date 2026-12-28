@@ -535,6 +535,23 @@ fn git_history_and_semantic_diff_documents() {
         );
     }
     let _ = h.render();
+    let diff_detail = h
+        .widgets::<Label>()
+        .into_iter()
+        .filter_map(|label| {
+            let rect = h.widget_rect(label)?;
+            (rect.width > 0 && rect.height > 0).then(|| h.ui()[label].caption().to_owned())
+        })
+        .find(|text| text.contains("field") && text.contains("changed"))
+        .expect("record diff subtitle label");
+    assert!(
+        !diff_detail.contains("wooden_sword"),
+        "the record diff subtitle leaves out the raw key: {diff_detail:?}"
+    );
+    assert!(
+        diff_detail.starts_with("Items") && diff_detail.contains("Modified"),
+        "the record diff subtitle names the table and status: {diff_detail:?}"
+    );
     save_app_screenshot(&mut h, "m10-b-record-diff.png");
 
     // Map diff document with before/after toggle and highlighted changes.
@@ -1531,6 +1548,37 @@ fn start_app_sized(
     h.ui().set_form_size(main_form, width as i32, height as i32);
     wait_project(&mut h, project_dir);
     (hooks, h)
+}
+
+#[test]
+fn r5_git_panel_shows_several_rows_at_1024() {
+    let temp = TempDir::new("r5-git-rows");
+    let config = temp.path.join("config");
+    let repo = temp.path.join("repo");
+    init_repo(&repo);
+    let mut project = seed_project(&repo);
+    git_commit_all(&repo, "base project");
+    edit_working_tree(&mut project);
+    save_project(&mut project, &repo);
+    let (_hooks, mut h) = start_app_sized(&repo, &config, 1024, 768);
+    wait_git_idle(&mut h);
+    let panel = h.app().git_panel;
+    h.ui().activate_panel(panel);
+    let _ = h.render();
+    let list = h.app().git.widgets.list;
+    let rect = h.widget_rect(list).expect("Git list visible at 1024");
+    let row_h = h.ui()[list].fixed_row_height().unwrap_or(18);
+    let header = h.ui().theme_metrics().header_height;
+    let visible = ((rect.height - header).max(0)) / row_h.max(1);
+    assert!(
+        visible >= 4,
+        "Git panel shows several rows at 1024: {visible} rows in {rect:?} (row height {row_h})"
+    );
+    assert!(
+        h.app().git.rows.len() >= 4,
+        "fixture has several changed paths: {:?}",
+        h.app().git.rows.len()
+    );
 }
 
 #[test]

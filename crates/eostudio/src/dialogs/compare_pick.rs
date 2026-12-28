@@ -100,14 +100,14 @@ pub(crate) fn show(
     let ok = form.add(
         Button::new("&Compare")
             .default(true)
-            .bounds(width - 14 - 88 - 8 - 78, height - 47, 88, 23)
+            .bounds(width - 14 - 88 - 8 - 78, height - 35, 88, 23)
             .on_click(Msg::Compare(CompareMsg::PickerAccept)),
     );
     form.add(
         Button::new("Cancel")
             .cancel(true)
             .modal_result(ModalResult::Cancel)
-            .bounds(width - 14 - 78, height - 47, 78, 23),
+            .bounds(width - 14 - 78, height - 35, 78, 23),
     );
     let form_id = form.id();
     let mut picker = ComparePicker {

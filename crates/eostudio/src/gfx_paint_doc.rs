@@ -29,7 +29,9 @@ use eostudio_core::project::{NativeFs, Project};
 use eostudio_egf::bitmap::Rgba8Image;
 use eostudio_egf::png::encode_png;
 use eostudio_render::gpu::SceneViewport;
-use eostudio_render::{BitmapRef, BitmapSource, Camera, CharacterAction, Direction, NpcAction};
+use eostudio_render::{
+    BitmapRef, BitmapSource, Camera, CharacterAction, Direction, NpcAction, Scene, Sprite,
+};
 
 use crate::app::App;
 use crate::bitmap_source::AppBitmapSource;
@@ -1659,17 +1661,98 @@ fn refresh_preview_with_project(
         .unwrap_or_default()
     };
     let (view_w, view_h) = doc.preview_size;
-    let scale = (f64::from(view_w) / 220.0)
-        .min(f64::from(view_h) / 200.0)
-        .clamp(0.25, 4.0);
-    let zoom_percent = ((scale * 100.0).round() as u16).clamp(25, 400);
-    let applied = f64::from(zoom_percent) / 100.0;
-    let camera = Camera::at(
-        -(f64::from(view_w) - 220.0 * applied) / (2.0 * applied),
-        -(f64::from(view_h) - 200.0 * applied) / (2.0 * applied),
-        zoom_percent,
-    );
+    let camera = paint_preview_camera(&scene, doc, kind, project, source, view_w, view_h);
     ui[doc.preview].renderer_mut().set_scene(scene, camera);
+}
+
+/// Bounds of what a Paint preview must show: the frame's drawn sprites and
+/// the centre ground tile for an isometric stage.
+pub(crate) fn paint_preview_bounds(
+    scene: &Scene,
+    doc: &GfxPaintDocument,
+    kind: GfxDocKind,
+    project: &Project,
+    source: &AppBitmapSource,
+) -> Option<crate::editor::preview::SpriteBounds> {
+    let stage_scene = matches!(
+        kind,
+        GfxDocKind::Npc
+            | GfxDocKind::Paperdoll(_)
+            | GfxDocKind::Bodies
+            | GfxDocKind::Effect
+            | GfxDocKind::MapItem
+    ) || eostudio_core::gfx_usage::is_map_library(project, &doc.file);
+    let sprites: Vec<Sprite> = if stage_scene {
+        scene
+            .sprites
+            .iter()
+            .filter(|sprite| Some(sprite.src) != doc.iso_ground)
+            .cloned()
+            .collect()
+    } else {
+        scene.sprites.clone()
+    };
+    let mut bounds = crate::editor::preview::sprite_bounds(&sprites, source);
+    if stage_scene {
+        let anchor = crate::iso_stage::stage_anchor(220, 200);
+        let tile = crate::editor::preview::SpriteBounds {
+            min_x: f64::from(anchor.0),
+            min_y: f64::from(anchor.1),
+            max_x: f64::from(anchor.0 + 64),
+            max_y: f64::from(anchor.1 + 32),
+        };
+        bounds = Some(match bounds {
+            Some(bounds) => crate::editor::preview::SpriteBounds {
+                min_x: bounds.min_x.min(tile.min_x),
+                min_y: bounds.min_y.min(tile.min_y),
+                max_x: bounds.max_x.max(tile.max_x),
+                max_y: bounds.max_y.max(tile.max_y),
+            },
+            None => tile,
+        });
+    }
+    bounds
+}
+
+/// Chooses the largest whole-number zoom (100%, 200%, 300% ...) at which the
+/// frame and tile fit the preview viewport, centred on them.
+pub(crate) fn paint_preview_camera(
+    scene: &Scene,
+    doc: &GfxPaintDocument,
+    kind: GfxDocKind,
+    project: &Project,
+    source: &AppBitmapSource,
+    view_w: i32,
+    view_h: i32,
+) -> Camera {
+    let view_w = view_w.max(1);
+    let view_h = view_h.max(1);
+    let Some(bounds) = paint_preview_bounds(scene, doc, kind, project, source) else {
+        let scale = (f64::from(view_w) / 220.0)
+            .min(f64::from(view_h) / 200.0)
+            .clamp(0.25, 4.0);
+        let zoom_percent = ((scale * 100.0).round() as u16).clamp(25, 400);
+        let applied = f64::from(zoom_percent) / 100.0;
+        return Camera::at(
+            -(f64::from(view_w) - 220.0 * applied) / (2.0 * applied),
+            -(f64::from(view_h) - 200.0 * applied) / (2.0 * applied),
+            zoom_percent,
+        );
+    };
+    let factor = ((f64::from(view_w) / bounds.width().max(1.0))
+        .min(f64::from(view_h) / bounds.height().max(1.0))
+        + 1e-6)
+        .floor()
+        .clamp(1.0, 8.0);
+    let zoom_percent = (factor * 100.0) as u16;
+    let scale = f64::from(zoom_percent) / 100.0;
+    let centre_x = (bounds.min_x + bounds.max_x) / 2.0;
+    let centre_y = (bounds.min_y + bounds.max_y) / 2.0;
+    Camera::at(
+        centre_x - f64::from(view_w) / (2.0 * scale),
+        centre_y - f64::from(view_h) / (2.0 * scale),
+        zoom_percent,
+    )
 }
 
 /// Refreshes only the in-game preview panel of a Paint document, so outfit
@@ -2697,7 +2780,7 @@ pub fn build_gfx_paint_document(
     let current_swatch = ui.add(
         tool_strip,
         Canvas::new()
-            .accessible_name("Current Colour")
+            .accessible_name("Current Color")
             .bounds(12, 154, 36, 36),
     );
 
@@ -2842,7 +2925,7 @@ pub fn build_gfx_paint_document(
     }
     let colour_label = ui.add(
         side_panel,
-        Label::new("Colours")
+        Label::new("Colors")
             .show_accel_char(false)
             .bounds(8, 272, 212, 14),
     );
@@ -2852,7 +2935,7 @@ pub fn build_gfx_paint_document(
         side_panel,
         Canvas::new()
             .focusable(true)
-            .accessible_name("Colour Palette")
+            .accessible_name("Color Palette")
             .bounds(8, 286, 212, 54)
             .on_mouse(move |event| match event.kind {
                 MouseKind::Down(MouseButton::Left) => Some(Msg::Paint(PaintMsg::PaletteMouse {
@@ -2898,7 +2981,7 @@ pub fn build_gfx_paint_document(
         Edit::new("#ff0000")
             .max_length(7)
             .placeholder("#rrggbb")
-            .accessible_name("Hex Colour")
+            .accessible_name("Hex Color")
             .bounds(34, 344, 70, 21)
             .on_change({
                 let doc = doc_key.clone();
@@ -2912,9 +2995,9 @@ pub fn build_gfx_paint_document(
     );
     let more_button = ui.add(
         side_panel,
-        Button::new("More Colours\u{2026}")
-            .accessible_name("More Colours")
-            .hint("Choose any colour")
+        Button::new("More Colors\u{2026}")
+            .accessible_name("More Colors")
+            .hint("Choose any color")
             .bounds(108, 344, 112, 22)
             .on_click(Msg::Paint(PaintMsg::MoreColours {
                 doc: doc_key.clone(),
@@ -3209,13 +3292,13 @@ impl App {
             Button::new("OK")
                 .default(true)
                 .modal_result(ModalResult::Ok)
-                .bounds(width - 12 - 78 - 8 - 78, height - 36, 78, 23),
+                .bounds(width - 12 - 78 - 8 - 78, height - 35, 78, 23),
         );
         form.add(
             Button::new("Cancel")
                 .cancel(true)
                 .modal_result(ModalResult::Cancel)
-                .bounds(width - 12 - 78, height - 36, 78, 23),
+                .bounds(width - 12 - 78, height - 35, 78, 23),
         );
         let form_id = form.id();
         form.ui().focus(edit);
@@ -3290,7 +3373,7 @@ impl App {
                 status::set_message(
                     ui,
                     self.status,
-                    format!("Colour #{:02x}{:02x}{:02x}", color[0], color[1], color[2]),
+                    format!("Color #{:02x}{:02x}{:02x}", color[0], color[1], color[2]),
                 );
             }
             PaintMsg::PaletteMouse { doc, event } => {
@@ -3317,7 +3400,7 @@ impl App {
                     status::set_message(
                         ui,
                         self.status,
-                        format!("Colour #{:02x}{:02x}{:02x}", color[0], color[1], color[2]),
+                        format!("Color #{:02x}{:02x}{:02x}", color[0], color[1], color[2]),
                     );
                 }
             }
@@ -3893,7 +3976,7 @@ impl App {
                     }
                 }
                 if restored {
-                    status::set_message(ui, self.status, "Cancelled");
+                    status::set_message(ui, self.status, "Canceled");
                 } else if cleared {
                     status::set_message(ui, self.status, "Selection cleared");
                 }

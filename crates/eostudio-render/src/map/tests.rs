@@ -600,7 +600,7 @@ fn real_map_explicit_ground_zero_renders_background() {
     );
     let image = rasterise(&scene, &source, 620, 300, Camera::identity());
     assert_eq!(
-        image.pixel(310, 150).expect("centre pixel")[..3],
+        image.pixel(310, 150).expect("center pixel")[..3],
         crate::CLIENT_CLEAR,
         "real map {map_key} explicit ground 0 at {tile:?} renders background"
     );
@@ -675,7 +675,7 @@ fn layer_toggles_editor_overlays_and_object_spec_hiding() {
             (EditorOverlayKind::Sign.marker_id(), centered((1, 1))),
             (EditorOverlayKind::Warp.marker_id(), centered((2, 1))),
         ],
-        "only warp/sign synthetic markers remain; they centre on their tiles"
+        "only warp/sign synthetic markers remain; they center on their tiles"
     );
     assert!(scene.lines.is_empty(), "no marker connector lines");
     let last_client = scene
@@ -746,7 +746,7 @@ fn stack_offsets_fan_entries_tightly_around_the_tile_centre() {
                 "count {count} offset too far: {offset:?}"
             );
             if count > 1 {
-                assert_ne!(offset, (0, 0), "count {count} fans off the tile centre");
+                assert_ne!(offset, (0, 0), "count {count} fans off the tile center");
             }
         }
     }
@@ -1526,6 +1526,6 @@ fn custom_schema_graphic_layer_renders_with_offsets_and_animation() {
     assert_eq!(loaded.graphic_layers["extra"].rows[0].tiles[0].graphic, 1);
     assert!(text.contains("custom_tag = 42"), "{text}");
     assert!(text.contains("[layers.extra]"), "{text}");
-    let reparsed = MapDocument::from_toml(&schema, &loaded.to_toml(&schema)).expect("re-serialise");
+    let reparsed = MapDocument::from_toml(&schema, &loaded.to_toml(&schema)).expect("re-serialize");
     assert_eq!(reparsed, loaded);
 }

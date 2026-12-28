@@ -2227,7 +2227,7 @@ fn open_reference_list(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         Button::new("Close")
             .cancel(true)
             .modal_result(ModalResult::Cancel)
-            .bounds(width - 12 - 78, height - 30 - 23, 78, 23),
+            .bounds(width - 12 - 78, height - 35, 78, 23),
     );
     let _ = close;
     ui.focus(list);
@@ -2333,13 +2333,13 @@ fn open_rename_dialog(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         Button::new("&OK")
             .default(true)
             .modal_result(ModalResult::Ok)
-            .bounds(width - 12 - 78 - 8 - 78, height - 30 - 23, 78, 23),
+            .bounds(width - 12 - 78 - 8 - 78, height - 35, 78, 23),
     );
     form.add(
         Button::new("Cancel")
             .cancel(true)
             .modal_result(ModalResult::Cancel)
-            .bounds(width - 12 - 78, height - 30 - 23, 78, 23),
+            .bounds(width - 12 - 78, height - 35, 78, 23),
     );
     ui.focus(edit);
     ui[edit].select_all();

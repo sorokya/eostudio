@@ -356,7 +356,7 @@ fn import_flow_server_folder_into_new_project() {
                 .rows
                 .iter()
                 .any(|row| row.info.skipped_reason.is_some()),
-            "unrecognised server files are listed and skipped"
+            "unrecognized server files are listed and skipped"
         );
         assert_eq!(dialog.preset_detection.choices, vec!["0.3.x", "0.0.28"]);
         assert!(dialog.preset_detection.is_ambiguous());
@@ -1056,7 +1056,7 @@ fn m11_b_build_without_validation_errors() {
         message.starts_with("Built Vanilla Server: ")
             && message.contains(" files, ")
             && message.contains(" changed"),
-        "status bar summarises the build result: {message}"
+        "status bar summarizes the build result: {message}"
     );
     assert!(
         h.ui()[status].panel_visible(crate::shell::status::REPORT_LINK)
@@ -1068,7 +1068,7 @@ fn m11_b_build_without_validation_errors() {
             .output_lines
             .iter()
             .any(|line| line.starts_with("Built Vanilla Server: ")),
-        "Output summarises the build result: {:?}",
+        "Output summarizes the build result: {:?}",
         h.app().output_lines
     );
 
@@ -1118,7 +1118,7 @@ fn m11_b_build_without_validation_errors() {
     for label in ["Client", "Vanilla Server", "EOSERV Server", "Deep Server"] {
         assert!(
             status_text.contains(label),
-            "Build All status summarises {label}: {status_text}"
+            "Build All status summarizes {label}: {status_text}"
         );
     }
     assert!(open_loss_doc(&h).content.heading.contains("Build All"));
@@ -1665,7 +1665,7 @@ fn import_flow_open_project_keep_or_replace_existing_data() {
 #[test]
 fn import_flow_unrecognised_files_are_listed_and_skipped() {
     let Some(server) = eostudio_testdata::server() else {
-        eprintln!("skipping import_flow_unrecognised: test data missing");
+        eprintln!("skipping import_flow_unrecognized: test data missing");
         return;
     };
     let temp = TempDir::new("import-flow-unknown");
@@ -1691,9 +1691,9 @@ fn import_flow_unrecognised_files_are_listed_and_skipped() {
             .iter()
             .find(|row| row.info.label == "notes.bin")
             .expect("unknown file row");
-        assert_eq!(unknown.info.format_label(0), "Not recognised");
+        assert_eq!(unknown.info.format_label(0), "Not recognized");
         assert!(
-            unknown.info.tooltip(0).contains("not a recognised"),
+            unknown.info.tooltip(0).contains("not a recognized"),
             "tooltip explains why: {}",
             unknown.info.tooltip(0)
         );
@@ -1703,7 +1703,7 @@ fn import_flow_unrecognised_files_are_listed_and_skipped() {
             .iter()
             .find(|row| row.info.label == "dat001.eif")
             .expect("malformed pub row");
-        assert_eq!(bad.info.format_label(0), "Not recognised");
+        assert_eq!(bad.info.format_label(0), "Not recognized");
         assert!(
             bad.info.tooltip(0).contains("dat001.eif") && bad.info.tooltip(0).contains("offset"),
             "malformed pub tooltip names file and offset: {}",
@@ -1714,7 +1714,7 @@ fn import_flow_unrecognised_files_are_listed_and_skipped() {
     }
     add_import_paths(&mut h, &[server.join("pub/dat001.eif")]);
     let ok = h.app().import_dialog.as_ref().unwrap().ok;
-    assert!(h.ui()[ok].is_enabled(), "a recognised file enables Import");
+    assert!(h.ui()[ok].is_enabled(), "a recognized file enables Import");
     h.click_widget(ok);
     wait_for_import(&mut h, Some(&target));
     let open = h.app().open.as_ref().unwrap();
@@ -1730,7 +1730,7 @@ fn import_flow_unrecognised_files_are_listed_and_skipped() {
             .passthrough
             .keys()
             .all(|path| !path.contains("notes.bin")),
-        "unrecognised file is not stored"
+        "unrecognized file is not stored"
     );
     let loss = open_loss_doc(&h);
     assert!(
@@ -2356,6 +2356,64 @@ fn ux_import_build_targets_settings_copy_and_states() {
 }
 
 #[test]
+fn r5_build_and_targets_dialogs_show_all_targets_without_scrolling() {
+    let temp = TempDir::new("r5-build-targets-rows");
+    let config = temp.path.join("config");
+    fs::create_dir_all(&config).expect("create config dir");
+    let project_dir = new_empty_project(&temp, "project");
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    maximize_main_form(&mut h);
+    wait_for_open(&mut h);
+    let _ = h.render();
+
+    let check_list = |h: &mut Harness<App>,
+                      label: &str,
+                      list: Handle<bevel::ListView<Msg>>,
+                      expected: usize| {
+        let _ = h.render();
+        let rect = h.widget_rect(list).expect("dialog list visible");
+        let row_h = h.ui()[list].fixed_row_height().unwrap_or(18);
+        let header = h.ui().theme_metrics().header_height;
+        let visible = ((rect.height - header).max(0)) / row_h.max(1);
+        assert!(
+            visible >= i32::try_from(expected).unwrap_or(i32::MAX),
+            "{label}: all {expected} targets fit without scrolling (visible {visible}, row {row_h}, list {rect:?})"
+        );
+        let widths: Vec<i32> = h.ui()[list]
+            .columns()
+            .iter()
+            .map(|column| column.get_width())
+            .collect();
+        assert!(
+            widths.iter().sum::<i32>() <= rect.width - 4,
+            "{label}: columns fit the list without a horizontal scrollbar: {widths:?} in {rect:?}"
+        );
+    };
+
+    h.send(Msg::Menu(MenuMsg::BuildProject));
+    let _ = h.render();
+    let build = h.app().build_dialog.as_ref().expect("Build dialog opens");
+    let (build_list, build_count) = (build.list, build.targets.len());
+    assert_eq!(build_count, 4, "a new project has four build targets");
+    check_list(&mut h, "Build", build_list, build_count);
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+
+    h.send(Msg::Menu(MenuMsg::ManageTargets));
+    let _ = h.render();
+    let targets = h
+        .app()
+        .targets_dialog
+        .as_ref()
+        .expect("Manage Targets dialog opens");
+    let (targets_list, targets_count) = (targets.list, targets.names.len());
+    assert_eq!(targets_count, 4, "a new project has four targets");
+    check_list(&mut h, "Manage Targets", targets_list, targets_count);
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+}
+
+#[test]
 fn w3_targets_client_hides_sql_migrations_and_matches_id_wording() {
     let temp = TempDir::new("w3-targets");
     let config = temp.path.join("config");
@@ -2482,7 +2540,7 @@ fn w3_new_project_uses_game_version_and_plain_git_caption() {
         visible_names
             .iter()
             .any(|name| name.contains("Game Version")),
-        "the preset field is labelled Game Version: {visible_names:?}"
+        "the preset field is labeled Game Version: {visible_names:?}"
     );
     assert!(
         visible_names
@@ -2961,7 +3019,7 @@ fn r2_files_cancel_export_leaves_no_partial_output() {
     let temp = TempDir::new("r2-files-export-cancel");
     let config = temp.path.join("config");
     let project_dir = temp.path.join("project");
-    let out_dir = temp.path.join("out_cancelled");
+    let out_dir = temp.path.join("out_canceled");
     fs::create_dir_all(&config).expect("create config");
     import_test_project_with_client(&server, &client, &project_dir);
     let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
@@ -2999,7 +3057,7 @@ fn r2_files_cancel_export_leaves_no_partial_output() {
     );
     h.click_widget(cancel);
     let _ = h.render();
-    wait_until(&mut h, "cancelled export to stop", |app| {
+    wait_until(&mut h, "canceled export to stop", |app| {
         app.build_state.active_token.is_none() && app.export_dialog.is_none()
     });
     let _ = h.render();
@@ -3007,8 +3065,8 @@ fn r2_files_cancel_export_leaves_no_partial_output() {
         h.app()
             .output_lines
             .iter()
-            .any(|line| line.contains("Export cancelled")),
-        "cancel is logged as cancelled, not complete"
+            .any(|line| line.contains("Export canceled")),
+        "cancel is logged as canceled, not complete"
     );
     let leftover: Vec<String> = if out_dir.exists() {
         fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
@@ -3034,7 +3092,7 @@ fn r2_files_cancel_export_leaves_no_partial_output() {
     };
     assert!(
         leftover.is_empty(),
-        "cancelled export leaves no partial files: {leftover:?}"
+        "canceled export leaves no partial files: {leftover:?}"
     );
 }
 

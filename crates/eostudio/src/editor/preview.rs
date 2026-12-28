@@ -7,7 +7,7 @@
 //! and loop controls. Every preview is a small bevel `Viewport` fed by a
 //! `SceneViewport` over the app's shared `AppBitmapSource`.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use bevel::{
     Anchors, Button, ComboBox, ComboStyle, GroupBox, Handle, Label, MouseKind, Panel, ScrollBox,
@@ -214,6 +214,8 @@ pub struct ItemPreview {
     /// Plain button opening the Preview Outfit dialog beside the preview.
     pub outfit_button: Handle<Button<Msg>>,
     pub state: RefCell<ItemPreviewState>,
+    /// Width of the preview host the item preview was last laid out for.
+    layout_host_width: Cell<i32>,
     ground_tile: Option<BitmapRef>,
     source: AppBitmapSource,
 }
@@ -1097,6 +1099,7 @@ pub(crate) fn build_preview(
                 pose_label,
                 pose_buttons,
                 outfit_button,
+                layout_host_width: Cell::new(ITEM_PREVIEW_GROUP_WIDTH + 2 * GROUP_X),
                 state: RefCell::new(ItemPreviewState {
                     direction: Direction::Down,
                     graphic,
@@ -1322,6 +1325,153 @@ fn item_preview_positions(size: u8, previews: &[PreviewPane]) -> (i32, i32, i32,
     (inventory_x, ground_x, character_x, direction_x)
 }
 
+const ITEM_PREVIEW_ROW_GAP: i32 = 6;
+
+/// Lays out an item preview inside `host_width`: one row with pictures and
+/// Direction when it fits (wide editors), otherwise the pictures flow and wrap
+/// with Direction below them and the Pose controls wrapping below the group.
+/// Returns the content height the preview host needs.
+fn layout_item_preview(ui: &mut Ui<Msg>, preview: &ItemPreview, host_width: i32) -> i32 {
+    let (size, previews, has_equipment) = {
+        let state = preview.state.borrow();
+        (
+            state.size,
+            state.previews.clone(),
+            state.equipment.is_some(),
+        )
+    };
+    let show_inventory = previews.contains(&PreviewPane::Inventory);
+    let show_ground = previews.contains(&PreviewPane::Ground);
+    let show_character = previews.contains(&PreviewPane::Equipment) && has_equipment;
+    if ui[preview.inventory_label].is_visible() != show_inventory {
+        ui[preview.inventory_label].set_visible(show_inventory);
+        ui[preview.icon_viewport].set_visible(show_inventory);
+    }
+    if ui[preview.ground_label].is_visible() != show_ground {
+        ui[preview.ground_label].set_visible(show_ground);
+        ui[preview.ground_viewport].set_visible(show_ground);
+    }
+    if ui[preview.character_viewport].is_visible() != show_character {
+        ui[preview.character_viewport].set_visible(show_character);
+        ui[preview.character_label].set_visible(show_character);
+        ui[preview.direction_label].set_visible(show_character);
+        for button in preview.direction_buttons {
+            ui[button].set_visible(show_character);
+        }
+        ui[preview.controls_panel].set_visible(show_character);
+    }
+
+    let group_width = (host_width - 2 * GROUP_X).max(120);
+    let left = 10;
+    let right = (group_width - 10).max(left + 1);
+    let mut x = left;
+    let mut y = ITEM_PREVIEW_LABEL_Y;
+    let mut row_h = 0;
+    let mut place = |width: i32, height: i32| -> (i32, i32) {
+        if x > left && x + width > right {
+            y += row_h + ITEM_PREVIEW_ROW_GAP;
+            x = left;
+            row_h = 0;
+        }
+        let at = (x, y);
+        x += width + ITEM_PREVIEW_GAP;
+        row_h = row_h.max(height);
+        at
+    };
+    let (inventory_w, inventory_h) = compact_inventory_display_viewport(size);
+    let (ground_w, ground_h) = display_ground_viewport();
+    let (character_w, character_h) = display_character_viewport();
+    if show_inventory {
+        let (px, py) = place(inventory_w, 14 + inventory_h);
+        ui[preview.inventory_label].set_bounds(px, py, inventory_w, 14);
+        ui[preview.icon_viewport].set_bounds(px, py + 14, inventory_w, inventory_h);
+    }
+    if show_ground {
+        let (px, py) = place(ground_w, 14 + ground_h);
+        ui[preview.ground_label].set_bounds(px, py, ground_w, 14);
+        ui[preview.ground_viewport].set_bounds(px, py + 14, ground_w, ground_h);
+    }
+    if show_character {
+        let (px, py) = place(character_w, 14 + character_h);
+        ui[preview.character_label].set_bounds(px, py, character_w, 14);
+        ui[preview.character_viewport].set_bounds(px, py + 14, character_w, character_h);
+        // Direction sits after the pictures when the row has room, else below.
+        if x > left && x + 96 <= right {
+            let dx = x;
+            let dy = y;
+            ui[preview.direction_label].set_bounds(dx, dy, 56, 14);
+            for (index, button) in preview.direction_buttons.iter().enumerate() {
+                let col = index as i32 % 2;
+                let row = index as i32 / 2;
+                ui[*button].set_bounds(dx + col * 50, dy + 14 + row * 23, 46, 21);
+            }
+            row_h = row_h.max(58);
+        } else {
+            if row_h > 0 {
+                y += row_h + ITEM_PREVIEW_ROW_GAP;
+            }
+            if right - left >= 256 {
+                ui[preview.direction_label].set_bounds(left, y + 3, 56, 14);
+                for (index, button) in preview.direction_buttons.iter().enumerate() {
+                    ui[*button].set_bounds(left + 60 + index as i32 * 50, y, 46, 21);
+                }
+                row_h = 21;
+            } else {
+                ui[preview.direction_label].set_bounds(left, y, 56, 14);
+                for (index, button) in preview.direction_buttons.iter().enumerate() {
+                    let col = index as i32 % 2;
+                    let row = index as i32 / 2;
+                    ui[*button].set_bounds(left + col * 50, y + 14 + row * 23, 46, 21);
+                }
+                row_h = 58;
+            }
+        }
+    }
+    let content_bottom = if show_inventory || show_ground || show_character {
+        y + row_h
+    } else {
+        ITEM_PREVIEW_LABEL_Y
+    };
+    let group_height = content_bottom + 4;
+    ui[preview.group].set_bounds(GROUP_X, 0, group_width, group_height);
+
+    let controls_y = group_height + 2;
+    let mut panel_height = 0;
+    if show_character {
+        let panel_width = group_width;
+        let mut cy = ITEM_POSE_ROW_Y;
+        let mut prow = 0;
+        ui[preview.pose_label].set_bounds(0, cy + 3, 34, 14);
+        let mut cx = 38;
+        for button in &preview.pose_buttons {
+            if cx > 0 && cx + ITEM_POSE_BUTTON_WIDTH > panel_width {
+                cy += prow + 4;
+                cx = 0;
+                prow = 0;
+            }
+            ui[*button].set_bounds(cx, cy, ITEM_POSE_BUTTON_WIDTH, 21);
+            cx += ITEM_POSE_BUTTON_STEP;
+            prow = prow.max(21);
+        }
+        let (outfit_w, outfit_h) = (78, 21);
+        if cx > 0 && cx + outfit_w > panel_width {
+            cy += prow + 4;
+            cx = 0;
+            prow = 0;
+        }
+        ui[preview.outfit_button].set_bounds(cx, cy, outfit_w, outfit_h);
+        prow = prow.max(outfit_h);
+        panel_height = cy + prow + 2;
+        ui[preview.controls_panel].set_bounds(GROUP_X, controls_y, panel_width, panel_height);
+    }
+    let _ = x;
+    if show_character {
+        controls_y + panel_height + 4
+    } else {
+        group_height + 4
+    }
+}
+
 /// The doll graphic for an item record: the paperdoll library pair from the
 /// item type's `paperdoll` attribute plus the worn graphic field from
 /// `doll_field`.
@@ -1440,71 +1590,28 @@ fn refresh_item(
     let previews = record
         .map(|record| project.item_previews(record))
         .unwrap_or_else(|| vec![PreviewPane::Inventory, PreviewPane::Ground]);
+    {
+        let mut state = preview.state.borrow_mut();
+        state.graphic = graphic;
+        state.size = size;
+        state.equipment = own_equipment;
+        state.gender = appearance.gender;
+        state.appearance = appearance;
+        state.previews = previews;
+    }
+    layout_item_preview(ui, preview, preview.layout_host_width.get());
+    let show_character = preview
+        .state
+        .borrow()
+        .previews
+        .contains(&PreviewPane::Equipment)
+        && own_equipment.is_some();
     let mut state = preview.state.borrow_mut();
-    let layout_changed = state.previews != previews
-        || state
-            .last_inventory
-            .as_ref()
-            .is_none_or(|key| key.graphic != graphic || key.size != size);
-    state.graphic = graphic;
-    state.size = size;
-    state.equipment = own_equipment;
-    state.gender = appearance.gender;
-    state.appearance = appearance;
-    state.previews = previews.clone();
     let inventory_key = InventorySceneKey {
         view_revision: state.view_revision,
         graphic,
         size,
     };
-    let (width, height) = compact_inventory_display_viewport(size);
-    let (ground_w, ground_h) = display_ground_viewport();
-    let (character_w, character_h) = display_character_viewport();
-    let (inventory_x, ground_x, character_x, direction_x) = item_preview_positions(size, &previews);
-    if layout_changed {
-        ui[preview.icon_viewport].set_bounds(inventory_x, ITEM_PREVIEW_VIEW_Y, width, height);
-        ui[preview.inventory_label].set_bounds(inventory_x, ITEM_PREVIEW_LABEL_Y, width, 14);
-        ui[preview.ground_label].set_bounds(ground_x, ITEM_PREVIEW_LABEL_Y, ground_w, 14);
-        ui[preview.ground_viewport].set_bounds(ground_x, ITEM_PREVIEW_VIEW_Y, ground_w, ground_h);
-        ui[preview.character_label].set_bounds(character_x, ITEM_PREVIEW_LABEL_Y, character_w, 14);
-        ui[preview.character_viewport].set_bounds(
-            character_x,
-            ITEM_PREVIEW_VIEW_Y,
-            character_w,
-            character_h,
-        );
-        ui[preview.direction_label].set_bounds(direction_x, ITEM_PREVIEW_LABEL_Y, 56, 14);
-        for (index, button) in preview.direction_buttons.iter().enumerate() {
-            let col = index as i32 % 2;
-            let row = index as i32 / 2;
-            ui[*button].set_bounds(
-                direction_x + col * 50,
-                ITEM_PREVIEW_VIEW_Y + row * 23,
-                46,
-                21,
-            );
-        }
-    }
-    let show_inventory = previews.contains(&PreviewPane::Inventory);
-    let show_ground = previews.contains(&PreviewPane::Ground);
-    let show_character = previews.contains(&PreviewPane::Equipment) && own_equipment.is_some();
-    if ui[preview.inventory_label].is_visible() != show_inventory {
-        ui[preview.inventory_label].set_visible(show_inventory);
-        ui[preview.icon_viewport].set_visible(show_inventory);
-    }
-    if ui[preview.ground_label].is_visible() != show_ground {
-        ui[preview.ground_label].set_visible(show_ground);
-        ui[preview.ground_viewport].set_visible(show_ground);
-    }
-    if ui[preview.character_viewport].is_visible() != show_character {
-        ui[preview.character_viewport].set_visible(show_character);
-        ui[preview.character_label].set_visible(show_character);
-        ui[preview.direction_label].set_visible(show_character);
-        for button in preview.direction_buttons {
-            ui[button].set_visible(show_character);
-        }
-        ui[preview.controls_panel].set_visible(show_character);
-    }
     if show_character {
         sync_direction_buttons(ui, &preview.direction_buttons, state.direction);
         let pose = pose_index(state.action);
@@ -1663,6 +1770,19 @@ impl RecordPreview {
     /// Width of the preview host scroll box (group plus its left/right margin).
     pub fn host_width(&self) -> i32 {
         self.group_width() + 2 * GROUP_X
+    }
+
+    /// Lays the preview out for a host of `host_width` pixels and returns the
+    /// content height the host should give it.
+    pub fn layout_at_width(&self, ui: &mut Ui<Msg>, host_width: i32) -> i32 {
+        match self {
+            Self::Item(preview) => {
+                preview.layout_host_width.set(host_width);
+                layout_item_preview(ui, preview, host_width)
+            }
+            Self::Npc(_) => NPC_PREVIEW_GROUP_HEIGHT + 4,
+            Self::Spell(_) => SPELL_PREVIEW_GROUP_HEIGHT + 4,
+        }
     }
 
     /// Collects preview controls that lie outside their group's inner rect

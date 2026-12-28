@@ -188,13 +188,13 @@ fn find_core_synthetic_project_covers_schema_walk_options_and_cancel() {
         "Wraith Guard"
     ));
 
-    // Record key match has no field path.
-    assert!(results.iter().any(|m| {
+    // A key hit that repeats the same record's name hit is not listed twice.
+    assert!(!results.iter().any(|m| {
         matches!(
             &m.location,
             SearchLocation::Record { table, key: k, path: None }
                 if table == "items" && k.as_str() == "wraithblade"
-        ) && m.text == "wraithblade"
+        )
     }));
 
     // Attached list string.
@@ -329,6 +329,41 @@ fn find_core_synthetic_project_covers_schema_walk_options_and_cancel() {
     assert!(job.step(&project).is_none());
     let fresh = SearchJob::new(&project, SearchQuery::new("Wraith", scope)).run_all(&project);
     assert_eq!(fresh.len(), results.len());
+}
+
+#[test]
+fn find_keeps_a_key_hit_when_only_the_key_matches() {
+    let mut project = synthetic_find_project();
+    let items_schema = project.schema("items").expect("items schema").clone();
+    let mut charm = blank_record(&items_schema);
+    charm.insert("name".into(), Value::Str("Ghost Charm".into()));
+    charm.insert("graphic_id".into(), Value::Int(3));
+    project.insert_record("items", key("wraith_charm"), charm);
+
+    let results = search::search(
+        &project,
+        &SearchQuery::new("wraith", SearchScope::all(&project)),
+    );
+    assert!(
+        results.iter().any(|m| {
+            matches!(
+                &m.location,
+                SearchLocation::Record { table, key: k, path: None }
+                    if table == "items" && k.as_str() == "wraith_charm"
+            ) && m.text == "wraith_charm"
+        }),
+        "a key-only match is listed: {results:?}"
+    );
+    assert!(
+        !results.iter().any(|m| {
+            matches!(
+                &m.location,
+                SearchLocation::Record { table, key: k, path: None }
+                    if table == "items" && k.as_str() == "wraith_blade"
+            )
+        }),
+        "a key hit that duplicates the name hit is suppressed"
+    );
 }
 
 fn find_real_project(label: &str) -> Option<(Project, TempDir)> {
@@ -622,7 +657,7 @@ fn find_ctrl_f_groups_results_activates_field_and_map_and_f3() {
         .expect("map document");
     assert_eq!(
         map_state.center, tile,
-        "map opens centred on the result tile"
+        "map opens centered on the result tile"
     );
     assert_eq!(
         map_state.highlight,
@@ -815,7 +850,8 @@ fn w4_find_rows_name_records_plain_labels_no_timing_and_screenshots_both_sizes()
         );
         let results = h.app().find.results.clone();
         assert!(!results.is_empty());
-        let mut saw_key_match = false;
+        let mut name_hits = std::collections::BTreeSet::new();
+        let mut key_hits = std::collections::BTreeSet::new();
         for (result_index, result) in results.iter().enumerate() {
             let Some(item_row) = h
                 .app()
@@ -844,21 +880,31 @@ fn w4_find_rows_name_records_plain_labels_no_timing_and_screenshots_both_sizes()
                     caption.contains(&table_title),
                     "Find result caption shows the table {table_title:?}: {caption:?}"
                 );
-                if path.is_none() {
-                    saw_key_match = true;
-                    assert!(
-                        caption.contains("Key"),
-                        "a key match names the key field plainly: {caption:?}"
-                    );
-                    assert!(
-                        !item.text(1).contains('_'),
-                        "key match text is humanised: {:?}",
-                        item.text(1)
-                    );
+                match path {
+                    Some(path) if path.as_str() == "name" => {
+                        name_hits.insert((table.clone(), key.clone()));
+                    }
+                    None => {
+                        key_hits.insert((table.clone(), key.clone()));
+                        assert!(
+                            caption.contains("Key"),
+                            "a key match names the key field plainly: {caption:?}"
+                        );
+                        assert!(
+                            !item.text(1).contains('_'),
+                            "key match text is humanised: {:?}",
+                            item.text(1)
+                        );
+                    }
+                    Some(_) => {}
                 }
             }
         }
-        assert!(saw_key_match, "the search includes a record key match");
+        assert!(!name_hits.is_empty(), "the search includes name hits");
+        assert!(
+            name_hits.is_disjoint(&key_hits),
+            "a record matching by name does not also list its key: key hits {key_hits:?}"
+        );
         save_app_screenshot(&mut h, &format!("w4-search-find-{width}.png"));
     }
 }

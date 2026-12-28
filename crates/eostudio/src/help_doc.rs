@@ -66,7 +66,7 @@ fn parse_help_meta(project: &Project) -> Option<HelpMetaFile> {
 fn serialize_help_meta(meta: &HelpMetaFile) -> Result<Vec<u8>, String> {
     toml::to_string(meta)
         .map(String::into_bytes)
-        .map_err(|error| format!("serialising help/_meta.toml: {error}"))
+        .map_err(|error| format!("serializing help/_meta.toml: {error}"))
 }
 
 fn meta_key_for_stem(meta: &HelpMetaFile, stem: &str) -> Option<String> {
@@ -1107,13 +1107,13 @@ fn show_create_help_page_dialog(
         Button::new("Create This Page")
             .default(true)
             .modal_result(bevel::ModalResult::Ok)
-            .bounds(width - 14 - 132 - 8 - 78, height - 30 - 23, 132, 23),
+            .bounds(width - 14 - 132 - 8 - 78, height - 35, 132, 23),
     );
     form.add(
         Button::new("Cancel")
             .cancel(true)
             .modal_result(bevel::ModalResult::Cancel)
-            .bounds(width - 14 - 78, height - 30 - 23, 78, 23),
+            .bounds(width - 14 - 78, height - 35, 78, 23),
     );
 }
 

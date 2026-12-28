@@ -3598,13 +3598,13 @@ impl App {
             Button::new("&OK")
                 .default(true)
                 .modal_result(ModalResult::Ok)
-                .bounds(248, 84, 75, 23),
+                .bounds(248, 97, 75, 23),
         );
         form.add(
             Button::new("Cancel")
                 .cancel(true)
                 .modal_result(ModalResult::Cancel)
-                .bounds(332, 84, 75, 23),
+                .bounds(332, 97, 75, 23),
         );
     }
 
@@ -3672,13 +3672,13 @@ fn show_open_many_dialog(ui: &mut Ui<Msg>, owner: FormId, count: usize) {
         Button::new("&Open All")
             .default(true)
             .modal_result(ModalResult::Yes)
-            .bounds(width - 14 - 88 - 8 - 75, height - 14 - 23 - 8, 75, 23),
+            .bounds(width - 14 - 88 - 8 - 75, height - 35, 75, 23),
     );
     form.add(
         Button::new("Cancel")
             .cancel(true)
             .modal_result(ModalResult::Cancel)
-            .bounds(width - 14 - 88, height - 14 - 23 - 8, 88, 23),
+            .bounds(width - 14 - 88, height - 35, 88, 23),
     );
 }
 

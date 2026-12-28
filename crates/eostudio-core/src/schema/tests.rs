@@ -1070,7 +1070,7 @@ fn preset_time_fields_have_units_and_mention_each_server() {
         }
 
         let maps = table("maps");
-        for (layer_key, expected_unit) in [("spawns", "s"), ("chests", "periods")] {
+        for (layer_key, expected_unit) in [("spawns", "s"), ("chests", "periods × 78 s")] {
             let layer = maps.entity_layer(layer_key).expect("map entity layer");
             let time = layer
                 .fields
@@ -1898,7 +1898,7 @@ fn preset_npc_type_rules_match_the_sources() {
     for ty in ["Friendly", "Reserved3", "Bank", "Barber", "Reserved8"] {
         assert!(
             !behavior.applies_to(&record(ty)),
-            "behaviour id does not apply to {ty}"
+            "behavior id does not apply to {ty}"
         );
     }
     let combat_fields = [

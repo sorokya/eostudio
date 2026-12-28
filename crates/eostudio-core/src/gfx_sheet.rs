@@ -248,10 +248,10 @@ fn paperdoll_caption(kind: SheetKind, offset: u32) -> String {
         SheetKind::Hair => {
             let colour = offset / 4 + 1;
             match offset % 4 {
-                0 => format!("Colour {colour} Front Base"),
-                1 => format!("Colour {colour} Front Top"),
-                2 => format!("Colour {colour} Back Base"),
-                _ => format!("Colour {colour} Back Top"),
+                0 => format!("Color {colour} Front Base"),
+                1 => format!("Color {colour} Front Top"),
+                2 => format!("Color {colour} Back Base"),
+                _ => format!("Color {colour} Back Top"),
             }
         }
         SheetKind::Hat => match offset {

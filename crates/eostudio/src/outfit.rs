@@ -377,10 +377,11 @@ fn show_outfit_dialog(
     preview_rect: Option<Rect>,
 ) -> OutfitDialog {
     let (chrome_w, chrome_h) = dialog_chrome(ui);
-    let width = OUTFIT_DIALOG_WIDTH;
-    let client_width = width - chrome_w;
-    let height = OUTFIT_DIALOG_CLIENT_HEIGHT + chrome_h;
-    let position = outfit_dialog_position(ui, owner, width, height, preview_rect);
+    let outer_width = OUTFIT_DIALOG_WIDTH;
+    let client_width = outer_width - chrome_w;
+    let client_height = OUTFIT_DIALOG_CLIENT_HEIGHT;
+    let outer_height = client_height + chrome_h;
+    let position = outfit_dialog_position(ui, owner, outer_width, outer_height, preview_rect);
     let control_width = (client_width - OUTFIT_CONTROL_X - OUTFIT_DIALOG_MARGIN).max(80);
     let skin_count = i32::try_from(crate::gfx_preview::body_skins(source).max(1)).unwrap_or(1);
     let hair_styles: Vec<i64> = preview::hair_styles(project)
@@ -391,7 +392,7 @@ fn show_outfit_dialog(
     let mut form = ui
         .form()
         .caption("Preview Outfit")
-        .size(width, height)
+        .client_size(client_width, client_height)
         .border(BorderStyle::Dialog)
         .modal(owner)
         .on_result({
@@ -472,12 +473,12 @@ fn show_outfit_dialog(
             }),
     );
 
-    add_outfit_label(&mut form, "Colour:", y_colour);
+    add_outfit_label(&mut form, "Color:", y_colour);
     let colour_items: Vec<String> = (1..=10).map(|n| n.to_string()).collect();
     let colour = form.add(
         ComboBox::new()
             .style(ComboStyle::DropDownList)
-            .accessible_name("Colour")
+            .accessible_name("Color")
             .items(colour_items)
             .bounds(OUTFIT_CONTROL_X, y_colour, control_width, OUTFIT_ROW_HEIGHT)
             .on_change({

@@ -204,9 +204,9 @@ impl CatalogEntry {
 /// Error loading or merging a catalogue TOML file.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum CatalogError {
-    #[error("invalid quest catalogue TOML: {0}")]
+    #[error("invalid quest catalog TOML: {0}")]
     Toml(String),
-    #[error("invalid quest catalogue entry `{entry}`: {message}")]
+    #[error("invalid quest catalog entry `{entry}`: {message}")]
     Entry { entry: String, message: String },
 }
 

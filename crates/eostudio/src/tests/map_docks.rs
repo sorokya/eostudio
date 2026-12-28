@@ -53,6 +53,71 @@ fn write_music_toml(project_dir: &Path, id: i32, name: &str) {
 }
 
 #[test]
+fn r5_entity_list_rows_use_one_format_and_refill_time_shows_seconds() {
+    let Some((_h, _temp, _hooks, project)) = open_review_project("r5-entity-format", 1024, 768)
+    else {
+        eprintln!("skipping r5_entity_list_rows_use_one_format: test data is missing");
+        return;
+    };
+    let schema = project.map_schema().expect("maps schema");
+    let chests = schema.entity_layer("chests").expect("chests layer");
+    let time = chests
+        .fields
+        .iter()
+        .find(|field| field.name == "time")
+        .expect("chest time field");
+    let unit = time.hints.unit.as_deref().unwrap_or("");
+    assert!(
+        unit.contains("periods") && unit.contains("78 s"),
+        "Refill time spells out what a period is in seconds: {unit:?}"
+    );
+
+    let mut saw_warp = false;
+    let mut saw_stack = false;
+    for map in project.map_documents.values() {
+        for row in entity_list::collect_entities(&project, map, schema) {
+            if let Some((x, y)) = row.coord {
+                assert_eq!(
+                    row.detail(),
+                    format!("({x}, {y})"),
+                    "every Entity List row shows its tile in one format: {:?}",
+                    row.caption
+                );
+            } else {
+                assert_eq!(row.detail(), "No tile");
+            }
+            assert!(
+                !row.caption.starts_with('('),
+                "no row puts the coordinate in front of the caption: {:?}",
+                row.caption
+            );
+            let is_warp = row.layer_label == "Warps";
+            if is_warp {
+                saw_warp = true;
+                assert!(
+                    row.caption.starts_with("Warp"),
+                    "warp captions name the destination: {:?}",
+                    row.caption
+                );
+            }
+            if row.caption.contains(" more") {
+                saw_stack = true;
+                assert!(
+                    row.caption.contains(" more NPC")
+                        || row.caption.contains(" more item")
+                        || row.caption.contains(" more warp")
+                        || row.caption.contains(" more sign"),
+                    "stack caption names what is stacked: {:?}",
+                    row.caption
+                );
+            }
+        }
+    }
+    assert!(saw_warp, "fixture has warp rows");
+    let _ = saw_stack;
+}
+
+#[test]
 fn m7_c_entity_list_descriptions_filter_click_and_stacks() {
     let Some(server) = eostudio_testdata::server() else {
         eprintln!("skipping M7 C entity list test: test data is missing");
@@ -87,11 +152,11 @@ fn m7_c_entity_list_descriptions_filter_click_and_stacks() {
         "warp rows use plain text, never a missing arrow glyph"
     );
     assert!(
-        warp_row.caption.starts_with('(')
-            && warp_row.caption.contains("Warp to ")
+        warp_row.caption.starts_with("Warp to ")
             && warp_row.caption.chars().count() <= 44
-            && warp_row.detail().is_empty(),
-        "warp row caption leads with its source tile and names the destination: {:?} / {:?}",
+            && warp_row.detail().starts_with('(')
+            && warp_row.detail().contains(", "),
+        "warp row names the destination and shows its source tile in the common detail format: {:?} / {:?}",
         warp_row.caption,
         warp_row.detail()
     );
@@ -223,7 +288,7 @@ fn m7_c_entity_list_descriptions_filter_click_and_stacks() {
     h.click(point);
     let _ = h.render();
     let map_doc = m47_v1_map_doc(&h, &doc).expect("map document");
-    assert_eq!(map_doc.center, coord, "clicking the row centres the map");
+    assert_eq!(map_doc.center, coord, "clicking the row centers the map");
     assert_eq!(
         map_doc.highlight,
         Some(coord),
@@ -910,6 +975,93 @@ fn m7_int_editor_and_chest_warning_screenshots() {
 }
 
 #[test]
+fn r5_project_tree_keeps_useful_width_when_map_opens() {
+    let Some((mut h, _temp, _hooks, project)) = open_review_project("r5-tree-1920", 1920, 1080)
+    else {
+        eprintln!("skipping r5_project_tree_keeps_useful_width_when_map_opens: test data missing");
+        return;
+    };
+    let map_key = find_town_map(&project)
+        .or_else(|| find_map_with_ground(&project))
+        .expect("a town map");
+    let tree = h.app().project_tree;
+    let tree_before = h.widget_rect(tree).expect("tree visible before map");
+    let longest = "Leather Gloves 1 of 2";
+    let label_w = h.ui().text_size(longest, false).width;
+    assert!(
+        tree_before.width >= label_w + 36,
+        "1920 tree shows long record names before a map opens: {tree_before:?}, name {label_w}"
+    );
+    let _doc = m47_v1_open_map(&mut h, &map_key);
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+    let tree_after = h.widget_rect(tree).expect("tree visible with map open");
+    let panel_after = h
+        .widget_rect(h.app().project_panel)
+        .expect("project panel with map open");
+    assert!(
+        panel_after.width >= 232 && tree_after.width >= label_w + 36,
+        "1920 Project tree keeps a useful width while a map is open: panel {panel_after:?}, tree {tree_after:?}, name {label_w}"
+    );
+
+    // A width the user set survives map switches and other documents.
+    let host = h.app().dock;
+    let mut layout = h.ui()[host].layout();
+    layout.sizes.left = 320;
+    h.ui().apply_dock_layout(host, &layout);
+    let _ = h.render();
+    h.send(Msg::Document(DocumentMsg::Open(DocKey::Formulas)));
+    let _ = h.render();
+    let _ = m47_v1_open_map(&mut h, &map_key);
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[host].layout().sizes.left,
+        320,
+        "the user's Project tree width stays when a map opens"
+    );
+    drop(h);
+    drop(_hooks);
+
+    // At 1024 the Project tree still keeps its width; the map panels give way.
+    let Some((mut h, _temp, _hooks, project)) = open_review_project("r5-tree-1024", 1024, 768)
+    else {
+        return;
+    };
+    let map_key = find_town_map(&project)
+        .or_else(|| find_map_with_ground(&project))
+        .expect("a town map");
+    let tree_before = h
+        .widget_rect(h.app().project_tree)
+        .expect("tree visible before map at 1024");
+    let _doc = m47_v1_open_map(&mut h, &map_key);
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+    let tree_after = h
+        .widget_rect(h.app().project_tree)
+        .expect("tree visible with map at 1024");
+    let palette_panel = h.app().palette_dock.as_ref().expect("palette dock").panel;
+    let palette_rect = h
+        .widget_rect(palette_panel)
+        .expect("palette panel visible at 1024");
+    let viewport = h
+        .widget_rect(m47_v1_map_doc(&h, &_doc).expect("map open").viewport)
+        .expect("map viewport visible at 1024");
+    assert!(
+        tree_after.width >= tree_before.width - 4 && tree_after.width >= 200,
+        "1024 Project tree keeps its width when the map opens: before {tree_before:?}, after {tree_after:?}"
+    );
+    assert!(
+        palette_rect.width < crate::map_edit::palette::PALETTE_WIDTH,
+        "map panels give way at 1024: palette {palette_rect:?}, tree {tree_after:?}"
+    );
+    assert!(
+        viewport.width >= 300,
+        "map canvas remains usable at 1024: {viewport:?}"
+    );
+}
+
+#[test]
 fn m11_final_map_docks_hide_without_active_map_and_stack_in_right_column() {
     let Some(server) = eostudio_testdata::server() else {
         eprintln!("skipping m11_final_map_docks_hide_without_active_map: server data missing");
@@ -1372,8 +1524,8 @@ fn fb5_maps_entity_list_and_problem_rows_reveal_offscreen_tiles_without_zoom_cha
     let _ = h.render();
     {
         let state = m47_v1_map_doc(&h, &doc).expect("map open");
-        assert_eq!(state.center, first_tile, "clicking a row centres the map");
-        assert_eq!(state.zoom, 150, "centring keeps the current zoom");
+        assert_eq!(state.center, first_tile, "clicking a row centers the map");
+        assert_eq!(state.zoom, 150, "centering keeps the current zoom");
         assert_eq!(state.highlight, Some(first_tile));
         assert_eq!(
             h.app()
@@ -1460,7 +1612,7 @@ fn fb5_maps_entity_list_and_problem_rows_reveal_offscreen_tiles_without_zoom_cha
         let state = m47_v1_map_doc(&h, &problem_doc).expect("problem map open");
         assert_eq!(
             state.center, problem_tile,
-            "activating a map problem centres its tile"
+            "activating a map problem centers its tile"
         );
         assert_eq!(state.zoom, 125, "problem navigation keeps the current zoom");
         assert_eq!(state.highlight, Some(problem_tile));
@@ -1525,7 +1677,7 @@ fn w3_minimap_geometry_and_viewport_rectangle() {
         assert_eq!(
             geometry.point_to_tile(center),
             tile,
-            "diamond centre round-trips to {tile:?}"
+            "diamond center round-trips to {tile:?}"
         );
     }
     let cell = geometry.tile_rect(3, 4, 3, 4);
@@ -1817,7 +1969,7 @@ fn w3_minimap_toggle_viewport_click_centre_and_state_preservation() {
             && m47_v1_map_doc(&h, &doc).unwrap().center.0 <= vx1
             && vy0 <= m47_v1_map_doc(&h, &doc).unwrap().center.1
             && m47_v1_map_doc(&h, &doc).unwrap().center.1 <= vy1,
-        "viewport tile rectangle ({vx0},{vy0})..=({vx1},{vy1}) contains the view centre"
+        "viewport tile rectangle ({vx0},{vy0})..=({vx1},{vy1}) contains the view center"
     );
 
     // Clicking another map tile on the minimap centres the view there, keeps
@@ -1839,7 +1991,7 @@ fn w3_minimap_toggle_viewport_click_centre_and_state_preservation() {
         let map = m47_v1_map_doc(&h, &doc).expect("map");
         assert_eq!(
             map.center, target_tile,
-            "minimap click centres the target tile"
+            "minimap click centers the target tile"
         );
         assert_eq!(map.zoom, 150, "minimap click preserves zoom");
         assert_eq!(map.edit.tool, tool, "minimap click preserves the tool");
@@ -1905,7 +2057,7 @@ fn w3_minimap_toggle_viewport_click_centre_and_state_preservation() {
     assert_eq!(
         m47_v1_map_doc(&h, &doc).unwrap().center,
         drag_target,
-        "dragging on the minimap centres the pointer tile"
+        "dragging on the minimap centers the pointer tile"
     );
 
     // The View menu toggles the minimap off and the toolbar toggles it back on.
@@ -2407,7 +2559,7 @@ fn r2_mb_entity_list_empty_filter_open_and_leads_here() {
     assert_eq!(
         dest_doc.map.as_ref().expect("dest map view").center,
         (2, 2),
-        "destination map opens centred on the warp destination tile"
+        "destination map opens centered on the warp destination tile"
     );
     // Filtering out every row says so (back on the source map's Entity List).
     h.send(Msg::Document(DocumentMsg::Activate(source_doc.clone())));
@@ -2573,7 +2725,7 @@ fn r2_mb_entity_list_empty_filter_open_and_leads_here() {
     assert_eq!(
         source_view.center,
         (1, 1),
-        "lead click centres the warp tile"
+        "lead click centers the warp tile"
     );
     // Clicking an inn lead opens the inn record.
     h.send(Msg::Document(DocumentMsg::Activate(dest_doc.clone())));
@@ -2787,7 +2939,7 @@ fn r2_mappaint_minimap_average_fill_colors_diamond_and_frame_follows_pan() {
             expected_fill[2],
             255
         )),
-        "a fill-tile ground cell uses the average colour of the fill bitmap"
+        "a fill-tile ground cell uses the average color of the fill bitmap"
     );
     map_model::set_graphic_cell(
         &mut test_map,
@@ -2909,7 +3061,7 @@ fn r2_mappaint_minimap_is_filled_at_1920_and_cold_draw_is_nonblocking() {
         }
         assert!(
             Instant::now() < deadline,
-            "minimap colours did not finish decoding"
+            "minimap colors did not finish decoding"
         );
         source.wait_idle();
         h.run_timers_after(crate::map_edit::minimap::COLOR_RETRY_INTERVAL);
@@ -2921,7 +3073,7 @@ fn r2_mappaint_minimap_is_filled_at_1920_and_cold_draw_is_nonblocking() {
             .as_ref()
             .expect("minimap dock")
             .pending_colors,
-        "minimap colours are complete"
+        "minimap colors are complete"
     );
     let canvas = h.app().minimap_dock.as_ref().expect("minimap dock").canvas;
     let rect = h.widget_rect(canvas).expect("minimap canvas visible");
@@ -2938,7 +3090,7 @@ fn r2_mappaint_minimap_is_filled_at_1920_and_cold_draw_is_nonblocking() {
     }
     assert!(
         colored > 300,
-        "the 1920x1080 minimap draws the map's tile colours, not a blank image: {colored} colored pixels"
+        "the 1920x1080 minimap draws the map's tile colors, not a blank image: {colored} colored pixels"
     );
     save_app_screenshot(&mut h, "r2-mappaint-minimap-1920x1080.png");
 
@@ -3007,7 +3159,7 @@ fn r2_mappaint_minimap_pixel_sampling_fills_both_sizes_and_maps() {
                 }
                 assert!(
                     Instant::now() < deadline,
-                    "minimap tile colours did not finish decoding for {label} at {size:?}"
+                    "minimap tile colors did not finish decoding for {label} at {size:?}"
                 );
                 source.wait_idle();
             };
@@ -3036,7 +3188,7 @@ fn r2_mappaint_minimap_pixel_sampling_fills_both_sizes_and_maps() {
                     let pixel = [pixels[at], pixels[at + 1], pixels[at + 2]];
                     assert_ne!(
                         pixel, background,
-                        "{label} at {size:?}: pixel ({px},{py}) inside the map is background, not a tile colour"
+                        "{label} at {size:?}: pixel ({px},{py}) inside the map is background, not a tile color"
                     );
                     checked += 1;
                 }
@@ -3047,4 +3199,90 @@ fn r2_mappaint_minimap_pixel_sampling_fills_both_sizes_and_maps() {
             );
         }
     }
+}
+
+#[test]
+fn r5_bottom_dock_order_and_front_tab_survive_map_workspace() {
+    let Some((mut h, _temp, _hooks, project)) =
+        open_review_project("r5-bottom-tab-order", 1024, 768)
+    else {
+        eprintln!(
+            "skipping r5_bottom_dock_order_and_front_tab_survive_map_workspace: test data is missing"
+        );
+        return;
+    };
+    let map_key = find_town_map(&project)
+        .or_else(|| find_map_with_ground(&project))
+        .expect("a town map");
+    let host = h.app().dock;
+    let bottom_ids = [
+        crate::shell::dock::PROBLEMS_ID,
+        crate::shell::dock::OUTPUT_ID,
+        crate::shell::dock::FIND_ID,
+        crate::shell::dock::GIT_ID,
+    ];
+    let bottom_tabs = |h: &mut Harness<App>| -> (Vec<String>, Option<String>) {
+        let layout = h.ui()[host].layout();
+        let mut panels: Vec<(u32, u32, String)> = layout
+            .panels
+            .iter()
+            .filter(|panel| {
+                panel.side == bevel::DockSide::Bottom && bottom_ids.contains(&panel.id.as_str())
+            })
+            .map(|panel| (panel.group, panel.order, panel.id.clone()))
+            .collect();
+        panels.sort();
+        let order: Vec<String> = panels.into_iter().map(|(_, _, id)| id).collect();
+        let active = order
+            .iter()
+            .find(|id| h.ui()[host].is_panel_active(id) == Some(true))
+            .cloned();
+        (order, active)
+    };
+    let panels = [
+        h.app().output_panel,
+        h.app().find_panel,
+        h.app().problems_panel,
+    ];
+    let mut checked = 0;
+    for panel in panels {
+        h.send(Msg::Document(DocumentMsg::CloseAll));
+        let _ = h.render();
+        h.ui().activate_panel(panel);
+        let _ = h.render();
+        let (order_before, active_before) = bottom_tabs(&mut h);
+        let active_before = active_before.expect("a bottom tab is active before the map");
+        let _map_doc = m47_v1_open_map(&mut h, &map_key);
+        w2_settle_thumbs(&mut h);
+        let _ = h.render();
+        for id in bottom_ids {
+            assert_eq!(
+                h.ui()[host].panel_state(id),
+                Some(bevel::DockPanelState::AutoHidden),
+                "{id} is auto-hidden by the map workspace"
+            );
+        }
+        h.send(Msg::Document(DocumentMsg::Open(DocKey::Formulas)));
+        let _ = h.render();
+        let _ = h.render();
+        for id in bottom_ids {
+            assert_eq!(
+                h.ui()[host].panel_state(id),
+                Some(bevel::DockPanelState::Docked),
+                "{id} is docked again after leaving the map"
+            );
+        }
+        let (order_after, active_after) = bottom_tabs(&mut h);
+        assert_eq!(
+            order_after, order_before,
+            "bottom tab order survives the map workspace"
+        );
+        assert_eq!(
+            active_after,
+            Some(active_before.clone()),
+            "the bottom tab in front ({active_before}) survives the map workspace"
+        );
+        checked += 1;
+    }
+    assert_eq!(checked, 3, "Output, Find Results and Problems were checked");
 }

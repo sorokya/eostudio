@@ -2640,7 +2640,7 @@ fn show_paste_dialog(
     let list_height = content_height.clamp(24, list_max_height);
     let list_y = 12 + heading_height;
     let button_y = list_y + list_height + 10;
-    let height = button_y + 23 + 53;
+    let height = button_y + 23 + 12;
     let result_doc = doc.clone();
     let mut form = ui
         .form()
@@ -2788,7 +2788,7 @@ pub(crate) fn handle_paste_result(
     }
     ui.close(dialog.form);
     if result != ModalResult::Ok {
-        status::set_message(ui, app.status, "Paste cancelled".to_owned());
+        status::set_message(ui, app.status, "Paste canceled".to_owned());
         return;
     }
     let doc = dialog.doc.clone();

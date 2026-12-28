@@ -139,7 +139,7 @@ roles = ["npc_type"]
 label = "Type"
 group = "General"
 tab = "General"
-help = "NPC behaviour category: Friendly (0), Passive (1), Aggressive (2, attacks players on sight), Reserved3 (3), Reserved4 (4), Reserved5 (5), Shop (6), Inn (7), Reserved8 (8), Bank (9), Barber (10), Guild (11), Priest (12), Lawyer (13), Trainer (14) and Quest (15). Which types can be fought depends on the project's NPC type rules (by default Passive, Aggressive, Reserved3, Reserved4 and Reserved5); the game interface cannot click-target Reserved3. The type selects what clicking the NPC opens and which other settings are used."
+help = "NPC behavior category: Friendly (0), Passive (1), Aggressive (2, attacks players on sight), Reserved3 (3), Reserved4 (4), Reserved5 (5), Shop (6), Inn (7), Reserved8 (8), Bank (9), Barber (10), Guild (11), Priest (12), Lawyer (13), Trainer (14) and Quest (15). Which types can be fought depends on the project's NPC type rules (by default Passive, Aggressive, Reserved3, Reserved4 and Reserved5); the game interface cannot click-target Reserved3. The type selects what clicking the NPC opens and which other settings are used."
 order = 3
 tooltip = true
 
@@ -157,7 +157,7 @@ default = 0
 roles = ["behavior_id", "ref"]
 ref = { by = "type", map = { Shop = "shops", Inn = "inns", Trainer = "skill_masters", Quest = "quests" } }
 applies = { field = "type", values = ["Shop", "Inn", "Trainer", "Quest", "Passive", "Aggressive"] }
-label = "Behaviour id"
+label = "Behavior id"
 group = "General"
 tab = "General"
 help = "Extra value used by some NPC types; it selects the shop, inn, trainer or kill-steal rule, and for quest NPCs the id quest rules use (often matching the started quest's number)."
@@ -182,7 +182,7 @@ help = "Skill master this trainer teaches from; pick the trainer it uses."
 when = { field = "type", values = ["Quest"] }
 label = "Quest"
 ref = "quests"
-help = "Quest behaviour id used by quest rules. Quests are usually started by talking to an NPC whose behaviour id equals the quest's number; other quest NPCs can use any behaviour id referenced by quest rules and actions."
+help = "Quest behavior id used by quest rules. Quests are usually started by talking to an NPC whose behavior id equals the quest's number; other quest NPCs can use any behavior id referenced by quest rules and actions."
 [[fields.cases]]
 when = { field = "type", values = ["Passive", "Aggressive"] }
 label = "Kill-steal protection"

@@ -928,7 +928,7 @@ pub fn build_gfx_sheet_document(
         ),
         (
             "Clear Frame",
-            "Clear the selected frame(s) to the client's transparent colour key",
+            "Clear the selected frame(s) to the client's transparent color key",
             358,
             26,
             94,
@@ -2287,7 +2287,7 @@ impl App {
                 apply_frame_edits(self, ui, doc, vec![(frames[0], image)], "Replaced frame");
             } else {
                 let message = format!(
-                    "The image is {} \u{00d7} {}, but frame \"{}\" is {} \u{00d7} {}.\n\nScale scales the image to the frame size; Crop centre-crops or pads it; Pad places it at the top-left and fills the rest transparent.",
+                    "The image is {} \u{00d7} {}, but frame \"{}\" is {} \u{00d7} {}.\n\nScale scales the image to the frame size; Crop center-crops or pads it; Pad places it at the top-left and fills the rest transparent.",
                     image.width, image.height, first_frame.caption, fw, fh
                 );
                 self.show_sheet_fit_prompt(ui, doc, frames, image, &message);
@@ -2313,7 +2313,7 @@ impl App {
         } else {
             let n = frames.len();
             let message = format!(
-                "The image is {} \u{00d7} {}, but the {} selected frames need a strip or grid of {} cells, each {} \u{00d7} {} (for example {} \u{00d7} {}).\n\nScale scales the whole image to that strip; Crop centre-crops or pads it; Pad places it at the top-left. The frames are filled in selection order.",
+                "The image is {} \u{00d7} {}, but the {} selected frames need a strip or grid of {} cells, each {} \u{00d7} {} (for example {} \u{00d7} {}).\n\nScale scales the whole image to that strip; Crop center-crops or pads it; Pad places it at the top-left. The frames are filled in selection order.",
                 image.width,
                 image.height,
                 n,

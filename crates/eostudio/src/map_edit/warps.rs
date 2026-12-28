@@ -548,7 +548,7 @@ fn show_return_prompt(
                 .bounds(16, 14 + index as i32 * 38, width - 32, 36),
         );
     }
-    let buttons_y = height - 34 - 23;
+    let buttons_y = height - 35;
     let cancel_w = 80;
     let ok_w = 130;
     let cancel_x = width - 16 - cancel_w;

@@ -553,17 +553,27 @@ pub fn draw(
             else {
                 return;
             };
-            dock.pending_colors = pending;
-            dock.base_cache = Some((base_key, chunks.clone()));
             if pending {
+                dock.pending_colors = true;
                 if dock.timer.is_none() {
                     dock.timer =
                         Some(ui.set_timer(COLOR_RETRY_INTERVAL, Msg::Map(MapMsg::MinimapTick)));
                 }
-            } else if let Some(timer) = dock.timer.take() {
-                ui.kill_timer(timer);
+                // Keep showing the last complete picture while colours decode
+                // instead of flashing an empty minimap; only a first draw with
+                // no earlier picture shows the partial image.
+                dock.base_cache
+                    .as_ref()
+                    .map(|(_, old)| old.clone())
+                    .unwrap_or(chunks)
+            } else {
+                dock.pending_colors = false;
+                if let Some(timer) = dock.timer.take() {
+                    ui.kill_timer(timer);
+                }
+                dock.base_cache = Some((base_key, chunks.clone()));
+                chunks
             }
-            chunks
         }
     };
     let viewport = viewport_rect(size, width, height, doc);

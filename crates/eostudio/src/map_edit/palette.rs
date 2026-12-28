@@ -126,6 +126,18 @@ impl PaletteUi {
             .unwrap_or_default()
     }
 
+    /// Full-size preview dimensions for the current tile selection (tests).
+    #[cfg(test)]
+    pub fn selected_preview_size(&self) -> Option<(u32, u32)> {
+        let grid = self.grid.as_ref()?;
+        let mut state = grid.lock().unwrap_or_else(|error| error.into_inner());
+        let value = state.selected;
+        let image = state
+            .preview_image(value)
+            .or_else(|| state.image(value).cloned())?;
+        Some((image.width(), image.height()))
+    }
+
     /// Full-size hover preview dimensions for the currently hovered value (tests).
     #[cfg(test)]
     pub fn hover_preview_size(&self) -> Option<(u32, u32)> {
@@ -399,7 +411,9 @@ pub fn refresh(
         }
         update_grid_state_usage(palette);
     }
-    let needs_rebuild = force || palette.build_key.as_ref() != Some(&key);
+    let needs_rebuild = force
+        || palette.build_key.as_ref() != Some(&key)
+        || (width_changed && matches!(active, LayerId::Entity(_)));
     if needs_rebuild {
         rebuild_content(
             ui, palette, doc_key, edit, clock, schema, project, source, thumbs,
@@ -1743,11 +1757,9 @@ fn draw_selection_info(ui: &mut Ui<Msg>, palette: &PaletteUi) {
     });
 }
 
-const FORM_WIDTH: i32 = PALETTE_WIDTH - 24;
 const FORM_LABEL_X: i32 = 6;
 const FORM_LABEL_WIDTH: i32 = 94;
 const FORM_CONTROL_X: i32 = 102;
-const FORM_CONTROL_WIDTH: i32 = FORM_WIDTH - FORM_CONTROL_X - 4;
 const HELP_STRIP_HEIGHT: i32 = 76;
 
 #[derive(Debug)]
@@ -1827,7 +1839,7 @@ fn layer_help_default(def: &EntityLayerDef) -> (String, String) {
     match def.role.as_deref() {
         Some("npc_spawn") => (
             def.label.clone(),
-            "Spawns copies of the chosen NPC here. Behaviour controls movement; static NPCs use Direction."
+            "Spawns copies of the chosen NPC here. Behavior controls movement; static NPCs use Direction."
                 .to_owned(),
         ),
         Some("item_spawn") => (
@@ -1861,16 +1873,16 @@ fn install_help_strip(
     title: &str,
     body: &str,
 ) {
+    let width = palette.width.max(120);
     let pane = ui.add(
         content,
         Panel::new()
             .bevel_outer(Bevel::None)
             .align(Align::Bottom)
-            .bounds(0, 0, PALETTE_WIDTH, HELP_STRIP_HEIGHT),
+            .bounds(0, 0, width, HELP_STRIP_HEIGHT),
     );
     let window = ui.scheme().window;
     let shadow = ui.scheme().button_shadow;
-    let width = PALETTE_WIDTH;
     let background = ui.add(
         pane,
         Canvas::new()
@@ -1887,7 +1899,7 @@ fn install_help_strip(
             .bold(true)
             .auto_size(false)
             .show_accel_char(false)
-            .bounds(8, 4, PALETTE_WIDTH - 16, 14),
+            .bounds(8, 4, (width - 16).max(40), 14),
     );
     let body_label = ui.add(
         pane,
@@ -1895,7 +1907,12 @@ fn install_help_strip(
             .auto_size(false)
             .word_wrap(true)
             .show_accel_char(false)
-            .bounds(8, 20, PALETTE_WIDTH - 16, (HELP_STRIP_HEIGHT - 24).max(10)),
+            .bounds(
+                8,
+                20,
+                (width - 16).max(40),
+                (HELP_STRIP_HEIGHT - 24).max(10),
+            ),
     );
     palette.help_title = Some(title_label);
     palette.help_body = Some(body_label);
@@ -2348,12 +2365,13 @@ fn build_entity_palette(
     };
     let (default_title, default_body) = layer_help_default(def);
     let default_title = mode_title.unwrap_or(default_title);
+    let width = palette.width.max(120);
+    let form_width = (width - 24).max(160);
+    let control_width = (form_width - FORM_CONTROL_X - 4).max(40);
     install_help_strip(ui, content, palette, &default_title, &default_body);
     let scroll = ui.add(
         content,
-        ScrollBox::new()
-            .align(Align::Client)
-            .bounds(0, 0, PALETTE_WIDTH, 0),
+        ScrollBox::new().align(Align::Client).bounds(0, 0, width, 0),
     );
     palette.scroll = Some(scroll);
     let mut fields = Vec::new();
@@ -2362,7 +2380,7 @@ fn build_entity_palette(
         scroll,
         Panel::new()
             .bevel_outer(Bevel::None)
-            .bounds(0, 0, FORM_WIDTH, 48),
+            .bounds(0, 0, form_width, 48),
     );
     let coord_axis = |field: &StampField| -> Option<(CoordAxisKind, Option<String>)> {
         field
@@ -2393,7 +2411,7 @@ fn build_entity_palette(
             // full labels share the top line and both spin boxes sit on the
             // next line in equal halves.
             let gap = 6;
-            let usable = FORM_WIDTH - 2 * FORM_LABEL_X;
+            let usable = form_width - 2 * FORM_LABEL_X;
             let cell_w = ((usable - gap) / 2).max(1);
             for offset in 0..2 {
                 let field = &fields[index + offset];
@@ -2459,12 +2477,12 @@ fn build_entity_palette(
             label,
             &help,
             FORM_CONTROL_X,
-            FORM_CONTROL_WIDTH,
+            control_width,
         );
         y += 24 * (1 + extra);
         index += 1;
     }
-    ui[form].set_bounds(0, 0, FORM_WIDTH, (y + 4).max(48));
+    ui[form].set_bounds(0, 0, form_width, (y + 4).max(48));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2480,12 +2498,13 @@ fn build_stack_list(
     thumbs: Option<&ThumbService>,
     _schema: &Schema,
 ) {
+    let width = palette.width.max(120);
     let stamp_panel = ui.add(
         content,
         Panel::new()
             .bevel_outer(Bevel::None)
             .align(Align::Top)
-            .bounds(0, 0, PALETTE_WIDTH, 78),
+            .bounds(0, 0, width, 78),
     );
     let rows_records = stamp.records.clone();
     let mut images = ImageList::new(16, 16);
@@ -2520,7 +2539,7 @@ fn build_stack_list(
             .row_select(true)
             .hide_selection(false)
             .images(palette.images.clone())
-            .bounds(8, 2, PALETTE_WIDTH - 16, 48)
+            .bounds(8, 2, (width - 16).max(40), 48)
             .on_change({
                 let doc = doc_key.clone();
                 let layer = def.key.clone();
@@ -2582,19 +2601,20 @@ fn build_chest_form(
 ) {
     let (default_title, default_body) = layer_help_default(def);
     let default_title = mode_title.map(str::to_owned).unwrap_or(default_title);
+    let width = palette.width.max(120);
+    let form_width = (width - 24).max(160);
+    let control_width = (form_width - FORM_CONTROL_X - 4).max(40);
     install_help_strip(ui, content, palette, &default_title, &default_body);
     let scroll = ui.add(
         content,
-        ScrollBox::new()
-            .align(Align::Client)
-            .bounds(0, 0, PALETTE_WIDTH, 0),
+        ScrollBox::new().align(Align::Client).bounds(0, 0, width, 0),
     );
     palette.scroll = Some(scroll);
     let form = ui.add(
         scroll,
         Panel::new()
             .bevel_outer(Bevel::None)
-            .bounds(0, 0, FORM_WIDTH, 48),
+            .bounds(0, 0, form_width, 48),
     );
     let first = stamp.records.first().cloned().unwrap_or_default();
     let mut y = 4;
@@ -2625,7 +2645,7 @@ fn build_chest_form(
                 current,
                 FORM_CONTROL_X,
                 y,
-                FORM_CONTROL_WIDTH,
+                control_width,
                 &key_help,
                 project,
                 thumbs,
@@ -2667,7 +2687,7 @@ fn build_chest_form(
             .accessible_description(
                 "Server slot limit (default 5; EOSERV and REOSERV can configure it); slots are stored 0-based and shown 1-based",
             )
-            .bounds(FORM_WIDTH - 6 - 84, y + 3, 84, 14),
+            .bounds(form_width - 6 - 84, y + 3, 84, 14),
     );
     add_help_entry(
         palette,
@@ -2683,7 +2703,7 @@ fn build_chest_form(
             .word_wrap(true)
             .auto_size(false)
             .text_color(ColorRole::GrayText)
-            .bounds(FORM_LABEL_X, y, FORM_WIDTH - 12, 28),
+            .bounds(FORM_LABEL_X, y, form_width - 12, 28),
     );
     add_help_entry(
         palette,
@@ -2705,7 +2725,7 @@ fn build_chest_form(
         slots.insert(slot_min, Vec::new());
     }
     let card_x = 10;
-    let card_w = FORM_WIDTH - card_x - 4;
+    let card_w = form_width - card_x - 4;
     let item_label_width = 34;
     for (slot_value, records) in &slots {
         let slot_heading = format!("{} {}", slot_title, slot_value + 1);
@@ -2722,7 +2742,7 @@ fn build_chest_form(
             form,
             Button::new("Add Item")
                 .hint("Add another alternative item to this slot")
-                .bounds(FORM_WIDTH - 8 - 72, y, 72, 19)
+                .bounds(form_width - 8 - 72, y, 72, 19)
                 .on_click(Msg::Map(MapMsg::Edit {
                     doc: doc_key.clone(),
                     edit: MapEditMsg::AddStampCandidate {
@@ -2956,7 +2976,7 @@ fn build_chest_form(
         );
         y += 26;
     }
-    ui[form].set_bounds(0, 0, FORM_WIDTH, (y + 4).max(48));
+    ui[form].set_bounds(0, 0, form_width, (y + 4).max(48));
 }
 
 fn add_caption(def: &EntityLayerDef) -> String {
@@ -3219,6 +3239,9 @@ fn build_sign_form(
     let title = mode_title
         .map(str::to_owned)
         .unwrap_or_else(|| crate::display::entity_layer_label(def));
+    let width = palette.width.max(120);
+    let form_width = (width - 24).max(160);
+    let field_width = (form_width - 12).max(80);
     install_help_strip(
         ui,
         content,
@@ -3228,16 +3251,14 @@ fn build_sign_form(
     );
     let scroll = ui.add(
         content,
-        ScrollBox::new()
-            .align(Align::Client)
-            .bounds(0, 0, PALETTE_WIDTH, 0),
+        ScrollBox::new().align(Align::Client).bounds(0, 0, width, 0),
     );
     palette.scroll = Some(scroll);
     let form = ui.add(
         scroll,
         Panel::new()
             .bevel_outer(Bevel::None)
-            .bounds(0, 0, FORM_WIDTH, 210),
+            .bounds(0, 0, form_width, 210),
     );
     let title_help = "Heading shown at the top of the sign window.";
     let message_help = "Text shown in the sign window; long lines wrap.";
@@ -3246,7 +3267,7 @@ fn build_sign_form(
         Label::new("Title:")
             .show_accel_char(false)
             .hint(title_help)
-            .bounds(FORM_LABEL_X, 4, 240, 14),
+            .bounds(FORM_LABEL_X, 4, field_width, 14),
     );
     let title_edit = ui.add(
         form,
@@ -3266,14 +3287,14 @@ fn build_sign_form(
                     })
                 }
             })
-            .bounds(FORM_LABEL_X, 20, FORM_WIDTH - 12, 21),
+            .bounds(FORM_LABEL_X, 20, field_width, 21),
     );
     let message_label = ui.add(
         form,
         Label::new("Message:")
             .show_accel_char(false)
             .hint(message_help)
-            .bounds(FORM_LABEL_X, 48, 240, 14),
+            .bounds(FORM_LABEL_X, 48, field_width, 14),
     );
     let message_memo = ui.add(
         form,
@@ -3295,7 +3316,7 @@ fn build_sign_form(
                     })
                 }
             })
-            .bounds(FORM_LABEL_X, 64, FORM_WIDTH - 12, 142),
+            .bounds(FORM_LABEL_X, 64, field_width, 142),
     );
     add_help_entry(
         palette,

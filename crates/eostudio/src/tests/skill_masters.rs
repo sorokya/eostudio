@@ -1039,7 +1039,7 @@ fn m11_final_skill_grid_paints_inactive_and_active_selection() {
     );
     assert!(
         unfocused_highlight <= before_highlight + 4,
-        "an unfocused grid uses the inactive colour, not the active highlight"
+        "an unfocused grid uses the inactive color, not the active highlight"
     );
     h.focus_widget(grid);
     let focused = h.render();

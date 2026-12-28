@@ -1030,7 +1030,7 @@ fn m6_a2_passthrough_files_are_not_shown_or_openable() {
         .keys()
         .find(|key| key.starts_with("client/"))
         .cloned()
-        .expect("client import keeps unmodelled files under passthrough/client/");
+        .expect("client import keeps unmodeled files under passthrough/client/");
     let tree = h.app().project_tree;
     assert!(
         h.ui()[tree].find("table:clientfiles").is_none(),
@@ -1709,7 +1709,7 @@ fn fb5_client_multilingual_missing_entries_show_empty_and_edit_creates_line() {
             let bytes = project.client_files.get(file).cloned().expect("Dutch file");
             let mut edf = edf_project_from_toml(file, &bytes).expect("parse Dutch");
             edf.lines.pop();
-            let shortened = edf_project_to_toml(&edf).expect("serialise Dutch");
+            let shortened = edf_project_to_toml(&edf).expect("serialize Dutch");
             project.insert_client_file(file.to_owned(), shortened);
         })
     else {
@@ -2371,7 +2371,7 @@ fn w9_detail_pane_edits_full_text_and_refuses_invalid_input() {
     let doc = DocKey::Text("strings/dat001.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
     let _ = h.render();
-    let (grid, detail_editor, detail_label, detail_error) = {
+    let (grid, detail_editor, detail_group, detail_error) = {
         let strings = h
             .app()
             .documents
@@ -2382,7 +2382,7 @@ fn w9_detail_pane_edits_full_text_and_refuses_invalid_input() {
         (
             strings.grid,
             strings.detail_editor,
-            strings.detail_label,
+            strings.detail_group,
             strings.detail_error,
         )
     };
@@ -2400,8 +2400,9 @@ fn w9_detail_pane_edits_full_text_and_refuses_invalid_input() {
     }));
     let _ = h.render();
     assert_eq!(
-        h.ui()[detail_label].caption(),
-        format!("Line {}", long_index + 1)
+        h.ui()[detail_group].caption(),
+        format!("Line {}", long_index + 1),
+        "the selected line number is the detail group caption, not a label over it"
     );
     assert_eq!(h.ui()[detail_editor].text(), long_text);
     assert_eq!(h.ui()[detail_error].caption(), "");
@@ -2525,7 +2526,7 @@ fn w9_detail_pane_edits_full_text_and_refuses_invalid_input() {
         .expect("dat003");
     h.send(Msg::Document(DocumentMsg::Open(filter.clone())));
     let _ = h.render();
-    let (filter_grid, filter_detail, filter_error) = {
+    let (filter_grid, filter_detail, filter_detail_group, filter_error) = {
         let strings = h
             .app()
             .documents
@@ -2533,7 +2534,12 @@ fn w9_detail_pane_edits_full_text_and_refuses_invalid_input() {
             .find(|document| document.key == filter)
             .and_then(|document| document.strings.as_ref())
             .expect("word filter doc");
-        (strings.grid, strings.detail_editor, strings.detail_error)
+        (
+            strings.grid,
+            strings.detail_editor,
+            strings.detail_group,
+            strings.detail_error,
+        )
     };
     let first_word = h.ui()[filter_grid].cell(0, 1);
     h.send(Msg::Strings(StringsMsg::EditCell {
@@ -2559,6 +2565,11 @@ fn w9_detail_pane_edits_full_text_and_refuses_invalid_input() {
         row: 0,
     }));
     let _ = h.render();
+    assert_eq!(
+        h.ui()[filter_detail_group].caption(),
+        "Word 1",
+        "the selected word number is the detail group caption, not a label over it"
+    );
     let original_detail = h.ui()[filter_detail].text().to_owned();
     h.send(Msg::Strings(StringsMsg::DetailChanged {
         doc: filter.clone(),
@@ -2652,13 +2663,13 @@ fn w9_strings_problems_report_existing_unencodable_text_and_bad_words() {
         let bytes = project.client_files.get(file).cloned().expect("dat001");
         let mut edf = edf_project_from_toml(file, &bytes).expect("parse dat001");
         edf.lines[0] = "Bad 世界".to_owned();
-        let bytes = edf_project_to_toml(&edf).expect("serialise dat001");
+        let bytes = edf_project_to_toml(&edf).expect("serialize dat001");
         project.insert_client_file(file.to_owned(), bytes);
         let file = "strings/dat003.toml";
         let bytes = project.client_files.get(file).cloned().expect("dat003");
         let mut edf = edf_project_from_toml(file, &bytes).expect("parse dat003");
         edf.lines = vec!["good::bad:".to_owned()];
-        let bytes = edf_project_to_toml(&edf).expect("serialise dat003");
+        let bytes = edf_project_to_toml(&edf).expect("serialize dat003");
         project.insert_client_file(file.to_owned(), bytes);
     }) else {
         eprintln!(
@@ -4194,7 +4205,7 @@ fn r4_translations_side_by_side_filter_progress_shortcuts_and_warnings() {
             .expect("English dialog file");
         let mut edf = edf_project_from_toml(english, &bytes).expect("parse English");
         edf.lines[0] = "Hello %s [name]".to_owned();
-        let updated = edf_project_to_toml(&edf).expect("serialise English");
+        let updated = edf_project_to_toml(&edf).expect("serialize English");
         project.insert_client_file(english.to_owned(), updated);
 
         let dutch = "strings/dat007.toml";
@@ -4207,7 +4218,7 @@ fn r4_translations_side_by_side_filter_progress_shortcuts_and_warnings() {
         edf.lines[0] = "Hallo".to_owned();
         edf.lines[1].clear();
         edf.lines.pop();
-        let updated = edf_project_to_toml(&edf).expect("serialise Dutch");
+        let updated = edf_project_to_toml(&edf).expect("serialize Dutch");
         project.insert_client_file(dutch.to_owned(), updated);
     }) else {
         eprintln!("skipping r4_translations: test data is missing");
@@ -4848,7 +4859,7 @@ fn r4_translations_review_title_message_shortcuts_and_filtered_editing() {
             edf.lines[3].clear();
             edf.lines[5 * 2] = "Zeldzaam".to_owned();
             edf.lines[5 * 2 + 1] = String::new();
-            let updated = edf_project_to_toml(&edf).expect("serialise Dutch");
+            let updated = edf_project_to_toml(&edf).expect("serialize Dutch");
             project.insert_client_file(dutch.to_owned(), updated);
         })
     else {
@@ -5168,4 +5179,54 @@ fn r4_help_review_source_fills_height_and_width_left_by_preview() {
         widths[1].1 > widths[0].1 + 500,
         "source grows with the window while preview stays fixed: {widths:?}"
     );
+}
+
+#[test]
+fn r5_strings_detail_editors_use_the_space_under_the_text() {
+    let Some((mut h, _temp, _hooks, _project)) =
+        open_review_project("r5-strings-detail-space", 1024, 768)
+    else {
+        eprintln!(
+            "skipping r5_strings_detail_editors_use_the_space_under_the_text: test data is missing"
+        );
+        return;
+    };
+    for (file, grouped) in [
+        ("strings/dat001.toml", false),
+        ("strings/dat005.toml", true),
+    ] {
+        let doc = DocKey::Text(file.to_owned());
+        h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        let _ = h.render();
+        let _ = h.render();
+        let (group, editor, source_editor) = {
+            let strings = h
+                .app()
+                .documents
+                .iter()
+                .find(|document| document.key == doc)
+                .and_then(|document| document.strings.as_ref())
+                .expect("strings doc");
+            (
+                strings.detail_group,
+                strings.detail_editor,
+                strings.source_editor,
+            )
+        };
+        let group_rect = h.widget_rect(group).expect("detail group visible");
+        let mut editors = vec![h.widget_rect(editor).expect("detail editor visible")];
+        if grouped {
+            editors.push(h.widget_rect(source_editor).expect("source editor visible"));
+        }
+        let lowest = editors
+            .iter()
+            .map(|rect| rect.bottom())
+            .max()
+            .expect("editor visible");
+        let gap = group_rect.bottom() - lowest;
+        assert!(
+            (0..=12).contains(&gap),
+            "{file} ({grouped}): the edit boxes reach the bottom of the detail group instead of leaving an empty strip: gap {gap}, group {group_rect:?}, editors {editors:?}"
+        );
+    }
 }

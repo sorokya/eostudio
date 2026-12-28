@@ -183,7 +183,7 @@ fn m46_r1_record_editor_layout_fits_groups_across_sizes_and_screenshots() {
                         .sprites
                         .iter()
                         .any(|sprite| sprite.src == ground && sprite.dst == ground_anchor),
-                    "the ground tile is drawn on the centre tile"
+                    "the ground tile is drawn on the center tile"
                 );
                 assert!(
                     !ground_scene.lines.is_empty(),

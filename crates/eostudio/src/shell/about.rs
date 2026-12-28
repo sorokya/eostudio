@@ -1,6 +1,6 @@
 //! The modest About and Help dialogs (Help menu, F1).
 
-use bevel::{BorderStyle, Button, ColorRole, FormId, ImageView, Label, ModalResult, Ui};
+use bevel::{BorderStyle, Button, ColorRole, FormId, ImageView, Label, ModalResult, ScrollBox, Ui};
 
 use crate::art;
 use crate::msg::{HelpMsg, Msg};
@@ -55,7 +55,7 @@ pub fn show_about_dialog(ui: &mut Ui<Msg>, owner: FormId) {
             .bounds(16, 106, width - 32, 16),
     );
     form.add(
-        Label::new(format!("Licence: {}", env!("CARGO_PKG_LICENSE")))
+        Label::new(format!("License: {}", env!("CARGO_PKG_LICENSE")))
             .show_accel_char(false)
             .bounds(16, 124, width - 32, 16),
     );
@@ -83,12 +83,12 @@ pub fn show_about_dialog(ui: &mut Ui<Msg>, owner: FormId) {
             .default(true)
             .cancel(true)
             .modal_result(ModalResult::Ok)
-            .bounds(width - 12 - 75, height - 30 - 23, 75, 23),
+            .bounds(width - 12 - 75, height - 35, 75, 23),
     );
 }
 
 const HELP_WIDTH: i32 = 940;
-const HELP_HEIGHT: i32 = 680;
+const HELP_HEIGHT: i32 = 700;
 
 /// A small "?" toolbar button that opens Help > Keyboard and Mouse.
 pub fn help_button() -> Button<Msg> {
@@ -98,11 +98,88 @@ pub fn help_button() -> Button<Msg> {
         .on_click(Msg::Help(HelpMsg::Help))
 }
 
+/// Wraps `text` into lines no wider than `width` using the current UI font.
+fn wrapped_line_count(ui: &Ui<Msg>, text: &str, width: i32) -> i32 {
+    let mut lines = 1;
+    let mut current = String::new();
+    for word in text.split_whitespace() {
+        let candidate = if current.is_empty() {
+            word.to_owned()
+        } else {
+            format!("{current} {word}")
+        };
+        if !current.is_empty() && ui.text_size(&candidate, false).width > width {
+            lines += 1;
+            current = word.to_owned();
+        } else {
+            current = candidate;
+        }
+    }
+    lines
+}
+
 /// Shows the F1 Help dialog: what the main areas do, the keyboard shortcuts and the
 /// mouse and key controls for each editor.
 pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
     let width = HELP_WIDTH;
     let height = HELP_HEIGHT;
+    // Leave room for the vertical scroll bar: labels stay 16 px clear of
+    // the scroll box's right edge so no horizontal scroll bar appears.
+    let content_width = width - 48;
+    let right_width = width - 530 - 24;
+    let line_h = ui.text_size("Ag", false).height.max(12) + 2;
+    let shortcut_row = line_h + 4;
+    let editors = [
+        (
+            "Map Editor",
+            "Right- or middle-drag pans; wheel zooms; B Brush, E Eraser, G Fill, I Eye Dropper, S Select; Alt+Left/Right history; Enter follows a warp.",
+        ),
+        (
+            "Map Selection",
+            "Drag to select; Ctrl+C/X/V copy, cut, paste; Delete clears; drag a handle to resize or the middle to move; Esc cancels.",
+        ),
+        (
+            "Graphics Library",
+            "Double-click opens an entry; Add, Replace, Remove and Export act on the selected \
+             entry; Ctrl+C copies its picture, Ctrl+V pastes one; drop a PNG or BMP to add or \
+             replace.",
+        ),
+        (
+            "Paint Editor",
+            "S Select, M Move, P Pencil, B Brush, E Eraser, F Fill, I Eye Dropper, L Line, R Rectangle, Shift+R Filled Rectangle; [ ] size; + - zoom; 0 fit; PgUp/PgDn frame.",
+        ),
+        (
+            "Frame Grid",
+            "Arrow keys move; Shift+click selects a range; Ctrl+click toggles frames; Ctrl+A selects all; Ctrl+wheel zooms; drop a PNG on a frame to replace it.",
+        ),
+        (
+            "Quest Editor and Graph",
+            "Ctrl+Space completes; F12 opens a reference; Shift+F12 finds references; F2 renames the state; Ctrl+Enter changes the reference; Ctrl+. offers quick fixes; Ctrl+Shift+I inserts a reference. On the graph, drag pans, + - zoom and 0 fits.",
+        ),
+        (
+            "Formulas",
+            "Ctrl+Space completes variables and functions; click a name to insert it; Ctrl+Z undoes one word at a time.",
+        ),
+        (
+            "Client Strings",
+            "Pick source and translation languages; Ctrl+Enter saves and moves to the next missing line; Ctrl+Z undoes by word.",
+        ),
+        (
+            "Help Pages",
+            "Insert Link picks a page by title; Title and Bold tag the line; Ctrl+Space completes tags; the preview follows the caret.",
+        ),
+        (
+            "Schema Editor",
+            "Add Field asks for label, name, type, reference, group and file layout; dropdown cells keep invalid values with the reason.",
+        ),
+    ];
+    let editor_layout: Vec<(&str, &str, i32)> = editors
+        .into_iter()
+        .map(|(heading, body)| {
+            let lines = wrapped_line_count(ui, body, right_width).max(1);
+            (heading, body, lines * line_h)
+        })
+        .collect();
     let mut form = ui
         .form()
         .caption("EO Studio Help")
@@ -111,14 +188,17 @@ pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
         .modal(owner)
         .centered()
         .on_result(|_| Msg::Help(HelpMsg::MessageBoxClosed));
-    form.add(
+    let content = form.add(ScrollBox::new().bounds(0, 0, width, height - 56));
+    form.add_to(
+        content,
         Label::new("Working in EO Studio")
             .show_accel_char(false)
             .bold(true)
             .font_size(14)
-            .bounds(16, 14, width - 32, 20),
+            .bounds(16, 12, content_width, 20),
     );
-    form.add(
+    form.add_to(
+        content,
         Label::new(
             "Open a project from the Welcome page, then single-click a record, map, quest, \
              graphic or client file in the Project tree to preview it, or double-click to \
@@ -128,20 +208,21 @@ pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
         .show_accel_char(false)
         .word_wrap(true)
         .auto_size(false)
-        .bounds(16, 38, width - 32, 40),
+        .bounds(16, 36, content_width, 40),
     );
-    form.add(
+    form.add_to(
+        content,
         Label::new("Keyboard Shortcuts")
             .show_accel_char(false)
             .bold(true)
-            .bounds(16, 88, 420, 16),
+            .bounds(16, 86, 420, line_h + 2),
     );
     let shortcuts = [
         ("Ctrl+N", "New project or record"),
         ("Ctrl+O", "Open project"),
         ("Ctrl+S / Ctrl+Shift+S", "Save project / save all"),
         ("Ctrl+F, F3, Shift+F3", "Find, find next, find previous"),
-        ("Ctrl+P / Cmd+P", "Search and run any command"),
+        ("Ctrl+P", "Search and run any command"),
         ("Ctrl+,", "Go to a record or map"),
         ("Ctrl+Z / Ctrl+Y", "Undo / redo"),
         ("Ctrl+W / Ctrl+F4", "Close the active document"),
@@ -166,20 +247,23 @@ pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
     ];
     let mut y = 110;
     for (keys, description) in shortcuts {
-        form.add(
+        form.add_to(
+            content,
             Label::new(keys)
                 .show_accel_char(false)
                 .bold(true)
-                .bounds(16, y, 224, 16),
+                .bounds(16, y, 224, line_h + 2),
         );
-        form.add(
+        form.add_to(
+            content,
             Label::new(description)
                 .show_accel_char(false)
-                .bounds(246, y, 262, 16),
+                .bounds(246, y, 262, line_h + 2),
         );
-        y += 18;
+        y += shortcut_row;
     }
-    form.add(
+    form.add_to(
+        content,
         Label::new(
             "The bottom dock shows validation problems, build and import output, find results \
              and Git status. View > Reset Layout restores the default arrangement.",
@@ -188,77 +272,37 @@ pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
         .word_wrap(true)
         .auto_size(false)
         .text_color(ColorRole::GrayText)
-        .bounds(16, 540, 480, 32),
+        .bounds(16, y + 12, 480, 32),
     );
 
-    form.add(
+    form.add_to(
+        content,
         Label::new("Keyboard and Mouse")
             .show_accel_char(false)
             .bold(true)
-            .bounds(530, 88, 390, 16),
+            .bounds(530, 86, right_width, line_h + 2),
     );
-    let editors = [
-        (
-            "Map Editor",
-            "Right- or middle-drag pans; wheel zooms; B Brush, E Eraser, G Fill, I Eye Dropper, S Select; Alt+Left/Right history; Enter follows a warp.",
-        ),
-        (
-            "Map Selection",
-            "Drag to select; Ctrl+C/X/V copy, cut, paste; Delete clears; drag a handle to resize or the middle to move; Esc cancels.",
-        ),
-        (
-            "Graphics Library",
-            "Double-click opens an entry; Add, Replace, Remove and Export act on the selected \
-             entry; Ctrl+C copies its picture, Ctrl+V pastes one; drop a PNG or BMP to add or \
-             replace.",
-        ),
-        (
-            "Paint Editor",
-            "S Select, M Move, P Pencil, B Brush, E Eraser, F Fill, I Eye Dropper, L Line, R Rectangle; [ ] size; + - zoom; PgUp/PgDn frame.",
-        ),
-        (
-            "Frame Grid",
-            "Arrow keys move; Ctrl+click adds frames; Ctrl+wheel zooms; drop a PNG on a frame to replace it.",
-        ),
-        (
-            "Quest Editor and Graph",
-            "Ctrl+Space completes; F12 goes to a state; Shift+F12 finds references; F2 renames. On the graph drag to pan, + - zoom, 0 fits.",
-        ),
-        (
-            "Formulas",
-            "Ctrl+Space completes variables and functions; click a name to insert it; Ctrl+Z undoes one word at a time.",
-        ),
-        (
-            "Client Strings",
-            "Pick source and translation languages; Ctrl+Enter saves and moves to the next missing line; Ctrl+Z undoes by word.",
-        ),
-        (
-            "Help Pages",
-            "Insert Link picks a page by title; Title and Bold tag the line; Ctrl+Space completes tags; the preview follows the caret.",
-        ),
-        (
-            "Schema Editor",
-            "Add Field asks for label, name, type, reference, group and file layout; dropdown cells keep invalid values with the reason.",
-        ),
-    ];
     let mut y = 110;
-    for (heading, body) in editors {
-        form.add(
+    for (heading, body, body_h) in editor_layout {
+        form.add_to(
+            content,
             Label::new(heading)
                 .show_accel_char(false)
                 .bold(true)
-                .bounds(530, y, 390, 14),
+                .bounds(530, y, right_width, line_h + 2),
         );
-        form.add(
+        form.add_to(
+            content,
             Label::new(body)
                 .show_accel_char(false)
                 .word_wrap(true)
                 .auto_size(false)
-                .bounds(530, y + 15, 390, 28),
+                .bounds(530, y + line_h + 1, right_width, body_h),
         );
-        y += 48;
+        y += line_h + 1 + body_h + 8;
     }
-    form.add(
+    form.add_to(
+        content,
         Label::new(
             "F1 opens this list in any editor. The status bar shows a short tip for whatever \
              is under the pointer.",
@@ -267,13 +311,13 @@ pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
         .word_wrap(true)
         .auto_size(false)
         .text_color(ColorRole::GrayText)
-        .bounds(530, y + 6, 390, 32),
+        .bounds(530, y + 6, right_width, 32),
     );
     form.add(
         Button::new("&Close")
             .default(true)
             .cancel(true)
             .modal_result(ModalResult::Ok)
-            .bounds(width - 12 - 78, height - 30 - 23, 78, 23),
+            .bounds(width - 12 - 78, height - 35, 78, 23),
     );
 }

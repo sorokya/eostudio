@@ -462,7 +462,7 @@ fn fb5_sheets_frame_actions_mismatch_strip_drop_move_clear_and_export() {
             .0
             .iter()
             .all(|pixel| *pixel == [0, 0, 0, 255]),
-        "cleared frame is the pure black colour key"
+        "cleared frame is the pure black color key"
     );
     h.send(Msg::Menu(MenuMsg::Undo));
     let _ = h.render();
@@ -1147,7 +1147,7 @@ fn w7_sheet_add_takes_one_grid_or_strip_image_or_blank_template() {
                     .0
                     .iter()
                     .all(|pixel| *pixel == [0, 0, 0, 255]),
-                "blank frame is the black colour key"
+                "blank frame is the black color key"
             );
         }
     }

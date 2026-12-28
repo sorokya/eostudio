@@ -646,7 +646,7 @@ fn m7_d_warp_history_back_forward_buttons_keys_and_mouse() {
     assert_eq!(
         map_doc_at(&h, &dest_doc).center,
         dest_tile,
-        "destination centred on warp target"
+        "destination centered on warp target"
     );
     let dock = h.app().dock;
     assert_eq!(
@@ -786,10 +786,21 @@ fn m7_d_select_tool_hint_deselect_context_menu_and_edit_menu() {
     send_tool(&mut h, &doc, Tool::Select);
     let status = map_doc_at(&h, &doc).status;
     let expected_hint = format!("{} · Layers: All Layers", crate::map_doc::SELECT_HINT);
+    let strip = h.ui()[status]
+        .text(crate::map_doc::PANEL_SPECIALS)
+        .unwrap_or("")
+        .to_owned();
+    assert!(
+        strip.starts_with("Drag to select")
+            && h.ui().text_size(&strip, false).width
+                <= h.widget_rect(status).expect("map status strip").width,
+        "Select tool shows a fitting short hint in the map strip: {strip:?}"
+    );
+    let main = h.app().status;
     assert_eq!(
-        h.ui()[status].text(crate::map_doc::PANEL_SPECIALS),
+        h.ui()[main].text(0),
         Some(expected_hint.as_str()),
-        "Select tool shows its status bar hint and copy scope"
+        "the main status bar shows the full select hint with the copy scope"
     );
 
     // A plain click selects one tile.
@@ -1372,7 +1383,7 @@ fn r2_mb_paste_skips_empty_exact_replace_shift_click_and_right_click_cancel() {
     let _ = h.render();
     assert!(
         map_doc_at(&h, &doc).edit.paste_preview.is_some(),
-        "right-drag pans without cancelling the paste"
+        "right-drag pans without canceling the paste"
     );
     assert_ne!(
         map_doc_at(&h, &doc).camera,
@@ -1393,7 +1404,7 @@ fn r2_mb_paste_skips_empty_exact_replace_shift_click_and_right_click_cancel() {
     );
     assert!(
         h.menu_items().is_empty(),
-        "cancelling the paste does not open the context menu"
+        "canceling the paste does not open the context menu"
     );
     // The next right-click opens the normal tile menu again.
     let (menu_point, _) = tile_point(&h, &doc, (3, 5));
@@ -1401,7 +1412,7 @@ fn r2_mb_paste_skips_empty_exact_replace_shift_click_and_right_click_cancel() {
     let _ = h.render();
     assert!(
         !h.menu_items().is_empty(),
-        "right-click opens the context menu after cancelling a paste"
+        "right-click opens the context menu after canceling a paste"
     );
     m47_v1_close_menus(&mut h);
 }
@@ -1904,7 +1915,7 @@ fn r2_mb_move_skips_empty_by_default_and_exact_replaces_with_preview_and_esc() {
     assert_eq!(
         project_map(&h, &key),
         before_drag,
-        "a cancelled drag changes nothing"
+        "a canceled drag changes nothing"
     );
 }
 
@@ -2255,7 +2266,7 @@ fn r2_mb_handles_omit_middle_edges_on_small_selections_at_half_zoom() {
         select::drag_mode_for_point(Some(selection), (3, 3), local, map_doc_at(&h, &doc), false);
     assert!(
         matches!(drag.mode, select::DragMode::MoveContents { .. }),
-        "the centre of a small selection still moves it"
+        "the center of a small selection still moves it"
     );
     let large = Selection {
         x0: 1,

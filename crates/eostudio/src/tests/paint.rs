@@ -235,7 +235,7 @@ fn r3_paint_opens_new_layout_without_composite_or_frame_layers() {
     );
     assert!(h.find::<Canvas<Msg>>("Paint Canvas").is_some());
     assert!(h.find::<Canvas<Msg>>("Layers of This Frame").is_some());
-    assert!(h.find::<Canvas<Msg>>("Colour Palette").is_some());
+    assert!(h.find::<Canvas<Msg>>("Color Palette").is_some());
     assert!(h.find::<Canvas<Msg>>("Frames").is_some());
     check_no_help_tooltip(&mut h, &key);
     // Opening from the graphics library still works.
@@ -1706,6 +1706,48 @@ fn r3_paint_layer_rename_duplicate_reorder_merge_and_delete() {
 }
 
 #[test]
+fn r5_paint_canvas_is_centred() {
+    for (width, height, label) in [(1024, 768, "1024"), (1920, 1080, "1920")] {
+        let Some((mut h, _temp, _hooks, project)) =
+            open_review_project(&format!("r5-paint-center-{label}"), width, height)
+        else {
+            eprintln!("skipping r5_paint_canvas_is_centered: test data is missing");
+            return;
+        };
+        let id = project.gfx_ids("gfx021").into_iter().next().unwrap_or(1);
+        let key = open_paint(&mut h, "gfx021", id);
+        let _ = h.render();
+        let paint = paint_doc(&h, &key);
+        let rect = h.widget_rect(paint.canvas).expect("canvas visible");
+        assert_eq!(
+            (rect.width, rect.height),
+            paint.canvas_size,
+            "{label}: the paint canvas layout uses its real widget size"
+        );
+        let frame = paint
+            .frames
+            .get(paint.current_frame)
+            .expect("current frame");
+        let (iw, ih) = (frame.rect.width, frame.rect.height);
+        let zoom = i32::try_from(paint.zoom).unwrap_or(1).max(1);
+        let top_left = paint.canvas_point_for_pixel(0, 0);
+        let bottom_right = paint.canvas_point_for_pixel(iw.saturating_sub(1), ih.saturating_sub(1));
+        let frame_cx2 = top_left.x + bottom_right.x;
+        let frame_cy2 = top_left.y + bottom_right.y;
+        let canvas_cx2 = rect.width;
+        let canvas_cy2 = rect.height;
+        assert!(
+            (frame_cx2 - canvas_cx2).abs() <= 2 && (frame_cy2 - canvas_cy2).abs() <= 2,
+            "{label}: the frame is centered in the paint canvas: frame center ({}, {}), canvas center ({}, {}) (zoom {zoom})",
+            frame_cx2 as f32 / 2.0,
+            frame_cy2 as f32 / 2.0,
+            canvas_cx2 as f32 / 2.0,
+            canvas_cy2 as f32 / 2.0,
+        );
+    }
+}
+
+#[test]
 fn r3_paint_layout_fits_1024_and_1920_and_screenshots() {
     let Some(server) = eostudio_testdata::server() else {
         eprintln!("skipping r3_paint_layout: server test data is missing");
@@ -1869,10 +1911,10 @@ fn r3_paint_layout_fits_1024_and_1920_and_screenshots() {
             let grid = paint_doc(&h, &armor).frame_grid_size();
             let scroll = h
                 .widget_rect(paint_doc(&h, &armor).frame_scroll)
-                .expect("armour frame scroll");
+                .expect("armor frame scroll");
             assert!(
                 grid.0 <= scroll.width - 4,
-                "armour actions fit the width at 1920 without sideways scrolling: {grid:?} in {scroll:?}"
+                "armor actions fit the width at 1920 without sideways scrolling: {grid:?} in {scroll:?}"
             );
         }
         save_app_screenshot(&mut h, &format!("r3-paint-armor-{label}.png"));
@@ -2030,7 +2072,7 @@ fn assert_layout(h: &Harness<App>, key: &DocKey, width: u32, height: u32, label:
         ("palette", h.widget_rect(paint.palette_canvas)),
         ("current swatch", h.widget_rect(paint.current_swatch)),
         ("hex", h.widget_rect(paint.hex_edit)),
-        ("more colours", h.widget_rect(paint.more_button)),
+        ("more colors", h.widget_rect(paint.more_button)),
         ("frame grid", h.widget_rect(paint.frame_canvas)),
         ("tool strip", h.widget_rect(paint.tool_strip)),
     ];
@@ -2835,7 +2877,7 @@ fn r3_paint_hat_pixel_key_matches_the_client_preview_and_canvas() {
     let paint_key = eostudio_core::gfx_paint::PaintKey::for_file("gfx015", Some(&image));
     assert!(
         paint_key.is_transparent(key_pixel),
-        "the (1,32) colour is See-through"
+        "the (1,32) color is See-through"
     );
     assert!(
         !paint_key.is_transparent([0, 0, 0, 255]),
@@ -2912,7 +2954,7 @@ fn r3_paint_hat_pixel_key_matches_the_client_preview_and_canvas() {
     assert_eq!(
         pixel_of_layer(&h, see_at),
         key_pixel_stored,
-        "the eraser paints the key colour"
+        "the eraser paints the key color"
     );
     assert!(paint_key.is_transparent(pixel_of_layer(&h, see_at)));
 
@@ -2948,7 +2990,7 @@ fn r3_paint_hat_pixel_key_matches_the_client_preview_and_canvas() {
     let status_text = h.ui()[status].text(0).unwrap_or("").to_owned();
     assert!(
         status_text.contains("See-through"),
-        "status names the key-colour hole: {status_text:?}"
+        "status names the key-color hole: {status_text:?}"
     );
     // Remove the hover outline before sampling the canvas.
     h.send(Msg::Paint(PaintMsg::Mouse {
@@ -2988,7 +3030,7 @@ fn r3_paint_hat_pixel_key_matches_the_client_preview_and_canvas() {
     );
     assert!(
         light.contains(&see_color),
-        "canvas shows the key colour as the usual light checkerboard: {see_color:?}"
+        "canvas shows the key color as the usual light checkerboard: {see_color:?}"
     );
 
     // The frame thumbnail makes the same distinction: key pixels are
@@ -3311,9 +3353,9 @@ fn r3_paint_layers_list_fills_its_white_panel_and_rows_span_the_width() {
 
 #[test]
 fn r3_paint_current_colour_sits_under_tools_and_recent_is_only_shown_when_used() {
-    let Some((mut h, _temp, _hooks, _project)) = g1_import_project("r3-paint-colour-panel") else {
+    let Some((mut h, _temp, _hooks, _project)) = g1_import_project("r3-paint-color-panel") else {
         eprintln!(
-            "skipping r3_paint_current_colour_sits_under_tools_and_recent_is_only_shown_when_used: test data is missing"
+            "skipping r3_paint_current_color_sits_under_tools_and_recent_is_only_shown_when_used: test data is missing"
         );
         return;
     };
@@ -3321,7 +3363,7 @@ fn r3_paint_current_colour_sits_under_tools_and_recent_is_only_shown_when_used()
     let _ = h.render();
     assert!(
         paint_doc(&h, &key).recent.is_empty(),
-        "no recent colours before one is used"
+        "no recent colors before one is used"
     );
     let (swatch, tool_strip, tools, palette_before) = {
         let paint = paint_doc(&h, &key);
@@ -3340,15 +3382,15 @@ fn r3_paint_current_colour_sits_under_tools_and_recent_is_only_shown_when_used()
     let tools_bottom = tools.iter().map(|rect| rect.bottom()).max().unwrap_or(0);
     assert!(
         swatch.y >= tools_bottom && swatch.y <= tools_bottom + 16,
-        "current colour sits directly under the tools: swatch {swatch:?}, tools bottom {tools_bottom}"
+        "current color sits directly under the tools: swatch {swatch:?}, tools bottom {tools_bottom}"
     );
     assert!(
         swatch.x >= tool_strip.x && swatch.right() <= tool_strip.right(),
-        "current colour is inside the tool strip: {swatch:?} in {tool_strip:?}"
+        "current color is inside the tool strip: {swatch:?} in {tool_strip:?}"
     );
     assert!(
         palette_before.height < 44,
-        "with no recent colours the palette has no recent row: {palette_before:?}"
+        "with no recent colors the palette has no recent row: {palette_before:?}"
     );
     h.send(Msg::Paint(PaintMsg::HexChanged {
         doc: key.clone(),
@@ -3365,7 +3407,7 @@ fn r3_paint_current_colour_sits_under_tools_and_recent_is_only_shown_when_used()
     assert_eq!(recent.first().copied(), Some([0x12, 0x34, 0x56]));
     assert!(
         palette_after.height > palette_before.height,
-        "using a colour adds the labelled recent row: {palette_before:?} -> {palette_after:?}"
+        "using a color adds the labeled recent row: {palette_before:?} -> {palette_after:?}"
     );
 }
 
@@ -3640,7 +3682,7 @@ fn r6_paint_preview_shows_project_outfit_and_paints_live() {
         super::items::outfit_slot_candidates(&project, &source, crate::outfit::OutfitSlot::Armor)
             .into_iter()
             .next()
-            .expect("an armour item");
+            .expect("an armor item");
     let hat_key =
         super::items::outfit_slot_candidates(&project, &source, crate::outfit::OutfitSlot::Hat)
             .into_iter()
@@ -3683,7 +3725,7 @@ fn r6_paint_preview_shows_project_outfit_and_paints_live() {
     let after_outfit = raster_preview(&mut h, &paint_key);
     assert_ne!(
         after_outfit, before_outfit,
-        "Paint preview shows the selected armour piece"
+        "Paint preview shows the selected armor piece"
     );
 
     // Painting the current paperdoll sheet updates the in-game preview as the
@@ -3721,4 +3763,58 @@ fn r6_paint_preview_shows_project_outfit_and_paints_live() {
         bevel::MouseButton::Left,
     );
     let _ = h.render();
+}
+
+#[test]
+fn r5_paint_preview_uses_largest_whole_zoom_for_frame_and_tile() {
+    for (width, height, label) in [(1024, 768, "1024"), (1920, 1080, "1920")] {
+        let Some((mut h, _temp, _hooks, project)) =
+            open_review_project(&format!("r5-paint-preview-zoom-{label}"), width, height)
+        else {
+            eprintln!("skipping r5_paint_preview_uses_largest_whole_zoom: test data is missing");
+            return;
+        };
+        let id = if project.gfx_ids("gfx021").contains(&7) {
+            7
+        } else {
+            project.gfx_ids("gfx021").into_iter().next().unwrap_or(1)
+        };
+        let key = open_paint(&mut h, "gfx021", id);
+        let _ = h.render();
+        let preview = paint_doc(&h, &key).preview;
+        let preview_rect = h.widget_rect(preview).expect("paint preview visible");
+        let source = h.app().bitmaps.clone().expect("bitmap source");
+        let project = h.app().open.as_ref().expect("open").project.clone();
+        let camera = h.ui()[preview].renderer().camera();
+        let scene = h.ui()[preview].renderer().scene().clone();
+        let bounds = {
+            let paint = paint_doc(&h, &key);
+            let kind = crate::gfx_doc::GfxDocKind::for_library(&paint.file);
+            crate::gfx_paint_doc::paint_preview_bounds(&scene, paint, kind, &project, &source)
+        }
+        .expect("preview frame and tile bounds");
+        let view = (preview_rect.width, preview_rect.height);
+        let zoom = camera.zoom_percent();
+        assert_eq!(
+            zoom % 100,
+            0,
+            "{label}: preview uses a whole zoom, not {zoom}%"
+        );
+        let factor = f64::from(zoom) / 100.0;
+        assert!(
+            factor >= 2.0,
+            "{label}: the Crow preview is zoomed in to fit the frame and tile instead of staying tiny: {zoom}% in {view:?}, bounds {bounds:?}"
+        );
+        assert!(
+            bounds.width() * factor <= f64::from(view.0) + 0.01
+                && bounds.height() * factor <= f64::from(view.1) + 0.01,
+            "{label}: frame and tile fit at {zoom}%: bounds {bounds:?}, view {view:?}"
+        );
+        let next = f64::from(zoom + 100) / 100.0;
+        assert!(
+            bounds.width() * next > f64::from(view.0) + 0.01
+                || bounds.height() * next > f64::from(view.1) + 0.01,
+            "{label}: {zoom}% is the largest whole zoom that fits, not {next}x: bounds {bounds:?}, view {view:?}"
+        );
+    }
 }

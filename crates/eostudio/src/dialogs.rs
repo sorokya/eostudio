@@ -144,14 +144,14 @@ pub fn show_open_project_dialog(
         Button::new("&OK")
             .default(true)
             .modal_result(ModalResult::Ok)
-            .bounds(width - 12 - 75 - 8 - 78, height - 58, 75, 23)
+            .bounds(width - 12 - 75 - 8 - 78, height - 35, 75, 23)
             .anchors(Anchors::RIGHT | Anchors::BOTTOM),
     );
     form.add(
         Button::new("Cancel")
             .cancel(true)
             .modal_result(ModalResult::Cancel)
-            .bounds(width - 12 - 78, height - 58, 78, 23)
+            .bounds(width - 12 - 78, height - 35, 78, 23)
             .anchors(Anchors::RIGHT | Anchors::BOTTOM),
     );
     form.ui()[edit].select(0, 0);
@@ -570,7 +570,7 @@ pub fn show_delete_dialog(
     let section_y = detail_y + detail_height + 6;
     let scroll_y = section_y + 18;
     let buttons_y = scroll_y + scroll_height + 12;
-    let height = buttons_y + 23 + 30;
+    let height = buttons_y + 23 + 12;
     let mut form = ui
         .form()
         .caption(if multiple {
@@ -901,13 +901,13 @@ pub fn show_rename_key_dialog(
         Button::new("&OK")
             .default(true)
             .modal_result(ModalResult::Ok)
-            .bounds(width - 12 - 75 - 8 - 78, height - 30 - 23, 75, 23),
+            .bounds(width - 12 - 75 - 8 - 78, height - 35, 75, 23),
     );
     form.add(
         Button::new("Cancel")
             .cancel(true)
             .modal_result(ModalResult::Cancel)
-            .bounds(width - 12 - 78, height - 30 - 23, 78, 23),
+            .bounds(width - 12 - 78, height - 35, 78, 23),
     );
     form.ui().focus(edit);
     form.ui()[edit].select_all();
@@ -995,13 +995,13 @@ pub fn show_new_help_dialog(ui: &mut Ui<Msg>, owner: FormId, project: &Project) 
         Button::new("&OK")
             .default(true)
             .modal_result(ModalResult::Ok)
-            .bounds(width - 12 - 75 - 8 - 78, height - 30 - 23, 75, 23),
+            .bounds(width - 12 - 75 - 8 - 78, height - 35, 75, 23),
     );
     form.add(
         Button::new("Cancel")
             .cancel(true)
             .modal_result(ModalResult::Cancel)
-            .bounds(width - 12 - 78, height - 30 - 23, 78, 23),
+            .bounds(width - 12 - 78, height - 35, 78, 23),
     );
     form.ui().focus(edit);
     form.ui()[edit].select_all();
@@ -1257,7 +1257,7 @@ pub fn update_new_quest_dialog(ui: &mut Ui<Msg>, dialog: &mut NewQuestDialog) {
     let buttons_y = y + validation_height + 9;
     ui[dialog.ok].set_bounds(width - 12 - 75 - 8 - 78, buttons_y, 75, 23);
     ui[dialog.cancel].set_bounds(width - 12 - 78, buttons_y, 78, 23);
-    let height = buttons_y + 23 + 30;
+    let height = buttons_y + 23 + 12;
     if dialog.height != height {
         ui.set_form_client_size(dialog.form, width, height);
         dialog.height = height;
@@ -1520,13 +1520,13 @@ pub fn show_new_map_dialog(ui: &mut Ui<Msg>, owner: FormId) -> NewMapDialog {
         Button::new("&OK")
             .default(true)
             .modal_result(ModalResult::Ok)
-            .bounds(width - 12 - 75 - 8 - 78, height - 30 - 23, 75, 23),
+            .bounds(width - 12 - 75 - 8 - 78, height - 35, 75, 23),
     );
     form.add(
         Button::new("Cancel")
             .cancel(true)
             .modal_result(ModalResult::Cancel)
-            .bounds(width - 12 - 78, height - 30 - 23, 78, 23),
+            .bounds(width - 12 - 78, height - 35, 78, 23),
     );
     form.ui().focus(name_edit);
     form.ui()[name_edit].select_all();
@@ -1591,7 +1591,7 @@ pub fn gfx_frame_slot_name(file: &str, slot: usize, resource: u32) -> String {
             _ => format!("Frame {}", slot + 1),
         },
         Some(LibraryLayout::Sheets(SheetKind::Hair | SheetKind::Boots)) => {
-            format!("Colour {} frame {}", slot / 4 + 1, slot % 4 + 1)
+            format!("Color {} frame {}", slot / 4 + 1, slot % 4 + 1)
         }
         Some(LibraryLayout::Sheets(_)) => format!("Frame {}", slot + 1),
         _ => "Bitmap".to_owned(),
@@ -1668,19 +1668,19 @@ impl GfxPreparedImage {
         if self.alpha_pixels > 0 {
             if self.keyed {
                 out.push(format!(
-                    "Alpha/semi-transparent pixels: {} converted to the black colour key.",
+                    "Alpha/semi-transparent pixels: {} converted to the black color key.",
                     self.alpha_pixels
                 ));
             } else {
                 out.push(format!(
-                    "Alpha/semi-transparent pixels: {} found; this library has no colour key, so the alpha channel is discarded.",
+                    "Alpha/semi-transparent pixels: {} found; this library has no color key, so the alpha channel is discarded.",
                     self.alpha_pixels
                 ));
             }
         }
         if self.keyed && self.key_colour_pixels > 0 {
             out.push(format!(
-                "Key colour used as real colour: {} pure black pixel(s) will become transparent.",
+                "Key color used as real color: {} pure black pixel(s) will become transparent.",
                 self.key_colour_pixels
             ));
         }
@@ -1970,13 +1970,13 @@ pub fn show_gfx_export_folder_format_dialog(
         Button::new("&Export")
             .default(true)
             .modal_result(ModalResult::Ok)
-            .bounds(width - 12 - 75 - 8 - 78, height - 12 - 23 - 8, 75, 23),
+            .bounds(width - 12 - 75 - 8 - 78, height - 35, 75, 23),
     );
     form.add(
         Button::new("Cancel")
             .cancel(true)
             .modal_result(ModalResult::Cancel)
-            .bounds(width - 12 - 78, height - 12 - 23 - 8, 78, 23),
+            .bounds(width - 12 - 78, height - 35, 78, 23),
     );
     GfxExportFolderDialog {
         form: form.id(),
@@ -2025,7 +2025,7 @@ pub fn show_gfx_error_dialog(
             .default(true)
             .cancel(true)
             .modal_result(ModalResult::Ok)
-            .bounds(width - 12 - 75, height - 12 - 23 - 8, 75, 23),
+            .bounds(width - 12 - 75, height - 35, 75, 23),
     );
     GfxMessageDialog {
         form: form.id(),
@@ -2158,13 +2158,13 @@ pub fn show_gfx_replace_dialog(
         Button::new("&Replace")
             .default(true)
             .modal_result(ModalResult::Ok)
-            .bounds(width - 12 - 75 - 8 - 78, height - 12 - 23 - 8, 75, 23),
+            .bounds(width - 12 - 75 - 8 - 78, height - 35, 75, 23),
     );
     form.add(
         Button::new("Cancel")
             .cancel(true)
             .modal_result(ModalResult::Cancel)
-            .bounds(width - 12 - 78, height - 12 - 23 - 8, 78, 23),
+            .bounds(width - 12 - 78, height - 35, 78, 23),
     );
     let mut dialog = GfxReplaceDialog {
         form: form.id(),
@@ -4158,7 +4158,7 @@ pub fn show_gfx_remove_dialog(
         (usages.len() as i32 * 24 + 8).clamp(84, 280)
     };
     let buttons_y = 88 + scroll_height + 10;
-    let height = buttons_y + 23 + 32;
+    let height = buttons_y + 23 + 12;
     let mut form = ui
         .form()
         .caption(format!("Remove {title}"))
@@ -4270,7 +4270,7 @@ pub fn show_gfx_sheet_fit_dialog(
     let width = 540;
     let lines = message.lines().count().max(1) as i32;
     let text_height = (lines * 16 + 10).clamp(56, 150);
-    let height = 12 + text_height + 16 + 23 + 16;
+    let height = 12 + text_height + 16 + 23 + 12;
     let doc_d = doc;
     let mut form = ui
         .form()

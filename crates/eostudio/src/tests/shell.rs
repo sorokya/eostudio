@@ -10,7 +10,7 @@ fn seed_recent_settings(config: &Path, recent: &[String]) {
     };
     fs::write(
         config.join("settings.toml"),
-        toml::to_string(&settings).expect("serialise settings"),
+        toml::to_string(&settings).expect("serialize settings"),
     )
     .expect("seed settings");
 }
@@ -1239,7 +1239,7 @@ fn m47_w1_welcome_open_dialog_and_screenshots() {
     let _ = h.render();
     assert!(
         h.app().open_dialog,
-        "cancelling Browse keeps Open Project open"
+        "canceling Browse keeps Open Project open"
     );
     assert!(h.app().open_file_dialog.is_none());
 
@@ -2659,6 +2659,98 @@ fn ux_shell_review_layouts_and_screenshots() {
 }
 
 #[test]
+fn r5_problems_one_row_per_map_leading_messages_and_status_full_text() {
+    let Some((mut h, _temp, _hooks, _project)) = open_review_project("r5-problems", 1024, 768)
+    else {
+        eprintln!("skipping r5_problems_one_row_per_map: test data is missing");
+        return;
+    };
+    let view = h.app().problem_state.view.clone();
+    let map_key = |location: &Location| match location {
+        Location::Map { key, .. } => Some(key.clone()),
+        _ => None,
+    };
+
+    // Every off-map chest finding of one map sits in one row instead of one
+    // row per coordinate and duplicate record.
+    let mut chest_rows: Vec<(Key, usize)> = Vec::new();
+    for row in view
+        .iter()
+        .filter(|row| row.problem.code == eostudio_core::validate::CHEST_OFF_MAP)
+    {
+        let key = map_key(&row.problem.location).expect("map location");
+        assert!(
+            !chest_rows.iter().any(|(seen, _)| seen == &key),
+            "one Problems row per map for off-map item spawns: {key:?}"
+        );
+        assert!(
+            row.count >= 4,
+            "the grouped row keeps every off-map chest on {}: count {}",
+            key.as_str(),
+            row.count
+        );
+        chest_rows.push((key, row.count));
+    }
+    assert_eq!(
+        chest_rows.len(),
+        2,
+        "the two maps with off-map chests have one row each: {chest_rows:?}"
+    );
+
+    // Long message kinds lead with the part the user needs; the rest is in
+    // the row tooltip and the status bar.
+    let raw_number = view
+        .iter()
+        .find(|row| row.problem.code == "raw-number")
+        .expect("raw number row");
+    assert!(
+        raw_number.message.starts_with("Choose a named reference"),
+        "raw number message leads with the action: {:?}",
+        raw_number.message
+    );
+    let help_tag = view
+        .iter()
+        .find(|row| {
+            row.problem.code == eostudio_core::validate::HELP_UNKNOWN_TAG
+                && row.message.contains("noicon")
+        })
+        .expect("help tag argument row");
+    assert!(
+        help_tag.message.starts_with("Help tag <")
+            && help_tag.message.contains("should use noicon"),
+        "help tag message leads with the tag and expected word: {:?}",
+        help_tag.message
+    );
+    let drop = view
+        .iter()
+        .find(|row| row.problem.code == eostudio_core::validate::UNREACHABLE_DROP)
+        .expect("unreachable drop row");
+    assert!(
+        drop.message.starts_with("Drops at "),
+        "cut drop message leads with the effective chance: {:?}",
+        drop.message
+    );
+
+    // Selecting a row shows its full text in the status bar.
+    let list = h.app().problems_list;
+    let raw_index = view
+        .iter()
+        .position(|row| row.problem.code == "raw-number")
+        .expect("raw number index");
+    let raw_row = view[raw_index].clone();
+    h.ui()[list].select(Some(raw_index));
+    h.send(Msg::Problems(ProblemsMsg::SelectionChanged));
+    let _ = h.render();
+    let status = status_message_text(&mut h);
+    let expected = format!("{} \u{2014} {}", raw_row.location, raw_row.message);
+    assert_eq!(
+        status, expected,
+        "selected Problems row shows its full location and message in the status bar"
+    );
+    let _ = list;
+}
+
+#[test]
 fn ux_shell_problems_grouping_plain_messages_and_navigation() {
     let Some(server) = eostudio_testdata::server() else {
         eprintln!("skipping ux_shell_problems_grouping_plain_messages: test data is missing");
@@ -2993,7 +3085,7 @@ fn recent_projects_use_windows_paths_and_deduplicate_case_and_slashes() {
     };
     fs::write(
         config.join("settings.toml"),
-        toml::to_string(&seeded).expect("serialise settings"),
+        toml::to_string(&seeded).expect("serialize settings"),
     )
     .expect("seed settings");
     let _hooks = TestHooks::set(Some(config), None);
@@ -3074,8 +3166,8 @@ fn ux_shell_about_help_shortcuts_and_dirty_caption() {
     );
     assert!(labels.iter().any(|text| text.starts_with("Version ")));
     assert!(
-        labels.iter().any(|text| text == "Licence: MIT"),
-        "the About dialog names the MIT licence plainly: {labels:?}"
+        labels.iter().any(|text| text == "License: MIT"),
+        "the About dialog names the MIT license plainly: {labels:?}"
     );
     assert!(
         !labels.iter().any(|text| text.contains("LICENSE")),
@@ -4797,7 +4889,7 @@ fn w6_navigation_history_records_quests_maps_keys_mouse_and_toolbar() {
 #[test]
 fn ux_shell_maximised_window_fills_desktop_and_keeps_status_bar_inside() {
     for (width, height) in [(1024u32, 768u32), (1920u32, 1080u32)] {
-        let temp = TempDir::new(&format!("ux-shell-maximise-{width}x{height}"));
+        let temp = TempDir::new(&format!("ux-shell-maximize-{width}x{height}"));
         let config = temp.path.join("config");
         fs::create_dir_all(&config).expect("create test config directory");
         let _hooks = TestHooks::set(Some(config), None);
@@ -4997,7 +5089,7 @@ fn r2_find_start_reopens_last_project_with_map_position() {
         .find(|document| document.key == DocKey::Map(map_key.clone()))
         .expect("map tab restored");
     let map_state = reopened.map.as_ref().expect("map state");
-    assert_eq!(map_state.center, (7, 9), "map centre restored");
+    assert_eq!(map_state.center, (7, 9), "map center restored");
     assert_eq!(map_state.zoom, 200, "map zoom restored");
 }
 
@@ -5991,6 +6083,95 @@ fn a_question_mark_button_and_f1_open_the_keyboard_and_mouse_help() {
         h.find::<Button<Msg>>("Close").is_some(),
         "F1 opens the Keyboard and Mouse help"
     );
+}
+
+#[test]
+fn r5_help_lists_every_quest_editor_key_and_fits_the_dialog() {
+    let temp = TempDir::new("r5-help-keys");
+    let config = temp.path.join("config");
+    fs::create_dir_all(&config).expect("config dir");
+    let _hooks = TestHooks::set(Some(config), None);
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    let form = h.app().form;
+    h.ui().set_form_size(form, 1024, 768);
+    let _ = h.render();
+    let help_button = h.app().help_button;
+    h.click_widget(help_button);
+    let _ = h.render();
+    let mut labels = Vec::new();
+    for label in h.widgets::<Label>() {
+        if h.widget_rect(label).is_some() {
+            labels.push(h.ui()[label].caption().to_owned());
+        }
+    }
+    let quest = labels
+        .iter()
+        .find(|text| text.contains("Shift+F12") && text.contains("F2"))
+        .unwrap_or_else(|| panic!("quest editor help body: {labels:?}"));
+    for key in [
+        "Ctrl+Space",
+        "F12",
+        "Shift+F12",
+        "F2",
+        "Ctrl+Enter",
+        "Ctrl+.",
+        "Ctrl+Shift+I",
+    ] {
+        assert!(
+            quest.contains(key),
+            "Quest Editor and Graph help names {key}: {quest:?}"
+        );
+    }
+    assert!(
+        labels
+            .iter()
+            .any(|text| text.contains("Shift+R Filled Rectangle")),
+        "Paint Editor help names the filled rectangle shortcut: {labels:?}"
+    );
+    let scroll = h
+        .widgets::<bevel::ScrollBox>()
+        .into_iter()
+        .find(|scroll| h.ui().form_of(*scroll).is_some())
+        .expect("help dialog scroll box");
+    let dialog = h.ui().form_of(scroll).expect("help dialog form");
+    let client = h.form_client_rect(dialog).expect("help client");
+    for (name, rect) in h.ui().form_child_rects(dialog) {
+        assert!(
+            rect.x >= 0
+                && rect.y >= 0
+                && rect.right() <= client.width
+                && rect.bottom() <= client.height,
+            "help dialog child {name:?} stays inside its client: {rect:?} in {client:?}"
+        );
+    }
+    let scroll_rect = h.widget_rect(scroll).expect("help scroll box rect");
+    let mut content_bottom = 0;
+    let mut content_right = 0;
+    for label in h.widgets::<Label>() {
+        let Some(rect) = h.widget_rect(label) else {
+            continue;
+        };
+        if h.ui().form_of(label) == Some(dialog)
+            && rect.x >= scroll_rect.x
+            && rect.x < scroll_rect.right()
+            && rect.y >= scroll_rect.y
+            && rect.y < scroll_rect.bottom()
+        {
+            content_bottom = content_bottom.max(rect.bottom());
+            content_right = content_right.max(rect.right());
+        }
+    }
+    assert!(
+        content_bottom > scroll_rect.y + scroll_rect.height - 4,
+        "help content is tall enough for the vertical scroll bar: bottom {content_bottom}, scroll {scroll_rect:?}"
+    );
+    let inner_right = scroll_rect.x + scroll_rect.width - 2 - 16;
+    assert!(
+        content_right <= inner_right,
+        "help content leaves room for the vertical scroll bar without a horizontal one: content right {content_right}, inner right {inner_right}, scroll {scroll_rect:?}"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
 }
 
 fn run_git(dir: &Path, gitconfig: &Path, args: &[&str]) {
