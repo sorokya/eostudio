@@ -862,21 +862,24 @@ impl App {
             .filter(|map| map.status_context_compact && !map.status_full_context.is_empty())
             .map(|map| map.status_full_context.clone());
         if let Some(full) = compact_full {
-            let current = ui[self.status]
-                .text(crate::shell::status::MESSAGE)
-                .unwrap_or("")
-                .to_owned();
-            let current_is_hint = self.status_hint.as_deref() == Some(current.as_str());
-            let should_show = match self.map_context_status_shown.as_deref() {
+            if self.map_context_status_shown.as_deref() != Some(full.as_str()) {
+                let current = ui[self.status]
+                    .text(crate::shell::status::MESSAGE)
+                    .unwrap_or("")
+                    .to_owned();
+                let current_is_hint = self.status_hint.as_deref() == Some(current.as_str());
                 // Entering a compact map workspace replaces the previous message
-                // once; after that a message set in this update stays visible.
-                None => true,
-                Some(shown) => {
-                    current.is_empty() || current == shown || current_is_hint || !status_changed
+                // once; a message set in this update (such as a paste result) wins
+                // over the new context and stays until the context changes again.
+                let replace = match self.map_context_status_shown.as_deref() {
+                    None => true,
+                    Some(shown) => {
+                        current.is_empty() || current == shown || current_is_hint || !status_changed
+                    }
+                };
+                if replace {
+                    crate::shell::status::set_message(ui, self.status, full.clone());
                 }
-            };
-            if should_show && self.map_context_status_shown.as_deref() != Some(full.as_str()) {
-                crate::shell::status::set_message(ui, self.status, full.clone());
                 self.map_context_status_shown = Some(full);
             }
         } else if let Some(previous) = self.map_context_status_shown.take()
