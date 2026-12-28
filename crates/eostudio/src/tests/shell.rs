@@ -2085,6 +2085,98 @@ fn ux_shell_review_layouts_and_screenshots() {
 }
 
 #[test]
+fn r5_problems_one_row_per_map_leading_messages_and_status_full_text() {
+    let Some((mut h, _temp, _hooks, _project)) = open_review_project("r5-problems", 1024, 768)
+    else {
+        eprintln!("skipping r5_problems_one_row_per_map: test data is missing");
+        return;
+    };
+    let view = h.app().problem_state.view.clone();
+    let map_key = |location: &Location| match location {
+        Location::Map { key, .. } => Some(key.clone()),
+        _ => None,
+    };
+
+    // Every off-map chest finding of one map sits in one row instead of one
+    // row per coordinate and duplicate record.
+    let mut chest_rows: Vec<(Key, usize)> = Vec::new();
+    for row in view
+        .iter()
+        .filter(|row| row.problem.code == eostudio_core::validate::CHEST_OFF_MAP)
+    {
+        let key = map_key(&row.problem.location).expect("map location");
+        assert!(
+            !chest_rows.iter().any(|(seen, _)| seen == &key),
+            "one Problems row per map for off-map item spawns: {key:?}"
+        );
+        assert!(
+            row.count >= 4,
+            "the grouped row keeps every off-map chest on {}: count {}",
+            key.as_str(),
+            row.count
+        );
+        chest_rows.push((key, row.count));
+    }
+    assert_eq!(
+        chest_rows.len(),
+        2,
+        "the two maps with off-map chests have one row each: {chest_rows:?}"
+    );
+
+    // Long message kinds lead with the part the user needs; the rest is in
+    // the row tooltip and the status bar.
+    let raw_number = view
+        .iter()
+        .find(|row| row.problem.code == "raw-number")
+        .expect("raw number row");
+    assert!(
+        raw_number.message.starts_with("Choose a named reference"),
+        "raw number message leads with the action: {:?}",
+        raw_number.message
+    );
+    let help_tag = view
+        .iter()
+        .find(|row| {
+            row.problem.code == eostudio_core::validate::HELP_UNKNOWN_TAG
+                && row.message.contains("noicon")
+        })
+        .expect("help tag argument row");
+    assert!(
+        help_tag.message.starts_with("Help tag <")
+            && help_tag.message.contains("should use noicon"),
+        "help tag message leads with the tag and expected word: {:?}",
+        help_tag.message
+    );
+    let drop = view
+        .iter()
+        .find(|row| row.problem.code == eostudio_core::validate::UNREACHABLE_DROP)
+        .expect("unreachable drop row");
+    assert!(
+        drop.message.starts_with("Drops at "),
+        "cut drop message leads with the effective chance: {:?}",
+        drop.message
+    );
+
+    // Selecting a row shows its full text in the status bar.
+    let list = h.app().problems_list;
+    let raw_index = view
+        .iter()
+        .position(|row| row.problem.code == "raw-number")
+        .expect("raw number index");
+    let raw_row = view[raw_index].clone();
+    h.ui()[list].select(Some(raw_index));
+    h.send(Msg::Problems(ProblemsMsg::SelectionChanged));
+    let _ = h.render();
+    let status = status_message_text(&mut h);
+    let expected = format!("{} \u{2014} {}", raw_row.location, raw_row.message);
+    assert_eq!(
+        status, expected,
+        "selected Problems row shows its full location and message in the status bar"
+    );
+    let _ = list;
+}
+
+#[test]
 fn ux_shell_problems_grouping_plain_messages_and_navigation() {
     let Some(server) = eostudio_testdata::server() else {
         eprintln!("skipping ux_shell_problems_grouping_plain_messages: test data is missing");
