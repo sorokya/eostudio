@@ -2590,13 +2590,25 @@ fn r4_libraries_previews_and_library_zoom_pan_with_touchpad_and_pinch() {
         "zoom keeps the preview point under the pointer: {world_before:?} -> {world_after:?}"
     );
     h.hold(Modifiers::NONE);
-    h.wheel_pixels(point, 4.0, 8.0);
+    let world_before_plain = (
+        camera_zoomed.x + f64::from(local.x) * 100.0 / f64::from(camera_zoomed.zoom_percent()),
+        camera_zoomed.y + f64::from(local.y) * 100.0 / f64::from(camera_zoomed.zoom_percent()),
+    );
+    h.wheel_pixels(point, 0.0, 30.0);
     let _ = h.render();
-    let camera_panned = h.ui()[preview].renderer().camera();
-    assert_eq!(camera_panned.zoom_percent(), camera_zoomed.zoom_percent());
+    let camera_plain = h.ui()[preview].renderer().camera();
     assert!(
-        camera_panned.x != camera_zoomed.x || camera_panned.y != camera_zoomed.y,
-        "plain touchpad scroll pans the preview"
+        camera_plain.zoom_percent() < camera_zoomed.zoom_percent(),
+        "plain touchpad scroll zooms the preview out"
+    );
+    let world_after_plain = (
+        camera_plain.x + f64::from(local.x) * 100.0 / f64::from(camera_plain.zoom_percent()),
+        camera_plain.y + f64::from(local.y) * 100.0 / f64::from(camera_plain.zoom_percent()),
+    );
+    assert!(
+        (world_after_plain.0 - world_before_plain.0).abs() < 0.05
+            && (world_after_plain.1 - world_before_plain.1).abs() < 0.05,
+        "plain scroll zoom keeps the preview point under the pointer: {world_before_plain:?} -> {world_after_plain:?}"
     );
 
     // Record previews use the same helper: a small pinch zooms without Ctrl.

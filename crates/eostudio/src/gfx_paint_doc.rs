@@ -152,7 +152,7 @@ impl Default for FrameView {
             selection: None,
             active_layer: 0,
             last_point: None,
-            gesture: ScrollZoom::new(),
+            gesture: ScrollZoom::new().scroll_zooms(true),
             fitted: false,
         }
     }

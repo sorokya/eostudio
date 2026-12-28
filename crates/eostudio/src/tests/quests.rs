@@ -1430,10 +1430,14 @@ fn m8_d_state_graph_layout_pan_zoom_click_and_real_quest_screenshot() {
         "wheel zooms the graph"
     );
 
-    // Plain two-finger scroll pans the graph instead of zooming; Ctrl+scroll
-    // and small pinches accumulate into zoom steps around the pointer.
-    let pan_before_scroll = quest_doc_state(&h, &doc).graph_pan;
+    // Plain two-finger scroll zooms the graph as on master (positive y zooms
+    // in around the pointer).
     let zoom_before_scroll = quest_doc_state(&h, &doc).graph_zoom;
+    let anchor_before = crate::quest_doc::graph::world_at(
+        quest_doc_state(&h, &doc).graph_pan,
+        quest_doc_state(&h, &doc).graph_zoom,
+        Point::new(220, 160),
+    );
     h.send(Msg::Quest(QuestMsg::GraphMouse {
         doc: doc.clone(),
         event: MouseEvent {
@@ -1449,63 +1453,20 @@ fn m8_d_state_graph_layout_pan_zoom_click_and_real_quest_screenshot() {
         },
     }));
     let _ = h.render();
-    let after_scroll = quest_doc_state(&h, &doc);
-    assert_eq!(after_scroll.graph_zoom, zoom_before_scroll);
-    assert_ne!(after_scroll.graph_pan, pan_before_scroll);
-    let anchor_before = crate::quest_doc::graph::world_at(
-        quest_doc_state(&h, &doc).graph_pan,
-        quest_doc_state(&h, &doc).graph_zoom,
-        Point::new(220, 160),
+    let zoomed_scroll = quest_doc_state(&h, &doc);
+    assert!(
+        zoomed_scroll.graph_zoom > zoom_before_scroll,
+        "plain two-finger scroll zooms the graph as on master"
     );
-    let ctrl = Modifiers::CTRL;
-    for _ in 0..5 {
-        h.send(Msg::Quest(QuestMsg::GraphMouse {
-            doc: doc.clone(),
-            event: MouseEvent {
-                kind: MouseKind::WheelPixels {
-                    x: 0.0,
-                    y: -2.0,
-                    source: bevel::ScrollSource::Touchpad,
-                },
-                position: Point::new(220, 160),
-                buttons: MouseButtons::default(),
-                modifiers: ctrl,
-                clicks: 0,
-            },
-        }));
-    }
-    let _ = h.render();
-    assert_eq!(
-        quest_doc_state(&h, &doc).graph_zoom,
-        zoom_before_scroll,
-        "small Ctrl deltas wait for the step threshold"
-    );
-    h.send(Msg::Quest(QuestMsg::GraphMouse {
-        doc: doc.clone(),
-        event: MouseEvent {
-            kind: MouseKind::WheelPixels {
-                x: 0.0,
-                y: -6.0,
-                source: bevel::ScrollSource::Touchpad,
-            },
-            position: Point::new(220, 160),
-            buttons: MouseButtons::default(),
-            modifiers: ctrl,
-            clicks: 0,
-        },
-    }));
-    let _ = h.render();
-    let zoomed = quest_doc_state(&h, &doc);
-    assert!(zoomed.graph_zoom > zoom_before_scroll);
     let anchor_after = crate::quest_doc::graph::world_at(
-        zoomed.graph_pan,
-        zoomed.graph_zoom,
+        zoomed_scroll.graph_pan,
+        zoomed_scroll.graph_zoom,
         Point::new(220, 160),
     );
     assert!(
         (anchor_after.0 - anchor_before.0).abs() < 0.5
             && (anchor_after.1 - anchor_before.1).abs() < 0.5,
-        "Ctrl+scroll zooms around the pointer: {anchor_before:?} -> {anchor_after:?}"
+        "plain scroll zooms around the pointer: {anchor_before:?} -> {anchor_after:?}"
     );
 
     // Left-drag pans without activating a node.

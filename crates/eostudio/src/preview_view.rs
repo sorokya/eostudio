@@ -21,7 +21,7 @@ impl Default for PreviewView {
             user_zoom: 1.0,
             pan_x: 0.0,
             pan_y: 0.0,
-            gesture: ScrollZoom::new(),
+            gesture: ScrollZoom::new().scroll_zooms(true),
         }
     }
 }
@@ -44,7 +44,7 @@ impl PreviewView {
         self.user_zoom = 1.0;
         self.pan_x = 0.0;
         self.pan_y = 0.0;
-        self.gesture = ScrollZoom::new();
+        self.gesture = ScrollZoom::new().scroll_zooms(true);
     }
 
     /// Feeds one mouse event. Returns whether the view changed.
@@ -57,11 +57,7 @@ impl PreviewView {
     ) -> bool {
         match kind {
             MouseKind::Wheel(lines) if lines != 0 => {
-                if modifiers.ctrl {
-                    self.zoom_at(wheel_steps(lines), at, base_zoom_percent);
-                } else {
-                    self.pan(0.0, -(lines as f64) * 24.0);
-                }
+                self.zoom_at(wheel_steps(lines), at, base_zoom_percent);
                 true
             }
             MouseKind::HorizontalWheel(lines) if lines != 0 => {

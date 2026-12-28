@@ -2831,7 +2831,7 @@ pub(crate) fn build_map_view_inner(
         walkability_cache: None,
         fill_preview_cache: None,
         resize_shifts: HashMap::new(),
-        gesture: ScrollZoom::new().wheel_pixels_zoom(true),
+        gesture: ScrollZoom::new().scroll_zooms(true),
         clock: Clock::default(),
         highlight,
         highlight_token: if highlight_present { 1 } else { 0 },
@@ -3482,8 +3482,7 @@ pub fn handle_mouse(
                     }
                 }
                 ScrollZoomAction::Pan { x, y } => {
-                    // Plain two-finger scroll pans the map (positive x right, positive y
-                    // away from the user/up); Ctrl+scroll and pinch zoom above.
+                    // Unused with `scroll_zooms(true)` but kept for a view configured to pan.
                     let camera =
                         scroll_camera(doc.camera, doc.zoom, x.round() as i32, -(y.round() as i32));
                     if camera != doc.camera {
