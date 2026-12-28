@@ -963,8 +963,10 @@ fn m5_a_undo_routing_follows_focus_and_drops_deleted_undo_entries() {
     let status = h.app().status;
     let message = h.ui()[status].text(0).unwrap_or("").to_owned();
     assert!(
-        message.contains("Dropped 1 undo step") && message.contains(&format!("items/{item_key}")),
-        "status reports dropped undo entries: {message}"
+        message.contains("Removed 1 undo step")
+            && message.contains("deleted Item")
+            && !message.contains(item_key.as_str()),
+        "status reports removed undo entries in plain words: {message}"
     );
     h.focus_widget(tree);
     h.send(Msg::Menu(MenuMsg::Undo));

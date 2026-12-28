@@ -26,14 +26,16 @@ use bevel::{
 };
 use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{GfxFsSource, ThumbConfig, ThumbKey, ThumbService, ThumbSize, record_icon};
-use eostudio_core::edit::{self, FieldPath, RecordRef};
+use eostudio_core::edit::{self, Command, FieldPath, RecordRef};
 use eostudio_core::keys::Key;
+use eostudio_core::project::QuestDialect;
 use eostudio_core::project::{Fs, NativeFs, Project};
 use eostudio_core::record::{RefValue, Value};
 use eostudio_core::schema::{FieldLookup, FieldRef};
 
-use crate::app::App;
+use crate::app::{App, PendingAttach};
 use crate::documents::{DocKey, Document};
+use crate::editor::associations::AttachSpec;
 use crate::editor::record::{self, FieldBinding};
 use crate::msg::{EditorMsg, Msg, RefMsg};
 use crate::outfit::{self, OutfitSlot};
@@ -108,8 +110,8 @@ pub struct RefField {
     pub link: Handle<LinkLabel<Msg>>,
     /// "(none)" or the short disabled reason, with the same icon.
     pub none: Handle<Label>,
-    /// Retained hidden label handle (the numeric id lives in the link tooltip
-    /// only and is never drawn as a text suffix).
+    /// Retained hidden label handle (kept for layout compatibility; no raw id
+    /// is drawn or shown in a tooltip).
     pub id: Handle<Label>,
     /// The small drop button.
     pub drop: Handle<Button<Msg>>,
@@ -119,7 +121,7 @@ pub struct RefField {
     pub pick_fix: Handle<LinkLabel<Msg>>,
     /// Quick fix "Clear".
     pub clear_fix: Handle<LinkLabel<Msg>>,
-    /// The field's help text, kept so the link tooltip can append the id.
+    /// The field's help text, used as the link's accessible description.
     help: RefCell<String>,
     icon_key: RefCell<Option<Box<ThumbKey>>>,
     icon_table: RefCell<Option<String>>,
@@ -436,7 +438,6 @@ enum Display {
     Normal {
         table: String,
         name: String,
-        id: Option<u32>,
         icon_key: Option<ThumbKey>,
     },
     None {
@@ -481,7 +482,6 @@ pub fn refresh_ref_field(
         Display::Normal {
             table,
             name,
-            id,
             icon_key,
         } => {
             update_icon(ui, field, Some(&table), icon_key, service);
@@ -497,7 +497,7 @@ pub fn refresh_ref_field(
             ui[field.broken].set_visible(false);
             ui[field.pick_fix].set_visible(false);
             ui[field.clear_fix].set_visible(false);
-            update_link_hint(ui, field, id);
+            clear_link_hint(ui, field);
         }
         Display::None { table } => {
             update_icon(ui, field, table.as_deref(), None, service);
@@ -637,7 +637,6 @@ fn classify(
                         Some((name, icon_key)) => Display::Normal {
                             table,
                             name,
-                            id: Some(id),
                             icon_key,
                         },
                         None => missing_value_display(table, id, quest_behavior),
@@ -647,11 +646,9 @@ fn classify(
             },
             Value::Ref(RefValue::Key(key)) => {
                 if let Some((name, icon_key)) = record_name_and_icon(project, &table, &key) {
-                    let id = project.lock.table(&table).and_then(|lock| lock.id_of(&key));
                     Display::Normal {
                         table,
                         name,
-                        id,
                         icon_key,
                     }
                 } else {
@@ -674,11 +671,9 @@ fn classify(
         Value::Ref(RefValue::Dangling(id)) => missing_value_display(table, id, quest_behavior),
         Value::Ref(RefValue::Key(key)) => {
             if let Some((name, icon_key)) = record_name_and_icon(project, &table, &key) {
-                let id = project.lock.table(&table).and_then(|lock| lock.id_of(&key));
                 Display::Normal {
                     table,
                     name,
-                    id,
                     icon_key,
                 }
             } else {
@@ -701,7 +696,6 @@ fn classify(
                         Some((name, icon_key)) => Display::Normal {
                             table,
                             name,
-                            id: Some(id),
                             icon_key,
                         },
                         None => missing_value_display(table, id, quest_behavior),
@@ -723,16 +717,16 @@ fn disabled_reason(project: &Project, target: &RecordRef, path: &FieldPath) -> S
             _ => None,
         });
     let Some(by) = discriminator else {
-        return "no target table".to_owned();
+        return "No linked record for this field".to_owned();
     };
     let sibling = match path.as_str().rsplit_once('.') {
         Some((prefix, _)) => FieldPath::new(format!("{prefix}.{by}")),
-        None => FieldPath::new(by.clone()),
+        None => FieldPath::new(by),
     };
     match edit::value_at(project, target, &sibling) {
-        Ok(Value::Enum(variant)) => format!("no table for type {variant}"),
-        Ok(Value::Int(number)) => format!("no table for value {number}"),
-        _ => format!("no table for `{by}`"),
+        Ok(Value::Enum(variant)) => format!("Not used for {variant}"),
+        Ok(Value::Int(_)) => "Not used for this value".to_owned(),
+        _ => "Not used for this record".to_owned(),
     }
 }
 
@@ -801,12 +795,11 @@ fn set_field_image(ui: &mut Ui<Msg>, field: &RefField, image: Image) {
     ui[field.broken].set_image(Some(image));
 }
 
-/// The link's caption is icon + name only; the raw id is available in the
-/// link's short tooltip, while the full field help is its accessible description.
-fn update_link_hint(ui: &mut Ui<Msg>, field: &RefField, id: Option<u32>) {
-    let hint = id.map(|id| format!("#{id}")).unwrap_or_default();
-    if ui[field.link].hint_text() != hint {
-        ui[field.link].set_hint(hint);
+/// The link's caption is icon + name only; it has no tooltip, and the field
+/// help stays its accessible description.
+fn clear_link_hint(ui: &mut Ui<Msg>, field: &RefField) {
+    if !ui[field.link].hint_text().is_empty() {
+        ui[field.link].set_hint("");
     }
 }
 
@@ -831,10 +824,12 @@ pub struct PickerEntry {
     /// The row's primary text.
     #[allow(dead_code)] // read by picker tests
     pub label: String,
-    /// The row's right-aligned detail text: what differs from same-named records,
-    /// else empty. Never the raw key.
+    /// The row's right-aligned detail text: what differs from same-named
+    /// records, else the type, level or price. Never the raw key.
     #[allow(dead_code)] // read by picker tests
     pub detail: Option<String>,
+    /// When set, this is the "Create ..." row for the typed name.
+    pub create_name: Option<String>,
 }
 
 /// The state of a picker that is currently open.
@@ -842,9 +837,24 @@ pub struct PickerEntry {
 pub struct PickerSession {
     pub doc: DocKey,
     pub path: FieldPath,
+    /// The rows currently displayed, parallel to the PickList rows.
     pub entries: Vec<PickerEntry>,
     /// How a picked row is written back to the record.
     pub value_kind: PickerValueKind,
+    table: String,
+    base: Vec<PickerEntry>,
+    filter: String,
+    lookup: Option<FieldLookup>,
+    allow_create: bool,
+    attach: Option<AttachSession>,
+}
+
+/// Picker state for "Attach to <source>...": picking a source record sets its
+/// discriminator and reference fields to point at the target record.
+#[derive(Debug, Clone)]
+pub(crate) struct AttachSession {
+    pub spec: AttachSpec,
+    pub target_key: Key,
 }
 
 /// The reusable table picker backed by one form-level `PickList`.
@@ -882,22 +892,32 @@ impl RecordPicker {
         filter: Option<String>,
         value_kind: PickerValueKind,
     ) {
-        let (entries, rows) = build_picker_rows(project, table, service);
-        let selected = current_row(&entries, current, project, table);
-        ui[self.pick].set_rows(rows);
-        ui.open_pick_list(self.pick, anchor);
-        if let Some(index) = selected {
-            ui[self.pick].select(Some(index));
-        }
-        if let Some(filter) = filter {
-            ui[self.pick].set_filter(filter);
-        }
-        self.session = Some(PickerSession {
+        let base = build_picker_base(project, table);
+        let filter_text = filter.unwrap_or_default();
+        let allow_create = !matches!(doc, DocKey::Map(_));
+        let mut session = PickerSession {
             doc,
             path,
-            entries,
+            entries: Vec::new(),
             value_kind,
-        });
+            table: table.to_owned(),
+            base,
+            filter: filter_text.clone(),
+            lookup: None,
+            allow_create,
+            attach: None,
+        };
+        rebuild_picker_session(project, &mut session);
+        ui[self.pick].set_rows(picker_rows(&session.entries, &session.table, service));
+        ui.open_pick_list(self.pick, anchor);
+        ui[self.pick].set_filter(filter_text.clone());
+        let selected = if filter_text.trim().is_empty() {
+            current_row(&session.entries, current, project, table)
+        } else {
+            preferred_filtered_row(&session.entries, current, project, table)
+        };
+        ui[self.pick].select(selected);
+        self.session = Some(session);
     }
 
     /// Opens the picker for a filtered table lookup, showing each matching
@@ -917,28 +937,113 @@ impl RecordPicker {
         filter: Option<String>,
         apply_all: bool,
     ) {
-        let (entries, rows) = build_lookup_rows(project, lookup, service);
-        let selected = match current {
-            Some(value) if value != 0 => entries
-                .iter()
-                .position(|entry| entry.value == Some(value))
-                .or(Some(0)),
-            _ => Some(0),
-        };
-        ui[self.pick].set_rows(rows);
-        ui.open_pick_list(self.pick, anchor);
-        if let Some(index) = selected {
-            ui[self.pick].select(Some(index));
-        }
-        if let Some(filter) = filter {
-            ui[self.pick].set_filter(filter);
-        }
-        self.session = Some(PickerSession {
+        let base = build_lookup_base(project, lookup);
+        let filter_text = filter.unwrap_or_default();
+        let allow_create = false;
+        let mut session = PickerSession {
             doc,
             path,
-            entries,
+            entries: Vec::new(),
             value_kind: PickerValueKind::Lookup { apply_all },
-        });
+            table: lookup.table.clone(),
+            base,
+            filter: filter_text.clone(),
+            lookup: Some(lookup.clone()),
+            allow_create,
+            attach: None,
+        };
+        rebuild_picker_session(project, &mut session);
+        ui[self.pick].set_rows(picker_rows(&session.entries, &session.table, service));
+        ui.open_pick_list(self.pick, anchor);
+        ui[self.pick].set_filter(filter_text.clone());
+        let selected = if session.filter.trim().is_empty() {
+            match current {
+                Some(value) if value != 0 => session
+                    .entries
+                    .iter()
+                    .position(|entry| entry.value == Some(value))
+                    .or(Some(0)),
+                _ => Some(0),
+            }
+        } else {
+            match current {
+                Some(value) if value != 0 => session
+                    .entries
+                    .iter()
+                    .position(|entry| entry.value == Some(value))
+                    .or_else(|| preferred_filtered_index(&session.entries)),
+                _ => preferred_filtered_index(&session.entries),
+            }
+        };
+        ui[self.pick].select(selected);
+        self.session = Some(session);
+    }
+
+    /// Opens the picker to choose the source record (for example an NPC) to
+    /// attach this record to.
+    #[allow(clippy::too_many_arguments)]
+    pub fn open_attach(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        project: &Project,
+        service: Option<&ThumbService>,
+        doc: DocKey,
+        target_key: Key,
+        spec: &AttachSpec,
+        anchor: Rect,
+    ) {
+        let mut base = build_picker_base(project, &spec.source_table);
+        if base.first().is_some_and(|entry| entry.key.is_none()) {
+            base.remove(0);
+        }
+        let mut session = PickerSession {
+            doc,
+            path: FieldPath::default(),
+            entries: Vec::new(),
+            value_kind: PickerValueKind::Reference,
+            table: spec.source_table.clone(),
+            base,
+            filter: String::new(),
+            lookup: None,
+            allow_create: true,
+            attach: Some(AttachSession {
+                spec: spec.clone(),
+                target_key,
+            }),
+        };
+        rebuild_picker_session(project, &mut session);
+        ui[self.pick].set_rows(picker_rows(&session.entries, &session.table, service));
+        ui.open_pick_list(self.pick, anchor);
+        ui[self.pick].set_filter("");
+        ui[self.pick].select(Some(0));
+        self.session = Some(session);
+    }
+
+    /// Refilters the open picker after the user typed in its filter box.
+    pub fn set_filter(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        project: &Project,
+        service: Option<&ThumbService>,
+        text: String,
+    ) {
+        let Some(session) = self.session.as_mut() else {
+            return;
+        };
+        if session.filter == text {
+            return;
+        }
+        session.filter = text;
+        rebuild_picker_session(project, session);
+        ui[self.pick].set_rows(picker_rows(&session.entries, &session.table, service));
+        ui.update_pick_list(self.pick);
+        let filtered = !session.filter.trim().is_empty();
+        let selected = if filtered {
+            preferred_filtered_index(&session.entries)
+        } else {
+            Some(0)
+        };
+        ui[self.pick].select(selected);
     }
 
     /// Opens the normal item picker filtered to one equipment slot, preselected
@@ -964,14 +1069,21 @@ impl RecordPicker {
             .or(Some(0));
         ui[self.pick].set_rows(rows);
         ui.open_pick_list(self.pick, anchor);
+        ui[self.pick].set_filter("");
         if let Some(index) = selected {
             ui[self.pick].select(Some(index));
         }
         self.session = Some(PickerSession {
             doc,
             path: FieldPath::default(),
+            base: entries.clone(),
             entries,
             value_kind: PickerValueKind::Outfit { slot },
+            table: "items".to_owned(),
+            filter: String::new(),
+            lookup: None,
+            allow_create: false,
+            attach: None,
         });
     }
 
@@ -1033,61 +1145,52 @@ pub(crate) fn map_picker_rows(
     project: &Project,
     service: Option<&ThumbService>,
 ) -> (Vec<PickerEntry>, Vec<PickRow>) {
-    let (mut entries, mut rows) = build_picker_rows(project, "maps", service);
+    let mut entries = build_picker_base(project, "maps");
     if entries.first().is_some_and(|entry| entry.key.is_none()) {
         entries.remove(0);
-        rows.remove(0);
     }
+    let rows = picker_rows(&entries, "maps", service);
     (entries, rows)
 }
 
+/// The full picker list of `table` with its rows, for pickers outside the
+/// record editor (the quest editor).
 pub(crate) fn build_picker_rows(
     project: &Project,
     table: &str,
     service: Option<&ThumbService>,
 ) -> (Vec<PickerEntry>, Vec<PickRow>) {
-    let fallback = table_icon(table);
+    let entries = build_picker_base(project, table);
+    let rows = picker_rows(&entries, table, service);
+    (entries, rows)
+}
+
+fn build_picker_base(project: &Project, table: &str) -> Vec<PickerEntry> {
     let mut entries = vec![PickerEntry {
         key: None,
         value: None,
         icon_key: None,
         label: "(none)".to_owned(),
         detail: None,
+        create_name: None,
     }];
     for record in table_records(project, table) {
+        let detail = crate::display::record_picker_detail(project, table, &record.key);
         entries.push(PickerEntry {
             key: Some(record.key),
             value: None,
             icon_key: record.icon_key,
             label: record.name,
-            detail: None,
+            detail,
+            create_name: None,
         });
     }
     assign_duplicate_details(project, table, &mut entries);
-    let mut rows = Vec::with_capacity(entries.len());
-    for entry in &entries {
-        if entry.key.is_none() {
-            rows.push(PickRow::new("(none)"));
-            continue;
-        }
-        let image = match (&entry.icon_key, service) {
-            (Some(key), Some(service)) => service
-                .request(key.clone())
-                .unwrap_or_else(|| fallback.clone()),
-            _ => fallback.clone(),
-        };
-        let mut row = PickRow::new(entry.label.clone()).image(image);
-        if let Some(detail) = &entry.detail {
-            row = row.detail(detail.clone());
-        }
-        rows.push(row);
-    }
-    (entries, rows)
+    entries
 }
 
 /// Gives equal-named picker rows the differing detail from
-/// `display::duplicate_details`; unique rows keep an empty right column so no
-/// raw key is shown.
+/// `display::duplicate_details`; unique rows keep their type, level or price.
 fn assign_duplicate_details(project: &Project, table: &str, entries: &mut [PickerEntry]) {
     let mut groups: HashMap<String, Vec<usize>> = HashMap::new();
     for (index, entry) in entries.iter().enumerate() {
@@ -1115,49 +1218,23 @@ fn assign_duplicate_details(project: &Project, table: &str, entries: &mut [Picke
             .into_iter()
             .zip(crate::display::duplicate_details(project, &items))
         {
-            entries[index].detail = (!detail.is_empty()).then_some(detail);
+            if !detail.is_empty() {
+                entries[index].detail = Some(detail);
+            }
         }
     }
 }
 
-fn build_lookup_rows(
-    project: &Project,
-    lookup: &FieldLookup,
-    service: Option<&ThumbService>,
-) -> (Vec<PickerEntry>, Vec<PickRow>) {
-    let fallback = table_icon(&lookup.table);
+fn build_lookup_base(project: &Project, lookup: &FieldLookup) -> Vec<PickerEntry> {
     let mut entries = vec![PickerEntry {
         key: None,
         value: None,
         icon_key: None,
         label: "(none)".to_owned(),
         detail: None,
+        create_name: None,
     }];
-    let choices = eostudio_core::map_model::lookup_entries(project, lookup);
-    let mut labels: HashMap<String, Vec<usize>> = HashMap::new();
-    for (index, choice) in choices.iter().enumerate() {
-        labels
-            .entry(choice.label.to_lowercase())
-            .or_default()
-            .push(index);
-    }
-    let mut details = vec![None; choices.len()];
-    for indices in labels.into_values() {
-        if indices.len() < 2 {
-            continue;
-        }
-        let items: Vec<_> = indices
-            .iter()
-            .map(|&index| crate::display::duplicate_item(&lookup.table, &choices[index].key))
-            .collect();
-        for (index, detail) in indices
-            .into_iter()
-            .zip(crate::display::duplicate_details(project, &items))
-        {
-            details[index] = (!detail.is_empty()).then_some(detail);
-        }
-    }
-    for (index, choice) in choices.iter().enumerate() {
+    for choice in eostudio_core::map_model::lookup_entries(project, lookup) {
         let icon_key = project
             .tables
             .get(&lookup.table)
@@ -1167,33 +1244,118 @@ fn build_lookup_rows(
                 key.size = ThumbSize::Small16;
                 key
             });
+        let detail = crate::display::record_picker_detail(project, &lookup.table, &choice.key);
         entries.push(PickerEntry {
-            key: Some(choice.key.clone()),
+            key: Some(choice.key),
             value: Some(choice.value),
             icon_key,
-            label: choice.label.clone(),
-            detail: details[index].clone(),
+            label: choice.label,
+            detail,
+            create_name: None,
         });
     }
-    let mut rows = Vec::with_capacity(entries.len());
-    for entry in &entries {
-        if entry.key.is_none() {
-            rows.push(PickRow::new("(none)"));
-            continue;
-        }
-        let image = match (&entry.icon_key, service) {
-            (Some(key), Some(service)) => service
-                .request(key.clone())
-                .unwrap_or_else(|| fallback.clone()),
-            _ => fallback.clone(),
-        };
-        let mut row = PickRow::new(entry.label.clone()).image(image);
-        if let Some(detail) = &entry.detail {
-            row = row.detail(detail.clone());
-        }
-        rows.push(row);
+    assign_duplicate_details(project, &lookup.table, &mut entries);
+    entries
+}
+
+fn entry_matches_filter(entry: &PickerEntry, query: &str) -> bool {
+    if query.is_empty() {
+        return true;
     }
-    (entries, rows)
+    let ascii = query.is_ascii();
+    let contains = |text: &str| {
+        if ascii {
+            text.to_ascii_lowercase().contains(query)
+        } else {
+            text.to_lowercase().contains(query)
+        }
+    };
+    contains(&entry.label) || entry.detail.as_deref().is_some_and(contains)
+}
+
+fn picker_table_creatable(project: &Project, table: &str) -> bool {
+    match table {
+        "maps" | "quests" => true,
+        _ => project
+            .schema(table)
+            .is_some_and(|schema| schema.attach_to.is_none()),
+    }
+}
+
+fn rebuild_picker_session(project: &Project, session: &mut PickerSession) {
+    let filter = session.filter.trim().to_owned();
+    let query = filter.to_lowercase();
+    let mut entries: Vec<PickerEntry> = session
+        .base
+        .iter()
+        .filter(|entry| entry_matches_filter(entry, &query))
+        .cloned()
+        .collect();
+    let exact = !filter.is_empty()
+        && session
+            .base
+            .iter()
+            .filter(|entry| entry.key.is_some())
+            .any(|entry| entry.label.eq_ignore_ascii_case(&filter));
+    if !filter.is_empty()
+        && !exact
+        && session.allow_create
+        && session.lookup.is_none()
+        && picker_table_creatable(project, &session.table)
+    {
+        entries.push(PickerEntry {
+            key: None,
+            value: None,
+            icon_key: None,
+            label: format!("Create \"{filter}\"\u{2026}"),
+            detail: None,
+            create_name: Some(filter),
+        });
+    }
+    session.entries = entries;
+}
+
+fn preferred_filtered_index(entries: &[PickerEntry]) -> Option<usize> {
+    entries
+        .iter()
+        .position(|entry| entry.create_name.is_none())
+        .or_else(|| (!entries.is_empty()).then_some(0))
+}
+
+fn preferred_filtered_row(
+    entries: &[PickerEntry],
+    current: &Value,
+    project: &Project,
+    table: &str,
+) -> Option<usize> {
+    current_row(entries, current, project, table).or_else(|| preferred_filtered_index(entries))
+}
+
+fn picker_rows(
+    entries: &[PickerEntry],
+    table: &str,
+    service: Option<&ThumbService>,
+) -> Vec<PickRow> {
+    let fallback = table_icon(table);
+    entries
+        .iter()
+        .map(|entry| {
+            let mut row = PickRow::new(entry.label.clone());
+            if entry.create_name.is_none() {
+                let image = match (&entry.icon_key, service) {
+                    (Some(key), Some(service)) => service
+                        .request(key.clone())
+                        .unwrap_or_else(|| fallback.clone()),
+                    _ => fallback.clone(),
+                };
+                row = row.image(image);
+            }
+            if let Some(detail) = &entry.detail {
+                row = row.detail(detail.clone());
+            }
+            row
+        })
+        .collect()
 }
 
 struct PickerRecord {
@@ -1289,6 +1451,7 @@ pub fn picker_widget() -> PickList<Msg> {
         .placeholder("Filter\u{2026}")
         .visible_rows(9)
         .width(380)
+        .on_filter(|text| Msg::Ref(RefMsg::PickerFilter(text)))
         .on_pick(|index| Msg::Ref(RefMsg::Picked(index)))
         .on_cancel(Msg::Ref(RefMsg::Cancelled))
 }
@@ -1378,6 +1541,14 @@ impl App {
             } => {
                 self.open_grid_picker(ui, doc, path, row, col, anchor, filter);
             }
+            RefMsg::PickerFilter(text) => {
+                let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+                    return;
+                };
+                let service = self.ref_ui.service.as_ref();
+                let picker = &mut self.ref_ui.picker;
+                picker.set_filter(ui, &project, service, text);
+            }
             RefMsg::FollowFocused => self.follow_focused_grid_ref(ui),
             RefMsg::Picked(index) => {
                 let Some(session) = self.ref_ui.picker.take_session() else {
@@ -1396,6 +1567,26 @@ impl App {
                 let Some(entry) = session.entries.get(index) else {
                     return;
                 };
+                if let Some(name) = entry.create_name.clone() {
+                    if let Some(attach) = session.attach.clone() {
+                        self.create_and_attach(ui, &session, &attach, &name);
+                    } else {
+                        self.pick_create_record(ui, &session, &name);
+                    }
+                    return;
+                }
+                if let Some(attach) = session.attach.clone() {
+                    if let Some(source_key) = entry.key.clone() {
+                        self.attach_picked(
+                            ui,
+                            &session.doc,
+                            &attach.target_key,
+                            &attach.spec,
+                            source_key,
+                        );
+                    }
+                    return;
+                }
                 let value = match &session.value_kind {
                     PickerValueKind::Reference => match &entry.key {
                         Some(key) => Value::Ref(RefValue::Key(key.clone())),
@@ -1478,6 +1669,9 @@ impl App {
                     self.apply_new_value(ui, &session.doc, session.path.clone(), value, false);
                     self.focus_ref_field(ui, &session.doc, &session.path);
                 }
+            }
+            RefMsg::AttachConfirmResult(result) => {
+                self.finish_attach_confirm(ui, result);
             }
             RefMsg::Cancelled => {
                 let Some(session) = self.ref_ui.picker.take_session() else {
@@ -1589,7 +1783,7 @@ impl App {
                 status::set_message(
                     ui,
                     self.status,
-                    "Reference has no target table for this record type",
+                    crate::display::no_reference_target_message(&open.project, &target, &cell_path),
                 );
                 return;
             };
@@ -1735,11 +1929,9 @@ impl App {
                         };
                         self.focus_document(ui, &doc);
                     }
-                    None => status::set_message(
-                        ui,
-                        self.status,
-                        "Reference has no target table for this record type",
-                    ),
+                    None => {
+                        status::set_message(ui, self.status, "No linked record for this field.")
+                    }
                 },
                 Value::Ref(RefValue::None) => {
                     status::set_message(ui, self.status, "No reference set");
@@ -1820,7 +2012,7 @@ impl App {
                 status::set_message(
                     ui,
                     self.status,
-                    "Reference has no target table for this record type",
+                    crate::display::no_reference_target_message(&open.project, &target, &path),
                 );
                 return;
             };
@@ -1869,6 +2061,363 @@ impl App {
         Some(rect.translate(Point::new(-origin.x, -origin.y)))
     }
 
+    fn pick_create_record(&mut self, ui: &mut Ui<Msg>, session: &PickerSession, name: &str) {
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        if matches!(
+            session.value_kind,
+            PickerValueKind::Lookup { .. } | PickerValueKind::Outfit { .. }
+        ) {
+            status::set_message(ui, self.status, "Create is not available in this list");
+            return;
+        }
+        let (mut create, key) = match create_picker_record(&project, &session.table, name) {
+            Ok(created) => created,
+            Err(message) => {
+                status::set_message(ui, self.status, message);
+                return;
+            }
+        };
+        let value = match &session.value_kind {
+            PickerValueKind::Reference => Value::Ref(RefValue::Key(key.clone())),
+            PickerValueKind::IntId { .. } => {
+                let id = match eostudio_core::edit::reserve_created_id(&project, &mut create) {
+                    Ok(id) => id,
+                    Err(error) => {
+                        status::set_message(ui, self.status, format!("Create failed: {error}"));
+                        return;
+                    }
+                };
+                Value::Int(i64::from(id))
+            }
+            PickerValueKind::Lookup { .. } | PickerValueKind::Outfit { .. } => return,
+        };
+        let prefix = vec![create];
+        let grid_path = self.grid_path_for_cell(&session.doc, &session.path);
+        if let Some(grid_path) = grid_path {
+            let cell = self.find_grid_cell(&session.doc, &grid_path, ui, &session.path);
+            if let Some((row, col)) = cell {
+                match self.apply_grid_cell_checked_with_prefix(
+                    ui,
+                    &session.doc,
+                    &grid_path,
+                    row,
+                    col,
+                    value,
+                    false,
+                    prefix,
+                ) {
+                    Ok(()) => {
+                        self.refresh_fields_for_doc(ui, &session.doc);
+                        self.refresh_grid_for_doc(ui, &session.doc, &grid_path);
+                    }
+                    Err(message) => {
+                        status::set_message(ui, self.status, message);
+                    }
+                }
+            } else {
+                self.apply_new_value_with_prefix(
+                    ui,
+                    &session.doc,
+                    session.path.clone(),
+                    value,
+                    false,
+                    prefix,
+                );
+                self.refresh_grid_for_doc(ui, &session.doc, &grid_path);
+            }
+            self.refresh_project_tree_model(ui);
+            self.focus_grid_for_doc(ui, &session.doc, &grid_path);
+        } else {
+            self.apply_new_value_with_prefix(
+                ui,
+                &session.doc,
+                session.path.clone(),
+                value,
+                false,
+                prefix,
+            );
+            self.refresh_project_tree_model(ui);
+            self.focus_ref_field(ui, &session.doc, &session.path);
+        }
+    }
+
+    pub(crate) fn open_attach_picker(&mut self, ui: &mut Ui<Msg>, doc: DocKey) -> bool {
+        let Some(open) = self.open.as_ref() else {
+            return false;
+        };
+        let Some(target_key) = (match &doc {
+            DocKey::Record { key, .. } => Some(key.clone()),
+            _ => None,
+        }) else {
+            return false;
+        };
+        let Some((table, anchor)) = self
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.editor.as_ref())
+            .and_then(|editor| {
+                let button = editor.references.attach_button?;
+                let rect = ui.widget_rect(button)?;
+                let origin = ui.form_client_origin(self.form)?;
+                Some((
+                    editor.target.table.clone(),
+                    Some(rect.translate(Point::new(-origin.x, -origin.y))),
+                ))
+            })
+        else {
+            return false;
+        };
+        let anchor = anchor
+            .or(Some(Rect::new(8, 8, 240, 21)))
+            .unwrap_or(Rect::new(8, 8, 240, 21));
+        let Some(spec) = crate::editor::associations::attach_specs(&open.project, &table)
+            .into_iter()
+            .next()
+        else {
+            status::set_message(
+                ui,
+                self.status,
+                "This record cannot be attached to another record",
+            );
+            return false;
+        };
+        let service = self.ref_ui.service.as_ref();
+        let picker = &mut self.ref_ui.picker;
+        picker.open_attach(ui, &open.project, service, doc, target_key, &spec, anchor);
+        true
+    }
+
+    fn create_and_attach(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        session: &PickerSession,
+        attach: &AttachSession,
+        name: &str,
+    ) {
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        let spec = &attach.spec;
+        let (mut create, source_key) =
+            match create_picker_record(&project, &spec.source_table, name) {
+                Ok(created) => created,
+                Err(message) => {
+                    status::set_message(ui, self.status, message);
+                    return;
+                }
+            };
+        let Command::CreateRecord { record, .. } = &mut create else {
+            status::set_message(ui, self.status, "Create is not available here");
+            return;
+        };
+        record.insert(
+            spec.discriminator_field.clone(),
+            Value::Enum(spec.discriminator_value.clone()),
+        );
+        record.insert(
+            spec.source_field.clone(),
+            Value::Ref(RefValue::Key(attach.target_key.clone())),
+        );
+        match self.execute_command(ui, &session.doc, create, false) {
+            Ok(()) => {
+                self.refresh_open_record_editors(ui);
+                let button = self
+                    .documents
+                    .iter()
+                    .find(|document| document.key == session.doc)
+                    .and_then(|document| document.editor.as_ref())
+                    .and_then(|editor| editor.references.attach_button);
+                if let Some(button) = button {
+                    ui.focus(button);
+                }
+                if let Some(project) = self.open.as_ref().map(|open| open.project.clone()) {
+                    status::set_message(
+                        ui,
+                        self.status,
+                        attach_status_message(
+                            &project,
+                            &session.doc,
+                            &attach.target_key,
+                            &spec.source_table,
+                            &source_key,
+                        ),
+                    );
+                }
+            }
+            Err(message) => status::set_message(ui, self.status, message),
+        }
+    }
+
+    fn attach_picked(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        doc: &DocKey,
+        target_key: &Key,
+        spec: &AttachSpec,
+        source_key: Key,
+    ) {
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        let source = RecordRef::new(spec.source_table.clone(), source_key.clone());
+        let ref_path = FieldPath::new(spec.source_field.clone());
+        let disc_path = FieldPath::new(spec.discriminator_field.clone());
+        let new_ref = Value::Ref(RefValue::Key(target_key.clone()));
+        let new_disc = Value::Enum(spec.discriminator_value.clone());
+        let old_ref =
+            edit::value_at(&project, &source, &ref_path).unwrap_or(Value::Ref(RefValue::None));
+        let old_disc =
+            edit::value_at(&project, &source, &disc_path).unwrap_or(Value::Enum(String::new()));
+        if old_ref == new_ref && old_disc == new_disc {
+            status::set_message(ui, self.status, "Already attached");
+            return;
+        }
+        let has_existing = !matches!(
+            old_ref,
+            Value::Ref(RefValue::None) | Value::Int(0) | Value::Ref(RefValue::Dangling(_))
+        );
+        if has_existing && old_ref != new_ref {
+            let target_table = match &doc {
+                DocKey::Record { table, .. } => table.clone(),
+                _ => String::new(),
+            };
+            let target_name = crate::display::record_name(&project, &target_table, target_key);
+            let source_name =
+                crate::display::record_name(&project, &spec.source_table, &source_key);
+            let source_table_title = crate::display::table_singular_title(&spec.source_table);
+            let old_label = match &old_ref {
+                Value::Ref(RefValue::Key(key)) => {
+                    let old_table = edit::reference_info(&project, &source, &ref_path)
+                        .ok()
+                        .flatten()
+                        .and_then(|info| info.table);
+                    old_table
+                        .map(|table| crate::display::record_name(&project, &table, key))
+                        .unwrap_or_else(|| {
+                            crate::display::record_name(&project, &target_table, key)
+                        })
+                }
+                Value::Ref(RefValue::Dangling(id)) => format!("missing record ({id})"),
+                Value::Int(id) => format!("record {id}"),
+                _ => "another record".to_owned(),
+            };
+            let text = format!(
+                "{source_table_title} {source_name} already opens {old_label}. Replace it with {target_name}?"
+            );
+            self.pending_attach = Some(PendingAttach {
+                doc: doc.clone(),
+                target_key: target_key.clone(),
+                source_key,
+                spec: spec.clone(),
+            });
+            let form = ui.message_box(
+                self.form,
+                &text,
+                "Replace Link",
+                bevel::MessageIcon::Warning,
+                bevel::MessageButtons::YesNo,
+                |result| Msg::Ref(RefMsg::AttachConfirmResult(result)),
+            );
+            self.attach_prompt_form = Some(form);
+            return;
+        }
+        self.apply_attach(ui, doc, target_key, &source_key, spec);
+    }
+
+    fn finish_attach_confirm(&mut self, ui: &mut Ui<Msg>, result: bevel::ModalResult) {
+        if let Some(form) = self.attach_prompt_form.take() {
+            ui.close(form);
+        }
+        let Some(pending) = self.pending_attach.take() else {
+            return;
+        };
+        if result == bevel::ModalResult::Yes {
+            self.apply_attach(
+                ui,
+                &pending.doc,
+                &pending.target_key,
+                &pending.source_key,
+                &pending.spec,
+            );
+        }
+    }
+
+    fn apply_attach(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        doc: &DocKey,
+        target_key: &Key,
+        source_key: &Key,
+        spec: &AttachSpec,
+    ) {
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        let source = RecordRef::new(spec.source_table.clone(), source_key.clone());
+        let ref_path = FieldPath::new(spec.source_field.clone());
+        let disc_path = FieldPath::new(spec.discriminator_field.clone());
+        let new_ref = Value::Ref(RefValue::Key(target_key.clone()));
+        let new_disc = Value::Enum(spec.discriminator_value.clone());
+        let mut commands = Vec::new();
+        let old_disc =
+            edit::value_at(&project, &source, &disc_path).unwrap_or(Value::Enum(String::new()));
+        if old_disc != new_disc {
+            commands.push(Command::SetValue {
+                target: source.clone(),
+                path: disc_path,
+                old: old_disc,
+                new: new_disc,
+            });
+        }
+        let old_ref =
+            edit::value_at(&project, &source, &ref_path).unwrap_or(Value::Ref(RefValue::None));
+        if old_ref != new_ref {
+            commands.push(Command::SetValue {
+                target: source,
+                path: ref_path,
+                old: old_ref,
+                new: new_ref,
+            });
+        }
+        let command = match commands.len() {
+            0 => {
+                status::set_message(ui, self.status, "Already attached");
+                return;
+            }
+            1 => commands.remove(0),
+            _ => Command::Composite(commands),
+        };
+        match self.execute_command(ui, doc, command, false) {
+            Ok(()) => {
+                self.refresh_open_record_editors(ui);
+                let button = self
+                    .documents
+                    .iter()
+                    .find(|document| &document.key == doc)
+                    .and_then(|document| document.editor.as_ref())
+                    .and_then(|editor| editor.references.attach_button);
+                if let Some(button) = button {
+                    ui.focus(button);
+                }
+                status::set_message(
+                    ui,
+                    self.status,
+                    attach_status_message(
+                        &project,
+                        doc,
+                        target_key,
+                        &spec.source_table,
+                        source_key,
+                    ),
+                );
+            }
+            Err(message) => status::set_message(ui, self.status, message),
+        }
+    }
+
     fn focus_ref_field(&self, ui: &mut Ui<Msg>, doc: &DocKey, path: &FieldPath) {
         let Some(field) = self
             .documents
@@ -1883,11 +2432,64 @@ impl App {
         else {
             return;
         };
-        if ui[field.link].is_visible() && ui[field.link].is_enabled() {
-            ui.focus(field.link);
-        } else if ui[field.focus].is_visible() && ui[field.focus].is_enabled() {
+        if ui[field.focus].is_visible() && ui[field.focus].is_enabled() {
             ui.focus(field.focus);
+        } else if ui[field.link].is_visible() && ui[field.link].is_enabled() {
+            ui.focus(field.link);
         }
         self.refresh_help_for_focused_doc(ui, doc);
     }
+}
+
+fn attach_status_message(
+    project: &Project,
+    doc: &DocKey,
+    target_key: &Key,
+    source_table: &str,
+    source_key: &Key,
+) -> String {
+    let target_table = match doc {
+        DocKey::Record { table, .. } => table.as_str(),
+        _ => {
+            return format!(
+                "Attached to {}",
+                crate::display::record_name(project, source_table, source_key)
+            );
+        }
+    };
+    let source_name = crate::display::record_name(project, source_table, source_key);
+    let target_name = crate::display::record_name(project, target_table, target_key);
+    format!(
+        "{source_name} is now the {} of {target_name}",
+        crate::display::table_singular_title(target_table)
+    )
+}
+
+/// Builds the create command and new key for a picker's "Create ..." row.
+fn create_picker_record(
+    project: &Project,
+    table: &str,
+    name: &str,
+) -> Result<(Command, Key), String> {
+    let command = match table {
+        "maps" => eostudio_core::edit::create_named_map_command(project, name, 50, 50),
+        "quests" => {
+            let dialect = project
+                .quests
+                .values()
+                .next()
+                .map(|source| source.dialect)
+                .unwrap_or(QuestDialect::Original);
+            eostudio_core::edit::create_named_quest_command(project, dialect, name)
+        }
+        _ => eostudio_core::edit::create_named_record_command(project, table, name),
+    }
+    .map_err(|error| format!("Create failed: {error}"))?;
+    let key = match &command {
+        Command::CreateRecord { key, .. }
+        | Command::CreateMap { key, .. }
+        | Command::CreateQuest { key, .. } => key.clone(),
+        _ => return Err("Create failed".to_owned()),
+    };
+    Ok((command, key))
 }

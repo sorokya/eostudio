@@ -25,6 +25,7 @@ mod maps;
 mod npcs;
 mod paint;
 mod quests;
+mod r2_records;
 mod record_layouts;
 mod records;
 mod records_crud;
