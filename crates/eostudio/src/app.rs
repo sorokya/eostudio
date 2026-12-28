@@ -3153,13 +3153,6 @@ impl App {
         crate::recovery::clear_snapshot(self, ui);
     }
 
-    /// Performs the save after any Changed on Disk conflicts were resolved
-    /// (or when Save was chosen as Keep Mine).
-    #[allow(dead_code)]
-    pub(crate) fn save_project_now(&mut self, ui: &mut Ui<Msg>) -> bool {
-        self.request_save(ui, &[], None)
-    }
-
     /// Starts a save, or queues one more save if a background save is already
     /// flushing the previous edit.
     fn request_save(

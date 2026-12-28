@@ -2590,16 +2590,6 @@ impl Project {
         }
     }
 
-    /// Saves only dirty items to `root` through `fs`, comparing bytes before
-    /// writing and deleting files of removed records/maps/quests/files.
-    ///
-    /// If one file fails, the files already written stay saved and the rest
-    /// stay marked unsaved; the error names the first failed file. Broken
-    /// files are never written or deleted.
-    ///
-    /// Records the content hash of every target path together with a new save
-    /// generation so the file watcher can ignore events caused by this save
-    /// even if the model later changes (for example an undo).
     /// Serialises the dirty project files for a background save, leaving out
     /// paths in `excluded` so they stay dirty.
     pub fn prepare_save_excluding(&self, excluded: &BTreeSet<String>) -> Vec<SaveOp> {
@@ -2712,6 +2702,16 @@ impl Project {
         Ok(())
     }
 
+    /// Saves only dirty items to `root` through `fs`, comparing bytes before
+    /// writing and deleting files of removed records/maps/quests/files.
+    ///
+    /// If one file fails, the files already written stay saved and the rest
+    /// stay marked unsaved; the error names the first failed file. Broken
+    /// files are never written or deleted.
+    ///
+    /// Records the content hash of every target path together with a new save
+    /// generation so the file watcher can ignore events caused by this save
+    /// even if the model later changes (for example an undo).
     pub fn save(&mut self, fs: &dyn Fs, root: &str) -> Result<(), ProjectError> {
         self.save_impl(fs, root, false)
     }
@@ -2724,104 +2724,13 @@ impl Project {
     }
 
     fn save_impl(&mut self, fs: &dyn Fs, root: &str, bulk: bool) -> Result<(), ProjectError> {
-        let files = self.dirty_files();
-        let dirty_gfx_pngs: Vec<(String, u32)> = self.dirty.gfx_pngs.iter().cloned().collect();
         if !root.is_empty() {
             fs.create_dir_all(root)?;
         }
-        let mut saved: BTreeMap<String, Option<String>> = BTreeMap::new();
-        let mut failures: Vec<(String, String)> = Vec::new();
-        for file in files {
-            match file.content {
-                DirtyContent::Write { bytes, .. } => {
-                    if let Err(error) = write_saved(fs, root, &file.path, &bytes, &mut saved, bulk)
-                    {
-                        let message = match &error {
-                            ProjectError::Fs(FsError::Other { message, .. }) => message.clone(),
-                            ProjectError::Fs(FsError::NotFound { .. }) => {
-                                "file not found".to_owned()
-                            }
-                            other => other.to_string(),
-                        };
-                        failures.push((file.path, message));
-                    }
-                }
-                DirtyContent::Delete => {
-                    if let Err(error) = delete_saved(fs, root, &file.path, &mut saved) {
-                        let message = match &error {
-                            ProjectError::Fs(FsError::Other { message, .. }) => message.clone(),
-                            ProjectError::Fs(FsError::NotFound { .. }) => {
-                                "file not found".to_owned()
-                            }
-                            other => other.to_string(),
-                        };
-                        failures.push((file.path, message));
-                    }
-                }
-                DirtyContent::SaveError { message, .. } => {
-                    failures.push((file.path, message));
-                }
-                DirtyContent::Unavailable { .. } => {}
-            }
-        }
-
-        for (path, hash) in &saved {
-            match hash {
-                Some(hash) => {
-                    self.clean_content.insert(path.clone(), hash.clone());
-                    self.disk_baseline.insert(path.clone(), hash.clone());
-                }
-                None => {
-                    self.clean_content.remove(path);
-                    self.disk_baseline.remove(path);
-                }
-            }
-        }
-        // Clears the dirty markers of items whose write succeeded; failures
-        // stay dirty because their clean hash was not updated.
-        self.recompute_dirty();
-        self.dirty
-            .gfx_meta
-            .retain(|file| !saved.contains_key(&format!("{GFX_DIR}/{file}/_meta.toml")));
-        self.dirty
-            .deleted_gfx_meta
-            .retain(|file| !saved.contains_key(&format!("{GFX_DIR}/{file}/_meta.toml")));
-        self.dirty
-            .gfx_pngs
-            .retain(|(file, id)| !saved.contains_key(&format!("{GFX_DIR}/{file}/{id}.png")));
-        self.dirty
-            .deleted_gfx_pngs
-            .retain(|(file, id)| !saved.contains_key(&format!("{GFX_DIR}/{file}/{id}.png")));
-        self.dirty
-            .gfx_layer_files
-            .retain(|path| !saved.contains_key(path));
-        self.dirty
-            .deleted_gfx_layer_files
-            .retain(|path| !saved.contains_key(path));
-        for (file, id) in &dirty_gfx_pngs {
-            let relative = format!("{GFX_DIR}/{file}/{id}.png");
-            if saved.contains_key(&relative)
-                && let Some(gfx) = self.graphics.files.get_mut(file)
-                && let Some(bitmap) = gfx.bitmaps.get_mut(id)
-            {
-                bitmap.pending_png = None;
-            }
-        }
-        if self.seen_writer.0 && !root.is_empty() {
-            for (path, value) in &saved {
-                self.seen_content.set(path, value.clone());
-            }
-        }
-        self.save_generation = self.save_generation.wrapping_add(1);
-        if let Some((path, message)) = failures.into_iter().next() {
-            return Err(ProjectError::Save { path, message });
-        }
-        self.stale_gfx_layers.retain(|stale| {
-            self.dirty
-                .deleted_gfx_layer_files
-                .contains(&crate::gfx_layers::layer_toml_path(&stale.key))
-        });
-        Ok(())
+        let ops = self.prepare_save_excluding(&BTreeSet::new());
+        let seen = (self.seen_writer.0 && !root.is_empty()).then(|| self.seen_content_tracker());
+        let report = run_save_ops_tracking(fs, root, &ops, bulk, seen.as_ref());
+        self.finish_save(root, &ops, report)
     }
 
     /// Serialises the currently dirty project files for a crash-recovery
@@ -3529,30 +3438,6 @@ pub fn run_save_ops_tracking(
         }
     }
     report
-}
-
-fn write_saved(
-    fs: &dyn Fs,
-    root: &str,
-    relative: &str,
-    bytes: &[u8],
-    saved: &mut BTreeMap<String, Option<String>>,
-    bulk: bool,
-) -> Result<(), ProjectError> {
-    write_if_changed_mode(fs, &join(root, relative), bytes, bulk)?;
-    saved.insert(relative.to_owned(), Some(hash_bytes(bytes)));
-    Ok(())
-}
-
-fn delete_saved(
-    fs: &dyn Fs,
-    root: &str,
-    relative: &str,
-    saved: &mut BTreeMap<String, Option<String>>,
-) -> Result<(), ProjectError> {
-    delete_if_exists(fs, &join(root, relative))?;
-    saved.insert(relative.to_owned(), None);
-    Ok(())
 }
 
 fn collect_passthrough(
