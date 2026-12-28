@@ -517,6 +517,28 @@ impl IdLock {
         any_changed
     }
 
+    /// Removes the reserved `id` from `key` when it still holds that exact
+    /// number. The high water mark is lowered to `id - 1` only when nothing was
+    /// numbered since (the table's high water mark is still `id`); otherwise
+    /// later numbers are kept. Returns whether the key was released.
+    pub(crate) fn release_reserved_id(&mut self, table: &str, key: &Key, id: u32) -> bool {
+        let Some(entry) = self.tables.get_mut(table) else {
+            return false;
+        };
+        if entry.by_key.get(key) != Some(&id) {
+            return false;
+        }
+        entry.by_key.remove(key);
+        entry.by_id.remove(&id);
+        if entry.high_water == id {
+            entry.high_water = id.saturating_sub(1);
+        }
+        if entry.by_key.is_empty() && entry.high_water == 0 {
+            self.tables.remove(table);
+        }
+        true
+    }
+
     /// Moves the locked id from `old` to `new` in `table`, keeping the id and
     /// high water mark. Returns whether an entry was renamed (false when `old`
     /// had no id or `new` already has one).

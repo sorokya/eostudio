@@ -4064,7 +4064,7 @@ fn ux_audit_tour() {
                         "NPC editor for {npc_name} (`{}`) — Combat tab with stats such as HP, attack and defence",
                         npc_key.as_str()
                     ),
-                    "Drops" => format!(
+                    caption if caption.starts_with("Drops (") => format!(
                         "NPC editor for {npc_name} (`{}`) — Drops tab with the drops grid showing Chance and Simulated columns",
                         npc_key.as_str()
                     ),
@@ -4083,7 +4083,7 @@ fn ux_audit_tour() {
                     &what,
                     "double-clicked the NPC in the NPCs table (or Project tree)",
                 );
-                if tab == "Drops" {
+                if tab.starts_with("Drops (") {
                     let simulate_button = h.widgets::<Button<Msg>>().into_iter().find(|button| {
                         h.widget_rect(*button).is_some()
                             && h.ui()[*button].caption() == "Simulate Drops"

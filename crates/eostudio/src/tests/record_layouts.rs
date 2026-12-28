@@ -409,7 +409,19 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
             .expect("record editor")
             .clone();
         let expected: Vec<String> = expected.iter().map(|s| (*s).to_owned()).collect();
-        assert_eq!(editor.tab_captions(), expected, "{table} tab set");
+        if *table == "npcs" {
+            let captions = editor.tab_captions();
+            assert_eq!(captions.len(), 4, "npc tab set: {captions:?}");
+            assert_eq!(captions[0], "General");
+            assert_eq!(captions[1], "Combat");
+            assert!(
+                captions[2].starts_with("Drops ("),
+                "the Drops tab carries its row count: {captions:?}"
+            );
+            assert_eq!(captions[3], "Talk");
+        } else {
+            assert_eq!(editor.tab_captions(), expected, "{table} tab set");
+        }
         assert!(
             !editor
                 .tab_captions()

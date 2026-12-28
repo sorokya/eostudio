@@ -6,7 +6,7 @@
 //! the owning record dirty. New values are checked against the schema before
 //! they are applied so the UI can refuse invalid input with a readable reason.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -78,6 +78,13 @@ pub struct GfxLayersSnapshot {
     pub layers: Vec<GfxLayerSnapshot>,
 }
 
+/// A fresh numeric id reserved for a record/map/quest in the same undo step
+/// that creates it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReservedId {
+    pub id: u32,
+}
+
 /// One undoable edit.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
@@ -108,6 +115,23 @@ pub enum Command {
         path: FieldPath,
         from: usize,
         to: usize,
+    },
+    /// Insert one record into an attached table, creating the owner's attached
+    /// list if it was absent.
+    InsertAttachedRecord {
+        target: RecordRef,
+        table: String,
+        index: usize,
+        record: Record,
+    },
+    /// Run `command` after creating the missing attached record at index 0, as
+    /// one undo step (used for the first edit on an attached table).
+    WithCreatedAttached {
+        target: RecordRef,
+        table: String,
+        index: usize,
+        record: Record,
+        command: Box<Command>,
     },
     /// Replace one formula expression in `formulas.toml`.
     SetFormula {
@@ -162,6 +186,7 @@ pub enum Command {
         key: Key,
         record: Record,
         attached: Vec<(String, Vec<Record>)>,
+        reserved_id: Option<ReservedId>,
     },
     /// Delete a record, keeping the record, its attached tables, table position
     /// and locked id so undo restores it exactly.
@@ -176,7 +201,11 @@ pub enum Command {
     /// Rename a record key and rewrite every reference to it.
     RenameKey { table: String, old: Key, new: Key },
     /// Create a map with the given header and size.
-    CreateMap { key: Key, map: MapDocument },
+    CreateMap {
+        key: Key,
+        map: MapDocument,
+        reserved_id: Option<ReservedId>,
+    },
     /// Duplicate a map under a new key.
     DuplicateMap { key: Key, map: MapDocument },
     /// Delete a map, keeping it for revert.
@@ -271,7 +300,11 @@ pub enum Command {
         value: Value,
     },
     /// Create a quest source with a minimal template.
-    CreateQuest { key: Key, source: QuestSource },
+    CreateQuest {
+        key: Key,
+        source: QuestSource,
+        reserved_id: Option<ReservedId>,
+    },
     /// Duplicate a quest source and its optional metadata under a new key.
     DuplicateQuest {
         key: Key,
@@ -347,7 +380,9 @@ impl Command {
             Self::SetValue { target, .. }
             | Self::InsertListItem { target, .. }
             | Self::RemoveListItem { target, .. }
-            | Self::MoveListItem { target, .. } => Some(target),
+            | Self::MoveListItem { target, .. }
+            | Self::InsertAttachedRecord { target, .. }
+            | Self::WithCreatedAttached { target, .. } => Some(target),
             Self::SetFormula { .. } => None,
             Self::SetGfxName { .. } => None,
             Self::SetGfxBitmap { .. } => None,
@@ -414,6 +449,10 @@ impl Command {
             Self::MoveListItem { target, path, .. } => {
                 format!("Move row in {target} {path}")
             }
+            Self::InsertAttachedRecord { target, table, .. } => {
+                format!("Add {table} to {target}")
+            }
+            Self::WithCreatedAttached { command, .. } => command.label(),
             Self::SetFormula { field, .. } => format!("Edit formula {field}"),
             Self::SetGfxName { number, .. } => format!("Rename gfx{number:03}"),
             Self::SetGfxBitmap {
@@ -501,17 +540,41 @@ impl Command {
 
     /// Validates the command against the project's schema before applying.
     pub fn validate(&self, project: &Project) -> Result<(), EditError> {
+        self.validate_with(project, None)
+    }
+
+    fn validate_with(
+        &self,
+        project: &Project,
+        extra_attached: Option<(&str, &Record)>,
+    ) -> Result<(), EditError> {
         match self {
             Self::SetValue {
                 target, path, new, ..
-            } => validate_value(project, target, path, new),
+            } => validate_value_with(project, target, path, new, extra_attached),
+            Self::InsertAttachedRecord {
+                target,
+                table,
+                index,
+                record,
+            } => validate_insert_attached_record(project, target, table, *index, record),
+            Self::WithCreatedAttached {
+                target,
+                table,
+                index,
+                record,
+                command,
+            } => {
+                validate_insert_attached_record(project, target, table, *index, record)?;
+                command.validate_with(project, Some((table.as_str(), record)))
+            }
             Self::InsertListItem {
                 target,
                 path,
                 index,
                 value,
             } => {
-                let resolved = resolve_path(project, target, path)?;
+                let resolved = resolve_path_with(project, target, path, extra_attached)?;
                 let FieldType::List {
                     item,
                     min_items: _,
@@ -563,7 +626,7 @@ impl Command {
                 index,
                 ..
             } => {
-                let resolved = resolve_path(project, target, path)?;
+                let resolved = resolve_path_with(project, target, path, extra_attached)?;
                 let FieldType::List {
                     item: _,
                     min_items,
@@ -602,7 +665,7 @@ impl Command {
                 from,
                 to,
             } => {
-                let resolved = resolve_path(project, target, path)?;
+                let resolved = resolve_path_with(project, target, path, extra_attached)?;
                 if !matches!(resolved.ty, FieldType::List { .. }) {
                     return Err(EditError::NotAList {
                         path: path.to_string(),
@@ -655,7 +718,11 @@ impl Command {
                 key,
                 record,
                 attached,
-            } => validate_create_record(project, table, key, record, attached),
+                reserved_id,
+            } => {
+                validate_create_record(project, table, key, record, attached)?;
+                validate_reserved_id(project, table, key, reserved_id)
+            }
             Self::DeleteRecord { table, key, .. } => {
                 if project.schema(table).is_none() {
                     return Err(EditError::UnknownTable(table.clone()));
@@ -673,9 +740,15 @@ impl Command {
                 Ok(())
             }
             Self::RenameKey { table, old, new } => validate_rename_record(project, table, old, new),
-            Self::CreateMap { key, map } | Self::DuplicateMap { key, map } => {
-                validate_create_map(project, key, map)
+            Self::CreateMap {
+                key,
+                map,
+                reserved_id,
+            } => {
+                validate_create_map(project, key, map)?;
+                validate_reserved_id(project, "maps", key, reserved_id)
             }
+            Self::DuplicateMap { key, map } => validate_create_map(project, key, map),
             Self::DeleteMap { key, .. } => {
                 if project.map_documents.contains_key(key) {
                     Ok(())
@@ -745,9 +818,13 @@ impl Command {
                 }
                 Ok(())
             }
-            Self::CreateQuest { key, .. } | Self::DuplicateQuest { key, .. } => {
-                validate_create_quest(project, key)
+            Self::CreateQuest {
+                key, reserved_id, ..
+            } => {
+                validate_create_quest(project, key)?;
+                validate_reserved_id(project, "quests", key, reserved_id)
             }
+            Self::DuplicateQuest { key, .. } => validate_create_quest(project, key),
             Self::DeleteQuest { key, .. } => {
                 if project.quests.contains_key(key) {
                     Ok(())
@@ -780,10 +857,10 @@ impl Command {
                 }
             }
             Self::Schema(_) => Ok(()),
-            Self::WithLabel { command, .. } => command.validate(project),
+            Self::WithLabel { command, .. } => command.validate_with(project, extra_attached),
             Self::Composite(commands) | Self::LinkNumbers { changes: commands } => {
                 for command in commands {
-                    command.validate(project)?;
+                    command.validate_with(project, extra_attached)?;
                 }
                 Ok(())
             }
@@ -930,12 +1007,40 @@ impl Command {
             Self::SetClientFile { path, after, .. } => {
                 set_client_file_bytes(project, path, after.as_deref())
             }
+            Self::InsertAttachedRecord {
+                target,
+                table,
+                index,
+                record,
+            } => apply_insert_attached(project, refs, target, table, *index, record),
+            Self::WithCreatedAttached {
+                target,
+                table,
+                index,
+                record,
+                command,
+            } => {
+                apply_insert_attached(project, refs, target, table, *index, record)?;
+                if let Err(error) = command.apply(project, refs) {
+                    let _ = remove_attached_record(project, refs, target, table, *index);
+                    return Err(error);
+                }
+                Ok(())
+            }
             Self::CreateRecord {
                 table,
                 key,
                 record,
                 attached,
-            } => apply_create_record(project, refs, table, key, record, attached),
+                reserved_id,
+            } => {
+                apply_create_record(project, refs, table, key, record, attached)?;
+                if let Err(error) = apply_reserved_id(project, table, key, reserved_id) {
+                    let _ = revert_create_record(project, refs, table, key, record, attached);
+                    return Err(error);
+                }
+                Ok(())
+            }
             Self::DeleteRecord {
                 table,
                 key,
@@ -943,9 +1048,19 @@ impl Command {
                 ..
             } => apply_delete_record(project, refs, table, key, *lock_id),
             Self::RenameKey { table, old, new } => apply_rename_key(project, refs, table, old, new),
-            Self::CreateMap { key, map } | Self::DuplicateMap { key, map } => {
-                apply_create_map(project, refs, key, map)
+            Self::CreateMap {
+                key,
+                map,
+                reserved_id,
+            } => {
+                apply_create_map(project, refs, key, map)?;
+                if let Err(error) = apply_reserved_id(project, "maps", key, reserved_id) {
+                    let _ = revert_create_map(project, refs, key, map);
+                    return Err(error);
+                }
+                Ok(())
             }
+            Self::DuplicateMap { key, map } => apply_create_map(project, refs, key, map),
             Self::DeleteMap { key, lock_id, .. } => apply_delete_map(project, refs, key, *lock_id),
             Self::RenameMapKey { old, new } => apply_rename_map_key(project, refs, old, new),
             Self::SetMapGraphicTile {
@@ -1077,7 +1192,18 @@ impl Command {
                 records.remove(*index);
                 Ok(())
             }),
-            Self::CreateQuest { key, source } => apply_create_quest(project, refs, key, source),
+            Self::CreateQuest {
+                key,
+                source,
+                reserved_id,
+            } => {
+                apply_create_quest(project, refs, key, source)?;
+                if let Err(error) = apply_reserved_id(project, "quests", key, reserved_id) {
+                    let _ = revert_create_quest(project, refs, key);
+                    return Err(error);
+                }
+                Ok(())
+            }
             Self::DuplicateQuest { key, source, meta } => {
                 apply_create_quest(project, refs, key, source)?;
                 if let Some(meta) = meta {
@@ -1229,12 +1355,33 @@ impl Command {
             Self::SetClientFile { path, before, .. } => {
                 set_client_file_bytes(project, path, before.as_deref())
             }
+            Self::InsertAttachedRecord {
+                target,
+                table,
+                index,
+                ..
+            } => remove_attached_record(project, refs, target, table, *index),
+            Self::WithCreatedAttached {
+                target,
+                table,
+                index,
+                command,
+                ..
+            } => {
+                command.revert(project, refs)?;
+                remove_attached_record(project, refs, target, table, *index)
+            }
             Self::CreateRecord {
                 table,
                 key,
                 record,
                 attached,
-            } => revert_create_record(project, refs, table, key, record, attached),
+                reserved_id,
+            } => {
+                revert_create_record(project, refs, table, key, record, attached)?;
+                revert_reserved_id(project, table, key, reserved_id);
+                Ok(())
+            }
             Self::DeleteRecord {
                 table,
                 key,
@@ -1248,9 +1395,16 @@ impl Command {
             Self::RenameKey { table, old, new } => {
                 revert_rename_key(project, refs, table, old, new)
             }
-            Self::CreateMap { key, map } | Self::DuplicateMap { key, map } => {
-                revert_create_map(project, refs, key, map)
+            Self::CreateMap {
+                key,
+                map,
+                reserved_id,
+            } => {
+                revert_create_map(project, refs, key, map)?;
+                revert_reserved_id(project, "maps", key, reserved_id);
+                Ok(())
             }
+            Self::DuplicateMap { key, map } => revert_create_map(project, refs, key, map),
             Self::DeleteMap {
                 key,
                 map,
@@ -1387,7 +1541,13 @@ impl Command {
                 records.insert(*index, record);
                 Ok(())
             }),
-            Self::CreateQuest { key, .. } => revert_create_quest(project, refs, key),
+            Self::CreateQuest {
+                key, reserved_id, ..
+            } => {
+                revert_create_quest(project, refs, key)?;
+                revert_reserved_id(project, "quests", key, reserved_id);
+                Ok(())
+            }
             Self::DuplicateQuest { key, .. } => {
                 revert_create_quest(project, refs, key)?;
                 project.set_quest_meta(key.clone(), None);
@@ -1769,6 +1929,119 @@ fn next_unused_id(project: &Project, table: &str) -> u32 {
         .unwrap_or(1)
 }
 
+/// Reserves the next fresh numeric id for the record, map or quest created by
+/// `command`, in the same undo step. Returns the reserved id.
+pub fn reserve_created_id(project: &Project, command: &mut Command) -> Result<u32, EditError> {
+    let (table, reserved_id) = match command {
+        Command::CreateRecord {
+            table, reserved_id, ..
+        } => (table.as_str(), reserved_id),
+        Command::CreateMap { reserved_id, .. } => ("maps", reserved_id),
+        Command::CreateQuest { reserved_id, .. } => ("quests", reserved_id),
+        Command::WithLabel { command, .. } => return reserve_created_id(project, command),
+        _ => {
+            return Err(EditError::InvalidValue {
+                path: String::new(),
+                reason: "this command does not create a record".to_owned(),
+            });
+        }
+    };
+    let id = next_unused_id(project, table);
+    *reserved_id = Some(ReservedId { id });
+    Ok(id)
+}
+
+fn reserved_conflict(table: &str, key: &Key, id: u32) -> EditError {
+    EditError::InvalidValue {
+        path: format!("{table}/{key}"),
+        reason: format!("number {id} is now used by another record; undo that change first"),
+    }
+}
+
+fn validate_reserved_id(
+    project: &Project,
+    table: &str,
+    key: &Key,
+    reserved_id: &Option<ReservedId>,
+) -> Result<(), EditError> {
+    let Some(reserved) = reserved_id else {
+        return Ok(());
+    };
+    if reserved.id == 0 {
+        return Err(EditError::InvalidValue {
+            path: format!("{table}/{key}"),
+            reason: "reserved numbers start at 1".to_owned(),
+        });
+    }
+    if let Some(existing) = project
+        .lock
+        .table(table)
+        .and_then(|lock| lock.key_of(reserved.id))
+        && existing != key
+    {
+        return Err(reserved_conflict(table, key, reserved.id));
+    }
+    if let Some(existing) = project.lock.table(table).and_then(|lock| lock.id_of(key))
+        && existing != reserved.id
+    {
+        return Err(EditError::InvalidValue {
+            path: format!("{table}/{key}"),
+            reason: "the record already has a different locked number".to_owned(),
+        });
+    }
+    Ok(())
+}
+
+fn apply_reserved_id(
+    project: &mut Project,
+    table: &str,
+    key: &Key,
+    reserved_id: &Option<ReservedId>,
+) -> Result<(), EditError> {
+    let Some(reserved) = reserved_id else {
+        return Ok(());
+    };
+    if let Some(existing) = project
+        .lock
+        .table(table)
+        .and_then(|lock| lock.key_of(reserved.id))
+    {
+        if existing == key {
+            return Ok(());
+        }
+        return Err(reserved_conflict(table, key, reserved.id));
+    }
+    if let Some(existing) = project.lock.table(table).and_then(|lock| lock.id_of(key)) {
+        if existing == reserved.id {
+            return Ok(());
+        }
+        return Err(EditError::InvalidValue {
+            path: format!("{table}/{key}"),
+            reason: "the record already has a different locked number".to_owned(),
+        });
+    }
+    project
+        .lock
+        .insert_if_missing(table, key.clone(), reserved.id)
+        .map_err(|_| reserved_conflict(table, key, reserved.id))?;
+    project.mark_lock_dirty();
+    Ok(())
+}
+
+fn revert_reserved_id(
+    project: &mut Project,
+    table: &str,
+    key: &Key,
+    reserved_id: &Option<ReservedId>,
+) {
+    let Some(reserved) = reserved_id else {
+        return;
+    };
+    if project.lock.release_reserved_id(table, key, reserved.id) {
+        project.mark_lock_dirty();
+    }
+}
+
 /// Allocates a key for `name` in a record table, unique in that table.
 pub fn unique_record_key(project: &Project, table: &str, name: &str) -> Key {
     let existing: Vec<Key> = project
@@ -1867,8 +2140,122 @@ pub fn default_attached_records(
         .collect()
 }
 
+/// One blank attached record with its owner field set, for a missing attached
+/// table in the editor (never inserted into the project until the first edit).
+pub fn default_attached_record(
+    project: &Project,
+    owner_table: &str,
+    owner_key: &Key,
+    attached_table: &str,
+) -> Option<Record> {
+    let schema = project.schema(attached_table)?;
+    if schema
+        .attach_to
+        .as_ref()
+        .is_none_or(|attachment| attachment.table != owner_table)
+    {
+        return None;
+    }
+    let mut list = vec![default_record(schema)];
+    set_owner_field(schema, &mut list, owner_key);
+    list.pop()
+}
+
+/// Reads a field value for the editor, resolving a missing attached record at
+/// index 0 against its schema defaults so the tab and empty grids still show.
+pub fn value_at_editor(
+    project: &Project,
+    target: &RecordRef,
+    path: &FieldPath,
+) -> Result<Value, EditError> {
+    if let Ok(value) = value_at(project, target, path) {
+        return Ok(value);
+    }
+    let steps = parse_steps(path)?;
+    let Some((schema, attached_table, index, rest)) = attached_root(project, target, &steps) else {
+        return value_at(project, target, path);
+    };
+    if index != 0
+        || project
+            .attached
+            .get(attached_table)
+            .and_then(|owners| owners.get(&target.key))
+            .is_some_and(|records| !records.is_empty())
+    {
+        return value_at(project, target, path);
+    }
+    let record = default_attached_record(project, &target.table, &target.key, attached_table)
+        .ok_or_else(|| EditError::MissingRecord {
+            table: format!("{attached_table}[{index}]"),
+            key: target.key.clone(),
+        })?;
+    if rest.is_empty() {
+        return Err(EditError::BadPath {
+            path: path.to_string(),
+            reason: "a path inside an attached table must name a field".to_owned(),
+        });
+    }
+    resolve_in_record(schema, &record, &schema.fields, rest).map(|resolved| resolved.value.clone())
+}
+
+/// Default value for a new row of a list that may live in an attached record
+/// that has not been created yet.
+pub fn default_list_item_editor(
+    project: &Project,
+    target: &RecordRef,
+    path: &FieldPath,
+) -> Result<Value, EditError> {
+    match default_list_item(project, target, path) {
+        Ok(value) => Ok(value),
+        Err(error) => {
+            let steps = parse_steps(path)?;
+            let Some((schema, attached_table, index, rest)) =
+                attached_root(project, target, &steps)
+            else {
+                return Err(error);
+            };
+            if index != 0
+                || project
+                    .attached
+                    .get(attached_table)
+                    .and_then(|owners| owners.get(&target.key))
+                    .is_some_and(|records| !records.is_empty())
+            {
+                return Err(error);
+            }
+            let record =
+                default_attached_record(project, &target.table, &target.key, attached_table)
+                    .ok_or(error)?;
+            let resolved = resolve_in_record(schema, &record, &schema.fields, rest)?;
+            let FieldType::List { item, .. } = resolved.ty else {
+                return Err(EditError::NotAList {
+                    path: path.to_string(),
+                });
+            };
+            if resolved
+                .reference
+                .is_some_and(|scope| scope.field.element_reference.is_some())
+                && matches!(item.as_ref(), FieldType::Int { .. })
+            {
+                return Ok(Value::Ref(RefValue::None));
+            }
+            Ok(default_value_for_type(resolved.schema, item))
+        }
+    }
+}
+
 /// Builds a command that creates a blank record (schema defaults) in `table`.
 pub fn create_record_command(project: &Project, table: &str) -> Result<Command, EditError> {
+    create_named_record_command(project, table, "")
+}
+
+/// Builds a command that creates a record in `table` with `name` stored in
+/// its schema name field. An empty name keeps the schema default.
+pub fn create_named_record_command(
+    project: &Project,
+    table: &str,
+    name: &str,
+) -> Result<Command, EditError> {
     let schema = project
         .schema(table)
         .ok_or_else(|| EditError::UnknownTable(table.to_owned()))?;
@@ -1878,7 +2265,16 @@ pub fn create_record_command(project: &Project, table: &str) -> Result<Command, 
             reason: "records of an attached table are created with their owner".to_owned(),
         });
     }
-    let record = default_record(schema);
+    let mut record = default_record(schema);
+    let trimmed = name.trim();
+    if !trimmed.is_empty()
+        && let Some(field) = name_field(schema)
+    {
+        record.insert(
+            field.name.clone(),
+            Value::Str(fit_record_name(trimmed, schema)),
+        );
+    }
     let name = record_name(schema, &record).unwrap_or_default();
     let key = unique_record_key(project, table, &name);
     let attached = default_attached_records(project, table, &key);
@@ -1887,7 +2283,23 @@ pub fn create_record_command(project: &Project, table: &str) -> Result<Command, 
         key,
         record,
         attached,
+        reserved_id: None,
     })
+}
+
+/// Truncates a typed name to the schema name field's maximum length.
+fn fit_record_name(name: &str, schema: &Schema) -> String {
+    let max = name_field(schema).and_then(|field| match field.ty {
+        FieldType::String { max_length } => Some(max_length as usize),
+        _ => None,
+    });
+    let Some(max) = max else {
+        return name.to_owned();
+    };
+    if name.chars().count() <= max {
+        return name.to_owned();
+    }
+    name.chars().take(max).collect()
 }
 
 /// Builds a command that duplicates an existing record named `"<name> copy"`.
@@ -1931,6 +2343,7 @@ pub fn duplicate_record_command(
         key,
         record,
         attached,
+        reserved_id: None,
     })
 }
 
@@ -2035,6 +2448,7 @@ pub fn create_named_map_command(
     Ok(Command::CreateMap {
         key,
         map: new_project_map(project, name, width, height),
+        reserved_id: None,
     })
 }
 
@@ -2934,13 +3348,32 @@ pub fn create_quest_command(
     project: &Project,
     dialect: QuestDialect,
 ) -> Result<Command, EditError> {
-    let key = unique_quest_key(project, "New Quest");
+    create_named_quest_command(project, dialect, "")
+}
+
+/// Builds a command that creates a new quest named `name` with the minimal
+/// valid template. An empty name uses the template's default `"New Quest"`.
+pub fn create_named_quest_command(
+    project: &Project,
+    dialect: QuestDialect,
+    name: &str,
+) -> Result<Command, EditError> {
+    let trimmed = name.trim();
+    let display = if trimmed.is_empty() {
+        "New Quest"
+    } else {
+        trimmed
+    };
+    let key = unique_quest_key(project, display);
+    let mut text = quest_template(dialect);
+    if !trimmed.is_empty() {
+        let safe = trimmed.replace('"', "'").replace(['\r', '\n'], " ");
+        text = text.replacen("\"New Quest\"", &format!("\"{safe}\""), 1);
+    }
     Ok(Command::CreateQuest {
         key,
-        source: QuestSource {
-            dialect,
-            text: quest_template(dialect),
-        },
+        source: QuestSource { dialect, text },
+        reserved_id: None,
     })
 }
 
@@ -3227,6 +3660,108 @@ fn validate_record_fields(schema: &Schema, record: &Record) -> Result<(), EditEr
         };
         validate_field_value(schema, field, value, &path)?;
     }
+    Ok(())
+}
+
+fn validate_insert_attached_record(
+    project: &Project,
+    target: &RecordRef,
+    table: &str,
+    index: usize,
+    record: &Record,
+) -> Result<(), EditError> {
+    if !project
+        .tables
+        .get(&target.table)
+        .is_some_and(|records| records.contains_key(&target.key))
+    {
+        return Err(EditError::MissingRecord {
+            table: target.table.clone(),
+            key: target.key.clone(),
+        });
+    }
+    let schema = project
+        .schema(table)
+        .ok_or_else(|| EditError::UnknownTable(table.to_owned()))?;
+    if schema
+        .attach_to
+        .as_ref()
+        .is_none_or(|attachment| attachment.table != target.table)
+    {
+        return Err(EditError::InvalidValue {
+            path: table.to_owned(),
+            reason: format!("`{table}` is not attached to `{}`", target.table),
+        });
+    }
+    let len = project
+        .attached
+        .get(table)
+        .and_then(|owners| owners.get(&target.key))
+        .map_or(0, Vec::len);
+    if index > len {
+        return Err(EditError::IndexOutOfRange { index, len });
+    }
+    validate_record_fields(schema, record)
+}
+
+fn apply_insert_attached(
+    project: &mut Project,
+    refs: &mut RefIndex,
+    target: &RecordRef,
+    table: &str,
+    index: usize,
+    record: &Record,
+) -> Result<(), EditError> {
+    let mut records = project
+        .attached
+        .get(table)
+        .and_then(|owners| owners.get(&target.key))
+        .cloned()
+        .unwrap_or_default();
+    let old = records.clone();
+    if index > records.len() {
+        return Err(EditError::IndexOutOfRange {
+            index,
+            len: records.len(),
+        });
+    }
+    records.insert(index, record.clone());
+    project.set_attached(table, &target.key, records.clone());
+    project.mark_record_dirty(&target.table, &target.key);
+    refs.update_attached(table, &target.key, &old, &records);
+    Ok(())
+}
+
+fn remove_attached_record(
+    project: &mut Project,
+    refs: &mut RefIndex,
+    target: &RecordRef,
+    table: &str,
+    index: usize,
+) -> Result<(), EditError> {
+    let mut records = project
+        .attached
+        .get(table)
+        .and_then(|owners| owners.get(&target.key))
+        .cloned()
+        .unwrap_or_default();
+    if index >= records.len() {
+        return Err(EditError::IndexOutOfRange {
+            index,
+            len: records.len(),
+        });
+    }
+    let old = records.clone();
+    records.remove(index);
+    if records.is_empty() {
+        if let Some(owners) = project.attached.get_mut(table) {
+            owners.shift_remove(&target.key);
+        }
+        project.mark_record_dirty(&target.table, &target.key);
+    } else {
+        project.set_attached(table, &target.key, records.clone());
+    }
+    refs.update_attached(table, &target.key, &old, &records);
     Ok(())
 }
 
@@ -4578,6 +5113,15 @@ fn resolve_path<'a>(
     target: &RecordRef,
     path: &FieldPath,
 ) -> Result<Resolved<'a>, EditError> {
+    resolve_path_with(project, target, path, None)
+}
+
+fn resolve_path_with<'a>(
+    project: &'a Project,
+    target: &RecordRef,
+    path: &FieldPath,
+    extra_attached: Option<(&str, &'a Record)>,
+) -> Result<Resolved<'a>, EditError> {
     let steps = parse_steps(path)?;
     if let Some((schema, attached_table, index, rest)) = attached_root(project, target, &steps) {
         if rest.is_empty() {
@@ -4591,6 +5135,11 @@ fn resolve_path<'a>(
             .get(attached_table)
             .and_then(|owners| owners.get(&target.key))
             .and_then(|records| records.get(index))
+            .or_else(|| {
+                extra_attached
+                    .filter(|(table, _)| *table == attached_table && index == 0)
+                    .map(|(_, record)| record)
+            })
             .ok_or_else(|| EditError::MissingRecord {
                 table: format!("{attached_table}[{index}]"),
                 key: target.key.clone(),
@@ -4787,7 +5336,17 @@ pub fn validate_value(
     path: &FieldPath,
     value: &Value,
 ) -> Result<(), EditError> {
-    let resolved = resolve_path(project, target, path)?;
+    validate_value_with(project, target, path, value, None)
+}
+
+fn validate_value_with(
+    project: &Project,
+    target: &RecordRef,
+    path: &FieldPath,
+    value: &Value,
+    extra_attached: Option<(&str, &Record)>,
+) -> Result<(), EditError> {
+    let resolved = resolve_path_with(project, target, path, extra_attached)?;
     if let Some(scope) = resolved.reference
         && (scope.field.reference.is_some() || scope.field.element_reference.is_some())
     {
@@ -5852,11 +6411,17 @@ impl UndoStack {
         hash
     }
 
-    /// Rewrites record targets in this stack after `table/old` was renamed to
-    /// `table/new` (or back).
-    pub fn remap_record(&mut self, table: &str, old: &Key, new: &Key) {
+    /// Rewrites record targets and stored reference values in this stack after
+    /// `table/old` was renamed to `table/new` (or back).
+    pub fn remap_record(&mut self, project: Option<&Project>, table: &str, old: &Key, new: &Key) {
+        let mut state = RemapState::default();
+        if project.is_some() {
+            for entry in &self.entries {
+                state.seed_command(&entry.command);
+            }
+        }
         for entry in &mut self.entries {
-            remap_command_record(&mut entry.command, table, old, new);
+            remap_command_record(&mut entry.command, project, table, old, new, &mut state);
         }
     }
 
@@ -5952,7 +6517,179 @@ impl UndoStack {
     }
 }
 
-fn remap_command_record(command: &mut Command, table: &str, old: &Key, new: &Key) {
+fn remap_value_refs(value: &mut Value, old: &Key, new: &Key) {
+    match value {
+        Value::Ref(RefValue::Key(key)) if key == old => *key = new.clone(),
+        Value::List(items) => {
+            for item in items {
+                remap_value_refs(item, old, new);
+            }
+        }
+        Value::Struct(record) => {
+            for item in record.values_mut() {
+                remap_value_refs(item, old, new);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Discriminator values implied by the undo history while it is walked in
+/// chronological order. Only scalar changes are tracked; anything not touched
+/// by the history falls back to the live project record.
+#[derive(Default)]
+struct RemapState {
+    values: HashMap<(RecordRef, String), Value>,
+}
+
+impl RemapState {
+    fn seed_command(&mut self, command: &Command) {
+        match command {
+            Command::SetValue {
+                target, path, old, ..
+            } => {
+                let key = (target.clone(), path.as_str().to_owned());
+                self.values.entry(key).or_insert_with(|| old.clone());
+            }
+            Command::Composite(commands) | Command::LinkNumbers { changes: commands } => {
+                for command in commands {
+                    self.seed_command(command);
+                }
+            }
+            Command::WithLabel { command, .. } | Command::WithCreatedAttached { command, .. } => {
+                self.seed_command(command)
+            }
+            _ => {}
+        }
+    }
+
+    fn get(&self, target: &RecordRef, path: &str) -> Option<&Value> {
+        self.values.get(&(target.clone(), path.to_owned()))
+    }
+
+    fn set(&mut self, target: &RecordRef, path: &str, value: Value) {
+        self.values.insert((target.clone(), path.to_owned()), value);
+    }
+}
+
+fn sibling_field_path(path: &str, sibling: &str) -> String {
+    match path.rsplit_once('.') {
+        Some((prefix, _)) => format!("{prefix}.{sibling}"),
+        None => sibling.to_owned(),
+    }
+}
+
+fn table_has_key(project: &Project, table: &str, key: &Key) -> bool {
+    match table {
+        "maps" => project.map_documents.contains_key(key),
+        "quests" => project.quests.contains_key(key),
+        _ => project
+            .tables
+            .get(table)
+            .is_some_and(|records| records.contains_key(key)),
+    }
+}
+
+fn discriminator_value_at(
+    project: &Project,
+    target: &RecordRef,
+    path: &str,
+    by: &str,
+    state: &RemapState,
+) -> Option<Value> {
+    let disc_path = sibling_field_path(path, by);
+    if let Some(value) = state.get(target, &disc_path) {
+        return Some(value.clone());
+    }
+    value_at(project, target, &FieldPath::new(disc_path)).ok()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn polymorphic_table_matches(
+    project: &Project,
+    target: &RecordRef,
+    path: &str,
+    by: &str,
+    map: &indexmap::IndexMap<String, String>,
+    table: &str,
+    old: &Key,
+    state: &RemapState,
+) -> bool {
+    let disc_path = sibling_field_path(path, by);
+    let variant = match discriminator_value_at(project, target, path, by, state) {
+        Some(Value::Enum(variant)) => Some(variant),
+        Some(Value::Int(number)) => type_at(project, target, &FieldPath::new(&disc_path))
+            .ok()
+            .and_then(|info| match info.ty {
+                FieldType::Enum { name } => project
+                    .schema(&target.table)
+                    .and_then(|schema| schema.enum_def(name))
+                    .and_then(|definition| definition.variant(number))
+                    .map(str::to_owned),
+                _ => None,
+            }),
+        _ => None,
+    };
+    if let Some(variant) = variant {
+        return map.get(&variant).is_some_and(|mapped| mapped == table);
+    }
+    // Unknown discriminator: leave the value alone if the old key also names a
+    // record in another table this polymorphic reference can point at.
+    let other_has_old = map
+        .values()
+        .any(|candidate| candidate != table && table_has_key(project, candidate, old));
+    if other_has_old {
+        false
+    } else {
+        map.values().any(|mapped| mapped == table)
+    }
+}
+
+fn command_path_refers_to_table(
+    project: Option<&Project>,
+    target: &RecordRef,
+    path: &FieldPath,
+    table: &str,
+    old: &Key,
+    state: &RemapState,
+) -> bool {
+    let Some(project) = project else {
+        return true;
+    };
+    if let Ok(type_info) = type_at(project, target, path)
+        && let Some(field) = type_info.reference
+    {
+        match &field.reference {
+            Some(FieldRef::Table(target_table)) => return target_table == table,
+            Some(FieldRef::Polymorphic { by, map }) => {
+                return polymorphic_table_matches(
+                    project,
+                    target,
+                    path.as_str(),
+                    by,
+                    map,
+                    table,
+                    old,
+                    state,
+                );
+            }
+            None => {}
+        }
+    }
+    if let Ok(Some(info)) = reference_info(project, target, path) {
+        return info.table.as_deref() == Some(table);
+    }
+    false
+}
+
+fn remap_command_record(
+    command: &mut Command,
+    project: Option<&Project>,
+    table: &str,
+    old: &Key,
+    new: &Key,
+    state: &mut RemapState,
+) {
     let remap = |target: &mut RecordRef| {
         if target.table == table && target.key == *old {
             target.key = new.clone();
@@ -5964,18 +6701,62 @@ fn remap_command_record(command: &mut Command, table: &str, old: &Key, new: &Key
         }
     };
     match command {
-        Command::SetValue { target, .. }
-        | Command::InsertListItem { target, .. }
-        | Command::RemoveListItem { target, .. }
-        | Command::MoveListItem { target, .. } => remap(target),
+        Command::SetValue {
+            target,
+            path,
+            old: old_value,
+            new: new_value,
+        } => {
+            let state_target = target.clone();
+            let is_ref =
+                command_path_refers_to_table(project, &state_target, path, table, old, state);
+            remap(target);
+            if is_ref {
+                remap_value_refs(old_value, old, new);
+                remap_value_refs(new_value, old, new);
+            }
+            state.set(&state_target, path.as_str(), new_value.clone());
+        }
+        Command::InsertListItem {
+            target,
+            path,
+            value,
+            ..
+        }
+        | Command::RemoveListItem {
+            target,
+            path,
+            value,
+            ..
+        } => {
+            let state_target = target.clone();
+            let is_ref =
+                command_path_refers_to_table(project, &state_target, path, table, old, state);
+            remap(target);
+            if is_ref {
+                remap_value_refs(value, old, new);
+            }
+        }
+        Command::MoveListItem { target, .. } | Command::InsertAttachedRecord { target, .. } => {
+            remap(target)
+        }
+        Command::WithCreatedAttached {
+            target, command, ..
+        } => {
+            remap(target);
+            remap_command_record(command, project, table, old, new, state);
+        }
         Command::SetMapHeader { map, .. }
         | Command::SetMapEntity { map, .. }
         | Command::InsertMapEntity { map, .. }
         | Command::RemoveMapEntity { map, .. } => remap_map(map),
         Command::Composite(commands) | Command::LinkNumbers { changes: commands } => {
             for command in commands {
-                remap_command_record(command, table, old, new);
+                remap_command_record(command, project, table, old, new, state);
             }
+        }
+        Command::WithLabel { command, .. } => {
+            remap_command_record(command, project, table, old, new, state);
         }
         _ => {}
     }
@@ -5996,7 +6777,11 @@ fn command_targets_record(command: &Command, table: &str, key: &Key) -> bool {
         Command::SetValue { target, .. }
         | Command::InsertListItem { target, .. }
         | Command::RemoveListItem { target, .. }
-        | Command::MoveListItem { target, .. } => target.table == table && target.key == *key,
+        | Command::MoveListItem { target, .. }
+        | Command::InsertAttachedRecord { target, .. }
+        | Command::WithCreatedAttached { target, .. } => {
+            target.table == table && target.key == *key
+        }
         Command::SetMapHeader { map, .. }
         | Command::SetMapEntity { map, .. }
         | Command::InsertMapEntity { map, .. }
@@ -6037,6 +6822,9 @@ fn command_targets_schema_field(command: &Command, table: &str, prefixes: &[Vec<
                     .iter()
                     .any(|prefix| path_has_prefix(path.as_str(), prefix))
         }
+        Command::WithCreatedAttached {
+            target, command, ..
+        } => target.table == table || command_targets_schema_field(command, table, prefixes),
         Command::SetMapHeader { path, .. } => {
             table == "maps"
                 && prefixes
@@ -6809,6 +7597,7 @@ mod tests {
                 table,
                 record,
                 attached,
+                ..
             } => {
                 assert_eq!(table, "items");
                 assert_eq!(record["name"], Value::Str(String::new()));
@@ -7054,7 +7843,7 @@ mod tests {
         create.apply(&mut project, &mut refs).unwrap();
         assert_index_consistent(&project, &refs);
         let new_key = match &create {
-            Command::CreateMap { key, map } => {
+            Command::CreateMap { key, map, .. } => {
                 let schema = project.map_schema().unwrap();
                 assert_eq!(map_width(map, schema), 30);
                 assert_eq!(map_height(map, schema), 40);
@@ -7135,6 +7924,378 @@ mod tests {
     }
 
     #[test]
+    fn remap_record_rewrites_stored_reference_values_in_undo_commands() {
+        let mut project = Project::from_preset("0.3.x", "Remap").unwrap();
+        let classes = project.schema("classes").unwrap().clone();
+        let items = project.schema("items").unwrap().clone();
+        let class_a = key("class_a");
+        let class_b = key("class_b");
+        let class_a2 = key("class_a2");
+        project.insert_record(
+            "classes",
+            class_a.clone(),
+            record_with(&classes, &[("name", Value::Str("A".into()))]),
+        );
+        project.insert_record(
+            "classes",
+            class_b.clone(),
+            record_with(&classes, &[("name", Value::Str("B".into()))]),
+        );
+        let item_key = key("item");
+        project.insert_record(
+            "items",
+            item_key.clone(),
+            record_with(
+                &items,
+                &[
+                    ("name", Value::Str("Sword".into())),
+                    ("type", Value::Enum("Weapon".into())),
+                    (
+                        "class_requirement",
+                        Value::Ref(RefValue::Key(class_a.clone())),
+                    ),
+                ],
+            ),
+        );
+        let mut refs = RefIndex::build(&project);
+        let target = RecordRef::new("items", item_key);
+        let path = FieldPath::new("class_requirement");
+        let edit_command = Command::SetValue {
+            target: target.clone(),
+            path: path.clone(),
+            old: Value::Ref(RefValue::Key(class_a.clone())),
+            new: Value::Ref(RefValue::Key(class_b.clone())),
+        };
+        edit_command.validate(&project).unwrap();
+        edit_command.apply(&mut project, &mut refs).unwrap();
+        let mut stack = UndoStack::new();
+        stack.push(edit_command, false);
+        let rename = rename_key_command(&project, "classes", &class_a, &class_a2).unwrap();
+        rename.validate(&project).unwrap();
+        rename.apply(&mut project, &mut refs).unwrap();
+        stack.remap_record(Some(&project), "classes", &class_a, &class_a2);
+        assert!(stack.undo(&mut project, &mut refs).unwrap());
+        assert_eq!(
+            value_at(&project, &target, &path).unwrap(),
+            Value::Ref(RefValue::Key(class_a2)),
+            "undo restores the renamed key, not the old missing key"
+        );
+        assert_eq!(project.tables["classes"].len(), 2);
+        assert!(!project.tables["classes"].contains_key(&class_a));
+    }
+
+    #[test]
+    fn reserved_ids_undo_per_document_for_records_maps_and_quests() {
+        let mut project = Project::from_preset("0.3.x", "Reserved undo").unwrap();
+        let mut refs = RefIndex::build(&project);
+
+        // Records: create X from A, build, create Y from B, undo A.
+        let mut stack_a = UndoStack::new();
+        let mut stack_b = UndoStack::new();
+        let mut record_x = create_named_record_command(&project, "items", "Review X").unwrap();
+        let record_x_id = reserve_created_id(&project, &mut record_x).unwrap();
+        let record_x_key = match &record_x {
+            Command::CreateRecord { key, .. } => key.clone(),
+            _ => panic!("record create"),
+        };
+        record_x.validate(&project).unwrap();
+        record_x.apply(&mut project, &mut refs).unwrap();
+        stack_a.push(record_x, false);
+        let record_keys: Vec<Key> = project
+            .tables
+            .get("items")
+            .map(|records| records.keys().cloned().collect())
+            .unwrap_or_default();
+        project.lock.assign("items", &record_keys);
+        let mut record_y = create_named_record_command(&project, "items", "Review Y").unwrap();
+        let record_y_id = reserve_created_id(&project, &mut record_y).unwrap();
+        let record_y_key = match &record_y {
+            Command::CreateRecord { key, .. } => key.clone(),
+            _ => panic!("record create"),
+        };
+        assert_eq!(record_y_id, record_x_id + 1);
+        record_y.validate(&project).unwrap();
+        record_y.apply(&mut project, &mut refs).unwrap();
+        stack_b.push(record_y, false);
+        assert!(stack_a.undo(&mut project, &mut refs).unwrap());
+        assert_eq!(
+            project.lock.table("items").unwrap().id_of(&record_y_key),
+            Some(record_y_id),
+            "undo in A keeps the number of the record created in B"
+        );
+        assert_eq!(
+            project.lock.table("items").unwrap().high_water(),
+            record_y_id,
+            "undo does not lower the high-water mark below a later number"
+        );
+        assert!(stack_a.redo(&mut project, &mut refs).unwrap());
+        assert_eq!(
+            project.lock.table("items").unwrap().id_of(&record_x_key),
+            Some(record_x_id),
+            "redo gets the same number back"
+        );
+
+        // Maps: same order with a build in between.
+        let mut stack_a = UndoStack::new();
+        let mut stack_b = UndoStack::new();
+        let mut map_x = create_named_map_command(&project, "Review Map X", 10, 10).unwrap();
+        let map_x_id = reserve_created_id(&project, &mut map_x).unwrap();
+        let map_x_key = match &map_x {
+            Command::CreateMap { key, .. } => key.clone(),
+            _ => panic!("map create"),
+        };
+        map_x.validate(&project).unwrap();
+        map_x.apply(&mut project, &mut refs).unwrap();
+        stack_a.push(map_x, false);
+        let map_keys: Vec<Key> = project.map_documents.keys().cloned().collect();
+        project.lock.assign("maps", &map_keys);
+        let mut map_y = create_named_map_command(&project, "Review Map Y", 10, 10).unwrap();
+        let map_y_id = reserve_created_id(&project, &mut map_y).unwrap();
+        let map_y_key = match &map_y {
+            Command::CreateMap { key, .. } => key.clone(),
+            _ => panic!("map create"),
+        };
+        assert_eq!(map_y_id, map_x_id + 1);
+        map_y.validate(&project).unwrap();
+        map_y.apply(&mut project, &mut refs).unwrap();
+        stack_b.push(map_y, false);
+        assert!(stack_a.undo(&mut project, &mut refs).unwrap());
+        assert_eq!(
+            project.lock.table("maps").unwrap().id_of(&map_y_key),
+            Some(map_y_id),
+            "undo in A keeps the number of the map created in B"
+        );
+        assert_eq!(
+            project.lock.table("maps").unwrap().high_water(),
+            map_y_id,
+            "undo does not lower the map high-water mark below a later number"
+        );
+        assert!(stack_a.redo(&mut project, &mut refs).unwrap());
+        assert_eq!(
+            project.lock.table("maps").unwrap().id_of(&map_x_key),
+            Some(map_x_id),
+            "map redo gets the same number back"
+        );
+
+        // Quests: same order with a build in between.
+        let mut stack_a = UndoStack::new();
+        let mut stack_b = UndoStack::new();
+        let mut quest_x =
+            create_named_quest_command(&project, QuestDialect::Original, "Review Quest X").unwrap();
+        let quest_x_id = reserve_created_id(&project, &mut quest_x).unwrap();
+        let quest_x_key = match &quest_x {
+            Command::CreateQuest { key, .. } => key.clone(),
+            _ => panic!("quest create"),
+        };
+        quest_x.validate(&project).unwrap();
+        quest_x.apply(&mut project, &mut refs).unwrap();
+        stack_a.push(quest_x, false);
+        let quest_keys: Vec<Key> = project.quests.keys().cloned().collect();
+        project.lock.assign("quests", &quest_keys);
+        let mut quest_y =
+            create_named_quest_command(&project, QuestDialect::Original, "Review Quest Y").unwrap();
+        let quest_y_id = reserve_created_id(&project, &mut quest_y).unwrap();
+        let quest_y_key = match &quest_y {
+            Command::CreateQuest { key, .. } => key.clone(),
+            _ => panic!("quest create"),
+        };
+        assert_eq!(quest_y_id, quest_x_id + 1);
+        quest_y.validate(&project).unwrap();
+        quest_y.apply(&mut project, &mut refs).unwrap();
+        stack_b.push(quest_y, false);
+        assert!(stack_a.undo(&mut project, &mut refs).unwrap());
+        assert_eq!(
+            project.lock.table("quests").unwrap().id_of(&quest_y_key),
+            Some(quest_y_id),
+            "undo in A keeps the number of the quest created in B"
+        );
+        assert_eq!(
+            project.lock.table("quests").unwrap().high_water(),
+            quest_y_id,
+            "undo does not lower the quest high-water mark below a later number"
+        );
+        assert!(stack_a.redo(&mut project, &mut refs).unwrap());
+        assert_eq!(
+            project.lock.table("quests").unwrap().id_of(&quest_x_key),
+            Some(quest_x_id),
+            "quest redo gets the same number back"
+        );
+    }
+
+    #[test]
+    fn redo_of_a_reserved_id_fails_clearly_when_the_number_was_taken() {
+        let mut project = Project::from_preset("0.3.x", "Reserved redo").unwrap();
+        let mut refs = RefIndex::build(&project);
+        let before = project
+            .lock
+            .table("items")
+            .map(|table| table.high_water())
+            .unwrap_or(0);
+        let mut stack_a = UndoStack::new();
+        let mut stack_b = UndoStack::new();
+        let mut record_x = create_named_record_command(&project, "items", "Review X").unwrap();
+        let record_x_id = reserve_created_id(&project, &mut record_x).unwrap();
+        let record_x_key = match &record_x {
+            Command::CreateRecord { key, .. } => key.clone(),
+            _ => panic!("record create"),
+        };
+        record_x.validate(&project).unwrap();
+        record_x.apply(&mut project, &mut refs).unwrap();
+        stack_a.push(record_x, false);
+        assert!(stack_a.undo(&mut project, &mut refs).unwrap());
+        assert_eq!(
+            project
+                .lock
+                .table("items")
+                .map(|table| table.high_water())
+                .unwrap_or(0),
+            before,
+            "undo lowers the high-water mark when nothing was numbered since"
+        );
+        let mut record_z = create_named_record_command(&project, "items", "Review Z").unwrap();
+        let record_z_id = reserve_created_id(&project, &mut record_z).unwrap();
+        let record_z_key = match &record_z {
+            Command::CreateRecord { key, .. } => key.clone(),
+            _ => panic!("record create"),
+        };
+        assert_eq!(record_z_id, record_x_id);
+        record_z.validate(&project).unwrap();
+        record_z.apply(&mut project, &mut refs).unwrap();
+        stack_b.push(record_z, false);
+        let error = stack_a.redo(&mut project, &mut refs).unwrap_err();
+        let message = error.to_string();
+        assert!(
+            message.contains("number") && message.contains("another record"),
+            "redo explains the collision instead of repointing a field: {message}"
+        );
+        assert!(
+            !project.tables["items"].contains_key(&record_x_key),
+            "the failed redo does not recreate the record"
+        );
+        assert_eq!(
+            project.lock.table("items").unwrap().key_of(record_x_id),
+            Some(&record_z_key),
+            "the number still belongs to the other document"
+        );
+        let _ = stack_b;
+    }
+
+    #[test]
+    fn remap_record_uses_the_discriminator_at_each_history_point() {
+        let mut project = Project::from_preset("0.3.x", "Remap polymorphic").unwrap();
+        let npcs = project.schema("npcs").unwrap().clone();
+        let shops = project.schema("shops").unwrap().clone();
+        let inns = project.schema("inns").unwrap().clone();
+        let shared = key("shared");
+        project.insert_record(
+            "shops",
+            shared.clone(),
+            record_with(&shops, &[("name", Value::Str("Shop".into()))]),
+        );
+        project.insert_record(
+            "inns",
+            shared.clone(),
+            record_with(&inns, &[("name", Value::Str("Inn".into()))]),
+        );
+        let inn_npc_key = key("inn_npc");
+        project.insert_record(
+            "npcs",
+            inn_npc_key.clone(),
+            record_with(
+                &npcs,
+                &[
+                    ("name", Value::Str("Inn Bob".into())),
+                    ("type", Value::Enum("Inn".into())),
+                    ("behavior_id", Value::Ref(RefValue::Key(shared.clone()))),
+                ],
+            ),
+        );
+        let shop_npc_key = key("shop_npc");
+        project.insert_record(
+            "npcs",
+            shop_npc_key.clone(),
+            record_with(
+                &npcs,
+                &[
+                    ("name", Value::Str("Shop Sue".into())),
+                    ("type", Value::Enum("Shop".into())),
+                    ("behavior_id", Value::Ref(RefValue::Key(shared.clone()))),
+                ],
+            ),
+        );
+        let mut refs = RefIndex::build(&project);
+        let mut stack = UndoStack::new();
+        let behavior = FieldPath::new("behavior_id");
+        let kind = FieldPath::new("type");
+        let inn_target = RecordRef::new("npcs", inn_npc_key.clone());
+        let shop_target = RecordRef::new("npcs", shop_npc_key.clone());
+
+        // Inn Bob changed his behaviour while he was an Inn, then became a Shop.
+        for command in [
+            Command::SetValue {
+                target: inn_target.clone(),
+                path: behavior.clone(),
+                old: Value::Ref(RefValue::Key(shared.clone())),
+                new: Value::Ref(RefValue::Key(key("other"))),
+            },
+            Command::SetValue {
+                target: inn_target.clone(),
+                path: kind.clone(),
+                old: Value::Enum("Inn".into()),
+                new: Value::Enum("Shop".into()),
+            },
+        ] {
+            command.validate(&project).unwrap();
+            command.apply(&mut project, &mut refs).unwrap();
+            stack.push(command, false);
+        }
+        // Shop Sue changed her behaviour while she was a Shop, then became an Inn.
+        for command in [
+            Command::SetValue {
+                target: shop_target.clone(),
+                path: behavior.clone(),
+                old: Value::Ref(RefValue::Key(shared.clone())),
+                new: Value::Ref(RefValue::Key(key("other"))),
+            },
+            Command::SetValue {
+                target: shop_target.clone(),
+                path: kind.clone(),
+                old: Value::Enum("Shop".into()),
+                new: Value::Enum("Inn".into()),
+            },
+        ] {
+            command.validate(&project).unwrap();
+            command.apply(&mut project, &mut refs).unwrap();
+            stack.push(command, false);
+        }
+
+        let renamed = key("shop_new");
+        let rename = rename_key_command(&project, "shops", &shared, &renamed).unwrap();
+        rename.validate(&project).unwrap();
+        rename.apply(&mut project, &mut refs).unwrap();
+        stack.remap_record(Some(&project), "shops", &shared, &renamed);
+
+        // Undo the last two steps for each NPC: the Inn link keeps the shared
+        // inn key, the Shop link follows the renamed shop key.
+        for _ in 0..2 {
+            assert!(stack.undo(&mut project, &mut refs).unwrap());
+        }
+        assert_eq!(
+            value_at(&project, &shop_target, &behavior).unwrap(),
+            Value::Ref(RefValue::Key(renamed.clone())),
+            "the older Shop link is remapped"
+        );
+        for _ in 0..2 {
+            assert!(stack.undo(&mut project, &mut refs).unwrap());
+        }
+        assert_eq!(
+            value_at(&project, &inn_target, &behavior).unwrap(),
+            Value::Ref(RefValue::Key(shared.clone())),
+            "the older Inn link is not rewritten by a shop rename"
+        );
+    }
+
+    #[test]
     fn undo_stack_remaps_and_drops_record_targets() {
         let (mut project, mut refs, npc, _item) = setup();
         let mut stack = UndoStack::new();
@@ -7156,7 +8317,7 @@ mod tests {
         };
         second.apply(&mut project, &mut refs).unwrap();
         stack.push(second, false);
-        stack.remap_record("npcs", &npc.key, &key("npc_new"));
+        stack.remap_record(Some(&project), "npcs", &npc.key, &key("npc_new"));
         let mut renamed = npc.clone();
         renamed.key = key("npc_new");
         assert_eq!(
@@ -7392,7 +8553,9 @@ mod tests {
     fn anchored_resize_moves_relog_and_numeric_teleport_coordinates() {
         let mut project = Project::from_preset("0.3.x", "Resize Refs").unwrap();
         let schema = project.map_schema().unwrap().clone();
-        let Command::CreateMap { key: map_key, map } = create_map_command(&project, 3, 3).unwrap()
+        let Command::CreateMap {
+            key: map_key, map, ..
+        } = create_map_command(&project, 3, 3).unwrap()
         else {
             panic!("create_map_command returns CreateMap");
         };
@@ -7471,7 +8634,9 @@ mod tests {
     #[test]
     fn anchored_resize_clamps_links_to_the_edge_and_reports_removed_relog() {
         let mut project = Project::from_preset("0.3.x", "Resize Clamp").unwrap();
-        let Command::CreateMap { key: map_key, map } = create_map_command(&project, 4, 4).unwrap()
+        let Command::CreateMap {
+            key: map_key, map, ..
+        } = create_map_command(&project, 4, 4).unwrap()
         else {
             panic!("create_map_command returns CreateMap");
         };
@@ -7556,7 +8721,9 @@ mod tests {
     #[test]
     fn guarded_undo_of_map_entities_marks_the_map_changed_and_accepts_an_empty_layer() {
         let mut project = Project::from_preset("0.3.x", "Guarded Entities").unwrap();
-        let Command::CreateMap { key: map_key, map } = create_map_command(&project, 4, 4).unwrap()
+        let Command::CreateMap {
+            key: map_key, map, ..
+        } = create_map_command(&project, 4, 4).unwrap()
         else {
             panic!("create_map_command returns CreateMap");
         };

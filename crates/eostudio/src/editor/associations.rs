@@ -22,7 +22,7 @@ use eostudio_core::index::{MapSite, RefIndex, RefSite, Source};
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
 use eostudio_core::record::Record;
-use eostudio_core::schema::Role;
+use eostudio_core::schema::{FieldRef, FieldType, Role};
 
 use crate::editor::record::format_source_site;
 
@@ -269,6 +269,50 @@ pub(crate) fn reference_groups(
     }
 
     groups
+}
+
+/// One schema polymorphic reference that can point at this record's table.
+/// `Attach to <source>...` sets the source record's discriminator and reference
+/// fields in one undo step.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AttachSpec {
+    pub source_table: String,
+    pub source_field: String,
+    pub discriminator_field: String,
+    pub discriminator_value: String,
+}
+
+/// Incoming polymorphic reference specs for `target_table`, in schema order.
+pub(crate) fn attach_specs(project: &Project, target_table: &str) -> Vec<AttachSpec> {
+    let mut out = Vec::new();
+    for schema in project.schemas.values() {
+        for field in &schema.fields {
+            let Some(FieldRef::Polymorphic { by, map }) = &field.reference else {
+                continue;
+            };
+            if !schema.fields.iter().any(|candidate| {
+                candidate.name == *by && matches!(candidate.ty, FieldType::Enum { .. })
+            }) {
+                continue;
+            }
+            let Some(variant) = map
+                .iter()
+                .find_map(|(variant, table)| (table == target_table).then(|| variant.clone()))
+            else {
+                continue;
+            };
+            let spec = AttachSpec {
+                source_table: schema.table.clone(),
+                source_field: field.name.clone(),
+                discriminator_field: by.clone(),
+                discriminator_value: variant,
+            };
+            if !out.contains(&spec) {
+                out.push(spec);
+            }
+        }
+    }
+    out
 }
 
 /// The icon image and optional async thumbnail key for one reference row.

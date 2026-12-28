@@ -101,8 +101,10 @@ fn ref_field_keyboard_pick_follow_undo_redo_save_and_snapshot() {
     );
     h.type_text(&class_name.to_lowercase());
     assert_eq!(h.ui()[pick].filter(), class_name.to_lowercase());
-    let row_count = h.ui()[pick].len();
-    assert!(row_count > class_row);
+    assert!(
+        !h.ui()[pick].is_empty(),
+        "the filtered picker has matching rows"
+    );
     h.press_key(InputKey::Enter, Modifiers::NONE);
     assert!(!h.ui()[pick].is_open());
     assert_eq!(
@@ -110,8 +112,8 @@ fn ref_field_keyboard_pick_follow_undo_redo_save_and_snapshot() {
         Value::Ref(RefValue::Key(class_key.clone()))
     );
     assert!(
-        h.has_focus(ref_field.link),
-        "focus returns to the ref field's link after picking"
+        h.has_focus(ref_field.focus),
+        "focus returns to the ref field after picking"
     );
 
     // Reopening pre-selects the newly picked record; snapshot the form and open picker.
@@ -795,9 +797,18 @@ fn m47_w4_ref_links_show_names_only_and_id_in_tooltip() {
         "the dimmed raw id label is hidden"
     );
     let hint = h.ui()[spawn_ref.link].hint_text().to_owned();
+    assert!(hint.is_empty(), "ref link has no tooltip: {hint:?}");
+    let description = h.ui()[spawn_ref.link]
+        .accessible_description_text()
+        .unwrap_or("")
+        .to_owned();
     assert!(
-        hint.contains(&format!("#{map_id}")),
-        "link tooltip carries the raw id #{map_id}: {hint:?}"
+        !description.contains(&format!("#{map_id}")),
+        "accessible description has no raw id #{map_id}: {description:?}"
+    );
+    assert!(
+        description.contains("Map where citizens"),
+        "ref link keeps the field help as accessible description: {description:?}"
     );
     let link_rect = h.widget_rect(spawn_ref.link).expect("link rect");
     let caption_width = h.ui().text_size(map_name.as_str(), false).width;

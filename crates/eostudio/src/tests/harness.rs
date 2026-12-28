@@ -555,7 +555,7 @@ pub(super) fn select_doc_tab(h: &mut Harness<App>, doc: &DocKey, caption: &str) 
         editor
             .tab_captions()
             .iter()
-            .position(|tab| tab == caption)
+            .position(|tab| tab == caption || tab.starts_with(&format!("{caption} (")))
             .unwrap_or_else(|| panic!("tab {caption:?} exists"))
     };
     h.send(Msg::Editor(EditorMsg::TabSelected {
@@ -2215,10 +2215,9 @@ pub(super) fn m47_v1_select_tab(h: &mut Harness<App>, doc: &DocKey, caption: &st
         .find(|document| &document.key == doc)
         .and_then(|document| document.editor.as_ref())
         .and_then(|editor| {
-            editor
-                .tab_captions()
-                .iter()
-                .position(|candidate| candidate == caption)
+            editor.tab_captions().iter().position(|candidate| {
+                candidate == caption || candidate.starts_with(&format!("{caption} ("))
+            })
         })
     else {
         return false;
