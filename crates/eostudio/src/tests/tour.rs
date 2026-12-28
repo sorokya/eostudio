@@ -2,8 +2,8 @@ use super::harness::*;
 
 use crate::dialogs::messages::WorkMsg;
 use crate::map_edit::{MapEditMsg, layers::LayerId, tools::Tool};
-use crate::msg::{QuestMsg, SchemaMsg};
-use bevel::{Edit, ModalResult};
+use crate::msg::{BulkMsg, PaintMsg, QuestMsg, SchemaMsg};
+use bevel::{Edit, ModalResult, MouseButtons, MouseEvent, MouseKind};
 use eostudio_core::index::{RefSite, Source};
 
 // ---------------------------------------------------------------------------
@@ -3445,7 +3445,7 @@ impl UxTour {
     fn shot(&mut self, h: &mut Harness<App>, screen: &str, what: &str, how: &str) -> String {
         self.counter += 1;
         let slug = ux_tour_slug(screen);
-        let filename = format!("{}-{:02}-{}.png", self.size, self.counter, slug);
+        let filename = format!("r5-look-{}-{:02}-{}.png", self.size, self.counter, slug);
         let path = self.dir.join(&filename);
         let _ = h.render();
         let image = h.render();
@@ -3714,8 +3714,8 @@ fn ux_audit_tour() {
         // ---- Welcome, New Project, Import (empty and conflicts), Open Project ----
         tour.shot(
             &mut h,
-            "welcome",
-            "Welcome screen with no project open, fresh settings and no recent projects",
+            "start-page-no-project",
+            "Start page (Welcome) with no project open, fresh settings and no recent projects",
             "launched EO Studio with no startup project",
         );
         h.send(Msg::Menu(MenuMsg::NewProject));
@@ -3831,8 +3831,8 @@ fn ux_audit_tour() {
         // ---- Main window, expanded tree, palette, Go to, Find, Problems, Output ----
         tour.shot(
             &mut h,
-            "project-loaded",
-            "Main window after opening the imported real server + client project with no document open",
+            "start-page",
+            "Start page (Start tab) in the main window after opening the imported real server + client project with no document open: Project tree, shortcuts, Problems and status bar",
             "File > Open Project pointed at the imported project folder containing a Git repository with working-tree changes",
         );
         m47_v1_tree_clear_filter(&mut h);
@@ -4181,6 +4181,123 @@ fn ux_audit_tour() {
             }
         } else {
             tour.skip("Class editor", "no classes in the imported project");
+        }
+
+        // ---- Bulk edit dialog ----
+        ux_tour_close_all(&mut h);
+        let class_keys = m47_v1_sorted_keys(&project, "classes");
+        if class_keys.len() >= 2 {
+            let (first_class, second_class) = (class_keys[0].clone(), class_keys[1].clone());
+            h.send(Msg::Tree(TreeMsg::ContextAction {
+                action: TreeAction::BulkEdit,
+                node_key: "table:classes".to_owned(),
+            }));
+            ux_tour_settle(&mut h);
+            if h.app().bulk_edit_dialog.is_some() {
+                h.send(Msg::Bulk(BulkMsg::Filter(String::new())));
+                ux_tour_settle(&mut h);
+                let shown: Vec<usize> = {
+                    let dialog = h.app().bulk_edit_dialog.as_ref().expect("bulk dialog");
+                    dialog
+                        .records
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, (key, _))| key == &first_class || key == &second_class)
+                        .filter_map(|(index, _)| {
+                            dialog.shown.iter().position(|&shown| shown == index)
+                        })
+                        .collect()
+                };
+                for row in shown {
+                    h.send(Msg::Bulk(BulkMsg::ToggleRow { row, checked: true }));
+                }
+                ux_tour_settle(&mut h);
+                let (str_edit, filter) = {
+                    let dialog = h.app().bulk_edit_dialog.as_ref().expect("bulk dialog");
+                    let str_edit = dialog.fields.iter().find_map(|row| match &row.widget {
+                        crate::dialogs::bulk_edit::BulkWidget::Int { edit }
+                            if row.path.as_str() == "str" =>
+                        {
+                            Some(*edit)
+                        }
+                        _ => None,
+                    });
+                    (str_edit, dialog.filter)
+                };
+                if let Some(edit) = str_edit
+                    && let Some(classes) = project.tables.get("classes")
+                {
+                    let avoid: Vec<i64> = [&first_class, &second_class]
+                        .iter()
+                        .filter_map(|key| {
+                            classes
+                                .get(*key)
+                                .and_then(|record| record.get("str"))
+                                .and_then(|value| match value {
+                                    Value::Int(number) => Some(*number),
+                                    _ => None,
+                                })
+                        })
+                        .collect();
+                    let mut value = 77i64;
+                    while avoid.contains(&value) {
+                        value += 1;
+                    }
+                    h.focus_widget(edit);
+                    h.ui()[edit].select_all();
+                    h.type_text(&value.to_string());
+                    ux_tour_settle(&mut h);
+                }
+                tour.shot(
+                    &mut h,
+                    "bulk-edit-dialog",
+                    "Bulk edit dialog for Classes with two records checked, a pending STR value, the summary line and Apply/Cancel",
+                    "Project tree context menu > Bulk Edit on Classes",
+                );
+                h.focus_widget(filter);
+                h.press_key(InputKey::Escape, Modifiers::NONE);
+                ux_tour_settle(&mut h);
+                if h.app().bulk_edit_dialog.is_some() {
+                    h.send(Msg::Bulk(BulkMsg::Result(ModalResult::Cancel)));
+                    ux_tour_settle(&mut h);
+                }
+            } else {
+                tour.skip("Bulk edit dialog", "Bulk Edit did not open a dialog");
+            }
+        } else {
+            tour.skip("Bulk edit dialog", "no classes in the imported project");
+        }
+
+        // ---- Split view: two record editors side by side ----
+        ux_tour_close_all(&mut h);
+        let split_keys = m47_v1_sorted_keys(&project, "items");
+        if split_keys.len() >= 2 {
+            let left_doc = m47_v1_open_record(&mut h, "items", &split_keys[0]);
+            let right_doc = m47_v1_open_record(&mut h, "items", &split_keys[1]);
+            w2_settle_thumbs(&mut h);
+            ux_tour_settle(&mut h);
+            let dock = h.app().dock;
+            h.send(Msg::Menu(MenuMsg::SplitEditor));
+            ux_tour_settle(&mut h);
+            if h.ui()[dock].is_document_area_split() {
+                let left_name = f7_record_name(&project, "items", &split_keys[0]);
+                let right_name = f7_record_name(&project, "items", &split_keys[1]);
+                tour.shot(
+                    &mut h,
+                    "split-view",
+                    &format!(
+                        "Split editor with two item editors side by side: {left_name} on the left and {right_name} on the right"
+                    ),
+                    "opened two item documents and chose Window > Split Editor",
+                );
+            } else {
+                tour.skip("Split view", "Split Editor did not split the document area");
+            }
+            h.send(Msg::Menu(MenuMsg::CloseSplit));
+            ux_tour_settle(&mut h);
+            let _ = (left_doc, right_doc);
+        } else {
+            tour.skip("Split view", "fewer than two items in the imported project");
         }
 
         // ---- Shop editor ----
@@ -4795,6 +4912,48 @@ fn ux_audit_tour() {
                 tour.skip("Map Entity List", "Entity List dock was missing");
             }
 
+            // Brush Shape dialog over the map editor.
+            let shape_doc = m47_v1_open_map(&mut h, &town_key);
+            w2_settle_thumbs(&mut h);
+            ux_tour_settle(&mut h);
+            h.send(Msg::View(ViewMsg::OpenBrushShapeEditor));
+            ux_tour_settle(&mut h);
+            if let Some(dialog) = h.app().brush_shape_dialog.as_ref() {
+                let form = dialog.form;
+                let cells = dialog.cells.clone();
+                for index in [7usize, 11, 13, 17] {
+                    if let Some(cell) = cells.get(index) {
+                        h.click_widget(*cell);
+                        ux_tour_settle(&mut h);
+                    }
+                }
+                let shape = m47_v1_map_doc(&h, &shape_doc)
+                    .map(|map| map.edit.shape.summary())
+                    .unwrap_or_default();
+                tour.shot(
+                    &mut h,
+                    "brush-shape-dialog",
+                    &format!(
+                        "Brush Shape dialog over the map editor with a plus-shaped 5×5 brush ({shape}), Reset and Close visible"
+                    ),
+                    "Map editor: View > Brush Shape and toggled the four cells around the centre",
+                );
+                h.press_key(InputKey::Escape, Modifiers::NONE);
+                ux_tour_settle(&mut h);
+                if h.app().brush_shape_dialog.is_some() {
+                    h.ui().close(form);
+                    h.send(Msg::Map(MapMsg::BrushShapeResult { form }));
+                    ux_tour_settle(&mut h);
+                }
+                m11_send_map_edit(&mut h, &shape_doc, MapEditMsg::ResetShape);
+                ux_tour_settle(&mut h);
+            } else {
+                tour.skip(
+                    "Brush Shape dialog",
+                    "View > Brush Shape did not open the dialog",
+                );
+            }
+
             // Select tool: isometric selection and paste preview.
             let ground_key = graphic_layers
                 .first()
@@ -5054,6 +5213,71 @@ fn ux_audit_tour() {
             }
         } else {
             tour.skip("Character body frame grid sheet", "gfx008 is not present");
+        }
+
+        // ---- Paint editor ----
+        ux_tour_close_all(&mut h);
+        if project.graphics.files.contains_key("gfx021") {
+            let ids = project.gfx_ids("gfx021");
+            let paint_id = if ids.contains(&7) {
+                7
+            } else {
+                ids.into_iter().next().unwrap_or(1)
+            };
+            let paint_doc = DocKey::GfxPaint {
+                file: "gfx021".to_owned(),
+                id: paint_id,
+            };
+            h.send(Msg::Document(DocumentMsg::Open(paint_doc.clone())));
+            w2_settle_thumbs(&mut h);
+            ux_tour_settle(&mut h);
+            let frame_cell = h
+                .app()
+                .documents
+                .iter()
+                .find(|document| document.key == paint_doc)
+                .and_then(|document| document.paint.as_ref())
+                .and_then(|paint| {
+                    paint
+                        .frames
+                        .iter()
+                        .position(|frame| frame.caption == "Walk Down 2")
+                        .and_then(|index| paint.frame_cell_center(index))
+                });
+            if let Some(cell) = frame_cell {
+                let mut buttons = MouseButtons::default();
+                buttons.left = true;
+                h.send(Msg::Paint(PaintMsg::FrameMouse {
+                    doc: paint_doc.clone(),
+                    event: MouseEvent {
+                        kind: MouseKind::Down(MouseButton::Left),
+                        position: cell,
+                        buttons,
+                        modifiers: Modifiers::NONE,
+                        clicks: 1,
+                    },
+                }));
+                ux_tour_settle(&mut h);
+            }
+            if h.app()
+                .documents
+                .iter()
+                .any(|document| document.key == paint_doc && document.paint.is_some())
+            {
+                let subject = crate::display::gfx_subject_title(Some(&project), "gfx021", paint_id);
+                tour.shot(
+                    &mut h,
+                    "paint-editor",
+                    &format!(
+                        "Paint editor for {subject} with tool buttons, color palette, centered canvas, frame grid, layers and preview"
+                    ),
+                    "opened the graphics entry in Paint from the graphics library",
+                );
+            } else {
+                tour.skip("Paint editor", "GfxPaint document did not open");
+            }
+        } else {
+            tour.skip("Paint editor", "gfx021 is not present");
         }
 
         // ---- Client strings and help page ----
