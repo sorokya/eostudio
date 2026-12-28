@@ -1,0 +1,182 @@
+use eostudio_core::client_tables::*;
+
+#[test]
+fn client_defaults_match_the_client_tables() {
+    let tables = ClientTables::defaults_03x();
+    assert_eq!(tables.npc.len(), 240);
+    assert_eq!(tables.npc[10].x, -15);
+    assert_eq!(tables.npc[10].y, -9);
+    assert_eq!(tables.npc[10].attack_x, -4);
+    assert_eq!(tables.npc[10].attack_y, 2);
+    assert_eq!(tables.npc[10].name_height, 40);
+    assert!(tables.npc[21].idle_animation);
+    assert!(!tables.npc[0].idle_animation);
+    let see_through: Vec<u16> = tables
+        .npc
+        .iter()
+        .filter(|npc| npc.see_through)
+        .map(|npc| npc.id)
+        .collect();
+    assert_eq!(see_through, vec![85, 99, 171]);
+    assert_eq!(
+        tables.npc.iter().filter(|npc| npc.idle_animation).count(),
+        51
+    );
+
+    assert_eq!(tables.effects.len(), 240);
+    let heaven = tables.effect(21).expect("Heaven");
+    assert_eq!(heaven.id, 22);
+    assert_eq!(heaven.frames, 5);
+    assert_eq!(heaven.loops, 4);
+    assert_eq!(heaven.character_offsets[0], Point::new(0, -114));
+    assert_eq!(heaven.npc_offsets[0], Point::new(0, 0));
+    assert!(heaven.flicker && !tables.effect(20).unwrap().flicker);
+    let fireball = tables.effect(13).expect("FireBall");
+    assert_eq!(fireball.character_offsets[0], Point::new(0, -160));
+    assert_eq!(fireball.character_offsets[5], Point::new(0, -10));
+    let whirl = tables.effect(18).expect("Whirl");
+    assert_eq!(whirl.character_offsets[0], Point::new(-20, -10));
+    assert_eq!(whirl.character_offsets[1], Point::new(0, 4));
+    assert_eq!(whirl.character_offsets[3], Point::new(0, -24));
+    assert!(!tables.effect(34).unwrap().behind);
+
+    assert_eq!(tables.weapon(24).unwrap().swing_effect, 1);
+    assert_eq!(tables.weapon(67).unwrap().swing_effect, 3);
+    assert_eq!(tables.weapon(44).unwrap().swing_effect, 8);
+    assert_eq!(tables.weapon(6).unwrap().swing_effect, 0);
+    assert!(tables.weapon(42).unwrap().ranged);
+    assert!(!tables.weapon(41).unwrap().ranged);
+    assert!(tables.weapon(49).unwrap().instrument);
+    assert!(tables.weapon(50).unwrap().instrument);
+    assert!(!tables.weapon(51).unwrap().instrument);
+
+    assert_eq!(tables.hat(7).unwrap().hair, HatHair::OverHat);
+    assert_eq!(tables.hat(50).unwrap().hair, HatHair::OverHat);
+    assert_eq!(tables.hat(16).unwrap().hair, HatHair::Hidden);
+    assert_eq!(tables.hat(47).unwrap().hair, HatHair::Hidden);
+    assert_eq!(tables.hat(6).unwrap().hair, HatHair::Normal);
+    assert!(tables.shield(10).unwrap().on_back);
+    assert!(tables.shield(19).unwrap().on_back);
+    assert!(!tables.shield(9).unwrap().on_back);
+
+    assert!(tables.skin(8).unwrap().extra_body_part);
+    assert!(tables.skin(9).unwrap().extra_body_part);
+    assert!(tables.skin(11).unwrap().extra_body_part);
+    assert!(!tables.skin(10).unwrap().extra_body_part);
+
+    let stand = tables
+        .pose(PoseAction::Stand, PoseSide::Front, PoseGender::Male)
+        .unwrap();
+    assert_eq!(stand.offsets.body, Point::new(34, 20));
+    assert_eq!(stand.offsets.kind, Point::new(39, 16));
+    let ranged = tables
+        .pose(PoseAction::Ranged, PoseSide::Back, PoseGender::Male)
+        .unwrap();
+    assert_eq!(ranged.offsets.hair, Point::new(29, 7));
+    assert_eq!(ranged.offsets.back_item, Point::new(19, 1));
+    assert_eq!(ranged.offsets.kind, Point::new(40, 16));
+    let floor = tables
+        .pose(PoseAction::Floor, PoseSide::Back, PoseGender::Female)
+        .unwrap();
+    assert_eq!(floor.offsets.back_item, Point::new(21, 6));
+    assert_eq!(floor.offsets.boots, Point::new(27, 41));
+    let walk = tables
+        .pose(PoseAction::Walk, PoseSide::Front, PoseGender::Female)
+        .unwrap();
+    assert_eq!(walk.offsets.kind, Point::new(39, 17));
+    assert_eq!(walk.offsets.kind_late, Point::new(39, 18));
+
+    assert_eq!(
+        tables.screen_offset(ScreenAction::MeleeAttack, 1),
+        Point::new(-40, -19)
+    );
+    assert_eq!(
+        tables.screen_offset(ScreenAction::WalkBase, 2),
+        Point::new(-40, -7)
+    );
+    assert_eq!(tables.place(PlaceId::NpcName), Point::new(306, 135));
+    assert_eq!(tables.place(PlaceId::NpcHealth), Point::new(-17, -52));
+    assert_eq!(tables.place(PlaceId::SwingUp), Point::new(32, -15));
+    assert_eq!(tables.constant(ClientConstant::HealthBarScalePercent), 36);
+
+    assert_eq!(tables.gold_graphic(0), 134);
+    assert_eq!(tables.gold_graphic(1), 134);
+    assert_eq!(tables.gold_graphic(2), 135);
+    assert_eq!(tables.gold_graphic(100), 136);
+    assert_eq!(tables.gold_graphic(10000), 137);
+    assert_eq!(tables.gold_graphic(100000), 138);
+    assert_eq!(tables.gold_ground_graphic(1), 369);
+    assert_eq!(tables.gold_ground_graphic(100000), 377);
+}
+
+#[test]
+fn preset_0028_keeps_its_drawing_differences() {
+    let tables = ClientTables::for_preset("0.0.28").expect("0.0.28 defaults");
+    assert_eq!(tables.npc[10].x, 0);
+    assert_eq!(tables.npc[10].y, -5);
+    assert_eq!(tables.npc[10].name_height, 40);
+    assert_eq!(tables.place(PlaceId::NpcAnchor), Point::new(41, 48));
+    assert_eq!(tables.place(PlaceId::NpcHealth), Point::new(-26, -60));
+    assert_eq!(tables.place(PlaceId::NpcDamageMiss), Point::new(-21, -87));
+    assert!(!tables.skin(8).unwrap().extra_body_part);
+    let ranged = tables
+        .pose(PoseAction::Ranged, PoseSide::Front, PoseGender::Female)
+        .unwrap();
+    assert_eq!(ranged.offsets.back_item, Point::new(18, 0));
+    let floor = tables
+        .pose(PoseAction::Floor, PoseSide::Back, PoseGender::Female)
+        .unwrap();
+    assert_eq!(floor.offsets.back_item, Point::new(18, 6));
+}
+
+#[test]
+fn canonical_toml_round_trips_and_catches_bad_input() {
+    let tables = ClientTables::defaults_03x();
+    let text = tables.to_toml();
+    assert!(text.starts_with("# EO Studio client drawing tables."));
+    assert!(text.contains("preset = \"0.3.x\""));
+    assert!(text.contains("npc = [\n"));
+    let npc_lines = text
+        .lines()
+        .skip_while(|line| *line != "npc = [")
+        .skip(1)
+        .take_while(|line| *line != "]")
+        .count();
+    assert_eq!(npc_lines, 240, "one line per NPC graphic");
+    let parsed = ClientTables::from_toml(&text).expect("canonical text loads");
+    assert_eq!(parsed, tables);
+    assert_eq!(parsed.to_toml(), text);
+
+    let bad = text.replacen("preset = \"0.3.x\"", "preset = \"bogus\"", 1);
+    let error = ClientTables::from_toml(&bad).expect_err("bad preset is rejected");
+    assert!(error.to_string().contains("preset"), "{error}");
+    let bad_row = text.replacen("id = 1, x = 0", "id = 1, x = \"left\"", 1);
+    let error = ClientTables::from_toml(&bad_row).expect_err("bad type is rejected");
+    assert!(error.to_string().contains("npc[0]"), "{error}");
+}
+
+#[test]
+fn walk_covers_every_group_and_gold_has_a_common_row() {
+    let tables = ClientTables::defaults_03x();
+    let entries = tables.walk_entries();
+    for group in ClientGroup::ALL {
+        assert!(
+            entries.iter().any(|entry| entry.group == group),
+            "missing {group:?}"
+        );
+    }
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|entry| entry.group == ClientGroup::Npc)
+            .count(),
+        240
+    );
+    let heaven = entries
+        .iter()
+        .find(|entry| entry.group == ClientGroup::Effect && entry.key == "22")
+        .unwrap();
+    assert_eq!(heaven.field_i64("character_0_y"), Some(-114));
+    assert_eq!(heaven.field_i64("npc_0_y"), Some(0));
+    assert!(heaven.field_bool("flicker").unwrap());
+}
