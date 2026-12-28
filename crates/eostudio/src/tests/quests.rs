@@ -44,6 +44,15 @@ fn load_fixture_sized<T>(
     let form = h.app().form;
     h.ui().set_form_size(form, width as i32, height as i32);
     let _ = h.render();
+    let has_link_prompt = h.widgets::<Button<Msg>>().into_iter().any(|button| {
+        h.ui().form_of(button).is_some_and(|form| {
+            form != h.app().form && h.ui().form_caption(form) == Some("Link Records")
+        })
+    });
+    if has_link_prompt {
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        let _ = h.render();
+    }
     let project = h.app().open.as_ref().unwrap().project.clone();
     Some((h, temp, hooks, project, prepared))
 }
