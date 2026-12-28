@@ -87,7 +87,10 @@ fn opens_imported_project_lists_problems_and_opens_document() {
     let status = h.app().status;
     let expected_status = format!("Loaded project in {load_ms} ms");
     assert_eq!(h.ui()[status].text(0), Some(expected_status.as_str()));
-    assert_eq!(h.ui()[status].text(2), Some("A1 Test Project"));
+    assert_eq!(
+        h.ui()[status].text(crate::shell::status::PROJECT),
+        Some("A1 Test Project")
+    );
 
     eprintln!(
         "project open took {load_ms} ms ({} build)",
@@ -803,7 +806,10 @@ fn problems_incremental_edits_focus_and_goto_picker() {
     // Status bar counts follow the updated panel.
     let expected_summary = crate::shell::status::problem_summary(&h.app().problem_state.all);
     let status = h.app().status;
-    assert_eq!(h.ui()[status].text(1), Some(expected_summary.as_str()));
+    assert_eq!(
+        h.ui()[status].text(crate::shell::status::PROBLEMS),
+        Some(expected_summary.as_str())
+    );
 
     // Double-click the dangling-ref problem row: it opens the target record document and
     // focuses its Class requirement reference field.
