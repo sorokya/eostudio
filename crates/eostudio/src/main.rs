@@ -3,6 +3,7 @@
 mod app;
 mod art;
 mod bitmap_source;
+mod client_drawing;
 mod compare_doc;
 mod dialogs;
 mod display;

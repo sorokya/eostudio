@@ -1232,6 +1232,8 @@ impl App {
         self.refresh_open_record_editors(ui);
         if tables_changed {
             self.refresh_client_drawing_previews(ui);
+            self.refresh_client_drawing_documents(ui);
+            self.schedule_validation(ui, None, false);
         }
         let compare_keys: Vec<DocKey> = self
             .documents
@@ -1523,6 +1525,7 @@ impl App {
             Msg::CoordPicker(message) => self.handle_coord_picker_message(ui, message),
             Msg::Preview(message) => self.handle_preview_message(ui, message),
             Msg::Formula(message) => self.handle_formula_message(ui, message),
+            Msg::ClientDrawing(message) => self.handle_client_drawing_message(ui, message),
             Msg::Gfx(message) => self.handle_gfx_message(ui, message),
             Msg::Paint(message) => self.handle_paint_message(ui, message),
             Msg::Schema(message) => crate::schema_doc::handle_message(self, ui, message),
@@ -4520,6 +4523,40 @@ impl App {
             status::set_message(ui, self.status, message);
             return;
         }
+        if key == DocKey::ClientDrawing {
+            let Some(open) = self.open.as_ref() else {
+                return;
+            };
+            let Some(source) = self.bitmaps.as_ref() else {
+                return;
+            };
+            let title = document_title(Some(&open.project), &key);
+            let id = key.panel_id();
+            let root = Panel::new().bevel_outer(Bevel::None);
+            let (panel, root) = ui.dock_document(
+                self.dock,
+                DockPanel::new(title.as_str())
+                    .id(id)
+                    .hint("gfx/client_tables.toml")
+                    .preview(preview),
+                root,
+            );
+            let drawing =
+                crate::client_drawing::build_document(ui, root, &key, &open.project, source);
+            let mut document = Document::new(key.clone(), panel, None, None, None);
+            document.preview = preview;
+            document.client_drawing = Some(drawing);
+            self.documents.push(document);
+            ui.activate_panel(panel);
+            self.focus_document(ui, &key);
+            self.refresh_window_menu(ui);
+            self.refresh_commands(ui);
+            self.sync_caption(ui);
+            let message = format!("Opened {title}");
+            self.log_output(ui, message.clone());
+            status::set_message(ui, self.status, message);
+            return;
+        }
 
         if let DocKey::Gfx(file) = &key {
             let file = file.clone();
@@ -5401,7 +5438,7 @@ impl App {
 
     /// Rebuilds every open graphics-family preview after the drawing values
     /// changed; record previews are refreshed with their editors.
-    fn refresh_client_drawing_previews(&mut self, ui: &mut Ui<Msg>) {
+    pub(crate) fn refresh_client_drawing_previews(&mut self, ui: &mut Ui<Msg>) {
         let Some(open) = self.open.as_ref() else {
             return;
         };

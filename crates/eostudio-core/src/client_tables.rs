@@ -2250,3 +2250,633 @@ impl ClientTables {
         Ok(out)
     }
 }
+
+impl ClientTables {
+    /// Finds a walked entry by group and key (for example `npc`/`11`).
+    pub fn entry(&self, group: ClientGroup, key: &str) -> Option<WalkEntry> {
+        self.walk_entries()
+            .into_iter()
+            .find(|entry| entry.group == group && entry.key == key)
+    }
+
+    /// One field value in a walked entry.
+    pub fn field_value(&self, group: ClientGroup, key: &str, field: &str) -> Option<FieldValue> {
+        match group {
+            ClientGroup::Npc => {
+                let id = key.parse::<u16>().ok()?;
+                let row = self.npc.iter().find(|row| row.id == id)?;
+                Some(match field {
+                    "x" => FieldValue::Int(i64::from(row.x)),
+                    "y" => FieldValue::Int(i64::from(row.y)),
+                    "attack_x" => FieldValue::Int(i64::from(row.attack_x)),
+                    "attack_y" => FieldValue::Int(i64::from(row.attack_y)),
+                    "name_height" => FieldValue::Int(i64::from(row.name_height)),
+                    "idle_animation" => FieldValue::Bool(row.idle_animation),
+                    "see_through" => FieldValue::Bool(row.see_through),
+                    _ => return None,
+                })
+            }
+            ClientGroup::Effect => {
+                let id = key.parse::<u16>().ok()?;
+                let row = self.effects.iter().find(|row| row.id == id)?;
+                if let Some(value) = match field {
+                    "behind" => Some(FieldValue::Bool(row.behind)),
+                    "blend" => Some(FieldValue::Bool(row.blend)),
+                    "front" => Some(FieldValue::Bool(row.front)),
+                    "frames" => Some(FieldValue::Int(i64::from(row.frames))),
+                    "loops" => Some(FieldValue::Int(i64::from(row.loops))),
+                    "flicker" => Some(FieldValue::Bool(row.flicker)),
+                    _ => None,
+                } {
+                    return Some(value);
+                }
+                if let Some(index) = field
+                    .strip_prefix("character_")
+                    .and_then(|rest| rest.strip_suffix("_x"))
+                    .and_then(|index| index.parse::<usize>().ok())
+                {
+                    return Some(FieldValue::Int(i64::from(
+                        row.character_offsets
+                            .get(index)
+                            .copied()
+                            .unwrap_or_default()
+                            .x,
+                    )));
+                }
+                if let Some(index) = field
+                    .strip_prefix("character_")
+                    .and_then(|rest| rest.strip_suffix("_y"))
+                    .and_then(|index| index.parse::<usize>().ok())
+                {
+                    return Some(FieldValue::Int(i64::from(
+                        row.character_offsets
+                            .get(index)
+                            .copied()
+                            .unwrap_or_default()
+                            .y,
+                    )));
+                }
+                if let Some(index) = field
+                    .strip_prefix("npc_")
+                    .and_then(|rest| rest.strip_suffix("_x"))
+                    .and_then(|index| index.parse::<usize>().ok())
+                {
+                    return Some(FieldValue::Int(i64::from(
+                        row.npc_offsets.get(index).copied().unwrap_or_default().x,
+                    )));
+                }
+                if let Some(index) = field
+                    .strip_prefix("npc_")
+                    .and_then(|rest| rest.strip_suffix("_y"))
+                    .and_then(|index| index.parse::<usize>().ok())
+                {
+                    return Some(FieldValue::Int(i64::from(
+                        row.npc_offsets.get(index).copied().unwrap_or_default().y,
+                    )));
+                }
+                None
+            }
+            ClientGroup::Weapon => {
+                let id = key.parse::<u16>().ok()?;
+                let row = self.weapons.iter().find(|row| row.id == id)?;
+                Some(match field {
+                    "swing_effect" => FieldValue::Int(i64::from(row.swing_effect)),
+                    "ranged" => FieldValue::Bool(row.ranged),
+                    "instrument" => FieldValue::Bool(row.instrument),
+                    _ => return None,
+                })
+            }
+            ClientGroup::Hat => {
+                let id = key.parse::<u16>().ok()?;
+                let row = self.hats.iter().find(|row| row.id == id)?;
+                (field == "hair").then(|| FieldValue::Int(row.hair.code()))
+            }
+            ClientGroup::Shield => {
+                let id = key.parse::<u16>().ok()?;
+                let row = self.shields.iter().find(|row| row.id == id)?;
+                (field == "on_back").then_some(FieldValue::Bool(row.on_back))
+            }
+            ClientGroup::Skin => {
+                let skin = key.parse::<u16>().ok()?;
+                let row = self.skins.iter().find(|row| row.skin == skin)?;
+                (field == "extra_body_part").then_some(FieldValue::Bool(row.extra_body_part))
+            }
+            ClientGroup::Pose => {
+                let mut parts = key.split('.');
+                let action = parts.next().and_then(PoseAction::from_key)?;
+                let side = parts.next().and_then(PoseSide::from_key)?;
+                let gender = parts.next().and_then(PoseGender::from_key)?;
+                let row = self
+                    .poses
+                    .iter()
+                    .find(|row| row.action == action && row.side == side && row.gender == gender)?;
+                let (layer, axis) = field.rsplit_once('_')?;
+                let point = match layer {
+                    "hair" => row.offsets.hair,
+                    "body" => row.offsets.body,
+                    "boots" => row.offsets.boots,
+                    "armor" => row.offsets.armor,
+                    "hat" => row.offsets.hat,
+                    "hand_shield" => row.offsets.hand_shield,
+                    "back_item" => row.offsets.back_item,
+                    "kind" => row.offsets.kind,
+                    "kind_late" => row.offsets.kind_late,
+                    _ => return None,
+                };
+                match axis {
+                    "x" => Some(FieldValue::Int(i64::from(point.x))),
+                    "y" => Some(FieldValue::Int(i64::from(point.y))),
+                    _ => None,
+                }
+            }
+            ClientGroup::Screen => {
+                let mut parts = key.split('.');
+                let action = parts.next().and_then(ScreenAction::from_key)?;
+                let direction = parts
+                    .next()
+                    .and_then(|dir| DIRECTION_KEYS.iter().position(|key| *key == dir))?;
+                let row = self
+                    .screen
+                    .iter()
+                    .find(|row| row.action == action && row.direction as usize == direction)?;
+                match field {
+                    "x" => Some(FieldValue::Int(i64::from(row.x))),
+                    "y" => Some(FieldValue::Int(i64::from(row.y))),
+                    _ => None,
+                }
+            }
+            ClientGroup::Place => {
+                let id = PlaceId::from_key(key)?;
+                let row = self.places.iter().find(|row| row.id == id)?;
+                match field {
+                    "x" => Some(FieldValue::Int(i64::from(row.x))),
+                    "y" => Some(FieldValue::Int(i64::from(row.y))),
+                    _ => None,
+                }
+            }
+            ClientGroup::Constant => {
+                let id = ClientConstant::from_key(key)?;
+                let row = self.constants.iter().find(|row| row.id == id)?;
+                (field == "value").then_some(FieldValue::Int(row.value))
+            }
+            ClientGroup::Gold => {
+                let index = key.parse::<usize>().ok()?.checked_sub(1)?;
+                let row = self.gold.get(index)?;
+                match field {
+                    "min_amount" => Some(FieldValue::Int(row.min_amount)),
+                    "graphic" => Some(FieldValue::Int(i64::from(row.graphic))),
+                    _ => None,
+                }
+            }
+        }
+    }
+
+    /// Replaces one field value. Returns whether the table changed.
+    pub fn set_field(
+        &mut self,
+        group: ClientGroup,
+        key: &str,
+        field: &str,
+        value: FieldValue,
+    ) -> bool {
+        let before = self.field_value(group, key, field);
+        if before == Some(value) {
+            return false;
+        }
+        let int = |value: FieldValue| match value {
+            FieldValue::Int(v) => Some(v),
+            FieldValue::Bool(_) => None,
+        };
+        let flag = |value: FieldValue| match value {
+            FieldValue::Bool(v) => Some(v),
+            FieldValue::Int(0) => Some(false),
+            FieldValue::Int(_) => Some(true),
+        };
+        let changed = match group {
+            ClientGroup::Npc => {
+                let Ok(id) = key.parse::<u16>() else {
+                    return false;
+                };
+                let Some(row) = self.npc.iter_mut().find(|row| row.id == id) else {
+                    return false;
+                };
+                match field {
+                    "x" => int(value).is_some_and(|v| {
+                        let ok = i32::try_from(v).is_ok();
+                        if ok {
+                            row.x = v as i32;
+                        }
+                        ok && before != Some(value)
+                    }),
+                    "y" => int(value).is_some_and(|v| {
+                        let ok = i32::try_from(v).is_ok();
+                        if ok {
+                            row.y = v as i32;
+                        }
+                        ok && before != Some(value)
+                    }),
+                    "attack_x" => int(value).is_some_and(|v| {
+                        let ok = i32::try_from(v).is_ok();
+                        if ok {
+                            row.attack_x = v as i32;
+                        }
+                        ok && before != Some(value)
+                    }),
+                    "attack_y" => int(value).is_some_and(|v| {
+                        let ok = i32::try_from(v).is_ok();
+                        if ok {
+                            row.attack_y = v as i32;
+                        }
+                        ok && before != Some(value)
+                    }),
+                    "name_height" => int(value).is_some_and(|v| {
+                        let ok = i32::try_from(v).is_ok();
+                        if ok {
+                            row.name_height = v as i32;
+                        }
+                        ok && before != Some(value)
+                    }),
+                    "idle_animation" => flag(value).is_some_and(|v| {
+                        row.idle_animation = v;
+                        before != Some(value)
+                    }),
+                    "see_through" => flag(value).is_some_and(|v| {
+                        row.see_through = v;
+                        before != Some(value)
+                    }),
+                    _ => false,
+                }
+            }
+            ClientGroup::Effect => {
+                let Ok(id) = key.parse::<u16>() else {
+                    return false;
+                };
+                let Some(row) = self.effects.iter_mut().find(|row| row.id == id) else {
+                    return false;
+                };
+                match field {
+                    "behind" => flag(value).is_some_and(|v| {
+                        row.behind = v;
+                        before != Some(value)
+                    }),
+                    "blend" => flag(value).is_some_and(|v| {
+                        row.blend = v;
+                        before != Some(value)
+                    }),
+                    "front" => flag(value).is_some_and(|v| {
+                        row.front = v;
+                        before != Some(value)
+                    }),
+                    "flicker" => flag(value).is_some_and(|v| {
+                        row.flicker = v;
+                        before != Some(value)
+                    }),
+                    "frames" => int(value).is_some_and(|v| {
+                        if !(1..=240).contains(&v) {
+                            return false;
+                        }
+                        row.frames = v as u32;
+                        row.character_offsets.resize(v as usize, Point::ZERO);
+                        row.npc_offsets.resize(v as usize, Point::ZERO);
+                        before != Some(value)
+                    }),
+                    "loops" => int(value).is_some_and(|v| {
+                        if !(1..=240).contains(&v) {
+                            return false;
+                        }
+                        row.loops = v as u32;
+                        before != Some(value)
+                    }),
+                    _ => {
+                        if let Some(index) = field
+                            .strip_prefix("character_")
+                            .and_then(|rest| rest.strip_suffix("_x"))
+                            .and_then(|index| index.parse::<usize>().ok())
+                        {
+                            let Some(v) = int(value).filter(|v| i32::try_from(*v).is_ok()) else {
+                                return false;
+                            };
+                            if row.character_offsets.len() <= index {
+                                row.character_offsets.resize(index + 1, Point::ZERO);
+                            }
+                            row.character_offsets[index].x = v as i32;
+                            before != Some(value)
+                        } else if let Some(index) = field
+                            .strip_prefix("character_")
+                            .and_then(|rest| rest.strip_suffix("_y"))
+                            .and_then(|index| index.parse::<usize>().ok())
+                        {
+                            let Some(v) = int(value).filter(|v| i32::try_from(*v).is_ok()) else {
+                                return false;
+                            };
+                            if row.character_offsets.len() <= index {
+                                row.character_offsets.resize(index + 1, Point::ZERO);
+                            }
+                            row.character_offsets[index].y = v as i32;
+                            before != Some(value)
+                        } else if let Some(index) = field
+                            .strip_prefix("npc_")
+                            .and_then(|rest| rest.strip_suffix("_x"))
+                            .and_then(|index| index.parse::<usize>().ok())
+                        {
+                            let Some(v) = int(value).filter(|v| i32::try_from(*v).is_ok()) else {
+                                return false;
+                            };
+                            if row.npc_offsets.len() <= index {
+                                row.npc_offsets.resize(index + 1, Point::ZERO);
+                            }
+                            row.npc_offsets[index].x = v as i32;
+                            before != Some(value)
+                        } else if let Some(index) = field
+                            .strip_prefix("npc_")
+                            .and_then(|rest| rest.strip_suffix("_y"))
+                            .and_then(|index| index.parse::<usize>().ok())
+                        {
+                            let Some(v) = int(value).filter(|v| i32::try_from(*v).is_ok()) else {
+                                return false;
+                            };
+                            if row.npc_offsets.len() <= index {
+                                row.npc_offsets.resize(index + 1, Point::ZERO);
+                            }
+                            row.npc_offsets[index].y = v as i32;
+                            before != Some(value)
+                        } else {
+                            false
+                        }
+                    }
+                }
+            }
+            ClientGroup::Weapon => {
+                let Ok(id) = key.parse::<u16>() else {
+                    return false;
+                };
+                let Some(row) = self.weapons.iter_mut().find(|row| row.id == id) else {
+                    return false;
+                };
+                match field {
+                    "swing_effect" => int(value).is_some_and(|v| {
+                        if !(0..=8).contains(&v) {
+                            return false;
+                        }
+                        row.swing_effect = v as u8;
+                        before != Some(value)
+                    }),
+                    "ranged" => flag(value).is_some_and(|v| {
+                        row.ranged = v;
+                        before != Some(value)
+                    }),
+                    "instrument" => flag(value).is_some_and(|v| {
+                        row.instrument = v;
+                        before != Some(value)
+                    }),
+                    _ => false,
+                }
+            }
+            ClientGroup::Hat => {
+                let Ok(id) = key.parse::<u16>() else {
+                    return false;
+                };
+                let Some(row) = self.hats.iter_mut().find(|row| row.id == id) else {
+                    return false;
+                };
+                if field == "hair" {
+                    int(value).and_then(HatHair::from_code).is_some_and(|hair| {
+                        row.hair = hair;
+                        before != Some(value)
+                    })
+                } else {
+                    false
+                }
+            }
+            ClientGroup::Shield => {
+                let Ok(id) = key.parse::<u16>() else {
+                    return false;
+                };
+                let Some(row) = self.shields.iter_mut().find(|row| row.id == id) else {
+                    return false;
+                };
+                if field == "on_back" {
+                    flag(value).is_some_and(|v| {
+                        row.on_back = v;
+                        before != Some(value)
+                    })
+                } else {
+                    false
+                }
+            }
+            ClientGroup::Skin => {
+                let Ok(skin) = key.parse::<u16>() else {
+                    return false;
+                };
+                let Some(row) = self.skins.iter_mut().find(|row| row.skin == skin) else {
+                    return false;
+                };
+                if field == "extra_body_part" {
+                    flag(value).is_some_and(|v| {
+                        row.extra_body_part = v;
+                        before != Some(value)
+                    })
+                } else {
+                    false
+                }
+            }
+            ClientGroup::Pose => {
+                let mut parts = key.split('.');
+                let Some(action) = parts.next().and_then(PoseAction::from_key) else {
+                    return false;
+                };
+                let Some(side) = parts.next().and_then(PoseSide::from_key) else {
+                    return false;
+                };
+                let Some(gender) = parts.next().and_then(PoseGender::from_key) else {
+                    return false;
+                };
+                let Some(row) = self
+                    .poses
+                    .iter_mut()
+                    .find(|row| row.action == action && row.side == side && row.gender == gender)
+                else {
+                    return false;
+                };
+                let Some((layer, axis)) = field.rsplit_once('_') else {
+                    return false;
+                };
+                let Some(v) = int(value).filter(|v| i32::try_from(*v).is_ok()) else {
+                    return false;
+                };
+                let point = match layer {
+                    "hair" => &mut row.offsets.hair,
+                    "body" => &mut row.offsets.body,
+                    "boots" => &mut row.offsets.boots,
+                    "armor" => &mut row.offsets.armor,
+                    "hat" => &mut row.offsets.hat,
+                    "hand_shield" => &mut row.offsets.hand_shield,
+                    "back_item" => &mut row.offsets.back_item,
+                    "kind" => &mut row.offsets.kind,
+                    "kind_late" => &mut row.offsets.kind_late,
+                    _ => return false,
+                };
+                match axis {
+                    "x" => point.x = v as i32,
+                    "y" => point.y = v as i32,
+                    _ => return false,
+                }
+                before != Some(value)
+            }
+            ClientGroup::Screen => {
+                let mut parts = key.split('.');
+                let Some(action) = parts.next().and_then(ScreenAction::from_key) else {
+                    return false;
+                };
+                let Some(direction) = parts
+                    .next()
+                    .and_then(|dir| DIRECTION_KEYS.iter().position(|key| *key == dir))
+                else {
+                    return false;
+                };
+                let Some(row) = self
+                    .screen
+                    .iter_mut()
+                    .find(|row| row.action == action && row.direction as usize == direction)
+                else {
+                    return false;
+                };
+                let Some(v) = int(value).filter(|v| i32::try_from(*v).is_ok()) else {
+                    return false;
+                };
+                match field {
+                    "x" => row.x = v as i32,
+                    "y" => row.y = v as i32,
+                    _ => return false,
+                }
+                before != Some(value)
+            }
+            ClientGroup::Place => {
+                let Some(id) = PlaceId::from_key(key) else {
+                    return false;
+                };
+                let Some(row) = self.places.iter_mut().find(|row| row.id == id) else {
+                    return false;
+                };
+                let Some(v) = int(value).filter(|v| i32::try_from(*v).is_ok()) else {
+                    return false;
+                };
+                match field {
+                    "x" => row.x = v as i32,
+                    "y" => row.y = v as i32,
+                    _ => return false,
+                }
+                before != Some(value)
+            }
+            ClientGroup::Constant => {
+                let Some(id) = ClientConstant::from_key(key) else {
+                    return false;
+                };
+                let Some(row) = self.constants.iter_mut().find(|row| row.id == id) else {
+                    return false;
+                };
+                if field != "value" {
+                    return false;
+                }
+                let Some(v) = int(value) else {
+                    return false;
+                };
+                row.value = v;
+                before != Some(value)
+            }
+            ClientGroup::Gold => {
+                let Ok(index) = key.parse::<usize>() else {
+                    return false;
+                };
+                let Some(row) = self.gold.get_mut(index.saturating_sub(1)) else {
+                    return false;
+                };
+                let Some(v) = int(value) else {
+                    return false;
+                };
+                match field {
+                    "min_amount" => row.min_amount = v,
+                    "graphic" => match i32::try_from(v) {
+                        Ok(v) => row.graphic = v,
+                        Err(_) => return false,
+                    },
+                    _ => return false,
+                }
+                before != Some(value)
+            }
+        };
+        changed
+    }
+
+    fn shared_defaults(preset: &str) -> Arc<ClientTables> {
+        match preset {
+            "0.0.28" => defaults_0028_shared(),
+            _ => defaults_03x_shared(),
+        }
+    }
+
+    /// Resets one field to the client default of the table's preset.
+    pub fn reset_field(&mut self, group: ClientGroup, key: &str, field: &str) -> bool {
+        let defaults = Self::shared_defaults(&self.preset);
+        let Some(value) = defaults.field_value(group, key, field) else {
+            return false;
+        };
+        self.set_field(group, key, field, value)
+    }
+
+    /// Resets every field of one walked entry to the client default.
+    pub fn reset_entry(&mut self, group: ClientGroup, key: &str) -> bool {
+        let defaults = Self::shared_defaults(&self.preset);
+        let Some(entry) = defaults.entry(group, key) else {
+            return false;
+        };
+        let mut changed = false;
+        for field in entry.fields {
+            changed |= self.set_field(group, key, &field.key, field.value);
+        }
+        if group == ClientGroup::Effect
+            && let Ok(id) = key.parse::<u16>()
+            && let (Some(current), Some(default)) = (
+                self.effects.iter().find(|row| row.id == id).cloned(),
+                defaults.effects.iter().find(|row| row.id == id).cloned(),
+            )
+        {
+            if current != default
+                && self.set_field(
+                    group,
+                    key,
+                    "frames",
+                    FieldValue::Int(i64::from(default.frames)),
+                )
+            {
+                changed = true;
+            }
+            if let Some(row) = self.effects.iter_mut().find(|row| row.id == id) {
+                if row.character_offsets != default.character_offsets
+                    || row.npc_offsets != default.npc_offsets
+                {
+                    row.character_offsets = default.character_offsets.clone();
+                    row.npc_offsets = default.npc_offsets.clone();
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
+    /// Whether a field differs from the client default of the table's preset.
+    pub fn field_changed(&self, group: ClientGroup, key: &str, field: &str) -> bool {
+        let defaults = Self::shared_defaults(&self.preset);
+        self.field_value(group, key, field) != defaults.field_value(group, key, field)
+    }
+
+    /// The current client default for a field.
+    pub fn default_field_value(
+        &self,
+        group: ClientGroup,
+        key: &str,
+        field: &str,
+    ) -> Option<FieldValue> {
+        Self::shared_defaults(&self.preset).field_value(group, key, field)
+    }
+}

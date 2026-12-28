@@ -5084,16 +5084,25 @@ pub fn layout_editor_in(
         editor.preview_height
     };
     editor.preview_height = original_preview_h;
+    let base_preview_h = editor
+        .preview
+        .as_ref()
+        .map(RecordPreview::base_host_height)
+        .unwrap_or(original_preview_h);
     let suppress_preview = original_preview_h > 0
         && width < PREVIEW_STACK_MIN_WIDTH
-        && available_height.is_some_and(|height| height < original_preview_h + 200);
+        && available_height.is_some_and(|height| height < base_preview_h + 200);
     if let Some(host) = editor.preview_host {
         ui[host].set_visible(!suppress_preview);
     }
     let hide_references = available_height.is_some_and(|height| height < 300);
     ui[editor.references.panel].set_visible(!hide_references);
+    let tight_preview = original_preview_h > base_preview_h
+        && available_height.is_some_and(|height| height < original_preview_h + 200);
     let preview_h = if suppress_preview {
         0
+    } else if tight_preview {
+        base_preview_h
     } else {
         original_preview_h
     };

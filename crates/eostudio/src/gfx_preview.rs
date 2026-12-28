@@ -20,10 +20,8 @@ use eostudio_core::gfx_ids;
 use eostudio_core::gfx_lib::{self, GfxEntry, LibraryLayout, SheetKind};
 use eostudio_core::project::Project;
 use eostudio_core::schema::{Anchor, AnimationRule, DrawPass};
-use eostudio_render::effects::{
-    EffectAnchor, EffectLayer, effect_flags, effect_sprites, ground_item_sprites,
-};
-use eostudio_render::effects::{effect_flags_with, effect_sprites_with_clock};
+use eostudio_render::effects::effect_flags_with;
+use eostudio_render::effects::{EffectAnchor, EffectLayer, effect_sprites, ground_item_sprites};
 use eostudio_render::{
     Appearance, BitmapRef, BitmapSource, Blend, Camera, CharacterAction, Direction, Equipment,
     Gender, IRect, NpcAction, Rgba8, Scene, Sprite, character_sprites, effect_timing_with,

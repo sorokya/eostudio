@@ -180,3 +180,87 @@ fn walk_covers_every_group_and_gold_has_a_common_row() {
     assert_eq!(heaven.field_i64("npc_0_y"), Some(0));
     assert!(heaven.field_bool("flicker").unwrap());
 }
+
+#[test]
+fn field_edits_track_changes_and_reset_one_or_all_values() {
+    let mut tables = ClientTables::defaults_03x();
+    assert!(!tables.field_changed(ClientGroup::Npc, "11", "x"));
+    assert!(tables.set_field(ClientGroup::Npc, "11", "x", FieldValue::Int(-20),));
+    assert!(!tables.set_field(ClientGroup::Npc, "11", "x", FieldValue::Int(-20),));
+    assert!(tables.field_changed(ClientGroup::Npc, "11", "x"));
+    assert_eq!(
+        tables.field_value(ClientGroup::Npc, "11", "x"),
+        Some(FieldValue::Int(-20))
+    );
+    assert!(tables.set_field(
+        ClientGroup::Npc,
+        "11",
+        "idle_animation",
+        FieldValue::Bool(true),
+    ));
+    assert!(tables.reset_field(ClientGroup::Npc, "11", "x"));
+    assert!(!tables.field_changed(ClientGroup::Npc, "11", "x"));
+    assert!(tables.field_changed(ClientGroup::Npc, "11", "idle_animation"));
+    assert!(tables.reset_entry(ClientGroup::Npc, "11"));
+    assert!(!tables.field_changed(ClientGroup::Npc, "11", "idle_animation"));
+    assert_eq!(tables, ClientTables::defaults_03x());
+
+    // Effect frames grow/clear their offset rows, and Reset All restores the
+    // default frames and every offset.
+    let effect_key = tables.effect(13).expect("effect 13").id.to_string();
+    let default_frames = tables.effect(13).expect("effect 13").frames;
+    let extra_frame = default_frames as usize + 1;
+    assert!(tables.set_field(
+        ClientGroup::Effect,
+        &effect_key,
+        "frames",
+        FieldValue::Int(i64::from(default_frames + 2)),
+    ));
+    assert!(tables.set_field(
+        ClientGroup::Effect,
+        &effect_key,
+        &format!("character_{extra_frame}_x"),
+        FieldValue::Int(42),
+    ));
+    assert!(tables.field_changed(
+        ClientGroup::Effect,
+        &effect_key,
+        &format!("character_{extra_frame}_x")
+    ));
+    let fireball = tables.effect(13).expect("effect 13");
+    assert_eq!(fireball.frames, default_frames + 2);
+    assert_eq!(
+        fireball.character_offsets.len(),
+        default_frames as usize + 2
+    );
+    assert_eq!(fireball.character_offsets[extra_frame].x, 42);
+    assert!(tables.reset_entry(ClientGroup::Effect, &effect_key));
+    let fireball = tables.effect(13).expect("effect 13");
+    assert_eq!(fireball.frames, default_frames);
+    assert_eq!(fireball.character_offsets.len(), default_frames as usize);
+    assert!(!tables.field_changed(
+        ClientGroup::Effect,
+        &effect_key,
+        &format!("character_{extra_frame}_x")
+    ));
+
+    // Choice, places, constants and gold rows validate their bounds.
+    assert!(tables.set_field(ClientGroup::Hat, "7", "hair", FieldValue::Int(2)));
+    assert_eq!(tables.hat(7).unwrap().hair, HatHair::Hidden);
+    assert!(!tables.set_field(ClientGroup::Hat, "7", "hair", FieldValue::Int(9)));
+    assert!(tables.set_field(ClientGroup::Place, "npc_name", "x", FieldValue::Int(400)));
+    assert_eq!(tables.place(PlaceId::NpcName).x, 400);
+    assert!(tables.reset_field(ClientGroup::Place, "npc_name", "x"));
+    assert_eq!(tables.place(PlaceId::NpcName).x, 306);
+    assert!(tables.set_field(
+        ClientGroup::Constant,
+        "damage_digit_step",
+        "value",
+        FieldValue::Int(10)
+    ));
+    assert_eq!(tables.constant(ClientConstant::DamageDigitStep), 10);
+    assert!(tables.set_field(ClientGroup::Gold, "2", "graphic", FieldValue::Int(142)));
+    assert_eq!(tables.gold[1].graphic, 142);
+    assert!(tables.reset_field(ClientGroup::Gold, "2", "graphic"));
+    assert_eq!(tables.gold[1].graphic, 135);
+}

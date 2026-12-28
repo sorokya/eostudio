@@ -1,0 +1,876 @@
+use super::harness::*;
+use crate::msg::ClientDrawingMsg;
+use eostudio_core::client_tables::{
+    ClientConstant, ClientGroup, ClientTables, FieldValue, PlaceId,
+};
+use eostudio_core::gfx_lib;
+use eostudio_core::project::Project;
+
+fn find_target_for_table(
+    project: &Project,
+    table: &str,
+    gfx_file: Option<&str>,
+) -> Option<(Key, String)> {
+    let ids: Option<Vec<u32>> = gfx_file.map(|file| {
+        gfx_lib::group_entries(file, &project.gfx_ids(file))
+            .into_iter()
+            .map(|entry| entry.id)
+            .collect()
+    });
+    project.tables.get(table)?.iter().find_map(|(key, _)| {
+        let target = crate::client_drawing::target_for_record(project, table, key)?;
+        if let Some(ids) = &ids {
+            let id = target.key.parse::<u32>().ok()?;
+            if !ids.contains(&id) {
+                return None;
+            }
+        }
+        Some((key.clone(), target.key))
+    })
+}
+
+fn open_gfx_document(h: &mut Harness<App>, file: &str, entry_id: u32) -> DocKey {
+    let doc = DocKey::Gfx(file.to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    let row = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.gfx.as_ref())
+        .and_then(|gfx| {
+            gfx.visible
+                .iter()
+                .position(|&entry| gfx.entries[entry].id == entry_id)
+        });
+    if let Some(row) = row {
+        h.send(Msg::Gfx(GfxMsg::DocSelect {
+            doc: doc.clone(),
+            row,
+        }));
+        let _ = h.render();
+        let _ = h.render();
+    }
+    doc
+}
+
+fn doc_undo_len(h: &Harness<App>, doc: &DocKey) -> usize {
+    h.app()
+        .documents
+        .iter()
+        .find(|document| &document.key == doc)
+        .map(|document| document.undo.len())
+        .unwrap_or(0)
+}
+
+fn default_value(tables: &ClientTables, group: ClientGroup, key: &str, field: &str) -> FieldValue {
+    ClientTables::for_preset(&tables.preset)
+        .expect("preset")
+        .field_value(group, key, field)
+        .expect("default field")
+}
+
+#[test]
+fn client_drawing_graphics_panels_edit_mark_coalesce_reset_undo_and_preview() {
+    let Some((mut h, _temp, _hooks, project)) =
+        open_review_project("r7-client-drawing-gfx", 1024, 768)
+    else {
+        eprintln!("skipping client_drawing_graphics_panels: test data is missing");
+        return;
+    };
+    if !project.graphics.files.contains_key("gfx021")
+        || !project.graphics.files.contains_key("gfx024")
+    {
+        eprintln!("skipping client_drawing_graphics_panels: graphics test data is missing");
+        return;
+    }
+    let Some((npc_key, npc_graphic)) = find_target_for_table(&project, "npcs", Some("gfx021"))
+    else {
+        eprintln!("skipping client_drawing_graphics_panels: no NPC graphic");
+        return;
+    };
+    let _ = npc_key;
+    let npc_id = npc_graphic.parse::<u32>().expect("npc graphic id");
+    let doc = open_gfx_document(&mut h, "gfx021", npc_id);
+
+    let (group, hint, reset_all, label0, spin0, reset0, reset1, preview) = {
+        let gfx = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.gfx.as_ref())
+            .expect("graphics document");
+        let panel = gfx
+            .client_drawing
+            .as_ref()
+            .expect("NPC client drawing panel");
+        assert_eq!(panel.rows.len(), 7);
+        (
+            panel.group,
+            panel.hint,
+            panel.reset_all,
+            panel.rows[0].label,
+            panel.rows[0].spin,
+            panel.rows[0].reset,
+            panel.rows[1].reset,
+            gfx.preview,
+        )
+    };
+    assert!(h.ui()[group].is_visible(), "client drawing panel visible");
+    let hint_text = h.ui()[hint].caption().to_owned();
+    assert!(
+        hint_text.starts_with("Used by ") && hint_text.contains("NPC"),
+        "hint: {hint_text}"
+    );
+    assert_eq!(h.ui()[label0].caption(), "X (right)");
+    let old_x = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .client_tables
+        .npc
+        .iter()
+        .find(|row| row.id == npc_id as u16)
+        .expect("npc table row")
+        .x;
+    assert_eq!(h.ui()[spin0].get_value(), old_x);
+    let default_x = default_value(
+        &h.app().open.as_ref().unwrap().project.client_tables,
+        ClientGroup::Npc,
+        &npc_graphic,
+        "x",
+    )
+    .as_i64()
+    .unwrap() as i32;
+
+    // Editing a value updates the table, marks the label and preview, and
+    // starts one undo step.
+    let scene_before = h.ui()[preview].renderer().scene().clone();
+    let edited_x = old_x + 17;
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::SetField {
+        doc: doc.clone(),
+        row: 0,
+        value: FieldValue::Int(i64::from(edited_x)),
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    assert_eq!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .client_tables
+            .npc
+            .iter()
+            .find(|row| row.id == npc_id as u16)
+            .unwrap()
+            .x,
+        edited_x
+    );
+    assert!(h.ui()[label0].caption().ends_with('*'), "changed marker");
+    assert_eq!(h.ui()[spin0].get_value(), edited_x);
+    assert_eq!(doc_undo_len(&h, &doc), 1);
+    let scene_after = h.ui()[preview].renderer().scene().clone();
+    assert_ne!(
+        scene_before, scene_after,
+        "editing the NPC offset rebuilds the live graphics preview"
+    );
+
+    // A second step on the same value coalesces into the same undo entry.
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::SetField {
+        doc: doc.clone(),
+        row: 0,
+        value: FieldValue::Int(i64::from(edited_x - 1)),
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    assert_eq!(doc_undo_len(&h, &doc), 1, "held spinner coalesces");
+
+    // A different value starts a new undo step.
+    let old_y = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .client_tables
+        .npc
+        .iter()
+        .find(|row| row.id == npc_id as u16)
+        .unwrap()
+        .y;
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::SetField {
+        doc: doc.clone(),
+        row: 1,
+        value: FieldValue::Int(i64::from(old_y + 4)),
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    assert_eq!(doc_undo_len(&h, &doc), 2);
+    assert!(h.ui()[reset1].is_enabled());
+
+    // Undo reverts only the last value; redo brings it back.
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    let _ = h.render();
+    let y_now = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .client_tables
+        .npc
+        .iter()
+        .find(|row| row.id == npc_id as u16)
+        .unwrap()
+        .y;
+    assert_eq!(y_now, old_y);
+    assert!(!h.ui()[label0].caption().starts_with("Y"));
+    h.send(Msg::Menu(MenuMsg::Redo));
+    let _ = h.render();
+    let _ = h.render();
+    assert_eq!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .client_tables
+            .npc
+            .iter()
+            .find(|row| row.id == npc_id as u16)
+            .unwrap()
+            .y,
+        old_y + 4
+    );
+
+    // Reset one value and Reset All; each is one undo step.
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::ResetField {
+        doc: doc.clone(),
+        row: 0,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    assert_eq!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .client_tables
+            .npc
+            .iter()
+            .find(|row| row.id == npc_id as u16)
+            .unwrap()
+            .x,
+        default_x
+    );
+    assert_eq!(h.ui()[label0].caption(), "X (right)");
+    assert_eq!(h.ui()[spin0].get_value(), default_x);
+    assert!(!h.ui()[reset0].is_enabled());
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::ResetAll {
+        doc: doc.clone(),
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    assert_eq!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .client_tables
+            .npc
+            .iter()
+            .find(|row| row.id == npc_id as u16)
+            .unwrap()
+            .y,
+        old_y
+    );
+    assert!(!h.ui()[reset0].is_enabled());
+    let _ = reset_all;
+
+    // Effect document: per-frame grid edits and marks changed cells.
+    let effect_id = gfx_lib::group_entries("gfx024", &project.gfx_ids("gfx024"))
+        .first()
+        .map(|entry| entry.id)
+        .or_else(|| {
+            find_target_for_table(&project, "spells", Some("gfx024"))
+                .and_then(|(_, key)| key.parse().ok())
+        })
+        .unwrap_or(1);
+    let effect_doc = open_gfx_document(&mut h, "gfx024", effect_id);
+    let (grid, effect_group, effect_rows) = {
+        let gfx = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == effect_doc)
+            .and_then(|document| document.gfx.as_ref())
+            .expect("effect graphics document");
+        let panel = gfx
+            .client_drawing
+            .as_ref()
+            .expect("effect client drawing panel");
+        (
+            panel.grid.expect("effect frame grid"),
+            panel.group,
+            panel.rows.len(),
+        )
+    };
+    assert_eq!(effect_rows, 6);
+    assert!(h.ui()[effect_group].is_visible());
+    assert!(h.ui()[grid].is_visible());
+    let original = h.ui()[grid]
+        .cell(0, 1)
+        .trim()
+        .trim_end_matches('*')
+        .trim()
+        .to_owned();
+    let new_x = original.parse::<i64>().unwrap_or(0) + 9;
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::SetGridField {
+        doc: effect_doc.clone(),
+        row: 0,
+        col: 1,
+        value: new_x,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    assert_eq!(h.ui()[grid].cell(0, 1), format!("{new_x} *"));
+    let changed = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .client_tables
+        .effects
+        .iter()
+        .find(|entry| entry.id == effect_id as u16)
+        .expect("effect row");
+    assert_eq!(changed.character_offsets[0].x as i64, new_x);
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::ResetAll {
+        doc: effect_doc.clone(),
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    assert!(!h.ui()[grid].cell(0, 1).ends_with('*'));
+    assert_eq!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .client_tables
+            .effects
+            .iter()
+            .find(|entry| entry.id == effect_id as u16)
+            .unwrap()
+            .character_offsets[0]
+            .x as i64,
+        default_value(
+            &h.app().open.as_ref().unwrap().project.client_tables,
+            ClientGroup::Effect,
+            &effect_id.to_string(),
+            "character_0_x"
+        )
+        .as_i64()
+        .unwrap()
+    );
+}
+
+#[test]
+fn client_drawing_record_previews_npc_item_and_spell() {
+    let Some((mut h, _temp, _hooks, project)) =
+        open_review_project("r7-client-drawing-records", 1024, 768)
+    else {
+        eprintln!("skipping client_drawing_record_previews: test data is missing");
+        return;
+    };
+    // NPC record preview.
+    if let Some((npc_key, graphic)) = find_target_for_table(&project, "npcs", Some("gfx021")) {
+        let doc = DocKey::Record {
+            table: "npcs".to_owned(),
+            key: npc_key,
+        };
+        h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        let _ = h.render();
+        let _ = h.render();
+        let (group, hint, label0, spin0) = {
+            let editor = w2_editor(&h, &doc);
+            let preview = editor.preview.as_ref().expect("npc preview");
+            let RecordPreview::Npc(npc) = preview else {
+                panic!("npc preview kind");
+            };
+            let panel = &npc.client_drawing.panel;
+            assert!(h.ui()[panel.group].is_visible());
+            (
+                panel.group,
+                panel.hint,
+                panel.rows[0].label,
+                panel.rows[0].spin,
+            )
+        };
+        let hint_text = h.ui()[hint].caption().to_owned();
+        assert!(
+            hint_text.starts_with("Used by ") && hint_text.contains("NPC"),
+            "npc record hint: {hint_text}"
+        );
+        let graph_id = graphic.parse::<u16>().unwrap();
+        let old_x = h
+            .app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .client_tables
+            .npc
+            .iter()
+            .find(|row| row.id == graph_id)
+            .unwrap()
+            .x;
+        h.send(Msg::ClientDrawing(ClientDrawingMsg::SetField {
+            doc: doc.clone(),
+            row: 0,
+            value: FieldValue::Int(i64::from(old_x + 6)),
+        }));
+        let _ = h.render();
+        let _ = h.render();
+        assert_eq!(h.ui()[spin0].get_value(), old_x + 6);
+        assert!(h.ui()[label0].caption().ends_with('*'));
+        assert!(h.ui()[group].is_visible());
+        h.send(Msg::Menu(MenuMsg::Undo));
+        let _ = h.render();
+        let _ = h.render();
+        assert_eq!(
+            h.app()
+                .open
+                .as_ref()
+                .unwrap()
+                .project
+                .client_tables
+                .npc
+                .iter()
+                .find(|row| row.id == graph_id)
+                .unwrap()
+                .x,
+            old_x
+        );
+        assert_eq!(h.ui()[label0].caption(), "X (right)");
+    }
+
+    // Spell record preview: fields edit the effect entry.
+    if let Some((spell_key, graphic)) = find_target_for_table(&project, "spells", Some("gfx024")) {
+        let doc = DocKey::Record {
+            table: "spells".to_owned(),
+            key: spell_key,
+        };
+        h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        let _ = h.render();
+        let _ = h.render();
+        let (hint, frame_spin) = {
+            let editor = w2_editor(&h, &doc);
+            let preview = editor.preview.as_ref().expect("spell preview");
+            let RecordPreview::Spell(spell) = preview else {
+                panic!("spell preview kind");
+            };
+            let panel = &spell.client_drawing.panel;
+            assert!(h.ui()[panel.group].is_visible());
+            (panel.hint, panel.rows[3].spin)
+        };
+        let hint_text = h.ui()[hint].caption().to_owned();
+        assert!(
+            hint_text.starts_with("Used by ") && hint_text.ends_with("spells"),
+            "spell record hint: {hint_text}"
+        );
+        let effect_id = graphic.parse::<u16>().unwrap();
+        let old_frames = h.ui()[frame_spin].get_value();
+        h.send(Msg::ClientDrawing(ClientDrawingMsg::SetField {
+            doc: doc.clone(),
+            row: 3,
+            value: FieldValue::Int(i64::from(old_frames + 1)),
+        }));
+        let _ = h.render();
+        let _ = h.render();
+        assert_eq!(
+            h.app()
+                .open
+                .as_ref()
+                .unwrap()
+                .project
+                .client_tables
+                .effects
+                .iter()
+                .find(|entry| entry.id == effect_id)
+                .unwrap()
+                .frames,
+            (old_frames + 1) as u32
+        );
+        h.send(Msg::Menu(MenuMsg::Undo));
+        let _ = h.render();
+        let _ = h.render();
+        assert_eq!(
+            h.app()
+                .open
+                .as_ref()
+                .unwrap()
+                .project
+                .client_tables
+                .effects
+                .iter()
+                .find(|entry| entry.id == effect_id)
+                .unwrap()
+                .frames,
+            old_frames as u32
+        );
+    }
+
+    // Item record preview for an equipment doll graphic.
+    if let Some((item_key, _)) = find_target_for_table(&project, "items", None) {
+        let doc = DocKey::Record {
+            table: "items".to_owned(),
+            key: item_key,
+        };
+        h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        let _ = h.render();
+        let _ = h.render();
+        let editor = w2_editor(&h, &doc);
+        if let Some(RecordPreview::Item(item)) = editor.preview.as_ref() {
+            let panel = &item.client_drawing.panel;
+            assert!(h.ui()[panel.group].is_visible());
+            let hint_text = h.ui()[panel.hint].caption().to_owned();
+            assert!(
+                hint_text.starts_with("Used by ") && hint_text.contains("item"),
+                "item record hint: {hint_text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn client_drawing_document_tabs_edit_undo_resize_and_tree_key() {
+    let Some((mut h, _temp, _hooks, project)) =
+        open_review_project("r7-client-drawing-doc", 1024, 768)
+    else {
+        eprintln!("skipping client_drawing_document: test data is missing");
+        return;
+    };
+    let doc = DocKey::ClientDrawing;
+    assert_eq!(
+        crate::documents::encode_document_key(&doc),
+        "client-drawing"
+    );
+    assert_eq!(
+        crate::documents::decode_document_key("client-drawing"),
+        Some(DocKey::ClientDrawing)
+    );
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    assert_eq!(
+        document_title(
+            h.app().open.as_ref().map(|open| open.project.as_ref()),
+            &doc
+        ),
+        "Client Drawing"
+    );
+    let (pages, lists, tab_counts) = {
+        let drawing = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.client_drawing.as_ref())
+            .expect("client drawing document");
+        let rows = drawing.rows.borrow();
+        (
+            drawing.pages,
+            drawing.lists,
+            [rows[0].len(), rows[1].len(), rows[2].len()],
+        )
+    };
+    assert_eq!(tab_counts, [60, 39, 5]);
+    let _ = pages;
+    assert_eq!(h.ui()[lists[0]].len(), 60);
+    assert_eq!(h.ui()[lists[1]].len(), 39);
+    assert_eq!(h.ui()[lists[2]].len(), 5);
+
+    // Character Poses first row: edit and undo one step.
+    let pose_before = project.client_tables.poses[0].offsets.hair.x;
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::SetField {
+        doc: doc.clone(),
+        row: 0,
+        value: FieldValue::Int(i64::from(pose_before + 12)),
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    assert_eq!(
+        h.app().open.as_ref().unwrap().project.client_tables.poses[0]
+            .offsets
+            .hair
+            .x,
+        pose_before + 12
+    );
+    let (label0, spin0) = {
+        let drawing = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.client_drawing.as_ref())
+            .unwrap();
+        (
+            drawing.panels[0].rows[0].label,
+            drawing.panels[0].rows[0].spin,
+        )
+    };
+    assert!(h.ui()[label0].caption().ends_with('*'));
+    assert_eq!(h.ui()[spin0].get_value(), pose_before + 12);
+    assert_eq!(doc_undo_len(&h, &doc), 1);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    let _ = h.render();
+    assert_eq!(
+        h.app().open.as_ref().unwrap().project.client_tables.poses[0]
+            .offsets
+            .hair
+            .x,
+        pose_before
+    );
+    assert_eq!(h.ui()[label0].caption(), "Hair X");
+
+    // Labels tab: select NPC Name Tag and edit its X (marker + preview).
+    let (place_row, constant_row) = {
+        let drawing = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.client_drawing.as_ref())
+            .unwrap();
+        let rows = drawing.rows.borrow();
+        let place_row = rows[1]
+            .iter()
+            .position(|row| row.group == ClientGroup::Place && row.key == PlaceId::NpcName.key())
+            .expect("npc name row");
+        let constant_row = rows[1]
+            .iter()
+            .position(|row| {
+                row.group == ClientGroup::Constant
+                    && row.key == ClientConstant::DamageDigitStep.key()
+            })
+            .expect("damage digit step row");
+        (place_row, constant_row)
+    };
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::Tab {
+        doc: doc.clone(),
+        tab: 1,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::SelectRow {
+        doc: doc.clone(),
+        tab: 1,
+        row: place_row,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    let old_place_x = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .client_tables
+        .place(PlaceId::NpcName)
+        .x;
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::SetField {
+        doc: doc.clone(),
+        row: 0,
+        value: FieldValue::Int(i64::from(old_place_x + 8)),
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    assert_eq!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .client_tables
+            .place(PlaceId::NpcName)
+            .x,
+        old_place_x + 8
+    );
+    let label_place = {
+        let drawing = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.client_drawing.as_ref())
+            .unwrap();
+        drawing.panels[1].rows[0].label
+    };
+    assert!(h.ui()[label_place].caption().ends_with('*'));
+    // Constants live in the same tab and edit through the same panel.
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::SelectRow {
+        doc: doc.clone(),
+        tab: 1,
+        row: constant_row,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    let old_step = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .client_tables
+        .constant(ClientConstant::DamageDigitStep);
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::SetField {
+        doc: doc.clone(),
+        row: 0,
+        value: FieldValue::Int(old_step + 2),
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    assert_eq!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .client_tables
+            .constant(ClientConstant::DamageDigitStep),
+        old_step + 2
+    );
+
+    // Gold tab: edit the second pile's picture.
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::Tab {
+        doc: doc.clone(),
+        tab: 2,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::SelectRow {
+        doc: doc.clone(),
+        tab: 2,
+        row: 1,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::SetField {
+        doc: doc.clone(),
+        row: 1,
+        value: FieldValue::Int(142),
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    assert_eq!(
+        h.app().open.as_ref().unwrap().project.client_tables.gold[1].graphic,
+        142
+    );
+    let gold_label = {
+        let drawing = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.client_drawing.as_ref())
+            .unwrap();
+        drawing.panels[2].rows[1].label
+    };
+    assert!(h.ui()[gold_label].caption().ends_with('*'));
+
+    // Resizing reflows the document and keeps the panel inside the page.
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::Resize {
+        doc: doc.clone(),
+        width: 1600,
+        height: 900,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    let drawing = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.client_drawing.as_ref())
+        .unwrap();
+    let width = drawing.width.get();
+    assert_eq!(width, 1600, "document received resize width");
+    let pages_rect = h.widget_rect(drawing.pages).expect("pages visible");
+    let panel_rect = h
+        .widget_rect(drawing.panels[2].group)
+        .expect("gold panel visible");
+    assert!(
+        panel_rect.x >= pages_rect.x && panel_rect.right() <= pages_rect.right(),
+        "panel fits inside tabs: {panel_rect:?} vs {pages_rect:?}"
+    );
+}
+
+#[test]
+fn r7_client_drawing_screenshots_both_sizes() {
+    for (width, height, size) in [(1024, 768, "1024"), (1920, 1080, "1920")] {
+        let Some((mut h, _temp, _hooks, project)) =
+            open_review_project(&format!("r7-client-drawing-shots-{size}"), width, height)
+        else {
+            eprintln!("skipping r7_client_drawing_screenshots: test data is missing");
+            return;
+        };
+        if !project.graphics.files.contains_key("gfx021")
+            || !project.graphics.files.contains_key("gfx024")
+        {
+            eprintln!("skipping r7_client_drawing_screenshots: graphics missing");
+            return;
+        }
+        let (_, npc_graphic) =
+            find_target_for_table(&project, "npcs", Some("gfx021")).expect("npc target");
+        let npc_id = npc_graphic.parse::<u32>().expect("npc id");
+        let npc_doc = open_gfx_document(&mut h, "gfx021", npc_id);
+        save_app_screenshot(&mut h, &format!("r7-npc-panel-{size}.png"));
+
+        // Change one value so the screenshot shows the changed mark.
+        let old_x = h
+            .app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .client_tables
+            .npc
+            .iter()
+            .find(|row| row.id == npc_id as u16)
+            .unwrap()
+            .x;
+        h.send(Msg::ClientDrawing(ClientDrawingMsg::SetField {
+            doc: npc_doc,
+            row: 0,
+            value: FieldValue::Int(i64::from(old_x + 7)),
+        }));
+        let _ = h.render();
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r7-changed-value-{size}.png"));
+
+        let effect_id = gfx_lib::group_entries("gfx024", &project.gfx_ids("gfx024"))
+            .first()
+            .map(|entry| entry.id)
+            .unwrap_or(1);
+        let _effect_doc = open_gfx_document(&mut h, "gfx024", effect_id);
+        save_app_screenshot(&mut h, &format!("r7-effect-grid-{size}.png"));
+
+        h.send(Msg::Document(DocumentMsg::Open(DocKey::ClientDrawing)));
+        let _ = h.render();
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r7-client-drawing-{size}.png"));
+    }
+}

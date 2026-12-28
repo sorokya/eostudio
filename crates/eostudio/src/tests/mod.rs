@@ -3,6 +3,7 @@ mod broken_files;
 mod build_ui;
 mod bulk_edit;
 mod client_data;
+mod client_drawing;
 mod compare;
 mod coord_picker;
 mod dialogs;
