@@ -3034,6 +3034,10 @@ fn r3_quest_references_are_live_in_text() {
         format!("Open '{item_name}'"),
         "Change…".to_owned(),
         "Find References".to_owned(),
+        format!("Show '{item_name}' in Project Tree"),
+        "Insert Reference…".to_owned(),
+        "Undo".to_owned(),
+        "Redo".to_owned(),
         "Cut".to_owned(),
         "Copy".to_owned(),
         "Paste".to_owned(),
@@ -5255,10 +5259,16 @@ state finish\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n",
             "state menu has {expected}: {captions:?}"
         );
     }
-    for forbidden in ["Find All Uses", "Show in Project Tree", "Insert Reference"] {
+    assert!(
+        !captions
+            .iter()
+            .any(|caption| caption.contains("Find All Uses")),
+        "state menu has no old Find All Uses: {captions:?}"
+    );
+    for expected in ["Insert Reference…", "Undo", "Redo"] {
         assert!(
-            !captions.iter().any(|caption| caption.contains(forbidden)),
-            "state menu has no unrelated {forbidden}: {captions:?}"
+            captions.iter().any(|caption| caption == expected),
+            "state menu has restored {expected}: {captions:?}"
         );
     }
     let mut access = BTreeSet::new();
@@ -5409,20 +5419,25 @@ state finish\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n",
         .map(|(caption, _)| caption.replace('&', ""))
         .collect();
     assert_eq!(
-        &chip_captions[..3],
+        &chip_captions[..4],
         &[
             format!("Open '{item_name}'"),
             "Change\u{2026}".to_owned(),
             "Find References".to_owned(),
+            format!("Show '{item_name}' in Project Tree"),
         ],
         "reference menu starts with the reference commands: {chip_captions:?}"
     );
-    for forbidden in ["Find All Uses", "Show in Project Tree", "Insert Reference"] {
+    assert!(
+        !chip_captions
+            .iter()
+            .any(|caption| caption.contains("Find All Uses")),
+        "reference menu has no old Find All Uses: {chip_captions:?}"
+    );
+    for expected in ["Insert Reference…", "Undo", "Redo"] {
         assert!(
-            !chip_captions
-                .iter()
-                .any(|caption| caption.contains(forbidden)),
-            "reference menu has no unrelated {forbidden}: {chip_captions:?}"
+            chip_captions.iter().any(|caption| caption == expected),
+            "reference menu has restored {expected}: {chip_captions:?}"
         );
     }
     let chip_shortcut = |caption: &str| {
@@ -5586,6 +5601,231 @@ state finish\n{{\n\tdesc \"All done\"\n\taction End()\n}}\n",
     save_app_screenshot(&mut h, "r7-quest-reference-menu-1024.png");
     h.press_key(InputKey::Escape, Modifiers::NONE);
     let _ = h.render();
+}
+
+#[test]
+fn r7_restored_quest_menu_commands() {
+    let Some((mut h, _temp, _hooks, _project, (source, key, item_key, item_name))) =
+        load_fixture_sized("r7-restored-menu", 1024, 768, |project| {
+            let item = first_key(project, "items");
+            let source = format!(
+                "main\n{{\n\tquestname \"Restored\"\n\tversion 2\n}}\n\n\
+state begin\n{{\n\tdesc \"Start\"\n\taction GiveItem(@item:{}, 1)\n\trule InputNpc(1) goto finish\n\taction End()\n}}\n\n\
+state finish\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n",
+                item.as_str()
+            );
+            let key = Key::new("r7_restored").expect("valid quest key");
+            project.insert_quest(
+                key.clone(),
+                QuestSource {
+                    dialect: QuestDialect::EoPlus,
+                    text: source.clone(),
+                },
+            );
+            let item_name = crate::display::record_name(project, "items", &item);
+            (source, key, item, item_name)
+        })
+    else {
+        eprintln!("skipping r7_restored_quest_menu_commands: test data is missing");
+        return;
+    };
+    let doc = open_quest(&mut h, &key);
+    let memo = quest_memo(&h, &doc);
+    wait_for_thumbs(&mut h);
+    let _ = h.render();
+    let _ = h.render();
+    h.focus_widget(memo);
+    h.ui()[memo].set_caret(0);
+    h.ui().set_clipboard_text("");
+    let _ = h.render();
+
+    let token = format!("@item:{}", item_key.as_str());
+    let chip_point = chip_center(&mut h, memo, &source, &token);
+    h.right_click(chip_point);
+    let _ = h.render();
+    let raw = h.menu_items_with_shortcuts();
+    let captions: Vec<String> = raw
+        .iter()
+        .map(|(caption, _)| caption.replace('&', ""))
+        .collect();
+    assert_eq!(
+        &captions[..4],
+        &[
+            format!("Open '{item_name}'"),
+            "Change\u{2026}".to_owned(),
+            "Find References".to_owned(),
+            format!("Show '{item_name}' in Project Tree"),
+        ],
+        "reference menu starts with the reference commands: {captions:?}"
+    );
+    let position = |needle: &str| {
+        captions
+            .iter()
+            .position(|caption| caption == needle)
+            .unwrap_or_else(|| panic!("menu item {needle:?} in {captions:?}"))
+    };
+    let insert = position("Insert Reference\u{2026}");
+    let undo = position("Undo");
+    let redo = position("Redo");
+    let cut = position("Cut");
+    assert!(
+        insert < undo && undo < cut && redo < cut,
+        "Insert Reference, Undo and Redo come before Cut: {captions:?}"
+    );
+    for expected in ["Copy", "Paste", "Delete", "Select All"] {
+        let _ = position(expected);
+    }
+    assert!(
+        !captions
+            .iter()
+            .any(|caption| caption.contains("Find All Uses")),
+        "old Find All Uses is gone: {captions:?}"
+    );
+    let enabled = |h: &Harness<App>, caption: &str| {
+        h.menu_items()
+            .into_iter()
+            .find(|(text, _)| text.replace('&', "") == caption)
+            .map(|(_, enabled)| enabled)
+            .unwrap_or_else(|| panic!("menu item {caption}"))
+    };
+    assert!(enabled(&h, "Insert Reference\u{2026}"));
+    assert!(!enabled(&h, "Undo"), "no edit yet grays Undo");
+    assert!(!enabled(&h, "Redo"), "no undo yet grays Redo");
+    let shortcuts: Vec<(String, Option<String>)> = raw
+        .iter()
+        .map(|(caption, shortcut)| (caption.replace('&', ""), shortcut.clone()))
+        .collect();
+    let shortcut = |caption: &str| {
+        shortcuts
+            .iter()
+            .find(|(text, _)| text == caption)
+            .and_then(|(_, shortcut)| shortcut.clone())
+    };
+    assert_eq!(
+        shortcut("Insert Reference\u{2026}").as_deref(),
+        Some(
+            bevel::Shortcut::new(
+                InputKey::Char('i'),
+                Modifiers {
+                    ctrl: true,
+                    shift: true,
+                    ..Modifiers::NONE
+                }
+            )
+            .to_string()
+            .as_str()
+        )
+    );
+    assert_eq!(
+        shortcut("Undo").as_deref(),
+        Some(bevel::Shortcut::command('z').to_string().as_str())
+    );
+    assert_eq!(
+        shortcut("Redo").as_deref(),
+        Some(
+            bevel::Shortcut::new(InputKey::Char('y'), Modifiers::CTRL)
+                .to_string()
+                .as_str()
+        )
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+
+    // Read-only grays Insert Reference.
+    h.ui()[memo].set_read_only(true);
+    h.right_click(chip_point);
+    let _ = h.render();
+    assert!(
+        !enabled(&h, "Insert Reference\u{2026}"),
+        "read-only quest text grays Insert Reference"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+    h.ui()[memo].set_read_only(false);
+
+    // State menu has the restored Insert Reference, Undo and Redo too.
+    let state_point = text_point_at(&mut h, memo, &source, "finish");
+    h.right_click(state_point);
+    let _ = h.render();
+    let state_captions: Vec<String> = h
+        .menu_items()
+        .into_iter()
+        .map(|(caption, _)| caption.replace('&', ""))
+        .collect();
+    let state_pos = |needle: &str| {
+        state_captions
+            .iter()
+            .position(|caption| caption == needle)
+            .unwrap_or_else(|| panic!("state menu item {needle:?} in {state_captions:?}"))
+    };
+    assert!(state_pos("Insert Reference\u{2026}") < state_pos("Undo"));
+    assert!(state_pos("Undo") < state_pos("Cut"));
+    assert!(state_pos("Redo") < state_pos("Cut"));
+    assert!(
+        !state_captions
+            .iter()
+            .any(|caption| caption.contains("in Project Tree")),
+        "state menu has no record tree command: {state_captions:?}"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+
+    // Show in Project Tree selects the referenced record and focuses the tree.
+    h.right_click(chip_point);
+    let _ = h.render();
+    choose_open_menu_item(&mut h, &format!("Show '{item_name}' in Project Tree"));
+    let tree = h.app().project_tree;
+    let node = h.ui()[tree]
+        .find(&format!("record:items:{}", item_key.as_str()))
+        .expect("item tree node");
+    assert!(
+        h.ui()[tree].selected_nodes().contains(&node),
+        "Show in Project Tree selects the referenced record"
+    );
+    assert!(
+        h.widget_rect(h.app().project_panel).is_some(),
+        "Show in Project Tree shows the Project panel"
+    );
+    let _ = h.render();
+
+    // Insert Reference opens the reference picker at the caret.
+    h.right_click(chip_point);
+    let _ = h.render();
+    choose_open_menu_item(&mut h, "Insert Reference\u{2026}");
+    assert!(
+        h.app().quest_pick_session.is_some(),
+        "Insert Reference opens the picker"
+    );
+    h.send(Msg::Quest(QuestMsg::PickCancelled));
+    let _ = h.render();
+
+    // Undo and Redo in the menu use the quest document stack.
+    h.focus_widget(memo);
+    let end_char = h.ui()[memo].text().chars().count();
+    h.ui()[memo].set_caret(end_char);
+    h.type_text("x");
+    let _ = h.render();
+    let edited = quest_current(&h, &doc);
+    assert!(edited.ends_with('x'));
+    h.right_click(chip_point);
+    let _ = h.render();
+    assert!(enabled(&h, "Undo"), "an edit enables Undo");
+    assert!(!enabled(&h, "Redo"), "no undo yet grays Redo");
+    choose_open_menu_item(&mut h, "Undo");
+    assert_eq!(
+        quest_current(&h, &doc),
+        source,
+        "menu Undo reverts the edit"
+    );
+    h.right_click(chip_point);
+    let _ = h.render();
+    assert!(!enabled(&h, "Undo"), "nothing left to undo");
+    assert!(enabled(&h, "Redo"), "undo enables Redo");
+    choose_open_menu_item(&mut h, "Redo");
+    assert_eq!(quest_current(&h, &doc), edited, "menu Redo reapplies it");
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(quest_current(&h, &doc), source);
 }
 
 #[test]

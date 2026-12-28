@@ -162,6 +162,8 @@ pub struct QuestDoc {
     pub chip_meta: Arc<Mutex<Vec<highlight::ChipRef>>>,
     /// The latest analysis, shared with the memo's link lookup and context menu.
     pub analysis_meta: Arc<Mutex<Arc<Analysis>>>,
+    /// Whether the quest undo/redo stacks have entries, shared with the context menu.
+    pub history_meta: Arc<Mutex<(bool, bool)>>,
     /// Read-only state-flow graph tab state (M8 D).
     pub active_tab: usize,
     pub graph_canvas: Handle<Canvas<Msg>>,
@@ -350,6 +352,9 @@ fn refresh_presentation(ui: &mut Ui<Msg>, doc: &mut QuestDoc) {
     *doc.analysis_meta
         .lock()
         .unwrap_or_else(|error| error.into_inner()) = Arc::new(doc.analysis.clone());
+    *doc.history_meta
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = (!doc.undo.is_empty(), !doc.redo.is_empty());
     doc.issues = issues;
     doc.chip_refs = chip_refs;
     *doc.issue_meta
@@ -847,6 +852,8 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         diagnostics: Vec::new(),
     })));
     let link_meta = analysis_meta.clone();
+    let history_meta: Arc<Mutex<(bool, bool)>> = Arc::new(Mutex::new((false, false)));
+    let menu_history = history_meta.clone();
     let title = document_title(Some(&project), key);
     let id = key.panel_id();
     let doc_key = key.clone();
@@ -933,7 +940,14 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         })
         .context_menu_edit_commands(false)
         .context_menu_items(move |info, _point| {
-            context_menu_items_for(&menu_doc, info, &menu_chips, &menu_issues, &menu_analysis)
+            context_menu_items_for(
+                &menu_doc,
+                info,
+                &menu_chips,
+                &menu_issues,
+                &menu_analysis,
+                &menu_history,
+            )
         })
         .on_completion({
             let doc = doc_key.clone();
@@ -1314,6 +1328,7 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         chip_refs: Vec::new(),
         chip_meta,
         analysis_meta,
+        history_meta,
         active_tab: 0,
         graph_canvas,
         graph_hbar,
@@ -1406,19 +1421,6 @@ fn restore_snapshot(ui: &mut Ui<Msg>, quest: &mut QuestDoc, snapshot: &QuestSnap
     quest.last_edit = None;
 }
 
-fn menu_access_letter(caption: &str) -> Option<char> {
-    let mut chars = caption.chars();
-    while let Some(ch) = chars.next() {
-        if ch == '&' {
-            let next = chars.next()?;
-            if next != '&' {
-                return Some(next.to_ascii_lowercase());
-            }
-        }
-    }
-    None
-}
-
 fn unique_access_caption(text: &str, used: &mut BTreeSet<char>) -> String {
     let escaped = text.replace('&', "&&");
     for (index, ch) in escaped.char_indices() {
@@ -1444,33 +1446,15 @@ fn context_menu_items_for(
     chips: &Arc<Mutex<Vec<highlight::ChipRef>>>,
     issues: &Arc<Mutex<Vec<issues::QuestIssue>>>,
     analysis: &Arc<Mutex<Arc<Analysis>>>,
+    history: &Arc<Mutex<(bool, bool)>>,
 ) -> Vec<bevel::MenuItem<Msg>> {
+    use crate::shell::commands::CommandId;
     use bevel::MenuItem;
-    let edit_commands = [
-        (
-            crate::shell::commands::CommandId::Cut,
-            info.has_selection && !info.read_only,
-        ),
-        (crate::shell::commands::CommandId::Copy, info.has_selection),
-        (
-            crate::shell::commands::CommandId::Paste,
-            info.clipboard_has_text && !info.read_only,
-        ),
-        (
-            crate::shell::commands::CommandId::Delete,
-            info.has_selection && !info.read_only,
-        ),
-        (
-            crate::shell::commands::CommandId::SelectAll,
-            !info.empty && !info.all_selected,
-        ),
-    ];
-    let mut used = BTreeSet::new();
-    for (id, _) in &edit_commands {
-        if let Some(letter) = menu_access_letter(&crate::shell::commands::spec_for(*id).caption) {
-            used.insert(letter);
-        }
-    }
+    // Reserve the standard command letters before naming the context commands so every
+    // item in the popped-up menu has a unique access key.
+    let mut used: BTreeSet<char> = ['u', 'r', 't', 'c', 'p', 'd', 'a', 'i']
+        .into_iter()
+        .collect();
     let mut items: Vec<MenuItem<Msg>> = Vec::new();
     if let Some(index) = info.chip
         && let Some(chip) = chips
@@ -1479,37 +1463,50 @@ fn context_menu_items_for(
             .get(index)
             .cloned()
     {
-        let name = chip.display.replace('&', "&&");
-        let open = MenuItem::new(format!("&Open '{name}'"))
-            .shortcut(bevel::Shortcut::key(bevel::Key::F(12)))
-            .on_click(Msg::Quest(QuestMsg::OpenReference {
+        let name = chip.display.clone();
+        items.push(
+            MenuItem::new(unique_access_caption(&format!("Open '{name}'"), &mut used))
+                .shortcut(bevel::Shortcut::key(bevel::Key::F(12)))
+                .on_click(Msg::Quest(QuestMsg::OpenReference {
+                    doc: doc.clone(),
+                    kind: chip.kind,
+                    key: chip.key.clone(),
+                })),
+        );
+        items.push(
+            MenuItem::new(unique_access_caption("Change\u{2026}", &mut used))
+                .shortcut(bevel::Shortcut::new(
+                    bevel::Key::Enter,
+                    bevel::Modifiers::CTRL,
+                ))
+                .on_click(Msg::Quest(QuestMsg::ChangeReference {
+                    doc: doc.clone(),
+                    span_start: chip.span.start,
+                    span_end: chip.span.end,
+                    kind: chip.kind,
+                    param: chip.param,
+                })),
+        );
+        items.push(
+            MenuItem::new(unique_access_caption("Find References", &mut used)).on_click(
+                Msg::Quest(QuestMsg::FindUses {
+                    doc: doc.clone(),
+                    kind: chip.kind,
+                    key: chip.key.clone(),
+                }),
+            ),
+        );
+        items.push(
+            MenuItem::new(unique_access_caption(
+                &format!("Show '{name}' in Project Tree"),
+                &mut used,
+            ))
+            .on_click(Msg::Quest(QuestMsg::ShowInProjectTree {
                 doc: doc.clone(),
                 kind: chip.kind,
                 key: chip.key.clone(),
-            }));
-        used.insert('o');
-        items.push(open);
-        let change = MenuItem::new("C&hange\u{2026}")
-            .shortcut(bevel::Shortcut::new(
-                bevel::Key::Enter,
-                bevel::Modifiers::CTRL,
-            ))
-            .on_click(Msg::Quest(QuestMsg::ChangeReference {
-                doc: doc.clone(),
-                span_start: chip.span.start,
-                span_end: chip.span.end,
-                kind: chip.kind,
-                param: chip.param,
-            }));
-        used.insert('h');
-        items.push(change);
-        let find = MenuItem::new("Find &References").on_click(Msg::Quest(QuestMsg::FindUses {
-            doc: doc.clone(),
-            kind: chip.kind,
-            key: chip.key.clone(),
-        }));
-        used.insert('r');
-        items.push(find);
+            })),
+        );
     } else if let Some(occurrence) = {
         let guard = analysis.lock().unwrap_or_else(|error| error.into_inner());
         state_at(&guard.parsed, info.byte_index).filter(|occurrence| {
@@ -1519,25 +1516,28 @@ fn context_menu_items_for(
                 .is_some()
         })
     } {
-        let name = occurrence.state.replace('&', "&&");
-        let goto = MenuItem::new(format!("&Go to State '{name}'"))
-            .shortcut(bevel::Shortcut::key(bevel::Key::F(12)))
-            .on_click(Msg::Quest(QuestMsg::GotoState { doc: doc.clone() }));
-        used.insert('g');
-        items.push(goto);
-        let find = MenuItem::new("Find &References")
-            .shortcut(bevel::Shortcut::new(
-                bevel::Key::F(12),
-                bevel::Modifiers::SHIFT,
+        let name = occurrence.state.clone();
+        items.push(
+            MenuItem::new(unique_access_caption(
+                &format!("Go to State '{name}'"),
+                &mut used,
             ))
-            .on_click(Msg::Quest(QuestMsg::FindReferences { doc: doc.clone() }));
-        used.insert('r');
-        items.push(find);
-        let rename = MenuItem::new("Rename &State\u{2026}")
-            .shortcut(bevel::Shortcut::key(bevel::Key::F(2)))
-            .on_click(Msg::Quest(QuestMsg::RenameState { doc: doc.clone() }));
-        used.insert('s');
-        items.push(rename);
+            .shortcut(bevel::Shortcut::key(bevel::Key::F(12)))
+            .on_click(Msg::Quest(QuestMsg::GotoState { doc: doc.clone() })),
+        );
+        items.push(
+            MenuItem::new(unique_access_caption("Find References", &mut used))
+                .shortcut(bevel::Shortcut::new(
+                    bevel::Key::F(12),
+                    bevel::Modifiers::SHIFT,
+                ))
+                .on_click(Msg::Quest(QuestMsg::FindReferences { doc: doc.clone() })),
+        );
+        items.push(
+            MenuItem::new(unique_access_caption("Rename State\u{2026}", &mut used))
+                .shortcut(bevel::Shortcut::key(bevel::Key::F(2)))
+                .on_click(Msg::Quest(QuestMsg::RenameState { doc: doc.clone() })),
+        );
     }
     let fixes: Vec<issues::QuestFix> = {
         let guard = issues.lock().unwrap_or_else(|error| error.into_inner());
@@ -1575,7 +1575,28 @@ fn context_menu_items_for(
     if !items.is_empty() {
         items.push(MenuItem::separator());
     }
-    for (id, enabled) in edit_commands {
+    let mut insert_reference = MenuItem::new("&Insert Reference\u{2026}")
+        .enabled(!info.read_only)
+        .on_click(Msg::Quest(QuestMsg::InsertReference { doc: doc.clone() }));
+    if let Some(shortcut) = crate::shell::commands::spec_for(CommandId::InsertReference).shortcut {
+        insert_reference = insert_reference.shortcut(shortcut);
+    }
+    items.push(insert_reference);
+    items.push(MenuItem::separator());
+    let (can_undo, can_redo) = *history.lock().unwrap_or_else(|error| error.into_inner());
+    for (id, enabled) in [(CommandId::Undo, can_undo), (CommandId::Redo, can_redo)] {
+        let mut spec = crate::shell::commands::spec_for(id);
+        spec.enabled = enabled;
+        items.push(spec.menu_item());
+    }
+    items.push(MenuItem::separator());
+    for (id, enabled) in [
+        (CommandId::Cut, info.has_selection && !info.read_only),
+        (CommandId::Copy, info.has_selection),
+        (CommandId::Paste, info.clipboard_has_text && !info.read_only),
+        (CommandId::Delete, info.has_selection && !info.read_only),
+        (CommandId::SelectAll, !info.empty && !info.all_selected),
+    ] {
         let mut spec = crate::shell::commands::spec_for(id);
         spec.enabled = enabled;
         items.push(spec.menu_item());

@@ -562,12 +562,15 @@ fn r6_compare_from_two_selected_tree_records_and_record_tab_menu() {
     );
 
     // Record tab menu Compare With opens the picker for that record.
-    h.send(Msg::Document(DocumentMsg::Open(DocKey::Record {
+    let record_doc = DocKey::Record {
         table: "items".to_owned(),
         key: key("iron_sword"),
-    })));
+    };
+    h.send(Msg::Document(DocumentMsg::Open(record_doc.clone())));
     let _ = h.render();
-    h.send(Msg::Compare(crate::msg::CompareMsg::PickFromActive));
+    h.send(Msg::Compare(crate::msg::CompareMsg::PickFromDocument(
+        record_doc,
+    )));
     let _ = h.render();
     assert!(h.app().compare_pick.is_some(), "record menu opens picker");
 }

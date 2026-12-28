@@ -122,9 +122,6 @@ pub enum CompareMsg {
     Resize(i32),
     /// Open the Compare With picker for a tree row (its node key).
     PickFromTree(String),
-    /// Open the Compare With picker for the active record/map document.
-    #[allow(dead_code)]
-    PickFromActive,
     /// Open the Compare With picker for one record or map document (tab menu).
     PickFromDocument(DocKey),
     /// The picker filter changed.
@@ -2051,14 +2048,12 @@ pub enum QuestMsg {
         key: String,
     },
     /// Select a record in the project tree.
-    #[allow(dead_code)]
     ShowInProjectTree {
         doc: DocKey,
         kind: eostudio_quest::RefKind,
         key: String,
     },
     /// Insert Reference… (menu, right click, shortcut).
-    #[allow(dead_code)]
     InsertReference { doc: DocKey },
     /// Show or hide the side panel.
     ToggleSide { doc: DocKey },

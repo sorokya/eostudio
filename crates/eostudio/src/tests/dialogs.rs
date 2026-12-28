@@ -846,7 +846,9 @@ fn exercise_project_dialogs(label: &str, font: Option<bevel::Font>) -> bool {
     assert!(h.app().outfit_dialog.is_none());
 
     // Compare With record picker for the open record.
-    h.send(Msg::Compare(crate::msg::CompareMsg::PickFromActive));
+    h.send(Msg::Compare(crate::msg::CompareMsg::PickFromDocument(
+        item_doc.clone(),
+    )));
     settle(&mut h);
     let form = h
         .app()
