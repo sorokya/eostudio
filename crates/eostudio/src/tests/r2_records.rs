@@ -2729,6 +2729,9 @@ fn r2_records_review_screenshots() {
         save_app_screenshot(&mut h, &format!("r2-records-item-picker-{size}.png"));
         h.send(Msg::Ref(RefMsg::Cancelled));
         settle(&mut h);
+        // The shop itself: the item column stays compact; the long duplicate
+        // detail is cut with its full text in the cell tooltip.
+        save_app_screenshot(&mut h, &format!("r2-records-shop-{size}.png"));
 
         // 6. Graphic picker with the filter focused and Unused only available.
         let item_doc = DocKey::Record {
