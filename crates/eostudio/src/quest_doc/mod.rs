@@ -3039,7 +3039,7 @@ fn handle_graph_mouse(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, event: beve
             quest.graph_user_interacted = true;
             redraw_graph(ui, quest);
         }
-        MouseKind::WheelPixels { x: _, y } => {
+        MouseKind::WheelPixels { x: _, y, .. } => {
             let Some(quest) = app.documents[index].quest.as_mut() else {
                 return;
             };

@@ -208,7 +208,9 @@ pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
         ),
         (
             "Graphics Library",
-            "Double-click opens an entry; Add, Replace, Remove and Export act on it; drop a PNG or BMP to add or replace.",
+            "Double-click opens an entry; Add, Replace, Remove and Export act on the selected \
+             entry; Ctrl+C copies its picture, Ctrl+V pastes one; drop a PNG or BMP to add or \
+             replace.",
         ),
         (
             "Paint Editor",

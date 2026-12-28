@@ -602,6 +602,8 @@ pub enum GfxResourceAction {
     Remove,
     Export,
     Paint,
+    CopyPicture,
+    PastePicture,
 }
 
 /// Actions in the frame grid sheet document (fb5-sheets).
@@ -864,6 +866,17 @@ pub enum PaintMsg {
     },
 }
 
+/// How the Add Entry dialog will create the new graphics entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GfxAddSource {
+    /// A new blank entry at the chosen size.
+    Blank,
+    /// A copy of the selected entry in the library.
+    Copy,
+    /// One or more picture files, with one file per slot for resource libraries.
+    Files,
+}
+
 /// Events from graphics documents and the smart graphic picker (M4.5 F4).
 #[derive(Debug, Clone)]
 pub enum GfxMsg {
@@ -893,6 +906,14 @@ pub enum GfxMsg {
     DocSelect { doc: DocKey, row: usize },
     /// The pointer moved over the graphics entry grid (or left it).
     DocGridHover { doc: DocKey, row: Option<usize> },
+    /// The graphics entry grid scrolled; visible thumbnails are prioritised.
+    DocScroll { doc: DocKey },
+    /// The graphics entry grid asked for its context menu at a row.
+    ContextMenu {
+        doc: DocKey,
+        row: usize,
+        point: Point,
+    },
     /// The pointer entered or left the detail preview (spell icon hover).
     DocPreviewHover { doc: DocKey, hovered: bool },
     /// Character-body gender toggle (false female, true male).
@@ -929,6 +950,17 @@ pub enum GfxMsg {
     AddIdChanged(String),
     /// The Add Entry dialog's Browse button for a frame slot was pressed.
     AddBrowseSlot(usize),
+    /// The Add Entry dialog's blank width or height changed.
+    AddSizeChanged {
+        width: Option<i32>,
+        height: Option<i32>,
+    },
+    /// The Add Entry dialog chose Blank, Copy or Picture files.
+    AddSource(GfxAddSource),
+    /// The Add Entry dialog moved or dragged a sheet slot's picture by `delta` slots.
+    AddSlotMove { slot: usize, delta: i32 },
+    /// The Add Entry dialog cleared a sheet slot's picture.
+    AddSlotClear { slot: usize },
     /// The Replace dialog chose another frame slot.
     ReplaceFrame(usize),
     /// The graphics file dialog forwarded a user action.
@@ -961,7 +993,14 @@ pub enum GfxMsg {
     /// A key was pressed while the frame grid had focus.
     SheetKey { doc: DocKey, event: KeyEvent },
     /// Ctrl+wheel zoom step in the frame grid.
+    #[allow(dead_code)]
     SheetZoomWheel { doc: DocKey, delta: i32 },
+    /// Smooth scroll, wheel or pinch over the frame grid.
+    SheetMouse { doc: DocKey, event: MouseEvent },
+    /// Smooth scroll or pinch over the graphics library preview.
+    DocPreviewMouse { doc: DocKey, event: MouseEvent },
+    /// Smooth scroll or pinch over the sheet preview.
+    SheetPreviewMouse { doc: DocKey, event: MouseEvent },
     /// The frame grid area was resized.
     SheetResize {
         doc: DocKey,
@@ -990,6 +1029,8 @@ impl GfxMsg {
             | Self::DocResize { doc, .. }
             | Self::DocSelect { doc, .. }
             | Self::DocGridHover { doc, .. }
+            | Self::DocScroll { doc, .. }
+            | Self::ContextMenu { doc, .. }
             | Self::DocPreviewHover { doc, .. }
             | Self::DocGender { doc, .. }
             | Self::DocResources { doc, .. }
@@ -1006,6 +1047,9 @@ impl GfxMsg {
             | Self::SheetHover { doc, .. }
             | Self::SheetKey { doc, .. }
             | Self::SheetZoomWheel { doc, .. }
+            | Self::SheetMouse { doc, .. }
+            | Self::DocPreviewMouse { doc, .. }
+            | Self::SheetPreviewMouse { doc, .. }
             | Self::SheetResize { doc, .. }
             | Self::SheetFrame { doc, .. }
             | Self::SheetAction { doc, .. }
@@ -1020,6 +1064,10 @@ impl GfxMsg {
             | Self::DialogResult(_)
             | Self::AddIdChanged(_)
             | Self::AddBrowseSlot(_)
+            | Self::AddSizeChanged { .. }
+            | Self::AddSource(_)
+            | Self::AddSlotMove { .. }
+            | Self::AddSlotClear { .. }
             | Self::ReplaceFrame(_)
             | Self::GfxFileDialogAction(_)
             | Self::GfxFileDialogResult(_)
@@ -1279,6 +1327,16 @@ pub enum PreviewPart {
     Spell,
 }
 
+/// Which viewport of a record preview received a pan/zoom gesture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreviewViewport {
+    Npc,
+    Inventory,
+    Ground,
+    Character,
+    Spell,
+}
+
 /// Events from the record editor's preview panels.
 #[derive(Debug, Clone)]
 pub enum PreviewMsg {
@@ -1337,6 +1395,12 @@ pub enum PreviewMsg {
         doc: DocKey,
         x: Option<i32>,
     },
+    /// Smooth scroll, wheel or pinch over one preview viewport.
+    PreviewMouse {
+        doc: DocKey,
+        part: PreviewViewport,
+        event: MouseEvent,
+    },
     Frame {
         doc: DocKey,
         part: PreviewPart,
@@ -1360,6 +1424,7 @@ impl PreviewMsg {
             | Self::SpellLoop { doc, .. }
             | Self::CurveAllocation { doc, .. }
             | Self::CurveHover { doc, .. }
+            | Self::PreviewMouse { doc, .. }
             | Self::Frame { doc, .. } => doc,
         }
     }

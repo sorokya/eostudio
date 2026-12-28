@@ -8,7 +8,7 @@ use eostudio_egf::png::encode_png;
 
 use crate::dialogs::{self, GfxDialog};
 use crate::gfx_doc;
-use crate::msg::GfxResourceAction;
+use crate::msg::{GfxResourceAction, PaintAction, PaintMsg};
 
 fn open_gfx_and_select(h: &mut Harness<App>, file: &str, entry_id: u32) -> DocKey {
     let doc = DocKey::Gfx(file.to_owned());
@@ -177,7 +177,7 @@ fn m6_b_add_entry_free_and_chosen_ids_multi_frame_and_undo() {
         action: GfxResourceAction::Add,
     }));
     let _ = h.render();
-    let (default_id, template_frames, template_resources, blank_button, ok) = {
+    let (default_id, template_frames, template_resources, ok, source) = {
         let Some(GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
             panic!("Add dialog opens");
         };
@@ -190,42 +190,36 @@ fn m6_b_add_entry_free_and_chosen_ids_multi_frame_and_undo() {
             dialog.entry_id,
             template.frames.len(),
             template.resources.len(),
-            dialog.blank_button.expect("blank button"),
             dialog.ok,
+            dialog.source,
         )
     };
     assert_eq!(default_id, next_free, "Add defaults to the next free id");
+    assert_eq!(source, GfxAddSource::Blank, "Add Entry starts on Blank");
     assert!(template_resources >= 1);
-    assert!(!h.ui()[ok].is_enabled(), "no sheet image chosen yet");
     assert!(
-        h.ui()[blank_button].is_enabled(),
-        "blank entry is available from the template"
+        h.ui()[ok].is_enabled(),
+        "a blank entry is available from the template"
     );
 
-    // A taken id warns and disables both Add and Blank Entry.
+    // A taken id warns and disables Add.
     h.send(Msg::Gfx(GfxMsg::AddIdChanged(existing.to_string())));
     let _ = h.render();
     {
-        let (valid, warning_label, ok, blank) = match h.app().gfx_dialog.as_ref() {
-            Some(GfxDialog::Add(dialog)) => (
-                dialog.id_valid,
-                dialog.id_warning,
-                dialog.ok,
-                dialog.blank_button.expect("blank button"),
-            ),
+        let (valid, warning_label, ok) = match h.app().gfx_dialog.as_ref() {
+            Some(GfxDialog::Add(dialog)) => (dialog.id_valid, dialog.id_warning, dialog.ok),
             _ => panic!("Add dialog"),
         };
         assert!(!valid);
         let warning = h.ui()[warning_label].caption().to_owned();
         assert!(warning.contains("already in use"), "warning: {warning}");
         assert!(!h.ui()[ok].is_enabled());
-        assert!(!h.ui()[blank].is_enabled());
     }
 
     // A chosen free id is accepted and updates the template's resource ids.
     h.send(Msg::Gfx(GfxMsg::AddIdChanged(chosen.to_string())));
     let _ = h.render();
-    let (template, id_warning) = {
+    let (template, ok, id_warning) = {
         let Some(GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
             panic!("Add dialog");
         };
@@ -233,9 +227,11 @@ fn m6_b_add_entry_free_and_chosen_ids_multi_frame_and_undo() {
         let ok = dialog.ok;
         let id_warning = dialog.id_warning;
         let template = dialog.template.clone().expect("template");
-        (template, (ok, id_warning))
+        (template, ok, id_warning)
     };
-    let (ok, id_warning) = id_warning;
+    assert!(h.ui()[ok].is_enabled(), "blank entry is available");
+    h.send(Msg::Gfx(GfxMsg::AddSource(GfxAddSource::Files)));
+    let _ = h.render();
     assert!(!h.ui()[ok].is_enabled(), "no image chosen yet");
     assert_eq!(
         h.ui()[id_warning].caption(),
@@ -416,6 +412,8 @@ fn m6_b_add_entry_free_and_chosen_ids_multi_frame_and_undo() {
     }
     let free_png = temp.path.join("free-icon.png");
     fs::write(&free_png, make_png(34, 32, |_, _| [90, 40, 200, 255])).expect("write free icon PNG");
+    h.send(Msg::Gfx(GfxMsg::AddSource(GfxAddSource::Files)));
+    let _ = h.render();
     h.send(Msg::Gfx(GfxMsg::AddBrowseSlot(0)));
     h.send(Msg::Gfx(GfxMsg::GfxFileDialogResult(
         bevel::FileDialogResult::Open {
@@ -1808,4 +1806,1910 @@ fn w7_graphics_document_undo_histories_are_separate_and_isolated_from_records() 
     );
     assert!(open.project.gfx_format("gfx003", 9991).is_some());
     assert!(!h.app().documents[doc_index(&h, &map_doc)].dirty);
+}
+
+#[test]
+fn r4_libraries_file_dialogs_remember_last_import_and_export_folder_per_project() {
+    let Some((mut h, temp, _hooks, project)) = g1_import_project("r4-folder-memory") else {
+        eprintln!(
+            "skipping r4_libraries_file_dialogs_remember_last_import_and_export_folder_per_project: test data is missing"
+        );
+        return;
+    };
+    let root = h
+        .app()
+        .open
+        .as_ref()
+        .expect("open project")
+        .path
+        .to_string_lossy()
+        .into_owned();
+    let project_key = Settings::project_key(Path::new(&root));
+
+    // Add dialog Browse remembers the last import folder.
+    open_gfx_and_select(&mut h, "gfx021", 1);
+    let doc = DocKey::Gfx("gfx021".to_owned());
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc: doc.clone(),
+        action: GfxResourceAction::Add,
+    }));
+    let _ = h.render();
+    h.send(Msg::Gfx(GfxMsg::AddBrowseSlot(0)));
+    let _ = h.render();
+    {
+        let pick = h.app().gfx_file_dialog.as_ref().expect("file dialog open");
+        assert_eq!(
+            Path::new(pick.dialog.directory()),
+            Path::new(&root),
+            "first import starts at the project root"
+        );
+    }
+    let art_in = temp.path.join("art-in");
+    fs::create_dir_all(&art_in).expect("art-in folder");
+    let png = art_in.join("tile.png");
+    fs::write(&png, make_png(23, 23, |_, _| [10, 20, 30, 255])).expect("write PNG");
+    h.send(Msg::Gfx(GfxMsg::GfxFileDialogResult(
+        bevel::FileDialogResult::Open {
+            path: png.to_string_lossy().into_owned(),
+            filter: 0,
+            read_only: false,
+        },
+    )));
+    let _ = h.render();
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Cancel)));
+    let _ = h.render();
+
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc,
+        action: GfxResourceAction::Add,
+    }));
+    let _ = h.render();
+    h.send(Msg::Gfx(GfxMsg::AddSource(GfxAddSource::Files)));
+    let _ = h.render();
+    h.send(Msg::Gfx(GfxMsg::AddBrowseSlot(0)));
+    let _ = h.render();
+    {
+        let pick = h.app().gfx_file_dialog.as_ref().expect("file dialog open");
+        assert_eq!(
+            Path::new(pick.dialog.directory()),
+            art_in.as_path(),
+            "the next import starts in the last import folder"
+        );
+    }
+    h.send(Msg::Gfx(GfxMsg::GfxFileDialogResult(
+        bevel::FileDialogResult::Cancelled,
+    )));
+    let _ = h.render();
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Cancel)));
+    let _ = h.render();
+
+    // Exporting a single bitmap remembers the last export folder.
+    let export_entry = project.gfx_ids("gfx025").into_iter().find(|resource| {
+        gfx_lib::group_entries("gfx025", &project.gfx_ids("gfx025"))
+            .iter()
+            .any(|entry| {
+                entry.id == gfx_lib::entry_id_for_resource("gfx025", *resource).unwrap_or(*resource)
+                    && entry.resources.len() == 1
+            })
+    });
+    let export_entry = export_entry.or_else(|| {
+        gfx_lib::group_entries("gfx025", &project.gfx_ids("gfx025"))
+            .into_iter()
+            .find(|entry| entry.resources.len() == 1)
+            .map(|entry| entry.id)
+    });
+    let export_entry = export_entry.expect("single-resource spell icon entry");
+    open_gfx_and_select(&mut h, "gfx025", export_entry);
+    let export_doc = DocKey::Gfx("gfx025".to_owned());
+    let art_out = temp.path.join("art-out");
+    fs::create_dir_all(&art_out).expect("art-out folder");
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc: export_doc.clone(),
+        action: GfxResourceAction::Export,
+    }));
+    let _ = h.render();
+    {
+        let pick = h.app().gfx_file_dialog.as_ref().expect("save dialog open");
+        assert_eq!(
+            Path::new(pick.dialog.directory()),
+            Path::new(&root),
+            "first export starts at the project root"
+        );
+    }
+    let target = art_out.join("icon.png");
+    h.send(Msg::Gfx(GfxMsg::GfxFileDialogResult(
+        bevel::FileDialogResult::Save {
+            path: target.to_string_lossy().into_owned(),
+            filter: 0,
+        },
+    )));
+    let _ = h.render();
+    assert!(target.exists(), "exported PNG written");
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc: export_doc,
+        action: GfxResourceAction::Export,
+    }));
+    let _ = h.render();
+    {
+        let pick = h.app().gfx_file_dialog.as_ref().expect("save dialog open");
+        assert_eq!(
+            Path::new(pick.dialog.directory()),
+            art_out.as_path(),
+            "the next export starts in the last export folder"
+        );
+    }
+    h.send(Msg::Gfx(GfxMsg::GfxFileDialogResult(
+        bevel::FileDialogResult::Cancelled,
+    )));
+    let _ = h.render();
+
+    // Exporting sheet frames to a folder remembers that export folder too.
+    let sheet_doc = DocKey::GfxSheet {
+        file: "gfx021".to_owned(),
+        id: 1,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(sheet_doc.clone())));
+    let _ = h.render();
+    h.send(Msg::Gfx(GfxMsg::SheetAction {
+        doc: sheet_doc.clone(),
+        action: crate::msg::GfxSheetAction::ExportFrames,
+    }));
+    let _ = h.render();
+    if let Some(pick) = h.app().gfx_folder_dialog.as_ref() {
+        // No frame is selected yet, so the action is refused with a status message.
+        let _ = pick;
+    }
+    let sheet_index = doc_index(&h, &sheet_doc);
+    let (x, y, w, hh) = h.app().documents[sheet_index]
+        .sheet
+        .as_ref()
+        .expect("sheet document")
+        .cell_rects[0];
+    h.send(Msg::Gfx(GfxMsg::SheetClick {
+        doc: sheet_doc.clone(),
+        point: bevel::Point::new(x + w / 2, y + hh / 2),
+        toggle: false,
+        range: false,
+    }));
+    let _ = h.render();
+    h.send(Msg::Gfx(GfxMsg::SheetAction {
+        doc: sheet_doc.clone(),
+        action: crate::msg::GfxSheetAction::ExportFrames,
+    }));
+    let _ = h.render();
+    h.send(Msg::Gfx(GfxMsg::GfxFolderDialogResult(
+        bevel::FolderDialogResult::Folder {
+            path: art_out.to_string_lossy().into_owned(),
+        },
+    )));
+    let _ = h.render();
+    h.send(Msg::Gfx(GfxMsg::SheetAction {
+        doc: sheet_doc,
+        action: crate::msg::GfxSheetAction::ExportFrames,
+    }));
+    let _ = h.render();
+    {
+        let pick = h
+            .app()
+            .gfx_folder_dialog
+            .as_ref()
+            .expect("folder dialog open");
+        assert_eq!(
+            Path::new(pick.dialog.directory()),
+            art_out.as_path(),
+            "the next folder export starts in the last export folder"
+        );
+    }
+
+    // Stored in local settings, per project, never inside the project.
+    let saved = Settings::load();
+    assert_eq!(
+        saved.import_folder_for(&project_key).as_deref(),
+        Some(art_in.to_string_lossy().as_ref())
+    );
+    assert_eq!(
+        saved.export_folder_for(&project_key).as_deref(),
+        Some(art_out.to_string_lossy().as_ref())
+    );
+    assert_eq!(saved.import_folder_for("/another/project"), None);
+    let mut local = Settings::default();
+    local.set_import_folder("project-a", &art_in.to_string_lossy());
+    local.set_export_folder("project-a", &art_out.to_string_lossy());
+    assert_eq!(
+        local.import_folder_for("project-a").as_deref(),
+        Some(art_in.to_string_lossy().as_ref())
+    );
+    assert_eq!(local.import_folder_for("project-b"), None);
+}
+
+#[test]
+fn r4_libraries_blank_and_copy_of_selected_work_everywhere_and_open_paint() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r4-blank-copy") else {
+        eprintln!(
+            "skipping r4_libraries_blank_and_copy_of_selected_work_everywhere_and_open_paint: test data is missing"
+        );
+        return;
+    };
+    let open_root = h
+        .app()
+        .open
+        .as_ref()
+        .expect("open project")
+        .path
+        .to_string_lossy()
+        .into_owned();
+
+    // A plain resource library: Blank uses the chosen size, fills black, is
+    // one undo step, and opens Paint on the new entry.
+    let existing_tile = project.gfx_ids("gfx003")[0];
+    let tile_doc = open_gfx_and_select(&mut h, "gfx003", existing_tile);
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc: tile_doc.clone(),
+        action: GfxResourceAction::Add,
+    }));
+    let _ = h.render();
+    let (
+        blank_radio,
+        copy_radio,
+        files_radio,
+        width_spin,
+        height_spin,
+        default_width,
+        default_height,
+    ) = {
+        let Some(GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
+            panic!("Add dialog");
+        };
+        (
+            dialog.blank_radio,
+            dialog.copy_radio,
+            dialog.files_radio,
+            dialog.width_spin,
+            dialog.height_spin,
+            dialog.blank_width,
+            dialog.blank_height,
+        )
+    };
+    assert!(default_width > 0 && default_height > 0);
+    assert!(h.ui()[width_spin].get_value() == default_width as i32);
+    assert!(h.ui()[height_spin].get_value() == default_height as i32);
+    assert!(h.ui()[blank_radio].is_checked());
+    assert!(h.ui()[blank_radio].is_enabled());
+    assert!(h.ui()[copy_radio].is_enabled());
+    assert!(h.ui()[files_radio].is_enabled());
+    h.send(Msg::Gfx(GfxMsg::AddSizeChanged {
+        width: Some(16),
+        height: Some(12),
+    }));
+    let _ = h.render();
+    {
+        let Some(GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
+            panic!("Add dialog");
+        };
+        assert_eq!((dialog.blank_width, dialog.blank_height), (16, 12));
+    }
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Ok)));
+    let _ = h.render();
+    assert!(h.app().gfx_dialog.is_none());
+    let next_tile = dialogs::gfx_next_free_entry(&project, "gfx003");
+    let paint_doc = DocKey::GfxPaint {
+        file: "gfx003".to_owned(),
+        id: next_tile,
+    };
+    assert!(
+        h.app().documents.iter().any(|doc| doc.key == paint_doc),
+        "Paint opens on the new blank entry"
+    );
+    let dock = h.app().dock;
+    let active = h.ui()[dock].active_document_id().map(str::to_owned);
+    assert_eq!(active.as_deref(), Some(paint_doc.panel_id().as_str()));
+    {
+        let open = h.app().open.as_ref().unwrap();
+        let image = open
+            .project
+            .gfx_load_image(&NativeFs, &open_root, "gfx003", next_tile)
+            .expect("blank tile bitmap");
+        assert_eq!((image.width, image.height), (16, 12));
+        assert!(
+            image
+                .pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|pixel| *pixel == [0, 0, 0, 255]),
+            "plain blank entry is the black colour key"
+        );
+    }
+    // Undo and redo as one step on the library document.
+    h.send(Msg::Document(DocumentMsg::Activate(tile_doc.clone())));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .gfx_format("gfx003", next_tile)
+            .is_none(),
+        "one undo removes the blank entry"
+    );
+    h.send(Msg::Menu(MenuMsg::Redo));
+    let _ = h.render();
+    let restored = project_snapshot(&h, "gfx003", next_tile);
+    assert_eq!(
+        restored.png,
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .gfx_png_bytes(&NativeFs, &open_root, "gfx003", next_tile)
+            .expect("redone blank entry")
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+
+    // Copy of Selected copies the selected entry's bitmaps to a new id.
+    let tile_doc = open_gfx_and_select(&mut h, "gfx003", existing_tile);
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc: tile_doc.clone(),
+        action: GfxResourceAction::Add,
+    }));
+    let _ = h.render();
+    h.send(Msg::Gfx(GfxMsg::AddSource(GfxAddSource::Copy)));
+    let _ = h.render();
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Ok)));
+    let _ = h.render();
+    assert!(h.app().gfx_dialog.is_none());
+    let next_copy = dialogs::gfx_next_free_entry(&project, "gfx003");
+    assert_eq!(
+        project_snapshot(&h, "gfx003", next_copy).png,
+        project_snapshot(&h, "gfx003", existing_tile).png,
+        "copied tile is pixel-identical"
+    );
+    assert!(
+        h.app().documents.iter().any(|doc| doc.key
+            == DocKey::GfxPaint {
+                file: "gfx003".to_owned(),
+                id: next_copy,
+            }),
+        "Paint opens on the copied entry"
+    );
+    h.send(Msg::Document(DocumentMsg::Activate(tile_doc)));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .gfx_format("gfx003", next_copy)
+            .is_none()
+    );
+
+    // Sheet libraries: blank a whole sheet with a chosen frame size; undo/redo
+    // is one step and Paint opens.
+    let npc_existing = gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"))[0].id;
+    let npc_doc = open_gfx_and_select(&mut h, "gfx021", npc_existing);
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc: npc_doc.clone(),
+        action: GfxResourceAction::Add,
+    }));
+    let _ = h.render();
+    let npc_resources: Vec<u32> = {
+        let Some(GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
+            panic!("Add dialog");
+        };
+        assert!(dialog.sheet_mode);
+        dialog
+            .template
+            .as_ref()
+            .expect("NPC template")
+            .resources
+            .iter()
+            .map(|(resource, _, _)| *resource)
+            .collect()
+    };
+    h.send(Msg::Gfx(GfxMsg::AddSizeChanged {
+        width: Some(10),
+        height: Some(12),
+    }));
+    let _ = h.render();
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Ok)));
+    let _ = h.render();
+    let next_npc = dialogs::gfx_next_free_entry(&project, "gfx021");
+    {
+        let open = h.app().open.as_ref().unwrap();
+        for resource in &npc_resources {
+            let image = open
+                .project
+                .gfx_load_image(&NativeFs, &open_root, "gfx021", *resource)
+                .expect("blank NPC frame");
+            assert_eq!((image.width, image.height), (10, 12));
+            assert!(
+                image
+                    .pixels
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .all(|pixel| *pixel == [0, 0, 0, 255])
+            );
+        }
+    }
+    assert!(
+        h.app().documents.iter().any(|doc| doc.key
+            == DocKey::GfxPaint {
+                file: "gfx021".to_owned(),
+                id: next_npc,
+            }),
+        "Paint opens on the blank sheet"
+    );
+    // The template followed the chosen size while the dialog was open.
+    h.send(Msg::Document(DocumentMsg::Activate(npc_doc)));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    for resource in &npc_resources {
+        assert!(
+            h.app()
+                .open
+                .as_ref()
+                .unwrap()
+                .project
+                .gfx_format("gfx021", *resource)
+                .is_none()
+        );
+    }
+
+    // Copy of Selected for a sheet copies every frame and opens Paint.
+    let npc_doc = open_gfx_and_select(&mut h, "gfx021", npc_existing);
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc: npc_doc.clone(),
+        action: GfxResourceAction::Add,
+    }));
+    let _ = h.render();
+    h.send(Msg::Gfx(GfxMsg::AddSource(GfxAddSource::Copy)));
+    let _ = h.render();
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Ok)));
+    let _ = h.render();
+    let next_npc_copy = dialogs::gfx_next_free_entry(&project, "gfx021");
+    let source_frames = gfx_sheet::sheet_frames(
+        "gfx021",
+        npc_existing,
+        &project.gfx_ids("gfx021"),
+        &|resource| {
+            project
+                .gfx_load_image(&NativeFs, &open_root, "gfx021", resource)
+                .ok()
+                .map(|image| (image.width, image.height))
+        },
+    );
+    let copied_frames = {
+        let open = h.app().open.as_ref().unwrap();
+        gfx_sheet::sheet_frames(
+            "gfx021",
+            next_npc_copy,
+            &open.project.gfx_ids("gfx021"),
+            &|resource| {
+                open.project
+                    .gfx_load_image(&NativeFs, &open_root, "gfx021", resource)
+                    .ok()
+                    .map(|image| (image.width, image.height))
+            },
+        )
+    };
+    assert_eq!(copied_frames.len(), source_frames.len());
+    for (source, copied) in source_frames.iter().zip(copied_frames.iter()) {
+        assert_eq!(source.caption, copied.caption);
+        let open = h.app().open.as_ref().unwrap();
+        let a = open
+            .project
+            .gfx_load_image(&NativeFs, &open_root, "gfx021", source.resource)
+            .expect("source frame");
+        let b = open
+            .project
+            .gfx_load_image(&NativeFs, &open_root, "gfx021", copied.resource)
+            .expect("copied frame");
+        assert_eq!(
+            gfx_sheet::slice_image(&a, source.rect),
+            gfx_sheet::slice_image(&b, copied.rect)
+        );
+    }
+    assert!(
+        h.app().documents.iter().any(|doc| doc.key
+            == DocKey::GfxPaint {
+                file: "gfx021".to_owned(),
+                id: next_npc_copy,
+            }),
+        "Paint opens on the copied sheet"
+    );
+    h.send(Msg::Document(DocumentMsg::Activate(npc_doc)));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+
+    // A blank hat is filled with a see-through colour that is not black.
+    let hat_existing = gfx_lib::group_entries("gfx015", &project.gfx_ids("gfx015"))[0].id;
+    let hat_doc = open_gfx_and_select(&mut h, "gfx015", hat_existing);
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc: hat_doc,
+        action: GfxResourceAction::Add,
+    }));
+    let _ = h.render();
+    let hat_resources: Vec<u32> = {
+        let Some(GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
+            panic!("hat Add dialog");
+        };
+        dialog
+            .template
+            .as_ref()
+            .expect("hat template")
+            .resources
+            .iter()
+            .map(|(resource, _, _)| *resource)
+            .collect()
+    };
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Ok)));
+    let _ = h.render();
+    let next_hat = dialogs::gfx_next_free_entry(&project, "gfx015");
+    {
+        let open = h.app().open.as_ref().unwrap();
+        for resource in &hat_resources {
+            let image = open
+                .project
+                .gfx_load_image(&NativeFs, &open_root, "gfx015", *resource)
+                .expect("blank hat frame");
+            let fill = &image.pixels[..4];
+            assert_ne!(
+                fill,
+                &[0, 0, 0, 255],
+                "blank hat's see-through colour is not black"
+            );
+            assert!(
+                image
+                    .pixels
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .all(|pixel| pixel == fill),
+                "the whole blank hat frame uses its see-through colour"
+            );
+            if image.width > 1 && image.height > 32 {
+                let at = ((32 * image.width + 1) * 4) as usize;
+                assert_eq!(
+                    &image.pixels[at..at + 4],
+                    fill,
+                    "pixel (1,32) carries the hat's see-through colour"
+                );
+            }
+        }
+    }
+    let _ = next_hat;
+}
+
+#[test]
+fn r4_libraries_picture_clipboard_round_trips_paint_library_and_other_programs() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r4-picture-clipboard") else {
+        eprintln!(
+            "skipping r4_libraries_picture_clipboard_round_trips_paint_library_and_other_programs: test data is missing"
+        );
+        return;
+    };
+    let open_root = h
+        .app()
+        .open
+        .as_ref()
+        .expect("open project")
+        .path
+        .to_string_lossy()
+        .into_owned();
+
+    // A picture from another program pastes into Paint (transparent pixels stay
+    // transparent; opaque pixels are copied).
+    let external = bevel::Image::from_rgba(
+        3,
+        2,
+        vec![
+            200, 10, 20, 255, 0, 0, 0, 0, 30, 40, 50, 255, 60, 70, 80, 255, 0, 0, 0, 0, 90, 100,
+            110, 255,
+        ],
+    )
+    .expect("external RGBA image");
+    h.set_clipboard_image(external.clone());
+    let paint_doc = DocKey::GfxPaint {
+        file: "gfx021".to_owned(),
+        id: 7,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(paint_doc.clone())));
+    let _ = h.render();
+    let (frame_resource, frame_rect) = {
+        let index = doc_index(&h, &paint_doc);
+        let frame = &h.app().documents[index]
+            .paint
+            .as_ref()
+            .expect("paint document")
+            .frames[0];
+        (frame.resource, frame.rect)
+    };
+    h.send(Msg::Paint(PaintMsg::Action {
+        doc: paint_doc.clone(),
+        action: PaintAction::Paste,
+    }));
+    let _ = h.render();
+    let pasted = {
+        let open = h.app().open.as_ref().unwrap();
+        open.project
+            .gfx_load_image(&NativeFs, &open_root, "gfx021", frame_resource)
+            .expect("pasted frame bitmap")
+    };
+    let at = |x: u32, y: u32| {
+        let start = ((y * pasted.width + x) * 4) as usize;
+        [
+            pasted.pixels[start],
+            pasted.pixels[start + 1],
+            pasted.pixels[start + 2],
+            pasted.pixels[start + 3],
+        ]
+    };
+    assert_eq!(
+        at(frame_rect.x, frame_rect.y),
+        [200, 10, 20, 255],
+        "opaque external pixel pasted at the top-left"
+    );
+    assert_eq!(at(frame_rect.x + 2, frame_rect.y), [30, 40, 50, 255]);
+    assert_eq!(at(frame_rect.x + 2, frame_rect.y + 1), [90, 100, 110, 255]);
+
+    // Copying pixels in Paint puts the RGBA picture on the shared clipboard so
+    // another program can read it.
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    h.send(Msg::Paint(PaintMsg::Action {
+        doc: paint_doc.clone(),
+        action: PaintAction::SelectAll,
+    }));
+    let _ = h.render();
+    h.send(Msg::Paint(PaintMsg::Action {
+        doc: paint_doc.clone(),
+        action: PaintAction::CopySelection,
+    }));
+    let _ = h.render();
+    let copied = h
+        .clipboard_image()
+        .expect("Paint copied a picture to the clipboard");
+    assert_eq!(
+        (copied.width(), copied.height()),
+        (frame_rect.width, frame_rect.height)
+    );
+
+    // A graphics library entry copies its picture out and pastes one in, undoable.
+    let tile = project.gfx_ids("gfx003")[0];
+    let tile_doc = open_gfx_and_select(&mut h, "gfx003", tile);
+    let original = project_snapshot(&h, "gfx003", tile);
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc: tile_doc.clone(),
+        action: GfxResourceAction::CopyPicture,
+    }));
+    let _ = h.render();
+    let from_library = h
+        .clipboard_image()
+        .expect("library copied a picture to the clipboard");
+    assert_eq!(
+        (from_library.width(), from_library.height()),
+        original_format_size(&h, "gfx003", tile)
+    );
+
+    let replacement = bevel::Image::from_rgba(
+        5,
+        4,
+        [12, 34, 56, 255]
+            .iter()
+            .copied()
+            .cycle()
+            .take(5 * 4 * 4)
+            .collect(),
+    )
+    .expect("replacement picture");
+    h.set_clipboard_image(replacement);
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc: tile_doc.clone(),
+        action: GfxResourceAction::PastePicture,
+    }));
+    let _ = h.render();
+    let changed = {
+        let open = h.app().open.as_ref().unwrap();
+        open.project
+            .gfx_load_image(&NativeFs, &open_root, "gfx003", tile)
+            .expect("pasted library bitmap")
+    };
+    assert_eq!((changed.width, changed.height), (5, 4));
+    assert!(
+        changed
+            .pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|pixel| *pixel == [12, 34, 56, 255])
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(project_snapshot(&h, "gfx003", tile), original);
+    h.send(Msg::Menu(MenuMsg::Redo));
+    let _ = h.render();
+    assert_eq!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .gfx_load_image(&NativeFs, &open_root, "gfx003", tile)
+            .expect("redone library paste"),
+        changed
+    );
+}
+
+fn original_format_size(h: &Harness<App>, file: &str, id: u32) -> (u32, u32) {
+    let open = h.app().open.as_ref().expect("open project");
+    let root = open.path.to_string_lossy().into_owned();
+    let image = open
+        .project
+        .gfx_load_image(&NativeFs, &root, file, id)
+        .expect("bitmap image");
+    (image.width, image.height)
+}
+
+#[test]
+fn r4_libraries_previews_and_library_zoom_pan_with_touchpad_and_pinch() {
+    let Some((mut h, _temp, _hooks, _project)) = g1_import_project("r4-preview-touchpad") else {
+        eprintln!(
+            "skipping r4_libraries_previews_and_library_zoom_pan_with_touchpad_and_pinch: test data is missing"
+        );
+        return;
+    };
+    let library = open_gfx_and_select(&mut h, "gfx021", 7);
+    let preview = {
+        let index = doc_index(&h, &library);
+        h.app().documents[index].gfx.as_ref().unwrap().preview
+    };
+    let rect = h.widget_rect(preview).expect("library preview");
+    let point = Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    let local = Point::new(rect.width / 2, rect.height / 2);
+    let camera_before = h.ui()[preview].renderer().camera();
+    let world_before = (
+        camera_before.x + f64::from(local.x) * 100.0 / f64::from(camera_before.zoom_percent()),
+        camera_before.y + f64::from(local.y) * 100.0 / f64::from(camera_before.zoom_percent()),
+    );
+    h.hold(Modifiers::CTRL);
+    for _ in 0..5 {
+        h.wheel_pixels(point, 0.0, -2.0);
+    }
+    let _ = h.render();
+    assert_eq!(h.ui()[preview].renderer().camera().zoom_percent(), 100);
+    h.wheel_pixels(point, 0.0, -6.0);
+    let _ = h.render();
+    let camera_zoomed = h.ui()[preview].renderer().camera();
+    assert!(camera_zoomed.zoom_percent() > 100);
+    let world_after = (
+        camera_zoomed.x + f64::from(local.x) * 100.0 / f64::from(camera_zoomed.zoom_percent()),
+        camera_zoomed.y + f64::from(local.y) * 100.0 / f64::from(camera_zoomed.zoom_percent()),
+    );
+    assert!(
+        (world_after.0 - world_before.0).abs() < 0.05
+            && (world_after.1 - world_before.1).abs() < 0.05,
+        "zoom keeps the preview point under the pointer: {world_before:?} -> {world_after:?}"
+    );
+    h.hold(Modifiers::NONE);
+    let world_before_plain = (
+        camera_zoomed.x + f64::from(local.x) * 100.0 / f64::from(camera_zoomed.zoom_percent()),
+        camera_zoomed.y + f64::from(local.y) * 100.0 / f64::from(camera_zoomed.zoom_percent()),
+    );
+    h.wheel_pixels(point, 0.0, 30.0);
+    let _ = h.render();
+    let camera_plain = h.ui()[preview].renderer().camera();
+    assert!(
+        camera_plain.zoom_percent() < camera_zoomed.zoom_percent(),
+        "plain touchpad scroll zooms the preview out"
+    );
+    let world_after_plain = (
+        camera_plain.x + f64::from(local.x) * 100.0 / f64::from(camera_plain.zoom_percent()),
+        camera_plain.y + f64::from(local.y) * 100.0 / f64::from(camera_plain.zoom_percent()),
+    );
+    assert!(
+        (world_after_plain.0 - world_before_plain.0).abs() < 0.05
+            && (world_after_plain.1 - world_before_plain.1).abs() < 0.05,
+        "plain scroll zoom keeps the preview point under the pointer: {world_before_plain:?} -> {world_after_plain:?}"
+    );
+
+    // Record previews use the same helper: a small pinch zooms without Ctrl.
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let (npc_key, _) = project
+        .tables
+        .get("npcs")
+        .and_then(|npcs| {
+            npcs.iter().find_map(|(key, record)| {
+                record.get("graphic_id").and_then(|value| match value {
+                    Value::Int(id) if *id > 0 => Some((key.clone(), *id)),
+                    _ => None,
+                })
+            })
+        })
+        .expect("an NPC with a graphic");
+    let npc_doc = m47_v1_open_record(&mut h, "npcs", &npc_key);
+    let _ = h.render();
+    let viewport = {
+        let index = doc_index(&h, &npc_doc);
+        match h.app().documents[index]
+            .editor
+            .as_ref()
+            .unwrap()
+            .preview
+            .as_ref()
+            .unwrap()
+        {
+            crate::editor::preview::RecordPreview::Npc(preview) => preview.viewport,
+            _ => panic!("NPC preview"),
+        }
+    };
+    let base_camera = h.ui()[viewport].renderer().camera();
+    let rect = h.widget_rect(viewport).expect("NPC preview viewport");
+    let point = Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    h.pinch_gesture(point, 0.0, bevel::GesturePhase::Started);
+    for _ in 0..4 {
+        h.pinch(point, 0.05);
+    }
+    h.pinch_gesture(point, 0.0, bevel::GesturePhase::Ended);
+    let _ = h.render();
+    let zoomed = h.ui()[viewport].renderer().camera();
+    assert!(
+        zoomed.zoom_percent() > base_camera.zoom_percent(),
+        "pinch zooms an NPC preview without Ctrl: {:?} -> {:?}",
+        base_camera,
+        zoomed
+    );
+}
+
+#[test]
+fn r4_libraries_large_library_opens_with_grid_before_thumbnails_finish() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r4-library-open") else {
+        eprintln!(
+            "skipping r4_libraries_large_library_opens_with_grid_before_thumbnails_finish: test data is missing"
+        );
+        return;
+    };
+    let (file, entry_count) = project
+        .gfx_file_names()
+        .into_iter()
+        .filter_map(|file| {
+            let ids = project.gfx_ids(file);
+            let entries =
+                gfx_lib::group_entries_with_body_skins(file, &ids, gfx_lib::BODY_SKIN_COUNT);
+            (!entries.is_empty()).then_some((file.to_owned(), entries.len()))
+        })
+        .max_by_key(|(_, count)| *count)
+        .expect("a graphics library");
+    assert!(
+        entry_count >= 100,
+        "the largest library in the test data should be big enough to matter: {file} ({entry_count})"
+    );
+    let doc = DocKey::Gfx(file.clone());
+    let started = Instant::now();
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let open_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let _ = h.render();
+    let (list, visible_len) = {
+        let gfx = h.app().documents[doc_index(&h, &doc)]
+            .gfx
+            .as_ref()
+            .expect("graphics document");
+        assert_eq!(gfx.entries.len(), entry_count, "all entries are listed");
+        assert_eq!(
+            gfx.image_slots.len(),
+            entry_count,
+            "every entry has a reserved image slot immediately"
+        );
+        assert_eq!(
+            gfx.images.len(),
+            entry_count,
+            "the grid image list has a slot for every entry"
+        );
+        (gfx.list, gfx.visible.len())
+    };
+    assert_eq!(
+        h.ui()[list].len(),
+        visible_len,
+        "the grid shows every filtered entry immediately"
+    );
+    let pending = h
+        .app()
+        .ref_ui
+        .service
+        .as_ref()
+        .map_or(0, |service| service.pending_len());
+    eprintln!(
+        "open largest graphics library {file} ({entry_count} entries): {open_ms:.3} ms, {pending} thumbnails pending"
+    );
+    assert!(
+        pending > 0,
+        "thumbnails decode in the background instead of blocking the open"
+    );
+    // Scrolling the grid asks for the newly visible rows without rebuilding it.
+    let rect = h.widget_rect(list).expect("graphics grid visible");
+    h.wheel(
+        Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2),
+        -8,
+    );
+    let _ = h.render();
+    let top_row = h.ui()[list].top_row();
+    assert!(
+        top_row > 0,
+        "the wheel scrolled the large-icon grid: {top_row}"
+    );
+    let gfx = h.app().documents[doc_index(&h, &doc)]
+        .gfx
+        .as_ref()
+        .expect("graphics document");
+    assert_eq!(
+        gfx.entries.len(),
+        entry_count,
+        "scrolling keeps the entries"
+    );
+    w2_settle_thumbs(&mut h);
+    let gfx = h.app().documents[doc_index(&h, &doc)]
+        .gfx
+        .as_ref()
+        .expect("graphics document");
+    assert_eq!(
+        gfx.image_indices.len(),
+        entry_count,
+        "every entry thumbnail arrives in the background"
+    );
+    assert!(
+        (0..entry_count).all(|index| {
+            let entry = &gfx.entries[index];
+            gfx.image_slots
+                .get(&entry.id)
+                .is_some_and(|slot| gfx.image_indices.get(&entry.id) == Some(slot))
+        }),
+        "ready thumbnails fill their reserved slots"
+    );
+}
+
+#[test]
+fn r4_libraries_paint_edit_updates_only_its_library_entry_and_never_rebuilds_tree() {
+    let Some((mut h, _temp, _hooks, _project)) = g1_import_project("r4-library-incremental") else {
+        eprintln!(
+            "skipping r4_libraries_paint_edit_updates_only_its_library_entry_and_never_rebuilds_tree: test data is missing"
+        );
+        return;
+    };
+    let doc = DocKey::Gfx("gfx021".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    w2_settle_thumbs(&mut h);
+    let row = {
+        let gfx = h.app().documents[doc_index(&h, &doc)]
+            .gfx
+            .as_ref()
+            .expect("graphics document");
+        gfx.visible
+            .iter()
+            .position(|index| !gfx.usage[*index].is_empty())
+            .expect("a used NPC sheet")
+    };
+    h.send(Msg::Gfx(GfxMsg::DocSelect {
+        doc: doc.clone(),
+        row,
+    }));
+    let _ = h.render();
+    w2_settle_thumbs(&mut h);
+    let (
+        entry_id,
+        other_id,
+        links_before,
+        other_slot,
+        other_pixels,
+        selected_slot,
+        selected_before,
+    ) = {
+        let gfx = h.app().documents[doc_index(&h, &doc)]
+            .gfx
+            .as_ref()
+            .expect("graphics document");
+        assert!(!gfx.usage_links.is_empty(), "the entry has Used by links");
+        let selected_index = gfx.selected.expect("selected entry");
+        let entry = &gfx.entries[selected_index];
+        let other = gfx
+            .entries
+            .iter()
+            .find(|candidate| candidate.id != entry.id)
+            .expect("another entry");
+        let selected_slot = *gfx.image_slots.get(&entry.id).expect("selected slot");
+        let other_slot = *gfx.image_slots.get(&other.id).expect("other slot");
+        (
+            entry.id,
+            other.id,
+            gfx.usage_links.clone(),
+            other_slot,
+            gfx.images
+                .get(other_slot)
+                .expect("other thumb")
+                .rgba()
+                .to_vec(),
+            selected_slot,
+            gfx.images
+                .get(selected_slot)
+                .expect("selected thumb")
+                .rgba()
+                .to_vec(),
+        )
+    };
+    assert_ne!(entry_id, other_id);
+    let tree_refreshes = h.app().tree.refresh_count;
+
+    // Paint a new picture into the same entry through Paint.
+    let external = bevel::Image::from_rgba(
+        7,
+        5,
+        [220, 40, 160, 255]
+            .iter()
+            .copied()
+            .cycle()
+            .take(7 * 5 * 4)
+            .collect(),
+    )
+    .expect("replacement picture");
+    h.set_clipboard_image(external);
+    let paint_doc = DocKey::GfxPaint {
+        file: "gfx021".to_owned(),
+        id: entry_id,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(paint_doc.clone())));
+    let _ = h.render();
+    h.send(Msg::Paint(PaintMsg::Action {
+        doc: paint_doc,
+        action: PaintAction::Paste,
+    }));
+    let _ = h.render();
+    w2_settle_thumbs(&mut h);
+
+    assert_eq!(
+        h.app().tree.refresh_count,
+        tree_refreshes,
+        "a paint edit never rebuilds the project tree"
+    );
+    let gfx = h.app().documents[doc_index(&h, &doc)]
+        .gfx
+        .as_ref()
+        .expect("graphics document");
+    assert_eq!(
+        gfx.usage_links, links_before,
+        "the library entry's Used by widgets are kept, not rebuilt"
+    );
+    assert!(
+        gfx.usage_links_for.is_some(),
+        "the selected entry stays selected without a full reload"
+    );
+    assert_eq!(
+        gfx.images
+            .get(*gfx.image_slots.get(&other_id).expect("other slot"))
+            .expect("other thumb")
+            .rgba()
+            .to_vec(),
+        other_pixels,
+        "unrelated entry thumbnails are untouched"
+    );
+    assert_ne!(
+        gfx.image_indices.get(&entry_id).copied(),
+        None,
+        "the changed entry thumbnail is re-requested"
+    );
+    let selected_after = gfx
+        .images
+        .get(*gfx.image_slots.get(&entry_id).expect("selected slot"))
+        .expect("selected thumb")
+        .rgba()
+        .to_vec();
+    assert_ne!(
+        selected_after, selected_before,
+        "the changed entry's thumbnail is refreshed without rebuilding the rest"
+    );
+    assert_eq!(
+        *gfx.image_slots.get(&entry_id).expect("selected slot"),
+        selected_slot,
+        "the entry keeps its reserved thumbnail slot"
+    );
+    assert_eq!(
+        other_slot,
+        *gfx.image_slots.get(&other_id).expect("other slot")
+    );
+}
+
+#[test]
+#[ignore = "perf: run with cargo xtask perf"]
+fn perf_open_largest_graphics_library() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping perf_open_largest_graphics_library: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping perf_open_largest_graphics_library: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("r4-perf-library-open");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    import_test_project_with_client(&server, &client_dir, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1920, 1080).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    let project = h.app().open.as_ref().expect("open project").project.clone();
+    let (file, entry_count) = project
+        .gfx_file_names()
+        .into_iter()
+        .filter_map(|file| {
+            let ids = project.gfx_ids(file);
+            let entries =
+                gfx_lib::group_entries_with_body_skins(file, &ids, gfx_lib::BODY_SKIN_COUNT);
+            (!entries.is_empty()).then_some((file.to_owned(), entries.len()))
+        })
+        .max_by_key(|(_, count)| *count)
+        .expect("a graphics library");
+    let doc = DocKey::Gfx(file.clone());
+    let started = Instant::now();
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+    let pending = h
+        .app()
+        .ref_ui
+        .service
+        .as_ref()
+        .map_or(0, |service| service.pending_len());
+    eprintln!(
+        "perf open largest graphics library {file} ({entry_count} entries): {elapsed:.3} ms, {pending} thumbnails pending"
+    );
+    let gfx = h.app().documents[doc_index(&h, &doc)]
+        .gfx
+        .as_ref()
+        .expect("graphics document");
+    assert_eq!(gfx.entries.len(), entry_count);
+    assert_eq!(gfx.image_slots.len(), entry_count);
+    perf_budget("open the largest graphics library", elapsed, 100.0, true);
+}
+
+#[test]
+fn r4_libraries_screenshots_at_both_sizes() {
+    for (width, height, label) in [(1024, 768, "1024"), (1920, 1080, "1920")] {
+        let Some((mut h, temp, _hooks, project)) =
+            open_review_project(&format!("r4-lib-shots-{label}"), width, height)
+        else {
+            eprintln!("skipping r4_libraries_screenshots_at_both_sizes: test data is missing");
+            return;
+        };
+
+        // A library open with its thumbnails loaded and a used entry selected.
+        let library = DocKey::Gfx("gfx021".to_owned());
+        h.send(Msg::Document(DocumentMsg::Open(library.clone())));
+        let _ = h.render();
+        w2_settle_thumbs(&mut h);
+        let used_row = {
+            let gfx = h.app().documents[doc_index(&h, &library)]
+                .gfx
+                .as_ref()
+                .expect("gfx021 document");
+            gfx.visible
+                .iter()
+                .position(|index| !gfx.usage[*index].is_empty())
+                .expect("a used NPC sheet")
+        };
+        h.send(Msg::Gfx(GfxMsg::DocSelect {
+            doc: library.clone(),
+            row: used_row,
+        }));
+        let _ = h.render();
+        w2_settle_thumbs(&mut h);
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r4-lib-{label}-library.png"));
+
+        // Export an NPC sheet and open it in the Add dialog via a dropped folder,
+        // so every frame slot shows its picture preview.
+        let original_id = 7u32;
+        let sheet_key = DocKey::GfxSheet {
+            file: "gfx021".to_owned(),
+            id: original_id,
+        };
+        h.send(Msg::Document(DocumentMsg::Open(sheet_key.clone())));
+        let _ = h.render();
+        let export_dir = temp.path.join(format!("exported-sheet-{label}"));
+        fs::create_dir_all(&export_dir).expect("export folder");
+        h.send(Msg::Gfx(GfxMsg::SheetAction {
+            doc: sheet_key,
+            action: crate::msg::GfxSheetAction::ExportSheet,
+        }));
+        h.send(Msg::Gfx(GfxMsg::GfxFolderDialogResult(
+            bevel::FolderDialogResult::Folder {
+                path: export_dir.to_string_lossy().into_owned(),
+            },
+        )));
+        let _ = h.render();
+        h.send(Msg::Document(DocumentMsg::Activate(library.clone())));
+        let _ = h.render();
+        h.send(Msg::Gfx(GfxMsg::DocFilesDropped {
+            doc: library.clone(),
+            item: None,
+            files: vec![DroppedFile::from_path(export_dir)],
+        }));
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r4-lib-{label}-sheet-import.png"));
+        h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Cancel)));
+        let _ = h.render();
+
+        // Copy of Selected on the same used library entry.
+        h.send(Msg::Document(DocumentMsg::Activate(library.clone())));
+        let _ = h.render();
+        h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+            doc: library,
+            action: GfxResourceAction::Add,
+        }));
+        let _ = h.render();
+        h.send(Msg::Gfx(GfxMsg::AddSource(GfxAddSource::Copy)));
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r4-lib-{label}-copy.png"));
+        h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Cancel)));
+        let _ = h.render();
+
+        // The Add dialog for a tile, showing the Blank width/height form.
+        let tile_id = gfx_lib::group_entries("gfx003", &project.gfx_ids("gfx003"))[0].id;
+        let tile_doc = open_gfx_and_select(&mut h, "gfx003", tile_id);
+        w2_settle_thumbs(&mut h);
+        h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+            doc: tile_doc,
+            action: GfxResourceAction::Add,
+        }));
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r4-lib-{label}-blank.png"));
+        h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Cancel)));
+        let _ = h.render();
+    }
+}
+
+#[test]
+fn r4_libraries_character_body_blank_and_copy_open_paint() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r4-bodies") else {
+        eprintln!(
+            "skipping r4_libraries_character_body_blank_and_copy_open_paint: test data is missing"
+        );
+        return;
+    };
+    let body_doc = open_gfx_and_select(&mut h, "gfx008", 0);
+    let before = project.gfx_ids("gfx008").last().copied().unwrap_or(100);
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc: body_doc.clone(),
+        action: GfxResourceAction::Add,
+    }));
+    let _ = h.render();
+    let (blank_radio, copy_radio, copy_from) = {
+        let Some(GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
+            panic!("gfx008 Add dialog");
+        };
+        (dialog.blank_radio, dialog.copy_radio, dialog.copy_from)
+    };
+    assert!(h.ui()[blank_radio].is_checked(), "gfx008 starts on Blank");
+    assert!(
+        h.ui()[copy_radio].is_enabled(),
+        "gfx008 offers Copy of the selected skin"
+    );
+    assert_eq!(copy_from, Some(0));
+    h.send(Msg::Gfx(GfxMsg::AddSource(GfxAddSource::Copy)));
+    let _ = h.render();
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Ok)));
+    let _ = h.render();
+    assert!(h.app().gfx_dialog.is_none(), "copy closes the dialog");
+    let next = dialogs::gfx_next_free_entry(&project, "gfx008");
+    assert!(next > before);
+    assert!(
+        h.app().documents.iter().any(|doc| doc.key
+            == DocKey::GfxPaint {
+                file: "gfx008".to_owned(),
+                id: next,
+            }),
+        "Paint opens on the copied body bitmap"
+    );
+    let open_root = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .path
+        .to_string_lossy()
+        .into_owned();
+    let copied = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .gfx_load_image(&NativeFs, &open_root, "gfx008", next)
+        .expect("copied body bitmap");
+    assert!(!copied.pixels.is_empty());
+    h.send(Msg::Document(DocumentMsg::Activate(body_doc.clone())));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc: body_doc,
+        action: GfxResourceAction::Add,
+    }));
+    let _ = h.render();
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Ok)));
+    let _ = h.render();
+    assert!(
+        h.app().documents.iter().any(|doc| doc.key
+            == DocKey::GfxPaint {
+                file: "gfx008".to_owned(),
+                id: next,
+            }),
+        "Paint opens on the blank body bitmap"
+    );
+}
+
+#[test]
+fn r4_libraries_toolbar_one_row_and_clipboard_shortcuts_menu_and_help() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r4-library-toolbar") else {
+        eprintln!(
+            "skipping r4_libraries_toolbar_one_row_and_clipboard_shortcuts_menu_and_help: test data is missing"
+        );
+        return;
+    };
+    let tile = project.gfx_ids("gfx003")[0];
+    let tile_doc = open_gfx_and_select(&mut h, "gfx003", tile);
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+
+    // One toolbar row: no second-row picture buttons; all toolbar buttons share a y
+    // and sit above the grid.
+    let buttons: Vec<(String, bevel::Rect)> = h
+        .widgets::<bevel::Button<Msg>>()
+        .into_iter()
+        .filter_map(|button| {
+            let caption = h.ui()[button].caption().replace('&', "");
+            let rect = h.widget_rect(button)?;
+            Some((caption, rect))
+        })
+        .collect();
+    assert!(
+        !buttons
+            .iter()
+            .any(|(caption, _)| caption == "Copy Picture" || caption == "Paste Picture"),
+        "picture buttons are gone from the toolbar: {:?}",
+        buttons
+            .iter()
+            .map(|(caption, _)| caption)
+            .collect::<Vec<_>>()
+    );
+    let toolbar_buttons: Vec<bevel::Rect> = [
+        "Add Entry\u{2026}",
+        "Replace\u{2026}",
+        "Remove",
+        "Export\u{2026}",
+        "Paint\u{2026}",
+        "Open Sheet",
+    ]
+    .iter()
+    .map(|caption| {
+        buttons
+            .iter()
+            .find(|(text, _)| text == caption)
+            .map(|(_, rect)| *rect)
+            .unwrap_or_else(|| panic!("{caption:?} button missing"))
+    })
+    .collect();
+    let first_y = toolbar_buttons[0].y;
+    assert!(
+        toolbar_buttons.iter().all(|rect| rect.y == first_y),
+        "library toolbar is one row: {toolbar_buttons:?}"
+    );
+    let list = {
+        let index = doc_index(&h, &tile_doc);
+        h.app().documents[index].gfx.as_ref().unwrap().list
+    };
+    let list_rect = h.widget_rect(list).expect("graphics grid");
+    assert!(
+        toolbar_buttons
+            .iter()
+            .all(|rect| rect.bottom() < list_rect.y),
+        "one-row toolbar sits above the grid: buttons {toolbar_buttons:?} list {list_rect:?}"
+    );
+
+    // Ctrl+C copies the selected library picture, Ctrl+V pastes one undoably.
+    let original = project_snapshot(&h, "gfx003", tile);
+    h.focus_widget(list);
+    h.press_key(InputKey::Char('c'), Modifiers::CTRL);
+    let _ = h.render();
+    let copied = h
+        .clipboard_image()
+        .expect("Ctrl+C copied the library picture");
+    assert_eq!(
+        (copied.width(), copied.height()),
+        original_format_size(&h, "gfx003", tile)
+    );
+    let replacement =
+        bevel::Image::from_rgba(4, 3, [10, 20, 30, 255].repeat(12)).expect("replacement picture");
+    h.set_clipboard_image(replacement);
+    h.press_key(InputKey::Char('v'), Modifiers::CTRL);
+    let _ = h.render();
+    let open_root = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .path
+        .to_string_lossy()
+        .into_owned();
+    let pasted = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .gfx_load_image(&NativeFs, &open_root, "gfx003", tile)
+        .expect("Ctrl+V pasted the library picture");
+    assert_eq!((pasted.width, pasted.height), (4, 3));
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(project_snapshot(&h, "gfx003", tile), original);
+
+    // Right-click offers Copy Picture and Paste Picture with their shortcuts.
+    let point = Point::new(list_rect.x + 20, list_rect.y + 20);
+    h.right_click(point);
+    let _ = h.render();
+    let items = h.menu_items_with_shortcuts();
+    let captions: Vec<String> = items
+        .iter()
+        .map(|(caption, _)| caption.replace('&', ""))
+        .collect();
+    for expected in ["Copy Picture", "Paste Picture"] {
+        let (_, shortcut) = items
+            .iter()
+            .find(|(caption, _)| caption.replace('&', "") == expected)
+            .unwrap_or_else(|| panic!("library context menu has {expected:?}: {captions:?}"));
+        assert!(
+            shortcut
+                .as_deref()
+                .is_some_and(|text| text.contains("+C") || text.contains("+V")),
+            "{expected} shows its shortcut: {shortcut:?}"
+        );
+    }
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+
+    // Help names both keys in Keyboard and Mouse.
+    let form = h.app().form;
+    h.ui().set_form_size(form, 1024, 768);
+    let _ = h.render();
+    let help_button = h.app().help_button;
+    h.click_widget(help_button);
+    let _ = h.render();
+    let label_handles: Vec<Handle<Label>> = h
+        .widgets::<Label>()
+        .into_iter()
+        .filter(|label| h.widget_rect(*label).is_some())
+        .collect();
+    let labels: Vec<String> = label_handles
+        .into_iter()
+        .map(|label| h.ui()[label].caption().to_owned())
+        .collect();
+    assert!(
+        labels
+            .iter()
+            .any(|text| text.contains("Ctrl+C") && text.contains("Ctrl+V")),
+        "Help > Keyboard and Mouse names Ctrl+C and Ctrl+V: {labels:?}"
+    );
+}
+
+#[test]
+fn r4_libraries_add_dialog_children_fit_client_area() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r4-add-dialog-bounds") else {
+        eprintln!(
+            "skipping r4_libraries_add_dialog_children_fit_client_area: test data is missing"
+        );
+        return;
+    };
+    let check = |h: &mut Harness<App>, label: &str| {
+        let _ = h.render();
+        let _ = h.render();
+        let dialog = match h.app().gfx_dialog.as_ref() {
+            Some(GfxDialog::Add(dialog)) => dialog,
+            _ => panic!("{label}: Add dialog open"),
+        };
+        let form = dialog.form;
+        let client = h.form_client_rect(form).expect("dialog client rect");
+        let children = h.ui().form_child_rects(form);
+        assert!(!children.is_empty(), "{label}: dialog has children");
+        for (name, rect) in &children {
+            assert!(
+                rect.x >= 0
+                    && rect.y >= 0
+                    && rect.right() <= client.width
+                    && rect.bottom() <= client.height,
+                "{label}: {name:?} is outside the client {client:?}: {rect:?}"
+            );
+        }
+    };
+    let libraries = [
+        ("gfx003", project.gfx_ids("gfx003")[0]),
+        ("gfx021", 1),
+        ("gfx008", 0),
+    ];
+    for (file, entry) in libraries {
+        let _ = open_gfx_and_select(&mut h, file, entry);
+        let doc = DocKey::Gfx(file.to_owned());
+        h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+            doc: doc.clone(),
+            action: GfxResourceAction::Add,
+        }));
+        for source in [GfxAddSource::Blank, GfxAddSource::Copy, GfxAddSource::Files] {
+            if source != GfxAddSource::Blank {
+                h.send(Msg::Gfx(GfxMsg::AddSource(source)));
+            }
+            check(&mut h, &format!("{file} {source:?}"));
+        }
+        h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Cancel)));
+        let _ = h.render();
+    }
+    h.ui().set_font(large_font());
+    let _ = h.render();
+    for (file, entry) in libraries {
+        let _ = open_gfx_and_select(&mut h, file, entry);
+        h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+            doc: DocKey::Gfx(file.to_owned()),
+            action: GfxResourceAction::Add,
+        }));
+        for source in [GfxAddSource::Blank, GfxAddSource::Copy, GfxAddSource::Files] {
+            if source != GfxAddSource::Blank {
+                h.send(Msg::Gfx(GfxMsg::AddSource(source)));
+            }
+            check(&mut h, &format!("{file} {source:?} with the large font"));
+        }
+        h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Cancel)));
+        let _ = h.render();
+    }
+}
+
+#[test]
+fn r4_libraries_add_dialog_start_from_sections_slots_and_drag_swap() {
+    let Some((mut h, temp, _hooks, project)) = g1_import_project("r4-add-sections") else {
+        eprintln!(
+            "skipping r4_libraries_add_dialog_start_from_sections_slots_and_drag_swap: test data is missing"
+        );
+        return;
+    };
+    let _ = open_gfx_and_select(&mut h, "gfx021", 7);
+    let doc = DocKey::Gfx("gfx021".to_owned());
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc: doc.clone(),
+        action: GfxResourceAction::Add,
+    }));
+    let _ = h.render();
+    let (
+        form,
+        blank_radio,
+        copy_radio,
+        files_radio,
+        source,
+        width_spin,
+        copy_info,
+        blank_summary,
+        template_label,
+        warnings_label,
+        ok,
+    ) = {
+        let Some(GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
+            panic!("Add dialog");
+        };
+        assert_eq!(dialog.source, GfxAddSource::Blank);
+        (
+            dialog.form,
+            dialog.blank_radio,
+            dialog.copy_radio,
+            dialog.files_radio,
+            dialog.source,
+            dialog.width_spin,
+            dialog.copy_info_label,
+            dialog.blank_summary_label,
+            dialog.template_label.expect("template label"),
+            dialog.warnings_label,
+            dialog.ok,
+        )
+    };
+    assert_eq!(source, GfxAddSource::Blank, "Add Entry starts on Blank");
+    assert!(h.ui()[blank_radio].is_checked());
+    assert!(h.ui()[blank_radio].is_enabled());
+    assert!(h.ui()[copy_radio].is_enabled());
+    assert!(
+        h.ui()[copy_radio]
+            .caption()
+            .replace('&', "")
+            .contains("Copy of Goat"),
+        "copy radio names the selected entry: {:?}",
+        h.ui()[copy_radio].caption()
+    );
+    assert!(h.ui()[files_radio].is_enabled());
+    assert!(h.ui()[width_spin].is_visible());
+    assert!(!h.ui()[copy_info].is_visible());
+    assert!(!h.ui()[template_label].is_visible());
+    assert!(!h.ui()[warnings_label].is_visible());
+    let client_blank = h.form_client_rect(form).expect("client rect");
+    // One Add button and Cancel, no third/fourth finish button.
+    let finish_buttons: Vec<String> = {
+        let handles: Vec<Handle<Button<Msg>>> = h.widgets::<Button<Msg>>();
+        let handles: Vec<Handle<Button<Msg>>> = handles
+            .into_iter()
+            .filter(|button| h.ui().form_of(*button) == Some(form))
+            .collect();
+        handles
+            .into_iter()
+            .map(|button| h.ui()[button].caption().replace('&', ""))
+            .collect()
+    };
+    assert!(finish_buttons.iter().any(|text| text == "Add"));
+    assert!(finish_buttons.iter().any(|text| text == "Cancel"));
+    assert!(
+        !finish_buttons
+            .iter()
+            .any(|text| text == "Blank" || text == "Copy of Selected" || text == "Add Entry"),
+        "only one finishing button and Cancel: {finish_buttons:?}"
+    );
+
+    // Blank size is the size it uses, and its summary has the same single size.
+    h.send(Msg::Gfx(GfxMsg::AddSizeChanged {
+        width: Some(36),
+        height: Some(36),
+    }));
+    let _ = h.render();
+    let blank_caption = h
+        .ui()
+        .get(blank_summary)
+        .expect("blank summary")
+        .caption()
+        .to_owned();
+    assert!(
+        blank_caption.contains("36 \u{00d7} 36") && !blank_caption.contains("23"),
+        "blank summary uses the chosen size: {blank_caption:?}"
+    );
+    assert!(h.ui()[ok].is_enabled(), "blank sheet can be added");
+
+    // Switching to Picture files hides Blank and shows the file controls and slots.
+    h.send(Msg::Gfx(GfxMsg::AddSource(GfxAddSource::Files)));
+    let _ = h.render();
+    let client_files = h.form_client_rect(form).expect("files client rect");
+    assert!(h.ui()[files_radio].is_checked());
+    assert!(!h.ui()[blank_radio].is_checked());
+    assert!(!h.ui()[width_spin].is_visible());
+    assert!(h.ui()[template_label].is_visible());
+    assert!(h.ui()[warnings_label].is_visible());
+    assert!(
+        client_files.height > client_blank.height + 100,
+        "the window grows for the picture files part: blank {client_blank:?}, files {client_files:?}"
+    );
+    assert!(!h.ui()[ok].is_enabled(), "Files needs pictures first");
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Cancel)));
+    let _ = h.render();
+
+    // The sheet header follows the picture size actually used, not the blank size.
+    let dir = temp.path.join("frames-36");
+    fs::create_dir_all(&dir).expect("create frames folder");
+    let mut files = Vec::new();
+    for index in 0..18 {
+        let path = dir.join(format!("gfx021-7-frame{:02}.png", index + 1));
+        let color = match index {
+            1 | 3 => [0u8, 0, 0, 255],
+            _ => [40 + index as u8 * 6, 90, 160, 255],
+        };
+        fs::write(&path, make_png(36, 36, |_, _| color)).expect("write frame PNG");
+        files.push(DroppedFile::from_path(path));
+    }
+    h.send(Msg::Gfx(GfxMsg::DocFilesDropped {
+        doc: doc.clone(),
+        item: None,
+        files,
+    }));
+    let _ = h.render();
+    let (slot_views, slot_labels, slot_up, slot_down, template_head, ok) = {
+        let Some(GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
+            panic!("Add dialog files");
+        };
+        assert_eq!(dialog.source, GfxAddSource::Files);
+        assert_eq!(
+            dialog
+                .sheet_slot_assignments
+                .iter()
+                .filter(|s| s.is_some())
+                .count(),
+            18
+        );
+        (
+            dialog.sheet_slot_views.clone(),
+            dialog.sheet_slot_file_labels.clone(),
+            dialog.sheet_slot_up.clone(),
+            dialog.sheet_slot_down.clone(),
+            dialog.template_label.expect("template label"),
+            dialog.ok,
+        )
+    };
+    let used_caption = h.ui()[template_head].caption().to_owned();
+    assert!(
+        used_caption.contains("36 \u{00d7} 36"),
+        "picture header shows the size used: {used_caption:?}"
+    );
+    assert!(h.ui()[ok].is_enabled(), "all frames ready");
+    // Empty see-through frames are named, blank previews, not silent gaps.
+    for (slot, expected_empty) in [(1usize, true), (3, true), (0, false), (2, false)] {
+        let caption = h.ui()[slot_labels[slot]].caption().to_owned();
+        if expected_empty {
+            assert_eq!(caption, "empty picture", "slot {} is empty", slot + 1);
+            assert!(h.ui()[slot_views[slot]].image().is_none());
+        } else {
+            assert_ne!(caption, "empty picture");
+            assert!(h.ui()[slot_views[slot]].image().is_some());
+        }
+    }
+    // Rows are about 28 px, so more than five slots fit in the slot list.
+    let first = h.widget_rect(slot_views[0]).expect("slot 1 preview");
+    let second = h.widget_rect(slot_views[1]).expect("slot 2 preview");
+    let pitch = second.y - first.y;
+    assert!(
+        (24..=32).contains(&pitch),
+        "slot rows are about 28 px, not 44: pitch {pitch}"
+    );
+    // Up/Down still move one slot; dragging a picture swaps with the target slot.
+    assert!(!h.ui()[slot_up[0]].is_enabled());
+    assert!(h.ui()[slot_up[2]].is_enabled());
+    assert!(h.ui()[slot_down[0]].is_enabled());
+    let before: Vec<Option<usize>> = {
+        let Some(GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
+            unreachable!()
+        };
+        dialog
+            .sheet_slot_assignments
+            .iter()
+            .map(|slot| slot.as_ref().map(|slot| slot.file_index))
+            .collect()
+    };
+    let start = h.widget_rect(slot_views[0]).expect("slot 1 preview");
+    let start_point = Point::new(start.x + start.width / 2, start.y + start.height / 2);
+    h.pointer_move(start_point);
+    h.mouse_button(bevel::MouseButton::Left, true);
+    h.pointer_move(Point::new(start_point.x, start_point.y + pitch * 2));
+    h.mouse_button(bevel::MouseButton::Left, false);
+    let _ = h.render();
+    {
+        let Some(GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
+            unreachable!()
+        };
+        let after: Vec<Option<usize>> = dialog
+            .sheet_slot_assignments
+            .iter()
+            .map(|slot| slot.as_ref().map(|slot| slot.file_index))
+            .collect();
+        assert_eq!(after[0], before[2], "dragging slot 1 to slot 3 swaps them");
+        assert_eq!(after[2], before[0], "the target slot's picture moves back");
+    }
+    h.send(Msg::Gfx(GfxMsg::AddSlotMove { slot: 0, delta: 1 }));
+    let _ = h.render();
+    {
+        let Some(GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
+            unreachable!()
+        };
+        assert_eq!(
+            dialog.sheet_slot_assignments[1]
+                .as_ref()
+                .map(|slot| slot.file_index),
+            before[2],
+            "Up/Down still move one slot"
+        );
+    }
+    // Adding uses the 36 x 36 size shown in the picture header.
+    let new_entry = {
+        let Some(GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
+            unreachable!()
+        };
+        dialog.entry_id
+    };
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Ok)));
+    let _ = h.render();
+    let open_root = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .path
+        .to_string_lossy()
+        .into_owned();
+    let new_frames = {
+        let open = h.app().open.as_ref().unwrap();
+        gfx_sheet::sheet_frames(
+            "gfx021",
+            new_entry,
+            &open.project.gfx_ids("gfx021"),
+            &|resource| {
+                open.project
+                    .gfx_load_image(&NativeFs, &open_root, "gfx021", resource)
+                    .ok()
+                    .map(|image| (image.width, image.height))
+            },
+        )
+    };
+    assert_eq!(new_frames.len(), 18);
+    assert!(
+        new_frames
+            .iter()
+            .all(|frame| (frame.rect.width, frame.rect.height) == (36, 36)),
+        "the added frames use 36 x 36, the size the dialog showed"
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+
+    // Dropping files starts the Add dialog on Picture files.
+    let _ = open_gfx_and_select(&mut h, "gfx003", project.gfx_ids("gfx003")[0]);
+    let tile_doc = DocKey::Gfx("gfx003".to_owned());
+    let drop_png = temp.path.join("tile-drop.png");
+    fs::write(&drop_png, make_png(5, 4, |_, _| [20, 30, 40, 255])).expect("write PNG");
+    let list = {
+        let index = doc_index(&h, &tile_doc);
+        h.app().documents[index].gfx.as_ref().unwrap().list
+    };
+    let rect = h.widget_rect(list).expect("grid visible");
+    h.send(Msg::Gfx(GfxMsg::DocFilesDropped {
+        doc: tile_doc.clone(),
+        item: None,
+        files: vec![DroppedFile::from_path(drop_png)],
+    }));
+    let _ = h.render();
+    {
+        let Some(GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
+            panic!("drop Add dialog");
+        };
+        assert_eq!(dialog.source, GfxAddSource::Files);
+        let (blank_radio, files_radio) = (dialog.blank_radio, dialog.files_radio);
+        assert!(!h.ui()[blank_radio].is_checked());
+        assert!(h.ui()[files_radio].is_checked());
+    }
+    let _ = rect;
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Cancel)));
+    let _ = h.render();
+
+    // With nothing selected, Copy is greyed out.
+    let _ = open_gfx_and_select(&mut h, "gfx003", project.gfx_ids("gfx003")[1]);
+    h.send(Msg::Gfx(GfxMsg::DocSelect {
+        doc: tile_doc,
+        row: usize::MAX,
+    }));
+    let _ = h.render();
+    let lib_doc = DocKey::Gfx("gfx003".to_owned());
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc: lib_doc,
+        action: GfxResourceAction::Add,
+    }));
+    let _ = h.render();
+    {
+        let Some(GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
+            panic!("Add dialog with no selection");
+        };
+        let copy_radio = dialog.copy_radio;
+        let form = dialog.form;
+        let _ = form;
+        assert!(
+            !h.ui()[copy_radio].is_enabled(),
+            "Copy is greyed when nothing is selected"
+        );
+    }
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Cancel)));
+    let _ = h.render();
 }
