@@ -124,6 +124,59 @@ fn start_page_dashboard_actions_recent_documents_problems_git_quick_create() {
         assert!(h.ui()[page.info_link].caption().starts_with("Info ("));
         let total = h.app().problem_state.all.len();
         assert!(total > 0, "the full project has validation problems");
+        for (link, severity, expected) in [
+            (page.error_link, 0u8, "error"),
+            (page.warning_link, 1, "warning"),
+            (page.info_link, 2, "info"),
+        ] {
+            h.send(Msg::Menu(MenuMsg::ShowStartPage));
+            settle(&mut h);
+            h.click_widget(link);
+            settle(&mut h);
+            let state = &h.app().problem_state;
+            assert_eq!(state.show_error, severity == 0);
+            assert_eq!(state.show_warning, severity == 1);
+            assert_eq!(state.show_info, severity == 2);
+            assert!(state.rule_filter.is_none());
+            assert!(
+                !state.view.is_empty(),
+                "the {expected} filter shows {expected} findings"
+            );
+            assert!(
+                state.view.iter().all(|row| {
+                    matches!(
+                        (row.problem.severity, severity),
+                        (Severity::Error, 0) | (Severity::Warning, 1) | (Severity::Info, 2)
+                    )
+                }),
+                "the {expected} filter only shows {expected} rows"
+            );
+            let dock = h.app().dock;
+            assert_eq!(
+                h.ui()[dock].is_panel_active(crate::shell::dock::PROBLEMS_ID),
+                Some(true),
+                "clicking a severity count opens Problems"
+            );
+        }
+        let checks = [
+            (page.error_link, 0u8),
+            (page.warning_link, 1),
+            (page.info_link, 2),
+        ];
+        for (link, severity) in checks {
+            h.send(Msg::Menu(MenuMsg::ShowStartPage));
+            settle(&mut h);
+            h.click_widget(link);
+            settle(&mut h);
+            let state = &h.app().problem_state;
+            let expected = [severity == 0, severity == 1, severity == 2];
+            assert_eq!(
+                [state.show_error, state.show_warning, state.show_info],
+                expected
+            );
+        }
+        h.send(Msg::Menu(MenuMsg::ShowStartPage));
+        settle(&mut h);
         let visible_links = page
             .problem_links
             .iter()

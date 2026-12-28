@@ -2370,8 +2370,19 @@ impl App {
                 }
             }
             StartMsg::ShowProblemsSeverity(index) => {
+                let severity = match index {
+                    0 => eostudio_core::validate::Severity::Error,
+                    1 => eostudio_core::validate::Severity::Warning,
+                    _ => eostudio_core::validate::Severity::Info,
+                };
+                self.problem_state.show_error =
+                    severity == eostudio_core::validate::Severity::Error;
+                self.problem_state.show_warning =
+                    severity == eostudio_core::validate::Severity::Warning;
+                self.problem_state.show_info = severity == eostudio_core::validate::Severity::Info;
+                self.problem_state.rule_filter = None;
+                self.refresh_problems_view(ui);
                 self.open_problems_panel(ui);
-                let _ = index;
             }
             StartMsg::OpenGitPanel => {
                 ui.show_panel(self.git_panel);
