@@ -79,11 +79,10 @@ pub struct GfxLayersSnapshot {
 }
 
 /// A fresh numeric id reserved for a record/map/quest in the same undo step
-/// that creates it, with the previous lock section for undo.
+/// that creates it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReservedId {
     pub id: u32,
-    pub previous: Option<crate::idlock::TableLock>,
 }
 
 /// One undoable edit.
@@ -1380,7 +1379,7 @@ impl Command {
                 reserved_id,
             } => {
                 revert_create_record(project, refs, table, key, record, attached)?;
-                revert_reserved_id(project, table, reserved_id);
+                revert_reserved_id(project, table, key, reserved_id);
                 Ok(())
             }
             Self::DeleteRecord {
@@ -1402,7 +1401,7 @@ impl Command {
                 reserved_id,
             } => {
                 revert_create_map(project, refs, key, map)?;
-                revert_reserved_id(project, "maps", reserved_id);
+                revert_reserved_id(project, "maps", key, reserved_id);
                 Ok(())
             }
             Self::DuplicateMap { key, map } => revert_create_map(project, refs, key, map),
@@ -1546,7 +1545,7 @@ impl Command {
                 key, reserved_id, ..
             } => {
                 revert_create_quest(project, refs, key)?;
-                revert_reserved_id(project, "quests", reserved_id);
+                revert_reserved_id(project, "quests", key, reserved_id);
                 Ok(())
             }
             Self::DuplicateQuest { key, .. } => {
@@ -1948,9 +1947,15 @@ pub fn reserve_created_id(project: &Project, command: &mut Command) -> Result<u3
         }
     };
     let id = next_unused_id(project, table);
-    let previous = project.lock.table(table).cloned();
-    *reserved_id = Some(ReservedId { id, previous });
+    *reserved_id = Some(ReservedId { id });
     Ok(id)
+}
+
+fn reserved_conflict(table: &str, key: &Key, id: u32) -> EditError {
+    EditError::InvalidValue {
+        path: format!("{table}/{key}"),
+        reason: format!("number {id} is now used by another record; undo that change first"),
+    }
 }
 
 fn validate_reserved_id(
@@ -1965,7 +1970,7 @@ fn validate_reserved_id(
     if reserved.id == 0 {
         return Err(EditError::InvalidValue {
             path: format!("{table}/{key}"),
-            reason: "reserved ids start at 1".to_owned(),
+            reason: "reserved numbers start at 1".to_owned(),
         });
     }
     if let Some(existing) = project
@@ -1974,20 +1979,14 @@ fn validate_reserved_id(
         .and_then(|lock| lock.key_of(reserved.id))
         && existing != key
     {
-        return Err(EditError::InvalidValue {
-            path: format!("{table}/{key}"),
-            reason: format!("id {} is already used by `{existing}`", reserved.id),
-        });
+        return Err(reserved_conflict(table, key, reserved.id));
     }
-    if project
-        .lock
-        .table(table)
-        .and_then(|lock| lock.id_of(key))
-        .is_some()
+    if let Some(existing) = project.lock.table(table).and_then(|lock| lock.id_of(key))
+        && existing != reserved.id
     {
         return Err(EditError::InvalidValue {
             path: format!("{table}/{key}"),
-            reason: "the key already has a locked id".to_owned(),
+            reason: "the record already has a different locked number".to_owned(),
         });
     }
     Ok(())
@@ -2002,23 +2001,45 @@ fn apply_reserved_id(
     let Some(reserved) = reserved_id else {
         return Ok(());
     };
+    if let Some(existing) = project
+        .lock
+        .table(table)
+        .and_then(|lock| lock.key_of(reserved.id))
+    {
+        if existing == key {
+            return Ok(());
+        }
+        return Err(reserved_conflict(table, key, reserved.id));
+    }
+    if let Some(existing) = project.lock.table(table).and_then(|lock| lock.id_of(key)) {
+        if existing == reserved.id {
+            return Ok(());
+        }
+        return Err(EditError::InvalidValue {
+            path: format!("{table}/{key}"),
+            reason: "the record already has a different locked number".to_owned(),
+        });
+    }
     project
         .lock
         .insert_if_missing(table, key.clone(), reserved.id)
-        .map_err(|error| EditError::InvalidValue {
-            path: format!("{table}/{key}"),
-            reason: error.to_string(),
-        })?;
+        .map_err(|_| reserved_conflict(table, key, reserved.id))?;
     project.mark_lock_dirty();
     Ok(())
 }
 
-fn revert_reserved_id(project: &mut Project, table: &str, reserved_id: &Option<ReservedId>) {
+fn revert_reserved_id(
+    project: &mut Project,
+    table: &str,
+    key: &Key,
+    reserved_id: &Option<ReservedId>,
+) {
     let Some(reserved) = reserved_id else {
         return;
     };
-    project.lock.restore_table(table, reserved.previous.clone());
-    project.mark_lock_dirty();
+    if project.lock.release_reserved_id(table, key, reserved.id) {
+        project.mark_lock_dirty();
+    }
 }
 
 /// Allocates a key for `name` in a record table, unique in that table.
@@ -7944,6 +7965,202 @@ mod tests {
         );
         assert_eq!(project.tables["classes"].len(), 2);
         assert!(!project.tables["classes"].contains_key(&class_a));
+    }
+
+    #[test]
+    fn reserved_ids_undo_per_document_for_records_maps_and_quests() {
+        let mut project = Project::from_preset("0.3.x", "Reserved undo").unwrap();
+        let mut refs = RefIndex::build(&project);
+
+        // Records: create X from A, build, create Y from B, undo A.
+        let mut stack_a = UndoStack::new();
+        let mut stack_b = UndoStack::new();
+        let mut record_x = create_named_record_command(&project, "items", "Review X").unwrap();
+        let record_x_id = reserve_created_id(&project, &mut record_x).unwrap();
+        let record_x_key = match &record_x {
+            Command::CreateRecord { key, .. } => key.clone(),
+            _ => panic!("record create"),
+        };
+        record_x.validate(&project).unwrap();
+        record_x.apply(&mut project, &mut refs).unwrap();
+        stack_a.push(record_x, false);
+        let record_keys: Vec<Key> = project
+            .tables
+            .get("items")
+            .map(|records| records.keys().cloned().collect())
+            .unwrap_or_default();
+        project.lock.assign("items", &record_keys);
+        let mut record_y = create_named_record_command(&project, "items", "Review Y").unwrap();
+        let record_y_id = reserve_created_id(&project, &mut record_y).unwrap();
+        let record_y_key = match &record_y {
+            Command::CreateRecord { key, .. } => key.clone(),
+            _ => panic!("record create"),
+        };
+        assert_eq!(record_y_id, record_x_id + 1);
+        record_y.validate(&project).unwrap();
+        record_y.apply(&mut project, &mut refs).unwrap();
+        stack_b.push(record_y, false);
+        assert!(stack_a.undo(&mut project, &mut refs).unwrap());
+        assert_eq!(
+            project.lock.table("items").unwrap().id_of(&record_y_key),
+            Some(record_y_id),
+            "undo in A keeps the number of the record created in B"
+        );
+        assert_eq!(
+            project.lock.table("items").unwrap().high_water(),
+            record_y_id,
+            "undo does not lower the high-water mark below a later number"
+        );
+        assert!(stack_a.redo(&mut project, &mut refs).unwrap());
+        assert_eq!(
+            project.lock.table("items").unwrap().id_of(&record_x_key),
+            Some(record_x_id),
+            "redo gets the same number back"
+        );
+
+        // Maps: same order with a build in between.
+        let mut stack_a = UndoStack::new();
+        let mut stack_b = UndoStack::new();
+        let mut map_x = create_named_map_command(&project, "Review Map X", 10, 10).unwrap();
+        let map_x_id = reserve_created_id(&project, &mut map_x).unwrap();
+        let map_x_key = match &map_x {
+            Command::CreateMap { key, .. } => key.clone(),
+            _ => panic!("map create"),
+        };
+        map_x.validate(&project).unwrap();
+        map_x.apply(&mut project, &mut refs).unwrap();
+        stack_a.push(map_x, false);
+        let map_keys: Vec<Key> = project.map_documents.keys().cloned().collect();
+        project.lock.assign("maps", &map_keys);
+        let mut map_y = create_named_map_command(&project, "Review Map Y", 10, 10).unwrap();
+        let map_y_id = reserve_created_id(&project, &mut map_y).unwrap();
+        let map_y_key = match &map_y {
+            Command::CreateMap { key, .. } => key.clone(),
+            _ => panic!("map create"),
+        };
+        assert_eq!(map_y_id, map_x_id + 1);
+        map_y.validate(&project).unwrap();
+        map_y.apply(&mut project, &mut refs).unwrap();
+        stack_b.push(map_y, false);
+        assert!(stack_a.undo(&mut project, &mut refs).unwrap());
+        assert_eq!(
+            project.lock.table("maps").unwrap().id_of(&map_y_key),
+            Some(map_y_id),
+            "undo in A keeps the number of the map created in B"
+        );
+        assert_eq!(
+            project.lock.table("maps").unwrap().high_water(),
+            map_y_id,
+            "undo does not lower the map high-water mark below a later number"
+        );
+        assert!(stack_a.redo(&mut project, &mut refs).unwrap());
+        assert_eq!(
+            project.lock.table("maps").unwrap().id_of(&map_x_key),
+            Some(map_x_id),
+            "map redo gets the same number back"
+        );
+
+        // Quests: same order with a build in between.
+        let mut stack_a = UndoStack::new();
+        let mut stack_b = UndoStack::new();
+        let mut quest_x =
+            create_named_quest_command(&project, QuestDialect::Original, "Review Quest X").unwrap();
+        let quest_x_id = reserve_created_id(&project, &mut quest_x).unwrap();
+        let quest_x_key = match &quest_x {
+            Command::CreateQuest { key, .. } => key.clone(),
+            _ => panic!("quest create"),
+        };
+        quest_x.validate(&project).unwrap();
+        quest_x.apply(&mut project, &mut refs).unwrap();
+        stack_a.push(quest_x, false);
+        let quest_keys: Vec<Key> = project.quests.keys().cloned().collect();
+        project.lock.assign("quests", &quest_keys);
+        let mut quest_y =
+            create_named_quest_command(&project, QuestDialect::Original, "Review Quest Y").unwrap();
+        let quest_y_id = reserve_created_id(&project, &mut quest_y).unwrap();
+        let quest_y_key = match &quest_y {
+            Command::CreateQuest { key, .. } => key.clone(),
+            _ => panic!("quest create"),
+        };
+        assert_eq!(quest_y_id, quest_x_id + 1);
+        quest_y.validate(&project).unwrap();
+        quest_y.apply(&mut project, &mut refs).unwrap();
+        stack_b.push(quest_y, false);
+        assert!(stack_a.undo(&mut project, &mut refs).unwrap());
+        assert_eq!(
+            project.lock.table("quests").unwrap().id_of(&quest_y_key),
+            Some(quest_y_id),
+            "undo in A keeps the number of the quest created in B"
+        );
+        assert_eq!(
+            project.lock.table("quests").unwrap().high_water(),
+            quest_y_id,
+            "undo does not lower the quest high-water mark below a later number"
+        );
+        assert!(stack_a.redo(&mut project, &mut refs).unwrap());
+        assert_eq!(
+            project.lock.table("quests").unwrap().id_of(&quest_x_key),
+            Some(quest_x_id),
+            "quest redo gets the same number back"
+        );
+    }
+
+    #[test]
+    fn redo_of_a_reserved_id_fails_clearly_when_the_number_was_taken() {
+        let mut project = Project::from_preset("0.3.x", "Reserved redo").unwrap();
+        let mut refs = RefIndex::build(&project);
+        let before = project
+            .lock
+            .table("items")
+            .map(|table| table.high_water())
+            .unwrap_or(0);
+        let mut stack_a = UndoStack::new();
+        let mut stack_b = UndoStack::new();
+        let mut record_x = create_named_record_command(&project, "items", "Review X").unwrap();
+        let record_x_id = reserve_created_id(&project, &mut record_x).unwrap();
+        let record_x_key = match &record_x {
+            Command::CreateRecord { key, .. } => key.clone(),
+            _ => panic!("record create"),
+        };
+        record_x.validate(&project).unwrap();
+        record_x.apply(&mut project, &mut refs).unwrap();
+        stack_a.push(record_x, false);
+        assert!(stack_a.undo(&mut project, &mut refs).unwrap());
+        assert_eq!(
+            project
+                .lock
+                .table("items")
+                .map(|table| table.high_water())
+                .unwrap_or(0),
+            before,
+            "undo lowers the high-water mark when nothing was numbered since"
+        );
+        let mut record_z = create_named_record_command(&project, "items", "Review Z").unwrap();
+        let record_z_id = reserve_created_id(&project, &mut record_z).unwrap();
+        let record_z_key = match &record_z {
+            Command::CreateRecord { key, .. } => key.clone(),
+            _ => panic!("record create"),
+        };
+        assert_eq!(record_z_id, record_x_id);
+        record_z.validate(&project).unwrap();
+        record_z.apply(&mut project, &mut refs).unwrap();
+        stack_b.push(record_z, false);
+        let error = stack_a.redo(&mut project, &mut refs).unwrap_err();
+        let message = error.to_string();
+        assert!(
+            message.contains("number") && message.contains("another record"),
+            "redo explains the collision instead of repointing a field: {message}"
+        );
+        assert!(
+            !project.tables["items"].contains_key(&record_x_key),
+            "the failed redo does not recreate the record"
+        );
+        assert_eq!(
+            project.lock.table("items").unwrap().key_of(record_x_id),
+            Some(&record_z_key),
+            "the number still belongs to the other document"
+        );
+        let _ = stack_b;
     }
 
     #[test]

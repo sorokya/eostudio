@@ -517,17 +517,26 @@ impl IdLock {
         any_changed
     }
 
-    /// Restores one table to a previous snapshot exactly (`None` removes the
-    /// table section). Used by undo for a newly reserved id.
-    pub(crate) fn restore_table(&mut self, table: &str, previous: Option<TableLock>) {
-        match previous {
-            Some(previous) => {
-                self.tables.insert(table.to_owned(), previous);
-            }
-            None => {
-                self.tables.remove(table);
-            }
+    /// Removes the reserved `id` from `key` when it still holds that exact
+    /// number. The high water mark is lowered to `id - 1` only when nothing was
+    /// numbered since (the table's high water mark is still `id`); otherwise
+    /// later numbers are kept. Returns whether the key was released.
+    pub(crate) fn release_reserved_id(&mut self, table: &str, key: &Key, id: u32) -> bool {
+        let Some(entry) = self.tables.get_mut(table) else {
+            return false;
+        };
+        if entry.by_key.get(key) != Some(&id) {
+            return false;
         }
+        entry.by_key.remove(key);
+        entry.by_id.remove(&id);
+        if entry.high_water == id {
+            entry.high_water = id.saturating_sub(1);
+        }
+        if entry.by_key.is_empty() && entry.high_water == 0 {
+            self.tables.remove(table);
+        }
+        true
     }
 
     /// Moves the locked id from `old` to `new` in `table`, keeping the id and
