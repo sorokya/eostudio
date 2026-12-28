@@ -9634,6 +9634,34 @@ impl App {
                 self.refresh_commands(ui);
                 return;
             }
+            MapMsg::SetOpacity { doc, spec, marker } => {
+                let Some(index) = self
+                    .documents
+                    .iter()
+                    .position(|document| &document.key == &doc)
+                else {
+                    return;
+                };
+                let Some(state) = self.documents[index].map.as_ref() else {
+                    return;
+                };
+                let mut view = map_doc::view_state(state);
+                if let Some(spec) = spec {
+                    view.spec_opacity = spec.clamp(
+                        eostudio_render::map::OPACITY_MIN,
+                        eostudio_render::map::OPACITY_MAX,
+                    );
+                }
+                if let Some(marker) = marker {
+                    view.marker_opacity = marker.clamp(
+                        eostudio_render::map::OPACITY_MIN,
+                        eostudio_render::map::OPACITY_MAX,
+                    );
+                }
+                self.apply_map_view_change(ui, view);
+                self.refresh_commands(ui);
+                return;
+            }
             MapMsg::MinimapMouse { event } => {
                 match event.kind {
                     bevel::MouseKind::Enter | bevel::MouseKind::Move => {
@@ -9820,6 +9848,7 @@ impl App {
             | MapMsg::ToggleGrid { doc, .. }
             | MapMsg::ToggleSpecs { doc, .. }
             | MapMsg::ToggleWalkability { doc, .. }
+            | MapMsg::SetOpacity { doc, .. }
             | MapMsg::SetZoom { doc, .. }
             | MapMsg::ZoomIn { doc, .. }
             | MapMsg::ZoomOut { doc, .. }
@@ -10230,7 +10259,7 @@ impl App {
                 map_doc::expire_highlight(ui, state, map, &open.project, source, token);
                 None
             }
-            MapMsg::Edit { .. } => None,
+            MapMsg::Edit { .. } | MapMsg::SetOpacity { .. } => None,
         };
         if frame_tick {
             self.update_map_palette_animation(ui, &map_key);

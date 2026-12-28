@@ -1217,6 +1217,12 @@ pub enum MapMsg {
         doc: DocKey,
         visible: bool,
     },
+    /// The Layers panel opacity sliders changed (percent, 10..=100).
+    SetOpacity {
+        doc: DocKey,
+        spec: Option<u8>,
+        marker: Option<u8>,
+    },
     CenterOn {
         doc: DocKey,
         tile: Option<(i32, i32)>,

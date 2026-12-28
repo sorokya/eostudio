@@ -30,9 +30,10 @@ use eostudio_core::schema::{EntityLayerDef, Role, Schema};
 use eostudio_render::effects::ground_item_sprites;
 use eostudio_render::gpu::SceneViewport;
 use eostudio_render::map::{
-    EDITOR_MARKER_GFX, GROUP_VISIBLE_LIMIT, MapHooks, MapPreview, MapRenderOptions, MapSceneCache,
-    MapSpatialIndex, PreviewEntityKind, WARP_HOVER_FILL_ALPHA, WalkabilityKind, WalkabilityOverlay,
-    WarpStyle, group_marker_sprite, stack_badge_ref, tile_to_view, view_to_tile,
+    EDITOR_MARKER_GFX, GROUP_VISIBLE_LIMIT, MARKER_OPACITY_DEFAULT, MapHooks, MapPreview,
+    MapRenderOptions, MapSceneCache, MapSpatialIndex, OPACITY_MAX, OPACITY_MIN, PreviewEntityKind,
+    SPEC_OPACITY_DEFAULT, WARP_HOVER_FILL_ALPHA, WalkabilityKind, WalkabilityOverlay, WarpStyle,
+    effective_spec_opacity, group_marker_sprite, stack_badge_ref, tile_to_view, view_to_tile,
     warp_fill_marker_ref,
 };
 use eostudio_render::{
@@ -94,6 +95,20 @@ pub struct MapViewState {
     /// Walkability overlay toggle (off by default).
     #[serde(default)]
     pub show_walkability: bool,
+    /// Tile-spec overlay opacity percentage (10..=100, default 35).
+    #[serde(default = "default_spec_opacity")]
+    pub spec_opacity: u8,
+    /// Warp/sign/spawn marker opacity percentage (10..=100, default 70).
+    #[serde(default = "default_marker_opacity")]
+    pub marker_opacity: u8,
+}
+
+fn default_spec_opacity() -> u8 {
+    SPEC_OPACITY_DEFAULT
+}
+
+fn default_marker_opacity() -> u8 {
+    MARKER_OPACITY_DEFAULT
 }
 
 impl Default for MapViewState {
@@ -110,6 +125,8 @@ impl Default for MapViewState {
             animate: true,
             show_minimap: true,
             show_walkability: false,
+            spec_opacity: SPEC_OPACITY_DEFAULT,
+            marker_opacity: MARKER_OPACITY_DEFAULT,
         }
     }
 }
@@ -220,6 +237,8 @@ struct SceneKey {
     shift_held: bool,
     last_painted_tile: Option<(i32, i32)>,
     show_walkability: bool,
+    spec_opacity: u8,
+    marker_opacity: u8,
 }
 
 #[derive(Debug)]
@@ -274,6 +293,10 @@ pub struct MapDocument {
     pub show_minimap: bool,
     /// Whether the walkability overlay is shown.
     pub show_walkability: bool,
+    /// Tile-spec overlay opacity percentage (10..=100).
+    pub spec_opacity: u8,
+    /// Warp/sign/spawn marker opacity percentage (10..=100).
+    pub marker_opacity: u8,
     /// Legend strip shown while the walkability overlay is on.
     pub walkability_legend: Option<Handle<Canvas<Msg>>>,
     /// Cached walkability overlay for `(walkability revision, map)`.
@@ -685,6 +708,8 @@ impl MapDocument {
             shift_held: self.edit.shift_held,
             last_painted_tile: self.edit.last_painted_tile,
             show_walkability: self.show_walkability,
+            spec_opacity: self.spec_opacity,
+            marker_opacity: self.marker_opacity,
         }
     }
 
@@ -693,6 +718,7 @@ impl MapDocument {
         let mut show_specs = self.show_specs;
         let mut show_npcs = self.show_npcs;
         let mut show_items = self.show_items;
+        let mut specs_active = false;
         if let Some(map_schema) = schema.and_then(|schema| schema.map.as_ref()) {
             match &self.edit.active_layer {
                 layers::LayerId::Graphic(key) => {
@@ -714,6 +740,7 @@ impl MapDocument {
                                 == Some(eostudio_core::schema::GRID_LAYER_ROLE_SPEC)
                     }) {
                         show_specs = true;
+                        specs_active = true;
                     }
                 }
                 layers::LayerId::Entity(key) => match schema
@@ -741,6 +768,8 @@ impl MapDocument {
             hidden_entity_layers: Vec::new(),
             walkability: None,
             warp_styles: None,
+            spec_opacity: effective_spec_opacity(self.spec_opacity, specs_active),
+            marker_opacity: self.marker_opacity,
         }
     }
 
@@ -766,6 +795,8 @@ impl MapDocument {
         self.show_items = old.show_items;
         self.animate = old.animate;
         self.show_walkability = old.show_walkability;
+        self.spec_opacity = old.spec_opacity;
+        self.marker_opacity = old.marker_opacity;
         self.walkability_cache = None;
         self.warp_style_cache = None;
         self.fill_preview_cache = None;
@@ -3191,6 +3222,8 @@ pub(crate) fn build_map_view_inner(
         animate: view.animate,
         show_minimap: view.show_minimap,
         show_walkability: view.show_walkability,
+        spec_opacity: view.spec_opacity.clamp(OPACITY_MIN, OPACITY_MAX),
+        marker_opacity: view.marker_opacity.clamp(OPACITY_MIN, OPACITY_MAX),
         walkability_legend,
         walkability_cache: None,
         warp_style_cache: None,
@@ -3287,6 +3320,8 @@ pub fn view_state(doc: &MapDocument) -> MapViewState {
         animate: doc.animate,
         show_minimap: doc.show_minimap,
         show_walkability: doc.show_walkability,
+        spec_opacity: doc.spec_opacity,
+        marker_opacity: doc.marker_opacity,
     }
 }
 
@@ -3311,6 +3346,8 @@ pub fn apply_view_state(
     doc.show_items = view.show_items;
     doc.animate = view.animate;
     doc.show_minimap = view.show_minimap;
+    doc.spec_opacity = view.spec_opacity.clamp(OPACITY_MIN, OPACITY_MAX);
+    doc.marker_opacity = view.marker_opacity.clamp(OPACITY_MIN, OPACITY_MAX);
     if doc.show_walkability != view.show_walkability {
         doc.show_walkability = view.show_walkability;
         doc.walkability_cache = None;

@@ -10978,3 +10978,328 @@ fn r7_map_hover_warp_marks_landing_line_and_distance() {
         );
     }
 }
+#[test]
+fn r7_map_overlay_opacity_defaults_are_lower() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r7-opacity") else {
+        eprintln!("skipping r7 opacity test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map.clone());
+    let key = create_small_map(&mut h, &base_doc, 8, 8);
+    let doc = DocKey::Map(key.clone());
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let map_schema = schema.map.as_ref().expect("map schema");
+    let spec_layer = map_schema
+        .grid_layers
+        .iter()
+        .find(|layer| layer.role.as_deref() == Some(eostudio_core::schema::GRID_LAYER_ROLE_SPEC))
+        .expect("spec layer")
+        .key
+        .clone();
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: doc.clone(),
+        command: Command::SetMapGridTiles {
+            key: key.clone(),
+            layer: spec_layer.clone(),
+            changes: vec![(1, 1, None, Some(Value::Int(9)))],
+        },
+        coalesce: false,
+    }));
+    let _ = h.render();
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::ToggleLayerVisibility {
+            layer: LayerId::Grid(spec_layer),
+            visible: true,
+        },
+    );
+    let _ = h.render();
+    let viewport = map_doc_at(&h, &doc).viewport;
+    let scene = h.ui()[viewport].renderer().scene();
+    let spec_alpha = scene
+        .sprites
+        .iter()
+        .find(|sprite| {
+            sprite.src.gfx == eostudio_render::map::EDITOR_MARKER_GFX
+                && (eostudio_render::map::SPEC_MARKER_BASE
+                    ..eostudio_render::map::SPEC_MARKER_BASE + 256)
+                    .contains(&sprite.src.id)
+        })
+        .and_then(|sprite| match sprite.blend {
+            eostudio_render::Blend::Alpha(alpha) => Some(alpha),
+            _ => None,
+        })
+        .expect("spec overlay uses alpha");
+    assert!(
+        spec_alpha <= 90,
+        "default Specs opacity is about 35 percent: alpha {spec_alpha}"
+    );
+
+    let warp_layer = entity_layer_by_role(&schema, "warp")
+        .expect("warp layer")
+        .clone();
+    let mut warp = map_model::entity_record(&schema, &warp_layer.key, &[]);
+    map_model::set_entity_coord(&warp_layer, &mut warp, 2, 2);
+    crate::map_edit::set_record_value_path(
+        &mut warp,
+        &warp_layer.fields,
+        "to.map",
+        Value::Ref(RefValue::Key(base_map.clone())),
+    );
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: doc.clone(),
+        command: Command::SetMapEntityTiles {
+            key: key.clone(),
+            layer: warp_layer.key.clone(),
+            old: Vec::new(),
+            new: vec![warp],
+        },
+        coalesce: false,
+    }));
+    let _ = h.render();
+    let viewport = map_doc_at(&h, &doc).viewport;
+    let scene = h.ui()[viewport].renderer().scene();
+    let marker_alpha = scene
+        .sprites
+        .iter()
+        .find(|sprite| {
+            sprite.src.gfx == eostudio_render::map::EDITOR_MARKER_GFX
+                && sprite.src.id >= eostudio_render::map::WARP_MARKER_BASE
+                && sprite.src.id <= eostudio_render::map::WARP_INVALID_MARKER
+        })
+        .map(|sprite| match sprite.blend {
+            eostudio_render::Blend::Alpha(alpha) => Some(alpha),
+            _ => None,
+        })
+        .expect("warp marker sprite");
+    assert_eq!(
+        marker_alpha,
+        Some(179),
+        "default Markers opacity is about 70 percent (round(0.70 * 255) = 179)"
+    );
+}
+#[test]
+fn r7_map_opacity_sliders_boost_settings_and_double_click() {
+    let Some((temp, _hooks, mut h, base_map)) = open_fixture("r7-opacity-sliders") else {
+        eprintln!("skipping r7 opacity slider test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map.clone());
+    let key = create_small_map(&mut h, &base_doc, 8, 8);
+    let doc = DocKey::Map(key.clone());
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let map_schema = schema.map.as_ref().expect("map schema");
+    let spec_layer = map_schema
+        .grid_layers
+        .iter()
+        .find(|layer| layer.role.as_deref() == Some(eostudio_core::schema::GRID_LAYER_ROLE_SPEC))
+        .expect("spec layer")
+        .key
+        .clone();
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: doc.clone(),
+        command: Command::SetMapGridTiles {
+            key: key.clone(),
+            layer: spec_layer.clone(),
+            changes: vec![(1, 1, None, Some(Value::Int(9)))],
+        },
+        coalesce: false,
+    }));
+    let warp_layer = entity_layer_by_role(&schema, "warp")
+        .expect("warp layer")
+        .clone();
+    let mut warp = map_model::entity_record(&schema, &warp_layer.key, &[]);
+    map_model::set_entity_coord(&warp_layer, &mut warp, 2, 2);
+    crate::map_edit::set_record_value_path(
+        &mut warp,
+        &warp_layer.fields,
+        "to.map",
+        Value::Ref(RefValue::Key(base_map.clone())),
+    );
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: doc.clone(),
+        command: Command::SetMapEntityTiles {
+            key: key.clone(),
+            layer: warp_layer.key.clone(),
+            old: Vec::new(),
+            new: vec![warp],
+        },
+        coalesce: false,
+    }));
+    let _ = h.render();
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::ToggleLayerVisibility {
+            layer: LayerId::Grid(spec_layer.clone()),
+            visible: true,
+        },
+    );
+    let _ = h.render();
+    let (spec_slider, marker_slider) = {
+        let layers = map_doc_at(&h, &doc).layers_ui.as_ref().expect("layers");
+        (layers.spec_slider, layers.marker_slider)
+    };
+    assert_eq!(h.ui()[spec_slider].get_position(), 35);
+    assert_eq!(h.ui()[marker_slider].get_position(), 70);
+    assert_eq!(map_doc_at(&h, &doc).spec_opacity, 35);
+    assert_eq!(map_doc_at(&h, &doc).marker_opacity, 70);
+
+    let spec_alpha = |h: &mut Harness<App>| {
+        let viewport = map_doc_at(h, &doc).viewport;
+        h.ui()[viewport]
+            .renderer()
+            .scene()
+            .sprites
+            .iter()
+            .find(|sprite| {
+                sprite.src.gfx == eostudio_render::map::EDITOR_MARKER_GFX
+                    && (eostudio_render::map::SPEC_MARKER_BASE
+                        ..eostudio_render::map::SPEC_MARKER_BASE + 256)
+                        .contains(&sprite.src.id)
+            })
+            .and_then(|sprite| match sprite.blend {
+                eostudio_render::Blend::Alpha(alpha) => Some(alpha),
+                _ => None,
+            })
+            .expect("spec overlay sprite")
+    };
+    let marker_blend = |h: &mut Harness<App>| {
+        let viewport = map_doc_at(h, &doc).viewport;
+        h.ui()[viewport]
+            .renderer()
+            .scene()
+            .sprites
+            .iter()
+            .find(|sprite| {
+                sprite.src.gfx == eostudio_render::map::EDITOR_MARKER_GFX
+                    && sprite.src.id >= eostudio_render::map::WARP_MARKER_BASE
+                    && sprite.src.id <= eostudio_render::map::WARP_INVALID_MARKER
+            })
+            .map(|sprite| sprite.blend)
+            .expect("warp marker sprite")
+    };
+
+    // Lowering the Specs slider changes the map immediately and persists in
+    // the user settings (not the project).
+    h.send(Msg::Map(MapMsg::SetOpacity {
+        doc: doc.clone(),
+        spec: Some(80),
+        marker: None,
+    }));
+    let _ = h.render();
+    assert_eq!(map_doc_at(&h, &doc).spec_opacity, 80);
+    assert_eq!(
+        spec_alpha(&mut h),
+        eostudio_render::map::opacity_to_alpha(80),
+        "the spec overlay follows the slider"
+    );
+    let saved = crate::settings::Settings::load();
+    assert_eq!(saved.map_view.spec_opacity, 80);
+    assert_eq!(saved.map_view.marker_opacity, 70);
+    let settings_text =
+        fs::read_to_string(temp.path.join("config").join("settings.toml")).expect("settings file");
+    assert!(
+        settings_text.contains("spec_opacity = 80"),
+        "opacity is stored in the user's settings file: {settings_text}"
+    );
+    let manifest_text =
+        fs::read_to_string(temp.path.join("project").join("eostudio.toml")).expect("manifest");
+    assert!(
+        !manifest_text.contains("opacity"),
+        "opacity lives in user settings, not the project"
+    );
+    assert_eq!(h.ui()[spec_slider].get_position(), 80);
+
+    // While Specs is the active layer the overlay is somewhat stronger but
+    // still follows the slider.
+    let inactive_alpha = spec_alpha(&mut h);
+    send_layer(&mut h, &doc, LayerId::Grid(spec_layer.clone()));
+    let _ = h.render();
+    let active_alpha = spec_alpha(&mut h);
+    assert!(
+        active_alpha > inactive_alpha,
+        "active Specs layer is somewhat stronger: {inactive_alpha} -> {active_alpha}"
+    );
+    assert_eq!(
+        active_alpha,
+        eostudio_render::map::opacity_to_alpha(eostudio_render::map::effective_spec_opacity(
+            80, true
+        ))
+    );
+    h.send(Msg::Map(MapMsg::SetOpacity {
+        doc: doc.clone(),
+        spec: Some(20),
+        marker: None,
+    }));
+    let _ = h.render();
+    assert!(
+        spec_alpha(&mut h) < active_alpha,
+        "active Specs still follows the slider"
+    );
+    send_layer(&mut h, &doc, LayerId::Graphic("ground".to_owned()));
+    let _ = h.render();
+
+    // Markers follow their slider: default 70%, then 100% keyed, then 50%.
+    assert_eq!(
+        marker_blend(&mut h),
+        eostudio_render::Blend::Alpha(eostudio_render::map::opacity_to_alpha(70))
+    );
+    h.send(Msg::Map(MapMsg::SetOpacity {
+        doc: doc.clone(),
+        spec: None,
+        marker: Some(100),
+    }));
+    let _ = h.render();
+    assert_eq!(marker_blend(&mut h), eostudio_render::Blend::Keyed);
+    h.send(Msg::Map(MapMsg::SetOpacity {
+        doc: doc.clone(),
+        spec: None,
+        marker: Some(50),
+    }));
+    let _ = h.render();
+    assert_eq!(
+        marker_blend(&mut h),
+        eostudio_render::Blend::Alpha(eostudio_render::map::opacity_to_alpha(50))
+    );
+
+    // Dragging the Specs slider updates the map live.
+    let rect = h.widget_rect(spec_slider).expect("spec slider visible");
+    let from = Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    let to = Point::new(rect.right() - 3, rect.y + rect.height / 2);
+    h.drag(from, to);
+    let _ = h.render();
+    let dragged = map_doc_at(&h, &doc).spec_opacity;
+    assert!(
+        dragged > 20,
+        "dragging the slider right raises opacity: {dragged}"
+    );
+    assert_eq!(h.app().settings.map_view.spec_opacity, dragged);
+
+    // Double-clicking a slider resets it to the default.
+    h.double_click(Point::new(
+        rect.x + rect.width / 2,
+        rect.y + rect.height / 2,
+    ));
+    let _ = h.render();
+    assert_eq!(
+        map_doc_at(&h, &doc).spec_opacity,
+        35,
+        "double-click resets Specs to 35%"
+    );
+    assert_eq!(h.ui()[spec_slider].get_position(), 35);
+    let marker_rect = h.widget_rect(marker_slider).expect("marker slider visible");
+    h.double_click(Point::new(
+        marker_rect.x + marker_rect.width / 2,
+        marker_rect.y + marker_rect.height / 2,
+    ));
+    let _ = h.render();
+    assert_eq!(
+        map_doc_at(&h, &doc).marker_opacity,
+        70,
+        "double-click resets Markers to 70%"
+    );
+}

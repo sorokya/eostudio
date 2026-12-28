@@ -1253,6 +1253,8 @@ fn rebuild_map_diff(
                 hidden_entity_layers: Vec::new(),
                 walkability: None,
                 warp_styles: None,
+                spec_opacity: eostudio_render::map::SPEC_OPACITY_DEFAULT,
+                marker_opacity: eostudio_render::map::MARKER_OPACITY_DEFAULT,
             };
             let mut hooks = EmptyMapHooks;
             map_scene(
