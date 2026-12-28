@@ -1,0 +1,15 @@
+{
+  "format_version": 1,
+  "preset": "0.3.x",
+  "changed_only": false,
+  "place": [
+    { "key": "item_anchor", "name": "item_anchor", "x": 32, "y": 16 }
+  ],
+  "gold": [
+    { "key": "1", "id": 1, "min_amount": 0, "graphic": 134 },
+    { "key": "2", "id": 2, "min_amount": 2, "graphic": 135 },
+    { "key": "3", "id": 3, "min_amount": 100, "graphic": 136 },
+    { "key": "4", "id": 4, "min_amount": 10000, "graphic": 137 },
+    { "key": "5", "id": 5, "min_amount": 100000, "graphic": 138 }
+  ]
+}

@@ -755,13 +755,20 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
     {
         let scene = h.ui()[npc_preview].renderer().scene().clone();
         assert_iso_fills_view(&scene, &source, 220, 200, "NPC sheet");
+        let npc_graphic = {
+            let gfx = h.app().documents[doc_index(&h, &npc_doc)]
+                .gfx
+                .as_ref()
+                .unwrap();
+            i64::from(gfx.entries[gfx.selected.expect("npc selected")].id)
+        };
         assert_character_on_centre_tile(
             &scene,
             &source,
             Some(ground),
             220,
             200,
-            CentreTileAnchor::Feet,
+            CentreTileAnchor::NpcFeet(npc_graphic),
             "NPC sheet",
         );
     }

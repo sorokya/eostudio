@@ -1783,3 +1783,306 @@ fn saved_layout_sizes_are_limited_when_opening_in_a_smaller_window() {
         restored.sizes
     );
 }
+
+fn r7_tab_point(h: &mut Harness<App>, doc: &DocKey) -> Point {
+    let dock = h.app().dock;
+    let host = h.widget_rect(dock).expect("dock host");
+    let tab = h.ui()[dock]
+        .tab_rect(&doc.panel_id())
+        .expect("document tab");
+    Point::new(
+        host.x + tab.x + tab.width / 2,
+        host.y + tab.y + tab.height / 2,
+    )
+}
+
+fn r7_choose_menu_item(h: &mut Harness<App>, needle: &str) {
+    let items = h.menu_items();
+    let index = items
+        .iter()
+        .position(|(caption, enabled)| *enabled && caption.replace('&', "").contains(needle))
+        .unwrap_or_else(|| panic!("menu item {needle} in {items:?}"));
+    for _ in 0..=index {
+        h.press_key(InputKey::Down, Modifiers::NONE);
+    }
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    let _ = h.render();
+}
+
+fn r7_tab_menu_captions(h: &mut Harness<App>) -> Vec<String> {
+    h.menu_items()
+        .into_iter()
+        .map(|(caption, _)| caption.replace('&', ""))
+        .collect()
+}
+
+#[test]
+fn r7_tab_menu_pins_unpins_clicked_tab_and_remembers_it() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-tab-menu-pin") else {
+        eprintln!(
+            "skipping r7_tab_menu_pins_unpins_clicked_tab_and_remembers_it: test data is missing"
+        );
+        return;
+    };
+    let keys = m47_v1_sorted_keys(&project, "items");
+    assert!(keys.len() >= 4, "four items for tabs");
+    let d1 = m47_v1_open_record(&mut h, "items", &keys[0]);
+    let d2 = m47_v1_open_record(&mut h, "items", &keys[1]);
+    let d3 = m47_v1_open_record(&mut h, "items", &keys[2]);
+    let _ = h.render();
+    let dock = h.app().dock;
+    let id2 = d2.panel_id();
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(d3.panel_id().as_str())
+    );
+
+    // Right-click an inactive tab: the menu offers Pin Tab for THAT tab and does not
+    // bring it to the front.
+    let point = r7_tab_point(&mut h, &d2);
+    h.right_click(point);
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(d3.panel_id().as_str()),
+        "opening the tab menu does not activate the clicked tab"
+    );
+    let captions = r7_tab_menu_captions(&mut h);
+    assert!(
+        captions.iter().any(|caption| caption == "Pin Tab"),
+        "pinned=false tab offers Pin Tab: {captions:?}"
+    );
+    assert!(
+        !captions.iter().any(|caption| caption == "Unpin Tab"),
+        "pinned=false tab does not offer Unpin Tab: {captions:?}"
+    );
+    r7_choose_menu_item(&mut h, "Pin Tab");
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .find(|document| document.key == d2)
+            .is_some_and(|document| document.pinned),
+        "the tab under the pointer was pinned"
+    );
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(d3.panel_id().as_str()),
+        "pinning from the tab menu does not bring the tab to the front"
+    );
+    assert_eq!(h.ui()[dock].is_panel_tab_pinned(&id2), Some(true));
+    assert_eq!(
+        h.ui()[dock].document_group_order(0)[0],
+        id2.as_str(),
+        "pinned tabs sort to the left"
+    );
+    let project_key = h
+        .app()
+        .current_project_key
+        .clone()
+        .expect("current project key");
+    let workspace = h.app().settings.workspace_for(&project_key);
+    assert!(
+        workspace
+            .pinned
+            .contains(&crate::documents::encode_document_key(&d2)),
+        "the pinned state is remembered with the open tabs: {:?}",
+        workspace.pinned
+    );
+    assert!(
+        h.ui()[dock].tab_close_rect(&id2).is_none() && h.ui()[dock].tab_pin_rect(&id2).is_some(),
+        "a pinned tab shows a pin instead of the close x"
+    );
+
+    // The pinned tab's menu offers Unpin Tab and unpins only that tab.
+    let point = r7_tab_point(&mut h, &d2);
+    h.right_click(point);
+    let _ = h.render();
+    let captions = r7_tab_menu_captions(&mut h);
+    assert!(
+        captions.iter().any(|caption| caption == "Unpin Tab"),
+        "pinned tab offers Unpin Tab: {captions:?}"
+    );
+    assert!(
+        !captions.iter().any(|caption| caption == "Pin Tab"),
+        "pinned tab does not offer Pin Tab: {captions:?}"
+    );
+    r7_choose_menu_item(&mut h, "Unpin Tab");
+    assert!(
+        !h.app()
+            .documents
+            .iter()
+            .find(|document| document.key == d2)
+            .is_some_and(|document| document.pinned),
+        "Unpin Tab unpinned the clicked tab"
+    );
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(d3.panel_id().as_str()),
+        "unpinning does not bring the tab to the front"
+    );
+
+    // Clicking the pin glyph on a pinned tab unpins it without activating it.
+    let point = r7_tab_point(&mut h, &d2);
+    h.right_click(point);
+    let _ = h.render();
+    r7_choose_menu_item(&mut h, "Pin Tab");
+    let host = h.widget_rect(dock).expect("dock host");
+    let pin = h.ui()[dock]
+        .tab_pin_rect(&id2)
+        .expect("pinned tab pin rect");
+    h.click(Point::new(
+        host.x + pin.x + pin.width / 2,
+        host.y + pin.y + pin.height / 2,
+    ));
+    let _ = h.render();
+    assert!(
+        !h.app()
+            .documents
+            .iter()
+            .find(|document| document.key == d2)
+            .is_some_and(|document| document.pinned),
+        "clicking the pin unpins the tab"
+    );
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(d3.panel_id().as_str()),
+        "clicking the pin does not activate the tab"
+    );
+
+    // Show in Project Tree acts on the clicked, inactive tab without activating it.
+    let tree = h.app().project_tree;
+    if let Some(root) = h.ui()[tree].find("table:items") {
+        h.send(Msg::Tree(TreeMsg::Expand(root)));
+        let _ = h.render();
+    }
+    let point = r7_tab_point(&mut h, &d1);
+    h.right_click(point);
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(d3.panel_id().as_str())
+    );
+    r7_choose_menu_item(&mut h, "Show in Project Tree");
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(d3.panel_id().as_str()),
+        "Show in Project Tree on the tab menu does not activate the tab"
+    );
+    let node = h.ui()[tree]
+        .find(&format!("record:items:{}", keys[0].as_str()))
+        .expect("clicked document tree node");
+    assert!(
+        h.ui()[tree].selected_nodes().contains(&node),
+        "Show in Project Tree selects the clicked tab's record"
+    );
+
+    // Close acts on the clicked tab, not the active one.
+    let point = r7_tab_point(&mut h, &d1);
+    h.right_click(point);
+    let _ = h.render();
+    r7_choose_menu_item(&mut h, "Close");
+    assert!(
+        !h.app().documents.iter().any(|document| document.key == d1),
+        "Close closed the clicked tab"
+    );
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(d3.panel_id().as_str()),
+        "Close on another tab leaves the active tab alone"
+    );
+
+    // Close Others keeps the clicked tab and pinned tabs, closing the rest.
+    let d1 = m47_v1_open_record(&mut h, "items", &keys[0]);
+    h.send(Msg::Document(DocumentMsg::Activate(d3.clone())));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::PinTab));
+    let _ = h.render();
+    assert_eq!(h.ui()[dock].is_panel_tab_pinned(&d3.panel_id()), Some(true));
+    let point = r7_tab_point(&mut h, &d1);
+    h.right_click(point);
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(d3.panel_id().as_str()),
+        "opening the menu on the other group's tab leaves the active tab"
+    );
+    r7_choose_menu_item(&mut h, "Close Others");
+    let remaining: Vec<DocKey> = h
+        .app()
+        .documents
+        .iter()
+        .map(|document| document.key.clone())
+        .collect();
+    assert!(remaining.contains(&d1), "clicked tab stays open");
+    assert!(remaining.contains(&d3), "pinned tab stays open");
+    assert!(!remaining.contains(&d2), "other unpinned tab closed");
+
+    // Reopen Closed Tab reopens the last closed tab without activating the clicked tab.
+    let point = r7_tab_point(&mut h, &d1);
+    h.right_click(point);
+    let _ = h.render();
+    r7_choose_menu_item(&mut h, "Reopen Closed Tab");
+    assert!(
+        h.app().documents.iter().any(|document| document.key == d2),
+        "Reopen Closed Tab reopened the closed tab"
+    );
+    assert_ne!(
+        h.ui()[dock].active_document_id(),
+        Some(d1.panel_id().as_str()),
+        "the clicked tab is not brought to the front"
+    );
+}
+
+#[test]
+fn r7_tab_menu_with_pinned_tab_screenshot_at_1024() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!(
+            "skipping r7_tab_menu_with_pinned_tab_screenshot_at_1024: server test data is missing"
+        );
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!(
+            "skipping r7_tab_menu_with_pinned_tab_screenshot_at_1024: client test data is missing"
+        );
+        return;
+    };
+    let temp = TempDir::new("r7-tab-menu-shot");
+    let config = temp.path.join("config-1024");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config directory");
+    let project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    wait_project(&mut h, &project_dir);
+    let form = h.app().form;
+    h.ui().set_form_size(form, 1020, 764);
+    let _ = h.render();
+    let keys = m47_v1_sorted_keys(&project, "items");
+    assert!(keys.len() >= 3, "three items for tabs");
+    let _d1 = m47_v1_open_record(&mut h, "items", &keys[0]);
+    let d2 = m47_v1_open_record(&mut h, "items", &keys[1]);
+    let d3 = m47_v1_open_record(&mut h, "items", &keys[2]);
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+
+    // Pin the middle tab from its own menu so its pin glyph stays visible at the left,
+    // then open the tab menu on another tab.
+    let point = r7_tab_point(&mut h, &d2);
+    h.right_click(point);
+    let _ = h.render();
+    r7_choose_menu_item(&mut h, "Pin Tab");
+    let _ = h.render();
+    let point = r7_tab_point(&mut h, &d3);
+    h.right_click(point);
+    let _ = h.render();
+    let captions = r7_tab_menu_captions(&mut h);
+    assert!(
+        captions.iter().any(|caption| caption == "Pin Tab"),
+        "tab menu opens beside the pinned tab: {captions:?}"
+    );
+    save_app_screenshot(&mut h, "r7-tab-menu-pinned-1024.png");
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+}

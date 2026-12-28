@@ -8,6 +8,7 @@ pub use conflict::{ConflictCounts, ConflictPolicy};
 
 pub mod build;
 pub mod client;
+pub mod client_drawing;
 pub mod codec;
 pub mod deep;
 pub mod edf;

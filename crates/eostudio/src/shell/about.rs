@@ -154,7 +154,7 @@ pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
         ),
         (
             "Quest Editor and Graph",
-            "Ctrl+Space completes; F12 opens a reference; Shift+F12 finds references; F2 renames the state; Ctrl+Enter changes the reference; Ctrl+. offers quick fixes; Ctrl+Shift+I inserts a reference. On the graph, drag pans, + - zoom and 0 fits.",
+            "Ctrl+click a state name to jump to it (a definition lists its references); right-click for commands; Ctrl+Space completes; F12 opens a reference; Shift+F12 finds references; F2 renames the state; Ctrl+Enter changes the reference; Ctrl+. offers quick fixes; Ctrl+Shift+I inserts a reference. On the graph, drag pans, + - zoom and 0 fits.",
         ),
         (
             "Formulas",

@@ -2117,7 +2117,7 @@ fn fb_mapdata_sign_text_form_list_and_screenshot() {
     );
 
     // Entity List shows both title and message from the decoded record.
-    let rows = crate::map_edit::entity_list::collect_entities(&project, &map, &schema);
+    let rows = crate::map_edit::entity_list::collect_entities(&project, &map_key, &map, &schema);
     let sign_row = rows
         .iter()
         .find(|row| {
@@ -3185,6 +3185,7 @@ fn fb2_forms_chest_npc_warp_help_icons_entity_list_and_roundtrip() {
     // ---- Entity List: real icons, selection preserved across a refresh ----
     let entity_rows = crate::map_edit::entity_list::collect_entities(
         &project,
+        &town_key,
         project.map_documents.get(&town_key).expect("town map"),
         &schema,
     );
@@ -3243,9 +3244,9 @@ fn fb2_forms_chest_npc_warp_help_icons_entity_list_and_roundtrip() {
             "clicking an Entity List row records its selection"
         );
         assert_eq!(
-            h.ui()[host].is_panel_active(crate::map_edit::palette::PALETTE_PANEL_ID),
+            h.ui()[host].is_panel_active(crate::map_edit::entity_list::ENTITY_LIST_PANEL_ID),
             Some(true),
-            "selecting an Entity List row opens its form in the Palette dock"
+            "selecting an Entity List row keeps the list visible and focused"
         );
     }
     if let Some(stack_row) = entity_rows.iter().find(|row| !row.members.is_empty()) {
@@ -3281,9 +3282,9 @@ fn fb2_forms_chest_npc_warp_help_icons_entity_list_and_roundtrip() {
     }
     let _ = h.render();
     assert_eq!(
-        h.ui()[host].is_panel_active(crate::map_edit::palette::PALETTE_PANEL_ID),
+        h.ui()[host].is_panel_active(crate::map_edit::entity_list::ENTITY_LIST_PANEL_ID),
         Some(true),
-        "selecting an Entity List row shows its editing form in the palette tab"
+        "selecting an Entity List row keeps the Entity List active"
     );
     fb2_click_dock_tab(&mut h, crate::map_edit::entity_list::ENTITY_LIST_PANEL_ID);
     let _ = h.render();
@@ -5200,10 +5201,6 @@ fn r2_maps_hiding_warps_or_signs_clears_markers_in_other_open_maps() {
         h.send(Msg::Document(DocumentMsg::Activate(doc_a.clone())));
         let _ = h.render();
         let _ = h.render();
-        let marker = match role {
-            "warp" => eostudio_render::EditorOverlayKind::Warp.marker_ref(),
-            _ => eostudio_render::EditorOverlayKind::Sign.marker_ref(),
-        };
         let marker_count = |h: &mut Harness<App>, doc: &DocKey| {
             let viewport = map_doc_at(h, doc).viewport;
             h.ui()[viewport]
@@ -5211,7 +5208,14 @@ fn r2_maps_hiding_warps_or_signs_clears_markers_in_other_open_maps() {
                 .scene()
                 .sprites
                 .iter()
-                .filter(|sprite| sprite.src == marker)
+                .filter(|sprite| match role {
+                    "warp" => {
+                        sprite.src.gfx == eostudio_render::map::EDITOR_MARKER_GFX
+                            && sprite.src.id >= eostudio_render::map::WARP_MARKER_BASE
+                            && sprite.src.id <= eostudio_render::map::WARP_INVALID_MARKER
+                    }
+                    _ => sprite.src == eostudio_render::EditorOverlayKind::Sign.marker_ref(),
+                })
                 .count()
         };
         assert!(
@@ -10849,4 +10853,1580 @@ fn r7_map_palette_and_picker_decide_backdrop_by_layer() {
         let picker_form = picker.form;
         h.ui().close(picker_form);
     }
+}
+
+#[test]
+fn r7_map_warp_colors_cache_and_entity_list_swatches() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r7-warp-colors") else {
+        eprintln!("skipping r7 warp colors test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map.clone());
+    let key = create_small_map(&mut h, &base_doc, 8, 8);
+    let doc = DocKey::Map(key.clone());
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let warp_layer = entity_layer_by_role(&schema, "warp")
+        .expect("warp layer")
+        .clone();
+    let make_warp = |x: i32, y: i32, dest: Option<&Key>, dx: i32, dy: i32| {
+        let mut record = map_model::entity_record(&schema, &warp_layer.key, &[]);
+        map_model::set_entity_coord(&warp_layer, &mut record, x, y);
+        if let Some(dest) = dest {
+            crate::map_edit::set_record_value_path(
+                &mut record,
+                &warp_layer.fields,
+                "to.map",
+                Value::Ref(RefValue::Key(dest.clone())),
+            );
+            crate::map_edit::set_record_value_path(
+                &mut record,
+                &warp_layer.fields,
+                "to.x",
+                Value::Int(i64::from(dx)),
+            );
+            crate::map_edit::set_record_value_path(
+                &mut record,
+                &warp_layer.fields,
+                "to.y",
+                Value::Int(i64::from(dy)),
+            );
+        }
+        record
+    };
+    let records = vec![
+        make_warp(0, 0, Some(&base_map), 5, 5),
+        make_warp(1, 0, Some(&base_map), 6, 6),
+        make_warp(2, 0, Some(&key), 2, 2),
+        make_warp(3, 0, Some(&key), 3, 2),
+        make_warp(4, 0, Some(&key), 6, 6),
+        make_warp(5, 0, None, 0, 0),
+    ];
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: doc.clone(),
+        command: Command::SetMapEntityTiles {
+            key: key.clone(),
+            layer: warp_layer.key.clone(),
+            old: Vec::new(),
+            new: records,
+        },
+        coalesce: false,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let map = project.map_documents.get(&key).expect("map");
+    let styles = crate::map_edit::warps::map_warp_styles(&project, &schema, &key, map);
+    assert_eq!(styles.len(), 6);
+    assert_eq!(styles[0], styles[1], "same destination map shares a color");
+    assert_ne!(styles[0], styles[2], "other destination maps differ");
+    assert_eq!(
+        styles[2], styles[3],
+        "adjacent local landings group together"
+    );
+    assert_ne!(styles[2], styles[4], "distant local landings differ");
+    assert!(
+        !styles[5].valid,
+        "missing destination is the gray question mark"
+    );
+
+    // Colors are cached per map revision: idle frames and small pointer
+    // moves inside one tile never recompute them.
+    let computes = map_doc_at(&h, &doc).warp_style_computes;
+    assert!(computes >= 1);
+    let _ = h.render();
+    let _ = h.render();
+    let rect = h
+        .widget_rect(map_doc_at(&h, &doc).viewport)
+        .expect("viewport");
+    let tile = (2, 2);
+    let (sx, sy) = map_doc_at(&h, &doc).tile_screen_point(tile);
+    for delta in [0, 1, 2] {
+        h.pointer_move(Point::new(rect.x + sx + delta, rect.y + sy));
+        let _ = h.render();
+    }
+    assert_eq!(
+        map_doc_at(&h, &doc).warp_style_computes,
+        computes,
+        "idle frames and sub-tile pointer moves do not recompute warp colors"
+    );
+
+    // The Entity List shows each warp's color as a small square before it.
+    let tree = h
+        .app()
+        .entity_list_dock
+        .as_ref()
+        .expect("Entity List dock")
+        .tree;
+    let rows = crate::map_edit::entity_list::collect_entities(&project, &key, map, &schema);
+    let warp_rows: Vec<_> = rows
+        .iter()
+        .filter(|row| row.layer_key == warp_layer.key)
+        .collect();
+    assert_eq!(warp_rows.len(), 6);
+    for (index, row) in warp_rows.iter().enumerate() {
+        assert_eq!(
+            row.warp_style,
+            Some(styles[index]),
+            "Entity List row {index} uses the map's warp style"
+        );
+        let swatch = crate::map_edit::entity_list::warp_swatch_image(styles[index]);
+        let pixel = swatch.pixel(8, 8);
+        let expected = styles[index].color_rgb();
+        assert_eq!(
+            [pixel.r, pixel.g, pixel.b],
+            expected,
+            "warp row {index} swatch uses the marker color"
+        );
+    }
+    let first = warp_rows
+        .iter()
+        .find(|row| row.first_index == 0)
+        .expect("first warp row");
+    let node = h.ui()[tree].find(&first.key).expect("warp node");
+    let image = h.ui()[tree].node_image(node).expect("warp swatch image");
+    let picture = h
+        .app()
+        .entity_list_dock
+        .as_ref()
+        .expect("Entity List dock")
+        .images
+        .get(image)
+        .expect("image list entry")
+        .clone();
+    let pixel = picture.pixel(8, 8);
+    assert_eq!(
+        [pixel.r, pixel.g, pixel.b],
+        styles[0].color_rgb(),
+        "the tree draws the warp color square"
+    );
+}
+#[test]
+fn r7_map_hover_warp_marks_landing_line_and_distance() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r7-hover-warp") else {
+        eprintln!("skipping r7 hover warp test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map.clone());
+    let key = create_small_map(&mut h, &base_doc, 30, 30);
+    let doc = DocKey::Map(key.clone());
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let warp_layer = entity_layer_by_role(&schema, "warp")
+        .expect("warp layer")
+        .clone();
+    let make_warp = |x: i32, y: i32, dest: Option<&Key>, to_map: Option<&Key>, dx: i32, dy: i32| {
+        let mut record = map_model::entity_record(&schema, &warp_layer.key, &[]);
+        map_model::set_entity_coord(&warp_layer, &mut record, x, y);
+        if let Some(dest) = dest {
+            crate::map_edit::set_record_value_path(
+                &mut record,
+                &warp_layer.fields,
+                "to.map",
+                Value::Ref(RefValue::Key(dest.clone())),
+            );
+            crate::map_edit::set_record_value_path(
+                &mut record,
+                &warp_layer.fields,
+                "to.x",
+                Value::Int(i64::from(dx)),
+            );
+            crate::map_edit::set_record_value_path(
+                &mut record,
+                &warp_layer.fields,
+                "to.y",
+                Value::Int(i64::from(dy)),
+            );
+        }
+        let _ = to_map;
+        record
+    };
+    let records = vec![
+        // A local warp whose landing tile is comfortably inside the view.
+        make_warp(2, 2, Some(&key), None, 4, 4),
+        // Another warp leading to the same landing tile (reverse highlight).
+        make_warp(1, 2, Some(&key), None, 4, 4),
+        // A local warp landing far outside the view.
+        make_warp(3, 2, Some(&key), None, 28, 28),
+        // A warp to another map: hovering it marks nothing.
+        make_warp(4, 2, Some(&base_map), None, 5, 5),
+    ];
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: doc.clone(),
+        command: Command::SetMapEntityTiles {
+            key: key.clone(),
+            layer: warp_layer.key.clone(),
+            old: Vec::new(),
+            new: records,
+        },
+        coalesce: false,
+    }));
+    let _ = h.render();
+    let (origin, rect) = center_tile(&mut h, &doc, (2, 2));
+    let point_for = |h: &Harness<App>, tile: (i32, i32)| {
+        let map = map_doc_at(h, &doc);
+        let (sx, sy) = map.tile_screen_point(tile);
+        Point::new(rect.x + sx, rect.y + sy)
+    };
+    let _ = origin;
+
+    // Hover a local warp with a visible landing tile: a connector line and a
+    // highlighted landing tile appear.
+    h.pointer_move(point_for(&h, (2, 2)));
+    let _ = h.render();
+    let (hover_lines, fill_alpha) = {
+        let viewport = map_doc_at(&h, &doc).viewport;
+        let scene = h.ui()[viewport].renderer().scene();
+        assert!(
+            !scene.lines.is_empty(),
+            "hovering a local warp draws a connector line and landing outline"
+        );
+        assert!(
+            scene
+                .lines
+                .iter()
+                .any(|line| line.color == [24, 24, 34] && line.alpha == 255),
+            "the hover line and tile outline have a dark outer edge"
+        );
+        assert!(
+            scene.lines.len() >= 12,
+            "the hover line is 2 px in color with dark edges and arrow head: {} lines",
+            scene.lines.len()
+        );
+        let fills: Vec<u8> = scene
+            .sprites
+            .iter()
+            .filter(|sprite| eostudio_render::map::warp_fill_marker_color(sprite.src.id).is_some())
+            .filter_map(|sprite| match sprite.blend {
+                eostudio_render::Blend::Alpha(alpha) => Some(alpha),
+                _ => None,
+            })
+            .collect();
+        assert!(!fills.is_empty(), "landing tile has a light fill");
+        assert!(
+            fills.iter().all(|alpha| (80..=100).contains(alpha)),
+            "landing tile fill is about 35 percent: {fills:?}"
+        );
+        (scene.lines.len(), fills[0])
+    };
+    // Hover overlays ignore the Specs and Markers opacity sliders.
+    h.send(Msg::Map(MapMsg::SetOpacity {
+        doc: doc.clone(),
+        spec: Some(10),
+        marker: Some(10),
+    }));
+    let _ = h.render();
+    {
+        let viewport = map_doc_at(&h, &doc).viewport;
+        let scene = h.ui()[viewport].renderer().scene();
+        assert_eq!(
+            scene.lines.len(),
+            hover_lines,
+            "hover markings stay visible at the lowest opacity slider"
+        );
+        let fill = scene
+            .sprites
+            .iter()
+            .find(|sprite| eostudio_render::map::warp_fill_marker_color(sprite.src.id).is_some())
+            .and_then(|sprite| match sprite.blend {
+                eostudio_render::Blend::Alpha(alpha) => Some(alpha),
+                _ => None,
+            })
+            .expect("landing fill");
+        assert_eq!(fill, fill_alpha, "landing fill ignores the opacity sliders");
+    }
+    h.send(Msg::Map(MapMsg::SetOpacity {
+        doc: doc.clone(),
+        spec: Some(35),
+        marker: Some(70),
+    }));
+    let _ = h.render();
+    let builds_before = map_doc_at(&h, &doc).build_count;
+    // A tiny move inside the same tile must not rebuild.
+    let (sx, sy) = map_doc_at(&h, &doc).tile_screen_point((2, 2));
+    h.pointer_move(Point::new(rect.x + sx + 2, rect.y + sy + 1));
+    let _ = h.render();
+    assert_eq!(
+        map_doc_at(&h, &doc).build_count,
+        builds_before,
+        "moving inside the same hovered tile does not repaint"
+    );
+
+    // Hover a warp whose landing tile is outside the view: distance text in
+    // the status bar and an arrow at the view border.
+    h.pointer_move(point_for(&h, (3, 2)));
+    let _ = h.render();
+    let status = map_doc_at(&h, &doc).status_full_context.clone();
+    assert!(
+        status.contains("tiles"),
+        "offscreen local warp shows the distance in the status bar: {status:?}"
+    );
+    {
+        let viewport = map_doc_at(&h, &doc).viewport;
+        let scene = h.ui()[viewport].renderer().scene();
+        assert!(
+            scene.lines.len() >= 2,
+            "offscreen local warp draws an arrow at the border"
+        );
+    }
+
+    // Hover the landing tile: the warps leading to it are highlighted.
+    h.pointer_move(point_for(&h, (4, 4)));
+    let _ = h.render();
+    {
+        let viewport = map_doc_at(&h, &doc).viewport;
+        let scene = h.ui()[viewport].renderer().scene();
+        assert!(
+            !scene.lines.is_empty(),
+            "hovering a local warp landing tile highlights the warps leading to it"
+        );
+    }
+
+    // Hover a warp to another map: no marking appears.
+    h.pointer_move(point_for(&h, (4, 2)));
+    let _ = h.render();
+    {
+        let viewport = map_doc_at(&h, &doc).viewport;
+        let scene = h.ui()[viewport].renderer().scene();
+        assert!(
+            scene.lines.is_empty(),
+            "warps to another map draw no hover marking"
+        );
+    }
+
+    // Hovering works with every tool.
+    for tool in Tool::ALL {
+        send_tool(&mut h, &doc, tool);
+        h.pointer_move(point_for(&h, (2, 2)));
+        let _ = h.render();
+        let viewport = map_doc_at(&h, &doc).viewport;
+        let scene = h.ui()[viewport].renderer().scene();
+        assert!(
+            !scene.lines.is_empty(),
+            "hover warp marking works with {tool:?}"
+        );
+    }
+}
+#[test]
+fn r7_map_overlay_opacity_defaults_are_lower() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r7-opacity") else {
+        eprintln!("skipping r7 opacity test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map.clone());
+    let key = create_small_map(&mut h, &base_doc, 8, 8);
+    let doc = DocKey::Map(key.clone());
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let map_schema = schema.map.as_ref().expect("map schema");
+    let spec_layer = map_schema
+        .grid_layers
+        .iter()
+        .find(|layer| layer.role.as_deref() == Some(eostudio_core::schema::GRID_LAYER_ROLE_SPEC))
+        .expect("spec layer")
+        .key
+        .clone();
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: doc.clone(),
+        command: Command::SetMapGridTiles {
+            key: key.clone(),
+            layer: spec_layer.clone(),
+            changes: vec![(1, 1, None, Some(Value::Int(9)))],
+        },
+        coalesce: false,
+    }));
+    let _ = h.render();
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::ToggleLayerVisibility {
+            layer: LayerId::Grid(spec_layer),
+            visible: true,
+        },
+    );
+    let _ = h.render();
+    let viewport = map_doc_at(&h, &doc).viewport;
+    let scene = h.ui()[viewport].renderer().scene();
+    let spec_alpha = scene
+        .sprites
+        .iter()
+        .find(|sprite| {
+            sprite.src.gfx == eostudio_render::map::EDITOR_MARKER_GFX
+                && (eostudio_render::map::SPEC_MARKER_BASE
+                    ..eostudio_render::map::SPEC_MARKER_BASE + 256)
+                    .contains(&sprite.src.id)
+        })
+        .and_then(|sprite| match sprite.blend {
+            eostudio_render::Blend::Alpha(alpha) => Some(alpha),
+            _ => None,
+        })
+        .expect("spec overlay uses alpha");
+    assert!(
+        spec_alpha <= 90,
+        "default Specs opacity is about 35 percent: alpha {spec_alpha}"
+    );
+
+    let warp_layer = entity_layer_by_role(&schema, "warp")
+        .expect("warp layer")
+        .clone();
+    let mut warp = map_model::entity_record(&schema, &warp_layer.key, &[]);
+    map_model::set_entity_coord(&warp_layer, &mut warp, 2, 2);
+    crate::map_edit::set_record_value_path(
+        &mut warp,
+        &warp_layer.fields,
+        "to.map",
+        Value::Ref(RefValue::Key(base_map.clone())),
+    );
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: doc.clone(),
+        command: Command::SetMapEntityTiles {
+            key: key.clone(),
+            layer: warp_layer.key.clone(),
+            old: Vec::new(),
+            new: vec![warp],
+        },
+        coalesce: false,
+    }));
+    let _ = h.render();
+    let viewport = map_doc_at(&h, &doc).viewport;
+    let scene = h.ui()[viewport].renderer().scene();
+    let marker_alpha = scene
+        .sprites
+        .iter()
+        .find(|sprite| {
+            sprite.src.gfx == eostudio_render::map::EDITOR_MARKER_GFX
+                && sprite.src.id >= eostudio_render::map::WARP_MARKER_BASE
+                && sprite.src.id <= eostudio_render::map::WARP_INVALID_MARKER
+        })
+        .map(|sprite| match sprite.blend {
+            eostudio_render::Blend::Alpha(alpha) => Some(alpha),
+            _ => None,
+        })
+        .expect("warp marker sprite");
+    assert_eq!(
+        marker_alpha,
+        Some(179),
+        "default Markers opacity is about 70 percent (round(0.70 * 255) = 179)"
+    );
+}
+#[test]
+fn r7_map_opacity_sliders_boost_settings_and_double_click() {
+    let Some((temp, _hooks, mut h, base_map)) = open_fixture("r7-opacity-sliders") else {
+        eprintln!("skipping r7 opacity slider test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map.clone());
+    let key = create_small_map(&mut h, &base_doc, 8, 8);
+    let doc = DocKey::Map(key.clone());
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let map_schema = schema.map.as_ref().expect("map schema");
+    let spec_layer = map_schema
+        .grid_layers
+        .iter()
+        .find(|layer| layer.role.as_deref() == Some(eostudio_core::schema::GRID_LAYER_ROLE_SPEC))
+        .expect("spec layer")
+        .key
+        .clone();
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: doc.clone(),
+        command: Command::SetMapGridTiles {
+            key: key.clone(),
+            layer: spec_layer.clone(),
+            changes: vec![(1, 1, None, Some(Value::Int(9)))],
+        },
+        coalesce: false,
+    }));
+    let warp_layer = entity_layer_by_role(&schema, "warp")
+        .expect("warp layer")
+        .clone();
+    let mut warp = map_model::entity_record(&schema, &warp_layer.key, &[]);
+    map_model::set_entity_coord(&warp_layer, &mut warp, 2, 2);
+    crate::map_edit::set_record_value_path(
+        &mut warp,
+        &warp_layer.fields,
+        "to.map",
+        Value::Ref(RefValue::Key(base_map.clone())),
+    );
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: doc.clone(),
+        command: Command::SetMapEntityTiles {
+            key: key.clone(),
+            layer: warp_layer.key.clone(),
+            old: Vec::new(),
+            new: vec![warp],
+        },
+        coalesce: false,
+    }));
+    let _ = h.render();
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::ToggleLayerVisibility {
+            layer: LayerId::Grid(spec_layer.clone()),
+            visible: true,
+        },
+    );
+    let _ = h.render();
+    let (spec_slider, marker_slider) = {
+        let layers = map_doc_at(&h, &doc).layers_ui.as_ref().expect("layers");
+        (layers.spec_slider, layers.marker_slider)
+    };
+    assert_eq!(h.ui()[spec_slider].get_position(), 35);
+    assert_eq!(h.ui()[marker_slider].get_position(), 70);
+    assert_eq!(map_doc_at(&h, &doc).spec_opacity, 35);
+    assert_eq!(map_doc_at(&h, &doc).marker_opacity, 70);
+
+    let spec_alpha = |h: &mut Harness<App>| {
+        let viewport = map_doc_at(h, &doc).viewport;
+        h.ui()[viewport]
+            .renderer()
+            .scene()
+            .sprites
+            .iter()
+            .find(|sprite| {
+                sprite.src.gfx == eostudio_render::map::EDITOR_MARKER_GFX
+                    && (eostudio_render::map::SPEC_MARKER_BASE
+                        ..eostudio_render::map::SPEC_MARKER_BASE + 256)
+                        .contains(&sprite.src.id)
+            })
+            .and_then(|sprite| match sprite.blend {
+                eostudio_render::Blend::Alpha(alpha) => Some(alpha),
+                _ => None,
+            })
+            .expect("spec overlay sprite")
+    };
+    let marker_blend = |h: &mut Harness<App>| {
+        let viewport = map_doc_at(h, &doc).viewport;
+        h.ui()[viewport]
+            .renderer()
+            .scene()
+            .sprites
+            .iter()
+            .find(|sprite| {
+                sprite.src.gfx == eostudio_render::map::EDITOR_MARKER_GFX
+                    && sprite.src.id >= eostudio_render::map::WARP_MARKER_BASE
+                    && sprite.src.id <= eostudio_render::map::WARP_INVALID_MARKER
+            })
+            .map(|sprite| sprite.blend)
+            .expect("warp marker sprite")
+    };
+
+    // Lowering the Specs slider changes the map immediately and persists in
+    // the user settings (not the project).
+    h.send(Msg::Map(MapMsg::SetOpacity {
+        doc: doc.clone(),
+        spec: Some(80),
+        marker: None,
+    }));
+    let _ = h.render();
+    assert_eq!(map_doc_at(&h, &doc).spec_opacity, 80);
+    assert_eq!(
+        spec_alpha(&mut h),
+        eostudio_render::map::opacity_to_alpha(80),
+        "the spec overlay follows the slider"
+    );
+    let saved = crate::settings::Settings::load();
+    assert_eq!(saved.map_view.spec_opacity, 80);
+    assert_eq!(saved.map_view.marker_opacity, 70);
+    let settings_text =
+        fs::read_to_string(temp.path.join("config").join("settings.toml")).expect("settings file");
+    assert!(
+        settings_text.contains("spec_opacity = 80"),
+        "opacity is stored in the user's settings file: {settings_text}"
+    );
+    let manifest_text =
+        fs::read_to_string(temp.path.join("project").join("eostudio.toml")).expect("manifest");
+    assert!(
+        !manifest_text.contains("opacity"),
+        "opacity lives in user settings, not the project"
+    );
+    assert_eq!(h.ui()[spec_slider].get_position(), 80);
+
+    // While Specs is the active layer the overlay is somewhat stronger but
+    // still follows the slider.
+    let inactive_alpha = spec_alpha(&mut h);
+    send_layer(&mut h, &doc, LayerId::Grid(spec_layer.clone()));
+    let _ = h.render();
+    let active_alpha = spec_alpha(&mut h);
+    assert!(
+        active_alpha > inactive_alpha,
+        "active Specs layer is somewhat stronger: {inactive_alpha} -> {active_alpha}"
+    );
+    assert_eq!(
+        active_alpha,
+        eostudio_render::map::opacity_to_alpha(eostudio_render::map::effective_spec_opacity(
+            80, true
+        ))
+    );
+    h.send(Msg::Map(MapMsg::SetOpacity {
+        doc: doc.clone(),
+        spec: Some(20),
+        marker: None,
+    }));
+    let _ = h.render();
+    assert!(
+        spec_alpha(&mut h) < active_alpha,
+        "active Specs still follows the slider"
+    );
+    send_layer(&mut h, &doc, LayerId::Graphic("ground".to_owned()));
+    let _ = h.render();
+
+    // Markers follow their slider: default 70%, then 100% keyed, then 50%.
+    assert_eq!(
+        marker_blend(&mut h),
+        eostudio_render::Blend::Alpha(eostudio_render::map::opacity_to_alpha(70))
+    );
+    h.send(Msg::Map(MapMsg::SetOpacity {
+        doc: doc.clone(),
+        spec: None,
+        marker: Some(100),
+    }));
+    let _ = h.render();
+    assert_eq!(marker_blend(&mut h), eostudio_render::Blend::Keyed);
+    h.send(Msg::Map(MapMsg::SetOpacity {
+        doc: doc.clone(),
+        spec: None,
+        marker: Some(50),
+    }));
+    let _ = h.render();
+    assert_eq!(
+        marker_blend(&mut h),
+        eostudio_render::Blend::Alpha(eostudio_render::map::opacity_to_alpha(50))
+    );
+
+    // Dragging the Specs slider updates the map live.
+    let rect = h.widget_rect(spec_slider).expect("spec slider visible");
+    let from = Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    let to = Point::new(rect.right() - 3, rect.y + rect.height / 2);
+    h.drag(from, to);
+    let _ = h.render();
+    let dragged = map_doc_at(&h, &doc).spec_opacity;
+    assert!(
+        dragged > 20,
+        "dragging the slider right raises opacity: {dragged}"
+    );
+    assert_eq!(h.app().settings.map_view.spec_opacity, dragged);
+
+    // Double-clicking a slider resets it to the default.
+    h.double_click(Point::new(
+        rect.x + rect.width / 2,
+        rect.y + rect.height / 2,
+    ));
+    let _ = h.render();
+    assert_eq!(
+        map_doc_at(&h, &doc).spec_opacity,
+        35,
+        "double-click resets Specs to 35%"
+    );
+    assert_eq!(h.ui()[spec_slider].get_position(), 35);
+    let marker_rect = h.widget_rect(marker_slider).expect("marker slider visible");
+    h.double_click(Point::new(
+        marker_rect.x + marker_rect.width / 2,
+        marker_rect.y + marker_rect.height / 2,
+    ));
+    let _ = h.render();
+    assert_eq!(
+        map_doc_at(&h, &doc).marker_opacity,
+        70,
+        "double-click resets Markers to 70%"
+    );
+}
+#[test]
+fn r7_entity_list_click_loads_brush_without_editing() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r7-entity-click") else {
+        eprintln!("skipping r7 entity list click test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map.clone());
+    let key = create_small_map(&mut h, &base_doc, 12, 12);
+    let doc = DocKey::Map(key.clone());
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let npc_layer = entity_layer_by_role(&schema, "npc_spawn")
+        .expect("npc spawn layer")
+        .clone();
+    let npc_keys: Vec<Key> = project
+        .tables
+        .get("npcs")
+        .expect("npcs")
+        .keys()
+        .take(2)
+        .cloned()
+        .collect();
+    assert!(npc_keys.len() >= 2, "test data has at least two NPCs");
+    let make_spawn = |x: i32, y: i32, npc: &Key, amount: i64| {
+        let mut record = map_model::entity_record(&schema, &npc_layer.key, &[]);
+        map_model::set_entity_coord(&npc_layer, &mut record, x, y);
+        crate::map_edit::set_record_value_path(
+            &mut record,
+            &npc_layer.fields,
+            "npc",
+            Value::Ref(RefValue::Key(npc.clone())),
+        );
+        crate::map_edit::set_record_value_path(
+            &mut record,
+            &npc_layer.fields,
+            "amount",
+            Value::Int(amount),
+        );
+        record
+    };
+    let records = vec![
+        make_spawn(2, 2, &npc_keys[0], 1),
+        make_spawn(6, 4, &npc_keys[1], 2),
+        make_spawn(8, 8, &npc_keys[0], 3),
+        make_spawn(8, 8, &npc_keys[1], 4),
+    ];
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: doc.clone(),
+        command: Command::SetMapEntityTiles {
+            key: key.clone(),
+            layer: npc_layer.key.clone(),
+            old: Vec::new(),
+            new: records,
+        },
+        coalesce: false,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    let (tree, panel) = {
+        let dock = h.app().entity_list_dock.as_ref().expect("Entity List dock");
+        (dock.tree, dock.panel)
+    };
+    h.ui().activate_panel(panel);
+    let _ = h.render();
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let map = project.map_documents.get(&key).expect("map").clone();
+    let rows = crate::map_edit::entity_list::collect_entities(&project, &key, &map, &schema);
+    let first = rows
+        .iter()
+        .find(|row| row.coord == Some((2, 2)))
+        .expect("first NPC row");
+    let second = rows
+        .iter()
+        .find(|row| row.coord == Some((6, 4)))
+        .expect("second NPC row");
+    let stack = rows
+        .iter()
+        .find(|row| row.coord == Some((8, 8)))
+        .expect("stack row");
+    assert_eq!(stack.members.len(), 2, "the two records on (8, 8) group");
+
+    // Single click loads the brush panel, activates the layer, scrolls/reveals
+    // the tile, and changes no map data; the Eraser becomes Brush.
+    send_tool(&mut h, &doc, Tool::Eraser);
+    h.send(Msg::Map(MapMsg::CenterOn {
+        doc: doc.clone(),
+        tile: Some((2, 2)),
+    }));
+    let _ = h.render();
+    {
+        let map_doc = map_doc_at(&h, &doc);
+        let rect = h.widget_rect(map_doc.viewport).expect("viewport");
+        let (sx, sy) = map_doc.tile_screen_point((6, 4));
+        h.pointer_move(Point::new(rect.x + sx, rect.y + sy));
+    }
+    let _ = h.render();
+    let stale_tile_text = map_doc::describe_tile(&project, &map, (6, 4));
+    assert_eq!(
+        map_doc_at(&h, &doc).status_full_context,
+        stale_tile_text,
+        "hover shows the tile under the pointer before the jump"
+    );
+    let undo_before = h.app().documents[doc_index(&h, &doc)].undo.len();
+    let map_before = project_map(&h, &key);
+    let node = h.ui()[tree].find(&first.key).expect("first row node");
+    let point = fb2_tree_node_point(&mut h, tree, node).expect("first row point");
+    h.click(point);
+    let _ = h.render();
+    {
+        let state = map_doc_at(&h, &doc);
+        assert!(
+            state.edit.editing.is_none(),
+            "clicking an Entity List row loads the brush, not in-place editing"
+        );
+        assert_eq!(
+            state.edit.active_layer,
+            LayerId::Entity(npc_layer.key.clone()),
+            "the entity's layer becomes active"
+        );
+        assert_eq!(
+            state.edit.tool,
+            Tool::Brush,
+            "the Eraser would delete on the next click, so it becomes Brush"
+        );
+        let stamp = state
+            .edit
+            .stamp(&npc_layer.key)
+            .expect("brush stamp loaded");
+        assert_eq!(
+            stamp.records[0].get("npc"),
+            Some(&Value::Ref(RefValue::Key(npc_keys[0].clone())))
+        );
+        assert_eq!(stamp.records[0].get("amount"), Some(&Value::Int(1)));
+        assert_eq!(state.highlight, Some((2, 2)), "the tile is marked");
+        assert_eq!(
+            state.status_full_context,
+            map_doc::describe_tile(&project, &map, (2, 2)),
+            "after the jump the status text describes the marked tile"
+        );
+        assert!(
+            h.ui().focused() == Some(tree.id()),
+            "focus stays in the Entity List after the click"
+        );
+    }
+    assert_eq!(project_map(&h, &key), map_before, "the map is not changed");
+    assert_eq!(
+        h.app().documents[doc_index(&h, &doc)].undo.len(),
+        undo_before,
+        "nothing goes on the undo stack"
+    );
+
+    // Fill stays Fill, while the copy command and the eye dropper turn the
+    // Eraser into Brush too (all three share the same loader).
+    send_tool(&mut h, &doc, Tool::Fill);
+    let node = h.ui()[tree].find(&first.key).expect("first row node");
+    let point = fb2_tree_node_point(&mut h, tree, node).expect("first row point");
+    h.click(point);
+    let _ = h.render();
+    assert_eq!(
+        map_doc_at(&h, &doc).edit.tool,
+        Tool::Fill,
+        "Fill stays active after loading an entity"
+    );
+
+    send_tool(&mut h, &doc, Tool::Eraser);
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::CopyLayer {
+            tile: (2, 2),
+            layer: LayerId::Entity(npc_layer.key.clone()),
+        },
+    );
+    assert_eq!(
+        map_doc_at(&h, &doc).edit.tool,
+        Tool::Brush,
+        "Copy <layer> with Eraser active becomes Brush"
+    );
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SetActiveLayer(LayerId::Entity(npc_layer.key.clone())),
+    );
+    send_tool(&mut h, &doc, Tool::EyeDropper);
+    click_tile(&mut h, &doc, (2, 2));
+    assert_eq!(
+        map_doc_at(&h, &doc).edit.tool,
+        Tool::Brush,
+        "the Eye Dropper becomes Brush after picking"
+    );
+
+    // A tool that cannot paint entities switches to Brush.
+    h.ui().activate_panel(panel);
+    let _ = h.render();
+    send_tool(&mut h, &doc, Tool::Select);
+    let node = h.ui()[tree].find(&second.key).expect("second row node");
+    let point = fb2_tree_node_point(&mut h, tree, node).expect("second row point");
+    h.click(point);
+    let _ = h.render();
+    {
+        let state = map_doc_at(&h, &doc);
+        assert_eq!(
+            state.edit.tool,
+            Tool::Brush,
+            "Select cannot paint entities, so the tool switches to Brush"
+        );
+        assert!(state.edit.editing.is_none());
+        let stamp = state
+            .edit
+            .stamp(&npc_layer.key)
+            .expect("brush stamp loaded");
+        assert_eq!(
+            stamp.records[0].get("npc"),
+            Some(&Value::Ref(RefValue::Key(npc_keys[1].clone())))
+        );
+        assert_eq!(stamp.records[0].get("amount"), Some(&Value::Int(2)));
+    }
+
+    // Keyboard up/down moves to the next entity with the same effect while
+    // focus stays in the list.
+    assert!(
+        h.ui().focused() == Some(tree.id()),
+        "focus stays in the list after switching to Brush"
+    );
+    let map_before = project_map(&h, &key);
+    let undo_before = h.app().documents[doc_index(&h, &doc)].undo.len();
+    h.press_key(BevelKey::Up, Modifiers::NONE);
+    let _ = h.render();
+    {
+        let state = map_doc_at(&h, &doc);
+        let stamp = state
+            .edit
+            .stamp(&npc_layer.key)
+            .expect("brush stamp after keyboard move");
+        assert_eq!(
+            stamp.records[0].get("npc"),
+            Some(&Value::Ref(RefValue::Key(npc_keys[0].clone()))),
+            "Up moves to the previous entity and loads its values"
+        );
+        assert!(state.edit.editing.is_none());
+        assert_eq!(state.edit.tool, Tool::Brush);
+        assert_eq!(state.highlight, Some((2, 2)));
+        assert!(h.ui().focused() == Some(tree.id()));
+    }
+    assert_eq!(project_map(&h, &key), map_before);
+    assert_eq!(
+        h.app().documents[doc_index(&h, &doc)].undo.len(),
+        undo_before
+    );
+
+    // Painting after the pick places a copy and leaves the clicked entity as
+    // it was.
+    let (paint_point, _) = center_tile(&mut h, &doc, (4, 4));
+    let _ = h.render();
+    h.click(paint_point);
+    let _ = h.render();
+    let map_after = project_map(&h, &key);
+    let layer_def = schema.entity_layer(&npc_layer.key).expect("layer");
+    let copied = map_model::entity_cell_records(&map_after, layer_def, 4, 4);
+    assert_eq!(copied.len(), 1, "painting places a copy");
+    assert_eq!(
+        copied[0].get("npc"),
+        Some(&Value::Ref(RefValue::Key(npc_keys[0].clone())))
+    );
+    assert_eq!(copied[0].get("amount"), Some(&Value::Int(1)));
+    let original = map_model::entity_cell_records(&map_after, layer_def, 2, 2);
+    assert_eq!(original.len(), 1, "the clicked entity stays in place");
+    assert_eq!(
+        original[0].get("amount"),
+        Some(&Value::Int(1)),
+        "the clicked entity is not modified"
+    );
+
+    // Scrolling only happens when the tile is not comfortably inside the view
+    // (at least 3 tiles from every border).
+    send_tool(&mut h, &doc, Tool::Brush);
+    h.send(Msg::Map(MapMsg::CenterOn {
+        doc: doc.clone(),
+        tile: Some((2, 2)),
+    }));
+    let _ = h.render();
+    let comfortable_camera = map_doc_at(&h, &doc).camera;
+    let node = h.ui()[tree].find(&first.key).expect("first row node");
+    let point = fb2_tree_node_point(&mut h, tree, node).expect("first row point");
+    h.click(point);
+    let _ = h.render();
+    assert_eq!(
+        map_doc_at(&h, &doc).camera,
+        comfortable_camera,
+        "a comfortably visible entity keeps the camera"
+    );
+    let mut near_edge = None;
+    for offset in 3..=15 {
+        h.send(Msg::Map(MapMsg::CenterOn {
+            doc: doc.clone(),
+            tile: Some((2 + offset, 2)),
+        }));
+        let _ = h.render();
+        let state = map_doc_at(&h, &doc);
+        if map_doc::tile_in_view(state, (2, 2)) && !map_doc::tile_comfortably_in_view(state, (2, 2))
+        {
+            near_edge = Some((2 + offset, 2));
+            break;
+        }
+    }
+    let near_edge = near_edge.expect("a view where (2, 2) is near the border");
+    let camera_before = map_doc_at(&h, &doc).camera;
+    let node = h.ui()[tree].find(&first.key).expect("first row node");
+    let point = fb2_tree_node_point(&mut h, tree, node).expect("first row point");
+    h.click(point);
+    let _ = h.render();
+    {
+        let state = map_doc_at(&h, &doc);
+        assert_ne!(
+            state.camera, camera_before,
+            "an entity within 3 tiles of the border scrolls the view"
+        );
+        let expected_center = map_doc::camera_for_center(state.viewport_size, (2, 2), state.zoom);
+        assert_eq!(
+            state.camera, expected_center,
+            "the view centers on the clicked tile"
+        );
+    }
+    let _ = near_edge;
+
+    // The small +/- box on a stack only opens and closes it; it does not load
+    // or change the brush stamp.
+    send_tool(&mut h, &doc, Tool::Brush);
+    let layer_before = map_doc_at(&h, &doc).edit.active_layer.clone();
+    let stamp_before = map_doc_at(&h, &doc)
+        .edit
+        .stamp(&npc_layer.key)
+        .map(|stamp| stamp.records.clone());
+    let node = h.ui()[tree].find(&stack.key).expect("stack row node");
+    let point = fb2_tree_node_point(&mut h, tree, node).expect("stack row point");
+    let tree_rect = h.widget_rect(tree).expect("tree rect");
+    let box_point = Point::new(tree_rect.x + 8, point.y);
+    h.click(box_point);
+    let _ = h.render();
+    assert!(
+        h.app()
+            .entity_list_dock
+            .as_ref()
+            .expect("dock")
+            .expanded
+            .contains(&stack.key),
+        "clicking the stack +/- box opens the stack"
+    );
+    {
+        let state = map_doc_at(&h, &doc);
+        assert!(state.edit.editing.is_none(), "+/- does not edit an entity");
+        assert_eq!(
+            state.edit.active_layer, layer_before,
+            "+/- keeps the active layer"
+        );
+        assert_eq!(
+            state
+                .edit
+                .stamp(&npc_layer.key)
+                .map(|stamp| stamp.records.clone()),
+            stamp_before,
+            "+/- keeps the brush stamp unchanged"
+        );
+    }
+    let node = h.ui()[tree].find(&stack.key).expect("stack row reopened");
+    let point = fb2_tree_node_point(&mut h, tree, node).expect("stack row point");
+    h.click(Point::new(tree_rect.x + 8, point.y));
+    let _ = h.render();
+    assert!(
+        !h.app()
+            .entity_list_dock
+            .as_ref()
+            .expect("dock")
+            .expanded
+            .contains(&stack.key),
+        "clicking the stack minus box closes the stack"
+    );
+    assert_eq!(
+        map_doc_at(&h, &doc)
+            .edit
+            .stamp(&npc_layer.key)
+            .map(|stamp| stamp.records.clone()),
+        stamp_before,
+        "closing via -/+ still keeps the brush stamp unchanged"
+    );
+
+    // A stack group row only opens and closes; it does not pick an entity.
+    let node = h.ui()[tree].find(&stack.key).expect("stack row node");
+    let point = fb2_tree_node_point(&mut h, tree, node).expect("stack row point");
+    h.click(point);
+    let _ = h.render();
+    let expanded = h
+        .app()
+        .entity_list_dock
+        .as_ref()
+        .expect("dock")
+        .expanded
+        .clone();
+    assert!(
+        expanded.contains(&stack.key),
+        "clicking the group row opens it"
+    );
+    assert!(
+        map_doc_at(&h, &doc).edit.editing.is_none(),
+        "a group click does not load or edit an entity"
+    );
+    // A member row loads that member's values into the brush stack.
+    let member_key = stack
+        .members
+        .iter()
+        .find(|member| member.index == 3)
+        .expect("second stack member")
+        .key
+        .clone();
+    let member_node = h.ui()[tree].find(&member_key).expect("stack member node");
+    if let Some(point) = fb2_tree_node_point(&mut h, tree, member_node) {
+        h.click(point);
+        let _ = h.render();
+        let state = map_doc_at(&h, &doc);
+        let stamp = state.edit.stamp(&npc_layer.key).expect("stack brush stamp");
+        assert_eq!(
+            stamp.selected, 1,
+            "clicking a stack member selects its entry in the brush form"
+        );
+        assert_eq!(stamp.records.len(), 2);
+    }
+    let node = h.ui()[tree].find(&stack.key).expect("stack row reopened");
+    let point = fb2_tree_node_point(&mut h, tree, node).expect("stack row point");
+    h.click(point);
+    let _ = h.render();
+    assert!(
+        !h.app()
+            .entity_list_dock
+            .as_ref()
+            .expect("dock")
+            .expanded
+            .contains(&stack.key),
+        "clicking the group row again closes it"
+    );
+
+    // Double-click still opens the record editor.
+    let node = h.ui()[tree].find(&first.key).expect("first row node");
+    if let Some(point) = fb2_tree_node_point(&mut h, tree, node) {
+        h.double_click(point);
+        let _ = h.render();
+        let _ = h.render();
+        let expected = DocKey::Record {
+            table: "npcs".to_owned(),
+            key: npc_keys[0].clone(),
+        };
+        assert!(
+            h.app()
+                .documents
+                .iter()
+                .any(|document| document.key == expected && document.open),
+            "double-clicking an Entity List row still opens its record"
+        );
+    }
+}
+
+#[test]
+#[ignore = "writes the r7-map review screenshots to target/review"]
+fn r7_map_review_screenshots() {
+    for (width, height, label) in [(1024, 768, "1024x768"), (1920, 1080, "1920x1080")] {
+        let Some((mut h, _temp, _hooks, project)) =
+            open_review_project(&format!("r7-map-review-{label}"), width, height)
+        else {
+            eprintln!("skipping r7 map review screenshots: test data missing");
+            return;
+        };
+        let schema = project.map_schema().expect("maps schema").clone();
+        let map_key = find_town_map(&project)
+            .or_else(|| find_map_with_ground(&project))
+            .expect("a map with ground");
+        let doc = m47_v1_open_map(&mut h, &map_key);
+        let _ = h.render();
+        let center = map_doc_at(&h, &doc).center;
+        let map = project.map_documents.get(&map_key).expect("map").clone();
+        let width_tiles = map_model::map_width(&map, &schema);
+        let height_tiles = map_model::map_height(&map, &schema);
+        let other_maps: Vec<Key> = project
+            .map_documents
+            .keys()
+            .filter(|key| *key != &map_key)
+            .take(4)
+            .cloned()
+            .collect();
+        assert!(
+            other_maps.len() >= 2,
+            "need destination maps for warp colors"
+        );
+        let warp_layer = entity_layer_by_role(&schema, "warp")
+            .expect("warp layer")
+            .clone();
+        let make_warp = |x: i32, y: i32, dest: Option<&Key>, dx: i32, dy: i32| {
+            let mut record = map_model::entity_record(&schema, &warp_layer.key, &[]);
+            map_model::set_entity_coord(&warp_layer, &mut record, x, y);
+            if let Some(dest) = dest {
+                crate::map_edit::set_record_value_path(
+                    &mut record,
+                    &warp_layer.fields,
+                    "to.map",
+                    Value::Ref(RefValue::Key(dest.clone())),
+                );
+                crate::map_edit::set_record_value_path(
+                    &mut record,
+                    &warp_layer.fields,
+                    "to.x",
+                    Value::Int(i64::from(dx)),
+                );
+                crate::map_edit::set_record_value_path(
+                    &mut record,
+                    &warp_layer.fields,
+                    "to.y",
+                    Value::Int(i64::from(dy)),
+                );
+            }
+            record
+        };
+        let inside_landing = (center.0 + 3, center.1 + 3);
+        let far_landing = (width_tiles, height_tiles);
+        let mut warps: Vec<eostudio_core::record::Record> = map
+            .entity_layers
+            .get(&warp_layer.key)
+            .cloned()
+            .unwrap_or_default();
+        warps.extend([
+            make_warp(center.0 - 4, center.1 - 2, Some(&other_maps[0]), 4, 5),
+            make_warp(center.0 - 3, center.1 - 2, Some(&other_maps[0]), 6, 7),
+            make_warp(center.0 - 2, center.1 - 2, Some(&other_maps[1]), 8, 9),
+            make_warp(
+                center.0 - 1,
+                center.1 - 2,
+                other_maps.get(2).or(Some(&other_maps[1])),
+                2,
+                3,
+            ),
+            make_warp(
+                center.0,
+                center.1 - 2,
+                Some(&map_key),
+                inside_landing.0,
+                inside_landing.1,
+            ),
+            make_warp(
+                center.0 + 1,
+                center.1 - 2,
+                Some(&map_key),
+                inside_landing.0 + 1,
+                inside_landing.1,
+            ),
+            make_warp(center.0 + 2, center.1 - 2, None, 0, 0),
+            make_warp(
+                center.0 + 3,
+                center.1 - 2,
+                Some(&map_key),
+                far_landing.0,
+                far_landing.1,
+            ),
+            make_warp(center.0 + 4, center.1 - 2, Some(&other_maps[0]), 1, 1),
+        ]);
+        h.send(Msg::Command(CommandMsg::Apply {
+            doc: doc.clone(),
+            command: Command::SetMapEntityTiles {
+                key: map_key.clone(),
+                layer: warp_layer.key.clone(),
+                old: map
+                    .entity_layers
+                    .get(&warp_layer.key)
+                    .cloned()
+                    .unwrap_or_default(),
+                new: warps,
+            },
+            coalesce: false,
+        }));
+        // An NPC spawn to click in the Entity List.
+        if let Some(npc_key) = project
+            .tables
+            .get("npcs")
+            .and_then(|table| table.keys().next().cloned())
+        {
+            let npc_layer = entity_layer_by_role(&schema, "npc_spawn")
+                .expect("npc layer")
+                .clone();
+            let mut npc = map_model::entity_record(&schema, &npc_layer.key, &[]);
+            map_model::set_entity_coord(&npc_layer, &mut npc, center.0 + 2, center.1 + 2);
+            crate::map_edit::set_record_value_path(
+                &mut npc,
+                &npc_layer.fields,
+                "npc",
+                Value::Ref(RefValue::Key(npc_key)),
+            );
+            let old_npcs = map
+                .entity_layers
+                .get(&npc_layer.key)
+                .cloned()
+                .unwrap_or_default();
+            let mut all_npcs = old_npcs.clone();
+            all_npcs.push(npc);
+            h.send(Msg::Command(CommandMsg::Apply {
+                doc: doc.clone(),
+                command: Command::SetMapEntityTiles {
+                    key: map_key.clone(),
+                    layer: npc_layer.key.clone(),
+                    old: old_npcs,
+                    new: all_npcs,
+                },
+                coalesce: false,
+            }));
+        }
+        // Several spec tiles near the view center for the opacity screenshots.
+        let spec_layer_key = schema
+            .map
+            .as_ref()
+            .and_then(|map_schema| {
+                map_schema.grid_layers.iter().find(|layer| {
+                    layer.role.as_deref() == Some(eostudio_core::schema::GRID_LAYER_ROLE_SPEC)
+                })
+            })
+            .expect("spec layer")
+            .key
+            .clone();
+        let spec_values = [0i64, 1, 9, 16, 19, 28, 29, 30, 32, 33, 34, 35, 36];
+        let changes: Vec<(i32, i32, Option<Value>, Option<Value>)> = spec_values
+            .iter()
+            .enumerate()
+            .map(|(index, value)| {
+                let x = center.0 - 4 + index as i32;
+                let y = center.1 + 2 + (index as i32 % 2);
+                let old = map_model::grid_cell(&map, &spec_layer_key, x, y);
+                (x, y, old, Some(Value::Int(*value)))
+            })
+            .collect();
+        h.send(Msg::Command(CommandMsg::Apply {
+            doc: doc.clone(),
+            command: Command::SetMapGridTiles {
+                key: map_key.clone(),
+                layer: spec_layer_key.clone(),
+                changes,
+            },
+            coalesce: false,
+        }));
+        let _ = h.render();
+        let _ = h.render();
+        let point_for = |h: &Harness<App>, tile: (i32, i32)| {
+            let map_doc = map_doc_at(h, &doc);
+            let rect = h.widget_rect(map_doc.viewport).expect("viewport");
+            let (sx, sy) = map_doc.tile_screen_point(tile);
+            Point::new(rect.x + sx, rect.y + sy)
+        };
+
+        // Warp colors with several destinations.
+        h.pointer_move(point_for(&h, center));
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r7-map-warps-{label}.png"));
+
+        // Hover a local warp landing inside the view.
+        h.pointer_move(point_for(&h, (center.0, center.1 - 2)));
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r7-map-hover-inside-{label}.png"));
+
+        // Hover a local warp landing outside the view (distance + border arrow).
+        h.pointer_move(point_for(&h, (center.0 + 3, center.1 - 2)));
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r7-map-hover-outside-{label}.png"));
+
+        // Specs at default 35% and at 100%.
+        h.pointer_move(point_for(&h, center));
+        h.send(Msg::Map(MapMsg::SetOpacity {
+            doc: doc.clone(),
+            spec: Some(35),
+            marker: Some(70),
+        }));
+        send_edit(
+            &mut h,
+            &doc,
+            MapEditMsg::ToggleLayerVisibility {
+                layer: LayerId::Grid(spec_layer_key.clone()),
+                visible: true,
+            },
+        );
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r7-map-specs-default-{label}.png"));
+        h.send(Msg::Map(MapMsg::SetOpacity {
+            doc: doc.clone(),
+            spec: Some(100),
+            marker: Some(70),
+        }));
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r7-map-specs-100-{label}.png"));
+
+        // Entity List after clicking a row (selected, focused, tile marked).
+        let (tree, panel) = {
+            let dock = h.app().entity_list_dock.as_ref().expect("Entity List dock");
+            (dock.tree, dock.panel)
+        };
+        h.ui().activate_panel(panel);
+        let _ = h.render();
+        let project_now = h.app().open.as_ref().expect("open").project.clone();
+        let map_now = project_now
+            .map_documents
+            .get(&map_key)
+            .expect("map")
+            .clone();
+        let rows = crate::map_edit::entity_list::collect_entities(
+            &project_now,
+            &map_key,
+            &map_now,
+            &schema,
+        );
+        if let Some(row) = rows
+            .iter()
+            .find(|row| row.coord == Some((center.0 + 2, center.1 + 2)))
+            .or_else(|| rows.iter().find(|row| row.coord.is_some()))
+            && let Some(node) = h.ui()[tree].find(&row.key)
+            && let Some(point) = fb2_tree_node_point(&mut h, tree, node)
+        {
+            h.click(point);
+            let _ = h.render();
+        }
+        save_app_screenshot(&mut h, &format!("r7-map-entity-list-click-{label}.png"));
+    }
+}
+
+#[test]
+#[ignore = "perf: run with cargo xtask perf"]
+fn perf_map_entity_list_step_under_8ms() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("perf-entity-list") else {
+        eprintln!("skipping perf_map_entity_list_step_under_8ms: test data missing");
+        return;
+    };
+    let _ = base_map;
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let largest = project
+        .map_documents
+        .iter()
+        .max_by_key(|(_, map)| {
+            let w = map_model::map_width(map, &schema) + 1;
+            let h = map_model::map_height(map, &schema) + 1;
+            (w.saturating_mul(h), w.max(h))
+        })
+        .map(|(key, _)| key.clone())
+        .expect("a map");
+    let doc = m47_v1_open_map(&mut h, &largest);
+    let _ = h.render();
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let map = project.map_documents.get(&largest).expect("map").clone();
+    let npc_layer = entity_layer_by_role(&schema, "npc_spawn")
+        .expect("npc spawn layer")
+        .clone();
+    let npc_key = project
+        .tables
+        .get("npcs")
+        .expect("npcs")
+        .keys()
+        .next()
+        .cloned()
+        .expect("an NPC");
+    let npc_name = crate::display::record_name(&project, "npcs", &npc_key);
+    let width = map_model::map_width(&map, &schema);
+    let height = map_model::map_height(&map, &schema);
+    let mut records = Vec::new();
+    for index in 0..60 {
+        let x = 2 + (index % 10);
+        let y = 2 + (index / 10);
+        if x > width || y > height {
+            break;
+        }
+        let mut record = map_model::entity_record(&schema, &npc_layer.key, &[]);
+        map_model::set_entity_coord(&npc_layer, &mut record, x, y);
+        crate::map_edit::set_record_value_path(
+            &mut record,
+            &npc_layer.fields,
+            "npc",
+            Value::Ref(RefValue::Key(npc_key.clone())),
+        );
+        crate::map_edit::set_record_value_path(
+            &mut record,
+            &npc_layer.fields,
+            "amount",
+            Value::Int(i64::from(index + 1)),
+        );
+        records.push(record);
+    }
+    assert!(
+        records.len() >= 20,
+        "the largest map has room for the test entities"
+    );
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: doc.clone(),
+        command: Command::SetMapEntityTiles {
+            key: largest.clone(),
+            layer: npc_layer.key.clone(),
+            old: map
+                .entity_layers
+                .get(&npc_layer.key)
+                .cloned()
+                .unwrap_or_default(),
+            new: records,
+        },
+        coalesce: false,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    h.send(Msg::Map(MapMsg::EntityFilter {
+        doc: doc.clone(),
+        text: npc_name,
+    }));
+    let _ = h.render();
+    let (tree, panel) = {
+        let dock = h.app().entity_list_dock.as_ref().expect("Entity List dock");
+        (dock.tree, dock.panel)
+    };
+    h.ui().activate_panel(panel);
+    let _ = h.render();
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let map = project.map_documents.get(&largest).expect("map").clone();
+    let rows = crate::map_edit::entity_list::collect_entities(&project, &largest, &map, &schema);
+    let npc_rows: Vec<_> = rows
+        .iter()
+        .filter(|row| row.layer_key == npc_layer.key && row.coord.is_some())
+        .collect();
+    let first = npc_rows.first().expect("first NPC row");
+    let second = npc_rows.get(1).expect("second NPC row");
+    let node = h.ui()[tree].find(&first.key).expect("first node");
+    h.ui()[tree].select(Some(node));
+    h.focus_widget(tree);
+    let _ = h.render();
+    assert!(h.ui().focused() == Some(tree.id()));
+    let mut msg_ms = Vec::new();
+    let mut render_ms = Vec::new();
+    for step in 0..20 {
+        let key = if step % 2 == 0 {
+            BevelKey::Down
+        } else {
+            BevelKey::Up
+        };
+        let started = Instant::now();
+        h.press_key(key, Modifiers::NONE);
+        msg_ms.push(started.elapsed().as_secs_f64() * 1000.0);
+        let started = Instant::now();
+        let _ = h.render();
+        render_ms.push(started.elapsed().as_secs_f64() * 1000.0);
+        let expected = if step % 2 == 0 { second } else { first };
+        assert_eq!(
+            h.app()
+                .entity_list_dock
+                .as_ref()
+                .expect("dock")
+                .selected_key
+                .as_deref(),
+            Some(expected.key.as_str()),
+            "step {step} selects the next entity"
+        );
+        let state = map_doc_at(&h, &doc);
+        let stamp = state
+            .edit
+            .stamp(&npc_layer.key)
+            .expect("each step loads the brush stamp");
+        let expected_amount = map.entity_layers[&npc_layer.key][expected.first_index]
+            .get("amount")
+            .and_then(map_model::value_i32);
+        assert_eq!(
+            stamp.records[0]
+                .get("amount")
+                .and_then(map_model::value_i32),
+            expected_amount,
+            "step {step} loads the selected entity's values"
+        );
+    }
+    let avg = |values: &[f64]| values.iter().sum::<f64>() / values.len().max(1) as f64;
+    let median = |values: &[f64]| {
+        let mut sorted = values.to_vec();
+        sorted.sort_by(f64::total_cmp);
+        sorted.get(sorted.len() / 2).copied().unwrap_or(0.0)
+    };
+    let msg_median = median(&msg_ms);
+    let total_median = median(
+        &msg_ms
+            .iter()
+            .zip(render_ms.iter())
+            .map(|(a, b)| a + b)
+            .collect::<Vec<_>>(),
+    );
+    eprintln!(
+        "perf map entity list step on largest map {largest}: msg avg {:.3} / median {:.3} / max {:.3} ms, render avg {:.3} / median {:.3} / max {:.3} ms, total median {:.3} ms",
+        avg(&msg_ms),
+        msg_median,
+        msg_ms.iter().copied().fold(0.0f64, f64::max),
+        avg(&render_ms),
+        median(&render_ms),
+        render_ms.iter().copied().fold(0.0f64, f64::max),
+        total_median
+    );
+    perf_budget("map entity list step (message)", msg_median, 8.0, true);
 }

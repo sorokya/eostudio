@@ -7,9 +7,8 @@ use bevel::{MouseButton, MouseEvent, MouseKind, Ui};
 
 use eostudio_core::edit::Command;
 use eostudio_core::map_model::{
-    MapDocument as CoreMapDocument, entity_amount_field, entity_cell_records, entity_coord,
-    enum_value_i32, graphic_cell, grid_cell, layer_fill_tile, map_height, map_width,
-    set_entity_coord,
+    MapDocument as CoreMapDocument, entity_amount_field, entity_coord, enum_value_i32,
+    graphic_cell, grid_cell, layer_fill_tile, map_height, map_width, set_entity_coord,
 };
 use eostudio_core::record::{Record, Value};
 use eostudio_core::schema::{EntityLayerDef, Schema};
@@ -887,73 +886,21 @@ enum CellSignature {
 }
 
 fn pick_at(app: &mut App, ui: &mut Ui<Msg>, index: usize, tile: (i32, i32)) {
-    let Some((map_key, layer)) = ({
-        let Some(doc) = app.documents[index].map.as_ref() else {
-            return;
-        };
-        let DocKey::Map(map_key) = &app.documents[index].key else {
-            return;
-        };
-        Some((map_key.clone(), doc.edit.active_layer.clone()))
-    }) else {
+    let Some(doc_key) = app
+        .documents
+        .get(index)
+        .map(|document| document.key.clone())
+    else {
         return;
     };
-    {
-        let Some(open) = app.open.as_ref() else {
-            return;
-        };
-        let Some(schema) = open.project.map_schema() else {
-            return;
-        };
-        let Some(map) = open.project.map_documents.get(&map_key) else {
-            return;
-        };
-        let Some(doc) = app.documents[index].map.as_mut() else {
-            return;
-        };
-        match &layer {
-            LayerId::Graphic(key) => {
-                let value = graphic_cell(map, key, tile.0, tile.1).or_else(|| {
-                    schema
-                        .graphic_layer(key)
-                        .map(|def| layer_fill_tile(map, def))
-                        .filter(|value| *value >= 1)
-                });
-                if let Some(value) = value {
-                    // An explicit 0 on Ground is the Blank tile and stays
-                    // selectable; select_graphic ignores 0 on other layers.
-                    doc.edit.select_graphic(schema, key, value);
-                }
-            }
-            LayerId::Grid(key) => {
-                if let Some(value) = grid_cell(map, key, tile.0, tile.1)
-                    && let Some(def) = schema.grid_layer(key)
-                {
-                    let number = enum_value_i32(schema, &def.enum_name, &value);
-                    doc.edit.select_grid(key, number);
-                }
-            }
-            LayerId::Entity(key) => {
-                let Some(def) = schema.entity_layer(key) else {
-                    return;
-                };
-                let mut records = entity_cell_records(map, def, tile.0, tile.1);
-                if !def.stack && records.len() > 1 {
-                    records.truncate(1);
-                }
-                if records.is_empty() {
-                    records.push(crate::map_edit::new_entity_record(schema, key));
-                }
-                doc.edit.stamps.insert(
-                    key.clone(),
-                    crate::map_edit::StampState {
-                        records,
-                        selected: 0,
-                    },
-                );
-            }
-        }
-    }
+    let Some(layer) = app
+        .documents
+        .get(index)
+        .and_then(|document| document.map.as_ref())
+        .map(|doc| doc.edit.active_layer.clone())
+    else {
+        return;
+    };
+    crate::map_edit::context_menu::load_layer_at(app, &doc_key, tile, &layer, None);
     app.refresh_map_after_change(ui, index, true);
-    let _ = map_key;
 }

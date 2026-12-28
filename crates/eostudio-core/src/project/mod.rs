@@ -36,6 +36,7 @@ use std::sync::{Arc, Mutex};
 use indexmap::IndexMap;
 use thiserror::Error;
 
+use crate::client_tables::{CLIENT_TABLES_FILE, ClientTables};
 use crate::combat::{EquipSlot, EquipSlotKind};
 use crate::formulas::{FORMULAS_FILE, FormulaField, Formulas, FormulasError};
 use crate::gfx_lib::SheetKind;
@@ -452,6 +453,7 @@ struct Dirty {
     lock: bool,
     manifest: bool,
     formulas: bool,
+    client_tables: bool,
 }
 
 impl Dirty {
@@ -479,6 +481,7 @@ impl Dirty {
             && !self.lock
             && !self.manifest
             && !self.formulas
+            && !self.client_tables
     }
 }
 
@@ -549,6 +552,7 @@ impl Dirty {
             (&mut self.lock, LOCK_FILE),
             (&mut self.manifest, MANIFEST_FILE),
             (&mut self.formulas, FORMULAS_FILE),
+            (&mut self.client_tables, CLIENT_TABLES_FILE),
         ] {
             if *flag && excluded.contains(path) {
                 *flag = false;
@@ -556,6 +560,7 @@ impl Dirty {
                     LOCK_FILE => held.lock = true,
                     MANIFEST_FILE => held.manifest = true,
                     FORMULAS_FILE => held.formulas = true,
+                    CLIENT_TABLES_FILE => held.client_tables = true,
                     _ => {}
                 }
             }
@@ -620,6 +625,7 @@ impl Dirty {
             (&mut self.lock, LOCK_FILE),
             (&mut self.manifest, MANIFEST_FILE),
             (&mut self.formulas, FORMULAS_FILE),
+            (&mut self.client_tables, CLIENT_TABLES_FILE),
         ] {
             if clear.contains(path) {
                 *flag = false;
@@ -652,6 +658,7 @@ impl Dirty {
         self.lock |= other.lock;
         self.manifest |= other.manifest;
         self.formulas |= other.formulas;
+        self.client_tables |= other.client_tables;
     }
 }
 
@@ -764,6 +771,14 @@ pub struct Project {
     pub lock: IdLock,
     /// Project formulas and class stat groups (`formulas.toml`).
     pub formulas: Formulas,
+    /// Editable client drawing values (`gfx/client_tables.toml`).
+    pub client_tables: ClientTables,
+    /// True when `gfx/client_tables.toml` was absent at open/reload; the next
+    /// save of any change writes the defaults there.
+    client_tables_missing: bool,
+    /// Bumped whenever the drawing values change, so previews can cheaply see
+    /// whether they need to rebuild.
+    client_tables_generation: u64,
     /// Merged quest signature catalogue (built-in plus `schema/quests.toml`).
     pub quest_catalog: Catalog,
     /// Raw `schema/quests.toml` override when the project has one.
@@ -854,6 +869,7 @@ impl Project {
             manifest: true,
             lock: true,
             formulas: true,
+            client_tables: true,
             schemas: schemas_dirty,
             ..Dirty::default()
         };
@@ -873,6 +889,13 @@ impl Project {
             gfx_layer_notices: Vec::new(),
             lock: IdLock::new(),
             formulas: Formulas::defaults(),
+            client_tables: ClientTables::for_preset(preset).map_err(|_| {
+                ProjectError::UnknownPreset {
+                    preset: preset.to_owned(),
+                }
+            })?,
+            client_tables_missing: false,
+            client_tables_generation: 0,
             quest_catalog: Catalog::default_catalog(),
             quest_catalog_override: None,
             load_notes: Vec::new(),
@@ -1095,6 +1118,30 @@ impl Project {
         self.dirty.formulas = true;
     }
 
+    pub fn mark_client_tables_dirty(&mut self) {
+        self.touch();
+        self.dirty.client_tables = true;
+    }
+
+    /// Replaces the editable client drawing values and marks
+    /// `gfx/client_tables.toml` dirty when anything changed.
+    pub fn set_client_tables(&mut self, tables: ClientTables) -> bool {
+        if tables == self.client_tables {
+            return false;
+        }
+        self.client_tables = tables;
+        self.client_tables_missing = false;
+        self.client_tables_generation = self.client_tables_generation.wrapping_add(1);
+        self.dirty.client_tables = true;
+        self.touch();
+        true
+    }
+
+    /// Revision of the drawing values for preview invalidation.
+    pub fn client_tables_generation(&self) -> u64 {
+        self.client_tables_generation
+    }
+
     /// Replaces one formula expression and marks `formulas.toml` dirty.
     pub fn set_formula(&mut self, field: &FormulaField, expr: String) -> Option<String> {
         let old = self.formulas.set(field, expr)?;
@@ -1192,6 +1239,7 @@ impl Project {
         self.dirty.manifest = true;
         self.dirty.lock = true;
         self.dirty.formulas = true;
+        self.dirty.client_tables = true;
         for table in self.schema_files.keys() {
             self.dirty.schemas.insert(table.clone());
         }
@@ -1506,6 +1554,9 @@ impl Project {
         if self.dirty.formulas {
             paths.insert(FORMULAS_FILE.to_owned());
         }
+        if self.dirty.client_tables || (self.client_tables_missing && !self.dirty.is_empty()) {
+            paths.insert(CLIENT_TABLES_FILE.to_owned());
+        }
         for (table, key) in &self.dirty.records {
             if self
                 .dirty
@@ -1643,6 +1694,7 @@ impl Project {
             MANIFEST_FILE => return hash_text(&self.manifest.to_toml()),
             LOCK_FILE => return hash_text(&self.lock.to_toml()),
             FORMULAS_FILE => return hash_text(&self.formulas.to_toml()),
+            CLIENT_TABLES_FILE => return hash_text(&self.client_tables.to_toml()),
             "schema/quests.toml" => {
                 return self.quest_catalog_override.as_deref().and_then(hash_text);
             }
@@ -1772,6 +1824,9 @@ impl Project {
                 }
                 crate::project::ReloadChange::Formulas => {
                     touched.insert(FORMULAS_FILE.to_owned());
+                }
+                crate::project::ReloadChange::ClientTables => {
+                    touched.insert(CLIENT_TABLES_FILE.to_owned());
                 }
                 crate::project::ReloadChange::Schema { table } => {
                     touched.insert(format!("{SCHEMA_DIR}/{table}.toml"));
@@ -2422,6 +2477,57 @@ impl Project {
                 Formulas::defaults()
             }
         };
+        let client_tables_path = join(root, CLIENT_TABLES_FILE);
+        let mut client_tables_missing = false;
+        let client_tables = match fs.read(&client_tables_path) {
+            Ok(bytes) => {
+                disk_baseline.insert(CLIENT_TABLES_FILE.to_owned(), hash_bytes(&bytes));
+                match String::from_utf8(bytes) {
+                    Ok(text) => match ClientTables::from_toml(&text) {
+                        Ok(tables) => tables,
+                        Err(error) => {
+                            broken_files.insert(
+                                CLIENT_TABLES_FILE.to_owned(),
+                                broken_from_message(CLIENT_TABLES_FILE, &text, &error.to_string()),
+                            );
+                            ClientTables::for_preset(&manifest.preset)
+                                .unwrap_or_else(|_| ClientTables::defaults_03x())
+                        }
+                    },
+                    Err(error) => {
+                        broken_files.insert(
+                            CLIENT_TABLES_FILE.to_owned(),
+                            BrokenFile {
+                                path: CLIENT_TABLES_FILE.to_owned(),
+                                message: error.to_string(),
+                                line: None,
+                                merge_conflict: false,
+                            },
+                        );
+                        ClientTables::for_preset(&manifest.preset)
+                            .unwrap_or_else(|_| ClientTables::defaults_03x())
+                    }
+                }
+            }
+            Err(crate::project::FsError::NotFound { .. }) => {
+                client_tables_missing = true;
+                ClientTables::for_preset(&manifest.preset)
+                    .unwrap_or_else(|_| ClientTables::defaults_03x())
+            }
+            Err(error) => {
+                broken_files.insert(
+                    CLIENT_TABLES_FILE.to_owned(),
+                    BrokenFile {
+                        path: CLIENT_TABLES_FILE.to_owned(),
+                        message: error.to_string(),
+                        line: None,
+                        merge_conflict: false,
+                    },
+                );
+                ClientTables::for_preset(&manifest.preset)
+                    .unwrap_or_else(|_| ClientTables::defaults_03x())
+            }
+        };
         let mut load_notes = Vec::new();
         if temp_removed > 0 {
             let plural = if temp_removed == 1 { "" } else { "s" };
@@ -2468,6 +2574,9 @@ impl Project {
             gfx_layer_notices: Vec::new(),
             lock,
             formulas,
+            client_tables,
+            client_tables_missing,
+            client_tables_generation: 0,
             quest_catalog,
             quest_catalog_override,
             load_notes,
@@ -2630,6 +2739,9 @@ impl Project {
             FORMULAS_FILE => {
                 return Some(SaveAction::Write(self.formulas.to_toml().into_bytes()));
             }
+            CLIENT_TABLES_FILE => {
+                return Some(SaveAction::Write(self.client_tables.to_toml().into_bytes()));
+            }
             _ => {}
         }
         if let Some(rest) = path.strip_prefix(&format!("{BACKUP_DIR}/")) {
@@ -2788,6 +2900,10 @@ impl Project {
         }
         if path == FORMULAS_FILE {
             self.dirty.formulas = true;
+            return;
+        }
+        if path == CLIENT_TABLES_FILE {
+            self.dirty.client_tables = true;
             return;
         }
         if let Some(rest) = path.strip_prefix(&format!("{BACKUP_DIR}/")) {
@@ -3006,6 +3122,9 @@ impl Project {
                 bitmap.pending_png = None;
             }
         }
+        if saved.contains_key(CLIENT_TABLES_FILE) {
+            self.client_tables_missing = false;
+        }
         self.recompute_dirty();
         if self.seen_writer.0 && !root.is_empty() {
             for (path, value) in &saved {
@@ -3177,6 +3296,12 @@ impl Project {
             write!(
                 FORMULAS_FILE.to_owned(),
                 self.formulas.to_toml().into_bytes(),
+            );
+        }
+        if dirty.client_tables || (self.client_tables_missing && !dirty.is_empty()) {
+            write!(
+                CLIENT_TABLES_FILE.to_owned(),
+                self.client_tables.to_toml().into_bytes(),
             );
         }
 
@@ -3425,6 +3550,10 @@ impl Project {
         put(MANIFEST_FILE.to_owned(), self.manifest.to_toml().as_bytes());
         put(LOCK_FILE.to_owned(), self.lock.to_toml().as_bytes());
         put(FORMULAS_FILE.to_owned(), self.formulas.to_toml().as_bytes());
+        put(
+            CLIENT_TABLES_FILE.to_owned(),
+            self.client_tables.to_toml().as_bytes(),
+        );
         for (table, bytes) in &self.schema_files {
             put(format!("{SCHEMA_DIR}/{table}.toml"), bytes);
         }
@@ -3557,6 +3686,12 @@ impl Project {
             let text = self.formulas.to_toml();
             if matches(FORMULAS_FILE, Some(text.as_bytes())) {
                 dirty.formulas = false;
+            }
+        }
+        if dirty.client_tables {
+            let text = self.client_tables.to_toml();
+            if matches(CLIENT_TABLES_FILE, Some(text.as_bytes())) {
+                dirty.client_tables = false;
             }
         }
         dirty.records.retain(|(table, key)| {
@@ -4093,6 +4228,15 @@ pub fn create_project_files(
             &formulas_path,
             Formulas::defaults().to_toml().as_bytes(),
         )?;
+    }
+    let client_tables_path = join(root, CLIENT_TABLES_FILE);
+    if !fs.exists(&client_tables_path)? {
+        let tables = ClientTables::for_preset(&manifest.preset).map_err(|_| {
+            ProjectError::UnknownPreset {
+                preset: manifest.preset.clone(),
+            }
+        })?;
+        write_if_changed(fs, &client_tables_path, tables.to_toml().as_bytes())?;
     }
     let lock_path = join(root, LOCK_FILE);
     if !fs.exists(&lock_path)? {

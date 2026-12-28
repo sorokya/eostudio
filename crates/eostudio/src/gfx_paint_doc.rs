@@ -885,8 +885,14 @@ fn ensure_body_reference(doc: &mut GfxPaintDocument) -> Option<BodyReference> {
             EquipSlot::Shield => equipment.shield = Some(doll),
         }
     }
-    let plan =
-        eostudio_render::character_layer_plan(appearance, equipment, direction, action, step);
+    let plan = eostudio_render::character_layer_plan(
+        &doc.bitmap_source.client_tables(),
+        appearance,
+        equipment,
+        direction,
+        action,
+        step,
+    );
     let gfx = u16::try_from(gfx_lib::library_number(&doc.file).unwrap_or(0)).ok();
     let piece_index = gfx.and_then(|gfx| {
         plan.iter()

@@ -566,7 +566,7 @@ fn group_for(mapping: &ProjectPath) -> (u8, String, usize) {
         PathKind::Schema => (130, "Schemas".to_owned(), ICON_SCHEMAS),
         PathKind::Graphics => (140, "Graphics".to_owned(), ICON_GRAPHICS),
         PathKind::Passthrough => (150, "Passthrough".to_owned(), ICON_DEFAULT),
-        PathKind::Formulas => (160, "Project".to_owned(), ICON_FORMULAS),
+        PathKind::Formulas | PathKind::ClientTables => (160, "Project".to_owned(), ICON_FORMULAS),
         PathKind::Manifest | PathKind::Lock => (160, "Project".to_owned(), ICON_DEFAULT),
         PathKind::Other => (170, "Other files".to_owned(), ICON_DEFAULT),
     }
@@ -2109,6 +2109,7 @@ fn open_file_path(app: &mut App, ui: &mut Ui<Msg>, path: &str) {
         PathKind::Client => crate::documents::client_document_key(path).map(DocKey::Text),
         PathKind::Schema => mapping.table.clone().map(DocKey::Schema),
         PathKind::Formulas => Some(DocKey::Formulas),
+        PathKind::ClientTables => None,
         _ => None,
     };
     if let Some(key) = key {
@@ -2311,8 +2312,6 @@ fn finish_confirm(
     }
     if result == bevel::ModalResult::Cancel {
         app.cancel_remaining_after_save_actions();
-    } else {
-        app.run_pending_after_save_actions(ui);
     }
 }
 

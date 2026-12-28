@@ -24,8 +24,8 @@ use eostudio_core::record::{Record, Value};
 use eostudio_core::schema::Role;
 use eostudio_render::gpu::SceneViewport;
 use eostudio_render::{
-    BitmapRef, BitmapSource, CharacterAction, Clock, Direction, NpcAction, Scene, effect_timing,
-    npc_frame_for,
+    BitmapRef, BitmapSource, CharacterAction, Clock, Direction, NpcAction, Scene,
+    effect_timing_with, npc_frame_for_with,
 };
 
 use crate::bitmap_source::AppBitmapSource;
@@ -160,6 +160,7 @@ pub struct GfxDocument {
     pub used_by_heading: Handle<Label>,
     pub used_by_scroll: Handle<ScrollBox>,
     pub used_by_empty: Handle<Label>,
+    pub client_drawing: Option<crate::client_drawing::ClientDrawingPanel>,
     pub usage_links: Vec<Handle<LinkLabel<Msg>>>,
     pub(crate) usage_link_icons: Vec<(Handle<LinkLabel<Msg>>, ThumbKey)>,
     pub(crate) usage_links_for: Option<usize>,
@@ -716,6 +717,12 @@ pub fn build_gfx_document(
             .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP)
             .bounds(0, 20, 420, 14),
     );
+    let client_drawing =
+        crate::client_drawing::gfx_document_panel_spec(file).map(|(_, max_rows, with_grid)| {
+            crate::client_drawing::build_panel(
+                ui, detail, &doc_key, max_rows, with_grid, with_grid, false,
+            )
+        });
 
     let (images, image_slots, image_indices) =
         placeholder_thumbnails(project, file, &entries, thumbs);
@@ -738,6 +745,7 @@ pub fn build_gfx_document(
         used_by_heading,
         used_by_scroll,
         used_by_empty,
+        client_drawing,
         usage_links: Vec::new(),
         usage_link_icons: Vec::new(),
         usage_links_for: None,
@@ -1203,13 +1211,17 @@ fn sync_controls(ui: &mut Ui<Msg>, document: &mut GfxDocument) {
     document.synced_controls = Some(desired);
 }
 
-fn npc_frame(document: &GfxDocument, graphic: i64) -> u8 {
+fn npc_frame(
+    document: &GfxDocument,
+    tables: &eostudio_core::client_tables::ClientTables,
+    graphic: i64,
+) -> u8 {
     if !document.animate {
         return 0;
     }
     match document.npc_action {
         NpcAction::Stand => {
-            npc_frame_for(document.clock, graphic, NpcAction::Stand, 0).unwrap_or(0)
+            npc_frame_for_with(document.clock, tables, graphic, NpcAction::Stand, 0).unwrap_or(0)
         }
         NpcAction::Walk | NpcAction::Attack | NpcAction::AltAttack => {
             (document.clock.animate_passes() % 4) as u8
@@ -1284,20 +1296,26 @@ fn map_layer_frame(document: &GfxDocument, source: &AppBitmapSource) -> (u8, boo
     (frame, true)
 }
 
-fn effect_frame(document: &GfxDocument, graphic: i64) -> u32 {
+fn effect_frame(
+    document: &GfxDocument,
+    tables: &eostudio_core::client_tables::ClientTables,
+    graphic: i64,
+) -> u32 {
     if graphic <= 0 {
         return 0;
     }
     let Ok(effect_id) = u8::try_from(graphic - 1) else {
         return 0;
     };
-    let Some(timing) = effect_timing(effect_id) else {
+    let Some(timing) = effect_timing_with(tables, effect_id) else {
         return 0;
     };
     let frames = u64::from(timing.frames.max(1));
     let total = frames.saturating_mul(u64::from(timing.loops.max(1)));
     let passes = document.clock.animate_passes();
-    let start = u64::from(eostudio_render::effect_preview_start_frame(graphic));
+    let start = u64::from(eostudio_render::effect_preview_start_frame_with(
+        tables, graphic,
+    ));
     let frame_passes = passes.saturating_add(start);
     if document.looping {
         (frame_passes % frames) as u32
@@ -1422,7 +1440,7 @@ pub fn refresh_document(
 ) {
     sync_controls(ui, document);
     let (detail_w, detail_h) = document.detail_size;
-    layout_details(ui, document, detail_w, detail_h);
+    layout_details(ui, document, project, detail_w, detail_h);
     let bodies = document.kind == GfxDocKind::Bodies;
     if ui[document.used_by].is_visible() == bodies {
         ui[document.used_by].set_visible(!bodies);
@@ -1564,17 +1582,18 @@ pub fn refresh_document(
         ui[document.preview].set_visible(true);
     }
 
+    let tables = source.client_tables();
     let (frame, effect_frame, animating) = match document.kind {
-        GfxDocKind::Npc => (npc_frame(document, graphic), 0, document.animate),
+        GfxDocKind::Npc => (npc_frame(document, &tables, graphic), 0, document.animate),
         GfxDocKind::Paperdoll(_) => (character_frame(document), 0, document.animate),
         GfxDocKind::Bodies => (character_frame(document), 0, document.animate),
         GfxDocKind::Effect => {
-            let frame = effect_frame(document, graphic);
+            let frame = effect_frame(document, &tables, graphic);
             let playing = document.playing;
             if !playing || !document.looping {
                 let total = u8::try_from(graphic - 1)
                     .ok()
-                    .and_then(effect_timing)
+                    .and_then(|id| effect_timing_with(&tables, id))
                     .map(|timing| u64::from(timing.frames.max(1)) * u64::from(timing.loops.max(1)))
                     .unwrap_or(0);
                 if !document.looping && document.clock.animate_passes() >= total {
@@ -1617,16 +1636,37 @@ pub fn refresh_document(
 /// Lays out the fixed-width details column: the preview stays its native
 /// size and the Used-by list takes only the rows it needs (capped and
 /// scrollable beyond that) instead of stretching over empty space.
-fn layout_details(ui: &mut Ui<Msg>, document: &mut GfxDocument, width: i32, height: i32) {
+fn layout_details(
+    ui: &mut Ui<Msg>,
+    document: &mut GfxDocument,
+    project: &Project,
+    width: i32,
+    height: i32,
+) {
     if width <= 0 || height <= 0 {
         return;
     }
     let content_w = (width - 20).max(200);
     ui[document.info].set_bounds(10, 222, content_w, 14);
-    // Give the Used-by list all the height left below the preview so its rows
-    // and any scroll bar have room instead of squeezing into a one-row strip.
-    let panel_h = (height - 246 - 8).max(54);
-    ui[document.used_by].set_bounds(10, 246, content_w, panel_h);
+    let target = crate::client_drawing::target_for_gfx_document(document);
+    let panel_top = 238;
+    let client_h = match document.client_drawing.as_ref() {
+        Some(panel) => crate::client_drawing::refresh_panel(
+            ui,
+            panel,
+            project,
+            target.as_ref(),
+            10,
+            panel_top,
+            content_w,
+        ),
+        None => 0,
+    };
+    let used_top = panel_top + if client_h > 0 { client_h + 8 } else { 0 };
+    // Give the Used-by list all the height left below the preview and drawing
+    // panel so its rows and scroll bar have room instead of squeezing.
+    let panel_h = (height - used_top - 8).max(54);
+    ui[document.used_by].set_bounds(10, used_top, content_w, panel_h);
     ui[document.used_by_heading].set_bounds(0, 0, content_w, 14);
     ui[document.used_by_scroll].set_bounds(0, 18, content_w, (panel_h - 20).max(18));
     ui[document.used_by_empty].set_bounds(0, 18, content_w, 14);
@@ -1655,7 +1695,7 @@ pub fn handle_message(
     match message {
         GfxMsg::DocResize { width, height, .. } => {
             document.detail_size = (*width, *height);
-            layout_details(ui, document, *width, *height);
+            layout_details(ui, document, project, *width, *height);
         }
         GfxMsg::DocFilter { text, .. } => {
             document.filter = text.clone();
@@ -2085,7 +2125,7 @@ fn sync_usage_links(
     }
     document.usage_links_for = Some(entry_index);
     let (detail_w, detail_h) = document.detail_size;
-    layout_details(ui, document, detail_w, detail_h);
+    layout_details(ui, document, project, detail_w, detail_h);
 }
 
 /// Link widgets created for one used-by list; icons still awaiting their

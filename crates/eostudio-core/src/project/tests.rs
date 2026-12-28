@@ -1545,49 +1545,11 @@ fn r5_real_undo_scenario(
                 "{label}: undo then redo matches the saved disk state"
             );
             let loaded = Project::load(&fs, "proj").unwrap();
-            assert_eq!(project.manifest, loaded.manifest, "{label}: manifest");
-            assert_eq!(project.schemas, loaded.schemas, "{label}: schemas");
-            assert_eq!(project.tables, loaded.tables, "{label}: tables");
-            assert_eq!(project.map_documents, loaded.map_documents, "{label}: maps");
-            assert_eq!(project.quests, loaded.quests, "{label}: quests");
             assert_eq!(
-                project.quest_meta, loaded.quest_meta,
-                "{label}: quest metadata"
+                project.canonical_snapshot(),
+                loaded.canonical_snapshot(),
+                "{label}: disk already equals the model after undo+redo"
             );
-            assert_eq!(
-                project.client_files, loaded.client_files,
-                "{label}: client files"
-            );
-            assert_eq!(
-                project.gfx_layers, loaded.gfx_layers,
-                "{label}: frame layers"
-            );
-            assert_eq!(project.lock, loaded.lock, "{label}: lock");
-            assert_eq!(project.formulas, loaded.formulas, "{label}: formulas");
-            assert_eq!(
-                project.graphics.files.len(),
-                loaded.graphics.files.len(),
-                "{label}: graphics files"
-            );
-            for (file, gfx) in &project.graphics.files {
-                let loaded_gfx = loaded
-                    .graphics
-                    .files
-                    .get(file)
-                    .unwrap_or_else(|| panic!("{label}: loaded has {file}"));
-                assert_eq!(gfx.bitmaps.len(), loaded_gfx.bitmaps.len());
-                for (id, bitmap) in &gfx.bitmaps {
-                    assert_eq!(
-                        bitmap.format, loaded_gfx.bitmaps[id].format,
-                        "{label}: format for {file}/{id}"
-                    );
-                    assert_eq!(
-                        project.gfx_png_bytes(&fs, "proj", file, *id).unwrap(),
-                        loaded.gfx_png_bytes(&fs, "proj", file, *id).unwrap(),
-                        "{label}: png bytes for {file}/{id}"
-                    );
-                }
-            }
             let writes = fs.write_count();
             project.save(&fs, "proj").unwrap();
             assert_eq!(
@@ -1896,6 +1858,72 @@ fn real_undo_while_save_is_held_is_not_lost_for_any_kind() {
             &format!("{label} + undo+redo"),
             R5UndoEnd::UndoRedo,
             |p, fs| make(p, fs),
+        );
+    }
+}
+
+#[test]
+fn newly_created_defaults_serialize_canonically_for_every_preset_table_and_map() {
+    use crate::edit::create_record_command;
+    use crate::index::RefIndex;
+    use crate::map_model::MapDocument;
+
+    for preset in crate::schema::presets::preset_names() {
+        let fs = MemoryFs::new();
+        let mut project = Project::from_preset(preset, "Canonical Defaults").unwrap();
+        let mut refs = RefIndex::build(&project);
+        let tables: Vec<String> = project
+            .schemas
+            .values()
+            .filter(|schema| schema.table != "maps" && schema.attach_to.is_none())
+            .map(|schema| schema.table.clone())
+            .collect();
+        for table in &tables {
+            let mut command = create_record_command(&project, table)
+                .unwrap_or_else(|error| panic!("{preset}/{table}: build default record: {error}"));
+            command.capture_gfx_layers(&project).unwrap();
+            command
+                .validate(&project)
+                .unwrap_or_else(|error| panic!("{preset}/{table}: validate: {error}"));
+            command
+                .apply(&mut project, &mut refs)
+                .unwrap_or_else(|error| panic!("{preset}/{table}: create: {error}"));
+        }
+        for attached in ["drops", "talk"] {
+            assert!(
+                project
+                    .attached
+                    .get(attached)
+                    .is_some_and(|owners| !owners.is_empty()),
+                "{preset}: creating a default NPC also creates default attached {attached} records"
+            );
+        }
+        if let Some(map_schema) = project.map_schema().cloned() {
+            project.insert_map_document(
+                key("canonical_default_map"),
+                MapDocument::empty(&map_schema),
+            );
+        }
+
+        project.save(&fs, "proj").unwrap();
+        let before_bytes = fs.snapshot();
+        let before_serialized = project.canonical_snapshot();
+        let mut loaded = Project::load(&fs, "proj").unwrap();
+        assert!(
+            !loaded.is_dirty(),
+            "{preset}: a loaded default project is clean"
+        );
+        assert_eq!(
+            loaded.canonical_snapshot(),
+            before_serialized,
+            "{preset}: loading and serializing defaults gives the same bytes"
+        );
+        loaded.mark_all_dirty();
+        loaded.save(&fs, "proj").unwrap();
+        assert_eq!(
+            fs.snapshot(),
+            before_bytes,
+            "{preset}: writing the loaded project again gives identical files"
         );
     }
 }

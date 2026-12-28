@@ -11,6 +11,9 @@
 //! cached 68x84 cell bitmap, and the returned [`Sprite`] is that finished cell
 //! at the final blit rectangle with mirror and blend.
 
+use eostudio_core::client_tables::{
+    ClientTables, HatHair, PlaceId, PoseAction, PoseGender, PoseOffsets, PoseSide, ScreenAction,
+};
 use eostudio_core::gfx_lib::SheetKind;
 use eostudio_core::record::{Record, Value};
 use eostudio_core::schema::{Role, Schema};
@@ -237,6 +240,7 @@ impl CharacterLayer {
 /// The returned layers are in draw order from the back layer to the front;
 /// each layer carries the exact 68x84 cell offset and crop the client uses.
 pub fn character_layer_plan(
+    tables: &ClientTables,
     appearance: Appearance,
     equipment: Equipment,
     direction: Direction,
@@ -246,9 +250,10 @@ pub fn character_layer_plan(
     let weapon_ranged = equipment
         .weapon
         .is_some_and(|weapon| weapon.is_ranged_weapon());
-    let destination = resolve_destination(direction, action, frame, 0, 0, weapon_ranged);
+    let destination =
+        resolve_destination_with_tables(tables, direction, action, frame, 0, 0, weapon_ranged);
     let side = side_for(direction);
-    build_layers(appearance, equipment, side, destination.slot)
+    build_layers_with_tables(appearance, equipment, side, destination.slot, tables)
         .into_iter()
         .map(|layer| CharacterLayer {
             gfx: layer.gfx,
@@ -348,15 +353,24 @@ pub fn character_sprites_with_blend(
     source: &dyn BitmapSource,
     blend: Blend,
 ) -> Vec<Sprite> {
-    let screen_x = anchor.0.saturating_add(32);
-    let screen_y = anchor.1.saturating_sub(32);
+    let tables = source.client_tables();
+    let anchor_place = tables.place(PlaceId::CharacterAnchor);
+    let screen_x = anchor.0.saturating_add(anchor_place.x);
+    let screen_y = anchor.1.saturating_add(anchor_place.y);
     let weapon_ranged = equipment
         .weapon
-        .is_some_and(|weapon| weapon.is_ranged_weapon());
-    let destination =
-        resolve_destination(direction, action, frame, screen_x, screen_y, weapon_ranged);
+        .is_some_and(|weapon| weapon_is_ranged(&tables, weapon));
+    let destination = resolve_destination_with_tables(
+        &tables,
+        direction,
+        action,
+        frame,
+        screen_x,
+        screen_y,
+        weapon_ranged,
+    );
     let side = side_for(direction);
-    let layers = build_layers(appearance, equipment, side, destination.slot);
+    let layers = build_layers_with_tables(appearance, equipment, side, destination.slot, &tables);
     let compose_layers: Vec<ComposeLayer> = layers
         .into_iter()
         .map(|layer| {
@@ -395,12 +409,26 @@ pub(super) fn character_sheet_layers(
     action: CharacterAction,
     frame: u8,
 ) -> (SheetSide, u8, Vec<SheetLayer>) {
+    let tables = eostudio_core::client_tables::defaults_03x_shared();
+    character_sheet_layers_with_tables(appearance, equipment, direction, action, frame, &tables)
+}
+
+#[cfg(test)]
+pub(super) fn character_sheet_layers_with_tables(
+    appearance: &Appearance,
+    equipment: &Equipment,
+    direction: Direction,
+    action: CharacterAction,
+    frame: u8,
+    tables: &ClientTables,
+) -> (SheetSide, u8, Vec<SheetLayer>) {
     let weapon_ranged = equipment
         .weapon
-        .is_some_and(|weapon| weapon.is_ranged_weapon());
-    let destination = resolve_destination(direction, action, frame, 0, 0, weapon_ranged);
+        .is_some_and(|weapon| weapon_is_ranged(tables, weapon));
+    let destination =
+        resolve_destination_with_tables(tables, direction, action, frame, 0, 0, weapon_ranged);
     let side = side_for(direction);
-    let layers = build_layers(*appearance, *equipment, side, destination.slot);
+    let layers = build_layers_with_tables(*appearance, *equipment, side, destination.slot, tables);
     (side, destination.slot, layers)
 }
 
@@ -412,6 +440,7 @@ fn side_for(direction: Direction) -> SheetSide {
     }
 }
 
+#[cfg(test)]
 pub(super) fn resolve_destination(
     direction: Direction,
     action: CharacterAction,
@@ -420,6 +449,28 @@ pub(super) fn resolve_destination(
     screen_y: i32,
     weapon_ranged: bool,
 ) -> Destination {
+    let tables = eostudio_core::client_tables::defaults_03x_shared();
+    resolve_destination_with_tables(
+        &tables,
+        direction,
+        action,
+        frame,
+        screen_x,
+        screen_y,
+        weapon_ranged,
+    )
+}
+
+pub(super) fn resolve_destination_with_tables(
+    tables: &ClientTables,
+    direction: Direction,
+    action: CharacterAction,
+    frame: u8,
+    screen_x: i32,
+    screen_y: i32,
+    weapon_ranged: bool,
+) -> Destination {
+    let d = direction.as_u8();
     let mirror = direction.is_mirrored();
     let mut resolved = Destination {
         slot: 0,
@@ -427,173 +478,124 @@ pub(super) fn resolve_destination(
         top: 0,
         mirror,
     };
+    let place = |action: ScreenAction, direction: u8| tables.screen_offset(action, direction);
     match action {
         CharacterAction::Stand => {
             resolved.slot = 0;
-            let (left, top) = stand_rect(direction, screen_x, screen_y);
-            resolved.left = left;
-            resolved.top = top;
+            let off = place(ScreenAction::Stand, d);
+            resolved.left = screen_x.saturating_add(off.x);
+            resolved.top = screen_y.saturating_add(off.y);
         }
         CharacterAction::Walk => {
             let step = frame.min(3);
             resolved.slot = step + 1;
-            let (left, top) = walk_rect(direction, i32::from(step), screen_x, screen_y);
-            resolved.left = left;
-            resolved.top = top;
+            let base = place(ScreenAction::WalkBase, d);
+            let delta = place(ScreenAction::WalkStep, d);
+            resolved.left = screen_x
+                .saturating_add(base.x)
+                .saturating_add(delta.x.saturating_mul(i32::from(step)));
+            resolved.top = screen_y
+                .saturating_add(base.y)
+                .saturating_add(delta.y.saturating_mul(i32::from(step)));
         }
         CharacterAction::Attack => {
             if weapon_ranged {
-                apply_ranged_attack(&mut resolved, direction, frame, screen_x, screen_y);
+                apply_ranged_attack_with_tables(
+                    &mut resolved,
+                    tables,
+                    direction,
+                    frame,
+                    screen_x,
+                    screen_y,
+                );
             } else {
-                apply_melee_attack(&mut resolved, direction, frame, screen_x, screen_y);
+                apply_melee_attack_with_tables(
+                    &mut resolved,
+                    tables,
+                    direction,
+                    frame,
+                    screen_x,
+                    screen_y,
+                );
             }
         }
         CharacterAction::Cast => {
-            if frame <= 2 {
-                resolved.slot = 7;
-                let (left, top) = stand_rect(direction, screen_x, screen_y);
-                resolved.left = left;
-                resolved.top = top;
-            } else {
-                // Cast step 3 draws standing (`K/Gfx_global_sprites.cpp:704`).
-                resolved.slot = 0;
-                let (left, top) = stand_rect(direction, screen_x, screen_y);
-                resolved.left = left;
-                resolved.top = top;
-            }
+            let off = place(ScreenAction::Stand, d);
+            resolved.slot = if frame <= 2 { 7 } else { 0 };
+            resolved.left = screen_x.saturating_add(off.x);
+            resolved.top = screen_y.saturating_add(off.y);
         }
         CharacterAction::SitFloor => {
             resolved.slot = 9;
-            let mut left = screen_x.saturating_sub(34);
-            if direction.is_mirrored() {
-                left = left.saturating_add(18);
-            }
-            let top = if direction.is_front_side() {
-                screen_y.saturating_sub(5)
-            } else {
-                screen_y.saturating_sub(2)
-            };
-            resolved.left = left;
-            resolved.top = top;
+            let off = place(ScreenAction::SitFloor, d);
+            resolved.left = screen_x.saturating_add(off.x);
+            resolved.top = screen_y.saturating_add(off.y);
         }
         CharacterAction::SitChair => {
             resolved.slot = 8;
-            let mut left = screen_x.saturating_sub(34);
-            if direction.is_mirrored() {
-                left = left.saturating_add(18);
-            }
-            let top = if direction.is_front_side() {
-                screen_y.saturating_sub(10)
-            } else {
-                screen_y.saturating_sub(8)
-            };
-            resolved.left = left;
-            resolved.top = top;
+            let off = place(ScreenAction::SitChair, d);
+            resolved.left = screen_x.saturating_add(off.x);
+            resolved.top = screen_y.saturating_add(off.y);
         }
         CharacterAction::Ranged => {
-            apply_ranged_attack(&mut resolved, direction, frame, screen_x, screen_y);
+            apply_ranged_attack_with_tables(
+                &mut resolved,
+                tables,
+                direction,
+                frame,
+                screen_x,
+                screen_y,
+            );
         }
     }
     resolved
 }
 
-fn stand_rect(direction: Direction, screen_x: i32, screen_y: i32) -> (i32, i32) {
-    let mut left = screen_x.saturating_sub(34);
-    if direction.is_mirrored() {
-        left = left.saturating_add(18);
-    }
-    (left, screen_y.saturating_sub(18))
-}
-
-fn walk_rect(direction: Direction, step: i32, screen_x: i32, screen_y: i32) -> (i32, i32) {
-    let (mut left, top) = match direction {
-        Direction::Down => (screen_x - 2 - (8 * step + 8), 4 * step + screen_y - 31),
-        Direction::Left => (screen_x - 2 - (8 * step + 8), screen_y - 3 - (4 * step + 4)),
-        Direction::Up => (8 * step + screen_x - 58, screen_y - 3 - (4 * step + 4)),
-        Direction::Right => (8 * step + screen_x - 58, 4 * step + screen_y - 31),
-    };
-    if direction.is_mirrored() {
-        left += 18;
-    }
-    (left, top)
-}
-
-fn apply_melee_attack(
+fn apply_melee_attack_with_tables(
     resolved: &mut Destination,
+    tables: &ClientTables,
     direction: Direction,
     frame: u8,
     screen_x: i32,
     screen_y: i32,
 ) {
+    let stand = tables.screen_offset(ScreenAction::Stand, direction.as_u8());
     if frame <= 3 {
         if frame == 0 {
             resolved.slot = 5;
-            let (left, top) = stand_rect(direction, screen_x, screen_y);
-            resolved.left = left;
-            resolved.top = top;
+            resolved.left = screen_x.saturating_add(stand.x);
+            resolved.top = screen_y.saturating_add(stand.y);
         } else {
             resolved.slot = 6;
-            let mut left = if !direction.is_mirrored() {
-                screen_x - 40
-            } else {
-                screen_x - 28
-            };
-            if direction.is_mirrored() {
-                left += 18;
-            }
-            let top = if direction.is_front_side() {
-                screen_y - 17
-            } else {
-                screen_y - 19
-            };
-            resolved.left = left;
-            resolved.top = top;
+            let off = tables.screen_offset(ScreenAction::MeleeAttack, direction.as_u8());
+            resolved.left = screen_x.saturating_add(off.x);
+            resolved.top = screen_y.saturating_add(off.y);
         }
     } else {
-        // Past the four-frame attack window the client draws standing.
         resolved.slot = 0;
-        let (left, top) = stand_rect(direction, screen_x, screen_y);
-        resolved.left = left;
-        resolved.top = top;
+        resolved.left = screen_x.saturating_add(stand.x);
+        resolved.top = screen_y.saturating_add(stand.y);
     }
 }
 
-fn apply_ranged_attack(
+fn apply_ranged_attack_with_tables(
     resolved: &mut Destination,
+    tables: &ClientTables,
     direction: Direction,
     frame: u8,
     screen_x: i32,
     screen_y: i32,
 ) {
+    let stand = tables.screen_offset(ScreenAction::Stand, direction.as_u8());
     if frame == 1 || frame == 2 {
         resolved.slot = 10;
-        let (mut left, mut top) = if !direction.is_mirrored() {
-            (screen_x - 40, screen_y - 17)
-        } else {
-            (screen_x - 28, screen_y - 17)
-        };
-        if !direction.is_front_side() {
-            top = screen_y - 19;
-        }
-        if matches!(direction, Direction::Left | Direction::Up) {
-            top += 1;
-            if direction == Direction::Left {
-                left += 2;
-            } else {
-                left -= 2;
-            }
-        }
-        if direction.is_mirrored() {
-            left += 18;
-        }
-        resolved.left = left;
-        resolved.top = top;
+        let off = tables.screen_offset(ScreenAction::RangedAttack, direction.as_u8());
+        resolved.left = screen_x.saturating_add(off.x);
+        resolved.top = screen_y.saturating_add(off.y);
     } else {
-        // Ranged steps 0 and 3 draw standing (`K/Gfx_global_sprites.cpp:540-541`).
         resolved.slot = 0;
-        let (left, top) = stand_rect(direction, screen_x, screen_y);
-        resolved.left = left;
-        resolved.top = top;
+        resolved.left = screen_x.saturating_add(stand.x);
+        resolved.top = screen_y.saturating_add(stand.y);
     }
 }
 
@@ -737,12 +739,25 @@ fn bases(appearance: Appearance, equipment: Equipment) -> Bases {
     }
 }
 
-fn flags(appearance: Appearance, equipment: Equipment) -> Flags {
+fn weapon_is_ranged(tables: &ClientTables, weapon: DollGraphic) -> bool {
+    tables.weapon(weapon.value).is_some_and(|row| row.ranged)
+}
+
+fn flags(tables: &ClientTables, appearance: Appearance, equipment: Equipment) -> Flags {
+    let hat = equipment.hat.map(|doll| {
+        tables
+            .hat(doll.value)
+            .map_or(HatHair::Normal, |row| row.hair)
+    });
     Flags {
-        hair_over_hat: equipment.hat.is_some_and(|doll| doll.hair_over_hat()),
-        hair_hidden: equipment.hat.is_some_and(|doll| doll.hair_hidden()),
-        back_shield: equipment.shield.is_some_and(|doll| doll.back_shield()),
-        kind_skin: matches!(appearance.skin, 8 | 9 | 11),
+        hair_over_hat: hat == Some(HatHair::OverHat),
+        hair_hidden: hat == Some(HatHair::Hidden),
+        back_shield: equipment
+            .shield
+            .is_some_and(|doll| tables.shield(doll.value).is_some_and(|row| row.on_back)),
+        kind_skin: tables
+            .skin(appearance.skin)
+            .is_some_and(|row| row.extra_body_part),
     }
 }
 
@@ -753,7 +768,7 @@ fn gfx_for(gender: Gender, male: u16, female: u16) -> u16 {
     }
 }
 
-struct Builder {
+struct Builder<'a> {
     side: SheetSide,
     slot: u8,
     appearance: Appearance,
@@ -761,11 +776,18 @@ struct Builder {
     skin: i64,
     bases: Bases,
     flags: Flags,
+    tables: &'a ClientTables,
     layers: Vec<SheetLayer>,
 }
 
-impl Builder {
-    fn new(side: SheetSide, slot: u8, appearance: Appearance, equipment: Equipment) -> Self {
+impl<'a> Builder<'a> {
+    fn new(
+        side: SheetSide,
+        slot: u8,
+        appearance: Appearance,
+        equipment: Equipment,
+        tables: &'a ClientTables,
+    ) -> Self {
         Self {
             side,
             slot,
@@ -773,9 +795,25 @@ impl Builder {
             gender: appearance.gender.as_i32(),
             skin: appearance.skin,
             bases: bases(appearance, equipment),
-            flags: flags(appearance, equipment),
+            flags: flags(tables, appearance, equipment),
+            tables,
             layers: Vec::new(),
         }
+    }
+
+    fn pose(&self, action: PoseAction) -> PoseOffsets {
+        let side = match self.side {
+            SheetSide::Front => PoseSide::Front,
+            SheetSide::Back => PoseSide::Back,
+        };
+        let gender = match self.appearance.gender {
+            Gender::Female => PoseGender::Female,
+            Gender::Male => PoseGender::Male,
+        };
+        self.tables
+            .pose(action, side, gender)
+            .map(|row| row.offsets)
+            .unwrap_or_default()
     }
 
     fn push(
@@ -901,13 +939,14 @@ impl Builder {
     fn build_stand(&mut self) {
         // `K/Sys_players.cpp:589-673`; `docs/rendering/actors.md` §2.3.1.
         let g = self.gender;
+        let pose = self.pose(PoseAction::Stand);
         if self.flags.kind_skin {
             self.push(
                 SheetSide::Front,
                 8,
                 109,
                 Some(kind_crop(0, self.skin)),
-                (39, 17 - g),
+                (pose.kind.x, pose.kind.y),
                 false,
             );
         }
@@ -919,7 +958,7 @@ impl Builder {
                 self.shield_gfx(),
                 shield,
                 None,
-                (18, 0),
+                (pose.back_item.x, pose.back_item.y),
                 false,
             );
         }
@@ -938,10 +977,10 @@ impl Builder {
         if let Some(hair) = self.bases.hair
             && !self.flags.hair_hidden
         {
-            self.push_hair_pair(hair, 0, 2, (28, 7));
+            self.push_hair_pair(hair, 0, 2, (pose.hair.x, pose.hair.y));
         }
         // Body: gfx008 res101, stand crop.
-        let body_off = (34, g + 19);
+        let body_off = (pose.body.x, pose.body.y);
         self.push(
             SheetSide::Front,
             8,
@@ -959,24 +998,45 @@ impl Builder {
             false,
         );
         if let Some(boots) = self.bases.boots {
-            self.push_gender_pair(self.boots_gfx(), boots, 0, 1, (26, 56), (26, 56));
+            self.push_gender_pair(
+                self.boots_gfx(),
+                boots,
+                0,
+                1,
+                (pose.boots.x, pose.boots.y),
+                (pose.boots.x, pose.boots.y),
+            );
         }
         if let Some(armor) = self.bases.armor {
-            self.push_gender_pair(self.armor_gfx(), armor, 0, 1, (26, 7), (26, 7));
+            self.push_gender_pair(
+                self.armor_gfx(),
+                armor,
+                0,
+                1,
+                (pose.armor.x, pose.armor.y),
+                (pose.armor.x, pose.armor.y),
+            );
         }
         if let Some(hair) = self.bases.hair
             && !self.flags.hair_hidden
             && !self.flags.hair_over_hat
         {
-            self.push_hair_pair(hair, 1, 3, (28, 7));
+            self.push_hair_pair(hair, 1, 3, (pose.hair.x, pose.hair.y));
         }
         if let Some(hat) = self.bases.hat {
-            self.push_gender_pair_keyed(self.hat_gfx(), hat, 0, 2, (28, 4), (28, 4));
+            self.push_gender_pair_keyed(
+                self.hat_gfx(),
+                hat,
+                0,
+                2,
+                (pose.hat.x, pose.hat.y),
+                (pose.hat.x, pose.hat.y),
+            );
         }
         if let Some(hair) = self.bases.hair
             && self.flags.hair_over_hat
         {
-            self.push_hair_pair(hair, 1, 3, (28, 7));
+            self.push_hair_pair(hair, 1, 3, (pose.hair.x, pose.hair.y));
         }
         if self.flags.kind_skin && !self.flags.back_shield {
             self.push(
@@ -984,14 +1044,21 @@ impl Builder {
                 8,
                 109,
                 Some(kind_crop(1, self.skin)),
-                (39, 17 - g),
+                (pose.kind.x, pose.kind.y),
                 false,
             );
         }
         if let Some(shield) = self.bases.shield
             && !self.flags.back_shield
         {
-            self.push_gender_pair(self.shield_gfx(), shield, 0, 1, (19, 34), (19, 34));
+            self.push_gender_pair(
+                self.shield_gfx(),
+                shield,
+                0,
+                1,
+                (pose.hand_shield.x, pose.hand_shield.y),
+                (pose.hand_shield.x, pose.hand_shield.y),
+            );
         }
         if let Some(shield) = self.bases.shield
             && self.flags.back_shield
@@ -1001,7 +1068,7 @@ impl Builder {
                 self.shield_gfx(),
                 shield.saturating_add(1),
                 None,
-                (18, 0),
+                (pose.back_item.x, pose.back_item.y),
                 false,
             );
         }
@@ -1011,7 +1078,7 @@ impl Builder {
                 8,
                 109,
                 Some(kind_crop(1, self.skin)),
-                (39, 17 - g),
+                (pose.kind.x, pose.kind.y),
                 false,
             );
         }
@@ -1021,16 +1088,17 @@ impl Builder {
         // Slots 1..4, step = slot - 1. `K/Sys_players.cpp:822-1164`;
         // `docs/rendering/actors.md` §2.3.2.
         let g = self.gender;
+        let pose = self.pose(PoseAction::Walk);
         let step = self.slot.saturating_sub(1).min(3);
         let k = i32::from(step) + 1;
-        let block_y = if step <= 1 { 17 - g } else { 18 - g };
+        let kind_pose = if step <= 1 { pose.kind } else { pose.kind_late };
         if self.flags.kind_skin {
             self.push(
                 SheetSide::Front,
                 8,
                 109,
                 Some(kind_crop(0, self.skin)),
-                (39, block_y),
+                (kind_pose.x, kind_pose.y),
                 false,
             );
         }
@@ -1042,7 +1110,7 @@ impl Builder {
                 self.shield_gfx(),
                 shield,
                 None,
-                (18, 1),
+                (pose.back_item.x, pose.back_item.y),
                 false,
             );
         }
@@ -1056,10 +1124,10 @@ impl Builder {
         if let Some(hair) = self.bases.hair
             && !self.flags.hair_hidden
         {
-            self.push_hair_pair(hair, 0, 2, (28, 8));
+            self.push_hair_pair(hair, 0, 2, (pose.hair.x, pose.hair.y));
         }
-        let body_off_front = (30 - g, g + 19);
-        let body_off_back = (30, g + 19);
+        let body_off_front = (pose.body.x, pose.body.y);
+        let body_off_back = (pose.body.x, pose.body.y);
         self.push(
             SheetSide::Front,
             8,
@@ -1084,8 +1152,8 @@ impl Builder {
                 boots,
                 add_front,
                 add_back,
-                (26, 56),
-                (26, 56),
+                (pose.boots.x, pose.boots.y),
+                (pose.boots.x, pose.boots.y),
             );
         }
         if let Some(armor) = self.bases.armor {
@@ -1096,23 +1164,30 @@ impl Builder {
                 armor,
                 add_front,
                 add_back,
-                (26, 7),
-                (26, 7),
+                (pose.armor.x, pose.armor.y),
+                (pose.armor.x, pose.armor.y),
             );
         }
         if let Some(hair) = self.bases.hair
             && !self.flags.hair_hidden
             && !self.flags.hair_over_hat
         {
-            self.push_hair_pair(hair, 1, 3, (28, 8));
+            self.push_hair_pair(hair, 1, 3, (pose.hair.x, pose.hair.y));
         }
         if let Some(hat) = self.bases.hat {
-            self.push_gender_pair_keyed(self.hat_gfx(), hat, 0, 2, (28, 5), (28, 5));
+            self.push_gender_pair_keyed(
+                self.hat_gfx(),
+                hat,
+                0,
+                2,
+                (pose.hat.x, pose.hat.y),
+                (pose.hat.x, pose.hat.y),
+            );
         }
         if let Some(hair) = self.bases.hair
             && self.flags.hair_over_hat
         {
-            self.push_hair_pair(hair, 1, 3, (28, 8));
+            self.push_hair_pair(hair, 1, 3, (pose.hair.x, pose.hair.y));
         }
         if self.flags.kind_skin && !self.flags.back_shield {
             self.push(
@@ -1120,7 +1195,7 @@ impl Builder {
                 8,
                 109,
                 Some(kind_crop(1, self.skin)),
-                (39, block_y),
+                (kind_pose.x, kind_pose.y),
                 false,
             );
         }
@@ -1134,8 +1209,8 @@ impl Builder {
                 shield,
                 add_front,
                 add_back,
-                (19, 34),
-                (19, 34),
+                (pose.hand_shield.x, pose.hand_shield.y),
+                (pose.hand_shield.x, pose.hand_shield.y),
             );
         }
         if let Some(shield) = self.bases.shield
@@ -1146,7 +1221,7 @@ impl Builder {
                 self.shield_gfx(),
                 shield.saturating_add(1),
                 None,
-                (18, 1),
+                (pose.back_item.x, pose.back_item.y),
                 false,
             );
         }
@@ -1156,7 +1231,7 @@ impl Builder {
                 8,
                 109,
                 Some(kind_crop(1, self.skin)),
-                (39, block_y),
+                (kind_pose.x, kind_pose.y),
                 false,
             );
         }
@@ -1165,15 +1240,19 @@ impl Builder {
     fn build_attack_full(&mut self, attack2: bool) {
         // `K/Sys_players.cpp:1165-1439`; `docs/rendering/actors.md` §2.3.3.
         let g = self.gender;
+        let pose = self.pose(if attack2 {
+            PoseAction::Attack2
+        } else {
+            PoseAction::Attack1
+        });
         let kind_col = if attack2 { 0 } else { 2 };
-        let kind_x = if attack2 { 41 } else { 40 };
         if self.flags.kind_skin {
             self.push(
                 SheetSide::Front,
                 8,
                 109,
                 Some(kind_crop(kind_col, self.skin)),
-                (kind_x, 18 - g),
+                (pose.kind.x, pose.kind.y),
                 false,
             );
         }
@@ -1185,7 +1264,7 @@ impl Builder {
                 self.shield_gfx(),
                 shield.saturating_add(2),
                 None,
-                (18, 0),
+                (pose.back_item.x, pose.back_item.y),
                 false,
             );
         }
@@ -1214,58 +1293,45 @@ impl Builder {
         {
             if attack2 {
                 let gfx = self.hair_gfx();
-                self.push(SheetSide::Front, gfx, hair, None, (26, 12 - g), false);
+                self.push(
+                    SheetSide::Front,
+                    gfx,
+                    hair,
+                    None,
+                    (pose.hair.x, pose.hair.y),
+                    false,
+                );
                 self.push(
                     SheetSide::Back,
                     gfx,
                     hair.saturating_add(2),
                     None,
-                    (2 * g + 26, 8),
+                    (pose.hair.x, pose.hair.y),
                     false,
                 );
             } else {
-                self.push_hair_pair(hair, 0, 2, (28, 7));
+                self.push_hair_pair(hair, 0, 2, (pose.hair.x, pose.hair.y));
             }
         }
         // Body: gfx008 res103, attack crop frame 0 (Attack1) or 1 (Attack2).
         let body_frame = u8::from(attack2);
-        if attack2 {
-            let off = (g + 32, g + 19);
-            self.push(
-                SheetSide::Front,
-                8,
-                103,
-                Some(attack_crop(g, 0, self.skin, body_frame)),
-                off,
-                false,
-            );
-            self.push(
-                SheetSide::Back,
-                8,
-                103,
-                Some(attack_crop(g, 1, self.skin, body_frame)),
-                off,
-                false,
-            );
-        } else {
-            let off = (30 - g, g + 19);
-            self.push(
-                SheetSide::Front,
-                8,
-                103,
-                Some(attack_crop(g, 0, self.skin, body_frame)),
-                off,
-                false,
-            );
-            self.push(
-                SheetSide::Back,
-                8,
-                103,
-                Some(attack_crop(g, 1, self.skin, body_frame)),
-                off,
-                false,
-            );
-        }
+        let off = (pose.body.x, pose.body.y);
+        self.push(
+            SheetSide::Front,
+            8,
+            103,
+            Some(attack_crop(g, 0, self.skin, body_frame)),
+            off,
+            false,
+        );
+        self.push(
+            SheetSide::Back,
+            8,
+            103,
+            Some(attack_crop(g, 1, self.skin, body_frame)),
+            off,
+            false,
+        );
         if let Some(boots) = self.bases.boots {
             let (front_add, back_add) = if attack2 { (10, 11) } else { (0, 1) };
             self.push_gender_pair(
@@ -1273,8 +1339,8 @@ impl Builder {
                 boots,
                 front_add,
                 back_add,
-                (26, 56),
-                (26, 56),
+                (pose.boots.x, pose.boots.y),
+                (pose.boots.x, pose.boots.y),
             );
         }
         if let Some(armor) = self.bases.armor {
@@ -1284,8 +1350,8 @@ impl Builder {
                 armor,
                 front_add,
                 back_add,
-                (26, 7),
-                (26, 7),
+                (pose.armor.x, pose.armor.y),
+                (pose.armor.x, pose.armor.y),
             );
         }
         if let Some(hair) = self.bases.hair
@@ -1299,7 +1365,7 @@ impl Builder {
                     gfx,
                     hair.saturating_add(1),
                     None,
-                    (26, 12 - g),
+                    (pose.hair.x, pose.hair.y),
                     false,
                 );
                 self.push(
@@ -1307,36 +1373,31 @@ impl Builder {
                     gfx,
                     hair.saturating_add(3),
                     None,
-                    (2 * g + 26, 8),
+                    (pose.hair.x, pose.hair.y),
                     false,
                 );
             } else {
-                self.push_hair_pair(hair, 1, 3, (28, 7));
+                self.push_hair_pair(hair, 1, 3, (pose.hair.x, pose.hair.y));
             }
         }
         if let Some(hat) = self.bases.hat {
             let gfx = self.hat_gfx();
-            if attack2 {
-                self.push(SheetSide::Front, gfx, hat, None, (26, 9 - g), true);
-                self.push(
-                    SheetSide::Back,
-                    gfx,
-                    hat.saturating_add(2),
-                    None,
-                    (2 * g + 26, 5),
-                    true,
-                );
-            } else {
-                self.push(SheetSide::Front, gfx, hat, None, (28, 4), true);
-                self.push(
-                    SheetSide::Back,
-                    gfx,
-                    hat.saturating_add(2),
-                    None,
-                    (28, 4),
-                    true,
-                );
-            }
+            self.push(
+                SheetSide::Front,
+                gfx,
+                hat,
+                None,
+                (pose.hat.x, pose.hat.y),
+                true,
+            );
+            self.push(
+                SheetSide::Back,
+                gfx,
+                hat.saturating_add(2),
+                None,
+                (pose.hat.x, pose.hat.y),
+                true,
+            );
         }
         if let Some(hair) = self.bases.hair
             && self.flags.hair_over_hat
@@ -1348,7 +1409,7 @@ impl Builder {
                     gfx,
                     hair.saturating_add(1),
                     None,
-                    (26, 12 - g),
+                    (pose.hair.x, pose.hair.y),
                     false,
                 );
                 self.push(
@@ -1356,22 +1417,21 @@ impl Builder {
                     gfx,
                     hair.saturating_add(3),
                     None,
-                    (2 * g + 26, 8),
+                    (pose.hair.x, pose.hair.y),
                     false,
                 );
             } else {
-                self.push_hair_pair(hair, 1, 3, (28, 7));
+                self.push_hair_pair(hair, 1, 3, (pose.hair.x, pose.hair.y));
             }
         }
         let kind_back_col = if attack2 { 1 } else { 3 };
-        let kind_back_x = if attack2 { 41 } else { 40 };
         if self.flags.kind_skin && !self.flags.back_shield {
             self.push(
                 SheetSide::Back,
                 8,
                 109,
                 Some(kind_crop(kind_back_col, self.skin)),
-                (kind_back_x, 17 - g),
+                (pose.kind.x, pose.kind.y),
                 false,
             );
         }
@@ -1384,8 +1444,8 @@ impl Builder {
                 shield,
                 front_add,
                 back_add,
-                (19, 34),
-                (19, 34),
+                (pose.hand_shield.x, pose.hand_shield.y),
+                (pose.hand_shield.x, pose.hand_shield.y),
             );
         }
         if self.flags.back_shield
@@ -1396,7 +1456,7 @@ impl Builder {
                 self.shield_gfx(),
                 shield.saturating_add(3),
                 None,
-                (18, 0),
+                (pose.back_item.x, pose.back_item.y),
                 false,
             );
         }
@@ -1406,7 +1466,7 @@ impl Builder {
                 8,
                 109,
                 Some(kind_crop(kind_back_col, self.skin)),
-                (kind_back_x, 17 - g),
+                (pose.kind.x, pose.kind.y),
                 false,
             );
         }
@@ -1427,13 +1487,14 @@ impl Builder {
         // RangedAttack slot 10 (`K/Sys_players.cpp:1350-1436`;
         // `docs/rendering/actors.md` §2.3.3).
         let g = self.gender;
+        let pose = self.pose(PoseAction::Ranged);
         if self.flags.kind_skin {
             self.push(
                 SheetSide::Front,
                 8,
                 109,
                 Some(kind_crop(2, self.skin)),
-                (43, 16 - g),
+                (pose.kind.x, pose.kind.y),
                 false,
             );
         }
@@ -1445,12 +1506,10 @@ impl Builder {
                 self.shield_gfx(),
                 shield.saturating_add(2),
                 None,
-                (21, 0),
+                (pose.back_item.x, pose.back_item.y),
                 false,
             );
         }
-        let (hair_x_front, hair_y_front) = (33 - 2 * g, 6 + g);
-        let hair_x_back = 31 - 2 * g;
         if let Some(hair) = self.bases.hair
             && !self.flags.hair_hidden
         {
@@ -1460,7 +1519,7 @@ impl Builder {
                 gfx,
                 hair,
                 None,
-                (hair_x_front, hair_y_front),
+                (pose.hair.x, pose.hair.y),
                 false,
             );
             self.push(
@@ -1468,7 +1527,7 @@ impl Builder {
                 gfx,
                 hair.saturating_add(2),
                 None,
-                (hair_x_back, 7),
+                (pose.hair.x, pose.hair.y),
                 false,
             );
         }
@@ -1491,7 +1550,7 @@ impl Builder {
                 false,
             );
         }
-        let body_off = (30 - g, g + 19);
+        let body_off = (pose.body.x, pose.body.y);
         self.push(
             SheetSide::Front,
             8,
@@ -1515,7 +1574,7 @@ impl Builder {
                 gfx,
                 boots.saturating_add(10),
                 None,
-                (27 - g, 56),
+                (pose.boots.x, pose.boots.y),
                 false,
             );
             self.push(
@@ -1523,7 +1582,7 @@ impl Builder {
                 gfx,
                 boots.saturating_add(11),
                 None,
-                (27 - 4 * g, 56),
+                (pose.boots.x, pose.boots.y),
                 false,
             );
         }
@@ -1534,7 +1593,7 @@ impl Builder {
                 gfx,
                 armor.saturating_add(20),
                 None,
-                (26, 7),
+                (pose.armor.x, pose.armor.y),
                 false,
             );
             self.push(
@@ -1542,7 +1601,7 @@ impl Builder {
                 gfx,
                 armor.saturating_add(21),
                 None,
-                (26, 7),
+                (pose.armor.x, pose.armor.y),
                 false,
             );
         }
@@ -1556,7 +1615,7 @@ impl Builder {
                 gfx,
                 hair.saturating_add(1),
                 None,
-                (hair_x_front, hair_y_front),
+                (pose.hair.x, pose.hair.y),
                 false,
             );
             self.push(
@@ -1564,19 +1623,26 @@ impl Builder {
                 gfx,
                 hair.saturating_add(3),
                 None,
-                (hair_x_back, 7),
+                (pose.hair.x, pose.hair.y),
                 false,
             );
         }
         if let Some(hat) = self.bases.hat {
             let gfx = self.hat_gfx();
-            self.push(SheetSide::Front, gfx, hat, None, (33 - 2 * g, g + 3), true);
+            self.push(
+                SheetSide::Front,
+                gfx,
+                hat,
+                None,
+                (pose.hat.x, pose.hat.y),
+                true,
+            );
             self.push(
                 SheetSide::Back,
                 gfx,
                 hat.saturating_add(2),
                 None,
-                (31 - 2 * g, 4),
+                (pose.hat.x, pose.hat.y),
                 true,
             );
         }
@@ -1589,7 +1655,7 @@ impl Builder {
                 gfx,
                 hair.saturating_add(1),
                 None,
-                (hair_x_front, hair_y_front),
+                (pose.hair.x, pose.hair.y),
                 false,
             );
             self.push(
@@ -1597,31 +1663,29 @@ impl Builder {
                 gfx,
                 hair.saturating_add(3),
                 None,
-                (hair_x_back, 7),
+                (pose.hair.x, pose.hair.y),
                 false,
             );
         }
         if self.flags.back_shield
             && let Some(shield) = self.bases.shield
         {
-            let item_shift = if g == 1 { 2 } else { 0 };
             self.push(
                 SheetSide::Back,
                 self.shield_gfx(),
                 shield.saturating_add(3),
                 None,
-                (21 - item_shift, 1),
+                (pose.back_item.x, pose.back_item.y),
                 false,
             );
         }
         if self.flags.kind_skin {
-            let kind_shift = if g == 1 { 2 } else { 0 };
             self.push(
                 SheetSide::Back,
                 8,
                 109,
                 Some(kind_crop(3, self.skin)),
-                (42 - kind_shift, 17 - g),
+                (pose.kind.x, pose.kind.y),
                 false,
             );
         }
@@ -1630,13 +1694,14 @@ impl Builder {
     fn build_cast(&mut self) {
         // `K/Sys_players.cpp:1445-1538`; `docs/rendering/actors.md` §2.3.4.
         let g = self.gender;
+        let pose = self.pose(PoseAction::Cast);
         if self.flags.kind_skin {
             self.push(
                 SheetSide::Front,
                 8,
                 109,
                 Some(kind_crop(0, self.skin)),
-                (39, 17 - g),
+                (pose.kind.x, pose.kind.y),
                 false,
             );
         }
@@ -1648,7 +1713,7 @@ impl Builder {
                 self.shield_gfx(),
                 shield,
                 None,
-                (18, 0),
+                (pose.back_item.x, pose.back_item.y),
                 false,
             );
         }
@@ -1674,9 +1739,9 @@ impl Builder {
         if let Some(hair) = self.bases.hair
             && !self.flags.hair_hidden
         {
-            self.push_hair_pair(hair, 0, 2, (28, 7));
+            self.push_hair_pair(hair, 0, 2, (pose.hair.x, pose.hair.y));
         }
-        let body_off = (34, g + 15);
+        let body_off = (pose.body.x, pose.body.y);
         self.push(
             SheetSide::Front,
             8,
@@ -1694,24 +1759,45 @@ impl Builder {
             false,
         );
         if let Some(boots) = self.bases.boots {
-            self.push_gender_pair(self.boots_gfx(), boots, 0, 1, (26, 56), (26, 56));
+            self.push_gender_pair(
+                self.boots_gfx(),
+                boots,
+                0,
+                1,
+                (pose.boots.x, pose.boots.y),
+                (pose.boots.x, pose.boots.y),
+            );
         }
         if let Some(armor) = self.bases.armor {
-            self.push_gender_pair(self.armor_gfx(), armor, 10, 11, (26, 7), (26, 7));
+            self.push_gender_pair(
+                self.armor_gfx(),
+                armor,
+                10,
+                11,
+                (pose.armor.x, pose.armor.y),
+                (pose.armor.x, pose.armor.y),
+            );
         }
         if let Some(hair) = self.bases.hair
             && !self.flags.hair_hidden
             && !self.flags.hair_over_hat
         {
-            self.push_hair_pair(hair, 1, 3, (28, 7));
+            self.push_hair_pair(hair, 1, 3, (pose.hair.x, pose.hair.y));
         }
         if let Some(hat) = self.bases.hat {
-            self.push_gender_pair_keyed(self.hat_gfx(), hat, 0, 2, (28, 4), (28, 4));
+            self.push_gender_pair_keyed(
+                self.hat_gfx(),
+                hat,
+                0,
+                2,
+                (pose.hat.x, pose.hat.y),
+                (pose.hat.x, pose.hat.y),
+            );
         }
         if let Some(hair) = self.bases.hair
             && self.flags.hair_over_hat
         {
-            self.push_hair_pair(hair, 1, 3, (28, 7));
+            self.push_hair_pair(hair, 1, 3, (pose.hair.x, pose.hair.y));
         }
         if self.flags.kind_skin && !self.flags.back_shield {
             self.push(
@@ -1719,14 +1805,21 @@ impl Builder {
                 8,
                 109,
                 Some(kind_crop(1, self.skin)),
-                (39, 17 - g),
+                (pose.kind.x, pose.kind.y),
                 false,
             );
         }
         if let Some(shield) = self.bases.shield
             && !self.flags.back_shield
         {
-            self.push_gender_pair(self.shield_gfx(), shield, 10, 11, (19, 34), (19, 34));
+            self.push_gender_pair(
+                self.shield_gfx(),
+                shield,
+                10,
+                11,
+                (pose.hand_shield.x, pose.hand_shield.y),
+                (pose.hand_shield.x, pose.hand_shield.y),
+            );
         }
         if let Some(shield) = self.bases.shield
             && self.flags.back_shield
@@ -1736,7 +1829,7 @@ impl Builder {
                 self.shield_gfx(),
                 shield.saturating_add(1),
                 None,
-                (18, 0),
+                (pose.back_item.x, pose.back_item.y),
                 false,
             );
         }
@@ -1746,7 +1839,7 @@ impl Builder {
                 8,
                 109,
                 Some(kind_crop(1, self.skin)),
-                (39, 17 - g),
+                (pose.kind.x, pose.kind.y),
                 false,
             );
         }
@@ -1755,13 +1848,14 @@ impl Builder {
     fn build_chair(&mut self) {
         // `K/Sys_players.cpp:695-751`; `docs/rendering/actors.md` §2.3.5.
         let g = self.gender;
+        let pose = self.pose(PoseAction::Chair);
         if self.flags.kind_skin {
             self.push(
                 SheetSide::Front,
                 8,
                 109,
                 Some(kind_crop(0, self.skin)),
-                (39, 23 - g),
+                (pose.kind.x, pose.kind.y),
                 false,
             );
         }
@@ -1773,21 +1867,21 @@ impl Builder {
                 self.shield_gfx(),
                 shield,
                 None,
-                (18, 6),
+                (pose.back_item.x, pose.back_item.y),
                 false,
             );
         }
         if let Some(hair) = self.bases.hair
             && !self.flags.hair_hidden
         {
-            self.push_hair_pair(hair, 0, 2, (28, 13));
+            self.push_hair_pair(hair, 0, 2, (pose.hair.x, pose.hair.y));
         }
         self.push(
             SheetSide::Front,
             8,
             105,
             Some(chair_sit_crop(g, 0, self.skin)),
-            (29 - g, 27 - g),
+            (pose.body.x, pose.body.y),
             false,
         );
         self.push(
@@ -1795,28 +1889,49 @@ impl Builder {
             8,
             105,
             Some(chair_sit_crop(g, 1, self.skin)),
-            (28, 27 - g),
+            (pose.body.x, pose.body.y),
             false,
         );
         if let Some(boots) = self.bases.boots {
-            self.push_gender_pair(self.boots_gfx(), boots, 12, 13, (26, 55), (26, 48));
+            self.push_gender_pair(
+                self.boots_gfx(),
+                boots,
+                12,
+                13,
+                (pose.boots.x, pose.boots.y),
+                (pose.boots.x, pose.boots.y),
+            );
         }
         if let Some(armor) = self.bases.armor {
-            self.push_gender_pair(self.armor_gfx(), armor, 16, 17, (26, 7), (26, 7));
+            self.push_gender_pair(
+                self.armor_gfx(),
+                armor,
+                16,
+                17,
+                (pose.armor.x, pose.armor.y),
+                (pose.armor.x, pose.armor.y),
+            );
         }
         if let Some(hair) = self.bases.hair
             && !self.flags.hair_hidden
             && !self.flags.hair_over_hat
         {
-            self.push_hair_pair(hair, 1, 3, (28, 13));
+            self.push_hair_pair(hair, 1, 3, (pose.hair.x, pose.hair.y));
         }
         if let Some(hat) = self.bases.hat {
-            self.push_gender_pair_keyed(self.hat_gfx(), hat, 0, 2, (28, 10), (28, 10));
+            self.push_gender_pair_keyed(
+                self.hat_gfx(),
+                hat,
+                0,
+                2,
+                (pose.hat.x, pose.hat.y),
+                (pose.hat.x, pose.hat.y),
+            );
         }
         if let Some(hair) = self.bases.hair
             && self.flags.hair_over_hat
         {
-            self.push_hair_pair(hair, 1, 3, (28, 13));
+            self.push_hair_pair(hair, 1, 3, (pose.hair.x, pose.hair.y));
         }
         if let Some(shield) = self.bases.shield
             && self.flags.back_shield
@@ -1826,7 +1941,7 @@ impl Builder {
                 self.shield_gfx(),
                 shield.saturating_add(1),
                 None,
-                (18, 6),
+                (pose.back_item.x, pose.back_item.y),
                 false,
             );
         }
@@ -1836,7 +1951,7 @@ impl Builder {
                 8,
                 109,
                 Some(kind_crop(1, self.skin)),
-                (39, 23 - g),
+                (pose.kind.x, pose.kind.y),
                 false,
             );
         }
@@ -1845,13 +1960,14 @@ impl Builder {
     fn build_floor(&mut self) {
         // `K/Sys_players.cpp:752-813`; `docs/rendering/actors.md` §2.3.5.
         let g = self.gender;
+        let pose = self.pose(PoseAction::Floor);
         if self.flags.kind_skin {
             self.push(
                 SheetSide::Front,
                 8,
                 109,
                 Some(kind_crop(0, self.skin)),
-                (39, 24 - g),
+                (pose.kind.x, pose.kind.y),
                 false,
             );
         }
@@ -1863,7 +1979,7 @@ impl Builder {
                 self.shield_gfx(),
                 shield,
                 None,
-                (18, 6),
+                (pose.back_item.x, pose.back_item.y),
                 false,
             );
         }
@@ -1871,13 +1987,20 @@ impl Builder {
             && !self.flags.hair_hidden
         {
             let gfx = self.hair_gfx();
-            self.push(SheetSide::Front, gfx, hair, None, (28, 13), false);
+            self.push(
+                SheetSide::Front,
+                gfx,
+                hair,
+                None,
+                (pose.hair.x, pose.hair.y),
+                false,
+            );
             self.push(
                 SheetSide::Back,
                 gfx,
                 hair.saturating_add(2),
                 None,
-                (g + 30, 13),
+                (pose.hair.x, pose.hair.y),
                 false,
             );
         }
@@ -1886,7 +2009,7 @@ impl Builder {
             8,
             106,
             Some(floor_sit_crop(g, 0, self.skin)),
-            (29 - g, 27 - g),
+            (pose.body.x, pose.body.y),
             false,
         );
         self.push(
@@ -1894,14 +2017,28 @@ impl Builder {
             8,
             106,
             Some(floor_sit_crop(g, 1, self.skin)),
-            (29, 27 - g),
+            (pose.body.x, pose.body.y),
             false,
         );
         if let Some(boots) = self.bases.boots {
-            self.push_gender_pair(self.boots_gfx(), boots, 14, 15, (g + 25, g + 48), (27, 41));
+            self.push_gender_pair(
+                self.boots_gfx(),
+                boots,
+                14,
+                15,
+                (pose.boots.x, pose.boots.y),
+                (pose.boots.x, pose.boots.y),
+            );
         }
         if let Some(armor) = self.bases.armor {
-            self.push_gender_pair(self.armor_gfx(), armor, 18, 19, (g + 25, 7), (27, 7));
+            self.push_gender_pair(
+                self.armor_gfx(),
+                armor,
+                18,
+                19,
+                (pose.armor.x, pose.armor.y),
+                (pose.armor.x, pose.armor.y),
+            );
         }
         if let Some(hair) = self.bases.hair
             && !self.flags.hair_hidden
@@ -1913,7 +2050,7 @@ impl Builder {
                 gfx,
                 hair.saturating_add(1),
                 None,
-                (28, 13),
+                (pose.hair.x, pose.hair.y),
                 false,
             );
             self.push(
@@ -1921,19 +2058,26 @@ impl Builder {
                 gfx,
                 hair.saturating_add(3),
                 None,
-                (g + 30, 13),
+                (pose.hair.x, pose.hair.y),
                 false,
             );
         }
         if let Some(hat) = self.bases.hat {
             let gfx = self.hat_gfx();
-            self.push(SheetSide::Front, gfx, hat, None, (28, 10), true);
+            self.push(
+                SheetSide::Front,
+                gfx,
+                hat,
+                None,
+                (pose.hat.x, pose.hat.y),
+                true,
+            );
             self.push(
                 SheetSide::Back,
                 gfx,
                 hat.saturating_add(2),
                 None,
-                (g + 30, 10),
+                (pose.hat.x, pose.hat.y),
                 true,
             );
         }
@@ -1946,7 +2090,7 @@ impl Builder {
                 gfx,
                 hair.saturating_add(1),
                 None,
-                (28, 13),
+                (pose.hair.x, pose.hair.y),
                 false,
             );
             self.push(
@@ -1954,7 +2098,7 @@ impl Builder {
                 gfx,
                 hair.saturating_add(3),
                 None,
-                (g + 30, 13),
+                (pose.hair.x, pose.hair.y),
                 false,
             );
         }
@@ -1966,7 +2110,7 @@ impl Builder {
                 self.shield_gfx(),
                 shield.saturating_add(1),
                 None,
-                (21, 6),
+                (pose.back_item.x, pose.back_item.y),
                 false,
             );
         }
@@ -1976,20 +2120,21 @@ impl Builder {
                 8,
                 109,
                 Some(kind_crop(1, self.skin)),
-                (39, 24 - g),
+                (pose.kind.x, pose.kind.y),
                 false,
             );
         }
     }
 }
 
-fn build_layers(
+fn build_layers_with_tables(
     appearance: Appearance,
     equipment: Equipment,
     side: SheetSide,
     slot: u8,
+    tables: &ClientTables,
 ) -> Vec<SheetLayer> {
-    let mut builder = Builder::new(side, slot, appearance, equipment);
+    let mut builder = Builder::new(side, slot, appearance, equipment, tables);
     match slot {
         0 => builder.build_stand(),
         1..=4 => builder.build_walk(),

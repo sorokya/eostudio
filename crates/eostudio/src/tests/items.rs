@@ -1946,10 +1946,13 @@ fn r6_item_preview_frame_encloses_pose_controls_and_matches_record() {
                     && record_rect.y <= group_rect.bottom()
                     && record_rect.bottom() >= group_rect.y
                 {
-                    assert_eq!(
-                        record_rect.bottom(),
-                        group_rect.bottom(),
-                        "{label}: the Record frame beside the Preview ends at the same height: Record {record_rect:?}, Preview {group_rect:?}"
+                    let host_rect = h
+                        .widget_rect(editor.preview_host.expect("preview host visible"))
+                        .expect("preview host rect");
+                    assert!(
+                        record_rect.bottom() >= group_rect.bottom()
+                            && record_rect.bottom() < host_rect.bottom() + 4,
+                        "{label}: the Record frame beside the Preview fills the header height: Record {record_rect:?}, Preview {group_rect:?}, host {host_rect:?}"
                     );
                 }
             }

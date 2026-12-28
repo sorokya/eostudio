@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use bevel::{Align, Bevel, Canvas, Handle, Panel, Ui};
+use bevel::{Align, Bevel, Canvas, Handle, Label, Panel, TrackBar, Ui};
 
 use eostudio_core::map_model::{
     MapDocument as CoreMapDocument, entity_layer_by_role, entity_layer_records,
@@ -105,6 +105,10 @@ pub const TOGGLE_X: i32 = 3;
 pub const TOGGLE_ZONE: i32 = 21;
 /// Right edge of the name text area.
 const NAME_X: i32 = 22;
+/// Height of one opacity slider row under the layer list.
+pub const OPACITY_ROW_HEIGHT: i32 = 22;
+/// Vertical gap between the last layer row and the opacity controls.
+const OPACITY_TOP_GAP: i32 = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LayerRow {
@@ -123,6 +127,10 @@ pub struct LayerListUi {
     #[allow(dead_code)]
     pub panel: Handle<Panel>,
     pub canvas: Handle<Canvas<Msg>>,
+    pub spec_slider: Handle<TrackBar<Msg>>,
+    pub marker_slider: Handle<TrackBar<Msg>>,
+    pub spec_value: Handle<Label>,
+    pub marker_value: Handle<Label>,
     pub rows: Vec<LayerRow>,
     state: Arc<Mutex<CanvasState>>,
 }
@@ -208,19 +216,15 @@ pub fn build(
     let click_doc = doc_key.clone();
     let key_state = state.clone();
     let key_doc = doc_key.clone();
+    let list_height = entries.len() as i32 * ROW_HEIGHT + HEADER_HEIGHT;
     let canvas = ui.add(
         panel,
         Canvas::new()
             .focusable(true)
             .accessible_name("Layers")
             .accessible_description("Layers: Up and Down choose the active layer; Space shows or hides it. The active layer is always drawn.")
-            .align(Align::Client)
-            .bounds(
-                0,
-                0,
-                LAYERS_WIDTH,
-                entries.len() as i32 * ROW_HEIGHT + HEADER_HEIGHT,
-            )
+            .align(Align::Top)
+            .bounds(0, 0, LAYERS_WIDTH, list_height)
             .on_key(move |event| {
                 if !event.pressed {
                     return None;
@@ -309,6 +313,94 @@ pub fn build(
                 }
             }),
     );
+    let spec_row = list_height + OPACITY_TOP_GAP;
+    let marker_row = spec_row + OPACITY_ROW_HEIGHT;
+    let spec_initial = i32::from(view.spec_opacity.clamp(
+        eostudio_render::map::OPACITY_MIN,
+        eostudio_render::map::OPACITY_MAX,
+    ));
+    let marker_initial = i32::from(view.marker_opacity.clamp(
+        eostudio_render::map::OPACITY_MIN,
+        eostudio_render::map::OPACITY_MAX,
+    ));
+    let spec_doc = doc_key.clone();
+    let marker_doc = doc_key.clone();
+    ui.add(
+        panel,
+        Label::new("Specs")
+            .show_accel_char(false)
+            .bounds(4, spec_row + 2, 40, 14),
+    );
+    let spec_slider = ui.add(
+        panel,
+        TrackBar::horizontal()
+            .compact()
+            .range(
+                i32::from(eostudio_render::map::OPACITY_MIN),
+                i32::from(eostudio_render::map::OPACITY_MAX),
+            )
+            .position(spec_initial)
+            .default_position(i32::from(eostudio_render::map::SPEC_OPACITY_DEFAULT))
+            .line_size(5)
+            .page_size(10)
+            .accessible_name("Specs opacity")
+            .accessible_description(
+                "Opacity of the Specs overlay on the map, from 10 to 100 percent. Double-click for the default.",
+            )
+            .hint("Specs overlay opacity on the map; double-click resets to 35%")
+            .bounds(44, spec_row + 1, 48, 16)
+            .on_change(move |value| {
+                Msg::Map(MapMsg::SetOpacity {
+                    doc: spec_doc.clone(),
+                    spec: Some(value as u8),
+                    marker: None,
+                })
+            }),
+    );
+    let spec_value = ui.add(
+        panel,
+        Label::new(format!("{spec_initial}%"))
+            .show_accel_char(false)
+            .bounds(94, spec_row + 2, 26, 14),
+    );
+    ui.add(
+        panel,
+        Label::new("Markers")
+            .show_accel_char(false)
+            .bounds(4, marker_row + 2, 42, 14),
+    );
+    let marker_slider = ui.add(
+        panel,
+        TrackBar::horizontal()
+            .compact()
+            .range(
+                i32::from(eostudio_render::map::OPACITY_MIN),
+                i32::from(eostudio_render::map::OPACITY_MAX),
+            )
+            .position(marker_initial)
+            .default_position(i32::from(eostudio_render::map::MARKER_OPACITY_DEFAULT))
+            .line_size(5)
+            .page_size(10)
+            .accessible_name("Markers opacity")
+            .accessible_description(
+                "Opacity of warps, signs and spawn markers on the map, from 10 to 100 percent. Double-click for the default.",
+            )
+            .hint("Marker overlay opacity on the map; double-click resets to 70%")
+            .bounds(44, marker_row + 1, 48, 16)
+            .on_change(move |value| {
+                Msg::Map(MapMsg::SetOpacity {
+                    doc: marker_doc.clone(),
+                    spec: None,
+                    marker: Some(value as u8),
+                })
+            }),
+    );
+    let marker_value = ui.add(
+        panel,
+        Label::new(format!("{marker_initial}%"))
+            .show_accel_char(false)
+            .bounds(94, marker_row + 2, 26, 14),
+    );
     let rows = entries
         .iter()
         .map(|entry| LayerRow {
@@ -318,6 +410,10 @@ pub fn build(
     let list = LayerListUi {
         panel,
         canvas,
+        spec_slider,
+        marker_slider,
+        spec_value,
+        marker_value,
         rows,
         state,
     };
@@ -500,6 +596,28 @@ pub fn sync(ui: &mut Ui<Msg>, doc: &MapDocument) {
         if state.active.as_ref() != Some(&doc.edit.active_layer) {
             state.active = Some(doc.edit.active_layer.clone());
         }
+    }
+    let spec = i32::from(doc.spec_opacity.clamp(
+        eostudio_render::map::OPACITY_MIN,
+        eostudio_render::map::OPACITY_MAX,
+    ));
+    if ui[list.spec_slider].get_position() != spec {
+        ui[list.spec_slider].set_position(spec);
+    }
+    let marker = i32::from(doc.marker_opacity.clamp(
+        eostudio_render::map::OPACITY_MIN,
+        eostudio_render::map::OPACITY_MAX,
+    ));
+    if ui[list.marker_slider].get_position() != marker {
+        ui[list.marker_slider].set_position(marker);
+    }
+    let spec_caption = format!("{spec}%");
+    if ui[list.spec_value].caption() != spec_caption {
+        ui[list.spec_value].set_caption(&spec_caption);
+    }
+    let marker_caption = format!("{marker}%");
+    if ui[list.marker_value].caption() != marker_caption {
+        ui[list.marker_value].set_caption(&marker_caption);
     }
     draw_canvas(ui, list);
 }

@@ -42,6 +42,7 @@ pub enum Msg {
     CoordPicker(CoordPickerMsg),
     Preview(PreviewMsg),
     Formula(FormulaMsg),
+    ClientDrawing(ClientDrawingMsg),
     Gfx(GfxMsg),
     Paint(PaintMsg),
     Schema(SchemaMsg),
@@ -56,6 +57,56 @@ pub enum Msg {
     Status(StatusMsg),
     Compare(CompareMsg),
     Start(StartMsg),
+}
+
+/// Events from the shared Client Drawing editor panels.
+#[derive(Debug, Clone)]
+pub enum ClientDrawingMsg {
+    /// A grid edit could not be used.
+    Noop,
+    /// The Client Drawing document was resized.
+    Resize {
+        doc: DocKey,
+        width: i32,
+        height: i32,
+    },
+    /// The Client Drawing document switched tabs.
+    Tab { doc: DocKey, tab: usize },
+    /// A row in a Client Drawing document list was selected.
+    SelectRow { doc: DocKey, tab: usize, row: usize },
+    /// A scalar value was edited.
+    SetField {
+        doc: DocKey,
+        row: usize,
+        value: eostudio_core::client_tables::FieldValue,
+    },
+    /// A per-frame effect position grid cell was edited.
+    SetGridField {
+        doc: DocKey,
+        row: usize,
+        col: usize,
+        value: i64,
+    },
+    /// One scalar value was reset to the client default.
+    ResetField { doc: DocKey, row: usize },
+    /// Every value of the current entry was reset to the client default.
+    ResetAll { doc: DocKey },
+    /// Open the Export Client Drawing dialog.
+    ExportOpen,
+    /// The export dialog chose a format row.
+    ExportFormat(usize),
+    /// The export dialog's output folder changed.
+    ExportOutput(String),
+    /// Browse for the export dialog's output folder.
+    ExportBrowse,
+    /// One category check box changed in the export dialog.
+    ExportCategory { index: usize, checked: bool },
+    /// Only changed values was toggled in the export dialog.
+    ExportChangedOnly(bool),
+    /// Start writing the Client Drawing export.
+    ExportStart,
+    /// The export dialog closed.
+    ExportResult(bevel::ModalResult),
 }
 
 /// Events from the Start page (dashboard, recent documents, quick create, builds).
@@ -122,8 +173,8 @@ pub enum CompareMsg {
     Resize(i32),
     /// Open the Compare With picker for a tree row (its node key).
     PickFromTree(String),
-    /// Open the Compare With picker for the active record/map document.
-    PickFromActive,
+    /// Open the Compare With picker for one record or map document (tab menu).
+    PickFromDocument(DocKey),
     /// The picker filter changed.
     PickerFilter(String),
     /// The picker's selection changed.
@@ -1281,6 +1332,12 @@ pub enum MapMsg {
         doc: DocKey,
         visible: bool,
     },
+    /// The Layers panel opacity sliders changed (percent, 10..=100).
+    SetOpacity {
+        doc: DocKey,
+        spec: Option<u8>,
+        marker: Option<u8>,
+    },
     CenterOn {
         doc: DocKey,
         tile: Option<(i32, i32)>,
@@ -1316,10 +1373,15 @@ pub enum MapMsg {
         doc: DocKey,
         text: String,
     },
-    /// An Entity List row was selected (single click or keyboard).
+    /// An Entity List row was selected (keyboard or selection change).
     EntityActivate {
         doc: DocKey,
         node: Option<NodeId>,
+    },
+    /// An Entity List row was single-clicked (loads the row or toggles a group).
+    EntityClick {
+        doc: DocKey,
+        node: NodeId,
     },
     /// An Entity List row was opened with Enter or a double-click.
     EntityOpen {
@@ -1678,6 +1740,7 @@ pub enum MenuMsg {
     UpdateSchemas,
     ImportProject,
     ExportProject(usize),
+    ExportClientDrawing,
     BuildProject,
     BuildTarget(String),
     BuildAll,
@@ -1697,10 +1760,14 @@ pub enum MenuMsg {
     CloseAllDocuments,
     /// Window > Close Others: close every other unpinned document.
     CloseOthers,
+    /// Tab menu Close Others: close every other unpinned document except `keep`.
+    CloseOthersExcept(DocKey),
     /// Window > Reopen Closed Tab.
     ReopenClosedTab,
     /// Window > Show in Project Tree: select the active document in the tree.
     ShowInProjectTree,
+    /// Tab menu Show in Project Tree: select `key` in the tree without activating it.
+    ShowInProjectTreeFor(DocKey),
     /// Edit > Insert Reference… for the active quest editor.
     InsertReference,
     /// Next / previous validation problem.
@@ -1726,6 +1793,11 @@ pub enum MenuMsg {
     PinTab,
     /// Unpin the active document tab.
     UnpinTab,
+    /// Tab menu Pin/Unpin Tab: pin or unpin `key` without activating it.
+    SetTabPinned {
+        key: DocKey,
+        pinned: bool,
+    },
 }
 
 /// Events from the dock host.
@@ -1738,6 +1810,8 @@ pub enum DockMsg {
     DocumentOrderChanged(Vec<String>),
     /// Double-clicking a document tab title promotes a preview tab to persistent.
     PromoteDocument(String),
+    /// Clicking the pin glyph on a pinned document tab unpins it.
+    TabPinClicked(String),
 }
 
 /// Project opening: the path prompt, its result, and the background load.
@@ -2027,12 +2101,16 @@ pub enum QuestMsg {
     TextChanged { doc: DocKey, text: String },
     /// A completion item was accepted; command items act without inserting.
     CompletionAccepted { doc: DocKey, text: String },
-    /// F12: go to the state at the caret.
-    GotoState { doc: DocKey },
-    /// Shift+F12: show every reference to the state at the caret.
-    FindReferences { doc: DocKey },
-    /// F2: open the rename-state dialog.
-    RenameState { doc: DocKey },
+    /// F12 or the context menu: go to the state at `offset`, or at the caret when `None`.
+    GotoState { doc: DocKey, offset: Option<usize> },
+    /// Ctrl+click in the source text at a UTF-8 byte offset.
+    LinkClick { doc: DocKey, byte: usize },
+    /// Shift+F12 or the context menu: show references to the state at `offset`, or the
+    /// caret when `None`.
+    FindReferences { doc: DocKey, offset: Option<usize> },
+    /// F2 or the context menu: open the rename dialog for the state at `offset`, or the
+    /// caret when `None`.
+    RenameState { doc: DocKey, offset: Option<usize> },
     /// The rename dialog's edit changed.
     RenameText { doc: DocKey, text: String },
     /// The rename dialog closed.

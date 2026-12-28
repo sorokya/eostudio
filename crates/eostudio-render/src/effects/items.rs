@@ -1,5 +1,6 @@
 //! Ground items (`gfx023`, `docs/rendering/effects.md` §1).
 
+use eostudio_core::client_tables::{ClientTables, PlaceId};
 use eostudio_core::gfx_ids;
 
 use crate::types::{BitmapRef, BitmapSource, Blend, Sprite};
@@ -26,15 +27,26 @@ pub struct GroundItem {
 /// record with raw graphic `0` draws nothing either. Gold then overrides the
 /// zero-based id from `amount` (`TMainForm.cpp:1663-1674`); other items use
 /// `2 * g + 99` (`Gfx_mapitems.cpp:83`).
-pub fn ground_item_resource(item_graphic: i64, amount: i64, is_gold: bool) -> Option<u32> {
+pub fn ground_item_resource_with_tables(
+    tables: &ClientTables,
+    item_graphic: i64,
+    amount: i64,
+    is_gold: bool,
+) -> Option<u32> {
     if item_graphic <= 0 {
         return None;
     }
     if is_gold {
-        Some(gfx_ids::gold_ground_graphic(amount))
+        Some(tables.gold_ground_graphic(amount))
     } else {
         gfx_ids::item_ground_graphic(item_graphic)
     }
+}
+
+/// Ground item resource using the default 0.3.x tables.
+pub fn ground_item_resource(item_graphic: i64, amount: i64, is_gold: bool) -> Option<u32> {
+    let tables = eostudio_core::client_tables::defaults_03x_shared();
+    ground_item_resource_with_tables(&tables, item_graphic, amount, is_gold)
 }
 
 /// Sprites for one ground item centred on the tile diamond whose view-space
@@ -59,7 +71,9 @@ pub fn ground_item_sprites(
     is_gold: bool,
     tile_anchor: (i32, i32),
 ) -> Vec<Sprite> {
-    let Some(resource) = ground_item_resource(item_graphic, amount, is_gold) else {
+    let tables = source.client_tables();
+    let Some(resource) = ground_item_resource_with_tables(&tables, item_graphic, amount, is_gold)
+    else {
         return Vec::new();
     };
     let src = BitmapRef::new(23, resource);
@@ -68,9 +82,10 @@ pub fn ground_item_sprites(
     };
     let half_w = i64::from(width / 2);
     let half_h = i64::from(height / 2);
+    let anchor = tables.place(PlaceId::ItemAnchor);
     let dst = (
-        clamp_i32(i64::from(tile_anchor.0) + 32 - half_w),
-        clamp_i32(i64::from(tile_anchor.1) + 16 - half_h),
+        clamp_i32(i64::from(tile_anchor.0) + i64::from(anchor.x) - half_w),
+        clamp_i32(i64::from(tile_anchor.1) + i64::from(anchor.y) - half_h),
     );
     vec![Sprite {
         src,
