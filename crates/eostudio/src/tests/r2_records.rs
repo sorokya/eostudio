@@ -2302,6 +2302,51 @@ fn r2_records_graphic_picker_filter_focus_no_preselection_and_unused_only() {
 }
 
 #[test]
+#[ignore = "perf: run with cargo xtask perf"]
+fn perf_typing_name_field_with_twenty_records_open() {
+    let Some((mut h, _temp, _hooks)) = open_r2_project("r2-perf-typing20", 1024, 768) else {
+        eprintln!("skipping perf_typing_name_field_with_twenty_records_open: test data is missing");
+        return;
+    };
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let keys: Vec<Key> = project
+        .tables
+        .get("items")
+        .expect("items")
+        .keys()
+        .take(20)
+        .cloned()
+        .collect();
+    assert_eq!(keys.len(), 20, "twenty items to open");
+    for key in &keys {
+        let doc = DocKey::Record {
+            table: "items".to_owned(),
+            key: key.clone(),
+        };
+        h.send(Msg::Document(DocumentMsg::Open(doc)));
+        settle(&mut h);
+    }
+    let active = keys.last().cloned().expect("last key");
+    let doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: active,
+    };
+    let name_edit = match w2_editor(&h, &doc).fields.get(&FieldPath::new("name")) {
+        Some(FieldBinding::Str { widget }) => *widget,
+        other => panic!("name binding: {other:?}"),
+    };
+    h.focus_widget(name_edit);
+    h.ui()[name_edit].select_all();
+    let text = "Review Name";
+    let start = Instant::now();
+    h.type_text(text);
+    let elapsed = start.elapsed();
+    let per_char_ms = elapsed.as_secs_f64() * 1000.0 / text.chars().count() as f64;
+    eprintln!("perf typing name with 20 records open: {per_char_ms:.4} ms per char");
+    assert_eq!(h.ui()[name_edit].text(), text);
+}
+
+#[test]
 #[ignore] // review screenshots at the two required resolutions
 fn r2_records_review_screenshots() {
     for (width, height, size) in [(1024, 768, "1024x768"), (1920, 1080, "1920x1080")] {
