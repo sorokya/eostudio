@@ -14,12 +14,18 @@
 mod markers;
 pub mod projection;
 mod spec;
+mod warps;
 
 pub use markers::{
     FITTED_MARKER_BASE, GROUP_VISIBLE_LIMIT, fit_within, fitted_marker_image, group_marker_sprite,
     is_fitted_marker, marker_group_box, marker_sprite, scale_nearest, stack_offset, stack_offsets,
 };
 pub use spec::{ChairFacing, SpecGlyph, SpecStyle, spec_bitmap, spec_name, spec_style};
+pub use warps::{
+    WARP_COLOR_COUNT, WARP_INVALID_COLOR, WARP_INVALID_MARKER, WARP_MARKER_BASE, WARP_PALETTE,
+    WARP_PATTERN_COUNT, WarpDest, WarpStyle, assign_warp_styles, warp_color_rgb, warp_marker_parts,
+    warp_marker_ref,
+};
 
 #[cfg(test)]
 mod tests;
@@ -61,6 +67,44 @@ pub const CURSOR_FRAME_HEIGHT: i32 = 32;
 /// Alpha of the tile-spec overlay and its preview, light enough to keep the
 /// map art readable when Specs is on by default.
 pub const SPEC_OVERLAY_ALPHA: u8 = 96;
+/// Default opacity percentages for the map editor's overlay sliders.
+pub const SPEC_OPACITY_DEFAULT: u8 = 35;
+pub const MARKER_OPACITY_DEFAULT: u8 = 70;
+/// Range of the opacity sliders, in percent.
+pub const OPACITY_MIN: u8 = 10;
+pub const OPACITY_MAX: u8 = 100;
+
+/// Converts an opacity percentage to the 0..=255 alpha used by blends.
+pub fn opacity_to_alpha(percent: u8) -> u8 {
+    let percent = u32::from(percent.clamp(OPACITY_MIN, OPACITY_MAX));
+    ((percent * 255 + 50) / 100) as u8
+}
+
+/// Effective spec-layer opacity: somewhat stronger while Specs is the active
+/// layer, while still following the slider.
+pub fn effective_spec_opacity(percent: u8, specs_active: bool) -> u8 {
+    let percent = percent.clamp(OPACITY_MIN, OPACITY_MAX);
+    if specs_active {
+        (percent + percent / 3).min(OPACITY_MAX)
+    } else {
+        percent
+    }
+}
+
+/// Applies the Markers opacity percentage to a sprite blend.
+pub fn marker_blend(blend: Blend, opacity: u8) -> Blend {
+    let opacity = opacity.clamp(OPACITY_MIN, OPACITY_MAX);
+    if opacity >= OPACITY_MAX {
+        return blend;
+    }
+    let alpha = opacity_to_alpha(opacity);
+    match blend {
+        Blend::Alpha(base) => {
+            Blend::Alpha(((u16::from(base) * u16::from(alpha) / 255).max(1)) as u8)
+        }
+        _ => Blend::Alpha(alpha),
+    }
+}
 
 /// Resource id base for synthetic tile-spec overlay bitmaps inside
 /// [`EDITOR_MARKER_GFX`] (`200 + spec value`).
@@ -97,6 +141,43 @@ pub fn blank_preview_ref() -> BitmapRef {
 pub fn stack_badge_ref(count: usize) -> BitmapRef {
     let count = count.clamp(STACK_BADGE_THRESHOLD + 1, 999) as u32;
     BitmapRef::new(EDITOR_MARKER_GFX, STACK_BADGE_BASE + count)
+}
+
+/// Synthetic resource id base for a warp-colour landing-tile fill diamond
+/// (one per palette colour) inside [`EDITOR_MARKER_GFX`].
+pub const WARP_FILL_MARKER_BASE: u32 = 170;
+/// Alpha of the light landing-tile fill under a hovered local warp (about 35%).
+pub const WARP_HOVER_FILL_ALPHA: u8 = 90;
+/// Synthetic resource id base for a warp-colour landing-tile outline ring:
+/// a dark outer edge with a two-pixel colour border.
+pub const WARP_OUTLINE_MARKER_BASE: u32 = 182;
+
+/// Synthetic bitmap reference for the two-pixel landing-tile outline ring.
+pub fn warp_outline_marker_ref(color: u8) -> BitmapRef {
+    BitmapRef::new(
+        EDITOR_MARKER_GFX,
+        WARP_OUTLINE_MARKER_BASE + u32::from(color % WARP_COLOR_COUNT as u8),
+    )
+}
+
+/// Parses a landing-tile outline resource id into its palette colour.
+pub fn warp_outline_marker_color(id: u32) -> Option<u8> {
+    let offset = id.checked_sub(WARP_OUTLINE_MARKER_BASE)?;
+    (offset < WARP_COLOR_COUNT as u32).then_some(offset as u8)
+}
+
+/// Synthetic bitmap reference for a light fill of a warp landing tile.
+pub fn warp_fill_marker_ref(color: u8) -> BitmapRef {
+    BitmapRef::new(
+        EDITOR_MARKER_GFX,
+        WARP_FILL_MARKER_BASE + u32::from(color % WARP_COLOR_COUNT as u8),
+    )
+}
+
+/// Parses a warp landing-fill resource id into its palette colour.
+pub fn warp_fill_marker_color(id: u32) -> Option<u8> {
+    let offset = id.checked_sub(WARP_FILL_MARKER_BASE)?;
+    (offset < WARP_COLOR_COUNT as u32).then_some(offset as u8)
 }
 
 /// First synthetic resource id for walkability tint diamonds inside
@@ -256,6 +337,8 @@ pub struct PreviewGrid {
 pub struct PreviewMarker {
     pub tile: (i32, i32),
     pub kind: EditorOverlayKind,
+    /// Warp marker style; `None` uses the kind's default marker.
+    pub style: Option<WarpStyle>,
 }
 
 /// One NPC or item spawn sprite of the cursor preview, including its stack
@@ -310,6 +393,12 @@ pub struct MapRenderOptions {
     pub hidden_entity_layers: Vec<String>,
     /// Walkability tint overlay, when the View toggle is on.
     pub walkability: Option<std::sync::Arc<WalkabilityOverlay>>,
+    /// Per-warp-record marker styles (cached per map revision by the app).
+    pub warp_styles: Option<std::sync::Arc<Vec<WarpStyle>>>,
+    /// Tile-spec overlay opacity percentage (10..=100).
+    pub spec_opacity: u8,
+    /// Warp, sign and spawn marker opacity percentage (10..=100).
+    pub marker_opacity: u8,
 }
 
 impl Default for MapRenderOptions {
@@ -328,6 +417,9 @@ impl Default for MapRenderOptions {
             preview: None,
             hidden_entity_layers: Vec::new(),
             walkability: None,
+            warp_styles: None,
+            spec_opacity: SPEC_OPACITY_DEFAULT,
+            marker_opacity: MARKER_OPACITY_DEFAULT,
         }
     }
 }
@@ -389,6 +481,17 @@ impl MapRenderOptions {
 
     pub fn with_walkability(mut self, overlay: Option<std::sync::Arc<WalkabilityOverlay>>) -> Self {
         self.walkability = overlay;
+        self
+    }
+
+    pub fn with_warp_styles(mut self, styles: Option<std::sync::Arc<Vec<WarpStyle>>>) -> Self {
+        self.warp_styles = styles;
+        self
+    }
+
+    pub fn with_opacity(mut self, specs: u8, markers: u8) -> Self {
+        self.spec_opacity = specs.clamp(OPACITY_MIN, OPACITY_MAX);
+        self.marker_opacity = markers.clamp(OPACITY_MIN, OPACITY_MAX);
         self
     }
 }
@@ -1096,12 +1199,15 @@ fn push_preview_cell(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn push_preview_overlays(
     scene: &mut Scene,
     preview: &MapPreview,
     view: IRect,
     scroll_x: i32,
     scroll_y: i32,
+    spec_opacity: u8,
+    marker_opacity: u8,
 ) {
     for cell in &preview.grid {
         let origin = tile_origin(scroll_x, scroll_y, cell.tile.0, cell.tile.1);
@@ -1113,7 +1219,7 @@ fn push_preview_overlays(
             src_rect: None,
             dst: origin,
             flip_x: false,
-            blend: preview_blend(Blend::Alpha(SPEC_OVERLAY_ALPHA), preview.alpha),
+            blend: preview_blend(Blend::Alpha(opacity_to_alpha(spec_opacity)), preview.alpha),
         });
     }
     for marker in &preview.markers {
@@ -1122,15 +1228,19 @@ fn push_preview_overlays(
             continue;
         }
         let size = marker_bitmap_size(marker.kind);
+        let src = marker
+            .style
+            .map(WarpStyle::marker_ref)
+            .unwrap_or_else(|| marker.kind.marker_ref());
         scene.sprites.push(Sprite {
-            src: marker.kind.marker_ref(),
+            src,
             src_rect: None,
             dst: (
                 origin.0 + (TILE_WIDTH - size.0) / 2,
                 origin.1 + (TILE_HEIGHT - size.1) / 2,
             ),
             flip_x: false,
-            blend: preview_blend(Blend::Keyed, preview.alpha),
+            blend: marker_blend(preview_blend(Blend::Keyed, preview.alpha), marker_opacity),
         });
     }
     for &tile in &preview.cursors {
@@ -1514,13 +1624,29 @@ pub fn map_scene_with_index(
         push_walkability_overlay(&mut scene, overlay, view, scroll_x, scroll_y);
     }
     if options.show_specs {
-        push_spec_overlay(&mut scene, schema, &grid, view, scroll_x, scroll_y);
+        push_spec_overlay(
+            &mut scene,
+            schema,
+            &grid,
+            view,
+            scroll_x,
+            scroll_y,
+            options.spec_opacity,
+        );
     }
     if options.show_iso_grid {
         push_iso_grid(&mut scene, schema, map, view, scroll_x, scroll_y);
     }
     if let Some(preview) = preview {
-        push_preview_overlays(&mut scene, preview, view, scroll_x, scroll_y);
+        push_preview_overlays(
+            &mut scene,
+            preview,
+            view,
+            scroll_x,
+            scroll_y,
+            options.spec_opacity,
+            options.marker_opacity,
+        );
     }
     if let Some(tile) = options.cursor_tile {
         push_cursor(&mut scene, schema, map, tile, scroll_x, scroll_y);
@@ -1557,7 +1683,7 @@ fn push_editor_overlays(
     scene: &mut Scene,
     _map: &MapDocument,
     _schema: &Schema,
-    _options: &MapRenderOptions,
+    options: &MapRenderOptions,
     view: IRect,
     scroll_x: i32,
     scroll_y: i32,
@@ -1578,7 +1704,7 @@ fn push_editor_overlays(
             markers.push((x, y, EditorOverlayKind::Sign, record as u32));
         });
     markers.sort_by_key(|&(x, y, kind, order)| (y, x, kind.marker_id(), order));
-    for (x, y, kind, _) in markers {
+    for (x, y, kind, record) in markers {
         let origin = tile_origin(scroll_x, scroll_y, x, y);
         if !intersects_view(origin, TILE_WIDTH, TILE_HEIGHT, view) {
             continue;
@@ -1588,8 +1714,17 @@ fn push_editor_overlays(
             origin.0 + (TILE_WIDTH - size.0) / 2,
             origin.1 + (TILE_HEIGHT - size.1) / 2,
         );
-        let mut sprite = Sprite::new(kind.marker_ref(), dst);
-        sprite.blend = Blend::Keyed;
+        let src = match kind {
+            EditorOverlayKind::Warp => options
+                .warp_styles
+                .as_ref()
+                .and_then(|styles| styles.get(record as usize).copied())
+                .unwrap_or_default()
+                .marker_ref(),
+            EditorOverlayKind::Sign => kind.marker_ref(),
+        };
+        let mut sprite = Sprite::new(src, dst);
+        sprite.blend = marker_blend(Blend::Keyed, options.marker_opacity);
         scene.sprites.push(sprite);
     }
 }
@@ -1601,6 +1736,7 @@ fn push_spec_overlay(
     view: IRect,
     scroll_x: i32,
     scroll_y: i32,
+    spec_opacity: u8,
 ) {
     if eostudio_core::map_model::spec_grid_def(schema).is_none() {
         return;
@@ -1621,7 +1757,7 @@ fn push_spec_overlay(
                 src_rect: None,
                 dst: origin,
                 flip_x: false,
-                blend: Blend::Alpha(SPEC_OVERLAY_ALPHA),
+                blend: Blend::Alpha(opacity_to_alpha(spec_opacity)),
             });
         }
     }

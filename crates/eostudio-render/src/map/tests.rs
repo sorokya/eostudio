@@ -17,9 +17,9 @@ use eostudio_formats::vanilla::{self, VanillaFile};
 
 use crate::map::{
     CURSOR_FRAME_HEIGHT, CURSOR_FRAME_WIDTH, CURSOR_GFX, CURSOR_RESOURCE, EditorOverlayKind,
-    MapHooks, MapRenderOptions, SPEC_MARKER_BASE, cursor_frame, map_scene, map_view_origin,
-    spec_marker_ref, stack_offset, stack_offsets, tile_diamond_contains, tile_to_view,
-    view_to_tile,
+    MapHooks, MapRenderOptions, SPEC_MARKER_BASE, WarpDest, WarpStyle, assign_warp_styles,
+    cursor_frame, map_scene, map_view_origin, spec_marker_ref, stack_offset, stack_offsets,
+    tile_diamond_contains, tile_to_view, view_to_tile,
 };
 
 const LAYER_GROUND: usize = 0;
@@ -673,7 +673,7 @@ fn layer_toggles_editor_overlays_and_object_spec_hiding() {
         marker_positions,
         vec![
             (EditorOverlayKind::Sign.marker_id(), centered((1, 1))),
-            (EditorOverlayKind::Warp.marker_id(), centered((2, 1))),
+            (WarpStyle::default().marker_ref().id, centered((2, 1))),
         ],
         "only warp/sign synthetic markers remain; they center on their tiles"
     );
@@ -851,6 +851,257 @@ fn specs_layer_produces_a_marker_for_each_spec_kind_present() {
             .sprites
             .iter()
             .all(|sprite| sprite.src.gfx != crate::map::EDITOR_MARKER_GFX)
+    );
+}
+
+#[test]
+fn r7_map_warps_to_same_destination_share_a_marker_color() {
+    let mut map = empty_map(5, 0, 0);
+    let dest_a = eostudio_core::keys::Key::new("map_a").expect("key");
+    let dest_b = eostudio_core::keys::Key::new("map_b").expect("key");
+    push_warp(&mut map, 0, 0, RefValue::Key(dest_a.clone()));
+    push_warp(&mut map, 1, 0, RefValue::Key(dest_a.clone()));
+    push_warp(&mut map, 2, 0, RefValue::Key(dest_b.clone()));
+    let source = MemoryBitmapSource::new();
+    let styles = assign_warp_styles(
+        "test",
+        &[
+            WarpDest {
+                dest_map: Some("map_a"),
+                dest_tile: (0, 0),
+                valid_destination: true,
+            },
+            WarpDest {
+                dest_map: Some("map_a"),
+                dest_tile: (0, 0),
+                valid_destination: true,
+            },
+            WarpDest {
+                dest_map: Some("map_b"),
+                dest_tile: (0, 0),
+                valid_destination: true,
+            },
+        ],
+    );
+    let options = MapRenderOptions::default()
+        .with_center(0, 0)
+        .with_editor_overlays(true)
+        .with_warp_styles(Some(Arc::new(styles)));
+    let mut hooks = RecordingHook::default();
+    let scene = render_scene(
+        &map,
+        IRect::new(0, -400, 2400, 1600),
+        &Clock::from_ticks(0),
+        &source,
+        &options,
+        &mut hooks,
+    );
+    let marker_at = |tile: (i32, i32)| {
+        let origin = tile_to_view((0, 0), tile);
+        let center = (origin.0 + 16, origin.1 + 8);
+        scene
+            .sprites
+            .iter()
+            .find(|sprite| sprite.src.gfx == crate::map::EDITOR_MARKER_GFX && sprite.dst == center)
+            .map(|sprite| sprite.src)
+            .unwrap_or_else(|| panic!("warp marker at {tile:?}"))
+    };
+    let first = marker_at((0, 0));
+    let second = marker_at((1, 0));
+    let third = marker_at((2, 0));
+    assert_eq!(
+        first, second,
+        "warps to the same destination map share one marker color"
+    );
+    assert_ne!(
+        first, third,
+        "warps to different destination maps use different marker colors"
+    );
+}
+
+#[test]
+fn r7_map_warp_styles_sort_local_groups_and_repeat_patterns() {
+    let warps = [
+        WarpDest {
+            dest_map: Some("beta"),
+            dest_tile: (1, 1),
+            valid_destination: true,
+        },
+        WarpDest {
+            dest_map: Some("home"),
+            dest_tile: (5, 5),
+            valid_destination: true,
+        },
+        WarpDest {
+            dest_map: Some("home"),
+            dest_tile: (6, 5),
+            valid_destination: true,
+        },
+        WarpDest {
+            dest_map: Some("home"),
+            dest_tile: (9, 9),
+            valid_destination: true,
+        },
+        WarpDest {
+            dest_map: Some("alpha"),
+            dest_tile: (2, 2),
+            valid_destination: true,
+        },
+        WarpDest::invalid(),
+        WarpDest {
+            dest_map: Some("missing"),
+            dest_tile: (0, 0),
+            valid_destination: false,
+        },
+    ];
+    let styles = assign_warp_styles("home", &warps);
+    assert_eq!(
+        styles[1], styles[2],
+        "adjacent local landing tiles group together"
+    );
+    assert_ne!(
+        styles[1], styles[3],
+        "distant local landing tiles get different colors"
+    );
+    assert_ne!(styles[0], styles[4], "different destination maps differ");
+    assert!(
+        !styles[5].valid && !styles[6].valid,
+        "invalid destinations are gray question marks"
+    );
+    assert_eq!(styles[5].marker_ref(), styles[6].marker_ref());
+    assert_eq!(styles[5].color_rgb(), crate::map::WARP_INVALID_COLOR);
+
+    // Sorted by destination: alpha, beta, then local home groups by landing tile.
+    assert_eq!(styles[4].color, 0, "alpha sorts first");
+    assert_eq!(styles[0].color, 1, "beta sorts second");
+    assert_eq!(styles[2].color, 2, "first local tile group sorts next");
+    assert_eq!(styles[3].color, 3, "second local tile group sorts last");
+
+    // Input order never changes the assigned colors.
+    let mut reversed = warps.to_vec();
+    reversed.reverse();
+    let reversed_styles = assign_warp_styles("home", &reversed);
+    for (index, style) in styles.iter().enumerate() {
+        assert_eq!(
+            *style,
+            reversed_styles[warps.len() - 1 - index],
+            "stable for warp {index}"
+        );
+    }
+
+    // Thirteen valid destinations repeat color zero with another pattern.
+    let many: Vec<WarpDest<'_>> = (0..13)
+        .map(|index| WarpDest {
+            dest_map: Some(
+                [
+                    "m00", "m01", "m02", "m03", "m04", "m05", "m06", "m07", "m08", "m09", "m10",
+                    "m11", "m12",
+                ][index],
+            ),
+            dest_tile: (0, 0),
+            valid_destination: true,
+        })
+        .collect();
+    let many_styles = assign_warp_styles("home", &many);
+    assert_eq!(many_styles[12].color, many_styles[0].color);
+    assert_ne!(many_styles[12].pattern, many_styles[0].pattern);
+    assert_ne!(many_styles[12].marker_ref(), many_styles[0].marker_ref());
+}
+
+#[test]
+fn r7_map_warp_palette_is_distinct_and_color_blind_readable() {
+    let palette = crate::map::WARP_PALETTE;
+    assert_eq!(
+        palette,
+        [
+            [0, 114, 255],
+            [255, 214, 0],
+            [220, 30, 30],
+            [0, 200, 220],
+            [255, 130, 0],
+            [150, 60, 220],
+            [120, 220, 60],
+            [255, 120, 190],
+            [255, 255, 255],
+            [20, 60, 150],
+            [180, 90, 20],
+            [0, 130, 90],
+        ],
+        "warp palette in destination order (brown brightened for color blindness)"
+    );
+    let luminance = |c: [u8; 3]| {
+        let channel = |v: u8| {
+            let v = f64::from(v) / 255.0;
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * channel(c[0]) + 0.7152 * channel(c[1]) + 0.0722 * channel(c[2])
+    };
+    let simulate = |c: [u8; 3], protan: bool| {
+        let (r, g, b) = (
+            f64::from(c[0]) / 255.0,
+            f64::from(c[1]) / 255.0,
+            f64::from(c[2]) / 255.0,
+        );
+        let (rr, gg, bb) = if protan {
+            (
+                0.152286 * r + 1.052583 * g - 0.204868 * b,
+                0.114503 * r + 0.786281 * g + 0.099216 * b,
+                -0.003882 * r - 0.048116 * g + 1.051998 * b,
+            )
+        } else {
+            (
+                0.367322 * r + 0.860646 * g - 0.227968 * b,
+                0.280085 * r + 0.672501 * g + 0.047413 * b,
+                -0.011820 * r + 0.042940 * g + 0.968881 * b,
+            )
+        };
+        [
+            rr.clamp(0.0, 1.0) * 255.0,
+            gg.clamp(0.0, 1.0) * 255.0,
+            bb.clamp(0.0, 1.0) * 255.0,
+        ]
+    };
+    let distance = |a: [f64; 3], b: [f64; 3]| {
+        ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+    };
+    for i in 0..palette.len() {
+        for j in i + 1..palette.len() {
+            let a = palette[i];
+            let b = palette[j];
+            let rgb = distance(
+                [f64::from(a[0]), f64::from(a[1]), f64::from(a[2])],
+                [f64::from(b[0]), f64::from(b[1]), f64::from(b[2])],
+            );
+            assert!(rgb > 60.0, "colors {i} and {j} differ clearly: {rgb:.1}");
+            let protan = distance(simulate(a, true), simulate(b, true));
+            let deutan = distance(simulate(a, false), simulate(b, false));
+            assert!(
+                protan > 30.0,
+                "pair {i}/{j} readable under protanopia: {protan:.1}"
+            );
+            assert!(
+                deutan > 30.0,
+                "pair {i}/{j} readable under deuteranopia: {deutan:.1}"
+            );
+        }
+    }
+    let mut lums: Vec<f64> = palette.iter().map(|c| luminance(*c)).collect();
+    lums.sort_by(f64::total_cmp);
+    assert!(
+        lums.last().unwrap() - lums.first().unwrap() > 0.7,
+        "brightness range"
+    );
+    let steps = lums
+        .windows(2)
+        .filter(|pair| pair[1] - pair[0] > 0.02)
+        .count();
+    assert!(
+        steps >= 6,
+        "the palette spans several brightness steps: {steps}"
     );
 }
 

@@ -74,8 +74,8 @@ fn r5_entity_list_rows_use_one_format_and_refill_time_shows_seconds() {
 
     let mut saw_warp = false;
     let mut saw_stack = false;
-    for map in project.map_documents.values() {
-        for row in entity_list::collect_entities(&project, map, schema) {
+    for (map_key, map) in &project.map_documents {
+        for row in entity_list::collect_entities(&project, map_key, map, schema) {
             if let Some((x, y)) = row.coord {
                 assert_eq!(
                     row.detail(),
@@ -135,7 +135,7 @@ fn m7_c_entity_list_descriptions_filter_click_and_stacks() {
     let map_key = find_town_map(&imported).expect("a town map");
     let schema = imported.map_schema().expect("maps schema").clone();
     let map = imported.map_documents.get(&map_key).expect("town map");
-    let expected_rows = entity_list::collect_entities(&imported, map, &schema);
+    let expected_rows = entity_list::collect_entities(&imported, &map_key, map, &schema);
     assert!(!expected_rows.is_empty(), "the town map has entities");
     let npc_row = expected_rows
         .iter()
@@ -262,6 +262,7 @@ fn m7_c_entity_list_descriptions_filter_click_and_stacks() {
     let row_key = {
         let rows = entity_list::collect_entities(
             &h.app().open.as_ref().expect("open project").project,
+            &map_key,
             &h.app()
                 .open
                 .as_ref()
@@ -302,8 +303,12 @@ fn m7_c_entity_list_descriptions_filter_click_and_stacks() {
     };
     let stack_doc = m47_v1_open_map(&mut h, &stack_key);
     let _ = h.render();
-    let rows =
-        entity_list::collect_entities(&imported, &imported.map_documents[&stack_key], &schema);
+    let rows = entity_list::collect_entities(
+        &imported,
+        &stack_key,
+        &imported.map_documents[&stack_key],
+        &schema,
+    );
     let stack_row = rows
         .iter()
         .find(|row| row.coord == Some(stack_tile) && row.members.len() == stack_count)
@@ -797,6 +802,7 @@ fn m7_c_chest_without_spec_live_validation_and_screenshot() {
     // The Entity List dock also picked up the new entity live.
     let rows_after = entity_list::collect_entities(
         &h.app().open.as_ref().expect("open project").project,
+        &map_key,
         &h.app()
             .open
             .as_ref()
@@ -1455,7 +1461,12 @@ fn fb5_maps_entity_list_and_problem_rows_reveal_offscreen_tiles_without_zoom_cha
     let imported = import_test_project_with_client(&server, &client_dir, &project_dir);
     let map_key = find_town_map(&imported).expect("a town map");
     let schema = imported.map_schema().expect("maps schema").clone();
-    let rows = entity_list::collect_entities(&imported, &imported.map_documents[&map_key], &schema);
+    let rows = entity_list::collect_entities(
+        &imported,
+        &map_key,
+        &imported.map_documents[&map_key],
+        &schema,
+    );
     let first_row = rows
         .iter()
         .find(|row| row.coord.is_some())
@@ -2489,8 +2500,8 @@ fn r2_mb_entity_list_empty_filter_open_and_leads_here() {
         text: String::new(),
     }));
     let _ = h.render();
-    // Clicking an Entity List row edits in place and switches to Select even
-    // when another tool was active.
+    // Clicking an Entity List row loads the brush stamp without editing in
+    // place; a painting tool stays active.
     h.send(Msg::Map(MapMsg::Edit {
         doc: source_doc.clone(),
         edit: crate::map_edit::MapEditMsg::SetTool(crate::map_edit::tools::Tool::Brush),
@@ -2498,6 +2509,7 @@ fn r2_mb_entity_list_empty_filter_open_and_leads_here() {
     let _ = h.render();
     let warp_row = entity_list::collect_entities(
         &h.app().open.as_ref().unwrap().project,
+        &source_key,
         &h.app().open.as_ref().unwrap().project.map_documents[&source_key],
         &schema,
     )
@@ -2510,19 +2522,32 @@ fn r2_mb_entity_list_empty_filter_open_and_leads_here() {
     let warp_point = tree_node_point(&mut h, tree, warp_node).expect("warp row point");
     h.click(warp_point);
     let _ = h.render();
-    let editing = m47_v1_map_doc(&h, &source_doc)
-        .expect("source map open")
-        .edit
-        .editing
-        .as_ref()
-        .expect("row click edits the entity in place")
-        .clone();
-    assert_eq!(editing.tile, (1, 1));
-    assert_eq!(
-        m47_v1_map_doc(&h, &source_doc).unwrap().edit.tool,
-        crate::map_edit::tools::Tool::Select,
-        "choosing an Entity List row switches to Select instead of painting with Brush"
-    );
+    {
+        let state = m47_v1_map_doc(&h, &source_doc).expect("source map open");
+        assert!(
+            state.edit.editing.is_none(),
+            "row click loads the brush instead of editing in place"
+        );
+        assert_eq!(
+            state.edit.tool,
+            crate::map_edit::tools::Tool::Brush,
+            "a painting tool stays Brush"
+        );
+        assert_eq!(
+            state.edit.active_layer,
+            crate::map_edit::layers::LayerId::Entity(warp_row.layer_key.clone())
+        );
+        let stamp = state
+            .edit
+            .stamp(&warp_row.layer_key)
+            .expect("warp brush stamp");
+        assert_eq!(stamp.records.len(), 1);
+        assert_eq!(
+            stamp.records[0],
+            project.map_documents[&source_key].entity_layers[&warp_row.layer_key]
+                [warp_row.first_index]
+        );
+    }
     let editing_title = {
         let palette = h.app().palette_dock.as_ref().expect("palette");
         palette
@@ -2530,7 +2555,7 @@ fn r2_mb_entity_list_empty_filter_open_and_leads_here() {
             .map(|label| h.ui()[label].caption().to_owned())
             .unwrap_or_default()
     };
-    assert_eq!(editing_title, "Editing warp at 1, 1");
+    assert_eq!(editing_title, "Brush: new warp");
 
     // Enter/double-click opens an NPC, an item or the destination map.
     let open_node = |h: &mut Harness<App>, key: &str| {
@@ -2588,6 +2613,7 @@ fn r2_mb_entity_list_empty_filter_open_and_leads_here() {
     let _ = h.render();
     let rows = entity_list::collect_entities(
         &h.app().open.as_ref().unwrap().project,
+        &source_key,
         &h.app().open.as_ref().unwrap().project.map_documents[&source_key],
         &schema,
     );

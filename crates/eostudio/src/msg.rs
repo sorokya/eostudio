@@ -1217,6 +1217,12 @@ pub enum MapMsg {
         doc: DocKey,
         visible: bool,
     },
+    /// The Layers panel opacity sliders changed (percent, 10..=100).
+    SetOpacity {
+        doc: DocKey,
+        spec: Option<u8>,
+        marker: Option<u8>,
+    },
     CenterOn {
         doc: DocKey,
         tile: Option<(i32, i32)>,
@@ -1252,10 +1258,15 @@ pub enum MapMsg {
         doc: DocKey,
         text: String,
     },
-    /// An Entity List row was selected (single click or keyboard).
+    /// An Entity List row was selected (keyboard or selection change).
     EntityActivate {
         doc: DocKey,
         node: Option<NodeId>,
+    },
+    /// An Entity List row was single-clicked (loads the row or toggles a group).
+    EntityClick {
+        doc: DocKey,
+        node: NodeId,
     },
     /// An Entity List row was opened with Enter or a double-click.
     EntityOpen {

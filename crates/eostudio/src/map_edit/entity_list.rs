@@ -26,6 +26,8 @@ use crate::map_edit::properties::presentation_label;
 use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{ThumbKey, ThumbService, ThumbSize};
 
+use eostudio_render::map::WarpStyle;
+
 use crate::app::App;
 use crate::msg::{MapMsg, Msg};
 
@@ -47,6 +49,8 @@ pub struct EntityMember {
     pub icon_table: String,
     /// Real record thumbnail (async; generic table icon while loading).
     pub icon_key: Option<ThumbKey>,
+    /// Warp marker style when this member is a warp record.
+    pub warp_style: Option<WarpStyle>,
 }
 
 /// One Entity List row (a single entity or an expandable stack on one tile).
@@ -70,6 +74,8 @@ pub struct EntityRow {
     pub icon_table: String,
     /// Real record thumbnail (async; generic table icon while loading).
     pub icon_key: Option<ThumbKey>,
+    /// Warp marker style when this row is a warp record.
+    pub warp_style: Option<WarpStyle>,
 }
 
 impl EntityRow {
@@ -121,7 +127,7 @@ pub struct EntityListDock {
     pub selected_key: Option<String>,
     pub revision: u64,
     /// Image list currently attached to the tree (generic + loaded thumbs).
-    images: ImageList,
+    pub(crate) images: ImageList,
     /// Loaded thumbnail image index by key.
     pub thumb_indices: HashMap<ThumbKey, usize>,
     /// Thumbnail key each tree node's current image resolves to.
@@ -185,9 +191,9 @@ pub fn build_dock(
             .on_click({
                 let doc = doc.clone();
                 move |node| {
-                    Msg::Map(MapMsg::EntityActivate {
+                    Msg::Map(MapMsg::EntityClick {
                         doc: doc.clone(),
-                        node: Some(node),
+                        node,
                     })
                 }
             })
@@ -264,7 +270,7 @@ pub fn refresh(
     schema: &Schema,
     thumbs: Option<&ThumbService>,
 ) {
-    let rows = collect_entities(project, map, schema);
+    let rows = collect_entities(project, &dock.map_key, map, schema);
     dock.rows = rows.clone();
     if ui[dock.filter].text() != dock.filter_text {
         let text = dock.filter_text.clone();
@@ -317,29 +323,38 @@ pub fn refresh(
     let mut thumb_indices: HashMap<ThumbKey, usize> = HashMap::new();
     let mut node_thumbs: HashMap<String, ThumbKey> = HashMap::new();
     let mut node_images: HashMap<String, usize> = HashMap::new();
+    let mut warp_swatches: HashMap<(u8, u8, bool), usize> = HashMap::new();
     for (row, parent_key, members) in &visible {
-        let image = resolve_node_image(
-            row.icon_key.as_ref(),
-            &row.icon_table,
-            &tables,
-            &mut images,
-            &mut thumb_indices,
-            &mut node_thumbs,
-            parent_key,
-            thumbs,
-        );
-        node_images.insert(parent_key.clone(), image);
-        for member in members {
-            let image = resolve_node_image(
-                member.icon_key.as_ref(),
-                &member.icon_table,
+        let image = if let Some(style) = row.warp_style {
+            resolve_warp_swatch(style, &mut images, &mut warp_swatches)
+        } else {
+            resolve_node_image(
+                row.icon_key.as_ref(),
+                &row.icon_table,
                 &tables,
                 &mut images,
                 &mut thumb_indices,
                 &mut node_thumbs,
-                &member.key,
+                parent_key,
                 thumbs,
-            );
+            )
+        };
+        node_images.insert(parent_key.clone(), image);
+        for member in members {
+            let image = if let Some(style) = member.warp_style {
+                resolve_warp_swatch(style, &mut images, &mut warp_swatches)
+            } else {
+                resolve_node_image(
+                    member.icon_key.as_ref(),
+                    &member.icon_table,
+                    &tables,
+                    &mut images,
+                    &mut thumb_indices,
+                    &mut node_thumbs,
+                    &member.key,
+                    thumbs,
+                )
+            };
             node_images.insert(member.key.clone(), image);
         }
     }
@@ -463,6 +478,56 @@ fn resolve_node_image(
     tables.get(icon_table).copied().unwrap_or(0)
 }
 
+/// Returns the image-list slot for a warp colour swatch, adding a 16x16 square
+/// of the marker's colour on first use.
+fn resolve_warp_swatch(
+    style: WarpStyle,
+    images: &mut ImageList,
+    cache: &mut HashMap<(u8, u8, bool), usize>,
+) -> usize {
+    let key = (style.color, style.pattern, style.valid);
+    if let Some(index) = cache.get(&key).copied() {
+        return index;
+    }
+    let index = images.push(warp_swatch_image(style));
+    cache.insert(key, index);
+    index
+}
+
+/// A small 16x16 colour square with a dark outline matching a warp marker.
+pub fn warp_swatch_image(style: WarpStyle) -> Image {
+    let color = style.color_rgb();
+    let border = [24, 24, 34, 255];
+    let mut rgba = Vec::with_capacity(16 * 16 * 4);
+    for y in 0..16i32 {
+        for x in 0..16i32 {
+            let pixel = if (2..14).contains(&x) && (2..14).contains(&y) {
+                if !style.valid && is_question_pixel(x - 5, y - 4) {
+                    [255, 255, 255, 255]
+                } else {
+                    [color[0], color[1], color[2], 255]
+                }
+            } else if (1..15).contains(&x) && (1..15).contains(&y) {
+                border
+            } else {
+                [0, 0, 0, 0]
+            };
+            rgba.extend_from_slice(&pixel);
+        }
+    }
+    Image::from_rgba(16, 16, rgba).expect("16x16 swatch")
+}
+
+fn is_question_pixel(x: i32, y: i32) -> bool {
+    const ROWS: [&str; 7] = [
+        "01110", "10001", "00001", "00010", "00100", "00000", "00100",
+    ];
+    if !(0..7).contains(&y) || !(0..5).contains(&x) {
+        return false;
+    }
+    ROWS[y as usize].as_bytes().get(x as usize) == Some(&b'1')
+}
+
 /// Applies an arrived record thumbnail to the Entity List tree rows showing
 /// that record.
 pub fn apply_thumb_ready(app: &mut App, ui: &mut Ui<Msg>, key: &ThumbKey, image: &Image) {
@@ -563,9 +628,20 @@ fn member_matches(_row: &EntityRow, member: &EntityMember, query: &str) -> bool 
 
 /// Collects every entity of `map` from all schema entity layers, grouped into
 /// stacks on tiles where the layer allows several records.
-pub fn collect_entities(project: &Project, map: &MapDocument, schema: &Schema) -> Vec<EntityRow> {
+pub fn collect_entities(
+    project: &Project,
+    map_key: &Key,
+    map: &MapDocument,
+    schema: &Schema,
+) -> Vec<EntityRow> {
     let Some(map_schema) = &schema.map else {
         return Vec::new();
+    };
+    let warp_styles = crate::map_edit::warps::map_warp_styles(project, schema, map_key, map);
+    let warp_style_at = |layer: &EntityLayerDef, index: usize| {
+        (layer.role.as_deref() == Some("warp"))
+            .then(|| warp_styles.get(index).copied())
+            .flatten()
     };
     let mut out = Vec::new();
     for layer in &map_schema.entity_layers {
@@ -599,12 +675,14 @@ pub fn collect_entities(project: &Project, map: &MapDocument, schema: &Schema) -
                         description: describe_entity(project, schema, layer, record),
                         icon_table: icon_table_for(layer, record),
                         icon_key: entity_icon_key(project, layer, record),
+                        warp_style: warp_style_at(layer, *index),
                     });
                 }
                 let first_caption = members[0].caption.clone();
                 let first_description = members[0].description.clone();
                 let icon_table = members[0].icon_table.clone();
                 let icon_key = members[0].icon_key.clone();
+                let warp_style = members[0].warp_style;
                 let is_stack = entries.len() > 1;
                 let extra = entries.len().saturating_sub(1);
                 let more = stack_more_label(layer, extra);
@@ -636,6 +714,7 @@ pub fn collect_entities(project: &Project, map: &MapDocument, schema: &Schema) -
                     key,
                     icon_table,
                     icon_key,
+                    warp_style,
                 });
             }
         } else {
@@ -654,6 +733,7 @@ pub fn collect_entities(project: &Project, map: &MapDocument, schema: &Schema) -
                     key: format!("row:{}:{}", layer.key, index),
                     icon_table,
                     icon_key: entity_icon_key(project, layer, record),
+                    warp_style: warp_style_at(layer, index),
                 });
             }
         }
@@ -672,6 +752,7 @@ pub fn collect_entities(project: &Project, map: &MapDocument, schema: &Schema) -
                 key: format!("row:{}:{}", layer.key, index),
                 icon_table,
                 icon_key: entity_icon_key(project, layer, record),
+                warp_style: warp_style_at(layer, index),
             });
         }
     }

@@ -30,13 +30,15 @@ use eostudio_core::schema::{EntityLayerDef, Role, Schema};
 use eostudio_render::effects::ground_item_sprites;
 use eostudio_render::gpu::SceneViewport;
 use eostudio_render::map::{
-    EDITOR_MARKER_GFX, GROUP_VISIBLE_LIMIT, MapHooks, MapPreview, MapRenderOptions, MapSceneCache,
-    MapSpatialIndex, PreviewEntityKind, WalkabilityKind, WalkabilityOverlay, group_marker_sprite,
-    stack_badge_ref, tile_to_view, view_to_tile,
+    EDITOR_MARKER_GFX, GROUP_VISIBLE_LIMIT, MARKER_OPACITY_DEFAULT, MapHooks, MapPreview,
+    MapRenderOptions, MapSceneCache, MapSpatialIndex, OPACITY_MAX, OPACITY_MIN, PreviewEntityKind,
+    SPEC_OPACITY_DEFAULT, WARP_HOVER_FILL_ALPHA, WalkabilityKind, WalkabilityOverlay, WarpStyle,
+    effective_spec_opacity, group_marker_sprite, stack_badge_ref, tile_to_view, view_to_tile,
+    warp_fill_marker_ref, warp_outline_marker_ref,
 };
 use eostudio_render::{
-    BitmapRef, BitmapSource, Camera, Clock, Direction, IRect, NpcAction, Scene, Sprite,
-    npc_preview_sprites,
+    BitmapRef, BitmapSource, Blend, Camera, Clock, Direction, IRect, Line, NpcAction, Scene,
+    Sprite, npc_preview_sprites,
 };
 
 use crate::bitmap_source::{AppBitmapSource, HIGHLIGHT_MARKER};
@@ -93,6 +95,20 @@ pub struct MapViewState {
     /// Walkability overlay toggle (off by default).
     #[serde(default)]
     pub show_walkability: bool,
+    /// Tile-spec overlay opacity percentage (10..=100, default 35).
+    #[serde(default = "default_spec_opacity")]
+    pub spec_opacity: u8,
+    /// Warp/sign/spawn marker opacity percentage (10..=100, default 70).
+    #[serde(default = "default_marker_opacity")]
+    pub marker_opacity: u8,
+}
+
+fn default_spec_opacity() -> u8 {
+    SPEC_OPACITY_DEFAULT
+}
+
+fn default_marker_opacity() -> u8 {
+    MARKER_OPACITY_DEFAULT
 }
 
 impl Default for MapViewState {
@@ -109,6 +125,8 @@ impl Default for MapViewState {
             animate: true,
             show_minimap: true,
             show_walkability: false,
+            spec_opacity: SPEC_OPACITY_DEFAULT,
+            marker_opacity: MARKER_OPACITY_DEFAULT,
         }
     }
 }
@@ -219,6 +237,8 @@ struct SceneKey {
     shift_held: bool,
     last_painted_tile: Option<(i32, i32)>,
     show_walkability: bool,
+    spec_opacity: u8,
+    marker_opacity: u8,
 }
 
 #[derive(Debug)]
@@ -273,10 +293,18 @@ pub struct MapDocument {
     pub show_minimap: bool,
     /// Whether the walkability overlay is shown.
     pub show_walkability: bool,
+    /// Tile-spec overlay opacity percentage (10..=100).
+    pub spec_opacity: u8,
+    /// Warp/sign/spawn marker opacity percentage (10..=100).
+    pub marker_opacity: u8,
     /// Legend strip shown while the walkability overlay is on.
     pub walkability_legend: Option<Handle<Canvas<Msg>>>,
     /// Cached walkability overlay for `(walkability revision, map)`.
     walkability_cache: Option<(u64, Key, std::sync::Arc<WalkabilityOverlay>)>,
+    /// Cached per-warp marker styles for `(project revision, map key)`.
+    warp_style_cache: Option<(u64, Key, std::sync::Arc<Vec<WarpStyle>>)>,
+    /// Number of times the warp colour table was computed (tests).
+    pub warp_style_computes: u64,
     /// Cached Fill hover flood for the current map revision and layer.
     pub(crate) fill_preview_cache: Option<crate::map_edit::preview::FillPreviewCache>,
     /// Tile offsets of resize commands by undo sequence number, so undo/redo
@@ -589,6 +617,31 @@ impl MapDocument {
         self.hover_detail = None;
     }
 
+    /// Returns the cached warp marker styles for this map, recomputing them
+    /// only when the project revision or map key changed.
+    fn warp_styles_cached(
+        &mut self,
+        project: &Project,
+        schema: Option<&Schema>,
+        map: &CoreMapDocument,
+    ) -> std::sync::Arc<Vec<WarpStyle>> {
+        let revision = project.revision();
+        if let Some((cached_revision, cached_key, styles)) = &self.warp_style_cache
+            && *cached_revision == revision
+            && *cached_key == self.key
+        {
+            return styles.clone();
+        }
+        let styles = schema
+            .map(|schema| crate::map_edit::warps::map_warp_styles(project, schema, &self.key, map))
+            .unwrap_or_default();
+        let styles = std::sync::Arc::new(styles);
+        self.warp_style_cache = Some((revision, self.key.clone(), styles.clone()));
+        self.warp_style_computes = self.warp_style_computes.saturating_add(1);
+        self.last_build = None;
+        styles
+    }
+
     fn visibility_vectors(&self, schema: Option<&Schema>) -> (Vec<bool>, Vec<bool>) {
         let Some(map_schema) = schema.and_then(|schema| schema.map.as_ref()) else {
             return (Vec::new(), Vec::new());
@@ -655,6 +708,8 @@ impl MapDocument {
             shift_held: self.edit.shift_held,
             last_painted_tile: self.edit.last_painted_tile,
             show_walkability: self.show_walkability,
+            spec_opacity: self.spec_opacity,
+            marker_opacity: self.marker_opacity,
         }
     }
 
@@ -663,6 +718,7 @@ impl MapDocument {
         let mut show_specs = self.show_specs;
         let mut show_npcs = self.show_npcs;
         let mut show_items = self.show_items;
+        let mut specs_active = false;
         if let Some(map_schema) = schema.and_then(|schema| schema.map.as_ref()) {
             match &self.edit.active_layer {
                 layers::LayerId::Graphic(key) => {
@@ -684,6 +740,7 @@ impl MapDocument {
                                 == Some(eostudio_core::schema::GRID_LAYER_ROLE_SPEC)
                     }) {
                         show_specs = true;
+                        specs_active = true;
                     }
                 }
                 layers::LayerId::Entity(key) => match schema
@@ -710,6 +767,9 @@ impl MapDocument {
             preview: None,
             hidden_entity_layers: Vec::new(),
             walkability: None,
+            warp_styles: None,
+            spec_opacity: effective_spec_opacity(self.spec_opacity, specs_active),
+            marker_opacity: self.marker_opacity,
         }
     }
 
@@ -735,7 +795,10 @@ impl MapDocument {
         self.show_items = old.show_items;
         self.animate = old.animate;
         self.show_walkability = old.show_walkability;
+        self.spec_opacity = old.spec_opacity;
+        self.marker_opacity = old.marker_opacity;
         self.walkability_cache = None;
+        self.warp_style_cache = None;
         self.fill_preview_cache = None;
         self.resize_shifts = old.resize_shifts.clone();
         self.gesture = old.gesture.clone();
@@ -1663,11 +1726,13 @@ fn rebuild_scene(
         doc.scene_visibility = Some(visibility);
         doc.scene_cache.invalidate();
     }
+    let warp_styles = doc.warp_styles_cached(project, schema_for_preview, map);
     let key = doc.scene_key(schema_for_preview);
     if doc.last_build.as_ref() == Some(&key) {
         return false;
     }
     let mut options = doc.render_options(schema_for_preview);
+    options.warp_styles = Some(warp_styles.clone());
     let hidden_entity_layers: Vec<String> = project
         .map_schema()
         .and_then(|schema| schema.map.as_ref())
@@ -1766,6 +1831,16 @@ fn rebuild_scene(
         doc.zoom,
         &mut doc.scene_cache,
     );
+    if doc.editable {
+        append_warp_hover_overlay(
+            &mut scene,
+            doc,
+            map,
+            project,
+            schema_for_preview,
+            &warp_styles,
+        );
+    }
     if let Some(selection) = doc.edit.selection {
         map_edit::select::append_selection_overlay(
             &mut scene,
@@ -1887,6 +1962,307 @@ fn sync_controls(ui: &mut Ui<Msg>, doc: &MapDocument) {
     }
 }
 
+#[derive(Debug, Clone)]
+struct WarpHoverLink {
+    style: WarpStyle,
+    warp_tile: (i32, i32),
+    dest_tile: (i32, i32),
+}
+
+fn warp_hover_links(
+    project: &Project,
+    schema: &Schema,
+    map_key: &Key,
+    map: &CoreMapDocument,
+    styles: &[WarpStyle],
+    hover_tile: (i32, i32),
+) -> (Vec<WarpHoverLink>, Vec<WarpHoverLink>) {
+    let infos = crate::map_edit::warps::warp_records_with_styles(project, schema, map, styles);
+    let mut outgoing = Vec::new();
+    let mut incoming = Vec::new();
+    for info in infos {
+        let Some(warp_tile) = info.tile else {
+            continue;
+        };
+        if !info.style.valid || !info.valid_destination {
+            continue;
+        }
+        let Some(dest_map) = info.dest_map.as_ref() else {
+            continue;
+        };
+        if dest_map != map_key {
+            continue;
+        }
+        let link = WarpHoverLink {
+            style: info.style,
+            warp_tile,
+            dest_tile: info.dest_tile,
+        };
+        if warp_tile == hover_tile {
+            outgoing.push(link.clone());
+        }
+        if info.dest_tile == hover_tile {
+            incoming.push(link);
+        }
+    }
+    (outgoing, incoming)
+}
+
+fn warp_distance(from: (i32, i32), to: (i32, i32)) -> i32 {
+    let dx = f64::from(to.0 - from.0);
+    let dy = f64::from(to.1 - from.1);
+    (dx * dx + dy * dy).sqrt().round().max(1.0) as i32
+}
+
+fn warp_hover_distance(
+    project: &Project,
+    schema: &Schema,
+    map_key: &Key,
+    map: &CoreMapDocument,
+    doc: &MapDocument,
+    styles: &[WarpStyle],
+) -> Option<i32> {
+    let hover_tile = doc.hover_tile?;
+    let (outgoing, _) = warp_hover_links(project, schema, map_key, map, styles, hover_tile);
+    outgoing
+        .into_iter()
+        .find(|link| !tile_in_view(doc, link.dest_tile))
+        .map(|link| warp_distance(link.warp_tile, link.dest_tile))
+}
+
+fn view_bounds(doc: &MapDocument) -> (f64, f64, f64, f64) {
+    let zoom = f64::from(doc.zoom.max(1));
+    let width = f64::from(doc.viewport_size.0.max(1)) * 100.0 / zoom;
+    let height = f64::from(doc.viewport_size.1.max(1)) * 100.0 / zoom;
+    (
+        doc.camera.0,
+        doc.camera.1,
+        doc.camera.0 + width,
+        doc.camera.1 + height,
+    )
+}
+
+fn clip_segment_to_view(
+    a: (i32, i32),
+    b: (i32, i32),
+    bounds: (f64, f64, f64, f64),
+) -> Option<((i32, i32), (i32, i32))> {
+    let (min_x, min_y, max_x, max_y) = bounds;
+    let x0 = f64::from(a.0);
+    let y0 = f64::from(a.1);
+    let dx = f64::from(b.0 - a.0);
+    let dy = f64::from(b.1 - a.1);
+    let mut t0 = 0.0f64;
+    let mut t1 = 1.0f64;
+    let checks = [
+        (-dx, x0 - min_x),
+        (dx, max_x - x0),
+        (-dy, y0 - min_y),
+        (dy, max_y - y0),
+    ];
+    for (p, q) in checks {
+        if p == 0.0 {
+            if q < 0.0 {
+                return None;
+            }
+        } else {
+            let r = q / p;
+            if p < 0.0 {
+                if r > t1 {
+                    return None;
+                }
+                if r > t0 {
+                    t0 = r;
+                }
+            } else {
+                if r < t0 {
+                    return None;
+                }
+                if r < t1 {
+                    t1 = r;
+                }
+            }
+        }
+    }
+    let point = |t: f64| ((x0 + dx * t).round() as i32, (y0 + dy * t).round() as i32);
+    Some((point(t0), point(t1)))
+}
+
+fn tile_center_view(tile: (i32, i32)) -> (i32, i32) {
+    let origin = tile_to_view((0, 0), tile);
+    (origin.0 + 32, origin.1 + 16)
+}
+
+const WARP_HOVER_DARK: [u8; 3] = [24, 24, 34];
+
+#[allow(clippy::too_many_arguments)]
+fn push_parallel_segment(
+    scene: &mut Scene,
+    a: (f64, f64),
+    b: (f64, f64),
+    nx: f64,
+    ny: f64,
+    offset: f64,
+    color: [u8; 3],
+    bounds: (f64, f64, f64, f64),
+) {
+    let start = (
+        (a.0 + nx * offset).round() as i32,
+        (a.1 + ny * offset).round() as i32,
+    );
+    let end = (
+        (b.0 + nx * offset).round() as i32,
+        (b.1 + ny * offset).round() as i32,
+    );
+    if let Some((clipped_start, clipped_end)) = clip_segment_to_view(start, end, bounds) {
+        scene
+            .lines
+            .push(Line::new(clipped_start, clipped_end, color, 255));
+    }
+}
+
+/// A two-pixel warp-colour line with a one-pixel dark edge on each side.
+#[allow(clippy::too_many_arguments)]
+fn append_warp_line(
+    scene: &mut Scene,
+    start: (i32, i32),
+    end: (i32, i32),
+    color: [u8; 3],
+    bounds: (f64, f64, f64, f64),
+) {
+    let dx = f64::from(end.0 - start.0);
+    let dy = f64::from(end.1 - start.1);
+    let len = (dx * dx + dy * dy).sqrt();
+    if len < 0.5 {
+        return;
+    }
+    let nx = -dy / len;
+    let ny = dx / len;
+    let a = (f64::from(start.0), f64::from(start.1));
+    let b = (f64::from(end.0), f64::from(end.1));
+    for (offset, line_color) in [
+        (-2.0, WARP_HOVER_DARK),
+        (-1.0, color),
+        (0.0, color),
+        (1.0, WARP_HOVER_DARK),
+    ] {
+        push_parallel_segment(scene, a, b, nx, ny, offset, line_color, bounds);
+    }
+}
+
+fn append_tile_warp_highlight(scene: &mut Scene, tile: (i32, i32), style: WarpStyle) {
+    let origin = tile_to_view((0, 0), tile);
+    scene.sprites.push(Sprite {
+        src: warp_fill_marker_ref(style.color),
+        src_rect: None,
+        dst: origin,
+        flip_x: false,
+        blend: Blend::Alpha(WARP_HOVER_FILL_ALPHA),
+    });
+    scene.sprites.push(Sprite {
+        src: warp_outline_marker_ref(style.color),
+        src_rect: None,
+        dst: origin,
+        flip_x: false,
+        blend: Blend::Keyed,
+    });
+}
+
+/// Small arrow head at `tip` pointing from `from` towards `to`.
+#[allow(clippy::too_many_arguments)]
+fn append_warp_arrow(
+    scene: &mut Scene,
+    tip: (i32, i32),
+    from: (i32, i32),
+    to: (i32, i32),
+    color: [u8; 3],
+    zoom: u16,
+    bounds: (f64, f64, f64, f64),
+) {
+    let dx = f64::from(to.0 - from.0);
+    let dy = f64::from(to.1 - from.1);
+    let len = (dx * dx + dy * dy).sqrt();
+    if len < 1.0 {
+        return;
+    }
+    let ux = dx / len;
+    let uy = dy / len;
+    let zoom_factor = f64::from(zoom.max(1)) / 100.0;
+    let arrow_len = 11.0 / zoom_factor;
+    let half_width = 6.0 / zoom_factor;
+    let base = (
+        f64::from(tip.0) - ux * arrow_len,
+        f64::from(tip.1) - uy * arrow_len,
+    );
+    let left = (
+        (base.0 - uy * half_width).round() as i32,
+        (base.1 + ux * half_width).round() as i32,
+    );
+    let right = (
+        (base.0 + uy * half_width).round() as i32,
+        (base.1 - ux * half_width).round() as i32,
+    );
+    append_warp_line(scene, tip, left, color, bounds);
+    append_warp_line(scene, tip, right, color, bounds);
+}
+
+fn append_warp_hover_overlay(
+    scene: &mut Scene,
+    doc: &MapDocument,
+    map: &CoreMapDocument,
+    project: &Project,
+    schema: Option<&Schema>,
+    styles: &[WarpStyle],
+) {
+    let Some(schema) = schema else {
+        return;
+    };
+    let Some(hover_tile) = doc.hover_tile else {
+        return;
+    };
+    let (outgoing, incoming) = warp_hover_links(project, schema, &doc.key, map, styles, hover_tile);
+    if outgoing.is_empty() && incoming.is_empty() {
+        return;
+    }
+    let bounds = view_bounds(doc);
+    for link in &outgoing {
+        let inside = tile_in_view(doc, link.dest_tile);
+        if inside {
+            append_tile_warp_highlight(scene, link.dest_tile, link.style);
+        }
+        let start = tile_center_view(link.warp_tile);
+        let end = tile_center_view(link.dest_tile);
+        append_warp_line(scene, start, end, link.style.color_rgb(), bounds);
+        if inside {
+            append_warp_arrow(
+                scene,
+                end,
+                start,
+                end,
+                link.style.color_rgb(),
+                doc.zoom,
+                bounds,
+            );
+        } else if let Some((_, border)) = clip_segment_to_view(start, end, bounds) {
+            append_warp_arrow(
+                scene,
+                border,
+                start,
+                end,
+                link.style.color_rgb(),
+                doc.zoom,
+                bounds,
+            );
+        }
+    }
+    for link in &incoming {
+        append_tile_warp_highlight(scene, link.warp_tile, link.style);
+        let start = tile_center_view(link.warp_tile);
+        let end = tile_center_view(link.dest_tile);
+        append_warp_line(scene, start, end, link.style.color_rgb(), bounds);
+    }
+}
+
 fn update_status(
     ui: &mut Ui<Msg>,
     doc: &mut MapDocument,
@@ -1899,7 +2275,8 @@ fn update_status(
     };
     let layer_text = active_layer_status(project, map, doc);
     let tool_text = tool_status_text(doc);
-    let (context_full, context_variants) = context_status_variants(project, map, doc);
+    let warp_styles = doc.warp_styles_cached(project, project.map_schema(), map);
+    let (context_full, context_variants) = context_status_variants(project, map, doc, &warp_styles);
     let available = status_specials_text_width(ui, doc);
     let context = context_variants
         .iter()
@@ -2035,6 +2412,7 @@ fn context_status_variants(
     project: &Project,
     map: &CoreMapDocument,
     doc: &MapDocument,
+    warp_styles: &[WarpStyle],
 ) -> (String, Vec<String>) {
     let select = doc.edit.tool == tools::Tool::Select;
     let scope_note = if select {
@@ -2112,18 +2490,31 @@ fn context_status_variants(
     {
         return (reason.clone(), vec![reason]);
     }
+    let status_tile = doc.hover_tile.or(doc.selected_tile);
     let specials = match &doc.hover_detail {
-        Some(detail) if detail.tile == doc.hover_tile => detail.specials.clone(),
-        _ => match doc.hover_tile {
+        Some(detail) if doc.hover_tile.is_some() && detail.tile == doc.hover_tile => {
+            detail.specials.clone()
+        }
+        _ => match status_tile {
             Some(tile) => describe_tile(project, map, tile),
             None => String::new(),
         },
     };
-    let full = if specials == "—" {
+    let mut full = if specials == "—" {
         String::new()
     } else {
         specials
     };
+    if let Some(schema) = project.map_schema()
+        && let Some(distance) =
+            warp_hover_distance(project, schema, &doc.key, map, doc, warp_styles)
+    {
+        if full.is_empty() {
+            full = format!("{distance} tiles");
+        } else {
+            full.push_str(&format!(" \u{00b7} {distance} tiles"));
+        }
+    }
     (full.clone(), vec![full])
 }
 
@@ -2906,8 +3297,12 @@ pub(crate) fn build_map_view_inner(
         animate: view.animate,
         show_minimap: view.show_minimap,
         show_walkability: view.show_walkability,
+        spec_opacity: view.spec_opacity.clamp(OPACITY_MIN, OPACITY_MAX),
+        marker_opacity: view.marker_opacity.clamp(OPACITY_MIN, OPACITY_MAX),
         walkability_legend,
         walkability_cache: None,
+        warp_style_cache: None,
+        warp_style_computes: 0,
         fill_preview_cache: None,
         resize_shifts: HashMap::new(),
         gesture: ScrollZoom::new().scroll_zooms(true),
@@ -3000,6 +3395,8 @@ pub fn view_state(doc: &MapDocument) -> MapViewState {
         animate: doc.animate,
         show_minimap: doc.show_minimap,
         show_walkability: doc.show_walkability,
+        spec_opacity: doc.spec_opacity,
+        marker_opacity: doc.marker_opacity,
     }
 }
 
@@ -3024,6 +3421,8 @@ pub fn apply_view_state(
     doc.show_items = view.show_items;
     doc.animate = view.animate;
     doc.show_minimap = view.show_minimap;
+    doc.spec_opacity = view.spec_opacity.clamp(OPACITY_MIN, OPACITY_MAX);
+    doc.marker_opacity = view.marker_opacity.clamp(OPACITY_MIN, OPACITY_MAX);
     if doc.show_walkability != view.show_walkability {
         doc.show_walkability = view.show_walkability;
         doc.walkability_cache = None;
@@ -3676,8 +4075,26 @@ pub fn tile_in_view(doc: &MapDocument, tile: (i32, i32)) -> bool {
     sx + half_w > 0 && sx - half_w < width && sy + half_h > 0 && sy - half_h < height
 }
 
-/// Selects `tile` and pans the view to centre it only when it is off-screen,
-/// keeping the current zoom. Selecting an already-visible tile leaves the
+/// Number of tiles kept between a revealed tile and the view border before a
+/// click leaves the camera alone.
+pub const COMFORTABLE_TILE_MARGIN: i32 = 3;
+
+/// Whether `tile` sits comfortably inside the view: every tile within
+/// [`COMFORTABLE_TILE_MARGIN`] tiles of it is visible.
+pub fn tile_comfortably_in_view(doc: &MapDocument, tile: (i32, i32)) -> bool {
+    for dy in -COMFORTABLE_TILE_MARGIN..=COMFORTABLE_TILE_MARGIN {
+        for dx in -COMFORTABLE_TILE_MARGIN..=COMFORTABLE_TILE_MARGIN {
+            if !tile_in_view(doc, (tile.0 + dx, tile.1 + dy)) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Selects `tile` and pans the view to centre it only when it is not
+/// comfortably inside the view (at least three tiles from every border),
+/// keeping the current zoom. Selecting a comfortably visible tile leaves the
 /// camera untouched and highlights the tile in place.
 pub fn reveal_tile(
     ui: &mut Ui<Msg>,
@@ -3687,8 +4104,10 @@ pub fn reveal_tile(
     source: &AppBitmapSource,
     tile: (i32, i32),
 ) {
-    if tile_in_view(doc, tile) {
+    if tile_comfortably_in_view(doc, tile) {
         doc.selected_tile = Some(tile);
+        doc.last_pointer = None;
+        doc.hover_tile = None;
         set_highlight(ui, doc, Some(tile));
         rebuild_scene(ui, doc, map, project, source);
         update_hover(ui, doc, map, project, source);
@@ -3711,6 +4130,7 @@ pub fn center_on(
         doc.center = tile;
         doc.selected_tile = Some(tile);
         doc.last_pointer = None;
+        doc.hover_tile = None;
         set_highlight(ui, doc, Some(tile));
     }
     rebuild_scene(ui, doc, map, project, source);
@@ -3733,6 +4153,7 @@ pub(crate) fn picker_center_on(
         doc.center = tile;
         doc.selected_tile = Some(tile);
         doc.last_pointer = None;
+        doc.hover_tile = None;
     }
     doc.highlight = highlight;
     rebuild_scene(ui, doc, map, project, source);

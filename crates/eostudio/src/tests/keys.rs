@@ -39,6 +39,7 @@ fn focused_name(h: &mut Harness<App>) -> String {
     probe!(TabControl<Msg>, "TabControl");
     probe!(PageControl<Msg>, "PageControl");
     probe!(LinkLabel<Msg>, "LinkLabel");
+    probe!(bevel::TrackBar<Msg>, "TrackBar");
     probe!(bevel::Viewport<Msg, eostudio_render::gpu::SceneViewport>, "Viewport");
     probe!(Canvas<Msg>, "Canvas");
     probe!(PropertyGrid<Msg>, "PropertyGrid");
@@ -614,6 +615,12 @@ fn focus_cues_show_on_ref_fields_viewports_and_graphics_grid() {
     save_app_screenshot(&mut h, "ux-keys-map-layer-focus.png");
     h.press_key(InputKey::Tab, Modifiers::NONE);
     let _ = h.render();
+    assert_eq!(focused_name(&mut h), "Specs opacity");
+    h.press_key(InputKey::Tab, Modifiers::NONE);
+    let _ = h.render();
+    assert_eq!(focused_name(&mut h), "Markers opacity");
+    h.press_key(InputKey::Tab, Modifiers::NONE);
+    let _ = h.render();
     assert_eq!(focused_name(&mut h), "Map view");
     m47_v1_close_all_docs(&mut h);
 
@@ -839,7 +846,14 @@ fn map_layer_list_keyboard_moves_active_layer_and_toggles_visibility() {
         "Space shows the active layer again"
     );
 
-    // Tab leaves the canvas instead of trapping focus.
+    // Tab visits the opacity sliders and then leaves the canvas instead of
+    // trapping focus.
+    h.press_key(InputKey::Tab, Modifiers::NONE);
+    settle(&mut h);
+    assert_eq!(focused_name(&mut h), "Specs opacity");
+    h.press_key(InputKey::Tab, Modifiers::NONE);
+    settle(&mut h);
+    assert_eq!(focused_name(&mut h), "Markers opacity");
     h.press_key(InputKey::Tab, Modifiers::NONE);
     settle(&mut h);
     assert_eq!(focused_name(&mut h), "Map view");
