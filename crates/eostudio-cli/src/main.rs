@@ -2105,7 +2105,17 @@ fn validate_project(project_dir: &Path, json: bool) -> Result<()> {
     let project = Project::load(&NativeFs, &root)
         .with_context(|| format!("loading project {}", project_dir.display()))?;
     let refs = RefIndex::build(&project);
-    let problems = validate::validate(&project, &refs);
+    let mut problems = validate::validate(&project, &refs);
+    problems.extend(validate::validate_client_drawing_pictures(
+        &project,
+        |file, id| {
+            project
+                .gfx_load_image(&NativeFs, &root, file, id)
+                .ok()
+                .map(|image| (image.width, image.height))
+        },
+    ));
+    validate::sort_problems(&mut problems);
 
     if json {
         println!(

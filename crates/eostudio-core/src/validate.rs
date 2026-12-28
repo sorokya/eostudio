@@ -96,6 +96,12 @@ pub const MISSING_GRAPHICS_LIBRARY: &str = "missing-graphics-library";
 pub const COORD_OFF_MAP: &str = "coord-off-map";
 /// The stable code for a map entity whose schema `requires` grid flag is missing.
 pub const ENTITY_REQUIRES: &str = "entity-requires";
+/// The stable code for a client drawing value outside -512..512.
+pub const CLIENT_DRAWING_RANGE: &str = "client-drawing-range";
+/// The stable code for an enabled effect layer without a bitmap.
+pub const CLIENT_DRAWING_LAYER: &str = "client-drawing-layer";
+/// The stable code for an effect frame count the sheet picture cannot provide.
+pub const CLIENT_DRAWING_FRAMES: &str = "client-drawing-frames";
 
 /// Every stable validation code, for documentation and consistency tests.
 pub const CODE_NAMES: &[&str] = &[
@@ -124,6 +130,9 @@ pub const CODE_NAMES: &[&str] = &[
     MISSING_GRAPHICS_LIBRARY,
     COORD_OFF_MAP,
     ENTITY_REQUIRES,
+    CLIENT_DRAWING_RANGE,
+    CLIENT_DRAWING_LAYER,
+    CLIENT_DRAWING_FRAMES,
     HELP_UNKNOWN_TAG,
     HELP_BROKEN_LINK,
     HELP_ENCODING,
@@ -335,6 +344,7 @@ pub fn validate(project: &Project, _refs: &RefIndex) -> Vec<Problem> {
     validate_string_tables(project, &mut problems);
     validate_formulas(project, &mut problems);
     validate_quests(project, &mut problems);
+    validate_client_drawing(project, &mut problems, &mut missing_libraries);
     push_missing_library_warnings(project, &missing_libraries, &mut problems);
 
     sort_problems(&mut problems);
@@ -593,6 +603,200 @@ fn validate_formulas(project: &Project, problems: &mut Vec<Problem>) {
 
 /// Runs the quest language analysis for every quest source and reports each
 /// diagnostic at `quests/<key>.<extension>:<line>`, plus missing symbolic references.
+/// Checks the editable client drawing values: position range and effect
+/// layers that are enabled when the project's `gfx024` has no such picture.
+fn validate_client_drawing(
+    project: &Project,
+    problems: &mut Vec<Problem>,
+    missing_libraries: &mut BTreeSet<String>,
+) {
+    let tables = &project.client_tables;
+    for entry in tables.walk_entries() {
+        let place = entry_label(&entry);
+        for field in &entry.fields {
+            if !crate::client_tables::ClientTables::position_field_key(&field.key) {
+                continue;
+            }
+            let Some(value) = field.value.as_i64() else {
+                continue;
+            };
+            if !(-512..=512).contains(&value) {
+                push(
+                    problems,
+                    Severity::Error,
+                    CLIENT_DRAWING_RANGE,
+                    Location::File {
+                        path: crate::client_tables::CLIENT_TABLES_FILE.to_owned(),
+                    },
+                    format!(
+                        "{place}: {} is {value}, outside -512..512 pixels",
+                        field_label_name(&field.key)
+                    ),
+                );
+            }
+        }
+    }
+    let gfx_exists = project.graphics.files.contains_key("gfx024");
+    let mut any_layer = false;
+    for effect in &tables.effects {
+        let layers = [
+            (effect.behind, "Behind", 0u32),
+            (effect.blend, "Blended", 1),
+            (effect.front, "Front", 2),
+        ];
+        if !layers.iter().any(|(on, ..)| *on) {
+            continue;
+        }
+        any_layer = true;
+        if !gfx_exists {
+            continue;
+        }
+        let graphic = i64::from(effect.id);
+        let Some(ids) = crate::gfx_ids::spell_effect_layers(graphic) else {
+            continue;
+        };
+        for (enabled, label, offset) in layers {
+            if !enabled {
+                continue;
+            }
+            let resource = ids[offset as usize];
+            let exists = project
+                .graphics
+                .files
+                .get("gfx024")
+                .is_some_and(|gfx| gfx.bitmaps.contains_key(&resource));
+            if !exists {
+                push(
+                    problems,
+                    Severity::Error,
+                    CLIENT_DRAWING_LAYER,
+                    Location::File {
+                        path: crate::client_tables::CLIENT_TABLES_FILE.to_owned(),
+                    },
+                    format!(
+                        "Spell effect {}: {label} layer is on but gfx024 has no picture {resource}",
+                        effect.id
+                    ),
+                );
+            }
+        }
+    }
+    if !gfx_exists && any_layer {
+        missing_libraries.insert("gfx024".to_owned());
+    }
+}
+
+fn field_label_name(key: &str) -> String {
+    match key {
+        "x" => "X".to_owned(),
+        "y" => "Y".to_owned(),
+        "attack_x" => "Attack X".to_owned(),
+        "attack_y" => "Attack Y".to_owned(),
+        "name_height" => "Name Height".to_owned(),
+        other => other.replace('_', " "),
+    }
+}
+
+fn entry_label(entry: &crate::client_tables::WalkEntry) -> String {
+    use crate::client_tables::ClientGroup;
+    match entry.group {
+        ClientGroup::Npc => format!("NPC graphic {}", entry.key),
+        ClientGroup::Effect => format!("Spell effect {}", entry.key),
+        ClientGroup::Weapon => format!("Weapon graphic {}", entry.key),
+        ClientGroup::Hat => format!("Hat graphic {}", entry.key),
+        ClientGroup::Shield => format!("Shield graphic {}", entry.key),
+        ClientGroup::Skin => format!("Skin {}", entry.key),
+        ClientGroup::Pose | ClientGroup::Screen => {
+            format!("Character pose {}", entry.key.replace('.', " "))
+        }
+        ClientGroup::Place => {
+            format!("Place {}", entry.key.replace('_', " "))
+        }
+        ClientGroup::Constant => {
+            format!("Constant {}", entry.key.replace('_', " "))
+        }
+        ClientGroup::Gold => format!("Gold pile {}", entry.key),
+    }
+}
+
+/// Checks effect frames against the actual picture dimensions. The caller
+/// supplies `size_of(file, resource)` (for example the app's bitmap source);
+/// resources with no size are skipped because the missing-layer / missing
+/// library checks cover them.
+pub fn validate_client_drawing_pictures(
+    project: &Project,
+    size_of: impl Fn(&str, u32) -> Option<(u32, u32)>,
+) -> Vec<Problem> {
+    let mut problems = Vec::new();
+    let tables = &project.client_tables;
+    let split = tables.constant(crate::client_tables::ClientConstant::EffectFrameSplitWidth);
+    let split = u32::try_from(split.max(0)).unwrap_or(0);
+    for effect in &tables.effects {
+        if effect.frames == 0 {
+            push(
+                &mut problems,
+                Severity::Error,
+                CLIENT_DRAWING_FRAMES,
+                Location::File {
+                    path: crate::client_tables::CLIENT_TABLES_FILE.to_owned(),
+                },
+                format!("Spell effect {}: frames must be at least 1", effect.id),
+            );
+            continue;
+        }
+        let layers = [
+            (effect.behind, "Behind", 0usize),
+            (effect.blend, "Blended", 1),
+            (effect.front, "Front", 2),
+        ];
+        let Some(ids) = crate::gfx_ids::spell_effect_layers(i64::from(effect.id)) else {
+            continue;
+        };
+        for (enabled, label, offset) in layers {
+            if !enabled {
+                continue;
+            }
+            let resource = ids[offset];
+            let Some((width, _height)) = size_of("gfx024", resource) else {
+                continue;
+            };
+            let reason = if effect.frames > 1 && width <= split {
+                Some(format!(
+                    "a {width} px sheet is not wider than {split} px and has only one frame"
+                ))
+            } else if width > split && width % effect.frames != 0 {
+                Some(format!(
+                    "a {width} px sheet does not divide evenly into {} frames",
+                    effect.frames
+                ))
+            } else if width > split && width / effect.frames == 0 {
+                Some(format!(
+                    "a {width} px sheet has no room for {} frames",
+                    effect.frames
+                ))
+            } else {
+                None
+            };
+            if let Some(reason) = reason {
+                push(
+                    &mut problems,
+                    Severity::Error,
+                    CLIENT_DRAWING_FRAMES,
+                    Location::File {
+                        path: crate::client_tables::CLIENT_TABLES_FILE.to_owned(),
+                    },
+                    format!(
+                        "Spell effect {}: {label} layer picture {resource} does not have {} frames: {reason}",
+                        effect.id, effect.frames
+                    ),
+                );
+            }
+        }
+    }
+    sort_problems(&mut problems);
+    problems
+}
+
 fn validate_quests(project: &Project, problems: &mut Vec<Problem>) {
     let mut keys: Vec<&Key> = project.quests.keys().collect();
     keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
@@ -648,7 +852,7 @@ fn validate_quest(project: &Project, key: &Key, problems: &mut Vec<Problem>) {
     }
 }
 
-fn sort_problems(problems: &mut [Problem]) {
+pub fn sort_problems(problems: &mut [Problem]) {
     problems.sort_by(|left, right| {
         left.location
             .cmp(&right.location)

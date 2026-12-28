@@ -968,12 +968,13 @@ impl App {
         let token = self.problem_state.generation;
         let project_arc = Arc::clone(&open.project);
         let refs_arc = Arc::clone(&open.refs);
+        let source = self.bitmaps.clone();
         if self.problem_state.last_full_ms > SLOW_FULL_VALIDATION_MS {
             let project = open.project.clone();
             let refs = open.refs.clone();
             ui.spawn(async move {
                 let start = Instant::now();
-                let problems = validate::validate(&project, &refs);
+                let problems = crate::app::validate_with_source(&project, &refs, source.as_ref());
                 let elapsed = start.elapsed().as_millis();
                 let validate_ms = elapsed.min(u128::from(u64::MAX)) as u64;
                 let linkable_numbers = eostudio_core::link::linkable_count(&project);
@@ -988,7 +989,7 @@ impl App {
             return;
         }
         let start = Instant::now();
-        let problems = validate::validate(&project_arc, &refs_arc);
+        let problems = crate::app::validate_with_source(&project_arc, &refs_arc, source.as_ref());
         let elapsed = start.elapsed();
         let validate_ms = elapsed.as_millis().min(u128::from(u64::MAX)) as u64;
         self.problem_state.last_full_ms = validate_ms;

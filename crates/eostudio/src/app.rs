@@ -106,6 +106,30 @@ fn quest_env_handles(documents: &[Document]) -> Vec<Arc<crate::quest_doc::QuestE
         .collect()
 }
 
+/// Full validation including the client-drawing picture checks that need
+/// bitmap dimensions from the app's bitmap source.
+pub(crate) fn validate_with_source(
+    project: &Project,
+    refs: &RefIndex,
+    source: Option<&AppBitmapSource>,
+) -> Vec<validate::Problem> {
+    let mut problems = validate::validate(project, refs);
+    if let Some(source) = source {
+        problems.extend(validate::validate_client_drawing_pictures(
+            project,
+            |file, id| {
+                let gfx = file.strip_prefix("gfx")?.parse::<u16>().ok()?;
+                eostudio_render::BitmapSource::size(
+                    source,
+                    eostudio_render::BitmapRef::new(gfx, id),
+                )
+            },
+        ));
+        validate::sort_problems(&mut problems);
+    }
+    problems
+}
+
 fn edit_project_fields<R>(
     open: &mut Option<OpenProject>,
     tree: &ProjectTreeState,
@@ -3312,7 +3336,12 @@ impl App {
                 Ok(project) => {
                     let refs = RefIndex::build(&project);
                     let validate_start = std::time::Instant::now();
-                    let problems = validate::validate(&project, &refs);
+                    let check_source = AppBitmapSource::with_content_tracker(
+                        Arc::new(NativeFs),
+                        root.clone(),
+                        project.seen_content_tracker(),
+                    );
+                    let problems = validate_with_source(&project, &refs, Some(&check_source));
                     let validate_ms = validate_start
                         .elapsed()
                         .as_millis()
