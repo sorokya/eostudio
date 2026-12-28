@@ -2009,6 +2009,106 @@ fn project_root(h: &Harness<App>) -> PathBuf {
 }
 
 #[test]
+fn r5_edits_during_save_keep_document_and_title_markers_in_step() {
+    use crate::dialogs::messages::WorkMsg;
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r5-markers-during-save") else {
+        eprintln!(
+            "skipping r5_edits_during_save_keep_document_and_title_markers: test data missing"
+        );
+        return;
+    };
+    let key = npc_with_drops(&project).expect("an NPC with drops");
+    let doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let edit = |h: &mut Harness<App>, value: &str| {
+        h.send(Msg::Editor(EditorMsg::Str {
+            doc: doc.clone(),
+            path: FieldPath::new("name"),
+            value: value.to_owned(),
+            coalesce: false,
+        }));
+        let _ = h.render();
+    };
+    edit(&mut h, "Saved First");
+    let hold = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    h.send(Msg::Work(WorkMsg::SetAsyncSaveForTest {
+        enabled: true,
+        hold: Some(hold.clone()),
+    }));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    edit(&mut h, "Edited During Save");
+    hold.store(false, std::sync::atomic::Ordering::SeqCst);
+    let status_handle = h.app().status;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let message = h.ui()[status_handle]
+            .text(crate::shell::status::MESSAGE)
+            .map(str::to_owned);
+        if message.as_deref() == Some("Project saved") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "background save timed out");
+        let _ = h.wait_for_message(Duration::from_millis(20));
+        let _ = h.render();
+    }
+    let panel = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .map(|document| document.panel)
+        .expect("npc panel");
+    assert!(
+        h.app().open.as_ref().unwrap().project.is_dirty(),
+        "project stays dirty after an edit during the save"
+    );
+    assert!(h.app().has_unsaved_changes(), "the app has unsaved changes");
+    assert!(
+        h.ui()[panel].is_dirty(),
+        "the document tab keeps its dirty marker"
+    );
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .is_some_and(|document| document.dirty),
+        "the document stays dirty until the second save"
+    );
+    // Saving again clears the markers and writes the second edit.
+    h.send(Msg::Work(WorkMsg::SetAsyncSaveForTest {
+        enabled: false,
+        hold: None,
+    }));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    assert!(
+        !h.app().open.as_ref().unwrap().project.is_dirty(),
+        "project is clean after saving again"
+    );
+    assert!(!h.app().has_unsaved_changes(), "no unsaved changes remain");
+    assert!(
+        !h.ui()[panel].is_dirty(),
+        "the document tab dirty marker clears"
+    );
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .is_some_and(|document| !document.dirty),
+        "the document is clean after saving again"
+    );
+}
+
+#[test]
 fn r5_saving_shows_saving_and_exit_waits_for_background_flush() {
     use crate::dialogs::messages::WorkMsg;
     use std::sync::atomic::{AtomicBool, Ordering};
