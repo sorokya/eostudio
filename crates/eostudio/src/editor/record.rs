@@ -8822,14 +8822,25 @@ pub(crate) fn refresh_after_field_change(
         refresh_fields(ui, editor, project, thumbs);
         return;
     }
-    let item_type_changed = schema.is_some_and(|schema| {
-        changed.iter().any(|path| {
+    // Value-dependent tooltips, range labels and out-of-range warnings are
+    // computed for the whole editor from the record, so refresh that lightweight
+    // presentation step even when no schema condition changed.
+    refresh_dynamic_presentation(ui, editor, project);
+    let record = project
+        .tables
+        .get(&editor.target.table)
+        .and_then(|records| records.get(&editor.target.key));
+    let doll_source_changed = editor.gfx_fields.values().any(|gfx| gfx.doll)
+        && changed.iter().any(|path| {
             schema
-                .field(path.as_str())
+                .and_then(|schema| schema.field(path.as_str()))
                 .is_some_and(|field| field.role(&Role::ItemType))
-        })
-    }) && editor.gfx_fields.values().any(|gfx| gfx.doll);
-    let gfx_changed = item_type_changed
+                || record.is_some_and(|record| {
+                    project.item_doll_field(record) == Some(path.as_str())
+                        || project.item_gender_field(record) == Some(path.as_str())
+                })
+        });
+    let gfx_changed = doll_source_changed
         || changed
             .iter()
             .any(|path| editor.gfx_fields.contains_key(path));

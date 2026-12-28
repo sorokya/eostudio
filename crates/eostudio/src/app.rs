@@ -895,10 +895,16 @@ fn refresh_target_referencing_editors(
         if skip.is_some_and(|skip| *skip == source_doc) {
             continue;
         }
+        let path = match &site.source {
+            Source::Attached { table, index, .. } => {
+                FieldPath::new(format!("{table}[{index}].{}", site.path.as_str()))
+            }
+            _ => site.path.clone(),
+        };
         if let Some(document) = documents.iter_mut().find(|d| d.key == source_doc)
             && let Some(editor) = document.editor.as_mut()
         {
-            record_editor::refresh_referenced_path(ui, editor, project, service, &site.path);
+            record_editor::refresh_referenced_path(ui, editor, project, service, &path);
         }
     }
 }
@@ -1083,6 +1089,8 @@ impl App {
                 );
             }
         }
+        self.refresh_search_after_revision(ui);
+        self.find_project_revision_changed(ui);
     }
 
     /// Applies a quest metadata title change without rebuilding every open
