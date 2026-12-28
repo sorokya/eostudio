@@ -893,6 +893,26 @@ pub enum PaintMsg {
         doc: DocKey,
         checked: bool,
     },
+    /// Show or hide the reference body behind worn graphics.
+    BodyShow {
+        doc: DocKey,
+        checked: bool,
+    },
+    /// Reference body opacity in percent (10..=100).
+    BodyStrength {
+        doc: DocKey,
+        value: i32,
+    },
+    /// Reference body skin row.
+    BodySkin {
+        doc: DocKey,
+        row: Option<usize>,
+    },
+    /// Reference body gender ('Female' = 0, 'Male' = 1).
+    BodyGender {
+        doc: DocKey,
+        row: Option<usize>,
+    },
     HexChanged {
         doc: DocKey,
         text: String,

@@ -22,8 +22,9 @@ pub mod types;
 pub mod testing;
 
 pub use actors::{
-    ActorPreview, Appearance, CharacterAction, Direction, DollGraphic, EquipSlot, Equipment,
-    Gender, NPC_PREVIEW_TRANSLUCENT_ALPHA, NpcAction, NpcGraphicInfo, character_frame_for,
+    ActorPreview, Appearance, CharacterAction, CharacterLayer, Direction, DollGraphic, EquipSlot,
+    Equipment, Gender, NPC_PREVIEW_TRANSLUCENT_ALPHA, NpcAction, NpcGraphicInfo,
+    PLAYER_FRAME_HEIGHT, PLAYER_FRAME_WIDTH, character_frame_for, character_layer_plan,
     character_scene, character_sprites, character_sprites_with_blend, doll_from_item,
     npc_frame_for, npc_graphic_info, npc_preview_alpha, npc_preview_sprites, npc_scene,
     npc_sprites, npc_sprites_with_size,

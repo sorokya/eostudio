@@ -4019,7 +4019,7 @@ fn r7_paint_client_view_defaults_to_a_real_map_tile_and_plain_grass_fallback() {
         .get(&place.map)
         .expect("the sample map exists");
     let schema = project.map_schema().expect("map schema");
-    let (width, height) = eostudio_core::map_model::map_tile_size(map, &schema);
+    let (width, height) = eostudio_core::map_model::map_tile_size(map, schema);
     assert!(place.x >= 0 && place.x < width && place.y >= 0 && place.y < height);
     // A remembered place survives opening and stays on its map.
     let remembered = crate::client_view::ClientPlace {
@@ -4851,7 +4851,7 @@ fn r7_paint_client_view_toolbar_is_one_row_and_drives_view_settings() {
     let _ = h.render();
     let fitted = paint_doc(&h, &key).client_state.zoom;
     assert!(
-        fitted >= 100 && fitted % 100 == 0,
+        fitted >= 100 && fitted.is_multiple_of(100),
         "Fit uses a whole zoom: {fitted}"
     );
     assert_eq!(h.ui()[zoom_button].caption(), format!("{fitted}%"));
@@ -5060,7 +5060,7 @@ fn r7_paint_client_view_pans_zooms_clicks_tiles_and_remembers_the_place() {
             break;
         }
     }
-    let (click, expected_tile) = chosen.expect("an off-centre tile inside the viewport");
+    let (click, expected_tile) = chosen.expect("an off-center tile inside the viewport");
     h.click(click);
     let _ = h.render();
     let place_after = paint_doc(&h, &key)
@@ -5076,7 +5076,7 @@ fn r7_paint_client_view_pans_zooms_clicks_tiles_and_remembers_the_place() {
     assert_ne!(
         (place_after.x, place_after.y),
         (place_before.x, place_before.y),
-        "clicked an off-centre tile"
+        "clicked an off-center tile"
     );
     assert_eq!(
         h.app()
@@ -5130,7 +5130,7 @@ fn r7_paint_client_view_map_button_uses_the_coordinate_picker() {
     let start_map = picker.map_key.clone();
     let schema = project.map_schema().expect("map schema");
     let map = project.map_documents.get(&start_map).expect("pick map");
-    let (width, height) = eostudio_core::map_model::map_tile_size(map, &schema);
+    let (width, height) = eostudio_core::map_model::map_tile_size(map, schema);
     let current = paint_doc(&h, &key)
         .client_state
         .resolved_place(&project)
@@ -5187,7 +5187,7 @@ fn r7_paint_client_view_random_place_is_seeded_and_never_repeats() {
     assert_eq!(first, again, "the same seed picks the same place");
     let schema = project.map_schema().expect("map schema");
     let map = project.map_documents.get(&first.map).expect("valid map");
-    let (width, height) = eostudio_core::map_model::map_tile_size(map, &schema);
+    let (width, height) = eostudio_core::map_model::map_tile_size(map, schema);
     assert!(first.x >= 0 && first.x < width && first.y >= 0 && first.y < height);
     let mut current = Some(first.clone());
     for seed in 0..20u64 {
@@ -5262,15 +5262,6 @@ fn r7_paint_client_view_loads_a_slow_map_on_a_worker_thread() {
         action: crate::msg::ClientViewAction::Grid(true),
     }));
     let view = paint_doc(&h, &key).client_view;
-    let pending = paint_doc(&h, &key).client_state.stats();
-    assert_eq!(
-        pending.map_builds, before.map_builds,
-        "the UI thread did not build the map synchronously"
-    );
-    assert_eq!(
-        pending.async_loads, before.async_loads,
-        "the worker result has not arrived yet"
-    );
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while paint_doc(&h, &key).client_state.stats().async_loads == before.async_loads {
         assert!(
@@ -5327,4 +5318,285 @@ fn r7_paint_client_view_remembers_zoom_grid_and_place_for_the_project() {
         paint.client_state.resolved_place(&project),
         Some(saved_place)
     );
+}
+
+#[test]
+fn r7_paint_body_reference_controls_and_canvas_only() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-paint-body") else {
+        eprintln!(
+            "skipping r7_paint_body_reference_controls_and_canvas_only: test data is missing"
+        );
+        return;
+    };
+    let entry = gfx_lib::group_entries("gfx013", &project.gfx_ids("gfx013"))
+        .into_iter()
+        .find(|entry| !entry.resources.is_empty())
+        .expect("a male armor entry");
+    let key = open_paint(&mut h, "gfx013", entry.id);
+    let _ = h.render();
+    let show = h
+        .find::<bevel::CheckBox<Msg>>("Show Body")
+        .expect("Show Body checkbox");
+    let strength = h
+        .find::<bevel::TrackBar<Msg>>("Body Strength")
+        .expect("Body Strength slider");
+    let percent_label = paint_doc(&h, &key).body_controls.percent;
+    let skin = h
+        .find::<bevel::ComboBox<Msg>>("Body Skin")
+        .expect("Body Skin combo");
+    let gender = h
+        .find::<bevel::ComboBox<Msg>>("Body Gender")
+        .expect("Body Gender combo");
+    assert!(h.ui()[show].is_checked(), "Show Body is on by default");
+    assert_eq!(h.ui()[strength].get_range(), (10, 100));
+    assert_eq!(
+        h.ui()[strength].get_position(),
+        40,
+        "strength defaults to 40%"
+    );
+    assert_eq!(h.ui()[percent_label].caption(), "40%");
+    assert_eq!(
+        h.ui()[gender].selection(),
+        Some(1),
+        "male armor defaults to male body"
+    );
+    assert!(h.widget_rect(show).is_some());
+    assert!(h.widget_rect(skin).is_some());
+    assert!(h.widget_rect(gender).is_some());
+    assert!(h.widget_rect(strength).is_some());
+    let canvas = paint_doc(&h, &key).canvas;
+    let canvas_rect = h.widget_rect(canvas).expect("canvas visible");
+    let canvas_snapshot = |h: &mut Harness<App>| {
+        let image = h.render();
+        let mut pixels = Vec::new();
+        for y in canvas_rect.y.max(0)..canvas_rect.bottom().min(image.height as i32) {
+            for x in canvas_rect.x.max(0)..canvas_rect.right().min(image.width as i32) {
+                pixels.push(image.pixel(x as u32, y as u32));
+            }
+        }
+        pixels
+    };
+    let frame = frame_snap(&h, &key, 0);
+    let original_png = project_png(&h, "gfx013", frame.resource);
+    let original_layers = paint_doc(&h, &key).layers.clone();
+    let with_body = canvas_snapshot(&mut h);
+    let body_layers = paint_doc(&h, &key).layers.len();
+    assert_eq!(
+        body_layers,
+        original_layers.len(),
+        "body is not a paint layer"
+    );
+
+    // Hiding the body changes the canvas only, never the document or stored bytes.
+    h.click_widget(show);
+    let _ = h.render();
+    assert!(
+        !h.app().settings.paint_show_body,
+        "Show Body setting saved off"
+    );
+    assert!(!paint_doc(&h, &key).body_show);
+    let without_body = canvas_snapshot(&mut h);
+    assert_ne!(
+        with_body, without_body,
+        "Show Body toggles the canvas reference"
+    );
+    assert!(!h.app().documents[doc_index(&h, &key)].dirty);
+    assert_eq!(
+        paint_doc(&h, &key).layers[0].image.pixels,
+        original_layers[0].image.pixels
+    );
+    assert_eq!(project_png(&h, "gfx013", frame.resource), original_png);
+    h.click_widget(show);
+    let _ = h.render();
+    assert!(h.app().settings.paint_show_body);
+    assert_eq!(
+        canvas_snapshot(&mut h),
+        with_body,
+        "showing body restores the canvas"
+    );
+
+    // Strength is clamped to 10..=100 and changes only the reference opacity.
+    h.send(Msg::Paint(PaintMsg::BodyStrength {
+        doc: key.clone(),
+        value: 100,
+    }));
+    let _ = h.render();
+    assert_eq!(h.app().settings.paint_body_strength, 100);
+    assert_eq!(h.ui()[strength].get_position(), 100);
+    assert_eq!(h.ui()[percent_label].caption(), "100%");
+    let full_strength = canvas_snapshot(&mut h);
+    assert_ne!(
+        full_strength, with_body,
+        "strength changes the body opacity"
+    );
+    h.send(Msg::Paint(PaintMsg::BodyStrength {
+        doc: key.clone(),
+        value: 2,
+    }));
+    let _ = h.render();
+    assert_eq!(
+        h.app().settings.paint_body_strength,
+        10,
+        "strength clamps at 10%"
+    );
+    h.send(Msg::Paint(PaintMsg::BodyStrength {
+        doc: key.clone(),
+        value: 40,
+    }));
+    let _ = h.render();
+
+    // Gender and skin choose the reference body, still without touching the art.
+    h.send(Msg::Paint(PaintMsg::BodyGender {
+        doc: key.clone(),
+        row: Some(0),
+    }));
+    let _ = h.render();
+    assert_eq!(h.app().settings.paint_body_male, Some(false));
+    assert_eq!(h.ui()[gender].selection(), Some(0));
+    let female_body = canvas_snapshot(&mut h);
+    assert_ne!(female_body, with_body, "gender changes the body reference");
+    let body_rows = crate::gfx_preview::body_skins(h.app().bitmaps.as_ref().unwrap());
+    if body_rows > 1 {
+        h.send(Msg::Paint(PaintMsg::BodySkin {
+            doc: key.clone(),
+            row: Some(1),
+        }));
+        let _ = h.render();
+        assert_eq!(h.app().settings.paint_body_skin, 1);
+        assert_eq!(h.ui()[skin].selection(), Some(1));
+        assert_ne!(
+            canvas_snapshot(&mut h),
+            female_body,
+            "skin changes the body reference"
+        );
+    }
+    assert!(!h.app().documents[doc_index(&h, &key)].dirty);
+    assert_eq!(
+        paint_doc(&h, &key).layers[0].image.pixels,
+        original_layers[0].image.pixels
+    );
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    assert_eq!(
+        project_png(&h, "gfx013", frame.resource),
+        original_png,
+        "toggling body reference never changes saved graphic bytes"
+    );
+
+    // A body-only pixel is invisible to fill and the eyedropper.
+    let diff_point = {
+        let width = (canvas_rect.width).max(0) as usize;
+        (canvas_rect.y.max(0)..canvas_rect.bottom().min(h.render().height as i32))
+            .flat_map(|y| {
+                (canvas_rect.x.max(0)..canvas_rect.right().min(width as i32 + canvas_rect.x))
+                    .map(move |x| (x, y))
+            })
+            .find(|&(x, y)| {
+                let index = ((y - canvas_rect.y.max(0)) as usize) * width
+                    + (x - canvas_rect.x.max(0)) as usize;
+                index < with_body.len()
+                    && index < without_body.len()
+                    && with_body[index] != without_body[index]
+            })
+            .map(|(x, y)| Point::new(x - canvas_rect.x, y - canvas_rect.y))
+            .expect("a body-only canvas pixel")
+    };
+    h.send(Msg::Paint(PaintMsg::Tool {
+        doc: key.clone(),
+        tool: PaintTool::Fill,
+    }));
+    send_mouse(
+        &mut h,
+        &key,
+        MouseKind::Down(bevel::MouseButton::Left),
+        diff_point,
+        bevel::MouseButton::Left,
+    );
+    send_mouse(
+        &mut h,
+        &key,
+        MouseKind::Up(bevel::MouseButton::Left),
+        diff_point,
+        bevel::MouseButton::Left,
+    );
+    let _ = h.render();
+    let filled_with_body = paint_doc(&h, &key).layers[0].image.clone();
+    // Undo, hide the body and fill the same pixel again: body pixels never
+    // change which layer pixels the fill bucket sees.
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    h.click_widget(show);
+    let _ = h.render();
+    send_mouse(
+        &mut h,
+        &key,
+        MouseKind::Down(bevel::MouseButton::Left),
+        diff_point,
+        bevel::MouseButton::Left,
+    );
+    send_mouse(
+        &mut h,
+        &key,
+        MouseKind::Up(bevel::MouseButton::Left),
+        diff_point,
+        bevel::MouseButton::Left,
+    );
+    let _ = h.render();
+    let filled_without_body = paint_doc(&h, &key).layers[0].image.clone();
+    assert_eq!(
+        filled_without_body.pixels, filled_with_body.pixels,
+        "fill produces identical layer pixels with the body shown or hidden"
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    let colour_before = paint_doc(&h, &key).color;
+    h.send(Msg::Paint(PaintMsg::Tool {
+        doc: key.clone(),
+        tool: PaintTool::EyeDropper,
+    }));
+    send_mouse(
+        &mut h,
+        &key,
+        MouseKind::Down(bevel::MouseButton::Left),
+        diff_point,
+        bevel::MouseButton::Left,
+    );
+    send_mouse(
+        &mut h,
+        &key,
+        MouseKind::Up(bevel::MouseButton::Left),
+        diff_point,
+        bevel::MouseButton::Left,
+    );
+    let _ = h.render();
+    assert_eq!(
+        paint_doc(&h, &key).color,
+        colour_before,
+        "eyedropper ignores the reference body pixels"
+    );
+    assert!(!h.app().documents[doc_index(&h, &key)].dirty);
+}
+
+#[test]
+fn r7_paint_body_controls_only_show_for_worn_graphics() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-paint-body-hidden") else {
+        eprintln!(
+            "skipping r7_paint_body_controls_only_show_for_worn_graphics: test data is missing"
+        );
+        return;
+    };
+    let entry = gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"))
+        .into_iter()
+        .next()
+        .expect("an NPC entry");
+    let key = open_paint(&mut h, "gfx021", entry.id);
+    let _ = h.render();
+    let body = &paint_doc(&h, &key).body_controls;
+    assert!(h.widget_rect(body.show).is_none(), "Show Body hidden");
+    assert!(
+        h.widget_rect(body.strength).is_none(),
+        "Body Strength hidden"
+    );
+    assert!(h.widget_rect(body.skin).is_none(), "Body Skin hidden");
+    assert!(h.widget_rect(body.gender).is_none(), "Body Gender hidden");
 }

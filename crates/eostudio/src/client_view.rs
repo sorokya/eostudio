@@ -513,7 +513,7 @@ impl ClientView {
         let area = place.as_ref().and_then(|place| {
             let map = project.map_documents.get(&place.map)?;
             let schema = project.map_schema()?;
-            let (width, height) = map_tile_size(map, &schema);
+            let (width, height) = map_tile_size(map, schema);
             Some(i64::from(width.max(0)) * i64::from(height.max(0)))
         });
         let slow = place
@@ -578,13 +578,11 @@ impl ClientView {
     /// otherwise a sensible default tile on the first real map. `None` only
     /// when the project has no maps to sample.
     pub fn resolved_place(&self, project: &Project) -> Option<ClientPlace> {
-        let Some(schema) = project.map_schema() else {
-            return None;
-        };
+        let schema = project.map_schema()?;
         if let Some(place) = &self.place
             && let Some(map) = project.map_documents.get(&place.map)
         {
-            let (width, height) = map_tile_size(map, &schema);
+            let (width, height) = map_tile_size(map, schema);
             if width > 0 && height > 0 {
                 return Some(ClientPlace {
                     map: place.map.clone(),
@@ -881,7 +879,7 @@ impl ClientView {
         let place = self.resolved_place(project)?;
         let map = project.map_documents.get(&place.map)?;
         let schema = project.map_schema()?;
-        let (width, height) = map_tile_size(map, &schema);
+        let (width, height) = map_tile_size(map, schema);
         let camera = self.resolved_camera(project)?;
         let zoom = f64::from(self.zoom.clamp(ZOOM_MIN, ZOOM_MAX));
         let world = (
@@ -889,7 +887,7 @@ impl ClientView {
             (camera.1 + f64::from(point.1) * 100.0 / zoom).floor() as i32,
         );
         let (x, y) = eostudio_render::map::view_to_tile((0, 0), world);
-        (x >= 0 && y >= 0 && x < width && y < height).then(|| ClientPlace {
+        (x >= 0 && y >= 0 && x < width && y < height).then_some(ClientPlace {
             map: place.map,
             x,
             y,
@@ -991,14 +989,14 @@ impl ClientView {
             if let Some(bitmap) = painted {
                 invalidate.push(bitmap);
             } else {
-                if let Some((start, count)) = cache.subject_slot {
-                    if let Some(slice) = cache.scene.sprites.get(start..start + count) {
-                        for sprite in slice {
-                            if sprite.src.gfx != eostudio_render::CHARACTER_CELL_GFX
-                                && !invalidate.contains(&sprite.src)
-                            {
-                                invalidate.push(sprite.src);
-                            }
+                if let Some((start, count)) = cache.subject_slot
+                    && let Some(slice) = cache.scene.sprites.get(start..start + count)
+                {
+                    for sprite in slice {
+                        if sprite.src.gfx != eostudio_render::CHARACTER_CELL_GFX
+                            && !invalidate.contains(&sprite.src)
+                        {
+                            invalidate.push(sprite.src);
                         }
                     }
                 }
@@ -1100,15 +1098,16 @@ impl ClientView {
             return self.plain_grass_scene(project, source, subject, outfit, zoom);
         };
         let _ = schema;
-        let mut options = MapRenderOptions::default();
-        options.center = Some((0, 0));
-        options.animate = self.playing;
-        options.show_editor_overlays = false;
-        options.show_specs = false;
-        options.show_iso_grid = self.grid;
-        options.show_npcs = true;
-        options.show_items = true;
-        options.hidden_entity_layers.clear();
+        let options = MapRenderOptions {
+            center: Some((0, 0)),
+            animate: self.playing,
+            show_editor_overlays: false,
+            show_specs: false,
+            show_iso_grid: self.grid,
+            show_npcs: true,
+            show_items: true,
+            ..MapRenderOptions::default()
+        };
         let camera = self
             .camera
             .unwrap_or_else(|| map_doc::camera_for_center(self.view_size, place.tile(), zoom));
@@ -1242,7 +1241,7 @@ pub fn random_place(
         .map_documents
         .iter()
         .filter_map(|(key, map)| {
-            let (width, height) = map_tile_size(map, &schema);
+            let (width, height) = map_tile_size(map, schema);
             (width > 0 && height > 0).then_some((key, (width, height)))
         })
         .collect();
@@ -1273,7 +1272,7 @@ pub fn random_place(
 pub fn default_place(project: &Project) -> Option<ClientPlace> {
     let schema = project.map_schema()?;
     let (key, map) = project.map_documents.iter().next()?;
-    let (width, height) = map_tile_size(map, &schema);
+    let (width, height) = map_tile_size(map, schema);
     if width <= 0 || height <= 0 {
         return None;
     }

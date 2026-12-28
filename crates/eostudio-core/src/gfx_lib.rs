@@ -846,7 +846,7 @@ mod tests {
                 assert_eq!(
                     resource_uses_black_key(&file, resource),
                     expected,
-                    "{file} #{resource} colour key"
+                    "{file} #{resource} color key"
                 );
                 let backdrop = graphic_backdrop(&file, resource, None);
                 if matches!(number, 1 | 2) {

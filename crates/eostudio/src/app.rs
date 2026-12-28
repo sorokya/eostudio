@@ -11940,6 +11940,10 @@ impl App {
             visible: self.settings.paint_client_view,
             split_permille: self.settings.paint_client_split.unwrap_or(500),
             view,
+            show_body: self.settings.paint_show_body,
+            body_strength: self.settings.paint_body_strength.clamp(10, 100),
+            body_skin: self.settings.paint_body_skin.max(0),
+            body_male: self.settings.paint_body_male,
         }
     }
 

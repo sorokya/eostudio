@@ -16,10 +16,10 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use bevel::{
-    Align, Bevel, BorderStyle, Button, Canvas, CheckBox, Color, Cursor, DockHost, DockPanel,
-    EdgeStyle, Edit, FormId, Handle, Image, Label, Menu, MenuItem, ModalResult, MouseButton,
-    MouseEvent, MouseKind, Panel, Point, Rect, ScrollBox, ScrollZoom, ScrollZoomAction, SpinEdit,
-    Splitter, Ui, Viewport,
+    Align, Bevel, BorderStyle, Button, Canvas, CheckBox, Color, ComboBox, ComboStyle, Cursor,
+    DockHost, DockPanel, EdgeStyle, Edit, FormId, Handle, Image, Label, Menu, MenuItem,
+    ModalResult, MouseButton, MouseEvent, MouseKind, Panel, Point, Rect, ScrollBox, ScrollZoom,
+    ScrollZoomAction, SpinEdit, Splitter, TickMarks, TrackBar, Ui, Viewport,
 };
 use eostudio_core::edit::{Command, GfxLayerSnapshot, GfxLayersSnapshot, GfxSnapshot};
 use eostudio_core::gfx_layers::{self, DEFAULT_LAYER_NAME, GfxFrameLayers, GfxLayer, GfxLayerKey};
@@ -31,7 +31,8 @@ use eostudio_egf::bitmap::Rgba8Image;
 use eostudio_egf::png::encode_png;
 use eostudio_render::gpu::SceneViewport;
 use eostudio_render::{
-    BitmapRef, BitmapSource, CharacterAction, Direction, Gender, IRect, NpcAction,
+    Appearance, BitmapRef, BitmapSource, CharacterAction, ComposeLayer, Direction, DollGraphic,
+    EquipSlot, Equipment, Gender, IRect, NpcAction,
 };
 
 use crate::app::App;
@@ -139,6 +140,34 @@ impl PaintLayer {
 #[derive(Debug, Clone)]
 pub(crate) struct PaintClipboard {
     pub image: Rgba8Image,
+}
+
+/// Body reference overlay controls in the Paint options bar.
+#[derive(Debug)]
+pub struct PaintBodyControls {
+    pub show: Handle<CheckBox<Msg>>,
+    pub strength: Handle<TrackBar<Msg>>,
+    pub percent: Handle<Label>,
+    pub skin: Handle<ComboBox<Msg>>,
+    pub gender: Handle<ComboBox<Msg>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct BodyCacheKey {
+    file: String,
+    entry_id: u32,
+    resource: u32,
+    frame: SheetRect,
+    pose: (Direction, CharacterAction, u8),
+    gender: Gender,
+    skin: i64,
+    strength: u8,
+}
+
+#[derive(Debug, Clone)]
+struct BodyReference {
+    image: Image,
+    behind_art: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -268,6 +297,10 @@ pub struct PaintClientInit {
     pub visible: bool,
     pub split_permille: u16,
     pub view: ClientView,
+    pub show_body: bool,
+    pub body_strength: u8,
+    pub body_skin: i64,
+    pub body_male: Option<bool>,
 }
 
 impl Default for PaintClientInit {
@@ -276,6 +309,10 @@ impl Default for PaintClientInit {
             visible: true,
             split_permille: 500,
             view: ClientView::new(),
+            show_body: true,
+            body_strength: 40,
+            body_skin: 0,
+            body_male: None,
         }
     }
 }
@@ -294,6 +331,7 @@ pub(crate) struct PaintRenameDialog {
 pub struct GfxPaintDocument {
     pub(crate) doc_key: DocKey,
     pub(crate) project_arc: Arc<Project>,
+    pub(crate) bitmap_source: AppBitmapSource,
     pub file: String,
     pub entry_id: u32,
     pub title: String,
@@ -340,6 +378,14 @@ pub struct GfxPaintDocument {
     pub more_button: Handle<Button<Msg>>,
     pub client_toolbar: PaintClientToolbar,
     pub client_layer_available: bool,
+    /// Reference body settings (only worn paperdoll graphics show it).
+    pub body_show: bool,
+    pub body_strength: u8,
+    pub body_skin: i64,
+    pub body_male: Option<bool>,
+    pub body_controls: PaintBodyControls,
+    body_cache: Option<(BodyCacheKey, Option<BodyReference>)>,
+    body_worn: bool,
     pub client_view: Handle<Viewport<Msg, SceneViewport>>,
     pub client_panel: Handle<Panel>,
     pub client_divider: Handle<Canvas<Msg>>,
@@ -758,6 +804,131 @@ fn ensure_cutout_overlay(doc: &mut GfxPaintDocument) -> Option<Image> {
     };
     doc.cutout_cache = Some((zoom, image.clone()));
     image
+}
+
+fn body_gender(doc: &GfxPaintDocument, file: &str) -> Gender {
+    match doc.body_male {
+        Some(true) => Gender::Male,
+        Some(false) => Gender::Female,
+        None => {
+            if gfx_lib::paperdoll_is_male(file) {
+                Gender::Male
+            } else {
+                Gender::Female
+            }
+        }
+    }
+}
+
+fn body_equip_slot(kind: SheetKind) -> Option<EquipSlot> {
+    Some(match kind {
+        SheetKind::Boots => EquipSlot::Boots,
+        SheetKind::Armor => EquipSlot::Armor,
+        SheetKind::Hat => EquipSlot::Hat,
+        SheetKind::Weapon => EquipSlot::Weapon,
+        SheetKind::Shield => EquipSlot::Shield,
+        _ => return None,
+    })
+}
+
+/// Builds (and caches) the see-through reference body behind the painted
+/// paperdoll frame. The layer plan, crops and offsets come from the renderer's
+/// client composition; nothing here is part of the document's layers.
+fn ensure_body_reference(doc: &mut GfxPaintDocument) -> Option<BodyReference> {
+    let kind = gfx_lib::paperdoll_slot(&doc.file)?;
+    if !doc.body_show {
+        return None;
+    }
+    let frame = doc.frames.get(doc.current_frame)?;
+    let offset = match frame.role {
+        SheetRole::Paperdoll { offset, .. } => offset,
+        _ => 0,
+    };
+    let (direction, action, step) = paperdoll_pose(kind, offset);
+    let gender = body_gender(doc, &doc.file);
+    let skin_rows = crate::gfx_preview::body_skins(&doc.bitmap_source).max(1);
+    let skin = doc.body_skin.max(0).min(i64::from(skin_rows) - 1);
+    let strength = doc.body_strength.clamp(10, 100);
+    let key = BodyCacheKey {
+        file: doc.file.clone(),
+        entry_id: doc.entry_id,
+        resource: frame.resource,
+        frame: frame.rect,
+        pose: (direction, action, step),
+        gender,
+        skin,
+        strength,
+    };
+    if let Some((cached, reference)) = &doc.body_cache
+        && cached == &key
+    {
+        return reference.clone();
+    }
+    let mut appearance = Appearance::new(gender);
+    appearance.skin = skin;
+    let mut equipment = Equipment::none();
+    if kind == SheetKind::Hair {
+        let base = gfx_lib::entry_resources(&doc.file, doc.entry_id)
+            .into_iter()
+            .next()
+            .unwrap_or(frame.resource);
+        let colour = frame.resource.saturating_sub(base) / 4;
+        appearance.hair_style = i64::from(doc.entry_id);
+        appearance.hair_color = i64::from(colour.min(9));
+    } else if let Some(slot) = body_equip_slot(kind) {
+        let doll = DollGraphic::with_slot(i64::from(doc.entry_id), slot);
+        match slot {
+            EquipSlot::Armor => equipment.armor = Some(doll),
+            EquipSlot::Boots => equipment.boots = Some(doll),
+            EquipSlot::Hat => equipment.hat = Some(doll),
+            EquipSlot::Weapon => equipment.weapon = Some(doll),
+            EquipSlot::Shield => equipment.shield = Some(doll),
+        }
+    }
+    let plan =
+        eostudio_render::character_layer_plan(appearance, equipment, direction, action, step);
+    let gfx = u16::try_from(gfx_lib::library_number(&doc.file).unwrap_or(0)).ok();
+    let piece_index = gfx.and_then(|gfx| {
+        plan.iter()
+            .position(|layer| layer.gfx == gfx && layer.resource == frame.resource)
+            .or_else(|| plan.iter().position(|layer| layer.gfx == gfx))
+    });
+    let body_indices: Vec<usize> = plan
+        .iter()
+        .enumerate()
+        .filter(|(_, layer)| layer.is_body())
+        .map(|(index, _)| index)
+        .collect();
+    if body_indices.is_empty() {
+        doc.body_cache = Some((key, None));
+        return None;
+    }
+    let behind_art =
+        piece_index.is_none_or(|piece| body_indices.iter().any(|index| *index < piece));
+    let compose: Vec<ComposeLayer> = plan
+        .iter()
+        .filter(|layer| layer.is_body())
+        .map(|layer| layer.compose())
+        .collect();
+    let cell = doc.bitmap_source.compose_cell(
+        eostudio_render::PLAYER_FRAME_WIDTH as u32,
+        eostudio_render::PLAYER_FRAME_HEIGHT as u32,
+        &compose,
+    )?;
+    let pixels = doc.bitmap_source.pixels(cell)?;
+    let alpha = (u16::from(strength) * 255 / 100) as u8;
+    let mut rgba = pixels.pixels.clone();
+    for pixel in rgba.as_chunks_mut::<4>().0 {
+        if pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0 {
+            pixel[3] = 0;
+        } else {
+            pixel[3] = alpha;
+        }
+    }
+    let image = Image::from_rgba(pixels.width, pixels.height, rgba).ok()?;
+    let reference = BodyReference { image, behind_art };
+    doc.body_cache = Some((key, Some(reference.clone())));
+    Some(reference)
 }
 
 fn to_egf_image(image: &eostudio_render::Rgba8) -> Rgba8Image {
@@ -1394,6 +1565,7 @@ fn caption_frame_id(doc: &GfxPaintDocument, index: usize) -> Option<(u32, usize)
 fn draw_checker_and_canvas(ui: &mut Ui<Msg>, doc: &mut GfxPaintDocument) {
     ensure_display_cache(doc);
     let cutout = ensure_cutout_overlay(doc);
+    let body = ensure_body_reference(doc);
     let scheme = ui.scheme().clone();
     let (canvas_w, canvas_h) = doc.canvas_size;
     let (img_w, img_h) = frame_dims(doc);
@@ -1461,11 +1633,21 @@ fn draw_checker_and_canvas(ui: &mut Ui<Msg>, doc: &mut GfxPaintDocument) {
             if let Some(image) = onion.as_ref() {
                 d.image_stretched(frame_rect, image);
             }
+            if let Some(body) = body.as_ref()
+                && body.behind_art
+            {
+                d.image_stretched(frame_rect, &body.image);
+            }
             if let Some(image) = checker.as_ref() {
                 d.image_stretched(frame_rect, image);
             }
             if let Some(image) = cutout.as_ref() {
                 d.image_stretched(frame_rect, image);
+            }
+            if let Some(body) = body.as_ref()
+                && !body.behind_art
+            {
+                d.image_stretched(frame_rect, &body.image);
             }
             if zoom >= PIXEL_GRID_ZOOM as i32 {
                 let grid_color = Color::new(60, 70, 80, 90);
@@ -1924,7 +2106,7 @@ fn client_subject(doc: &GfxPaintDocument, project: &Project) -> Option<ClientSub
                 step
             };
             Some(ClientSubject::Body {
-                skin: u32::from(skin),
+                skin,
                 gender,
                 direction,
                 action,
@@ -2141,6 +2323,41 @@ fn update_paint_buttons(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
     }
     if ui[doc.buttons.client_view].is_checked() != doc.client_view_visible {
         ui[doc.buttons.client_view].set_checked(doc.client_view_visible);
+    }
+    let body = &doc.body_controls;
+    if ui[body.show].is_visible() != doc.body_worn {
+        ui[body.show].set_visible(doc.body_worn);
+        ui[body.strength].set_visible(doc.body_worn);
+        ui[body.percent].set_visible(doc.body_worn);
+        ui[body.skin].set_visible(doc.body_worn);
+        ui[body.gender].set_visible(doc.body_worn);
+    }
+    if ui[body.show].is_checked() != doc.body_show {
+        ui[body.show].set_checked(doc.body_show);
+    }
+    let strength = i32::from(doc.body_strength.clamp(10, 100));
+    if ui[body.strength].get_position() != strength {
+        ui[body.strength].set_position(strength);
+    }
+    let hint = format!("Reference body strength {strength}%");
+    if ui[body.strength].hint_text() != hint {
+        ui[body.strength].set_hint(hint);
+    }
+    let percent = format!("{strength}%");
+    if ui[body.percent].caption() != percent {
+        ui[body.percent].set_caption(percent);
+    }
+    let rows = crate::gfx_preview::body_skins(&doc.bitmap_source).max(1) as usize;
+    let skin_row = (doc.body_skin.max(0) as usize).min(rows.saturating_sub(1));
+    if ui[body.skin].selection() != Some(skin_row) {
+        ui[body.skin].select(Some(skin_row));
+    }
+    let gender_row = match body_gender(doc, &doc.file) {
+        Gender::Female => 0,
+        Gender::Male => 1,
+    };
+    if ui[body.gender].selection() != Some(gender_row) {
+        ui[body.gender].select(Some(gender_row));
     }
     let len = doc.layers.len();
     ui[doc.buttons.layer_add].set_enabled(has_layer);
@@ -3156,6 +3373,112 @@ pub fn build_gfx_paint_document(
             .bounds(396, 4, 88, 22)
             .on_toggle(|visible| Msg::Paint(PaintMsg::ClientView { visible })),
     );
+    let body_worn = gfx_lib::paperdoll_slot(file).is_some();
+    let body_strength = client_init.body_strength.clamp(10, 100);
+    let body_skin_rows = crate::gfx_preview::body_skins(source).max(1) as usize;
+    let body_skin = client_init.body_skin.max(0) as usize;
+    let body_skin_selected = body_skin.min(body_skin_rows.saturating_sub(1));
+    let body_male = client_init
+        .body_male
+        .unwrap_or_else(|| gfx_lib::paperdoll_is_male(file));
+    let body_show_control = ui.add(
+        options,
+        CheckBox::new("Show Body")
+            .checked(client_init.show_body)
+            .visible(body_worn)
+            .accessible_name("Show Body")
+            .hint("Show or hide the reference body")
+            .bounds(490, 5, 82, 20)
+            .on_change({
+                let doc = doc_key.clone();
+                move |checked| {
+                    Msg::Paint(PaintMsg::BodyShow {
+                        doc: doc.clone(),
+                        checked,
+                    })
+                }
+            }),
+    );
+    let body_strength_control = ui.add(
+        options,
+        TrackBar::horizontal()
+            .range(10, 100)
+            .position(i32::from(body_strength))
+            .line_size(5)
+            .page_size(10)
+            .tick_marks(TickMarks::None)
+            .wide_channel(false)
+            .visible(body_worn)
+            .accessible_name("Body Strength")
+            .hint(format!("Reference body strength {body_strength}%"))
+            .bounds(574, 4, 52, 22)
+            .on_change({
+                let doc = doc_key.clone();
+                move |value| {
+                    Msg::Paint(PaintMsg::BodyStrength {
+                        doc: doc.clone(),
+                        value,
+                    })
+                }
+            }),
+    );
+    let body_percent = ui.add(
+        options,
+        Label::new(format!("{body_strength}%"))
+            .show_accel_char(false)
+            .visible(body_worn)
+            .bounds(628, 8, 28, 14),
+    );
+    let body_gender_control = ui.add(
+        options,
+        ComboBox::new()
+            .style(ComboStyle::DropDownList)
+            .accessible_name("Body Gender")
+            .hint("Reference body gender")
+            .items(["Female", "Male"])
+            .selected(usize::from(body_male))
+            .visible(body_worn)
+            .bounds(658, 4, 50, 22)
+            .on_change({
+                let doc = doc_key.clone();
+                move |row| {
+                    Msg::Paint(PaintMsg::BodyGender {
+                        doc: doc.clone(),
+                        row,
+                    })
+                }
+            }),
+    );
+    let body_skin_items: Vec<String> = (0..body_skin_rows)
+        .map(|row| format!("Skin {}", row + 1))
+        .collect();
+    let body_skin_control = ui.add(
+        options,
+        ComboBox::new()
+            .style(ComboStyle::DropDownList)
+            .accessible_name("Body Skin")
+            .hint("Reference body skin")
+            .items(body_skin_items)
+            .selected(body_skin_selected)
+            .visible(body_worn)
+            .bounds(710, 4, 50, 22)
+            .on_change({
+                let doc = doc_key.clone();
+                move |row| {
+                    Msg::Paint(PaintMsg::BodySkin {
+                        doc: doc.clone(),
+                        row,
+                    })
+                }
+            }),
+    );
+    let body_controls = PaintBodyControls {
+        show: body_show_control,
+        strength: body_strength_control,
+        percent: body_percent,
+        skin: body_skin_control,
+        gender: body_gender_control,
+    };
 
     let strip_panel = ui.add(
         content,
@@ -3755,6 +4078,7 @@ pub fn build_gfx_paint_document(
     let mut document = GfxPaintDocument {
         doc_key: doc_key.clone(),
         project_arc: project.clone(),
+        bitmap_source: source.clone(),
         file: file.to_owned(),
         entry_id,
         title,
@@ -3782,6 +4106,13 @@ pub fn build_gfx_paint_document(
         client_state: client_init.view,
         client_toolbar,
         client_layer_available,
+        body_show: client_init.show_body,
+        body_strength,
+        body_skin: client_init.body_skin.max(0),
+        body_male: client_init.body_male,
+        body_controls,
+        body_cache: None,
+        body_worn,
         layers_scroll_size: (212, 260),
         palette_width: 212,
         buttons,
@@ -4044,6 +4375,57 @@ impl App {
                     draw_checker_and_canvas(ui, paint);
                     update_paint_buttons(ui, paint);
                 }
+            }
+            PaintMsg::BodyShow { doc, checked } => {
+                let _ = doc;
+                if self.settings.paint_show_body != checked {
+                    self.settings.paint_show_body = checked;
+                    self.save_settings(ui);
+                }
+                self.refresh_paint_body(ui);
+                status::set_message(
+                    ui,
+                    self.status,
+                    if checked {
+                        "Body reference shown"
+                    } else {
+                        "Body reference hidden"
+                    },
+                );
+            }
+            PaintMsg::BodyStrength { doc, value } => {
+                let _ = doc;
+                let value = value.clamp(10, 100) as u8;
+                if self.settings.paint_body_strength != value {
+                    self.settings.paint_body_strength = value;
+                    self.save_settings(ui);
+                }
+                self.refresh_paint_body(ui);
+                status::set_message(ui, self.status, format!("Body strength {value}%"));
+            }
+            PaintMsg::BodySkin { doc, row } => {
+                let _ = doc;
+                let value = i64::try_from(row.unwrap_or(0)).unwrap_or(0);
+                if self.settings.paint_body_skin != value {
+                    self.settings.paint_body_skin = value;
+                    self.save_settings(ui);
+                }
+                self.refresh_paint_body(ui);
+                status::set_message(ui, self.status, format!("Body skin {}", value + 1));
+            }
+            PaintMsg::BodyGender { doc, row } => {
+                let _ = doc;
+                let male = row == Some(1);
+                if self.settings.paint_body_male != Some(male) {
+                    self.settings.paint_body_male = Some(male);
+                    self.save_settings(ui);
+                }
+                self.refresh_paint_body(ui);
+                status::set_message(
+                    ui,
+                    self.status,
+                    if male { "Body: Male" } else { "Body: Female" },
+                );
             }
             PaintMsg::HexChanged { doc, text } => {
                 if let Some(color) = parse_hex_colour(&text)
@@ -4357,29 +4739,29 @@ impl App {
                             refresh = true;
                             if event.pressed && !event.modifiers.ctrl {
                                 match event.key {
-                                    bevel::Key::Char('+') | bevel::Key::Char('=') => {
-                                        if paint.client_state.zoom_in(&project, None) {
-                                            status_msg = Some(format!(
-                                                "Client View zoom {}%",
-                                                paint.client_state.zoom
-                                            ));
-                                            save_prefs = true;
-                                        }
+                                    bevel::Key::Char('+') | bevel::Key::Char('=')
+                                        if paint.client_state.zoom_in(&project, None) =>
+                                    {
+                                        status_msg = Some(format!(
+                                            "Client View zoom {}%",
+                                            paint.client_state.zoom
+                                        ));
+                                        save_prefs = true;
                                     }
-                                    bevel::Key::Char('-') => {
-                                        if paint.client_state.zoom_out(&project, None) {
-                                            status_msg = Some(format!(
-                                                "Client View zoom {}%",
-                                                paint.client_state.zoom
-                                            ));
-                                            save_prefs = true;
-                                        }
+                                    bevel::Key::Char('-')
+                                        if paint.client_state.zoom_out(&project, None) =>
+                                    {
+                                        status_msg = Some(format!(
+                                            "Client View zoom {}%",
+                                            paint.client_state.zoom
+                                        ));
+                                        save_prefs = true;
                                     }
-                                    bevel::Key::Char('0') => {
-                                        if paint.client_state.reset_zoom(&project) {
-                                            status_msg = Some("Client View zoom 100%".to_owned());
-                                            save_prefs = true;
-                                        }
+                                    bevel::Key::Char('0')
+                                        if paint.client_state.reset_zoom(&project) =>
+                                    {
+                                        status_msg = Some("Client View zoom 100%".to_owned());
+                                        save_prefs = true;
                                     }
                                     _ => {}
                                 }
@@ -4395,7 +4777,7 @@ impl App {
                                         .and_then(|schema| {
                                             project.map_documents.get(&place.map).map(|map| {
                                                 eostudio_core::map_model::map_display_name(
-                                                    &place.map, map, &schema,
+                                                    &place.map, map, schema,
                                                 )
                                             })
                                         })
@@ -4465,6 +4847,24 @@ impl App {
                     .map(|open| crate::settings::Settings::project_key(&open.path))
             })
             .unwrap_or_default()
+    }
+
+    fn refresh_paint_body(&mut self, ui: &mut Ui<Msg>) {
+        let show = self.settings.paint_show_body;
+        let strength = self.settings.paint_body_strength.clamp(10, 100);
+        let skin = self.settings.paint_body_skin.max(0);
+        let male = self.settings.paint_body_male;
+        for document in &mut self.documents {
+            if let Some(paint) = document.paint.as_mut() {
+                paint.body_show = show;
+                paint.body_strength = strength;
+                paint.body_skin = skin;
+                paint.body_male = male;
+                paint.body_cache = None;
+                update_paint_buttons(ui, paint);
+                draw_checker_and_canvas(ui, paint);
+            }
+        }
     }
 
     fn persist_paint_client_prefs(&mut self, ui: &mut Ui<Msg>, doc: &DocKey) {
@@ -4616,7 +5016,7 @@ impl App {
                             .and_then(|schema| {
                                 project.map_documents.get(&place.map).map(|map| {
                                     eostudio_core::map_model::map_display_name(
-                                        &place.map, map, &schema,
+                                        &place.map, map, schema,
                                     )
                                 })
                             })
