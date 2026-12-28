@@ -1916,7 +1916,7 @@ fn newly_created_defaults_serialize_canonically_for_every_preset_table_and_map()
         assert_eq!(
             loaded.canonical_snapshot(),
             before_serialized,
-            "{preset}: loading and serialising defaults gives the same bytes"
+            "{preset}: loading and serializing defaults gives the same bytes"
         );
         loaded.mark_all_dirty();
         loaded.save(&fs, "proj").unwrap();

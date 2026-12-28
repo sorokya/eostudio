@@ -1925,13 +1925,13 @@ fn r5_exit_waiting_runs_after_tab_close_prompt_answer() {
 }
 
 #[test]
-fn r5_exit_waiting_is_dropped_when_tab_close_prompt_is_cancelled() {
+fn r5_exit_waiting_is_dropped_when_tab_close_prompt_is_canceled() {
     use crate::dialogs::messages::WorkMsg;
     let Some((mut h, _temp, _hooks, _doc_b, hold)) =
         r5_start_held_save_exit_and_dirty_tab("r5-exit-tab-cancel")
     else {
         eprintln!(
-            "skipping r5_exit_waiting_is_dropped_when_tab_close_prompt_is_cancelled: test data missing"
+            "skipping r5_exit_waiting_is_dropped_when_tab_close_prompt_is_canceled: test data missing"
         );
         return;
     };
@@ -1975,7 +1975,7 @@ fn r5_exit_waiting_is_dropped_when_tab_close_prompt_is_cancelled() {
     let _ = h.render();
     assert!(
         h.form_state(main_form).is_some(),
-        "a later save does not fire the cancelled Exit"
+        "a later save does not fire the canceled Exit"
     );
     r5_assert_no_waiting_actions(&h);
 }
