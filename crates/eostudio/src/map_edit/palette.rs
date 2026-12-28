@@ -126,6 +126,18 @@ impl PaletteUi {
             .unwrap_or_default()
     }
 
+    /// Full-size preview dimensions for the current tile selection (tests).
+    #[cfg(test)]
+    pub fn selected_preview_size(&self) -> Option<(u32, u32)> {
+        let grid = self.grid.as_ref()?;
+        let mut state = grid.lock().unwrap_or_else(|error| error.into_inner());
+        let value = state.selected;
+        let image = state
+            .preview_image(value)
+            .or_else(|| state.image(value).cloned())?;
+        Some((image.width(), image.height()))
+    }
+
     /// Full-size hover preview dimensions for the currently hovered value (tests).
     #[cfg(test)]
     pub fn hover_preview_size(&self) -> Option<(u32, u32)> {

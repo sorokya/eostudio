@@ -10612,3 +10612,71 @@ fn r5_map_palette_entity_forms_fit_the_narrow_panel() {
         );
     }
 }
+
+#[test]
+fn r5_down_wall_keeps_tile_preview_and_minimap_picture() {
+    let Some((mut h, _temp, _hooks, project)) =
+        open_review_project("r5-down-wall-picture", 1024, 768)
+    else {
+        eprintln!(
+            "skipping r5_down_wall_keeps_tile_preview_and_minimap_picture: test data is missing"
+        );
+        return;
+    };
+    let map_key = find_town_map(&project)
+        .or_else(|| find_map_with_ground(&project))
+        .expect("a town map");
+    let doc = m47_v1_open_map(&mut h, &map_key);
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+    let _ = h.render();
+    send_layer(&mut h, &doc, LayerId::Graphic("down_wall".to_owned()));
+    let _ = h.render();
+    let _ = h.render();
+
+    // The 1064 Down Wall tile thumbnails must not fill the image atlas and
+    // drop the selected-tile preview drawn after the palette grid.
+    let (palette, info_rect, minimap_rect) = {
+        let palette = h.app().palette_dock.as_ref().expect("palette dock");
+        let info = palette.selection_info.expect("selection info canvas");
+        let minimap = h.app().minimap_dock.as_ref().expect("minimap dock").canvas;
+        assert!(
+            palette.selected_preview_size().is_some(),
+            "Down Wall selected tile has a preview image"
+        );
+        (
+            palette.panel,
+            h.widget_rect(info).expect("selection info rect"),
+            h.widget_rect(minimap).expect("minimap canvas rect"),
+        )
+    };
+    assert!(h.widget_rect(palette).is_some());
+    let image = h.render();
+    let mut preview_colored = 0usize;
+    for y in (info_rect.y + 4)..(info_rect.y + 52) {
+        for x in (info_rect.x + 6)..(info_rect.x + 62) {
+            let pixel = image.pixel(x as u32, y as u32);
+            if pixel[0] != 212 || pixel[1] != 208 || pixel[2] != 200 {
+                preview_colored += 1;
+            }
+        }
+    }
+    assert!(
+        preview_colored > 40,
+        "the selected Down Wall tile draws its picture in the selection strip: {preview_colored} non-background pixels"
+    );
+    let mut minimap_colored = 0usize;
+    for y in minimap_rect.y.max(0)..minimap_rect.bottom().min(image.height as i32) {
+        for x in minimap_rect.x.max(0)..minimap_rect.right().min(image.width as i32) {
+            let pixel = image.pixel(x as u32, y as u32);
+            let rgb = [pixel[0], pixel[1], pixel[2]];
+            if rgb != [0x18, 0x1c, 0x20] && rgb != [0xff, 0xff, 0xff] && rgb != [0x20, 0xa0, 0xff] {
+                minimap_colored += 1;
+            }
+        }
+    }
+    assert!(
+        minimap_colored > 100,
+        "the minimap still draws the map picture after switching to Down Wall: {minimap_colored} colored pixels"
+    );
+}
