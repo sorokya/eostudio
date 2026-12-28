@@ -482,9 +482,11 @@ pub struct App {
     map_sizes_active: bool,
     /// Whether the map workspace layout and bottom auto-hide are active.
     map_workspace_active: bool,
-    /// Bottom dock panels auto-hidden for the map workspace, restored when a
-    /// non-map document becomes active again.
+    /// Bottom dock panels auto-hidden for the map workspace, in their tab
+    /// order, restored when a non-map document becomes active again.
     map_auto_hidden_panels: Vec<String>,
+    /// The bottom dock tab that was active before the map workspace hid them.
+    map_bottom_active: Option<String>,
     /// A live paint stroke deferred the derived-surface and dock refresh; run
     /// it once the stroke finishes.
     deferred_paint_refresh: bool,
@@ -713,6 +715,7 @@ impl Application for App {
             map_sizes_active: false,
             map_workspace_active: false,
             map_auto_hidden_panels: Vec::new(),
+            map_bottom_active: None,
             deferred_paint_refresh: false,
             map_edit_shared: crate::map_edit::SharedEditState::default(),
             map_edit_active_map: None,
@@ -4514,44 +4517,84 @@ impl App {
         }
     }
 
+    fn bottom_dock_panel(&self, id: &str) -> Option<Handle<DockPanel>> {
+        match id {
+            crate::shell::dock::PROBLEMS_ID => Some(self.problems_panel),
+            crate::shell::dock::OUTPUT_ID => Some(self.output_panel),
+            crate::shell::dock::FIND_ID => Some(self.find_panel),
+            crate::shell::dock::GIT_ID => Some(self.git_panel),
+            _ => None,
+        }
+    }
+
     /// Auto-hides the bottom dock panels while a map workspace is active so
     /// the canvas gets the height without showing an empty Problems table.
     fn hide_map_bottom_docks(&mut self, ui: &mut Ui<Msg>) {
         let host = self.dock;
-        let mut hidden = Vec::new();
-        for (id, panel) in [
+        let panels = [
             (crate::shell::dock::PROBLEMS_ID, self.problems_panel),
             (crate::shell::dock::OUTPUT_ID, self.output_panel),
             (crate::shell::dock::FIND_ID, self.find_panel),
             (crate::shell::dock::GIT_ID, self.git_panel),
-        ] {
-            if ui[host].is_panel_closed(id) != Some(false)
-                || ui[host].is_panel_hidden(id) == Some(true)
-                || ui[host].panel_side(id) != Some(bevel::DockSide::Bottom)
-                || ui[host].is_panel_pinned(id) != Some(true)
+        ];
+        let ids: Vec<&str> = panels.iter().map(|(id, _)| *id).collect();
+        let mut order: Vec<String> = ids.iter().map(|id| (*id).to_owned()).collect();
+        if let Some(layout) = ui.dock_layout(host) {
+            let mut ranked: Vec<(u32, u32, String)> = layout
+                .panels
+                .iter()
+                .filter(|panel| ids.contains(&panel.id.as_str()))
+                .map(|panel| (panel.group, panel.order, panel.id.clone()))
+                .collect();
+            if !ranked.is_empty() {
+                ranked.sort();
+                order = ranked.into_iter().map(|(_, _, id)| id).collect();
+            }
+        }
+        let active_before = order
+            .iter()
+            .find(|id| ui[host].is_panel_active(id) == Some(true))
+            .cloned();
+        let mut hidden = Vec::new();
+        for id in order {
+            let Some(panel) = panels
+                .iter()
+                .find(|(panel_id, _)| *panel_id == id.as_str())
+                .map(|(_, panel)| *panel)
+            else {
+                continue;
+            };
+            if ui[host].is_panel_closed(&id) != Some(false)
+                || ui[host].is_panel_hidden(&id) == Some(true)
+                || ui[host].panel_side(&id) != Some(bevel::DockSide::Bottom)
+                || ui[host].is_panel_pinned(&id) != Some(true)
             {
                 continue;
             }
             if ui.set_panel_auto_hidden(panel, true) {
-                hidden.push(id.to_owned());
+                hidden.push(id);
             }
         }
+        self.map_bottom_active = active_before.filter(|id| hidden.contains(id));
         self.map_auto_hidden_panels = hidden;
     }
 
     /// Docks the bottom panels auto-hidden by the map workspace back to their
-    /// previous bottom tab group.
+    /// previous bottom tab group, in their old tab order and with the same tab
+    /// in front.
     fn restore_map_bottom_docks(&mut self, ui: &mut Ui<Msg>) {
         let hidden = std::mem::take(&mut self.map_auto_hidden_panels);
-        for id in hidden.into_iter().rev() {
-            let panel = match id.as_str() {
-                crate::shell::dock::PROBLEMS_ID => self.problems_panel,
-                crate::shell::dock::OUTPUT_ID => self.output_panel,
-                crate::shell::dock::FIND_ID => self.find_panel,
-                crate::shell::dock::GIT_ID => self.git_panel,
-                _ => continue,
+        let active = self.map_bottom_active.take();
+        for id in hidden {
+            let Some(panel) = self.bottom_dock_panel(&id) else {
+                continue;
             };
             ui.set_panel_auto_hidden(panel, false);
+        }
+        if let Some(id) = active
+            && let Some(panel) = self.bottom_dock_panel(&id)
+        {
+            ui.activate_panel(panel);
         }
     }
 

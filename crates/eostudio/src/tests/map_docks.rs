@@ -3200,3 +3200,89 @@ fn r2_mappaint_minimap_pixel_sampling_fills_both_sizes_and_maps() {
         }
     }
 }
+
+#[test]
+fn r5_bottom_dock_order_and_front_tab_survive_map_workspace() {
+    let Some((mut h, _temp, _hooks, project)) =
+        open_review_project("r5-bottom-tab-order", 1024, 768)
+    else {
+        eprintln!(
+            "skipping r5_bottom_dock_order_and_front_tab_survive_map_workspace: test data is missing"
+        );
+        return;
+    };
+    let map_key = find_town_map(&project)
+        .or_else(|| find_map_with_ground(&project))
+        .expect("a town map");
+    let host = h.app().dock;
+    let bottom_ids = [
+        crate::shell::dock::PROBLEMS_ID,
+        crate::shell::dock::OUTPUT_ID,
+        crate::shell::dock::FIND_ID,
+        crate::shell::dock::GIT_ID,
+    ];
+    let bottom_tabs = |h: &mut Harness<App>| -> (Vec<String>, Option<String>) {
+        let layout = h.ui()[host].layout();
+        let mut panels: Vec<(u32, u32, String)> = layout
+            .panels
+            .iter()
+            .filter(|panel| {
+                panel.side == bevel::DockSide::Bottom && bottom_ids.contains(&panel.id.as_str())
+            })
+            .map(|panel| (panel.group, panel.order, panel.id.clone()))
+            .collect();
+        panels.sort();
+        let order: Vec<String> = panels.into_iter().map(|(_, _, id)| id).collect();
+        let active = order
+            .iter()
+            .find(|id| h.ui()[host].is_panel_active(id) == Some(true))
+            .cloned();
+        (order, active)
+    };
+    let panels = [
+        h.app().output_panel,
+        h.app().find_panel,
+        h.app().problems_panel,
+    ];
+    let mut checked = 0;
+    for panel in panels {
+        h.send(Msg::Document(DocumentMsg::CloseAll));
+        let _ = h.render();
+        h.ui().activate_panel(panel);
+        let _ = h.render();
+        let (order_before, active_before) = bottom_tabs(&mut h);
+        let active_before = active_before.expect("a bottom tab is active before the map");
+        let _map_doc = m47_v1_open_map(&mut h, &map_key);
+        w2_settle_thumbs(&mut h);
+        let _ = h.render();
+        for id in bottom_ids {
+            assert_eq!(
+                h.ui()[host].panel_state(id),
+                Some(bevel::DockPanelState::AutoHidden),
+                "{id} is auto-hidden by the map workspace"
+            );
+        }
+        h.send(Msg::Document(DocumentMsg::Open(DocKey::Formulas)));
+        let _ = h.render();
+        let _ = h.render();
+        for id in bottom_ids {
+            assert_eq!(
+                h.ui()[host].panel_state(id),
+                Some(bevel::DockPanelState::Docked),
+                "{id} is docked again after leaving the map"
+            );
+        }
+        let (order_after, active_after) = bottom_tabs(&mut h);
+        assert_eq!(
+            order_after, order_before,
+            "bottom tab order survives the map workspace"
+        );
+        assert_eq!(
+            active_after,
+            Some(active_before.clone()),
+            "the bottom tab in front ({active_before}) survives the map workspace"
+        );
+        checked += 1;
+    }
+    assert_eq!(checked, 3, "Output, Find Results and Problems were checked");
+}
