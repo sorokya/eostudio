@@ -813,7 +813,8 @@ pub fn layout_and_apply(
     let button_h = (line_h + 6).max(24);
     let metrics = ui.theme_metrics();
     let border = metrics.field_border.max(0);
-    let header_h = metrics.header_height.max(0);
+    // Bevel report headers follow the font: the text line plus 2 px above and below.
+    let header_h = metrics.header_height.max(line_h + 4);
 
     let three_columns = width >= 2400;
     let panel_count_height = height - MARGIN * 2;

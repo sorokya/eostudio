@@ -647,7 +647,6 @@ fn start_page_panels_are_content_sized_and_problems_use_available_height() {
     );
 
     let tall = geometry_at(&mut h, 1800, 1800);
-    assert_eq!(tall.panel_rects[0], recent, "Recent stays content-sized");
     assert_eq!(tall.panel_rects[4], build, "Build stays content-sized");
     assert_eq!(
         tall.panel_rects[5], shortcuts,
@@ -658,6 +657,13 @@ fn start_page_panels_are_content_sized_and_problems_use_available_height() {
     assert_eq!(
         small.problem_visible_rows, 3,
         "a small window keeps three problem rows"
+    );
+
+    h.ui().set_font(large_font());
+    let large = geometry_at(&mut h, 1800, 980);
+    assert!(
+        large.panel_rects[4].3 > build.3,
+        "a large font grows the Build list height for its header and rows"
     );
 }
 

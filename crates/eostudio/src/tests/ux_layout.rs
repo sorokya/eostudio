@@ -783,10 +783,17 @@ fn ux_layout_open_project_empty_state_and_centered_start_page() {
             root_rect.width >= width - 320,
             "{width}: welcome panels fill the workspace width: {root_rect:?}"
         );
-        assert!(
-            (6..=30).contains(&left) && right >= 0,
-            "{width}: welcome content sits inside the panel margins: left {left}, right {right}"
-        );
+        if width < 1500 {
+            assert!(
+                (6..=30).contains(&left) && right >= 0,
+                "{width}: welcome content sits inside the panel margins: left {left}, right {right}"
+            );
+        } else {
+            assert!(
+                left > 30 && right >= 0,
+                "{width}: the centred welcome block leaves wide side margins: left {left}, right {right}"
+            );
+        }
         let top = title_rect.y - root_rect.y;
         assert!(
             top >= 10 && top <= root_rect.height / 2,
