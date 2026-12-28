@@ -10,7 +10,8 @@
 use std::cell::RefCell;
 
 use bevel::{
-    Anchors, Button, ComboBox, ComboStyle, GroupBox, Handle, Label, Panel, ScrollBox, Ui, Viewport,
+    Anchors, Button, Color, ComboBox, ComboStyle, Drawing, DropDownPanel, GroupBox, Handle, Label,
+    Panel, ScrollBox, Ui, Viewport,
 };
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
@@ -192,32 +193,16 @@ pub struct ItemPreview {
     pub character_label: Handle<Label>,
     pub direction_label: Handle<Label>,
     pub direction_buttons: [Handle<Button<Msg>>; 4],
-    /// Appearance and pose controls below the preview group in the header.
+    /// Pose controls and the Outfit... drop-down button below the preview group.
     pub controls_panel: Handle<Panel>,
-    pub gender_label: Handle<Label>,
-    pub gender_combo: Handle<ComboBox<Msg>>,
-    pub skin_label: Handle<Label>,
-    pub skin_combo: Handle<ComboBox<Msg>>,
-    pub hair_label: Handle<Label>,
-    pub hair_combo: Handle<ComboBox<Msg>>,
-    pub hair_colour_label: Handle<Label>,
-    pub hair_colour_combo: Handle<ComboBox<Msg>>,
-    /// The five equipment slot pickers (armour, hat, boots, weapon,
-    /// shield/back), in `OutfitSlot::ALL` order.
-    pub outfit_buttons: [Handle<Button<Msg>>; 5],
-    pub outfit_clear: Handle<Button<Msg>>,
     pub pose_label: Handle<Label>,
     pub pose_buttons: [Handle<Button<Msg>>; 5],
+    /// Drop-down panel holding gender, skin, hair, colour, the five worn pieces
+    /// and Clear.
+    pub outfit_panel: Handle<DropDownPanel<Msg>>,
     pub state: RefCell<ItemPreviewState>,
     ground_tile: Option<BitmapRef>,
     source: AppBitmapSource,
-}
-
-impl ItemPreview {
-    /// The picker button for one outfit slot.
-    pub fn outfit_button(&self, slot: OutfitSlot) -> Handle<Button<Msg>> {
-        self.outfit_buttons[slot.index()]
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -712,19 +697,25 @@ const ITEM_POSE_ACTIONS: [CharacterAction; 5] = [
     CharacterAction::SitChair,
     CharacterAction::SitFloor,
 ];
-const ITEM_APPEARANCE_HEIGHT: i32 = 96;
-const ITEM_OUTFIT_ROW_ONE_Y: i32 = 25;
-const ITEM_OUTFIT_ROW_TWO_Y: i32 = 50;
-const ITEM_POSE_ROW_Y: i32 = 75;
-/// Left edge, top, width and height of the five outfit picker buttons.
-const ITEM_OUTFIT_BUTTONS: [(i32, i32, i32, i32); 5] = [
-    (0, ITEM_OUTFIT_ROW_ONE_Y, 134, 21),
-    (140, ITEM_OUTFIT_ROW_ONE_Y, 134, 21),
-    (280, ITEM_OUTFIT_ROW_ONE_Y, 134, 21),
-    (0, ITEM_OUTFIT_ROW_TWO_Y, 120, 21),
-    (126, ITEM_OUTFIT_ROW_TWO_Y, 190, 21),
-];
-const ITEM_OUTFIT_CLEAR_BOUNDS: (i32, i32, i32, i32) = (322, ITEM_OUTFIT_ROW_TWO_Y, 92, 21);
+const ITEM_APPEARANCE_HEIGHT: i32 = 25;
+const ITEM_POSE_ROW_Y: i32 = 2;
+const ITEM_POSE_BUTTON_STEP: i32 = 60;
+const ITEM_POSE_BUTTON_WIDTH: i32 = 58;
+const ITEM_OUTFIT_BUTTON_BOUNDS: (i32, i32, i32, i32) = (342, ITEM_POSE_ROW_Y, 78, 21);
+const OUTFIT_PANEL_WIDTH: i32 = 400;
+const OUTFIT_PANEL_HEIGHT: i32 = 300;
+const OUTFIT_PANEL_LABEL_X: i32 = 8;
+const OUTFIT_PANEL_CONTROL_X: i32 = 112;
+const OUTFIT_PANEL_CONTROL_W: i32 = 272;
+const OUTFIT_PANEL_ROW_H: i32 = 22;
+const OUTFIT_GENDER_Y: i32 = 6;
+const OUTFIT_SKIN_Y: i32 = 32;
+const OUTFIT_HAIR_Y: i32 = 58;
+const OUTFIT_COLOUR_Y: i32 = 84;
+const OUTFIT_PIECES_TITLE_Y: i32 = 118;
+const OUTFIT_PIECES_Y: i32 = 138;
+const OUTFIT_PIECE_STEP: i32 = 24;
+const OUTFIT_CLEAR_Y: i32 = OUTFIT_PIECES_Y + 5 * OUTFIT_PIECE_STEP + 6;
 
 fn item_pose_frame(action: CharacterAction) -> u8 {
     match action {
@@ -1012,12 +1003,9 @@ pub(crate) fn build_preview(
             let equipment = item_doll(project, record);
             let ground_tile = iso_stage::ground_tile(project, source);
 
-            // Appearance and pose controls below the preview: the client's
-            // two genders, its available skin rows, hair style (0 = no hair)
-            // and one of the 10 colours per style, then the stand, walk,
-            // attack and chair/floor sit character poses
-            // (`eo-verity client/game-0.3.29k/Sys_players.cpp:542-588`,
-            // `docs/rendering/actors.md` §2.1-2.3).
+            // Pose controls and one Outfit... drop-down panel: the preview
+            // area keeps its old height while the panel holds gender, skin,
+            // hair, colour, the five worn pieces and Clear.
             let controls_y = y + ITEM_PREVIEW_GROUP_HEIGHT + 2;
             let controls_panel = ui.add(
                 scroll,
@@ -1031,134 +1019,12 @@ pub(crate) fn build_preview(
                         ITEM_APPEARANCE_HEIGHT,
                     ),
             );
-            let label = |ui: &mut Ui<Msg>, text: &str, x: i32, width: i32| {
-                ui.add(
-                    controls_panel,
-                    Label::new(text)
-                        .show_accel_char(false)
-                        .bounds(x, 3, width, 14),
-                )
-            };
-            let gender_label = label(ui, "Gender:", 0, 44);
-            let gender_combo = ui.add(
+            let pose_label = ui.add(
                 controls_panel,
-                ComboBox::new()
-                    .accessible_name("Preview gender")
-                    .style(ComboStyle::DropDownList)
-                    .items(["Female", "Male"])
-                    .selected(0)
-                    .bounds(44, 0, 58, 21)
-                    .on_change({
-                        let doc = doc_key.clone();
-                        move |row| {
-                            Msg::Preview(PreviewMsg::ItemGender {
-                                doc: doc.clone(),
-                                male: row == Some(1),
-                            })
-                        }
-                    }),
+                Label::new("Pose:")
+                    .show_accel_char(false)
+                    .bounds(0, ITEM_POSE_ROW_Y + 3, 34, 14),
             );
-            let skin_label = label(ui, "Skin:", 106, 28);
-            let skin_count = crate::gfx_preview::body_skins(source).max(1);
-            let skin_items: Vec<String> = (1..=skin_count).map(|n| format!("Skin {n}")).collect();
-            let skin_combo = ui.add(
-                controls_panel,
-                ComboBox::new()
-                    .accessible_name("Preview skin")
-                    .style(ComboStyle::DropDownList)
-                    .items(skin_items)
-                    .selected(0)
-                    .bounds(134, 0, 64, 21)
-                    .on_change({
-                        let doc = doc_key.clone();
-                        move |row| {
-                            Msg::Preview(PreviewMsg::ItemSkin {
-                                doc: doc.clone(),
-                                skin: row.unwrap_or(0) as i64,
-                            })
-                        }
-                    }),
-            );
-            let hair_label = label(ui, "Hair:", 202, 28);
-            let styles = hair_styles(project);
-            let mut hair_items = vec!["No Hair".to_owned()];
-            hair_items.extend(styles.iter().map(|style| format!("Style {style}")));
-            let hair_combo = ui.add(
-                controls_panel,
-                ComboBox::new()
-                    .accessible_name("Preview hair style")
-                    .style(ComboStyle::DropDownList)
-                    .items(hair_items)
-                    .selected(0)
-                    .bounds(230, 0, 72, 21)
-                    .on_change({
-                        let doc = doc_key.clone();
-                        let styles = styles.clone();
-                        move |row| {
-                            let style = row
-                                .and_then(|row| row.checked_sub(1))
-                                .and_then(|index| styles.get(index))
-                                .copied()
-                                .unwrap_or(0);
-                            Msg::Preview(PreviewMsg::ItemHair {
-                                doc: doc.clone(),
-                                style: i64::from(style),
-                            })
-                        }
-                    }),
-            );
-            let hair_colour_label = label(ui, "Colour:", 306, 44);
-            let colour_items: Vec<String> = (1..=10).map(|n| n.to_string()).collect();
-            let hair_colour_combo = ui.add(
-                controls_panel,
-                ComboBox::new()
-                    .accessible_name("Preview hair colour")
-                    .style(ComboStyle::DropDownList)
-                    .items(colour_items)
-                    .selected(0)
-                    .bounds(350, 0, 56, 21)
-                    .on_change({
-                        let doc = doc_key.clone();
-                        move |row| {
-                            Msg::Preview(PreviewMsg::ItemHairColour {
-                                doc: doc.clone(),
-                                colour: row.unwrap_or(0) as i64,
-                            })
-                        }
-                    }),
-            );
-            let mut outfit_vec = Vec::with_capacity(5);
-            for slot in OutfitSlot::ALL {
-                let (x, y, width, height) = ITEM_OUTFIT_BUTTONS[slot.index()];
-                let caption = format!("{}: (none)", slot.label());
-                outfit_vec.push(
-                    ui.add(
-                        controls_panel,
-                        Button::new(caption)
-                            .accessible_name(format!("Preview {}", slot.label()))
-                            .bounds(x, y, width, height)
-                            .on_click(Msg::Preview(PreviewMsg::ItemOutfitPick {
-                                doc: doc_key.clone(),
-                                slot,
-                            })),
-                    ),
-                );
-            }
-            let outfit_buttons: [Handle<Button<Msg>>; 5] = outfit_vec
-                .try_into()
-                .unwrap_or_else(|_| unreachable!("five outfit buttons"));
-            let (clear_x, clear_y, clear_w, clear_h) = ITEM_OUTFIT_CLEAR_BOUNDS;
-            let outfit_clear = ui.add(
-                controls_panel,
-                Button::new("Clear")
-                    .accessible_name("Clear outfit")
-                    .bounds(clear_x, clear_y, clear_w, clear_h)
-                    .on_click(Msg::Preview(PreviewMsg::ItemOutfitClear {
-                        doc: doc_key.clone(),
-                    })),
-            );
-            let pose_label = label(ui, "Pose:", 0, 34);
-            ui[pose_label].set_bounds(0, ITEM_POSE_ROW_Y + 3, 34, 14);
             let mut pose_vec = Vec::with_capacity(5);
             for (index, (caption, action)) in ITEM_POSE_LABELS
                 .iter()
@@ -1172,7 +1038,12 @@ pub(crate) fn build_preview(
                         Button::new(*caption)
                             .toggle(true)
                             .checked(action == CharacterAction::Stand)
-                            .bounds(38 + index as i32 * 76, ITEM_POSE_ROW_Y, 72, 21)
+                            .bounds(
+                                38 + index as i32 * ITEM_POSE_BUTTON_STEP,
+                                ITEM_POSE_ROW_Y,
+                                ITEM_POSE_BUTTON_WIDTH,
+                                21,
+                            )
                             .on_click(Msg::Preview(PreviewMsg::ItemAction {
                                 doc: doc_key.clone(),
                                 action,
@@ -1183,6 +1054,23 @@ pub(crate) fn build_preview(
             let pose_buttons: [Handle<Button<Msg>>; 5] = pose_vec
                 .try_into()
                 .unwrap_or_else(|_| unreachable!("five pose buttons"));
+            let (outfit_x, outfit_y, outfit_w, outfit_h) = ITEM_OUTFIT_BUTTON_BOUNDS;
+            let outfit_panel = ui.add(
+                controls_panel,
+                DropDownPanel::new("Outfit...")
+                    .panel_size(OUTFIT_PANEL_WIDTH, OUTFIT_PANEL_HEIGHT)
+                    .bounds(outfit_x, outfit_y, outfit_w, outfit_h)
+                    .on_click({
+                        let doc = doc_key.clone();
+                        move |point| {
+                            Msg::Preview(PreviewMsg::ItemOutfitPanelClick {
+                                doc: doc.clone(),
+                                x: point.x,
+                                y: point.y,
+                            })
+                        }
+                    }),
+            );
             let project_outfit = source.project_outfit();
             let initial = item_preview_appearance(source, project, Some(record), &project_outfit);
             let preview = ItemPreview {
@@ -1196,18 +1084,9 @@ pub(crate) fn build_preview(
                 direction_label,
                 direction_buttons,
                 controls_panel,
-                gender_label,
-                gender_combo,
-                skin_label,
-                skin_combo,
-                hair_label,
-                hair_combo,
-                hair_colour_label,
-                hair_colour_combo,
-                outfit_buttons,
-                outfit_clear,
                 pose_label,
                 pose_buttons,
+                outfit_panel,
                 state: RefCell::new(ItemPreviewState {
                     direction: Direction::Down,
                     graphic,
@@ -1521,60 +1400,232 @@ fn item_preview_appearance(
     }
 }
 
-fn fit_button_caption(ui: &Ui<Msg>, text: &str, width: i32) -> String {
-    let max_width = (width - 12).max(1);
-    if ui.text_size(text, false).width <= max_width {
-        return text.to_owned();
-    }
-    let mut out = String::new();
-    for ch in text.chars() {
-        let mut candidate = out.clone();
-        candidate.push(ch);
-        candidate.push('\u{2026}');
-        if ui.text_size(&candidate, false).width > max_width {
-            break;
-        }
-        out.push(ch);
-    }
-    out.push('\u{2026}');
-    out
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OutfitPanelHit {
+    Gender,
+    Skin,
+    Hair,
+    HairColour,
+    Piece(OutfitSlot),
+    Clear,
+    None,
 }
 
-fn update_item_outfit_buttons(
+fn inside_rect(x: i32, y: i32, rx: i32, ry: i32, rw: i32, rh: i32) -> bool {
+    x >= rx && x < rx + rw && y >= ry && y < ry + rh
+}
+
+/// Which control in the Outfit... drop-down received a click at drawing-area
+/// coordinates.
+pub(crate) fn outfit_panel_hit(x: i32, y: i32) -> OutfitPanelHit {
+    if inside_rect(
+        x,
+        y,
+        OUTFIT_PANEL_CONTROL_X,
+        OUTFIT_GENDER_Y,
+        OUTFIT_PANEL_CONTROL_W,
+        OUTFIT_PANEL_ROW_H,
+    ) {
+        return OutfitPanelHit::Gender;
+    }
+    if inside_rect(
+        x,
+        y,
+        OUTFIT_PANEL_CONTROL_X,
+        OUTFIT_SKIN_Y,
+        OUTFIT_PANEL_CONTROL_W,
+        OUTFIT_PANEL_ROW_H,
+    ) {
+        return OutfitPanelHit::Skin;
+    }
+    if inside_rect(
+        x,
+        y,
+        OUTFIT_PANEL_CONTROL_X,
+        OUTFIT_HAIR_Y,
+        OUTFIT_PANEL_CONTROL_W,
+        OUTFIT_PANEL_ROW_H,
+    ) {
+        return OutfitPanelHit::Hair;
+    }
+    if inside_rect(
+        x,
+        y,
+        OUTFIT_PANEL_CONTROL_X,
+        OUTFIT_COLOUR_Y,
+        OUTFIT_PANEL_CONTROL_W,
+        OUTFIT_PANEL_ROW_H,
+    ) {
+        return OutfitPanelHit::HairColour;
+    }
+    for slot in OutfitSlot::ALL {
+        let y0 = OUTFIT_PIECES_Y + slot.index() as i32 * OUTFIT_PIECE_STEP;
+        if inside_rect(x, y, OUTFIT_PANEL_CONTROL_X, y0, OUTFIT_PANEL_CONTROL_W, 20) {
+            return OutfitPanelHit::Piece(slot);
+        }
+    }
+    if inside_rect(x, y, OUTFIT_PANEL_CONTROL_X, OUTFIT_CLEAR_Y, 80, 22) {
+        return OutfitPanelHit::Clear;
+    }
+    OutfitPanelHit::None
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_outfit_panel(
+    drawing: &mut Drawing,
+    scheme: &bevel::Scheme,
+    appearance: Appearance,
+    outfit: &OutfitSettings,
+    own_slot: Option<OutfitSlot>,
+    skin_count: i64,
+    styles: &[u32],
+    piece_names: &[String; 5],
+) {
+    let box_text = |drawing: &mut Drawing, rect: bevel::Rect, text: &str, enabled: bool| {
+        let fill = if enabled {
+            scheme.window
+        } else {
+            scheme.button_face
+        };
+        let frame = if enabled {
+            scheme.window_frame
+        } else {
+            scheme.button_shadow
+        };
+        drawing.fill_rect(rect, fill);
+        drawing.frame_rect(rect, frame);
+        drawing.text(
+            bevel::Point::new(rect.x + 6, rect.y + 4),
+            text,
+            if enabled {
+                scheme.window_text
+            } else {
+                scheme.gray_text
+            },
+        );
+    };
+    let row = |drawing: &mut Drawing, label: &str, y: i32, text: &str, enabled: bool| {
+        drawing.text(
+            bevel::Point::new(OUTFIT_PANEL_LABEL_X, y + 5),
+            label,
+            scheme.window_text,
+        );
+        box_text(
+            drawing,
+            bevel::Rect::new(
+                OUTFIT_PANEL_CONTROL_X,
+                y,
+                OUTFIT_PANEL_CONTROL_W,
+                OUTFIT_PANEL_ROW_H,
+            ),
+            text,
+            enabled,
+        );
+    };
+    row(
+        drawing,
+        "Gender:",
+        OUTFIT_GENDER_Y,
+        if appearance.gender == Gender::Male {
+            "Male"
+        } else {
+            "Female"
+        },
+        true,
+    );
+    row(
+        drawing,
+        "Skin:",
+        OUTFIT_SKIN_Y,
+        &format!(
+            "Skin {}",
+            appearance.skin.clamp(0, skin_count.max(1) - 1) + 1
+        ),
+        true,
+    );
+    let hair_text = if appearance.hair_style <= 0 {
+        "No Hair".to_owned()
+    } else if styles
+        .iter()
+        .any(|style| i64::from(*style) == appearance.hair_style)
+    {
+        format!("Style {}", appearance.hair_style)
+    } else {
+        format!("Style {}", appearance.hair_style)
+    };
+    row(drawing, "Hair:", OUTFIT_HAIR_Y, &hair_text, true);
+    row(
+        drawing,
+        "Colour:",
+        OUTFIT_COLOUR_Y,
+        &format!("{}", appearance.hair_color.clamp(0, 9) + 1),
+        true,
+    );
+    drawing.bold_text(
+        bevel::Point::new(OUTFIT_PANEL_LABEL_X, OUTFIT_PIECES_TITLE_Y),
+        "Worn pieces",
+        scheme.window_text,
+    );
+    for slot in OutfitSlot::ALL {
+        let index = slot.index();
+        let y = OUTFIT_PIECES_Y + index as i32 * OUTFIT_PIECE_STEP;
+        drawing.text(
+            bevel::Point::new(OUTFIT_PANEL_LABEL_X, y + 4),
+            slot.label(),
+            scheme.window_text,
+        );
+        let own = own_slot == Some(slot);
+        let value = if own {
+            "this piece".to_owned()
+        } else if let Some(name) = piece_names.get(index).filter(|name| !name.is_empty()) {
+            name.clone()
+        } else if outfit.key(slot).is_some() {
+            "missing item".to_owned()
+        } else {
+            "(none)".to_owned()
+        };
+        box_text(
+            drawing,
+            bevel::Rect::new(OUTFIT_PANEL_CONTROL_X, y, OUTFIT_PANEL_CONTROL_W, 20),
+            &value,
+            !own,
+        );
+    }
+    let clear_enabled = outfit != &OutfitSettings::default();
+    box_text(
+        drawing,
+        bevel::Rect::new(OUTFIT_PANEL_CONTROL_X, OUTFIT_CLEAR_Y, 80, 22),
+        "Clear",
+        clear_enabled,
+    );
+}
+
+fn update_item_outfit_panel(
     ui: &mut Ui<Msg>,
     preview: &ItemPreview,
     project: &Project,
     outfit: &OutfitSettings,
     own_slot: Option<OutfitSlot>,
+    appearance: Appearance,
 ) {
-    for slot in OutfitSlot::ALL {
-        let index = slot.index();
-        let (_, _, width, _) = ITEM_OUTFIT_BUTTONS[index];
-        let button = preview.outfit_buttons[index];
-        let own = own_slot == Some(slot);
-        let text = if own {
-            format!("{}: this piece", slot.label())
-        } else if let Some(key) = outfit.key(slot) {
-            match outfit::item_display_name(project, slot, key) {
-                Some(name) => format!("{}: {name}", slot.label()),
-                None => format!("{}: missing item", slot.label()),
-            }
-        } else {
-            format!("{}: (none)", slot.label())
-        };
-        let caption = fit_button_caption(ui, &text, width);
-        if ui[button].caption() != caption {
-            ui[button].set_caption(caption);
+    let names: [String; 5] = std::array::from_fn(|index| {
+        let slot = OutfitSlot::ALL[index];
+        if own_slot == Some(slot) {
+            return String::new();
         }
-        let enabled = !own;
-        if ui[button].is_enabled() != enabled {
-            ui[button].set_enabled(enabled);
-        }
-    }
-    let clear_enabled = outfit != &OutfitSettings::default();
-    if ui[preview.outfit_clear].is_enabled() != clear_enabled {
-        ui[preview.outfit_clear].set_enabled(clear_enabled);
-    }
+        outfit
+            .key(slot)
+            .and_then(|key| outfit::item_display_name(project, slot, key))
+            .unwrap_or_default()
+    });
+    let styles = hair_styles(project);
+    let skin_count = i64::from(crate::gfx_preview::body_skins(&preview.source).max(1));
+    let scheme = ui.scheme().clone();
+    ui[preview.outfit_panel].draw(|drawing| {
+        draw_outfit_panel(
+            drawing, &scheme, appearance, outfit, own_slot, skin_count, &styles, &names,
+        );
+    });
 }
 
 fn refresh_item(
@@ -1663,33 +1714,8 @@ fn refresh_item(
         ui[preview.controls_panel].set_visible(show_character);
     }
     if show_character {
-        update_item_outfit_buttons(ui, preview, project, &outfit, own_slot);
+        update_item_outfit_panel(ui, preview, project, &outfit, own_slot, appearance);
         sync_direction_buttons(ui, &preview.direction_buttons, state.direction);
-        let gender_row = if state.gender == Gender::Male { 1 } else { 0 };
-        if ui[preview.gender_combo].selection() != Some(gender_row) {
-            ui[preview.gender_combo].select(Some(gender_row));
-        }
-        let skin_row = usize::try_from(state.appearance.skin.max(0)).unwrap_or(0);
-        let skin_row = skin_row.min(ui[preview.skin_combo].len().saturating_sub(1));
-        if ui[preview.skin_combo].selection() != Some(skin_row) {
-            ui[preview.skin_combo].select(Some(skin_row));
-        }
-        let styles = hair_styles(project);
-        let hair_row = if state.appearance.hair_style <= 0 {
-            0
-        } else {
-            styles
-                .iter()
-                .position(|style| i64::from(*style) == state.appearance.hair_style)
-                .map_or(0, |index| index + 1)
-        };
-        if ui[preview.hair_combo].selection() != Some(hair_row) {
-            ui[preview.hair_combo].select(Some(hair_row));
-        }
-        let colour_row = usize::try_from(state.appearance.hair_color.clamp(0, 9)).unwrap_or(0);
-        if ui[preview.hair_colour_combo].selection() != Some(colour_row) {
-            ui[preview.hair_colour_combo].select(Some(colour_row));
-        }
         let pose = pose_index(state.action);
         for (index, button) in preview.pose_buttons.iter().enumerate() {
             let checked = index == pose;
@@ -1971,41 +1997,12 @@ impl RecordPreview {
                 if let Some(panel) = ui.widget_rect(preview.controls_panel)
                     && ui[preview.controls_panel].is_visible()
                 {
-                    let controls: [(&str, Handle<Label>); 5] = [
-                        ("item gender label", preview.gender_label),
-                        ("item skin label", preview.skin_label),
-                        ("item hair label", preview.hair_label),
-                        ("item hair colour label", preview.hair_colour_label),
-                        ("item pose label", preview.pose_label),
-                    ];
-                    for (name, handle) in controls {
-                        check_inside_rect(ui, panel, 0, name, handle, violations);
-                    }
-                    let combos: [(&str, Handle<ComboBox<Msg>>); 4] = [
-                        ("item gender combo", preview.gender_combo),
-                        ("item skin combo", preview.skin_combo),
-                        ("item hair combo", preview.hair_combo),
-                        ("item hair colour combo", preview.hair_colour_combo),
-                    ];
-                    for (name, handle) in combos {
-                        check_inside_rect(ui, panel, 0, name, handle, violations);
-                    }
-                    for (index, button) in preview.outfit_buttons.iter().enumerate() {
-                        check_inside_rect(
-                            ui,
-                            panel,
-                            0,
-                            &format!("item outfit button {index}"),
-                            *button,
-                            violations,
-                        );
-                    }
                     check_inside_rect(
                         ui,
                         panel,
                         0,
-                        "item outfit clear button",
-                        preview.outfit_clear,
+                        "item pose label",
+                        preview.pose_label,
                         violations,
                     );
                     for (index, button) in preview.pose_buttons.iter().enumerate() {
@@ -2018,6 +2015,14 @@ impl RecordPreview {
                             violations,
                         );
                     }
+                    check_inside_rect(
+                        ui,
+                        panel,
+                        0,
+                        "item outfit panel button",
+                        preview.outfit_panel,
+                        violations,
+                    );
                 }
             }
             Self::Spell(preview) => {
@@ -2072,10 +2077,6 @@ impl RecordPreview {
                 check("item ground", preview.ground_label, violations);
                 check("item equipment", preview.character_label, violations);
                 check("item direction", preview.direction_label, violations);
-                check("item gender", preview.gender_label, violations);
-                check("item skin", preview.skin_label, violations);
-                check("item hair", preview.hair_label, violations);
-                check("item hair colour", preview.hair_colour_label, violations);
                 check("item pose", preview.pose_label, violations);
             }
             Self::Spell(_) => {}
@@ -2163,6 +2164,28 @@ pub fn refresh_preview(
 }
 
 /// Handles a preview control or animation-frame message for one record editor.
+/// The slot whose normal item picker a click inside the Outfit panel opens,
+/// unless it is the piece being edited (always shown).
+pub(crate) fn outfit_panel_pick_slot(
+    preview: &RecordPreview,
+    x: i32,
+    y: i32,
+) -> Option<OutfitSlot> {
+    let RecordPreview::Item(item) = preview else {
+        return None;
+    };
+    let OutfitPanelHit::Piece(slot) = outfit_panel_hit(x, y) else {
+        return None;
+    };
+    let own_slot = item
+        .state
+        .borrow()
+        .equipment
+        .and_then(|doll| doll.slot)
+        .and_then(OutfitSlot::from_equip_slot);
+    (own_slot != Some(slot)).then_some(slot)
+}
+
 pub fn handle_preview_message(
     ui: &mut Ui<Msg>,
     table: &str,
@@ -2250,6 +2273,44 @@ pub fn handle_preview_message(
             if let RecordPreview::Item(item) = preview {
                 item.source.set_project_outfit(OutfitSettings::default());
                 refresh_preview(ui, table, key, preview, project);
+            }
+        }
+        PreviewMsg::ItemOutfitPanelClick { x, y, .. } => {
+            if let RecordPreview::Item(item) = preview {
+                let hit = outfit_panel_hit(*x, *y);
+                let old = item.source.project_outfit();
+                let mut outfit = old.clone();
+                let appearance = item.state.borrow().appearance;
+                match hit {
+                    OutfitPanelHit::Gender => {
+                        outfit.male = Some(appearance.gender != Gender::Male);
+                    }
+                    OutfitPanelHit::Skin => {
+                        let count = i64::from(crate::gfx_preview::body_skins(&item.source).max(1));
+                        outfit.skin = (appearance.skin + 1).rem_euclid(count);
+                    }
+                    OutfitPanelHit::Hair => {
+                        let mut choices = vec![0i64];
+                        choices.extend(hair_styles(project).into_iter().map(i64::from));
+                        let next = choices
+                            .iter()
+                            .position(|style| *style == appearance.hair_style)
+                            .map(|index| (index + 1) % choices.len())
+                            .unwrap_or(0);
+                        outfit.hair_style = choices[next];
+                    }
+                    OutfitPanelHit::HairColour => {
+                        outfit.hair_color = (appearance.hair_color + 1).rem_euclid(10);
+                    }
+                    OutfitPanelHit::Clear => {
+                        outfit = OutfitSettings::default();
+                    }
+                    OutfitPanelHit::Piece(_) | OutfitPanelHit::None => {}
+                }
+                if outfit != old {
+                    item.source.set_project_outfit(outfit);
+                    refresh_preview(ui, table, key, preview, project);
+                }
             }
         }
         PreviewMsg::SpellPlay { playing, .. } => {

@@ -6568,6 +6568,9 @@ impl App {
                             key: new.clone(),
                         });
                     }
+                    if table == "items" {
+                        crate::outfit::item_record_renamed(self, ui, old, new);
+                    }
                 }
                 ProjectEffect::RecordDeleted { table, key } => {
                     let mut total = 0usize;
@@ -6615,6 +6618,9 @@ impl App {
                         } else {
                             index += 1;
                         }
+                    }
+                    if table == "items" {
+                        crate::outfit::item_record_deleted(self, ui, key);
                     }
                 }
                 ProjectEffect::MapRenamed { old, new } => {
@@ -9293,6 +9299,19 @@ impl App {
         if let PreviewMsg::ItemOutfitPick { doc, slot } = &message {
             crate::outfit::open_outfit_picker(self, ui, doc, *slot);
             return;
+        }
+        if let PreviewMsg::ItemOutfitPanelClick { doc, x, y } = &message {
+            let slot = self
+                .documents
+                .iter()
+                .find(|document| &document.key == doc)
+                .and_then(|document| document.editor.as_ref())
+                .and_then(|editor| editor.preview.as_ref())
+                .and_then(|preview| preview::outfit_panel_pick_slot(preview, *x, *y));
+            if let Some(slot) = slot {
+                crate::outfit::open_outfit_picker(self, ui, doc, slot);
+                return;
+            }
         }
         let outfit_changed = crate::outfit::preview_message_changes_outfit(&message);
         let doc = message.doc().clone();

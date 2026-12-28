@@ -239,6 +239,7 @@ pub(crate) fn preview_message_changes_outfit(message: &PreviewMsg) -> bool {
             | PreviewMsg::ItemHair { .. }
             | PreviewMsg::ItemHairColour { .. }
             | PreviewMsg::ItemOutfitClear { .. }
+            | PreviewMsg::ItemOutfitPanelClick { .. }
     )
 }
 
@@ -252,7 +253,7 @@ pub(crate) fn open_outfit_picker(app: &mut App, ui: &mut Ui<Msg>, doc: &DocKey, 
         .and_then(|document| document.editor.as_ref())
         .and_then(|editor| editor.preview.as_ref())
         .and_then(|preview| match preview {
-            RecordPreview::Item(item) => Some(item.outfit_button(slot)),
+            RecordPreview::Item(item) => Some(item.outfit_panel),
             _ => None,
         })
     else {
@@ -340,5 +341,47 @@ fn refresh_outfit_views(app: &mut App, ui: &mut Ui<Msg>) {
         {
             crate::gfx_paint_doc::refresh_paint_preview(ui, paint, &project, &source);
         }
+    }
+}
+
+/// Follows an item rename in the saved project outfit.
+pub(crate) fn item_record_renamed(app: &mut App, ui: &mut Ui<Msg>, old: &Key, new: &Key) {
+    let Some(source) = app.bitmaps.as_ref() else {
+        return;
+    };
+    let mut outfit = source.project_outfit();
+    let mut changed = false;
+    let slots: Vec<OutfitSlot> = OutfitSlot::ALL
+        .into_iter()
+        .filter(|slot| outfit.key(*slot) == Some(old))
+        .collect();
+    for slot in slots {
+        outfit.set(slot, Some(new.clone()));
+        changed = true;
+    }
+    if changed {
+        source.set_project_outfit(outfit);
+        outfit_changed(app, ui);
+    }
+}
+
+/// Leaves the slot empty when an item in the saved outfit is deleted.
+pub(crate) fn item_record_deleted(app: &mut App, ui: &mut Ui<Msg>, key: &Key) {
+    let Some(source) = app.bitmaps.as_ref() else {
+        return;
+    };
+    let mut outfit = source.project_outfit();
+    let mut changed = false;
+    let slots: Vec<OutfitSlot> = OutfitSlot::ALL
+        .into_iter()
+        .filter(|slot| outfit.key(*slot) == Some(key))
+        .collect();
+    for slot in slots {
+        outfit.set(slot, None);
+        changed = true;
+    }
+    if changed {
+        source.set_project_outfit(outfit);
+        outfit_changed(app, ui);
     }
 }

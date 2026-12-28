@@ -1345,6 +1345,12 @@ pub enum PreviewMsg {
     ItemOutfitClear {
         doc: DocKey,
     },
+    /// A click inside the Outfit... drop-down panel (panel-local coordinates).
+    ItemOutfitPanelClick {
+        doc: DocKey,
+        x: i32,
+        y: i32,
+    },
     SpellPlay {
         doc: DocKey,
         playing: bool,
@@ -1384,6 +1390,7 @@ impl PreviewMsg {
             | Self::ItemAction { doc, .. }
             | Self::ItemOutfitPick { doc, .. }
             | Self::ItemOutfitClear { doc, .. }
+            | Self::ItemOutfitPanelClick { doc, .. }
             | Self::SpellPlay { doc, .. }
             | Self::SpellLoop { doc, .. }
             | Self::CurveAllocation { doc, .. }
