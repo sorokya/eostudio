@@ -122,7 +122,10 @@ pub fn load_layer_at(
     if loaded {
         doc.edit.editing = None;
         doc.edit.active_layer = layer.clone();
-        if !matches!(doc.edit.tool, Tool::Brush | Tool::Eraser | Tool::Fill) {
+        // Brush and Fill stay; the Eraser would delete on the next map click,
+        // so everything else (including Eraser, Select and Eye Dropper)
+        // becomes Brush.
+        if !matches!(doc.edit.tool, Tool::Brush | Tool::Fill) {
             doc.edit.tool = Tool::Brush;
         }
     }

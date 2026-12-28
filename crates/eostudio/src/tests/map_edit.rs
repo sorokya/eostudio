@@ -11443,8 +11443,8 @@ fn r7_entity_list_click_loads_brush_without_editing() {
         .expect("stack row");
     assert_eq!(stack.members.len(), 2, "the two records on (8, 8) group");
 
-    // Tool can paint entities (Eraser): single click loads the brush panel,
-    // activates the layer, scrolls/reveals the tile, and changes no map data.
+    // Single click loads the brush panel, activates the layer, scrolls/reveals
+    // the tile, and changes no map data; the Eraser becomes Brush.
     send_tool(&mut h, &doc, Tool::Eraser);
     let undo_before = h.app().documents[doc_index(&h, &doc)].undo.len();
     let map_before = project_map(&h, &key);
@@ -11465,8 +11465,8 @@ fn r7_entity_list_click_loads_brush_without_editing() {
         );
         assert_eq!(
             state.edit.tool,
-            Tool::Eraser,
-            "a painting tool stays active"
+            Tool::Brush,
+            "the Eraser would delete on the next click, so it becomes Brush"
         );
         let stamp = state
             .edit
@@ -11490,7 +11490,49 @@ fn r7_entity_list_click_loads_brush_without_editing() {
         "nothing goes on the undo stack"
     );
 
+    // Fill stays Fill, while the copy command and the eye dropper turn the
+    // Eraser into Brush too (all three share the same loader).
+    send_tool(&mut h, &doc, Tool::Fill);
+    let node = h.ui()[tree].find(&first.key).expect("first row node");
+    let point = fb2_tree_node_point(&mut h, tree, node).expect("first row point");
+    h.click(point);
+    let _ = h.render();
+    assert_eq!(
+        map_doc_at(&h, &doc).edit.tool,
+        Tool::Fill,
+        "Fill stays active after loading an entity"
+    );
+
+    send_tool(&mut h, &doc, Tool::Eraser);
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::CopyLayer {
+            tile: (2, 2),
+            layer: LayerId::Entity(npc_layer.key.clone()),
+        },
+    );
+    assert_eq!(
+        map_doc_at(&h, &doc).edit.tool,
+        Tool::Brush,
+        "Copy <layer> with Eraser active becomes Brush"
+    );
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SetActiveLayer(LayerId::Entity(npc_layer.key.clone())),
+    );
+    send_tool(&mut h, &doc, Tool::EyeDropper);
+    click_tile(&mut h, &doc, (2, 2));
+    assert_eq!(
+        map_doc_at(&h, &doc).edit.tool,
+        Tool::Brush,
+        "the Eye Dropper becomes Brush after picking"
+    );
+
     // A tool that cannot paint entities switches to Brush.
+    h.ui().activate_panel(panel);
+    let _ = h.render();
     send_tool(&mut h, &doc, Tool::Select);
     let node = h.ui()[tree].find(&second.key).expect("second row node");
     let point = fb2_tree_node_point(&mut h, tree, node).expect("second row point");
