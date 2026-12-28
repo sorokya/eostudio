@@ -500,7 +500,11 @@ impl Application for App {
     type Message = Msg;
 
     fn init(ui: &mut Ui<Msg>) -> Self {
-        ui.set_font(Font::from_bytes(FONT).expect("the bundled font is valid"));
+        ui.set_font(
+            Font::from_bytes(FONT)
+                .expect("the bundled font is valid")
+                .with_fallback_symbols(),
+        );
         ui.set_theme(bevel::Theme::classic());
         ui.set_command_bar_style(CommandBarStyle::Flat);
         let images = art::images();

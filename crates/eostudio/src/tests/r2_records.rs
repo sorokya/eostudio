@@ -2411,6 +2411,19 @@ fn r2_records_review_screenshots() {
             (empty_drops_npc, some_npc, hosted_shop)
         };
         project.set_attached("drops", &empty_drops_npc, Vec::new());
+        let items_schema = project.schema("items").expect("items schema").clone();
+        for (key_name, name, item_type, level) in [
+            ("r2_review_blade_a", "R2 Review Blade", "Weapon", 3),
+            ("r2_review_blade_b", "R2 Review Blade", "Weapon", 7),
+            ("r2_review_potion", "R2 Review Potion", "Heal", 0),
+            ("r2_review_scroll", "R2 Review Scroll", "Teleport", 5),
+        ] {
+            let mut item = eostudio_core::project::blank_record(&items_schema);
+            item.insert("name".into(), Value::Str(name.into()));
+            item.insert("type".into(), Value::Enum(item_type.into()));
+            item.insert("level_requirement".into(), Value::Int(level));
+            project.insert_record("items", Key::new(key_name).expect("valid item key"), item);
+        }
         let graphic_item = project
             .tables
             .get("items")
@@ -2475,14 +2488,45 @@ fn r2_records_review_screenshots() {
         settle(&mut h);
         save_app_screenshot(&mut h, &format!("r2-records-drops-{size}.png"));
 
-        // 3. Attach to NPC... beside the references panel on a shop.
+        // 3. Attach to NPC... open with a new name typed.
+        let shop_key = {
+            let project = h.app().open.as_ref().unwrap().project.clone();
+            u1_find_shop_with_trades_and_crafts(&project)
+                .map(|(key, _)| key)
+                .unwrap_or_else(|| hosted_shop.clone())
+        };
         let shop_doc = DocKey::Record {
             table: "shops".to_owned(),
-            key: hosted_shop,
+            key: shop_key,
         };
-        h.send(Msg::Document(DocumentMsg::Open(shop_doc)));
+        h.send(Msg::Document(DocumentMsg::Open(shop_doc.clone())));
         settle(&mut h);
+        let attach_button = w2_editor(&h, &shop_doc)
+            .references
+            .attach_button
+            .expect("Attach to NPC button");
+        h.click_widget(attach_button);
+        settle(&mut h);
+        h.type_text("Review NPC");
+        settle(&mut h);
+        let attach_pick = h.app().ref_ui.picker.pick_list();
+        assert!(h.ui()[attach_pick].is_open(), "attach picker is open");
+        let attach_entries = h
+            .app()
+            .ref_ui
+            .picker
+            .entries()
+            .expect("attach entries")
+            .to_vec();
+        assert!(
+            attach_entries
+                .iter()
+                .any(|entry| { entry.create_name.as_deref() == Some("Review NPC") }),
+            "new name offers Create in the attach picker: {attach_entries:?}"
+        );
         save_app_screenshot(&mut h, &format!("r2-records-attach-to-npc-{size}.png"));
+        h.send(Msg::Ref(RefMsg::Cancelled));
+        settle(&mut h);
 
         // 4. Bulk edit with a before/after preview.
         open_bulk(&mut h, "classes");
@@ -2503,7 +2547,52 @@ fn r2_records_review_screenshots() {
         save_app_screenshot(&mut h, &format!("r2-records-bulk-preview-{size}.png"));
         close_bulk(&mut h);
 
-        // 5. Graphic picker with the filter focused and Unused only available.
+        // 5. Item picker of a shop row with a filter typed: types, levels and
+        // equal names show their differing details.
+        h.send(Msg::Document(DocumentMsg::Open(shop_doc.clone())));
+        settle(&mut h);
+        let trades_grid = w2_editor(&h, &shop_doc)
+            .grids
+            .get(&FieldPath::new("trades"))
+            .expect("shop trades grid")
+            .grid;
+        h.ui()[trades_grid].select(Some((0, 0)));
+        h.focus_widget(trades_grid);
+        h.press_key(InputKey::F(2), Modifiers::NONE);
+        settle(&mut h);
+        let item_pick = h.app().ref_ui.picker.pick_list();
+        assert!(h.ui()[item_pick].is_open(), "shop row item picker opens");
+        h.type_text("R2 Review");
+        settle(&mut h);
+        let picker_entries = h
+            .app()
+            .ref_ui
+            .picker
+            .entries()
+            .expect("item picker entries")
+            .to_vec();
+        let duplicate_details: Vec<String> = picker_entries
+            .iter()
+            .filter(|entry| entry.label == "R2 Review Blade")
+            .filter_map(|entry| entry.detail.clone())
+            .collect();
+        assert_eq!(
+            duplicate_details,
+            ["Level 3".to_owned(), "Level 7".to_owned()],
+            "equal item names show their differing levels: {picker_entries:?}"
+        );
+        assert!(
+            picker_entries
+                .iter()
+                .any(|entry| entry.label == "R2 Review Potion"
+                    && entry.detail.as_deref() == Some("Heal")),
+            "unique item rows show their type: {picker_entries:?}"
+        );
+        save_app_screenshot(&mut h, &format!("r2-records-item-picker-{size}.png"));
+        h.send(Msg::Ref(RefMsg::Cancelled));
+        settle(&mut h);
+
+        // 6. Graphic picker with the filter focused and Unused only available.
         let item_doc = DocKey::Record {
             table: "items".to_owned(),
             key: graphic_item,
