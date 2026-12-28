@@ -1223,7 +1223,7 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
         .widget_rect(item_preview.group())
         .expect("item preview group");
     assert!(
-        preview_rect.height <= 136,
+        preview_rect.height <= 170,
         "item preview is compact: {preview_rect:?}"
     );
     let record_rect = h

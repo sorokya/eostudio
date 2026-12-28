@@ -613,10 +613,14 @@ fn populate_dock(
                 built_size = true;
                 let width_bounds = tile_bounds(&width_field.ty);
                 let height_bounds = tile_bounds(&height_field.ty);
-                let width_name =
-                    format!("Map {} in tiles", field_label(width_field).to_lowercase());
-                let height_name =
-                    format!("Map {} in tiles", field_label(height_field).to_lowercase());
+                let width_name = format!(
+                    "Map {} in tiles",
+                    eostudio_core::link::sentence_case_label(&field_label(width_field))
+                );
+                let height_name = format!(
+                    "Map {} in tiles",
+                    eostudio_core::link::sentence_case_label(&field_label(height_field))
+                );
                 add_label(ui, body, "Size".to_owned(), MARGIN, y + 3, LABEL_WIDTH);
                 let width_spin = ui.add(
                     body,
