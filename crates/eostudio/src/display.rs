@@ -540,6 +540,18 @@ fn duplicate_item_for_table(table: &str, key: &Key) -> DuplicateItem {
     }
 }
 
+/// Name used in a Compare header, tab title and `Only in ...` status. Two
+/// records with the same display name carry the same differing detail as the
+/// record pickers (`duplicate_detail_for` / `assign_duplicate_details`), after
+/// an em dash, so every side is told apart.
+pub fn compare_side_name(project: &Project, table: &str, key: &Key) -> String {
+    let name = record_name(project, table, key);
+    match duplicate_detail_for(project, table, key) {
+        Some(detail) => format!("{name} \u{2014} {detail}"),
+        None => name,
+    }
+}
+
 /// Display name when a project is available, otherwise a plain fallback from
 /// the table/key (still never the raw key when it looks automatic).
 pub fn record_name_opt(project: Option<&Project>, table: &str, key: &Key) -> String {

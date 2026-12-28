@@ -209,11 +209,13 @@ pub fn document_title(project: Option<&Project>, key: &DocKey) -> String {
         ),
         DocKey::GitHistory { path: None } => "History".to_owned(),
         DocKey::LossReport => "Report".to_owned(),
-        DocKey::Compare { table, left, right } => format!(
-            "Compare: {} and {}",
-            crate::display::record_name_opt(project, table, left),
-            crate::display::record_name_opt(project, table, right)
-        ),
+        DocKey::Compare { table, left, right } => {
+            let side = |key: &Key| match project {
+                Some(project) => crate::display::compare_side_name(project, table, key),
+                None => crate::display::record_name_opt(None, table, key),
+            };
+            format!("Compare: {} and {}", side(left), side(right))
+        }
     }
 }
 

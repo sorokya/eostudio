@@ -57,7 +57,7 @@ pub(crate) fn show(
     if rows.is_empty() {
         return Err("No other record to compare with".to_owned());
     }
-    let left_name = crate::display::record_name(project, table, left);
+    let left_name = crate::display::compare_side_name(project, table, left);
     let width = 440;
     let height = 380;
     let list_y = 82;

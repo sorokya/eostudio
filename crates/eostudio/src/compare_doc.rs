@@ -467,8 +467,18 @@ fn add_nested_rows(
             (Some(left), Some(right)) => left != right,
             _ => true,
         };
-        let (left_display, right_display) = if struct_fields.is_some() {
-            (String::new(), String::new())
+        let (left_display, right_display) = if let Some(fields) = struct_fields {
+            // A row present on one side only carries a readable summary in that
+            // side's value column; the other side stays empty.
+            let summary = |value: Option<&Value>| match value {
+                Some(Value::Struct(record)) => summarize_record(project, schema, fields, record),
+                _ => String::new(),
+            };
+            match (left.is_some(), right.is_some()) {
+                (true, false) => (summary(left), String::new()),
+                (false, true) => (String::new(), summary(right)),
+                _ => (String::new(), String::new()),
+            }
         } else {
             (
                 left.map(|value| element_display(project, schema, element, value))
@@ -699,6 +709,16 @@ fn add_attached_rows(
             (Some(left), Some(right)) => left != right,
             _ => true,
         };
+        let visible_fields: Vec<Field> = fields.iter().map(|field| (*field).clone()).collect();
+        let summary = |record: Option<&Record>| match record {
+            Some(record) => summarize_record(project, attached_schema, &visible_fields, record),
+            None => String::new(),
+        };
+        let (left_display, right_display) = match (left, right) {
+            (Some(left), None) => (summary(Some(left)), String::new()),
+            (None, Some(right)) => (String::new(), summary(Some(right))),
+            _ => (String::new(), String::new()),
+        };
         sink.push(
             group,
             CompareRow {
@@ -709,8 +729,8 @@ fn add_attached_rows(
                 group: group.to_owned(),
                 label,
                 depth: 1,
-                left: String::new(),
-                right: String::new(),
+                left: left_display,
+                right: right_display,
                 left_value: left.cloned().map(Value::Struct),
                 right_value: right.cloned().map(Value::Struct),
                 differs,
@@ -791,8 +811,8 @@ fn build_record_rows(
         .and_then(|records| records.get(right_key))
         .cloned()
         .ok_or_else(|| "The right record no longer exists".to_owned())?;
-    let left_name = crate::display::record_name(project, table, left_key);
-    let right_name = crate::display::record_name(project, table, right_key);
+    let left_name = crate::display::compare_side_name(project, table, left_key);
+    let right_name = crate::display::compare_side_name(project, table, right_key);
 
     let attached_schemas: Vec<&Schema> = project.attached_schemas(table);
     let attached_lists = |key: &Key| -> Vec<(&Schema, Vec<Record>)> {
@@ -940,8 +960,8 @@ fn build_map_rows(
         .get(right_key)
         .cloned()
         .ok_or_else(|| "The right map no longer exists".to_owned())?;
-    let left_name = crate::display::map_name(project, left_key);
-    let right_name = crate::display::map_name(project, right_key);
+    let left_name = crate::display::compare_side_name(project, "maps", left_key);
+    let right_name = crate::display::compare_side_name(project, "maps", right_key);
     let left_toml = left_map.to_toml(schema);
     let right_toml = right_map.to_toml(schema);
     let path = format!("maps/{}.toml", left_key.as_str());

@@ -121,12 +121,18 @@ fn compare_project() -> TempDir {
     project.insert_record("shops", key("tail_right"), tail_right);
 
     // Two NPCs: one with drops and talk, one with neither attached table.
+    // Plus two same-named NPCs whose type tells them apart; only one has drops.
     let npcs = project.schema("npcs").unwrap().clone();
-    for (key_name, name) in [("goblin", "Goblin"), ("slime", "Slime")] {
+    for (key_name, name, npc_type) in [
+        ("goblin", "Goblin", "Aggressive"),
+        ("slime", "Slime", "Aggressive"),
+        ("twin_a", "Twin Guard", "Aggressive"),
+        ("twin_b", "Twin Guard", "Passive"),
+    ] {
         let mut npc = blank_record(&npcs);
         npc.insert("name".into(), Value::Str(name.into()));
         npc.insert("graphic_id".into(), Value::Int(1));
-        npc.insert("type".into(), Value::Enum("Aggressive".into()));
+        npc.insert("type".into(), Value::Enum(npc_type.into()));
         project.insert_record("npcs", key(key_name), npc);
     }
     let drops_schema = project.schema("drops").unwrap().clone();
@@ -142,6 +148,21 @@ fn compare_project() -> TempDir {
     drop_row.insert("rate".into(), Value::Int(1000));
     drop.insert("drops".into(), Value::List(vec![Value::Struct(drop_row)]));
     project.set_attached("drops", &key("goblin"), vec![drop]);
+    let mut twin_drop = blank_record(&drops_schema);
+    twin_drop.insert("npc_id".into(), Value::Ref(RefValue::Key(key("twin_a"))));
+    let mut twin_drop_row = Record::new();
+    twin_drop_row.insert(
+        "item_id".into(),
+        Value::Ref(RefValue::Key(key("iron_sword"))),
+    );
+    twin_drop_row.insert("min_amount".into(), Value::Int(1));
+    twin_drop_row.insert("max_amount".into(), Value::Int(1));
+    twin_drop_row.insert("rate".into(), Value::Int(1000));
+    twin_drop.insert(
+        "drops".into(),
+        Value::List(vec![Value::Struct(twin_drop_row)]),
+    );
+    project.set_attached("drops", &key("twin_a"), vec![twin_drop]);
     let talk_schema = project.schema("talk").unwrap().clone();
     let mut talk = blank_record(&talk_schema);
     talk.insert("npc_id".into(), Value::Ref(RefValue::Key(key("goblin"))));
@@ -371,12 +392,25 @@ fn r6_compare_nested_lists_row_by_row_and_map_properties() {
                 .any(|row| row.label == "Trade: Steel Sword" && !row.differs),
             "second trade matches by item reference: {trade_rows:#?}"
         );
+        let extra_right = trade_rows
+            .iter()
+            .find(|row| {
+                row.label == "Trade: Iron Sword"
+                    && row.left_value.is_none()
+                    && row.right_value.is_some()
+                    && row.differs
+                    && row.right.contains("Player buys: 300 gold")
+            })
+            .unwrap_or_else(|| {
+                panic!("extra trade on the right is shown with its values: {trade_rows:#?}")
+            });
         assert!(
-            trade_rows.iter().any(|row| row.label == "Trade: Iron Sword"
-                && row.left_value.is_none()
-                && row.right_value.is_some()
-                && row.differs),
-            "extra trade on the right is shown as one-side: {trade_rows:#?}"
+            extra_right.left.is_empty(),
+            "the missing side stays empty: {extra_right:#?}"
+        );
+        assert!(
+            extra_right.right.contains("Player sells: 120 gold"),
+            "the one-side row summarizes what it holds: {extra_right:#?}"
         );
         assert!(
             compare.rows.iter().any(|row| row.label == "Player buys"
@@ -794,6 +828,73 @@ fn r6_compare_only_differences_weight_and_button_labels() {
     assert!(!h.ui()[copy_to_left].is_enabled());
     assert!(!h.ui()[group_to_right].is_enabled());
     assert!(!h.ui()[group_to_left].is_enabled());
+}
+
+#[test]
+fn r6_compare_same_name_records_told_apart_and_one_side_summary() {
+    let (mut h, _temp, _hooks) = open_compare_project("same-name");
+    let doc_key = compare_key("npcs", "twin_a", "twin_b");
+    h.send(Msg::Document(DocumentMsg::Open(doc_key.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    let expected_left = crate::display::compare_side_name(
+        &h.app().open.as_ref().expect("open").project,
+        "npcs",
+        &key("twin_a"),
+    );
+    let expected_right = crate::display::compare_side_name(
+        &h.app().open.as_ref().expect("open").project,
+        "npcs",
+        &key("twin_b"),
+    );
+    assert!(expected_left.contains("Twin Guard") && expected_left.contains("Aggressive"));
+    assert!(expected_right.contains("Twin Guard") && expected_right.contains("Passive"));
+    let title = document_title(
+        h.app().open.as_ref().map(|open| open.project.as_ref()),
+        &doc_key,
+    );
+    assert_eq!(
+        title,
+        format!("Compare: {expected_left} and {expected_right}")
+    );
+    {
+        let compare = selected_compare(&h);
+        assert_eq!(compare.left_name, expected_left);
+        assert_eq!(compare.right_name, expected_right);
+        let list = compare.list;
+        let extra = compare
+            .visible
+            .iter()
+            .position(|&index| {
+                matches!(
+                    compare.rows[index].copy,
+                    crate::compare_doc::CompareCopy::AttachedRow { .. }
+                )
+            })
+            .expect("one-side drop row visible");
+        let row = &compare.rows[compare.visible[extra]];
+        assert!(row.right.is_empty(), "missing side stays empty: {row:#?}");
+        assert!(
+            row.left.contains("Drops: 1 entry"),
+            "existing side summarizes its attached record: {row:#?}"
+        );
+        let caption = h.ui()[list].item(extra).caption().to_owned();
+        assert!(
+            caption.contains(&format!("Only in {expected_left}")),
+            "Only in names the disambiguated side: {caption:?}"
+        );
+    }
+    // The column headings carry the same disambiguated names.
+    let list = selected_compare(&h).list;
+    let headers: Vec<String> = h.ui()[list]
+        .columns()
+        .into_iter()
+        .map(|column| column.caption().to_owned())
+        .collect();
+    assert!(
+        headers.contains(&expected_left) && headers.contains(&expected_right),
+        "heads tell same-named records apart: {headers:?}"
+    );
 }
 
 #[test]
