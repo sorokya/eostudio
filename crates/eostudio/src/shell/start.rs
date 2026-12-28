@@ -9,11 +9,12 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use bevel::{
-    Align, Bevel, Button, Canvas, ColorRole, Column, DockHost, DockPanel, Handle, Label, LinkLabel,
-    ListItem, ListView, Panel, ScrollBox, TimerId, Ui,
+    Align, Bevel, Button, Canvas, ColorRole, Column, DockHost, DockPanel, Handle, Image, Label,
+    LinkLabel, ListItem, ListView, Panel, ScrollBox, TimerId, Ui,
 };
 use eostudio::icons::{self, Icon};
 use eostudio::table_icons::table_icon_kind;
+use eostudio::thumbs::{ThumbKey, record_icon};
 use eostudio_core::project::Project;
 use eostudio_core::validate::{Problem, Severity};
 
@@ -54,6 +55,10 @@ pub struct RecentDocEntry {
     pub name: String,
     pub kind: String,
     pub icon: usize,
+    /// The record's small graphic key from its schema role, when it has one.
+    pub thumb: Option<ThumbKey>,
+    /// The decoded record graphic, once the thumbnail service has it.
+    pub thumb_image: Option<Image>,
 }
 
 /// Git status shown on the Start page.
@@ -325,10 +330,39 @@ pub fn build_model(app: &App) -> StartModel {
             if !document_key_available(project, &key) {
                 continue;
             }
+            let thumb = match &key {
+                DocKey::Record {
+                    table,
+                    key: record_key,
+                } => project
+                    .tables
+                    .get(table)
+                    .and_then(|records| records.get(record_key))
+                    .and_then(|record| record_icon(project, table, record))
+                    .filter(|thumb| {
+                        project
+                            .graphics
+                            .files
+                            .get(&thumb.gfx_file)
+                            .is_some_and(|gfx| gfx.bitmaps.contains_key(&thumb.resource_id))
+                    }),
+                _ => None,
+            };
+            let thumb_image = thumb.as_ref().and_then(|thumb| {
+                let service = app.ref_ui.service()?;
+                if let Some(image) = service.get(thumb) {
+                    Some(image)
+                } else {
+                    let _ = service.request(thumb.clone());
+                    None
+                }
+            });
             recent_docs.push(RecentDocEntry {
                 name: document_title(Some(project), &key),
                 kind: document_kind(&key),
                 icon: document_icon(&key).index(),
+                thumb,
+                thumb_image,
                 key,
             });
         }
@@ -1114,16 +1148,22 @@ pub fn layout_and_apply(
 /// Applies the data snapshot to the fixed page widgets.
 pub fn apply_model(ui: &mut Ui<Msg>, page: &StartPage, model: &StartModel, geom: &StartGeometry) {
     // Recent documents.
+    let mut recent_images = icons::image_list();
     let recent_items: Vec<ListItem> = model
         .recent_docs
         .iter()
         .map(|entry| {
+            let icon = match entry.thumb_image.as_ref() {
+                Some(image) => recent_images.push(image.clone()),
+                None => entry.icon,
+            };
             ListItem::new(entry.name.clone())
-                .image(entry.icon)
+                .image(icon)
                 .subitem(entry.kind.clone())
         })
         .collect();
     let has_recent = !recent_items.is_empty();
+    ui[page.recent_list].set_images(recent_images);
     ui[page.recent_list].set_items(recent_items);
     ui[page.recent_list].set_visible(has_recent);
     ui[page.recent_list].set_tab_stop(has_recent);
@@ -1288,5 +1328,28 @@ pub fn focus_first(ui: &mut Ui<Msg>, page: &StartPage) {
     }
     if ui[page.git_branch_link].is_visible() {
         ui.focus(page.git_branch_link);
+    }
+}
+
+/// Applies a decoded record thumbnail to any matching Recent Documents row while
+/// the Start page is visible.
+pub fn apply_thumb_ready(app: &mut App, ui: &mut Ui<Msg>, key: &ThumbKey, image: &Image) {
+    let Some(page) = app.start_page.clone() else {
+        return;
+    };
+    if ui[app.dock].active_document_id() != Some(crate::shell::welcome::EMPTY_WORKSPACE_ID) {
+        return;
+    }
+    let mut changed = false;
+    for entry in &mut app.start_state.model.recent_docs {
+        if entry.thumb.as_ref() == Some(key) {
+            entry.thumb_image = Some(image.clone());
+            changed = true;
+        }
+    }
+    if changed {
+        let model = app.start_state.model.clone();
+        let geometry = app.start_state.geometry.clone();
+        apply_model(ui, &page, &model, &geometry);
     }
 }

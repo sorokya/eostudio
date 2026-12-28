@@ -1661,6 +1661,7 @@ impl App {
                         &mut self.ref_ui.picker,
                     );
                     crate::gfx_doc::apply_thumb_ready(ui, &mut self.documents, &key, &image);
+                    crate::shell::start::apply_thumb_ready(self, ui, &key, &image);
                     crate::map_edit::palette::apply_thumb_ready(self, ui, &key, &image);
                     if let Some(picker) = self.gfx_picker.as_mut() {
                         crate::editor::gfx_picker::apply_thumb_ready(ui, picker, &key, &image);

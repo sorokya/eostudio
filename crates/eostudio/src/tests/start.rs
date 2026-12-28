@@ -60,10 +60,19 @@ fn start_page_dashboard_actions_recent_documents_problems_git_quick_create() {
     let project_dir = temp.path.join("project");
     fs::create_dir_all(&config).expect("config dir");
     let project = import_test_project_with_client(&server, &client_dir, &project_dir);
-    let item_key = m47_v1_sorted_keys(&project, "items")
-        .into_iter()
-        .next()
-        .expect("item");
+    let item_key = project
+        .tables
+        .get("items")
+        .and_then(|items| {
+            m47_v1_sorted_keys(&project, "items")
+                .into_iter()
+                .find(|key| {
+                    items
+                        .get(key)
+                        .is_some_and(|record| record_icon(&project, "items", record).is_some())
+                })
+        })
+        .expect("item with a graphic");
     let doc = DocKey::Record {
         table: "items".to_owned(),
         key: item_key.clone(),
@@ -110,6 +119,33 @@ fn start_page_dashboard_actions_recent_documents_problems_git_quick_create() {
             h.ui()[list].len(),
             1,
             "a missing record in settings is left out"
+        );
+        w2_settle_thumbs(&mut h);
+        settle(&mut h);
+        let entry = h
+            .app()
+            .start_state
+            .model
+            .recent_docs
+            .first()
+            .cloned()
+            .expect("recent document");
+        assert!(
+            entry.thumb.is_some(),
+            "record icon key comes from its schema role"
+        );
+        assert!(
+            entry.thumb_image.is_some(),
+            "the record picture is shown once the thumbnail arrives"
+        );
+        let base_icons = eostudio::icons::image_list().len();
+        assert!(
+            h.ui()[list]
+                .image_list()
+                .map(|images| images.len())
+                .unwrap_or(0)
+                > base_icons,
+            "Recent Documents uses the record thumbnail image list slot"
         );
     }
 
