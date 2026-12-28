@@ -4,6 +4,7 @@ mod build_ui;
 mod bulk_edit;
 mod client_data;
 mod coord_picker;
+mod dialogs;
 mod docks;
 mod find;
 mod fixture;

@@ -153,7 +153,7 @@ pub fn show_import_dialog(
     let mut form = ui
         .form()
         .caption("Import Project Data")
-        .size(width, height)
+        .client_size(width, height)
         .border(BorderStyle::Dialog)
         .modal(owner)
         .centered()

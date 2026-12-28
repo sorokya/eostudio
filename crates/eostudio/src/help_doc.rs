@@ -1078,7 +1078,7 @@ fn show_create_help_page_dialog(
     let mut form = ui
         .form()
         .caption("Missing Help Page")
-        .size(width, height)
+        .client_size(width, height)
         .border(bevel::BorderStyle::Dialog)
         .modal(owner)
         .centered()

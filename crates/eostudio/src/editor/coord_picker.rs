@@ -734,7 +734,7 @@ fn open_purpose(
     let mut form = ui
         .form()
         .caption("Pick Map Coordinate")
-        .size(dialog_width, dialog_height)
+        .client_size(client_width, client_height)
         .border(BorderStyle::Dialog)
         .modal(owner);
     form = match owner_rect {

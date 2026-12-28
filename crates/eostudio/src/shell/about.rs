@@ -15,7 +15,7 @@ pub fn show_about_dialog(ui: &mut Ui<Msg>, owner: FormId) {
     let mut form = ui
         .form()
         .caption("About EO Studio")
-        .size(width, height)
+        .client_size(width, height)
         .border(BorderStyle::Dialog)
         .modal(owner)
         .centered()
@@ -106,7 +106,7 @@ pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
     let mut form = ui
         .form()
         .caption("EO Studio Help")
-        .size(width, height)
+        .client_size(width, height)
         .border(BorderStyle::Dialog)
         .modal(owner)
         .centered()

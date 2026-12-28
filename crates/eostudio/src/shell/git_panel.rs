@@ -2264,7 +2264,7 @@ fn show_git_confirm(
     let mut form = ui
         .form()
         .caption(caption)
-        .size(width, height)
+        .client_size(width, height)
         .border(BorderStyle::Dialog)
         .modal(app.form)
         .centered()
@@ -2651,7 +2651,7 @@ pub(crate) fn show_branch_dialog(app: &mut App, ui: &mut Ui<Msg>, kind: GitBranc
             let mut form = ui
                 .form()
                 .caption("Switch Branch")
-                .size(width, height)
+                .client_size(width, height)
                 .border(BorderStyle::Dialog)
                 .modal(app.form)
                 .centered()
@@ -2726,7 +2726,7 @@ pub(crate) fn show_branch_dialog(app: &mut App, ui: &mut Ui<Msg>, kind: GitBranc
             let mut form = ui
                 .form()
                 .caption("New Branch")
-                .size(width, height)
+                .client_size(width, height)
                 .border(BorderStyle::Dialog)
                 .modal(app.form)
                 .centered()

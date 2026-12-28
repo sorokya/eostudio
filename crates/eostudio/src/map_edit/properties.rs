@@ -1550,7 +1550,7 @@ pub fn show_resize_confirm_dialog(
     let mut form = ui
         .form()
         .caption("Resize Map")
-        .size(width_px, height_px)
+        .client_size(width_px, height_px)
         .border(BorderStyle::Dialog)
         .modal(owner)
         .centered()

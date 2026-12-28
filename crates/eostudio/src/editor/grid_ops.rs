@@ -2645,7 +2645,7 @@ fn show_paste_dialog(
     let mut form = ui
         .form()
         .caption("Paste from Spreadsheet")
-        .size(width, height)
+        .client_size(width, height)
         .border(BorderStyle::Dialog)
         .modal(owner)
         .centered()

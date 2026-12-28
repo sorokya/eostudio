@@ -2151,7 +2151,7 @@ fn open_reference_list(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
     let mut form = ui
         .form()
         .caption(format!("References to state '{state_name}'"))
-        .size(width, height)
+        .client_size(width, height)
         .border(bevel::BorderStyle::Dialog)
         .modal(app.form)
         .centered()
@@ -2301,7 +2301,7 @@ fn open_rename_dialog(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
     let mut form = ui
         .form()
         .caption(format!("Rename State '{old_name}'"))
-        .size(width, height)
+        .client_size(width, height)
         .border(bevel::BorderStyle::Dialog)
         .modal(app.form)
         .centered()

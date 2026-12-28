@@ -2375,7 +2375,7 @@ pub fn open_brush_shape_editor(
     let mut form = ui
         .form()
         .caption("Brush Shape")
-        .size(SHAPE_EDITOR_W, SHAPE_EDITOR_H)
+        .client_size(SHAPE_EDITOR_W, SHAPE_EDITOR_H)
         .border(bevel::BorderStyle::Dialog)
         .modal(owner)
         .centered();

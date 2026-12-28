@@ -2914,7 +2914,7 @@ fn open_add_field_dialog(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
     let mut form = ui
         .form()
         .caption("Add Field")
-        .size(width, height)
+        .client_size(width, height)
         .border(BorderStyle::Dialog)
         .modal(app.form)
         .centered()
@@ -5243,7 +5243,7 @@ fn show_info_dialog(
     let mut form = ui
         .form()
         .caption(title)
-        .size(width, height)
+        .client_size(width, height)
         .border(BorderStyle::Dialog)
         .modal(app.form)
         .centered()

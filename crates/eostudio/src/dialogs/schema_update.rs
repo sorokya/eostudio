@@ -59,7 +59,7 @@ pub fn show_schema_update_dialog(
     let mut form = ui
         .form()
         .caption("Update Schemas from Preset")
-        .size(width, height)
+        .client_size(width, height)
         .border(BorderStyle::ResizableDialog)
         .modal(owner)
         .centered()

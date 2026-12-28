@@ -11016,7 +11016,7 @@ pub(crate) fn open_ref_list_modal(
     let mut form = ui
         .form()
         .caption(field_label(&field))
-        .size(dialog_width, dialog_height)
+        .client_size(client_width, client_height)
         .border(BorderStyle::Dialog)
         .modal(owner)
         .centered()
