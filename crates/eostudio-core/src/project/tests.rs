@@ -1042,3 +1042,401 @@ fn native_fs_only_removes_stale_temp_files_and_bulk_writes_atomically() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// ---------------------------------------------------------------------------
+// r5-look review: edits made while a background save is held stay dirty
+// ---------------------------------------------------------------------------
+
+fn r5_background_save_base() -> (MemoryFs, Project) {
+    use crate::gfx_layers::{GfxFrameLayers, GfxLayer, GfxLayerKey};
+    use crate::gfx_sheet::SheetRect;
+    use crate::map_model::MapDocument;
+    use eostudio_egf::bitmap::{BitmapFormat, Rgba8Image};
+    use eostudio_egf::png::encode_png;
+
+    let fs = MemoryFs::new();
+    let mut project = Project::from_preset("0.3.x", "Background Save").unwrap();
+    let items_schema = project.schema("items").unwrap().clone();
+    let mut item = blank_record(&items_schema);
+    item.insert("name".into(), Value::Str("Old Item".into()));
+    project.insert_record("items", key("test_item"), item);
+    let map_schema = project.map_schema().unwrap().clone();
+    project.insert_map_document(key("test_map"), MapDocument::empty(&map_schema));
+    project.insert_quest(
+        key("test_quest"),
+        QuestSource {
+            dialect: QuestDialect::Original,
+            text: "state Start\n{\n}\n".to_owned(),
+        },
+    );
+    project.set_quest_meta(
+        key("test_quest"),
+        Some(QuestMeta {
+            title: "Old Title".to_owned(),
+        }),
+    );
+    project.insert_client_file("help/readme.txt".to_owned(), b"Old text".to_vec());
+    let image = Rgba8Image::new(2, 2, [255, 0, 0, 255].repeat(4)).unwrap();
+    let png = encode_png(&image).unwrap();
+    project.gfx_insert_png("gfx001", 1, png.clone(), BitmapFormat::default_new());
+    project.gfx_insert_png("gfx002", 1, png.clone(), BitmapFormat::default_new());
+    project.gfx_insert_png("gfx003", 1, png, BitmapFormat::default_new());
+    let layer_key = GfxLayerKey::new("gfx001", 1, 1, 0);
+    project.set_gfx_frame_layers(
+        layer_key,
+        Some(GfxFrameLayers {
+            rect: SheetRect::new(0, 0, 2, 2),
+            layers: vec![
+                GfxLayer {
+                    name: "Base".to_owned(),
+                    visible: true,
+                    image: image.clone(),
+                },
+                GfxLayer {
+                    name: "Top".to_owned(),
+                    visible: true,
+                    image,
+                },
+            ],
+        }),
+    );
+    project.save(&fs, "proj").unwrap();
+    let project = Project::load(&fs, "proj").unwrap();
+    assert!(!project.is_dirty(), "base project is clean");
+    (fs, project)
+}
+
+fn r5_assert_disk_matches_model(project: &mut Project, fs: &MemoryFs, label: &str) {
+    project.save(fs, "proj").unwrap();
+    let loaded = Project::load(fs, "proj").unwrap();
+    assert_eq!(
+        project.canonical_snapshot(),
+        loaded.canonical_snapshot(),
+        "{label}: loaded project equals the model after the second save"
+    );
+    assert_eq!(
+        project.graphics.files.len(),
+        loaded.graphics.files.len(),
+        "{label}: graphics files match after reload"
+    );
+    for (file, gfx) in &project.graphics.files {
+        let loaded_gfx = loaded
+            .graphics
+            .files
+            .get(file)
+            .unwrap_or_else(|| panic!("{label}: loaded has {file}"));
+        assert_eq!(
+            gfx.bitmaps.keys().collect::<Vec<_>>(),
+            loaded_gfx.bitmaps.keys().collect::<Vec<_>>(),
+            "{label}: bitmap ids match in {file}"
+        );
+        for (id, bitmap) in &gfx.bitmaps {
+            let loaded_bitmap = &loaded_gfx.bitmaps[id];
+            assert_eq!(
+                bitmap.format, loaded_bitmap.format,
+                "{label}: format matches for {file}/{id}"
+            );
+            assert_eq!(
+                project.gfx_png_bytes(fs, "proj", file, *id).unwrap(),
+                loaded.gfx_png_bytes(fs, "proj", file, *id).unwrap(),
+                "{label}: PNG bytes match for {file}/{id}"
+            );
+        }
+    }
+}
+
+fn r5_run_save_scenario(
+    label: &str,
+    start: impl FnOnce(&mut Project),
+    during: impl FnOnce(&mut Project),
+) {
+    let (fs, mut project) = r5_background_save_base();
+    start(&mut project);
+    assert!(project.is_dirty(), "{label}: starting change is dirty");
+    let ops = project.prepare_save_excluding(&BTreeSet::new());
+    let report = crate::project::run_save_ops(&fs, "proj", &ops, false);
+    assert!(report.failures.is_empty(), "{label}: save ran");
+    during(&mut project);
+    project.finish_save("proj", &ops, report).unwrap();
+    assert!(
+        project.is_dirty(),
+        "{label}: change made while the save was held stays dirty"
+    );
+    r5_assert_disk_matches_model(&mut project, &fs, label);
+}
+
+#[test]
+fn changes_made_while_a_background_save_is_held_stay_dirty_for_every_kind() {
+    use crate::gfx_layers::{GfxFrameLayers, GfxLayer, GfxLayerKey};
+    use crate::gfx_sheet::SheetRect;
+    use eostudio_egf::bitmap::{BitmapFormat, Rgba8Image};
+
+    let edit_item = |project: &mut Project, name: &str| {
+        project
+            .record_mut("items", &key("test_item"))
+            .unwrap()
+            .insert("name".into(), Value::Str(name.into()));
+    };
+    let edit_map = |project: &mut Project, name: &str| {
+        project
+            .map_documents
+            .get_mut(&key("test_map"))
+            .unwrap()
+            .header
+            .insert("name".into(), Value::Str(name.into()));
+        project.mark_map_dirty(&key("test_map"));
+    };
+    let edit_quest = |project: &mut Project, text: &str| {
+        project.quests.get_mut(&key("test_quest")).unwrap().text = text.to_owned();
+        project.mark_quest_dirty(&key("test_quest"));
+    };
+    let edit_quest_meta = |project: &mut Project, title: &str| {
+        project.set_quest_meta(
+            key("test_quest"),
+            Some(QuestMeta {
+                title: title.to_owned(),
+            }),
+        );
+    };
+    let edit_schema = |project: &mut Project, comment: &str| {
+        let bytes = project.schema_files.get_mut("items").unwrap();
+        bytes.extend_from_slice(comment.as_bytes());
+        project.mark_schema_dirty("items");
+    };
+    let edit_formulas = |project: &mut Project, expression: &str| {
+        project
+            .formulas
+            .set(&FormulaField::named("hit_rate"), expression.to_owned());
+        project.dirty.formulas = true;
+        project.touch();
+    };
+    let edit_client = |project: &mut Project, text: &[u8]| {
+        project.insert_client_file("help/readme.txt".to_owned(), text.to_vec());
+    };
+    let edit_png = |project: &mut Project, color: [u8; 4]| {
+        let image = Rgba8Image::new(2, 2, color.repeat(4)).unwrap();
+        let png = eostudio_egf::png::encode_png(&image).unwrap();
+        project.gfx_insert_png("gfx002", 1, png, BitmapFormat::default_new());
+    };
+    let edit_layers = |project: &mut Project, name: &str, color: [u8; 4]| {
+        let image = Rgba8Image::new(2, 2, color.repeat(4)).unwrap();
+        project
+            .gfx_insert_image("gfx001", 1, &image, BitmapFormat::default_new())
+            .unwrap();
+        project.set_gfx_frame_layers(
+            GfxLayerKey::new("gfx001", 1, 1, 0),
+            Some(GfxFrameLayers {
+                rect: SheetRect::new(0, 0, 2, 2),
+                layers: vec![
+                    GfxLayer {
+                        name: name.to_owned(),
+                        visible: true,
+                        image: image.clone(),
+                    },
+                    GfxLayer {
+                        name: "Top".to_owned(),
+                        visible: true,
+                        image,
+                    },
+                ],
+            }),
+        );
+    };
+    let edit_meta = |project: &mut Project, depth: u16| {
+        project.gfx_set_format(
+            "gfx003",
+            1,
+            BitmapFormat {
+                bit_depth: depth,
+                compression: 0,
+                masks: None,
+            },
+        );
+    };
+
+    // Record: edited, deleted and undone back while the save runs.
+    r5_run_save_scenario(
+        "record edited again",
+        |p| edit_item(p, "Saved Item"),
+        |p| edit_item(p, "During Save"),
+    );
+    r5_run_save_scenario(
+        "record deleted",
+        |p| edit_item(p, "Saved Item"),
+        |p| {
+            p.remove_record("items", &key("test_item"));
+        },
+    );
+    r5_run_save_scenario(
+        "record undone to old",
+        |p| edit_item(p, "Saved Item"),
+        |p| edit_item(p, "Old Item"),
+    );
+
+    // Map: edited, deleted and undone back.
+    r5_run_save_scenario(
+        "map edited again",
+        |p| edit_map(p, "Saved Map"),
+        |p| edit_map(p, "During Save"),
+    );
+    r5_run_save_scenario(
+        "map deleted",
+        |p| edit_map(p, "Saved Map"),
+        |p| {
+            p.remove_map_document(&key("test_map"));
+        },
+    );
+    r5_run_save_scenario(
+        "map undone to old",
+        |p| edit_map(p, "Saved Map"),
+        |p| edit_map(p, "Old Map"),
+    );
+
+    // Quest source: edited, deleted and undone back.
+    r5_run_save_scenario(
+        "quest source edited again",
+        |p| edit_quest(p, "state Saved\n{\n}\n"),
+        |p| edit_quest(p, "state During\n{\n}\n"),
+    );
+    r5_run_save_scenario(
+        "quest source deleted",
+        |p| edit_quest(p, "state Saved\n{\n}\n"),
+        |p| {
+            p.remove_quest(&key("test_quest"));
+        },
+    );
+    r5_run_save_scenario(
+        "quest source undone to old",
+        |p| edit_quest(p, "state Saved\n{\n}\n"),
+        |p| edit_quest(p, "state Start\n{\n}\n"),
+    );
+
+    // Quest metadata title: edited, deleted and undone back.
+    r5_run_save_scenario(
+        "quest title edited again",
+        |p| edit_quest_meta(p, "Saved Title"),
+        |p| edit_quest_meta(p, "During Title"),
+    );
+    r5_run_save_scenario(
+        "quest title deleted",
+        |p| edit_quest_meta(p, "Saved Title"),
+        |p| p.set_quest_meta(key("test_quest"), None),
+    );
+    r5_run_save_scenario(
+        "quest title undone to old",
+        |p| edit_quest_meta(p, "Saved Title"),
+        |p| edit_quest_meta(p, "Old Title"),
+    );
+
+    // Schema and formulas: edited and undone back.
+    r5_run_save_scenario(
+        "schema edited again",
+        |p| edit_schema(p, "\n# saved\n"),
+        |p| edit_schema(p, "\n# during\n"),
+    );
+    r5_run_save_scenario(
+        "schema undone to old",
+        |p| edit_schema(p, "\n# saved\n"),
+        |p| {
+            let bytes = p.schema_files.get_mut("items").unwrap();
+            let saved = b"\n# saved\n";
+            assert!(bytes.ends_with(saved));
+            bytes.truncate(bytes.len() - saved.len());
+            p.mark_schema_dirty("items");
+        },
+    );
+    r5_run_save_scenario(
+        "formulas edited again",
+        |p| edit_formulas(p, "accuracy + 1"),
+        |p| edit_formulas(p, "accuracy + 2"),
+    );
+    r5_run_save_scenario(
+        "formulas undone to old",
+        |p| edit_formulas(p, "accuracy + 1"),
+        |p| {
+            edit_formulas(
+                p,
+                &Formulas::defaults()
+                    .get(&FormulaField::named("hit_rate"))
+                    .unwrap()
+                    .to_owned(),
+            )
+        },
+    );
+
+    // Client text: edited, deleted and undone back.
+    r5_run_save_scenario(
+        "client text edited again",
+        |p| edit_client(p, b"Saved text"),
+        |p| edit_client(p, b"During save"),
+    );
+    r5_run_save_scenario(
+        "client text deleted",
+        |p| edit_client(p, b"Saved text"),
+        |p| {
+            p.remove_client_file("help/readme.txt");
+        },
+    );
+    r5_run_save_scenario(
+        "client text undone to old",
+        |p| edit_client(p, b"Saved text"),
+        |p| edit_client(p, b"Old text"),
+    );
+
+    // PNG: edited, deleted and undone back.
+    r5_run_save_scenario(
+        "png edited again",
+        |p| edit_png(p, [0, 0, 255, 255]),
+        |p| edit_png(p, [255, 255, 0, 255]),
+    );
+    r5_run_save_scenario(
+        "png deleted",
+        |p| edit_png(p, [0, 0, 255, 255]),
+        |p| {
+            p.gfx_remove_bitmap("gfx002", 1);
+        },
+    );
+    r5_run_save_scenario(
+        "png undone to old",
+        |p| edit_png(p, [0, 0, 255, 255]),
+        |p| edit_png(p, [255, 0, 0, 255]),
+    );
+
+    // Layer files: painted again, deleted and undone back.
+    r5_run_save_scenario(
+        "layers edited again",
+        |p| edit_layers(p, "Saved Layer", [0, 255, 0, 255]),
+        |p| edit_layers(p, "During Layer", [0, 0, 255, 255]),
+    );
+    r5_run_save_scenario(
+        "layers deleted",
+        |p| edit_layers(p, "Saved Layer", [0, 255, 0, 255]),
+        |p| {
+            p.set_gfx_frame_layers(GfxLayerKey::new("gfx001", 1, 1, 0), None);
+        },
+    );
+    r5_run_save_scenario(
+        "layers undone to old",
+        |p| edit_layers(p, "Saved Layer", [0, 255, 0, 255]),
+        |p| edit_layers(p, "Base", [255, 0, 0, 255]),
+    );
+
+    // Metadata: edited, deleted with the file and undone back.
+    r5_run_save_scenario(
+        "meta edited again",
+        |p| edit_meta(p, 32),
+        |p| edit_meta(p, 24),
+    );
+    r5_run_save_scenario(
+        "meta deleted",
+        |p| edit_meta(p, 32),
+        |p| {
+            p.gfx_remove_file("gfx003");
+        },
+    );
+    r5_run_save_scenario(
+        "meta undone to old",
+        |p| edit_meta(p, 32),
+        |p| edit_meta(p, 24),
+    );
+}

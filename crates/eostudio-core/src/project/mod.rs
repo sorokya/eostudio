@@ -562,6 +562,71 @@ impl Dirty {
         }
     }
 
+    /// Drops dirty markers for paths whose save action was just written and
+    /// is still what the model wants saved.
+    fn clear_paths(&mut self, clear: &BTreeSet<String>, quest_dialects: &BTreeMap<Key, String>) {
+        if clear.is_empty() {
+            return;
+        }
+        macro_rules! drop_paths {
+            ($field:ident, |$item:ident| $path:expr) => {{
+                self.$field.retain(|$item| {
+                    let path = $path;
+                    !clear.contains(&path)
+                });
+            }};
+        }
+        drop_paths!(schemas, |table| format!("{SCHEMA_DIR}/{table}.toml"));
+        drop_paths!(backups, |relative| format!("{BACKUP_DIR}/{relative}"));
+        drop_paths!(records, |item| format!("{}/{}.toml", item.0, item.1));
+        drop_paths!(deleted_records, |item| format!(
+            "{}/{}.toml",
+            item.0, item.1
+        ));
+        drop_paths!(maps, |key| format!("{MAPS_DIR}/{key}.toml"));
+        drop_paths!(deleted_maps, |key| format!("{MAPS_DIR}/{key}.toml"));
+        drop_paths!(quests, |key| {
+            let extension = quest_dialects.get(key).map(String::as_str).unwrap_or("oqf");
+            format!("{QUESTS_DIR}/{key}.{extension}")
+        });
+        drop_paths!(deleted_quests, |relative| relative.clone());
+        drop_paths!(quest_meta, |key| format!("{QUESTS_DIR}/{key}.toml"));
+        drop_paths!(deleted_quest_meta, |relative| relative.clone());
+        drop_paths!(passthrough, |relative| format!(
+            "{PASSTHROUGH_DIR}/{relative}"
+        ));
+        drop_paths!(deleted_passthrough, |relative| format!(
+            "{PASSTHROUGH_DIR}/{relative}"
+        ));
+        drop_paths!(client_files, |relative| format!("{CLIENT_DIR}/{relative}"));
+        drop_paths!(deleted_client_files, |relative| format!(
+            "{CLIENT_DIR}/{relative}"
+        ));
+        drop_paths!(gfx_meta, |file| format!("{GFX_DIR}/{file}/_meta.toml"));
+        drop_paths!(deleted_gfx_meta, |file| {
+            format!("{GFX_DIR}/{file}/_meta.toml")
+        });
+        drop_paths!(gfx_pngs, |item| format!(
+            "{GFX_DIR}/{}/{}.png",
+            item.0, item.1
+        ));
+        drop_paths!(deleted_gfx_pngs, |item| format!(
+            "{GFX_DIR}/{}/{}.png",
+            item.0, item.1
+        ));
+        drop_paths!(gfx_layer_files, |path| path.clone());
+        drop_paths!(deleted_gfx_layer_files, |path| path.clone());
+        for (flag, path) in [
+            (&mut self.lock, LOCK_FILE),
+            (&mut self.manifest, MANIFEST_FILE),
+            (&mut self.formulas, FORMULAS_FILE),
+        ] {
+            if clear.contains(path) {
+                *flag = false;
+            }
+        }
+    }
+
     fn merge(&mut self, other: Dirty) {
         self.schemas.extend(other.schemas);
         self.backups.extend(other.backups);
@@ -2550,14 +2615,29 @@ impl Project {
         report: SaveRunReport,
     ) -> Result<(), ProjectError> {
         let SaveRunReport { saved, failures } = report;
-        let dirty_gfx_pngs: Vec<(String, u32)> = self.dirty.gfx_pngs.iter().cloned().collect();
-        let written: BTreeMap<&str, &[u8]> = ops
-            .iter()
-            .filter_map(|op| match &op.action {
-                SaveAction::Write(bytes) => Some((op.path.as_str(), bytes.as_slice())),
-                _ => None,
-            })
+        // Work out what a save would write right now from the model. A path
+        // whose action changed while the save ran (an edit, a deletion or an
+        // undo) stays dirty; only identical actions are cleared.
+        let current_actions: BTreeMap<String, SaveAction> = self
+            .prepare_save_excluding(&BTreeSet::new())
+            .into_iter()
+            .map(|op| (op.path, op.action))
             .collect();
+        let executed_actions: BTreeMap<&str, &SaveAction> = ops
+            .iter()
+            .map(|op| (op.path.as_str(), &op.action))
+            .collect();
+        let mut clear_paths: BTreeSet<String> = BTreeSet::new();
+        for path in saved.keys() {
+            let Some(executed) = executed_actions.get(path.as_str()).copied() else {
+                continue;
+            };
+            if matches!(executed, SaveAction::Write(_) | SaveAction::Delete)
+                && current_actions.get(path) == Some(executed)
+            {
+                clear_paths.insert(path.clone());
+            }
+        }
         for (path, hash) in &saved {
             match hash {
                 Some(hash) => {
@@ -2570,84 +2650,35 @@ impl Project {
                 }
             }
         }
-        self.recompute_dirty();
-        self.dirty
-            .gfx_meta
-            .retain(|file| !saved.contains_key(&format!("{GFX_DIR}/{file}/_meta.toml")));
-        self.dirty
-            .deleted_gfx_meta
-            .retain(|file| !saved.contains_key(&format!("{GFX_DIR}/{file}/_meta.toml")));
-        self.dirty
-            .gfx_pngs
-            .retain(|(file, id)| !saved.contains_key(&format!("{GFX_DIR}/{file}/{id}.png")));
-        self.dirty
-            .deleted_gfx_pngs
-            .retain(|(file, id)| !saved.contains_key(&format!("{GFX_DIR}/{file}/{id}.png")));
-        self.dirty
-            .gfx_layer_files
-            .retain(|path| !saved.contains_key(path));
-        self.dirty
-            .deleted_gfx_layer_files
-            .retain(|path| !saved.contains_key(path));
-        // A bitmap or metadata file edited again while the background save ran
-        // must stay dirty; clear its pending state only when it still matches
-        // what was written.
-        let mut edited_during_save: Vec<(String, u32)> = Vec::new();
-        for (file, id) in &dirty_gfx_pngs {
-            let relative = format!("{GFX_DIR}/{file}/{id}.png");
-            if !saved.contains_key(&relative) {
-                continue;
-            }
-            let Some(gfx) = self.graphics.files.get_mut(file) else {
+        let quest_dialects: BTreeMap<Key, String> = self
+            .quests
+            .iter()
+            .map(|(key, source)| (key.clone(), source.dialect.extension().to_owned()))
+            .collect();
+        self.dirty.clear_paths(&clear_paths, &quest_dialects);
+        for path in &clear_paths {
+            let Some(rest) = path
+                .strip_prefix(&format!("{GFX_DIR}/"))
+                .and_then(|rest| rest.strip_suffix(".png"))
+            else {
                 continue;
             };
-            let Some(bitmap) = gfx.bitmaps.get_mut(id) else {
+            let Some((file, id)) = rest.rsplit_once('/') else {
                 continue;
             };
-            let still_edited = match (
-                bitmap.pending_png.as_deref(),
-                written.get(relative.as_str()),
-            ) {
-                (Some(current), Some(saved_bytes)) => current != *saved_bytes,
-                (Some(_), None) => true,
-                (None, _) => false,
+            let Ok(id) = id.parse::<u32>() else {
+                continue;
             };
-            if still_edited {
-                edited_during_save.push((file.clone(), *id));
-            } else {
+            if let Some(bitmap) = self
+                .graphics
+                .files
+                .get_mut(file)
+                .and_then(|gfx| gfx.bitmaps.get_mut(&id))
+            {
                 bitmap.pending_png = None;
             }
         }
-        for item in edited_during_save {
-            self.dirty.gfx_pngs.insert(item);
-        }
-        let saved_meta: Vec<String> = saved
-            .keys()
-            .filter_map(|path| {
-                path.strip_prefix(&format!("{GFX_DIR}/"))
-                    .and_then(|rest| rest.strip_suffix("/_meta.toml"))
-                    .map(str::to_owned)
-            })
-            .collect();
-        for file in saved_meta {
-            let relative = format!("{GFX_DIR}/{file}/_meta.toml");
-            let current = match self.graphics.files.get(&file) {
-                Some(gfx) => match graphics::gfx_meta_toml(gfx) {
-                    Ok(Some(text)) => SaveAction::Write(text.into_bytes()),
-                    Ok(None) => SaveAction::Delete,
-                    Err(_) => SaveAction::SaveError(String::new()),
-                },
-                None => SaveAction::Unavailable,
-            };
-            let written_action = ops
-                .iter()
-                .find(|op| op.path == relative)
-                .map(|op| op.action.clone());
-            if written_action.as_ref() != Some(&current) {
-                self.dirty.gfx_meta.insert(file.clone());
-                self.dirty.deleted_gfx_meta.remove(&file);
-            }
-        }
+        self.recompute_dirty();
         if self.seen_writer.0 && !root.is_empty() {
             for (path, value) in &saved {
                 self.seen_content.set(path, value.clone());
