@@ -79,7 +79,8 @@ pub fn show_settings_dialog(
         appearance_group,
         Label::new("&Theme:").bounds(12, 28, 70, 14),
     );
-    let theme_index = appearance::THEME_NAMES
+    let theme_names = appearance::theme_names();
+    let theme_index = theme_names
         .iter()
         .position(|name| *name == appearance.theme)
         .unwrap_or(0);
@@ -89,7 +90,7 @@ pub fn show_settings_dialog(
             .style(ComboStyle::DropDownList)
             .accessible_name("Theme")
             .hint("Window and control style")
-            .items(appearance::THEME_NAMES)
+            .items(theme_names)
             .selected(theme_index)
             .bounds(86, 24, 186, 21)
             .on_change(|row| Msg::Work(WorkMsg::SettingsTheme(row.unwrap_or(0)))),
@@ -318,7 +319,8 @@ impl App {
                 self.refresh_after_appearance(ui);
             }
             WorkMsg::SettingsTheme(index) => {
-                let Some(theme_name) = appearance::THEME_NAMES.get(index).copied() else {
+                let theme_names = appearance::theme_names();
+                let Some(theme_name) = theme_names.get(index).copied() else {
                     return;
                 };
                 let previous = ui.scheme().clone();
@@ -334,6 +336,7 @@ impl App {
                         .iter()
                         .position(|name| *name == applied.scheme)
                         .unwrap_or(0);
+                    ui[dialog.theme_combo].select(Some(dialog.theme_index));
                     ui[dialog.scheme_combo].set_items(dialog.schemes.clone());
                     ui[dialog.scheme_combo].select(Some(dialog.scheme_index));
                 }
@@ -424,7 +427,7 @@ impl App {
         self.settings.recent_projects = dialog.recent_projects;
         self.settings.reopen_last_project = dialog.reopen_last_project;
         self.settings.show_start_page_on_open = dialog.show_start_page_on_open;
-        self.settings.theme = appearance::THEME_NAMES
+        self.settings.theme = appearance::theme_names()
             .get(dialog.theme_index)
             .copied()
             .unwrap_or(appearance::DEFAULT_THEME)

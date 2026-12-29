@@ -4,7 +4,7 @@ use super::harness::*;
 
 use crate::dialogs::messages::WorkMsg;
 use crate::msg::{MenuMsg, Msg};
-use bevel::{Button, Color, ModalResult, Scheme, Theme};
+use bevel::{Button, ModalResult, Scheme, Theme};
 
 fn settle(h: &mut Harness<App>) {
     let _ = h.render();
@@ -47,9 +47,8 @@ fn seeded_app(label: &str, theme: &str, scheme: &str) -> (Harness<App>, TempDir,
     (h, temp, hooks)
 }
 
-/// A tiny data theme with a light and a dark scheme, built from the real
-/// classic scheme so the scheme lists and dark selection can be tested without
-/// naming any of the dark schemes bevel later ships.
+/// A tiny data theme with only a light scheme, built from the real classic
+/// scheme, so the fallback for a theme without a dark scheme stays covered.
 fn test_theme() -> Theme {
     const ATLAS: &[u8] =
         include_bytes!("../../../../../bevel/crates/bevel/tests/fixtures/tiny/atlas.png");
@@ -60,17 +59,6 @@ fn test_theme() -> Theme {
     day.roles.clear();
     day.roles.insert("caption".to_owned(), day.active_caption);
     day.roles.insert("face".to_owned(), day.button_face);
-    let mut night = day.clone();
-    night.name = "Test Night".to_owned();
-    night.window = Color::rgb(0x1e1e1e);
-    night.window_text = Color::rgb(0xf0f0f0);
-    night.button_face = Color::rgb(0x2b2b2b);
-    night.button_text = Color::rgb(0xf0f0f0);
-    night.gray_text = Color::rgb(0xa8a8a8);
-    night
-        .roles
-        .insert("caption".to_owned(), Color::rgb(0x101010));
-    night.roles.insert("face".to_owned(), night.button_face);
     let manifest = r#"ThemeManifest(
         name: "Test Theme",
         default_scheme: "Test Day",
@@ -92,15 +80,10 @@ fn test_theme() -> Theme {
             caption: FontRole(family: "MS Sans Serif", point_size: 8, bold: true),
         ),
         parts: {},
-        schemes: ["day.ron", "night.ron"],
+        schemes: ["day.ron"],
     )"#;
-    Theme::from_bytes(
-        manifest,
-        ATLAS,
-        ROLES,
-        &[("day.ron", &day.to_ron()), ("night.ron", &night.to_ron())],
-    )
-    .expect("test theme loads")
+    Theme::from_bytes(manifest, ATLAS, ROLES, &[("day.ron", &day.to_ron())])
+        .expect("test theme loads")
 }
 
 #[test]
@@ -135,25 +118,46 @@ fn appearance_defaults_apply_before_first_frame_and_unknown_names_fall_back() {
 
 #[test]
 fn appearance_dark_scheme_stays_dark_when_changing_theme() {
-    let theme = test_theme();
-    let night = theme.scheme("Test Night").expect("dark scheme").clone();
-    assert!(crate::appearance::is_dark(&night));
-    assert!(!crate::appearance::is_dark(theme.default_scheme()));
+    let classic = crate::appearance::build_theme("Classic");
+    let dark = classic
+        .scheme("Classic Dark")
+        .expect("Classic Dark exists")
+        .clone();
+    assert!(dark.is_dark());
+    assert!(!classic.default_scheme().is_dark());
 
+    for builtin in bevel::builtin_themes() {
+        let theme = builtin.load().expect("built-in theme loads");
+        let dark = theme
+            .schemes()
+            .find(|scheme| scheme.is_dark())
+            .expect("every built-in theme has a dark scheme");
+        assert_eq!(
+            crate::appearance::scheme_for_theme(&theme, None, Some(dark)),
+            dark.name,
+            "a dark scheme carries over to {}",
+            builtin.name()
+        );
+        let light = theme.default_scheme();
+        assert!(!light.is_dark());
+        assert_eq!(
+            crate::appearance::scheme_for_theme(&theme, Some(&light.name), Some(dark)),
+            light.name,
+            "an explicit scheme that exists in {} wins",
+            builtin.name()
+        );
+        assert_eq!(
+            crate::appearance::scheme_for_theme(&theme, Some("No Such Scheme"), Some(dark)),
+            dark.name,
+            "an unknown scheme keeps {} dark",
+            builtin.name()
+        );
+    }
+
+    let light_only = test_theme();
     assert_eq!(
-        crate::appearance::scheme_for_theme(&theme, None, Some(&night)),
-        "Test Night",
-        "a dark scheme carries over to a theme that has a dark scheme"
-    );
-    assert_eq!(
-        crate::appearance::scheme_for_theme(&theme, Some("Test Day"), Some(&night)),
+        crate::appearance::scheme_for_theme(&light_only, None, Some(&dark)),
         "Test Day",
-        "an explicit scheme that exists in the new theme wins"
-    );
-    let classic = Theme::classic();
-    assert_eq!(
-        crate::appearance::scheme_for_theme(&classic, None, Some(&night)),
-        "Windows Standard",
         "a theme with no dark scheme uses its default"
     );
 }
@@ -167,12 +171,17 @@ fn appearance_options_live_preview_cancel_ok_and_fit() {
         let dialog = h.app().settings_dialog.as_ref().expect("Options dialog");
         (dialog.theme_combo, dialog.scheme_combo, dialog.form)
     };
+    let builtin = bevel::builtin_themes();
     assert_eq!(
         h.ui()[theme_combo].len(),
-        3,
-        "theme list has Classic, XP and Vista"
+        builtin.len(),
+        "theme list matches bevel::builtin_themes()"
     );
-    assert_eq!(h.ui()[theme_combo].text(), "Classic");
+    assert_eq!(
+        h.ui()[theme_combo].text(),
+        builtin[0].name(),
+        "the first theme is Classic"
+    );
     assert_eq!(h.ui()[theme_combo].selection(), Some(0));
     assert_eq!(h.ui()[scheme_combo].text(), "Windows Standard");
     {
@@ -195,6 +204,42 @@ fn appearance_options_live_preview_cancel_ok_and_fit() {
         );
     }
 
+    // Every built-in theme and all of its real schemes are offered and apply.
+    for (index, builtin) in bevel::builtin_themes().iter().enumerate() {
+        h.send(Msg::Work(WorkMsg::SettingsTheme(index)));
+        settle(&mut h);
+        let theme = builtin.load().expect("built-in theme loads");
+        assert_eq!(h.ui()[theme_combo].selection(), Some(index));
+        assert_eq!(
+            h.ui()[scheme_combo].len(),
+            theme.schemes().count(),
+            "{} lists every real scheme",
+            builtin.name()
+        );
+        assert!(
+            theme.scheme(&h.ui().scheme().name).is_some(),
+            "{} applies one of its own schemes",
+            builtin.name()
+        );
+        assert_eq!(
+            h.ui()[scheme_combo].text(),
+            h.ui().scheme().name,
+            "{} shows the applied scheme",
+            builtin.name()
+        );
+        for (scheme_index, scheme) in theme.schemes().enumerate() {
+            h.send(Msg::Work(WorkMsg::SettingsScheme(Some(scheme_index))));
+            settle(&mut h);
+            assert_eq!(h.ui().scheme().name, scheme.name);
+            assert_eq!(h.ui()[scheme_combo].text(), scheme.name);
+        }
+    }
+    h.send(Msg::Work(WorkMsg::SettingsTheme(0)));
+    settle(&mut h);
+    h.send(Msg::Work(WorkMsg::SettingsScheme(Some(0))));
+    settle(&mut h);
+    assert_eq!(h.ui().scheme().name, "Windows Standard");
+
     // Pick XP: the whole app and the open dialog change at once, and the
     // scheme list follows the theme.
     h.send(Msg::Work(WorkMsg::SettingsTheme(1)));
@@ -202,7 +247,15 @@ fn appearance_options_live_preview_cancel_ok_and_fit() {
     assert_eq!(h.ui().theme().map(Theme::name), Some("XP Luna"));
     assert_eq!(h.ui().scheme().name, "Luna Blue");
     assert_eq!(h.ui()[scheme_combo].text(), "Luna Blue");
-    assert_eq!(h.ui()[scheme_combo].len(), 3);
+    assert_eq!(
+        h.ui()[scheme_combo].len(),
+        bevel::builtin_themes()[1]
+            .load()
+            .expect("XP loads")
+            .schemes()
+            .count(),
+        "the scheme list has every real XP scheme"
+    );
     // Choose another scheme in the dialog.
     h.send(Msg::Work(WorkMsg::SettingsScheme(Some(1))));
     settle(&mut h);
@@ -345,54 +398,13 @@ fn appearance_theme_fonts_are_embedded_and_help_lists_licenses() {
     }
 }
 
-fn dark_test_scheme() -> Scheme {
-    let mut dark = Scheme::windows_standard();
-    dark.name = "Test Dark".to_owned();
-    dark.desktop = Color::rgb(0x101010);
-    dark.app_workspace = Color::rgb(0x202020);
-    dark.active_border = Color::rgb(0x4a4a4a);
-    dark.inactive_border = Color::rgb(0x3a3a3a);
-    dark.window = Color::rgb(0x1e1e1e);
-    dark.window_text = Color::rgb(0xf0f0f0);
-    dark.window_frame = Color::rgb(0x808080);
-    dark.button_face = Color::rgb(0x2b2b2b);
-    dark.button_highlight = Color::rgb(0xe0e0e0);
-    dark.button_light = Color::rgb(0x505050);
-    dark.button_shadow = Color::rgb(0x121212);
-    dark.button_dark_shadow = Color::rgb(0x000000);
-    dark.button_text = Color::rgb(0xf0f0f0);
-    dark.gray_text = Color::rgb(0xb8b8b8);
-    dark.menu = Color::rgb(0x2b2b2b);
-    dark.menu_text = Color::rgb(0xf0f0f0);
-    dark.scrollbar = Color::rgb(0x2b2b2b);
-    dark.highlight = Color::rgb(0x2f5f9f);
-    dark.highlight_text = Color::rgb(0xffffff);
-    dark.hot_light = Color::rgb(0x8fc0ff);
-    dark.link = Color::rgb(0x8fc0ff);
-    dark.error_text = Color::rgb(0xff9a9a);
-    dark.info_background = Color::rgb(0x333333);
-    dark.info_text = Color::rgb(0xf0f0f0);
-    dark.active_caption = Color::rgb(0x1b1b1b);
-    dark.gradient_active_caption = Color::rgb(0x303030);
-    dark.caption_text = Color::rgb(0xf0f0f0);
-    dark.inactive_caption = Color::rgb(0x2a2a2a);
-    dark.gradient_inactive_caption = Color::rgb(0x383838);
-    dark.inactive_caption_text = Color::rgb(0xc0c0c0);
-    dark
-}
-
 #[test]
 fn appearance_app_colors_meet_contrast_in_every_scheme() {
-    let mut schemes = vec![Scheme::windows_standard(), Scheme::windows_classic()];
-    if let Ok(xp) = Theme::xp() {
-        schemes.extend(xp.schemes().cloned());
-    }
-    if let Ok(vista) = Theme::vista() {
-        schemes.extend(vista.schemes().cloned());
-    }
-    schemes.push(dark_test_scheme());
+    let schemes = builtin_schemes();
+    assert!(schemes.iter().any(|(_, scheme)| scheme.is_dark()));
+    assert!(schemes.iter().any(|(_, scheme)| !scheme.is_dark()));
 
-    for scheme in &schemes {
+    for (label, scheme) in &schemes {
         let colors = crate::app_colors::AppColors::from_scheme(scheme);
         for pair in colors.contrast_pairs() {
             let ratio = crate::app_colors::contrast_ratio(pair.foreground, pair.background);
@@ -400,7 +412,7 @@ fn appearance_app_colors_meet_contrast_in_every_scheme() {
                 ratio >= pair.minimum,
                 "{} on scheme {} is {:.2}, needs {:.1} (fg {:?}, bg {:?})",
                 pair.name,
-                scheme.name,
+                label,
                 ratio,
                 pair.minimum,
                 pair.foreground,
@@ -410,9 +422,45 @@ fn appearance_app_colors_meet_contrast_in_every_scheme() {
     }
 
     let light = crate::app_colors::AppColors::from_scheme(&Scheme::windows_standard());
-    let dark = crate::app_colors::AppColors::from_scheme(&dark_test_scheme());
+    let dark = crate::app_colors::AppColors::from_scheme(&Scheme::classic_dark());
     assert_ne!(light.code_keyword, dark.code_keyword);
     assert_ne!(light.graph_background, dark.graph_background);
+}
+
+fn builtin_schemes() -> Vec<(String, Scheme)> {
+    let mut schemes = Vec::new();
+    for builtin in bevel::builtin_themes() {
+        let theme = builtin.load().expect("built-in theme loads");
+        for scheme in theme.schemes() {
+            schemes.push((
+                format!("{} / {}", builtin.name(), scheme.name),
+                scheme.clone(),
+            ));
+        }
+    }
+    schemes
+}
+
+#[test]
+fn appearance_app_colors_use_the_scheme_roles_in_every_scheme() {
+    for (label, scheme) in builtin_schemes() {
+        let colors = crate::app_colors::AppColors::from_scheme(&scheme);
+        assert_eq!(colors.code_keyword, scheme.code_keyword, "{label} keyword");
+        assert_eq!(colors.code_state, scheme.code_function, "{label} state");
+        assert_eq!(colors.code_action, scheme.code_template, "{label} action");
+        assert_eq!(colors.code_rule, scheme.warning_text, "{label} rule");
+        assert_eq!(colors.code_string, scheme.error_text, "{label} string");
+        assert_eq!(colors.code_number, scheme.code_type, "{label} number");
+        assert_eq!(
+            colors.code_comment, scheme.secondary_text,
+            "{label} comment"
+        );
+        assert_eq!(
+            colors.code_reference, scheme.value_text,
+            "{label} reference"
+        );
+        assert_eq!(colors.warning, scheme.warning_text, "{label} warning");
+    }
 }
 
 fn find_quest_key(project: &Project, needle: &str) -> Option<Key> {
@@ -457,7 +505,7 @@ fn ux_theme_review_screenshots() {
             let (theme_name, scheme_name) = match theme {
                 "XP" => ("XP", "Luna Blue"),
                 "Vista" => ("Vista", "Aero Basic"),
-                _ => ("Classic", "Windows Standard"),
+                _ => ("Classic", "Classic Dark"),
             };
             let settings = Settings {
                 theme: theme_name.to_owned(),
@@ -474,10 +522,6 @@ fn ux_theme_review_screenshots() {
             }
             maximize_main_form(&mut h);
             settle_review(&mut h);
-            if theme == "Dark" {
-                h.send(Msg::Work(WorkMsg::TestSetScheme(dark_test_scheme())));
-                settle_review(&mut h);
-            }
             let project = h.app().open.as_ref().expect("project").project.clone();
             let size = format!("{width}x{height}");
 
@@ -638,7 +682,7 @@ fn appearance_switch_with_project_open_refreshes_and_stays_quick() {
     };
     let light_image = h.render();
     let light_pixel = pixel_at(&light_image, graph_rect.x + 4, graph_rect.y + 4);
-    let dark = dark_test_scheme();
+    let dark = Scheme::classic_dark();
     h.send(Msg::Work(WorkMsg::TestSetScheme(dark.clone())));
     settle(&mut h);
     let dark_image = h.render();
@@ -647,12 +691,30 @@ fn appearance_switch_with_project_open_refreshes_and_stays_quick() {
         light_pixel, dark_pixel,
         "the open quest graph redraws with the new scheme background"
     );
-    assert_eq!(dark_pixel, [0x1e, 0x1e, 0x1e, 0xff]);
+    assert_eq!(dark_pixel, [0x2a, 0x2a, 0x2a, 0xff]);
     assert!(
         eostudio::icons::dark_face(),
         "dark scheme selects dark-face icons"
     );
-    let dark_icon = eostudio::icons::image(eostudio::icons::Icon::New);
+
+    // Every real scheme switches with a project open and within the budget.
+    for (label, scheme) in builtin_schemes() {
+        let started = Instant::now();
+        h.send(Msg::Work(WorkMsg::TestSetScheme(scheme.clone())));
+        let elapsed = started.elapsed();
+        settle(&mut h);
+        assert_eq!(h.ui().scheme().name, scheme.name, "{label}");
+        assert_eq!(
+            eostudio::icons::dark_face(),
+            scheme.is_dark(),
+            "{label} selects the matching icon face"
+        );
+        eprintln!("scheme switch to {label} with project open: {elapsed:?}");
+        assert!(
+            elapsed < Duration::from_millis(200),
+            "switching to {label} with a project open took {elapsed:?}, expected under 200 ms"
+        );
+    }
     h.send(Msg::Work(
         WorkMsg::TestSetScheme(Scheme::windows_standard()),
     ));
@@ -663,17 +725,38 @@ fn appearance_switch_with_project_open_refreshes_and_stays_quick() {
         "light scheme restores light-face icons"
     );
     let light_icon = eostudio::icons::image(eostudio::icons::Icon::New);
+    h.send(Msg::Work(WorkMsg::TestSetScheme(dark)));
+    settle(&mut h);
+    let dark_icon = eostudio::icons::image(eostudio::icons::Icon::New);
     assert_ne!(dark_icon.rgba(), light_icon.rgba());
 
-    // Switching theme with a project open stays under the interaction budget.
-    let started = Instant::now();
-    h.send(Msg::Work(WorkMsg::SettingsTheme(1)));
-    let elapsed = started.elapsed();
-    settle(&mut h);
-    assert_eq!(h.ui().theme().map(Theme::name), Some("XP Luna"));
-    eprintln!("appearance switch with project open: {elapsed:?}");
-    assert!(
-        elapsed < Duration::from_millis(200),
-        "switching theme with a project open took {elapsed:?}, expected under 200 ms"
-    );
+    // Switching to every built-in theme stays under the interaction budget.
+    for (index, builtin) in bevel::builtin_themes().iter().enumerate() {
+        let started = Instant::now();
+        h.send(Msg::Work(WorkMsg::SettingsTheme(index)));
+        let elapsed = started.elapsed();
+        settle(&mut h);
+        let theme = builtin.load().expect("built-in theme loads");
+        assert_eq!(
+            h.ui().theme().map(Theme::name),
+            Some(theme.name()),
+            "theme {} is applied",
+            builtin.name()
+        );
+        assert!(
+            theme.scheme(&h.ui().scheme().name).is_some(),
+            "scheme {} belongs to {}",
+            h.ui().scheme().name,
+            builtin.name()
+        );
+        eprintln!(
+            "theme switch to {} with project open: {elapsed:?}",
+            builtin.name()
+        );
+        assert!(
+            elapsed < Duration::from_millis(200),
+            "switching theme to {} with a project open took {elapsed:?}, expected under 200 ms",
+            builtin.name()
+        );
+    }
 }

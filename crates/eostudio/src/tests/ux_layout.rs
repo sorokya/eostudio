@@ -1373,14 +1373,7 @@ fn audit_form_layout(
     }
 }
 
-fn seed_theme(label: &str, theme: &str) {
-    let scheme = if theme == "XP" {
-        "Luna Blue"
-    } else if theme == "Vista" {
-        "Aero Basic"
-    } else {
-        "Windows Standard"
-    };
+fn seed_theme(theme: &str, scheme: &str) {
     let settings = Settings {
         theme: theme.to_owned(),
         color_scheme: scheme.to_owned(),
@@ -1388,7 +1381,6 @@ fn seed_theme(label: &str, theme: &str) {
         ..Settings::default()
     };
     settings.save().expect("seed theme settings");
-    let _ = label;
 }
 
 #[test]
@@ -1402,14 +1394,25 @@ fn ux_layout_theme_screens_have_no_overlap_or_cut_captions() {
         return;
     };
     let mut failures = Vec::new();
-    for theme in ["Classic", "XP", "Vista"] {
+    let mut schemes = Vec::new();
+    for builtin in bevel::builtin_themes() {
+        let theme = builtin.load().expect("built-in theme loads");
+        for scheme in theme.schemes() {
+            schemes.push((builtin.name().to_owned(), scheme.name.clone()));
+        }
+    }
+    for (theme, scheme) in &schemes {
+        let slug: String = format!("{theme}-{scheme}")
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect();
         for (width, height) in [(1024, 768), (1920, 1080)] {
-            let temp = TempDir::new(&format!("theme-layout-{theme}-{width}"));
+            let temp = TempDir::new(&format!("theme-layout-{slug}-{width}"));
             let config = temp.path.join("config");
             let project_dir = temp.path.join("project");
             fs::create_dir_all(&config).expect("config dir");
             let hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
-            seed_theme(&format!("{theme}-{width}"), theme);
+            seed_theme(theme, scheme);
             import_test_project_with_client(&server, &client_dir, &project_dir);
             let mut h = Harness::<App>::new(width as u32, height as u32).expect("a GPU adapter");
             let deadline = Instant::now() + Duration::from_secs(60);
@@ -1420,7 +1423,7 @@ fn ux_layout_theme_screens_have_no_overlap_or_cut_captions() {
             let form = h.app().form;
             h.ui().set_form_size(form, width, height);
             settle(&mut h);
-            let prefix = format!("{theme} {width}x{height}");
+            let prefix = format!("{theme} {scheme} {width}x{height}");
             audit_form_layout(&mut h, &format!("{prefix} start"), form, &mut failures);
 
             // Options dialog.

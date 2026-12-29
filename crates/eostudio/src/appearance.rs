@@ -1,15 +1,14 @@
 //! Theme and color scheme selection, stored by name in the user's settings.
 //!
-//! The theme list is the three built-in themes (Classic, XP, Vista); the scheme
-//! list always comes from the active theme's `schemes()`, so themes that add
-//! dark or extra schemes show them without the app naming any of them.
+//! The theme list comes from `bevel::builtin_themes()` (Classic, XP and Vista
+//! according to the enabled features); the scheme list always comes from the
+//! active theme's `schemes()`, so themes that add dark or extra schemes show
+//! them without the app naming any of them.
 
-use bevel::{Color, Scheme, Theme, Ui};
+use bevel::{Scheme, Theme, Ui, builtin_themes};
 
 use crate::msg::Msg;
 
-/// Display names of the themes the app offers, in picker order.
-pub const THEME_NAMES: [&str; 3] = ["Classic", "XP", "Vista"];
 /// The theme used when none (or an unknown one) is stored.
 pub const DEFAULT_THEME: &str = "Classic";
 /// The color scheme used when none (or an unknown one) is stored.
@@ -31,37 +30,36 @@ impl Default for Appearance {
     }
 }
 
-/// Relative lightness of a color, 0 (black) to 1000 (white).
-pub fn lightness(color: Color) -> u32 {
-    (299 * u32::from(color.r) + 587 * u32::from(color.g) + 114 * u32::from(color.b)) / 255
-}
-
-/// Whether a scheme is dark, judged by the lightness of its window background.
-pub fn is_dark(scheme: &Scheme) -> bool {
-    lightness(scheme.window) < 500
+/// Display names of the built-in themes the app offers, in picker order.
+pub fn theme_names() -> Vec<&'static str> {
+    builtin_themes()
+        .into_iter()
+        .map(|theme| theme.name())
+        .collect()
 }
 
 /// Picks the light or dark-face icon variant for the active scheme.
 pub fn sync_icons(scheme: &Scheme) {
-    eostudio::icons::set_dark_face(is_dark(scheme));
+    eostudio::icons::set_dark_face(scheme.is_dark());
 }
 
 /// The app's theme choice normalized to its stored name.
 pub fn theme_name(name: &str) -> &'static str {
-    THEME_NAMES
-        .iter()
-        .copied()
+    builtin_themes()
+        .into_iter()
+        .map(|theme| theme.name())
         .find(|known| *known == name)
         .unwrap_or(DEFAULT_THEME)
 }
 
 /// Builds a built-in theme by stored name; unknown names fall back to Classic.
 pub fn build_theme(name: &str) -> Theme {
-    match theme_name(name) {
-        "XP" => Theme::xp().unwrap_or_else(|_| Theme::classic()),
-        "Vista" => Theme::vista().unwrap_or_else(|_| Theme::classic()),
-        _ => Theme::classic(),
-    }
+    let name = theme_name(name);
+    builtin_themes()
+        .into_iter()
+        .find(|theme| theme.name() == name)
+        .and_then(|theme| theme.load().ok())
+        .unwrap_or_else(Theme::classic)
 }
 
 /// The scheme names a theme offers, in manifest order.
@@ -72,15 +70,15 @@ pub fn scheme_names(theme: &Theme) -> Vec<String> {
 /// The scheme to select in `theme`: `wanted` when that theme has it, else a
 /// dark scheme when the previous scheme was dark and the theme has one, else
 /// the theme's default. Schemes are never named here; only examined by name
-/// and lightness.
+/// and `Scheme::is_dark`.
 pub fn scheme_for_theme(theme: &Theme, wanted: Option<&str>, previous: Option<&Scheme>) -> String {
     if let Some(name) = wanted
         && theme.scheme(name).is_some()
     {
         return name.to_owned();
     }
-    if previous.is_some_and(is_dark)
-        && let Some(dark) = theme.schemes().find(|scheme| is_dark(scheme))
+    if previous.is_some_and(Scheme::is_dark)
+        && let Some(dark) = theme.schemes().find(|scheme| scheme.is_dark())
     {
         return dark.name.clone();
     }

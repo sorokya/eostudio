@@ -1,11 +1,10 @@
 //! Named colors for the app's own drawings, derived from the active color
-//! scheme. Each drawing picks the light or dark variant from the lightness of
-//! the scheme's window color, so bevel's dark schemes and any future schemes
-//! follow without the app naming them.
+//! scheme. Colors the scheme already names (code token colors, warnings,
+//! secondary text and field colors) are taken straight from it; only colors
+//! that are the app's own have a light and a dark variant, chosen by
+//! `Scheme::is_dark`.
 
 use bevel::{Color, Scheme};
-
-use crate::appearance::is_dark;
 
 /// One contrast check: a foreground color on the background it is drawn on.
 #[cfg(test)]
@@ -112,7 +111,7 @@ pub fn contrast_ratio(a: Color, b: Color) -> f32 {
 impl AppColors {
     /// Selects the light or dark set from the scheme's window lightness.
     pub fn from_scheme(scheme: &Scheme) -> Self {
-        if is_dark(scheme) {
+        if scheme.is_dark() {
             Self::dark(scheme)
         } else {
             Self::light(scheme)
@@ -124,19 +123,18 @@ impl AppColors {
             surface: scheme.window,
             panel: scheme.button_face,
 
-            code_keyword: rgb(0x000080),
-            code_state: rgb(0x006666),
-            code_action: rgb(0x701070),
-            code_rule: rgb(0x7a4c00),
-            code_string: rgb(0x8a1f1f),
-            code_number: rgb(0x006630),
-            code_comment: rgb(0x606060),
-            code_reference: rgb(0x0f2f70),
+            code_keyword: scheme.code_keyword,
+            code_state: scheme.code_function,
+            code_action: scheme.code_template,
+            code_rule: scheme.warning_text,
+            code_string: scheme.error_text,
+            code_number: scheme.code_type,
+            code_comment: scheme.secondary_text,
+            code_reference: scheme.value_text,
 
-            warning: rgb(0x6b4000),
+            warning: scheme.warning_text,
             error: rgb(0xa00000),
             info: rgb(0x005080),
-
             chip_background: rgb(0xe6eef8),
             chip_border: rgb(0x4a6490),
             chip_text: rgb(0x0f2f70),
@@ -188,19 +186,18 @@ impl AppColors {
             surface: scheme.window,
             panel: scheme.button_face,
 
-            code_keyword: rgb(0x9ecbff),
-            code_state: rgb(0x7fe6e0),
-            code_action: rgb(0xe6a8f0),
-            code_rule: rgb(0xffd08a),
-            code_string: rgb(0xff9e9e),
-            code_number: rgb(0x8ee6a8),
-            code_comment: rgb(0xb0b8c0),
-            code_reference: rgb(0x9cc4ff),
+            code_keyword: scheme.code_keyword,
+            code_state: scheme.code_function,
+            code_action: scheme.code_template,
+            code_rule: scheme.warning_text,
+            code_string: scheme.error_text,
+            code_number: scheme.code_type,
+            code_comment: scheme.secondary_text,
+            code_reference: scheme.value_text,
 
-            warning: rgb(0xffd27a),
+            warning: scheme.warning_text,
             error: rgb(0xff9a9a),
             info: rgb(0x8fd0ff),
-
             chip_background: rgb(0x26344c),
             chip_border: rgb(0x8fb4e8),
             chip_text: rgb(0xd8e8ff),
@@ -230,7 +227,7 @@ impl AppColors {
             curve_tp: rgb(0x70e6e6),
             curve_sp: rgb(0xc8c8c8),
             curve_axis: rgb(0xa0a0a0),
-            curve_grid: rgb(0x707070),
+            curve_grid: rgb(0x787878),
             curve_label: rgb(0xd0d0d0),
             curve_title: rgb(0xc0c0c0),
             curve_hover: rgb(0xb0b0b0),
@@ -414,14 +411,18 @@ mod tests {
 
     #[test]
     fn window_lightness_selects_the_color_variant() {
-        let mut scheme = Scheme::windows_standard();
-        let light = AppColors::from_scheme(&scheme);
-        assert_eq!(light.surface, scheme.window);
-        assert_eq!(light.code_keyword, Color::rgb(0x000080));
-        scheme.window = Color::rgb(0x1e1e1e);
-        let dark = AppColors::from_scheme(&scheme);
-        assert_eq!(dark.surface, scheme.window);
-        assert_eq!(dark.code_keyword, Color::rgb(0x9ecbff));
+        let light_scheme = Scheme::windows_standard();
+        let light = AppColors::from_scheme(&light_scheme);
+        assert_eq!(light.surface, light_scheme.window);
+        assert_eq!(light.code_keyword, light_scheme.code_keyword);
+        assert_eq!(light.warning, light_scheme.warning_text);
+        let dark_scheme = Scheme::classic_dark();
+        assert!(dark_scheme.is_dark());
+        let dark = AppColors::from_scheme(&dark_scheme);
+        assert_eq!(dark.surface, dark_scheme.window);
+        assert_eq!(dark.code_keyword, dark_scheme.code_keyword);
+        assert_eq!(dark.warning, dark_scheme.warning_text);
         assert_ne!(light.surface, dark.surface);
+        assert_ne!(light.info, dark.info);
     }
 }
