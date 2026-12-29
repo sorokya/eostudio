@@ -250,7 +250,7 @@ pub fn guide(model: &GuiExport) -> String {
         r###"# Endless Online interface export guide
 
 This folder is a complete, resolved description of the Endless Online interface. A C# client
-(BepuInEx, MonoGame, WPF, WinForms or any other UI stack) can read `gui.json` or the XML files
+(BepInEx, MonoGame, WPF, WinForms or any other UI stack) can read `gui.json` or the XML files
 under `gui/` and draw the screens, handle clicks and edits, show status messages and play
 sounds without reading any other source code. Every style, color, sprite cut, value default,
 message, action, effect and string is in the export.
