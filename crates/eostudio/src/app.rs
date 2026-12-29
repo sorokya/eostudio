@@ -1911,6 +1911,19 @@ impl App {
             }
             MenuMsg::SetTabPinned { key, pinned } => self.set_tab_pinned(ui, &key, pinned),
             MenuMsg::ShowStartPage => self.show_start_page(ui, true),
+            MenuMsg::TryIt => {
+                let screen = match self.active_document_key(ui) {
+                    Some(DocKey::GuiScreen(screen)) | Some(DocKey::GuiTryIt(screen)) => {
+                        Some(screen)
+                    }
+                    _ => None,
+                };
+                if let Some(screen) = screen {
+                    self.open_document(DocKey::GuiTryIt(screen), ui);
+                } else {
+                    status::set_message(ui, self.status, "Open an Interface screen first");
+                }
+            }
         }
     }
 
@@ -12308,6 +12321,9 @@ impl App {
         let has_map = active_document
             .and_then(|document| document.map.as_ref())
             .is_some();
+        let active_screen = active_document.is_some_and(|document| {
+            matches!(document.key, DocKey::GuiScreen(_) | DocKey::GuiTryIt(_))
+        });
         let has_selection = active_document
             .and_then(|document| document.map.as_ref())
             .is_some_and(|map| map.edit.selection.is_some());
@@ -12399,6 +12415,7 @@ impl App {
             can_undo: undo.is_some(),
             can_redo: redo.is_some(),
             active_map: has_map,
+            active_screen,
             has_map_selection: has_selection,
             has_map_paste,
             has_clipboard: self.clipboard.is_some(),
@@ -12463,6 +12480,7 @@ impl App {
         menus::set_map_view_checks(ui, self.form, grid, specs, minimap, walkability);
         menus::set_client_view_check(ui, self.form, self.settings.paint_client_view);
         let availability = self.command_availability(ui);
+        menus::set_try_it_command(ui, self.form, availability.active_screen);
         menus::set_edit_selection_commands(
             ui,
             self.form,

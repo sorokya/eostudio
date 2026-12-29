@@ -2577,13 +2577,20 @@ impl App {
             menu = menu.item(action_item("&Open", TreeAction::Open, true, enter));
         }
         if let Some(screen) = node_key.strip_prefix("gui-screen:") {
-            menu = menu.item(
-                MenuItem::new("Compare with Client &Default").on_click(Msg::Menu(
-                    crate::msg::MenuMsg::OpenDocument(DocKey::GuiCompare {
-                        screen: screen.to_owned(),
-                    }),
-                )),
-            );
+            menu = menu
+                .item(action_item(
+                    "Try &It",
+                    TreeAction::TryIt,
+                    true,
+                    Some(Shortcut::key(bevel::Key::F(5))),
+                ))
+                .item(
+                    MenuItem::new("Compare with Client &Default").on_click(Msg::Menu(
+                        crate::msg::MenuMsg::OpenDocument(DocKey::GuiCompare {
+                            screen: screen.to_owned(),
+                        }),
+                    )),
+                );
         }
         if project.is_some_and(|project| {
             crate::git_diff_doc::history_path_for_node(project, &node_key).is_some()
@@ -2799,6 +2806,7 @@ impl App {
             DocKey::GuiScreen(key) => Some(format!("gui-screen:{key}")),
             DocKey::GuiTheme => Some("gui-theme".to_owned()),
             DocKey::GuiCompare { .. } => None,
+            DocKey::GuiTryIt(screen) => Some(format!("gui-screen:{screen}")),
         };
         let node_key = direct.or_else(|| self.find_model_key_for_doc(doc_key));
         let Some(node_key) = node_key else {
@@ -2905,6 +2913,11 @@ impl App {
             TreeAction::TranslateQuest => {
                 if let Some(NodeTarget::Quest { key }) = NodeTarget::parse(node_key) {
                     crate::quest_doc::open_translation_report(self, ui, &key);
+                }
+            }
+            TreeAction::TryIt => {
+                if let Some(screen) = node_key.strip_prefix("gui-screen:") {
+                    self.open_document(DocKey::GuiTryIt(screen.to_owned()), ui);
                 }
             }
         }

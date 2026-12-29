@@ -2022,6 +2022,8 @@ pub enum MenuMsg {
     BulkEdit(String),
     /// Show (or open) the Start page.
     ShowStartPage,
+    /// Open Try It for the active Interface screen.
+    TryIt,
     /// Open one of the built-in documents (`Formulas`, schemas, graphics, ...).
     OpenDocument(DocKey),
     /// Activate an already open document tab.
@@ -2939,4 +2941,5 @@ pub enum TreeAction {
     History,
     CopyKey,
     Compare,
+    TryIt,
 }
