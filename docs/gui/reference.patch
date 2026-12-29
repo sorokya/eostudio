@@ -1,7 +1,7 @@
 diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
---- a/client/adapt/GuiReference.cpp	1969-12-31 19:00:00.000000000 -0500
-+++ b/client/adapt/GuiReference.cpp	2026-12-29 02:26:12.454733607 -0500
-@@ -0,0 +1,3381 @@
+--- a/client/adapt/GuiReference.cpp	1970-01-01 00:00:00.000000000 -0500
++++ b/client/adapt/GuiReference.cpp	2026-12-29 03:26:30.164824000 -0500
+@@ -0,0 +1,5112 @@
 +// GUI reference driver: sets the 0.3.29K client's state directly (no server), renders each screen/state once, and
 +// writes its picture and drawing-call record (docs/gui/reference.md). Built into the 0.3.29K tree only.
 +#include <vcl.h>
@@ -182,7 +182,8 @@ diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
 +    void LoadPendingAll();
 +    void GameSnap(const std::string& name, const std::string& screen, const std::string& state,
 +                  const std::string& contents, const std::string& hovered, const std::function<void()>& setup,
-+                  bool skip_reset = false);
++                  bool skip_reset = false, const std::function<void()>& before_snap = nullptr,
++                  const std::function<void()>& draw_extra = nullptr);
 +};
 +
 +std::string Env(const char* name)
@@ -706,12 +707,149 @@ diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
 +        Player self(game_cx, game_cy, "Aria", 0, 0, 2, 1, true);
 +        self.player_id = 1000;
 +        self.direction = FacingDirection_Down;
++        self.removal_countdown = 0;
++        self.secondary_name = "";
++        self.text_label_blinking = 0;
++        self.text_label_timer = 0;
++        self.text_before_guild_tag = "";
++        self.guild_tag = "";
++        self.text_after_guild_tag = "";
++        self.death_countdown = 0;
++        self.hide_countdown = 0;
++        self.unhide_countdown = 0;
++        self.record_value_a = 0;
++        self.record_value_b = 0;
++        self.character_id = 0;
++        self.display_number = 0;
++        self.record_value_d = 0;
++        self.redraw = 0;
++        self.emote_id = 0;
++        self.emote_first_frame = 0;
++        self.emote_step = 0;
++        self.emote_frame = 0;
++        self.emote_frame_count = 0;
++        self.walk_direction = 0;
++        self.walk_frame = 0;
++        self.jump_direction = 0;
++        self.jump_frame = 0;
++        self.attack_direction = 0;
++        self.attack_frame = 0;
++        self.silent_attack = 0;
++        self.cast_direction = 0;
++        self.cast_frame = 0;
++        self.effect_last_frame = 0;
++        self.effect_loops_left = 0;
++        self.effect_base_layer = 0;
++        self.effect_blend_layer = 0;
++        self.effect_solid_layer = 0;
++        self.chair_direction = 0;
++        self.floor_direction = 0;
++        self.pose_flag = 0;
++        self.target_x = 0;
++        self.target_y = 0;
++        self.target_direction = 0;
++        self.walk_target_direction = 0;
++        self.position_extra = 0;
++        self.equip_slot_a = 0;
++        self.equip_slot_b = 0;
++        self.equip_slot_c = 0;
++        self.equip_slot_d = 0;
++        self.boots = 0;
++        self.equip_after_boots_a = 0;
++        self.equip_after_boots_b = 0;
++        self.armor = 0;
++        self.equip_after_armor = 0;
++        self.equip_before_hat = 0;
++        self.hat = 0;
++        self.shield = 500;
++        self.weapon = 500;
++        self.equip_after_weapon_a = 0;
++        self.equip_after_weapon_b = 0;
++        self.equip_after_weapon_c = 0;
++        self.equip_after_weapon_d = 0;
++        self.equip_after_weapon_e = 0;
++        self.equip_after_weapon_f = 0;
++        self.health_bar_kind = 0;
++        self.health_bar_width = 0;
++        self.second_bar_width = 0;
++        self.third_bar_width = 0;
++        self.damage_digits = 0;
++        self.damage_amount = 0;
++        self.damage_heal = 0;
 +        self.CreateResources();
 +        MainForm->players->players.push_back(self);
 +        Player other(game_cx + 2, game_cy + 1, "Bram", 0, 1, 3, 2, true);
 +        other.player_id = 1001;
 +        other.direction = FacingDirection_Left;
 +        other.guild_tag = "NW";
++        other.removal_countdown = 0;
++        other.secondary_name = "";
++        other.text_label_blinking = 0;
++        other.text_label_timer = 0;
++        other.text_before_guild_tag = "";
++        other.text_after_guild_tag = "";
++        other.death_countdown = 0;
++        other.hide_countdown = 0;
++        other.unhide_countdown = 0;
++        other.record_value_a = 0;
++        other.record_value_b = 0;
++        other.character_id = 0;
++        other.display_number = 0;
++        other.record_value_d = 0;
++        other.redraw = 0;
++        other.emote_id = 0;
++        other.emote_first_frame = 0;
++        other.emote_step = 0;
++        other.emote_frame = 0;
++        other.emote_frame_count = 0;
++        other.walk_direction = 0;
++        other.walk_frame = 0;
++        other.jump_direction = 0;
++        other.jump_frame = 0;
++        other.attack_direction = 0;
++        other.attack_frame = 0;
++        other.silent_attack = 0;
++        other.cast_direction = 0;
++        other.cast_frame = 0;
++        other.effect_last_frame = 0;
++        other.effect_loops_left = 0;
++        other.effect_base_layer = 0;
++        other.effect_blend_layer = 0;
++        other.effect_solid_layer = 0;
++        other.chair_direction = 0;
++        other.floor_direction = 0;
++        other.pose_flag = 0;
++        other.target_x = 0;
++        other.target_y = 0;
++        other.target_direction = 0;
++        other.walk_target_direction = 0;
++        other.position_extra = 0;
++        other.equip_slot_a = 0;
++        other.equip_slot_b = 0;
++        other.equip_slot_c = 0;
++        other.equip_slot_d = 0;
++        other.boots = 0;
++        other.equip_after_boots_a = 0;
++        other.equip_after_boots_b = 0;
++        other.armor = 0;
++        other.equip_after_armor = 0;
++        other.equip_before_hat = 0;
++        other.hat = 0;
++        other.shield = 0;
++        other.weapon = 0;
++        other.equip_after_weapon_a = 0;
++        other.equip_after_weapon_b = 0;
++        other.equip_after_weapon_c = 0;
++        other.equip_after_weapon_d = 0;
++        other.equip_after_weapon_e = 0;
++        other.equip_after_weapon_f = 0;
++        other.health_bar_kind = 0;
++        other.health_bar_width = 0;
++        other.second_bar_width = 0;
++        other.third_bar_width = 0;
++        other.damage_digits = 0;
++        other.damage_amount = 0;
++        other.damage_heal = 0;
 +        other.CreateResources();
 +        MainForm->players->players.push_back(other);
 +        MainForm->players->SortByPosition();
@@ -1053,7 +1191,8 @@ diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
 +
 +void Driver::GameSnap(const std::string& name, const std::string& screen, const std::string& state,
 +                      const std::string& contents, const std::string& hovered,
-+                      const std::function<void()>& setup, bool skip_reset)
++                      const std::function<void()>& setup, bool skip_reset,
++                      const std::function<void()>& before_snap, const std::function<void()>& draw_extra)
 +{
 +    if (!skip_reset)
 +        GameResetUi();
@@ -1140,9 +1279,13 @@ diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
 +        MainForm->animation_tick_due = false;
 +        LoadPendingAll();
 +    }
++    if (before_snap)
++        before_snap();
 +    Snap(name, screen, state, contents, hovered, [&] {
 +        ClearScreen();
 +        renderFrame();
++        if (draw_extra)
++            draw_extra();
 +    });
 +}
 +
@@ -3346,6 +3489,1594 @@ diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
 +                 an.game->player_menu_hovered_option = 1;
 +             });
 +
++
++    GameSnap("main-screen-tab-hover-third-right", "main screen", "third-right-hover",
++             "Chat panel with the third right HUD button hovered", "Third right HUD button", [&] {
++                 populateChat();
++                 MainForm->animation->SetSubState(GamePanel_Chat);
++                 ic->chat->active_tab = 3;
++                 ic->third_right_button_hover = true;
++             });
++
++    // ================= Extended 0.3.29K coverage (additive; existing captures above are unchanged) =================
++    // ---- Extra menu button hovers ----
++    {
++        ResetMenu();
++        CharacterSelect(2);
++        AddCreateCharacter();
++        MainForm->animation->menu->hair_page = 1;
++        MainForm->animation->menu->hair_style_count = 20;
++        MainForm->animation->menu->left_arrow_state = 1;
++        Snap("create-character-hair-prev-hover", "create character", "hair-prev-hover",
++             "Create character form with the previous hair page arrow hovered", "Previous hair page arrow",
++             [&] { RenderMenu(); });
++    }
++    {
++        ResetMenu();
++        CharacterSelect(2);
++        AddCreateCharacter();
++        MainForm->animation->menu->hair_page = 0;
++        MainForm->animation->menu->hair_style_count = 20;
++        MainForm->animation->menu->right_arrow_state = 1;
++        Snap("create-character-hair-next-hover", "create character", "hair-next-hover",
++             "Create character form with the next hair page arrow hovered", "Next hair page arrow",
++             [&] { RenderMenu(); });
++    }
++    {
++        ResetMenu();
++        CharacterSelect(2);
++        AddCreateCharacter();
++        MainForm->animation->menu->preview_hover = true;
++        Snap("create-character-preview-hover", "create character", "preview-hover",
++             "Create character form with the show/hide preview hair toggle hovered", "Preview hair toggle",
++             [&] { RenderMenu(); });
++    }
++    {
++        ResetMenu();
++        CharacterSelect(2);
++        MainForm->animation->menu->corner_close_hover = true;
++        Snap("character-select-corner-hover", "character select", "corner-close-hover",
++             "Character select with the corner close button hovered", "Corner close button",
++             [&] { RenderMenu(); });
++    }
++    {
++        ResetMenu();
++        CharacterSelect(3);
++        MainForm->animation->menu->second_slot_login_hover = true;
++        Snap("character-select-slot-2-login-hover", "character select", "second-slot-login-hover",
++             "Three characters, second slot Log In hovered", "Second slot Log In button",
++             [&] { RenderMenu(); });
++    }
++    {
++        ResetMenu();
++        CharacterSelect(3);
++        MainForm->animation->menu->third_slot_login_hover = true;
++        Snap("character-select-slot-3-login-hover", "character select", "third-slot-login-hover",
++             "Three characters, third slot Log In hovered", "Third slot Log In button",
++             [&] { RenderMenu(); });
++    }
++    {
++        ResetMenu();
++        CharacterSelect(3);
++        MainForm->animation->menu->second_slot_delete_hover = true;
++        Snap("character-select-slot-2-delete-hover", "character select", "second-slot-delete-hover",
++             "Three characters, second slot Delete hovered", "Second slot Delete button",
++             [&] { RenderMenu(); });
++    }
++    {
++        ResetMenu();
++        CharacterSelect(3);
++        MainForm->animation->menu->third_slot_delete_hover = true;
++        Snap("character-select-slot-3-delete-hover", "character select", "third-slot-delete-hover",
++             "Three characters, third slot Delete hovered", "Third slot Delete button",
++             [&] { RenderMenu(); });
++    }
++    {
++        ResetMenu();
++        CharacterSelect(2);
++        AddChangePassword();
++        MainForm->animation->menu->form_cancel_button_hover = true;
++        Snap("change-password-cancel-hover", "change password", "cancel-hover", "Change password form",
++             "Cancel button", [&] { RenderMenu(); });
++    }
++    auto resetStep3 = [&] {
++        ResetMenu();
++        MenuGraphicsFor("password-reset-3");
++        MainForm->animation->SetSubState(MenuScreen_PasswordReset);
++        MainForm->animation->menu->recover_step = 3;
++        MainForm->animation->account_name = "Newplayer";
++        MainForm->edits->Clear();
++        MainForm->edits->AddEdit(EditId_AccountPassword, EditGroup_Menu, ACCOUNT_FORM_EDIT_X, 300, 242,
++                                 EDIT_LINE_HEIGHT);
++        MainForm->edits->AddEdit(EditId_ConfirmPassword, EditGroup_Menu, ACCOUNT_FORM_EDIT_X, 351, 242,
++                                 EDIT_LINE_HEIGHT);
++        MainForm->edits->SetPasswordMode(EditId_AccountPassword, true);
++        MainForm->edits->SetPasswordMode(EditId_ConfirmPassword, true);
++        MainForm->edits->SetShowStrength(EditId_AccountPassword, true);
++        MainForm->edits->SetAllowSpaces(EditId_AccountPassword, false);
++        MainForm->edits->SetAllowSpaces(EditId_ConfirmPassword, false);
++        MainForm->edits->SetCharFilter(EditId_AccountPassword, EditCharFilter_Password);
++        MainForm->edits->SetCharFilter(EditId_ConfirmPassword, EditCharFilter_Password);
++        MainForm->edits->SetMaxLength(EditId_AccountPassword, 16);
++        MainForm->edits->SetMaxLength(EditId_ConfirmPassword, 16);
++        MainForm->edits->SetText(EditId_AccountPassword, "NewPass2!");
++        MainForm->edits->SetText(EditId_ConfirmPassword, "NewPass2!");
++        MainForm->edits->FocusEdit(EditId_AccountPassword);
++        MainForm->edits->caret_enabled = true;
++    };
++    {
++        resetStep3();
++        MainForm->animation->menu->wide_confirm_hover = true;
++        Snap("password-reset-confirm-hover", "password reset", "confirm-hover",
++             "New password step with Continue hovered", "Continue button", [&] { RenderMenu(); });
++    }
++    {
++        resetStep3();
++        MainForm->animation->menu->wide_cancel_hover = true;
++        Snap("password-reset-cancel-hover", "password reset", "cancel-hover",
++             "New password step with Cancel hovered", "Cancel button", [&] { RenderMenu(); });
++    }
++    {
++        resetStep3();
++        MainForm->animation->menu->corner_close_hover = true;
++        Snap("password-reset-close-hover", "password reset", "close-hover",
++             "New password step with corner close hovered", "Corner close button", [&] { RenderMenu(); });
++    }
++    auto signupEntry = [&] {
++        ResetMenu();
++        MenuGraphicsFor("signup-1");
++        MainForm->animation->SetSubState(MenuScreen_SignupCode);
++        MainForm->animation->account_name = "Newplayer";
++        MainForm->animation->account_email = "alex@example.com";
++        MainForm->animation->menu->activation_step = 2;
++        MainForm->gfx->menu->email_text_set = false;
++        MainForm->edits->Clear();
++        MainForm->edits->AddEdit(EditId_Code, EditGroup_Menu, ACCOUNT_FORM_EDIT_X, 320, 80, EDIT_LINE_HEIGHT);
++        MainForm->edits->SetAllowSpaces(EditId_Code, false);
++        MainForm->edits->SetCharFilter(EditId_Code, EditCharFilter_Alphanumeric);
++        MainForm->edits->SetCaseMode(EditId_Code, EditCaseMode_Code);
++        MainForm->edits->SetMaxLength(EditId_Code, 7);
++        MainForm->edits->SetText(EditId_Code, "ABC1234");
++        MainForm->edits->FocusEdit(EditId_Code);
++        MainForm->edits->caret_enabled = true;
++    };
++    {
++        signupEntry();
++        MainForm->animation->menu->wide_confirm_hover = true;
++        Snap("signup-code-confirm-hover", "sign-up code", "confirm-hover",
++             "Sign-up code entry with Confirm hovered", "Confirm button", [&] { RenderMenu(); });
++    }
++    {
++        signupEntry();
++        MainForm->animation->menu->wide_cancel_hover = true;
++        Snap("signup-code-cancel-hover", "sign-up code", "cancel-hover",
++             "Sign-up code entry with Cancel hovered", "Cancel button", [&] { RenderMenu(); });
++    }
++    {
++        signupEntry();
++        MainForm->animation->menu->corner_close_hover = true;
++        Snap("signup-code-close-hover", "sign-up code", "close-hover",
++             "Sign-up code entry with corner close hovered", "Corner close button", [&] { RenderMenu(); });
++    }
++    {
++        ResetMenu();
++        MenuGraphicsFor("main");
++        MainForm->animation->SetSubState(MenuScreen_Main);
++        MainForm->animation->menu->ShowMessageBox(MessageBoxKind_Confirm, "Confirm",
++                                                  "Do you want to continue?");
++        MainForm->animation->menu->message_close_button_hover = true;
++        Snap("menu-message-confirm-other-hover", "menu message box", "confirm-other-hover",
++             "Confirm box with its other button hovered", "Cancel button", [&] { RenderMenu(); });
++    }
++    {
++        ResetMenu();
++        MenuGraphicsFor("main");
++        MainForm->animation->SetSubState(MenuScreen_Main);
++        MainForm->animation->menu->ShowMessageBox(MessageBoxKind_Progress, "Creating account",
++                                                  "Please wait while your account is created.");
++        MainForm->animation->account_progress = 142;
++        MainForm->animation->menu->message_close_button_hover = true;
++        Snap("menu-message-progress-cancel-hover", "menu message box", "progress-cancel-hover",
++             "Progress box with Cancel hovered", "Cancel button", [&] { RenderMenu(); });
++    }
++
++
++    // ---- Extra panel and window button hovers ----
++    GameSnap("panel-spells-scroll-down-hover", "panel spells", "scroll-down-hover",
++             "Spell panel with the down arrow hovered", "Spells scroll down arrow", [&] {
++                 MainForm->animation->SetSubState(GamePanel_Spells);
++                 fillSpells(16, 0);
++                 ic->spells->scroll_down_hovered = true;
++                 ic->spells->buttons_dirty = true;
++             });
++    GameSnap("panel-skills-scroll-up-hover", "panel skills", "scroll-up-hover",
++             "Skill panel with 24 skills scrolled and the up arrow hovered", "Skills scroll up arrow", [&] {
++                 MainForm->animation->SetSubState(GamePanel_Skills);
++                 fillSkills(24);
++                 ic->skills->top_row = 1;
++                 ic->skills->scroll_thumb_offset = 34;
++                 ic->skills->scroll_up_hovered = true;
++                 ic->skills->buttons_dirty = true;
++             });
++    GameSnap("panel-skills-scroll-down-hover", "panel skills", "scroll-down-hover",
++             "Skill panel with 16 skills and the down arrow hovered", "Skills scroll down arrow", [&] {
++                 MainForm->animation->SetSubState(GamePanel_Skills);
++                 fillSkills(16);
++                 ic->skills->scroll_down_hovered = true;
++                 ic->skills->buttons_dirty = true;
++             });
++    GameSnap("panel-players-scroll-up-hover", "panel players", "scroll-up-hover",
++             "Online players panel with the up arrow hovered", "Players scroll up arrow", [&] {
++                 MainForm->animation->SetSubState(GamePanel_Playerlist);
++                 fillPlayers(8);
++                 ic->player_list->scroll_up_hovered = true;
++             });
++    GameSnap("panel-players-filter-friends", "panel players", "filter-friends",
++             "Online players panel with the friends filter", "", [&] {
++                 MainForm->animation->SetSubState(GamePanel_Playerlist);
++                 fillPlayers(14);
++                 ic->player_list->SetFilter(PlayerFilter_Friends);
++                 ic->player_list->ApplyFilter();
++                 ic->player_list->MarkListDirty();
++             });
++    GameSnap("panel-players-filter-guild", "panel players", "filter-guild",
++             "Online players panel with the same-guild filter", "", [&] {
++                 MainForm->animation->SetSubState(GamePanel_Playerlist);
++                 fillPlayers(14);
++                 ic->player_list->SetFilter(PlayerFilter_Guild);
++                 ic->player_list->ApplyFilter();
++                 ic->player_list->MarkListDirty();
++             });
++    GameSnap("panel-group-scroll-down-hover", "panel group", "scroll-down-hover",
++             "Group panel with the down arrow hovered", "Group scroll down arrow", [&] {
++                 MainForm->animation->SetSubState(GamePanel_Group);
++                 fillGroup(8);
++                 ic->group->scroll_down_hovered = true;
++             });
++    auto settingHover = [&](const std::string& suffix, int option, const std::string& label) {
++        GameSnap("panel-settings-hover-" + suffix, "panel settings", "hover-" + suffix,
++                 "Settings panel, " + label + " row hovered", label + " switch", [&] {
++                     MainForm->animation->SetSubState(GamePanel_Settings);
++                     MainForm->config->SetSoundVolume(100);
++                     MainForm->config->SetMusicEnabled(0);
++                     MainForm->config->SetShowShadows(true);
++                     MainForm->config->SetShowBalloons(true);
++                     MainForm->config->SetAcceptPrivateMessages(true);
++                     MainForm->config->SetAcceptRequests(true);
++                     MainForm->config->SetFilterEnabled(true);
++                     ic->settings->hovered_option = option;
++                     ic->settings->MarkDirty();
++                 });
++    };
++    settingHover("sound", SettingOption_Sound, "Sound");
++    settingHover("music", SettingOption_Music, "Music");
++    settingHover("keyboard", SettingOption_Keyboard, "Keyboard");
++    settingHover("language", SettingOption_Language, "Language");
++    settingHover("private-messages", SettingOption_PrivateMessages, "Private messages");
++    settingHover("balloons", SettingOption_Balloons, "Speech balloons");
++    settingHover("filter", SettingOption_Filter, "Word filter");
++    settingHover("log-chat", SettingOption_LogChat, "Chat log");
++    settingHover("requests", SettingOption_Requests, "Player requests");
++    settingHover("game-help", SettingOption_GameHelp, "Game help button");
++    GameSnap("panel-help-scroll-down-hover", "panel help", "scroll-down-hover",
++             "Help panel with the down arrow hovered", "Help scroll down arrow", [&] {
++                 MainForm->animation->SetSubState(GamePanel_Help);
++                 ic->help->Clear();
++                 ic->help->AddText("Endless Online Help", "", true, false);
++                 for (int i = 0; i < 17; ++i)
++                     ic->help->AddText("Help line " + IntToStr(i + 1) + ": useful advice for new players.", "", false, false);
++                 ic->help->top_line = 4;
++                 ic->help->scroll_thumb_offset = 26;
++                 ic->help->scroll_down_hovered = true;
++                 ic->help->MarkTextDirty();
++             });
++    GameSnap("panel-news-scroll-up-hover", "panel news", "scroll-up-hover",
++             "News panel with the up arrow hovered", "News scroll up arrow", [&] {
++                 MainForm->animation->SetSubState(GamePanel_News);
++                 fillNews();
++                 ic->news->top_line = 4;
++                 ic->news->scroll_thumb_offset = 25;
++                 ic->news->scroll_up_hovered = true;
++             });
++
++    // Quest book
++    GameSnap("window-quest-history-button-hover", "window quest", "history-button-hover",
++             "Quest book with the history button hovered on the current quests", "History button", [&] {
++                 questBase();
++                 auto& q = *an.quests;
++                 q.title = "Aria's Quest Progress";
++                 q.AddText("0", "The Lost Ring", "Talk to the blacksmith", "0/1", false);
++                 q.AddText("1", "A Walk in the Woods", "Collect five herbs", "3/5", false);
++                 q.history_button_hovered = true;
++             });
++    auto questScroll = [&](const std::string& suffix, bool up) {
++        GameSnap("window-quest-" + suffix, "window quest", suffix, "Quest book with 24 quests scrolled and an arrow hovered",
++                 up ? "Quest scroll up arrow" : "Quest scroll down arrow", [&] {
++                     questBase();
++                     auto& q = *an.quests;
++                     q.title = "Aria's Quest Progress";
++                     for (int i = 0; i < 24; ++i)
++                         q.AddText(IntToStr(i % 4), "Quest " + IntToStr(i + 1), "Step " + IntToStr(i + 1),
++                                   "1/" + IntToStr(i + 2), false);
++                     q.top_line = 8;
++                     q.scroll_thumb_offset = 50;
++                     q.scroll_up_hovered = false;
++                     q.scroll_down_hovered = false;
++                     if (up)
++                         q.scroll_up_hovered = true;
++                     else
++                         q.scroll_down_hovered = true;
++                 });
++    };
++    questScroll("scroll-up-hover", true);
++    questScroll("scroll-down-hover", false);
++
++    // Skill master
++    GameSnap("window-learn-close-hover", "window learn", "close-hover",
++             "Skill master window with the close button hovered", "Close button", [&] {
++                 learnBase();
++                 an.learn->page = LearnPage_SkillList;
++                 an.learn->close_hovered = true;
++             });
++    GameSnap("window-learn-menu-close-hover", "window learn", "menu-close-hover",
++             "Skill master menu with its close button hovered", "Close button", [&] {
++                 learnBase();
++                 an.learn->page = LearnPage_Menu;
++                 an.learn->close_hovered = true;
++             });
++    GameSnap("window-learn-back-hover", "window learn", "back-hover",
++             "Skill master window with the back button hovered alone", "Back button", [&] {
++                 learnBase();
++                 an.learn->page = LearnPage_SkillList;
++                 an.learn->back_hovered = true;
++             });
++    auto learnScroll = [&](const std::string& suffix, bool up) {
++        GameSnap("window-learn-" + suffix, "window learn", suffix,
++                 "Skill master skill list scrolled with an arrow hovered",
++                 up ? "Learn scroll up arrow" : "Learn scroll down arrow", [&] {
++                     learnBase();
++                     auto& l = *an.learn;
++                     for (int i = 0; i < 10; ++i)
++                         l.AddSkill(SkillListMode_Offered, skillIds[(i + 2) % skillIds.size()], 10 + i, 1, 200,
++                                    0, 0, 0, 0, 10, 5, 5, 5, 5, 5);
++                     l.shown_skills = l.offered_skills;
++                     l.page = LearnPage_SkillList;
++                     l.top_line = 3;
++                     l.scroll_thumb_offset = 40;
++                     l.scroll_up_hovered = false;
++                     l.scroll_down_hovered = false;
++                     if (up)
++                         l.scroll_up_hovered = true;
++                     else
++                         l.scroll_down_hovered = true;
++                 });
++    };
++    learnScroll("scroll-up-hover", true);
++    learnScroll("scroll-down-hover", false);
++
++    // Barber, memo, dialog, report
++    GameSnap("window-barber-close-hover", "window barber", "close-hover",
++             "Barber window with the close button hovered", "Close button", [&] {
++                 barberBase();
++                 an.barber->close_hovered = true;
++             });
++    GameSnap("window-memo-close-hover", "window memo", "close-hover",
++             "Memo window with the close button hovered", "Close button", [&] {
++                 auto& m = *an.memo;
++                 m.Open("Character Info");
++                 m.AddText("Name", "Aria", true);
++                 m.AddText("Class", "Warrior", false);
++                 m.close_hovered = true;
++             });
++    auto memoScroll = [&](const std::string& suffix, bool up) {
++        GameSnap("window-memo-" + suffix, "window memo", suffix,
++                 "Memo window with 24 lines scrolled and an arrow hovered",
++                 up ? "Memo scroll up arrow" : "Memo scroll down arrow", [&] {
++                     auto& m = *an.memo;
++                     m.Open("Inventory List");
++                     for (int i = 0; i < 24; ++i)
++                         m.AddText("Memo entry " + IntToStr(i + 1), IntToStr((i + 1) * 3), false);
++                     m.top_line = 7;
++                     m.scroll_thumb_offset = 50;
++                     m.scroll_up_hovered = false;
++                     m.scroll_down_hovered = false;
++                     if (up)
++                         m.scroll_up_hovered = true;
++                     else
++                         m.scroll_down_hovered = true;
++                 });
++    };
++    memoScroll("scroll-up-hover", true);
++    memoScroll("scroll-down-hover", false);
++    GameSnap("window-dialog-prev-hover", "window dialog", "prev-hover",
++             "Quest dialog page 2 with the previous button hovered", "Previous button", [&] {
++                 dialogBase();
++                 an.dialog->page_index = 1;
++                 an.dialog->ShowPage();
++                 an.dialog->prev_button_kind = DIALOG_BUTTON_BACK_FRAME;
++                 an.dialog->next_button_kind = DIALOG_BUTTON_OK_FRAME;
++                 an.dialog->prev_button_hovered = true;
++             });
++    GameSnap("window-dialog-next-hover", "window dialog", "next-hover",
++             "Quest dialog page 2 with the next button hovered", "Next button", [&] {
++                 dialogBase();
++                 an.dialog->page_index = 1;
++                 an.dialog->ShowPage();
++                 an.dialog->prev_button_kind = DIALOG_BUTTON_BACK_FRAME;
++                 an.dialog->next_button_kind = DIALOG_BUTTON_OK_FRAME;
++                 an.dialog->next_button_hovered = true;
++             });
++    auto dialogScroll = [&](const std::string& suffix, bool up) {
++        GameSnap("window-dialog-" + suffix, "window dialog", suffix,
++                 "Quest dialog with 20 lines scrolled and an arrow hovered",
++                 up ? "Dialog scroll up arrow" : "Dialog scroll down arrow", [&] {
++                     dialogBase();
++                     auto& d = *an.dialog;
++                     d.ClearText();
++                     for (int i = 0; i < 20; ++i)
++                         d.AddText("Dialog line " + IntToStr(i + 1), i % 3 == 0 ? IntToStr(i) : "", false);
++                     d.top_line = 7;
++                     d.scroll_thumb_offset = 40;
++                     d.prev_button_kind = DIALOG_BUTTON_BACK_FRAME;
++                     d.next_button_kind = DIALOG_BUTTON_OK_FRAME;
++                     d.scroll_up_hovered = false;
++                     d.scroll_down_hovered = false;
++                     if (up)
++                         d.scroll_up_hovered = true;
++                     else
++                         d.scroll_down_hovered = true;
++                 });
++    };
++    dialogScroll("scroll-up-hover", true);
++    dialogScroll("scroll-down-hover", false);
++    auto reportScroll = [&](const std::string& suffix, bool up) {
++        GameSnap("window-report-" + suffix, "window report", suffix,
++                 "Report window with 24 lines scrolled and an arrow hovered",
++                 up ? "Report scroll up arrow" : "Report scroll down arrow", [&] {
++                     auto& r = *an.report;
++                     r.Open("Help");
++                     for (int i = 0; i < 24; ++i)
++                         r.AddText("Help line " + IntToStr(i + 1), i % 4 == 0 ? "Enter" : "", false);
++                     r.top_line = 8;
++                     r.scroll_thumb_offset = 52;
++                     r.scroll_up_hovered = false;
++                     r.scroll_down_hovered = false;
++                     if (up)
++                         r.scroll_up_hovered = true;
++                     else
++                         r.scroll_down_hovered = true;
++                 });
++    };
++    reportScroll("scroll-up-hover", true);
++    reportScroll("scroll-down-hover", false);
++
++
++    // ---- Guild: every remaining page the code can show, and extra button/scroll hovers ----
++    auto guildPageSnap = [&](const std::string& state, const std::string& contents, int page,
++                             const std::vector<String>& lines, const std::vector<String>* ranks, int linkRow) {
++        GameSnap("window-guild-" + state, "window guild", state, contents,
++                 linkRow >= 0 ? "Link line" : "", [&] {
++                     guildBase();
++                     auto& g = *an.guild;
++                     g.page = page;
++                     g.ClearText();
++                     for (int i = 0; i < (int)lines.size(); ++i)
++                         g.AddText(lines[i], false);
++                     if (ranks) {
++                         g.member_rank_titles->Clear();
++                         for (int i = 0; i < (int)ranks->size(); ++i)
++                             g.member_rank_titles->Add((*ranks)[i]);
++                     }
++                     g.hovered_row = linkRow;
++                 });
++    };
++    guildPageSnap("join", "Guild join page with a link line", GuildPage_Join,
++                  {MainForm->strings->GetText(GameText_JoinGuild),
++                   MainForm->strings->GetText(GameText_YouAreAboutTo),
++                   MainForm->strings->GetText(GameText_JoiningGuildIsFree) + " " +
++                       MainForm->strings->GetText(GameText_GuildRecruiterMustBe),
++                   MainForm->strings->GetText(GameText_ConsiderCarefullyWhatGuild),
++                   String("* ") + MainForm->strings->GetText(GameText_ClickHereToJoin)},
++                  nullptr, 4);
++    guildPageSnap("leave", "Guild leave page with a link line", GuildPage_Leave,
++                  {MainForm->strings->GetText(GameText_LeaveGuild),
++                   MainForm->strings->GetText(GameText_YouAreAboutToLeave),
++                   MainForm->strings->GetText(GameText_RememberThatAfterYou),
++                   String("* ") + MainForm->strings->GetText(GameText_ClickHereToLeave)},
++                  nullptr, 3);
++    guildPageSnap("create", "Guild create page with a link line", GuildPage_Create,
++                  {MainForm->strings->GetText(GameText_RegisterGuild),
++                   MainForm->strings->GetText(GameText_YouAreAboutToCreate),
++                   MainForm->strings->GetText(GameText_YouNeedToHave),
++                   MainForm->strings->GetText(GameText_GuildMasterWillAsk) + " " + itemName(ItemId_Gold),
++                   String("* ") + MainForm->strings->GetText(GameText_ClickHereToRegister)},
++                  nullptr, 4);
++    guildPageSnap("info", "Guild public info page with dates, description, bank, ranks and staff", GuildPage_Info,
++                  {String("Night Watch [NW]"),
++                   MainForm->strings->GetText(GameText_SignupDate),
++                   String("29 December 2025"),
++                   MainForm->strings->GetText(GameText_GuildDescription),
++                   String("Guardians of the night."),
++                   MainForm->strings->GetText(GameText_BankStatus),
++                   String("12345"),
++                   MainForm->strings->GetText(GameText_RankingSystem),
++                   String("1  Leader"),
++                   String("2  Scout"),
++                   String("3  Member"),
++                   String(""),
++                   MainForm->strings->GetText(GameText_LeaderS),
++                   String("Aria"),
++                   String(""),
++                   MainForm->strings->GetText(GameText_RecruiterS),
++                   String("Bram")},
++                  nullptr, -1);
++    guildPageSnap("description", "Guild description page with a change link", GuildPage_Description,
++                  {MainForm->strings->GetText(GameText_CurrentDescription),
++                   String("Guardians of the night."),
++                   String("* ") + MainForm->strings->GetText(GameText_ClickHereToChange)},
++                  nullptr, 2);
++    guildPageSnap("remove-member", "Guild remove member page with a link", GuildPage_RemoveMember,
++                  {MainForm->strings->GetText(GameText_RemoveMember),
++                   MainForm->strings->GetText(GameText_YouAreAboutToRemove),
++                   MainForm->strings->GetText(GameText_UseThisOptionTo),
++                   String("* ") + MainForm->strings->GetText(GameText_ClickHereToRemove)},
++                  nullptr, 3);
++    guildPageSnap("disband", "Guild disband page with a confirmation link", GuildPage_Disband,
++                  {MainForm->strings->GetText(GameText_Disband),
++                   MainForm->strings->GetText(GameText_YouAreAboutToDisband),
++                   MainForm->strings->GetText(GameText_DisbandingGuildWillRemove),
++                   String("* ") + MainForm->strings->GetText(GameText_ClickHereToDisband)},
++                  nullptr, 3);
++    guildPageSnap("bank", "Guild bank page with the balance and deposit link", GuildPage_Bank,
++                  {MainForm->strings->GetText(GameText_BankStatus) + " " + IntToStr(12345),
++                   MainForm->strings->GetText(GameText_AllGuildMembersIncluding),
++                   MainForm->strings->GetText(GameText_BankAccountCanBe),
++                   String("* ") + MainForm->strings->GetText(GameText_ClickHereToDeposit)},
++                  nullptr, 3);
++    guildPageSnap("rank", "Guild rank page with the assign link", GuildPage_Rank,
++                  {MainForm->strings->GetText(GameText_Ranking),
++                   MainForm->strings->GetText(GameText_YouAreAboutToAssign),
++                   MainForm->strings->GetText(GameText_RankingsGoFrom1),
++                   String("* ") + MainForm->strings->GetText(GameText_ClickHereToAssign)},
++                  nullptr, 3);
++    {
++        std::vector<String> ranks = {String("Leader"), String("Scout"), String("Member"), String("Member")};
++        guildPageSnap("member-list", "Guild member list page with names and rank titles", GuildPage_MemberList,
++                      {String("1  Aria"), String("2  Bram"), String("3  Cora"), String("4  Dax")},
++                      &ranks, 0);
++    }
++    GameSnap("window-guild-main-close-hover", "window guild", "main-close-hover",
++             "Guild main page with its close button hovered", "Close button", [&] {
++                 guildBase();
++                 an.guild->page = GuildPage_Main;
++                 an.guild->close_hovered = true;
++             });
++    GameSnap("window-guild-back-only-hover", "window guild", "back-only-hover",
++             "Guild membership page with only the back button hovered", "Back button", [&] {
++                 guildBase();
++                 an.guild->page = GuildPage_Membership;
++                 an.guild->back_hovered = true;
++             });
++    GameSnap("window-guild-close-only-hover", "window guild", "close-only-hover",
++             "Guild membership page with only the close button hovered", "Close button", [&] {
++                 guildBase();
++                 an.guild->page = GuildPage_Membership;
++                 an.guild->close_hovered = true;
++             });
++    auto guildScroll = [&](const std::string& suffix, bool up) {
++        GameSnap("window-guild-" + suffix, "window guild", suffix,
++                 "Guild text page with 24 lines scrolled and an arrow hovered",
++                 up ? "Guild scroll up arrow" : "Guild scroll down arrow", [&] {
++                     guildBase();
++                     auto& g = *an.guild;
++                     g.page = GuildPage_Description;
++                     g.ClearText();
++                     for (int i = 0; i < 24; ++i)
++                         g.AddText("Guild lore line " + IntToStr(i + 1), false);
++                     g.top_line = 8;
++                     g.scroll_thumb_offset = 52;
++                     g.scroll_up_hovered = false;
++                     g.scroll_down_hovered = false;
++                     if (up)
++                         g.scroll_up_hovered = true;
++                     else
++                         g.scroll_down_hovered = true;
++                 });
++    };
++    guildScroll("scroll-up-hover", true);
++    guildScroll("scroll-down-hover", false);
++
++    // ---- Inn: every remaining page and extra hovers ----
++    auto innPageSnap = [&](const std::string& state, const std::string& contents, int page,
++                           const std::vector<String>& lines, int linkRow) {
++        GameSnap("window-inn-" + state, "window inn", state, contents,
++                 linkRow >= 0 ? "Link line" : "", [&] {
++                     innBase();
++                     auto& i = *an.inn;
++                     i.page = page;
++                     i.ClearText();
++                     for (int n = 0; n < (int)lines.size(); ++n)
++                         i.AddText(lines[n], false);
++                     i.hovered_row = linkRow;
++                 });
++    };
++    innPageSnap("sign-up", "Inn citizen sign-up page with a link line", 6,
++                {MainForm->strings->GetText(GameText_SignUp),
++                 MainForm->strings->GetText(GameText_YouAreAboutToRequestTo),
++                 MainForm->strings->GetText(GameText_IfYouAreAble),
++                 String("* ") + MainForm->strings->GetText(GameText_ClickHereToTake)},
++                3);
++    innPageSnap("unsubscribe", "Inn give up citizenship page with a link line", 7,
++                {MainForm->strings->GetText(GameText_Unsubscribe),
++                 MainForm->strings->GetText(GameText_YouAreAboutToGive),
++                 String("* ") + MainForm->strings->GetText(GameText_ClickHereToUnsubscribe)},
++                2);
++    GameSnap("window-inn-main-close-hover", "window inn", "main-close-hover",
++             "Inn main page with its close button hovered", "Close button", [&] {
++                 innBase();
++                 an.inn->page = 0;
++                 an.inn->close_hovered = true;
++             });
++    GameSnap("window-inn-back-only-hover", "window inn", "back-only-hover",
++             "Inn citizen menu with only the back button hovered", "Back button", [&] {
++                 innBase();
++                 an.inn->page = 1;
++                 an.inn->back_hovered = true;
++             });
++    GameSnap("window-inn-close-only-hover", "window inn", "close-only-hover",
++             "Inn citizen menu with only the close button hovered", "Close button", [&] {
++                 innBase();
++                 an.inn->page = 1;
++                 an.inn->close_hovered = true;
++             });
++    auto innScroll = [&](const std::string& suffix, bool up) {
++        GameSnap("window-inn-" + suffix, "window inn", suffix,
++                 "Inn text page with 24 lines scrolled and an arrow hovered",
++                 up ? "Inn scroll up arrow" : "Inn scroll down arrow", [&] {
++                     innBase();
++                     auto& i = *an.inn;
++                     i.page = 6;
++                     i.ClearText();
++                     for (int n = 0; n < 24; ++n)
++                         i.AddText("Inn notice line " + IntToStr(n + 1), false);
++                     i.top_line = 8;
++                     i.scroll_thumb_offset = 52;
++                     i.scroll_up_hovered = false;
++                     i.scroll_down_hovered = false;
++                     if (up)
++                         i.scroll_up_hovered = true;
++                     else
++                         i.scroll_down_hovered = true;
++                 });
++    };
++    innScroll("scroll-up-hover", true);
++    innScroll("scroll-down-hover", false);
++
++    // ---- Law: every remaining page and extra hovers ----
++    auto lawPageSnap = [&](const std::string& state, const std::string& contents, int page,
++                           const std::vector<String>& lines, int linkRow) {
++        GameSnap("window-law-" + state, "window law", state, contents,
++                 linkRow >= 0 ? "Link line" : "", [&] {
++                     lawBase();
++                     auto& l = *an.law;
++                     l.page = page;
++                     l.ClearText();
++                     for (int n = 0; n < (int)lines.size(); ++n)
++                         l.AddText(lines[n], false);
++                     l.hovered_row = linkRow;
++                 });
++    };
++    GameSnap("window-law-services", "window law", "services",
++             "Law services menu with marriage and divorce rows", "Marriage row", [&] {
++                 lawBase();
++                 an.law->page = 1;
++                 an.law->hovered_row = 0;
++             });
++    lawPageSnap("marriage", "Law marriage page with a request link", 6,
++                {MainForm->strings->GetText(GameText_Marriage),
++                 MainForm->strings->GetText(GameText_YouAreAboutToRequest),
++                 MainForm->strings->GetText(GameText_MarriageApprovalCost500),
++                 String("* ") + MainForm->strings->GetText(GameText_ClickHereToBuy)},
++                3);
++    lawPageSnap("divorce", "Law divorce page with a request link", 7,
++                {MainForm->strings->GetText(GameText_Divorce),
++                 MainForm->strings->GetText(GameText_YouAreAboutToDivorce),
++                 MainForm->strings->GetText(GameText_DivorceRequestCost10000),
++                 String("* ") + MainForm->strings->GetText(GameText_ClickHereBuyDivorce)},
++                3);
++    GameSnap("window-law-main-close-hover", "window law", "main-close-hover",
++             "Law main page with its close button hovered", "Close button", [&] {
++                 lawBase();
++                 an.law->page = 0;
++                 an.law->close_hovered = true;
++             });
++    GameSnap("window-law-back-only-hover", "window law", "back-only-hover",
++             "Law services menu with only the back button hovered", "Back button", [&] {
++                 lawBase();
++                 an.law->page = 1;
++                 an.law->back_hovered = true;
++             });
++    GameSnap("window-law-close-only-hover", "window law", "close-only-hover",
++             "Law services menu with only the close button hovered", "Close button", [&] {
++                 lawBase();
++                 an.law->page = 1;
++                 an.law->close_hovered = true;
++             });
++    auto lawScroll = [&](const std::string& suffix, bool up) {
++        GameSnap("window-law-" + suffix, "window law", suffix,
++                 "Law text page with 24 lines scrolled and an arrow hovered",
++                 up ? "Law scroll up arrow" : "Law scroll down arrow", [&] {
++                     lawBase();
++                     auto& l = *an.law;
++                     l.page = 6;
++                     l.ClearText();
++                     for (int n = 0; n < 24; ++n)
++                         l.AddText("Law line " + IntToStr(n + 1), false);
++                     l.top_line = 8;
++                     l.scroll_thumb_offset = 52;
++                     l.scroll_up_hovered = false;
++                     l.scroll_down_hovered = false;
++                     if (up)
++                         l.scroll_up_hovered = true;
++                     else
++                         l.scroll_down_hovered = true;
++                 });
++    };
++    lawScroll("scroll-up-hover", true);
++    lawScroll("scroll-down-hover", false);
++
++
++    // ---- Remaining window button and scroll hovers ----
++    GameSnap("window-locker-scroll-down-hover", "window locker", "scroll-down-hover",
++             "Locker window with the scroll down arrow hovered", "Locker scroll down arrow", [&] {
++                 lockerBase(40);
++                 an.locker->top_row = 2;
++                 an.locker->scroll_thumb_offset = 25;
++                 an.locker->scroll_down_hovered = true;
++             });
++    GameSnap("window-shop-menu-close-hover", "window shop", "menu-close-hover",
++             "Shop menu page with the close button hovered", "Close button", [&] {
++                 shopBase();
++                 an.shop->page = ShopPage_Menu;
++                 an.shop->close_hovered = true;
++             });
++    GameSnap("window-shop-close-only-hover", "window shop", "close-only-hover",
++             "Shop buy page with only the close button hovered", "Close button", [&] {
++                 shopBase();
++                 auto& s = *an.shop;
++                 s.shown_items = s.buy_items;
++                 s.page = ShopPage_Buy;
++                 s.close_hovered = true;
++             });
++    GameSnap("window-shop-back-only-hover", "window shop", "back-only-hover",
++             "Shop buy page with only the back button hovered", "Back button", [&] {
++                 shopBase();
++                 auto& s = *an.shop;
++                 s.shown_items = s.buy_items;
++                 s.page = ShopPage_Buy;
++                 s.back_hovered = true;
++             });
++    auto shopScroll = [&](const std::string& suffix, bool up) {
++        GameSnap("window-shop-" + suffix, "window shop", suffix,
++                 "Shop buy page with 22 items scrolled and an arrow hovered",
++                 up ? "Shop scroll up arrow" : "Shop scroll down arrow", [&] {
++                     shopBase();
++                     auto& s = *an.shop;
++                     for (int i = 0; i < 10; ++i)
++                         s.AddTradeItem(ShopList_Buy, valid_items[(i + 4) % valid_items.size()],
++                                        valid_items[(i + 4) % valid_items.size()], 100 + i, 1);
++                     s.shown_items = s.buy_items;
++                     s.page = ShopPage_Buy;
++                     s.top_row = 4;
++                     s.scroll_thumb_offset = 30;
++                     s.scroll_up_hovered = false;
++                     s.scroll_down_hovered = false;
++                     if (up)
++                         s.scroll_up_hovered = true;
++                     else
++                         s.scroll_down_hovered = true;
++                 });
++    };
++    shopScroll("scroll-up-hover", true);
++    shopScroll("scroll-down-hover", false);
++    GameSnap("window-crafter-close-hover", "window crafter", "close-hover",
++             "Crafting window with the close button hovered", "Close button", [&] {
++                 crafterBase(2, true);
++                 an.crafter->close_hovered = true;
++             });
++    GameSnap("window-musician-close-hover", "window musician", "close-hover",
++             "Musician window with the close button hovered", "Close button", [&] {
++                 an.musician->Open();
++                 an.musician->close_hovered = true;
++             });
++    auto bookScroll = [&](const std::string& suffix, bool up) {
++        GameSnap("window-book-" + suffix, "window book", suffix,
++                 "Book window with 30 lines scrolled and an arrow hovered",
++                 up ? "Book scroll up arrow" : "Book scroll down arrow", [&] {
++                     bookBase();
++                     auto& b = *an.book;
++                     b.lines->Clear();
++                     for (int i = 0; i < 30; ++i)
++                         b.lines->Add("Biography line " + IntToStr(i + 1) + " about Aria's adventures.");
++                     b.top_line = 10;
++                     b.scroll_thumb_offset = 90;
++                     b.scroll_up_hovered = false;
++                     b.scroll_down_hovered = false;
++                     if (up)
++                         b.scroll_up_hovered = true;
++                     else
++                         b.scroll_down_hovered = true;
++                 });
++    };
++    bookScroll("scroll-up-hover", true);
++    bookScroll("scroll-down-hover", false);
++    auto tradeScroll = [&](const std::string& suffix, bool partner, bool up) {
++        GameSnap("window-trade-" + suffix, "window trade", suffix,
++                 "Trade window with eight offers per side and one scroll arrow hovered",
++                 std::string(partner ? "Partner" : "Own") + (up ? " scroll up arrow" : " scroll down arrow"), [&] {
++                     tradeBase(8);
++                     auto& t = *an.trade;
++                     t.partner_top_row = 2;
++                     t.own_top_row = 2;
++                     t.partner_scroll_thumb_offset = 25;
++                     t.own_scroll_thumb_offset = 25;
++                     t.partner_scroll_up_hovered = false;
++                     t.partner_scroll_down_hovered = false;
++                     t.own_scroll_up_hovered = false;
++                     t.own_scroll_down_hovered = false;
++                     if (partner && up)
++                         t.partner_scroll_up_hovered = true;
++                     if (partner && !up)
++                         t.partner_scroll_down_hovered = true;
++                     if (!partner && up)
++                         t.own_scroll_up_hovered = true;
++                     if (!partner && !up)
++                         t.own_scroll_down_hovered = true;
++                 });
++    };
++    tradeScroll("partner-scroll-up-hover", true, true);
++    tradeScroll("partner-scroll-down-hover", true, false);
++    tradeScroll("own-scroll-up-hover", false, true);
++    tradeScroll("own-scroll-down-hover", false, false);
++    GameSnap("window-msgboard-action-new-hover", "window message board", "action-new-hover",
++             "Message board list with the Write button hovered", "Write button", [&] {
++                 msgboardBase(4);
++                 an.message_board->action_button_hovered = true;
++             });
++    GameSnap("window-msgboard-close-only-hover", "window message board", "close-only-hover",
++             "Message board list with only the Close button hovered", "Close button", [&] {
++                 msgboardBase(4);
++                 an.message_board->close_hovered = true;
++             });
++    GameSnap("window-msgboard-compose-submit-hover", "window message board", "compose-submit-hover",
++             "Message board composing a post with Submit hovered", "Submit button", [&] {
++                 msgboardBase(4);
++                 auto& mb = *an.message_board;
++                 mb.CreatePostEdits();
++                 mb.view_mode = MSGBOARD_MODE_WRITE;
++                 mb.is_composing = true;
++                 mb.current_post_author = "Aria";
++                 MainForm->edits->SetText(POST_SUBJECT_EDIT, "New topic");
++                 MainForm->edits->SetText(POST_MESSAGE_EDIT, "Hello everyone, this is a new message on the board.");
++                 mb.action_button_hovered = true;
++             });
++    {
++        GameSnap("window-msgboard-read-delete-hover", "window message board", "read-delete-hover",
++                 "Message board reading a post as an admin with Delete hovered", "Delete button", [&] {
++                     MainForm->net_client->SetAdminLevel(1);
++                     msgboardBase(4);
++                     an.message_board->ReadPost(0);
++                     if (!MainForm->edits->edits.empty())
++                         MainForm->edits->edits.back().dirty = true;
++                     an.message_board->action_button_hovered = true;
++                 });
++        MainForm->net_client->SetAdminLevel(0);
++    }
++    auto msgboardScroll = [&](const std::string& suffix, bool up) {
++        GameSnap("window-msgboard-" + suffix, "window message board", suffix,
++                 "Message board with 24 posts scrolled and an arrow hovered",
++                 up ? "Message board scroll up arrow" : "Message board scroll down arrow", [&] {
++                     msgboardBase(24);
++                     auto& mb = *an.message_board;
++                     mb.top_line = 8;
++                     mb.scroll_thumb_offset = 60;
++                     mb.scroll_up_hovered = false;
++                     mb.scroll_down_hovered = false;
++                     if (up)
++                         mb.scroll_up_hovered = true;
++                     else
++                         mb.scroll_down_hovered = true;
++                 });
++    };
++    msgboardScroll("scroll-up-hover", true);
++    msgboardScroll("scroll-down-hover", false);
++    GameSnap("window-social-add-hover", "window social", "add-hover",
++             "Social friends list with only the Add button hovered", "Add button", [&] {
++                 socialBase(4, 0);
++                 an.social->add_button_hover = true;
++             });
++    GameSnap("window-social-close-hover", "window social", "close-hover",
++             "Social friends list with only the Close button hovered", "Close button", [&] {
++                 socialBase(4, 0);
++                 an.social->close_button_hover = true;
++             });
++    GameSnap("window-social-scroll-down-hover", "window social", "scroll-down-hover",
++             "Social friends list with the down arrow hovered", "Social scroll down arrow", [&] {
++                 socialBase(12, 0);
++                 an.social->scroll_down_hover = true;
++             });
++
++
++    // ---- Message boxes: both button sets, every button hovered ----
++    GameSnap("box-message-small-ok-hover", "message box small", "ok-hover",
++             "Small game message box with OK only and OK hovered", "OK button", [&] {
++                 an.game->ShowMessageBox(DialogButtons_Ok, ConfirmAction_None, "Information",
++                                         "You cannot carry any more items.");
++                 an.game->message_ok_hovered = true;
++             });
++    GameSnap("box-message-small-ok-cancel-cancel-hover", "message box small", "ok-cancel-cancel-hover",
++             "Small message box with OK and Cancel, Cancel hovered", "Cancel button", [&] {
++                 an.game->ShowMessageBox(DialogButtons_OkCancel, ConfirmAction_None, "Confirm",
++                                         "Do you want to drop this item?");
++                 an.game->message_cancel_hovered = true;
++             });
++    GameSnap("box-message-large-ok-hover", "message box large", "ok-hover",
++             "Large message box with OK only and OK hovered", "OK button", [&] {
++                 an.game->ShowLargeMessageBox(DialogButtons_Ok, LargeBoxKind_CraftItem, "Craft Item",
++                                              "You have all the ingredients needed to craft this item. "
++                                              "Do you want to craft it now?");
++                 an.game->large_box_text = "";
++                 for (int i = 0; i < 6; ++i)
++                     an.game->large_box_lines[i] = "Large box line " + IntToStr(i + 1);
++                 an.game->large_box_ok_hovered = true;
++             });
++    GameSnap("box-message-large-ok-cancel-ok-hover", "message box large", "ok-cancel-ok-hover",
++             "Large message box with OK and Cancel, OK hovered", "OK button", [&] {
++                 an.game->ShowLargeMessageBox(DialogButtons_OkCancel, LargeBoxKind_AcceptGuildInvite,
++                                              "Guild Invitation", "Join the guild Night Watch?");
++                 an.game->large_box_text = "";
++                 an.game->large_box_lines[0] = "Guild: Night Watch";
++                 an.game->large_box_lines[1] = "Leader: Aria";
++                 an.game->large_box_lines[2] = "Members: 12";
++                 an.game->large_box_ok_hovered = true;
++             });
++    GameSnap("box-message-large-ok-cancel-cancel-hover", "message box large", "ok-cancel-cancel-hover",
++             "Large message box with OK and Cancel, Cancel hovered", "Cancel button", [&] {
++                 an.game->ShowLargeMessageBox(DialogButtons_OkCancel, LargeBoxKind_AcceptGuildInvite,
++                                              "Guild Invitation", "Join the guild Night Watch?");
++                 an.game->large_box_text = "";
++                 an.game->large_box_lines[0] = "Guild: Night Watch";
++                 an.game->large_box_lines[1] = "Leader: Aria";
++                 an.game->large_box_lines[2] = "Members: 12";
++                 an.game->large_box_cancel_hovered = true;
++             });
++
++    // ---- Every InputBoxKind ----
++    auto inputBoxSnap = [&](const std::string& suffix, int kind, const std::string& prompt,
++                            const std::string& text, int max_len = 16) {
++        GameSnap("box-input-" + suffix, "input box", suffix, "Input box prompt for kind " + suffix,
++                 "Input field", [&] {
++                     an.game->OpenInputBox(kind, AnsiString(prompt.c_str()), 0, max_len);
++                     if (!text.empty())
++                         MainForm->edits->SetText(EditId_InputBox, AnsiString(text.c_str()));
++                     MainForm->edits->FocusEdit(EditId_InputBox);
++                     if (!MainForm->edits->edits.empty())
++                         MainForm->edits->edits.back().dirty = true;
++                 });
++    };
++    auto Stext = [&](const String& value) { return std::string(value.c_str()); };
++    inputBoxSnap("add-friend", InputBoxKind_AddFriend,
++                 Stext(MainForm->strings->GetText(GameText_WhoDoYouWantTo)), "Bram");
++    inputBoxSnap("add-ignore", InputBoxKind_AddIgnore,
++                 Stext(MainForm->strings->GetText(GameText_WhoDoYouWant)), "Bram");
++    inputBoxSnap("guild-info", InputBoxKind_GuildInfo,
++                 Stext(MainForm->strings->GetText(GameText_ToViewInformationAbout)), "NW", 3);
++    inputBoxSnap("guild-description", InputBoxKind_GuildDescription,
++                 Stext(MainForm->strings->GetText(GameText_Description)), "Guardians", 14);
++    inputBoxSnap("remove-guild-member", InputBoxKind_RemoveGuildMember,
++                 Stext(MainForm->strings->GetText(GameText_WhoDoYouWantToRemove)), "Bram", 14);
++    inputBoxSnap("guild-member-list", InputBoxKind_GuildMemberList,
++                 Stext(MainForm->strings->GetText(GameText_ToViewInformationAbout)), "NW", 3);
++    inputBoxSnap("wedding-partner", InputBoxKind_WeddingPartner,
++                 Stext(MainForm->strings->GetText(GameText_EnterNameOfYour)), "Aria", 14);
++    inputBoxSnap("law-option-1", InputBoxKind_LawOption1,
++                 Stext(MainForm->strings->GetText(GameText_EnterNameOfPerson)), "Aria", 14);
++    inputBoxSnap("law-option-2", InputBoxKind_LawOption2,
++                 Stext(MainForm->strings->GetText(GameText_EnterNameOfPersonYou)), "Bram", 14);
++    inputBoxSnap("find-skill", InputBoxKind_FindSkill,
++                 Stext(MainForm->strings->GetDialogText(DialogText_ForgetSkill, true)), "Heal Self", 32);
++    inputBoxSnap("help-question", InputBoxKind_HelpQuestion,
++                 "Please enter your question, and we will try to get back to you.",
++                 "How do I start playing?", 48);
++    inputBoxSnap("inn-answer", InputBoxKind_InnAnswer,
++                 "1. What is the name of our town?", "Evergreen", 12);
++    inputBoxSnap("choose-title", InputBoxKind_ChooseTitle,
++                 "Congratulations, by which title do you want to be known?", "the Brave", 12);
++    GameSnap("box-input-cancel-hover", "input box", "cancel-hover",
++             "Input box with Cancel hovered", "Cancel button", [&] {
++                 an.game->OpenInputBox(InputBoxKind_AddFriend,
++                                       Stext(MainForm->strings->GetText(GameText_WhoDoYouWantTo)).c_str(), 0, 14);
++                 MainForm->edits->SetText(EditId_InputBox, "Bram");
++                 an.game->input_box_cancel_hovered = true;
++             });
++
++    // ---- Every FormKind ----
++    auto formSnap = [&](const std::string& suffix, int kind, const std::string& title,
++                        const std::string& caption, int max_len,
++                        const std::vector<std::pair<std::string, std::string>>& rows,
++                        int num_rows = -1) {
++        int count = num_rows >= 0 ? num_rows : (int)rows.size();
++        GameSnap("box-input-form-" + suffix, "input form", suffix,
++                 "Input form for kind " + suffix + " with " + std::to_string(count) + " rows", "", [&] {
++                     an.game->OpenInputForm(kind, count, 0, max_len, AnsiString(title.c_str()),
++                                            AnsiString(caption.c_str()));
++                     for (int i = 0; i < count; ++i) {
++                         std::string label = i < (int)rows.size() ? rows[i].first : "Row " + std::to_string(i + 1);
++                         std::string value = i < (int)rows.size() ? rows[i].second : "";
++                         an.game->AddInputFormRow(AnsiString(label.c_str()), AnsiString(value.c_str()), 0, max_len,
++                                                  EditCaseMode_None, false);
++                     }
++                     an.game->form_top_row = 0;
++                     an.game->ShowInputFormRows(0);
++                     MainForm->edits->tick_redraw = true;
++                 });
++    };
++    formSnap("guild-create", FormKind_GuildCreate, Stext(MainForm->strings->GetText(GameText_RegisterGuild)),
++             Stext(MainForm->strings->GetText(GameText_EnterYourGuildDetails)), 12,
++             {{Stext(MainForm->strings->GetText(GameText_GuildTag)), "NW"},
++              {Stext(MainForm->strings->GetText(GameText_GuildName)), "Night Watch"},
++              {Stext(MainForm->strings->GetText(GameText_Description)), "Guardians of the night."}});
++    formSnap("guild-join", FormKind_GuildJoin,
++             Stext(MainForm->strings->GetDialogText(DialogText_JoinGuild, false)),
++             Stext(MainForm->strings->GetDialogText(DialogText_JoinGuild, true)), 14,
++             {{Stext(MainForm->strings->GetText(GameText_GuildTag)), "NW"},
++              {Stext(MainForm->strings->GetText(GameText_Recruiter)), "Bram"}});
++    {
++        std::vector<std::pair<std::string, std::string>> rows;
++        const char* rank_names[9] = {"Leader", "Scout", "Guardian", "Member", "Member", "Member", "Member",
++                                     "Member", "Member"};
++        for (int i = 0; i < 9; ++i)
++            rows.push_back({Stext(MainForm->strings->GetText(GameText_Rank)) + " " + std::to_string(i + 1),
++                            rank_names[i]});
++        formSnap("guild-rank-names", FormKind_GuildRankNames,
++                 Stext(MainForm->strings->GetText(GameText_Ranking)),
++                 Stext(MainForm->strings->GetText(GameText_EnterYourRankings)), 16, rows, 9);
++    }
++    formSnap("guild-member-rank", FormKind_GuildMemberRank,
++             Stext(MainForm->strings->GetText(GameText_Ranking)),
++             Stext(MainForm->strings->GetText(GameText_AssignRankToMember)), 12,
++             {{Stext(MainForm->strings->GetText(GameText_Name)), "Bram"},
++              {Stext(MainForm->strings->GetText(GameText_Rank)), "2"}});
++    formSnap("report-player", FormKind_ReportPlayer, "Report Player", "Who do you want to report, and why?", 32,
++             {{"Name", "Bram"}, {"Reason", "Spamming chat"}});
++    GameSnap("box-input-form-ok-hover", "input form", "ok-hover",
++             "Input form with OK hovered", "OK button", [&] {
++                 an.game->OpenInputForm(FormKind_GuildCreate, 3, 0, 12,
++                                        AnsiString(Stext(MainForm->strings->GetText(GameText_RegisterGuild)).c_str()),
++                                        AnsiString(Stext(MainForm->strings->GetText(GameText_EnterYourGuildDetails)).c_str()));
++                 an.game->AddInputFormRow(AnsiString(Stext(MainForm->strings->GetText(GameText_GuildTag)).c_str()),
++                                          "NW", 0, 12, EditCaseMode_None, false);
++                 an.game->AddInputFormRow(AnsiString(Stext(MainForm->strings->GetText(GameText_GuildName)).c_str()),
++                                          "Night Watch", 0, 12, EditCaseMode_None, false);
++                 an.game->AddInputFormRow(AnsiString(Stext(MainForm->strings->GetText(GameText_Description)).c_str()),
++                                          "Guardians of the night.", 0, 12, EditCaseMode_None, false);
++                 an.game->form_ok_hovered = true;
++             });
++    GameSnap("box-input-form-cancel-hover", "input form", "cancel-hover",
++             "Input form with Cancel hovered", "Cancel button", [&] {
++                 an.game->OpenInputForm(FormKind_GuildJoin, 2, 0, 14,
++                                        AnsiString(Stext(MainForm->strings->GetDialogText(DialogText_JoinGuild, false)).c_str()),
++                                        AnsiString(Stext(MainForm->strings->GetDialogText(DialogText_JoinGuild, true)).c_str()));
++                 an.game->AddInputFormRow(AnsiString(Stext(MainForm->strings->GetText(GameText_GuildTag)).c_str()),
++                                          "NW", 0, 14, EditCaseMode_None, false);
++                 an.game->AddInputFormRow(AnsiString(Stext(MainForm->strings->GetText(GameText_Recruiter)).c_str()),
++                                          "Bram", 0, 14, EditCaseMode_None, false);
++                 an.game->form_cancel_hovered = true;
++             });
++    auto formScrollExtra = [&](const std::string& suffix, bool up) {
++        GameSnap("box-input-form-" + suffix, "input form", suffix,
++                 "Input form with 12 rows scrolled and one scroll arrow hovered",
++                 up ? "Form scroll up arrow" : "Form scroll down arrow", [&] {
++                     an.game->OpenInputForm(FormKind_GuildRankNames, 12, 0, 16, "Guild Ranks",
++                                            "Name the guild ranks.");
++                     for (int i = 0; i < 12; ++i)
++                         an.game->AddInputFormRow("Rank " + IntToStr(i + 1), "Custom rank " + IntToStr(i + 1), 0,
++                                                  16, EditCaseMode_None, false);
++                     an.game->form_top_row = 4;
++                     an.game->form_thumb_offset = 20;
++                     an.game->ShowInputFormRows(4);
++                     an.game->form_scroll_up_hovered = false;
++                     an.game->form_scroll_down_hovered = false;
++                     if (up)
++                         an.game->form_scroll_up_hovered = true;
++                     else
++                         an.game->form_scroll_down_hovered = true;
++                     MainForm->edits->tick_redraw = true;
++                 });
++    };
++    formScrollExtra("scroll-up-hover", true);
++    formScrollExtra("scroll-down-hover", false);
++
++    // ---- Amount box and player menu button hovers ----
++    GameSnap("box-amount-cancel-hover", "amount box", "cancel-hover",
++             "Item amount box with Cancel hovered", "Cancel button", [&] {
++                 an.game->OpenAmountBox(AmountBoxKind_ShopBuy, 20, valid_items[0], 0);
++                 MainForm->edits->SetText(EditId_Amount, "5");
++                 MainForm->edits->FocusEdit(EditId_Amount);
++                 MainForm->edits->SetTextColor(EditId_Amount, MainForm->themes->color_popup_edits);
++                 an.game->amount_cancel_hovered = true;
++             });
++    GameSnap("box-amount-slider-hover", "amount box", "slider-hover",
++             "Item amount box with the slider thumb hovered", "Amount slider", [&] {
++                 an.game->OpenAmountBox(AmountBoxKind_JunkItem, 12, valid_items[1 % valid_items.size()], 0);
++                 MainForm->edits->SetText(EditId_Amount, "3");
++                 an.game->amount_slider_hovered = true;
++             });
++    for (int opt = 0; opt < 8; ++opt) {
++        GameSnap("box-player-menu-option-" + std::to_string(opt), "player popup menu",
++                 "option-" + std::to_string(opt), "Player popup menu for Bram with option " + std::to_string(opt) +
++                 " hovered", "Menu option " + std::to_string(opt), [&, opt] {
++                     an.game->OpenPlayerMenu(300, 150, 1001, "Bram");
++                     an.game->player_menu_hovered_option = opt;
++                 });
++    }
++
++
++    // ---- Item and spell tooltips ----
++    auto findItem = [&](const std::function<bool(const ItemValue*)>& pred, int start = 1) -> int {
++        for (int id = start; id <= MainForm->item_values->Count(); ++id) {
++            ItemValue* iv = MainForm->item_values->GetItem(id - 1);
++            if (iv && iv->graphic > 0 && iv->name.Length() > 0 && pred(iv))
++                return id;
++        }
++        return 0;
++    };
++    auto itemTipBase = [&](const std::string& suffix, int item_id, int count, int col, int row,
++                           const std::function<void()>& pre = nullptr,
++                           const std::function<void()>& post = nullptr) {
++        int size = MainForm->item_values->GetSize(item_id);
++        if (size < 1)
++            size = 1;
++        std::string item_name = Stext(MainForm->item_values->GetName(item_id));
++        int item_type = MainForm->item_values->GetType(item_id);
++        GameSnap("tip-item-" + suffix, "item tooltip", suffix,
++                 "Item tooltip for " + item_name + " (type " + std::to_string(item_type) + ")", "Inventory slot",
++                 [&] {
++                     MainForm->animation->SetSubState(GamePanel_Inventory);
++                     auto& inv = *ic->inventory;
++                     inv.Clear();
++                     InventoryItem it(item_id);
++                     it.grid_x = col;
++                     it.grid_y = row;
++                     it.amount = count;
++                     it.is_visible = 1;
++                     it.is_placed = 1;
++                     inv.items.push_back(it);
++                     inv.has_hover = true;
++                     inv.hover_item_id = item_id;
++                     inv.hover_col = col;
++                     inv.hover_row = row;
++                     inv.hover_col_end = col + (size > 3 ? 1 : 0);
++                     inv.hover_row_end = row;
++                     inv.hover_item_size = size;
++                     inv.tooltip->Hide();
++                     if (pre)
++                         pre();
++                     inv.tooltip->ShowItemCount(item_id, count);
++                     inv.tooltip->SetFlipExtra(size > 3 ? 26 : 0);
++                     inv.tooltip->SetAnchorX(26 * inv.hover_col_end);
++                     inv.tooltip->SetAnchorY(26 * inv.hover_row_end);
++                     inv.tooltip->SetVerticalAlign(row <= 1 ? TooltipAlign_Below : TooltipAlign_Above);
++                     if (post)
++                         post();
++                     inv.MarkItemsDirty();
++                     inv.MarkHoverDirty();
++                 });
++    };
++    {
++        const char* type_names[30] = {"", "general", "currency", "heal", "teleport", "transformation",
++                                      "exp-reward", "skill-book", "visual-document", "key", "weapon", "shield",
++                                      "armor", "hat", "boots", "gloves", "accessory", "belt", "necklace", "ring",
++                                      "armlet", "bracer", "alcohol", "effect-potion", "hair-dye", "cure-curse", "buff",
++                                      "debuff", "title-certificate", "hair-tool"};
++        for (int type = 1; type <= 29; ++type) {
++            int id = findItem([&](const ItemValue* iv) { return (int)iv->type == type; });
++            if (!id)
++                continue;
++            char prefix[8];
++            std::snprintf(prefix, sizeof(prefix), "%02d", type);
++            int count = (type == EifItemType_General || type == EifItemType_Currency) ? 5 : 1;
++            itemTipBase(std::string("type-") + prefix + "-" + type_names[type], id, count, 1, 1);
++        }
++    }
++    {
++        int simple_id = findItem([](const ItemValue* iv) { return (int)iv->type == EifItemType_Heal; });
++        if (!simple_id)
++            simple_id = valid_items[0];
++        MainForm->config->SetExtendedTooltip(false);
++        itemTipBase("extended-off", simple_id, 2, 1, 1);
++        MainForm->config->SetExtendedTooltip(true);
++    }
++    {
++        int flip_id = findItem([](const ItemValue* iv) { return (int)iv->type == EifItemType_Weapon; });
++        if (!flip_id)
++            flip_id = valid_items[0];
++        itemTipBase("flip-edge", flip_id, 1, 16, 1, nullptr,
++                    [&] { ic->inventory->tooltip->SetAnchorX(520); });
++    }
++    {
++        int low_id = findItem([](const ItemValue* iv) { return (int)iv->type == EifItemType_Heal; });
++        if (!low_id)
++            low_id = valid_items[0];
++        itemTipBase("bottom-limit", low_id, 1, 1, 3);
++    }
++    {
++        int long_id = 0;
++        int long_lines = 0;
++        for (int type = EifItemType_Weapon; type <= EifItemType_Bracer; ++type) {
++            int id = findItem([&](const ItemValue* iv) { return (int)iv->type == type; });
++            if (!id)
++                continue;
++            ic->inventory->tooltip->Hide();
++            ic->inventory->tooltip->ShowItemCount(id, 1);
++            if (ic->inventory->tooltip->line_count > long_lines) {
++                long_lines = ic->inventory->tooltip->line_count;
++                long_id = id;
++            }
++        }
++        ic->inventory->tooltip->Hide();
++        if (long_id && long_lines > 6) {
++            itemTipBase("long-scroll", long_id, 1, 1, 1);
++            itemTipBase("long-scrolled", long_id, 1, 1, 1, nullptr, [&] {
++                ic->inventory->tooltip->scroll_offset = 1;
++            });
++        }
++    }
++
++    auto findSpell = [&](const std::function<bool(const SkillValue*)>& pred) -> int {
++        for (int id = 1; id <= MainForm->skill_values->Count(); ++id) {
++            SkillValue* sv = MainForm->skill_values->GetSkill(id - 1);
++            if (sv && sv->icon > 0 && sv->name.Length() > 0 && pred(sv))
++                return id;
++        }
++        return 0;
++    };
++    auto spellTipBase = [&](const std::string& suffix, int skill_id) {
++        SkillValue* sv = MainForm->skill_values->GetSkill(skill_id - 1);
++        std::string spell_name = sv ? Stext(sv->name) : std::string("spell");
++        GameSnap(suffix.empty() ? "tip-spell" : "tip-spell-" + suffix, "spell tooltip",
++                 suffix.empty() ? "default" : suffix, "Spell tooltip for " + spell_name, "Spell slot",
++                 [&] {
++                     MainForm->animation->SetSubState(GamePanel_Spells);
++                     auto& sp = *ic->spells;
++                     sp.Reset();
++                     sp.known_spells.clear();
++                     SpellItem si(skill_id);
++                     si.grid_x = 0;
++                     si.grid_y = 0;
++                     si.level = 10;
++                     si.is_visible = true;
++                     si.is_placed = true;
++                     sp.spells.push_back(si);
++                     sp.has_hover = true;
++                     sp.hover_col = 0;
++                     sp.hover_row = 0;
++                     sp.hover_spell_id = skill_id;
++                     sp.last_hover_col = 0;
++                     sp.last_hover_row = 0;
++                     sp.tooltip->Hide();
++                     sp.tooltip->ShowSpell(skill_id);
++                     sp.tooltip->SetAnchorX(45 * sp.last_hover_col);
++                     sp.tooltip->SetAnchorY(52 * sp.last_hover_row);
++                     sp.MarkDirty();
++                     sp.buttons_dirty = true;
++                 });
++    };
++    {
++        int sid = findSpell([](const SkillValue* sv) { return sv->type == 1; });
++        if (!sid)
++            sid = findSpell([](const SkillValue*) { return true; });
++        if (!sid)
++            sid = skillIds[0];
++        spellTipBase("", sid);
++        int heal_id = findSpell([](const SkillValue* sv) { return sv->type == 0; });
++        if (heal_id && heal_id != sid)
++            spellTipBase("heal", heal_id);
++        int attack_id = findSpell([](const SkillValue* sv) { return sv->type == 1; });
++        if (attack_id && attack_id != sid)
++            spellTipBase("attack", attack_id);
++        int bard_id = findSpell([](const SkillValue* sv) { return sv->type == 2; });
++        if (bard_id)
++            spellTipBase("bard", bard_id);
++        int discover_id = findSpell([](const SkillValue* sv) { return sv->type == 3; });
++        if (discover_id)
++            spellTipBase("discover", discover_id);
++    }
++
++    // ---- Drag pictures: item, spell and skill ----
++    auto dragItemSnap = [&](const std::string& suffix, int item_id, int drag_x, int drag_y) {
++        int size = MainForm->item_values->GetSize(item_id);
++        if (size < 1)
++            size = 1;
++        std::string item_name = Stext(MainForm->item_values->GetName(item_id));
++        GameSnap("drag-" + suffix, "drag", suffix,
++                 "Dragging item " + item_name + " at " + std::to_string(drag_x) + "," + std::to_string(drag_y),
++                 "Drag item picture", [&] {
++                     MainForm->animation->SetSubState(GamePanel_Inventory);
++                     auto& inv = *ic->inventory;
++                     inv.Clear();
++                     InventoryItem it(item_id);
++                     it.grid_x = 0;
++                     it.grid_y = 0;
++                     it.amount = 1;
++                     it.is_visible = 0;
++                     it.is_placed = 1;
++                     inv.items.push_back(it);
++                     inv.is_dragging = true;
++                     inv.drag_started = true;
++                     inv.dragging_from_paperdoll = false;
++                     inv.drag_item_id = item_id;
++                     inv.drag_item_size = size;
++                     inv.drag_graphic = MainForm->item_values->GetGraphic(item_id) - 1;
++                     inv.drag_x = drag_x;
++                     inv.drag_y = drag_y;
++                     inv.has_hover = true;
++                     inv.hover_col = 0;
++                     inv.hover_row = 0;
++                     inv.hover_col_end = 0;
++                     inv.hover_row_end = 0;
++                     inv.hover_item_size = size;
++                     inv.hover_item_id = item_id;
++                     MainForm->dragging = true;
++                     MainForm->gfx->items->RequestSubItemGraphic(inv.drag_graphic);
++                     inv.MarkItemsDirty();
++                     inv.MarkHoverDirty();
++                     inv.MarkDragDirty();
++                 }, false, nullptr, [&] { MainForm->RenderDrag(); });
++    };
++    {
++        int drag_id = findItem([](const ItemValue* iv) { return (int)iv->type == EifItemType_Weapon; });
++        if (!drag_id)
++            drag_id = valid_items[0];
++        dragItemSnap("item", drag_id, 320, 250);
++        int wide_id = findItem([](const ItemValue* iv) { return (int)iv->size > 3; });
++        if (wide_id)
++            dragItemSnap("item-wide", wide_id, 330, 245);
++    }
++    {
++        int sid = findSpell([](const SkillValue* sv) { return sv->type == 1; });
++        if (!sid)
++            sid = skillIds[0];
++        SkillValue* sv = MainForm->skill_values->GetSkill(sid - 1);
++        std::string spell_name = sv ? Stext(sv->name) : std::string("spell");
++        GameSnap("drag-spell", "drag", "spell", "Dragging spell " + spell_name, "Drag spell picture", [&] {
++            MainForm->animation->SetSubState(GamePanel_Spells);
++            auto& sp = *ic->spells;
++            sp.Reset();
++            sp.known_spells.clear();
++            SpellItem si(sid);
++            si.grid_x = 0;
++            si.grid_y = 0;
++            si.level = 10;
++            si.is_visible = false;
++            si.is_placed = true;
++            sp.spells.push_back(si);
++            sp.is_dragging = true;
++            sp.drag_started = true;
++            sp.drag_x = 320;
++            sp.drag_y = 250;
++            sp.drag_spell_id = sid;
++            sp.drag_icon = sv ? sv->icon : 0;
++            sp.has_hover = true;
++            sp.hover_col = 0;
++            sp.hover_row = 0;
++            sp.hover_spell_id = sid;
++            sp.last_hover_col = 0;
++            sp.last_hover_row = 0;
++            MainForm->dragging = true;
++            if (sp.drag_icon > 0)
++                MainForm->gfx->icons->RequestGraphic(sp.drag_icon);
++            sp.MarkDirty();
++            sp.MarkDragDirty();
++            sp.buttons_dirty = true;
++        }, false, nullptr, [&] { MainForm->RenderDrag(); });
++    }
++    {
++        int kid = 0;
++        for (int id = 1; id <= MainForm->skill_values->Count(); ++id) {
++            SkillValue* sv = MainForm->skill_values->GetSkill(id - 1);
++            if (sv && sv->icon > 0 && sv->name.Length() > 0) {
++                kid = id;
++                break;
++            }
++        }
++        if (!kid)
++            kid = skillIds[0];
++        SkillValue* kv = MainForm->skill_values->GetSkill(kid - 1);
++        std::string skill_name = kv ? Stext(kv->name) : std::string("skill");
++        GameSnap("drag-skill", "drag", "skill", "Dragging skill " + skill_name, "Drag skill picture", [&] {
++            MainForm->animation->SetSubState(GamePanel_Skills);
++            auto& sk = *ic->skills;
++            sk.Reset();
++            SkillItem si{};
++            si.grid_x = 0;
++            si.grid_y = 0;
++            si.skill_id = kid;
++            si.level = 10;
++            si.is_visible = 0;
++            sk.skills.push_back(si);
++            sk.is_dragging = true;
++            sk.drag_started = true;
++            sk.drag_x = 320;
++            sk.drag_y = 250;
++            sk.drag_skill_id = kid;
++            sk.drag_icon = kv ? kv->icon : 0;
++            sk.has_hover = true;
++            sk.hover_col = 0;
++            sk.hover_row = 0;
++            sk.hover_skill_id = kid;
++            sk.last_hover_col = 0;
++            sk.last_hover_row = 0;
++            MainForm->dragging = true;
++            if (sk.drag_icon > 0)
++                MainForm->gfx->icons->RequestGraphic(sk.drag_icon);
++            sk.MarkDirty();
++            sk.MarkDragDirty();
++            sk.buttons_dirty = true;
++        }, false, nullptr, [&] { MainForm->RenderDrag(); });
++    }
++
++    MainForm->dragging = false;
++    ic->inventory->is_dragging = false;
++    ic->inventory->drag_started = false;
++    ic->spells->is_dragging = false;
++    ic->spells->drag_started = false;
++    ic->skills->is_dragging = false;
++    ic->skills->drag_started = false;
++
++    // ---- Status line messages for every hover (text at 99, 455) ----
++    auto statusSnap = [&](const std::string& what, const std::string& hovered,
++                          const std::function<void()>& set) {
++        GameSnap("status-" + what, "status bar", what, "Status line message for " + hovered, hovered,
++                 [&] {
++                     populateChat();
++                     MainForm->animation->SetSubState(GamePanel_Chat);
++                     ic->chat->active_tab = 3;
++                     set();
++                 },
++                 false, [&] {
++                     ic->status_message_state = 1;
++                     ic->status_message_timer = 10;
++                 });
++    };
++    statusSnap("minimap", "Minimap button", [&] { ic->UpdateButtonHover(76, 338); });
++    statusSnap("inventory", "Inventory button", [&] { ic->UpdateButtonHover(76, 358); });
++    statusSnap("spells", "Spells button", [&] { ic->UpdateButtonHover(76, 378); });
++    statusSnap("skills", "Skills button", [&] { ic->UpdateButtonHover(76, 398); });
++    statusSnap("chat", "Chat button", [&] { ic->UpdateButtonHover(76, 418); });
++    statusSnap("status", "Status button", [&] { ic->UpdateButtonHover(76, 438); });
++    statusSnap("paperdoll", "Paperdoll button", [&] { ic->UpdateButtonHover(604, 358); });
++    statusSnap("hotkeys", "Hotkeys button", [&] { ic->UpdateButtonHover(604, 378); });
++    statusSnap("playerlist", "Player list button", [&] { ic->UpdateButtonHover(604, 398); });
++    statusSnap("group", "Group button", [&] { ic->UpdateButtonHover(604, 418); });
++    statusSnap("settings", "Settings button", [&] { ic->UpdateButtonHover(604, 438); });
++    statusSnap("friends", "Friends button", [&] { ic->UpdateButtonHover(603, 318); });
++    statusSnap("ignore", "Ignore button", [&] { ic->UpdateButtonHover(621, 318); });
++    statusSnap("corner", "Corner button", [&] { ic->UpdateCornerHover(600, 340); });
++    statusSnap("inventory-drop-button", "Inventory drop button", [&] {
++        MainForm->animation->SetSubState(GamePanel_Inventory);
++        populateInventory();
++        ic->inventory->UpdateButtonHover(570, 405);
++    });
++    statusSnap("inventory-junk-button", "Inventory junk button", [&] {
++        MainForm->animation->SetSubState(GamePanel_Inventory);
++        populateInventory();
++        ic->inventory->UpdateButtonHover(570, 432);
++    });
++    statusSnap("item", "Inventory item", [&] {
++        MainForm->animation->SetSubState(GamePanel_Inventory);
++        populateInventory();
++        ic->inventory->is_dragging = false;
++        ic->inventory->drag_started = false;
++        ic->inventory->hover_col = -1;
++        ic->inventory->hover_row = -1;
++        ic->inventory->MouseMove(127, 352);
++    });
++    statusSnap("spell", "Spell slot", [&] {
++        MainForm->animation->SetSubState(GamePanel_Spells);
++        fillSpells(16, 0);
++        ic->spells->MouseMove(210, 345);
++    });
++    {
++        int skill_id = 0;
++        for (int id = 1; id <= MainForm->skill_values->Count(); ++id) {
++            SkillValue* sv = MainForm->skill_values->GetSkill(id - 1);
++            if (sv && sv->icon > 0 && sv->name.Length() > 0 && sv->category != 0) {
++                skill_id = id;
++                break;
++            }
++        }
++        if (!skill_id) {
++            for (int id = 1; id <= MainForm->skill_values->Count(); ++id) {
++                SkillValue* sv = MainForm->skill_values->GetSkill(id - 1);
++                if (sv && sv->icon > 0 && sv->name.Length() > 0) {
++                    skill_id = id;
++                    break;
++                }
++            }
++        }
++        if (!skill_id)
++            skill_id = skillIds[0];
++        statusSnap("skill", "Skill slot", [&, skill_id] {
++            MainForm->animation->SetSubState(GamePanel_Skills);
++            ic->skills->Reset();
++            SkillItem si{};
++            si.grid_x = 0;
++            si.grid_y = 0;
++            si.skill_id = skill_id;
++            si.level = 10;
++            si.is_visible = 1;
++            ic->skills->skills.push_back(si);
++            ic->skills->MarkDirty();
++            ic->skills->MouseMove(210, 345);
++        });
++    }
++    statusSnap("shop-item", "Shop item row", [&] {
++        shopBase();
++        auto& s = *an.shop;
++        s.page = ShopPage_Buy;
++        s.shown_items = s.buy_items;
++        s.top_row = 0;
++        s.hovered_row = -1;
++        s.MouseMove(s.window_x + 100, s.window_y + 60);
++    });
++    statusSnap("locker-item", "Locker item slot", [&] {
++        lockerBase(20);
++        an.locker->hovered_slot = -1;
++        an.locker->MouseMove(an.locker->window_x + 37, an.locker->window_y + 70);
++    });
++    statusSnap("learn-skill", "Skill master offered skill", [&] {
++        learnBase();
++        an.learn->page = LearnPage_SkillList;
++        an.learn->hovered_row = -1;
++        an.learn->MouseMove(an.learn->window_x + 100, an.learn->window_y + 60);
++    });
++    statusSnap("settings-help", "Settings game help button", [&] {
++        MainForm->animation->SetSubState(GamePanel_Settings);
++        MainForm->config->SetShowShadows(true);
++        MainForm->config->SetShowBalloons(true);
++        ic->settings->hovered_option = SettingOption_None;
++        ic->settings->MouseMove(560, 335);
++    });
++    auto statusPaperdoll = [&](const std::string& slot, int xoff, int yoff) {
++        statusSnap("paperdoll-" + slot, "Paperdoll " + slot + " slot", [&, xoff, yoff] {
++            paperdollBase(true);
++            auto& p = *an.paperdoll;
++            p.SetArmlet1Slot(itemOfType(EifItemType_Armlet, 10));
++            p.SetArmlet2Slot(itemOfType(EifItemType_Armlet, 10));
++            p.SetBracer1Slot(itemOfType(EifItemType_Bracer, 11));
++            p.SetBracer2Slot(itemOfType(EifItemType_Bracer, 11));
++            p.SetAccessorySlot(itemOfType(EifItemType_Accessory, 12));
++            p.hovered_slot = PaperdollSlot_None;
++            p.MouseMove(p.window_x + xoff, p.window_y + yoff);
++        });
++    };
++    statusPaperdoll("head", 113, 45);
++    statusPaperdoll("necklace", 178, 60);
++    statusPaperdoll("weapon", 48, 130);
++    statusPaperdoll("armor", 113, 130);
++    statusPaperdoll("shield", 178, 130);
++    statusPaperdoll("gloves", 48, 213);
++    statusPaperdoll("belt", 113, 198);
++    statusPaperdoll("ring1", 162, 198);
++    statusPaperdoll("ring2", 195, 198);
++    statusPaperdoll("boots", 113, 244);
++    statusPaperdoll("armlet1", 162, 229);
++    statusPaperdoll("armlet2", 195, 229);
++    statusPaperdoll("bracer1", 162, 260);
++    statusPaperdoll("bracer2", 195, 260);
++    statusPaperdoll("accessory", 65, 260);
++
 +    WriteIndex();
 +    std::exit(0);
 +}
@@ -3384,8 +5115,8 @@ diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
 +} // namespace verity::gui_reference
 +#endif // VERITY_GAME_0329K
 diff --git a/client/adapt/GuiReference.h b/client/adapt/GuiReference.h
---- a/client/adapt/GuiReference.h	1969-12-31 19:00:00.000000000 -0500
-+++ b/client/adapt/GuiReference.h	2026-12-29 02:04:37.686364328 -0500
+--- a/client/adapt/GuiReference.h	1970-01-01 00:00:00.000000000 -0500
++++ b/client/adapt/GuiReference.h	2026-12-29 02:04:37.686364000 -0500
 @@ -0,0 +1,4 @@
 +#pragma once
 +namespace verity::gui_reference {
@@ -3554,8 +5285,8 @@ diff --git a/platform/CMakeLists.txt b/platform/CMakeLists.txt
  verity_client_target_options(verity_platform_gfx)
  
 diff --git a/platform/include/verity/gfx/GuiRecorder.h b/platform/include/verity/gfx/GuiRecorder.h
---- a/platform/include/verity/gfx/GuiRecorder.h	1969-12-31 19:00:00.000000000 -0500
-+++ b/platform/include/verity/gfx/GuiRecorder.h	2026-12-29 01:58:44.577411903 -0500
+--- a/platform/include/verity/gfx/GuiRecorder.h	1970-01-01 00:00:00.000000000 -0500
++++ b/platform/include/verity/gfx/GuiRecorder.h	2026-12-29 01:58:44.577412000 -0500
 @@ -0,0 +1,64 @@
 +// Records the drawing calls made onto one chosen offscreen surface, for the GUI reference captures
 +// (docs/gui/reference.md). Only a gui-reference build sets a target surface and turns recording on; every hook is
@@ -3622,8 +5353,8 @@ diff --git a/platform/include/verity/gfx/GuiRecorder.h b/platform/include/verity
 +
 +} // namespace verity::gui
 diff --git a/platform/src/gfx/GuiRecorder.cpp b/platform/src/gfx/GuiRecorder.cpp
---- a/platform/src/gfx/GuiRecorder.cpp	1969-12-31 19:00:00.000000000 -0500
-+++ b/platform/src/gfx/GuiRecorder.cpp	2026-12-29 01:58:44.578411897 -0500
+--- a/platform/src/gfx/GuiRecorder.cpp	1970-01-01 00:00:00.000000000 -0500
++++ b/platform/src/gfx/GuiRecorder.cpp	2026-12-29 01:58:44.578412000 -0500
 @@ -0,0 +1,604 @@
 +#include <verity/gfx/GuiRecorder.h>
 +
@@ -4229,6 +5960,26 @@ diff --git a/platform/src/gfx/GuiRecorder.cpp b/platform/src/gfx/GuiRecorder.cpp
 +}
 +
 +} // namespace verity::gui
+diff --git a/platform/src/legacy-0.3/Legacy03.cpp b/platform/src/legacy-0.3/Legacy03.cpp
+--- a/platform/src/legacy-0.3/Legacy03.cpp	2026-12-12 15:59:30.015534750 -0500
++++ b/platform/src/legacy-0.3/Legacy03.cpp	2026-12-29 02:13:37.630966975 -0500
+@@ -7,6 +7,7 @@
+ // (Module.veritySystemCommands) come back once a loop pass as the WM_SYSCOMMAND Windows sent, to the main form's
+ // message map (verity::legacy::AddMessageHook). client/web/verity-settings.js draws the menu.
+ #include <vcl.h>
++#include <cstdlib>
+ 
+ #include <Forms.hpp>
+ #include <Graphics.hpp>
+@@ -292,5 +293,8 @@
+ LONG VerityLegacyClock()
+ {
+     // The host's clock starts with the program, as BCB5's clock() did; its low 32 bits, as BCB5's 32-bit clock_t.
++    if (const char* frozen = std::getenv("VERITY_GUI_REFERENCE"))
++        if (*frozen)
++            return 1000;
+     return static_cast<LONG>(static_cast<std::uint32_t>(verity::host::Current().NowMs()));
+ }
 diff --git a/platform/src/legacy/Graphics.cpp b/platform/src/legacy/Graphics.cpp
 --- a/platform/src/legacy/Graphics.cpp	2026-12-12 15:59:30.018534729 -0500
 +++ b/platform/src/legacy/Graphics.cpp	2026-12-29 01:59:13.873154627 -0500
@@ -4436,23 +6187,3 @@ diff --git a/platform/src/legacy/Win32.cpp b/platform/src/legacy/Win32.cpp
      // In the browser a library in the page's bitmap index opens at once; its bitmaps come as the game loads them.
      if (verity::asset::IsBitmapLibrary(path)) {
          module->bitmap_library = path;
-diff --git a/platform/src/legacy-0.3/Legacy03.cpp b/platform/src/legacy-0.3/Legacy03.cpp
---- a/platform/src/legacy-0.3/Legacy03.cpp	2026-12-12 15:59:30.015534750 -0500
-+++ b/platform/src/legacy-0.3/Legacy03.cpp	2026-12-29 02:13:37.630966975 -0500
-@@ -7,6 +7,7 @@
- // (Module.veritySystemCommands) come back once a loop pass as the WM_SYSCOMMAND Windows sent, to the main form's
- // message map (verity::legacy::AddMessageHook). client/web/verity-settings.js draws the menu.
- #include <vcl.h>
-+#include <cstdlib>
- 
- #include <Forms.hpp>
- #include <Graphics.hpp>
-@@ -292,5 +293,8 @@
- LONG VerityLegacyClock()
- {
-     // The host's clock starts with the program, as BCB5's clock() did; its low 32 bits, as BCB5's 32-bit clock_t.
-+    if (const char* frozen = std::getenv("VERITY_GUI_REFERENCE"))
-+        if (*frozen)
-+            return 1000;
-     return static_cast<LONG>(static_cast<std::uint32_t>(verity::host::Current().NowMs()));
- }
