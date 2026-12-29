@@ -1021,6 +1021,267 @@ impl Director {
 // Project and widget helpers
 // ---------------------------------------------------------------------------
 
+/// Repairs the temporary sample project used by the website captures so the
+/// status bar shows no errors and only a handful of warnings. Everything is
+/// done on the project model by code; validation and the problems panel stay
+/// fully enabled.
+fn repair_site_project(project: &mut Project) {
+    use eostudio_core::keys::Key;
+    use eostudio_core::record::{RefValue, Value};
+    use eostudio_core::schema::Schema;
+
+    // Help pages: fix the tag argument typo, the wrong-case tag and the link
+    // to a page the 0.3.29 client never shipped.
+    for (relative, bytes) in &mut project.client_files {
+        if !relative.starts_with("help/") || !relative.ends_with(".txt") {
+            continue;
+        }
+        let Ok(text) = std::str::from_utf8(bytes) else {
+            continue;
+        };
+        let fixed = text
+            .replace("<normal noicom>", "<normal noicon>")
+            .replace("<Bold>", "<bold>")
+            .replace("<link parties>", "");
+        if fixed != text {
+            *bytes = fixed.into_bytes();
+        }
+    }
+
+    // Quests: point the Maze Master reset rule at its Reset state, and drop
+    // the orphan Baru Supplies daily quest whose numeric NPC behaviour id has
+    // no NPC record in this client export.
+    if let Ok(key) = Key::new("quest_0017")
+        && let Some(quest) = project.quests.get_mut(&key)
+    {
+        quest.text = quest.text.replace("goto Reset", "goto GoReset");
+    }
+    if let Ok(key) = Key::new("quest_0056") {
+        project.remove_quest(&key);
+        project.quest_meta.remove(&key);
+    }
+
+    let Some(schema) = project.map_schema().cloned() else {
+        return;
+    };
+    let map_keys: Vec<Key> = project.map_documents.keys().cloned().collect();
+
+    // Drop entity records outside their map or without the required floor
+    // spec under them (original-server data places chest items on bare tiles
+    // where the server ignores them).
+    let layers = schema
+        .map
+        .as_ref()
+        .map(|map| map.entity_layers.clone())
+        .unwrap_or_default();
+    for map_key in &map_keys {
+        let Some(map) = project.map_documents.get_mut(map_key) else {
+            continue;
+        };
+        let width = eostudio_core::map_model::map_width(map, &schema);
+        let height = eostudio_core::map_model::map_height(map, &schema);
+        for layer in &layers {
+            let records = map
+                .entity_layers
+                .get(&layer.key)
+                .cloned()
+                .unwrap_or_default();
+            let keep: Vec<bool> = records
+                .iter()
+                .map(|record| {
+                    let Some((x, y)) =
+                        eostudio_core::map_model::entity_coord(&layer.fields, record)
+                    else {
+                        return true;
+                    };
+                    if x < 0 || y < 0 || x > width || y > height {
+                        return false;
+                    }
+                    let Some(req) = &layer.requires else {
+                        return true;
+                    };
+                    let Some(grid_def) = schema
+                        .map
+                        .as_ref()
+                        .and_then(|map| map.grid_layers.iter().find(|grid| grid.key == req.grid))
+                    else {
+                        return false;
+                    };
+                    let Some(enum_def) = schema.enum_def(&grid_def.enum_name) else {
+                        return false;
+                    };
+                    let Some(value) = eostudio_core::map_model::grid_cell(map, &grid_def.key, x, y)
+                    else {
+                        return false;
+                    };
+                    match value {
+                        Value::Enum(label) => enum_def.has_flag(&label, &req.flag),
+                        Value::Int(number) => enum_def
+                            .variant(number)
+                            .is_some_and(|label| enum_def.has_flag(label, &req.flag)),
+                        _ => false,
+                    }
+                })
+                .collect();
+            if let Some(records) = map.entity_layers.get_mut(&layer.key) {
+                let mut index = 0;
+                records.retain(|_| {
+                    let keep_one = keep.get(index).copied().unwrap_or(true);
+                    index += 1;
+                    keep_one
+                });
+            }
+        }
+    }
+
+    // Move warps whose destination is off the destination map or lands on a
+    // blocked tile to the nearest open tile, so no map has broken targets.
+    let Some(warp_layer) = eostudio_core::map_model::entity_layer_by_role(&schema, "warp").cloned()
+    else {
+        return;
+    };
+    let mut fixes: Vec<(Key, usize, i32, i32)> = Vec::new();
+    for source_key in &map_keys {
+        let Some(source_map) = project.map_documents.get(source_key) else {
+            continue;
+        };
+        let records = eostudio_core::map_model::entity_layer_records(source_map, &warp_layer.key);
+        for (index, record) in records.iter().enumerate() {
+            for triple in eostudio_core::map_model::entity_coord_triples(&warp_layer, record) {
+                if triple.table.as_deref() != Some("maps") {
+                    continue;
+                }
+                let RefValue::Key(destination_key) = &triple.map else {
+                    continue;
+                };
+                let Some(destination) = project.map_documents.get(destination_key) else {
+                    continue;
+                };
+                let dest_width = eostudio_core::map_model::map_width(destination, &schema);
+                let dest_height = eostudio_core::map_model::map_height(destination, &schema);
+                let clamped_x = triple.x.clamp(0, dest_width.max(0));
+                let clamped_y = triple.y.clamp(0, dest_height.max(0));
+                let (x, y) = if warp_landing_blocked(&schema, destination, clamped_x, clamped_y) {
+                    nearest_open_tile(&schema, destination, clamped_x, clamped_y)
+                } else {
+                    (clamped_x, clamped_y)
+                };
+                if (x, y) != (triple.x, triple.y) {
+                    fixes.push((source_key.clone(), index, x, y));
+                }
+            }
+        }
+    }
+    for (source_key, index, x, y) in fixes {
+        let Some(source_map) = project.map_documents.get_mut(&source_key) else {
+            continue;
+        };
+        let Some(record) = source_map
+            .entity_layers
+            .get_mut(&warp_layer.key)
+            .and_then(|records| records.get_mut(index))
+        else {
+            continue;
+        };
+        set_warp_target(record, &warp_layer, x, y);
+    }
+}
+
+fn warp_landing_blocked(
+    schema: &eostudio_core::schema::Schema,
+    map: &eostudio_core::map_model::MapDocument,
+    x: i32,
+    y: i32,
+) -> bool {
+    use eostudio_core::map_model;
+    use eostudio_core::record::Value;
+    let width = map_model::map_width(map, schema);
+    let height = map_model::map_height(map, schema);
+    if x < 0 || y < 0 || x > width || y > height {
+        return true;
+    }
+    if let Some(layer) = map_model::entity_layer_by_role(schema, "warp")
+        && map_model::entity_layer_records(map, &layer.key)
+            .iter()
+            .filter_map(|record| map_model::entity_coord(&layer.fields, record))
+            .any(|coord| coord == (x, y))
+    {
+        // Landing on another warp is allowed by the game and the validator.
+        return false;
+    }
+    let Some(grid_def) = map_model::spec_grid_def(schema) else {
+        return false;
+    };
+    let Some(value) = map_model::grid_cell(map, &grid_def.key, x, y) else {
+        return false;
+    };
+    let stored = map_model::enum_value_i32(schema, &grid_def.enum_name, &value);
+    stored == 0
+        || stored == 18
+        || ((1..=16).contains(&stored) && stored != 10 && stored != 12)
+        || (20..=28).contains(&stored)
+}
+
+fn nearest_open_tile(
+    schema: &eostudio_core::schema::Schema,
+    map: &eostudio_core::map_model::MapDocument,
+    x: i32,
+    y: i32,
+) -> (i32, i32) {
+    use eostudio_core::map_model;
+    let width = map_model::map_width(map, schema);
+    let height = map_model::map_height(map, schema);
+    let max_radius = width.max(height).max(1);
+    for radius in 0..=max_radius {
+        let mut candidates = Vec::new();
+        for dy in -radius..=radius {
+            for dx in -radius..=radius {
+                if dx.abs() != radius && dy.abs() != radius {
+                    continue;
+                }
+                let cx = x + dx;
+                let cy = y + dy;
+                if cx < 0 || cy < 0 || cx > width || cy > height {
+                    continue;
+                }
+                if !warp_landing_blocked(schema, map, cx, cy) {
+                    candidates.push((cx, cy));
+                }
+            }
+        }
+        candidates.sort();
+        if let Some(tile) = candidates.into_iter().next() {
+            return tile;
+        }
+    }
+    (x, y)
+}
+
+fn set_warp_target(
+    record: &mut eostudio_core::record::Record,
+    layer: &eostudio_core::schema::EntityLayerDef,
+    x: i32,
+    y: i32,
+) {
+    use eostudio_core::record::Value;
+    let Some(triple) = eostudio_core::map_model::entity_coord_triples(layer, record)
+        .into_iter()
+        .find(|triple| triple.table.as_deref() == Some("maps"))
+    else {
+        return;
+    };
+    let parts: Vec<&str> = triple.path.split('.').collect();
+    let mut current = record;
+    for part in &parts[..parts.len().saturating_sub(1)] {
+        let Some(Value::Struct(next)) = current.get_mut(*part) else {
+            return;
+        };
+        current = next;
+    }
+    current.insert("x".to_owned(), Value::Int(i64::from(x)));
+    current.insert("y".to_owned(), Value::Int(i64::from(y)));
+}
+
 fn open_demo(
     label: &str,
     width: u32,
@@ -1047,7 +1308,13 @@ fn open_demo_with(
     let config = temp.path.join("config");
     let project_dir = temp.path.join("project");
     fs::create_dir_all(&config).expect("create config dir");
-    super::fixture::materialize_client_named(&server, &client_dir, &project_dir, "My World");
+    super::fixture::prepare_client_project(
+        &server,
+        &client_dir,
+        &project_dir,
+        "My World",
+        repair_site_project,
+    );
     prepare(&project_dir);
     let hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
     Settings {
@@ -2791,5 +3058,23 @@ fn site_scene_names_match_index_html() {
     assert!(
         missing.is_empty() && extra.is_empty(),
         "site scenes and page media differ; only in scenes: {missing:?}; only in page: {extra:?}"
+    );
+}
+
+#[test]
+fn site_demo_project_has_no_errors_and_few_warnings() {
+    if eostudio_testdata::server().is_none() || eostudio_testdata::client().is_none() {
+        eprintln!("skipping site demo validation test: test data is missing");
+        return;
+    }
+    let (_h, _temp, _hooks, project) =
+        open_demo("site-validation", 1024, 768, "Classic", "Windows Standard");
+    let refs = eostudio_core::index::RefIndex::build(&project);
+    let problems = eostudio_core::validate::validate(&project, &refs);
+    let (errors, warnings, infos) = crate::shell::problems::counts(&problems);
+    assert_eq!(errors, 0, "site demo project errors: {problems:#?}");
+    assert!(
+        warnings <= 5,
+        "site demo project has {warnings} warnings (expected a handful), {infos} info: {problems:#?}"
     );
 }
