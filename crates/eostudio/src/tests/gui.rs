@@ -2105,6 +2105,40 @@ fn picture_picker_lists_thumbnails_title_case_numbering_and_starts_at_current_pi
     }));
     settle(&mut h);
     let picker = h.app().gui_picker.as_ref().expect("picker open");
+    let shop_scroll = picker
+        .entries
+        .iter()
+        .find(|entry| entry.key == "shop.scroll-down")
+        .expect("shop scroll picture");
+    let panel_scroll = picker
+        .entries
+        .iter()
+        .find(|entry| entry.key == "panels.scroll-down")
+        .expect("panel scroll picture");
+    assert!(
+        shop_scroll.name.ends_with("(Shop)"),
+        "duplicate picture names say where they belong: {}",
+        shop_scroll.name
+    );
+    assert!(
+        panel_scroll.name.ends_with("(Panels)"),
+        "duplicate picture names say where they belong: {}",
+        panel_scroll.name
+    );
+    assert_ne!(shop_scroll.name, panel_scroll.name);
+    let mut names: Vec<&str> = picker
+        .entries
+        .iter()
+        .map(|entry| entry.name.as_str())
+        .collect();
+    names.sort_unstable();
+    let before = names.len();
+    names.dedup();
+    assert_eq!(
+        before,
+        names.len(),
+        "every picture choice has a distinct name"
+    );
     assert!(
         picker
             .entries

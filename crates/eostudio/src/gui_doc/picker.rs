@@ -109,12 +109,16 @@ fn make_thumbnail(
 }
 
 fn sprite_entries(data: &GuiData, source: Option<&AppBitmapSource>) -> Vec<SpriteEntry> {
+    let names = crate::display::gui_sprite_names(data);
     let mut entries: Vec<SpriteEntry> = data
         .sprites
         .values()
         .map(|sprite| SpriteEntry {
             key: sprite.key.clone(),
-            name: crate::display::gui_sprite_name(data, &sprite.key),
+            name: names
+                .get(&sprite.key)
+                .cloned()
+                .unwrap_or_else(|| crate::display::gui_sprite_name(data, &sprite.key)),
             thumbnail: None,
         })
         .collect();
