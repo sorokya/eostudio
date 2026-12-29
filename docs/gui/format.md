@@ -15,6 +15,9 @@ Principles
   `[x, y, width, height]`; the client's inclusive tests (`x >= a && x <= b`) become width `b - a + 1`, exclusive ones
   (`x > a && x < b`) become `[a + 1, .., b - a - 1, ..]`.
 
+- Sprite, element, screen, action and message keys are `kebab-case` with dots between groups; value keys are `snake_case` with dots.
+- Windows source rectangles (`right`/`bottom` exclusive) become width = right - left, height = bottom - top.
+
 ## Files
 
 | File (in a project) | Content |
@@ -83,13 +86,20 @@ sound = "click"
 when = [{ value = "shop.page", not = "menu" }]    # all must hold; { any = [ .. ] } for alternatives
 ```
 
-Condition tests: `is`, `not` (text, number, true/false), `more_than`, `less_than`.
+Condition tests: `is`, `not` (text, number, true/false, or `{ value = "other.key" }` to compare two values), `more_than`,
+`less_than` (number or value), `empty = true/false` (text or list). Instead of a value a condition may name an element of the
+screen: `{ hovered = "buy-row" }`, `{ pressed = "ok" }`, `{ focused = "name" }`. That keeps private hover flags of the original client out of the data.
+Arithmetic is not possible on purpose: where the client computes something, that is a value with a description of the rule.
+
+A screen is shown while it is open; actions open and close screens (`opens`, `closes`). A screen file may have its own `when` for overlays
+that follow a value (the loading picture). `<screen>.page`, `<screen>.scroll` and, inside a list, `item.index`, `item.hovered` and `item.selected` always exist.
 
 Element kinds and their own fields
 
 | kind | fields |
 |---|---|
-| `image` | `sprite`, `state`, `opacity` (0-100), `tile` |
+| `image` | `sprite`, `state` (a name, or `{ value = .. }`), `frame` (number or `{ value = .. }` for sprites with `frames`), `opacity` (0-100), `tile` |
+| `fill` | `color`, `opacity`: a filled rectangle |
 | `button` | `sprite` with states, `action`, `caption` (text drawn by the client on it) |
 | `area` | click area only: `action`, `hint` |
 | `label` | `text`, `style`, `color` (overrides), `align` (left, center, right: x is then the left, middle or right point), `wrap` width, `line_height`, `max_lines` |
@@ -97,11 +107,22 @@ Element kinds and their own fields
 | `list` | `source` (a list value), `rows`, `columns`, `cell = [w, h]`, `flow` (down, right, inventory); its children are one entry, placed relative to the cell; inside, values start with `item.` |
 | `scrollbar` | `target` (list or label id), `up`, `down`, `thumb` (each `{ rect, sprite }`), `travel` |
 | `bar` | `value`, `max`, `sprite` or `color`, `direction`, `length`, `segments` |
-| `picture` | a graphic that depends on a value: `value` (item icon, spell icon, npc, face), `align` (center = rect is the box it is centered in), `size` |
+| `picture` | a graphic that depends on a value: `value` (item icon, spell icon, npc, face, background; the value is a graphic or the key of a sprite, see `choices`), `align` (top-left, or center = rect is the box it is centered in), `opacity` |
 | `toggle` | `value`, `sprite` with states `on`/`off`, `action` |
 | `figure` | a character or npc drawn live: `value`, `direction`, `pose` |
 | `group` | only a parent, for a shared `when` or place |
 | `special` | something with its own drawing rule (map view, minimap, chat text, speech balloon): `special` = its name, `[element.settings]` = its numbers; the rule is described in words in the export's guide |
+
+More fields: `shift = [{ value = "menu.preview.skin", from = 0, x = 22, y = 0 }]` moves an element by (value - from) times x and y (markers, cursors; whole
+numbers, cut off towards zero). `edit`: `filter` = any, letters, digits, letters-digits, name, password, email, amount; `case` = as-typed, upper, lower, first-upper;
+`spaces` = any, single, none; `min`, `max` for amounts. `hover_hit`: the hover area where it differs from the click area. `hit_shape = [[x, y], ..]`: a click area
+that is no rectangle. `bar`: drawn length = whole part of `length * value / max`; `segments` rounds it to steps. `drag`: window, item, spell, skill, scroll,
+or `none`; `drop`: list of what is accepted, with the action (`{ item = "bank.deposit-item" }`).
+`sound`: a key of `sounds.toml` (`key`, `name`, `number` = the client's sound file number).
+
+Specials are the last resort. Each has a chapter in the export's guide with its rule and settings, and only these names are allowed: `credits-scroll`, `hair-styles`,
+`map-view`, `minimap`, `chat-text`, `speech-balloon`, `name-label`, `damage-number`, `health-bar`, `drag-picture`, `captcha-picture`, `document-picture`
+(more only together with their chapter). Backgrounds and artwork chosen at random are `picture` with a value that has `choices`.
 
 Common to all: `id`, `name`, `kind`, `parent`, `rect`, `hit`, `when`, `action`, `right_action`, `double_action`,
 `hint` (key of the status bar message shown while the mouse is over it), `tooltip` (id of a tooltip screen), `sound`, `drag` (what can be dragged from it), `drop`
@@ -135,6 +156,12 @@ type = "list"                # text | number | flag | choice | color | graphic |
 description = "The rows of the open page: items to buy, to sell or to craft."
 sample = [{ "item.name" = "Apple", "item.price" = 5 }]   # invented contents for previews; EO Studio prefers records of the project
 fields = [{ key = "item.name", name = "Item name", type = "text" }, { key = "item.icon", name = "Item picture", type = "graphic" }]
+[[value]]
+key = "menu.background"
+name = "Menu background"
+type = "graphic"
+choices = ["menu.background-130", "menu.background-131"]     # sprite keys; the client picks one at random
+sample = "menu.background-130"
 [[action]]
 key = "shop.pick"
 name = "Pick a shop row"
