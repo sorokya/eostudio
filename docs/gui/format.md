@@ -1,0 +1,134 @@
+# GUI format (draft 1, 29 December 2026)
+
+The GUI Editor describes every screen of the 0.3.29K client as data: what is drawn, where a click counts, what it
+means. The original client has all of this in code; any other client can read the export. This file is the design the
+survey, the built-in data, the editor and the export share. Change it here first when something does not fit.
+
+Principles
+
+- **Complete:** everything the client draws or reacts to outside the map scene has an entry. Nothing is dropped
+  because it is odd: record it, and note it in the survey.
+- **Meaning, not code:** an element names a *value* ("shop.items") or an *action* ("shop.buy"), never a function.
+- **Language agnostic:** plain numbers, strings and lists. No expressions to parse except the text template.
+- **The picture and the click area are separate**, because the client's often differ.
+- Positions are pixels on a 640x480 screen, x right, y down, whole numbers, relative to the parent. Rectangles are
+  `[x, y, width, height]`; the client's inclusive tests (`x >= a && x <= b`) become width `b - a + 1`, exclusive ones
+  (`x > a && x < b`) become `[a + 1, .., b - a - 1, ..]`.
+
+## Files
+
+| File (in a project) | Content |
+|---|---|
+| `gui/theme.toml` | the named colors and text styles |
+| `gui/sprites.toml` | named cut-outs of the interface graphics |
+| `gui/screens/<key>.toml` | one screen, panel, window, box or popup |
+| `gui/values.toml`, `gui/actions.toml` | values and actions the project adds itself |
+
+The client's own data is built into EO Studio (`crates/eostudio-core/presets/gui/`, same files). A project without a
+file uses the built-in one; the first change writes that file in full; Reset to Client Default removes it.
+
+## theme.toml
+
+```toml
+[colors]                     # "#rrggbb"; the client's TColor numbers are 0xBBGGRR, convert them
+dialog = "#c8c8c8"
+[styles.dialog]              # text styles: font face, point size, color, underline
+face = "MS Sans Serif"       # Fonts.cpp: 0 Arial, 1 MS Sans Serif, 2 Forte
+size = 8
+color = "dialog"             # a color name, or "#rrggbb" where the client has a fixed one
+```
+
+## sprites.toml
+
+```toml
+[[sprite]]
+key = "button.close"         # dots group the names; a readable `name` is shown to people
+name = "Close button"
+file = 2                     # gfx002
+graphic = 127                # resource id in the EGF
+rect = [0, 28, 90, 28]
+transparent = "black"        # black | none
+[sprite.states]              # optional: other cut-outs of the same size
+hover = [90, 28, 90, 28]     # normal is `rect`; hover, pressed, disabled, on, off, or any named state
+[sprite.frames]              # optional animation or numbered series
+count = 4
+step = [0, 14]
+ticks = 5
+```
+
+## screens/<key>.toml
+
+```toml
+key = "shop"
+name = "Shop"
+kind = "window"              # screen | panel | window | box | popup | overlay
+rect = [49, 13, 284, 290]    # its place when it opens
+draggable = [10, 8, 346, 19] # smallest x, y and largest x, y of the window; absent = fixed
+layer = 180                  # drawing order among everything on screen (client's order in RenderMainLoop)
+closes = ["locker", "guild"] # screens that opening this one closes
+pages = ["menu", "buy", "sell", "craft"]   # states of its own; the current one is the value "<key>.page"
+
+[[element]]                  # in drawing order
+id = "close"
+name = "Close"
+kind = "button"
+parent = "footer"            # optional: another element's id
+rect = [144, 252, 90, 28]
+hit = [144, 253, 91, 27]     # optional: the click area when it differs from rect (screen coordinates of the parent)
+sprite = "button.close"
+action = "shop.close"
+sound = "click"
+when = [{ value = "shop.page", not = "menu" }]    # all must hold; { any = [ .. ] } for alternatives
+```
+
+Condition tests: `is`, `not` (text, number, true/false), `more_than`, `less_than`.
+
+Element kinds and their own fields
+
+| kind | fields |
+|---|---|
+| `image` | `sprite`, `state`, `opacity` (0-100), `tile` |
+| `button` | `sprite` with states, `action`, `caption` (text drawn by the client on it) |
+| `area` | click area only: `action`, `hint` |
+| `label` | `text`, `style`, `color` (overrides), `align` (left, center, right: x is then the left, middle or right point), `wrap` width, `line_height`, `max_lines` |
+| `edit` | `value`, `style`, `max_length`, `filter`, `case`, `password`, `multiline`, `lines`, `border`, `background`, `strength` |
+| `list` | `source` (a list value), `rows`, `columns`, `cell = [w, h]`, `flow` (down, right, inventory); its children are one entry, placed relative to the cell; inside, values start with `item.` |
+| `scrollbar` | `target` (list or label id), `up`, `down`, `thumb` (each `{ rect, sprite }`), `travel` |
+| `bar` | `value`, `max`, `sprite` or `color`, `direction`, `length`, `segments` |
+| `picture` | a graphic that depends on a value: `value` (item icon, spell icon, npc, face), `align` (center = rect is the box it is centered in), `size` |
+| `toggle` | `value`, `sprite` with states `on`/`off`, `action` |
+| `figure` | a character or npc drawn live: `value`, `direction`, `pose` |
+| `group` | only a parent, for a shared `when` or place |
+| `special` | something with its own drawing rule (map view, minimap, chat text, speech balloon): `special` = its name, `[element.settings]` = its numbers; the rule is described in words in the export's guide |
+
+Common to all: `id`, `name`, `kind`, `parent`, `rect`, `hit`, `when`, `action`, `right_action`, `double_action`,
+`hint` (status line text), `tooltip` (id of a tooltip screen), `sound`, `drag` (what can be dragged from it), `drop`
+(what can be dropped on it), `anchor` (which screen edges it keeps to when a client uses a larger screen; the
+original does not have this, so the built-in data leaves it out).
+
+Text template: plain text with `{value}` for a value and `{text:Name}` for a line of the client's string tables
+(`GameText_BuyItemS` is `{text:game.BuyItemS}`, `DialogText_X` title and body are `{text:dialog.X.title}` and
+`{text:dialog.X.body}`). Change of case: `{value|capitalize}`, `|lower`, `|upper`. `{{` is a brace.
+
+## values.toml and actions.toml
+
+```toml
+[[value]]
+key = "shop.items"
+name = "Items shown"
+type = "list"                # text | number | flag | choice | color | graphic | figure | list
+description = "The rows of the open page: items to buy, to sell or to craft."
+fields = [{ key = "item.name", name = "Item name", type = "text" }, { key = "item.icon", name = "Item picture", type = "graphic" }]
+[[action]]
+key = "shop.pick"
+name = "Pick a shop row"
+description = "Buy or sell: ask for confirmation or an amount. Craft: open the crafting window."
+opens = ["amount-box", "message-box", "crafter"]
+```
+
+## Proof
+
+`docs/gui/coverage.md` lists every drawing call, click area, text box and screen state of the client with its place in
+the data, or the reason why it has none (map scene). A draw recording of the rebuilt client (`target/gui-reference/`,
+never committed) is compared with what EO Studio draws from the built-in data: same sprites, same cut-outs, same
+places, same texts.
