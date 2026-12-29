@@ -218,6 +218,8 @@ table = 1                    # string table (datNNN) and line, as the client's S
 line = 4
 ```
 
+Text drawing uses the strikes in `../bevel/assets/fonts`: `wine-ms-sans-serif.bvf` stands in for MS Sans Serif (8, 10 and 12 pt). Arial uses the closest available strike, `bevel-ui-sans.bvf` (Selawik 9 pt), for its 7 and 10 pt labels and credits.
+
 The editor shows the real words, never the name: pick a string from a list, edit it in place, or open it in its table;
 the string tables show where a string is used. The export carries the names, the numbers and the words themselves.
 
