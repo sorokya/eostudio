@@ -4,6 +4,7 @@ kind = "window"
 rect = [49, 15, 284, 290]
 draggable = [10, 8, 346, 19]
 layer = 155
+behind = ["main", "hud", "bottom-hud", "panel-chat"]
 closes = ["crafter", "shop", "locker", "learn", "guild", "memo", "law"]
 pages = ["menu", "citizenship", "sign-up", "unsubscribe"]
 

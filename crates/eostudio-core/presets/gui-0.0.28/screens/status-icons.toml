@@ -3,6 +3,7 @@ name = "Status Icons"
 kind = "overlay"
 rect = [0, 0, 640, 480]
 layer = 40
+behind = ["main"]
 
 # TMainForm.cpp:1926-1961. In play, the visible status icons are computed into
 # status.icons from x 14, y 285 in order PvP, spell target, weapon, shield: each

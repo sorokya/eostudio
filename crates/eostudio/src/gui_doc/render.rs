@@ -906,7 +906,7 @@ pub fn preview_state(
     state.pressed = preview.pressed.clone();
     state.focused = preview.focused.clone();
     state.open_screens = if preview.open.is_empty() {
-        vec![screen_key.to_owned()]
+        data.screen_with_behind(screen_key).into_iter().collect()
     } else {
         let mut open = preview.open.clone();
         if !open.iter().any(|key| key == screen_key) {
@@ -995,41 +995,40 @@ pub fn render_composed(
         return render_screen(data, project, source, screen_key, preview);
     }
     let fonts = fonts()?;
-    let game_key = if data.screens.contains_key("main") {
-        "main"
-    } else {
-        "main-menu"
-    };
-    let mut game_preview = preview_list(data, game_key)
-        .into_iter()
-        .next()
-        .unwrap_or_else(|| gui::Preview {
-            main: false,
-            name: "Sample".to_owned(),
-            hover: None,
-            hovers: Vec::new(),
-            pressed: None,
-            focused: None,
-            open: vec![game_key.to_owned()],
-            values: BTreeMap::new(),
-        });
-    // The dimmed backdrop is only the game screen; overlays are painted at full
-    // strength above it only when the selected preview lists them as open.
-    game_preview.open = vec![game_key.to_owned()];
-    let game_image = render_screen(data, project, source, game_key, &game_preview)?;
-    let mut rendered = eostudio_render::Rgba8 {
-        width: game_image.width(),
-        height: game_image.height(),
-        pixels: game_image.rgba().to_vec(),
-    };
+    let mut backdrop: Vec<String> = screen
+        .behind
+        .iter()
+        .filter(|key| key.as_str() != screen_key && data.screens.contains_key(key.as_str()))
+        .cloned()
+        .collect();
+    if backdrop.is_empty() {
+        let game_key = if data.screens.contains_key("main") {
+            "main"
+        } else {
+            "main-menu"
+        };
+        if data.screens.contains_key(game_key) {
+            backdrop.push(game_key.to_owned());
+        }
+    }
+    let empty = preview.name == "Empty";
+    let long = preview.name == "Long List";
+    let state = preview_state(data, project, preview, screen_key, empty, long);
+    let mut backdrop_state = state.clone();
+    backdrop_state.open_screens = backdrop;
+    let backdrop_items = gui::evaluate(data, &backdrop_state);
+    let mut rendered = eostudio_render::gui::paint(
+        &backdrop_items,
+        640,
+        480,
+        source as &dyn BitmapSource,
+        fonts,
+    );
     for pixel in rendered.pixels.as_chunks_mut::<4>().0 {
         pixel[0] = (u16::from(pixel[0]) * 55 / 100) as u8;
         pixel[1] = (u16::from(pixel[1]) * 55 / 100) as u8;
         pixel[2] = (u16::from(pixel[2]) * 55 / 100) as u8;
     }
-    let empty = preview.name == "Empty";
-    let long = preview.name == "Long List";
-    let state = preview_state(data, project, preview, screen_key, empty, long);
     let items = gui::evaluate_screen(data, screen_key, &state);
     eostudio_render::gui::paint_over(&mut rendered, &items, source as &dyn BitmapSource, fonts);
     Image::from_rgba(rendered.width, rendered.height, rendered.pixels).ok()

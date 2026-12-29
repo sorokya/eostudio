@@ -945,6 +945,11 @@ fn rename_key(
                 }
             }
             for screen in data.screens.values_mut() {
+                for behind in &mut screen.behind {
+                    if behind == old {
+                        *behind = new.to_owned();
+                    }
+                }
                 for close in &mut screen.closes {
                     if close == old {
                         *close = new.to_owned();

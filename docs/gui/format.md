@@ -73,6 +73,7 @@ kind = "window"              # screen | panel | window | box | popup | overlay
 rect = [49, 13, 284, 290]    # its place when it opens
 draggable = [10, 8, 346, 19] # smallest x, y and largest x, y of the window; absent = fixed
 layer = 180                  # drawing order among everything on screen (client's order in RenderMainLoop)
+behind = ["main", "hud", "bottom-hud", "panel-chat"]  # surroundings: screens beneath this one
 closes = ["locker", "guild"] # screens that opening this one closes
 pages = ["menu", "buy", "sell", "craft"]   # states of its own; the current one is the value "<key>.page"
 
@@ -146,7 +147,8 @@ Specials are the last resort. Each has a chapter in the export's guide with its 
 `map-view`, `minimap`, `speech-balloon`, `damage-number`, `captcha-picture`
 (more only together with their chapter). Backgrounds and artwork chosen at random are `picture` with a value that has `choices`.
 
-Common to all: `id`, `name`, `kind`, `parent`, `rect`, `hit`, `when`, `action`, `right_action`, `double_action`,
+Common to all: `id`, `name`, `kind`, `parent`, `hidden`, `in_front` (draw above every normal element, even later
+screens, as the client's inventory buttons do over the item tooltip), `rect`, `hit`, `when`, `action`, `right_action`, `double_action`,
 `hint` (key of the status bar message shown while the mouse is over it), `tooltip` (id of a tooltip screen), `sound`, `drag` (what can be dragged from it), `drop`
 (what can be dropped on it), `anchor` (which screen edges it keeps to when a client uses a larger screen; the
 original does not have this, so the built-in data leaves it out). `accept = ["overlapping-click-areas"]` records
@@ -154,8 +156,14 @@ that a check finding of that kind is an original quirk (for example two click ar
 the check reports it only for changed data. Sprite entries accept the same field for bitmap quirks, e.g.
 `accept = ["cut-out-outside-bitmap"]` on the client's zero-size generated bar cut-outs and `small-icon--1`.
 
+`behind` names the surroundings of a screen: windows, boxes, panels and tips list the game screen and its HUD/panel,
+menu boxes the menu screen, tooltips their owner screen. Previews without `open`, the editor's Show Game Screen
+backdrop, Try It (`Contents::open_with_behind`, `GuiState::open_with_behind`) and the example page use it.
+This is the layout the screen sits in; it does not change which screens an action opens or closes.
+
 Previews: a screen file ends with the states worth looking at. They are for people designing the screen, and for the
-comparison with the real client; a client ignores them.
+comparison with the real client; a client ignores them. A preview's `open` replaces `behind` when the state records a
+different set of surrounding screens.
 
 ```toml
 [[preview]]
@@ -163,7 +171,7 @@ name = "Buy, long list"
 main = true                  # optional: the preview that best shows the screen (tree/example/editor first look)
 hover = "close"              # optional: the element the mouse is over ("rows#2" is the third entry of a list)
 pressed = "scroll.up"        # optional
-open = ["main-menu"]        # optional: screens beneath an overlay preview
+open = ["main-menu"]        # optional: screens beneath an overlay preview; absent uses the screen's `behind`
 [preview.values]             # differences from the samples in values.toml
 "shop.page" = "buy"
 "shop.scroll" = 3

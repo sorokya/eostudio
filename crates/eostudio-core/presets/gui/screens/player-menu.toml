@@ -3,6 +3,7 @@ name = "Player Menu"
 kind = "popup"
 rect = [100, 100, 96, 137]
 layer = 100
+behind = ["main", "hud", "bottom-hud", "panel-chat"]
 follow = { what = "pointer" }
 
 [[element]]

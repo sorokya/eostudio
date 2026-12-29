@@ -95,6 +95,7 @@ Recordings are the 0.3.29K reference states (469 total) linked by the screen/sta
 | `spell-tooltip` | Spell Tooltip | popup | 5 | 3 |
 | `stat` | Experience | window | 8 | 2 |
 | `status-icons` | Status Icons | overlay | 2 | none |
+| `tooltip` | Tooltip | popup | 5 | 19 |
 | `trade` | Trade | window | 22 | 9 |
 | `visual-doc` | Picture Document | window | 3 | 2 |
 | `weakness-popup` | Weakness Popup | popup | 5 | none |
@@ -171,6 +172,7 @@ Every built-in element id is listed under its screen. The test verifies that eac
 - `spell-tooltip`: `frame`, `lines`, `line-text`, `scroll-up`, `scroll-down`
 - `stat`: `background`, `title`, `metrics`, `bullet`, `bullet-second`, `row-label`, `row-value`, `close`
 - `status-icons`: `icons`, `status-icon`
+- `tooltip`: `frame`, `lines`, `line-text`, `scroll-up`, `scroll-down`
 - `trade`: `background`, `partner-name`, `partner-status`, `own-name`, `own-status`, `partner-items`, `partner-slot`, `partner-picture`, `partner-icon-tooltip`, `partner-item-name`, `partner-amount`, `own-items`, `own-highlight`, `own-slot`, `own-picture`, `own-item-name`, `own-amount`, `own-drop`, `partner-scrollbar`, `own-scrollbar`, `agree`, `cancel`
 - `visual-doc`: `background`, `picture`, `close`
 - `weakness-popup`: `frame`, `title-discovered`, `title-none`, `wording`, `weakness-icon`
@@ -225,6 +227,7 @@ Every element `source` (the value key a list reads) is listed with the element t
 | `spell-tooltip.lines` | `spell_tooltip.lines` |
 | `stat.metrics` | `stat.metrics` |
 | `status-icons.icons` | `status.icons` |
+| `tooltip.lines` | `tooltip.lines` |
 | `trade.partner-items` | `trade.partner_items` |
 | `trade.own-items` | `trade.own_items` |
 <!-- coverage:sources-end -->

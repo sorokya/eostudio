@@ -3,6 +3,7 @@ name = "Boss Bars"
 kind = "overlay"
 rect = [410, 30, 206, 75]
 layer = 60
+behind = ["main"]
 when = [{ value = "boss.any_visible", is = true }]
 
 [[element]]

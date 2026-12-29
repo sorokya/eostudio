@@ -3,6 +3,7 @@ name = "Help Panel"
 kind = "panel"
 rect = [102, 330, 485, 119]
 layer = 200
+behind = ["main", "hud", "bottom-hud"]
 closes = ["panel-chat", "panel-inventory", "panel-spells", "panel-skills", "panel-status", "panel-playerlist", "panel-group", "panel-settings", "panel-news"]
 when = [{ value = "main.page", is = "play" }]
 

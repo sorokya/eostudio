@@ -4,6 +4,7 @@ kind = "window"
 rect = [49, 115, 284, 190]
 draggable = [10, 8, 346, 119]
 layer = 140
+behind = ["main", "hud", "bottom-hud", "panel-chat"]
 pages = ["talk", "quest-list"]
 
 [[element]]

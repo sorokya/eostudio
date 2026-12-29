@@ -45,6 +45,16 @@ impl GuiState {
         self
     }
 
+    /// Opens `screen_key` together with its `behind` surroundings, keeping their order.
+    pub fn open_with_behind(&mut self, data: &GuiData, screen_key: &str) -> &mut Self {
+        for key in data.screen_with_behind(screen_key) {
+            if !self.open_screens.contains(&key) {
+                self.open_screens.push(key);
+            }
+        }
+        self
+    }
+
     /// Whether the element id (or part/list entry) is hovered.
     pub fn is_hovered(&self, id: &str) -> bool {
         self.hovered.as_deref() == Some(id)
@@ -79,7 +89,7 @@ impl GuiState {
         state.pressed = preview.pressed.clone();
         state.focused = preview.focused.clone();
         if preview.open.is_empty() {
-            state.open_screens.push(screen_key.to_owned());
+            state.open_with_behind(data, screen_key);
         } else {
             state.open_screens = preview.open.clone();
             if !state.open_screens.iter().any(|key| key == screen_key) {

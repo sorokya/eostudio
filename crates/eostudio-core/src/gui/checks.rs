@@ -734,6 +734,29 @@ fn check_screen(
             condition_refs(condition, &mut values);
         }
     }
+    let mut seen_behind: Vec<&str> = Vec::new();
+    for key in &screen.behind {
+        if key == screen_key {
+            findings.push(Finding::screen(
+                screen_key,
+                "behind-self",
+                "The screen's `behind` list names the screen itself.",
+            ));
+        } else if !data.screens.contains_key(key) {
+            findings.push(Finding::screen(
+                screen_key,
+                "missing-screen",
+                format!("The screen's `behind` list names screen `{key}` which does not exist."),
+            ));
+        } else if seen_behind.contains(&key.as_str()) {
+            findings.push(Finding::screen(
+                screen_key,
+                "doubled-behind",
+                format!("The screen's `behind` list names `{key}` twice."),
+            ));
+        }
+        seen_behind.push(key);
+    }
     for key in values {
         if !value_names.contains(&key)
             && key != format!("{screen_key}.page")

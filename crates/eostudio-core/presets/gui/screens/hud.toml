@@ -3,6 +3,7 @@ name = "Top Bars And Corner Button"
 kind = "overlay"
 rect = [0, 0, 640, 480]
 layer = 400
+behind = ["main"]
 
 [[element]]
 id = "stats-button"

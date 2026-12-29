@@ -4,6 +4,7 @@ kind = "window"
 rect = [165, 53, 326, 193]
 draggable = [10, 8, 304, 116]
 layer = 120
+behind = ["main", "hud", "bottom-hud", "panel-chat"]
 
 [[element]]
 id = "background"

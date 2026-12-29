@@ -3,6 +3,7 @@ name = "Minimap"
 kind = "overlay"
 rect = [0, 0, 640, 480]
 layer = 20
+behind = ["main"]
 pages = ["off", "small", "full"]
 
 [[element]]

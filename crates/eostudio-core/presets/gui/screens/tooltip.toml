@@ -3,6 +3,7 @@ name = "Tooltip"
 kind = "popup"
 rect = [145, 342, 443, 100]
 layer = 400
+behind = ["main", "hud", "bottom-hud", "panel-chat"]
 
 [[element]]
 id = "frame"

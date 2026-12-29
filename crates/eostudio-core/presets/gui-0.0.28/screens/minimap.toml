@@ -3,6 +3,7 @@ name = "Minimap"
 kind = "overlay"
 rect = [0, 0, 640, 480]
 layer = 20
+behind = ["main"]
 pages = ["off", "full"]
 
 # TMainForm.cpp:1807-1924, Gfx_interface.cpp:388-396, 967-987, Sys_mouse.cpp:3459-3484.

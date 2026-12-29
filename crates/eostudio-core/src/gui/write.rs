@@ -91,6 +91,9 @@ pub fn write_screen(screen: &Screen) -> String {
         let _ = writeln!(out, "draggable = {}", write_rect(draggable));
     }
     let _ = writeln!(out, "layer = {}", screen.layer);
+    if !screen.behind.is_empty() {
+        let _ = writeln!(out, "behind = {}", write_string_array(&screen.behind));
+    }
     if !screen.closes.is_empty() {
         let _ = writeln!(out, "closes = {}", write_string_array(&screen.closes));
     }

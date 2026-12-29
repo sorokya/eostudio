@@ -4,6 +4,7 @@ kind = "popup"
 rect = [175, 166, 290, 157]
 draggable = [0, 0, 350, 323]
 layer = 150
+behind = ["main-menu"]
 pages = ["plain", "progress", "confirm", "recover-notice", "recover-accepted"]
 
 [[element]]

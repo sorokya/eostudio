@@ -1,4 +1,5 @@
 use super::parse::*;
+use super::run::Contents;
 use super::write::*;
 use std::collections::BTreeMap;
 
@@ -104,6 +105,81 @@ fn builtin_data_parses() {
         }
         Err(error) => panic!("built-in GUI data failed: {error}"),
     }
+}
+
+#[test]
+fn behind_round_trips_and_supplies_preview_surroundings() {
+    let source = r##"
+key = "demo"
+name = "Demo"
+kind = "window"
+rect = [10, 10, 100, 100]
+layer = 50
+behind = ["main", "hud"]
+
+[[preview]]
+name = "plain"
+[preview.values]
+"##;
+    let screen = parse_screen("gui/screens/demo.toml", source).expect("screen parses");
+    assert_eq!(screen.behind, vec!["main".to_owned(), "hud".to_owned()]);
+    let text = write_screen(&screen);
+    assert_eq!(
+        parse_screen("gui/screens/demo.toml", &text).unwrap(),
+        screen,
+        "{text}"
+    );
+    assert_eq!(
+        write_screen(&parse_screen("gui/screens/demo.toml", &text).unwrap()),
+        text
+    );
+
+    let data = builtin();
+    assert_eq!(
+        data.screen_with_behind("shop"),
+        vec![
+            "main".to_owned(),
+            "hud".to_owned(),
+            "bottom-hud".to_owned(),
+            "panel-chat".to_owned(),
+            "shop".to_owned(),
+        ]
+    );
+    let shop = data.screens.get("shop").expect("shop");
+    let preview = shop
+        .previews
+        .iter()
+        .find(|preview| preview.main)
+        .expect("main shop preview");
+    let mut open_preview = preview.clone();
+    open_preview.open.clear();
+    let state = GuiState::for_preview(data, "shop", &open_preview);
+    assert_eq!(state.open_screens, data.screen_with_behind("shop"));
+
+    let mut contents = Contents::samples(data);
+    contents.open_with_behind(data, "shop");
+    assert_eq!(contents.open, data.screen_with_behind("shop"));
+}
+
+#[test]
+fn checks_report_bad_behind_entries() {
+    let mut data = builtin().clone();
+    let shop = data.screens.get_mut("shop").expect("shop");
+    shop.behind = vec![
+        "shop".to_owned(),
+        "nowhere".to_owned(),
+        "main".to_owned(),
+        "main".to_owned(),
+    ];
+    let findings = check(&data, None);
+    let kinds: Vec<(&str, &str)> = findings
+        .iter()
+        .filter(|finding| finding.screen.as_deref() == Some("shop"))
+        .map(|finding| (finding.screen.as_deref().unwrap_or(""), finding.kind))
+        .collect();
+    assert!(kinds.contains(&("shop", "behind-self")));
+    assert!(kinds.contains(&("shop", "missing-screen")));
+    assert!(kinds.contains(&("shop", "doubled-behind")));
 }
 
 #[test]

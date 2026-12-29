@@ -3,6 +3,7 @@ name = "Bottom HUD"
 kind = "overlay"
 rect = [0, 0, 640, 480]
 layer = 210
+behind = ["main"]
 
 # The parts of the 0.0.28 bottom panel drawn after the panel contents:
 # tab buttons, status line, clock widget, chat input line and chat mode icon

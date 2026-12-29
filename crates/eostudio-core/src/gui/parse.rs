@@ -1775,6 +1775,7 @@ pub fn parse_screen(file: &str, text: &str) -> Result<Screen, GuiError> {
             "rect",
             "draggable",
             "layer",
+            "behind",
             "closes",
             "pages",
             "when",
@@ -1799,6 +1800,7 @@ pub fn parse_screen(file: &str, text: &str) -> Result<Screen, GuiError> {
     let rect = req_rect(&sp, &document, "rect")?;
     let draggable = opt_rect(&sp, &document, "draggable")?;
     let layer = req_i64(&sp, &document, "layer")? as i32;
+    let behind = opt_string_list(&sp, &document, "behind")?;
     let closes = opt_string_list(&sp, &document, "closes")?;
     let pages = opt_string_list(&sp, &document, "pages")?;
     let when = parse_opt_conditions(&sp, &document, "when")?;
@@ -1840,6 +1842,7 @@ pub fn parse_screen(file: &str, text: &str) -> Result<Screen, GuiError> {
         rect,
         draggable,
         layer,
+        behind,
         closes,
         pages,
         when,

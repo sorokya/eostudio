@@ -3,6 +3,7 @@ name = "Hotkey Notification"
 kind = "overlay"
 rect = [29, 28, 50, 50]
 layer = 70
+behind = ["main"]
 when = [{ value = "notification.visible", is = true }]
 
 [[layout]]

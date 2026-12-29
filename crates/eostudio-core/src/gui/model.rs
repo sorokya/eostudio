@@ -1290,6 +1290,8 @@ pub struct Screen {
     pub rect: Rect,
     pub draggable: Option<Rect>,
     pub layer: i32,
+    /// Screens opened beneath this one in previews, Try It, the editor backdrop and examples.
+    pub behind: Vec<String>,
     pub closes: Vec<String>,
     pub pages: Vec<String>,
     pub when: Vec<Condition>,
@@ -1320,4 +1322,24 @@ pub struct GuiData {
     pub messages: MessagesFile,
     pub texts: BTreeMap<String, TextDef>,
     pub sounds: BTreeMap<String, SoundDef>,
+}
+
+impl GuiData {
+    /// The screens open around `screen_key`: its `behind` list in order, then the screen itself.
+    /// Unknown keys are skipped.
+    pub fn screen_with_behind(&self, screen_key: &str) -> Vec<String> {
+        let mut open = Vec::new();
+        if let Some(screen) = self.screens.get(screen_key) {
+            for key in &screen.behind {
+                if key != screen_key
+                    && self.screens.contains_key(key)
+                    && !open.iter().any(|seen| seen == key)
+                {
+                    open.push(key.clone());
+                }
+            }
+            open.push(screen_key.to_owned());
+        }
+        open
+    }
 }

@@ -50,6 +50,16 @@ impl Contents {
         self
     }
 
+    /// Opens `screen` with its `behind` surroundings for a Try It or example view.
+    pub fn open_with_behind(&mut self, data: &GuiData, screen: &str) -> &mut Self {
+        for key in data.screen_with_behind(screen) {
+            if !self.open.contains(&key) {
+                self.open.push(key);
+            }
+        }
+        self
+    }
+
     pub fn page(&mut self, screen: impl Into<String>, page: impl Into<String>) -> &mut Self {
         self.pages.insert(screen.into(), page.into());
         self

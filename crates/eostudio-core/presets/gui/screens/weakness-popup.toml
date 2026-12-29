@@ -3,6 +3,7 @@ name = "Weakness Popup"
 kind = "popup"
 rect = [230, 244, 184, 38]
 layer = 50
+behind = ["main", "hud", "bottom-hud", "panel-chat"]
 when = [{ value = "popup.visible", is = true }]
 
 [[element]]

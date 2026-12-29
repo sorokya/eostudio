@@ -4,6 +4,7 @@ kind = "box"
 rect = [155, 32, 330, 240]
 draggable = [10, 8, 300, 69]
 layer = 320
+behind = ["main", "hud", "bottom-hud", "panel-chat"]
 
 [[layout]]
 when = [{ value = "game.form_row_count", is = 2 }]
