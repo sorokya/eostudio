@@ -3,6 +3,7 @@ name = "Character Select"
 kind = "screen"
 rect = [0, 0, 640, 480]
 layer = 100
+wheel = false
 
 [[element]]
 id = "background"

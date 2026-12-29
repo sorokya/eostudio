@@ -3,6 +3,7 @@ name = "Signup Code"
 kind = "screen"
 rect = [0, 0, 640, 480]
 layer = 100
+wheel = false
 pages = ["waiting", "enter-code"]
 
 [[element]]

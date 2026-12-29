@@ -2345,8 +2345,8 @@ fn merge_clip(a: Option<Rect>, b: Option<Rect>) -> Option<Rect> {
     }
 }
 
-fn first_value_position(ctx: &Context<'_>, keys: &[(&str, &str)]) -> Option<[i32; 2]> {
-    for (x_key, y_key) in keys {
+fn first_value_position(ctx: &Context<'_>, keys: &[[String; 2]]) -> Option<[i32; 2]> {
+    for [x_key, y_key] in keys {
         if let (Some(x), Some(y)) = (ctx.lookup_number(x_key), ctx.lookup_number(y_key)) {
             return Some([x as i32, y as i32]);
         }
@@ -2362,26 +2362,14 @@ fn follow_position(
     origins: &HashMap<String, (i32, i32)>,
 ) -> Option<[i32; 2]> {
     let base = match follow.what.as_str() {
-        "pointer" => ctx.state.pointer.or_else(|| {
-            first_value_position(
-                ctx,
-                &[
-                    ("pointer.x", "pointer.y"),
-                    ("drag.x", "drag.y"),
-                    ("mouse.x", "mouse.y"),
-                ],
-            )
-        }),
-        "tile" => ctx.state.tile.or_else(|| {
-            first_value_position(
-                ctx,
-                &[
-                    ("tile.screen_x", "tile.screen_y"),
-                    ("main.tile_cursor_x", "main.tile_cursor_y"),
-                    ("tile.x", "tile.y"),
-                ],
-            )
-        }),
+        "pointer" => ctx
+            .state
+            .pointer
+            .or_else(|| first_value_position(ctx, &follow.keys)),
+        "tile" => ctx
+            .state
+            .tile
+            .or_else(|| first_value_position(ctx, &follow.keys)),
         "part" | "entry" => {
             let mut found: Option<[i32; 2]> = None;
             let hovered = ctx
@@ -2403,13 +2391,10 @@ fn follow_position(
                     break;
                 }
             }
-            found.or_else(|| {
-                first_value_position(ctx, &[("entry.x", "entry.y"), ("part.x", "part.y")])
-            })
+            found.or_else(|| first_value_position(ctx, &follow.keys))
         }
-        "player" => first_value_position(ctx, &[("player.x", "player.y")]),
-        "npc" => first_value_position(ctx, &[("npc.x", "npc.y")]),
-        _ => None,
+        "player" | "npc" => first_value_position(ctx, &follow.keys),
+        _ => first_value_position(ctx, &follow.keys),
     }?;
     let offset = follow.offset.unwrap_or([0, 0]);
     let mut x = base[0] + offset[0];

@@ -1,5 +1,5 @@
 use super::parse::*;
-use super::run::Contents;
+use super::run::{Contents, GuiRun};
 use super::write::*;
 use std::collections::BTreeMap;
 
@@ -656,6 +656,120 @@ trim_steps = 2
     assert_eq!(item_graphic.picture.anchor, Some([108, 50]));
     assert_eq!(item_graphic.picture.fit, None);
     assert_eq!(data.theme.picture_kinds.len(), 8);
+}
+
+#[test]
+fn follow_keys_and_wheel_round_trip_and_screens_ignore_wheel() {
+    let source = r##"
+key = "demo"
+name = "Demo"
+kind = "window"
+rect = [0, 0, 100, 100]
+layer = 10
+wheel = false
+follow = { what = "pointer", keys = [["mouse.x", "mouse.y"], ["drag.x", "drag.y"]], offset = [1, 2], inside = [0, 0, 640, 480] }
+"##;
+    let screen = parse_screen("gui/screens/demo.toml", source).expect("screen parses");
+    assert!(!screen.wheel);
+    assert_eq!(screen.follow.as_ref().map(|f| f.keys.len()), Some(2));
+    let text = write_screen(&screen);
+    assert_eq!(
+        parse_screen("gui/screens/demo.toml", &text).unwrap(),
+        screen
+    );
+    assert_eq!(
+        write_screen(&parse_screen("gui/screens/demo.toml", &text).unwrap()),
+        text
+    );
+
+    let data = builtin();
+    let no_wheel: Vec<&str> = data
+        .screens
+        .values()
+        .filter(|screen| !screen.wheel)
+        .map(|screen| screen.key.as_str())
+        .collect();
+    assert_eq!(no_wheel.len(), 16);
+    assert!(no_wheel.contains(&"trade"));
+    assert!(no_wheel.contains(&"main-menu"));
+    assert!(data.screens.get("shop").is_some_and(|screen| screen.wheel));
+    let drag = data.screens.get("drag").expect("drag");
+    assert!(drag.elements.iter().any(|element| {
+        element
+            .follow
+            .as_ref()
+            .is_some_and(|follow| follow.keys.len() == 3)
+    }));
+
+    // The menu text window has a list but ignores the wheel; the wheel effect on
+    // shop scroll is checked in run tests.
+    let mut contents = Contents::samples(data);
+    contents.open("menu-text-window");
+    contents.set("menu-text-window.scroll", 0);
+    let mut run = GuiRun::from_builtin(contents);
+    run.wheel(300, 200, 1);
+    assert_eq!(
+        run.value("menu-text-window.scroll"),
+        Some(&GuiValue::Number(0))
+    );
+}
+
+#[test]
+fn effect_value_from_keypad_and_type_round_trip() {
+    let source = r#"
+[[effect]]
+action = "menu.pick-skin"
+effect = "set"
+value = "menu.preview.skin"
+value_from = "element.suffix"
+
+[[effect]]
+action = "menu.pick-hair-style"
+effect = "set"
+value = "menu.preview.hair_style"
+value_from = "element.suffix"
+add = 1
+base = "menu.preview.hair_page"
+base_multiply = 8
+max_from = "menu.preview.hair_style_count"
+
+[[effect]]
+action = "menu.password-select"
+effect = "keypad"
+operation = "select"
+value = "menu.password_grid.password_masked"
+column = "menu.password_grid.grid_column"
+row = "menu.password_grid.grid_row"
+max_length = 16
+
+[[effect]]
+action = "menu.at-sign"
+effect = "type"
+element = "email"
+text = "@"
+"#;
+    let parsed = parse_effects("gui/effects.test.toml", source).expect("effects parse");
+    assert_eq!(parsed.len(), 4);
+    let written = write_effects(&parsed);
+    assert_eq!(
+        parse_effects("gui/effects.test.toml", &written).unwrap(),
+        parsed
+    );
+    assert_eq!(
+        write_effects(&parse_effects("gui/effects.test.toml", &written).unwrap()),
+        written
+    );
+
+    let data = builtin();
+    let mut contents = Contents::samples(data);
+    contents.open("account-name-grid");
+    contents.set("menu.grid_account.account_name", "Aria");
+    let mut run = GuiRun::from_builtin(contents);
+    run.script(&["click menu.account-next"]);
+    assert_eq!(
+        run.value("menu.password_grid.account_name"),
+        Some(&GuiValue::Text("Aria".to_owned()))
+    );
 }
 
 #[test]
@@ -1355,7 +1469,13 @@ fn check_effects_reports_unknown_references_and_accepts_runtime_values() {
                 "shop.scroll-down".to_owned(),
                 effect(EffectKind::Set {
                     value: "no.such.value".to_owned(),
-                    literal: GuiValue::Number(0),
+                    literal: Some(GuiValue::Number(0)),
+                    value_from: None,
+                    multiply: 1,
+                    add: 0,
+                    base: None,
+                    base_multiply: 0,
+                    max_from: None,
                 }),
             ),
             (

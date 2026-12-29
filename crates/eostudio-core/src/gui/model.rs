@@ -296,7 +296,13 @@ pub enum EffectKind {
     },
     Set {
         value: String,
-        literal: GuiValue,
+        literal: Option<GuiValue>,
+        value_from: Option<String>,
+        multiply: i64,
+        add: i64,
+        base: Option<String>,
+        base_multiply: i64,
+        max_from: Option<String>,
     },
     Toggle {
         value: String,
@@ -319,6 +325,17 @@ pub enum EffectKind {
     },
     Select {
         list: String,
+    },
+    Keypad {
+        operation: String,
+        value: String,
+        column: Option<String>,
+        row: Option<String>,
+        max_length: Option<i32>,
+    },
+    Type {
+        element: String,
+        text: String,
     },
 }
 
@@ -471,6 +488,8 @@ pub struct TooltipRef {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Follow {
     pub what: String,
+    /// Value key pairs tried in order when the runtime has no pointer/tile/part origin.
+    pub keys: Vec<[String; 2]>,
     pub offset: Option<[i32; 2]>,
     pub inside: Option<Rect>,
     pub flip: Option<[i32; 2]>,
@@ -1395,6 +1414,8 @@ pub struct Screen {
     pub rect: Rect,
     pub draggable: Option<Rect>,
     pub layer: i32,
+    /// Whether the mouse wheel scrolls this screen (false for the menu screens and trade).
+    pub wheel: bool,
     /// Screens opened beneath this one in previews, Try It, the editor backdrop and examples.
     pub behind: Vec<String>,
     pub closes: Vec<String>,

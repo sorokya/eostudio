@@ -60,7 +60,7 @@ when = [
   { value = "main.page", is = "play" },
   { value = "main.tile_cursor_visible", is = true },
 ]
-follow = { what = "tile", inside = [9, 8, 620, 300] }
+follow = { what = "tile", keys = [["tile.screen_x", "tile.screen_y"], ["main.tile_cursor_x", "main.tile_cursor_y"], ["tile.x", "tile.y"]], inside = [9, 8, 620, 300] }
 
 [[element]]
 id = "loading-fill"

@@ -4,7 +4,7 @@ kind = "popup"
 rect = [100, 100, 96, 137]
 layer = 100
 behind = ["main", "hud", "bottom-hud", "panel-chat"]
-follow = { what = "pointer" }
+follow = { what = "pointer", keys = [["pointer.x", "pointer.y"], ["drag.x", "drag.y"], ["mouse.x", "mouse.y"]] }
 
 [[element]]
 id = "shadow"

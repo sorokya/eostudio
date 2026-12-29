@@ -297,3 +297,72 @@ value = "menu.preview.gender"
 min = 0
 max = 1
 wrap = true
+
+[[effect]]
+action = "menu.at-sign"
+effect = "type"
+element = "email"
+text = "@"
+
+[[effect]]
+action = "menu.account-next"
+effect = "set"
+value = "menu.password_grid.account_name"
+value_from = "value:menu.grid_account.account_name"
+
+[[effect]]
+action = "menu.pick-skin"
+effect = "set"
+value = "menu.preview.skin"
+value_from = "element.suffix"
+
+[[effect]]
+action = "menu.pick-hair-color"
+effect = "set"
+value = "menu.preview.hair_color"
+value_from = "element.suffix"
+
+[[effect]]
+action = "menu.pick-hair-style"
+effect = "set"
+value = "menu.preview.hair_style"
+value_from = "element.suffix"
+add = 1
+base = "menu.preview.hair_page"
+base_multiply = 8
+max_from = "menu.preview.hair_style_count"
+
+[[effect]]
+action = "menu.pick-hair-style"
+effect = "set"
+value = "menu.preview.hair_style_column"
+value_from = "element.suffix"
+add = 1
+
+[[effect]]
+action = "menu.pick-hair-style"
+effect = "set"
+value = "menu.preview.hair_style_visible"
+literal = true
+
+[[effect]]
+action = "menu.password-select"
+effect = "keypad"
+operation = "select"
+value = "menu.password_grid.password_masked"
+column = "menu.password_grid.grid_column"
+row = "menu.password_grid.grid_row"
+max_length = 16
+
+[[effect]]
+action = "menu.password-space"
+effect = "keypad"
+operation = "space"
+value = "menu.password_grid.password_masked"
+max_length = 16
+
+[[effect]]
+action = "menu.password-delete"
+effect = "keypad"
+operation = "delete"
+value = "menu.password_grid.password_masked"

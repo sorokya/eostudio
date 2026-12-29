@@ -643,3 +643,19 @@ min = 0
 action = "trade.cancel"
 effect = "close"
 screen = "trade"
+
+[[effect]]
+action = "barber.pick-style"
+effect = "set"
+value = "barber.hair_style"
+value_from = "item.index"
+add = 1
+base = "barber.style_page"
+base_multiply = 16
+max_from = "barber.style_count"
+
+[[effect]]
+action = "barber.pick-color"
+effect = "set"
+value = "barber.hair_color"
+value_from = "element.suffix"

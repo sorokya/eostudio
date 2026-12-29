@@ -181,6 +181,9 @@ pub fn write_screen(screen: &Screen) -> String {
         let _ = writeln!(out, "draggable = {}", write_rect(draggable));
     }
     let _ = writeln!(out, "layer = {}", screen.layer);
+    if !screen.wheel {
+        out.push_str("wheel = false\n");
+    }
     if !screen.behind.is_empty() {
         let _ = writeln!(out, "behind = {}", write_string_array(&screen.behind));
     }
@@ -886,10 +889,39 @@ pub fn write_effects(effects: &[(String, Effect)]) -> String {
                 let _ = writeln!(out, "screen = {}", toml_string(screen));
                 let _ = writeln!(out, "page = {}", toml_string(page));
             }
-            EffectKind::Set { value, literal } => {
+            EffectKind::Set {
+                value,
+                literal,
+                value_from,
+                multiply,
+                add,
+                base,
+                base_multiply,
+                max_from,
+            } => {
                 out.push_str("effect = \"set\"\n");
                 let _ = writeln!(out, "value = {}", toml_string(value));
-                let _ = writeln!(out, "literal = {}", write_gui_value(literal));
+                if let Some(literal) = literal {
+                    let _ = writeln!(out, "literal = {}", write_gui_value(literal));
+                }
+                if let Some(value_from) = value_from {
+                    let _ = writeln!(out, "value_from = {}", toml_string(value_from));
+                }
+                if *multiply != 1 {
+                    let _ = writeln!(out, "multiply = {multiply}");
+                }
+                if *add != 0 {
+                    let _ = writeln!(out, "add = {add}");
+                }
+                if let Some(base) = base {
+                    let _ = writeln!(out, "base = {}", toml_string(base));
+                }
+                if *base_multiply != 0 {
+                    let _ = writeln!(out, "base_multiply = {base_multiply}");
+                }
+                if let Some(max_from) = max_from {
+                    let _ = writeln!(out, "max_from = {}", toml_string(max_from));
+                }
             }
             EffectKind::Toggle { value } => {
                 out.push_str("effect = \"toggle\"\n");
@@ -934,6 +966,31 @@ pub fn write_effects(effects: &[(String, Effect)]) -> String {
             EffectKind::Select { list } => {
                 out.push_str("effect = \"select\"\n");
                 let _ = writeln!(out, "list = {}", toml_string(list));
+            }
+            EffectKind::Keypad {
+                operation,
+                value,
+                column,
+                row,
+                max_length,
+            } => {
+                out.push_str("effect = \"keypad\"\n");
+                let _ = writeln!(out, "operation = {}", toml_string(operation));
+                let _ = writeln!(out, "value = {}", toml_string(value));
+                if let Some(column) = column {
+                    let _ = writeln!(out, "column = {}", toml_string(column));
+                }
+                if let Some(row) = row {
+                    let _ = writeln!(out, "row = {}", toml_string(row));
+                }
+                if let Some(max_length) = max_length {
+                    let _ = writeln!(out, "max_length = {max_length}");
+                }
+            }
+            EffectKind::Type { element, text } => {
+                out.push_str("effect = \"type\"\n");
+                let _ = writeln!(out, "element = {}", toml_string(element));
+                let _ = writeln!(out, "text = {}", toml_string(text));
             }
         }
     }
@@ -1101,6 +1158,14 @@ fn write_slider_knob(knob: &SliderKnob) -> String {
 
 fn write_follow(follow: &Follow) -> String {
     let mut parts = vec![format!("what = {}", toml_string(&follow.what))];
+    if !follow.keys.is_empty() {
+        let pairs: Vec<String> = follow
+            .keys
+            .iter()
+            .map(|pair| format!("[{}, {}]", toml_string(&pair[0]), toml_string(&pair[1])))
+            .collect();
+        parts.push(format!("keys = [{}]", pairs.join(", ")));
+    }
     if let Some(offset) = follow.offset {
         parts.push(format!("offset = [{}, {}]", offset[0], offset[1]));
     }

@@ -1084,9 +1084,32 @@ fn parse_follow(p: &P<'_>, value: &Value) -> Result<Follow, GuiError> {
         file: p.file,
         context: &format!("{} follow", p.context),
     };
-    check_keys(&fp, raw, &["what", "offset", "inside", "flip"])?;
+    check_keys(&fp, raw, &["what", "keys", "offset", "inside", "flip"])?;
+    let keys = match raw.get("keys") {
+        None => Vec::new(),
+        Some(value) => {
+            let array = value
+                .as_array()
+                .ok_or_else(|| fp.err("`keys` must be a list of [x_key, y_key] pairs"))?;
+            let mut out = Vec::with_capacity(array.len());
+            for pair in array {
+                let pair_array = pair
+                    .as_array()
+                    .ok_or_else(|| fp.err("each `keys` entry must be [x_key, y_key]"))?;
+                if pair_array.len() != 2 {
+                    return Err(fp.err("each `keys` entry must have two value keys"));
+                }
+                out.push([
+                    str_value(&fp, &pair_array[0], "keys")?.to_owned(),
+                    str_value(&fp, &pair_array[1], "keys")?.to_owned(),
+                ]);
+            }
+            out
+        }
+    };
     Ok(Follow {
         what: req_str(&fp, raw, "what")?,
+        keys,
         offset: opt_rect_table(&fp, raw, "offset")?,
         inside: opt_rect(&fp, raw, "inside")?,
         flip: opt_rect_table(&fp, raw, "flip")?,
@@ -2014,6 +2037,7 @@ pub fn parse_screen(file: &str, text: &str) -> Result<Screen, GuiError> {
             "rect",
             "draggable",
             "layer",
+            "wheel",
             "behind",
             "closes",
             "pages",
@@ -2039,6 +2063,7 @@ pub fn parse_screen(file: &str, text: &str) -> Result<Screen, GuiError> {
     let rect = req_rect(&sp, &document, "rect")?;
     let draggable = opt_rect(&sp, &document, "draggable")?;
     let layer = req_i64(&sp, &document, "layer")? as i32;
+    let wheel = opt_bool(&sp, &document, "wheel")?.unwrap_or(true);
     let behind = opt_string_list(&sp, &document, "behind")?;
     let closes = opt_string_list(&sp, &document, "closes")?;
     let pages = opt_string_list(&sp, &document, "pages")?;
@@ -2081,6 +2106,7 @@ pub fn parse_screen(file: &str, text: &str) -> Result<Screen, GuiError> {
         rect,
         draggable,
         layer,
+        wheel,
         behind,
         closes,
         pages,
@@ -2264,8 +2290,32 @@ pub fn parse_effects(file: &str, text: &str) -> Result<Vec<(String, Effect)>, Gu
             &ep,
             raw,
             &[
-                "action", "effect", "when", "screen", "page", "value", "literal", "by", "min",
-                "max", "wrap", "element", "message", "sound", "list",
+                "action",
+                "effect",
+                "when",
+                "screen",
+                "page",
+                "value",
+                "literal",
+                "value_from",
+                "multiply",
+                "add",
+                "base",
+                "base_multiply",
+                "max_from",
+                "by",
+                "min",
+                "max",
+                "wrap",
+                "element",
+                "message",
+                "sound",
+                "list",
+                "operation",
+                "column",
+                "row",
+                "max_length",
+                "text",
             ],
         )?;
         let when = parse_opt_conditions(&ep, raw, "when")?;
@@ -2282,13 +2332,26 @@ pub fn parse_effects(file: &str, text: &str) -> Result<Vec<(String, Effect)>, Gu
                 screen: req_str(&ep, raw, "screen")?,
                 page: req_str(&ep, raw, "page")?,
             },
-            "set" => EffectKind::Set {
-                value: req_str(&ep, raw, "value")?,
-                literal: match raw.get("literal") {
-                    Some(value) => parse_value(&ep, value)?,
-                    None => return Err(ep.err("missing required field `literal`")),
-                },
-            },
+            "set" => {
+                let literal = match raw.get("literal") {
+                    Some(value) => Some(parse_value(&ep, value)?),
+                    None => None,
+                };
+                let value_from = opt_str(&ep, raw, "value_from")?;
+                if literal.is_none() && value_from.is_none() {
+                    return Err(ep.err("`set` needs `literal` or `value_from`"));
+                }
+                EffectKind::Set {
+                    value: req_str(&ep, raw, "value")?,
+                    literal,
+                    value_from,
+                    multiply: opt_i64(&ep, raw, "multiply")?.unwrap_or(1),
+                    add: opt_i64(&ep, raw, "add")?.unwrap_or(0),
+                    base: opt_str(&ep, raw, "base")?,
+                    base_multiply: opt_i64(&ep, raw, "base_multiply")?.unwrap_or(0),
+                    max_from: opt_str(&ep, raw, "max_from")?,
+                }
+            }
             "toggle" => EffectKind::Toggle {
                 value: req_str(&ep, raw, "value")?,
             },
@@ -2311,9 +2374,20 @@ pub fn parse_effects(file: &str, text: &str) -> Result<Vec<(String, Effect)>, Gu
             "select" => EffectKind::Select {
                 list: req_str(&ep, raw, "list")?,
             },
+            "keypad" => EffectKind::Keypad {
+                operation: req_str(&ep, raw, "operation")?,
+                value: req_str(&ep, raw, "value")?,
+                column: opt_str(&ep, raw, "column")?,
+                row: opt_str(&ep, raw, "row")?,
+                max_length: opt_i64(&ep, raw, "max_length")?.map(|value| value as i32),
+            },
+            "type" => EffectKind::Type {
+                element: req_str(&ep, raw, "element")?,
+                text: req_str(&ep, raw, "text")?,
+            },
             other => {
                 return Err(ep.err(format!(
-                    "unknown effect `{other}` (expected open, close, page, set, toggle, step, focus, message, sound or select)"
+                    "unknown effect `{other}` (expected open, close, page, set, toggle, step, focus, message, sound, select, keypad or type)"
                 )));
             }
         };

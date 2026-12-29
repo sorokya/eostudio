@@ -127,6 +127,7 @@ kind = "window"              # screen | panel | window | box | popup | overlay
 rect = [49, 13, 284, 290]    # its place when it opens
 draggable = [10, 8, 346, 19] # smallest x, y and largest x, y of the window; absent = fixed
 layer = 180                  # drawing order among everything on screen (client's order in RenderMainLoop)
+wheel = false                # optional: the wheel ignores this screen (menu screens, trade)
 behind = ["main", "hud", "bottom-hud", "panel-chat"]  # surroundings: screens beneath this one
 closes = ["locker", "guild"] # screens that opening this one closes
 pages = ["menu", "buy", "sell", "craft"]   # states of its own; the current one is the value "<key>.page"
@@ -184,8 +185,8 @@ theme color name or "#rrggbb"; choices list the ones the client uses.
 `span = { columns = "item.columns", rows = "item.rows" }` on a list with `flow = "inventory"`: an entry covers several cells and `item.column` / `item.row` say where it lies.
 `flow = "down"` with `cell_height = { value = "item.height" }` or `grow = true` on the parent's background covers lists that make their window taller (tips): a sprite with `slices` (top, middle, bottom) is drawn at that size.
 `bar`: `background` sprite, `alpha`, `colors = [{ below = 25, color = "#.." }, ..]` (percent bands, first match).
-`follow = { what = "pointer", offset = [x, y], inside = [x, y, w, h], flip = [x, y] }` on a screen or element: it is placed at the pointer, the hovered part (`"part"`), an entry (`"entry"`), a map object
-(`"player"`, `"npc"`, `"tile"`) instead of its fixed place, and kept inside a rectangle. Drag pictures, tips, balloons, name labels and the tile cursor use it.
+`follow = { what = "pointer", keys = [["pointer.x", "pointer.y"], ..], offset = [x, y], inside = [x, y, w, h], flip = [x, y] }` on a screen or element: it is placed at the pointer, the hovered part (`"part"`), an entry (`"entry"`), a map object
+(`"player"`, `"npc"`, `"tile"`) instead of its fixed place, and kept inside a rectangle. `keys` are the value pairs tried in order for a preview when the runtime has no pointer/tile/part origin. Drag pictures, tips, balloons, name labels and the tile cursor use it.
 `width` and `height` take a value where the client computes a size (tip frames). `follow` is applied first, then `shift`. `picture` has `state` and `frame` like `image`; `label` and `edit` have `alpha`.
 A scroll bar may name `position = { value = ".." }`, the thumb's own place in pixels, where the client keeps it apart from the first row. In previews `hover = "scroll#up"`, `#down`, `#thumb` name its parts.
 A scroll arrow with a third look (new lines below) is an `image` on top with `when` and `frame`.
@@ -356,13 +357,15 @@ clicked list entry are available to conditions and to the `select` effect.
 | `open` | `screen`, optional `page` | opens a screen without duplicates, closes every screen in its `closes` list, gives a new screen its first page and zero scroll, and sets `page` when given |
 | `close` | optional `screen` | closes that screen; without `screen`, the screen that triggered the action |
 | `page` | `screen`, `page` | sets `<screen>.page` (the screen's `when` and `case` forms then follow it) |
-| `set` | `value`, `literal` | writes a literal text, number, flag, list or table to a value key |
+| `set` | `value`, `literal` or `value_from` | writes a literal or the value named by `value_from` (`item.index`, `element.index`/`element.suffix`, or a value key) to a value key; numeric sources take optional `multiply`, `add`, `base`, `base_multiply` (adds `base * base_multiply`) and `max_from` (skips when the result is above that value) |
 | `toggle` | `value` | flips a flag (or 0/1); a missing value becomes true |
 | `step` | `value`, optional `by` (default 1), `min`, `max`, `wrap` (default false) | adds `by` to a number, then clamps to `min`/`max`, or wraps inside `min..=max` when `wrap = true` |
 | `focus` | optional `element` | focuses that edit element; omitted clears focus |
 | `message` | `message` | shows the named status bar message with its category |
 | `sound` | `sound` | plays the named client sound (key from `sounds.toml`) |
 | `select` | `list` (list element id or source value key) | marks the clicked list entry selected and clears the other rows' `item.selected` |
+| `keypad` | `operation` (`select`, `space`, `delete`), `value`, optional `column`, `row`, `max_length` | applies a password-grid keypad choice to the masked password value |
+| `type` | `element`, `text` | appends `text` to the named edit element using its filter, spaces and length rules |
 
 All conditions of one action are checked against the state **before** its
 effects run, so two `when` branches of the same switch cannot fire after each
@@ -391,8 +394,8 @@ element kind or of the input system, shared by every screen:
   over 0..`travel`; the first row is
   `floor((rows - visible) * offset / travel)` and the scrollbar's `offset`
   value (or `position` value) follows the thumb. Wheel scrolls the topmost
-  list under the pointer, except on menu screens and in trade where the client
-  ignores the wheel. A screen's `<screen>.scroll` is clamped to
+  list under the pointer, skipping screens with `wheel = false` (the menu
+  screens and trade). A screen's `<screen>.scroll` is clamped to
   `rows - visible` after every change.
 - **Sliders**: dragging the knob maps the pointer over the track to the
   slider's value using `min`, `max` and `travel`. The amount box also keeps
@@ -418,11 +421,11 @@ element kind or of the input system, shared by every screen:
   entry. The `at`/`flip` values describe the client's base place and flip edge
   for the data and the editor; a tooltip screen draws from its value-driven
   `shift` and `follow` rules.
-- **Password grid**: the six-by-six keypad is a client input widget rather than
-  an edit element; its arrows step `menu.password_grid.grid_column`/`grid_row`,
-  select/space append the cell's character to the masked password (16
-  characters maximum), delete removes the last one, and typing one of the
-  client's info keys opens the information picture box.
+- **Password grid**: the six-by-six keypad layout is the client's input widget;
+  the screen's actions use the `keypad` effect (select/space/delete, configured
+  with the column/row value keys and maximum length), while its arrows step
+  `menu.password_grid.grid_column`/`grid_row` and typing one of the client's
+  info keys opens the information picture box.
 
 ### Events for a log
 

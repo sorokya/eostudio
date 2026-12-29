@@ -640,6 +640,7 @@ pub fn refresh(
                 rect: current.rect,
                 draggable: None,
                 layer: current.layer,
+                wheel: current.wheel,
                 behind: current.behind.clone(),
                 closes: Vec::new(),
                 pages: Vec::new(),

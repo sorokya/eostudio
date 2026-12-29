@@ -3,6 +3,7 @@ name = "Loading World"
 kind = "overlay"
 rect = [0, 0, 640, 480]
 layer = 110
+wheel = false
 behind = ["character-select"]
 
 [[element]]

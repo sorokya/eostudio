@@ -445,9 +445,45 @@ pub fn check_effects(data: &GuiData, effects: &[(String, Effect)]) -> Vec<Findin
                     );
                 }
             }
-            EffectKind::Set { value, .. }
-            | EffectKind::Toggle { value }
-            | EffectKind::Step { value, .. } => {
+            EffectKind::Set {
+                value,
+                value_from,
+                base,
+                max_from,
+                ..
+            } => {
+                if !value_names.contains(value) && !effect_value_exists(data, value) {
+                    unknown(
+                        action,
+                        "unknown-value",
+                        format!("Effect `{action}` names unknown value `{value}`."),
+                    );
+                }
+                let referenced: Vec<(&str, Option<&str>)> = vec![
+                    ("value_from", value_from.as_deref()),
+                    ("base", base.as_deref()),
+                    ("max_from", max_from.as_deref()),
+                ];
+                for (field, key) in referenced {
+                    let Some(key) = key else { continue };
+                    let key = if field == "value_from" {
+                        match key {
+                            "item.index" | "element.index" | "element.suffix" => continue,
+                            other => other.strip_prefix("value:").unwrap_or(other),
+                        }
+                    } else {
+                        key
+                    };
+                    if !value_names.contains(key) && !effect_value_exists(data, key) {
+                        unknown(
+                            action,
+                            "unknown-value",
+                            format!("Effect `{action}` `{field}` names unknown value `{key}`."),
+                        );
+                    }
+                }
+            }
+            EffectKind::Toggle { value } | EffectKind::Step { value, .. } => {
                 if !value_names.contains(value) && !effect_value_exists(data, value) {
                     unknown(
                         action,
@@ -499,6 +535,50 @@ pub fn check_effects(data: &GuiData, effects: &[(String, Effect)]) -> Vec<Findin
                         action,
                         "unknown-value",
                         format!("Effect `{action}` selects unknown list `{list}`."),
+                    );
+                }
+            }
+            EffectKind::Keypad {
+                operation,
+                value,
+                column,
+                row,
+                ..
+            } => {
+                if !value_names.contains(value) && !effect_value_exists(data, value) {
+                    unknown(
+                        action,
+                        "unknown-value",
+                        format!("Effect `{action}` names unknown value `{value}`."),
+                    );
+                }
+                if !matches!(operation.as_str(), "select" | "space" | "delete") {
+                    unknown(
+                        action,
+                        "unknown-keypad-operation",
+                        format!("Effect `{action}` has unknown keypad operation `{operation}`."),
+                    );
+                }
+                for key in [column, row].into_iter().flatten() {
+                    if !value_names.contains(key) && !effect_value_exists(data, key) {
+                        unknown(
+                            action,
+                            "unknown-value",
+                            format!("Effect `{action}` names unknown value `{key}`."),
+                        );
+                    }
+                }
+            }
+            EffectKind::Type { element, .. } => {
+                if !data
+                    .screens
+                    .values()
+                    .any(|screen| screen.elements.iter().any(|item| item.id == *element))
+                {
+                    unknown(
+                        action,
+                        "unknown-element",
+                        format!("Effect `{action}` types into unknown element `{element}`."),
                     );
                 }
             }
