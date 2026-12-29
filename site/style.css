@@ -93,8 +93,8 @@ h2 img { width: 32px; height: 32px; image-rendering: pixelated; }
 
 figure { margin: 10px 0 26px; }
 figure img, figure video { display: block; max-width: 100%; height: auto; }
-figcaption { display: flex; gap: 12px; align-items: baseline; margin-top: 6px; font: 11px/16px "UI 11", Tahoma, Verdana, sans-serif; color: #333; }
-figcaption button { order: 2; margin-left: auto; }
+figcaption { display: flow-root; margin-top: 6px; font: 11px/16px "UI 11", Tahoma, Verdana, sans-serif; color: #333; }
+figcaption button { float: right; }
 
 button {
   font: 11px/14px "UI 11", Tahoma, Verdana, sans-serif; color: #000;

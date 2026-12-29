@@ -33,7 +33,7 @@
       if (wanted) video.play().catch(() => {}); else video.pause();
     });
     still.replaceWith(video);
-    figure.querySelector("figcaption").append(button);
+    figure.querySelector("figcaption").prepend(button);
     new IntersectionObserver(([entry]) => {
       if (entry.isIntersecting && wanted) video.play().catch(() => {});
       else video.pause();
