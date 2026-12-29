@@ -378,7 +378,7 @@ description = "Number of skins the server allows (4 until the login configure re
 key = "menu.preview.skin_locked"
 name = "Selected Skin Locked"
 type = "flag"
-description = "True when menu.preview.skin is at or above menu.preview.skin-count; draws the lock at 410, 90."
+description = "True when menu.preview.skin is at or above menu.preview.skin_count; draws the lock at 410, 90."
 
 [[value]]
 key = "menu.preview_character"

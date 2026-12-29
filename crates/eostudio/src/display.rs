@@ -848,6 +848,7 @@ pub fn repo_path_title(project: Option<&Project>, path: &str) -> String {
                 }
             }
             eostudio_git::PathKind::ClientTables => return "Client Drawing".to_owned(),
+            eostudio_git::PathKind::Gui => return "Interface".to_owned(),
             eostudio_git::PathKind::Lock
             | eostudio_git::PathKind::Formulas
             | eostudio_git::PathKind::Other => {}

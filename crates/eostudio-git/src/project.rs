@@ -40,6 +40,8 @@ pub enum PathKind {
     Formulas,
     /// `gfx/client_tables.toml`.
     ClientTables,
+    /// A GUI overlay file under `gui/`.
+    Gui,
     /// Anything else in the repository.
     Other,
 }
@@ -85,6 +87,14 @@ pub fn map_path(path: &str) -> ProjectPath {
     }
     if path == eostudio_core::client_tables::CLIENT_TABLES_FILE {
         return base(PathKind::ClientTables);
+    }
+    if let Some(rest) = path.strip_prefix("gui/") {
+        return ProjectPath {
+            path: path.to_owned(),
+            kind: PathKind::Gui,
+            table: Some("gui".to_owned()),
+            key: Some(rest.to_owned()),
+        };
     }
     let Some((dir, rest)) = path.split_once('/') else {
         return base(PathKind::Other);
@@ -283,6 +293,7 @@ pub fn readable_name(project: &Project, path: &str) -> Option<String> {
         PathKind::Manifest => Some(project.manifest.name.clone()),
         PathKind::Lock | PathKind::Formulas => Some(mapping.path),
         PathKind::ClientTables => Some("Client Drawing".to_owned()),
+        PathKind::Gui => Some("Interface".to_owned()),
         PathKind::Graphics | PathKind::Passthrough => mapping.key,
         PathKind::Other => None,
     }

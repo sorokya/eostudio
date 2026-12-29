@@ -40,6 +40,7 @@ use thiserror::Error;
 use crate::client_tables::{CLIENT_TABLES_FILE, ClientTables};
 use crate::combat::{EquipSlot, EquipSlotKind};
 use crate::formulas::{FORMULAS_FILE, FormulaField, Formulas, FormulasError};
+use crate::gui::{GUI_DIR, GuiData, GuiError, GuiProject};
 use crate::gfx_lib::SheetKind;
 use crate::idlock::{self, IdLock};
 use crate::keys::Key;
@@ -451,6 +452,9 @@ struct Dirty {
     /// Project-relative layer TOML/PNG paths to write/delete.
     gfx_layer_files: BTreeSet<String>,
     deleted_gfx_layer_files: BTreeSet<String>,
+    /// Project-relative paths under `gui/` (without the `gui/` prefix).
+    gui_files: BTreeSet<String>,
+    deleted_gui_files: BTreeSet<String>,
     lock: bool,
     manifest: bool,
     formulas: bool,
@@ -479,6 +483,8 @@ impl Dirty {
             && self.deleted_gfx_pngs.is_empty()
             && self.gfx_layer_files.is_empty()
             && self.deleted_gfx_layer_files.is_empty()
+            && self.gui_files.is_empty()
+            && self.deleted_gui_files.is_empty()
             && !self.lock
             && !self.manifest
             && !self.formulas
@@ -549,6 +555,8 @@ impl Dirty {
         });
         move_set!(gfx_layer_files, |path| path.clone());
         move_set!(deleted_gfx_layer_files, |path| path.clone());
+        move_set!(gui_files, |relative| format!("{GUI_DIR}/{relative}"));
+        move_set!(deleted_gui_files, |relative| format!("{GUI_DIR}/{relative}"));
         for (flag, path) in [
             (&mut self.lock, LOCK_FILE),
             (&mut self.manifest, MANIFEST_FILE),
@@ -622,6 +630,8 @@ impl Dirty {
         ));
         drop_paths!(gfx_layer_files, |path| path.clone());
         drop_paths!(deleted_gfx_layer_files, |path| path.clone());
+        drop_paths!(gui_files, |relative| format!("{GUI_DIR}/{relative}"));
+        drop_paths!(deleted_gui_files, |relative| format!("{GUI_DIR}/{relative}"));
         for (flag, path) in [
             (&mut self.lock, LOCK_FILE),
             (&mut self.manifest, MANIFEST_FILE),
@@ -656,6 +666,8 @@ impl Dirty {
         self.gfx_layer_files.extend(other.gfx_layer_files);
         self.deleted_gfx_layer_files
             .extend(other.deleted_gfx_layer_files);
+        self.gui_files.extend(other.gui_files);
+        self.deleted_gui_files.extend(other.deleted_gui_files);
         self.lock |= other.lock;
         self.manifest |= other.manifest;
         self.formulas |= other.formulas;
@@ -782,6 +794,10 @@ pub struct Project {
     /// Bumped whenever the drawing values change, so previews can cheaply see
     /// whether they need to rebuild.
     client_tables_generation: u64,
+    /// Project overlay under `gui/` (files present replace the built-in ones).
+    pub gui: GuiProject,
+    /// Bumped whenever the GUI overlay changes.
+    gui_generation: u64,
     /// Merged quest signature catalogue (built-in plus `schema/quests.toml`).
     pub quest_catalog: Catalog,
     /// Raw `schema/quests.toml` override when the project has one.
@@ -901,6 +917,8 @@ impl Project {
             })?,
             client_tables_missing: false,
             client_tables_generation: 0,
+            gui: GuiProject::default(),
+            gui_generation: 0,
             quest_catalog: Catalog::default_catalog(),
             quest_catalog_override: None,
             load_notes: Vec::new(),
@@ -1153,6 +1171,50 @@ impl Project {
         self.client_tables_generation
     }
 
+    /// The merged GUI data: built-in files with the project overlay applied.
+    pub fn gui_data(&self) -> GuiData {
+        self.gui.data()
+    }
+
+    /// Revision of the GUI overlay for preview invalidation.
+    pub fn gui_generation(&self) -> u64 {
+        self.gui_generation
+    }
+
+    /// Replaces or adds one project GUI file under `gui/` and marks it dirty.
+    pub fn set_gui_file(&mut self, relative: &str, text: &str) -> Result<(), GuiError> {
+        self.gui.set_file_text(relative, text)?;
+        self.dirty.deleted_gui_files.remove(relative);
+        self.dirty.gui_files.insert(relative.to_owned());
+        self.gui_generation = self.gui_generation.wrapping_add(1);
+        self.touch();
+        Ok(())
+    }
+
+    /// Removes one project GUI file (falling back to the built-in one) and
+    /// schedules its file for deletion.
+    pub fn remove_gui_file(&mut self, relative: &str) -> bool {
+        if !self.gui.clear_file(relative) {
+            return false;
+        }
+        self.dirty.gui_files.remove(relative);
+        self.dirty.deleted_gui_files.insert(relative.to_owned());
+        self.gui_generation = self.gui_generation.wrapping_add(1);
+        self.touch();
+        true
+    }
+
+    /// Marks one GUI overlay file dirty from the current model.
+    pub fn mark_gui_file_dirty(&mut self, relative: &str) {
+        if self.gui.contains_file(relative) {
+            self.dirty.gui_files.insert(relative.to_owned());
+        } else {
+            self.dirty.deleted_gui_files.insert(relative.to_owned());
+        }
+        self.gui_generation = self.gui_generation.wrapping_add(1);
+        self.touch();
+    }
+
     /// Replaces one formula expression and marks `formulas.toml` dirty.
     pub fn set_formula(&mut self, field: &FormulaField, expr: String) -> Option<String> {
         let old = self.formulas.set(field, expr)?;
@@ -1276,6 +1338,9 @@ impl Project {
         }
         for file in self.graphics.files.keys() {
             self.dirty.gfx_meta.insert(file.clone());
+        }
+        for relative in self.gui.file_paths() {
+            self.dirty.gui_files.insert(relative);
         }
     }
 
@@ -1568,6 +1633,12 @@ impl Project {
         if self.dirty.client_tables || (self.client_tables_missing && !self.dirty.is_empty()) {
             paths.insert(CLIENT_TABLES_FILE.to_owned());
         }
+        for relative in &self.dirty.gui_files {
+            paths.insert(format!("{GUI_DIR}/{relative}"));
+        }
+        for relative in &self.dirty.deleted_gui_files {
+            paths.insert(format!("{GUI_DIR}/{relative}"));
+        }
         for (table, key) in &self.dirty.records {
             if self
                 .dirty
@@ -1706,6 +1777,10 @@ impl Project {
             LOCK_FILE => return hash_text(&self.lock.to_toml()),
             FORMULAS_FILE => return hash_text(&self.formulas.to_toml()),
             CLIENT_TABLES_FILE => return hash_text(&self.client_tables.to_toml()),
+            _ if relative.starts_with(&format!("{GUI_DIR}/")) => {
+                let rest = relative.strip_prefix(&format!("{GUI_DIR}/"))?;
+                return self.gui.file_toml(rest).map(|text| hash_bytes(text.as_bytes()));
+            }
             "schema/quests.toml" => {
                 return self.quest_catalog_override.as_deref().and_then(hash_text);
             }
@@ -1838,6 +1913,9 @@ impl Project {
                 }
                 crate::project::ReloadChange::ClientTables => {
                     touched.insert(CLIENT_TABLES_FILE.to_owned());
+                }
+                crate::project::ReloadChange::GuiFile { relative, .. } => {
+                    touched.insert(format!("{GUI_DIR}/{relative}"));
                 }
                 crate::project::ReloadChange::Schema { table } => {
                     touched.insert(format!("{SCHEMA_DIR}/{table}.toml"));
@@ -2539,6 +2617,17 @@ impl Project {
                     .unwrap_or_else(|_| ClientTables::defaults_03x())
             }
         };
+        let gui_load = GuiProject::load(fs, root);
+        for (relative, bytes) in &gui_load.disk_files {
+            disk_baseline.insert(format!("{GUI_DIR}/{relative}"), hash_bytes(bytes));
+        }
+        for (path, text, message) in &gui_load.broken {
+            broken_files.insert(
+                path.clone(),
+                broken_from_message(path, text, message),
+            );
+        }
+        let loaded_gui = gui_load.project;
         let mut load_notes = Vec::new();
         if temp_removed > 0 {
             let plural = if temp_removed == 1 { "" } else { "s" };
@@ -2588,6 +2677,8 @@ impl Project {
             client_tables,
             client_tables_missing,
             client_tables_generation: 0,
+            gui: loaded_gui,
+            gui_generation: 0,
             quest_catalog,
             quest_catalog_override,
             load_notes,
@@ -2679,6 +2770,7 @@ impl Project {
             .filter(|file| {
                 let client_only = file.path.starts_with(&format!("{CLIENT_DIR}/"))
                     || file.path.starts_with(&format!("{GFX_DIR}/"))
+                    || file.path.starts_with(&format!("{GUI_DIR}/"))
                     || file.path.starts_with(&format!("{PASSTHROUGH_DIR}/client/"));
                 let server_only = file.path.starts_with(&format!("{PASSTHROUGH_DIR}/server/"));
                 match format {
@@ -2755,6 +2847,12 @@ impl Project {
                 return Some(SaveAction::Write(self.client_tables.to_toml().into_bytes()));
             }
             _ => {}
+        }
+        if let Some(rest) = path.strip_prefix(&format!("{GUI_DIR}/")) {
+            return Some(match self.gui.file_toml(rest) {
+                Some(text) => SaveAction::Write(text.into_bytes()),
+                None => SaveAction::Delete,
+            });
         }
         if let Some(rest) = path.strip_prefix(&format!("{BACKUP_DIR}/")) {
             return Some(match self.schema_backups.get(rest) {
@@ -2916,6 +3014,16 @@ impl Project {
         }
         if path == CLIENT_TABLES_FILE {
             self.dirty.client_tables = true;
+            return;
+        }
+        if let Some(rest) = path.strip_prefix(&format!("{GUI_DIR}/")) {
+            if self.gui.contains_file(rest) {
+                self.dirty.deleted_gui_files.remove(rest);
+                self.dirty.gui_files.insert(rest.to_owned());
+            } else {
+                self.dirty.gui_files.remove(rest);
+                self.dirty.deleted_gui_files.insert(rest.to_owned());
+            }
             return;
         }
         if let Some(rest) = path.strip_prefix(&format!("{BACKUP_DIR}/")) {
@@ -3475,6 +3583,22 @@ impl Project {
             push!(format!("{CLIENT_DIR}/{relative}"), DirtyContent::Delete);
         }
 
+        for relative in &dirty.gui_files {
+            let path = format!("{GUI_DIR}/{relative}");
+            match self.gui.file_toml(relative) {
+                Some(text) => write!(path, text.into_bytes()),
+                None => push!(
+                    path,
+                    DirtyContent::Unavailable {
+                        message: "GUI file is missing".to_owned(),
+                    },
+                ),
+            }
+        }
+        for relative in &dirty.deleted_gui_files {
+            push!(format!("{GUI_DIR}/{relative}"), DirtyContent::Delete);
+        }
+
         for file in &dirty.gfx_meta {
             let relative = format!("{GFX_DIR}/{file}/_meta.toml");
             let Some(gfx) = self.graphics.files.get(file) else {
@@ -3635,6 +3759,11 @@ impl Project {
                 }
             }
         }
+        for relative in self.gui.file_paths() {
+            if let Some(text) = self.gui.file_toml(&relative) {
+                put(format!("{GUI_DIR}/{relative}"), text.as_bytes());
+            }
+        }
         files
     }
 
@@ -3773,6 +3902,16 @@ impl Project {
         dirty
             .deleted_gfx_layer_files
             .retain(|path| !matches(path, None));
+        dirty.gui_files.retain(|relative| {
+            let bytes = self.gui.file_toml(relative).map(String::into_bytes);
+            !matches(
+                &format!("{GUI_DIR}/{relative}"),
+                bytes.as_deref(),
+            )
+        });
+        dirty.deleted_gui_files.retain(|relative| {
+            !matches(&format!("{GUI_DIR}/{relative}"), None)
+        });
         self.dirty = dirty;
     }
 }

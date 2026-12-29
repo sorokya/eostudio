@@ -1,5 +1,7 @@
 use super::parse::*;
 use super::write::*;
+use std::collections::BTreeMap;
+
 use super::*;
 
 #[test]
@@ -299,4 +301,293 @@ fn preview_state_sets_hover_and_open_screens() {
     assert!(matches!(&credits.kind, DrawKind::Sprite(sprite) if sprite.state.as_deref() == Some("hover")));
     let background = items.iter().find(|item| item.element == "background").unwrap();
     assert!(matches!(&background.kind, DrawKind::Sprite(sprite) if sprite.sprite_key == "menu.background-134"));
+}
+
+#[test]
+fn checks_find_missing_refs_geometry_and_overlaps() {
+    let mut data = GuiData::default();
+    data.theme.styles.insert(
+        "dialog".to_owned(),
+        TextStyle {
+            name: None,
+            face: "MS Sans Serif".to_owned(),
+            size: 8,
+            color: "#000000".to_owned(),
+            underline: false,
+        },
+    );
+    data.texts.insert(
+        "game.Hi".to_owned(),
+        TextDef { key: "game.Hi".to_owned(), table: 1, line: 1 },
+    );
+    data.values.insert(
+        "demo.list".to_owned(),
+        ValueDef {
+            key: "demo.list".to_owned(),
+            name: "List".to_owned(),
+            kind: ValueType::List,
+            description: String::new(),
+            sample: Some(GuiValue::List(Vec::new())),
+            fields: Vec::new(),
+            choices: Vec::new(),
+        },
+    );
+    let source = r##"
+key = "demo"
+name = "Demo"
+kind = "screen"
+rect = [0, 0, 100, 100]
+layer = 100
+pages = ["one", "unused"]
+
+[[element]]
+id = "a"
+name = "A"
+kind = "label"
+rect = [10, 10, 20, 20]
+hit = [60, 60, 20, 20]
+action = "missing.action"
+hint = "missing.message"
+style = "missing.style"
+text = "{missing.value} {text:game.Missing}"
+
+[[element]]
+id = "b"
+name = "B"
+kind = "button"
+rect = [70, 70, 20, 20]
+sprite = "missing.sprite"
+
+[[element]]
+id = "b"
+name = "B duplicate"
+kind = "button"
+rect = [70, 70, 20, 20]
+sprite = "missing.sprite"
+
+[[element]]
+id = "far"
+name = "Far"
+kind = "button"
+rect = [90, 90, 20, 20]
+sprite = "missing.sprite"
+
+[[element]]
+id = "hitfar"
+name = "Far hit"
+kind = "area"
+rect = [0, 0, 10, 10]
+hit = [80, 80, 10, 10]
+
+[[element]]
+id = "list"
+name = "List"
+kind = "list"
+rect = [0, 0, 20, 20]
+source = "demo.list"
+rows = 3
+columns = 1
+cell = [20, 20]
+"##;
+    let screen = parse_screen("gui/screens/demo.toml", source).unwrap();
+    data.screens.insert("demo".to_owned(), screen);
+    let findings = check(&data, None);
+    let kinds: std::collections::BTreeSet<&str> = findings.iter().map(|finding| finding.kind).collect();
+    for kind in [
+        "missing-sprite",
+        "missing-action",
+        "missing-message",
+        "missing-style",
+        "missing-value",
+        "missing-text",
+        "doubled-id",
+        "hit-far-from-picture",
+        "outside-parent",
+        "overlapping-click-areas",
+        "list-does-not-fit",
+        "unreachable-page",
+    ] {
+        assert!(kinds.contains(kind), "missing finding kind {kind}: {findings:?}");
+    }
+    // Cut-out outside the bitmap is reported when the caller supplies sizes.
+    let mut sprites = GuiData::default();
+    sprites.sprites.insert(
+        "cut".to_owned(),
+        SpriteDef {
+            key: "cut".to_owned(),
+            name: "Cut".to_owned(),
+            file: 1,
+            graphic: 1,
+            rect: [0, 0, 20, 20],
+            transparent: Transparent::Black,
+            states: BTreeMap::from([("hover".to_owned(), [10, 0, 20, 20])]),
+            frames: None,
+        },
+    );
+    let sizes = |_file: u32, _graphic: u32| Some((16, 16));
+    let findings = check(&sprites, Some(&sizes));
+    assert!(findings.iter().any(|finding| finding.kind == "cut-out-outside-bitmap"));
+}
+
+#[test]
+fn edits_return_inverses_for_undo() {
+    let builtin = builtin();
+    let original = builtin.clone();
+    let mut data = builtin.clone();
+
+    let run = |data: &mut GuiData, edit: GuiEdit| -> GuiEdit {
+        let inverse = apply_edit(data, builtin, edit).expect("edit applies");
+        inverse
+    };
+
+    let inverse = run(
+        &mut data,
+        GuiEdit::ChangeField {
+            screen: "main-menu".to_owned(),
+            element: "version".to_owned(),
+            value: ElementField::Text(Some("Hello {menu.version_line}".to_owned())),
+        },
+    );
+    assert_eq!(
+        data.screens["main-menu"].elements.iter().find(|e| e.id == "version").unwrap().text.as_deref(),
+        Some("Hello {menu.version_line}")
+    );
+    let inverse = run(&mut data, inverse);
+    let _ = inverse;
+
+    let inverse = run(
+        &mut data,
+        GuiEdit::MoveElement {
+            screen: "main-menu".to_owned(),
+            element: "play".to_owned(),
+            dx: 5,
+            dy: -3,
+        },
+    );
+    assert_eq!(
+        data.screens["main-menu"].elements.iter().find(|e| e.id == "play").unwrap().rect,
+        [30, 317, 179, 39]
+    );
+    let inverse = run(&mut data, inverse);
+
+    let inverse = run(
+        &mut data,
+        GuiEdit::ResizeElement {
+            screen: "main-menu".to_owned(),
+            element: "play".to_owned(),
+            rect: [30, 317, 200, 40],
+        },
+    );
+    let inverse = run(&mut data, inverse);
+
+    let new_element = parse_screen(
+        "gui/screens/main-menu.toml",
+        r##"
+key = "main-menu"
+name = "Main Menu"
+kind = "screen"
+rect = [0, 0, 640, 480]
+layer = 101
+
+[[element]]
+id = "extra"
+name = "Extra"
+kind = "area"
+rect = [1, 2, 3, 4]
+"##,
+    )
+    .unwrap()
+    .elements
+    .remove(0);
+    let inverse = run(
+        &mut data,
+        GuiEdit::AddElement {
+            screen: "main-menu".to_owned(),
+            index: 1,
+            element: new_element,
+        },
+    );
+    let inverse = run(&mut data, inverse);
+
+    let inverse = run(
+        &mut data,
+        GuiEdit::DuplicateElement {
+            screen: "main-menu".to_owned(),
+            element: "play".to_owned(),
+            new_id: "play-copy".to_owned(),
+        },
+    );
+    let inverse = run(&mut data, inverse);
+
+    let inverse = run(
+        &mut data,
+        GuiEdit::ReorderElement {
+            screen: "main-menu".to_owned(),
+            element: "version".to_owned(),
+            to_index: 0,
+        },
+    );
+    let inverse = run(&mut data, inverse);
+
+    let inverse = run(
+        &mut data,
+        GuiEdit::ReparentElement {
+            screen: "main-menu".to_owned(),
+            element: "version".to_owned(),
+            parent: Some("background".to_owned()),
+        },
+    );
+    let inverse = run(&mut data, inverse);
+
+    let inverse = run(
+        &mut data,
+        GuiEdit::ResetElement {
+            screen: "main-menu".to_owned(),
+            element: "version".to_owned(),
+        },
+    );
+    let inverse = run(&mut data, inverse);
+
+    let inverse = run(
+        &mut data,
+        GuiEdit::ResetFile {
+            file: GuiFileKind::Theme,
+        },
+    );
+    let inverse = run(&mut data, inverse);
+
+    let inverse = run(
+        &mut data,
+        GuiEdit::RenameKey {
+            kind: RenameKind::Value,
+            old: "menu.background".to_owned(),
+            new: "menu.backdrop".to_owned(),
+        },
+    );
+    assert!(data.values.contains_key("menu.backdrop"));
+    assert!(!data.values.contains_key("menu.background"));
+    assert!(data.screens["main-menu"]
+        .elements
+        .iter()
+        .any(|element| element.value.as_deref() == Some("menu.backdrop")));
+    let inverse = run(&mut data, inverse);
+    let _ = inverse;
+
+    let inverse = run(
+        &mut data,
+        GuiEdit::RenameKey {
+            kind: RenameKind::Action,
+            old: "menu.exit".to_owned(),
+            new: "menu.quit".to_owned(),
+        },
+    );
+    assert!(data.screens["main-menu"]
+        .elements
+        .iter()
+        .any(|element| element.action.as_deref() == Some("menu.quit")));
+    let inverse = run(&mut data, inverse);
+    let _ = inverse;
+
+    assert_eq!(data, original);
+    let _ = inverse;
 }
