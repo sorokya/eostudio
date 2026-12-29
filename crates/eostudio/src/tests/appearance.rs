@@ -495,6 +495,8 @@ fn ux_theme_review_screenshots() {
         return;
     };
     for (label, theme_name, scheme_name) in [
+        ("XP", "XP", "Luna Blue"),
+        ("Vista", "Vista", "Aero Basic"),
         ("ClassicDark", "Classic", "Classic Dark"),
         ("LunaDark", "XP", "Luna Dark"),
         ("AeroDark", "Vista", "Aero Dark"),
