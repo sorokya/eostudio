@@ -1973,6 +1973,96 @@ pub fn parse_actions(file: &str, text: &str) -> Result<Vec<ActionDef>, GuiError>
     Ok(out)
 }
 
+/// Parses one `effects.<area>.toml` file into `(action, effect)` entries.
+pub fn parse_effects(file: &str, text: &str) -> Result<Vec<(String, Effect)>, GuiError> {
+    let document = parse_table(file, text)?;
+    let p = P {
+        file,
+        context: "effects",
+    };
+    check_keys(&p, &document, &["effect"])?;
+    let mut out = Vec::new();
+    let Some(value) = document.get("effect") else {
+        return Ok(out);
+    };
+    let array = value
+        .as_array()
+        .ok_or_else(|| p.err("`effect` must be an array of tables (`[[effect]]`)"))?;
+    for (index, item) in array.iter().enumerate() {
+        let raw = item
+            .as_table()
+            .ok_or_else(|| p.err(format!("effect {} must be a table", index + 1)))?;
+        let action = raw
+            .get("action")
+            .and_then(Value::as_str)
+            .ok_or_else(|| p.err(format!("effect {} is missing `action`", index + 1)))?
+            .to_owned();
+        let ep = P {
+            file,
+            context: &format!("effect `{action}`"),
+        };
+        check_keys(
+            &ep,
+            raw,
+            &[
+                "action", "effect", "when", "screen", "page", "value", "literal", "by", "min",
+                "max", "wrap", "element", "message", "sound", "list",
+            ],
+        )?;
+        let when = parse_opt_conditions(&ep, raw, "when")?;
+        let effect_name = req_str(&ep, raw, "effect")?;
+        let kind = match effect_name.as_str() {
+            "open" => EffectKind::Open {
+                screen: req_str(&ep, raw, "screen")?,
+                page: opt_str(&ep, raw, "page")?,
+            },
+            "close" => EffectKind::Close {
+                screen: opt_str(&ep, raw, "screen")?,
+            },
+            "page" => EffectKind::Page {
+                screen: req_str(&ep, raw, "screen")?,
+                page: req_str(&ep, raw, "page")?,
+            },
+            "set" => EffectKind::Set {
+                value: req_str(&ep, raw, "value")?,
+                literal: match raw.get("literal") {
+                    Some(value) => parse_value(&ep, value)?,
+                    None => return Err(ep.err("missing required field `literal`")),
+                },
+            },
+            "toggle" => EffectKind::Toggle {
+                value: req_str(&ep, raw, "value")?,
+            },
+            "step" => EffectKind::Step {
+                value: req_str(&ep, raw, "value")?,
+                by: opt_i64(&ep, raw, "by")?.unwrap_or(1),
+                min: opt_i64(&ep, raw, "min")?,
+                max: opt_i64(&ep, raw, "max")?,
+                wrap: opt_bool(&ep, raw, "wrap")?.unwrap_or(false),
+            },
+            "focus" => EffectKind::Focus {
+                element: opt_str(&ep, raw, "element")?,
+            },
+            "message" => EffectKind::Message {
+                message: req_str(&ep, raw, "message")?,
+            },
+            "sound" => EffectKind::Sound {
+                sound: req_str(&ep, raw, "sound")?,
+            },
+            "select" => EffectKind::Select {
+                list: req_str(&ep, raw, "list")?,
+            },
+            other => {
+                return Err(ep.err(format!(
+                    "unknown effect `{other}` (expected open, close, page, set, toggle, step, focus, message, sound or select)"
+                )));
+            }
+        };
+        out.push((action, Effect { when, kind }));
+    }
+    Ok(out)
+}
+
 pub fn parse_messages(file: &str, text: &str) -> Result<MessagesFile, GuiError> {
     let document = parse_table(file, text)?;
     let p = P {
@@ -2129,31 +2219,40 @@ pub fn parse_sounds(file: &str, text: &str) -> Result<Vec<SoundDef>, GuiError> {
 }
 
 /// Parses `removed.toml` (a list of GUI-relative paths that the preset lacks).
-pub fn parse_removed(file: &str, text: &str) -> Result<Vec<String>, GuiError> {
+pub fn parse_removed(file: &str, text: &str) -> Result<RemovedKeys, GuiError> {
     let document = parse_table(file, text)?;
     let p = P {
         file,
         context: "removed",
     };
-    let value = document
-        .get("removed")
-        .or_else(|| document.get("files"))
-        .ok_or_else(|| p.err("missing required field `removed`"))?;
-    let array = value
-        .as_array()
-        .ok_or_else(|| p.err("`removed` must be a list of paths"))?;
-    let mut out = Vec::with_capacity(array.len());
-    for item in array {
-        match item {
-            Value::String(path) => out.push(path.clone()),
-            Value::Table(table) => {
-                let path = table
-                    .get("path")
-                    .ok_or_else(|| p.err("removed entry needs `path`"))?;
-                out.push(str_value(&p, path, "path")?.to_owned());
+    check_keys(
+        &p,
+        &document,
+        &["screens", "sprites", "values", "actions", "messages"],
+    )?;
+    let list = |key: &str| -> Result<Vec<String>, GuiError> {
+        match document.get(key) {
+            None => Ok(Vec::new()),
+            Some(value) => {
+                let array = value
+                    .as_array()
+                    .ok_or_else(|| p.err(format!("`{key}` must be a list of keys")))?;
+                array
+                    .iter()
+                    .map(|item| {
+                        item.as_str()
+                            .map(str::to_owned)
+                            .ok_or_else(|| p.err(format!("`{key}` entries must be text")))
+                    })
+                    .collect()
             }
-            _ => return Err(p.err("`removed` entries must be paths or { path = \"...\" }")),
         }
-    }
-    Ok(out)
+    };
+    Ok(RemovedKeys {
+        screens: list("screens")?,
+        sprites: list("sprites")?,
+        values: list("values")?,
+        actions: list("actions")?,
+        messages: list("messages")?,
+    })
 }

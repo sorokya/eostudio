@@ -1001,7 +1001,7 @@ text = "{text:game.YouAreExhaustedNo}"
 [[message]]
 key = "spells.not-held"
 name = "Spell Not Held"
-trigger = "click"
+trigger = "key"
 category = "warning"
 text = "{text:game.NothingWasSelectedNo}"
 

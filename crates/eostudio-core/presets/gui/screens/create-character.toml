@@ -321,7 +321,7 @@ style = "popup-edits"
 value = "menu.create_character.name"
 max_length = 12
 filter = "letters"
-letter_case = "first-upper"
+letter_case = "name"
 spaces = "none"
 
 [[element]]

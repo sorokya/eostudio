@@ -12,6 +12,7 @@ id = "background"
 name = "Guild window"
 kind = "image"
 rect = [0, 0, 284, 290]
+accept = ["overlapping-click-areas"]
 hit = [0, 0, 285, 291]
 sprite = "shop.background"
 drag = "window"
@@ -600,6 +601,7 @@ name = "Join guild link"
 kind = "area"
 parent = "lines"
 rect = [2, 0, 234, 16]
+accept = ["outside-parent"]
 action = "guild.join-link"
 sound = "select"
 when = [{ value = "guild.page", is = "join" }, { value = "item.link", is = true }]
@@ -610,6 +612,7 @@ name = "Leave guild link"
 kind = "area"
 parent = "lines"
 rect = [2, 0, 234, 16]
+accept = ["outside-parent"]
 action = "guild.leave-link"
 sound = "select"
 when = [{ value = "guild.page", is = "leave" }, { value = "item.link", is = true }]
@@ -620,6 +623,7 @@ name = "Create guild link"
 kind = "area"
 parent = "lines"
 rect = [2, 0, 234, 16]
+accept = ["outside-parent"]
 action = "guild.create-link"
 sound = "select"
 when = [{ value = "guild.page", is = "create" }, { value = "item.link", is = true }]
@@ -630,6 +634,7 @@ name = "Change guild description link"
 kind = "area"
 parent = "lines"
 rect = [2, 0, 234, 16]
+accept = ["outside-parent"]
 action = "guild.description-link"
 sound = "select"
 when = [{ value = "guild.page", is = "description" }, { value = "item.link", is = true }]
@@ -640,6 +645,7 @@ name = "Remove member link"
 kind = "area"
 parent = "lines"
 rect = [2, 0, 234, 16]
+accept = ["outside-parent"]
 action = "guild.remove-member-link"
 sound = "select"
 when = [{ value = "guild.page", is = "remove-member" }, { value = "item.link", is = true }]
@@ -650,6 +656,7 @@ name = "Disband guild link"
 kind = "area"
 parent = "lines"
 rect = [2, 0, 234, 16]
+accept = ["outside-parent"]
 action = "guild.disband-link"
 sound = "select"
 when = [{ value = "guild.page", is = "disband" }, { value = "item.link", is = true }]
@@ -660,6 +667,7 @@ name = "Guild bank deposit link"
 kind = "area"
 parent = "lines"
 rect = [2, 0, 234, 16]
+accept = ["outside-parent"]
 action = "guild.bank-deposit-link"
 sound = "select"
 when = [{ value = "guild.page", is = "bank" }, { value = "item.link", is = true }]
@@ -670,6 +678,7 @@ name = "Assign rank link"
 kind = "area"
 parent = "lines"
 rect = [2, 0, 234, 16]
+accept = ["outside-parent"]
 action = "guild.rank-link"
 sound = "select"
 when = [{ value = "guild.page", is = "rank" }, { value = "item.link", is = true }]
@@ -680,6 +689,7 @@ name = "Information link (no action)"
 kind = "area"
 parent = "lines"
 rect = [2, 0, 234, 16]
+accept = ["outside-parent"]
 action = "guild.link-noop"
 sound = "select"
 when = [{ value = "guild.page", is = "info" }, { value = "item.index", is = 0 }]
@@ -690,6 +700,7 @@ name = "Member list link (no action)"
 kind = "area"
 parent = "lines"
 rect = [2, 0, 234, 16]
+accept = ["outside-parent"]
 action = "guild.link-noop"
 sound = "select"
 when = [{ value = "guild.page", is = "member-list" }, { value = "item.index", is = 0 }]
@@ -700,6 +711,7 @@ name = "Guild scroll bar"
 kind = "scrollbar"
 rect = [252, 44, 16, 200]
 target = "lines"
+position = { value = "guild.thumb_offset" }
 travel = 152
 step = 1
 repeat = 4
@@ -726,6 +738,7 @@ id = "back"
 name = "Back"
 kind = "button"
 rect = [48, 252, 90, 28]
+accept = ["overlapping-click-areas"]
 hit = [48, 253, 91, 27]
 sprite = "game.button-5"
 action = "guild.back"
@@ -828,3 +841,319 @@ name = "Guild text, long list"
   { "item.text" = "Line 13", "item.link" = true, "item.rank_title" = "", "item.hovered" = false },
 ]
 "guild.scroll" = 1
+
+[[preview]]
+name = "main"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"guild.hovered_row" = 0
+"guild.page" = "main"
+"guild.scroll" = 0
+"guild.thumb_offset" = 0
+"guild.title" = "Guild Master"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+
+[[preview]]
+name = "membership"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"guild.hovered_row" = -1
+"guild.page" = "membership"
+"guild.scroll" = 0
+"guild.thumb_offset" = 0
+"guild.title" = "Guild Master"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+
+[[preview]]
+name = "manage"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"guild.hovered_row" = -1
+"guild.page" = "manage"
+"guild.scroll" = 0
+"guild.thumb_offset" = 0
+"guild.title" = "Guild Master"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+
+[[preview]]
+name = "lookup"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"guild.hovered_row" = -1
+"guild.page" = "lookup"
+"guild.scroll" = 0
+"guild.thumb_offset" = 0
+"guild.title" = "Guild Master"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+
+[[preview]]
+name = "text-page"
+hover = "lines#2"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"guild.hovered_row" = -1
+"guild.lines" = [{ "item.text" = "Joining a guild", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = "", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = "Ask a recruiter to invite you to their guild.", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = "Once invited, you can accept or decline ", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = "the invitation.", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = " Accept the invitation", "item.link" = true, "item.rank_title" = "", "item.hovered" = false }]
+"guild.page" = "join"
+"guild.scroll" = 0
+"guild.thumb_offset" = 0
+"guild.title" = "Guild Master"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+
+[[preview]]
+name = "long-scrolled-middle"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"guild.hovered_row" = -1
+"guild.lines" = [{ "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 1" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 2" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 3" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 4" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 5" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 6" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 7" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 8" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 9" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 10" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 11" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 12" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 13" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 14" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 15" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 16" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 17" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 18" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 19" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 20" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 21" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 22" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 23" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 24" }]
+"guild.page" = "description"
+"guild.scroll" = 8
+"guild.thumb_offset" = 52
+"guild.title" = "Guild Master"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+
+[[preview]]
+name = "back-hover"
+hover = ["back", "close"]
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"guild.hovered_row" = -1
+"guild.page" = "membership"
+"guild.scroll" = 0
+"guild.thumb_offset" = 0
+"guild.title" = "Guild Master"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+
+[[preview]]
+name = "join"
+hover = "lines#4"
+open = ["main", "hud", "actor-overlays", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"guild.hovered_row" = -1
+"guild.lines" = [{ "item.text" = "Join a guild", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = "You are about to join a guild.", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = "Joining a guild is free and you must be ", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = "invited by a recruiter.", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = "Consider carefully what guild you join.", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = " Click here to join", "item.link" = true, "item.rank_title" = "", "item.hovered" = false }]
+"guild.page" = "join"
+"guild.scroll" = 0
+"guild.thumb_offset" = 0
+"guild.title" = "Guild Master"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+
+[[preview]]
+name = "leave"
+hover = "lines#3"
+open = ["main", "hud", "actor-overlays", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"guild.hovered_row" = -1
+"guild.lines" = [{ "item.text" = "Leave guild", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = "You are about to leave your guild.", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = "Remember that after you leave you may ", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = "not return.", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = " Click here to leave", "item.link" = true, "item.rank_title" = "", "item.hovered" = false }]
+"guild.page" = "leave"
+"guild.scroll" = 0
+"guild.thumb_offset" = 0
+"guild.title" = "Guild Master"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+
+[[preview]]
+name = "create"
+hover = "lines#4"
+open = ["main", "hud", "actor-overlays", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"guild.hovered_row" = -1
+"guild.lines" = [{ "item.text" = "Register guild", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = "You are about to create a guild.", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = "You need to have 1000 gold.", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = "The guild master will ask for the tag and ", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = "name.", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = " Click here to register", "item.link" = true, "item.rank_title" = "", "item.hovered" = false }]
+"guild.page" = "create"
+"guild.scroll" = 0
+"guild.thumb_offset" = 0
+"guild.title" = "Guild Master"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+
+[[preview]]
+name = "info"
+open = ["main", "hud", "actor-overlays", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"guild.hovered_row" = -1
+"guild.lines" = [{ "item.text" = "Night Watch [NW]", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = "Signup date", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = "29 December 2025", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = "Guild description", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = "Guardians of the night.", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = "Bank status", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = "12345", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = "Ranking system", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = "1  Leader", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = "2  Scout", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = "3  Member", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = "", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }]
+"guild.page" = "info"
+"guild.scroll" = 0
+"guild.thumb_offset" = 0
+"guild.title" = "Guild Master"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+
+[[preview]]
+name = "description"
+hover = "lines#2"
+open = ["main", "hud", "actor-overlays", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"guild.hovered_row" = -1
+"guild.lines" = [{ "item.text" = "Current description", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = "Guardians of the night.", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = " Click here to change", "item.link" = true, "item.rank_title" = "", "item.hovered" = false }]
+"guild.page" = "description"
+"guild.scroll" = 0
+"guild.thumb_offset" = 0
+"guild.title" = "Guild Master"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+
+[[preview]]
+name = "remove-member"
+hover = "lines#3"
+open = ["main", "hud", "actor-overlays", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"guild.hovered_row" = -1
+"guild.lines" = [{ "item.text" = "Remove member", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = "You are about to remove a member.", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = "Use this option to remove a member from ", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = "the guild.", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = " Click here to remove", "item.link" = true, "item.rank_title" = "", "item.hovered" = false }]
+"guild.page" = "remove-member"
+"guild.scroll" = 0
+"guild.thumb_offset" = 0
+"guild.title" = "Guild Master"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+
+[[preview]]
+name = "disband"
+hover = "lines#3"
+open = ["main", "hud", "actor-overlays", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"guild.hovered_row" = -1
+"guild.lines" = [{ "item.text" = "Disband", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = "You are about to disband your guild.", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = "Disbanding the guild will remove all ", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = "members and the bank.", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = " Click here to disband", "item.link" = true, "item.rank_title" = "", "item.hovered" = false }]
+"guild.page" = "disband"
+"guild.scroll" = 0
+"guild.thumb_offset" = 0
+"guild.title" = "Guild Master"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+
+[[preview]]
+name = "bank"
+hover = "lines#3"
+open = ["main", "hud", "actor-overlays", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"guild.hovered_row" = -1
+"guild.lines" = [{ "item.text" = "Bank status: 12345", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = "All guild members including you can ", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = "deposit.", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = "The bank account can be used to store ", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = "gold.", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = " Click here to deposit", "item.link" = true, "item.rank_title" = "", "item.hovered" = false }]
+"guild.page" = "bank"
+"guild.scroll" = 0
+"guild.thumb_offset" = 0
+"guild.title" = "Guild Master"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+
+[[preview]]
+name = "rank"
+hover = "lines#3"
+open = ["main", "hud", "actor-overlays", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"guild.hovered_row" = -1
+"guild.lines" = [{ "item.text" = "Ranking", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = "You are about to assign a rank.", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = "Rankings go from 1 to 9.", "item.link" = false, "item.rank_title" = "", "item.hovered" = false }, { "item.text" = " Click here to assign", "item.link" = true, "item.rank_title" = "", "item.hovered" = false }]
+"guild.page" = "rank"
+"guild.scroll" = 0
+"guild.thumb_offset" = 0
+"guild.title" = "Guild Master"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+
+[[preview]]
+name = "member-list"
+hover = "lines#0"
+open = ["main", "hud", "actor-overlays", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"guild.hovered_row" = -1
+"guild.lines" = [{ "item.text" = "1  Aria", "item.link" = false, "item.rank_title" = "Leader", "item.hovered" = false }, { "item.text" = "2  Bram", "item.link" = false, "item.rank_title" = "Scout", "item.hovered" = false }, { "item.text" = "3  Cora", "item.link" = false, "item.rank_title" = "Member", "item.hovered" = false }, { "item.text" = "4  Dax", "item.link" = false, "item.rank_title" = "Member", "item.hovered" = false }]
+"guild.page" = "member-list"
+"guild.scroll" = 0
+"guild.thumb_offset" = 0
+"guild.title" = "Guild Master"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+
+[[preview]]
+name = "main-close-hover"
+hover = "close"
+open = ["main", "hud", "actor-overlays", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"guild.hovered_row" = -1
+"guild.page" = "main"
+"guild.scroll" = 0
+"guild.thumb_offset" = 0
+"guild.title" = "Guild Master"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+
+[[preview]]
+name = "back-only-hover"
+hover = "back"
+open = ["main", "hud", "actor-overlays", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"guild.hovered_row" = -1
+"guild.page" = "membership"
+"guild.scroll" = 0
+"guild.thumb_offset" = 0
+"guild.title" = "Guild Master"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+
+[[preview]]
+name = "close-only-hover"
+hover = "close"
+open = ["main", "hud", "actor-overlays", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"guild.hovered_row" = -1
+"guild.page" = "membership"
+"guild.scroll" = 0
+"guild.thumb_offset" = 0
+"guild.title" = "Guild Master"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+
+[[preview]]
+name = "scroll-up-hover"
+hover = ["scrollbar#up", "lines#8"]
+open = ["main", "hud", "actor-overlays", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"guild.hovered_row" = -1
+"guild.lines" = [{ "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 1" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 2" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 3" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 4" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 5" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 6" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 7" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 8" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 9" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 10" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 11" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 12" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 13" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 14" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 15" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 16" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 17" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 18" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 19" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 20" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 21" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 22" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 23" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 24" }]
+"guild.page" = "description"
+"guild.scroll" = 8
+"guild.thumb_offset" = 52
+"guild.title" = "Guild Master"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+
+[[preview]]
+name = "scroll-down-hover"
+hover = ["scrollbar#down", "lines#8"]
+open = ["main", "hud", "actor-overlays", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"guild.hovered_row" = -1
+"guild.lines" = [{ "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 1" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 2" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 3" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 4" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 5" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 6" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 7" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 8" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 9" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 10" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 11" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 12" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 13" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 14" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 15" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 16" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 17" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 18" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 19" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 20" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 21" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 22" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 23" }, { "item.link" = false, "item.rank_title" = "", "item.text" = "Guild lore line 24" }]
+"guild.page" = "description"
+"guild.scroll" = 8
+"guild.thumb_offset" = 52
+"guild.title" = "Guild Master"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25

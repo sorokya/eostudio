@@ -14,16 +14,18 @@ when = [
 # [0, 19, width+20, 18] half blended (alpha level 128) at
 # (26 * hover_col_end + 145, 26 * hover_row_end + 342) or at the left flip
 # x = 26 * hover_col + 87 - hover_text_width. Text is MS Sans Serif 8 at
-# frame x + 10, y + 2, colour index special 0/5 #e1e1e1, 1/2 #f5c89c, 3/4 #fff0a5.
+# frame x + 10, y + 2, color index special 0/5 #e1e1e1, 1/2 #f5c89c, 3/4 #fff0a5.
 # The sample is drawn at its base 145,342 with 104x18; background width is
 # hover_text_width + 20 (the fixed sample cut is [0,19,104,18]).
-# Position, flip and colour rules are in values under item_tooltip.*.
+# Position, flip and color rules are in values under item_tooltip.*.
 
 [[element]]
 id = "background"
 name = "Item Tooltip Background"
 kind = "image"
 rect = [0, 0, 104, 18]
+width = { value = "item_tooltip.width" }
+height = { value = "item_tooltip.height" }
 sprite = "panels.item-tooltip-background"
 alpha = 128
 grow = true
@@ -37,6 +39,7 @@ id = "text"
 name = "Item Tooltip Text"
 kind = "label"
 rect = [10, 2, 423, 12]
+accept = ["outside-parent"]
 text = "{inventory.hover_status}"
 style = "panel"
 color = { value = "item_tooltip.color" }
@@ -50,9 +53,12 @@ name = "hover"
 hover = "grid#0"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "drag", "fps", "panel-inventory", "inventory-tooltip"]
 [preview.values]
+"item_tooltip.width" = 90
+"item_tooltip.top" = 394
+"item_tooltip.left" = 145
 "inventory.highlights" = [{ "item.column" = 0, "item.row" = 0, "item.blocked" = false }, { "item.column" = 0, "item.row" = 1, "item.blocked" = false }, { "item.column" = 0, "item.row" = 2, "item.blocked" = false }]
 "inventory.tooltip_visible" = true
 "inventory.hover_status" = "Broadsword x5"
-"inventory.items" = [{ "item.name" = "Gold", "item.icon" = 35, "item.amount" = 1234, "item.size" = 2, "item.column" = 0, "item.row" = 0, "item.columns" = 1, "item.rows" = 3, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 2", "item.icon" = 37, "item.amount" = 1, "item.size" = 1, "item.column" = 1, "item.row" = 0, "item.columns" = 1, "item.rows" = 2, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 3", "item.icon" = 39, "item.amount" = 1, "item.size" = 2, "item.column" = 2, "item.row" = 0, "item.columns" = 1, "item.rows" = 3, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 4", "item.icon" = 40, "item.amount" = 1, "item.size" = 2, "item.column" = 3, "item.row" = 0, "item.columns" = 1, "item.rows" = 3, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 5", "item.icon" = 41, "item.amount" = 1, "item.size" = 1, "item.column" = 4, "item.row" = 0, "item.columns" = 1, "item.rows" = 2, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 6", "item.icon" = 42, "item.amount" = 1, "item.size" = 1, "item.column" = 5, "item.row" = 0, "item.columns" = 1, "item.rows" = 2, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 7", "item.icon" = 43, "item.amount" = 1, "item.size" = 1, "item.column" = 6, "item.row" = 0, "item.columns" = 1, "item.rows" = 2, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 8", "item.icon" = 44, "item.amount" = 1, "item.size" = 2, "item.column" = 7, "item.row" = 0, "item.columns" = 1, "item.rows" = 3, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 9", "item.icon" = 45, "item.amount" = 1, "item.size" = 2, "item.column" = 8, "item.row" = 0, "item.columns" = 1, "item.rows" = 3, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 10", "item.icon" = 47, "item.amount" = 1, "item.size" = 1, "item.column" = 9, "item.row" = 0, "item.columns" = 1, "item.rows" = 2, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 11", "item.icon" = 49, "item.amount" = 1, "item.size" = 1, "item.column" = 10, "item.row" = 0, "item.columns" = 1, "item.rows" = 2, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 12", "item.icon" = 50, "item.amount" = 1, "item.size" = 2, "item.column" = 11, "item.row" = 0, "item.columns" = 1, "item.rows" = 3, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 13", "item.icon" = 212, "item.amount" = 1, "item.size" = 2, "item.column" = 12, "item.row" = 0, "item.columns" = 1, "item.rows" = 3, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 14", "item.icon" = 213, "item.amount" = 1, "item.size" = 2, "item.column" = 13, "item.row" = 0, "item.columns" = 1, "item.rows" = 3, "item.weight" = 1, "item.visible" = true }]
+"inventory.items" = [{ "item.name" = "Gold", "item.icon" = 36, "item.amount" = 1234, "item.size" = 2, "item.column" = 0, "item.row" = 0, "item.columns" = 1, "item.rows" = 3, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 2", "item.icon" = 38, "item.amount" = 1, "item.size" = 1, "item.column" = 1, "item.row" = 0, "item.columns" = 1, "item.rows" = 2, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 3", "item.icon" = 40, "item.amount" = 1, "item.size" = 2, "item.column" = 2, "item.row" = 0, "item.columns" = 1, "item.rows" = 3, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 4", "item.icon" = 41, "item.amount" = 1, "item.size" = 2, "item.column" = 3, "item.row" = 0, "item.columns" = 1, "item.rows" = 3, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 5", "item.icon" = 42, "item.amount" = 1, "item.size" = 1, "item.column" = 4, "item.row" = 0, "item.columns" = 1, "item.rows" = 2, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 6", "item.icon" = 43, "item.amount" = 1, "item.size" = 1, "item.column" = 5, "item.row" = 0, "item.columns" = 1, "item.rows" = 2, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 7", "item.icon" = 44, "item.amount" = 1, "item.size" = 1, "item.column" = 6, "item.row" = 0, "item.columns" = 1, "item.rows" = 2, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 8", "item.icon" = 45, "item.amount" = 1, "item.size" = 2, "item.column" = 7, "item.row" = 0, "item.columns" = 1, "item.rows" = 3, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 9", "item.icon" = 46, "item.amount" = 1, "item.size" = 2, "item.column" = 8, "item.row" = 0, "item.columns" = 1, "item.rows" = 3, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 10", "item.icon" = 48, "item.amount" = 1, "item.size" = 1, "item.column" = 9, "item.row" = 0, "item.columns" = 1, "item.rows" = 2, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 11", "item.icon" = 50, "item.amount" = 1, "item.size" = 1, "item.column" = 10, "item.row" = 0, "item.columns" = 1, "item.rows" = 2, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 12", "item.icon" = 51, "item.amount" = 1, "item.size" = 2, "item.column" = 11, "item.row" = 0, "item.columns" = 1, "item.rows" = 3, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 13", "item.icon" = 213, "item.amount" = 1, "item.size" = 2, "item.column" = 12, "item.row" = 0, "item.columns" = 1, "item.rows" = 3, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 14", "item.icon" = 214, "item.amount" = 1, "item.size" = 2, "item.column" = 13, "item.row" = 0, "item.columns" = 1, "item.rows" = 3, "item.weight" = 1, "item.visible" = true }]
 "chat.input" = "Greetings from the GUI reference!"
-"chat.mode" = 1
+"chat.mode" = 0

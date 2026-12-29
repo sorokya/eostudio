@@ -17,7 +17,7 @@ id = "name-label-text"
 name = "Name Label Text"
 kind = "label"
 parent = "name-labels"
-rect = [0, 0, 400, 14]
+rect = [1, 0, 400, 20]
 shift = [{ value = "item.x", x = 1 }, { value = "item.y", y = 1 }]
 color = { value = "item.color" }
 text = "{item.text}"

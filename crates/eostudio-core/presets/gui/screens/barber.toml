@@ -10,7 +10,9 @@ id = "background"
 name = "Barber window"
 kind = "image"
 rect = [0, 0, 425, 193]
+hit = [0, 0, 425, 270]
 drag = "window"
+accept = ["overlapping-click-areas"]
 sprite = "barber.background"
 
 [[element]]
@@ -246,6 +248,7 @@ kind = "button"
 rect = [215, 151, 90, 28]
 hit = [215, 151, 90, 28]
 action = "barber.accept"
+accept = ["overlapping-click-areas"]
 sprite = "game.button-4"
 
 [[element]]

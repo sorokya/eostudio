@@ -7,12 +7,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
-use eostudio_core::gui::builtin;
 use eostudio_core::gui::checks::check;
 use eostudio_core::gui::eval::{DrawItem, DrawKind, DrawText, GuiState, evaluate};
 use eostudio_core::gui::model::*;
 use eostudio_core::gui::parse::GuiError;
 use eostudio_core::gui::project::{GUI_DIR, GuiProject, TOP_FILES};
+use eostudio_core::gui::run::builtin_effect_files_for_preset;
+use eostudio_core::gui::{builtin_for_preset, builtin_result_for, check_effects};
 use eostudio_egf::bitmap::{Rgba8Image, decode_dib};
 use eostudio_egf::png::{decode_png, encode_png};
 use eostudio_egf::read_egf;
@@ -62,7 +63,7 @@ fn read_or_skip(path: &Path) -> Result<Option<String>> {
     }
 }
 
-fn load_gui_folder(path: &Path) -> Result<GuiData> {
+fn load_gui_folder(path: &Path, preset: &str) -> Result<GuiData> {
     if !path.is_dir() {
         bail!("{} is not a directory", path.display());
     }
@@ -111,15 +112,15 @@ fn load_gui_folder(path: &Path) -> Result<GuiData> {
     if broken > 0 {
         bail!("{broken} GUI file(s) could not be parsed");
     }
-    Ok(project.merged(builtin()))
+    Ok(project.merged(builtin_for_preset(preset)))
 }
 
 fn print_gui_parse_error(file: &str, error: &GuiError) {
     println!("parse error {file}: {} ({})", error.message, error.context);
 }
 
-fn load_builtin_data() -> Result<GuiData> {
-    match eostudio_core::gui::builtin_result() {
+fn load_builtin_data(preset: &str) -> Result<GuiData> {
+    match builtin_result_for(preset) {
         Ok(data) => Ok(data.clone()),
         Err(error) => {
             print_gui_parse_error("built-in", &error);
@@ -128,7 +129,7 @@ fn load_builtin_data() -> Result<GuiData> {
     }
 }
 
-fn default_gfx_dir() -> Option<PathBuf> {
+fn default_gfx_dir(preset: &str) -> Option<PathBuf> {
     let testdata = std::env::var_os("EOSTUDIO_TESTDATA")
         .map(PathBuf::from)
         .filter(|path| path.exists())
@@ -137,11 +138,17 @@ fn default_gfx_dir() -> Option<PathBuf> {
             path.exists().then_some(path)
         })?;
     let modern = testdata.join("client-0.3.29k/gfx");
+    let old = testdata.join("client/gfx");
+    if preset == "0.0.28" {
+        if old.is_dir() {
+            return Some(old);
+        }
+        return modern.is_dir().then_some(modern);
+    }
     if modern.is_dir() {
         return Some(modern);
     }
-    let gfx = testdata.join("client/gfx");
-    gfx.is_dir().then_some(gfx)
+    old.is_dir().then_some(old)
 }
 
 fn gfx_dir_from_client_arg(path: &Path) -> PathBuf {
@@ -204,11 +211,15 @@ pub fn gui_check(args: &[String]) -> Result<()> {
     let mut client_dir: Option<PathBuf> = None;
     let mut strict = false;
     let mut no_bitmaps = false;
+    let mut preset = "0.3.x".to_owned();
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         match arg.as_str() {
             "--strict" => strict = true,
             "--no-bitmaps" => no_bitmaps = true,
+            "--preset" => {
+                preset = iter.next().context("--preset needs a value")?.clone();
+            }
             "--client" => {
                 let value = iter.next().context("--client needs a directory")?;
                 client_dir = Some(PathBuf::from(value));
@@ -223,8 +234,8 @@ pub fn gui_check(args: &[String]) -> Result<()> {
         }
     }
     let data = match &folder {
-        Some(path) => load_gui_folder(path)?,
-        None => load_builtin_data()?,
+        Some(path) => load_gui_folder(path, &preset)?,
+        None => load_builtin_data(&preset)?,
     };
     let gfx_dir = if no_bitmaps {
         None
@@ -232,7 +243,7 @@ pub fn gui_check(args: &[String]) -> Result<()> {
         client_dir
             .as_deref()
             .map(gfx_dir_from_client_arg)
-            .or_else(default_gfx_dir)
+            .or_else(|| default_gfx_dir(&preset))
     };
     let sizes = gfx_dir.map(BitmapSizes::new);
     let bitmap_closure = |file: u32, resource: u32| -> Option<(u32, u32)> {
@@ -244,6 +255,11 @@ pub fn gui_check(args: &[String]) -> Result<()> {
         None
     };
     let mut findings = check(&data, bitmap_check);
+    if folder.is_none()
+        && let Ok(effects) = builtin_effect_files_for_preset(&preset)
+    {
+        findings.extend(check_effects(&data, &effects));
+    }
     if client_dir.is_none() {
         let cutouts = findings
             .iter()
@@ -780,8 +796,11 @@ fn model_ops(screen: &str, items: &[DrawItem], fonts: &GuiFonts) -> ModelEvaluat
             DrawKind::Text(text) => {
                 let left = left_position(text, fonts);
                 let (width, _) = fonts.measure(&text.text, &text.face, text.size);
-                bounds.include(left, text.y, width.max(1), text.height.max(1));
-                if baked || text.text.is_empty() {
+                if text.y < 480 {
+                    let height = text.height.max(1).min(480 - text.y);
+                    bounds.include(left, text.y, width.max(1), height);
+                }
+                if baked || text.text.is_empty() || text.y >= 480 {
                     continue;
                 }
                 let align = match text.align {
@@ -1212,17 +1231,38 @@ fn parse_ref_op(
                 false,
             ))
         }
-        "shape" => Some((
-            Op::Fill {
-                x: 0,
-                y: 0,
-                w: 0,
-                h: 0,
-                color: [0, 0, 0],
-                alpha: 0,
-            },
-            true,
-        )),
+        "shape" => {
+            if record.get("shape").and_then(Value::as_str) == Some("rect")
+                && let Some((x, y, w, h)) = record_bounds(record)
+                && let Some(color) = record
+                    .get("pen")
+                    .and_then(Value::as_str)
+                    .and_then(parse_hex_color)
+            {
+                return Some((
+                    Op::Fill {
+                        x,
+                        y,
+                        w,
+                        h,
+                        color,
+                        alpha: 255,
+                    },
+                    false,
+                ));
+            }
+            Some((
+                Op::Fill {
+                    x: 0,
+                    y: 0,
+                    w: 0,
+                    h: 0,
+                    color: [0, 0, 0],
+                    alpha: 0,
+                },
+                true,
+            ))
+        }
         _ => None,
     }
 }
@@ -1308,10 +1348,15 @@ fn ref_ops_for(
             continue;
         };
         let kind = record.get("kind").and_then(Value::as_str);
-        let contained = x >= bounds.min_x
+        let contained = (x >= bounds.min_x
             && y >= bounds.min_y
             && x + w <= bounds.max_x
-            && y + h <= bounds.max_y;
+            && y + h <= bounds.max_y)
+            || (kind == Some("text")
+                && x >= bounds.min_x
+                && y >= bounds.min_y
+                && x < bounds.max_x
+                && y < bounds.max_y);
         if !contained {
             dynamic += 1;
             continue;
@@ -1852,10 +1897,14 @@ pub fn gui_compare(args: &[String]) -> Result<()> {
     let mut out_dir: Option<PathBuf> = None;
     let mut screen_filter: Option<String> = None;
     let mut gfx_dir: Option<PathBuf> = None;
+    let mut preset = "0.3.x".to_owned();
     let mut strict = false;
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         match arg.as_str() {
+            "--preset" => {
+                preset = iter.next().context("--preset needs a value")?.clone();
+            }
             "--screen" => {
                 let value = iter.next().context("--screen needs a screen key")?;
                 screen_filter = Some(value.clone());
@@ -1882,9 +1931,9 @@ pub fn gui_compare(args: &[String]) -> Result<()> {
     let out_dir = out_dir.unwrap_or_else(|| PathBuf::from("target/gui-compare"));
     fs::create_dir_all(&out_dir).with_context(|| format!("creating {}", out_dir.display()))?;
     let gfx_dir = gfx_dir
-        .or_else(default_gfx_dir)
+        .or_else(|| default_gfx_dir(&preset))
         .context("could not find the client gfx folder (pass --gfx or set EOSTUDIO_TESTDATA)")?;
-    let data = load_builtin_data()?;
+    let data = load_builtin_data(&preset)?;
     let texts = load_edf_texts(&gfx_dir, &data);
     let fonts = GuiFonts::new(SANS_FONT, ARIAL_FONT).map_err(anyhow::Error::msg)?;
     let bitmap_source = RefBitmapSource::new(gfx_dir);
@@ -1913,10 +1962,15 @@ pub fn gui_compare(args: &[String]) -> Result<()> {
             missing_preview.push(format!("{screen_key}/{}: screen missing", entry.state));
             continue;
         };
+        let preview_name = if entry.screen == "main screen" && entry.state == "minimap" {
+            "minimap-full"
+        } else {
+            entry.state.as_str()
+        };
         let Some(preview) = screen
             .previews
             .iter()
-            .find(|preview| preview.name == entry.state)
+            .find(|preview| preview.name == preview_name)
         else {
             missing_preview.push(format!("{screen_key}/{}: preview missing", entry.state));
             continue;

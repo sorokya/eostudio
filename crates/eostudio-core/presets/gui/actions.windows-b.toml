@@ -132,7 +132,7 @@ description = "Plays the select sound and opens the two-row form asking for a me
 [[action]]
 key = "guild.remove-member-link"
 name = "Remove a guild member"
-description = "Plays the select sound and opens the input box asking which member to remove (alphanumeric, 14 characters)."
+description = "Plays the select sound and opens the input box asking which member to remove (letters, 14 characters)."
 
 [[action]]
 key = "guild.request-description"
@@ -262,12 +262,12 @@ description = "Hides the law window, clears the npc session and frees the shop g
 [[action]]
 key = "law.divorce-link"
 name = "Ask for divorce"
-description = "Plays the select sound and opens the input box asking for the partner's name (alphanumeric, 14 characters)."
+description = "Plays the select sound and opens the input box asking for the partner's name (letters, 14 characters)."
 
 [[action]]
 key = "law.marriage-link"
 name = "Ask for marriage"
-description = "Plays the select sound and opens the input box asking for the partner's name (alphanumeric, 14 characters)."
+description = "Plays the select sound and opens the input box asking for the partner's name (letters, 14 characters)."
 
 [[action]]
 key = "law.scroll-down"

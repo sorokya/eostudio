@@ -160,7 +160,6 @@ rect = [18, 50, 234, 185]
 when = [{ value = "learn.page", is = "list" }]
 action = "learn.pick-skill"
 hint = "learn.row-hover"
-tooltip = { screen = "tooltip" }
 source = "learn.skill_list"
 rows = 5
 columns = 1
@@ -184,7 +183,9 @@ name = "Skill icon"
 kind = "picture"
 parent = "skills"
 rect = [4, 0, 34, 32]
-accept = ["outside-parent"]
+action = "learn.pick-skill"
+tooltip = { screen = "tooltip" }
+accept = ["outside-parent", "overlapping-click-areas"]
 align = "center"
 value = "item.icon"
 
@@ -283,6 +284,7 @@ rect = [18, 44, 234, 19]
 hit = [18, 44, 234, 19]
 when = [{ value = "learn.page", is = "reset" }]
 action = "learn.confirm-reset"
+sound = "select"
 
 [[element]]
 id = "scrollbar"

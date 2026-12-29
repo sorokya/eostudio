@@ -70,7 +70,6 @@ id = "partner-items"
 name = "Partner's offer"
 kind = "list"
 rect = [18, 50, 234, 185]
-tooltip = { screen = "tooltip" }
 source = "trade.partner_items"
 rows = 5
 columns = 1
@@ -94,6 +93,15 @@ rect = [-1, 0, 64, 32]
 accept = ["outside-parent"]
 align = "center"
 value = "item.icon"
+
+[[element]]
+id = "partner-icon-tooltip"
+name = "Partner item icon tooltip"
+kind = "area"
+parent = "partner-items"
+rect = [-8, 0, 64, 37]
+tooltip = { screen = "tooltip" }
+accept = ["outside-parent"]
 
 [[element]]
 id = "partner-item-name"
@@ -135,7 +143,6 @@ kind = "list"
 rect = [284, 50, 230, 185]
 hit = [281, 44, 234, 199]
 right_action = "trade.remove-item"
-tooltip = { screen = "tooltip" }
 source = "trade.own_items"
 rows = 5
 columns = 1

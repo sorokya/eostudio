@@ -30,9 +30,9 @@ description = "Lower-case name of the gold item."
 
 [[value]]
 key = "barber.hair_color"
-name = "Preview hair colour"
+name = "Preview hair color"
 type = "number"
-description = "Colour index from zero to nine; clicking the colour row steps to the next and wraps from nine to zero (game/Ctrl_barber.cpp:95-103)."
+description = "Color index from zero to nine; clicking the color row steps to the next and wraps from nine to zero (game/Ctrl_barber.cpp:95-103)."
 
 [[value]]
 key = "barber.hair_style"
@@ -44,7 +44,7 @@ description = "Style index from zero to twenty; clicking the style row steps to 
 key = "barber.preview"
 name = "Preview figure"
 type = "figure"
-description = "The player figure shown with the preview hair style, colour and facing."
+description = "The player figure shown with the preview hair style, color and facing."
 
 [[value]]
 key = "barber.preview_direction"
@@ -459,7 +459,7 @@ sample = 0
 key = "paperdoll.armor_size"
 name = "Armor item size"
 type = "number"
-description = "Raw item size 0 to 7 used to centre the armor slot picture."
+description = "Raw item size 0 to 7 used to center the armor slot picture."
 
 [[value]]
 key = "paperdoll.belt_graphic"
@@ -530,7 +530,7 @@ sample = 0
 key = "paperdoll.head_size"
 name = "Head item size"
 type = "number"
-description = "Raw item size 0 to 7 used to centre the head slot picture."
+description = "Raw item size 0 to 7 used to center the head slot picture."
 
 [[value]]
 key = "paperdoll.home_name"
@@ -597,7 +597,7 @@ sample = 0
 key = "paperdoll.shield_size"
 name = "Shield item size"
 type = "number"
-description = "Raw item size 0 to 7 used to centre the shield slot picture."
+description = "Raw item size 0 to 7 used to center the shield slot picture."
 
 [[value]]
 key = "paperdoll.title"
@@ -627,7 +627,7 @@ sample = 0
 key = "paperdoll.weapon_size"
 name = "Weapon item size"
 type = "number"
-description = "Raw item size 0 to 7 used to centre the weapon slot picture."
+description = "Raw item size 0 to 7 used to center the weapon slot picture."
 
 [[value]]
 key = "shop.buy_count"
@@ -759,3 +759,37 @@ key = "window.dragging"
 name = "Window is being dragged"
 type = "flag"
 
+[[value]]
+key = "learn.thumb_offset"
+name = "Skill List Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the skill master scroll bar; the client keeps it apart from the first row."
+sample = 0
+
+[[value]]
+key = "locker.thumb_offset"
+name = "Locker Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the locker scroll bar; the client keeps it apart from the first row."
+sample = 0
+
+[[value]]
+key = "shop.thumb_offset"
+name = "Shop Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the shop scroll bar; the client keeps it apart from the first row."
+sample = 0
+
+[[value]]
+key = "trade.own_thumb_offset"
+name = "Trade Own Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the own offer scroll bar."
+sample = 0
+
+[[value]]
+key = "trade.partner_thumb_offset"
+name = "Trade Partner Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the partner offer scroll bar."
+sample = 0

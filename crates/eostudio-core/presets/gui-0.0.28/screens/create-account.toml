@@ -180,3 +180,71 @@ hit = [480, 416, 119, 40]
 action = "menu.account-cancel"
 sound = "button-click"
 sprite = "menu.wide-button-1"
+
+[[preview]]
+name = "empty"
+open = ["create-account", "menu-text-window"]
+[preview.values]
+"menu-text-window.scroll" = 0
+"menu.account_form.account_name" = ""
+"menu.account_form.confirm_password" = ""
+"menu.account_form.detail_a" = ""
+"menu.account_form.detail_b" = ""
+"menu.account_form.email" = ""
+"menu.account_form.password" = ""
+"menu.text_lines" = [{ "item.text" = "Please enter your account details below." }, { "item.text" = "" }, { "item.text" = "Choose an account name and a password with letters, " }, { "item.text" = "numbers and a sign." }, { "item.text" = "" }, { "item.text" = "Your email address is only used to recover your account." }]
+
+[[preview]]
+name = "filled"
+open = ["create-account", "menu-text-window"]
+[preview.values]
+"menu-text-window.scroll" = 0
+"menu.account_form.account_name" = "newplayer"
+"menu.account_form.confirm_password" = "Secret123!"
+"menu.account_form.detail_a" = "Alex"
+"menu.account_form.detail_b" = "Morgan"
+"menu.account_form.email" = "alex@example.com"
+"menu.account_form.password" = "Secret123!"
+"menu.text_lines" = [{ "item.text" = "Please enter your account details below." }, { "item.text" = "" }, { "item.text" = "Choose an account name and a password with letters, " }, { "item.text" = "numbers and a sign." }, { "item.text" = "" }, { "item.text" = "Your email address is only used to recover your account." }]
+
+[[preview]]
+name = "create-hover"
+hover = "create"
+open = ["create-account", "menu-text-window"]
+[preview.values]
+"menu-text-window.scroll" = 0
+"menu.account_form.account_name" = "newplayer"
+"menu.account_form.confirm_password" = "Secret123!"
+"menu.account_form.detail_a" = "Alex"
+"menu.account_form.detail_b" = "Morgan"
+"menu.account_form.email" = "alex@example.com"
+"menu.account_form.password" = "Secret123!"
+"menu.text_lines" = [{ "item.text" = "Please enter your account details below." }, { "item.text" = "" }, { "item.text" = "Choose an account name and a password with letters, " }, { "item.text" = "numbers and a sign." }, { "item.text" = "" }, { "item.text" = "Your email address is only used to recover your account." }]
+
+[[preview]]
+name = "cancel-hover"
+hover = "cancel"
+open = ["create-account", "menu-text-window"]
+[preview.values]
+"menu-text-window.scroll" = 0
+"menu.account_form.account_name" = "newplayer"
+"menu.account_form.confirm_password" = "Secret123!"
+"menu.account_form.detail_a" = "Alex"
+"menu.account_form.detail_b" = "Morgan"
+"menu.account_form.email" = "alex@example.com"
+"menu.account_form.password" = "Secret123!"
+"menu.text_lines" = [{ "item.text" = "Please enter your account details below." }, { "item.text" = "" }, { "item.text" = "Choose an account name and a password with letters, " }, { "item.text" = "numbers and a sign." }, { "item.text" = "" }, { "item.text" = "Your email address is only used to recover your account." }]
+
+[[preview]]
+name = "close-hover"
+hover = "corner-close"
+open = ["create-account", "menu-text-window"]
+[preview.values]
+"menu-text-window.scroll" = 0
+"menu.account_form.account_name" = "newplayer"
+"menu.account_form.confirm_password" = "Secret123!"
+"menu.account_form.detail_a" = "Alex"
+"menu.account_form.detail_b" = "Morgan"
+"menu.account_form.email" = "alex@example.com"
+"menu.account_form.password" = "Secret123!"
+"menu.text_lines" = [{ "item.text" = "Please enter your account details below." }, { "item.text" = "" }, { "item.text" = "Choose an account name and a password with letters, " }, { "item.text" = "numbers and a sign." }, { "item.text" = "" }, { "item.text" = "Your email address is only used to recover your account." }]

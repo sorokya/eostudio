@@ -20,7 +20,7 @@ type = "list"
 description = "Wrapped lines of the current quests, sorted by the packed name, detail and numbers string; up to 12 shown at a time. The progress text is \"n/a\" when the server sent 0/0."
 sample = [
   { "item.name" = "A Test of Strength", "item.detail" = "Defeat 5 slimes", "item.progress" = "2 / 5", "item.step_icon" = 1, "item.hovered" = false },
-  { "item.name" = "The Missing Ring", "item.detail" = "Return to the jeweller", "item.progress" = "n/a", "item.step_icon" = 0, "item.hovered" = false },
+  { "item.name" = "The Missing Ring", "item.detail" = "Return to the jeweler", "item.progress" = "n/a", "item.step_icon" = 0, "item.hovered" = false },
 ]
 [[value.fields]]
 key = "item.name"
@@ -110,7 +110,7 @@ name = "Visible dialog lines"
 type = "list"
 description = "Up to six wrapped lines of the current page; reply links on the last page are underlined link lines with a trailing right value."
 sample = [
-  { "item.text" = "Welcome, traveller.", "item.link" = false, "item.right" = "", "item.hovered" = false },
+  { "item.text" = "Welcome, traveler.", "item.link" = false, "item.right" = "", "item.hovered" = false },
   { "item.text" = "Will you help us?", "item.link" = false, "item.right" = "", "item.hovered" = false },
   { "item.text" = "Accept the quest", "item.link" = true, "item.right" = "", "item.hovered" = false },
 ]
@@ -235,7 +235,7 @@ description = "The Guild Master string shown in the header."
 key = "guild.lines"
 name = "Guild text lines"
 type = "list"
-description = "Wrapped lines of a guild text page, up to 12 shown; link lines start with an asterisk and are underlined with dialog-link/dialog-link-over colours. The member list page also has a rank title column at x+120."
+description = "Wrapped lines of a guild text page, up to 12 shown; link lines start with an asterisk and are underlined with dialog-link/dialog-link-over colors. The member list page also has a rank title column at x+120."
 sample = [
   { "item.text" = "You are about to join a guild.", "item.link" = false, "item.rank_title" = "", "item.hovered" = false },
   { "item.text" = "Click here to join", "item.link" = true, "item.rank_title" = "", "item.hovered" = false },
@@ -280,7 +280,7 @@ description = "True when the server opened the window with the citizen flag; sig
 key = "inn.lines"
 name = "Inn text lines"
 type = "list"
-description = "Wrapped lines of the sign-up or unsubscribe page, up to 12 shown; link lines are underlined and coloured."
+description = "Wrapped lines of the sign-up or unsubscribe page, up to 12 shown; link lines are underlined and colored."
 sample = [
   { "item.text" = "Sign up", "item.link" = true, "item.hovered" = false },
   { "item.text" = "Click here to take the citizen test", "item.link" = true, "item.hovered" = false },
@@ -330,7 +330,7 @@ description = "Name of the law npc, drawn in the header."
 key = "law.lines"
 name = "Law text lines"
 type = "list"
-description = "Wrapped lines of the marriage or divorce page, up to 12 shown; link lines are underlined and coloured."
+description = "Wrapped lines of the marriage or divorce page, up to 12 shown; link lines are underlined and colored."
 sample = [
   { "item.text" = "Marriage", "item.link" = true, "item.hovered" = false },
   { "item.text" = "Click here to buy", "item.link" = true, "item.hovered" = false },
@@ -509,7 +509,7 @@ type = "flag"
 key = "social.ignored"
 name = "Ignore list"
 type = "list"
-description = "Ignored character names sorted alphabetically, up to 12 shown, drawn in the dialog colour (#c8c8c8), 7pt."
+description = "Ignored character names sorted alphabetically, up to 12 shown, drawn in the dialog color (#c8c8c8), 7pt."
 sample = [
   { "item.name" = "eve", "item.hovered" = false },
 ]
@@ -526,16 +526,86 @@ type = "flag"
 key = "guild.hovered_row"
 name = "Hovered guild row"
 type = "number"
-description = "Menu row 0..4 or text line 0..11 under the mouse, -1 when none; the highlight and link colour follow it."
+description = "Menu row 0..4 or text line 0..11 under the mouse, -1 when none; the highlight and link color follow it."
 
 [[value]]
 key = "inn.hovered_row"
 name = "Hovered inn row"
 type = "number"
-description = "Menu row 0..1 or text line 0..11 under the mouse, -1 when none; the highlight and link colour follow it."
+description = "Menu row 0..1 or text line 0..11 under the mouse, -1 when none; the highlight and link color follow it."
 
 [[value]]
 key = "law.hovered_row"
 name = "Hovered law row"
 type = "number"
-description = "Menu row 0..1 or text line 0..11 under the mouse, -1 when none; the highlight and link colour follow it."
+description = "Menu row 0..1 or text line 0..11 under the mouse, -1 when none; the highlight and link color follow it."
+
+[[value]]
+key = "book.thumb_offset"
+name = "Book Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the book scroll bar."
+sample = 0
+
+[[value]]
+key = "dialog.thumb_offset"
+name = "Dialog Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the dialog scroll bar."
+sample = 0
+
+[[value]]
+key = "guild.thumb_offset"
+name = "Guild Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the guild scroll bar."
+sample = 0
+
+[[value]]
+key = "inn.thumb_offset"
+name = "Inn Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the inn scroll bar."
+sample = 0
+
+[[value]]
+key = "law.thumb_offset"
+name = "Law Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the law scroll bar."
+sample = 0
+
+[[value]]
+key = "memo.thumb_offset"
+name = "Memo Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the memo scroll bar."
+sample = 0
+
+[[value]]
+key = "message-board.thumb_offset"
+name = "Message Board Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the message board scroll bar."
+sample = 0
+
+[[value]]
+key = "quest.thumb_offset"
+name = "Quest Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the quest scroll bar."
+sample = 0
+
+[[value]]
+key = "report.thumb_offset"
+name = "Report Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the report scroll bar."
+sample = 0
+
+[[value]]
+key = "social.thumb_offset"
+name = "Social Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the social scroll bar."
+sample = 0

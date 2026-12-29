@@ -30,6 +30,7 @@ id = "create-account"
 name = "Create Account"
 kind = "button"
 rect = [25, 280, 179, 39]
+accept = ["overlapping-click-areas"]
 hit = [30, 280, 181, 41]
 action = "menu.create-account"
 sound = "button-click"
@@ -50,6 +51,7 @@ id = "credits"
 name = "Credits"
 kind = "button"
 rect = [25, 360, 179, 39]
+accept = ["overlapping-click-areas"]
 hit = [30, 360, 181, 41]
 action = "menu.credits"
 sound = "button-click"
@@ -109,3 +111,29 @@ rect = [452, 388, 90, 28]
 hit = [452, 388, 91, 30]
 action = "menu.login-cancel"
 sprite = "menu.small-button-1"
+
+[[preview]]
+name = "plain-empty"
+[preview.values]
+"menu.login.account_name" = ""
+"menu.login.password" = ""
+
+[[preview]]
+name = "plain-filled"
+[preview.values]
+"menu.login.account_name" = "newplayer"
+"menu.login.password" = "Secret123!"
+
+[[preview]]
+name = "plain-confirm-hover"
+hover = "log-in"
+[preview.values]
+"menu.login.account_name" = "newplayer"
+"menu.login.password" = "Secret123!"
+
+[[preview]]
+name = "plain-login-hover"
+hover = "cancel"
+[preview.values]
+"menu.login.account_name" = "newplayer"
+"menu.login.password" = "Secret123!"

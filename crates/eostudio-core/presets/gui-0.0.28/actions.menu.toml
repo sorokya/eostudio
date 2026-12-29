@@ -11,7 +11,7 @@ description = "When create account is enabled and all six boxes are non-empty: c
 [[action]]
 key = "menu.account-next"
 name = "Continue to Password"
-description = "Reads the account name box, stores the capitalised name, picks a random keypad column and row 1..4, clears the password and edits, loads the password keypad screen and moves to it; restores the saved retry password when retry_ticks > 0 and the saved account name matches (case-insensitive). Triggered by any click on the account-name grid screen when the box is not empty (no coordinate test) and by Enter in the account name box."
+description = "Reads the account name box, stores the capitalized name, picks a random keypad column and row 1..4, clears the password and edits, loads the password keypad screen and moves to it; restores the saved retry password when retry_ticks > 0 and the saved account name matches (case-insensitive). Triggered by any click on the account-name grid screen when the box is not empty (no coordinate test) and by Enter in the account name box."
 
 [[action]]
 key = "menu.at-sign"
@@ -51,12 +51,12 @@ description = "Closes the form, removes the preview player, clears the edits and
 [[action]]
 key = "menu.create-character-ok"
 name = "Create Character"
-description = "When character creation is enabled: plays a click. With a non-empty name shorter than 4 characters opens the Wrong Name message box and clears/focuses the box; otherwise disables create and sends the character create packet with the name, gender, hair style, hair colour and skin. Empty name does nothing; 0.0.28 has no skin lock check."
+description = "When character creation is enabled: plays a click. With a non-empty name shorter than 4 characters opens the Wrong Name message box and clears/focuses the box; otherwise disables create and sends the character create packet with the name, gender, hair style, hair color and skin. Empty name does nothing; 0.0.28 has no skin lock check."
 
 [[action]]
 key = "menu.credits"
 name = "Credits"
-description = "Clears the edit boxes and opens the credits screen, reloads the plain backdrop (erasing artwork), starts the scrolling credits if not already running, and plays a click. 0.0.28 reads the credits from data/dat001.edf (verified against dat002.edf) and does not sample a credit name colour."
+description = "Clears the edit boxes and opens the credits screen, reloads the plain backdrop (erasing artwork), starts the scrolling credits if not already running, and plays a click. 0.0.28 reads the credits from data/dat001.edf (verified against dat002.edf) and does not sample a credit name color."
 
 [[action]]
 key = "menu.delete-character-1"
@@ -121,7 +121,7 @@ description = "Clears the edits, plays a click, starts the character select cool
 [[action]]
 key = "menu.open-change-password"
 name = "Change Password"
-description = "Loads the 360x240 change password panel, enables the form, clears the edits, plays a click, adds four 132x20 boxes at form x200, y60/89/119/149 (hidden border/background, popup-edits colour, max lengths 16/12/12/12, AlphanumericSpaces filter, password mode on New and Confirm only), focuses Account Name and opens the Change Password form."
+description = "Loads the 360x240 change password panel, enables the form, clears the edits, plays a click, adds four 132x20 boxes at form x200, y60/89/119/149 (hidden border/background, popup-edits color, max lengths 16/12/12/12, AlphanumericSpaces filter, password mode on New and Confirm only), focuses Account Name and opens the Change Password form."
 
 [[action]]
 key = "menu.password-delete"
@@ -170,8 +170,8 @@ description = "Moves the letter-pad cursor up one row when it is not on row 0, s
 
 [[action]]
 key = "menu.pick-hair-color"
-name = "Pick Hair Colour"
-description = "Clicking the hair colour row advances the preview hair colour 0 to 9 (9 wraps to 0), reloads the preview graphics and plays the select sound."
+name = "Pick Hair Color"
+description = "Clicking the hair color row advances the preview hair color 0 to 9 (9 wraps to 0), reloads the preview graphics and plays the select sound."
 
 [[action]]
 key = "menu.pick-hair-style"

@@ -383,6 +383,22 @@ static FILES: &[BuiltinFile] = &[
         path: "values.windows-b.toml",
         text: include_str!("../../presets/gui/values.windows-b.toml"),
     },
+    BuiltinFile {
+        path: "effects.menu.toml",
+        text: include_str!("../../presets/gui/effects.menu.toml"),
+    },
+    BuiltinFile {
+        path: "effects.panels.toml",
+        text: include_str!("../../presets/gui/effects.panels.toml"),
+    },
+    BuiltinFile {
+        path: "effects.windows-a.toml",
+        text: include_str!("../../presets/gui/effects.windows-a.toml"),
+    },
+    BuiltinFile {
+        path: "effects.windows-b.toml",
+        text: include_str!("../../presets/gui/effects.windows-b.toml"),
+    },
 ];
 
 static BUILTIN: OnceLock<Result<GuiData, GuiError>> = OnceLock::new();
@@ -516,14 +532,27 @@ fn parse_builtin_0028() -> Result<GuiData, GuiError> {
     for file in OVERLAY_FILES {
         files.insert(file.path, file.text);
     }
+    let list: Vec<(&'static str, &'static str)> = files.into_iter().collect();
+    let mut data = parse_files(&list)?;
     if let Some(text) = REMOVED_TEXT {
-        for path in parse_removed("gui-0.0.28/removed.toml", text)? {
-            let path = path.strip_prefix("gui/").unwrap_or(&path);
-            files.remove(path);
+        let removed = parse_removed("gui-0.0.28/removed.toml", text)?;
+        for key in removed.screens {
+            data.screens.remove(&key);
+        }
+        for key in removed.sprites {
+            data.sprites.remove(&key);
+        }
+        for key in removed.values {
+            data.values.remove(&key);
+        }
+        for key in removed.actions {
+            data.actions.remove(&key);
+        }
+        for key in removed.messages {
+            data.messages.messages.remove(&key);
         }
     }
-    let list: Vec<(&'static str, &'static str)> = files.into_iter().collect();
-    parse_files(&list)
+    Ok(data)
 }
 
 /// Every embedded built-in source file of a preset (path relative to `gui/`, text).
@@ -534,20 +563,27 @@ pub fn builtin_sources_for_preset(preset: &str) -> Vec<(&'static str, &'static s
         for file in OVERLAY_FILES {
             files.insert(file.path, file.text);
         }
-        if let Some(text) = REMOVED_TEXT
-            && let Ok(removed) = parse_removed("gui-0.0.28/removed.toml", text)
-        {
-            for path in removed {
-                let path = path.strip_prefix("gui/").unwrap_or(&path).to_owned();
-                if let Some(key) = files.keys().copied().find(|key| *key == path) {
-                    files.remove(key);
-                }
-            }
-        }
         files.into_iter().collect()
     } else {
         FILES.iter().map(|file| (file.path, file.text)).collect()
     }
+}
+
+/// The embedded `effects.*.toml` sources of the built-in 0.3.29K set.
+pub fn builtin_effect_sources() -> Vec<(&'static str, &'static str)> {
+    FILES
+        .iter()
+        .filter(|file| file.path.starts_with("effects") && file.path.ends_with(".toml"))
+        .map(|file| (file.path, file.text))
+        .collect()
+}
+
+/// The embedded `effects.*.toml` sources of a preset (base plus preset additions).
+pub fn builtin_effect_sources_for_preset(preset: &str) -> Vec<(&'static str, &'static str)> {
+    builtin_sources_for_preset(preset)
+        .into_iter()
+        .filter(|(path, _)| path.starts_with("effects") && path.ends_with(".toml"))
+        .collect()
 }
 
 /// The built-in client GUI data for a preset, parsed once and shared.

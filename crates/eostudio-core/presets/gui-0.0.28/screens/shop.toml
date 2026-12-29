@@ -12,6 +12,7 @@ id = "background"
 name = "Shop window"
 kind = "image"
 rect = [0, 0, 284, 290]
+accept = ["overlapping-click-areas"]
 hit = [0, 0, 285, 291]
 drag = "window"
 sprite = "shop.background"
@@ -207,6 +208,7 @@ name = "Hovered item row"
 kind = "image"
 parent = "items"
 rect = [-2, -1, 232, 36]
+accept = ["outside-parent"]
 when = [{ value = "item.hovered", is = true }]
 sprite = "control.tall-row-highlight"
 alpha = 12
@@ -224,7 +226,8 @@ id = "item-picture"
 name = "Item picture"
 kind = "picture"
 parent = "items"
-rect = [-10, -8, 64, 32]
+rect = [-1, 0, 64, 32]
+accept = ["outside-parent"]
 align = "center"
 value = "item.icon"
 
@@ -290,6 +293,7 @@ kind = "scrollbar"
 parent = "background"
 rect = [252, 44, 16, 200]
 target = "items"
+offset = "shop.thumb_offset"
 up = { rect = [252, 44, 16, 15], hit = [252, 44, 16, 16], sprite = "shop.scroll-up", action = "shop.scroll-up" }
 down = { rect = [252, 228, 16, 15], hit = [252, 228, 16, 16], sprite = "shop.scroll-down", action = "shop.scroll-down" }
 thumb = { rect = [252, 60, 16, 15], hit = [252, 58, 16, 16], sprite = "shop.scroll-thumb" }
@@ -327,8 +331,197 @@ name = "Back"
 kind = "button"
 parent = "background"
 rect = [48, 252, 90, 28]
+accept = ["overlapping-click-areas"]
 hit = [48, 253, 91, 27]
 when = [{ value = "shop.page", not = "menu" }]
 action = "shop.back"
 sound = "dialog-button-click"
 sprite = "game.button-5"
+
+[[preview]]
+name = "menu"
+hover = "menu-row-0"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+"shop.buy_count" = 12
+"shop.craft_count" = 1
+"shop.has_craft_items" = true
+"shop.items" = []
+"shop.npc_name" = "Merchant"
+"shop.page" = "menu"
+"shop.sell_count" = 0
+"shop.thumb_offset" = 0
+
+[[preview]]
+name = "buy"
+hover = "items#1"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+"shop.buy_count" = 12
+"shop.craft_count" = 1
+"shop.has_craft_items" = true
+"shop.items" = [{ "item.gender" = false, "item.hovered" = false, "item.icon" = 35, "item.max_amount" = 1, "item.name" = "Sample Item 1", "item.price" = 10, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 29, "item.max_amount" = 1, "item.name" = "Sample Item 2", "item.price" = 15, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 184, "item.max_amount" = 1, "item.name" = "Sample Item 3", "item.price" = 20, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 36, "item.max_amount" = 1, "item.name" = "Sample Item 4", "item.price" = 25, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 37, "item.max_amount" = 1, "item.name" = "Sample Item 5", "item.price" = 30, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 6", "item.price" = 35, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 7", "item.price" = 40, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 8", "item.price" = 45, "item.type" = 1 }]
+"shop.npc_name" = "Merchant"
+"shop.page" = "buy"
+"shop.sell_count" = 0
+"shop.thumb_offset" = 0
+
+[[preview]]
+name = "sell"
+hover = "items#0"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+"shop.buy_count" = 12
+"shop.craft_count" = 1
+"shop.has_craft_items" = true
+"shop.items" = [{ "item.gender" = false, "item.hovered" = false, "item.icon" = 184, "item.max_amount" = 1, "item.name" = "Sample Item 1", "item.price" = 10, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 36, "item.max_amount" = 1, "item.name" = "Sample Item 2", "item.price" = 15, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 37, "item.max_amount" = 1, "item.name" = "Sample Item 3", "item.price" = 20, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 38, "item.max_amount" = 1, "item.name" = "Sample Item 4", "item.price" = 25, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 39, "item.max_amount" = 1, "item.name" = "Sample Item 5", "item.price" = 30, "item.type" = 1 }]
+"shop.npc_name" = "Merchant"
+"shop.page" = "sell"
+"shop.sell_count" = 0
+"shop.thumb_offset" = 0
+
+[[preview]]
+name = "craft"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+"shop.buy_count" = 12
+"shop.craft_count" = 1
+"shop.has_craft_items" = true
+"shop.items" = [{ "item.gender" = false, "item.hovered" = false, "item.icon" = 35, "item.max_amount" = 0, "item.name" = "Sample Result", "item.price" = 3, "item.type" = 1 }]
+"shop.npc_name" = "Merchant"
+"shop.page" = "craft"
+"shop.sell_count" = 0
+"shop.thumb_offset" = 0
+
+[[preview]]
+name = "buy-scrolled-middle"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+"shop.buy_count" = 12
+"shop.craft_count" = 1
+"shop.has_craft_items" = true
+"shop.items" = [{ "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 1", "item.price" = 100, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 2", "item.price" = 101, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 3", "item.price" = 102, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 4", "item.price" = 103, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 37, "item.max_amount" = 1, "item.name" = "Sample Item 5", "item.price" = 104, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 38, "item.max_amount" = 1, "item.name" = "Sample Item 6", "item.price" = 105, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 39, "item.max_amount" = 1, "item.name" = "Sample Item 7", "item.price" = 106, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 40, "item.max_amount" = 1, "item.name" = "Sample Item 8", "item.price" = 107, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 41, "item.max_amount" = 1, "item.name" = "Sample Item 9", "item.price" = 108, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 10", "item.price" = 109, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 11", "item.price" = 110, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 12", "item.price" = 111, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 13", "item.price" = 112, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 14", "item.price" = 113, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 15", "item.price" = 114, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 16", "item.price" = 115, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 17", "item.price" = 116, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 18", "item.price" = 117, "item.type" = 1 }]
+"shop.npc_name" = "Merchant"
+"shop.page" = "buy"
+"shop.scroll" = 4
+"shop.sell_count" = 0
+"shop.thumb_offset" = 30
+
+[[preview]]
+name = "back-hover"
+hover = ["back", "close"]
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+"shop.buy_count" = 12
+"shop.craft_count" = 1
+"shop.has_craft_items" = true
+"shop.items" = [{ "item.gender" = false, "item.hovered" = false, "item.icon" = 35, "item.max_amount" = 1, "item.name" = "Sample Item 1", "item.price" = 10, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 29, "item.max_amount" = 1, "item.name" = "Sample Item 2", "item.price" = 15, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 184, "item.max_amount" = 1, "item.name" = "Sample Item 3", "item.price" = 20, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 36, "item.max_amount" = 1, "item.name" = "Sample Item 4", "item.price" = 25, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 37, "item.max_amount" = 1, "item.name" = "Sample Item 5", "item.price" = 30, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 6", "item.price" = 35, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 7", "item.price" = 40, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 8", "item.price" = 45, "item.type" = 1 }]
+"shop.npc_name" = "Merchant"
+"shop.page" = "buy"
+"shop.sell_count" = 0
+"shop.thumb_offset" = 0
+
+[[preview]]
+name = "menu-close-hover"
+hover = "close-menu"
+open = ["main", "hud", "actor-overlays", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+"shop.buy_count" = 12
+"shop.craft_count" = 1
+"shop.has_craft_items" = true
+"shop.items" = []
+"shop.npc_name" = "Merchant"
+"shop.page" = "menu"
+"shop.sell_count" = 0
+"shop.thumb_offset" = 0
+
+[[preview]]
+name = "close-only-hover"
+hover = "close"
+open = ["main", "hud", "actor-overlays", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+"shop.buy_count" = 12
+"shop.craft_count" = 1
+"shop.has_craft_items" = true
+"shop.items" = [{ "item.gender" = false, "item.hovered" = false, "item.icon" = 35, "item.max_amount" = 1, "item.name" = "Sample Item 1", "item.price" = 10, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 29, "item.max_amount" = 1, "item.name" = "Sample Item 2", "item.price" = 15, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 184, "item.max_amount" = 1, "item.name" = "Sample Item 3", "item.price" = 20, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 36, "item.max_amount" = 1, "item.name" = "Sample Item 4", "item.price" = 25, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 37, "item.max_amount" = 1, "item.name" = "Sample Item 5", "item.price" = 30, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 6", "item.price" = 35, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 7", "item.price" = 40, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 8", "item.price" = 45, "item.type" = 1 }]
+"shop.npc_name" = "Merchant"
+"shop.page" = "buy"
+"shop.sell_count" = 0
+"shop.thumb_offset" = 0
+
+[[preview]]
+name = "back-only-hover"
+hover = "back"
+open = ["main", "hud", "actor-overlays", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+"shop.buy_count" = 12
+"shop.craft_count" = 1
+"shop.has_craft_items" = true
+"shop.items" = [{ "item.gender" = false, "item.hovered" = false, "item.icon" = 35, "item.max_amount" = 1, "item.name" = "Sample Item 1", "item.price" = 10, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 29, "item.max_amount" = 1, "item.name" = "Sample Item 2", "item.price" = 15, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 184, "item.max_amount" = 1, "item.name" = "Sample Item 3", "item.price" = 20, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 36, "item.max_amount" = 1, "item.name" = "Sample Item 4", "item.price" = 25, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 37, "item.max_amount" = 1, "item.name" = "Sample Item 5", "item.price" = 30, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 6", "item.price" = 35, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 7", "item.price" = 40, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 8", "item.price" = 45, "item.type" = 1 }]
+"shop.npc_name" = "Merchant"
+"shop.page" = "buy"
+"shop.sell_count" = 0
+"shop.thumb_offset" = 0
+
+[[preview]]
+name = "scroll-up-hover"
+hover = "scrollbar#up"
+open = ["main", "hud", "actor-overlays", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+"shop.buy_count" = 12
+"shop.craft_count" = 1
+"shop.has_craft_items" = true
+"shop.items" = [{ "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 1", "item.price" = 100, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 2", "item.price" = 101, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 3", "item.price" = 102, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 4", "item.price" = 103, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 37, "item.max_amount" = 1, "item.name" = "Sample Item 5", "item.price" = 104, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 38, "item.max_amount" = 1, "item.name" = "Sample Item 6", "item.price" = 105, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 39, "item.max_amount" = 1, "item.name" = "Sample Item 7", "item.price" = 106, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 40, "item.max_amount" = 1, "item.name" = "Sample Item 8", "item.price" = 107, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 41, "item.max_amount" = 1, "item.name" = "Sample Item 9", "item.price" = 108, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 10", "item.price" = 109, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 11", "item.price" = 110, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 12", "item.price" = 111, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 13", "item.price" = 112, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 14", "item.price" = 113, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 15", "item.price" = 114, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 16", "item.price" = 115, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 17", "item.price" = 116, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 18", "item.price" = 117, "item.type" = 1 }]
+"shop.npc_name" = "Merchant"
+"shop.page" = "buy"
+"shop.scroll" = 4
+"shop.sell_count" = 0
+"shop.thumb_offset" = 30
+
+[[preview]]
+name = "scroll-down-hover"
+hover = "scrollbar#down"
+open = ["main", "hud", "actor-overlays", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+"shop.buy_count" = 12
+"shop.craft_count" = 1
+"shop.has_craft_items" = true
+"shop.items" = [{ "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 1", "item.price" = 100, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 2", "item.price" = 101, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 3", "item.price" = 102, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 4", "item.price" = 103, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 37, "item.max_amount" = 1, "item.name" = "Sample Item 5", "item.price" = 104, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 38, "item.max_amount" = 1, "item.name" = "Sample Item 6", "item.price" = 105, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 39, "item.max_amount" = 1, "item.name" = "Sample Item 7", "item.price" = 106, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 40, "item.max_amount" = 1, "item.name" = "Sample Item 8", "item.price" = 107, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 41, "item.max_amount" = 1, "item.name" = "Sample Item 9", "item.price" = 108, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 10", "item.price" = 109, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 11", "item.price" = 110, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 12", "item.price" = 111, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 13", "item.price" = 112, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 14", "item.price" = 113, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 15", "item.price" = 114, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 16", "item.price" = 115, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 17", "item.price" = 116, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 18", "item.price" = 117, "item.type" = 1 }]
+"shop.npc_name" = "Merchant"
+"shop.page" = "buy"
+"shop.scroll" = 4
+"shop.sell_count" = 0
+"shop.thumb_offset" = 30

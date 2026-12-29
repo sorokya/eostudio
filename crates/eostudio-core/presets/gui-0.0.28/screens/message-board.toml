@@ -12,6 +12,7 @@ id = "background"
 name = "Message board window"
 kind = "image"
 rect = [0, 0, 484, 290]
+accept = ["overlapping-click-areas"]
 hit = [0, 0, 485, 291]
 sprite = "msgboard.frame-0"
 drag = "window"
@@ -96,6 +97,7 @@ name = "Open post row"
 kind = "area"
 parent = "posts"
 rect = [-16, 0, 283, 16]
+accept = ["outside-parent"]
 action = "message-board.read-post"
 right_action = "message-board.read-post"
 
@@ -158,6 +160,7 @@ id = "action-delete-post"
 name = "Delete this post"
 kind = "button"
 rect = [284, 252, 90, 28]
+accept = ["overlapping-click-areas"]
 hit = [284, 253, 91, 27]
 sprite = "game.button-3"
 action = "message-board.delete-post"
@@ -169,6 +172,7 @@ id = "action-submit-post"
 name = "Post this message"
 kind = "button"
 rect = [284, 252, 90, 28]
+accept = ["overlapping-click-areas"]
 hit = [284, 253, 91, 27]
 sprite = "game.button-4"
 action = "message-board.submit-post"
@@ -191,6 +195,7 @@ name = "Post list scroll bar"
 kind = "scrollbar"
 rect = [449, 44, 16, 200]
 target = "posts"
+position = { value = "message-board.thumb_offset" }
 travel = 152
 step = 1
 repeat = 4
@@ -205,6 +210,7 @@ name = "Post body scroll bar"
 kind = "scrollbar"
 rect = [449, 74, 16, 170]
 target = "body-edit"
+position = { value = "message-board.thumb_offset" }
 travel = 122
 step = 1
 repeat = 4
@@ -265,3 +271,175 @@ name = "Write a new post"
 "message-board.author_shown" = "Posting New Message"
 "message-board.subject" = ""
 "message-board.body" = ""
+
+[[preview]]
+name = "list"
+hover = "posts#1"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"message-board.is_admin" = false
+"message-board.page" = "list"
+"message-board.posts" = [{ "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 1" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 2" }, { "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 3" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 4" }]
+"message-board.scroll" = 0
+"message-board.thumb_offset" = 0
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+
+[[preview]]
+name = "read-post"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"message-board.author_shown" = "Aria"
+"message-board.body" = "This is the body of message 1."
+"message-board.is_admin" = false
+"message-board.page" = "read"
+"message-board.scroll" = 0
+"message-board.subject" = "Topic 1"
+"message-board.thumb_offset" = 0
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+
+[[preview]]
+name = "compose"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"message-board.author_shown" = "Aria"
+"message-board.body" = "Hello everyone, this is a new message on the board."
+"message-board.is_admin" = false
+"message-board.page" = "write"
+"message-board.scroll" = 0
+"message-board.subject" = "New topic"
+"message-board.thumb_offset" = 0
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+
+[[preview]]
+name = "long-scrolled-middle"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"message-board.is_admin" = false
+"message-board.page" = "list"
+"message-board.posts" = [{ "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 1" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 2" }, { "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 3" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 4" }, { "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 5" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 6" }, { "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 7" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 8" }, { "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 9" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 10" }, { "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 11" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 12" }, { "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 13" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 14" }, { "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 15" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 16" }, { "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 17" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 18" }, { "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 19" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 20" }, { "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 21" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 22" }, { "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 23" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 24" }]
+"message-board.scroll" = 8
+"message-board.thumb_offset" = 60
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+
+[[preview]]
+name = "empty"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"message-board.is_admin" = false
+"message-board.page" = "list"
+"message-board.posts" = []
+"message-board.scroll" = 0
+"message-board.thumb_offset" = 0
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+
+[[preview]]
+name = "close-hover"
+hover = ["action-new-post", "close"]
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"message-board.is_admin" = false
+"message-board.page" = "list"
+"message-board.posts" = [{ "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 1" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 2" }, { "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 3" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 4" }]
+"message-board.scroll" = 0
+"message-board.thumb_offset" = 0
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+
+[[preview]]
+name = "action-new-hover"
+hover = "action-new-post"
+open = ["main", "hud", "actor-overlays", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"message-board.is_admin" = false
+"message-board.page" = "list"
+"message-board.posts" = [{ "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 1" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 2" }, { "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 3" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 4" }]
+"message-board.scroll" = 0
+"message-board.thumb_offset" = 0
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+
+[[preview]]
+name = "close-only-hover"
+hover = "close"
+open = ["main", "hud", "actor-overlays", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"message-board.is_admin" = false
+"message-board.page" = "list"
+"message-board.posts" = [{ "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 1" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 2" }, { "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 3" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 4" }]
+"message-board.scroll" = 0
+"message-board.thumb_offset" = 0
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+
+[[preview]]
+name = "compose-submit-hover"
+hover = "action-submit-post"
+open = ["main", "hud", "actor-overlays", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"message-board.author_shown" = "Aria"
+"message-board.body" = "Hello everyone, this is a new message on the board."
+"message-board.is_admin" = false
+"message-board.page" = "write"
+"message-board.scroll" = 0
+"message-board.subject" = "New topic"
+"message-board.thumb_offset" = 0
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+
+[[preview]]
+name = "read-delete-hover"
+hover = "action-delete-post"
+open = ["main", "hud", "actor-overlays", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"message-board.author_shown" = "Aria"
+"message-board.body" = "This is the body of message 1."
+"message-board.is_admin" = true
+"message-board.page" = "read"
+"message-board.scroll" = 0
+"message-board.subject" = "Topic 1"
+"message-board.thumb_offset" = 0
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+
+[[preview]]
+name = "scroll-up-hover"
+hover = "scrollbar-list#up"
+open = ["main", "hud", "actor-overlays", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"message-board.is_admin" = false
+"message-board.page" = "list"
+"message-board.posts" = [{ "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 1" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 2" }, { "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 3" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 4" }, { "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 5" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 6" }, { "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 7" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 8" }, { "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 9" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 10" }, { "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 11" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 12" }, { "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 13" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 14" }, { "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 15" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 16" }, { "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 17" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 18" }, { "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 19" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 20" }, { "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 21" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 22" }, { "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 23" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 24" }]
+"message-board.scroll" = 8
+"message-board.thumb_offset" = 60
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+
+[[preview]]
+name = "scroll-down-hover"
+hover = "scrollbar-list#down"
+open = ["main", "hud", "actor-overlays", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"message-board.is_admin" = false
+"message-board.page" = "list"
+"message-board.posts" = [{ "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 1" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 2" }, { "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 3" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 4" }, { "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 5" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 6" }, { "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 7" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 8" }, { "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 9" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 10" }, { "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 11" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 12" }, { "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 13" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 14" }, { "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 15" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 16" }, { "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 17" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 18" }, { "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 19" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 20" }, { "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 21" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 22" }, { "item.author" = "aria", "item.hovered" = false, "item.subject" = "Topic 23" }, { "item.author" = "bram", "item.hovered" = false, "item.subject" = "Topic 24" }]
+"message-board.scroll" = 8
+"message-board.thumb_offset" = 60
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25

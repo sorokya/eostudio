@@ -2,14 +2,14 @@ key = "hud"
 name = "Top Bars And Corner Button"
 kind = "overlay"
 rect = [0, 0, 640, 480]
-layer = 190
+layer = 360
 
-# The strip at the top of the 0.0.28 game screen and the top-right corner exit
-# button: drawn after the view frames in RenderGame_ViewPort_Frame
-# (TMainForm.cpp:1956-1961, corner hover redraw 2870) and again during map
-# loading after the frames (TMainForm.cpp:942-977). The top bars are the HUD
-# sheet fields in Gfx_interface.cpp:200-233; the HUD buttons in GameBars are
-# drawn at DrawStatusBars (Gfx_interface.cpp:2963-3010).
+# The 0.0.28 strip at the top with the top-right corner exit button, drawn after
+# world windows and panels (TMainForm.cpp:2870, Gfx_interface.cpp:200-233;
+# HUD buttons in GameBars at DrawStatusBars Gfx_interface.cpp:2963-3010). The
+# view frame pieces are in status-icons.toml at layer 40 before windows
+# (TMainForm.cpp:1956-1961). The layer sits above the topmost popups so the top
+# bars cover the first row of windows opened at y=13, as recorded.
 
 [[element]]
 id = "stats-button"

@@ -81,7 +81,7 @@ description = "Withdraws one gold at once or opens the amount box when more is b
 [[action]]
 key = "barber.accept"
 name = "Buy the hairstyle"
-description = "Checks that the character has the price (200 gold a level, 200 at least) and asks to confirm buying the previewed hair style and colour; too little gold shows a warning box."
+description = "Checks that the character has the price (200 gold a level, 200 at least) and asks to confirm buying the previewed hair style and color; too little gold shows a warning box."
 
 [[action]]
 key = "barber.close"
@@ -90,8 +90,8 @@ description = "Closes the barber window and removes the preview figure."
 
 [[action]]
 key = "barber.pick-color"
-name = "Step to the next hair colour"
-description = "Steps the preview hair colour to the next of ten and wraps back to the first."
+name = "Step to the next hair color"
+description = "Steps the preview hair color to the next of ten and wraps back to the first."
 
 [[action]]
 key = "barber.pick-style"

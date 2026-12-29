@@ -10,6 +10,7 @@ id = "background"
 name = "Barber window"
 kind = "image"
 rect = [0, 0, 326, 193]
+accept = ["overlapping-click-areas"]
 hit = [0, 0, 271, 271]
 drag = "window"
 sprite = "barber.background"
@@ -25,7 +26,7 @@ alpha = 12
 
 [[element]]
 id = "row-1-highlight"
-name = "Hovered hair colour row"
+name = "Hovered hair color row"
 kind = "image"
 rect = [19, 60, 173, 36]
 when = [{ hovered = "row-color" }]
@@ -50,7 +51,7 @@ sprite = "game.icon-6"
 
 [[element]]
 id = "icon-color"
-name = "Change hair colour icon"
+name = "Change hair color icon"
 kind = "image"
 rect = [24, 60, 32, 31]
 sprite = "game.icon-7"
@@ -82,7 +83,7 @@ size = 7
 
 [[element]]
 id = "change-color-title"
-name = "Change hair colour entry"
+name = "Change hair color entry"
 kind = "label"
 rect = [76, 63, 210, 14]
 text = "{text:game.ChangeColor}"
@@ -91,7 +92,7 @@ size = 7
 
 [[element]]
 id = "current-color"
-name = "Current hair colour"
+name = "Current hair color"
 kind = "label"
 rect = [76, 77, 210, 14]
 text = "{text:game.Current}: {text:game.167}"
@@ -100,47 +101,47 @@ size = 7
 
 [[element.case]]
 when = [{ value = "barber.hair_color", is = 1 }]
-name = "Current hair colour 1"
+name = "Current hair color 1"
 text = "{text:game.Current}: {text:game.168}"
 
 [[element.case]]
 when = [{ value = "barber.hair_color", is = 2 }]
-name = "Current hair colour 2"
+name = "Current hair color 2"
 text = "{text:game.Current}: {text:game.169}"
 
 [[element.case]]
 when = [{ value = "barber.hair_color", is = 3 }]
-name = "Current hair colour 3"
+name = "Current hair color 3"
 text = "{text:game.Current}: {text:game.170}"
 
 [[element.case]]
 when = [{ value = "barber.hair_color", is = 4 }]
-name = "Current hair colour 4"
+name = "Current hair color 4"
 text = "{text:game.Current}: {text:game.171}"
 
 [[element.case]]
 when = [{ value = "barber.hair_color", is = 5 }]
-name = "Current hair colour 5"
+name = "Current hair color 5"
 text = "{text:game.Current}: {text:game.172}"
 
 [[element.case]]
 when = [{ value = "barber.hair_color", is = 6 }]
-name = "Current hair colour 6"
+name = "Current hair color 6"
 text = "{text:game.Current}: {text:game.173}"
 
 [[element.case]]
 when = [{ value = "barber.hair_color", is = 7 }]
-name = "Current hair colour 7"
+name = "Current hair color 7"
 text = "{text:game.Current}: {text:game.174}"
 
 [[element.case]]
 when = [{ value = "barber.hair_color", is = 8 }]
-name = "Current hair colour 8"
+name = "Current hair color 8"
 text = "{text:game.Current}: {text:game.175}"
 
 [[element.case]]
 when = [{ value = "barber.hair_color", is = 9 }]
-name = "Current hair colour 9"
+name = "Current hair color 9"
 text = "{text:game.Current}: {text:game.176}"
 
 [[element]]
@@ -171,7 +172,7 @@ sound = "select"
 
 [[element]]
 id = "row-color"
-name = "Next hair colour"
+name = "Next hair color"
 kind = "area"
 rect = [18, 60, 172, 37]
 action = "barber.pick-color"
@@ -188,7 +189,7 @@ action = "barber.accept"
 id = "preview-figure"
 name = "Preview figure"
 kind = "figure"
-rect = [250, 50, 68, 84]
+rect = [216, 32, 68, 84]
 value = "barber.preview"
 direction = { value = "barber.preview_direction" }
 
@@ -209,3 +210,33 @@ hit = [215, 151, 90, 28]
 action = "barber.close"
 sound = "dialog-button-click"
 sprite = "game.button-1"
+
+[[preview]]
+name = "default"
+hover = "row-color"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"barber.gold_name" = "gold"
+"barber.hair_color" = 2
+"barber.hair_style" = 3
+"barber.preview" = { "barber.preview.gender" = 0, "barber.preview.hair_color" = 1, "barber.preview.hair_style" = 2, "barber.preview.skin" = 0 }
+"barber.preview_direction" = 0
+"barber.price" = 60
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+
+[[preview]]
+name = "close-hover"
+hover = "close"
+open = ["main", "hud", "actor-overlays", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"barber.gold_name" = "gold"
+"barber.hair_color" = 2
+"barber.hair_style" = 3
+"barber.preview" = { "barber.preview.gender" = 0, "barber.preview.hair_color" = 1, "barber.preview.hair_style" = 2, "barber.preview.skin" = 0 }
+"barber.preview_direction" = 0
+"barber.price" = 60
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0

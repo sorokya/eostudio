@@ -150,7 +150,6 @@ down = { rect = [190, 255, 16, 15], hit = [190, 255, 16, 16], sprite = "book.scr
 thumb = { rect = [190, 51, 16, 15], hit = [190, 51, 15, 16], sprite = "book.scroll-thumb" }
 travel = 188
 step = 1
-repeat = 4
 
 [[element]]
 id = "close"
@@ -171,7 +170,7 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars",
 "book.guild_rank_name" = "Scout"
 "book.home_name" = "Evergreen"
 "book.icon_type" = 0
-"book.lines" = [{ "item.hovered" = false, "item.text" = "Biography" }, { "item.hovered" = false, "item.text" = "Aria grew up in the quiet village of Evergreen." }, { "item.hovered" = false, "item.text" = "She enjoys exploring the woods and helping travellers." }]
+"book.lines" = [{ "item.hovered" = false, "item.text" = "Biography" }, { "item.hovered" = false, "item.text" = "Aria grew up in the quiet village of Evergreen." }, { "item.hovered" = false, "item.text" = "She enjoys exploring the woods and helping travelers." }]
 "book.partner_name" = "Bram"
 "book.player_name" = "Aria"
 "book.scroll" = 0
@@ -211,7 +210,7 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars",
 "book.guild_rank_name" = "Scout"
 "book.home_name" = "Evergreen"
 "book.icon_type" = 0
-"book.lines" = [{ "item.hovered" = false, "item.text" = "Biography" }, { "item.hovered" = false, "item.text" = "Aria grew up in the quiet village of Evergreen." }, { "item.hovered" = false, "item.text" = "She enjoys exploring the woods and helping travellers." }]
+"book.lines" = [{ "item.hovered" = false, "item.text" = "Biography" }, { "item.hovered" = false, "item.text" = "Aria grew up in the quiet village of Evergreen." }, { "item.hovered" = false, "item.text" = "She enjoys exploring the woods and helping travelers." }]
 "book.partner_name" = "Bram"
 "book.player_name" = "Aria"
 "book.scroll" = 10
