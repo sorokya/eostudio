@@ -627,7 +627,7 @@ fn draw_sprite_rect(
         if py < 0 || py >= image.height as i32 {
             continue;
         }
-        if let Some([cx, cy, cw, ch]) = clip
+        if let Some([_cx, cy, _cw, ch]) = clip
             && (py < cy || py >= cy + ch)
         {
             continue;
@@ -781,16 +781,28 @@ pub fn paint(
     text: &dyn TextRenderer,
 ) -> Rgba8 {
     let mut image = Rgba8::filled(width, height, [0, 0, 0, 255]);
+    paint_over(&mut image, items, bitmaps, text);
+    image
+}
+
+/// Paints draw items over an existing picture, keeping what is already there
+/// outside transparent sprites and fills.
+pub fn paint_over(
+    image: &mut Rgba8,
+    items: &[DrawItem],
+    bitmaps: &dyn BitmapSource,
+    text: &dyn TextRenderer,
+) {
     for item in items {
         match &item.kind {
-            DrawKind::Sprite(sprite) => draw_sprite(&mut image, sprite, bitmaps, item.clip),
-            DrawKind::Fill(fill) => draw_fill(&mut image, fill, item.clip),
-            DrawKind::Text(draw_text) => draw_text_item(&mut image, draw_text, text, item.clip),
-            DrawKind::Graphic(graphic) => draw_graphic(&mut image, graphic, text, item.clip),
+            DrawKind::Sprite(sprite) => draw_sprite(image, sprite, bitmaps, item.clip),
+            DrawKind::Fill(fill) => draw_fill(image, fill, item.clip),
+            DrawKind::Text(draw_text) => draw_text_item(image, draw_text, text, item.clip),
+            DrawKind::Graphic(graphic) => draw_graphic(image, graphic, text, item.clip),
             DrawKind::Figure(figure) => {
-                outline_box(&mut image, figure.rect, [200, 200, 120], item.clip);
+                outline_box(image, figure.rect, [200, 200, 120], item.clip);
                 text.draw_line_styled(
-                    &mut image,
+                    image,
                     "figure",
                     "MS Sans Serif",
                     8,
@@ -803,9 +815,9 @@ pub fn paint(
                 );
             }
             DrawKind::Special(special) => {
-                outline_box(&mut image, special.rect, [180, 180, 240], item.clip);
+                outline_box(image, special.rect, [180, 180, 240], item.clip);
                 text.draw_line_styled(
-                    &mut image,
+                    image,
                     &special.name,
                     "MS Sans Serif",
                     8,
@@ -819,7 +831,6 @@ pub fn paint(
             }
         }
     }
-    image
 }
 
 fn draw_text_item(
