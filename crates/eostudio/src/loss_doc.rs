@@ -1092,21 +1092,7 @@ impl App {
 
     pub(crate) fn open_folder(&mut self, ui: &mut Ui<Msg>, path: &str) {
         self.build_state.last_opened_folder = Some(path.to_owned());
-        self.log_output(ui, format!("Open folder: {path}"));
-        status::set_message(ui, self.status, format!("Open folder: {path}"));
-        #[cfg(not(test))]
-        {
-            let result = if cfg!(target_os = "windows") {
-                std::process::Command::new("explorer").arg(path).spawn()
-            } else if cfg!(target_os = "macos") {
-                std::process::Command::new("open").arg(path).spawn()
-            } else {
-                std::process::Command::new("xdg-open").arg(path).spawn()
-            };
-            if let Err(error) = result {
-                self.log_output(ui, format!("Could not open folder: {error}"));
-            }
-        }
+        self.open_external_path(ui, path, false);
     }
 }
 

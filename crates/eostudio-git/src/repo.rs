@@ -1488,11 +1488,16 @@ impl GitRepo {
     }
 
     fn run_git(&self, operation: &'static str, args: &[&str]) -> Result<GitOutput> {
-        let output = Command::new("git")
-            .arg("-C")
-            .arg(&self.root)
-            .args(args)
-            .output()?;
+        #[allow(unused_mut)]
+        let mut command = Command::new("git");
+        // The GUI app spawns git without a console window on Windows.
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+        let output = command.arg("-C").arg(&self.root).args(args).output()?;
         let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
         let mut lines = Vec::new();

@@ -233,9 +233,23 @@ pub(crate) fn update_dialog(ui: &mut Ui<Msg>, dialog: &NewProjectDialog) {
     }
 }
 
+/// A `git` command for the GUI app. On Windows a console program spawned from a GUI
+/// process would otherwise flash a console window, so quiet it.
+pub(crate) fn git_command() -> Command {
+    #[allow(unused_mut)]
+    let mut command = Command::new("git");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
 /// Whether `git` can be run from this process.
 pub(crate) fn git_available() -> bool {
-    Command::new("git")
+    git_command()
         .arg("--version")
         .output()
         .is_ok_and(|output| output.status.success())
@@ -245,14 +259,14 @@ pub(crate) fn git_available() -> bool {
 /// attributes; when the filter is missing the project still works and the app
 /// logs a plain warning.
 pub(crate) fn git_lfs_available() -> bool {
-    Command::new("git")
+    git_command()
         .args(["lfs", "version"])
         .output()
         .is_ok_and(|output| output.status.success())
 }
 
 fn run_git(dir: &Path, args: &[&str]) -> Result<(), String> {
-    let output = Command::new("git")
+    let output = git_command()
         .args(args)
         .current_dir(dir)
         .output()
