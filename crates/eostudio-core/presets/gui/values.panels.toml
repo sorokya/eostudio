@@ -145,7 +145,7 @@ sample = false
 key = "chat.mode"
 name = "Chat Mode"
 type = "number"
-description = "Chat mode icon from the first character of the chat input: 0 blank, 1 local/normal, 2 private ('!'), 3 global or announce ('~' or '@'), 4 party ('\"' or apostrophe), 5 admin talk ('+'), 6 locked, 7 guild ('&'), 8 admin command ('$'). A mode the player may not use falls back to 1; global on a restricted map warns and clears the input."
+description = "Chat mode icon from the first character of the chat input: 0 blank, 1 local/normal, 2 private ('!'), 3 global or announce ('~' or '@'), 4 party ('\"' or apostrophe), 5 admin talk ('+'), 6 locked, 7 guild ('&'), 8 admin command ('$'). A mode the player may not use falls back to 1; global on a restricted map warns and clears the input. The icon is drawn again only when the mode changes; locked draws icon 6 and sets the last mode to 10 so unlocking redraws."
 sample = 0
 
 [[value]]
@@ -411,8 +411,8 @@ fields = [
 key = "inventory.hover_status"
 name = "Inventory Item Status Text"
 type = "text"
-description = "Status line text for the hovered item: name, weight, total weight of the stack, weight carried. Empty when nothing is hovered."
-sample = "[ Item ] Broadsword x5 - 5 w - 5 / 100 w"
+description = "Status line text for the hovered item: '[ Item ] ' + name + ', ' + item_weight + ' weight, ' + (amount * item_weight + ' total, ' when item_weight > 0 and amount > 1) + weight + ' / ' + max_weight + ' carried.' Shown when hover_message_delay is 0; empty when nothing is hovered."
+sample = "[ Item ] Broadsword, 5 weight, 25 total, 37 / 100 carried."
 
 [[value]]
 key = "inventory.tooltip_visible"
@@ -757,7 +757,7 @@ sample = false
 key = "popup.weakness"
 name = "Weakness Element"
 type = "number"
-description = "Element weakness 0 to 6; 6 is also the capped maximum before GetWeaknessIconRect(weakness) = [15 * weakness, 39, 14, 17]."
+description = "Element weakness 0 to 6; 6 is also the capped maximum before GetWeaknessIconRect(weakness) = [15 * weakness, 39, 14, 17]. Title is 'weakness discovered !' when weakness > 0 else 'no weakness found'."
 sample = 2
 
 [[value]]
