@@ -1,0 +1,152 @@
+key = "memo"
+name = "Memo"
+kind = "window"
+rect = [49, 15, 284, 290]
+draggable = [10, 8, 346, 19]
+layer = 135
+closes = ["crafter", "shop", "locker", "law", "learn", "inn"]
+pages = ["text", "item", "npc"]
+
+[[element]]
+id = "background"
+name = "Memo window"
+kind = "image"
+rect = [0, 0, 284, 290]
+hit = [0, 0, 285, 291]
+sprite = "shop.background"
+drag = "window"
+
+[[element]]
+id = "title"
+name = "Memo title"
+kind = "label"
+rect = [22, 17, 230, 16]
+text = "{memo.title}"
+style = "dialog"
+
+[[element]]
+id = "preview"
+name = "Item or npc picture"
+kind = "picture"
+rect = [23, 52, 223, 104]
+value = "memo.preview_graphic"
+when = [{ value = "memo.page", not = "text" }, { value = "memo.scroll", less_than = 6 }]
+[[element.case]]
+when = [{ value = "memo.scroll", is = 1 }]
+rect = [23, 52, 223, 88]
+[[element.case]]
+when = [{ value = "memo.scroll", is = 2 }]
+rect = [23, 52, 223, 72]
+[[element.case]]
+when = [{ value = "memo.scroll", is = 3 }]
+rect = [23, 52, 223, 56]
+[[element.case]]
+when = [{ value = "memo.scroll", is = 4 }]
+rect = [23, 52, 223, 40]
+[[element.case]]
+when = [{ value = "memo.scroll", is = 5 }]
+rect = [23, 52, 223, 24]
+
+[[element]]
+id = "lines"
+name = "Memo lines"
+kind = "list"
+rect = [16, 47, 232, 192]
+hover_hit = [2, -3, 234, 199]
+source = "memo.lines"
+rows = 12
+cell = [232, 16]
+
+[[element]]
+id = "row-highlight"
+name = "Hovered memo line"
+kind = "image"
+parent = "lines"
+rect = [0, 0, 232, 16]
+sprite = "control.row-highlight"
+alpha = 12
+when = [{ value = "item.hovered", is = true }]
+
+[[element]]
+id = "line-name"
+name = "Memo line"
+kind = "label"
+parent = "lines"
+rect = [6, 1, 220, 14]
+text = "{item.name}"
+style = "dialog"
+
+[[element]]
+id = "line-value"
+name = "Memo line value"
+kind = "label"
+parent = "lines"
+rect = [226, 1, 200, 14]
+text = "{item.value}"
+style = "dialog"
+align = "right"
+
+[[element]]
+id = "scrollbar"
+name = "Memo scroll bar"
+kind = "scrollbar"
+rect = [252, 44, 16, 200]
+target = "lines"
+travel = 152
+step = 1
+repeat = 4
+up = { rect = [252, 44, 16, 15], hit = [252, 44, 16, 16], sprite = "window.scroll-up" }
+down = { rect = [252, 228, 16, 15], hit = [252, 228, 16, 16], sprite = "window.scroll-down" }
+thumb = { rect = [252, 60, 16, 15], hit = [252, 58, 16, 16], sprite = "window.scroll-thumb" }
+
+[[element]]
+id = "close"
+name = "Close"
+kind = "button"
+rect = [96, 252, 90, 28]
+hit = [92, 253, 91, 27]
+sprite = "game.button-1"
+action = "memo.close"
+sound = "dialog-button-click"
+
+[[preview]]
+name = "Memo text"
+
+[[preview]]
+name = "Memo item"
+[preview.values]
+"memo.page" = "item"
+"memo.title" = "Item : Apple"
+"memo.preview_graphic" = 1
+
+[[preview]]
+name = "Memo npc"
+[preview.values]
+"memo.page" = "npc"
+"memo.title" = "Npc : Slime - lvl 3"
+"memo.preview_graphic" = 2
+
+[[preview]]
+name = "Memo, empty"
+[preview.values]
+"memo.lines" = []
+
+[[preview]]
+name = "Memo, long list"
+[preview.values]
+"memo.lines" = [
+  { "item.name" = "Line 1", "item.value" = "1", "item.hovered" = false },
+  { "item.name" = "Line 2", "item.value" = "2", "item.hovered" = false },
+  { "item.name" = "Line 3", "item.value" = "3", "item.hovered" = false },
+  { "item.name" = "Line 4", "item.value" = "4", "item.hovered" = false },
+  { "item.name" = "Line 5", "item.value" = "5", "item.hovered" = false },
+  { "item.name" = "Line 6", "item.value" = "6", "item.hovered" = false },
+  { "item.name" = "Line 7", "item.value" = "7", "item.hovered" = false },
+  { "item.name" = "Line 8", "item.value" = "8", "item.hovered" = false },
+  { "item.name" = "Line 9", "item.value" = "9", "item.hovered" = false },
+  { "item.name" = "Line 10", "item.value" = "10", "item.hovered" = false },
+  { "item.name" = "Line 11", "item.value" = "11", "item.hovered" = false },
+  { "item.name" = "Line 12", "item.value" = "12", "item.hovered" = false },
+  { "item.name" = "Line 13", "item.value" = "13", "item.hovered" = false },
+]
+"memo.scroll" = 1
