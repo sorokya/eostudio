@@ -1,0 +1,42 @@
+diff --git a/client/cmake/SDL3.cmake b/client/cmake/SDL3.cmake
+--- a/client/cmake/SDL3.cmake	2026-12-12 15:59:29.983408419 -0500
++++ b/client/cmake/SDL3.cmake	2026-12-29 01:53:42.820978242 -0500
+@@ -18,17 +18,25 @@
+     # SDL3's software framebuffer path calls Browser.createContext, which the port does not pull in by itself.
+     target_link_options(verity_sdl3 INTERFACE --use-port=sdl3 "-sDEFAULT_LIBRARY_FUNCS_TO_INCLUDE=$Browser")
+ else()
+-    include(FetchContent)
+-    set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+-    set(SDL_STATIC ON CACHE BOOL "" FORCE)
+-    set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
+-    set(SDL_TESTS OFF CACHE BOOL "" FORCE)
+-    set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
+-    FetchContent_Declare(SDL3
+-        URL "https://github.com/libsdl-org/SDL/archive/release-${VERITY_SDL3_VERSION}.zip"
+-        URL_HASH SHA512=${VERITY_SDL3_SHA512}
+-        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+-        SYSTEM)
+-    FetchContent_MakeAvailable(SDL3)
+-    target_link_libraries(verity_sdl3 INTERFACE SDL3::SDL3-static)
++    # gui-reference: use the system SDL3 when it is installed (the pinned release is still fetched otherwise).
++    find_package(SDL3 CONFIG QUIET)
++    if(TARGET SDL3::SDL3)
++        target_link_libraries(verity_sdl3 INTERFACE SDL3::SDL3)
++    elseif(TARGET SDL3::SDL3-static)
++        target_link_libraries(verity_sdl3 INTERFACE SDL3::SDL3-static)
++    else()
++        include(FetchContent)
++        set(SDL_SHARED OFF CACHE BOOL "" FORCE)
++        set(SDL_STATIC ON CACHE BOOL "" FORCE)
++        set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
++        set(SDL_TESTS OFF CACHE BOOL "" FORCE)
++        set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
++        FetchContent_Declare(SDL3
++            URL "https://github.com/libsdl-org/SDL/archive/release-${VERITY_SDL3_VERSION}.zip"
++            URL_HASH SHA512=${VERITY_SDL3_SHA512}
++            DOWNLOAD_EXTRACT_TIMESTAMP TRUE
++            SYSTEM)
++        FetchContent_MakeAvailable(SDL3)
++        target_link_libraries(verity_sdl3 INTERFACE SDL3::SDL3-static)
++    endif()
+ endif()
