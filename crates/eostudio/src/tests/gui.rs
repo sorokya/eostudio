@@ -1049,6 +1049,91 @@ fn preview_bar_lists_pages_hover_empty_and_long_list_and_uses_record_samples() {
 }
 
 #[test]
+fn sample_contents_keep_builtin_list_samples_and_the_game_screen_stays_plain() {
+    use eostudio_core::gui::{DrawKind, GuiState, GuiValue};
+    let Some((mut h, _temp, _hooks)) = open_0329_project("gui-samples-c", 1280, 900) else {
+        return;
+    };
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let data = project.gui_data();
+    let mut state = GuiState::new(&data);
+    let texts = crate::gui_doc::render::gui_texts(&project, &data);
+    crate::gui_doc::render::fill_samples(&mut state, &data, &project, false, false, &texts);
+
+    // Built-in list samples carry their proper sprite keys and places.
+    let Some(GuiValue::List(chat)) = state.values.get("chat.lines") else {
+        panic!("chat lines sampled");
+    };
+    assert_eq!(chat.len(), 7, "all preset chat lines are kept");
+    let Some(GuiValue::Map(first_chat)) = chat.first() else {
+        panic!("chat row");
+    };
+    assert_eq!(
+        first_chat.get("item.icon").and_then(GuiValue::as_text),
+        Some("iface.small-icon-1"),
+        "chat line keeps its icon sprite instead of a number"
+    );
+    assert!(
+        first_chat
+            .get("item.text")
+            .and_then(GuiValue::as_text)
+            .is_some_and(|text| text.contains("Move along")),
+        "chat line keeps its real text"
+    );
+    let Some(GuiValue::List(status)) = state.values.get("status.icons") else {
+        panic!("status icons sampled");
+    };
+    assert_eq!(status.len(), 2);
+    let Some(GuiValue::Map(first_status)) = status.first() else {
+        panic!("status row");
+    };
+    assert_eq!(
+        first_status.get("item.x").and_then(GuiValue::as_number),
+        Some(28),
+        "status icon sample keeps its bottom-left place"
+    );
+    assert_eq!(
+        first_status.get("item.y").and_then(GuiValue::as_number),
+        Some(282)
+    );
+    assert_eq!(
+        state.values.get("actor.health_bars"),
+        Some(&GuiValue::List(Vec::new())),
+        "empty actor overlays stay empty"
+    );
+    let Some(GuiValue::List(shop)) = state.values.get("shop.items") else {
+        panic!("shop items sampled");
+    };
+    assert_eq!(
+        shop.len(),
+        5,
+        "lists without a preset sample still use records"
+    );
+
+    // The game screen has no placeholder words or damage labels to draw.
+    let preview = crate::gui_doc::render::preview_list(&data, "main")
+        .into_iter()
+        .next()
+        .expect("main preview");
+    let local = data.clone();
+    let state =
+        crate::gui_doc::render::preview_state(&local, &project, &preview, "main", false, false);
+    let items = eostudio_core::gui::evaluate_screen(&local, "main", &state);
+    for item in &items {
+        match &item.kind {
+            DrawKind::Text(text) => {
+                assert!(
+                    !text.text.contains("map-view") && !text.text.contains("damage-number"),
+                    "placeholder text must not be painted: {}",
+                    text.text
+                );
+            }
+            _ => {}
+        }
+    }
+}
+
+#[test]
 fn parts_eye_and_lock_toggle_visibility_and_locking() {
     let Some((mut h, _temp, _hooks)) = open_project("gui-parts", 1280, 900) else {
         return;

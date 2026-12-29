@@ -468,14 +468,36 @@ pub fn fill_samples(
         let is_empty = def.sample.as_ref().is_some_and(GuiValue::is_empty);
         let sample = match def.kind {
             ValueType::List => {
-                let count = if empty_lists {
-                    0
-                } else if long_lists {
-                    default_list_count(&def.key).max(9)
+                if empty_lists {
+                    GuiValue::List(Vec::new())
+                } else if let Some(GuiValue::List(rows)) = &def.sample {
+                    // Built-in sample rows carry the right sprite keys, colours and
+                    // positions (chat line icons, status icon places, cleared actor
+                    // overlays). Only extend them for the Long List preview.
+                    let mut rows = rows.clone();
+                    if long_lists && !rows.is_empty() {
+                        let wanted = default_list_count(&def.key).max(rows.len()).max(9);
+                        let original = rows.clone();
+                        while rows.len() < wanted {
+                            let next = original[rows.len() % original.len()].clone();
+                            rows.push(next);
+                        }
+                    } else if long_lists && rows.is_empty() {
+                        let count = default_list_count(&def.key).max(9);
+                        rows = match list_value(data, def, &items, &skills, count) {
+                            GuiValue::List(rows) => rows,
+                            _ => Vec::new(),
+                        };
+                    }
+                    GuiValue::List(rows)
                 } else {
-                    default_list_count(&def.key)
-                };
-                list_value(data, def, &items, &skills, count)
+                    let count = if long_lists {
+                        default_list_count(&def.key).max(9)
+                    } else {
+                        default_list_count(&def.key)
+                    };
+                    list_value(data, def, &items, &skills, count)
+                }
             }
             ValueType::Text => {
                 if let Some(GuiValue::Text(value)) = &def.sample
@@ -972,7 +994,7 @@ pub fn render_composed(
     } else {
         "main-menu"
     };
-    let game_preview = preview_list(data, game_key)
+    let mut game_preview = preview_list(data, game_key)
         .into_iter()
         .next()
         .unwrap_or_else(|| gui::Preview {
@@ -984,6 +1006,9 @@ pub fn render_composed(
             open: vec![game_key.to_owned()],
             values: BTreeMap::new(),
         });
+    // The dimmed backdrop is only the game screen; overlays are painted at full
+    // strength above it only when the selected preview lists them as open.
+    game_preview.open = vec![game_key.to_owned()];
     let game_image = render_screen(data, project, source, game_key, &game_preview)?;
     let mut rendered = eostudio_render::Rgba8 {
         width: game_image.width(),
