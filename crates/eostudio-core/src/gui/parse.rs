@@ -1266,6 +1266,9 @@ fn allowed_fields(kind: ElementKind) -> &'static [&'static str] {
             "tooltip",
             "span",
             "cell_height",
+            "sprite",
+            "tile",
+            "alpha",
         ],
         ElementKind::Scrollbar => &[
             "target", "up", "down", "thumb", "travel", "step", "repeat", "offset", "position",

@@ -899,14 +899,16 @@ pub fn property_rows(
     );
 
     let mut picture = Vec::new();
-    let supports_sprite = matches!(element.kind, ElementKind::Image | ElementKind::Button)
-        || element.sprite.is_some();
+    let supports_sprite = matches!(
+        element.kind,
+        ElementKind::Image | ElementKind::Button | ElementKind::List
+    ) || element.sprite.is_some();
     let supports_state = matches!(element.kind, ElementKind::Image | ElementKind::Button);
     let supports_alpha = matches!(
         element.kind,
         ElementKind::Image | ElementKind::Fill | ElementKind::Picture
     );
-    let supports_tile = element.kind == ElementKind::Image;
+    let supports_tile = matches!(element.kind, ElementKind::Image | ElementKind::List);
     let supports_color =
         matches!(element.kind, ElementKind::Fill | ElementKind::Bar) || element.color.is_some();
     if supports_sprite {
@@ -995,7 +997,11 @@ pub fn property_rows(
             element.tile,
             P::Tile,
             default.is_some() && element.tile != default.is_some_and(|d| d.tile),
-            "Draw the picture repeated across the rectangle.",
+            if element.kind == ElementKind::List {
+                "Draw the picture in every grid cell."
+            } else {
+                "Draw the picture repeated across the rectangle."
+            },
         ));
     }
     if supports_color {

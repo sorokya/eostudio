@@ -5050,6 +5050,153 @@ fn r11c2_dialogs_draw_no_literal_mnemonics() {
 }
 
 #[test]
+fn r11c3_deleting_a_copied_screen_drops_its_own_values_and_undo_restores_them() {
+    use crate::msg::{ScreenDialogMsg, TreeAction};
+    let Some((mut h, _temp, _hooks)) = open_0329_project("r11c3-delete-copy", 1280, 900) else {
+        return;
+    };
+    h.send(Msg::Menu(MenuMsg::NewScreen));
+    settle(&mut h);
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Name(
+        "Shop Copy".to_owned(),
+    ))));
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Kind(0))));
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Start(2))));
+    settle(&mut h);
+    let shop_row = match h.app().gui_screen_dialog.as_ref() {
+        Some(crate::gui_doc::create::GuiScreenDialog::New(dialog)) => dialog
+            .screens
+            .iter()
+            .position(|(key, _, _)| key == "shop")
+            .expect("shop in copy list"),
+        _ => panic!("new screen dialog"),
+    };
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Copy(Some(
+        shop_row,
+    )))));
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Accept)));
+    settle(&mut h);
+    {
+        let project = h.app().open.as_ref().unwrap().project.clone();
+        let data = project.gui_data();
+        assert!(data.screens.contains_key("shop-copy"));
+        assert!(
+            data.values.contains_key("shop-copy.page"),
+            "the copied screen gets its own page value"
+        );
+    }
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::Delete,
+        node_key: "gui-screen:shop-copy".to_owned(),
+    }));
+    settle(&mut h);
+    {
+        let project = h.app().open.as_ref().unwrap().project.clone();
+        let data = project.gui_data();
+        assert!(!data.screens.contains_key("shop-copy"));
+        assert!(
+            !data.values.contains_key("shop-copy.page"),
+            "deleting the copied screen removes its unused page value"
+        );
+        assert!(
+            data.values.contains_key("shop.page"),
+            "built-in values stay"
+        );
+    }
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let data = project.gui_data();
+    assert!(data.screens.contains_key("shop-copy"));
+    assert!(
+        data.values.contains_key("shop-copy.page"),
+        "undo brings the copied screen value back"
+    );
+}
+
+#[test]
+fn r11c3_any_size_window_is_always_the_first_ready_frame_and_takes_its_size() {
+    use crate::msg::ScreenDialogMsg;
+    for preset in ["0.3.x", "0.0.28"] {
+        let data = gui::builtin_for_preset(preset);
+        let frames = crate::gui_doc::create::ready_frames(data);
+        assert_eq!(frames[0].name, "Any Size Window", "{preset}");
+        assert_eq!(frames[0].sprite, "window.any-size", "{preset}");
+        let sprite = &data.sprites["window.any-size"];
+        assert_eq!(sprite.slices, Some([11, 32, 11, 10]), "{preset}");
+    }
+    let Some((mut h, _temp, _hooks)) = open_0329_project("r11c3-any-size-new", 1280, 900) else {
+        return;
+    };
+    h.send(Msg::Menu(MenuMsg::NewScreen));
+    settle(&mut h);
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Start(1))));
+    settle(&mut h);
+    let (width_spin, height_spin) = match h.app().gui_screen_dialog.as_ref() {
+        Some(crate::gui_doc::create::GuiScreenDialog::New(dialog)) => {
+            assert_eq!(dialog.kind, 0, "windows are the default kind");
+            assert_eq!(
+                dialog.frame_selected,
+                Some(0),
+                "Any Size Window is selected by default for a Window"
+            );
+            assert_eq!(dialog.frames[0].name, "Any Size Window");
+            (dialog.width_spin, dialog.height_spin)
+        }
+        _ => panic!("new screen dialog"),
+    };
+    assert!(h.ui()[width_spin].is_visible());
+    assert!(h.ui()[height_spin].is_visible());
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Name(
+        "Any Size Custom".to_owned(),
+    ))));
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Width(420))));
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Height(260))));
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Accept)));
+    settle(&mut h);
+    let doc = DocKey::GuiScreen("any-size-custom".to_owned());
+    {
+        let project = h.app().open.as_ref().unwrap().project.clone();
+        let data = project.gui_data();
+        let screen = &data.screens["any-size-custom"];
+        assert_eq!(screen.rect, [110, 110, 420, 260]);
+        let background = element(screen, "background");
+        assert_eq!(background.sprite.as_deref(), Some("window.any-size"));
+        assert_eq!(background.rect, [0, 0, 420, 260]);
+        assert_eq!(
+            background.drag,
+            Some(eostudio_core::gui::DragKind::Window),
+            "the any-size window background drags the window"
+        );
+    }
+    h.send(Msg::Gui(GuiMsg::SelectPart {
+        doc: doc.clone(),
+        part: None,
+    }));
+    settle(&mut h);
+    h.send(Msg::Gui(GuiMsg::PropertyChange {
+        doc: doc.clone(),
+        id: PropertyId::new(5),
+        value: PropValue::Integer(500),
+    }));
+    h.send(Msg::Gui(GuiMsg::PropertyChange {
+        doc: doc.clone(),
+        id: PropertyId::new(6),
+        value: PropValue::Integer(300),
+    }));
+    settle(&mut h);
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let data = project.gui_data();
+    let screen = &data.screens["any-size-custom"];
+    assert_eq!(screen.rect, [110, 110, 500, 300]);
+    assert_eq!(
+        element(screen, "background").rect,
+        [0, 0, 500, 300],
+        "the Any Size Window picture follows the screen size"
+    );
+}
+
+#[test]
 fn r11c2_new_screen_frame_names_use_the_owning_screen() {
     let Some((mut h, _temp, _hooks)) = open_0329_project("r11c2-frame-names", 1280, 900) else {
         return;
@@ -5098,6 +5245,342 @@ fn r11c2_new_screen_frame_names_use_the_owning_screen() {
     );
     let h = &h;
     let _ = h;
+}
+
+#[test]
+fn r11c3_item_slot_grid_is_few_parts_with_tiled_cells_that_follow_its_grid() {
+    use crate::msg::ScreenDialogMsg;
+    let Some((mut h, _temp, _hooks)) = open_0329_project("r11c3-slot-grid", 1280, 900) else {
+        return;
+    };
+    h.send(Msg::Menu(MenuMsg::NewScreen));
+    settle(&mut h);
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Name(
+        "Slot Grid".to_owned(),
+    ))));
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Kind(4))));
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Accept)));
+    settle(&mut h);
+    let doc = DocKey::GuiScreen("slot-grid".to_owned());
+    let (origin_x, origin_y) = {
+        let state = screen_doc(&h, &doc);
+        (state.surface_origin_x, state.surface_origin_y)
+    };
+    h.send(Msg::Gui(GuiMsg::PaletteGroup(2)));
+    settle(&mut h);
+    let row = {
+        let state = screen_doc(&h, &doc);
+        state
+            .palette
+            .visible
+            .iter()
+            .position(|index| state.palette.all_items[*index].key == "builtin.item-grid")
+            .expect("slot grid part")
+    };
+    h.send(Msg::Gui(GuiMsg::PaletteActivate(Some(row))));
+    settle(&mut h);
+    h.send(Msg::Gui(GuiMsg::Design {
+        doc: doc.clone(),
+        event: bevel::DesignEvent::Create(bevel::DesignCreate {
+            rect: bevel::Rect::new(20 + origin_x, 20 + origin_y, 156, 104),
+            clicked: true,
+        }),
+    }));
+    settle(&mut h);
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let data = project.gui_data();
+    let screen = &data.screens["slot-grid"];
+    let grid = screen
+        .elements
+        .iter()
+        .find(|element| element.kind == eostudio_core::gui::ElementKind::List)
+        .expect("slot grid list");
+    assert_eq!(grid.sprite.as_deref(), Some("iface.slot-highlight-1"));
+    assert!(grid.tile, "the cell picture repeats in every cell");
+    let grid_elements: Vec<_> = screen
+        .elements
+        .iter()
+        .filter(|element| {
+            element.id.starts_with("slot-grid") || element.id.starts_with("slot-icon")
+        })
+        .collect();
+    assert_eq!(
+        grid_elements.len(),
+        2,
+        "only the grid and its slot picture: {grid_elements:?}"
+    );
+    let parts: Vec<&str> = screen_doc(&h, &doc)
+        .parts_rows
+        .iter()
+        .filter_map(|row| match row {
+            crate::gui_doc::GuiPartRow::Part { name, .. } => Some(name.as_str()),
+            crate::gui_doc::GuiPartRow::Heading(_) => None,
+        })
+        .collect();
+    assert!(parts.len() <= 3, "at most three part rows: {parts:?}");
+    assert!(
+        parts.iter().all(|name| !name.contains("All Parts")),
+        "no part name contains All Parts: {parts:?}"
+    );
+    let grid_id = grid.id.clone();
+    let preview = gui::Preview {
+        name: "Sample".to_owned(),
+        main: false,
+        hover: None,
+        hovers: Vec::new(),
+        pressed: None,
+        focused: None,
+        open: vec!["slot-grid".to_owned()],
+        values: BTreeMap::new(),
+    };
+    let count_cells = |data: &eostudio_core::gui::GuiData,
+                       columns: i32,
+                       rows: i32,
+                       cell: [i32; 2]| {
+        let state = crate::gui_doc::render::preview_state(
+            data,
+            &project,
+            &preview,
+            "slot-grid",
+            false,
+            false,
+        );
+        let items = gui::evaluate_screen(data, "slot-grid", &state);
+        let cells: Vec<_> = items
+            .iter()
+            .filter(|item| item.element == grid_id && item.list_entry.is_none())
+            .filter_map(|item| match &item.kind {
+                gui::DrawKind::Sprite(sprite) if sprite.sprite_key == "iface.slot-highlight-1" => {
+                    Some((sprite.x, sprite.y, sprite.width, sprite.height))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            cells.len(),
+            (columns * rows) as usize,
+            "cell pictures follow the grid: {cells:?}"
+        );
+        for row in 0..rows {
+            for col in 0..columns {
+                let x = 20 + col * cell[0] + (cell[0] - 23) / 2;
+                let y = 20 + row * cell[1] + (cell[1] - 23) / 2;
+                assert!(
+                    cells.contains(&(x, y, 23, 23)),
+                    "cell {col},{row} at {x},{y}: {cells:?}"
+                );
+            }
+        }
+    };
+    count_cells(&data, 6, 4, [26, 26]);
+    select_part(&mut h, &doc, &grid_id);
+    for (id, value) in [(121u32, 3), (122, 4), (123, 30), (124, 30)] {
+        h.send(Msg::Gui(GuiMsg::PropertyChange {
+            doc: doc.clone(),
+            id: PropertyId::new(id),
+            value: PropValue::Integer(value),
+        }));
+    }
+    settle(&mut h);
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    count_cells(&project.gui_data(), 4, 3, [30, 30]);
+}
+
+#[test]
+fn r11c3_palette_list_shows_real_item_pictures_in_the_design_view() {
+    use crate::msg::ScreenDialogMsg;
+    let Some((mut h, _temp, _hooks)) = open_0329_project("r11c3-list-pictures", 1280, 900) else {
+        return;
+    };
+    h.send(Msg::Menu(MenuMsg::NewScreen));
+    settle(&mut h);
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Name(
+        "List Pictures".to_owned(),
+    ))));
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Kind(4))));
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Accept)));
+    settle(&mut h);
+    let doc = DocKey::GuiScreen("list-pictures".to_owned());
+    let (origin_x, origin_y) = {
+        let state = screen_doc(&h, &doc);
+        (state.surface_origin_x, state.surface_origin_y)
+    };
+    h.send(Msg::Gui(GuiMsg::PaletteGroup(2)));
+    settle(&mut h);
+    let row = {
+        let state = screen_doc(&h, &doc);
+        state
+            .palette
+            .visible
+            .iter()
+            .position(|index| state.palette.all_items[*index].key == "builtin.list")
+            .expect("list part")
+    };
+    h.send(Msg::Gui(GuiMsg::PaletteActivate(Some(row))));
+    settle(&mut h);
+    h.send(Msg::Gui(GuiMsg::Design {
+        doc: doc.clone(),
+        event: bevel::DesignEvent::Create(bevel::DesignCreate {
+            rect: bevel::Rect::new(20 + origin_x, 20 + origin_y, 254, 152),
+            clicked: true,
+        }),
+    }));
+    settle(&mut h);
+    let picture_id = {
+        let project = h.app().open.as_ref().unwrap().project.clone();
+        let data = project.gui_data();
+        let screen = &data.screens["list-pictures"];
+        let picture = screen
+            .elements
+            .iter()
+            .find(|element| element.name == "Item Picture")
+            .expect("item picture child");
+        assert!(
+            picture.when.is_empty(),
+            "item pictures draw for the generated sample rows too"
+        );
+        let preview = gui::Preview {
+            name: "Sample".to_owned(),
+            main: false,
+            hover: None,
+            hovers: Vec::new(),
+            pressed: None,
+            focused: None,
+            open: vec!["list-pictures".to_owned()],
+            values: BTreeMap::new(),
+        };
+        let state = crate::gui_doc::render::preview_state(
+            &data,
+            &project,
+            &preview,
+            "list-pictures",
+            false,
+            false,
+        );
+        let items = gui::evaluate_screen(&data, "list-pictures", &state);
+        let drawn = items.iter().filter(|item| {
+            item.element == picture.id
+                && matches!(item.kind, eostudio_core::gui::DrawKind::Graphic(_))
+        });
+        assert!(
+            drawn.count() >= 4,
+            "the list rows draw their item pictures: {items:?}"
+        );
+        let visible =
+            crate::gui_doc::render::preview_visible_ids(&data, &project, "list-pictures", &preview);
+        assert!(visible.contains(&picture.id));
+        picture.id.clone()
+    };
+    let parts = screen_doc(&h, &doc).parts_rows.clone();
+    let picture_row = parts
+        .iter()
+        .find_map(|row| match row {
+            crate::gui_doc::GuiPartRow::Part {
+                element,
+                visible,
+                name,
+                ..
+            } if element == &picture_id => Some((name.clone(), *visible)),
+            _ => None,
+        })
+        .expect("Item Picture part row");
+    assert_eq!(picture_row.0, "Item Picture");
+    assert!(picture_row.1, "Item Picture is active in Parts, not gray");
+}
+
+#[test]
+fn r11c3_slot_grid_sample_items_are_placed_by_size_without_overlap() {
+    use crate::msg::ScreenDialogMsg;
+    let Some((mut h, _temp, _hooks)) = open_0329_project("r11c3-slot-sample", 1280, 900) else {
+        return;
+    };
+    h.send(Msg::Menu(MenuMsg::NewScreen));
+    settle(&mut h);
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Name(
+        "Slot Sample".to_owned(),
+    ))));
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Kind(4))));
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Accept)));
+    settle(&mut h);
+    let doc = DocKey::GuiScreen("slot-sample".to_owned());
+    let (origin_x, origin_y) = {
+        let state = screen_doc(&h, &doc);
+        (state.surface_origin_x, state.surface_origin_y)
+    };
+    h.send(Msg::Gui(GuiMsg::PaletteGroup(2)));
+    settle(&mut h);
+    let row = {
+        let state = screen_doc(&h, &doc);
+        state
+            .palette
+            .visible
+            .iter()
+            .position(|index| state.palette.all_items[*index].key == "builtin.item-grid")
+            .expect("slot grid part")
+    };
+    h.send(Msg::Gui(GuiMsg::PaletteActivate(Some(row))));
+    settle(&mut h);
+    h.send(Msg::Gui(GuiMsg::Design {
+        doc: doc.clone(),
+        event: bevel::DesignEvent::Create(bevel::DesignCreate {
+            rect: bevel::Rect::new(20 + origin_x, 20 + origin_y, 156, 104),
+            clicked: true,
+        }),
+    }));
+    settle(&mut h);
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let data = project.gui_data();
+    let preview = gui::Preview {
+        name: "Sample".to_owned(),
+        main: false,
+        hover: None,
+        hovers: Vec::new(),
+        pressed: None,
+        focused: None,
+        open: vec!["slot-sample".to_owned()],
+        values: BTreeMap::new(),
+    };
+    let state = crate::gui_doc::render::preview_state(
+        &data,
+        &project,
+        &preview,
+        "slot-sample",
+        false,
+        false,
+    );
+    let Some(gui::GuiValue::List(entries)) = state.values.get("inventory.items") else {
+        panic!("inventory sample");
+    };
+    assert!(!entries.is_empty(), "the grid has sample items");
+    let mut placed: Vec<(i32, i32, i32, i32)> = Vec::new();
+    for entry in entries {
+        let gui::GuiValue::Map(map) = entry else {
+            continue;
+        };
+        let value = |key: &str| map.get(key).and_then(gui::GuiValue::as_number).unwrap_or(0) as i32;
+        let rect = (
+            value("item.column"),
+            value("item.row"),
+            value("item.columns").max(1),
+            value("item.rows").max(1),
+        );
+        assert!(
+            rect.0 >= 0 && rect.1 >= 0 && rect.0 + rect.2 <= 6 && rect.1 + rect.3 <= 4,
+            "item lies inside the 6x4 grid: {rect:?}"
+        );
+        for other in &placed {
+            let overlaps = rect.0 < other.0 + other.2
+                && other.0 < rect.0 + rect.2
+                && rect.1 < other.1 + other.3
+                && other.1 < rect.1 + rect.3;
+            assert!(!overlaps, "items {rect:?} and {other:?} overlap");
+        }
+        placed.push(rect);
+    }
+    assert!(
+        placed.iter().any(|rect| rect.3 > 1),
+        "tall items keep their multi-cell size: {placed:?}"
+    );
 }
 
 #[test]
@@ -5371,72 +5854,26 @@ fn r11_create_review_screenshots() {
         h.ui().set_form_size(form, 1280, 900);
         settle(&mut h);
 
-        // Cut an Any Size Window frame from the clean crafter window picture
-        // (no scroll track or watermark) so new windows can use it.
-        let shop_doc = DocKey::GuiScreen("shop".to_owned());
-        h.send(Msg::Document(DocumentMsg::Open(shop_doc.clone())));
-        settle(&mut h);
-        select_part(&mut h, &shop_doc, "background");
-        h.send(Msg::Gui(GuiMsg::PropertyActivate {
-            doc: shop_doc.clone(),
-            id: PropertyId::new(40),
-        }));
-        settle(&mut h);
-        let sheet_index = {
-            let resources: Vec<u32> = h
-                .app()
-                .open
-                .as_ref()
-                .unwrap()
-                .project
-                .graphics
-                .files
-                .get("gfx002")
-                .map(|gfx| gfx.bitmaps.keys().copied().collect())
-                .unwrap_or_default();
-            resources
-                .iter()
-                .position(|resource| *resource == 174)
-                .expect("crafter background graphic")
-        };
-        h.send(Msg::Gui(GuiMsg::PickerSheetImage(Some(sheet_index))));
-        h.send(Msg::Gui(GuiMsg::PickerRect(bevel::Rect::new(
-            0, 0, 290, 260,
-        ))));
-        h.send(Msg::Gui(GuiMsg::PickerResizeAny(true)));
-        for (index, value) in [11, 32, 11, 10].into_iter().enumerate() {
-            h.send(Msg::Gui(GuiMsg::PickerSlice { index, value }));
-        }
-        h.send(Msg::Gui(GuiMsg::PickerName("Any Size Window".to_owned())));
-        settle(&mut h);
-        h.send(Msg::Gui(GuiMsg::PickerAccept {
-            mode: GuiPickerMode::Cut,
-        }));
-        settle(&mut h);
-        let setup_data = h.app().open.as_ref().unwrap().project.gui_data();
-        let any_size = setup_data
-            .sprites
-            .values()
-            .find(|sprite| sprite.name == "Any Size Window")
-            .expect("any size sprite");
-        assert_eq!(any_size.slices, Some([11, 32, 11, 10]));
-        let any_size_sprite = any_size.key.clone();
-        drop(setup_data);
-
-        let open_any_size_window = |h: &mut Harness<App>,
-                                    name: &str,
-                                    key: &str,
-                                    left: i32,
-                                    top: i32,
-                                    width: i32,
-                                    height: i32| {
+        let create_any_size_window = |h: &mut Harness<App>,
+                                      name: &str,
+                                      key: &str,
+                                      left: i32,
+                                      top: i32,
+                                      width: i32,
+                                      height: i32| {
             h.send(Msg::Menu(MenuMsg::NewScreen));
             settle(h);
             h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Name(
                 name.to_owned(),
             ))));
             h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Kind(0))));
-            h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Start(0))));
+            h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Start(1))));
+            h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Width(
+                width,
+            ))));
+            h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Height(
+                height,
+            ))));
             h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Accept)));
             settle(h);
             let frame_doc = DocKey::GuiScreen(key.to_owned());
@@ -5445,74 +5882,27 @@ fn r11_create_review_screenshots() {
                 part: None,
             }));
             settle(h);
-            for (id, value) in [(3u32, left), (4, top), (5, width), (6, height)] {
+            for (id, value) in [(3u32, left), (4, top)] {
                 h.send(Msg::Gui(GuiMsg::PropertyChange {
                     doc: frame_doc.clone(),
                     id: PropertyId::new(id),
                     value: PropValue::Integer(value),
                 }));
             }
-            settle(h);
-            h.send(Msg::Gui(GuiMsg::PaletteGroup(4)));
-            settle(h);
-            let row = {
-                let state = screen_doc(h, &frame_doc);
-                state
-                    .palette
-                    .visible
-                    .iter()
-                    .position(|item_index| {
-                        state.palette.all_items[*item_index].key == "builtin.image"
-                    })
-                    .expect("image part")
-            };
-            h.send(Msg::Gui(GuiMsg::PaletteActivate(Some(row))));
-            settle(h);
-            h.send(Msg::Gui(GuiMsg::Design {
-                doc: frame_doc.clone(),
-                event: bevel::DesignEvent::Create(bevel::DesignCreate {
-                    rect: bevel::Rect::new(left, top, 32, 31),
-                    clicked: true,
-                }),
-            }));
-            settle(h);
-            let image_id = screen_doc(h, &frame_doc)
-                .primary
-                .clone()
-                .expect("image part added");
-            for (id, value) in [(21u32, 0), (22, 0), (23, width), (24, height)] {
-                h.send(Msg::Gui(GuiMsg::PropertyChange {
-                    doc: frame_doc.clone(),
-                    id: PropertyId::new(id),
-                    value: PropValue::Integer(value),
-                }));
-            }
-            settle(h);
-            h.send(Msg::Gui(GuiMsg::PropertyActivate {
-                doc: frame_doc.clone(),
-                id: PropertyId::new(40),
-            }));
-            settle(h);
-            h.send(Msg::Gui(GuiMsg::PickerFilter("Any Size Window".to_owned())));
-            settle(h);
-            h.send(Msg::Gui(GuiMsg::PickerSelect(Some(0))));
-            settle(h);
-            h.send(Msg::Gui(GuiMsg::PickerAccept {
-                mode: GuiPickerMode::Sprites,
-            }));
             settle(h);
             let data = h.app().open.as_ref().unwrap().project.gui_data();
-            let chosen = data.screens[key]
-                .elements
-                .iter()
-                .find(|element| element.id == image_id)
-                .unwrap();
-            assert_eq!(chosen.sprite.as_deref(), Some(any_size_sprite.as_str()));
+            let background = element(&data.screens[key], "background");
+            assert_eq!(background.sprite.as_deref(), Some("window.any-size"));
+            assert_eq!(background.rect, [0, 0, width, height]);
+            assert_eq!(
+                data.sprites["window.any-size"].slices,
+                Some([11, 32, 11, 10])
+            );
         };
 
-        // Showcase window: a clean Any Size Window frame with finished parts,
-        // aligned to margins and never overlapping.
-        open_any_size_window(
+        // Showcase window: the built-in clean Any Size Window frame with finished
+        // parts, aligned to margins and never overlapping.
+        create_any_size_window(
             &mut h,
             "Showcase Window",
             "showcase-window",
@@ -5637,13 +6027,6 @@ fn r11_create_review_screenshots() {
         h.send(Msg::Gui(GuiMsg::Chooser(ChooserMsg::Use)));
         settle(&mut h);
 
-        for (name, key, left, top, width, height) in [
-            ("Any Size 200", "any-size-200", 220, 180, 200, 120),
-            ("Any Size 340", "any-size-340", 150, 130, 340, 220),
-            ("Any Size 560", "any-size-560", 40, 60, 560, 360),
-        ] {
-            open_any_size_window(&mut h, name, key, left, top, width, height);
-        }
         save_and_wait(&mut h);
         {
             let saved = reloaded_gui(&project_dir);
@@ -5663,16 +6046,7 @@ fn r11_create_review_screenshots() {
         drop(hooks);
     }
 
-    let subjects = [
-        "showcase-window",
-        "any-size-200",
-        "any-size-340",
-        "any-size-560",
-        "palette",
-        "new-screen-dialog",
-        "value-chooser",
-        "action-chooser",
-    ];
+    let subjects = ["showcase-window", "palette", "new-screen-dialog"];
     let looks: &[(&str, &str, u32, u32)] = &[
         ("Classic", "Windows Standard", 1024, 768),
         ("Classic", "Windows Standard", 1920, 1080),

@@ -883,6 +883,78 @@ fn first_hover_target(screen: &gui::Screen) -> Option<String> {
 }
 
 /// Builds the sample state for one preview of a screen.
+/// Re-flows the sample inventory rows into a screen's inventory grid by item
+/// size, like Try It does, so previews of smaller grids never overlap items.
+fn fit_inventory_sample(data: &GuiData, screen_key: &str, state: &mut GuiState) {
+    let Some(screen) = data.screens.get(screen_key) else {
+        return;
+    };
+    let Some(grid) = screen.elements.iter().find(|element| {
+        element.kind == gui::ElementKind::List
+            && element.source.as_deref() == Some("inventory.items")
+            && element.flow == Some(gui::ListFlow::Inventory)
+    }) else {
+        return;
+    };
+    let columns = grid.columns.unwrap_or(17).max(1) as usize;
+    let rows = grid.rows.unwrap_or(4).max(1) as usize;
+    let Some(GuiValue::List(entries)) = state.values.get("inventory.items").cloned() else {
+        return;
+    };
+    let count = |map: &BTreeMap<String, GuiValue>, key: &str| {
+        map.get(key)
+            .and_then(GuiValue::as_number)
+            .unwrap_or(0)
+            .max(0) as usize
+    };
+    let mut occupied = vec![vec![false; columns]; rows];
+    let fits =
+        |occupied: &[Vec<bool>], column: usize, row: usize, span_cols: usize, span_rows: usize| {
+            column + span_cols <= columns
+                && row + span_rows <= rows
+                && (row..row + span_rows)
+                    .all(|y| (column..column + span_cols).all(|x| !occupied[y][x]))
+        };
+    let mut placed = Vec::new();
+    for entry in entries {
+        let GuiValue::Map(mut map) = entry else {
+            continue;
+        };
+        let span_cols = count(&map, "item.columns").max(1);
+        let span_rows = count(&map, "item.rows").max(1);
+        let original_col = count(&map, "item.column");
+        let original_row = count(&map, "item.row");
+        let place = if fits(&occupied, original_col, original_row, span_cols, span_rows) {
+            Some((original_col, original_row))
+        } else {
+            let mut found = None;
+            'search: for row in 0..rows {
+                for column in 0..columns {
+                    if fits(&occupied, column, row, span_cols, span_rows) {
+                        found = Some((column, row));
+                        break 'search;
+                    }
+                }
+            }
+            found
+        };
+        let Some((column, row)) = place else {
+            continue;
+        };
+        for row_cells in occupied.iter_mut().skip(row).take(span_rows) {
+            for cell in row_cells.iter_mut().skip(column).take(span_cols) {
+                *cell = true;
+            }
+        }
+        map.insert("item.column".to_owned(), GuiValue::Number(column as i64));
+        map.insert("item.row".to_owned(), GuiValue::Number(row as i64));
+        placed.push(GuiValue::Map(map));
+    }
+    state
+        .values
+        .insert("inventory.items".to_owned(), GuiValue::List(placed));
+}
+
 pub fn preview_state(
     data: &GuiData,
     project: &Project,
@@ -900,6 +972,7 @@ pub fn preview_state(
         long_lists,
         &gui_texts(project, data),
     );
+    fit_inventory_sample(data, screen_key, &mut state);
     for (key, value) in &preview.values {
         state.values.insert(key.clone(), value.clone());
     }
