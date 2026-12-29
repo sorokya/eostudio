@@ -1,0 +1,169 @@
+key = "bank"
+name = "Bank"
+kind = "window"
+rect = [185, 35, 272, 235]
+draggable = [10, 8, 358, 74]
+layer = 230
+
+[[element]]
+id = "background"
+name = "Bank window"
+kind = "image"
+rect = [0, 0, 272, 235]
+hit = [0, 0, 271, 236]
+drag = "window"
+sprite = "bank.background"
+
+[[element]]
+id = "balance-label"
+name = "Bank balance"
+kind = "label"
+rect = [240, 22, 200, 16]
+text = "{bank.gold}"
+style = "dialog"
+size = 7
+align = "right"
+
+[[element]]
+id = "deposit-highlight"
+name = "Hovered deposit row"
+kind = "image"
+rect = [19, 55, 232, 36]
+when = [{ hovered = "deposit-row" }]
+sprite = "control.tall-row-highlight"
+alpha = 12
+
+[[element]]
+id = "withdraw-highlight"
+name = "Hovered withdraw row"
+kind = "image"
+rect = [19, 92, 232, 36]
+when = [{ hovered = "withdraw-row" }]
+sprite = "control.tall-row-highlight"
+alpha = 12
+
+[[element]]
+id = "upgrade-highlight"
+name = "Hovered locker upgrade row"
+kind = "image"
+rect = [19, 129, 232, 36]
+when = [{ hovered = "upgrade-row" }]
+sprite = "control.tall-row-highlight"
+alpha = 12
+
+[[element]]
+id = "icon-deposit"
+name = "Deposit icon"
+kind = "image"
+rect = [26, 57, 32, 31]
+sprite = "game.icon-2"
+
+[[element]]
+id = "icon-withdraw"
+name = "Withdraw icon"
+kind = "image"
+rect = [26, 94, 32, 31]
+sprite = "game.icon-3"
+
+[[element]]
+id = "icon-upgrade"
+name = "Locker upgrade icon"
+kind = "image"
+rect = [26, 131, 32, 31]
+sprite = "game.icon-5"
+
+[[element]]
+id = "deposit-title"
+name = "Deposit"
+kind = "label"
+rect = [76, 60, 170, 14]
+text = "{text:game.Deposit}"
+style = "dialog"
+size = 7
+
+[[element]]
+id = "deposit-detail"
+name = "Transfer gold to the bank account"
+kind = "label"
+rect = [76, 74, 180, 14]
+text = "{text:game.Transfer} {bank.gold_name} {text:game.ToBankAccount}"
+style = "dialog"
+size = 7
+
+[[element]]
+id = "withdraw-title"
+name = "Withdraw"
+kind = "label"
+rect = [76, 97, 170, 14]
+text = "{text:game.Withdraw}"
+style = "dialog"
+size = 7
+
+[[element]]
+id = "withdraw-detail"
+name = "Take gold from the bank account"
+kind = "label"
+rect = [76, 111, 180, 14]
+text = "{text:game.Take} {bank.gold_name} {text:game.FromBackAccount}"
+style = "dialog"
+size = 7
+
+[[element]]
+id = "upgrade-title"
+name = "Locker upgrade"
+kind = "label"
+rect = [76, 134, 170, 14]
+text = "{text:game.LockerUpgrade}"
+style = "dialog"
+size = 7
+
+[[element]]
+id = "upgrade-detail"
+name = "Buy more locker space"
+kind = "label"
+rect = [76, 148, 180, 14]
+text = "{text:game.BuyMoreLockerSpace}"
+style = "dialog"
+size = 7
+
+[[element]]
+id = "deposit-row"
+name = "Deposit row"
+kind = "area"
+rect = [18, 51, 234, 38]
+action = "bank.deposit"
+drop = [{ gold = "bank.deposit" }]
+
+[[element]]
+id = "withdraw-row"
+name = "Withdraw row"
+kind = "area"
+rect = [18, 89, 234, 37]
+action = "bank.withdraw"
+drop = [{ gold = "bank.deposit" }]
+
+[[element]]
+id = "upgrade-row"
+name = "Locker upgrade row"
+kind = "area"
+rect = [18, 126, 234, 37]
+action = "bank.upgrade"
+drop = [{ gold = "bank.deposit" }]
+
+[[element]]
+id = "gold-drop-tail"
+name = "Bank gold drop area lower edge"
+kind = "area"
+rect = [18, 163, 234, 7]
+drag = "window"
+drop = [{ gold = "bank.deposit" }]
+
+[[element]]
+id = "close"
+name = "Close"
+kind = "button"
+rect = [92, 191, 90, 28]
+hit = [93, 192, 89, 27]
+action = "bank.close"
+sound = "dialog-button-click"
+sprite = "game.button-1"

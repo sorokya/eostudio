@@ -1,0 +1,82 @@
+key = "stat"
+name = "Experience"
+kind = "window"
+rect = [15, 53, 284, 250]
+draggable = [10, 8, 346, 59]
+layer = 110
+
+[[element]]
+id = "background"
+name = "Experience window"
+kind = "image"
+rect = [0, 0, 284, 250]
+hit = [0, 0, 285, 251]
+drag = "window"
+sprite = "stat.background"
+
+[[element]]
+id = "title"
+name = "Performance title"
+kind = "label"
+rect = [22, 17, 230, 16]
+text = "{text:game.Performance}"
+style = "dialog"
+size = 7
+
+[[element]]
+id = "metrics"
+name = "Performance rows"
+kind = "list"
+rect = [22, 48, 240, 128]
+source = "stat.metrics"
+rows = 8
+columns = 1
+cell = [240, 16]
+flow = "down"
+
+[[element]]
+id = "bullet"
+name = "Row bullet"
+kind = "image"
+parent = "metrics"
+rect = [0, 0, 15, 15]
+sprite = "iface.list-icon-0-0"
+
+[[element]]
+id = "bullet-second"
+name = "Value bullet"
+kind = "image"
+parent = "metrics"
+rect = [120, 0, 15, 15]
+when = [{ value = "item.second", is = true }]
+sprite = "iface.list-icon-1-0"
+
+[[element]]
+id = "row-label"
+name = "Row label"
+kind = "label"
+parent = "metrics"
+rect = [18, 0, 110, 14]
+text = "{item.label}"
+style = "dialog"
+size = 7
+
+[[element]]
+id = "row-value"
+name = "Row value"
+kind = "label"
+parent = "metrics"
+rect = [138, 0, 90, 14]
+text = "{item.value}"
+style = "dialog"
+size = 7
+
+[[element]]
+id = "close"
+name = "Close"
+kind = "button"
+rect = [96, 212, 90, 28]
+hit = [92, 213, 91, 27]
+action = "stat.close"
+sound = "dialog-button-click"
+sprite = "game.button-4"

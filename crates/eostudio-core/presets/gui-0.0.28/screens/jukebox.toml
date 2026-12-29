@@ -1,0 +1,130 @@
+key = "jukebox"
+name = "Jukebox"
+kind = "window"
+rect = [185, 53, 272, 202]
+draggable = [10, 8, 358, 107]
+layer = 210
+
+[[element]]
+id = "background"
+name = "Jukebox window"
+kind = "image"
+rect = [0, 0, 272, 202]
+hit = [0, 0, 271, 203]
+drag = "window"
+sprite = "jukebox.background"
+
+[[element]]
+id = "row-0-highlight"
+name = "Hovered song row"
+kind = "image"
+rect = [19, 58, 232, 36]
+when = [{ hovered = "row-song" }]
+sprite = "control.tall-row-highlight"
+alpha = 12
+
+[[element]]
+id = "row-1-highlight"
+name = "Hovered play row"
+kind = "image"
+rect = [19, 95, 232, 36]
+when = [{ hovered = "row-play" }]
+sprite = "control.tall-row-highlight"
+alpha = 12
+
+[[element]]
+id = "browse-icon"
+name = "Browse songs icon"
+kind = "image"
+rect = [26, 61, 32, 31]
+sprite = "game.icon-1"
+
+[[element]]
+id = "play-icon"
+name = "Play song icon"
+kind = "image"
+rect = [26, 98, 32, 31]
+sprite = "game.icon-8"
+
+[[element]]
+id = "row-song"
+name = "Choose the next song"
+kind = "area"
+rect = [18, 51, 234, 38]
+action = "jukebox.next-song"
+
+[[element]]
+id = "row-play"
+name = "Play the selected song"
+kind = "area"
+rect = [18, 89, 234, 37]
+action = "jukebox.request-song"
+
+[[element]]
+id = "status"
+name = "Jukebox ready"
+kind = "label"
+rect = [24, 22, 230, 14]
+style = "dialog"
+size = 7
+
+[[element.case]]
+when = [{ value = "jukebox.is_playing", is = false }]
+name = "Jukebox ready"
+text = "{text:game.JukeboxIsReady}"
+
+[[element.case]]
+when = [{ value = "jukebox.is_playing", is = true }, { value = "jukebox.requester_shown", is = false }]
+name = "Playing request"
+text = "{text:game.PlayingRequest}"
+
+[[element.case]]
+when = [{ value = "jukebox.is_playing", is = true }, { value = "jukebox.requester_shown", is = true }]
+name = "Playing request with requester"
+text = "{text:game.PlayingRequest} ({jukebox.requester_name})"
+
+[[element]]
+id = "browse-text"
+name = "Browse through songs"
+kind = "label"
+rect = [76, 64, 180, 14]
+text = "{text:game.BrowseThroughSongs}"
+style = "dialog"
+size = 7
+
+[[element]]
+id = "current-text"
+name = "Current song"
+kind = "label"
+rect = [76, 78, 180, 14]
+text = "{text:game.Current} : {jukebox.song_name}"
+style = "dialog"
+size = 7
+
+[[element]]
+id = "play-text"
+name = "Play selected song"
+kind = "label"
+rect = [76, 101, 180, 14]
+text = "{text:game.PlaySelectedSong}"
+style = "dialog"
+size = 7
+
+[[element]]
+id = "price-text"
+name = "Song price"
+kind = "label"
+rect = [76, 115, 180, 14]
+text = "{text:game.Current} : 25 {jukebox.gold_name}"
+style = "dialog"
+size = 7
+
+[[element]]
+id = "close"
+name = "Close"
+kind = "button"
+rect = [92, 158, 90, 28]
+hit = [93, 155, 89, 27]
+action = "jukebox.close"
+sound = "dialog-button-click"
+sprite = "game.button-1"

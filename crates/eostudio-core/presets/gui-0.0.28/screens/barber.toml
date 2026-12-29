@@ -1,0 +1,211 @@
+key = "barber"
+name = "Barber"
+kind = "window"
+rect = [165, 53, 326, 193]
+draggable = [10, 8, 304, 116]
+layer = 120
+
+[[element]]
+id = "background"
+name = "Barber window"
+kind = "image"
+rect = [0, 0, 326, 193]
+hit = [0, 0, 271, 271]
+drag = "window"
+sprite = "barber.background"
+
+[[element]]
+id = "row-0-highlight"
+name = "Hovered hairstyle row"
+kind = "image"
+rect = [19, 23, 173, 36]
+when = [{ hovered = "row-style" }]
+sprite = "barber.row-highlight"
+alpha = 12
+
+[[element]]
+id = "row-1-highlight"
+name = "Hovered hair colour row"
+kind = "image"
+rect = [19, 60, 173, 36]
+when = [{ hovered = "row-color" }]
+sprite = "barber.row-highlight"
+alpha = 12
+
+[[element]]
+id = "row-2-highlight"
+name = "Hovered buy row"
+kind = "image"
+rect = [19, 97, 173, 36]
+when = [{ hovered = "row-buy" }]
+sprite = "barber.row-highlight"
+alpha = 12
+
+[[element]]
+id = "icon-style"
+name = "Change hairstyle icon"
+kind = "image"
+rect = [24, 23, 32, 31]
+sprite = "game.icon-6"
+
+[[element]]
+id = "icon-color"
+name = "Change hair colour icon"
+kind = "image"
+rect = [24, 60, 32, 31]
+sprite = "game.icon-7"
+
+[[element]]
+id = "icon-buy"
+name = "Buy hairstyle icon"
+kind = "image"
+rect = [24, 97, 32, 31]
+sprite = "game.icon-8"
+
+[[element]]
+id = "change-style-title"
+name = "Change hairstyle entry"
+kind = "label"
+rect = [76, 26, 210, 14]
+text = "{text:game.ChangeModal}"
+style = "dialog"
+size = 7
+
+[[element]]
+id = "current-style"
+name = "Current hairstyle"
+kind = "label"
+rect = [76, 40, 210, 14]
+text = "{text:game.Current}: {barber.hair_style}"
+style = "dialog"
+size = 7
+
+[[element]]
+id = "change-color-title"
+name = "Change hair colour entry"
+kind = "label"
+rect = [76, 63, 210, 14]
+text = "{text:game.ChangeColor}"
+style = "dialog"
+size = 7
+
+[[element]]
+id = "current-color"
+name = "Current hair colour"
+kind = "label"
+rect = [76, 77, 210, 14]
+text = "{text:game.Current}: {text:game.167}"
+style = "dialog"
+size = 7
+
+[[element.case]]
+when = [{ value = "barber.hair_color", is = 1 }]
+name = "Current hair colour 1"
+text = "{text:game.Current}: {text:game.168}"
+
+[[element.case]]
+when = [{ value = "barber.hair_color", is = 2 }]
+name = "Current hair colour 2"
+text = "{text:game.Current}: {text:game.169}"
+
+[[element.case]]
+when = [{ value = "barber.hair_color", is = 3 }]
+name = "Current hair colour 3"
+text = "{text:game.Current}: {text:game.170}"
+
+[[element.case]]
+when = [{ value = "barber.hair_color", is = 4 }]
+name = "Current hair colour 4"
+text = "{text:game.Current}: {text:game.171}"
+
+[[element.case]]
+when = [{ value = "barber.hair_color", is = 5 }]
+name = "Current hair colour 5"
+text = "{text:game.Current}: {text:game.172}"
+
+[[element.case]]
+when = [{ value = "barber.hair_color", is = 6 }]
+name = "Current hair colour 6"
+text = "{text:game.Current}: {text:game.173}"
+
+[[element.case]]
+when = [{ value = "barber.hair_color", is = 7 }]
+name = "Current hair colour 7"
+text = "{text:game.Current}: {text:game.174}"
+
+[[element.case]]
+when = [{ value = "barber.hair_color", is = 8 }]
+name = "Current hair colour 8"
+text = "{text:game.Current}: {text:game.175}"
+
+[[element.case]]
+when = [{ value = "barber.hair_color", is = 9 }]
+name = "Current hair colour 9"
+text = "{text:game.Current}: {text:game.176}"
+
+[[element]]
+id = "buy-title"
+name = "Buy hairstyle entry"
+kind = "label"
+rect = [76, 100, 210, 14]
+text = "{text:game.BuyHairstyle}"
+style = "dialog"
+size = 7
+
+[[element]]
+id = "price"
+name = "Hairstyle price"
+kind = "label"
+rect = [76, 114, 210, 14]
+text = "{text:game.Current}: {barber.price} {barber.gold_name}"
+style = "dialog"
+size = 7
+
+[[element]]
+id = "row-style"
+name = "Next hairstyle"
+kind = "area"
+rect = [18, 21, 172, 39]
+action = "barber.pick-style"
+sound = "select"
+
+[[element]]
+id = "row-color"
+name = "Next hair colour"
+kind = "area"
+rect = [18, 60, 172, 37]
+action = "barber.pick-color"
+sound = "select"
+
+[[element]]
+id = "row-buy"
+name = "Buy the hairstyle"
+kind = "area"
+rect = [18, 97, 172, 37]
+action = "barber.accept"
+
+[[element]]
+id = "preview-figure"
+name = "Preview figure"
+kind = "figure"
+rect = [250, 50, 68, 84]
+value = "barber.preview"
+direction = { value = "barber.preview_direction" }
+
+[[element]]
+id = "preview-click"
+name = "Turn the preview"
+kind = "area"
+rect = [210, 15, 98, 122]
+action = "barber.turn-preview"
+sound = "select"
+
+[[element]]
+id = "close"
+name = "Close"
+kind = "button"
+rect = [215, 151, 90, 28]
+hit = [215, 151, 90, 28]
+action = "barber.close"
+sound = "dialog-button-click"
+sprite = "game.button-1"

@@ -1,0 +1,260 @@
+key = "create-character"
+name = "Create Character"
+kind = "window"
+rect = [140, 120, 360, 240]
+draggable = [0, 0, 280, 240]
+layer = 120
+
+[[element]]
+id = "background"
+name = "Create Character Panel"
+kind = "image"
+rect = [0, 0, 360, 240]
+sprite = "menu.create-character-background"
+
+[[element]]
+id = "gender"
+name = "Gender Icon"
+kind = "image"
+rect = [170, 84, 22, 18]
+sprite = "menu.gender-0"
+
+[[element.case]]
+when = [{ value = "menu.preview.gender", is = 1 }]
+name = "Gender Icon 1"
+sprite = "menu.gender-1"
+
+[[element]]
+id = "gender-arrow"
+name = "Switch Gender"
+kind = "button"
+rect = [194, 84, 20, 18]
+hit = [162, 82, 56, 23]
+action = "menu.toggle-gender"
+sound = "select"
+sprite = "menu.preview-arrow"
+
+[[element]]
+id = "hair-style"
+name = "Hair Style Icon"
+kind = "image"
+rect = [170, 111, 22, 19]
+sprite = "menu.hair-style-1"
+
+[[element.case]]
+when = [{ value = "menu.preview.hair_style", is = 2 }]
+sprite = "menu.hair-style-2"
+
+[[element.case]]
+when = [{ value = "menu.preview.hair_style", is = 3 }]
+sprite = "menu.hair-style-3"
+
+[[element.case]]
+when = [{ value = "menu.preview.hair_style", is = 4 }]
+sprite = "menu.hair-style-4"
+
+[[element.case]]
+when = [{ value = "menu.preview.hair_style", is = 5 }]
+sprite = "menu.hair-style-5"
+
+[[element.case]]
+when = [{ value = "menu.preview.hair_style", is = 6 }]
+sprite = "menu.hair-style-6"
+
+[[element.case]]
+when = [{ value = "menu.preview.hair_style", is = 7 }]
+sprite = "menu.hair-style-7"
+
+[[element.case]]
+when = [{ value = "menu.preview.hair_style", is = 8 }]
+sprite = "menu.hair-style-8"
+
+[[element.case]]
+when = [{ value = "menu.preview.hair_style", is = 9 }]
+sprite = "menu.hair-style-9"
+
+[[element.case]]
+when = [{ value = "menu.preview.hair_style", is = 10 }]
+sprite = "menu.hair-style-10"
+
+[[element.case]]
+when = [{ value = "menu.preview.hair_style", is = 11 }]
+sprite = "menu.hair-style-11"
+
+[[element.case]]
+when = [{ value = "menu.preview.hair_style", is = 12 }]
+sprite = "menu.hair-style-12"
+
+[[element.case]]
+when = [{ value = "menu.preview.hair_style", is = 13 }]
+sprite = "menu.hair-style-13"
+
+[[element.case]]
+when = [{ value = "menu.preview.hair_style", is = 14 }]
+sprite = "menu.hair-style-14"
+
+[[element.case]]
+when = [{ value = "menu.preview.hair_style", is = 15 }]
+sprite = "menu.hair-style-15"
+
+[[element.case]]
+when = [{ value = "menu.preview.hair_style", is = 16 }]
+sprite = "menu.hair-style-16"
+
+[[element.case]]
+when = [{ value = "menu.preview.hair_style", is = 17 }]
+sprite = "menu.hair-style-17"
+
+[[element.case]]
+when = [{ value = "menu.preview.hair_style", is = 18 }]
+sprite = "menu.hair-style-18"
+
+[[element.case]]
+when = [{ value = "menu.preview.hair_style", is = 19 }]
+sprite = "menu.hair-style-19"
+
+[[element.case]]
+when = [{ value = "menu.preview.hair_style", is = 20 }]
+sprite = "menu.hair-style-20"
+
+[[element]]
+id = "hair-style-arrow"
+name = "Next Hair Style"
+kind = "button"
+rect = [194, 111, 20, 18]
+hit = [162, 111, 56, 23]
+action = "menu.pick-hair-style"
+sound = "select"
+sprite = "menu.preview-arrow"
+
+[[element]]
+id = "hair-color"
+name = "Hair Colour Icon"
+kind = "image"
+rect = [170, 138, 22, 19]
+sprite = "menu.hair-color-0"
+
+[[element.case]]
+when = [{ value = "menu.preview.hair_color", is = 1 }]
+sprite = "menu.hair-color-1"
+
+[[element.case]]
+when = [{ value = "menu.preview.hair_color", is = 2 }]
+sprite = "menu.hair-color-2"
+
+[[element.case]]
+when = [{ value = "menu.preview.hair_color", is = 3 }]
+sprite = "menu.hair-color-3"
+
+[[element.case]]
+when = [{ value = "menu.preview.hair_color", is = 4 }]
+sprite = "menu.hair-color-4"
+
+[[element.case]]
+when = [{ value = "menu.preview.hair_color", is = 5 }]
+sprite = "menu.hair-color-5"
+
+[[element.case]]
+when = [{ value = "menu.preview.hair_color", is = 6 }]
+sprite = "menu.hair-color-6"
+
+[[element.case]]
+when = [{ value = "menu.preview.hair_color", is = 7 }]
+sprite = "menu.hair-color-7"
+
+[[element.case]]
+when = [{ value = "menu.preview.hair_color", is = 8 }]
+sprite = "menu.hair-color-8"
+
+[[element.case]]
+when = [{ value = "menu.preview.hair_color", is = 9 }]
+sprite = "menu.hair-color-9"
+
+[[element]]
+id = "hair-color-arrow"
+name = "Next Hair Colour"
+kind = "button"
+rect = [194, 138, 20, 18]
+hit = [162, 138, 56, 23]
+action = "menu.pick-hair-color"
+sound = "select"
+sprite = "menu.preview-arrow"
+
+[[element]]
+id = "skin"
+name = "Skin Colour Icon"
+kind = "image"
+rect = [170, 165, 22, 18]
+sprite = "menu.skin-0"
+
+[[element.case]]
+when = [{ value = "menu.preview.skin", is = 1 }]
+sprite = "menu.skin-1"
+
+[[element.case]]
+when = [{ value = "menu.preview.skin", is = 2 }]
+sprite = "menu.skin-2"
+
+[[element.case]]
+when = [{ value = "menu.preview.skin", is = 3 }]
+sprite = "menu.skin-3"
+
+[[element]]
+id = "skin-arrow"
+name = "Next Skin Colour"
+kind = "button"
+rect = [194, 165, 20, 18]
+hit = [162, 165, 56, 23]
+action = "menu.pick-skin"
+sound = "select"
+sprite = "menu.preview-arrow"
+
+[[element]]
+id = "preview"
+name = "Character Preview"
+kind = "figure"
+rect = [241, 76, 68, 84]
+value = "menu.preview_character"
+direction = { value = "menu.preview.direction" }
+pose = "standing"
+
+[[element]]
+id = "name"
+name = "Character Name"
+kind = "edit"
+rect = [83, 56, 132, 20]
+style = "popup-edits"
+value = "menu.create_character.name"
+max_length = 12
+filter = "letters"
+spaces = "none"
+
+[[element]]
+id = "ok"
+name = "Create Character"
+kind = "button"
+rect = [157, 195, 90, 28]
+hit = [158, 195, 89, 27]
+hover_hit = [157, 195, 89, 27]
+action = "menu.create-character-ok"
+sound = "button-click"
+sprite = "menu.small-button-4"
+
+[[element]]
+id = "cancel"
+name = "Cancel"
+kind = "button"
+rect = [250, 195, 90, 28]
+hit = [250, 195, 89, 27]
+action = "menu.create-character-cancel"
+sound = "dialog-button-click"
+sprite = "menu.small-button-1"
+
+[[element]]
+id = "preview-rotate"
+name = "Turn Preview"
+kind = "area"
+rect = [244, 75, 82, 85]
+hit = [244, 75, 82, 85]
+action = "menu.rotate-preview"
+sound = "select"
