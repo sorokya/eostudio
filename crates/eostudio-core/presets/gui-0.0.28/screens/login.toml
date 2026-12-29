@@ -1,0 +1,111 @@
+key = "login"
+name = "Login"
+kind = "screen"
+rect = [0, 0, 640, 480]
+layer = 100
+
+[[element]]
+id = "background"
+name = "Menu Backdrop"
+kind = "picture"
+rect = [0, 0, 640, 480]
+value = "menu.background"
+
+[[element]]
+id = "artwork"
+name = "Main Artwork"
+kind = "picture"
+rect = [229, 70, 400, 400]
+value = "menu.artwork"
+
+[[element]]
+id = "lower-panel"
+name = "Login Lower Panel"
+kind = "image"
+rect = [266, 284, 320, 159]
+sprite = "menu.single-lower-panel"
+
+[[element]]
+id = "create-account"
+name = "Create Account"
+kind = "button"
+rect = [25, 280, 179, 39]
+hit = [30, 280, 181, 41]
+action = "menu.create-account"
+sound = "button-click"
+sprite = "menu.main-menu-button-0"
+
+[[element]]
+id = "play"
+name = "Play"
+kind = "button"
+rect = [25, 320, 179, 39]
+hit = [30, 320, 181, 41]
+action = "menu.play"
+sound = "button-click"
+sprite = "menu.main-menu-button-1"
+
+[[element]]
+id = "credits"
+name = "Credits"
+kind = "button"
+rect = [25, 360, 179, 39]
+hit = [30, 360, 181, 41]
+action = "menu.credits"
+sound = "button-click"
+sprite = "menu.main-menu-button-2"
+
+[[element]]
+id = "exit"
+name = "Exit"
+kind = "button"
+rect = [25, 400, 179, 39]
+hit = [30, 400, 181, 41]
+action = "menu.exit"
+sprite = "menu.main-menu-button-3"
+
+[[element]]
+id = "account-name"
+name = "Account Name"
+kind = "edit"
+rect = [402, 315, 141, 20]
+style = "edits"
+value = "menu.login.account_name"
+max_length = 16
+filter = "letters-digits"
+border = true
+background = true
+spaces = "any"
+
+[[element]]
+id = "password"
+name = "Password"
+kind = "edit"
+rect = [402, 351, 141, 20]
+style = "edits"
+value = "menu.login.password"
+max_length = 12
+filter = "password"
+password = true
+border = true
+background = true
+spaces = "any"
+
+[[element]]
+id = "log-in"
+name = "Log In"
+kind = "button"
+rect = [360, 388, 90, 28]
+hit = [360, 388, 91, 30]
+action = "menu.login"
+sound = "button-click"
+sprite = "menu.small-button-0"
+
+[[element]]
+id = "cancel"
+name = "Cancel"
+kind = "button"
+rect = [452, 388, 90, 28]
+hit = [452, 388, 91, 30]
+action = "menu.login-cancel"
+sprite = "menu.small-button-1"

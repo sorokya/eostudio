@@ -7,7 +7,10 @@ use super::model::GuiValue;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TemplatePart {
     Literal(String),
-    Value { key: String, filter: Option<TemplateFilter> },
+    Value {
+        key: String,
+        filter: Option<TemplateFilter>,
+    },
     Text(String),
 }
 
@@ -76,7 +79,9 @@ pub fn parse_template(template: &str) -> Result<Vec<TemplatePart>, String> {
                     return Err(format!("empty value name in template `{template}`"));
                 }
                 if key.contains('}') || key.contains('{') {
-                    return Err(format!("invalid value name `{key}` in template `{template}`"));
+                    return Err(format!(
+                        "invalid value name `{key}` in template `{template}`"
+                    ));
                 }
                 parts.push(TemplatePart::Value {
                     key: key.to_owned(),

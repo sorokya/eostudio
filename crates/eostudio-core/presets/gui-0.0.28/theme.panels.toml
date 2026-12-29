@@ -1,0 +1,39 @@
+# Text styles used only by the 0.0.28 panels. Theme-derived styles (panel,
+# panel-list, top-bar, bottom-bar, chat-edit, ...) are the shared styles from
+# theme.toml; the styles below use a client face/size or a fixed color.
+
+# TMainForm.cpp:990-994: Arial 9 white, centered at x 320, y 156.
+[styles.panels-timed-text]
+face = "Arial"
+size = 9
+color = "#ffffff"
+
+[styles.panels-loading-text]
+face = "Arial"
+size = 7
+color = "#ffffff"
+
+[styles.panels-fps]
+face = "Arial"
+size = 7
+color = "#ffffff"
+
+[styles.panels-status-line]
+face = "Arial"
+size = 7
+color = "bottom-bar"
+
+[styles.panels-clock]
+face = "Arial"
+size = 7
+color = "bottom-bar"
+
+[styles.panels-balloon-text]
+face = "MS Sans Serif"
+size = 8
+color = "#101010"
+
+[styles.panels-actor-name]
+face = "MS Sans Serif"
+size = 8
+color = "#ffffff"

@@ -1,0 +1,178 @@
+key = "panel-group"
+name = "Group Panel"
+kind = "panel"
+rect = [102, 330, 485, 119]
+layer = 200
+closes = ["panel-chat", "panel-inventory", "panel-spells", "panel-skills", "panel-status", "panel-playerlist", "panel-settings", "panel-help", "panel-news"]
+when = [{ value = "main.page", is = "play" }]
+
+[[element]]
+id = "background"
+name = "Group Panel Background"
+kind = "image"
+rect = [0, 0, 485, 119]
+sprite = "panels.background-group"
+
+[[element]]
+id = "count"
+name = "Group Member Count"
+kind = "label"
+rect = [478, 2, 1, 12]
+text = "{group.count}"
+style = "panel"
+align = "right"
+
+[[element]]
+id = "list"
+name = "Group Members"
+kind = "list"
+rect = [6, 20, 408, 98]
+source = "group.members"
+rows = 7
+columns = 1
+cell = [408, 14]
+flow = "down"
+
+[[element]]
+id = "leader-icon"
+name = "Leader Icon"
+kind = "picture"
+parent = "list"
+rect = [0, 0, 13, 13]
+value = "item.icon"
+
+[[element]]
+id = "member-name"
+name = "Member Name"
+kind = "label"
+parent = "list"
+rect = [16, 0, 140, 12]
+text = "{item.name}"
+style = "panel-list"
+
+[[element]]
+id = "member-level"
+name = "Member Level"
+kind = "label"
+parent = "list"
+rect = [158, 0, 50, 12]
+text = "{item.level}"
+style = "panel-list"
+
+[[element]]
+id = "member-hp-label"
+name = "Health Label"
+kind = "label"
+parent = "list"
+rect = [217, 0, 26, 12]
+text = "HP"
+style = "panel-list"
+
+[[element]]
+id = "remove-icon"
+name = "Remove Member Icon"
+kind = "picture"
+parent = "list"
+rect = [352, 1, 56, 10]
+value = "item.remove_icon"
+
+[[element.case]]
+when = [{ value = "item.removable", is = true }, { value = "item.hovered", is = true }]
+value = "iface.group-icon-2"
+
+[[element]]
+id = "remove-action"
+name = "Remove Member Click Area"
+kind = "area"
+parent = "list"
+rect = [352, 0, 61, 14]
+when = [{ value = "item.removable", is = true }]
+action = "group.remove-member"
+accept = ["outside-parent"]
+
+[[element]]
+id = "member-health"
+name = "Member Health Bar"
+kind = "bar"
+parent = "list"
+rect = [243, 2, 100, 8]
+value = "item.health"
+max = 100
+colors = [{ below = 21, color = "#ff6432" }, { below = 41, color = "#caa400" }, { below = 101, color = "#3c8200" }]
+length = 100
+direction = { value = "right" }
+
+[[element]]
+id = "health-outline-top"
+name = "Member Health Outline Top"
+kind = "fill"
+parent = "list"
+rect = [244, 1, 98, 1]
+color = "#000000"
+
+[[element]]
+id = "health-outline-bottom"
+name = "Member Health Outline Bottom"
+kind = "fill"
+parent = "list"
+rect = [244, 10, 98, 1]
+color = "#000000"
+
+[[element]]
+id = "health-outline-left"
+name = "Member Health Outline Left"
+kind = "fill"
+parent = "list"
+rect = [242, 3, 1, 6]
+color = "#000000"
+
+[[element]]
+id = "health-outline-right"
+name = "Member Health Outline Right"
+kind = "fill"
+parent = "list"
+rect = [343, 3, 1, 6]
+color = "#000000"
+
+[[element]]
+id = "scroll"
+name = "Group Scroll Bar"
+kind = "scrollbar"
+rect = [467, 20, 17, 98]
+target = "list"
+up = { rect = [467, 20, 16, 15], hit = [467, 20, 17, 16], sprite = "panels.scroll-up" }
+down = { rect = [467, 102, 16, 15], hit = [467, 102, 17, 16], sprite = "panels.scroll-down" }
+thumb = { rect = [467, 36, 16, 15], hit = [467, 36, 16, 15], sprite = "panels.scroll-thumb" }
+travel = 50
+step = 1
+repeat = 4
+
+[[preview]]
+name = "empty"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
+[preview.values]
+"group.count" = 0
+"group.members" = []
+
+[[preview]]
+name = "full"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
+[preview.values]
+"group.count" = 5
+"group.members" = [{ "item.health" = 82, "item.icon" = "iface.small-icon-5", "item.level" = 5, "item.name" = "Aria", "item.removable" = false, "item.remove_icon" = "iface.group-icon-1" }, { "item.health" = 35, "item.icon" = "iface.small-icon-9", "item.level" = 6, "item.name" = "Bram", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }, { "item.health" = 12, "item.icon" = "iface.small-icon-9", "item.level" = 7, "item.name" = "Cora", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }, { "item.health" = 64, "item.icon" = "iface.small-icon-9", "item.level" = 8, "item.name" = "Dax", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }, { "item.health" = 48, "item.icon" = "iface.small-icon-9", "item.level" = 9, "item.name" = "Elowen", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }]
+
+[[preview]]
+name = "hover"
+hover = "list#1"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
+[preview.values]
+"group.count" = 3
+"group.members" = [{ "item.health" = 90, "item.icon" = "iface.small-icon-5", "item.level" = 5, "item.name" = "Aria", "item.removable" = false, "item.remove_icon" = "iface.group-icon-1" }, { "item.health" = 73, "item.icon" = "iface.small-icon-9", "item.level" = 6, "item.name" = "Bram", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }, { "item.health" = 56, "item.icon" = "iface.small-icon-9", "item.level" = 7, "item.name" = "Cora", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }]
+
+[[preview]]
+name = "scrolled-middle"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
+[preview.values]
+"group.count" = 10
+"group.members" = [{ "item.health" = 90, "item.icon" = "iface.small-icon-5", "item.level" = 5, "item.name" = "Aria", "item.removable" = false, "item.remove_icon" = "iface.group-icon-1" }, { "item.health" = 73, "item.icon" = "iface.small-icon-9", "item.level" = 6, "item.name" = "Bram", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }, { "item.health" = 56, "item.icon" = "iface.small-icon-9", "item.level" = 7, "item.name" = "Cora", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }, { "item.health" = 39, "item.icon" = "iface.small-icon-9", "item.level" = 8, "item.name" = "Dax", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }, { "item.health" = 22, "item.icon" = "iface.small-icon-9", "item.level" = 9, "item.name" = "Elowen", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }, { "item.health" = 90, "item.icon" = "iface.small-icon-9", "item.level" = 10, "item.name" = "Finn", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }, { "item.health" = 73, "item.icon" = "iface.small-icon-9", "item.level" = 11, "item.name" = "Gwen", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }, { "item.health" = 56, "item.icon" = "iface.small-icon-9", "item.level" = 12, "item.name" = "Hale", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }, { "item.health" = 39, "item.icon" = "iface.small-icon-9", "item.level" = 13, "item.name" = "Iris", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }, { "item.health" = 22, "item.icon" = "iface.small-icon-9", "item.level" = 14, "item.name" = "Jory", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }]
+"panel-group.scroll" = 3

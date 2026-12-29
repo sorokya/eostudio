@@ -1,0 +1,27 @@
+key = "status-icons"
+name = "Status Icons"
+kind = "overlay"
+rect = [0, 0, 640, 480]
+layer = 40
+when = [{ value = "main.page", is = "play" }]
+
+[[element]]
+id = "icons"
+name = "Map And Equipment Status Icons"
+kind = "list"
+rect = [0, 0, 640, 480]
+source = "status.icons"
+rows = 1
+columns = 1
+cell = [0, 0]
+flow = "down"
+
+[[element]]
+id = "status-icon"
+name = "Status Icon"
+kind = "image"
+parent = "icons"
+rect = [0, 0, 16, 16]
+shift = [{ value = "item.x", x = 1 }, { value = "item.y", y = 1 }]
+sprite = { value = "item.icon" }
+alpha = 140

@@ -19,6 +19,11 @@ name = "Apply Appearance Change"
 number = 12
 
 [[sound]]
+key = "arrow"
+name = "Arrow Button"
+number = 67
+
+[[sound]]
 key = "arrow-button"
 name = "Arrow Button"
 number = 67
@@ -47,6 +52,11 @@ number = 38
 key = "channel-message"
 name = "Channel Message"
 number = 29
+
+[[sound]]
+key = "click"
+name = "Button Click"
+number = 2
 
 [[sound]]
 key = "command-error"
@@ -80,6 +90,11 @@ number = 51
 
 [[sound]]
 key = "dialog-button-click"
+name = "Dialog Button Click"
+number = 3
+
+[[sound]]
+key = "dialog-click"
 name = "Dialog Button Click"
 number = 3
 

@@ -1,0 +1,1241 @@
+# Every status bar message of the 0.0.28 client.
+#
+# The client's ShowStatusMessage puts the category label in front as
+# "[ <label> ] " and keeps the text for 10 ticks; 0.0.28 has no
+# HoldStatusMessages (Ctrl_interface.cpp:535-557).
+# `fixed = true` marks words written in the client's C++ code, not read from a
+# string table. Dynamic pieces are values in values.messages.toml; string-table
+# lines are described in texts.toml. Sources are given above each message.
+[categories.button]
+label = "{text:game.Button}"
+[categories.action]
+label = "{text:game.Action}"
+[categories.warning]
+label = "{text:game.Warning}"
+[categories.information]
+label = "{text:game.Information}"
+[categories.item]
+label = "{text:game.Item}"
+[categories.spell]
+label = "{text:game.Spell}"
+[categories.skill]
+label = "{text:game.Skill}"
+[categories.npc]
+label = "Npc"
+# Ctrl_interface.cpp:240
+[[message]]
+key = "hud.exit-hover"
+name = "Exit Game Button Hover"
+trigger = "hover"
+category = "button"
+text = "{text:game.ExitGameAndGo}"
+
+# Ctrl_interface.cpp:285
+[[message]]
+key = "hud.minimap-hover"
+name = "Minimap Button Hover"
+trigger = "hover"
+category = "button"
+text = "{text:game.LookAtMap}"
+
+# Ctrl_interface.cpp:271
+[[message]]
+key = "hud.inventory-hover"
+name = "Inventory Button Hover"
+trigger = "hover"
+category = "button"
+text = "{text:game.SeeInventory}"
+
+# Ctrl_interface.cpp:299
+[[message]]
+key = "hud.spells-hover"
+name = "Spells Button Hover"
+trigger = "hover"
+category = "button"
+text = "{text:game.ActiveSkills}"
+
+# Ctrl_interface.cpp:313
+[[message]]
+key = "hud.skills-hover"
+name = "Skills Button Hover"
+trigger = "hover"
+category = "button"
+text = "{text:game.PassiveSkills}"
+
+# Ctrl_interface.cpp:327
+[[message]]
+key = "hud.chat-hover"
+name = "Chat Button Hover"
+trigger = "hover"
+category = "button"
+text = "{text:game.TalkWithOtherPeople}"
+
+# Ctrl_interface.cpp:341
+[[message]]
+key = "hud.status-hover"
+name = "Status Button Hover"
+trigger = "hover"
+category = "button"
+text = "{text:game.CharacterStatus}"
+
+# Ctrl_interface.cpp:397
+[[message]]
+key = "hud.hotkeys-hover"
+name = "Hotkeys Button Hover"
+trigger = "hover"
+category = "button"
+text = "{text:game.KeyboardMacroAndHotkeys}"
+
+# Ctrl_interface.cpp:369
+[[message]]
+key = "hud.playerlist-hover"
+name = "Player List Button Hover"
+trigger = "hover"
+category = "button"
+text = "{text:game.WhoIsOnline}"
+
+# Ctrl_interface.cpp:383
+[[message]]
+key = "hud.group-hover"
+name = "Group Button Hover"
+trigger = "hover"
+category = "button"
+text = "{text:game.GroupWithOtherPeople}"
+
+# Ctrl_interface.cpp:411
+[[message]]
+key = "hud.settings-hover"
+name = "Settings Button Hover"
+trigger = "hover"
+category = "button"
+text = "{text:game.GameSettingsAndOptions}"
+
+# Ctrl_interface.cpp:425
+[[message]]
+key = "hud.help-hover"
+name = "Help Button Hover"
+trigger = "hover"
+category = "button"
+text = "{text:game.GameHelp}"
+
+# Ctrl_interface.cpp:439
+[[message]]
+key = "hud.friends-hover"
+name = "Friends Button Hover"
+trigger = "hover"
+category = "button"
+text = "{text:game.FriendList}"
+
+# Ctrl_interface.cpp:453
+[[message]]
+key = "hud.ignore-hover"
+name = "Ignore Button Hover"
+trigger = "hover"
+category = "button"
+text = "{text:game.IgnoreList}"
+
+# Ctrl_settings.cpp:218
+[[message]]
+key = "settings.sound-hover"
+name = "Sound Setting Hover"
+trigger = "hover"
+category = "button"
+text = "{text:game.ClickOnThisButton}"
+
+# Ctrl_settings.cpp:233
+[[message]]
+key = "settings.music-hover"
+name = "Music Setting Hover"
+trigger = "hover"
+category = "button"
+text = "{text:game.ClickOnThisButton}"
+
+# Ctrl_settings.cpp:248
+[[message]]
+key = "settings.keyboard-hover"
+name = "Keyboard Layout Setting Hover"
+trigger = "hover"
+category = "button"
+text = "{text:game.ClickOnThisButton}"
+
+# Ctrl_settings.cpp:263
+[[message]]
+key = "settings.language-hover"
+name = "Language Setting Hover"
+trigger = "hover"
+category = "button"
+text = "{text:game.ClickOnThisButton}"
+
+# Ctrl_settings.cpp:278
+[[message]]
+key = "settings.private-messages-hover"
+name = "Private Messages Setting Hover"
+trigger = "hover"
+category = "button"
+text = "{text:game.ClickOnThisButton}"
+
+# Ctrl_settings.cpp:301
+[[message]]
+key = "settings.balloons-hover"
+name = "Speech Balloons Setting Hover"
+trigger = "hover"
+category = "button"
+text = "{text:game.ClickOnThisButton}"
+
+# Ctrl_settings.cpp:316
+[[message]]
+key = "settings.shadows-hover"
+name = "Shadows Setting Hover"
+trigger = "hover"
+category = "button"
+text = "{text:game.ClickOnThisButton}"
+
+# Ctrl_settings.cpp:331
+[[message]]
+key = "settings.filter-hover"
+name = "Word Filter Setting Hover"
+trigger = "hover"
+category = "button"
+text = "{text:game.ClickOnThisButton}"
+
+# Ctrl_settings.cpp:346
+[[message]]
+key = "settings.log-chat-hover"
+name = "Chat Log Setting Hover"
+trigger = "hover"
+category = "button"
+text = "{text:game.ClickOnThisButton}"
+
+# Ctrl_settings.cpp:361
+[[message]]
+key = "settings.requests-hover"
+name = "Player Requests Setting Hover"
+trigger = "hover"
+category = "button"
+text = "{text:game.ClickOnThisButton}"
+
+# Sys_mouse.cpp:3481
+[[message]]
+key = "minimap.no-map"
+name = "No Minimap On Map"
+trigger = "click"
+category = "warning"
+text = "{text:game.ThereIsNoMap}"
+
+# Sys_mouse.cpp:3344
+[[message]]
+key = "panel.chat-opened"
+name = "Chat Panel Opened"
+trigger = "click"
+category = "action"
+text = "{text:game.ChatPanelIsNow}"
+
+# Sys_mouse.cpp:3393
+[[message]]
+key = "panel.status-opened"
+name = "Status Panel Opened"
+trigger = "click"
+category = "action"
+text = "{text:game.StatusPanelIsNow}"
+
+# Sys_mouse.cpp:3370
+[[message]]
+key = "panel.help-opened"
+name = "Help Panel Opened"
+trigger = "click"
+category = "action"
+text = "{text:game.GameHelp}"
+
+# Packetproces.cpp:4817
+[[message]]
+key = "panel.playerlist-opened"
+name = "Player List Panel Opened"
+trigger = "server"
+category = "action"
+text = "{text:game.OnlinePlayerlistPanelIs}"
+
+# Animationprotector.cpp:343
+[[message]]
+key = "chat.rate-limit"
+name = "Local Chat Flood Warning"
+trigger = "key"
+category = "warning"
+text = "{text:game.WaitMinuteBeforeTalking}"
+
+# Animationprotector.cpp:355
+[[message]]
+key = "chat.global-rate-limit"
+name = "Global Chat Flood Warning"
+trigger = "key"
+category = "warning"
+text = "{text:game.WaitMinuteBeforeUsing}"
+
+# Gfx_interface.cpp:1247
+[[message]]
+key = "chat.restricted-global"
+name = "Global Chat In Restricted Map"
+trigger = "key"
+category = "warning"
+text = "{text:game.YouCannotUseGlobal}"
+
+# Sys_keyboard.cpp:695, Sys_keyboard.cpp:720, Sys_keyboard.cpp:743, Sys_keyboard.cpp:770, Sys_keyboard.cpp:808, Sys_keyboard.cpp:831, Sys_keyboard.cpp:857, Sys_keyboard.cpp:880, Sys_keyboard.cpp:913, Sys_keyboard.cpp:959, Sys_keyboard.cpp:1004
+[[message]]
+key = "chat.empty-message"
+name = "Empty Or Censored Chat Message"
+trigger = "key"
+category = "warning"
+text = "{text:game.YourMindPreventsYou}"
+
+# Sys_keyboard.cpp:1008
+[[message]]
+key = "chat.bad-private"
+name = "Invalid Private Message Format"
+trigger = "key"
+category = "warning"
+text = "{text:game.InvalidInputTryUse}"
+
+# Packetproces.cpp:1166, Packetproces.cpp:1445
+[[message]]
+key = "server.action-rate-limit"
+name = "Action Flood Warning From Server"
+trigger = "server"
+category = "warning"
+text = "{text:game.WaitMinuteBeforeTalking}"
+
+# Packetproces.cpp:2325
+[[message]]
+key = "chat.muted"
+name = "Chat Muted By Server"
+trigger = "server"
+category = "action"
+text = "5 {text:game.MinutesMuted}"
+fixed = true
+
+# Ctrl_game.cpp:1563
+[[message]]
+key = "time.idle-warning"
+name = "Idle Warning"
+trigger = "time"
+category = "button"
+text = "{text:game.YouHaveBeenIdle}"
+
+# Ctrl_game.cpp:1566
+[[message]]
+key = "time.idle-move"
+name = "Idle Movement Warning"
+trigger = "time"
+category = "button"
+text = "{text:game.StartMovingYourCharacter}"
+
+# Ctrl_status.cpp:92
+[[message]]
+key = "status.overweight"
+name = "Overweight Cannot Attack"
+trigger = "time"
+category = "warning"
+text = "{text:game.YouCannotAttackBecause}"
+
+# Ctrl_game.cpp:206
+[[message]]
+key = "attack.no-arrows"
+name = "Attack Without Arrows"
+trigger = "map"
+category = "warning"
+text = "{text:game.YouHaveNoArrows}"
+
+# Ctrl_game.cpp:346, Ctrl_game.cpp:447, Ctrl_game.cpp:548, Ctrl_game.cpp:650, Pathfinder.cpp:256, Pathfinder.cpp:292, Pathfinder.cpp:326, Pathfinder.cpp:363
+[[message]]
+key = "warp.level-too-low"
+name = "Warp Level Too Low"
+trigger = "map"
+on = "warp"
+when = [{ value = "message.warp_level", more_than = { value = "status.level" } }]
+category = "warning"
+text = "{text:game.YouAreNotReady} - LVL {message.warp_level}"
+
+# Ctrl_game.cpp:1499, Sys_mouse.cpp:3169
+[[message]]
+key = "chest.locked"
+name = "Locked Chest"
+trigger = "map"
+on = "chest"
+when = [{ value = "message.key_name", not = "" }]
+category = "warning"
+text = "{text:game.ChestIsLocked2} - {message.key_name}"
+
+# Ctrl_game.cpp:1531, Sys_mouse.cpp:3247
+[[message]]
+key = "door.locked"
+name = "Locked Door"
+trigger = "map"
+on = "door"
+when = [{ value = "message.key_name", not = "" }]
+category = "warning"
+text = "{text:game.DoorIsLocked2} - {message.key_name}"
+
+# Packetproces.cpp:3725
+[[message]]
+key = "door.locked-server"
+name = "Locked Door From Server"
+trigger = "server"
+when = [{ value = "message.key_name", not = "" }]
+category = "warning"
+text = "{text:game.DoorIsLocked2} - {message.key_name}"
+
+# Packetproces.cpp:3971
+[[message]]
+key = "chest.locked-server"
+name = "Locked Chest From Server"
+trigger = "server"
+when = [{ value = "message.key_name", not = "" }]
+category = "warning"
+text = "{text:game.ChestIsLocked2} - {message.key_name}"
+
+# Packetproces.cpp:3961
+[[message]]
+key = "chest.broken"
+name = "Broken Chest"
+trigger = "server"
+category = "warning"
+text = "{text:game.ChestSeemsBroken}"
+
+# Packetproces.cpp:3853
+[[message]]
+key = "chest.full"
+name = "Chest Full"
+trigger = "server"
+category = "warning"
+text = "{text:game.ChestIsFullItem}"
+
+# Packetproces.cpp:3863
+[[message]]
+key = "chest.opened"
+name = "Chest Opened"
+trigger = "server"
+category = "action"
+text = "{text:game.YouOpenedChest2} {text:game.DragAndDropItems}"
+
+# Ctrl_game.cpp:1592
+[[message]]
+key = "arena.spot-warning"
+name = "Arena Line Warning"
+trigger = "map"
+on = "tile"
+category = "warning"
+text = "{text:game.DoNotBlockArena}"
+
+# Ctrl_game.cpp:1613
+[[message]]
+key = "walk.blocked-player"
+name = "Player Blocking Walk"
+trigger = "map"
+on = "player"
+category = "action"
+text = "{text:game.KeepMovingIntoPlayer}"
+
+# Sys_mouse.cpp:3058
+[[message]]
+key = "item.pickup-protected-by"
+name = "Protected Item Owner"
+trigger = "map"
+on = "item"
+category = "information"
+text = "{text:game.ThisItemIsProtectedBy} {message.player_name}"
+
+# Sys_mouse.cpp:3061
+[[message]]
+key = "item.pickup-protected"
+name = "Protected Item"
+trigger = "map"
+on = "item"
+category = "information"
+text = "{text:game.ThisItemIsProtected}"
+
+# Packetproces.cpp:1055
+[[message]]
+key = "item.protected-server"
+name = "Protected Item From Server"
+trigger = "server"
+category = "information"
+text = "{text:game.ThisItemIsProtected}"
+
+# Sys_mouse.cpp:3066
+[[message]]
+key = "item.pickup-too-heavy"
+name = "Picked Up Item Too Heavy"
+trigger = "map"
+on = "item"
+category = "warning"
+text = "{text:game.ItsTooHeavyYou}"
+
+# Sys_mouse.cpp:3071
+[[message]]
+key = "item.pickup-no-room"
+name = "No Room To Pick Up Item"
+trigger = "map"
+on = "item"
+category = "information"
+text = "{text:game.YouCouldNotPick}"
+
+# Sys_mouse.cpp:3134
+[[message]]
+key = "npc.name-click"
+name = "NPC Name On Click"
+trigger = "map"
+on = "npc"
+category = "npc"
+text = "{message.npc_name}"
+
+# Sys_mouse.cpp:2971
+[[message]]
+key = "spell.cannot-target-npc"
+name = "Spell Target Not Attackable"
+trigger = "map"
+on = "npc"
+category = "warning"
+text = "{text:game.YouCannotAttackThis}"
+
+# Packetproces.cpp:1823, Packetproces.cpp:1946
+[[message]]
+key = "combat.unable-to-attack"
+name = "Battle Attack Refused"
+trigger = "server"
+category = "warning"
+text = "{text:game.UnableToAttackThis}"
+
+# Sys_mouse.cpp:2699, Sys_mouse.cpp:4798
+[[message]]
+key = "map.drop-out-of-range"
+name = "Drop Out Of Range"
+trigger = "map"
+on = "tile"
+category = "warning"
+text = "{text:game.OutOfDropRange}"
+
+# Sys_mouse.cpp:3300
+[[message]]
+key = "player.menu-opened"
+name = "Player Menu Opened"
+trigger = "click"
+category = "action"
+text = "{text:game.MenuBelongsToPlayer} {message.player_name}"
+
+# Sys_mouse.cpp:2730
+[[message]]
+key = "player.paperdoll-opened"
+name = "Paperdoll Viewed"
+trigger = "click"
+category = "action"
+text = "{message.player_name} {text:game.PaperdollIsNowViewed}"
+
+# Sys_mouse.cpp:2739
+[[message]]
+key = "player.book-opened"
+name = "Book Viewed"
+trigger = "click"
+category = "action"
+text = "{message.player_name} {text:game.BookIsNowViewed}"
+
+# Packetproces.cpp:815
+[[message]]
+key = "item.picked-up"
+name = "Item Picked Up"
+trigger = "server"
+category = "information"
+text = "{text:game.YouPickedUp} {message.item_amount} {message.item_name}"
+
+# Packetproces.cpp:844
+[[message]]
+key = "item.dropped"
+name = "Item Dropped"
+trigger = "server"
+category = "information"
+text = "{text:game.YouDropped} {message.item_amount} {message.item_name}"
+
+# Packetproces.cpp:873
+[[message]]
+key = "item.junked"
+name = "Item Junked"
+trigger = "server"
+category = "information"
+text = "{text:game.YouJunked} {message.item_amount} {message.item_name}"
+
+# Packetproces.cpp:993
+[[message]]
+key = "item.drunk"
+name = "Drunk From Alcohol"
+trigger = "server"
+category = "warning"
+text = "{text:game.YouFeelDrunk}"
+
+# Packetproces.cpp:1019, Packetproces.cpp:1856, Packetproces.cpp:1970, Packetproces.cpp:3573
+[[message]]
+key = "experience.gained"
+name = "Experience Gained"
+trigger = "server"
+category = "information"
+text = "{text:game.YouGained} {message.experience_gained} EXP"
+
+# Ctrl_inventory.cpp:188, Ctrl_inventory.cpp:195
+[[message]]
+key = "inventory.teleport-refused-action"
+name = "Teleport Refused (Action)"
+trigger = "click"
+category = "action"
+text = "{text:game.NothingHappened}"
+
+# Ctrl_inventory.cpp:209
+[[message]]
+key = "inventory.class-required"
+name = "Item Class Requirement"
+trigger = "click"
+category = "information"
+text = "{text:game.ThisItemCanOnly}{message.class_name}"
+
+# Ctrl_paperdoll.cpp:103
+[[message]]
+key = "paperdoll.drop-class-required"
+name = "Paperdoll Drop Class Requirement"
+trigger = "click"
+category = "information"
+text = "{text:game.ThisItemCanOnly}{message.class_name}"
+
+# Ctrl_inventory.cpp:217
+[[message]]
+key = "inventory.level-required"
+name = "Item Level Requirement"
+trigger = "click"
+category = "information"
+text = "{text:game.ThisItemRequires}LVL {message.item_level}"
+
+# Ctrl_inventory.cpp:244
+[[message]]
+key = "inventory.stats-required"
+name = "Item Stat Requirement"
+trigger = "click"
+category = "information"
+text = "{text:game.ThisItemRequires}{message.required_stats}"
+
+# Ctrl_paperdoll.cpp:612, Ctrl_paperdoll.cpp:721
+[[message]]
+key = "inventory.cannot-remove"
+name = "Cannot Remove Item"
+trigger = "click"
+category = "warning"
+text = "{text:game.CouldNotRemoveItem}"
+
+# Ctrl_inventory.cpp:281, Ctrl_paperdoll.cpp:131
+[[message]]
+key = "equipment.armor-wrong-gender"
+name = "Armor Wrong Gender"
+trigger = "click"
+category = "information"
+text = "{text:game.ThisArmorDoesNot}"
+
+# Ctrl_inventory.cpp:256, Ctrl_inventory.cpp:267, Ctrl_inventory.cpp:288, Ctrl_inventory.cpp:299, Ctrl_inventory.cpp:310, Ctrl_inventory.cpp:321, Ctrl_inventory.cpp:332, Ctrl_inventory.cpp:343, Ctrl_inventory.cpp:354, Ctrl_inventory.cpp:367, Ctrl_inventory.cpp:380, Ctrl_inventory.cpp:393, Ctrl_paperdoll.cpp:112, Ctrl_paperdoll.cpp:120, Ctrl_paperdoll.cpp:135, Ctrl_paperdoll.cpp:143, Ctrl_paperdoll.cpp:151, Ctrl_paperdoll.cpp:159, Ctrl_paperdoll.cpp:167, Ctrl_paperdoll.cpp:175, Ctrl_paperdoll.cpp:183, Ctrl_paperdoll.cpp:197, Ctrl_paperdoll.cpp:209, Ctrl_paperdoll.cpp:221
+[[message]]
+key = "equipment.slot-occupied"
+name = "Equipment Slot Occupied"
+trigger = "click"
+category = "information"
+text = "{text:game.YouAlreadyHaveItem}"
+
+# Ctrl_paperdoll.cpp:227
+[[message]]
+key = "paperdoll.cannot-equip"
+name = "Cannot Equip Item"
+trigger = "click"
+category = "information"
+text = "{text:game.YouCannotEquipThis}"
+
+# Ctrl_paperdoll.cpp:604
+[[message]]
+key = "paperdoll.open-inventory-first"
+name = "Open Inventory First"
+trigger = "click"
+category = "warning"
+text = "{text:game.OpenYourInventoryFirst}"
+
+# Ctrl_inventory.cpp:553
+[[message]]
+key = "inventory.item-hover"
+name = "Inventory Item Hover"
+trigger = "hover"
+category = "item"
+text = "{message.inventory_hover_text}"
+
+# Ctrl_inventory.cpp:657, Ctrl_inventory.cpp:689, Sys_mouse.cpp:2660, Sys_mouse.cpp:4763
+[[message]]
+key = "inventory.no-gold"
+name = "No Gold To Drop"
+trigger = "click"
+category = "information"
+text = "{text:game.YouHaveNoMore} {message.gold_name}"
+
+# Ctrl_inventory.cpp:1120
+[[message]]
+key = "inventory.drop-button-hover"
+name = "Drop Button Hover"
+trigger = "hover"
+category = "button"
+text = "{text:game.DragItemToThis}"
+
+# Ctrl_inventory.cpp:1135
+[[message]]
+key = "inventory.junk-button-hover"
+name = "Junk Button Hover"
+trigger = "hover"
+category = "button"
+text = "{text:game.DragItemToThisButton}"
+
+# Ctrl_inventory.cpp:1097
+[[message]]
+key = "inventory.paperdoll-hover"
+name = "Inventory Paperdoll Button Hover"
+trigger = "hover"
+category = "button"
+text = "{text:game.ClickHereToShow}"
+
+# Ctrl_chest.cpp:98, Ctrl_locker.cpp:134
+[[message]]
+key = "container.too-heavy"
+name = "Container Item Too Heavy"
+trigger = "click"
+category = "warning"
+text = "{text:game.ItsTooHeavyYou}"
+
+# Ctrl_chest.cpp:107, Ctrl_locker.cpp:143
+[[message]]
+key = "container.cannot-pick"
+name = "No Room For Container Item"
+trigger = "click"
+category = "information"
+text = "{text:game.YouCouldNotPick}"
+
+# Ctrl_shop.cpp:319, Sys_mouse.cpp:856, Sys_mouse.cpp:900, Sys_mouse.cpp:1102, Sys_mouse.cpp:1843
+[[message]]
+key = "inventory.no-space"
+name = "Not Enough Space"
+trigger = "click"
+category = "warning"
+text = "{text:game.YouHaveNotEnough}"
+
+# Ctrl_shop.cpp:329, Sys_mouse.cpp:830, Sys_mouse.cpp:910, Sys_mouse.cpp:1112, Sys_mouse.cpp:2836
+[[message]]
+key = "trade.too-heavy"
+name = "Not Enough Weight"
+trigger = "click"
+category = "warning"
+text = "{text:game.YouCannotCarryEnough}"
+
+# Ctrl_shop.cpp:519
+[[message]]
+key = "shop.row-hover"
+name = "Shop Row Hover"
+trigger = "hover"
+category = "information"
+text = "{message.item_title}{message.shop_price_part}{message.shop_class_part}"
+
+# Ctrl_learn.cpp:457
+[[message]]
+key = "learn.row-hover"
+name = "Skill Master Row Hover"
+trigger = "hover"
+category = "information"
+text = "{message.skill_name|capitalize} {message.skill_level} LVL, {message.learn_requirements}{message.price} {message.gold_name}, {message.class_name}"
+
+# Ctrl_skills.cpp:150
+[[message]]
+key = "skills.row-hover-spell"
+name = "Skill Panel Spell Hover"
+trigger = "hover"
+category = "spell"
+text = "{message.skill_name}"
+
+# Ctrl_skills.cpp:150
+[[message]]
+key = "skills.row-hover-skill"
+name = "Skill Panel Skill Hover"
+trigger = "hover"
+category = "skill"
+text = "{message.skill_name}"
+
+# Ctrl_spells.cpp:188
+[[message]]
+key = "spells.row-hover-spell"
+name = "Spell Panel Spell Hover"
+trigger = "hover"
+category = "spell"
+text = "{message.spell_name}"
+
+# Ctrl_spells.cpp:188
+[[message]]
+key = "spells.row-hover-skill"
+name = "Spell Panel Skill Hover"
+trigger = "hover"
+category = "skill"
+text = "{message.spell_name}"
+
+# Ctrl_spells.cpp:712
+[[message]]
+key = "spells.hotkey-empty"
+name = "Spell Hotkey Empty"
+trigger = "key"
+category = "warning"
+text = "{text:game.NothingWasSelectedNo}"
+
+# Ctrl_spells.cpp:740
+[[message]]
+key = "spells.no-mana"
+name = "Not Enough Mana"
+trigger = "click"
+category = "warning"
+text = "{text:game.YouAreExhaustedNo}"
+
+# Ctrl_spells.cpp:749
+[[message]]
+key = "spells.no-stamina"
+name = "Not Enough Stamina"
+trigger = "click"
+category = "warning"
+text = "{text:game.YouAreExhaustedNoMore}"
+
+# Ctrl_spells.cpp:819
+[[message]]
+key = "spells.selected-spell"
+name = "Spell Selected"
+trigger = "click"
+category = "spell"
+text = "{message.spell_name} {text:game.WasSelected}"
+
+# Ctrl_spells.cpp:819
+[[message]]
+key = "spells.selected-skill"
+name = "Skill Selected"
+trigger = "click"
+category = "skill"
+text = "{message.spell_name} {text:game.WasSelected}"
+
+# Ctrl_spells.cpp:849
+[[message]]
+key = "spells.group-required"
+name = "Spell Needs Group"
+trigger = "click"
+category = "information"
+text = "{text:game.SelectedItemOnlyWorks}"
+
+# Ctrl_bank.cpp:79, Sys_mouse.cpp:2507, Sys_mouse.cpp:4617
+[[message]]
+key = "bank.cannot-deposit"
+name = "Nothing To Deposit"
+trigger = "click"
+category = "warning"
+text = "{text:dialog.CouldNotDeposit.body}"
+
+# Ctrl_bank.cpp:102
+[[message]]
+key = "bank.cannot-withdraw"
+name = "Nothing To Withdraw"
+trigger = "click"
+category = "warning"
+text = "{text:dialog.CouldNotWithdraw.body}"
+
+# Packetproces.cpp:3746
+[[message]]
+key = "locker.full"
+name = "Locker Full"
+trigger = "server"
+category = "warning"
+text = "{message.locker_full_text}"
+
+# Packetproces.cpp:3760
+[[message]]
+key = "locker.capacity-upgraded"
+name = "Locker Capacity Increased"
+trigger = "server"
+category = "information"
+text = "{text:game.YourLockerCapacityIs}"
+
+# Packetproces.cpp:3775
+[[message]]
+key = "locker.opened"
+name = "Locker Opened"
+trigger = "server"
+category = "action"
+text = "{text:game.YouOpenedYourLocker} {text:game.DragAndDropItems}"
+
+# Sys_mouse.cpp:1185
+[[message]]
+key = "social.friend-added"
+name = "Friend Added"
+trigger = "click"
+category = "action"
+text = "{message.player_name} {text:game.WillBeYourFriend}"
+
+# Sys_mouse.cpp:1203
+[[message]]
+key = "social.ignore-added"
+name = "Name Ignored"
+trigger = "click"
+category = "action"
+text = "{message.player_name} {text:game.WillBeIgnordedRemove}"
+
+# Sys_mouse.cpp:2861
+[[message]]
+key = "social.friend-toggle"
+name = "Friend Toggled"
+trigger = "click"
+category = "action"
+text = "{message.player_name} {text:game.WillBeYourFriend}"
+
+# Sys_mouse.cpp:2870
+[[message]]
+key = "social.ignore-toggle"
+name = "Ignore Toggled"
+trigger = "click"
+category = "action"
+text = "{message.player_name} {text:game.WillBeIgnordedRemove}"
+
+# Sys_mouse.cpp:3535
+[[message]]
+key = "social.friend-list-opened"
+name = "Friend List Opened"
+trigger = "click"
+category = "action"
+text = "{text:game.FriendList} {text:game.UseRightMouseClick}"
+
+# Sys_mouse.cpp:3550
+[[message]]
+key = "social.ignore-list-opened"
+name = "Ignore List Opened"
+trigger = "click"
+category = "action"
+text = "{text:game.IgnoreList} {text:game.UseRightMouseClick}"
+
+# Sys_mouse.cpp:2821
+[[message]]
+key = "trade.requested"
+name = "Trade Requested"
+trigger = "click"
+category = "action"
+text = "{text:game.RequestedToTrade}"
+
+# Sys_mouse.cpp:2830
+[[message]]
+key = "trade.request-cooldown"
+name = "Trade Request Cooldown"
+trigger = "click"
+category = "action"
+text = "{text:game.YouRecentlyRequestedAnotherTrade}"
+
+# Sys_mouse.cpp:1854
+[[message]]
+key = "trade.both-need-items"
+name = "Trade Needs Items"
+trigger = "click"
+category = "warning"
+text = "{text:game.BothPlayersNeedTo}"
+
+# Packetproces.cpp:3393
+[[message]]
+key = "trade.offer-changed"
+name = "Trade Offer Changed"
+trigger = "server"
+category = "warning"
+text = "{text:game.OtherPlayerChangedHis}"
+
+# Packetproces.cpp:3473
+[[message]]
+key = "trade.partner-accepted"
+name = "Trade Partner Accepted"
+trigger = "server"
+category = "action"
+text = "{text:game.OtherPlayerAcceptDeal}"
+
+# Packetproces.cpp:3480
+[[message]]
+key = "trade.partner-canceled"
+name = "Trade Partner Canceled"
+trigger = "server"
+category = "action"
+text = "{text:game.OtherPlayerCanceledDeal}"
+
+# Sys_mouse.cpp:1873
+[[message]]
+key = "trade.aborted-click"
+name = "Trade Aborted By Click"
+trigger = "click"
+category = "action"
+text = "{text:game.TradeHasBeenAborted}"
+
+# Packetproces.cpp:3506
+[[message]]
+key = "trade.aborted-server"
+name = "Trade Aborted By Server"
+trigger = "server"
+category = "action"
+text = "{text:game.TradeHasBeenAborted}"
+
+# Packetproces.cpp:3526, Packetproces.cpp:3534
+[[message]]
+key = "trade.opened"
+name = "Trade Opened"
+trigger = "server"
+category = "action"
+text = "{text:game.YouAreTradingWith} {message.player_name} {text:game.DragAndDropItems}"
+
+# Sys_mouse.cpp:850
+[[message]]
+key = "trade.accepted"
+name = "Trade Deal Accepted"
+trigger = "click"
+category = "action"
+text = "{text:game.YouAcceptDeal}"
+
+# Sys_mouse.cpp:1884
+[[message]]
+key = "trade.canceled"
+name = "Trade Deal Canceled"
+trigger = "click"
+category = "action"
+text = "{text:game.YouCanceledDeal}"
+
+# Sys_mouse.cpp:2752
+[[message]]
+key = "party.join-requested"
+name = "Party Join Requested"
+trigger = "click"
+category = "action"
+text = "{text:game.RequestedToJoinParty}"
+
+# Sys_mouse.cpp:2784
+[[message]]
+key = "party.invited"
+name = "Party Invite Sent"
+trigger = "click"
+category = "action"
+text = "{message.player_name} {text:game.IsInvitedToParty}"
+
+# Sys_mouse.cpp:2759, Sys_mouse.cpp:2793
+[[message]]
+key = "party.already-in-yours"
+name = "Already In Your Party"
+trigger = "click"
+category = "warning"
+text = "{message.player_name} {text:game.IsAlreadyInYour}"
+
+# Sys_mouse.cpp:2773
+[[message]]
+key = "party.join-cooldown"
+name = "Party Join Cooldown"
+trigger = "click"
+category = "warning"
+text = "{text:game.YouRecentlyRequestedAnother}"
+
+# Sys_mouse.cpp:2807
+[[message]]
+key = "party.invite-cooldown"
+name = "Party Invite Cooldown"
+trigger = "click"
+category = "action"
+text = "{text:game.YouRecentlyRequestedAnother}"
+
+# Packetproces.cpp:3680
+[[message]]
+key = "party.reply-already-in-another"
+name = "Player Already In Another Party"
+trigger = "server"
+category = "warning"
+text = "{message.player_name} {text:game.IsAlreadyInAnother}"
+
+# Packetproces.cpp:3690
+[[message]]
+key = "party.reply-already-in-yours"
+name = "Player Already In Your Party"
+trigger = "server"
+category = "warning"
+text = "{message.player_name} {text:game.IsAlreadyInYour}"
+
+# Packetproces.cpp:3699
+[[message]]
+key = "party.full"
+name = "Party Full"
+trigger = "server"
+category = "warning"
+text = "{text:game.GroupIsFull}"
+
+# Packetproces.cpp:3595
+[[message]]
+key = "party.member-left"
+name = "Party Member Left"
+trigger = "server"
+category = "information"
+text = "{message.player_name} {text:game.LeftParty}"
+
+# Packetproces.cpp:3619
+[[message]]
+key = "party.member-joined"
+name = "Party Member Joined"
+trigger = "server"
+category = "information"
+text = "{message.player_name} {text:game.JoinedYourParty}"
+
+# Packetproces.cpp:3643
+[[message]]
+key = "party.joined"
+name = "Joined Party"
+trigger = "server"
+category = "information"
+text = "{text:game.YouJoinedParty}"
+
+# Packetproces.cpp:1426
+[[message]]
+key = "jukebox.viewed"
+name = "Jukebox Viewed"
+trigger = "server"
+category = "information"
+text = "{text:game.JukeboxIsNowViewed}"
+
+# Packetproces.cpp:3154
+[[message]]
+key = "message-board.opened"
+name = "Town Board Viewed"
+trigger = "server"
+category = "action"
+text = "{text:game.TownBoardIsNow}"
+
+# Packetproces.cpp:290
+[[message]]
+key = "server.welcome-notice"
+name = "Welcome Notice"
+trigger = "server"
+category = "warning"
+text = "{text:dialog.WarningKeep.body}"
+
+# Packetproces.cpp:4221
+[[message]]
+key = "server.notice"
+name = "Server Notice"
+trigger = "server"
+category = "warning"
+text = "{message.notice_text}"
+
+# Packetproces.cpp:4241
+[[message]]
+key = "server.reboot"
+name = "Server Reboot"
+trigger = "server"
+category = "warning"
+text = "{text:game.RebootSequenceStartedServer}"
+
+# Packetproces.cpp:3233
+[[message]]
+key = "shop.sold"
+name = "Shop Sale"
+trigger = "server"
+category = "information"
+text = "{text:game.YouSold} {message.item_amount} {message.item_name}"
+
+# Packetproces.cpp:3256
+[[message]]
+key = "shop.bought"
+name = "Shop Purchase"
+trigger = "server"
+category = "information"
+text = "{text:game.YouBought} {message.item_amount} {message.item_name}"
+
+# Ctrl_paperdoll.cpp:763
+[[message]]
+key = "paperdoll.slot-hat"
+name = "Hat Equipment Slot Hover"
+trigger = "hover"
+category = "information"
+text = "{text:game.HatEquipment}{message.paperdoll_item_part}"
+
+# Ctrl_paperdoll.cpp:771
+[[message]]
+key = "paperdoll.slot-necklace"
+name = "Necklace Equipment Slot Hover"
+trigger = "hover"
+category = "information"
+text = "{text:game.NecklaceEquipment}{message.paperdoll_item_part}"
+
+# Ctrl_paperdoll.cpp:779
+[[message]]
+key = "paperdoll.slot-weapon"
+name = "Weapon Equipment Slot Hover"
+trigger = "hover"
+category = "information"
+text = "{text:game.WeaponEquipment}{message.paperdoll_item_part}"
+
+# Ctrl_paperdoll.cpp:787
+[[message]]
+key = "paperdoll.slot-armor"
+name = "Armor Equipment Slot Hover"
+trigger = "hover"
+category = "information"
+text = "{text:game.ArmorEquipment}{message.paperdoll_item_part}"
+
+# Ctrl_paperdoll.cpp:795
+[[message]]
+key = "paperdoll.slot-shield"
+name = "Shield Equipment Slot Hover"
+trigger = "hover"
+category = "information"
+text = "{text:game.ShieldEquipment}{message.paperdoll_item_part}"
+
+# Ctrl_paperdoll.cpp:803
+[[message]]
+key = "paperdoll.slot-gloves"
+name = "Gloves Equipment Slot Hover"
+trigger = "hover"
+category = "information"
+text = "{text:game.GlovesEquipment}{message.paperdoll_item_part}"
+
+# Ctrl_paperdoll.cpp:811
+[[message]]
+key = "paperdoll.slot-belt"
+name = "Belt Equipment Slot Hover"
+trigger = "hover"
+category = "information"
+text = "{text:game.BeltEquipment}{message.paperdoll_item_part}"
+
+# Ctrl_paperdoll.cpp:819, Ctrl_paperdoll.cpp:827
+[[message]]
+key = "paperdoll.slot-ring"
+name = "Ring Equipment Slot Hover"
+trigger = "hover"
+category = "information"
+text = "{text:game.RingEquipment}{message.paperdoll_item_part}"
+
+# Ctrl_paperdoll.cpp:835
+[[message]]
+key = "paperdoll.slot-boots"
+name = "Boots Equipment Slot Hover"
+trigger = "hover"
+category = "information"
+text = "{text:game.BootsEquipment}{message.paperdoll_item_part}"
+
+# Ctrl_paperdoll.cpp:843, Ctrl_paperdoll.cpp:851
+[[message]]
+key = "paperdoll.slot-armlet"
+name = "Armlet Equipment Slot Hover"
+trigger = "hover"
+category = "information"
+text = "{text:game.ArmletEquipment}{message.paperdoll_item_part}"
+
+# Ctrl_paperdoll.cpp:859, Ctrl_paperdoll.cpp:867
+[[message]]
+key = "paperdoll.slot-bracer"
+name = "Bracer Equipment Slot Hover"
+trigger = "hover"
+category = "information"
+text = "{text:game.BracerEquipment}{message.paperdoll_item_part}"
+
+# Ctrl_paperdoll.cpp:875
+[[message]]
+key = "paperdoll.slot-miscellaneous"
+name = "Miscellaneous Equipment Slot Hover"
+trigger = "hover"
+category = "information"
+text = "{text:game.MiscellaneousEquipment}{message.paperdoll_item_part}"

@@ -1,0 +1,182 @@
+key = "create-account"
+name = "Create Account"
+kind = "screen"
+rect = [0, 0, 640, 480]
+layer = 100
+
+[[element]]
+id = "background"
+name = "Menu Backdrop"
+kind = "picture"
+rect = [0, 0, 640, 480]
+value = "menu.background"
+
+[[element]]
+id = "label-account-name"
+name = "Account Name Label"
+kind = "image"
+rect = [358, 50, 110, 13]
+sprite = "menu.label-header"
+
+[[element]]
+id = "label-password"
+name = "Password Label"
+kind = "image"
+rect = [360, 102, 61, 13]
+sprite = "menu.label-password"
+
+[[element]]
+id = "label-confirm-password"
+name = "Confirm Password Label"
+kind = "image"
+rect = [362, 153, 124, 16]
+sprite = "menu.label-confirm-password"
+
+[[element]]
+id = "label-detail-a"
+name = "First Account Detail Label"
+kind = "image"
+rect = [362, 243, 124, 15]
+sprite = "menu.label-detail-a"
+
+[[element]]
+id = "label-detail-b"
+name = "Second Account Detail Label"
+kind = "image"
+rect = [361, 293, 124, 16]
+sprite = "menu.label-detail-b"
+
+[[element]]
+id = "label-email"
+name = "Email Label"
+kind = "image"
+rect = [361, 344, 70, 14]
+sprite = "menu.label-email"
+
+[[element]]
+id = "artwork"
+name = "Side Artwork"
+kind = "picture"
+rect = [42, 140, 254, 330]
+value = "menu.side_artwork"
+
+[[element]]
+id = "at-sign"
+name = "Type at Sign"
+kind = "button"
+rect = [580, 362, 20, 20]
+hit = [580, 363, 21, 21]
+action = "menu.at-sign"
+sound = "button-click"
+sprite = "menu.label-at-sign"
+
+[[element]]
+id = "account-name"
+name = "Account Name"
+kind = "edit"
+rect = [358, 69, 242, 20]
+style = "edits"
+value = "menu.account_form.account_name"
+max_length = 16
+filter = "letters-digits"
+border = true
+background = true
+spaces = "any"
+
+[[element]]
+id = "password"
+name = "Password"
+kind = "edit"
+rect = [358, 120, 242, 20]
+style = "edits"
+value = "menu.account_form.password"
+max_length = 12
+filter = "letters-digits"
+password = true
+border = true
+background = true
+spaces = "any"
+
+[[element]]
+id = "confirm-password"
+name = "Confirm Password"
+kind = "edit"
+rect = [358, 171, 242, 20]
+style = "edits"
+value = "menu.account_form.confirm_password"
+max_length = 12
+filter = "letters-digits"
+password = true
+border = true
+background = true
+spaces = "any"
+
+[[element]]
+id = "detail-a"
+name = "First Detail"
+kind = "edit"
+rect = [358, 260, 242, 20]
+style = "edits"
+value = "menu.account_form.detail_a"
+max_length = 64
+filter = "letters"
+border = true
+background = true
+spaces = "any"
+
+[[element]]
+id = "detail-b"
+name = "Second Detail"
+kind = "edit"
+rect = [358, 311, 242, 20]
+style = "edits"
+value = "menu.account_form.detail_b"
+max_length = 64
+filter = "letters"
+border = true
+background = true
+spaces = "any"
+
+[[element]]
+id = "email"
+name = "Email"
+kind = "edit"
+rect = [358, 362, 221, 20]
+style = "edits"
+value = "menu.account_form.email"
+max_length = 64
+filter = "email"
+border = true
+background = true
+spaces = "any"
+
+[[element]]
+id = "corner-close"
+name = "Close"
+kind = "button"
+rect = [589, 0, 50, 53]
+hit = [594, 11, 31, 20]
+action = "menu.corner-close"
+sound = "button-click"
+sprite = "menu.corner-button"
+
+[[element]]
+id = "create"
+name = "Create Account"
+kind = "button"
+rect = [358, 416, 119, 39]
+hit = [358, 416, 119, 40]
+hover_hit = [358, 416, 121, 40]
+action = "menu.account-create"
+sound = "button-click"
+sprite = "menu.wide-button-0"
+
+[[element]]
+id = "cancel"
+name = "Cancel"
+kind = "button"
+rect = [480, 416, 119, 39]
+hit = [480, 416, 119, 40]
+action = "menu.account-cancel"
+sound = "button-click"
+sprite = "menu.wide-button-1"

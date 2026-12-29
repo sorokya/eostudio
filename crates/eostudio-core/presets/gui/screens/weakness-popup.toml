@@ -1,0 +1,55 @@
+key = "weakness-popup"
+name = "Weakness Popup"
+kind = "popup"
+rect = [230, 244, 184, 38]
+layer = 50
+when = [{ value = "popup.visible", is = true }]
+
+[[element]]
+id = "frame"
+name = "Popup Frame"
+kind = "image"
+rect = [0, 0, 184, 38]
+shift = [{ value = "popup.x", from = 230, x = 1 }, { value = "popup.y", from = 244, y = 1 }]
+sprite = "panels.popup-frame"
+
+[[element]]
+id = "title-discovered"
+name = "Weakness Discovered Title"
+kind = "label"
+rect = [100, 6, 1, 12]
+when = [{ value = "popup.weakness", more_than = 0 }]
+shift = [{ value = "popup.x", from = 230, x = 1 }, { value = "popup.y", from = 244, y = 1 }]
+text = "weakness discovered !"
+style = "panels-popup-title"
+align = "center"
+
+[[element]]
+id = "title-none"
+name = "No Weakness Found Title"
+kind = "label"
+rect = [100, 6, 1, 12]
+when = [{ value = "popup.weakness", less_than = 1 }]
+shift = [{ value = "popup.x", from = 230, x = 1 }, { value = "popup.y", from = 244, y = 1 }]
+text = "no weakness found"
+style = "panels-popup-title"
+align = "center"
+
+[[element]]
+id = "wording"
+name = "Npc Name"
+kind = "label"
+rect = [100, 17, 1, 12]
+shift = [{ value = "popup.x", from = 230, x = 1 }, { value = "popup.y", from = 244, y = 1 }]
+text = "{popup.text}"
+style = "panels-popup-text"
+align = "center"
+
+[[element]]
+id = "weakness-icon"
+name = "Weakness Element Icon"
+kind = "image"
+rect = [16, 12, 14, 17]
+shift = [{ value = "popup.x", from = 230, x = 1 }, { value = "popup.y", from = 244, y = 1 }]
+sprite = "panels.weakness-icon"
+frame = { value = "popup.weakness" }

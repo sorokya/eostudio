@@ -1,0 +1,332 @@
+key = "main"
+name = "Game Screen"
+kind = "screen"
+rect = [0, 0, 640, 480]
+layer = 10
+pages = ["play", "loading"]
+
+[[element]]
+id = "background"
+name = "Game Screen Background"
+kind = "image"
+rect = [0, 0, 640, 480]
+sprite = "panels.hud-background"
+
+[[element]]
+id = "map-view"
+name = "Map View"
+kind = "special"
+rect = [9, 8, 620, 300]
+when = [{ value = "main.page", is = "play" }]
+special = "map-view"
+settings = { clip = [9, 8, 620, 300], fill = "#080808", note = "The map scene is drawn behind the interface; this entry records the place and clipping the interface leaves for it.", source = "TMainForm.cpp:1518-1546, Gfx_game.cpp:132-133, Gfx_game.cpp:334-424", tile_cursor_screen = "screen_x = scroll_x + 32 * tile_x - 32 * tile_y + 278, screen_y = scroll_y + 16 * tile_x + 16 * tile_y + 134; BlitClipped adds the view clip offset (9, 8) and clips to 9,8,629,308; tile cursor and path marker shift with screen shake.", view = [0, 0, 620, 300], view_fill_note = "GameGraphics::view_fill_fx = MakeColor(8, 8, 8), Gfx_game.cpp:82." }
+
+[[element]]
+id = "path-marker"
+name = "Path Marker"
+kind = "image"
+rect = [0, 0, 64, 32]
+when = [{ value = "main.page", is = "play" }, { value = "main.path_marker_visible", is = true }]
+shift = [{ value = "main.path_marker_x", x = 1 }, { value = "main.path_marker_y", y = 1 }]
+sprite = "panels.tile-cursor"
+frame = { value = "main.path_marker_frame" }
+alpha = { value = "main.path_marker_alpha" }
+
+[[element]]
+id = "tile-cursor"
+name = "Tile Cursor"
+kind = "image"
+rect = [0, 0, 64, 32]
+when = [{ value = "main.page", is = "play" }, { value = "main.tile_cursor_visible", is = true }]
+follow = { what = "tile", inside = [9, 8, 620, 300] }
+sprite = "panels.tile-cursor"
+frame = { value = "main.tile_cursor_frame" }
+
+[[element]]
+id = "loading-fill"
+name = "Map Loading View Fill"
+kind = "fill"
+rect = [9, 8, 620, 300]
+when = [{ value = "main.page", is = "loading" }]
+color = "#080808"
+
+[[element]]
+id = "loading-box"
+name = "Map Loading Box"
+kind = "image"
+rect = [230, 138, 40, 40]
+when = [{ value = "main.page", is = "loading" }, { value = "main.map_downloading", is = true }]
+sprite = "panels.loading-icon"
+
+[[element]]
+id = "loading-text"
+name = "Loading World Text"
+kind = "label"
+rect = [280, 146, 300, 12]
+when = [{ value = "main.page", is = "loading" }, { value = "main.map_downloading", is = true }]
+text = "Loading world data [{main.map_size_kb} Kb]"
+style = "panels-loading-text"
+
+[[element]]
+id = "loading-wait-text"
+name = "Please Wait Text"
+kind = "label"
+rect = [310, 164, 120, 12]
+when = [{ value = "main.page", is = "loading" }, { value = "main.map_downloading", is = true }]
+text = "Please wait"
+style = "panels-loading-text"
+
+[[element]]
+id = "timed-text"
+name = "Timed Text"
+kind = "label"
+rect = [320, 156, 1, 16]
+when = [{ value = "main.page", is = "loading" }, { value = "main.timed_text_visible", is = true }]
+text = "{main.timed_text}"
+style = "panels-timed-text"
+align = "center"
+
+[[preview]]
+name = "base"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "status-line"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"main.status_line" = "[ Information ] Welcome to Endless Online."
+"main.status_message_visible" = true
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "chat-line"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"chat.input" = "Hello everyone!"
+"chat.mode" = 1
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "bar-texts"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"hud.show_experience_text" = true
+"hud.show_health_text" = true
+"hud.show_mana_text" = true
+"hud.show_stamina_text" = true
+"main.clock_text" = "00m 00s"
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "clock"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"main.clock_text" = "12:00:00 PM"
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "corner-hover"
+hover = "corner-button"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "tab-hover-inventory"
+hover = "tab-minimap"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "tab-hover-minimap"
+hover = "tab-inventory"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "tab-hover-spells"
+hover = "tab-spells"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "tab-hover-skills"
+hover = "tab-skills"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "tab-hover-chat"
+hover = "tab-chat"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "tab-hover-status"
+hover = "tab-status"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "tab-hover-players"
+hover = "tab-paperdoll"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "tab-hover-group"
+hover = "tab-hotkeys"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "tab-hover-settings"
+hover = "tab-group"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "tab-hover-help"
+hover = "tab-settings"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "friends-hover"
+hover = "friends-button"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "ignore-hover"
+hover = "ignore-button"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "minimap-small"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"minimap.icons" = true
+"minimap.page" = "small"
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "minimap-full"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"minimap.grid" = false
+"minimap.page" = "full"
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "minimap-full-grid"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"minimap.grid" = true
+"minimap.page" = "full"
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "boss-bars"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"boss.any_visible" = true
+"boss.bars" = [{ "item.blink_frame" = 0, "item.blinking" = false, "item.has_health" = true, "item.health" = 64, "item.name" = "Croy", "item.name_x" = 155, "item.rank_count" = 0, "item.rank_x" = 149 }]
+"panel-chat.page" = "local"
+"status.icons" = [{ "item.icon" = "iface.status-icon-4", "item.x" = 18, "item.y" = 282 }, { "item.icon" = "iface.status-icon-1", "item.x" = 46, "item.y" = 282 }, { "item.icon" = "iface.status-icon-0", "item.x" = 63, "item.y" = 282 }]
+
+[[preview]]
+name = "notification-item"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"notification.amount" = "+20"
+"notification.amount_kind" = 1
+"notification.icon" = 22
+"notification.item_icon_x" = 41
+"notification.item_icon_y" = 34
+"notification.kind" = "item"
+"notification.second_amount" = ""
+"notification.status" = 0
+"notification.visible" = true
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "notification-spell"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"notification.amount" = ""
+"notification.amount_kind" = 0
+"notification.icon" = 1
+"notification.kind" = "spell"
+"notification.second_amount" = ""
+"notification.spell_icon_x" = 37
+"notification.spell_icon_y" = 37
+"notification.status" = 0
+"notification.visible" = true
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "name-label"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"actor.name_labels" = [{ "item.color" = "#ffffff", "item.has_icon" = false, "item.icon" = "", "item.icon_x" = 0, "item.icon_y" = 0, "item.text" = "Aria the Brave", "item.x" = 284, "item.y" = 78 }]
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "speech-balloon"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"actor.balloon_height" = 41
+"actor.balloon_sender" = ""
+"actor.balloon_style" = 0
+"actor.balloon_text" = "Hello, traveler!"
+"actor.balloon_visible" = true
+"actor.balloon_width" = 86
+"actor.balloon_x" = 276
+"actor.balloon_y" = 56
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "weakness-popup"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"panel-chat.page" = "local"
+"popup.text" = "Fire"
+"popup.visible" = true
+"popup.weakness" = 2
+"popup.x" = 260
+"popup.y" = 130
+
+[[preview]]
+name = "timed-text"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"main.page" = "loading"
+"main.timed_text" = "The map is loading..."
+"main.timed_text_visible" = true
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "loading-map"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"main.map_downloading" = true
+"main.map_size_kb" = 3
+"main.page" = "loading"
+"main.timed_text_visible" = false
+"panel-chat.page" = "local"

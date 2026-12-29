@@ -202,3 +202,28 @@ hit = [153, 125, 89, 27]
 action = "amount.cancel"
 sound = "dialog-button-click"
 sprite = "game.button-1"
+
+[[preview]]
+name = "shop-buy"
+[preview.values]
+"game.amount_box_kind" = 8
+"game.amount_item_name" = "Sample Item"
+"game.amount_max" = 20
+"game.amount_slider_offset" = 22
+"game.amount_text" = "5"
+"game.large_box_visible" = false
+"game.message_visible" = false
+"game.social_is_open" = false
+
+[[preview]]
+name = "junk-hover"
+hover = "ok"
+[preview.values]
+"game.amount_box_kind" = 2
+"game.amount_item_name" = "Sample Item"
+"game.amount_max" = 12
+"game.amount_slider_offset" = 19
+"game.amount_text" = "3"
+"game.large_box_visible" = false
+"game.message_visible" = false
+"game.social_is_open" = false

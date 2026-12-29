@@ -255,6 +255,7 @@ hit = [292, 125, 22, 37]
 when = [{ value = "menu.preview.next_hair_page", is = true }]
 action = "menu.hair-page-next"
 sound = "select"
+accept = ["overlapping-click-areas"]
 sprite = "menu.hair-arrow-right"
 
 [[element]]
@@ -263,7 +264,7 @@ name = "Hair Style Samples"
 kind = "special"
 rect = [41, 127, 248, 32]
 special = "hair-styles"
-settings = { column_pitch = 31, columns = 8, female_library = 10, file = 8, graphic = 101, hair_colour_step = 4, hair_extra_female = 0, hair_extra_male = 2, hair_height = 27, hair_resource_base = 101, hair_resource_second = 102, hair_style_step = 40, hair_top = 5, hair_width = 28, hair_x = 6, hair_y_base = 0, hair_y_step = 2, head_gap = 9, head_step = 22, head_x = 12, head_y_base = 7, head_y_step = 2, male_library = 9, page_size = 8, sprites = { cache_key = ["menu.preview.gender", "menu.preview.skin", "menu.preview.hair_page", "menu.preview.hair_color"], head = "figure.head-and-neck", head_rect = "GetHeadAndNeckRect(gender, skin)" }, surface_height = 32, surface_width = 252, target_height = 32, target_width = 248, transparent = "black" }
+settings = { column_pitch = 31, columns = 8, female_library = 10, file = 8, graphic = 101, hair_color_step = 4, hair_extra_female = 0, hair_extra_male = 2, hair_height = 27, hair_resource_base = 101, hair_resource_second = 102, hair_style_step = 40, hair_top = 5, hair_width = 28, hair_x = 6, hair_y_base = 0, hair_y_step = 2, head_gap = 9, head_step = 22, head_x = 12, head_y_base = 7, head_y_step = 2, male_library = 9, page_size = 8, sprites = { cache_key = ["menu.preview.gender", "menu.preview.skin", "menu.preview.hair_page", "menu.preview.hair_color"], head = "figure.head-and-neck", head_rect = "GetHeadAndNeckRect(gender, skin)" }, surface_height = 32, surface_width = 252, target_height = 32, target_width = 248, transparent = "black" }
 
 [[element]]
 id = "hair-style-marker"
@@ -448,6 +449,7 @@ rect = [45, 127, 32, 34]
 hit = [45, 127, 32, 34]
 action = "menu.pick-hair-style"
 sound = "select"
+accept = ["overlapping-click-areas"]
 
 [[element]]
 id = "hair-slot-1"
@@ -457,6 +459,7 @@ rect = [76, 127, 32, 34]
 hit = [76, 127, 32, 34]
 action = "menu.pick-hair-style"
 sound = "select"
+accept = ["overlapping-click-areas"]
 
 [[element]]
 id = "hair-slot-2"
@@ -466,6 +469,7 @@ rect = [107, 127, 32, 34]
 hit = [107, 127, 32, 34]
 action = "menu.pick-hair-style"
 sound = "select"
+accept = ["overlapping-click-areas"]
 
 [[element]]
 id = "hair-slot-3"
@@ -475,6 +479,7 @@ rect = [138, 127, 32, 34]
 hit = [138, 127, 32, 34]
 action = "menu.pick-hair-style"
 sound = "select"
+accept = ["overlapping-click-areas"]
 
 [[element]]
 id = "hair-slot-4"
@@ -484,6 +489,7 @@ rect = [169, 127, 32, 34]
 hit = [169, 127, 32, 34]
 action = "menu.pick-hair-style"
 sound = "select"
+accept = ["overlapping-click-areas"]
 
 [[element]]
 id = "hair-slot-5"
@@ -493,6 +499,7 @@ rect = [200, 127, 32, 34]
 hit = [200, 127, 32, 34]
 action = "menu.pick-hair-style"
 sound = "select"
+accept = ["overlapping-click-areas"]
 
 [[element]]
 id = "hair-slot-6"
@@ -502,6 +509,7 @@ rect = [231, 127, 32, 34]
 hit = [231, 127, 32, 34]
 action = "menu.pick-hair-style"
 sound = "select"
+accept = ["overlapping-click-areas"]
 
 [[element]]
 id = "hair-slot-7"
@@ -610,3 +618,75 @@ rect = [335, 38, 114, 165]
 hit = [335, 38, 114, 165]
 action = "menu.rotate-preview"
 sound = "select"
+accept = ["overlapping-click-areas"]
+
+[[preview]]
+name = "default"
+open = ["character-select", "create-character"]
+[preview.values]
+"menu.character_1" = { "menu.character_1.badge" = 0, "menu.character_1.direction" = 0, "menu.character_1.name" = "Aria", "menu.character_1.number" = 2, "menu.character_1.occupied" = true }
+"menu.character_2" = { "menu.character_2.badge" = 1, "menu.character_2.direction" = 0, "menu.character_2.name" = "Bram", "menu.character_2.number" = 3, "menu.character_2.occupied" = true }
+"menu.character_3" = { "menu.character_3.badge" = 0, "menu.character_3.direction" = 0, "menu.character_3.name" = "", "menu.character_3.number" = 0, "menu.character_3.occupied" = false }
+"menu.create_character.name" = "Aria"
+"menu.preview.direction" = 0
+"menu.preview.gender" = 0
+"menu.preview.hair_color" = 2
+"menu.preview.hair_page" = 0
+"menu.preview.hair_style" = 3
+"menu.preview.hair_style_column" = 3
+"menu.preview.hair_style_count" = 20
+"menu.preview.hair_style_visible" = true
+"menu.preview.name_max_length" = 12
+"menu.preview.next_hair_page" = true
+"menu.preview.skin" = 1
+"menu.preview.skin_count" = 4
+"menu.preview.skin_locked" = false
+"menu.preview_character" = { "menu.preview_character.direction" = 0, "menu.preview_character.gender" = 0, "menu.preview_character.hair_color" = 2, "menu.preview_character.hair_style" = 3, "menu.preview_character.name" = "Aria", "menu.preview_character.skin" = 1 }
+
+[[preview]]
+name = "ok-hover"
+hover = "ok"
+open = ["character-select", "create-character"]
+[preview.values]
+"menu.character_1" = { "menu.character_1.badge" = 0, "menu.character_1.direction" = 0, "menu.character_1.name" = "Aria", "menu.character_1.number" = 2, "menu.character_1.occupied" = true }
+"menu.character_2" = { "menu.character_2.badge" = 1, "menu.character_2.direction" = 0, "menu.character_2.name" = "Bram", "menu.character_2.number" = 3, "menu.character_2.occupied" = true }
+"menu.character_3" = { "menu.character_3.badge" = 0, "menu.character_3.direction" = 0, "menu.character_3.name" = "", "menu.character_3.number" = 0, "menu.character_3.occupied" = false }
+"menu.create_character.name" = "Aria"
+"menu.preview.direction" = 0
+"menu.preview.gender" = 0
+"menu.preview.hair_color" = 0
+"menu.preview.hair_page" = 0
+"menu.preview.hair_style" = 1
+"menu.preview.hair_style_column" = 1
+"menu.preview.hair_style_count" = 20
+"menu.preview.hair_style_visible" = true
+"menu.preview.name_max_length" = 12
+"menu.preview.next_hair_page" = true
+"menu.preview.skin" = 1
+"menu.preview.skin_count" = 4
+"menu.preview.skin_locked" = false
+"menu.preview_character" = { "menu.preview_character.direction" = 0, "menu.preview_character.gender" = 0, "menu.preview_character.hair_color" = 0, "menu.preview_character.hair_style" = 1, "menu.preview_character.name" = "Aria", "menu.preview_character.skin" = 1 }
+
+[[preview]]
+name = "cancel-hover"
+hover = "cancel"
+open = ["character-select", "create-character"]
+[preview.values]
+"menu.character_1" = { "menu.character_1.badge" = 0, "menu.character_1.direction" = 0, "menu.character_1.name" = "Aria", "menu.character_1.number" = 2, "menu.character_1.occupied" = true }
+"menu.character_2" = { "menu.character_2.badge" = 1, "menu.character_2.direction" = 0, "menu.character_2.name" = "Bram", "menu.character_2.number" = 3, "menu.character_2.occupied" = true }
+"menu.character_3" = { "menu.character_3.badge" = 0, "menu.character_3.direction" = 0, "menu.character_3.name" = "", "menu.character_3.number" = 0, "menu.character_3.occupied" = false }
+"menu.create_character.name" = "Aria"
+"menu.preview.direction" = 0
+"menu.preview.gender" = 0
+"menu.preview.hair_color" = 0
+"menu.preview.hair_page" = 0
+"menu.preview.hair_style" = 1
+"menu.preview.hair_style_column" = 1
+"menu.preview.hair_style_count" = 20
+"menu.preview.hair_style_visible" = true
+"menu.preview.name_max_length" = 12
+"menu.preview.next_hair_page" = true
+"menu.preview.skin" = 1
+"menu.preview.skin_count" = 4
+"menu.preview.skin_locked" = false
+"menu.preview_character" = { "menu.preview_character.direction" = 0, "menu.preview_character.gender" = 0, "menu.preview_character.hair_color" = 0, "menu.preview_character.hair_style" = 1, "menu.preview_character.name" = "Aria", "menu.preview_character.skin" = 1 }

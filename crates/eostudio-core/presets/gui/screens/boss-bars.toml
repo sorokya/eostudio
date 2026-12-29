@@ -1,0 +1,88 @@
+key = "boss-bars"
+name = "Boss Bars"
+kind = "overlay"
+rect = [410, 30, 206, 75]
+layer = 60
+when = [{ value = "boss.any_visible", is = true }]
+
+[[element]]
+id = "bars"
+name = "Boss Bars"
+kind = "list"
+rect = [0, 0, 206, 75]
+source = "boss.bars"
+rows = 3
+columns = 1
+cell = [206, 25]
+flow = "down"
+
+[[element]]
+id = "bar-back"
+name = "Boss Bar Background"
+kind = "image"
+parent = "bars"
+rect = [0, 15, 206, 5]
+sprite = "panels.boss-bar-back"
+alpha = 128
+
+[[element]]
+id = "bar-rank-1"
+name = "Boss Rank Icon One"
+kind = "image"
+parent = "bars"
+rect = [0, 3, 9, 9]
+when = [{ value = "item.rank_count", more_than = 0 }]
+shift = [{ value = "item.rank_x", x = 1 }]
+sprite = "panels.boss-rank"
+frame = { value = "item.blink_frame" }
+
+[[element]]
+id = "bar-rank-2"
+name = "Boss Rank Icon Two"
+kind = "image"
+parent = "bars"
+rect = [10, 3, 9, 9]
+when = [{ value = "item.rank_count", more_than = 1 }]
+shift = [{ value = "item.rank_x", x = 1 }]
+sprite = "panels.boss-rank"
+frame = { value = "item.blink_frame" }
+
+[[element]]
+id = "bar-name"
+name = "Boss Name"
+kind = "label"
+parent = "bars"
+rect = [0, 0, 190, 14]
+shift = [{ value = "item.name_x", x = 1 }]
+text = "{item.name}"
+style = "panels-boss-name"
+
+[[element]]
+id = "bar-health-unknown"
+name = "Boss Health Unknown"
+kind = "image"
+parent = "bars"
+rect = [4, 17, 200, 2]
+when = [{ value = "item.has_health", is = false }, { value = "item.blinking", is = false }]
+sprite = "panels.boss-health-full"
+
+[[element]]
+id = "bar-health"
+name = "Boss Health Fill"
+kind = "bar"
+parent = "bars"
+rect = [4, 17, 200, 2]
+when = [{ value = "item.has_health", is = true }]
+sprite = "panels.boss-health-fill-2"
+value = "item.health"
+max = 100
+length = 200
+direction = { value = "left" }
+
+[[element.case]]
+when = [{ value = "item.health", more_than = 35 }]
+sprite = "panels.boss-health-fill-0"
+
+[[element.case]]
+when = [{ value = "item.health", more_than = 13 }]
+sprite = "panels.boss-health-fill-1"

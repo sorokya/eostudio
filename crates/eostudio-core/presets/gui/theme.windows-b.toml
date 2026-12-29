@@ -1,0 +1,17 @@
+[styles.captcha-warning]
+name = "Darkened captcha warning"
+face = "MS Sans Serif"
+size = 8
+color = "#6e6e64"
+
+[styles.popup-caption-small]
+name = "Small popup caption"
+face = "MS Sans Serif"
+size = 8
+color = "popup-caption"
+
+[styles.popup-small]
+name = "Small popup text"
+face = "MS Sans Serif"
+size = 8
+color = "popup"

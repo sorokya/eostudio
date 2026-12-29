@@ -1,0 +1,128 @@
+key = "locker"
+name = "Locker"
+kind = "window"
+rect = [49, 13, 284, 290]
+draggable = [10, 8, 346, 19]
+layer = 170
+closes = ["shop", "guild", "memo", "law", "inn"]
+
+[[element]]
+id = "background"
+name = "Locker window"
+kind = "image"
+rect = [0, 0, 284, 290]
+hit = [0, 0, 285, 291]
+drag = "window"
+sprite = "shop.background"
+
+[[element]]
+id = "title"
+name = "Locker title"
+kind = "label"
+rect = [22, 17, 230, 16]
+text = "{locker.title} [{locker.count}]"
+style = "dialog"
+size = 7
+
+[[element]]
+id = "items"
+name = "Locker items"
+kind = "list"
+rect = [18, 50, 234, 185]
+right_action = "locker.take-item"
+source = "locker.items"
+rows = 5
+columns = 1
+cell = [234, 37]
+flow = "down"
+
+[[element]]
+id = "row-highlight"
+name = "Hovered locker row"
+kind = "image"
+parent = "items"
+rect = [-2, -1, 232, 36]
+when = [{ value = "item.hovered", is = true }]
+sprite = "control.tall-row-highlight"
+alpha = 12
+
+[[element]]
+id = "slot"
+name = "Locker item slot"
+kind = "image"
+parent = "items"
+rect = [0, 0, 64, 32]
+sprite = "shop.item-slot"
+
+[[element]]
+id = "item-picture"
+name = "Item picture"
+kind = "picture"
+parent = "items"
+rect = [-10, -8, 64, 32]
+align = "center"
+value = "item.icon"
+
+[[element]]
+id = "item-name"
+name = "Item name"
+kind = "label"
+parent = "items"
+rect = [68, 4, 160, 14]
+text = "{item.name|capitalize}"
+style = "dialog"
+size = 7
+
+[[element]]
+id = "item-amount"
+name = "Amount"
+kind = "label"
+parent = "items"
+rect = [68, 18, 160, 14]
+style = "dialog"
+size = 7
+
+[[element.case]]
+when = [{ value = "item.type", not = 12 }]
+name = "Amount"
+text = "x {item.amount}"
+
+[[element.case]]
+when = [{ value = "item.type", is = 12 }, { value = "item.gender", is = false }]
+name = "Amount, female"
+text = "x {item.amount}  ({text:game.Female})"
+
+[[element.case]]
+when = [{ value = "item.type", is = 12 }, { value = "item.gender", is = true }]
+name = "Amount, male"
+text = "x {item.amount}  ({text:game.Male})"
+
+[[element]]
+id = "drop-area"
+name = "Locker drop area"
+kind = "area"
+rect = [18, 18, 234, 199]
+drop = [{ item = "locker.add-item" }]
+
+[[element]]
+id = "scrollbar"
+name = "Locker scroll bar"
+kind = "scrollbar"
+rect = [252, 44, 16, 200]
+target = "items"
+up = { rect = [252, 44, 16, 15], hit = [252, 44, 16, 16], sprite = "shop.scroll-up", action = "locker.scroll-up" }
+down = { rect = [252, 228, 16, 15], hit = [252, 228, 16, 16], sprite = "shop.scroll-down", action = "locker.scroll-down" }
+thumb = { rect = [252, 60, 16, 15], hit = [252, 58, 16, 16], sprite = "shop.scroll-thumb" }
+travel = 152
+step = 1
+repeat = 4
+
+[[element]]
+id = "close"
+name = "Close"
+kind = "button"
+rect = [96, 252, 90, 28]
+hit = [92, 253, 91, 27]
+action = "locker.close"
+sound = "dialog-button-click"
+sprite = "game.button-1"

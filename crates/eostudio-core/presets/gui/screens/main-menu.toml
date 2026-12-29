@@ -26,6 +26,7 @@ rect = [25, 280, 179, 39]
 hit = [30, 280, 181, 41]
 action = "menu.create-account"
 sound = "button-click"
+accept = ["overlapping-click-areas"]
 sprite = "menu.main-menu-button-0"
 
 [[element]]
@@ -46,6 +47,7 @@ rect = [25, 360, 179, 39]
 hit = [30, 360, 181, 41]
 action = "menu.credits"
 sound = "button-click"
+accept = ["overlapping-click-areas"]
 sprite = "menu.main-menu-button-2"
 
 [[element]]
@@ -64,3 +66,32 @@ kind = "label"
 rect = [28, 456, 580, 14]
 text = "{menu.version_line}"
 style = "menu-version"
+
+[[preview]]
+name = "normal"
+[preview.values]
+"menu.version_line" = "0.3.29V -h: 127.0.0.1"
+
+[[preview]]
+name = "create-account-hover"
+hover = "create-account"
+[preview.values]
+"menu.version_line" = "0.3.29V -h: 127.0.0.1"
+
+[[preview]]
+name = "play-hover"
+hover = "play"
+[preview.values]
+"menu.version_line" = "0.3.29V -h: 127.0.0.1"
+
+[[preview]]
+name = "credits-hover"
+hover = "credits"
+[preview.values]
+"menu.version_line" = "0.3.29V -h: 127.0.0.1"
+
+[[preview]]
+name = "exit-hover"
+hover = "exit"
+[preview.values]
+"menu.version_line" = "0.3.29V -h: 127.0.0.1"

@@ -27,6 +27,7 @@ rect = [25, 280, 179, 39]
 hit = [30, 280, 181, 41]
 action = "menu.create-account"
 sound = "button-click"
+accept = ["overlapping-click-areas"]
 sprite = "menu.main-menu-button-0"
 
 [[element]]
@@ -47,6 +48,7 @@ rect = [25, 360, 179, 39]
 hit = [30, 360, 181, 41]
 action = "menu.credits"
 sound = "button-click"
+accept = ["overlapping-click-areas"]
 sprite = "menu.main-menu-button-2"
 
 [[element]]
@@ -65,3 +67,9 @@ kind = "special"
 rect = [340, 50, 300, 380]
 special = "credits-scroll"
 settings = { heading_delay = 1, line_height = 10, name_indent = 10, normal_delay = 10, source = "menu.credits_lines", start_y = 420, step = 3, styles = { h = "credits-heading", n = "credits-name-light", n_dark = "credits-name-dark", s = "credits-subtitle", t = "credits" }, title_delay = 22, top_y = 50 }
+
+[[preview]]
+name = "scrolling"
+[preview.values]
+"menu.credits_lines" = [{ "item.style" = "h", "item.text" = "Endless Online", "item.y" = 60 }, { "item.style" = "t", "item.text" = "code", "item.y" = 80 }, { "item.style" = "n", "item.text" = "Vult-r", "item.y" = 100 }, { "item.style" = "t", "item.text" = "artwork", "item.y" = 120 }, { "item.style" = "n", "item.text" = "Amandapanda", "item.y" = 140 }, { "item.style" = "n", "item.text" = "Sakura", "item.y" = 160 }, { "item.style" = "t", "item.text" = "music", "item.y" = 180 }, { "item.style" = "n", "item.text" = "Dwd Chaos", "item.y" = 200 }, { "item.style" = "t", "item.text" = "team", "item.y" = 220 }, { "item.style" = "n", "item.text" = "Aengie", "item.y" = 240 }, { "item.style" = "n", "item.text" = "Laine", "item.y" = 260 }, { "item.style" = "n", "item.text" = "Mizzy", "item.y" = 280 }, { "item.style" = "n", "item.text" = "Teror", "item.y" = 300 }, { "item.style" = "n", "item.text" = "Rexor", "item.y" = 320 }, { "item.style" = "t", "item.text" = "thanks to", "item.y" = 340 }, { "item.style" = "n", "item.text" = "Shopbob", "item.y" = 360 }, { "item.style" = "n", "item.text" = "your no.1 shop", "item.y" = 380 }, { "item.style" = "t", "item.text" = "and the community", "item.y" = 400 }, { "item.style" = "n", "item.text" = "all of you", "item.y" = 420 }]
+"menu.credits_running" = true

@@ -1,0 +1,225 @@
+key = "bottom-hud"
+name = "Bottom HUD"
+kind = "overlay"
+rect = [0, 0, 640, 480]
+layer = 210
+when = [{ value = "main.page", is = "play" }]
+
+[[element]]
+id = "tab-minimap"
+name = "Minimap Button"
+kind = "button"
+rect = [62, 330, 35, 18]
+hit = [62, 330, 37, 19]
+action = "ui.toggle-minimap"
+hint = "hud.minimap-hover"
+sprite = "iface.tab-button-0"
+
+[[element]]
+id = "tab-inventory"
+name = "Inventory Button"
+kind = "button"
+rect = [62, 350, 35, 18]
+hit = [62, 350, 37, 19]
+action = "ui.open-inventory"
+hint = "hud.inventory-hover"
+sprite = "iface.tab-button-1"
+
+[[element]]
+id = "tab-spells"
+name = "Spells Button"
+kind = "button"
+rect = [62, 370, 35, 18]
+hit = [62, 370, 37, 19]
+action = "ui.open-spells"
+hint = "hud.spells-hover"
+sprite = "iface.tab-button-2"
+
+[[element]]
+id = "tab-skills"
+name = "Skills Button"
+kind = "button"
+rect = [62, 390, 35, 18]
+hit = [62, 390, 37, 19]
+action = "ui.open-skills"
+hint = "hud.skills-hover"
+sprite = "iface.tab-button-3"
+
+[[element]]
+id = "tab-chat"
+name = "Chat Button"
+kind = "button"
+rect = [62, 410, 35, 18]
+hit = [62, 410, 37, 19]
+action = "ui.open-chat"
+hint = "hud.chat-hover"
+sprite = "iface.tab-button-4"
+
+[[element]]
+id = "tab-status"
+name = "Status Button"
+kind = "button"
+rect = [62, 430, 35, 18]
+hit = [62, 430, 37, 19]
+action = "ui.open-status"
+hint = "hud.status-hover"
+sprite = "iface.tab-button-5"
+
+[[element]]
+id = "tab-paperdoll"
+name = "Paperdoll Button"
+kind = "button"
+rect = [590, 350, 35, 18]
+hit = [590, 350, 44, 19]
+action = "ui.open-paperdoll"
+hint = "hud.paperdoll-hover"
+sprite = "iface.tab-button-6"
+
+[[element]]
+id = "tab-hotkeys"
+name = "Hotkeys Button"
+kind = "button"
+rect = [590, 370, 35, 18]
+hit = [590, 370, 44, 19]
+action = "ui.open-hotkeys"
+hint = "hud.hotkeys-hover"
+sprite = "iface.tab-button-7"
+
+[[element]]
+id = "tab-playerlist"
+name = "Player List Button"
+kind = "button"
+rect = [590, 390, 35, 18]
+hit = [590, 390, 44, 19]
+action = "ui.open-playerlist"
+hint = "hud.playerlist-hover"
+sprite = "iface.tab-button-8"
+
+[[element]]
+id = "tab-group"
+name = "Group Button"
+kind = "button"
+rect = [590, 410, 35, 18]
+hit = [590, 410, 44, 19]
+action = "ui.open-group"
+hint = "hud.group-hover"
+sprite = "iface.tab-button-9"
+
+[[element]]
+id = "tab-settings"
+name = "Settings Button"
+kind = "button"
+rect = [590, 430, 35, 18]
+hit = [590, 430, 44, 19]
+action = "ui.open-settings"
+hint = "hud.settings-hover"
+sprite = "iface.tab-button-10"
+
+[[element]]
+id = "friends-button"
+name = "Friends List Button"
+kind = "button"
+rect = [592, 311, 17, 16]
+hit = [598, 311, 18, 20]
+action = "ui.open-friends"
+hint = "hud.friends-hover"
+sprite = "iface.small-tab-button-0"
+
+[[element]]
+id = "ignore-button"
+name = "Ignore List Button"
+kind = "button"
+rect = [609, 311, 17, 16]
+hit = [616, 311, 18, 20]
+action = "ui.open-ignore"
+hint = "hud.ignore-hover"
+sprite = "iface.small-tab-button-1"
+
+[[element]]
+id = "status-line-background"
+name = "Status Line Background"
+kind = "image"
+rect = [99, 452, 443, 18]
+sprite = "panels.status-line-background"
+
+[[element]]
+id = "status-line-text"
+name = "Status Line"
+kind = "label"
+rect = [99, 455, 443, 14]
+when = [{ value = "main.status_message_visible", is = true }]
+text = "{main.status_line}"
+style = "panels-status-line"
+
+[[element]]
+id = "clock-background"
+name = "Clock Background"
+kind = "image"
+rect = [543, 452, 86, 18]
+sprite = "panels.clock-background"
+
+[[element]]
+id = "clock-text"
+name = "Clock Widget"
+kind = "label"
+rect = [586, 455, 1, 14]
+text = "{main.clock_text}"
+style = "panels-clock"
+align = "center"
+
+[[element]]
+id = "chat-input-background"
+name = "Chat Input Background"
+kind = "image"
+rect = [98, 309, 491, 18]
+sprite = "panels.chat-input-background"
+
+[[element]]
+id = "chat-mode-icon"
+name = "Chat Mode Icon"
+kind = "image"
+rect = [16, 309, 83, 21]
+sprite = "iface.chat-mode-icon-0"
+
+[[element.case]]
+when = [{ value = "chat.locked", is = true }]
+sprite = "iface.chat-mode-icon-6"
+
+[[element.case]]
+when = [{ value = "chat.mode", is = 1 }]
+sprite = "iface.chat-mode-icon-1"
+
+[[element.case]]
+when = [{ value = "chat.mode", is = 2 }]
+sprite = "iface.chat-mode-icon-2"
+
+[[element.case]]
+when = [{ value = "chat.mode", is = 3 }]
+sprite = "iface.chat-mode-icon-3"
+
+[[element.case]]
+when = [{ value = "chat.mode", is = 4 }]
+sprite = "iface.chat-mode-icon-4"
+
+[[element.case]]
+when = [{ value = "chat.mode", is = 5 }]
+sprite = "iface.chat-mode-icon-5"
+
+[[element.case]]
+when = [{ value = "chat.mode", is = 7 }]
+sprite = "iface.chat-mode-icon-7"
+
+[[element.case]]
+when = [{ value = "chat.mode", is = 8 }]
+sprite = "iface.chat-mode-icon-8"
+
+[[element]]
+id = "chat-input"
+name = "Chat Input"
+kind = "edit"
+rect = [120, 309, 470, 20]
+hit = [120, 309, 471, 21]
+style = "chat-edit"
+value = "chat.input"
+max_length = 128
+lines = 1

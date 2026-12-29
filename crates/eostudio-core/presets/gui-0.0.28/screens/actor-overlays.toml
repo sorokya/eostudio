@@ -1,0 +1,150 @@
+key = "actor-overlays"
+name = "Actor Overlays"
+kind = "overlay"
+rect = [0, 0, 640, 480]
+layer = 30
+when = [{ value = "main.page", is = "play" }]
+
+# The overlays that float over players and npcs inside the map view. Detailed
+# actor rendering, anchor formulas and every state variant are in
+# docs/rendering/actors.md sections 3.2 to 3.5; the exact list fields and
+# placement rules are in values.panels.toml under actor.name_labels,
+# actor.health_bars, actor.emotes and actor.balloon_* (0.0.28: Gfx_sprites.cpp:1574-1782,
+# Gfx_playername.cpp:10-104, Gfx_balloon.cpp:10-104, Gfx_npcs.cpp:130-455, Sys_player.cpp:315-350).
+
+[[element]]
+id = "name-labels"
+name = "Name Labels"
+kind = "list"
+rect = [0, 0, 640, 480]
+source = "actor.name_labels"
+rows = 1
+columns = 1
+cell = [0, 0]
+flow = "down"
+
+[[element]]
+id = "name-label-text"
+name = "Name Label Text"
+kind = "label"
+parent = "name-labels"
+rect = [1, 0, 400, 20]
+text = "{item.text}"
+style = "panels-actor-name"
+color = { value = "item.color" }
+shift = [
+  { value = "item.x", from = 0, x = 1, y = 0 },
+  { value = "item.y", from = 0, x = 0, y = 1 },
+]
+
+[[element]]
+id = "health-bars"
+name = "Health Bars Over Figures"
+kind = "list"
+rect = [0, 0, 640, 480]
+source = "actor.health_bars"
+rows = 1
+columns = 1
+cell = [0, 0]
+flow = "down"
+
+[[element]]
+id = "health-shadow"
+name = "Health Bar Shadow"
+kind = "image"
+parent = "health-bars"
+rect = [0, 0, 40, 7]
+sprite = "panels.health-bar-shadow"
+alpha = 128
+shift = [
+  { value = "item.x", from = 0, x = 1, y = 0 },
+  { value = "item.y", from = 0, x = 0, y = 1 },
+]
+
+[[element]]
+id = "health-frame"
+name = "Health Bar Frame"
+kind = "image"
+parent = "health-bars"
+rect = [0, 0, 40, 7]
+sprite = "panels.health-bar-frame"
+shift = [
+  { value = "item.x", from = 0, x = 1, y = 0 },
+  { value = "item.y", from = 0, x = 0, y = 1 },
+]
+
+[[element]]
+id = "health-fill"
+name = "Health Bar Fill"
+kind = "bar"
+parent = "health-bars"
+rect = [2, 2, 36, 3]
+value = "item.width"
+max = 36
+length = 36
+direction = "right"
+color = { value = "item.color" }
+shift = [
+  { value = "item.x", from = 0, x = 1, y = 0 },
+  { value = "item.y", from = 0, x = 0, y = 1 },
+]
+
+[[element]]
+id = "damage-numbers"
+name = "Damage Numbers Over Figures"
+kind = "special"
+special = "damage-number"
+rect = [9, 8, 620, 300]
+[element.settings]
+summary = "Damage and miss sprites rising over players and npcs for the 8-tick damage timer; both come from the HUD sheet (graphic 158)."
+sheet = { file = 2, graphic = 158 }
+digit = "GetDamageDigitRect(style, digit) = [9 * digit + 40, 10 * style + 28, 9, 11]; only style 0 (damage) and style 1 (heal)"
+miss = "miss_label_rect = [132, 28, 29, 10] (0.0.28 Gfx_interface.cpp:206-209)"
+player = "miss at screen_x - 13, 2 * timer + screen_y - 52 - 2 * gender; digits i = 1..digits at screen_x - 5 - 8 * digits / 2 + 8 * i, same y; floor and chair poses use screen_y - 35 and screen_y - 39 instead of -52; attack/walk offsets add to x and y; view clip adds (9, 8)"
+npc = "miss at screen_x - 21, stand_damage_y + 2 * timer - 87; digits i = 1..digits at screen_x - 13 - 8 * digits / 2 + 8 * i, same y; stand_damage_y = screen_y - head_heights[graphic - 1], attack and walk poses use their frame offsets; view clip adds (9, 8)"
+source = "Gfx_interface.cpp:206-217, 280-299, Gfx_npcs.cpp:130-455, Gfx_sprites.cpp:630-1395"
+
+[[element]]
+id = "speech-balloons"
+name = "Speech Balloons"
+kind = "special"
+special = "speech-balloon"
+rect = [9, 8, 620, 300]
+when = [{ value = "actor.balloon_visible", is = true }]
+[element.settings]
+summary = "A rounded speech balloon with a small tail and up to six wrapped lines, drawn over a player or npc while its timer runs."
+values = { visible = "actor.balloon_visible", text = "actor.balloon_text", style = "actor.balloon_style", x = "actor.balloon_x", y = "actor.balloon_y", width = "actor.balloon_width", height = "actor.balloon_height" }
+wrap = { max_width = 150, max_lines = 6, space_break_at = "width >= max_width - 50 (100)", hyphen_past = 150, trim_lines = false, note = "String trimmed_text = text.Trim() is computed but never used; leading/trailing spaces are measured", font = { face = 1, size = 8 }, measured_color = "#080808" }
+styles = { 0 = "white fill #ffffff", 1 = "tinted fill #dcc8aa", note = "0 normal, 1 group message; pen outline #101010, body text #101010; no sender name in 0.0.28" }
+fill = { surface = "text_width + 16 by text_height + 12, black color key", text_width = "widest wrapped line width + 4 (0.0.28 Gfx_sprites.cpp:1753-1768 adds 4 before storing)", rounded_rect = [0, 0, "text_width + 15", "text_height + 9", 10, 10], tail = "Polyline points around (text_width + 15) / 2 at y text_height + 8..12; fill surface tail uses fill colour, text surface draws the #101010 outline and black edge", alpha_level = 160, opacity_percent = 63 }
+text_surface = { outline_outer = "#101010", text_x = 7, text_start_y = 5, line_step = 13, lines_loop = "six lines (lines[0]..lines[5]); text at y 5, 18, 31, 44, 57, 70", opaque_with_black_color_key = true }
+player_position = "x = 32*x - 32*y + scroll_x + 302 - balloon_width / 2 (balloon_width is text_width); y = 16*x + 16*y + scroll_y + 76 - balloon_height - 2 * gender (balloon_height is text_height); shake adds to x; BlitClipped adds view offset (9, 8); clipped"
+npc_position = "x = 32*x - 32*y + scroll_x + 302 - balloon_width / 2; y = 16*x + 16*y + scroll_y + 112 - balloon_height - head_heights[graphic - 1]; shake adds to x; BlitClipped adds view offset (9, 8); clipped"
+lifetime = "timer = sum of the six line lengths / 3 + 24 ticks; players replace the old balloon; npcs start one when balloon_timer < 1 else queue up to 5 more"
+recording = "main-screen-speech-balloon: text 'Hello, traveler!' draws the fill alpha level 160 and the text surface at 276,56; 0.0.28 surface is text_width + 16 by text_height + 12 (86x40 for the sample)."
+source = "Gfx_balloon.cpp:10-104, Gfx_sprites.cpp:1706-1782, Gfx_npcs.cpp:546-622, Sys_player.cpp:145-165, 315-326, Sys_npc.cpp:147-195, Packetproces.cpp:2377"
+
+[[element]]
+id = "emotes"
+name = "Emote Bubbles"
+kind = "list"
+rect = [0, 0, 640, 480]
+source = "actor.emotes"
+rows = 1
+columns = 1
+cell = [0, 0]
+flow = "down"
+
+[[element]]
+id = "emote-face"
+name = "Emote Face"
+kind = "image"
+parent = "emotes"
+rect = [0, 0, 50, 50]
+sprite = "panels.emote-face"
+frame = { value = "item.frame" }
+alpha = { value = "item.alpha" }
+shift = [
+  { value = "item.x", from = 0, x = 1, y = 0 },
+  { value = "item.y", from = 0, x = 0, y = 1 },
+]

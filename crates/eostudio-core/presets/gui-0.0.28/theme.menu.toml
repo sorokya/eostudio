@@ -1,0 +1,24 @@
+[styles.credits]
+face = "Arial"
+size = 20
+color = "#ffffff"
+
+[styles.credits-title]
+face = "Arial"
+size = 16
+color = "#ffffff"
+
+[styles.credits-head]
+face = "Arial"
+size = 20
+color = "#af8c5a"
+
+[styles.credits-name]
+face = "Arial"
+size = 20
+color = "#28140a"
+
+[styles.credits-small]
+face = "Arial"
+size = 8
+color = "#808080"

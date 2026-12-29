@@ -12,9 +12,9 @@
 pub mod actors;
 pub mod clock;
 pub mod effects;
-pub mod gui;
 #[cfg(feature = "gpu")]
 pub mod gpu;
+pub mod gui;
 pub mod map;
 pub mod raster;
 pub mod types;

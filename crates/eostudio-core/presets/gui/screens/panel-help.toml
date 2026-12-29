@@ -1,0 +1,85 @@
+key = "panel-help"
+name = "Help Panel"
+kind = "panel"
+rect = [102, 330, 485, 119]
+layer = 200
+closes = ["panel-chat", "panel-inventory", "panel-spells", "panel-skills", "panel-status", "panel-playerlist", "panel-group", "panel-settings", "panel-news"]
+when = [{ value = "main.page", is = "play" }]
+
+[[element]]
+id = "background"
+name = "Help Panel Background"
+kind = "image"
+rect = [0, 0, 485, 119]
+sprite = "panels.background-help"
+
+[[element]]
+id = "list"
+name = "Help Lines"
+kind = "list"
+rect = [6, 20, 452, 98]
+hit = [22, 20, 445, 98]
+action = "help.follow-link"
+source = "help.lines"
+rows = 7
+columns = 1
+cell = [452, 14]
+flow = "down"
+
+[[element]]
+id = "line-icon"
+name = "Help Line Icon"
+kind = "picture"
+parent = "list"
+rect = [0, 0, 13, 13]
+when = [{ value = "item.has_icon", is = true }]
+value = "item.icon"
+
+[[element]]
+id = "line-text"
+name = "Help Line Text"
+kind = "label"
+parent = "list"
+rect = [16, 0, 430, 12]
+text = "{item.text}"
+style = "panel-list"
+
+[[element.case]]
+when = [{ value = "item.underlined", is = true }]
+underline = true
+
+[[element]]
+id = "scroll"
+name = "Help Scroll Bar"
+kind = "scrollbar"
+rect = [467, 20, 17, 98]
+target = "list"
+up = { rect = [467, 20, 16, 15], hit = [467, 20, 17, 16], sprite = "panels.scroll-up" }
+down = { rect = [467, 102, 16, 15], hit = [467, 102, 17, 16], sprite = "panels.scroll-down" }
+thumb = { rect = [467, 36, 16, 15], hit = [467, 36, 16, 15], sprite = "panels.scroll-thumb" }
+travel = 50
+step = 1
+repeat = 4
+
+[[preview]]
+name = "index"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
+
+[[preview]]
+name = "empty"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
+[preview.values]
+"help.lines" = []
+"panel-help.scroll" = 0
+
+[[preview]]
+name = "scrolled"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
+[preview.values]
+"help.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.link" = "", "item.text" = "Endless help topics", "item.title" = false, "item.underlined" = true }, { "item.has_icon" = false, "item.icon" = "", "item.link" = "", "item.text" = "", "item.title" = false, "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.link" = "", "item.text" = "Click on a topic to read more..", "item.title" = false, "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.link" = "", "item.text" = "", "item.title" = false, "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.link" = "", "item.text" = "Help line 4: useful advice for new players.", "item.title" = false, "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.link" = "", "item.text" = "Help line 5: useful advice for new players.", "item.title" = false, "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.link" = "", "item.text" = "Help line 6: useful advice for new players.", "item.title" = false, "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.link" = "", "item.text" = "Help line 7: useful advice for new players.", "item.title" = false, "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.link" = "", "item.text" = "Help line 8: useful advice for new players.", "item.title" = false, "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.link" = "", "item.text" = "Help line 9: useful advice for new players.", "item.title" = false, "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.link" = "", "item.text" = "Help line 10: useful advice for new players.", "item.title" = false, "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.link" = "", "item.text" = "Help line 11: useful advice for new players.", "item.title" = false, "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.link" = "", "item.text" = "Help line 12: useful advice for new players.", "item.title" = false, "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.link" = "", "item.text" = "Help line 13: useful advice for new players.", "item.title" = false, "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.link" = "", "item.text" = "Help line 14: useful advice for new players.", "item.title" = false, "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.link" = "", "item.text" = "Help line 15: useful advice for new players.", "item.title" = false, "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.link" = "", "item.text" = "Help line 16: useful advice for new players.", "item.title" = false, "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.link" = "", "item.text" = "Help line 17: useful advice for new players.", "item.title" = false, "item.underlined" = false }]
+"panel-help.scroll" = 4
+
+[[preview]]
+name = "scroll-hover"
+hover = "scroll#up"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]

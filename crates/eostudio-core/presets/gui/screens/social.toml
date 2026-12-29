@@ -1,0 +1,180 @@
+key = "social"
+name = "Friends and Ignore"
+kind = "window"
+rect = [333, 13, 284, 290]
+draggable = [10, 8, 346, 19]
+layer = 300
+pages = ["friends", "ignored"]
+
+[[element]]
+id = "background"
+name = "Social window"
+kind = "image"
+rect = [0, 0, 284, 290]
+hit = [0, 0, 285, 291]
+drag = "window"
+accept = ["overlapping-click-areas"]
+sprite = "shop.background"
+
+[[element]]
+id = "title"
+name = "Social list title"
+kind = "label"
+rect = [22, 17, 250, 16]
+text = "{social.title} [{social.count}]"
+style = "dialog"
+
+[[element]]
+id = "friends"
+name = "Friend list"
+kind = "list"
+rect = [16, 47, 232, 192]
+hover_hit = [2, -3, 234, 199]
+when = [{ value = "social.page", is = "friends" }]
+action = "social.message-friend"
+right_action = "social.toggle-friend"
+source = "social.friends"
+rows = 12
+cell = [232, 16]
+
+[[element]]
+id = "friends-highlight"
+name = "Hovered friend row"
+kind = "image"
+parent = "friends"
+rect = [0, 0, 232, 16]
+when = [{ value = "item.hovered", is = true }]
+sprite = "control.row-highlight"
+alpha = 12
+
+[[element]]
+id = "friend-name"
+name = "Friend name"
+kind = "label"
+parent = "friends"
+rect = [6, 1, 220, 14]
+text = "{item.name|capitalize}"
+style = "dialog-link"
+
+[[element.case]]
+when = [{ value = "item.online", is = true }]
+style = "dialog-link-over"
+
+[[element]]
+id = "ignored"
+name = "Ignored players"
+kind = "list"
+rect = [16, 47, 232, 192]
+hover_hit = [2, -3, 234, 199]
+when = [{ value = "social.page", is = "ignored" }]
+right_action = "social.toggle-ignore"
+source = "social.ignored"
+rows = 12
+cell = [232, 16]
+
+[[element]]
+id = "ignored-highlight"
+name = "Hovered ignored row"
+kind = "image"
+parent = "ignored"
+rect = [0, 0, 232, 16]
+when = [{ value = "item.hovered", is = true }]
+sprite = "control.row-highlight"
+alpha = 12
+
+[[element]]
+id = "ignored-name"
+name = "Ignored name"
+kind = "label"
+parent = "ignored"
+rect = [6, 1, 220, 14]
+text = "{item.name|capitalize}"
+style = "dialog"
+
+[[element]]
+id = "scrollbar-friends"
+name = "Friend list scroll bar"
+kind = "scrollbar"
+rect = [252, 44, 16, 200]
+when = [{ value = "social.page", is = "friends" }]
+target = "friends"
+up = { rect = [252, 44, 16, 15], hit = [252, 44, 16, 16], sprite = "window.scroll-up" }
+down = { rect = [252, 228, 16, 15], hit = [252, 228, 16, 16], sprite = "window.scroll-down" }
+thumb = { rect = [252, 60, 16, 15], hit = [252, 58, 16, 16], sprite = "window.scroll-thumb" }
+travel = 152
+step = 1
+repeat = 4
+
+[[element]]
+id = "scrollbar-ignored"
+name = "Ignore list scroll bar"
+kind = "scrollbar"
+rect = [252, 44, 16, 200]
+when = [{ value = "social.page", is = "ignored" }]
+target = "ignored"
+up = { rect = [252, 44, 16, 15], hit = [252, 44, 16, 16], sprite = "window.scroll-up" }
+down = { rect = [252, 228, 16, 15], hit = [252, 228, 16, 16], sprite = "window.scroll-down" }
+thumb = { rect = [252, 60, 16, 15], hit = [252, 58, 16, 16], sprite = "window.scroll-thumb" }
+travel = 152
+step = 1
+repeat = 4
+
+[[element]]
+id = "add"
+name = "Add friend or ignored name"
+kind = "button"
+rect = [48, 252, 90, 28]
+hit = [48, 253, 91, 27]
+action = "social.add"
+sound = "dialog-button-click"
+accept = ["overlapping-click-areas"]
+sprite = "game.button-6"
+
+[[element]]
+id = "close"
+name = "Close"
+kind = "button"
+rect = [144, 252, 90, 28]
+hit = [144, 253, 91, 27]
+action = "social.close"
+sound = "dialog-button-click"
+sprite = "game.button-1"
+
+[[preview]]
+name = "Friends"
+
+[[preview]]
+name = "Ignored players"
+[preview.values]
+"social.page" = "ignored"
+"social.title" = "Alice's Ignore List"
+
+[[preview]]
+name = "Friends, empty"
+[preview.values]
+"social.count" = 0
+"social.friends" = []
+
+[[preview]]
+name = "Friends, long list"
+[preview.values]
+"social.count" = 13
+"social.friends" = [{ "item.hovered" = false, "item.name" = "alice", "item.online" = true }, { "item.hovered" = false, "item.name" = "bob", "item.online" = false }, { "item.hovered" = false, "item.name" = "carol", "item.online" = false }, { "item.hovered" = false, "item.name" = "dave", "item.online" = true }, { "item.hovered" = false, "item.name" = "erin", "item.online" = false }, { "item.hovered" = false, "item.name" = "frank", "item.online" = false }, { "item.hovered" = false, "item.name" = "grace", "item.online" = false }, { "item.hovered" = false, "item.name" = "heidi", "item.online" = false }, { "item.hovered" = false, "item.name" = "ivan", "item.online" = false }, { "item.hovered" = false, "item.name" = "judy", "item.online" = false }, { "item.hovered" = false, "item.name" = "karl", "item.online" = false }, { "item.hovered" = false, "item.name" = "liam", "item.online" = false }, { "item.hovered" = false, "item.name" = "mallory", "item.online" = false }]
+"social.scroll" = 1
+
+[[preview]]
+name = "Ignored, long list"
+[preview.values]
+"social.count" = 13
+"social.ignored" = [{ "item.hovered" = false, "item.name" = "eve" }, { "item.hovered" = false, "item.name" = "oscar" }, { "item.hovered" = false, "item.name" = "peggy" }, { "item.hovered" = false, "item.name" = "sybil" }, { "item.hovered" = false, "item.name" = "trent" }, { "item.hovered" = false, "item.name" = "victor" }, { "item.hovered" = false, "item.name" = "walter" }, { "item.hovered" = false, "item.name" = "xavier" }, { "item.hovered" = false, "item.name" = "yves" }, { "item.hovered" = false, "item.name" = "zach" }, { "item.hovered" = false, "item.name" = "anna" }, { "item.hovered" = false, "item.name" = "ben" }, { "item.hovered" = false, "item.name" = "cara" }]
+"social.page" = "ignored"
+"social.scroll" = 1
+"social.title" = "Alice's Ignore List"
+
+[[preview]]
+name = "Ignored players, empty"
+[preview.values]
+"social.count" = 0
+"social.ignored" = []
+"social.page" = "ignored"
+"social.title" = "Alice's Ignore List"

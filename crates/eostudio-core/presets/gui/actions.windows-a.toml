@@ -67,6 +67,7 @@ description = "Closes the bank window."
 key = "bank.deposit"
 name = "Deposit gold"
 description = "Deposits one gold at once or opens the amount box when more is carried; no gold shows a message box."
+messages = ["bank.cannot-deposit"]
 
 [[action]]
 key = "bank.upgrade"
@@ -77,6 +78,7 @@ description = "Checks the locker upgrade level and gold, then asks to confirm th
 key = "bank.withdraw"
 name = "Withdraw gold"
 description = "Withdraws one gold at once or opens the amount box when more is banked; an empty bank shows a message box."
+messages = ["bank.cannot-withdraw"]
 
 [[action]]
 key = "barber.accept"
@@ -132,6 +134,7 @@ description = "Closes the chest window."
 key = "chest.take-item"
 name = "Take a chest item"
 description = "Right click asks the server to take the item when there is room and weight for it, otherwise warns."
+messages = ["container.too-heavy", "container.cannot-pick"]
 
 [[action]]
 key = "crafter.close"
@@ -142,11 +145,13 @@ description = "Closes the crafting window and its tooltip."
 key = "crafter.craft"
 name = "Craft item"
 description = "Asks to confirm crafting when the result fits the inventory, otherwise shows a warning."
+messages = ["inventory.no-space"]
 
 [[action]]
 key = "crafter.pick-result"
 name = "Pick the result slot"
 description = "Same as the craft button: asks to confirm the crafting."
+messages = ["inventory.no-space"]
 
 [[action]]
 key = "form.scroll-down"
@@ -182,16 +187,19 @@ description = "Drops a spell on a hotkey slot and shows its tooltip."
 key = "hotkeys.slot-click"
 name = "Click a hotkey slot"
 description = "A filled slot plays a pick-up sound and shows the right-click hint; an empty slot starts moving the bar."
+messages = ["hotkeys.drag-hint"]
 
 [[action]]
 key = "hotkeys.use-item"
 name = "Use a hotkey item"
 description = "Uses the item in the slot, or says it is not held."
+messages = ["hotkeys.item-missing", "spells.hotkey-empty", "inventory.no-need-hotkey", "inventory.transformation-aborted", "inventory.already-learned", "inventory.teleport-refused-hotkey", "inventory.class-required", "inventory.level-required", "inventory.stats-required", "inventory.cannot-remove", "inventory.hotswap-unsupported-weapon", "inventory.hotswap-unsupported-shield", "equipment.armor-wrong-gender", "equipment.slot-occupied", "spells.not-held", "spells.no-mana", "spells.selected-spell", "spells.selected-skill", "spells.group-required"]
 
 [[action]]
 key = "hotkeys.use-spell"
 name = "Use a hotkey spell"
 description = "Casts the spell in the slot, or says it was not learned."
+messages = ["hotkeys.spell-missing", "spells.not-held", "spells.no-mana", "spells.selected-spell", "spells.selected-skill", "spells.group-required"]
 
 [[action]]
 key = "input-box.cancel"
@@ -202,11 +210,13 @@ description = "Closes the input box without sending anything."
 key = "input-box.confirm-add-friend"
 name = "Add a friend"
 description = "Adds the typed name to the friend list when it has at least four characters."
+messages = ["social.friend-added"]
 
 [[action]]
 key = "input-box.confirm-add-ignore"
 name = "Add an ignored player"
 description = "Adds the typed name to the ignore list when it has at least four characters."
+messages = ["social.ignore-added"]
 
 [[action]]
 key = "input-box.confirm-choose-title"
@@ -407,6 +417,7 @@ description = "Shows the previous row of four items."
 key = "locker.take-item"
 name = "Take a locker item"
 description = "Right click asks the server to take the item when there is room and weight for it, otherwise warns."
+messages = ["container.too-heavy", "container.cannot-pick"]
 
 [[action]]
 key = "message.accept-party-invite"
@@ -422,6 +433,7 @@ description = "Accepts the waiting player's request to join your party."
 key = "message.accept-trade"
 name = "Accept the trade invitation"
 description = "Accepts the waiting player's trade request when weight is below the maximum."
+messages = ["trade.too-heavy"]
 
 [[action]]
 key = "message.accept-wedding-request"
@@ -437,6 +449,7 @@ description = "Sends the hairstyle purchase; a zero style plays the surprised em
 key = "message.buy-item"
 name = "Confirm buying"
 description = "Checks weight, inventory room and gold, then sends the buy request for the chosen amount."
+messages = ["inventory.no-space", "trade.too-heavy"]
 
 [[action]]
 key = "message.buy-locker-upgrade"
@@ -527,6 +540,7 @@ description = "Sends the skill reset request to the skill master."
 key = "message.trade-agree"
 name = "Agree to the deal"
 description = "Checks both offers, trade lock, delay and inventory fit, then marks the deal agreed and sends the agree."
+messages = ["trade.accepted", "inventory.no-space"]
 
 [[action]]
 key = "message.train-skill"
@@ -572,16 +586,19 @@ description = "Drops an inventory item onto an equipment slot when the class and
 key = "paperdoll.take-item"
 name = "Pick up an equipped item"
 description = "Left click on an own item starts dragging it, when the inventory has room and the item is not cursed."
+messages = ["paperdoll.open-inventory-first", "inventory.cannot-remove"]
 
 [[action]]
 key = "paperdoll.unequip-item"
 name = "Unequip an item"
 description = "Right click asks the server to take an equipped own item off, when the inventory has room and the item is not cursed."
+messages = ["inventory.cannot-remove"]
 
 [[action]]
 key = "player-menu.book"
 name = "View character book"
 description = "Asks the server for the player's character book and closes the menu."
+messages = ["player.book-opened"]
 
 [[action]]
 key = "player-menu.close"
@@ -592,26 +609,31 @@ description = "Closes the menu when a click lands outside it."
 key = "player-menu.friend"
 name = "Add or remove a friend"
 description = "Toggles the player in the friend list."
+messages = ["social.friend-toggle"]
 
 [[action]]
 key = "player-menu.ignore"
 name = "Add or remove an ignored player"
 description = "Toggles the player in the ignore list."
+messages = ["social.ignore-toggle"]
 
 [[action]]
 key = "player-menu.paperdoll"
 name = "View paperdoll"
 description = "Asks the server for the player's paperdoll and closes the menu."
+messages = ["player.paperdoll-opened"]
 
 [[action]]
 key = "player-menu.party-invite"
 name = "Invite to party"
 description = "Invites the player to your party, after a cooldown and membership check."
+messages = ["party.invited", "party.already-in-yours", "party.invite-cooldown"]
 
 [[action]]
 key = "player-menu.party-join"
 name = "Ask to join the party"
 description = "Asks the player to invite you to their party, after a cooldown and membership check."
+messages = ["party.join-requested", "party.already-in-yours", "party.join-cooldown"]
 
 [[action]]
 key = "player-menu.private-message"
@@ -622,6 +644,7 @@ description = "Fills the chat line with an exclamation mark and the player's cap
 key = "player-menu.trade"
 name = "Request a trade"
 description = "Checks the map, weight and cooldown, then asks the player to trade."
+messages = ["trade.requested", "trade.request-cooldown", "trade.too-heavy"]
 
 [[action]]
 key = "shop.back"
@@ -637,6 +660,7 @@ description = "Closes the shop window and hides its tooltip."
 key = "shop.pick"
 name = "Pick a shop row"
 description = "Buy or sell: check weight, room and gold, then ask to confirm or open the amount box. Craft: open the crafter window for that recipe."
+messages = ["inventory.no-space", "trade.too-heavy"]
 
 [[action]]
 key = "shop.scroll-down"
@@ -677,11 +701,13 @@ description = "Drops an inventory item onto the own offer: one at once or an amo
 key = "trade.agree"
 name = "Agree to the trade"
 description = "Checks both offers and fit, then asks to confirm the deal."
+messages = ["trade.both-need-items", "inventory.no-space"]
 
 [[action]]
 key = "trade.cancel"
 name = "Cancel the trade"
 description = "Closes the window and sends a trade close, or disagrees and sends a trade disagree when already agreed."
+messages = ["trade.aborted-click", "trade.canceled"]
 
 [[action]]
 key = "trade.own-down"

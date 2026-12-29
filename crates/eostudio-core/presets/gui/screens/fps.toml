@@ -1,0 +1,14 @@
+key = "fps"
+name = "Frame Rate Overlay"
+kind = "overlay"
+rect = [2, 2, 60, 12]
+layer = 235
+
+[[element]]
+id = "frame-rate"
+name = "Frame Rate Number"
+kind = "label"
+rect = [0, 0, 60, 12]
+when = [{ value = "main.show_frame_rate", is = true }]
+text = "{main.frame_rate}"
+style = "panels-fps"

@@ -1,0 +1,661 @@
+# Visible effects for the main game screen, panels and tips.
+
+[[effect]]
+action = "ui.toggle-minimap"
+effect = "open"
+screen = "minimap"
+
+[[effect]]
+action = "ui.toggle-minimap"
+when = [{ value = "minimap.page", is = "off" }]
+effect = "page"
+screen = "minimap"
+page = "small"
+
+[[effect]]
+action = "ui.toggle-minimap"
+when = [{ value = "minimap.page", is = "small" }]
+effect = "page"
+screen = "minimap"
+page = "full"
+
+[[effect]]
+action = "ui.toggle-minimap"
+when = [{ value = "minimap.page", is = "full" }]
+effect = "page"
+screen = "minimap"
+page = "off"
+
+[[effect]]
+action = "ui.open-inventory"
+effect = "open"
+screen = "panel-inventory"
+
+[[effect]]
+action = "ui.open-spells"
+effect = "open"
+screen = "panel-spells"
+
+[[effect]]
+action = "ui.open-skills"
+effect = "open"
+screen = "panel-skills"
+
+[[effect]]
+action = "ui.open-chat"
+effect = "open"
+screen = "panel-chat"
+
+[[effect]]
+action = "ui.open-status"
+effect = "open"
+screen = "panel-status"
+
+[[effect]]
+action = "ui.open-paperdoll"
+effect = "open"
+screen = "paperdoll"
+
+[[effect]]
+action = "ui.open-hotkeys"
+effect = "open"
+screen = "hotkeys"
+
+[[effect]]
+action = "ui.open-playerlist"
+effect = "open"
+screen = "panel-playerlist"
+
+[[effect]]
+action = "ui.open-group"
+effect = "open"
+screen = "panel-group"
+
+[[effect]]
+action = "ui.open-settings"
+effect = "open"
+screen = "panel-settings"
+
+[[effect]]
+action = "ui.open-paperdoll"
+effect = "close"
+screen = "hotkeys"
+
+[[effect]]
+action = "ui.open-hotkeys"
+effect = "close"
+screen = "paperdoll"
+
+[[effect]]
+action = "ui.open-friends"
+effect = "open"
+screen = "social"
+
+[[effect]]
+action = "ui.open-friends"
+effect = "page"
+screen = "social"
+page = "friends"
+
+[[effect]]
+action = "ui.open-ignore"
+effect = "open"
+screen = "social"
+
+[[effect]]
+action = "ui.open-ignore"
+effect = "page"
+screen = "social"
+page = "ignored"
+
+[[effect]]
+action = "ui.corner-exit"
+effect = "open"
+screen = "message-box"
+
+[[effect]]
+action = "ui.stats-button"
+effect = "open"
+screen = "stat"
+
+[[effect]]
+action = "ui.quest-button"
+effect = "open"
+screen = "quest"
+
+[[effect]]
+action = "ui.toggle-health-text"
+effect = "toggle"
+value = "hud.show_health_text"
+
+[[effect]]
+action = "ui.toggle-mana-text"
+effect = "toggle"
+value = "hud.show_mana_text"
+
+[[effect]]
+action = "ui.toggle-stamina-text"
+effect = "toggle"
+value = "hud.show_stamina_text"
+
+[[effect]]
+action = "ui.toggle-experience-text"
+effect = "toggle"
+value = "hud.show_experience_text"
+
+[[effect]]
+action = "ui.show-bar-texts"
+effect = "set"
+value = "hud.show_health_text"
+literal = true
+
+[[effect]]
+action = "ui.show-bar-texts"
+effect = "set"
+value = "hud.show_mana_text"
+literal = true
+
+[[effect]]
+action = "ui.show-bar-texts"
+effect = "set"
+value = "hud.show_stamina_text"
+literal = true
+
+[[effect]]
+action = "ui.show-bar-texts"
+effect = "set"
+value = "hud.show_experience_text"
+literal = true
+
+[[effect]]
+action = "chat.show-private-1"
+effect = "page"
+screen = "panel-chat"
+page = "private1"
+
+[[effect]]
+action = "chat.show-private-1"
+effect = "set"
+value = "chat.first_private_unread"
+literal = false
+
+[[effect]]
+action = "chat.show-private-2"
+effect = "page"
+screen = "panel-chat"
+page = "private2"
+
+[[effect]]
+action = "chat.show-private-2"
+effect = "set"
+value = "chat.second_private_unread"
+literal = false
+
+[[effect]]
+action = "chat.show-local"
+effect = "page"
+screen = "panel-chat"
+page = "local"
+
+[[effect]]
+action = "chat.show-local"
+effect = "set"
+value = "chat.local_unread"
+literal = false
+
+[[effect]]
+action = "chat.show-global"
+effect = "page"
+screen = "panel-chat"
+page = "global"
+
+[[effect]]
+action = "chat.show-global"
+effect = "set"
+value = "chat.global_unread"
+literal = false
+
+[[effect]]
+action = "chat.show-group"
+effect = "page"
+screen = "panel-chat"
+page = "group"
+
+[[effect]]
+action = "chat.show-group"
+effect = "set"
+value = "chat.group_unread"
+literal = false
+
+[[effect]]
+action = "chat.show-system"
+effect = "page"
+screen = "panel-chat"
+page = "system"
+
+[[effect]]
+action = "chat.show-system"
+effect = "set"
+value = "chat.system_unread"
+literal = false
+
+[[effect]]
+action = "chat.close-private-1"
+when = [{ value = "chat.second_private_name", not = "" }]
+effect = "set"
+value = "panel-chat.page"
+literal = "private2"
+
+[[effect]]
+action = "chat.close-private-1"
+when = [{ value = "chat.second_private_name", is = "" }]
+effect = "set"
+value = "panel-chat.page"
+literal = "local"
+
+[[effect]]
+action = "chat.close-private-1"
+effect = "set"
+value = "chat.first_private_name"
+literal = ""
+
+[[effect]]
+action = "chat.close-private-1"
+effect = "set"
+value = "chat.first_private_unread"
+literal = false
+
+[[effect]]
+action = "chat.close-private-2"
+when = [{ value = "chat.first_private_name", not = "" }]
+effect = "set"
+value = "panel-chat.page"
+literal = "private1"
+
+[[effect]]
+action = "chat.close-private-2"
+when = [{ value = "chat.first_private_name", is = "" }]
+effect = "set"
+value = "panel-chat.page"
+literal = "local"
+
+[[effect]]
+action = "chat.close-private-2"
+effect = "set"
+value = "chat.second_private_name"
+literal = ""
+
+[[effect]]
+action = "chat.close-private-2"
+effect = "set"
+value = "chat.second_private_unread"
+literal = false
+
+[[effect]]
+action = "chat.toggle-auto-scroll"
+effect = "toggle"
+value = "chat.auto_scroll"
+
+[[effect]]
+action = "chat.scroll-down"
+effect = "step"
+value = "panel-chat.scroll"
+by = 1
+min = 0
+
+[[effect]]
+action = "chat.scroll-up"
+effect = "step"
+value = "panel-chat.scroll"
+by = -1
+min = 0
+
+[[effect]]
+action = "chat.reset"
+effect = "page"
+screen = "panel-chat"
+page = "local"
+
+[[effect]]
+action = "chat.reset"
+effect = "set"
+value = "chat.auto_scroll"
+literal = true
+
+[[effect]]
+action = "chat.reset"
+effect = "set"
+value = "chat.first_private_name"
+literal = ""
+
+[[effect]]
+action = "chat.reset"
+effect = "set"
+value = "chat.second_private_name"
+literal = ""
+
+[[effect]]
+action = "spells.grid-click"
+effect = "select"
+list = "grid"
+
+[[effect]]
+action = "spells.scroll-down"
+effect = "step"
+value = "panel-spells.scroll"
+by = 1
+min = 0
+
+[[effect]]
+action = "spells.scroll-up"
+effect = "step"
+value = "panel-spells.scroll"
+by = -1
+min = 0
+
+[[effect]]
+action = "skills.grid-click"
+effect = "select"
+list = "grid"
+
+[[effect]]
+action = "skills.scroll-down"
+effect = "step"
+value = "panel-skills.scroll"
+by = 1
+min = 0
+
+[[effect]]
+action = "skills.scroll-up"
+effect = "step"
+value = "panel-skills.scroll"
+by = -1
+min = 0
+
+[[effect]]
+action = "settings.toggle-sound"
+when = [{ value = "settings.sound_text", is = "enabled" }]
+effect = "set"
+value = "settings.sound_text"
+literal = "disabled"
+
+[[effect]]
+action = "settings.toggle-sound"
+when = [{ value = "settings.sound_text", is = "disabled" }]
+effect = "set"
+value = "settings.sound_text"
+literal = "enabled"
+
+[[effect]]
+action = "settings.toggle-music"
+when = [{ value = "settings.music_text", is = "enabled" }]
+effect = "set"
+value = "settings.music_text"
+literal = "disabled"
+
+[[effect]]
+action = "settings.toggle-music"
+when = [{ value = "settings.music_text", is = "disabled" }]
+effect = "set"
+value = "settings.music_text"
+literal = "enabled"
+
+[[effect]]
+action = "settings.toggle-private-messages"
+when = [{ value = "settings.private_text", is = "enabled" }]
+effect = "set"
+value = "settings.private_text"
+literal = "disabled"
+
+[[effect]]
+action = "settings.toggle-private-messages"
+when = [{ value = "settings.private_text", is = "disabled" }]
+effect = "set"
+value = "settings.private_text"
+literal = "enabled"
+
+[[effect]]
+action = "settings.toggle-balloons"
+when = [{ value = "settings.balloons_text", is = "enabled" }]
+effect = "set"
+value = "settings.balloons_text"
+literal = "disabled"
+
+[[effect]]
+action = "settings.toggle-balloons"
+when = [{ value = "settings.balloons_text", is = "disabled" }]
+effect = "set"
+value = "settings.balloons_text"
+literal = "enabled"
+
+[[effect]]
+action = "settings.toggle-shadows"
+when = [{ value = "settings.shadows_text", is = "enabled" }]
+effect = "set"
+value = "settings.shadows_text"
+literal = "disabled"
+
+[[effect]]
+action = "settings.toggle-shadows"
+when = [{ value = "settings.shadows_text", is = "disabled" }]
+effect = "set"
+value = "settings.shadows_text"
+literal = "enabled"
+
+[[effect]]
+action = "settings.toggle-log"
+when = [{ value = "settings.log_text", is = "enabled" }]
+effect = "set"
+value = "settings.log_text"
+literal = "disabled"
+
+[[effect]]
+action = "settings.toggle-log"
+when = [{ value = "settings.log_text", is = "disabled" }]
+effect = "set"
+value = "settings.log_text"
+literal = "enabled"
+
+[[effect]]
+action = "settings.toggle-requests"
+when = [{ value = "settings.requests_text", is = "enabled" }]
+effect = "set"
+value = "settings.requests_text"
+literal = "disabled"
+
+[[effect]]
+action = "settings.toggle-requests"
+when = [{ value = "settings.requests_text", is = "disabled" }]
+effect = "set"
+value = "settings.requests_text"
+literal = "enabled"
+
+[[effect]]
+action = "settings.next-keyboard"
+when = [{ value = "settings.keyboard_text", is = "english" }]
+effect = "set"
+value = "settings.keyboard_text"
+literal = "dutch"
+
+[[effect]]
+action = "settings.next-keyboard"
+when = [{ value = "settings.keyboard_text", is = "dutch" }]
+effect = "set"
+value = "settings.keyboard_text"
+literal = "swedish"
+
+[[effect]]
+action = "settings.next-keyboard"
+when = [{ value = "settings.keyboard_text", is = "swedish" }]
+effect = "set"
+value = "settings.keyboard_text"
+literal = "french"
+
+[[effect]]
+action = "settings.next-keyboard"
+when = [{ value = "settings.keyboard_text", is = "french" }]
+effect = "set"
+value = "settings.keyboard_text"
+literal = "english"
+
+[[effect]]
+action = "settings.next-language"
+when = [{ value = "settings.language_text", is = "english" }]
+effect = "set"
+value = "settings.language_text"
+literal = "dutch"
+
+[[effect]]
+action = "settings.next-language"
+when = [{ value = "settings.language_text", is = "dutch" }]
+effect = "set"
+value = "settings.language_text"
+literal = "swedish"
+
+[[effect]]
+action = "settings.next-language"
+when = [{ value = "settings.language_text", is = "swedish" }]
+effect = "set"
+value = "settings.language_text"
+literal = "french"
+
+[[effect]]
+action = "settings.next-language"
+when = [{ value = "settings.language_text", is = "french" }]
+effect = "set"
+value = "settings.language_text"
+literal = "english"
+
+[[effect]]
+action = "settings.cycle-filter"
+when = [{ value = "settings.filter_text", is = "disabled" }]
+effect = "set"
+value = "settings.filter_text"
+literal = "normal"
+
+[[effect]]
+action = "settings.cycle-filter"
+when = [{ value = "settings.filter_text", is = "normal" }]
+effect = "set"
+value = "settings.filter_text"
+literal = "exclusive"
+
+[[effect]]
+action = "settings.cycle-filter"
+when = [{ value = "settings.filter_text", is = "exclusive" }]
+effect = "set"
+value = "settings.filter_text"
+literal = "disabled"
+
+[[effect]]
+action = "settings.open-help"
+effect = "open"
+screen = "panel-help"
+
+[[effect]]
+action = "playerlist.cycle-filter"
+when = [{ value = "playerlist.filter", is = "all" }]
+effect = "set"
+value = "playerlist.filter"
+literal = "friends"
+
+[[effect]]
+action = "playerlist.cycle-filter"
+when = [{ value = "playerlist.filter", is = "friends" }]
+effect = "set"
+value = "playerlist.filter"
+literal = "marked"
+
+[[effect]]
+action = "playerlist.cycle-filter"
+when = [{ value = "playerlist.filter", is = "marked" }]
+effect = "set"
+value = "playerlist.filter"
+literal = "guild"
+
+[[effect]]
+action = "playerlist.cycle-filter"
+when = [{ value = "playerlist.filter", is = "guild" }]
+effect = "set"
+value = "playerlist.filter"
+literal = "all"
+
+[[effect]]
+action = "playerlist.scroll-down"
+effect = "step"
+value = "panel-playerlist.scroll"
+by = 1
+min = 0
+
+[[effect]]
+action = "playerlist.scroll-up"
+effect = "step"
+value = "panel-playerlist.scroll"
+by = -1
+min = 0
+
+[[effect]]
+action = "group.scroll-down"
+effect = "step"
+value = "panel-group.scroll"
+by = 1
+min = 0
+
+[[effect]]
+action = "group.scroll-up"
+effect = "step"
+value = "panel-group.scroll"
+by = -1
+min = 0
+
+[[effect]]
+action = "help.scroll-down"
+effect = "step"
+value = "panel-help.scroll"
+by = 1
+min = 0
+
+[[effect]]
+action = "help.scroll-up"
+effect = "step"
+value = "panel-help.scroll"
+by = -1
+min = 0
+
+[[effect]]
+action = "news.scroll-down"
+effect = "step"
+value = "panel-news.scroll"
+by = 1
+min = 0
+
+[[effect]]
+action = "news.scroll-up"
+effect = "step"
+value = "panel-news.scroll"
+by = -1
+min = 0
+
+[[effect]]
+action = "news.show"
+effect = "open"
+screen = "panel-news"
+
+[[effect]]
+action = "help.open"
+effect = "open"
+screen = "panel-help"
+
+[[effect]]
+action = "item-tooltip.scroll-down"
+effect = "step"
+value = "inventory-tooltip.scroll"
+by = 1
+min = 0
+
+[[effect]]
+action = "item-tooltip.scroll-up"
+effect = "step"
+value = "inventory-tooltip.scroll"
+by = -1
+min = 0

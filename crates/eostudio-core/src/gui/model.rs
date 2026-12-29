@@ -5,18 +5,14 @@ use std::collections::BTreeMap;
 /// A rectangle `[x, y, width, height]`.
 pub type Rect = [i32; 4];
 
-/// The 12 specials allowed by the format (docs/gui/format.md).
+/// The specials allowed by the format (docs/gui/format.md).
 pub const ALLOWED_SPECIALS: &[&str] = &[
     "credits-scroll",
     "hair-styles",
     "map-view",
     "minimap",
-    "chat-text",
     "speech-balloon",
-    "name-label",
     "damage-number",
-    "health-bar",
-    "drag-picture",
     "captcha-picture",
     "document-picture",
 ];
@@ -63,7 +59,7 @@ impl GuiValue {
     }
 }
 
-/// A theme colour and text style store.
+/// A theme color and text style store.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GuiTheme {
     pub colors: BTreeMap<String, String>,
@@ -79,7 +75,7 @@ pub struct TextStyle {
     pub underline: bool,
 }
 
-/// How a sprite treats its source colour key.
+/// How a sprite treats its source color key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Transparent {
     #[default]
@@ -106,6 +102,8 @@ pub struct SpriteDef {
     pub transparent: Transparent,
     pub states: BTreeMap<String, Rect>,
     pub frames: Option<SpriteFrames>,
+    /// Top, middle and bottom slice heights for a vertically resizeable sprite.
+    pub slices: Option<[i32; 3]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -323,6 +321,29 @@ pub struct TooltipRef {
     pub screen: String,
     pub at: Option<[i32; 2]>,
     pub flip: Option<[i32; 2]>,
+}
+
+/// A placement that follows the pointer, a hovered part/entry or a map object.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Follow {
+    pub what: String,
+    pub offset: Option<[i32; 2]>,
+    pub inside: Option<Rect>,
+    pub flip: Option<[i32; 2]>,
+}
+
+/// An inventory list entry that covers several cells.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListSpan {
+    pub columns: String,
+    pub rows: String,
+}
+
+/// A percent band of a bar's fill color.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BarColor {
+    pub below: i32,
+    pub color: String,
 }
 
 /// One entry of `drop = [{ item = "action" }]`.
@@ -651,11 +672,15 @@ pub type Places = BTreeMap<u32, Vec<[i32; 2]>>;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CaseFields {
     pub name: Option<String>,
+    pub hidden: Option<bool>,
     pub rect: Option<Rect>,
     pub hit: Option<Option<Rect>>,
     pub hover_hit: Option<Option<Rect>>,
     pub hit_shape: Option<Option<Vec<[i32; 2]>>>,
     pub parent: Option<Option<String>>,
+    pub accept: Option<Vec<String>>,
+    pub clip: Option<Option<Rect>>,
+    pub follow: Option<Follow>,
     pub action: Option<Option<String>>,
     pub right_action: Option<Option<String>>,
     pub double_action: Option<Option<String>>,
@@ -666,14 +691,20 @@ pub struct CaseFields {
     pub drop: Option<Vec<DropRule>>,
     pub shift: Option<Vec<ShiftRule>>,
     pub sprite: Option<String>,
+    pub sprite_value: Option<String>,
     pub state: Option<StateRef>,
     pub frame: Option<NumericRef>,
     pub alpha: Option<u8>,
+    pub alpha_value: Option<String>,
     pub tile: Option<bool>,
     pub color: Option<String>,
+    pub color_value: Option<String>,
     pub caption: Option<String>,
     pub text: Option<String>,
     pub style: Option<String>,
+    pub style_value: Option<String>,
+    pub width: Option<NumericRef>,
+    pub height: Option<NumericRef>,
     pub underline: Option<bool>,
     pub size: Option<i32>,
     pub align: Option<Align>,
@@ -686,6 +717,7 @@ pub struct CaseFields {
     pub letter_case: Option<TextCase>,
     pub password: Option<bool>,
     pub multiline: Option<bool>,
+    pub editable: Option<bool>,
     pub lines: Option<i32>,
     pub border: Option<bool>,
     pub background: Option<bool>,
@@ -698,15 +730,22 @@ pub struct CaseFields {
     pub columns: Option<i32>,
     pub cell: Option<[i32; 2]>,
     pub flow: Option<ListFlow>,
+    pub span: Option<ListSpan>,
+    pub cell_height: Option<NumericRef>,
+    pub grow: Option<bool>,
     pub places: Option<Places>,
     pub target: Option<String>,
+    pub position: Option<NumericRef>,
     pub up: Option<ScrollPart>,
     pub down: Option<ScrollPart>,
     pub thumb: Option<ScrollPart>,
     pub travel: Option<i32>,
     pub step: Option<i32>,
     pub repeat: Option<i32>,
+    pub offset: Option<String>,
     pub knob: Option<SliderKnob>,
+    pub bar_background: Option<String>,
+    pub bar_colors: Option<Vec<BarColor>>,
     pub segments: Option<i32>,
     pub length: Option<i32>,
     pub direction: Option<NumericRef>,
@@ -728,6 +767,7 @@ pub struct Element {
     pub name: String,
     pub kind: ElementKind,
     pub parent: Option<String>,
+    pub hidden: bool,
     pub rect: Rect,
     pub hit: Option<Rect>,
     pub hover_hit: Option<Rect>,
@@ -742,16 +782,25 @@ pub struct Element {
     pub sound: Option<String>,
     pub drag: Option<DragKind>,
     pub drop: Vec<DropRule>,
+    pub accept: Vec<String>,
     pub anchor: Option<Vec<String>>,
+    pub clip: Option<Rect>,
+    pub follow: Option<Follow>,
     pub sprite: Option<String>,
+    pub sprite_value: Option<String>,
     pub state: Option<StateRef>,
     pub frame: Option<NumericRef>,
     pub alpha: Option<u8>,
+    pub alpha_value: Option<String>,
     pub tile: bool,
     pub color: Option<String>,
+    pub color_value: Option<String>,
     pub caption: Option<String>,
     pub text: Option<String>,
     pub style: Option<String>,
+    pub style_value: Option<String>,
+    pub width: Option<NumericRef>,
+    pub height: Option<NumericRef>,
     pub underline: Option<bool>,
     pub size: Option<i32>,
     pub align: Option<Align>,
@@ -764,6 +813,7 @@ pub struct Element {
     pub letter_case: Option<TextCase>,
     pub password: bool,
     pub multiline: bool,
+    pub editable: Option<bool>,
     pub lines: Option<i32>,
     pub border: bool,
     pub background: bool,
@@ -776,15 +826,22 @@ pub struct Element {
     pub columns: Option<i32>,
     pub cell: Option<[i32; 2]>,
     pub flow: Option<ListFlow>,
+    pub span: Option<ListSpan>,
+    pub cell_height: Option<NumericRef>,
+    pub grow: bool,
     pub places: Option<Places>,
     pub target: Option<String>,
+    pub position: Option<NumericRef>,
     pub up: Option<ScrollPart>,
     pub down: Option<ScrollPart>,
     pub thumb: Option<ScrollPart>,
     pub travel: Option<i32>,
     pub step: Option<i32>,
     pub repeat: Option<i32>,
+    pub offset: Option<String>,
     pub knob: Option<SliderKnob>,
+    pub bar_background: Option<String>,
+    pub bar_colors: Vec<BarColor>,
     pub segments: Option<i32>,
     pub length: Option<i32>,
     pub direction: Option<NumericRef>,
@@ -799,11 +856,15 @@ impl Element {
     pub fn base_case_fields(&self) -> CaseFields {
         CaseFields {
             name: Some(self.name.clone()),
+            hidden: Some(self.hidden),
             rect: Some(self.rect),
             hit: Some(self.hit),
             hover_hit: Some(self.hover_hit),
             hit_shape: Some(self.hit_shape.clone()),
             parent: Some(self.parent.clone()),
+            accept: Some(self.accept.clone()),
+            clip: Some(self.clip),
+            follow: self.follow.clone(),
             action: Some(self.action.clone()),
             right_action: Some(self.right_action.clone()),
             double_action: Some(self.double_action.clone()),
@@ -814,14 +875,20 @@ impl Element {
             drop: Some(self.drop.clone()),
             shift: Some(self.shift.clone()),
             sprite: self.sprite.clone(),
+            sprite_value: self.sprite_value.clone(),
             state: self.state.clone(),
             frame: self.frame.clone(),
             alpha: self.alpha,
+            alpha_value: self.alpha_value.clone(),
             tile: Some(self.tile),
             color: self.color.clone(),
+            color_value: self.color_value.clone(),
             caption: self.caption.clone(),
             text: self.text.clone(),
             style: self.style.clone(),
+            style_value: self.style_value.clone(),
+            width: self.width.clone(),
+            height: self.height.clone(),
             underline: self.underline,
             size: self.size,
             align: self.align,
@@ -834,6 +901,7 @@ impl Element {
             letter_case: self.letter_case,
             password: Some(self.password),
             multiline: Some(self.multiline),
+            editable: self.editable,
             lines: self.lines,
             border: Some(self.border),
             background: Some(self.background),
@@ -846,15 +914,22 @@ impl Element {
             columns: self.columns,
             cell: self.cell,
             flow: self.flow,
+            span: self.span.clone(),
+            cell_height: self.cell_height.clone(),
+            grow: Some(self.grow),
             places: self.places.clone(),
             target: self.target.clone(),
+            position: self.position.clone(),
             up: self.up.clone(),
             down: self.down.clone(),
             thumb: self.thumb.clone(),
             travel: self.travel,
             step: self.step,
             repeat: self.repeat,
+            offset: self.offset.clone(),
             knob: self.knob.clone(),
+            bar_background: self.bar_background.clone(),
+            bar_colors: Some(self.bar_colors.clone()),
             segments: self.segments,
             length: self.length,
             direction: self.direction.clone(),
@@ -869,20 +944,32 @@ impl Element {
         if let Some(value) = &patch.name {
             self.name = value.clone();
         }
+        if let Some(value) = patch.hidden {
+            self.hidden = value;
+        }
         if let Some(value) = patch.rect {
             self.rect = value;
         }
         if let Some(value) = &patch.hit {
-            self.hit = value.clone();
+            self.hit = *value;
         }
         if let Some(value) = &patch.hover_hit {
-            self.hover_hit = value.clone();
+            self.hover_hit = *value;
         }
         if let Some(value) = &patch.hit_shape {
             self.hit_shape = value.clone();
         }
         if let Some(value) = &patch.parent {
             self.parent = value.clone();
+        }
+        if let Some(value) = &patch.accept {
+            self.accept = value.clone();
+        }
+        if let Some(value) = patch.clip {
+            self.clip = value;
+        }
+        if let Some(value) = &patch.follow {
+            self.follow = Some(value.clone());
         }
         if let Some(value) = &patch.action {
             self.action = value.clone();
@@ -913,6 +1000,11 @@ impl Element {
         }
         if let Some(value) = &patch.sprite {
             self.sprite = Some(value.clone());
+            self.sprite_value = None;
+        }
+        if let Some(value) = &patch.sprite_value {
+            self.sprite_value = Some(value.clone());
+            self.sprite = None;
         }
         if let Some(value) = &patch.state {
             self.state = Some(value.clone());
@@ -922,12 +1014,28 @@ impl Element {
         }
         if let Some(value) = patch.alpha {
             self.alpha = Some(value);
+            self.alpha_value = None;
+        }
+        if let Some(value) = &patch.alpha_value {
+            self.alpha_value = Some(value.clone());
+            self.alpha = None;
+        }
+        if let Some(value) = &patch.width {
+            self.width = Some(value.clone());
+        }
+        if let Some(value) = &patch.height {
+            self.height = Some(value.clone());
         }
         if let Some(value) = patch.tile {
             self.tile = value;
         }
         if let Some(value) = &patch.color {
             self.color = Some(value.clone());
+            self.color_value = None;
+        }
+        if let Some(value) = &patch.color_value {
+            self.color_value = Some(value.clone());
+            self.color = None;
         }
         if let Some(value) = &patch.caption {
             self.caption = Some(value.clone());
@@ -937,6 +1045,11 @@ impl Element {
         }
         if let Some(value) = &patch.style {
             self.style = Some(value.clone());
+            self.style_value = None;
+        }
+        if let Some(value) = &patch.style_value {
+            self.style_value = Some(value.clone());
+            self.style = None;
         }
         if let Some(value) = patch.underline {
             self.underline = Some(value);
@@ -974,6 +1087,9 @@ impl Element {
         if let Some(value) = patch.multiline {
             self.multiline = value;
         }
+        if let Some(value) = patch.editable {
+            self.editable = Some(value);
+        }
         if let Some(value) = patch.lines {
             self.lines = Some(value);
         }
@@ -1010,11 +1126,26 @@ impl Element {
         if let Some(value) = patch.flow {
             self.flow = Some(value);
         }
+        if let Some(value) = &patch.span {
+            self.span = Some(value.clone());
+        }
+        if let Some(value) = &patch.cell_height {
+            self.cell_height = Some(value.clone());
+        }
+        if let Some(value) = patch.grow {
+            self.grow = value;
+        }
         if let Some(value) = &patch.places {
             self.places = Some(value.clone());
         }
         if let Some(value) = &patch.target {
             self.target = Some(value.clone());
+        }
+        if let Some(value) = &patch.offset {
+            self.offset = Some(value.clone());
+        }
+        if let Some(value) = &patch.position {
+            self.position = Some(value.clone());
         }
         if let Some(value) = &patch.up {
             self.up = Some(value.clone());
@@ -1036,6 +1167,12 @@ impl Element {
         }
         if let Some(value) = &patch.knob {
             self.knob = Some(value.clone());
+        }
+        if let Some(value) = &patch.bar_background {
+            self.bar_background = Some(value.clone());
+        }
+        if let Some(value) = &patch.bar_colors {
+            self.bar_colors = value.clone();
         }
         if let Some(value) = patch.segments {
             self.segments = Some(value);
@@ -1069,6 +1206,8 @@ pub struct ScreenLayout {
 pub struct Preview {
     pub name: String,
     pub hover: Option<String>,
+    /// All hovered element ids/parts for a preview that lights several at once.
+    pub hovers: Vec<String>,
     pub pressed: Option<String>,
     pub focused: Option<String>,
     pub open: Vec<String>,
@@ -1086,6 +1225,7 @@ pub struct Screen {
     pub closes: Vec<String>,
     pub pages: Vec<String>,
     pub when: Vec<Condition>,
+    pub follow: Option<Follow>,
     pub layouts: Vec<ScreenLayout>,
     pub elements: Vec<Element>,
     pub previews: Vec<Preview>,

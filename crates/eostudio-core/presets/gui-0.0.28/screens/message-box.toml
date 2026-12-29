@@ -1,0 +1,208 @@
+key = "message-box"
+name = "Message"
+kind = "box"
+rect = [190, 100, 290, 125]
+draggable = [10, 8, 340, 184]
+layer = 350
+
+[[element]]
+id = "background"
+name = "Message box"
+kind = "image"
+rect = [0, 0, 290, 125]
+hit = [0, 0, 291, 126]
+drag = "window"
+sprite = "message-box.background"
+
+[[element]]
+id = "title"
+name = "Message title"
+kind = "label"
+rect = [20, 12, 250, 18]
+text = "{game.message_title}"
+style = "popup-caption"
+
+[[element]]
+id = "line-1"
+name = "Message first line"
+kind = "label"
+rect = [20, 40, 250, 16]
+text = "{game.message_line1}"
+style = "popup"
+wrap = 250
+max_lines = 2
+
+[[element]]
+id = "line-2"
+name = "Message second line"
+kind = "label"
+rect = [20, 56, 250, 16]
+text = "{game.message_line2}"
+style = "popup"
+wrap = 250
+max_lines = 2
+
+[[element]]
+id = "right"
+name = "OK"
+kind = "button"
+rect = [183, 83, 90, 28]
+hit = [184, 83, 89, 27]
+sound = "dialog-button-click"
+
+[[element.case]]
+when = [{ value = "game.message_buttons", not = 2 }, { value = "game.message_buttons", not = 3 }, { value = "game.message_kind", is = 1 }]
+name = "OK"
+action = "message.connection-lost"
+sprite = "game.button-4"
+
+[[element.case]]
+when = [{ value = "game.message_buttons", not = 2 }, { value = "game.message_buttons", not = 3 }, { value = "game.message_kind", not = 1 }]
+name = "OK"
+action = "message.close"
+sprite = "game.button-4"
+
+[[element.case]]
+when = [{ any = [{ value = "game.message_buttons", is = 2 }, { value = "game.message_buttons", is = 3 }] }]
+name = "Cancel"
+action = "message.close"
+sprite = "game.button-1"
+
+[[element]]
+id = "left"
+name = "OK"
+kind = "button"
+rect = [90, 83, 90, 28]
+hit = [90, 83, 89, 27]
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", not = 1 }]
+sprite = "game.button-4"
+
+[[element.case]]
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 0 }]
+name = "OK"
+
+[[element.case]]
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 2 }]
+name = "Logout"
+action = "message.logout"
+sound = "dialog-button-click"
+
+[[element.case]]
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 3 }]
+name = "Accept the party join request"
+action = "message.accept-party-join"
+
+[[element.case]]
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 4 }]
+name = "Accept the party invitation"
+action = "message.accept-party-invite"
+
+[[element.case]]
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 5 }]
+name = "Enable sound"
+action = "message.enable-sound"
+sound = "dialog-button-click"
+
+[[element.case]]
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 6 }]
+name = "Enable music"
+action = "message.enable-music"
+sound = "dialog-button-click"
+
+[[element.case]]
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 7 }]
+name = "Accept the trade invitation"
+action = "message.accept-trade"
+
+[[element.case]]
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 8 }]
+name = "Agree to the deal"
+action = "message.trade-agree"
+
+[[element.case]]
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 9 }]
+name = "Confirm buying"
+action = "message.buy-item"
+
+[[element.case]]
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 10 }]
+name = "Confirm selling"
+action = "message.sell-item"
+
+[[element.case]]
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 11 }]
+name = "Confirm buying the hairstyle"
+action = "message.buy-hairstyle"
+
+[[element.case]]
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 12 }]
+name = "Leave the guild"
+action = "message.leave-guild"
+sound = "delete"
+
+[[element.case]]
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 13 }]
+name = "Confirm creating the guild"
+action = "message.create-guild"
+
+[[element.case]]
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 14 }]
+name = "Disband the guild"
+action = "message.disband-guild"
+sound = "delete"
+
+[[element.case]]
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 15 }]
+name = "Use the item"
+action = "message.use-item"
+
+[[element.case]]
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 16 }]
+name = "Request the song"
+action = "message.jukebox-request"
+
+[[element.case]]
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 17 }]
+name = "Confirm training the stat"
+action = "message.train-stat"
+
+[[element.case]]
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 18 }]
+name = "Confirm training the spell"
+action = "message.train-spell"
+
+[[element.case]]
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 19 }]
+name = "Confirm training the skill"
+action = "message.train-skill"
+
+[[element.case]]
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 20 }]
+name = "Accept the wedding request"
+action = "message.accept-wedding-request"
+
+[[element.case]]
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 21 }]
+name = "Confirm the wedding vow"
+action = "message.confirm-wedding-vow"
+
+[[element.case]]
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 22 }]
+name = "Confirm learning the skill"
+action = "message.learn-skill"
+
+[[element.case]]
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 23 }]
+name = "Confirm the skill reset"
+action = "message.skill-reset"
+
+[[element.case]]
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 24 }]
+name = "Confirm sleeping at the inn"
+action = "message.inn-sleep"
+
+[[element.case]]
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 25 }]
+name = "Confirm the locker upgrade"
+action = "message.buy-locker-upgrade"
+

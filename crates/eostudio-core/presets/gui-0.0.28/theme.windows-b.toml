@@ -1,0 +1,17 @@
+# Text styles for the 0.0.28 windows-b data that are not shared.
+# The 0.0.28 client draws game-window text with MS Sans Serif size 7 (the shared
+# dialog styles are size 8 for 0.3.29K); every label in these screens sets size = 7.
+# Message-board edits use 0xC8C8C8 text: single-line size 8 and multi-line size 7
+# (eo-verity/client/game/Gfx_edits.cpp:43-54, 0.0.28 source).
+
+[styles.dialog-edit]
+name = "Message board subject edit text"
+face = "MS Sans Serif"
+size = 8
+color = "#c8c8c8"
+
+[styles.dialog-edit-small]
+name = "Message board body edit text"
+face = "MS Sans Serif"
+size = 7
+color = "#c8c8c8"

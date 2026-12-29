@@ -1,0 +1,329 @@
+# Client sound effects: every SfxSound_* constant of the 0.0.28 client
+# (eo-verity client/game/Stringunit.h:504-583). `number` is the client's
+# sound file number passed to SfxController::PlaySfx (Sfxprotection.cpp:44-47).
+# Keys match the sound names already used by the screen data.
+[[sound]]
+key = "intro"
+name = "Intro"
+number = 1
+[[sound]]
+key = "click"
+name = "Button Click"
+number = 2
+[[sound]]
+key = "dialog-button-click"
+name = "Dialog Button Click"
+number = 3
+[[sound]]
+key = "select"
+name = "Select"
+number = 4
+[[sound]]
+key = "notice"
+name = "Notice"
+number = 5
+[[sound]]
+key = "delete"
+name = "Delete"
+number = 6
+[[sound]]
+key = "disconnect"
+name = "Disconnect"
+number = 7
+[[sound]]
+key = "screen-capture"
+name = "Screen Capture"
+number = 8
+[[sound]]
+key = "talk-tell"
+name = "Talk Tell"
+number = 9
+[[sound]]
+key = "punch-attack"
+name = "Punch Attack"
+number = 10
+[[sound]]
+key = "npc-alt-attack"
+name = "Npc Alt Attack"
+number = 11
+[[sound]]
+key = "apply-appearance-change"
+name = "Apply Appearance Change"
+number = 12
+[[sound]]
+key = "hud-bar-click"
+name = "Hud Bar Click"
+number = 13
+[[sound]]
+key = "announce-received"
+name = "Announce Received"
+number = 14
+[[sound]]
+key = "melee-attack"
+name = "Melee Attack"
+number = 15
+[[sound]]
+key = "leave"
+name = "Leave"
+number = 16
+[[sound]]
+key = "accept"
+name = "Accept"
+number = 17
+[[sound]]
+key = "group-message"
+name = "Group Message"
+number = 18
+[[sound]]
+key = "send"
+name = "Send"
+number = 19
+[[sound]]
+key = "item-pickup"
+name = "Item Pickup"
+number = 20
+[[sound]]
+key = "item-place"
+name = "Item Place"
+number = 21
+[[sound]]
+key = "effect-use"
+name = "Effect Use"
+number = 22
+[[sound]]
+key = "door-close"
+name = "Door Close"
+number = 23
+[[sound]]
+key = "door-open"
+name = "Door Open"
+number = 24
+[[sound]]
+key = "locked"
+name = "Locked"
+number = 25
+[[sound]]
+key = "buy-sell"
+name = "Buy Sell"
+number = 26
+[[sound]]
+key = "shop-create"
+name = "Shop Create"
+number = 27
+[[sound]]
+key = "freeze"
+name = "Freeze"
+number = 28
+[[sound]]
+key = "channel-message"
+name = "Channel Message"
+number = 29
+[[sound]]
+key = "heavy-weapon-attack"
+name = "Heavy Weapon Attack"
+number = 30
+[[sound]]
+key = "flames"
+name = "Flames"
+number = 31
+[[sound]]
+key = "warp"
+name = "Warp"
+number = 32
+[[sound]]
+key = "ghost-walk"
+name = "Ghost Walk"
+number = 33
+[[sound]]
+key = "pentagram"
+name = "Pentagram"
+number = 34
+[[sound]]
+key = "confetti"
+name = "Confetti"
+number = 35
+[[sound]]
+key = "sparkles"
+name = "Sparkles"
+number = 36
+[[sound]]
+key = "learn"
+name = "Learn"
+number = 37
+[[sound]]
+key = "bow-attack"
+name = "Bow Attack"
+number = 38
+[[sound]]
+key = "level-up"
+name = "Level Up"
+number = 39
+[[sound]]
+key = "death"
+name = "Death"
+number = 40
+[[sound]]
+key = "jump"
+name = "Jump"
+number = 41
+[[sound]]
+key = "water-splash"
+name = "Water Splash"
+number = 42
+[[sound]]
+key = "heal"
+name = "Heal"
+number = 43
+[[sound]]
+key = "harp"
+name = "Harp"
+number = 44
+[[sound]]
+key = "item-armor"
+name = "Item Armor"
+number = 45
+[[sound]]
+key = "item-coins"
+name = "Item Coins"
+number = 46
+[[sound]]
+key = "guitar"
+name = "Guitar"
+number = 47
+[[sound]]
+key = "item-hair-dye"
+name = "Item Hair Dye"
+number = 48
+[[sound]]
+key = "item-belt"
+name = "Item Belt"
+number = 49
+[[sound]]
+key = "thunder"
+name = "Thunder"
+number = 50
+[[sound]]
+key = "countdown"
+name = "Countdown"
+number = 51
+[[sound]]
+key = "eliminated-by"
+name = "Eliminated By"
+number = 52
+[[sound]]
+key = "gun-attack"
+name = "Gun Attack"
+number = 53
+[[sound]]
+key = "ultima-blast"
+name = "Ultima Blast"
+number = 54
+[[sound]]
+key = "magic-shield"
+name = "Magic Shield"
+number = 55
+[[sound]]
+key = "ring-of-fire"
+name = "Ring of Fire"
+number = 56
+[[sound]]
+key = "ice-blast"
+name = "Ice Blast"
+number = 57
+[[sound]]
+key = "energy-ball"
+name = "Energy Ball"
+number = 58
+[[sound]]
+key = "whirl"
+name = "Whirl"
+number = 59
+[[sound]]
+key = "boulders"
+name = "Boulders"
+number = 60
+[[sound]]
+key = "aura"
+name = "Aura"
+number = 61
+[[sound]]
+key = "heaven"
+name = "Heaven"
+number = 62
+[[sound]]
+key = "ice-ball"
+name = "Ice Ball"
+number = 63
+[[sound]]
+key = "item-book"
+name = "Item Book"
+number = 64
+[[sound]]
+key = "exhausted"
+name = "Exhausted"
+number = 65
+[[sound]]
+key = "vanish"
+name = "Vanish"
+number = 66
+[[sound]]
+key = "arrow-button"
+name = "Arrow Button"
+number = 67
+[[sound]]
+key = "admin-interact-reply"
+name = "Admin Interact Reply"
+number = 68
+[[sound]]
+key = "effect-target-other"
+name = "Effect Target Other"
+number = 70
+[[sound]]
+key = "effect-spec"
+name = "Effect Spec"
+number = 71
+[[sound]]
+key = "spikes"
+name = "Spikes"
+number = 72
+[[sound]]
+key = "no-arrows"
+name = "No Arrows"
+number = 73
+[[sound]]
+key = "caution-this-player-kill"
+name = "Caution This Player Kill"
+number = 74
+[[sound]]
+key = "dark-hand"
+name = "Dark Hand"
+number = 76
+[[sound]]
+key = "tentacles"
+name = "Tentacles"
+number = 77
+[[sound]]
+key = "magic-whirl"
+name = "Magic Whirl"
+number = 78
+[[sound]]
+key = "power-wind"
+name = "Power Wind"
+number = 79
+[[sound]]
+key = "fire-blast"
+name = "Fire Blast"
+number = 80
+# Aliases used by existing screen data for the same sound file.
+[[sound]]
+key = "dialog-click"
+name = "Dialog Button Click"
+number = 3
+[[sound]]
+key = "arrow"
+name = "Arrow Button"
+number = 67
+[[sound]]
+key = "button-click"
+name = "Button Click"
+number = 2

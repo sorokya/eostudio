@@ -1,0 +1,36 @@
+key = "drag"
+name = "Drag Pictures"
+kind = "overlay"
+rect = [0, 0, 640, 480]
+layer = 240
+
+[[element]]
+id = "drag-item"
+name = "Dragged Item Picture"
+kind = "picture"
+rect = [0, 0, 50, 102]
+when = [{ value = "inventory.dragging", is = true }]
+follow = { what = "pointer", inside = [0, 0, 640, 480] }
+shift = [{ value = "drag.item_offset_x", x = 1 }, { value = "drag.item_offset_y", y = 1 }]
+alpha = 128
+value = "inventory.drag_icon"
+
+[[element]]
+id = "drag-spell"
+name = "Dragged Spell Picture"
+kind = "picture"
+rect = [0, 0, 34, 32]
+when = [{ value = "spells.dragging", is = true }]
+follow = { what = "pointer", offset = [-16, -16], inside = [0, 0, 640, 480] }
+alpha = 128
+value = "spells.drag_icon"
+
+[[element]]
+id = "drag-skill"
+name = "Dragged Skill Picture"
+kind = "picture"
+rect = [0, 0, 34, 32]
+when = [{ value = "skills.dragging", is = true }]
+follow = { what = "pointer", offset = [-16, -16], inside = [0, 0, 640, 480] }
+alpha = 128
+value = "skills.drag_icon"

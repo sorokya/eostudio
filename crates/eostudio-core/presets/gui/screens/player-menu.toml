@@ -138,3 +138,10 @@ name = "Ignore"
 kind = "area"
 rect = [13, 122, 79, 9]
 action = "player-menu.ignore"
+
+[[preview]]
+name = "default"
+hover = "option-1"
+[preview.values]
+"game.player_menu_name" = "Bram"
+"game.player_menu_visible" = true

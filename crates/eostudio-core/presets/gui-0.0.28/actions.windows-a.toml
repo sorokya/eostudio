@@ -1,0 +1,630 @@
+[[action]]
+key = "amount.cancel"
+name = "Cancel the amount box"
+description = "Closes the amount box without sending anything."
+
+[[action]]
+key = "amount.confirm-amount"
+name = "Confirm the amount"
+description = "Unused amount kind; closes the box without sending anything."
+
+[[action]]
+key = "amount.confirm-bank-deposit"
+name = "Deposit to the bank"
+description = "Sends a bank deposit of the typed amount."
+
+[[action]]
+key = "amount.confirm-bank-withdraw"
+name = "Withdraw from the bank"
+description = "Sends a bank withdrawal of the typed amount."
+
+[[action]]
+key = "amount.confirm-chest-add"
+name = "Add to the chest"
+description = "Sends the typed amount of the item to the remembered chest tile."
+
+[[action]]
+key = "amount.confirm-drop-item"
+name = "Drop the amount"
+description = "Sends a drop item request to the remembered map tile with the typed amount."
+
+[[action]]
+key = "amount.confirm-guild-deposit"
+name = "Deposit to the guild account"
+description = "Sends the typed amount to the guild account when it is at least 1000 gold."
+
+[[action]]
+key = "amount.confirm-junk-item"
+name = "Destroy the amount"
+description = "Sends a junk item request with the typed amount."
+
+[[action]]
+key = "amount.confirm-locker-add"
+name = "Store in the locker"
+description = "Sends the typed amount to the locker when the total for that item stays at or below 200."
+
+[[action]]
+key = "amount.confirm-shop-buy"
+name = "Buy the amount"
+description = "Shows the buy confirmation box for the typed amount and unit price."
+
+[[action]]
+key = "amount.confirm-shop-sell"
+name = "Sell the amount"
+description = "Shows the sell confirmation box for the typed amount and unit price."
+
+[[action]]
+key = "amount.confirm-trade-add"
+name = "Add to the trade"
+description = "Sends the typed amount of the item to the trade, unless the trade is locked."
+
+[[action]]
+key = "bank.close"
+name = "Close bank"
+description = "Closes the bank window."
+
+[[action]]
+key = "bank.deposit"
+name = "Deposit gold"
+description = "Deposits one gold at once or opens the amount box when more is carried; no gold shows a message box."
+
+[[action]]
+key = "bank.upgrade"
+name = "Buy locker upgrade"
+description = "Checks the locker upgrade level and gold, then asks to confirm the next upgrade costing 1000 times the level plus 1000."
+
+[[action]]
+key = "bank.withdraw"
+name = "Withdraw gold"
+description = "Withdraws one gold at once or opens the amount box when more is banked; an empty bank shows a message box."
+
+[[action]]
+key = "barber.accept"
+name = "Buy the hairstyle"
+description = "Checks that the character has the price (200 gold a level, 200 at least) and asks to confirm buying the previewed hair style and colour; too little gold shows a warning box."
+
+[[action]]
+key = "barber.close"
+name = "Close barber"
+description = "Closes the barber window and removes the preview figure."
+
+[[action]]
+key = "barber.pick-color"
+name = "Step to the next hair colour"
+description = "Steps the preview hair colour to the next of ten and wraps back to the first."
+
+[[action]]
+key = "barber.pick-style"
+name = "Step to the next hair style"
+description = "Steps the preview hair style to the next of twenty-one and wraps back to zero."
+
+[[action]]
+key = "barber.turn-preview"
+name = "Turn the preview"
+description = "Turns the preview figure to the next facing direction, wrapping from right back to down."
+
+[[action]]
+key = "chest.add-item"
+name = "Add an item to the chest"
+description = "Drops an inventory item into the chest: one at once or an amount box when more than one is carried; bound items are refused."
+
+[[action]]
+key = "chest.close"
+name = "Close chest"
+description = "Closes the chest window."
+
+[[action]]
+key = "chest.take-item"
+name = "Take a chest item"
+description = "Right click asks the server to take the item when there is room and weight for it, otherwise warns."
+
+[[action]]
+key = "form.scroll-down"
+name = "Scroll the form down"
+description = "Saves the typed rows, shows the next row and moves the thumb."
+
+[[action]]
+key = "form.scroll-up"
+name = "Scroll the form up"
+description = "Saves the typed rows, shows the previous row and moves the thumb."
+
+[[action]]
+key = "input-box.cancel"
+name = "Cancel the input box"
+description = "Closes the input box without sending anything."
+
+[[action]]
+key = "input-box.confirm-add-friend"
+name = "Add a friend"
+description = "Adds the typed name to the friend list when it has at least four characters."
+
+[[action]]
+key = "input-box.confirm-add-ignore"
+name = "Add an ignored player"
+description = "Adds the typed name to the ignore list when it has at least four characters."
+
+[[action]]
+key = "input-box.confirm-find-skill"
+name = "Forget a skill"
+description = "Finds the typed name in the skill list (letters and spaces, up to 32 characters); unknown or unlearned names show a message box, otherwise the forget request is sent."
+
+[[action]]
+key = "input-box.confirm-guild-description"
+name = "Set the guild description"
+description = "Sends the typed description to the guild master (no punctuation, up to 240 characters)."
+
+[[action]]
+key = "input-box.confirm-guild-info"
+name = "Look up a guild"
+description = "Requests the guild's information when the tag has at least two characters."
+
+[[action]]
+key = "input-box.confirm-guild-member-list"
+name = "Look up guild members"
+description = "Requests the guild's member list when the tag has at least two characters."
+
+[[action]]
+key = "input-box.confirm-help-question"
+name = "Send a help question"
+description = "Sends the typed question (no punctuation, up to 48 characters) and shows the thank-you message box."
+
+[[action]]
+key = "input-box.confirm-inn-answer"
+name = "Send a citizenship answer"
+description = "Stores the non-empty answer (letters, digits and spaces, up to 12 characters) and asks the next of three questions, or sends all three answers."
+
+[[action]]
+key = "input-box.confirm-law-option-1"
+name = "Request marriage approval"
+description = "Sends the typed person's name when longer than three characters."
+
+[[action]]
+key = "input-box.confirm-law-option-2"
+name = "Request divorce"
+description = "Sends the typed partner's name when longer than three characters."
+
+[[action]]
+key = "input-box.confirm-remove-guild-member"
+name = "Remove a guild member"
+description = "Asks the server to remove the typed member name when it has at least four characters."
+
+[[action]]
+key = "input-box.confirm-wedding-partner"
+name = "Request marriage"
+description = "Asks the server for marriage to the typed partner name when it is longer than three characters."
+
+[[action]]
+key = "input-form.cancel"
+name = "Cancel the form"
+description = "Closes the form and removes its five row boxes."
+
+[[action]]
+key = "input-form.confirm-guild-create"
+name = "Register a guild"
+description = "Validates tag, name, matching first letter and 50000 gold, then sends the guild create request."
+
+[[action]]
+key = "input-form.confirm-guild-join"
+name = "Join a guild"
+description = "Validates the tag and recruiter, then sends the guild join request and closes the form."
+
+[[action]]
+key = "input-form.confirm-guild-member-rank"
+name = "Set a member's rank"
+description = "Validates name and rank (0 becomes 9), then sends the member rank and closes the form."
+
+[[action]]
+key = "input-form.confirm-guild-rank-names"
+name = "Set guild rank names"
+description = "Saves the rows and sends all nine rank names."
+
+[[action]]
+key = "input-form.confirm-report-player"
+name = "Report a player"
+description = "Sends the report, closes the form and shows the thank-you message box."
+
+[[action]]
+key = "jukebox.close"
+name = "Close jukebox"
+description = "Closes the jukebox window."
+
+[[action]]
+key = "jukebox.next-song"
+name = "Choose the next song"
+description = "Steps the selected song to the next of twenty and wraps back to the first."
+
+[[action]]
+key = "jukebox.request-song"
+name = "Request the selected song"
+description = "Checks gold and whether a song is playing, then asks to confirm the request for 25 gold."
+
+[[action]]
+key = "large-message-box.accept-guild-invite"
+name = "Accept the guild invitation"
+description = "Sends the guild invitation acceptance with a fixed session value of 20202 and the inviter's player id."
+
+[[action]]
+key = "large-message-box.accept-guild-join-request"
+name = "Accept the guild join request"
+description = "Sends the guild join request acceptance for the requester's player id."
+
+[[action]]
+key = "large-message-box.cancel"
+name = "Close the large message box"
+description = "Closes the large message box without acting."
+
+[[action]]
+key = "large-message-box.craft-item"
+name = "Craft the item"
+description = "Checks weight and inventory room for the shop's selected craft item, then sends the craft request and closes the box; failure shows a warning box and status message."
+
+[[action]]
+key = "large-message-box.wedding-request"
+name = "Accept the wedding"
+description = "Closes the box and opens the input box that asks for the partner's name (letters, up to 12 characters)."
+
+[[action]]
+key = "learn.back"
+name = "Back"
+description = "Returns from the skill list or reset page to the menu, or from a skill's details to the skill list."
+
+[[action]]
+key = "learn.close"
+name = "Close skill master"
+description = "Closes the skill master window."
+
+[[action]]
+key = "learn.confirm-reset"
+name = "Ask to reset the character"
+description = "Shows the confirmation box for forgetting all skills and spells."
+
+[[action]]
+key = "learn.forget"
+name = "Forget a skill"
+description = "Opens the input box that asks for the name of a skill to forget (letters and spaces, up to 32 characters)."
+
+[[action]]
+key = "learn.pick-skill"
+name = "Pick a skill row"
+description = "The requirements link shows the skill's details; the rest of the row asks to learn it after checking class, gold, level, stats and prerequisite skills."
+
+[[action]]
+key = "learn.reset-page"
+name = "Forget everything page"
+description = "Shows the reset text page whose link asks to reset the character's skills and spells."
+
+[[action]]
+key = "learn.scroll-down"
+name = "Scroll the skill master down"
+description = "Moves the visible skill rows or text lines down by one."
+
+[[action]]
+key = "learn.scroll-up"
+name = "Scroll the skill master up"
+description = "Moves the visible skill rows or text lines up by one."
+
+[[action]]
+key = "learn.show-list"
+name = "Show skills to learn"
+description = "Copies the offered skills into the shown list and opens the skill list; an empty offer shows a message box."
+
+[[action]]
+key = "learn.show-skill-info"
+name = "Show skill requirements"
+description = "Builds and shows the details page for the underlined requirements link of that skill."
+
+[[action]]
+key = "locker.add-item"
+name = "Add an item to the locker"
+description = "Drops an inventory item into the locker: one at once or an amount box; gold and a full locker are refused."
+
+[[action]]
+key = "locker.close"
+name = "Close locker"
+description = "Closes the locker window."
+
+[[action]]
+key = "locker.scroll-down"
+name = "Scroll the locker down"
+description = "Shows the next item row in the locker list."
+
+[[action]]
+key = "locker.scroll-up"
+name = "Scroll the locker up"
+description = "Shows the previous item row in the locker list."
+
+[[action]]
+key = "locker.take-item"
+name = "Take a locker item"
+description = "Right click asks the server to take the item when there is room and weight for it, otherwise warns."
+
+[[action]]
+key = "message.accept-party-invite"
+name = "Accept the party invitation"
+description = "Accepts the waiting player's invitation to their party."
+
+[[action]]
+key = "message.accept-party-join"
+name = "Accept the party join request"
+description = "Accepts the waiting player's request to join your party."
+
+[[action]]
+key = "message.accept-trade"
+name = "Accept the trade invitation"
+description = "Accepts the waiting player's trade request when weight is below the maximum."
+
+[[action]]
+key = "message.accept-wedding-request"
+name = "Accept the wedding request"
+description = "Accepts the priest's wedding request."
+
+[[action]]
+key = "message.buy-hairstyle"
+name = "Confirm buying the hairstyle"
+description = "Sends the hairstyle purchase and closes the message box."
+
+[[action]]
+key = "message.buy-item"
+name = "Confirm buying"
+description = "Checks weight, inventory room and gold, then sends the buy request for the chosen amount."
+
+[[action]]
+key = "message.buy-locker-upgrade"
+name = "Confirm the locker upgrade"
+description = "Sends the locker upgrade purchase request."
+
+[[action]]
+key = "message.close"
+name = "Close the message box"
+description = "Closes the message box and turns the caret back on."
+
+[[action]]
+key = "message.confirm-wedding-vow"
+name = "Confirm the wedding vow"
+description = "Confirms the wedding vow with the priest."
+
+[[action]]
+key = "message.connection-lost"
+name = "Acknowledge the lost connection"
+description = "Closes the connection-lost message and logs out."
+
+[[action]]
+key = "message.create-guild"
+name = "Confirm creating the guild"
+description = "Sends the guild create request with the saved tag, name and description."
+
+[[action]]
+key = "message.disband-guild"
+name = "Disband the guild"
+description = "Sends the disband request and plays the delete sound."
+
+[[action]]
+key = "message.enable-music"
+name = "Enable music"
+description = "Initializes the MIDI player, enables music at full volume, marks the settings dirty and plays the dialog button click."
+
+[[action]]
+key = "message.enable-sound"
+name = "Enable sound"
+description = "Initializes sound with the first driver at full volume, marks the settings dirty and plays the dialog button click."
+
+[[action]]
+key = "message.inn-sleep"
+name = "Confirm sleeping at the inn"
+description = "Confirms the inn sleep request."
+
+[[action]]
+key = "message.jukebox-request"
+name = "Request the song"
+description = "Sends the jukebox request for the selected song."
+
+[[action]]
+key = "message.learn-skill"
+name = "Confirm learning the skill"
+description = "Sends the learn skill request to the skill master."
+
+[[action]]
+key = "message.leave-guild"
+name = "Leave the guild"
+description = "Clears the guild status text, sends the leave request and plays the delete sound."
+
+[[action]]
+key = "message.logout"
+name = "Exit the game"
+description = "Closes the message and logs out."
+
+[[action]]
+key = "message.sell-item"
+name = "Confirm selling"
+description = "Sends the sell request for the chosen amount."
+
+[[action]]
+key = "message.skill-reset"
+name = "Confirm the skill reset"
+description = "Sends the skill reset request to the skill master."
+
+[[action]]
+key = "message.trade-agree"
+name = "Agree to the deal"
+description = "Checks both offers, trade lock, accept delay and inventory fit, then sets the 20-tick accept delay, marks the deal agreed and sends the agree."
+
+[[action]]
+key = "message.train-skill"
+name = "Confirm training the skill"
+description = "Sends the skill training request and starts the confirmation delay."
+
+[[action]]
+key = "message.train-spell"
+name = "Confirm training the spell"
+description = "Sends the spell training request and starts the confirmation delay."
+
+[[action]]
+key = "message.train-stat"
+name = "Confirm training the stat"
+description = "Sends the stat training request and starts the confirmation delay."
+
+[[action]]
+key = "message.use-item"
+name = "Use the item"
+description = "Sends the use item request for the pending item."
+
+[[action]]
+key = "musician.close"
+name = "Close musician"
+description = "Closes the musician window."
+
+[[action]]
+key = "musician.play-note"
+name = "Play a note"
+description = "Plays the note of that grid cell on the held instrument (item 49 or 50), sends it, starts a melee attack when stamina allows, and waits two ticks before the next."
+
+[[action]]
+key = "paperdoll.close"
+name = "Close paperdoll"
+description = "Closes the paperdoll window."
+
+[[action]]
+key = "paperdoll.equip-item"
+name = "Equip an item"
+description = "Drops an inventory item onto an equipment slot when the class and gender fit and the slot is free."
+
+[[action]]
+key = "paperdoll.take-item"
+name = "Pick up an equipped item"
+description = "Left click on an own item starts dragging it with the pick-up sound, when the inventory has room and the item is not cursed; no room shows a warning status and a cursed item shows a message box."
+
+[[action]]
+key = "paperdoll.unequip-item"
+name = "Unequip an item"
+description = "Right click asks the server to take an equipped own item off, when the inventory has room and the item is not cursed; no room shows a warning status and a cursed item shows a message box."
+
+[[action]]
+key = "player-menu.book"
+name = "View character book"
+description = "Asks the server for the player's character book and closes the menu."
+
+[[action]]
+key = "player-menu.close"
+name = "Close the player menu"
+description = "Closes the menu when a click lands outside it."
+
+[[action]]
+key = "player-menu.friend"
+name = "Add or remove a friend"
+description = "Toggles the player in the friend list."
+
+[[action]]
+key = "player-menu.ignore"
+name = "Add or remove an ignored player"
+description = "Toggles the player in the ignore list."
+
+[[action]]
+key = "player-menu.paperdoll"
+name = "View paperdoll"
+description = "Asks the server for the player's paperdoll and closes the menu."
+
+[[action]]
+key = "player-menu.party-invite"
+name = "Invite to party"
+description = "Invites the player to your party, after a cooldown and membership check."
+
+[[action]]
+key = "player-menu.party-join"
+name = "Ask to join the party"
+description = "Asks the player to invite you to their party, after a cooldown and membership check."
+
+[[action]]
+key = "player-menu.private-message"
+name = "Send a private message"
+description = "Fills the chat line with an exclamation mark and the player's capitalized name."
+
+[[action]]
+key = "player-menu.trade"
+name = "Request a trade"
+description = "Checks the map, weight and cooldown, then asks the player to trade; a cooldown only shows a chat warning and a status message."
+
+[[action]]
+key = "shop.back"
+name = "Back to shop menu"
+description = "Leaves the buy, sell or craft list, clears the shown items and resets the scroll bar."
+
+[[action]]
+key = "shop.close"
+name = "Close shop"
+description = "Closes the shop window."
+
+[[action]]
+key = "shop.pick"
+name = "Pick a shop row"
+description = "Buy or sell: check weight, room and gold, then ask to confirm or open the amount box. Craft: opens the large message box with the recipe, offering Craft only when every ingredient is carried."
+
+[[action]]
+key = "shop.scroll-down"
+name = "Scroll the shop down"
+description = "Moves the visible rows down by one; a held arrow repeats."
+
+[[action]]
+key = "shop.scroll-up"
+name = "Scroll the shop up"
+description = "Moves the visible rows up by one; a held arrow repeats."
+
+[[action]]
+key = "shop.show-buy"
+name = "Open the buy list"
+description = "Copies the shop's buy items into the shown list and turns to the buy page; an empty store shows a message box."
+
+[[action]]
+key = "shop.show-craft"
+name = "Open the craft list"
+description = "Shows the craft recipes with their ingredient counts and turns to the craft page; with no recipes the click does nothing."
+
+[[action]]
+key = "shop.show-sell"
+name = "Open the sell list"
+description = "Offers the sellable items the inventory holds and turns to the sell page; nothing to sell shows a message box."
+
+[[action]]
+key = "stat.close"
+name = "Close experience window"
+description = "Closes the experience window."
+
+[[action]]
+key = "trade.add-item"
+name = "Add an item to the trade"
+description = "Drops an inventory item onto the own offer: one at once or an amount box; bound items are refused."
+
+[[action]]
+key = "trade.agree"
+name = "Agree to the trade"
+description = "Checks both offers and fit, then asks to confirm the deal."
+
+[[action]]
+key = "trade.cancel"
+name = "Cancel the trade"
+description = "Closes the window and sends a trade close, or disagrees and sends a trade disagree when already agreed."
+
+[[action]]
+key = "trade.own-down"
+name = "Scroll your offer down"
+description = "Shows the next row of your own offered items."
+
+[[action]]
+key = "trade.own-up"
+name = "Scroll your offer up"
+description = "Shows the previous row of your own offered items."
+
+[[action]]
+key = "trade.partner-down"
+name = "Scroll the partner's offer down"
+description = "Shows the next row of the partner's items."
+
+[[action]]
+key = "trade.partner-up"
+name = "Scroll the partner's offer up"
+description = "Shows the previous row of the partner's items."
+
+[[action]]
+key = "trade.remove-item"
+name = "Take back an offered item"
+description = "Right click on the own offer asks the server to remove that item while the offer fits on one page and sets a 30-tick accept delay."
+

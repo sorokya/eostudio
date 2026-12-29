@@ -1,0 +1,286 @@
+key = "panel-status"
+name = "Status Panel"
+kind = "panel"
+rect = [102, 330, 485, 119]
+layer = 200
+closes = ["panel-chat", "panel-inventory", "panel-spells", "panel-skills", "panel-playerlist", "panel-group", "panel-settings", "panel-help", "panel-news"]
+when = [{ value = "main.page", is = "play" }]
+
+[[element]]
+id = "background"
+name = "Status Panel Background"
+kind = "image"
+rect = [0, 0, 485, 119]
+sprite = "panels.background-status"
+
+[[element]]
+id = "strength"
+name = "Strength"
+kind = "label"
+rect = [51, 8, 50, 12]
+text = "{status.stat_str}"
+style = "panel"
+
+[[element]]
+id = "intelligence"
+name = "Intelligence"
+kind = "label"
+rect = [51, 26, 50, 12]
+text = "{status.stat_int}"
+style = "panel"
+
+[[element]]
+id = "wisdom"
+name = "Wisdom"
+kind = "label"
+rect = [51, 44, 50, 12]
+text = "{status.stat_wis}"
+style = "panel"
+
+[[element]]
+id = "agility"
+name = "Agility"
+kind = "label"
+rect = [51, 62, 50, 12]
+text = "{status.stat_agi}"
+style = "panel"
+
+[[element]]
+id = "constitution"
+name = "Constitution"
+kind = "label"
+rect = [51, 80, 50, 12]
+text = "{status.stat_con}"
+style = "panel"
+
+[[element]]
+id = "charisma"
+name = "Charisma"
+kind = "label"
+rect = [51, 98, 50, 12]
+text = "{status.stat_cha}"
+style = "panel"
+
+[[element]]
+id = "health"
+name = "Health"
+kind = "label"
+rect = [159, 8, 110, 12]
+text = "{status.health} / {status.max_health}"
+style = "panel"
+
+[[element]]
+id = "mana"
+name = "Mana"
+kind = "label"
+rect = [159, 26, 110, 12]
+text = "{status.mana} / {status.max_mana}"
+style = "panel"
+
+[[element]]
+id = "damage"
+name = "Damage Range"
+kind = "label"
+rect = [159, 44, 110, 12]
+text = "{status.damage_min}-{status.damage_max}"
+style = "panel"
+
+[[element]]
+id = "hitrate"
+name = "Hit Rate"
+kind = "label"
+rect = [159, 62, 110, 12]
+text = "{status.hitrate}"
+style = "panel"
+
+[[element]]
+id = "armor"
+name = "Armor"
+kind = "label"
+rect = [159, 80, 110, 12]
+text = "{status.armor}"
+style = "panel"
+
+[[element]]
+id = "dodge"
+name = "Dodge"
+kind = "label"
+rect = [159, 98, 110, 12]
+text = "{status.dodge}"
+style = "panel"
+
+[[element]]
+id = "character-name"
+name = "Character Name"
+kind = "label"
+rect = [280, 8, 90, 12]
+text = "{status.character_name}"
+style = "panel"
+
+[[element]]
+id = "guild-name"
+name = "Guild Name"
+kind = "label"
+rect = [280, 26, 90, 12]
+text = "{status.guild_name}"
+style = "panel"
+
+[[element]]
+id = "weight"
+name = "Weight"
+kind = "label"
+rect = [280, 44, 90, 12]
+text = "{status.weight} / {status.max_weight}"
+style = "panel"
+
+[[element]]
+id = "stat-points"
+name = "Stat Points"
+kind = "label"
+rect = [280, 62, 90, 12]
+text = "{status.stat_points}"
+style = "panel"
+
+[[element]]
+id = "skill-points"
+name = "Skill Points"
+kind = "label"
+rect = [280, 80, 90, 12]
+text = "{status.skill_points}"
+style = "panel"
+
+[[element]]
+id = "gold"
+name = "Gold"
+kind = "label"
+rect = [380, 44, 60, 12]
+text = "{status.gold}"
+style = "panel"
+
+[[element]]
+id = "experience"
+name = "Experience"
+kind = "label"
+rect = [380, 62, 60, 12]
+text = "{status.experience}"
+style = "panel"
+
+[[element]]
+id = "experience-next"
+name = "Experience To Next Level"
+kind = "label"
+rect = [380, 80, 60, 12]
+text = "{status.experience_to_next_level}"
+style = "panel"
+
+[[element]]
+id = "karma"
+name = "Karma"
+kind = "label"
+rect = [380, 98, 60, 12]
+text = "{status.alignment_word}"
+style = "panel"
+
+[[element]]
+id = "level"
+name = "Level"
+kind = "label"
+rect = [452, 8, 30, 12]
+text = "{status.level}"
+style = "panel"
+
+[[element]]
+id = "raise-str"
+name = "Train Strength"
+kind = "button"
+rect = [106, 7, 19, 15]
+hit = [107, 8, 18, 16]
+when = [{ value = "status.stat_points", more_than = 0 }]
+action = "status.train-str"
+sprite = "panels.raise-button"
+
+[[element.case]]
+when = [{ value = "status.raise_lit", is = true }]
+state = "on"
+
+[[element]]
+id = "raise-int"
+name = "Train Intelligence"
+kind = "button"
+rect = [106, 25, 19, 15]
+hit = [107, 26, 18, 16]
+when = [{ value = "status.stat_points", more_than = 0 }]
+action = "status.train-int"
+sprite = "panels.raise-button"
+
+[[element.case]]
+when = [{ value = "status.raise_lit", is = true }]
+state = "on"
+
+[[element]]
+id = "raise-wis"
+name = "Train Wisdom"
+kind = "button"
+rect = [106, 43, 19, 15]
+hit = [107, 44, 18, 16]
+when = [{ value = "status.stat_points", more_than = 0 }]
+action = "status.train-wis"
+sprite = "panels.raise-button"
+
+[[element.case]]
+when = [{ value = "status.raise_lit", is = true }]
+state = "on"
+
+[[element]]
+id = "raise-agi"
+name = "Train Agility"
+kind = "button"
+rect = [106, 61, 19, 15]
+hit = [107, 62, 18, 16]
+when = [{ value = "status.stat_points", more_than = 0 }]
+action = "status.train-agi"
+sprite = "panels.raise-button"
+
+[[element.case]]
+when = [{ value = "status.raise_lit", is = true }]
+state = "on"
+
+[[element]]
+id = "raise-con"
+name = "Train Constitution"
+kind = "button"
+rect = [106, 79, 19, 15]
+hit = [107, 80, 18, 16]
+when = [{ value = "status.stat_points", more_than = 0 }]
+action = "status.train-con"
+sprite = "panels.raise-button"
+
+[[element.case]]
+when = [{ value = "status.raise_lit", is = true }]
+state = "on"
+
+[[element]]
+id = "raise-cha"
+name = "Train Charisma"
+kind = "button"
+rect = [106, 97, 19, 15]
+hit = [107, 98, 18, 16]
+when = [{ value = "status.stat_points", more_than = 0 }]
+action = "status.train-cha"
+sprite = "panels.raise-button"
+
+[[element.case]]
+when = [{ value = "status.raise_lit", is = true }]
+state = "on"
+
+[[preview]]
+name = "values"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
+[preview.values]
+"status.stat_points" = 5
+
+[[preview]]
+name = "no-points"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
+[preview.values]
+"status.stat_points" = 0
