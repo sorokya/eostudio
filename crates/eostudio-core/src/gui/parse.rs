@@ -259,7 +259,11 @@ pub fn parse_theme(file: &str, text: &str) -> Result<GuiTheme, GuiError> {
         file,
         context: "theme",
     };
-    check_keys(&p, &document, &["colors", "styles", "edit_look"])?;
+    check_keys(
+        &p,
+        &document,
+        &["colors", "styles", "edit_look", "picture_kind"],
+    )?;
     let mut theme = GuiTheme::default();
     if let Some(value) = document.get("colors") {
         let colors = table(&p, value, "colors")?;
@@ -337,6 +341,69 @@ pub fn parse_theme(file: &str, text: &str) -> Result<GuiTheme, GuiError> {
                     text_offset,
                     rounded,
                     strength,
+                },
+            );
+        }
+    }
+    if let Some(value) = document.get("picture_kind") {
+        let kinds = table(&p, value, "picture_kind")?;
+        for (name, value) in kinds {
+            let kp = P {
+                file,
+                context: &format!("picture kind `{name}`"),
+            };
+            let kind_table = table(&kp, value, name)?;
+            check_keys(
+                &kp,
+                kind_table,
+                &[
+                    "graphic",
+                    "multiply",
+                    "add",
+                    "frames",
+                    "frame_width",
+                    "crop",
+                    "anchor",
+                    "view",
+                    "fit",
+                    "trim_step",
+                    "trim_every",
+                    "trim_steps",
+                ],
+            )?;
+            let graphic = req_i64(&kp, kind_table, "graphic")?;
+            if graphic < 0 {
+                return Err(kp.err("`graphic` must not be negative"));
+            }
+            let multiply = opt_i64(&kp, kind_table, "multiply")?.unwrap_or(1) as i32;
+            let add = opt_i64(&kp, kind_table, "add")?.unwrap_or(0) as i32;
+            let frames = opt_i64(&kp, kind_table, "frames")?.unwrap_or(1);
+            if frames < 1 {
+                return Err(kp.err("`frames` must be at least 1"));
+            }
+            let frame_width = opt_i64(&kp, kind_table, "frame_width")?.map(|value| value as i32);
+            let crop = opt_rect(&kp, kind_table, "crop")?;
+            let anchor = opt_rect_table(&kp, kind_table, "anchor")?;
+            let view = opt_rect_table(&kp, kind_table, "view")?;
+            let fit = opt_rect_table(&kp, kind_table, "fit")?;
+            let trim_step = opt_i64(&kp, kind_table, "trim_step")?.unwrap_or(20) as i32;
+            let trim_every = opt_i64(&kp, kind_table, "trim_every")?.unwrap_or(50) as i32;
+            let trim_steps = opt_i64(&kp, kind_table, "trim_steps")?.unwrap_or(3) as i32;
+            theme.picture_kinds.insert(
+                name.clone(),
+                PictureKind {
+                    graphic: graphic as u32,
+                    multiply,
+                    add,
+                    frames: frames as u32,
+                    frame_width,
+                    crop,
+                    anchor,
+                    view,
+                    fit,
+                    trim_step,
+                    trim_every,
+                    trim_steps,
                 },
             );
         }
@@ -472,6 +539,7 @@ pub fn merge_theme(into: &mut GuiTheme, other: GuiTheme) {
     into.colors.extend(other.colors);
     into.styles.extend(other.styles);
     into.edit_looks.extend(other.edit_looks);
+    into.picture_kinds.extend(other.picture_kinds);
 }
 
 // ----- Sprites -----
@@ -1180,7 +1248,7 @@ fn allowed_fields(kind: ElementKind) -> &'static [&'static str] {
             "alpha",
             "colors",
         ],
-        ElementKind::Picture => &["value", "align", "alpha", "state", "frame"],
+        ElementKind::Picture => &["value", "picture_kind", "align", "alpha", "state", "frame"],
         ElementKind::Toggle => &["value", "sprite", "action"],
         ElementKind::Figure => &["value", "direction", "pose"],
         ElementKind::Group => &[],
@@ -1424,6 +1492,9 @@ fn parse_case_fields(p: &P<'_>, raw: &Table, kind: ElementKind) -> Result<CaseFi
     }
     if let Some(value) = raw.get("lines") {
         fields.lines = Some(i64_value(p, value, "lines")? as i32);
+    }
+    if let Some(value) = raw.get("picture_kind") {
+        fields.picture_kind = Some(str_value(p, value, "picture_kind")?.to_owned());
     }
     if let Some(value) = raw.get("look") {
         fields.look = Some(str_value(p, value, "look")?.to_owned());
@@ -1702,6 +1773,7 @@ fn parse_element(p: &P<'_>, value: &Value) -> Result<Element, GuiError> {
             None => None,
             Some(value) => Some(parse_align(&ep, str_value(&ep, value, "align")?, kind)?),
         },
+        picture_kind: opt_str(&ep, raw, "picture_kind")?,
         wrap: opt_i64(&ep, raw, "wrap")?.map(|value| value as i32),
         line_height: opt_i64(&ep, raw, "line_height")?.map(|value| value as i32),
         max_lines: opt_i64(&ep, raw, "max_lines")?.map(|value| value as i32),

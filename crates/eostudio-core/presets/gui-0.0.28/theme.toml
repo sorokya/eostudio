@@ -172,3 +172,52 @@ rounded = { fill = "#a58269", line = "#000000", radius = [4, 4], inner_line = "#
 [edit_look.standard]
 text_offset = [5, 3]
 rounded = { fill = "#a58269", line = "#000000", radius = [4, 4], inner_line = "#7d5521" }
+
+[picture_kind.head]
+graphic = 8
+multiply = 0
+add = 101
+crop = [0, 0, 15, 22]
+
+[picture_kind.item-ground]
+graphic = 23
+multiply = 2
+add = 99
+
+[picture_kind.item-icon]
+graphic = 23
+multiply = 2
+add = 100
+
+[picture_kind.memo-item]
+graphic = 23
+multiply = 2
+add = 100
+anchor = [108, 50]
+view = [220, 99]
+
+[picture_kind.memo-npc]
+graphic = 21
+multiply = 40
+add = 61
+anchor = [108, 55]
+view = [220, 99]
+fit = [200, 88]
+
+[picture_kind.npc-frame]
+graphic = 21
+multiply = 40
+add = 61
+
+[picture_kind.spell-icon]
+graphic = 25
+multiply = 1
+add = 100
+frames = 2
+frame_width = 34
+crop = [0, 0, 34, 32]
+
+[picture_kind.sprite]
+graphic = 0
+multiply = 0
+add = 0

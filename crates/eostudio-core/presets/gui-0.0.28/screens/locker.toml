@@ -66,6 +66,7 @@ rect = [-1, 0, 64, 32]
 accept = ["outside-parent"]
 align = "center"
 value = "item.icon"
+picture_kind = "item-ground"
 
 [[element]]
 id = "item-name"

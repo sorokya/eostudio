@@ -68,6 +68,7 @@ kind = "picture"
 parent = "grid"
 rect = [0, 0, 26, 26]
 value = "item.icon"
+picture_kind = "item-icon"
 when = [{ value = "item.visible", is = true }]
 
 [[element]]

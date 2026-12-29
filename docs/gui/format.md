@@ -57,7 +57,41 @@ text_offset = [5, 3]
 [edit_look.rounded]          # 0.0.28 frames drawn by code instead of sprites
 text_offset = [5, 3]
 rounded = { radius = [4, 4], fill = "#a58269", line = "#000000", inner_line = "#7d5521" }
+
+[picture_kind.item-icon]     # numeric picture values: graphic file and resource formula
+graphic = 23                 # gfx023
+multiply = 2
+add = 100                    # resource = value * multiply + add
+
+[picture_kind.spell-icon]
+graphic = 25
+multiply = 1
+add = 100
+frames = 2                   # frames in the sheet; an element's `frame` selects one
+frame_width = 34             # frame step in pixels
+crop = [0, 0, 34, 32]        # source crop of frame 0
+
+[picture_kind.memo-item]     # a document preview centred in its element rect
+graphic = 23
+multiply = 2
+add = 100
+anchor = [108, 50]           # center point relative to the element's top-left
+view = [220, 99]             # clip area for an anchored preview
+
+[picture_kind.memo-npc]
+graphic = 21
+multiply = 40
+add = 61
+anchor = [108, 55]
+view = [220, 99]
+fit = [200, 88]              # keep the frame inside this size, trimming from the center
 ```
+
+`picture_kind` entries describe every numeric picture value: the graphic file, the resource number as
+`value * multiply + add`, the frame count and `frame_width` (the element's `frame` picks a frame), an optional source
+`crop`, and an optional `anchor`/`view` for centered document previews (`fit` trims taller/wider frames from the
+center). Elements of kind `picture` name their rule with `picture_kind`; sprite-key graphic choices are drawn from
+`sprites.toml` first and fall back to their kind.
 
 `edit_look` entries name their sprites by key (`edit.box`, `edit.end`, `edit.meter`, `edit.meter-back`, `edit.meter-fill` are
 cuts of gfx002 graphic 173; `edit_look` fields are in `sprites.toml`). The strength meter places its backdrop, back and fill
@@ -132,7 +166,7 @@ Element kinds and their own fields
 | `scrollbar` | `target` (list, label or edit id), `up`, `down`, `thumb` (each `{ rect, hit, sprite, action }`), `travel`, `step`, `repeat` (ticks between steps while held), `offset` (value key for the thumb offset in pixels; without it the offset comes from the list scroll) |
 | `slider` | `value`, `min`, `max`, `knob = { rect, hit, sprite }`, `travel`: the amount box |
 | `bar` | `value`, `max`, `sprite` or `color`, `direction`, `length`, `segments` |
-| `picture` | a graphic that depends on a value: `value` (item icon, spell icon, npc, face, background; the value is a graphic or the key of a sprite, see `choices`), `align` (top-left, or center = rect is the box it is centered in), `alpha` |
+| `picture` | a graphic that depends on a value: `value` (the value is a graphic number or the key of a sprite, see `choices`), `picture_kind` (theme `picture_kind` key), `align` (top-left, or center = rect is the box it is centered in), `state`, `frame`, `alpha` |
 | `toggle` | `value`, `sprite` with states `on`/`off`, `action` |
 | `figure` | a character or npc drawn live: `value`, `direction`, `pose` |
 | `group` | only a parent, for a shared `when` or place |

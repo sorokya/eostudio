@@ -60,6 +60,7 @@ when = [{ value = "item.kind", is = 1 }, { value = "item.slot_frame", is = true 
 accept = ["outside-parent"]
 align = "center"
 value = "item.graphic"
+picture_kind = "item-ground"
 
 [[element]]
 id = "left-sub-item"
@@ -69,6 +70,7 @@ parent = "left-slots"
 rect = [16, 9, 0, 0]
 when = [{ value = "item.kind", is = 1 }, { value = "item.slot_frame", is = false }]
 value = "item.sub_graphic"
+picture_kind = "item-icon"
 
 [[element.case]]
 when = [{ any = [{ value = "item.type", is = 1 }, { value = "item.type", is = 5 }] }]
@@ -86,6 +88,7 @@ parent = "left-slots"
 rect = [10, 6, 34, 32]
 when = [{ value = "item.kind", is = 2 }]
 value = "item.icon"
+picture_kind = "spell-icon"
 
 [[element]]
 id = "right-slots"
@@ -133,6 +136,7 @@ when = [{ value = "item.kind", is = 1 }, { value = "item.slot_frame", is = true 
 accept = ["outside-parent"]
 align = "center"
 value = "item.graphic"
+picture_kind = "item-ground"
 
 [[element]]
 id = "right-sub-item"
@@ -142,6 +146,7 @@ parent = "right-slots"
 rect = [16, 9, 0, 0]
 when = [{ value = "item.kind", is = 1 }, { value = "item.slot_frame", is = false }]
 value = "item.sub_graphic"
+picture_kind = "item-icon"
 
 [[element.case]]
 when = [{ any = [{ value = "item.type", is = 1 }, { value = "item.type", is = 5 }] }]
@@ -159,6 +164,7 @@ parent = "right-slots"
 rect = [10, 6, 34, 32]
 when = [{ value = "item.kind", is = 2 }]
 value = "item.icon"
+picture_kind = "spell-icon"
 
 [[element]]
 id = "label-0"

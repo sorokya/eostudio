@@ -147,6 +147,7 @@ rect = [8, 12, 64, 32]
 accept = ["outside-parent"]
 align = "center"
 value = "item.icon"
+picture_kind = "item-ground"
 
 [[element]]
 id = "blocked-mark"

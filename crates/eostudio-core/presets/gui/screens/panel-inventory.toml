@@ -65,6 +65,7 @@ parent = "grid"
 rect = [0, 0, 26, 26]
 when = [{ value = "item.visible", is = true }]
 value = "item.icon"
+picture_kind = "item-icon"
 
 [[element]]
 id = "drop-button"

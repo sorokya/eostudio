@@ -67,6 +67,7 @@ kind = "picture"
 parent = "list"
 rect = [0, 0, 13, 13]
 value = "item.icon"
+picture_kind = "item-icon"
 
 [[element]]
 id = "row-name"

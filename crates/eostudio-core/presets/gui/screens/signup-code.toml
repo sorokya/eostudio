@@ -11,6 +11,7 @@ name = "Menu Backdrop"
 kind = "picture"
 rect = [0, 0, 640, 480]
 value = "menu.background"
+picture_kind = "sprite"
 
 [[element]]
 id = "label-code"
@@ -77,6 +78,7 @@ name = "Side Artwork"
 kind = "picture"
 rect = [42, 140, 254, 330]
 value = "menu.side_artwork"
+picture_kind = "sprite"
 
 [[element]]
 id = "notice"

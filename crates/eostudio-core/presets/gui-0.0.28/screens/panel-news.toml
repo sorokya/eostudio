@@ -36,6 +36,7 @@ kind = "picture"
 parent = "list"
 rect = [0, 0, 13, 13]
 value = "item.icon"
+picture_kind = "item-icon"
 when = [{ value = "item.has_icon", is = true }]
 
 [[element]]

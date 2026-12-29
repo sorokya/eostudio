@@ -71,6 +71,7 @@ when = [{ value = "paperdoll.weapon_graphic", more_than = 0 }]
 shift = [{ value = "paperdoll.weapon_offset_x", x = 1 }, { value = "paperdoll.weapon_offset_y", y = 1 }]
 align = "top-left"
 value = "paperdoll.weapon_graphic"
+picture_kind = "item-icon"
 
 [[element]]
 id = "armor-picture"
@@ -81,6 +82,7 @@ when = [{ value = "paperdoll.armor_graphic", more_than = 0 }]
 shift = [{ value = "paperdoll.armor_offset_x", x = 1 }, { value = "paperdoll.armor_offset_y", y = 1 }]
 align = "top-left"
 value = "paperdoll.armor_graphic"
+picture_kind = "item-icon"
 
 [[element]]
 id = "shield-picture"
@@ -91,6 +93,7 @@ when = [{ value = "paperdoll.shield_graphic", more_than = 0 }]
 shift = [{ value = "paperdoll.shield_offset_x", x = 1 }, { value = "paperdoll.shield_offset_y", y = 1 }]
 align = "top-left"
 value = "paperdoll.shield_graphic"
+picture_kind = "item-icon"
 
 [[element]]
 id = "head-picture"
@@ -102,6 +105,7 @@ when = [{ value = "paperdoll.head_graphic", more_than = 0 }]
 shift = [{ value = "paperdoll.head_offset_y", y = 1 }]
 align = "top-left"
 value = "paperdoll.head_graphic"
+picture_kind = "item-icon"
 
 [[element]]
 id = "necklace-picture"
@@ -110,6 +114,7 @@ kind = "picture"
 rect = [156, 50, 0, 0]
 when = [{ value = "paperdoll.necklace_graphic", more_than = 0 }]
 value = "paperdoll.necklace_graphic"
+picture_kind = "item-icon"
 
 [[element]]
 id = "gloves-picture"
@@ -118,6 +123,7 @@ kind = "picture"
 rect = [26, 187, 0, 0]
 when = [{ value = "paperdoll.gloves_graphic", more_than = 0 }]
 value = "paperdoll.gloves_graphic"
+picture_kind = "item-icon"
 
 [[element]]
 id = "boots-picture"
@@ -126,6 +132,7 @@ kind = "picture"
 rect = [91, 218, 0, 0]
 when = [{ value = "paperdoll.boots_graphic", more_than = 0 }]
 value = "paperdoll.boots_graphic"
+picture_kind = "item-icon"
 
 [[element]]
 id = "belt-picture"
@@ -134,6 +141,7 @@ kind = "picture"
 rect = [91, 187, 0, 0]
 when = [{ value = "paperdoll.belt_graphic", more_than = 0 }]
 value = "paperdoll.belt_graphic"
+picture_kind = "item-icon"
 
 [[element]]
 id = "ring1-picture"
@@ -142,6 +150,7 @@ kind = "picture"
 rect = [151, 187, 0, 0]
 when = [{ value = "paperdoll.ring1_graphic", more_than = 0 }]
 value = "paperdoll.ring1_graphic"
+picture_kind = "item-icon"
 
 [[element]]
 id = "ring2-picture"
@@ -150,6 +159,7 @@ kind = "picture"
 rect = [184, 187, 0, 0]
 when = [{ value = "paperdoll.ring2_graphic", more_than = 0 }]
 value = "paperdoll.ring2_graphic"
+picture_kind = "item-icon"
 
 [[element]]
 id = "armlet1-picture"
@@ -158,6 +168,7 @@ kind = "picture"
 rect = [151, 218, 0, 0]
 when = [{ value = "paperdoll.armlet1_graphic", more_than = 0 }]
 value = "paperdoll.armlet1_graphic"
+picture_kind = "item-icon"
 
 [[element]]
 id = "armlet2-picture"
@@ -166,6 +177,7 @@ kind = "picture"
 rect = [184, 218, 0, 0]
 when = [{ value = "paperdoll.armlet2_graphic", more_than = 0 }]
 value = "paperdoll.armlet2_graphic"
+picture_kind = "item-icon"
 
 [[element]]
 id = "bracer1-picture"
@@ -174,6 +186,7 @@ kind = "picture"
 rect = [151, 249, 0, 0]
 when = [{ value = "paperdoll.bracer1_graphic", more_than = 0 }]
 value = "paperdoll.bracer1_graphic"
+picture_kind = "item-icon"
 
 [[element]]
 id = "bracer2-picture"
@@ -182,6 +195,7 @@ kind = "picture"
 rect = [184, 249, 0, 0]
 when = [{ value = "paperdoll.bracer2_graphic", more_than = 0 }]
 value = "paperdoll.bracer2_graphic"
+picture_kind = "item-icon"
 
 [[element]]
 id = "accessory-picture"
@@ -190,6 +204,7 @@ kind = "picture"
 rect = [54, 249, 0, 0]
 when = [{ value = "paperdoll.accessory_graphic", more_than = 0 }]
 value = "paperdoll.accessory_graphic"
+picture_kind = "item-icon"
 
 [[element]]
 id = "close"

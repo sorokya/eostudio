@@ -85,6 +85,42 @@ pub fn write_theme(theme: &GuiTheme) -> String {
             let _ = writeln!(out, "strength = {{ {} }}", parts.join(", "));
         }
     }
+    for (key, kind) in &theme.picture_kinds {
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        let _ = writeln!(out, "[picture_kind.{}]", toml_key(key));
+        let _ = writeln!(out, "graphic = {}", kind.graphic);
+        let _ = writeln!(out, "multiply = {}", kind.multiply);
+        let _ = writeln!(out, "add = {}", kind.add);
+        if kind.frames != 1 {
+            let _ = writeln!(out, "frames = {}", kind.frames);
+        }
+        if let Some(width) = kind.frame_width {
+            let _ = writeln!(out, "frame_width = {width}");
+        }
+        if let Some(crop) = kind.crop {
+            let _ = writeln!(out, "crop = {}", write_rect(crop));
+        }
+        if let Some(anchor) = kind.anchor {
+            let _ = writeln!(out, "anchor = [{}, {}]", anchor[0], anchor[1]);
+        }
+        if let Some(view) = kind.view {
+            let _ = writeln!(out, "view = [{}, {}]", view[0], view[1]);
+        }
+        if let Some(fit) = kind.fit {
+            let _ = writeln!(out, "fit = [{}, {}]", fit[0], fit[1]);
+        }
+        if kind.trim_step != 20 {
+            let _ = writeln!(out, "trim_step = {}", kind.trim_step);
+        }
+        if kind.trim_every != 50 {
+            let _ = writeln!(out, "trim_every = {}", kind.trim_every);
+        }
+        if kind.trim_steps != 3 {
+            let _ = writeln!(out, "trim_steps = {}", kind.trim_steps);
+        }
+    }
     out
 }
 
@@ -341,6 +377,9 @@ fn write_element(out: &mut String, element: &Element) {
     }
     if let Some(value) = &element.value {
         let _ = writeln!(out, "value = {}", toml_string(value));
+    }
+    if let Some(value) = &element.picture_kind {
+        let _ = writeln!(out, "picture_kind = {}", toml_string(value));
     }
     if let Some(value) = element.max_length {
         let _ = writeln!(out, "max_length = {value}");
@@ -609,6 +648,9 @@ fn write_case_fields(out: &mut String, fields: &CaseFields) {
     }
     if let Some(value) = &fields.value {
         let _ = writeln!(out, "value = {}", toml_string(value));
+    }
+    if let Some(value) = &fields.picture_kind {
+        let _ = writeln!(out, "picture_kind = {}", toml_string(value));
     }
     if let Some(value) = fields.max_length {
         let _ = writeln!(out, "max_length = {value}");

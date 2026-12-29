@@ -15,6 +15,7 @@ follow = { what = "pointer", inside = [0, 0, 640, 480] }
 shift = [{ value = "drag.item_offset_x", x = 1 }, { value = "drag.item_offset_y", y = 1 }]
 alpha = 128
 value = "inventory.drag_icon"
+picture_kind = "item-icon"
 
 [[element]]
 id = "drag-spell"
@@ -23,8 +24,10 @@ kind = "picture"
 rect = [0, 0, 34, 32]
 when = [{ value = "spells.dragging", is = true }]
 follow = { what = "pointer", offset = [-16, -16], inside = [0, 0, 640, 480] }
+frame = 1
 alpha = 128
 value = "spells.drag_icon"
+picture_kind = "spell-icon"
 
 [[element]]
 id = "drag-skill"
@@ -33,8 +36,10 @@ kind = "picture"
 rect = [0, 0, 34, 32]
 when = [{ value = "skills.dragging", is = true }]
 follow = { what = "pointer", offset = [-16, -16], inside = [0, 0, 640, 480] }
+frame = 1
 alpha = 128
 value = "skills.drag_icon"
+picture_kind = "spell-icon"
 
 [[preview]]
 name = "item"

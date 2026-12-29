@@ -33,6 +33,7 @@ rect = [0, 0, 7, 9]
 when = [{ value = "item.has_icon", is = true }]
 shift = [{ value = "item.icon_x", x = 1 }, { value = "item.icon_y", y = 1 }]
 value = "item.icon"
+picture_kind = "item-icon"
 
 [[element]]
 id = "health-bars"

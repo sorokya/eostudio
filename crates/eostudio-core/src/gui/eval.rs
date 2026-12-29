@@ -177,23 +177,7 @@ pub struct DrawText {
     pub align: Align,
 }
 
-/// The client graphics library and resource rule for a numeric picture value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GraphicSource {
-    /// `gfx023`, inventory/sub-item resource `2 * graphic + 100`.
-    ItemIcon,
-    /// `gfx023`, map/ground item resource `2 * graphic + 99`.
-    ItemGround,
-    /// `gfx025`, spell/skill icon `graphic + 100`, normal frame.
-    SpellIcon,
-    /// `gfx025`, spell/skill icon frame 1 (highlighted).
-    SpellIconHighlight,
-    /// `gfx021`, NPC standing frame `40 * graphic + 61`.
-    NpcFrame,
-    /// `gfx008`, head and neck crop from the character stand sheet.
-    Head,
-}
-
+/// A numeric picture drawn from its `[picture_kind.<key>]` rule.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DrawGraphic {
     pub key: String,
@@ -201,7 +185,8 @@ pub struct DrawGraphic {
     pub rect: Rect,
     pub align: Align,
     pub alpha: u8,
-    pub source: GraphicSource,
+    pub picture: PictureKind,
+    pub frame: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1258,56 +1243,6 @@ fn draw_credits_special(
     }
 }
 
-fn picture_graphic_source(ctx: &Context<'_>, key: &str, element_id: &str) -> GraphicSource {
-    let screen = ctx.screen.key.as_str();
-    if key.contains("spell") || key.contains("skill") {
-        if key.ends_with("drag_icon") {
-            return GraphicSource::SpellIconHighlight;
-        }
-        return GraphicSource::SpellIcon;
-    }
-    if screen == "notification" {
-        return if element_id == "spell-icon" {
-            GraphicSource::SpellIcon
-        } else {
-            GraphicSource::ItemIcon
-        };
-    }
-    if matches!(screen, "panel-spells" | "panel-skills") {
-        if key == "item.icon" && matches!(ctx.lookup("item.hovered"), Some(GuiValue::Flag(true))) {
-            return GraphicSource::SpellIconHighlight;
-        }
-        return GraphicSource::SpellIcon;
-    }
-    if screen == "learn" {
-        return GraphicSource::SpellIcon;
-    }
-    if screen == "hotkeys" {
-        return match key {
-            "item.icon" => GraphicSource::SpellIcon,
-            "item.graphic" => GraphicSource::ItemGround,
-            _ => GraphicSource::ItemIcon,
-        };
-    }
-    if screen == "memo" {
-        return if ctx.lookup_text("memo.page") == "npc" {
-            GraphicSource::NpcFrame
-        } else {
-            GraphicSource::ItemIcon
-        };
-    }
-    if matches!(screen, "chest" | "locker" | "crafter" | "shop" | "trade") {
-        return GraphicSource::ItemGround;
-    }
-    if matches!(screen, "paperdoll" | "main") {
-        return GraphicSource::ItemIcon;
-    }
-    if key.contains("head") {
-        return GraphicSource::Head;
-    }
-    GraphicSource::ItemIcon
-}
-
 fn draw_special(
     element: &Element,
     resolved: &Element,
@@ -1788,20 +1723,35 @@ fn draw_normal_element(
                 }
             }
             if !drawn {
-                let source = picture_graphic_source(ctx, &key, &element.id);
-                output.push(DrawItem {
-                    element: element.id.clone(),
-                    list_entry,
-                    clip: None,
-                    kind: DrawKind::Graphic(DrawGraphic {
-                        key,
-                        value,
-                        rect: [x, y, resolved.rect[2], resolved.rect[3]],
-                        align,
-                        alpha: resolved.alpha.unwrap_or(255),
-                        source,
-                    }),
-                });
+                let kind_name = resolved.picture_kind.as_deref().unwrap_or("item-icon");
+                let picture = ctx
+                    .data
+                    .theme
+                    .picture_kinds
+                    .get(kind_name)
+                    .cloned()
+                    .unwrap_or_default();
+                let frame = resolved
+                    .frame
+                    .as_ref()
+                    .map(|frame| numeric_ref_value(frame, ctx).unwrap_or(0))
+                    .unwrap_or(0);
+                if picture.frames > 0 && (0..i64::from(picture.frames)).contains(&frame) {
+                    output.push(DrawItem {
+                        element: element.id.clone(),
+                        list_entry,
+                        clip: None,
+                        kind: DrawKind::Graphic(DrawGraphic {
+                            key,
+                            value,
+                            rect: [x, y, resolved.rect[2], resolved.rect[3]],
+                            align,
+                            alpha: resolved.alpha.unwrap_or(255),
+                            picture,
+                            frame: frame as u32,
+                        }),
+                    });
+                }
             }
         }
         ElementKind::Bar => {

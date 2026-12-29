@@ -40,6 +40,7 @@ kind = "picture"
 parent = "lines"
 rect = [0, 0, 13, 13]
 value = "item.icon"
+picture_kind = "item-icon"
 when = [{ value = "item.icon", not = "" }]
 
 [[element]]

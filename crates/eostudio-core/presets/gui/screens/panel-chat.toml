@@ -34,6 +34,7 @@ parent = "lines"
 rect = [0, 0, 13, 13]
 when = [{ value = "item.icon", not = "" }]
 value = "item.icon"
+picture_kind = "item-icon"
 
 [[element]]
 id = "line-text"

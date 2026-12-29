@@ -189,6 +189,7 @@ tooltip = { screen = "tooltip" }
 accept = ["outside-parent", "overlapping-click-areas"]
 align = "center"
 value = "item.icon"
+picture_kind = "spell-icon"
 
 [[element]]
 id = "skill-name"

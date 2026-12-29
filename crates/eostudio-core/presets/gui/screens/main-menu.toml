@@ -10,6 +10,7 @@ name = "Menu Backdrop"
 kind = "picture"
 rect = [0, 0, 640, 480]
 value = "menu.background"
+picture_kind = "sprite"
 
 [[element]]
 id = "artwork"
@@ -17,6 +18,7 @@ name = "Main Artwork"
 kind = "picture"
 rect = [229, 70, 400, 400]
 value = "menu.artwork"
+picture_kind = "sprite"
 
 [[element]]
 id = "create-account"

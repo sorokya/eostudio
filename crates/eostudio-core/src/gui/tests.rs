@@ -588,6 +588,95 @@ strength = { sprite = "edit.meter", back = "edit.meter-back", fill = "edit.meter
 }
 
 #[test]
+fn picture_kinds_round_trip_and_drive_picture_elements() {
+    let source = r##"
+[picture_kind.demo]
+graphic = 25
+multiply = 1
+add = 100
+frames = 2
+frame_width = 34
+crop = [0, 0, 34, 32]
+anchor = [10, 20]
+view = [100, 80]
+fit = [50, 40]
+trim_step = 10
+trim_every = 25
+trim_steps = 2
+"##;
+    let theme = parse_theme("gui/theme.toml", source).expect("theme parses");
+    let kind = theme.picture_kinds.get("demo").expect("picture kind");
+    assert_eq!(kind.graphic, 25);
+    assert_eq!((kind.multiply, kind.add), (1, 100));
+    assert_eq!((kind.frames, kind.frame_width), (2, Some(34)));
+    assert_eq!(kind.crop, Some([0, 0, 34, 32]));
+    assert_eq!(kind.anchor, Some([10, 20]));
+    assert_eq!(kind.fit, Some([50, 40]));
+    let text = write_theme(&theme);
+    assert_eq!(parse_theme("gui/theme.toml", &text).unwrap(), theme);
+    assert_eq!(
+        write_theme(&parse_theme("gui/theme.toml", &text).unwrap()),
+        text
+    );
+
+    let data = builtin();
+    let screen = data.screens.get("memo").expect("memo");
+    let preview = screen
+        .previews
+        .iter()
+        .find(|preview| preview.name == "npc-preview")
+        .expect("npc preview");
+    let state = GuiState::for_preview(data, "memo", preview);
+    let items = evaluate(data, &state);
+    let npc = items
+        .iter()
+        .find_map(|item| match &item.kind {
+            DrawKind::Graphic(graphic) if item.element == "npc-preview" => Some(graphic),
+            _ => None,
+        })
+        .expect("npc preview graphic");
+    assert_eq!(npc.picture.graphic, 21);
+    assert_eq!(npc.picture.anchor, Some([108, 55]));
+    assert_eq!(npc.picture.fit, Some([200, 88]));
+    let item_preview = screen
+        .previews
+        .iter()
+        .find(|preview| preview.name == "item-preview")
+        .expect("item preview");
+    let state = GuiState::for_preview(data, "memo", item_preview);
+    let items = evaluate(data, &state);
+    let item_graphic = items
+        .iter()
+        .find_map(|item| match &item.kind {
+            DrawKind::Graphic(graphic) if item.element == "preview" => Some(graphic),
+            _ => None,
+        })
+        .expect("item preview graphic");
+    assert_eq!(item_graphic.picture.graphic, 23);
+    assert_eq!(item_graphic.picture.anchor, Some([108, 50]));
+    assert_eq!(item_graphic.picture.fit, None);
+    assert_eq!(data.theme.picture_kinds.len(), 8);
+}
+
+#[test]
+fn checks_report_missing_picture_kinds() {
+    let mut data = builtin().clone();
+    let screen = data.screens.get_mut("memo").expect("memo");
+    let element = screen
+        .elements
+        .iter_mut()
+        .find(|element| element.id == "preview")
+        .expect("preview");
+    element.picture_kind = Some("missing".to_owned());
+    let findings = check(&data, None);
+    assert!(
+        findings
+            .iter()
+            .any(|finding| finding.kind == "missing-picture-kind")
+    );
+}
+
+#[test]
 fn checks_report_missing_edit_looks() {
     let mut data = builtin().clone();
     let screen = data.screens.get_mut("input-box").expect("input-box");

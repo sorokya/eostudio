@@ -62,6 +62,7 @@ pub enum ElementField {
     Multiline(bool),
     Lines(Option<i32>),
     Look(Option<String>),
+    PictureKind(Option<String>),
     Border(bool),
     Background(bool),
     Strength(bool),
@@ -193,6 +194,9 @@ impl Element {
             }
             ElementField::Look(value) => {
                 ElementField::Look(std::mem::replace(&mut self.look, value))
+            }
+            ElementField::PictureKind(value) => {
+                ElementField::PictureKind(std::mem::replace(&mut self.picture_kind, value))
             }
             ElementField::Border(value) => {
                 ElementField::Border(std::mem::replace(&mut self.border, value))

@@ -53,6 +53,7 @@ rect = [0, 0, 50, 50]
 when = [{ value = "notification.kind", is = "item" }]
 shift = [{ value = "notification.item_icon_x", from = 29, x = 1 }, { value = "notification.item_icon_y", from = 28, y = 1 }]
 value = "notification.icon"
+picture_kind = "item-icon"
 
 [[element]]
 id = "spell-icon"
@@ -62,6 +63,7 @@ rect = [0, 0, 34, 32]
 when = [{ value = "notification.kind", is = "spell" }]
 shift = [{ value = "notification.spell_icon_x", from = 29, x = 1 }, { value = "notification.spell_icon_y", from = 28, y = 1 }]
 value = "notification.icon"
+picture_kind = "spell-icon"
 
 [[element]]
 id = "item-mark-back"

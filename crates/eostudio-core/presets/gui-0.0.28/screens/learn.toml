@@ -196,6 +196,7 @@ rect = [4, 0, 34, 32]
 accept = ["outside-parent"]
 align = "center"
 value = "item.icon"
+picture_kind = "spell-icon"
 
 [[element]]
 id = "skill-name"

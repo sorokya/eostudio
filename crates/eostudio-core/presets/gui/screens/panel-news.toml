@@ -33,6 +33,7 @@ parent = "list"
 rect = [0, 0, 13, 13]
 when = [{ value = "item.has_icon", is = true }]
 value = "item.icon"
+picture_kind = "item-icon"
 
 [[element]]
 id = "line-text"

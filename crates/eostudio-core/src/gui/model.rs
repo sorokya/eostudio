@@ -66,6 +66,53 @@ pub struct GuiTheme {
     pub styles: BTreeMap<String, TextStyle>,
     /// Text-box looks: frame sprites or a rounded code frame, text offset and strength meter.
     pub edit_looks: BTreeMap<String, EditLook>,
+    /// Picture kinds: graphic file, number formula, frames, crop and placement of picture values.
+    pub picture_kinds: BTreeMap<String, PictureKind>,
+}
+
+/// One `[picture_kind.<key>]` entry in theme.toml.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PictureKind {
+    /// Graphic file (gfx0NN) number.
+    pub graphic: u32,
+    /// Resource number = value * multiply + add.
+    pub multiply: i32,
+    pub add: i32,
+    /// Number of frames in the sheet (default 1).
+    pub frames: u32,
+    /// Width of one frame in the source sheet (default crop width or bitmap width).
+    pub frame_width: Option<i32>,
+    /// Fixed source crop [x, y, width, height]; absent uses the whole bitmap.
+    pub crop: Option<Rect>,
+    /// Center anchor inside the element rect, relative to its top-left corner.
+    pub anchor: Option<[i32; 2]>,
+    /// Preview view area [width, height] for anchored pictures: the draw is clipped to it.
+    pub view: Option<[i32; 2]>,
+    /// Fit the frame inside [width, height], trimming the excess from the center.
+    pub fit: Option<[i32; 2]>,
+    /// Vertical trim step in pixels and the excess threshold between steps.
+    pub trim_step: i32,
+    pub trim_every: i32,
+    pub trim_steps: i32,
+}
+
+impl Default for PictureKind {
+    fn default() -> Self {
+        Self {
+            graphic: 0,
+            multiply: 1,
+            add: 0,
+            frames: 1,
+            frame_width: None,
+            crop: None,
+            anchor: None,
+            view: None,
+            fit: None,
+            trim_step: 20,
+            trim_every: 50,
+            trim_steps: 3,
+        }
+    }
 }
 
 /// One `[edit_look.<key>]` entry in theme.toml.
@@ -810,6 +857,7 @@ pub struct CaseFields {
     pub bold: Option<bool>,
     pub size: Option<i32>,
     pub align: Option<Align>,
+    pub picture_kind: Option<String>,
     pub wrap: Option<i32>,
     pub line_height: Option<i32>,
     pub max_lines: Option<i32>,
@@ -909,6 +957,7 @@ pub struct Element {
     pub bold: Option<bool>,
     pub size: Option<i32>,
     pub align: Option<Align>,
+    pub picture_kind: Option<String>,
     pub wrap: Option<i32>,
     pub line_height: Option<i32>,
     pub max_lines: Option<i32>,
@@ -1000,6 +1049,7 @@ impl Element {
             bold: self.bold,
             size: self.size,
             align: self.align,
+            picture_kind: self.picture_kind.clone(),
             wrap: self.wrap,
             line_height: self.line_height,
             max_lines: self.max_lines,
@@ -1174,6 +1224,9 @@ impl Element {
         }
         if let Some(value) = patch.align {
             self.align = Some(value);
+        }
+        if let Some(value) = &patch.picture_kind {
+            self.picture_kind = Some(value.clone());
         }
         if let Some(value) = patch.wrap {
             self.wrap = Some(value);

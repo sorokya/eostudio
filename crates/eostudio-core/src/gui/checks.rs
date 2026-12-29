@@ -781,6 +781,17 @@ fn check_screen(
     let mut clickable: Vec<(String, Rect, Vec<Condition>, &'static str)> = Vec::new();
     for element in &screen.elements {
         let el = element.id.as_str();
+        if element.kind == ElementKind::Picture {
+            let kind_name = element.picture_kind.as_deref().unwrap_or("item-icon");
+            if !data.theme.picture_kinds.contains_key(kind_name) {
+                findings.push(Finding::element(
+                    screen_key,
+                    el,
+                    "missing-picture-kind",
+                    format!("Picture kind `{kind_name}` is not in theme.toml."),
+                ));
+            }
+        }
         // Edit box look.
         if element.kind == ElementKind::Edit {
             let look_name = element.look.as_deref().unwrap_or("standard");

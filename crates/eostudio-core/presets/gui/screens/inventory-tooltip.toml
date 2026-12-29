@@ -48,6 +48,7 @@ rect = [14, 42, 33, 40]
 when = [{ value = "item_tooltip.transform_visible", is = true }]
 shift = [{ value = "item_tooltip.left", from = 145, x = 1 }, { value = "item_tooltip.top", from = 342, y = 1 }]
 value = "item_tooltip.current_head"
+picture_kind = "head"
 
 [[element]]
 id = "transform-arrow"
@@ -66,6 +67,7 @@ rect = [46, 42, 33, 40]
 when = [{ value = "item_tooltip.transform_visible", is = true }]
 shift = [{ value = "item_tooltip.left", from = 145, x = 1 }, { value = "item_tooltip.top", from = 342, y = 1 }]
 value = "item_tooltip.transformed_head"
+picture_kind = "head"
 
 [[element]]
 id = "scroll-up"

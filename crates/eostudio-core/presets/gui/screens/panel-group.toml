@@ -41,6 +41,7 @@ kind = "picture"
 parent = "list"
 rect = [0, 0, 13, 13]
 value = "item.icon"
+picture_kind = "item-icon"
 
 [[element]]
 id = "member-name"
@@ -76,6 +77,7 @@ kind = "picture"
 parent = "list"
 rect = [352, 1, 56, 10]
 value = "item.remove_icon"
+picture_kind = "sprite"
 
 [[element.case]]
 when = [{ value = "item.removable", is = true }, { value = "item.hovered", is = true }]

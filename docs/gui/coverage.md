@@ -64,7 +64,7 @@ Recordings are the 0.3.29K reference states (469 total) linked by the screen/sta
 | `login` | Login | screen | 12 | 5 |
 | `main` | Game Screen | screen | 9 | 68 |
 | `main-menu` | Main Menu | screen | 7 | 5 |
-| `memo` | Memo | window | 10 | 9 |
+| `memo` | Memo | window | 11 | 9 |
 | `menu-loading` | Loading World | overlay | 3 | 8 |
 | `menu-message-box` | Message Box | popup | 8 | 11 |
 | `menu-text-window` | Text Window | window | 5 | 7 |
@@ -141,7 +141,7 @@ Every built-in element id is listed under its screen. The test verifies that eac
 - `login`: `background`, `artwork`, `lower-panel`, `create-account`, `play`, `credits`, `exit`, `account-name`, `password`, `log-in`, `cancel`, `recover`
 - `main`: `background`, `map-view`, `path-marker`, `tile-cursor`, `loading-fill`, `loading-box`, `loading-text`, `loading-wait-text`, `timed-text`
 - `main-menu`: `background`, `artwork`, `create-account`, `play`, `credits`, `exit`, `version`
-- `memo`: `background`, `title`, `preview-background`, `preview`, `lines`, `row-highlight`, `line-name`, `line-value`, `scrollbar`, `close`
+- `memo`: `background`, `title`, `preview-background`, `preview`, `npc-preview`, `lines`, `row-highlight`, `line-name`, `line-value`, `scrollbar`, `close`
 - `menu-loading`: `spinner`, `status`, `tip`
 - `menu-message-box`: `background`, `title`, `line-1`, `progress-track`, `progress-fill`, `picture`, `close`, `confirm`
 - `menu-text-window`: `background`, `lines`, `line-text`, `scrollbar`, `ok`

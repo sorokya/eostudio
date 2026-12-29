@@ -48,6 +48,11 @@ parent = "grid"
 rect = [4, 2, 34, 32]
 when = [{ value = "item.visible", is = true }]
 value = "item.icon"
+picture_kind = "spell-icon"
+
+[[element.case]]
+when = [{ value = "item.hovered", is = true }]
+frame = 1
 
 [[element]]
 id = "slot-level"
@@ -70,6 +75,7 @@ kind = "picture"
 rect = [32, 14, 34, 32]
 when = [{ value = "skills.selected_id", more_than = -1 }]
 value = "skills.selected_icon"
+picture_kind = "spell-icon"
 
 [[element]]
 id = "selected-name"
