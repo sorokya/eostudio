@@ -98,20 +98,28 @@ Element kinds and their own fields
 
 | kind | fields |
 |---|---|
-| `image` | `sprite`, `state` (a name, or `{ value = .. }`), `frame` (number or `{ value = .. }` for sprites with `frames`), `opacity` (0-100), `tile` |
-| `fill` | `color`, `opacity`: a filled rectangle |
+| `image` | `sprite`, `state` (a name, or `{ value = .. }`), `frame` (number or `{ value = .. }` for sprites with `frames`), `alpha` (0-255, 255 = solid, the client's own blend levels), `tile` |
+| `fill` | `color`, `alpha`: a filled rectangle |
 | `button` | `sprite` with states, `action`, `caption` (text drawn by the client on it) |
 | `area` | click area only: `action`, `hint` |
 | `label` | `text`, `style`, `color` (overrides), `align` (left, center, right: x is then the left, middle or right point), `wrap` width, `line_height`, `max_lines` |
 | `edit` | `value`, `style`, `max_length`, `filter`, `case`, `password`, `multiline`, `lines`, `border`, `background`, `strength` |
 | `list` | `source` (a list value), `rows`, `columns`, `cell = [w, h]`, `flow` (down, right, inventory); its children are one entry, placed relative to the cell; inside, values start with `item.` |
-| `scrollbar` | `target` (list or label id), `up`, `down`, `thumb` (each `{ rect, sprite }`), `travel` |
+| `scrollbar` | `target` (list or label id), `up`, `down`, `thumb` (each `{ rect, hit, sprite }`), `travel`, `step`, `repeat` (ticks between steps while held) |
+| `slider` | `value`, `min`, `max`, `knob = { rect, hit, sprite }`, `travel`: the amount box |
 | `bar` | `value`, `max`, `sprite` or `color`, `direction`, `length`, `segments` |
-| `picture` | a graphic that depends on a value: `value` (item icon, spell icon, npc, face, background; the value is a graphic or the key of a sprite, see `choices`), `align` (top-left, or center = rect is the box it is centered in), `opacity` |
+| `picture` | a graphic that depends on a value: `value` (item icon, spell icon, npc, face, background; the value is a graphic or the key of a sprite, see `choices`), `align` (top-left, or center = rect is the box it is centered in), `alpha` |
 | `toggle` | `value`, `sprite` with states `on`/`off`, `action` |
 | `figure` | a character or npc drawn live: `value`, `direction`, `pose` |
 | `group` | only a parent, for a shared `when` or place |
 | `special` | something with its own drawing rule (map view, minimap, chat text, speech balloon): `special` = its name, `[element.settings]` = its numbers; the rule is described in words in the export's guide |
+
+Variants of one element: when only some fields change with a state, write them once more under `[[element.case]]` with a `when`; the first case that holds
+replaces those fields (any of `rect`, `hit`, `sprite`, `state`, `text`, `style`, `color`, `action`, `value`, `filter`, `max_length`, ..). So a message box has one OK button, not 26.
+Screens whose size changes have `[[layout]]` with `when`, `rect` and `draggable`; the first that holds wins. A `list` may have `places`, the entry positions by number of entries:
+`places = { 1 = [[30, 183]], 2 = [[18, 183], [106, 183]] }`.
+`tooltip = { screen = "item-tip", at = [76, 50], flip = [630, 63] }`: tips are screens of kind popup, drawn from the same elements, placed at the hovered part.
+Style names may be combined with `underline = true` and `size` on a label.
 
 More fields: `shift = [{ value = "menu.preview.skin", from = 0, x = 22, y = 0 }]` moves an element by (value - from) times x and y (markers, cursors; whole
 numbers, cut off towards zero). `edit`: `filter` = any, letters, digits, letters-digits, name, password, email, amount; `case` = as-typed, upper, lower, first-upper;
