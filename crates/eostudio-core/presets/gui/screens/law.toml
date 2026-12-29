@@ -1,0 +1,283 @@
+key = "law"
+name = "Law"
+kind = "window"
+rect = [49, 15, 284, 290]
+draggable = [10, 8, 346, 19]
+layer = 160
+closes = ["crafter", "shop", "locker", "learn", "guild", "memo"]
+pages = ["menu", "services", "marriage", "divorce"]
+
+[[element]]
+id = "background"
+name = "Law window"
+kind = "image"
+rect = [0, 0, 284, 290]
+hit = [0, 0, 285, 291]
+sprite = "shop.background"
+drag = "window"
+
+[[element]]
+id = "title"
+name = "Law npc name"
+kind = "label"
+rect = [22, 17, 230, 16]
+text = "{law.npc_name}"
+style = "dialog"
+
+[[element]]
+id = "menu-highlight"
+name = "Hovered law menu row"
+kind = "image"
+rect = [16, 49, 232, 36]
+sprite = "control.tall-row-highlight"
+alpha = 12
+shift = [{ value = "law.hovered_row", from = 0, x = 0, y = 37 }]
+when = [{ any = [{ value = "law.page", is = "menu" }, { value = "law.page", is = "services" }] }, { value = "law.hovered_row", more_than = -1 }]
+
+# ---------- Menu page ----------
+[[element]]
+id = "menu-icon-services"
+name = "Law services icon"
+kind = "image"
+rect = [22, 50, 32, 31]
+sprite = "game.icon-9"
+when = [{ value = "law.page", is = "menu" }]
+
+[[element]]
+id = "menu-services-title"
+name = "Registration service title"
+kind = "label"
+rect = [78, 54, 180, 14]
+text = "{text:game.RegistrationService}"
+style = "dialog"
+when = [{ value = "law.page", is = "menu" }]
+
+[[element]]
+id = "menu-services-detail"
+name = "Registration service detail"
+kind = "label"
+rect = [78, 68, 180, 14]
+text = "{text:game.RequestMarriageOrDivorce}"
+style = "dialog"
+when = [{ value = "law.page", is = "menu" }]
+
+[[element]]
+id = "menu-row-services"
+name = "Law services row"
+kind = "area"
+rect = [18, 44, 234, 43]
+action = "law.show-services"
+when = [{ value = "law.page", is = "menu" }]
+
+# ---------- Services page ----------
+[[element]]
+id = "services-icon-marriage"
+name = "Marriage icon"
+kind = "image"
+rect = [22, 50, 32, 31]
+sprite = "game.icon-23"
+when = [{ value = "law.page", is = "services" }]
+
+[[element]]
+id = "services-icon-divorce"
+name = "Divorce icon"
+kind = "image"
+rect = [22, 87, 32, 31]
+sprite = "game.icon-24"
+when = [{ value = "law.page", is = "services" }]
+
+[[element]]
+id = "services-marriage-title"
+name = "Marriage title"
+kind = "label"
+rect = [78, 54, 180, 14]
+text = "{text:game.Marriage}"
+style = "dialog"
+when = [{ value = "law.page", is = "services" }]
+
+[[element]]
+id = "services-marriage-detail"
+name = "Marriage detail"
+kind = "label"
+rect = [78, 68, 180, 14]
+text = "{text:game.RequestWeddingApproval}"
+style = "dialog"
+when = [{ value = "law.page", is = "services" }]
+
+[[element]]
+id = "services-divorce-title"
+name = "Divorce title"
+kind = "label"
+rect = [78, 91, 180, 14]
+text = "{text:game.Divorce}"
+style = "dialog"
+when = [{ value = "law.page", is = "services" }]
+
+[[element]]
+id = "services-divorce-detail"
+name = "Divorce detail"
+kind = "label"
+rect = [78, 105, 180, 14]
+text = "{text:game.BreakUpWithPartner}"
+style = "dialog"
+when = [{ value = "law.page", is = "services" }]
+
+[[element]]
+id = "services-row-marriage"
+name = "Marriage row"
+kind = "area"
+rect = [18, 44, 234, 43]
+action = "law.show-marriage"
+when = [{ value = "law.page", is = "services" }]
+
+[[element]]
+id = "services-row-divorce"
+name = "Divorce row"
+kind = "area"
+rect = [18, 87, 234, 37]
+action = "law.show-divorce"
+when = [{ value = "law.page", is = "services" }]
+
+# ---------- Text pages ----------
+[[element]]
+id = "lines"
+name = "Law text lines"
+kind = "list"
+rect = [16, 47, 232, 192]
+hover_hit = [2, -3, 234, 199]
+source = "law.lines"
+rows = 12
+cell = [232, 16]
+when = [{ any = [{ value = "law.page", is = "marriage" }, { value = "law.page", is = "divorce" }] }]
+
+[[element]]
+id = "row-highlight"
+name = "Hovered law text line"
+kind = "image"
+parent = "lines"
+rect = [0, 0, 232, 16]
+sprite = "control.row-highlight"
+alpha = 12
+when = [{ value = "item.hovered", is = true }]
+
+[[element]]
+id = "line-text"
+name = "Law text line"
+kind = "label"
+parent = "lines"
+rect = [6, 1, 220, 14]
+text = "{item.text}"
+style = "dialog"
+[[element.case]]
+when = [{ value = "item.link", is = true }, { value = "item.hovered", is = true }]
+style = "dialog-link-over"
+underline = true
+[[element.case]]
+when = [{ value = "item.link", is = true }]
+style = "dialog-link"
+underline = true
+
+[[element]]
+id = "link-marriage"
+name = "Marriage request link"
+kind = "area"
+parent = "lines"
+rect = [2, 0, 234, 16]
+action = "law.marriage-link"
+sound = "select"
+when = [{ value = "law.page", is = "marriage" }, { value = "item.link", is = true }]
+
+[[element]]
+id = "link-divorce"
+name = "Divorce request link"
+kind = "area"
+parent = "lines"
+rect = [2, 0, 234, 16]
+action = "law.divorce-link"
+sound = "select"
+when = [{ value = "law.page", is = "divorce" }, { value = "item.link", is = true }]
+
+[[element]]
+id = "scrollbar"
+name = "Law scroll bar"
+kind = "scrollbar"
+rect = [252, 44, 16, 200]
+target = "lines"
+travel = 152
+step = 1
+repeat = 4
+up = { rect = [252, 44, 16, 15], hit = [252, 44, 16, 16], sprite = "window.scroll-up" }
+down = { rect = [252, 228, 16, 15], hit = [252, 228, 16, 16], sprite = "window.scroll-down" }
+thumb = { rect = [252, 60, 16, 15], hit = [252, 58, 16, 16], sprite = "window.scroll-thumb" }
+
+[[element]]
+id = "close"
+name = "Close"
+kind = "button"
+rect = [96, 252, 90, 28]
+hit = [92, 253, 91, 27]
+sprite = "game.button-1"
+action = "law.close"
+sound = "dialog-button-click"
+[[element.case]]
+when = [{ value = "law.page", not = "menu" }]
+rect = [144, 252, 90, 28]
+hit = [144, 253, 91, 27]
+
+[[element]]
+id = "back"
+name = "Back"
+kind = "button"
+rect = [48, 252, 90, 28]
+hit = [48, 253, 91, 27]
+sprite = "game.button-5"
+action = "law.back"
+sound = "dialog-button-click"
+when = [{ value = "law.page", not = "menu" }]
+
+[[preview]]
+name = "Law menu"
+[preview.values]
+"law.page" = "menu"
+
+[[preview]]
+name = "Law services"
+[preview.values]
+"law.page" = "services"
+
+[[preview]]
+name = "Law marriage"
+[preview.values]
+"law.page" = "marriage"
+
+[[preview]]
+name = "Law divorce"
+[preview.values]
+"law.page" = "divorce"
+
+[[preview]]
+name = "Law marriage, empty"
+[preview.values]
+"law.page" = "marriage"
+"law.lines" = []
+
+[[preview]]
+name = "Law marriage, long list"
+[preview.values]
+"law.page" = "marriage"
+"law.lines" = [
+  { "item.text" = "Line 1", "item.link" = false, "item.hovered" = false },
+  { "item.text" = "Line 2", "item.link" = false, "item.hovered" = false },
+  { "item.text" = "Line 3", "item.link" = false, "item.hovered" = false },
+  { "item.text" = "Line 4", "item.link" = false, "item.hovered" = false },
+  { "item.text" = "Line 5", "item.link" = false, "item.hovered" = false },
+  { "item.text" = "Line 6", "item.link" = false, "item.hovered" = false },
+  { "item.text" = "Line 7", "item.link" = false, "item.hovered" = false },
+  { "item.text" = "Line 8", "item.link" = false, "item.hovered" = false },
+  { "item.text" = "Line 9", "item.link" = false, "item.hovered" = false },
+  { "item.text" = "Line 10", "item.link" = false, "item.hovered" = false },
+  { "item.text" = "Line 11", "item.link" = false, "item.hovered" = false },
+  { "item.text" = "Line 12", "item.link" = false, "item.hovered" = false },
+  { "item.text" = "Line 13", "item.link" = true, "item.hovered" = false },
+]
+"law.scroll" = 1

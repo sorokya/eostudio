@@ -81,6 +81,12 @@ type = "text"
 description = "Name of the quest whose dialog is shown."
 
 [[value]]
+key = "dialog.has_quest_list"
+name = "Npc has more than one quest"
+type = "flag"
+description = "True when the server's talk packet listed at least two quests; the close mark at the top right is drawn, and clicking it toggles the quest list."
+
+[[value]]
 key = "dialog.page_index"
 name = "Dialog text page"
 type = "number"
@@ -646,3 +652,21 @@ key = "visual-doc.blink_right"
 name = "Right arrow blink"
 type = "number"
 description = "Ticks left on the fading right arrow."
+
+[[value]]
+key = "guild.hovered_row"
+name = "Hovered guild row"
+type = "number"
+description = "Menu row 0..4 or text line 0..11 under the mouse, -1 when none; the highlight and link colour follow it."
+
+[[value]]
+key = "inn.hovered_row"
+name = "Hovered inn row"
+type = "number"
+description = "Menu row 0..1 or text line 0..11 under the mouse, -1 when none; the highlight and link colour follow it."
+
+[[value]]
+key = "law.hovered_row"
+name = "Hovered law row"
+type = "number"
+description = "Menu row 0..1 or text line 0..11 under the mouse, -1 when none; the highlight and link colour follow it."
