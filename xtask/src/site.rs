@@ -287,6 +287,7 @@ fn inspect_site(root: &Path) -> Result<Report> {
         .collect();
     let mut local_refs: Vec<String> = Vec::new();
     let mut images: Vec<(String, Option<i32>, Option<i32>)> = Vec::new();
+    let mut favicons: Vec<(String, Option<(u32, u32)>)> = Vec::new();
     let mut videos: Vec<String> = Vec::new();
     let mut shots: Vec<String> = Vec::new();
 
@@ -344,6 +345,22 @@ fn inspect_site(root: &Path) -> Result<Report> {
         if let Some(shot) = tag.attr("data-shot") {
             shots.push(shot.to_owned());
         }
+        if tag.name == "link"
+            && tag.attr("rel").is_some_and(|rel| {
+                rel.split_whitespace()
+                    .any(|part| part.eq_ignore_ascii_case("icon"))
+            })
+            && let Some(href) = tag.attr("href")
+            && is_local(href)
+        {
+            let sizes = tag.attr("sizes").map(parse_icon_sizes);
+            if tag.attr("sizes").is_some() && sizes == Some(None) {
+                report
+                    .errors
+                    .push(format!("{href}: sizes must be WIDTHxHEIGHT, like 32x32"));
+            }
+            favicons.push((href.to_owned(), sizes.flatten()));
+        }
     }
 
     let mut expected_media: BTreeSet<String> = BTreeSet::new();
@@ -392,6 +409,13 @@ fn inspect_site(root: &Path) -> Result<Report> {
             expected_media.insert(src.clone());
         }
     }
+    for (href, _) in &favicons {
+        if let Some(clean) = clean_relative(href)
+            && clean.starts_with("media/")
+        {
+            expected_media.insert(clean);
+        }
+    }
 
     let mut seen: BTreeSet<String> = BTreeSet::new();
     for reference in &local_refs {
@@ -433,6 +457,32 @@ fn inspect_site(root: &Path) -> Result<Report> {
             }
         } else {
             report.errors.push(format!("{src}: unreadable PNG header"));
+        }
+    }
+
+    // Favicons are PNGs at the size their link declares.
+    for (href, declared) in &favicons {
+        let clean = clean_relative(href).unwrap_or_else(|| href.clone());
+        let path = site.join(&clean);
+        let Ok(bytes) = fs::read(&path) else {
+            continue;
+        };
+        if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            report.errors.push(format!("{href}: not a PNG picture"));
+            continue;
+        }
+        let Some((real_w, real_h)) = png_size(&bytes) else {
+            report.errors.push(format!("{href}: unreadable PNG header"));
+            continue;
+        };
+        match declared {
+            Some((w, h)) if (*w, *h) != (real_w, real_h) => report.errors.push(format!(
+                "{href}: sizes say {w}x{h}, picture is {real_w}x{real_h}"
+            )),
+            None => report
+                .errors
+                .push(format!("{href}: link rel=icon needs a sizes attribute")),
+            _ => {}
         }
     }
 
@@ -523,6 +573,11 @@ fn human_size(bytes: u64) -> String {
     } else {
         format!("{bytes} B")
     }
+}
+
+fn parse_icon_sizes(value: &str) -> Option<(u32, u32)> {
+    let (width, height) = value.trim().split_once(['x', 'X'])?;
+    Some((width.trim().parse().ok()?, height.trim().parse().ok()?))
 }
 
 fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
@@ -755,4 +810,63 @@ fn clean_relative(value: &str) -> Option<String> {
         }
     }
     Some(parts.join("/"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn png_header(width: u32, height: u32) -> Vec<u8> {
+        let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+        bytes.extend_from_slice(&13u32.to_be_bytes());
+        bytes.extend_from_slice(b"IHDR");
+        bytes.extend_from_slice(&width.to_be_bytes());
+        bytes.extend_from_slice(&height.to_be_bytes());
+        bytes
+    }
+
+    fn temp_root(tag: &str) -> std::path::PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_nanos());
+        let root = std::env::temp_dir().join(format!(
+            "eostudio-site-{tag}-{}-{nanos}",
+            std::process::id()
+        ));
+        let site = root.join("site");
+        fs::create_dir_all(site.join("media")).expect("create temp site");
+        fs::write(
+            site.join("index.html"),
+            "<!DOCTYPE html><html><head><link rel=\"icon\" type=\"image/png\" sizes=\"32x32\" href=\"media/icon-32.png\"></head><body></body></html>",
+        )
+        .expect("write index");
+        fs::write(site.join("media/icon-32.png"), png_header(32, 32)).expect("write favicon");
+        root
+    }
+
+    #[test]
+    fn site_check_reads_the_favicon_size() {
+        let root = temp_root("favicon-ok");
+        let report = inspect_site(&root).expect("inspect temp site");
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert!(report.referenced.contains("media/icon-32.png"));
+        let _ = fs::remove_dir_all(&root);
+
+        let root = temp_root("favicon-bad");
+        fs::write(
+            root.join("site/index.html"),
+            "<!DOCTYPE html><html><head><link rel=\"icon\" type=\"image/png\" sizes=\"16x16\" href=\"media/icon-32.png\"></head><body></body></html>",
+        )
+        .expect("write mismatched index");
+        let report = inspect_site(&root).expect("inspect temp site");
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|error| error.contains("sizes say 16x16, picture is 32x32")),
+            "{:?}",
+            report.errors
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
 }

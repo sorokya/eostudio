@@ -1,6 +1,7 @@
-//! Embeds `assets/eostudio.ico` as the Windows executable icon when a resource
-//! compiler is available. Uses only the toolchain's `windres` (no new Rust
-//! dependency); other targets do nothing.
+//! Embeds `assets/eostudio.ico` (16, 24, 32, 48 and 256 pixels, made by
+//! `tools/app-icon.py`) as the Windows executable icon when a resource compiler
+//! is available. Uses only the toolchain's `windres` (no new Rust dependency);
+//! other targets do nothing.
 
 use std::env;
 use std::path::{Path, PathBuf};

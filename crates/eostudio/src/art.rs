@@ -2,7 +2,8 @@
 //!
 //! The icon set lives in [`eostudio::icons`]; this module keeps the stable
 //! image-list indices used by the menu bar and the `drop_arrow` helper, plus
-//! the 32×32 application/window icon from `assets/eostudio.png`.
+//! the application icon sizes from `assets/eostudio-*.png` (generated with
+//! `tools/app-icon.py`).
 
 use bevel::{Image, ImageList};
 
@@ -91,11 +92,36 @@ pub fn drop_arrow() -> Image {
     icons::image(Icon::DropArrow)
 }
 
-const APP_ICON_PNG: &[u8] = include_bytes!("../assets/eostudio.png");
+const APP_ICON_16_PNG: &[u8] = include_bytes!("../assets/eostudio-16.png");
+#[cfg(test)]
+const APP_ICON_32_PNG: &[u8] = include_bytes!("../assets/eostudio-32.png");
+const APP_ICON_64_PNG: &[u8] = include_bytes!("../assets/eostudio-64.png");
+const APP_ICON_256_PNG: &[u8] = include_bytes!("../assets/eostudio-256.png");
 
-/// The original 32×32 application icon from `assets/eostudio.png`: a small data
-/// window with a blue caption and four data cells. Used as the window/caption
-/// icon and in the Windows exe resource (`assets/eostudio.ico`).
-pub fn app_icon() -> Image {
-    Image::from_png(APP_ICON_PNG).expect("the embedded application icon is a valid PNG")
+fn app_icon_image(png: &[u8]) -> Image {
+    Image::from_png(png).expect("the embedded application icon is a valid PNG")
+}
+
+/// The 16×16 application icon: the main window's caption cell and system-menu glyph.
+pub fn app_icon_16() -> Image {
+    app_icon_image(APP_ICON_16_PNG)
+}
+
+/// The 32×32 application icon: the website favicon (used by the website capture test).
+#[cfg(test)]
+pub fn app_icon_32() -> Image {
+    app_icon_image(APP_ICON_32_PNG)
+}
+
+/// The 64×64 application icon: the Help > About picture and website banner icon.
+pub fn app_icon_64() -> Image {
+    app_icon_image(APP_ICON_64_PNG)
+}
+
+/// The 256×256 application icon: the Linux/Windows OS window icon for taskbars and
+/// Alt+Tab. Windows' large (ICON_BIG) icons go up to 256 pixels, and Wayland's
+/// xdg-toplevel-icon and X11's _NET_WM_ICON are given this one picture and scale it;
+/// `assets/eostudio.ico` carries the smaller sizes for the Windows executable.
+pub fn app_icon_256() -> Image {
+    app_icon_image(APP_ICON_256_PNG)
 }

@@ -795,6 +795,10 @@ pub struct App {
 impl Application for App {
     type Message = Msg;
 
+    fn app_id() -> Option<&'static str> {
+        Some("eostudio")
+    }
+
     fn init(ui: &mut Ui<Msg>) -> Self {
         ui.set_font(
             Font::from_bytes(crate::fonts::FALLBACK)
@@ -825,7 +829,8 @@ impl Application for App {
         let mut form = ui
             .form()
             .caption("EO Studio")
-            .icon(art::app_icon())
+            .icon(art::app_icon_16())
+            .taskbar_icon(art::app_icon_256())
             .size(WINDOW_WIDTH, WINDOW_HEIGHT)
             .menu(menus::main_menu(&settings.recent_projects, &[]))
             .accelerators_first(true)

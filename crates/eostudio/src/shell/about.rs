@@ -6,7 +6,7 @@ use crate::art;
 use crate::msg::{HelpMsg, Msg};
 
 const ABOUT_WIDTH: i32 = 444;
-const ABOUT_HEIGHT: i32 = 268;
+const ABOUT_HEIGHT: i32 = 296;
 
 /// Shows the modal About dialog with the app icon, version, description and credits.
 pub fn show_about_dialog(ui: &mut Ui<Msg>, owner: FormId) {
@@ -21,22 +21,22 @@ pub fn show_about_dialog(ui: &mut Ui<Msg>, owner: FormId) {
         .centered()
         .on_result(|_| Msg::Help(HelpMsg::MessageBoxClosed));
     form.add(
-        ImageView::new(art::app_icon())
+        ImageView::new(art::app_icon_64())
             .auto_size(false)
-            .bounds(16, 16, 32, 32),
+            .bounds(16, 16, 64, 64),
     );
     form.add(
         Label::new(format!("EO Studio {}", env!("CARGO_PKG_VERSION")))
             .show_accel_char(false)
             .bold(true)
             .font_size(16)
-            .bounds(60, 15, width - 72, 22),
+            .bounds(92, 17, width - 104, 22),
     );
     form.add(
         Label::new("Source-controlled data studio for Endless Online")
             .show_accel_char(false)
             .text_color(ColorRole::GrayText)
-            .bounds(60, 38, width - 72, 16),
+            .bounds(92, 42, width - 104, 16),
     );
     form.add(
         Label::new(
@@ -47,17 +47,17 @@ pub fn show_about_dialog(ui: &mut Ui<Msg>, owner: FormId) {
         .show_accel_char(false)
         .word_wrap(true)
         .auto_size(false)
-        .bounds(16, 64, width - 32, 34),
+        .bounds(16, 92, width - 32, 46),
     );
     form.add(
         Label::new(format!("Version {}", env!("CARGO_PKG_VERSION")))
             .show_accel_char(false)
-            .bounds(16, 106, width - 32, 16),
+            .bounds(16, 148, width - 32, 16),
     );
     form.add(
         Label::new(format!("License: {}", env!("CARGO_PKG_LICENSE")))
             .show_accel_char(false)
-            .bounds(16, 124, width - 32, 16),
+            .bounds(16, 168, width - 32, 16),
     );
     form.add(
         Label::new(format!(
@@ -65,7 +65,7 @@ pub fn show_about_dialog(ui: &mut Ui<Msg>, owner: FormId) {
             bevel::VERSION
         ))
         .show_accel_char(false)
-        .bounds(16, 142, width - 32, 16),
+        .bounds(16, 188, width - 32, 16),
     );
     form.add(
         Label::new(
@@ -76,7 +76,7 @@ pub fn show_about_dialog(ui: &mut Ui<Msg>, owner: FormId) {
         .word_wrap(true)
         .auto_size(false)
         .text_color(ColorRole::GrayText)
-        .bounds(16, 166, width - 32, 32),
+        .bounds(16, 214, width - 32, 36),
     );
     form.add(
         Button::new("&OK")

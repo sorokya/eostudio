@@ -30,6 +30,7 @@ use crate::msg::{
 
 const SCENES: &[&str] = &[
     "icon",
+    "icon-32",
     "icons/back",
     "icons/build",
     "icons/git-commit",
@@ -189,6 +190,7 @@ fn remove_scene_outputs(out: &Path, name: &str) {
 fn capture_scene(out: &Path, name: &str) {
     match name {
         "icon" => capture_icon(out),
+        "icon-32" => capture_icon_32(out),
         "banner" => capture_banner(out),
         "theme-classic" => capture_theme(out, name, "Classic", "Windows Standard"),
         "theme-classic-dark" => capture_theme(out, name, "Classic", "Classic Dark"),
@@ -224,18 +226,23 @@ fn capture_scene(out: &Path, name: &str) {
 }
 
 fn capture_icon(out: &Path) {
-    let source = crate::art::app_icon();
-    let mut pixels = vec![0u8; 64 * 64 * 4];
-    for y in 0..64u32 {
-        for x in 0..64u32 {
-            let sx = x / 2;
-            let sy = y / 2;
-            let at = ((sy * 32 + sx) * 4) as usize;
-            let dst = ((y * 64 + x) * 4) as usize;
-            pixels[dst..dst + 4].copy_from_slice(&source.rgba()[at..at + 4]);
-        }
-    }
-    write_png(&out.join("icon.png"), 64, 64, &pixels);
+    let source = crate::art::app_icon_64();
+    write_png(
+        &out.join("icon.png"),
+        source.width(),
+        source.height(),
+        source.rgba(),
+    );
+}
+
+fn capture_icon_32(out: &Path) {
+    let source = crate::art::app_icon_32();
+    write_png(
+        &out.join("icon-32.png"),
+        source.width(),
+        source.height(),
+        source.rgba(),
+    );
 }
 
 // ---------------------------------------------------------------------------
