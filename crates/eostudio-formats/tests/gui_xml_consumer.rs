@@ -5,7 +5,9 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-use eostudio_core::gui::{DrawItem, DrawKind, GuiData, GuiState, builtin, evaluate};
+use eostudio_core::gui::{
+    DrawItem, DrawKind, GuiData, GuiState, builtin, builtin_for_preset, evaluate,
+};
 use eostudio_formats::gui_export::{
     GuiExportFormat, GuiExportOptions, SpriteImages, render_gui_export,
 };
@@ -64,82 +66,98 @@ fn python_xml_consumer_matches_core_for_all_screens_and_main_preview_rects() {
         println!("skipping XML consumer test: python3 is not installed");
         return;
     }
-    let data = builtin();
-    let options_xml = GuiExportOptions {
-        format: GuiExportFormat::Xml,
-        include_previews: true,
-        ..GuiExportOptions::default()
-    };
-    let xml = render_gui_export(data, &BTreeMap::new(), &SpriteImages::new(), &options_xml)
-        .expect("XML export");
-    let options_json = GuiExportOptions {
-        format: GuiExportFormat::Json,
-        include_previews: true,
-        ..GuiExportOptions::default()
-    };
-    let json = render_gui_export(data, &BTreeMap::new(), &SpriteImages::new(), &options_json)
-        .expect("JSON export");
-    let dir = temp_dir("consumer");
-    for (path, bytes) in &xml.files {
-        let target = dir.join(path);
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).expect("create folder");
+    for (preset, data) in [
+        ("0.3.x", builtin()),
+        ("0.0.28", builtin_for_preset("0.0.28")),
+    ] {
+        let options_xml = GuiExportOptions {
+            format: GuiExportFormat::Xml,
+            include_previews: true,
+            ..GuiExportOptions::default()
+        };
+        let xml = render_gui_export(data, &BTreeMap::new(), &SpriteImages::new(), &options_xml)
+            .expect("XML export");
+        let options_json = GuiExportOptions {
+            format: GuiExportFormat::Json,
+            include_previews: true,
+            ..GuiExportOptions::default()
+        };
+        let json = render_gui_export(data, &BTreeMap::new(), &SpriteImages::new(), &options_json)
+            .expect("JSON export");
+        let dir = temp_dir(&format!("consumer-{preset}"));
+        for (path, bytes) in &xml.files {
+            let target = dir.join(path);
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent).expect("create folder");
+            }
+            fs::write(&target, bytes).expect("write XML file");
         }
-        fs::write(&target, bytes).expect("write XML file");
+        let script = dir.join("xml_consumer.py");
+        fs::write(&script, CONSUMER).expect("write consumer script");
+
+        let parsed = Command::new("python3")
+            .arg("-B")
+            .arg(&script)
+            .arg("parse")
+            .arg(&dir)
+            .output()
+            .expect("run XML consumer");
+        assert!(
+            parsed.status.success(),
+            "XML consumer failed for {preset}: {}",
+            String::from_utf8_lossy(&parsed.stderr)
+        );
+        let model_from_xml: serde_json::Value =
+            serde_json::from_slice(&parsed.stdout).expect("consumer JSON");
+        let expected_model: serde_json::Value =
+            serde_json::to_value(&json.model).expect("model JSON");
+        assert_eq!(
+            model_from_xml, expected_model,
+            "the stdlib XML consumer must read every screen of {preset} the same as the core export"
+        );
+
+        for key in data.screens.keys() {
+            let drawn = Command::new("python3")
+                .arg("-B")
+                .arg(&script)
+                .arg("main-draw")
+                .arg(&dir)
+                .arg(key)
+                .output()
+                .expect("run main preview consumer");
+            assert!(
+                drawn.status.success(),
+                "main preview consumer failed for {preset}/{key}: {}",
+                String::from_utf8_lossy(&drawn.stderr)
+            );
+            let rects: serde_json::Value =
+                serde_json::from_slice(&drawn.stdout).expect("draw JSON");
+            assert_eq!(
+                rects["screen"],
+                key.as_str(),
+                "the consumer resolves the requested screen"
+            );
+            let expected_preview = data.screens[key]
+                .previews
+                .iter()
+                .find(|preview| preview.main)
+                .or_else(|| data.screens[key].previews.first())
+                .map(|preview| preview.name.as_str());
+            assert_eq!(rects["preview"].as_str(), expected_preview);
+            assert!(
+                rects["open"]
+                    .as_array()
+                    .is_some_and(|open| open.iter().any(|entry| entry == key)),
+                "main preview open list includes {key}"
+            );
+            let actual: Vec<[i32; 4]> =
+                serde_json::from_value(rects["rects"].clone()).expect("draw rects");
+            let expected = main_preview_rects(data, key);
+            assert_eq!(
+                actual, expected,
+                "the XML consumer draw rectangles must match the core main preview order for {preset}/{key}"
+            );
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
-    let script = dir.join("xml_consumer.py");
-    fs::write(&script, CONSUMER).expect("write consumer script");
-
-    let parsed = Command::new("python3")
-        .arg("-B")
-        .arg(&script)
-        .arg("parse")
-        .arg(&dir)
-        .output()
-        .expect("run XML consumer");
-    assert!(
-        parsed.status.success(),
-        "XML consumer failed: {}",
-        String::from_utf8_lossy(&parsed.stderr)
-    );
-    let model_from_xml: serde_json::Value =
-        serde_json::from_slice(&parsed.stdout).expect("consumer JSON");
-    let expected_model: serde_json::Value = serde_json::to_value(&json.model).expect("model JSON");
-    assert_eq!(
-        model_from_xml, expected_model,
-        "the stdlib XML consumer must read every screen the same as the core export"
-    );
-
-    let drawn = Command::new("python3")
-        .arg("-B")
-        .arg(&script)
-        .arg("main-draw")
-        .arg(&dir)
-        .arg("main-menu")
-        .output()
-        .expect("run main preview consumer");
-    assert!(
-        drawn.status.success(),
-        "main preview consumer failed: {}",
-        String::from_utf8_lossy(&drawn.stderr)
-    );
-    let rects: serde_json::Value = serde_json::from_slice(&drawn.stdout).expect("draw JSON");
-    assert_eq!(
-        rects["screen"], "main-menu",
-        "the consumer resolves the requested screen"
-    );
-    assert_eq!(rects["preview"], "normal");
-    assert!(
-        rects["open"]
-            .as_array()
-            .is_some_and(|open| open.iter().any(|key| key == "main-menu")),
-        "main preview open list includes the screen"
-    );
-    let actual: Vec<[i32; 4]> = serde_json::from_value(rects["rects"].clone()).expect("draw rects");
-    let expected = main_preview_rects(data, "main-menu");
-    assert_eq!(
-        actual, expected,
-        "the XML consumer draw rectangles must match the core main preview order"
-    );
-    let _ = fs::remove_dir_all(&dir);
 }
