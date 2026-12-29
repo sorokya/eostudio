@@ -203,7 +203,6 @@ pub struct ClientDrawingPanel {
     pub grid: Option<Handle<Grid<Msg>>>,
     pub grid_wide: bool,
     pub compact: bool,
-    pub paired: bool,
     pub height: Cell<i32>,
 }
 
@@ -362,7 +361,6 @@ pub fn build_panel<P: bevel::Container>(
         grid,
         grid_wide,
         compact,
-        paired: false,
         height: Cell::new(160),
     }
 }
@@ -538,7 +536,6 @@ pub fn build_document_panel<P: bevel::Container>(
         grid: None,
         grid_wide: false,
         compact: true,
-        paired: true,
         height: Cell::new(160),
     }
 }
@@ -789,14 +786,12 @@ fn document_rows(doc: &ClientDrawingDoc, project: &Project, tab: usize) -> Vec<D
 }
 
 /// Refreshes the compact paired numbers block for the document.
-pub fn refresh_document_panel(
+fn refresh_document_panel(
     ui: &mut Ui<Msg>,
     panel: &ClientDrawingPanel,
     project: &Project,
     defs: &[DocRowDef],
     selected_row: usize,
-    x: i32,
-    y: i32,
     width: i32,
 ) -> i32 {
     let width = width.max(220);
@@ -811,7 +806,7 @@ pub fn refresh_document_panel(
     let control_h = 20;
     let visible = defs.len().min(panel.rows.len());
     let height = header_h + visible as i32 * row_h + 6;
-    ui[panel.group].set_bounds(x, y, width, height);
+    ui[panel.group].set_bounds(4, 4, width, height);
     panel.height.set(height);
     ui[panel.hint].set_visible(false);
     ui[panel.reset_all].set_bounds(width - 8 - 72, 14, 72, 20);
@@ -1849,11 +1844,6 @@ pub fn build_document(
     doc
 }
 
-fn export_y_for(doc: &ClientDrawingDoc, tab: usize, list_heights: &[i32; 3]) -> i32 {
-    let _ = doc;
-    8 + list_heights[tab] + 4 + 27
-}
-
 /// Lays out the Client Drawing document for a host size.
 pub fn layout_document(ui: &mut Ui<Msg>, doc: &mut ClientDrawingDoc, width: i32, height: i32) {
     doc.width.set(width);
@@ -1877,7 +1867,7 @@ pub fn layout_document(ui: &mut Ui<Msg>, doc: &mut ClientDrawingDoc, width: i32,
             export_y = ey;
         }
     }
-    let position_pose_y = export_y_for(&doc, 1, &list_heights);
+    let position_pose_y = 8 + list_heights[1] + 4 + 27;
     if let (Some(label), Some(combo)) = (doc.position_pose_label, doc.position_pose_combo) {
         ui[label].set_bounds(8, position_pose_y + 3, 60, 14);
         ui[combo].set_bounds(72, position_pose_y, 150, 21);
@@ -1992,8 +1982,6 @@ pub fn refresh_document(
             project,
             &defs,
             doc.selected_document_row.get(),
-            4,
-            4,
             panel_w,
         );
     }

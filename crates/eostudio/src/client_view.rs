@@ -2648,7 +2648,9 @@ fn render_text_mask(text: &str) -> Option<TextMask> {
     let height = i32::try_from(image.height()).ok()?;
     let pixels = image
         .rgba()
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|pixel| pixel[3] >= 80)
         .collect();
     Some(TextMask {
