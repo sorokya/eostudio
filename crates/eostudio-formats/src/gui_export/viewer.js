@@ -2741,7 +2741,7 @@
     const canvas = document.getElementById("screen-canvas");
     const ctx = canvas.getContext("2d");
     const stage = canvas.parentElement;
-    const mainArea = canvas.closest("main") || stage;
+    const mainArea = stage.parentElement;
     const imageCache = new Map();
     const game = createGame(data);
     game.measureText = (text, face, size, bold) => {
