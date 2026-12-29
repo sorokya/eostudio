@@ -1,7 +1,7 @@
 diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
 --- a/client/adapt/GuiReference.cpp	1969-12-31 19:00:00.000000000 -0500
-+++ b/client/adapt/GuiReference.cpp	2026-12-29 02:16:18.780712122 -0500
-@@ -0,0 +1,2163 @@
++++ b/client/adapt/GuiReference.cpp	2026-12-29 02:26:12.454733607 -0500
+@@ -0,0 +1,3381 @@
 +// GUI reference driver: sets the 0.3.29K client's state directly (no server), renders each screen/state once, and
 +// writes its picture and drawing-call record (docs/gui/reference.md). Built into the 0.3.29K tree only.
 +#include <vcl.h>
@@ -32,6 +32,52 @@ diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
 +#include "Ctrl_skills.h"
 +#include "Ctrl_spells.h"
 +#include "Ctrl_tooltip.h"
++#include "Ctrl_quests.h"
++#include "Ctrl_learn.h"
++#include "Ctrl_stats.h"
++#include "Ctrl_barber.h"
++#include "Ctrl_chest.h"
++#include "Ctrl_memo.h"
++#include "Ctrl_dialog.h"
++#include "Ctrl_report.h"
++#include "Ctrl_guild.h"
++#include "Ctrl_inn.h"
++#include "Ctrl_law.h"
++#include "Ctrl_locker.h"
++#include "Ctrl_shop.h"
++#include "Ctrl_crafter.h"
++#include "Ctrl_jukebox.h"
++#include "Ctrl_musician.h"
++#include "Ctrl_bank.h"
++#include "Ctrl_book.h"
++#include "Ctrl_paperdoll.h"
++#include "Ctrl_captcha.h"
++#include "Ctrl_visualdoc.h"
++#include "Ctrl_hotkeys.h"
++#include "Ctrl_trade.h"
++#include "Ctrl_msgboard.h"
++#include "Ctrl_social.h"
++#include "Gfx_shop.h"
++#include "Gfx_trade.h"
++#include "Gfx_crafter.h"
++#include "Gfx_dialog.h"
++#include "Gfx_social.h"
++#include "Gfx_bank.h"
++#include "Gfx_jukebox.h"
++#include "Gfx_musician.h"
++#include "Gfx_barber.h"
++#include "Gfx_chest.h"
++#include "Gfx_stats.h"
++#include "Gfx_msgboard.h"
++#include "Gfx_visualdoc.h"
++#include "Gfx_captcha.h"
++#include "Iteminventory.h"
++#include "Itemspell.h"
++#include "Itemskill.h"
++#include "Itemcraft.h"
++#include "Itemshop.h"
++#include "Itemhotkey.h"
++#include "Learnitem.h"
 +#include "Classvalues.h"
 +#include "Itemvalues.h"
 +#include "Npcvalues.h"
@@ -835,6 +881,10 @@ diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
 +    anim.interface_controller->game_bars->MarkDirty();
 +    anim.interface_controller->chat->ResetChat();
 +    MainForm->config->SetStatusWidget(2);
++    anim.interface_controller->inventory->Clear();
++    anim.interface_controller->skills->Reset();
++    anim.interface_controller->spells->Reset();
++    anim.interface_controller->spells->known_spells.clear();
 +    anim.interface_controller->inventory->has_hover = false;
 +    anim.interface_controller->inventory->hover_col = -1;
 +    anim.interface_controller->inventory->hover_row = -1;
@@ -876,9 +926,126 @@ diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
 +        p.casting = false;
 +        p.cast_start = false;
 +    }
-+    MainForm->edits->SetText(EditId_Chat, "");
-+    MainForm->edits->caret_enabled = false;
++    // Hide every window and box, remove previews, and restore the chat edit.
++    anim.quests->is_visible = false;
++    anim.learn->is_visible = false;
++    anim.stat->is_visible = false;
++    anim.barber->is_visible = false;
++    anim.chest->is_visible = false;
++    anim.memo->is_visible = false;
++    anim.dialog->is_visible = false;
++    anim.report->is_visible = false;
++    anim.guild->is_visible = false;
++    anim.inn->is_visible = false;
++    anim.law->is_visible = false;
++    anim.locker->is_visible = false;
++    anim.shop->is_visible = false;
++    anim.crafter->is_visible = false;
++    anim.jukebox->is_visible = false;
++    anim.musician->is_visible = false;
++    anim.bank->is_visible = false;
++    anim.book->is_visible = false;
++    anim.paperdoll->is_visible = false;
++    anim.captcha->is_visible = false;
++    anim.visual_doc->is_visible = false;
++    anim.hotkeys->is_visible = false;
++    anim.trade->is_visible = false;
++    anim.message_board->is_visible = false;
++    anim.social->is_open = false;
++    anim.learn->back_hovered = false;
++    anim.learn->close_hovered = false;
++    anim.quests->close_hovered = false;
++    anim.quests->history_button_hovered = false;
++    anim.stat->close_hovered = false;
++    anim.barber->accept_hovered = false;
++    anim.barber->close_hovered = false;
++    anim.barber->previous_hovered = false;
++    anim.barber->next_hovered = false;
++    anim.barber->reset_hovered = false;
++    anim.chest->close_hovered = false;
++    anim.memo->close_hovered = false;
++    anim.dialog->prev_button_hovered = false;
++    anim.dialog->next_button_hovered = false;
++    anim.report->close_hovered = false;
++    anim.guild->close_hovered = false;
++    anim.guild->back_hovered = false;
++    anim.inn->close_hovered = false;
++    anim.inn->back_hovered = false;
++    anim.law->close_hovered = false;
++    anim.law->back_hovered = false;
++    anim.locker->close_hovered = false;
++    anim.locker->scroll_up_hovered = false;
++    anim.locker->scroll_down_hovered = false;
++    anim.locker->hovered_slot = -1;
++    anim.shop->close_hovered = false;
++    anim.shop->back_hovered = false;
++    anim.shop->scroll_up_hovered = false;
++    anim.shop->scroll_down_hovered = false;
++    anim.shop->page = ShopPage_Menu;
++    anim.shop->shown_items.clear();
++    anim.shop->buy_items.clear();
++    anim.shop->sell_items.clear();
++    anim.shop->craft_items.clear();
++    anim.shop->top_row = 0;
++    anim.shop->scroll_thumb_offset = 0;
++    anim.shop->hovered_row = -1;
++    anim.shop->tooltip->Hide();
++    anim.crafter->close_hovered = false;
++    anim.crafter->craft_hovered = false;
++    anim.crafter->ingredient_hovered = false;
++    anim.crafter->tooltip->Hide();
++    anim.jukebox->close_hovered = false;
++    anim.musician->close_hovered = false;
++    anim.bank->close_hovered = false;
++    anim.musician->hovered_note_col = -1;
++    anim.musician->hovered_note_row = -1;
++    anim.jukebox->hovered_row = -1;
++    anim.bank->hovered_row = -1;
++    anim.book->close_hovered = false;
++    anim.book->scroll_up_hovered = false;
++    anim.book->scroll_down_hovered = false;
++    anim.paperdoll->close_hovered = false;
++    anim.paperdoll->tooltip->Hide();
++    anim.captcha->ok_hovered = false;
++    anim.visual_doc->close_hovered = false;
++    anim.hotkeys->close_hovered = false;
++    anim.hotkeys->hovered_column = -1;
++    anim.hotkeys->hovered_row = -1;
++    anim.hotkeys->last_column = -1;
++    anim.hotkeys->last_row = -1;
++    anim.hotkeys->tooltip->Hide();
++    anim.trade->agree_hovered = false;
++    anim.trade->cancel_hovered = false;
++    anim.trade->tooltip->Hide();
++    anim.message_board->close_hovered = false;
++    anim.message_board->action_button_hovered = false;
++    anim.message_board->scroll_up_hovered = false;
++    anim.message_board->scroll_down_hovered = false;
++    anim.message_board->hovered_row = -1;
++    anim.message_board->view_mode = 0;
++    anim.message_board->top_line = 0;
++    anim.message_board->scroll_thumb_offset = 0;
++    anim.social->close_button_hover = false;
++    anim.social->add_button_hover = false;
++    anim.social->scroll_up_hover = false;
++    anim.social->scroll_down_hover = false;
++    anim.social->hover_row = -1;
++    anim.book->lines->Clear();
++    anim.paperdoll->tooltip->Hide();
++    anim.locker->tooltip->Hide();
++    anim.shop->tooltip->Hide();
++    anim.learn->tooltip->Hide();
++    anim.memo->tooltip->Hide();
++    anim.message_board->HidePostEdits();
++    MainForm->players->RemovePreviewPlayer();
++    MainForm->edits->Clear();
++    MainForm->edits->AddEdit(EditId_Chat, EditGroup_Game, 120, 309, 470, EDIT_LINE_HEIGHT);
++    MainForm->edits->SetTextColor(EditId_Chat, MainForm->themes->color_chat_edit);
++    MainForm->edits->SetMaxLength(EditId_Chat, 128);
++    MainForm->edits->SetBackgroundVisible(EditId_Chat, false);
++    MainForm->edits->SetBorderVisible(EditId_Chat, false);
 +    MainForm->edits->FocusEdit(EditId_Chat);
++    MainForm->edits->caret_enabled = false;
 +    if (!MainForm->edits->edits.empty())
 +        MainForm->edits->edits[0].dirty = true;
 +    MainForm->edits->tick_redraw = true;
@@ -1708,6 +1875,15 @@ diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
 +                 MainForm->animation->notification->is_visible = true;
 +                 MainForm->animation->notification->hide_countdown = 6;
 +             });
++    GameSnap("main-screen-notification-spell", "main screen", "notification-spell",
++             "Hotkey spell notification for the first spell", "", [&] {
++                 populateChat();
++                 MainForm->animation->SetSubState(GamePanel_Chat);
++                 ic->chat->active_tab = 3;
++                 MainForm->animation->notification->NotifyWithStatus(NotifyKind_Spell, 1, NotifyStatus_Ready);
++                 MainForm->animation->notification->is_visible = true;
++                 MainForm->animation->notification->hide_countdown = 6;
++             });
 +    GameSnap("main-screen-name-label", "main screen", "name-label",
 +             "Text label 'Aria the Brave' above the own character", "", [&] {
 +                 populateChat();
@@ -2128,6 +2304,1048 @@ diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
 +                 ic->news->scroll_hint_frame = 2;
 +             });
 +
++
++    // ================= Windows, boxes and popups =================
++    auto& an = *MainForm->animation;
++    auto& st = *ic->status;
++    std::vector<int> valid_items;
++    for (int id = 1; id <= MainForm->item_values->Count() && (int)valid_items.size() < 40; ++id) {
++        if (MainForm->item_values->GetSize(id) > 0 && MainForm->item_values->GetName(id).Length() > 0)
++            valid_items.push_back(id);
++    }
++    if (valid_items.empty())
++        valid_items.push_back(1);
++    auto itemOfType = [&](int type, int fallback_index) -> int {
++        for (int id = 1; id <= MainForm->item_values->Count(); ++id)
++            if (MainForm->item_values->GetType(id) == type && MainForm->item_values->GetGraphic(id) > 0)
++                return id;
++        return valid_items[fallback_index % valid_items.size()];
++    };
++    auto skillIds = [&]() {
++        std::vector<int> ids;
++        for (int id = 1; id <= MainForm->skill_values->Count() && (int)ids.size() < 32; ++id) {
++            SkillValue* sv = MainForm->skill_values->GetSkill(id - 1);
++            if (sv && sv->icon > 0)
++                ids.push_back(id);
++        }
++        if (ids.empty())
++            ids.push_back(1);
++        return ids;
++    }();
++    auto itemName = [&](int id) { return MainForm->item_values->GetName(id); };
++
++    // ---- Quest book ----
++    auto questBase = [&] {
++        auto& q = *an.quests;
++        q.Open();
++        q.window_x = 77;
++        q.window_y = 16;
++    };
++    GameSnap("window-quest-list", "window quest", "list",
++             "Quest book with three current quests, steps and progress", "", [&] {
++                 questBase();
++                 auto& q = *an.quests;
++                 q.title = "Aria's Quest Progress";
++                 q.AddText("0", "The Lost Ring", "Talk to the blacksmith", "0/1", false);
++                 q.AddText("1", "A Walk in the Woods", "Collect five herbs", "3/5", false);
++                 q.AddText("2", "Town Notice", "Read the message board", "1/1", false);
++             });
++    GameSnap("window-quest-selected", "window quest", "selected-row",
++             "Quest book with the second row highlighted", "Second quest row", [&] {
++                 questBase();
++                 auto& q = *an.quests;
++                 q.title = "Aria's Quest Progress";
++                 q.AddText("0", "The Lost Ring", "Talk to the blacksmith", "0/1", false);
++                 q.AddText("1", "A Walk in the Woods", "Collect five herbs", "3/5", false);
++                 q.AddText("2", "Town Notice", "Read the message board", "1/1", false);
++                 q.hovered_line = 1;
++             });
++    GameSnap("window-quest-empty", "window quest", "empty", "Quest book with no quests", "", [&] {
++        questBase();
++        auto& q = *an.quests;
++        q.title = "Aria's Quest Progress";
++    });
++    GameSnap("window-quest-history", "window quest", "history",
++             "Quest history page with five finished quests", "History button", [&] {
++                 questBase();
++                 auto& q = *an.quests;
++                 q.title = "Aria's Quest Progress";
++                 q.showing_history = 1;
++                 q.history_button_hovered = true;
++                 for (int i = 0; i < 5; ++i)
++                     q.history_lines->Add("Completed quest " + IntToStr(i + 1) + ": The Lost Ring");
++             });
++    GameSnap("window-quest-long-scrolled", "window quest", "long-scrolled-middle",
++             "Quest book with 24 quests scrolled to line 8", "", [&] {
++                 questBase();
++                 auto& q = *an.quests;
++                 q.title = "Aria's Quest Progress";
++                 for (int i = 0; i < 24; ++i)
++                     q.AddText(IntToStr(i % 4), "Quest " + IntToStr(i + 1), "Step " + IntToStr(i + 1), "1/" + IntToStr(i + 2), false);
++                 q.top_line = 8;
++                 q.scroll_thumb_offset = 50;
++             });
++    GameSnap("window-quest-close-hover", "window quest", "close-hover", "Quest book with the close button hovered",
++             "Close button", [&] {
++                 questBase();
++                 auto& q = *an.quests;
++                 q.title = "Aria's Quest Progress";
++                 q.AddText("0", "The Lost Ring", "Talk to the blacksmith", "0/1", false);
++                 q.close_hovered = true;
++             });
++
++    // ---- Skill master / learn ----
++    auto learnBase = [&] {
++        auto& l = *an.learn;
++        l.Open("Mira the Skill Master", 42);
++        auto ids = skillIds;
++        int n = std::min<int>(12, ids.size());
++        for (int i = 0; i < n; ++i)
++            l.AddSkill(SkillListMode_Offered, ids[i], 5 + i, 1, 100 + i * 25, 0, 0, 0, 0, 10, 5, 5, 5, 5, 5);
++        l.shown_skills = l.offered_skills;
++    };
++    GameSnap("window-learn-menu", "window learn", "menu", "Skill master menu with offered and learned counts", "",
++             [&] { learnBase(); });
++    GameSnap("window-learn-skill-list", "window learn", "skill-list",
++             "Skill master list of offered skills with icons", "First offered skill", [&] {
++                 learnBase();
++                 an.learn->page = LearnPage_SkillList;
++                 an.learn->hovered_row = 0;
++             });
++    GameSnap("window-learn-skill-list-scrolled", "window learn", "skill-list-scrolled",
++             "Offered skill list with 12 skills scrolled to the middle", "", [&] {
++                 learnBase();
++                 auto& l = *an.learn;
++                 for (int i = 0; i < 10; ++i)
++                     l.AddSkill(SkillListMode_Offered, skillIds[(i + 2) % skillIds.size()] + 0, 10 + i, 1, 200, 0, 0, 0, 0, 10, 5, 5, 5, 5, 5);
++                 l.shown_skills = l.offered_skills;
++                 l.page = LearnPage_SkillList;
++                 l.top_line = 3;
++                 l.scroll_thumb_offset = 40;
++             });
++    GameSnap("window-learn-skill-info", "window learn", "skill-info",
++             "Skill details page with requirements and a back button", "Back button", [&] {
++                 learnBase();
++                 auto& l = *an.learn;
++                 l.page = LearnPage_SkillInfo;
++                 l.ClearText();
++                 SkillValue* sv = MainForm->skill_values->GetSkill(skillIds[0] - 1);
++                 l.AddText("Skill: " + (sv ? sv->name : String("Slash")), true);
++                 l.AddText("Level: 5", false);
++                 l.AddText("Class: Warrior", false);
++                 l.AddText("Price: 100 gold", false);
++                 l.AddText("* Learn this skill", false);
++                 l.hovered_row = 4;
++                 l.back_hovered = true;
++             });
++    GameSnap("window-learn-reset", "window learn", "reset",
++             "Reset character page with warning text and links", "", [&] {
++                 learnBase();
++                 auto& l = *an.learn;
++                 l.page = LearnPage_Reset;
++                 l.ClearText();
++                 for (int i = 0; i < 14; ++i)
++                     l.AddText(i == 0 ? "* Reset my character" : "Reset line " + IntToStr(i), false);
++                 l.top_line = 4;
++                 l.scroll_thumb_offset = 35;
++             });
++
++    // ---- Stat / experience window ----
++    GameSnap("window-stat", "window stat", "performance",
++             "Experience window with fixed usage time and experience totals", "", [&] {
++                 an.stat->Open();
++                 an.stat->window_x = 15;
++                 an.stat->window_y = 53;
++                 st.usage_start_time = TDateTime(0.5);
++                 st.usage_minutes = 120;
++                 st.total_exp_gained = 3600;
++                 st.last_exp_gain = 120;
++                 st.best_exp_gain = 450;
++                 st.experience = 1250;
++                 st.experience_to_next_level = 300;
++             });
++    GameSnap("window-stat-close-hover", "window stat", "close-hover",
++             "Experience window with close button hovered", "Close button", [&] {
++                 an.stat->Open();
++                 an.stat->close_hovered = true;
++             });
++
++    // ---- Barber ----
++    auto barberBase = [&] {
++        an.barber->Open(11, 40, 25, 5);
++        an.barber->hair_style = 3;
++        an.barber->hair_color = 2;
++        an.barber->price = 60;
++    };
++    GameSnap("window-barber", "window barber", "default", "Barber window with a preview character and 40 styles",
++             "", [&] {
++                 barberBase();
++                 an.barber->hovered_column = 2;
++                 an.barber->hovered_row = 1;
++             });
++    GameSnap("window-barber-accept-hover", "window barber", "accept-hover", "Barber window with OK hovered",
++             "OK button", [&] {
++                 barberBase();
++                 an.barber->accept_hovered = true;
++             });
++    GameSnap("window-barber-prev-next-hover", "window barber", "arrows-hover",
++             "Barber window with previous, next and reset hovered", "Style arrows and reset", [&] {
++                 barberBase();
++                 an.barber->previous_hovered = true;
++                 an.barber->next_hovered = true;
++                 an.barber->reset_hovered = true;
++             });
++
++    // ---- Chest ----
++    auto chestBase = [&] {
++        an.chest->Open(1, game_cx, game_cy);
++        for (int i = 0; i < 5; ++i)
++            an.chest->AddItem(valid_items[i % valid_items.size()], 1 + i * 2);
++    };
++    GameSnap("window-chest", "window chest", "full", "Chest window with five item stacks", "", [&] {
++        chestBase();
++        an.chest->hovered_row = 1;
++    });
++    GameSnap("window-chest-empty", "window chest", "empty", "Chest window with no items", "", [&] {
++        an.chest->Open(1, game_cx, game_cy);
++        an.chest->ClearItems();
++    });
++    GameSnap("window-chest-close-hover", "window chest", "close-hover",
++             "Chest window with close button hovered", "Close button", [&] {
++                 chestBase();
++                 an.chest->close_hovered = true;
++             });
++
++    // ---- Memo ----
++    GameSnap("window-memo", "window memo", "stats",
++             "Memo window with character info lines and right-aligned values", "", [&] {
++                 auto& m = *an.memo;
++                 m.Open("Character Info");
++                 m.AddText("Name", "Aria", true);
++                 m.AddText("Class", "Warrior", false);
++                 m.AddText("Level", "7", false);
++                 m.AddText("Health", "86 / 100", false);
++                 m.AddText("Mana", "42 / 60", false);
++                 m.AddText("Weight", "37 / 100", false);
++                 m.AddText("Gold", "1234", false);
++             });
++    GameSnap("window-memo-hover", "window memo", "row-hover", "Memo window with a line highlighted",
++             "Third memo line", [&] {
++                 auto& m = *an.memo;
++                 m.Open("Character Info");
++                 for (int i = 0; i < 12; ++i)
++                     m.AddText("Stat " + IntToStr(i + 1), IntToStr((i + 1) * 7), false);
++                 m.hovered_line = 2;
++             });
++    GameSnap("window-memo-long-scrolled", "window memo", "long-scrolled-middle",
++             "Memo window with 24 lines scrolled to the middle", "", [&] {
++                 auto& m = *an.memo;
++                 m.Open("Inventory List");
++                 for (int i = 0; i < 24; ++i)
++                     m.AddText("Memo entry " + IntToStr(i + 1), IntToStr((i + 1) * 3), false);
++                 m.top_line = 7;
++                 m.scroll_thumb_offset = 50;
++             });
++    GameSnap("window-memo-item", "window memo", "item-preview",
++             "Memo window showing an item's picture and stats", "", [&] {
++                 auto& m = *an.memo;
++                 m.ShowItem(MainForm->item_values->GetItem(heal_item - 1));
++             });
++    if (MainForm->npc_values->Count() > 0) {
++        GameSnap("window-memo-npc", "window memo", "npc-preview",
++                 "Memo window showing an npc's picture and stats", "", [&] {
++                     an.memo->ShowNpc(MainForm->npc_values->GetNpc(0));
++                 });
++    }
++    GameSnap("window-memo-empty", "window memo", "empty", "Memo window with no lines", "", [&] {
++        an.memo->Open("Memo");
++    });
++
++    // ---- Quest dialog ----
++    auto dialogBase = [&] {
++        auto& d = *an.dialog;
++        d.Open("The Lost Ring");
++        d.npc_name = "Mira";
++        d.quest_name = "The Lost Ring";
++        d.npc_index = 0;
++        d.AddPage("Hello traveler, I have lost my ring near the old mill.");
++        d.AddPage("Will you help me find it? It is a silver ring with a blue stone.");
++        d.AddLink(1, "I will find your ring.");
++        d.AddLink(2, "Not now, thank you.");
++    };
++    GameSnap("window-dialog-page-1", "window dialog", "page-1", "Quest dialog first page with previous and next",
++             "", [&] {
++                 dialogBase();
++                 an.dialog->page_index = 0;
++                 an.dialog->ShowPage();
++             });
++    GameSnap("window-dialog-page-2", "window dialog", "page-2-links",
++             "Quest dialog last page with two reply links", "First reply link", [&] {
++                 dialogBase();
++                 an.dialog->page_index = 1;
++                 an.dialog->ShowPage();
++                 an.dialog->hovered_row = 2;
++             });
++    GameSnap("window-dialog-quest-list", "window dialog", "quest-list",
++             "Quest dialog showing the npc's quest list", "", [&] {
++                 dialogBase();
++                 auto& d = *an.dialog;
++                 d.has_quest_list = true;
++                 d.showing_quest_list = true;
++                 d.quest_names->Clear();
++                 d.quest_names->Add("The Lost Ring");
++                 d.quest_names->Add("A Walk in the Woods");
++                 d.quest_names->Add("Town Notice");
++                 d.hovered_row = 1;
++                 d.next_button_kind = 1;
++             });
++    GameSnap("window-dialog-long-scrolled", "window dialog", "long-scrolled",
++             "Quest dialog with 20 lines scrolled to the middle", "", [&] {
++                 dialogBase();
++                 auto& d = *an.dialog;
++                 d.ClearText();
++                 for (int i = 0; i < 20; ++i)
++                     d.AddText("Dialog line " + IntToStr(i + 1), i % 3 == 0 ? IntToStr(i) : "", false);
++                 d.top_line = 7;
++                 d.scroll_thumb_offset = 40;
++                 d.prev_button_kind = DIALOG_BUTTON_BACK_FRAME;
++                 d.next_button_kind = DIALOG_BUTTON_OK_FRAME;
++             });
++
++    // ---- Report ----
++    GameSnap("window-report", "window report", "help",
++             "Report window with help lines, right values and links", "Close button", [&] {
++                 auto& r = *an.report;
++                 r.Open("Help");
++                 r.AddText("Welcome to Endless Online", "", true);
++                 r.AddText("Getting started", "", false);
++                 r.AddText("Movement", "Enter", false);
++                 r.AddText("Chat", "Enter", false);
++                 r.AddText("Inventory", "I", false);
++                 r.AddText("* Rules of conduct", "", false);
++                 r.AddText("* Contact support", "", false);
++             });
++    GameSnap("window-report-long-scrolled", "window report", "long-scrolled-middle",
++             "Report window with 24 lines scrolled to the middle", "", [&] {
++                 auto& r = *an.report;
++                 r.Open("Help");
++                 for (int i = 0; i < 24; ++i)
++                     r.AddText("Help line " + IntToStr(i + 1), i % 4 == 0 ? "Enter" : "", false);
++                 r.top_line = 8;
++                 r.scroll_thumb_offset = 52;
++                 r.hovered_line = 2;
++             });
++    GameSnap("window-report-empty", "window report", "empty", "Report window with no lines", "", [&] {
++        an.report->Open("Help");
++    });
++    GameSnap("window-report-close-hover", "window report", "close-hover",
++             "Report window with close button hovered", "Close button", [&] {
++                 auto& r = *an.report;
++                 r.Open("Help");
++                 r.AddText("Welcome to Endless Online", "", true);
++                 r.close_hovered = true;
++             });
++
++    // ---- Guild ----
++    auto guildBase = [&] {
++        an.guild->Open("Guild Master", 22);
++        an.guild->title = "Guild Master";
++    };
++    for (int page = GuildPage_Main; page <= GuildPage_Lookup; ++page) {
++        const char* pstate[4] = {"main", "membership", "manage", "lookup"};
++        GameSnap(std::string("window-guild-") + pstate[page], "window guild", pstate[page],
++                 "Guild window menu page", "", [&, page] {
++                     guildBase();
++                     an.guild->page = page;
++                     an.guild->hovered_row = page == 0 ? 0 : -1;
++                 });
++    }
++    GameSnap("window-guild-join-page", "window guild", "text-page",
++             "Guild text page with a link line", "Link line", [&] {
++                 guildBase();
++                 auto& g = *an.guild;
++                 g.page = GuildPage_Join;
++                 g.AddText("Joining a guild", true);
++                 g.AddText("Ask a recruiter to invite you to their guild.", false);
++                 g.AddText("Once invited, you can accept or decline the invitation.", false);
++                 g.AddText("* Accept the invitation", false);
++                 g.hovered_row = 2;
++             });
++    GameSnap("window-guild-long-scrolled", "window guild", "long-scrolled-middle",
++             "Guild text page with 24 lines scrolled to the middle", "", [&] {
++                 guildBase();
++                 auto& g = *an.guild;
++                 g.page = GuildPage_Description;
++                 for (int i = 0; i < 24; ++i)
++                     g.AddText("Guild lore line " + IntToStr(i + 1), false);
++                 g.top_line = 8;
++                 g.scroll_thumb_offset = 52;
++             });
++    GameSnap("window-guild-back-hover", "window guild", "back-hover",
++             "Guild window with back and close buttons hovered", "Back and Close buttons", [&] {
++                 guildBase();
++                 an.guild->page = GuildPage_Membership;
++                 an.guild->back_hovered = true;
++                 an.guild->close_hovered = true;
++             });
++
++    // ---- Inn ----
++    auto innBase = [&] {
++        an.inn->Open(31, 0);
++        an.inn->npc_name = "Innkeeper";
++    };
++    GameSnap("window-inn-menu", "window inn", "menu", "Innkeeper menu with registration and sleep", "", [&] {
++        innBase();
++        an.inn->page = 0;
++        an.inn->hovered_row = 1;
++    });
++    GameSnap("window-inn-citizen-menu", "window inn", "citizen-menu",
++             "Innkeeper citizenship menu", "", [&] {
++                 innBase();
++                 an.inn->page = 1;
++             });
++    GameSnap("window-inn-question", "window inn", "question-page",
++             "Innkeeper question page with answer links", "Answer link", [&] {
++                 innBase();
++                 auto& i = *an.inn;
++                 i.page = 6;
++                 i.AddText("To become a citizen answer this question:", true);
++                 i.AddText("What is the name of our town?", false);
++                 i.AddText("* Evergreen", false);
++                 i.AddText("* Riverside", false);
++                 i.AddText("* Northwind", false);
++                 i.hovered_row = 1;
++             });
++    GameSnap("window-inn-long-scrolled", "window inn", "long-scrolled-middle",
++             "Innkeeper text page with 24 lines scrolled to the middle", "", [&] {
++                 innBase();
++                 auto& i = *an.inn;
++                 i.page = 8;
++                 for (int n = 0; n < 24; ++n)
++                     i.AddText("Inn notice line " + IntToStr(n + 1), false);
++                 i.top_line = 8;
++                 i.scroll_thumb_offset = 52;
++             });
++    GameSnap("window-inn-back-hover", "window inn", "back-hover",
++             "Innkeeper window with back and close hovered", "Back and Close buttons", [&] {
++                 innBase();
++                 an.inn->page = 1;
++                 an.inn->back_hovered = true;
++                 an.inn->close_hovered = true;
++             });
++
++    // ---- Law ----
++    auto lawBase = [&] {
++        an.law->Open(33);
++        an.law->npc_name = "Registrar";
++    };
++    GameSnap("window-law-menu", "window law", "menu", "Law window registration menu", "", [&] {
++        lawBase();
++        an.law->page = 0;
++        an.law->hovered_row = 0;
++    });
++    GameSnap("window-law-marriage-menu", "window law", "marriage-menu",
++             "Law window marriage and divorce menu", "", [&] {
++                 lawBase();
++                 an.law->page = 1;
++             });
++    GameSnap("window-law-text", "window law", "text-page",
++             "Law text page with a link line", "Link line", [&] {
++                 lawBase();
++                 auto& l = *an.law;
++                 l.page = 6;
++                 l.AddText("Marriage ceremony", true);
++                 l.AddText("Both partners must be present and unmarried.", false);
++                 l.AddText("* Request a wedding", false);
++                 l.hovered_row = 2;
++             });
++    GameSnap("window-law-long-scrolled", "window law", "long-scrolled-middle",
++             "Law text page with 24 lines scrolled to the middle", "", [&] {
++                 lawBase();
++                 auto& l = *an.law;
++                 l.page = 8;
++                 for (int n = 0; n < 24; ++n)
++                     l.AddText("Law line " + IntToStr(n + 1), false);
++                 l.top_line = 8;
++                 l.scroll_thumb_offset = 52;
++             });
++    GameSnap("window-law-back-hover", "window law", "back-hover",
++             "Law window with back and close hovered", "Back and Close buttons", [&] {
++                 lawBase();
++                 an.law->page = 1;
++                 an.law->back_hovered = true;
++                 an.law->close_hovered = true;
++             });
++
++    // ---- Locker ----
++    auto lockerBase = [&] (int count) {
++        an.locker->Open("Locker", 1, game_cx, game_cy);
++        for (int i = 0; i < count; ++i)
++            an.locker->AddItem(valid_items[i % valid_items.size()], 1 + (i % 9) * 3);
++        an.locker->UpdateScrollThumb();
++    };
++    GameSnap("window-locker-full", "window locker", "full",
++             "Locker window with 20 item stacks in a four-column grid", "", [&] {
++                 lockerBase(20);
++                 an.locker->hovered_slot = 0;
++                 an.locker->hovered_col = 1;
++                 an.locker->hovered_row = 0;
++             });
++    GameSnap("window-locker-empty", "window locker", "empty", "Locker window with no items", "", [&] {
++         lockerBase(0);
++     });
++    GameSnap("window-locker-scrolled", "window locker", "scrolled-middle",
++             "Locker window with 40 items scrolled to row 2", "", [&] {
++                 lockerBase(40);
++                 an.locker->top_row = 2;
++                 an.locker->scroll_thumb_offset = 25;
++             });
++    GameSnap("window-locker-hover", "window locker", "scroll-up-hover",
++             "Locker window with the scroll up arrow hovered", "Locker scroll up arrow", [&] {
++                 lockerBase(20);
++                 an.locker->scroll_up_hovered = true;
++             });
++    GameSnap("window-locker-close-hover", "window locker", "close-hover",
++             "Locker window with close button hovered", "Close button", [&] {
++                 lockerBase(5);
++                 an.locker->close_hovered = true;
++             });
++
++    // ---- Shop ----
++    auto shopBase = [&] {
++        auto& s = *an.shop;
++        s.Open("Merchant", 44);
++        for (int i = 0; i < 12; ++i)
++            s.AddTradeItem(ShopList_Buy, valid_items[i % valid_items.size()], valid_items[i % valid_items.size()],
++                           10 + i * 5, 1);
++        for (int i = 0; i < 8; ++i)
++            s.AddTradeItem(ShopList_Sell, valid_items[(i + 2) % valid_items.size()],
++                           valid_items[(i + 2) % valid_items.size()], 5 + i, 1);
++        s.AddCraftItem(valid_items[0], valid_items[1], 2, valid_items[2], 1, valid_items[3], 1, 0, 0);
++    };
++    GameSnap("window-shop-menu", "window shop", "menu",
++             "Shop window first page with buy, sell and craft options", "", [&] {
++                 shopBase();
++                 an.shop->page = ShopPage_Menu;
++                 an.shop->hovered_row = 0;
++             });
++    GameSnap("window-shop-buy", "window shop", "buy",
++             "Shop buy page with eight items and prices", "Second item", [&] {
++                 shopBase();
++                 auto& s = *an.shop;
++                 s.shown_items = s.buy_items;
++                 s.page = ShopPage_Buy;
++                 s.hovered_row = 1;
++             });
++    GameSnap("window-shop-sell", "window shop", "sell",
++             "Shop sell page with eight items", "", [&] {
++                 shopBase();
++                 auto& s = *an.shop;
++                 s.shown_items = s.sell_items;
++                 s.page = ShopPage_Sell;
++                 s.hovered_row = 0;
++             });
++    GameSnap("window-shop-craft", "window shop", "craft",
++             "Shop craft page listing the craftable item", "", [&] {
++                 shopBase();
++                 auto& s = *an.shop;
++                 s.shown_items.clear();
++                 ShopItem handle(valid_items[0]);
++                 handle.price = 3;
++                 handle.max_amount = 0;
++                 s.shown_items.push_back(handle);
++                 s.page = ShopPage_Craft;
++             });
++    GameSnap("window-shop-buy-scrolled", "window shop", "buy-scrolled-middle",
++             "Shop buy page with 18 items scrolled to the middle", "", [&] {
++                 shopBase();
++                 auto& s = *an.shop;
++                 for (int i = 0; i < 10; ++i)
++                     s.AddTradeItem(ShopList_Buy, valid_items[(i + 4) % valid_items.size()],
++                                    valid_items[(i + 4) % valid_items.size()], 100 + i, 1);
++                 s.shown_items = s.buy_items;
++                 s.page = ShopPage_Buy;
++                 s.top_row = 4;
++                 s.scroll_thumb_offset = 30;
++             });
++    GameSnap("window-shop-back-hover", "window shop", "back-hover",
++             "Shop buy page with back and close hovered", "Back and Close buttons", [&] {
++                 shopBase();
++                 auto& s = *an.shop;
++                 s.shown_items = s.buy_items;
++                 s.page = ShopPage_Buy;
++                 s.back_hovered = true;
++                 s.close_hovered = true;
++             });
++
++    // ---- Crafter ----
++    auto crafterBase = [&] (int count, bool can) {
++        auto& c = *an.crafter;
++        int result_id = valid_items[0];
++        c.Open(itemName(result_id), result_id, 55);
++        for (int i = 0; i < count; ++i)
++            c.AddIngredient(itemName(valid_items[(i + 1) % valid_items.size()]),
++                            valid_items[(i + 1) % valid_items.size()], 2 + i);
++        c.Layout();
++        c.can_craft = can;
++        c.max_crafts = can ? 8 : 0;
++        if (!can && count == 3)
++            c.ingredients[0].owned = 1;
++     };
++    for (int n = 1; n <= 4; ++n) {
++        GameSnap("window-crafter-" + std::to_string(n) + "-ingredient", "window crafter",
++                 std::to_string(n) + "-ingredients",
++                 "Crafting window with " + std::to_string(n) + " ingredients and craft button", "", [&, n] {
++                     crafterBase(n, true);
++                     an.crafter->ingredient_hovered = true;
++                 });
++    }
++    GameSnap("window-crafter-blocked", "window crafter", "missing-ingredients",
++             "Crafting window with missing ingredients, blocked result mark", "", [&] {
++                 crafterBase(3, false);
++                 an.crafter->blink_counter = 0;
++             });
++    GameSnap("window-crafter-hover", "window crafter", "craft-hover",
++             "Crafting window with the craft button hovered", "Craft button", [&] {
++                 crafterBase(3, true);
++                 an.crafter->craft_hovered = true;
++                 an.crafter->ingredients[0].is_hovered = true;
++                 an.crafter->tooltip->ShowItemCount(valid_items[1], 3);
++             });
++
++    // ---- Jukebox ----
++    GameSnap("window-jukebox-playing", "window jukebox", "playing",
++             "Jukebox window playing a requested song by Aria", "", [&] {
++                 an.jukebox->Open(0, 1, 0, "Aria");
++                 an.jukebox->selected_song = 3;
++                 an.jukebox->hovered_row = 1;
++             });
++    GameSnap("window-jukebox-ready", "window jukebox", "ready",
++             "Jukebox window ready to play a song", "", [&] {
++                 an.jukebox->Open(0, 0, 0, "");
++                 an.jukebox->selected_song = 7;
++             });
++    GameSnap("window-jukebox-close-hover", "window jukebox", "close-hover",
++             "Jukebox window with close button hovered", "Close button", [&] {
++                 an.jukebox->Open(0, 0, 0, "");
++                 an.jukebox->close_hovered = true;
++             });
++
++    // ---- Musician ----
++    GameSnap("window-musician", "window musician", "default", "Musician note grid window", "", [&] {
++        an.musician->Open();
++    });
++    GameSnap("window-musician-hover", "window musician", "note-hover",
++             "Musician window with a note cell hovered", "Note cell column 3 row 1", [&] {
++                 an.musician->Open();
++                 an.musician->hovered_note_col = 3;
++                 an.musician->hovered_note_row = 1;
++                 an.musician->close_hovered = true;
++             });
++
++    // ---- Bank ----
++    GameSnap("window-bank", "window bank", "balance", "Bank window with 12345 gold and locker upgrade level 2",
++             "", [&] {
++                 an.bank->Open(66, 12345, 2, "");
++                 an.bank->hovered_row = 1;
++             });
++    GameSnap("window-bank-close-hover", "window bank", "close-hover",
++             "Bank window with close button hovered", "Close button", [&] {
++                 an.bank->Open(66, 500, 0, "");
++                 an.bank->close_hovered = true;
++             });
++
++    // ---- Book ----
++    auto bookBase = [&] {
++        auto& b = *an.book;
++        b.Open(0, "Aria", "Evergreen", "Bram", "the Brave", "Warrior", "Night Watch", "Scout", 0, 0);
++        b.lines->Clear();
++        b.lines->Add("Biography");
++        b.lines->Add("Aria grew up in the quiet village of Evergreen.");
++        b.lines->Add("She enjoys exploring the woods and helping travellers.");
++    };
++    GameSnap("window-book", "window book", "info", "Book window with character details and bio lines", "", [&] {
++        bookBase();
++    });
++    GameSnap("window-book-long-scrolled", "window book", "long-scrolled-middle",
++             "Book window with 30 bio lines scrolled to the middle", "", [&] {
++                 bookBase();
++                 auto& b = *an.book;
++                 b.lines->Clear();
++                 for (int i = 0; i < 30; ++i)
++                     b.lines->Add("Biography line " + IntToStr(i + 1) + " about Aria's adventures.");
++                 b.top_line = 10;
++                 b.scroll_thumb_offset = 90;
++                 b.scroll_down_hovered = true;
++             });
++    GameSnap("window-book-close-hover", "window book", "close-hover",
++             "Book window with close button hovered", "Close button", [&] {
++                 bookBase();
++                 an.book->close_hovered = true;
++             });
++
++    // ---- Paperdoll ----
++    auto paperdollBase = [&] (bool own) {
++        auto& p = *an.paperdoll;
++        p.Open(0, "Aria", "Evergreen", "Bram", "the Brave", "Warrior", "Night Watch", "Scout", 0, 0, own ? 1 : 0);
++        p.SetHeadSlot(itemOfType(EifItemType_Hat, 1));
++        p.SetNecklaceSlot(itemOfType(EifItemType_Necklace, 2));
++        p.SetArmorSlot(itemOfType(EifItemType_Armor, 3));
++        p.SetWeaponSlot(itemOfType(EifItemType_Weapon, 4));
++        p.SetShieldSlot(itemOfType(EifItemType_Shield, 5));
++        p.SetBeltSlot(itemOfType(EifItemType_Belt, 6));
++        p.SetGlovesSlot(itemOfType(EifItemType_Gloves, 7));
++        p.SetBootsSlot(itemOfType(EifItemType_Boots, 8));
++        p.SetRing1Slot(itemOfType(EifItemType_Ring, 9));
++        p.SetRing2Slot(itemOfType(EifItemType_Ring, 10));
++    };
++    GameSnap("window-paperdoll", "window paperdoll", "own-character",
++             "Paperdoll window with equipped items in each slot", "", [&] {
++                 paperdollBase(true);
++             });
++    GameSnap("window-paperdoll-other", "window paperdoll", "other-character",
++             "Paperdoll window for another character with empty slots", "", [&] {
++                 auto& p = *an.paperdoll;
++                 p.Open(0, "Bram", "Riverside", "", "the Quiet", "Rogue", "", "", 4, 0, 0);
++             });
++    GameSnap("window-paperdoll-hover", "window paperdoll", "slot-hover",
++             "Paperdoll window with the armor slot hovered and its tip", "Armor slot", [&] {
++                 paperdollBase(true);
++                 auto& p = *an.paperdoll;
++                 p.SetHoveredSlot(PaperdollSlot_Armor);
++                 p.ShowSlotInfo(GameText_ArmorEquipment, p.armor_item_id, 86, 80);
++             });
++    GameSnap("window-paperdoll-close-hover", "window paperdoll", "close-hover",
++             "Paperdoll window with close button hovered", "Close button", [&] {
++                 paperdollBase(true);
++                 an.paperdoll->close_hovered = true;
++             });
++
++    // ---- Captcha ----
++    GameSnap("window-captcha", "window captcha", "default",
++             "Captcha window with five letters, noise, reward 250 exp", "", [&] {
++                 an.captcha->Open(9, "ABCDE", 250);
++                 an.captcha->frame = 10;
++                 an.captcha->hidden_letter = 2;
++                 an.captcha->second_hidden_letter = 4;
++                 for (int i = 0; i < 7; ++i)
++                     an.captcha->letter_offsets[i] = i % 3;
++             });
++    GameSnap("window-captcha-ok-hover", "window captcha", "ok-hover",
++             "Captcha window with OK button hovered", "OK button", [&] {
++                 an.captcha->Open(9, "ABCDE", 250);
++                 an.captcha->frame = 20;
++                 an.captcha->hidden_letter = 1;
++                 an.captcha->second_hidden_letter = 5;
++                 an.captcha->ok_hovered = true;
++                 for (int i = 0; i < 7; ++i)
++                     an.captcha->letter_offsets[i] = i % 4;
++             });
++
++    // ---- Visual document ----
++    {
++        bool opened = false;
++        for (int resource = 101; resource <= 104 && !opened; ++resource) {
++            if (an.visual_doc->Open(resource)) {
++                opened = true;
++                int w = an.visual_doc->image_width;
++                int h = an.visual_doc->image_height;
++                GameSnap("window-visualdoc", "window visual document", "document-" + std::to_string(resource),
++                         "Visual document picture " + std::to_string(w) + "x" + std::to_string(h), "",
++                         [&] { an.visual_doc->Open(resource); },
++                         false);
++            }
++        }
++        if (!opened) {
++            // The interface has no document: still capture the empty frame if it can be loaded.
++            GameSnap("window-visualdoc-unavailable", "window visual document", "unavailable",
++                     "Visual document resources 101 to 104 could not be opened", "", [&] {
++                         an.visual_doc->Open(101);
++                     });
++        }
++    }
++    GameSnap("window-visualdoc-close-hover", "window visual document", "close-hover",
++             "Visual document window with close button hovered", "OK button", [&] {
++                 an.visual_doc->Open(101);
++                 an.visual_doc->close_hovered = true;
++             });
++
++    // ---- Hotkeys ----
++    auto hotkeysBase = [&] {
++        auto& h = *an.hotkeys;
++        h.Open();
++        for (int i = 0; i < 16; ++i) {
++            h.slots[i].id = 0;
++            h.slots[i].kind = 0;
++        }
++        h.slots[0].id = valid_items[0];
++        h.slots[0].kind = 1;
++        h.slots[1].id = skillIds[0];
++        h.slots[1].kind = 2;
++        h.slots[2].id = valid_items[1 % valid_items.size()];
++        h.slots[2].kind = 1;
++        h.slots[5].id = skillIds.size() > 1 ? skillIds[1] : skillIds[0];
++        h.slots[5].kind = 2;
++        h.slots[9].id = valid_items[2 % valid_items.size()];
++        h.slots[9].kind = 1;
++    };
++    GameSnap("window-hotkeys-empty", "window hotkeys", "empty", "Hotkey bar with 16 empty slots", "", [&] {
++        auto& h = *an.hotkeys;
++        h.Open();
++        for (int i = 0; i < 16; ++i) {
++            h.slots[i].id = 0;
++            h.slots[i].kind = 0;
++        }
++    });
++    GameSnap("window-hotkeys", "window hotkeys", "filled", "Hotkey bar with items and spells in five slots", "",
++             [&] { hotkeysBase(); });
++    GameSnap("window-hotkeys-hover", "window hotkeys", "item-hover",
++             "Hotkey bar with the first item slot hovered and its tip", "First hotkey slot", [&] {
++                 hotkeysBase();
++                 auto& h = *an.hotkeys;
++                 h.hovered_column = 0;
++                 h.hovered_row = 0;
++                 h.last_column = 0;
++                 h.last_row = 0;
++                 h.tooltip->ShowItem(valid_items[0]);
++                 h.tooltip->SetAnchorX(h.window_x + h.left_grid_x + h.slot_width);
++                 h.tooltip->SetAnchorY(h.window_y + h.grid_y);
++             });
++    GameSnap("window-hotkeys-close-hover", "window hotkeys", "close-hover",
++             "Hotkey bar with close button hovered", "Close button", [&] {
++                 hotkeysBase();
++                 an.hotkeys->close_hovered = true;
++             });
++
++    // ---- Trade ----
++    auto tradeBase = [&] (int count) {
++        auto& t = *an.trade;
++        t.Open("Aria", "Bram", 1000, 1001);
++        for (int i = 0; i < count; ++i) {
++            t.AddItem(1, valid_items[i % valid_items.size()], 1 + i * 2);
++            t.AddItem(0, valid_items[(i + 1) % valid_items.size()], 1 + i);
++        }
++        t.partner_status_text = "Trading";
++        t.own_status_text = "Agreed";
++    };
++    GameSnap("window-trade", "window trade", "full",
++             "Trade window with partner and own offers in both lists", "", [&] {
++                 tradeBase(4);
++                 an.trade->hovered_row = 1;
++             });
++    GameSnap("window-trade-empty", "window trade", "empty", "Trade window with both offers empty", "", [&] {
++         tradeBase(0);
++     });
++    GameSnap("window-trade-scrolled", "window trade", "scrolled-middle",
++             "Trade window with eight items per side scrolled to row 2", "", [&] {
++                 tradeBase(8);
++                 an.trade->partner_top_row = 2;
++                 an.trade->own_top_row = 2;
++                 an.trade->partner_scroll_thumb_offset = 25;
++                 an.trade->own_scroll_thumb_offset = 25;
++             });
++    GameSnap("window-trade-agree-hover", "window trade", "agree-hover",
++             "Trade window with Agree button hovered", "Agree button", [&] {
++                 tradeBase(2);
++                 an.trade->agree_hovered = true;
++             });
++    GameSnap("window-trade-cancel-hover", "window trade", "cancel-hover",
++             "Trade window with Cancel button hovered", "Cancel button", [&] {
++                 tradeBase(2);
++                 an.trade->cancel_hovered = true;
++             });
++
++    // ---- Message board ----
++    auto msgboardBase = [&] (int count) {
++        auto& mb = *an.message_board;
++        mb.Open(7);
++        mb.ClearPosts();
++        for (int i = 0; i < count; ++i) {
++            Msg post(100 + i, i % 2 == 0 ? "Aria" : "Bram", "Topic " + IntToStr(i + 1));
++            post.body = "This is the body of message " + IntToStr(i + 1) + ".";
++            mb.posts.push_back(post);
++        }
++        mb.board_id = 7;
++    };
++    GameSnap("window-msgboard-list", "window message board", "list",
++             "Message board post list with four posts", "Second post", [&] {
++                 msgboardBase(4);
++                 an.message_board->hovered_row = 1;
++             });
++    GameSnap("window-msgboard-read", "window message board", "read-post",
++             "Message board reading one post with subject and body", "", [&] {
++                 msgboardBase(4);
++                 an.message_board->ReadPost(0);
++                 if (!MainForm->edits->edits.empty())
++                     MainForm->edits->edits.back().dirty = true;
++             });
++    GameSnap("window-msgboard-compose", "window message board", "compose",
++             "Message board composing a new post", "", [&] {
++                 msgboardBase(4);
++                 auto& mb = *an.message_board;
++                 mb.CreatePostEdits();
++                 mb.view_mode = MSGBOARD_MODE_WRITE;
++                 mb.is_composing = true;
++                 mb.current_post_author = "Aria";
++                 MainForm->edits->SetText(POST_SUBJECT_EDIT, "New topic");
++                 MainForm->edits->SetText(POST_MESSAGE_EDIT, "Hello everyone, this is a new message on the board.");
++             });
++    GameSnap("window-msgboard-long-scrolled", "window message board", "long-scrolled-middle",
++             "Message board with 24 posts scrolled to the middle", "", [&] {
++                 msgboardBase(24);
++                 an.message_board->top_line = 8;
++                 an.message_board->scroll_thumb_offset = 60;
++             });
++    GameSnap("window-msgboard-empty", "window message board", "empty",
++             "Message board with no posts", "", [&] {
++                 msgboardBase(0);
++             });
++    GameSnap("window-msgboard-close-hover", "window message board", "close-hover",
++             "Message board with close and action buttons hovered", "Close and Write buttons", [&] {
++                 msgboardBase(4);
++                 an.message_board->close_hovered = true;
++                 an.message_board->action_button_hovered = true;
++             });
++
++    // ---- Social / friends and ignore ----
++    auto socialBase = [&] (int n, int kind) {
++        auto& s = *an.social;
++        s.OpenWindow();
++        s.title = "Social";
++        s.friend_names->Clear();
++        s.ignored_names->Clear();
++        s.online_names->Clear();
++        for (int i = 0; i < n; ++i) {
++            String name = (kind == 0 ? "Friend" : "Foe") + IntToStr(100 + i);
++            if (kind == 0)
++                s.AddFriend(name);
++            else
++                s.AddIgnore(name);
++            if (i % 3 == 0)
++                s.AddOnlineName(name);
++        }
++        s.list_kind = kind;
++        s.scroll_offset = 0;
++        s.scrollbar_position = 0;
++    };
++    GameSnap("window-social-friends", "window social", "friends",
++             "Friends list with six names, some online", "Second friend", [&] {
++                 socialBase(6, 0);
++                 an.social->hover_row = 1;
++             });
++    GameSnap("window-social-ignore", "window social", "ignore",
++             "Ignore list with five names", "", [&] {
++                 socialBase(5, 1);
++             });
++    GameSnap("window-social-long-scrolled", "window social", "long-scrolled-middle",
++             "Friends list with 24 names scrolled to the middle", "", [&] {
++                 socialBase(24, 0);
++                 an.social->scroll_offset = 8;
++                 an.social->scrollbar_position = 50;
++             });
++    GameSnap("window-social-empty", "window social", "empty", "Friends list with no names", "", [&] {
++        socialBase(0, 0);
++    });
++    GameSnap("window-social-buttons-hover", "window social", "buttons-hover",
++             "Social window with add and close buttons hovered", "Add and Close buttons", [&] {
++                 socialBase(3, 0);
++                 an.social->add_button_hover = true;
++                 an.social->close_button_hover = true;
++                 an.social->scroll_up_hover = true;
++             });
++
++    // ---- Game boxes ----
++    GameSnap("box-message-small", "message box small", "ok",
++             "Small game message box with title and text", "", [&] {
++                 an.game->ShowMessageBox(DialogButtons_Ok, ConfirmAction_None, "Information",
++                                         "You cannot carry any more items.");
++             });
++    GameSnap("box-message-small-cancel-hover", "message box small", "ok-cancel-hover",
++             "Small message box with OK and Cancel, OK hovered", "OK button", [&] {
++                 an.game->ShowMessageBox(DialogButtons_OkCancel, ConfirmAction_None, "Confirm",
++                                         "Do you want to drop this item?");
++                 an.game->message_ok_hovered = true;
++             });
++    GameSnap("box-message-large", "message box large", "ok",
++             "Large message box with title and six lines", "", [&] {
++                 an.game->ShowLargeMessageBox(DialogButtons_Ok, LargeBoxKind_CraftItem, "Craft Item",
++                                              "You have all the ingredients needed to craft this item. "
++                                              "Do you want to craft it now?");
++                 an.game->large_box_text = "";
++                 for (int i = 0; i < 6; ++i)
++                     an.game->large_box_lines[i] = "Large box line " + IntToStr(i + 1);
++             });
++    GameSnap("box-message-large-cancel-hover", "message box large", "cancel-hover",
++             "Large message box with OK and Cancel, Cancel hovered", "Cancel button", [&] {
++                 an.game->ShowLargeMessageBox(DialogButtons_OkCancel, LargeBoxKind_AcceptGuildInvite,
++                                              "Guild Invitation", "Join the guild Night Watch?");
++                 an.game->large_box_text = "";
++                 an.game->large_box_lines[0] = "Guild: Night Watch";
++                 an.game->large_box_lines[1] = "Leader: Aria";
++                 an.game->large_box_lines[2] = "Members: 12";
++                 an.game->large_box_cancel_hovered = true;
++             });
++    GameSnap("box-input", "input box", "default", "Input box with prompt and OK/Cancel", "Input field", [&] {
++        an.game->OpenInputBox(InputBoxKind_AddFriend, "Enter the name of the player to add:", 0, 16);
++        MainForm->edits->SetText(EditId_InputBox, "Bram");
++        MainForm->edits->FocusEdit(EditId_InputBox);
++        if (!MainForm->edits->edits.empty())
++            MainForm->edits->edits.back().dirty = true;
++    });
++    GameSnap("box-input-ok-hover", "input box", "ok-hover", "Input box with OK hovered", "OK button", [&] {
++        an.game->OpenInputBox(InputBoxKind_GuildInfo, "Enter a short guild message:", 0, 40);
++        MainForm->edits->SetText(EditId_InputBox, "Welcome!");
++        an.game->input_box_ok_hovered = true;
++    });
++    GameSnap("box-input-form", "input form", "three-rows",
++             "Input form with title, caption and three rows", "", [&] {
++                 an.game->OpenInputForm(FormKind_GuildCreate, 3, 0, 16, "Create Guild", "Enter the guild details.");
++                 const char* labels[3] = {"Guild name", "Guild tag", "Description"};
++                 const char* values[3] = {"Night Watch", "NW", "Guardians of the night."};
++                 for (int i = 0; i < 3; ++i) {
++                     an.game->form_row_labels[i] = labels[i];
++                     an.game->form_row_texts[i] = values[i];
++                 }
++                 MainForm->edits->SetText(EditId_FormFirstRow, "Night Watch");
++                 MainForm->edits->SetText(EditId_FormSecondRow, "NW");
++                 MainForm->edits->SetText(EditId_FormThirdRow, "Guardians of the night.");
++                 an.game->ShowInputFormRows(0);
++                 MainForm->edits->tick_redraw = true;
++             });
++    GameSnap("box-input-form-long", "input form", "long-scrolled-middle",
++             "Input form with 12 rows scrolled to row 4", "Scroll down arrow", [&] {
++                 an.game->OpenInputForm(FormKind_GuildRankNames, 12, 0, 16, "Guild Ranks", "Name the guild ranks.");
++                 for (int i = 0; i < 12; ++i) {
++                     an.game->form_row_labels[i] = "Rank " + IntToStr(i + 1);
++                     an.game->form_row_texts[i] = "Custom rank " + IntToStr(i + 1);
++                 }
++                 an.game->form_top_row = 4;
++                 an.game->form_thumb_offset = 20;
++                 an.game->form_scroll_down_hovered = true;
++                 MainForm->edits->SetText(EditId_FormFirstRow, "Custom rank 5");
++                 an.game->ShowInputFormRows(4);
++             });
++    GameSnap("box-amount", "amount box", "shop-buy",
++             "Item amount box for buying 5 of an item", "", [&] {
++                 an.game->OpenAmountBox(AmountBoxKind_ShopBuy, 20, valid_items[0], 0);
++                 MainForm->edits->SetText(EditId_Amount, "5");
++                 MainForm->edits->FocusEdit(EditId_Amount);
++                 MainForm->edits->SetTextColor(EditId_Amount, MainForm->themes->color_popup_edits);
++                 if (!MainForm->edits->edits.empty())
++                     MainForm->edits->edits.back().dirty = true;
++             });
++    GameSnap("box-amount-junk", "amount box", "junk-hover",
++             "Item amount box for junking an item with OK hovered", "OK button", [&] {
++                 an.game->OpenAmountBox(AmountBoxKind_JunkItem, 12, valid_items[1 % valid_items.size()], 0);
++                 MainForm->edits->SetText(EditId_Amount, "3");
++                 an.game->amount_ok_hovered = true;
++             });
++    GameSnap("box-player-menu", "player popup menu", "default",
++             "Player popup menu for Bram", "Second menu row", [&] {
++                 an.game->OpenPlayerMenu(300, 150, 1001, "Bram");
++                 an.game->player_menu_hovered_option = 1;
++             });
++
 +    WriteIndex();
 +    std::exit(0);
 +}
@@ -2304,6 +3522,24 @@ diff --git a/client/game-0.3.29k/TMainForm.cpp b/client/game-0.3.29k/TMainForm.c
      if (VerityAgeThisFrame())
      {
          gfx->tiles->AgeGraphics();
+diff --git a/compat/core/src/DateTime.cpp b/compat/core/src/DateTime.cpp
+--- a/compat/core/src/DateTime.cpp	2026-12-12 15:59:30.007010466 -0500
++++ b/compat/core/src/DateTime.cpp	2026-12-29 02:28:32.454880674 -0500
+@@ -1,4 +1,5 @@
+ #include <compat/SysUtils.h>
++#include <cstdlib>
+ 
+ #include <array>
+ #include <atomic>
+@@ -148,6 +149,8 @@
+ // Now = EncodeDate(...) + EncodeTime(...), from the local clock with milliseconds, as GetLocalTime gives.
+ TDateTime Now()
+ {
++    if (const char* frozen = std::getenv("VERITY_GUI_REFERENCE"); frozen && *frozen)
++        return TDateTime(EncodeDate(2025, 12, 29).val + EncodeTime(12, 0, 0, 0).val);
+     int y = 0;
+     int mo = 0;
+     int d = 0;
 diff --git a/platform/CMakeLists.txt b/platform/CMakeLists.txt
 --- a/platform/CMakeLists.txt	2026-12-12 15:59:30.009534793 -0500
 +++ b/platform/CMakeLists.txt	2026-12-29 01:58:44.597770352 -0500
