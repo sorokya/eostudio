@@ -9,6 +9,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
+
 use std::time::{Duration, Instant};
 
 use bevel::{
@@ -46,6 +47,45 @@ use crate::bitmap_source::AppBitmapSource;
 use crate::iso_stage;
 use crate::map_doc;
 use crate::outfit::OutfitSettings;
+
+#[derive(Default)]
+struct DefaultPlaceCache {
+    places: HashMap<(usize, Option<String>), ClientPlace>,
+    searches: HashMap<usize, u64>,
+}
+
+static DEFAULT_PLACE_CACHE: LazyLock<Mutex<DefaultPlaceCache>> =
+    LazyLock::new(|| Mutex::new(DefaultPlaceCache::default()));
+
+#[cfg(test)]
+pub(crate) fn default_place_search_count(project: &Project) -> u64 {
+    DEFAULT_PLACE_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .searches
+        .get(&project.instance_id())
+        .copied()
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+pub(crate) fn reset_default_place_search_count(project: &Project) {
+    DEFAULT_PLACE_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .searches
+        .insert(project.instance_id(), 0);
+}
+
+#[cfg(test)]
+pub(crate) fn clear_default_place_cache(project: &Project) {
+    let mut cache = DEFAULT_PLACE_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let id = project.instance_id();
+    cache.places.retain(|(project_id, _), _| *project_id != id);
+    cache.searches.remove(&id);
+}
 
 /// Whole-percent zoom levels from 100% (one game pixel per screen pixel) up.
 pub const ZOOM_LEVELS: [u16; 8] = [100, 200, 300, 400, 600, 800, 1200, 1600];
@@ -1911,7 +1951,37 @@ pub fn default_place(project: &Project) -> Option<ClientPlace> {
 }
 
 fn default_place_for(project: &Project, layer_key: Option<&str>) -> Option<ClientPlace> {
-    crate::sample_place::default_place_for(project, layer_key)
+    let key = (project.instance_id(), layer_key.map(str::to_owned));
+    let mut cache = DEFAULT_PLACE_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(place) = cache.places.get(&key).cloned() {
+        let valid = project.map_schema().is_some_and(|schema| {
+            project.map_documents.get(&place.map).is_some_and(|map| {
+                let (width, height) = map_tile_size(map, schema);
+                width > 0
+                    && height > 0
+                    && place.x >= 0
+                    && place.y >= 0
+                    && place.x < width
+                    && place.y < height
+            })
+        });
+        if valid {
+            return Some(place);
+        }
+    }
+    let place = crate::sample_place::default_place_for(project, layer_key);
+    *cache.searches.entry(project.instance_id()).or_default() += 1;
+    match &place {
+        Some(place) => {
+            cache.places.insert(key, place.clone());
+        }
+        None => {
+            cache.places.remove(&key);
+        }
+    }
+    place
 }
 
 /// Map graphic layers that draw from `file`, in schema order.

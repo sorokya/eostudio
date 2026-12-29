@@ -31,6 +31,7 @@ pub mod reload;
 pub use reload::{RecoveryRestoreItem, ReloadChange, ReloadError, ReloadReport};
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use indexmap::IndexMap;
@@ -739,6 +740,8 @@ impl Clone for SeenWriter {
     }
 }
 
+static NEXT_PROJECT_INSTANCE: AtomicUsize = AtomicUsize::new(1);
+
 /// The in-memory project model.
 #[derive(Debug, Clone)]
 pub struct Project {
@@ -818,6 +821,8 @@ pub struct Project {
     /// Incremented after every successful studio save.
     save_generation: u64,
     dirty: Dirty,
+    /// Stable identity shared by clones of one loaded or created project.
+    instance_id: usize,
 }
 
 impl Project {
@@ -911,6 +916,7 @@ impl Project {
             disk_baseline: BTreeMap::new(),
             save_generation: 0,
             dirty,
+            instance_id: NEXT_PROJECT_INSTANCE.fetch_add(1, Ordering::Relaxed),
         })
     }
 
@@ -1049,6 +1055,11 @@ impl Project {
     /// Whether the project has unsaved additions, changes or deletions.
     pub fn is_dirty(&self) -> bool {
         !self.dirty.is_empty()
+    }
+
+    /// Stable identity shared by clones of one loaded or created project.
+    pub fn instance_id(&self) -> usize {
+        self.instance_id
     }
 
     /// Monotonic revision changed by every model mutation.
@@ -2592,6 +2603,7 @@ impl Project {
             disk_baseline,
             save_generation: 0,
             dirty,
+            instance_id: NEXT_PROJECT_INSTANCE.fetch_add(1, Ordering::Relaxed),
         };
         project.clean_content = project.canonical_snapshot();
         for (file, bytes) in gfx_meta_files {
