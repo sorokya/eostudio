@@ -22,6 +22,7 @@ mod gfx_preview;
 mod gfx_sheet_doc;
 mod git_diff_doc;
 mod gui_doc;
+mod gui_export_dialog;
 mod help_doc;
 mod import_report;
 mod iso_stage;
