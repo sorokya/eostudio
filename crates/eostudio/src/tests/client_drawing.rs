@@ -604,10 +604,10 @@ fn client_drawing_document_tabs_edit_undo_resize_and_tree_key() {
             [rows[0].len(), rows[1].len(), rows[2].len()],
         )
     };
-    assert_eq!(tab_counts, [8, 39, 5]);
+    assert_eq!(tab_counts, [8, 28, 5]);
     let _ = pages;
     assert_eq!(h.ui()[lists[0]].len(), 8);
-    assert_eq!(h.ui()[lists[1]].len(), 39);
+    assert_eq!(h.ui()[lists[1]].len(), 28);
     assert_eq!(h.ui()[lists[2]].len(), 5);
 
     // Character Poses first row: edit and undo one step.
@@ -1729,14 +1729,9 @@ fn r7_drag_point3_client_drawing_dressed_pose_layers_labels_gold_and_plain_words
             sprite.src.gfx == eostudio_render::map::EDITOR_MARKER_GFX && sprite.src.id >= 1_000_000
         })
         .count();
-    let label_hud = label_scene
-        .sprites
-        .iter()
-        .filter(|sprite| sprite.src == eostudio_render::BitmapRef::new(2, 158))
-        .count();
     assert!(
-        label_pictures >= 2 && label_hud >= 4,
-        "name tag, balloon, health bar and damage number are drawn: {label_pictures} pictures, {label_hud} HUD sprites"
+        label_pictures >= 1,
+        "the picked name tag is drawn as text: {label_pictures} pictures"
     );
     h.send(Msg::ClientDrawing(ClientDrawingMsg::SelectRow {
         doc: doc.clone(),
@@ -2386,17 +2381,8 @@ fn r7_drag2_point2_screen_positions_whole_figure_walk_step_and_shift_drag() {
 
     // Picking another row (Hair) and Shift-dragging the figure still moves
     // the Whole Figure screen offset, not the pose layer.
-    let hair_row = {
-        let drawing = h
-            .app()
-            .documents
-            .iter()
-            .find(|d| d.key == doc)
-            .and_then(|d| d.client_drawing.as_ref())
-            .unwrap();
-        let labels = row_labels(&mut h);
-        labels.iter().position(|label| label == "Hair").unwrap()
-    };
+    let labels = row_labels(&mut h);
+    let hair_row = labels.iter().position(|label| label == "Hair").unwrap();
     let hair_label = h
         .app()
         .documents
@@ -2499,7 +2485,7 @@ fn r7_drag2_point3_labels_draw_text_balloon_damage_and_health_at_places() {
         .unwrap()
         .preview;
     let source = h.app().bitmaps.clone().expect("bitmap source");
-    let select = |h: &mut Harness<App>, key: &str| -> usize {
+    let select = |h: &mut Harness<App>, key: &str| {
         let row = {
             let drawing = h
                 .app()
@@ -2511,7 +2497,7 @@ fn r7_drag2_point3_labels_draw_text_balloon_damage_and_health_at_places() {
             let rows = drawing.rows.borrow();
             rows[1]
                 .iter()
-                .position(|row| row.key == key)
+                .position(|row| !row.heading && row.key == key)
                 .unwrap_or_else(|| panic!("row {key}"))
         };
         h.send(Msg::ClientDrawing(ClientDrawingMsg::Tab {
@@ -2525,33 +2511,11 @@ fn r7_drag2_point3_labels_draw_text_balloon_damage_and_health_at_places() {
         }));
         let _ = h.render();
         let _ = h.render();
-        row
     };
     let is_label_art = |src: eostudio_render::BitmapRef| {
         src.gfx == eostudio_render::map::EDITOR_MARKER_GFX && src.id >= 1_000_000
     };
-
-    select(&mut h, PlaceId::NpcName.key());
-    let scene = h.ui()[preview].renderer().scene().clone();
-    let npc_sprite = scene
-        .sprites
-        .iter()
-        .find(|sprite| sprite.src.gfx == 21)
-        .expect("sample NPC");
-    let label_sprites: Vec<_> = scene
-        .sprites
-        .iter()
-        .filter(|sprite| is_label_art(sprite.src))
-        .collect();
-    assert!(
-        label_sprites.len() >= 2,
-        "NPC name and speech balloon are drawn as pictures, not boxes: {label_sprites:?}"
-    );
-    let npc_name = label_sprites
-        .iter()
-        .find(|sprite| sprite.dst.1 < npc_sprite.dst.1 + 20)
-        .expect("name tag near the NPC");
-    let anchor = {
+    let anchor_of = |h: &Harness<App>| -> (i32, i32) {
         let drawing = h
             .app()
             .documents
@@ -2565,12 +2529,28 @@ fn r7_drag2_point3_labels_draw_text_balloon_damage_and_health_at_places() {
             .expect("sample place");
         eostudio_render::map::tile_to_view((0, 0), place.tile())
     };
+    let hud = eostudio_render::BitmapRef::new(2, 158);
+
+    // NPC name tag: white text with a dark outline, above the NPC.
+    select(&mut h, PlaceId::NpcName.key());
+    let scene = h.ui()[preview].renderer().scene().clone();
+    let npc_sprite = scene
+        .sprites
+        .iter()
+        .find(|sprite| sprite.src.gfx == 21)
+        .expect("sample NPC");
+    let label_sprites: Vec<_> = scene
+        .sprites
+        .iter()
+        .filter(|sprite| is_label_art(sprite.src))
+        .collect();
+    assert_eq!(label_sprites.len(), 1, "only the name tag is drawn");
+    let npc_name = label_sprites[0];
     assert!(
-        npc_name.dst.1 < anchor.1,
-        "name tag sits above the ground tile: {} vs {}",
-        npc_name.dst.1,
-        anchor.1
+        npc_name.dst.1 < anchor_of(&h).1,
+        "name tag sits above the ground tile"
     );
+    assert!(npc_name.dst.1 < npc_sprite.dst.1 + 20);
     let name_pixels = source.pixels(npc_name.src).expect("name pixels");
     assert!(
         name_pixels
@@ -2589,18 +2569,54 @@ fn r7_drag2_point3_labels_draw_text_balloon_damage_and_health_at_places() {
         "the name has a dark outline"
     );
     assert!(
-        label_sprites
+        scene.lines.is_empty(),
+        "boxes are only hit areas: {:?}",
+        scene.lines
+    );
+
+    // Speech balloon: translucent white bubble with text.
+    select(&mut h, PlaceId::NpcBalloon.key());
+    let scene = h.ui()[preview].renderer().scene().clone();
+    let balloon_sprites: Vec<_> = scene
+        .sprites
+        .iter()
+        .filter(|sprite| is_label_art(sprite.src))
+        .collect();
+    assert_eq!(balloon_sprites.len(), 2);
+    assert!(
+        balloon_sprites
             .iter()
             .any(|sprite| sprite.blend == eostudio_render::Blend::Alpha(160)),
         "the balloon has a translucent fill"
     );
-    let hud = eostudio_render::BitmapRef::new(2, 158);
+
+    // Health bar frame and fill come from the HUD sheet at the NPC health place.
+    select(&mut h, PlaceId::NpcHealth.key());
+    let scene = h.ui()[preview].renderer().scene().clone();
     assert!(
         scene.sprites.iter().any(|sprite| {
             sprite.src == hud && sprite.src_rect == Some(eostudio_render::IRect::new(0, 28, 40, 7))
         }),
         "the NPC health bar frame is drawn from the HUD sheet"
     );
+
+    // Damage digits and miss are HUD sheet graphics.
+    select(&mut h, PlaceId::NpcDamageMiss.key());
+    let scene = h.ui()[preview].renderer().scene().clone();
+    assert!(
+        scene.sprites.iter().any(|sprite| {
+            sprite.src == hud
+                && sprite.src_rect == Some(eostudio_render::IRect::new(132, 28, 29, 10))
+        }),
+        "the miss label is drawn from the HUD sheet"
+    );
+    // Select the digits panel row under the Damage list row.
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::SelectDocumentRow {
+        doc: doc.clone(),
+        row: 1,
+    }));
+    let _ = h.render();
+    let scene = h.ui()[preview].renderer().scene().clone();
     assert!(
         scene.sprites.iter().any(|sprite| {
             sprite.src == hud
@@ -2611,19 +2627,7 @@ fn r7_drag2_point3_labels_draw_text_balloon_damage_and_health_at_places() {
         "damage digits are drawn from the HUD sheet"
     );
 
-    // Picking the miss place shows the HUD miss sprite instead of digits.
-    select(&mut h, PlaceId::NpcDamageMiss.key());
-    let scene = h.ui()[preview].renderer().scene().clone();
-    assert!(
-        scene.sprites.iter().any(|sprite| {
-            sprite.src == hud
-                && sprite.src_rect == Some(eostudio_render::IRect::new(132, 28, 29, 10))
-        }),
-        "the miss label is drawn from the HUD sheet"
-    );
-
-    // The character side: name, text, balloon, health and damage all appear
-    // at their places above the character.
+    // The character side: name, text label, balloon, health, digits and miss.
     select(&mut h, PlaceId::PlayerName.key());
     let scene = h.ui()[preview].renderer().scene().clone();
     let player_cell = scene
@@ -2636,35 +2640,40 @@ fn r7_drag2_point3_labels_draw_text_balloon_damage_and_health_at_places() {
         .iter()
         .filter(|sprite| is_label_art(sprite.src))
         .collect();
+    assert_eq!(player_label_sprites.len(), 1);
+    let player_name = player_label_sprites[0];
     assert!(
-        player_label_sprites.len() >= 3,
-        "character name, text label and balloon are drawn: {player_label_sprites:?}"
+        player_name.dst.1 < anchor_of(&h).1,
+        "player name sits above the ground tile"
     );
-    let player_anchor = {
-        let drawing = h
-            .app()
-            .documents
-            .iter()
-            .find(|d| d.key == doc)
-            .and_then(|d| d.client_drawing.as_ref())
-            .unwrap();
-        let place = drawing
-            .client_state
-            .resolved_place(&project)
-            .expect("sample place");
-        eostudio_render::map::tile_to_view((0, 0), place.tile())
-    };
-    let player_name = player_label_sprites
-        .iter()
-        .find(|sprite| sprite.dst.1 < player_anchor.1)
-        .expect("player name sits above the ground tile");
-    assert!(player_name.dst.1 < player_anchor.1);
     assert!(
         player_name.dst.1 < player_cell.dst.1 + 20,
-        "player name is above the character: {} vs {}",
-        player_name.dst.1,
-        player_cell.dst.1
+        "player name is above the character"
     );
+    select(&mut h, PlaceId::PlayerText.key());
+    let scene = h.ui()[preview].renderer().scene().clone();
+    assert_eq!(
+        scene
+            .sprites
+            .iter()
+            .filter(|sprite| is_label_art(sprite.src))
+            .count(),
+        1,
+        "player text label"
+    );
+    select(&mut h, PlaceId::PlayerBalloon.key());
+    let scene = h.ui()[preview].renderer().scene().clone();
+    assert_eq!(
+        scene
+            .sprites
+            .iter()
+            .filter(|sprite| is_label_art(sprite.src))
+            .count(),
+        2,
+        "player speech balloon"
+    );
+    select(&mut h, PlaceId::PlayerHealth.key());
+    let scene = h.ui()[preview].renderer().scene().clone();
     assert!(
         scene.sprites.iter().any(|sprite| {
             sprite.src == hud && sprite.src_rect == Some(eostudio_render::IRect::new(0, 28, 40, 7))
@@ -2680,11 +2689,353 @@ fn r7_drag2_point3_labels_draw_text_balloon_damage_and_health_at_places() {
         }),
         "player miss label uses the HUD sheet"
     );
+    let _ = project;
+}
+
+#[test]
+fn r7_drag2_point4_positions_page_headings_groups_poses_and_clean_words() {
+    let Some((mut h, _temp, _hooks, project)) = open_review_project("r7-drag2-point4", 1024, 768)
+    else {
+        eprintln!("skipping r7_drag2_point4: test data is missing");
+        return;
+    };
+    assert_eq!(crate::client_drawing::DRAWING_TABS[1], "Positions");
+    let doc = DocKey::ClientDrawing;
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    let rows: Vec<(String, String, bool)> = {
+        let drawing = h
+            .app()
+            .documents
+            .iter()
+            .find(|d| d.key == doc)
+            .and_then(|d| d.client_drawing.as_ref())
+            .unwrap();
+        drawing.rows.borrow()[1]
+            .iter()
+            .map(|row| (row.label.clone(), row.key.clone(), row.heading))
+            .collect()
+    };
+    let labels: Vec<&str> = rows.iter().map(|row| row.0.as_str()).collect();
+    for heading in ["NPCs", "Characters", "Items and Effects", "Sizes"] {
+        assert!(
+            labels.contains(&heading),
+            "missing heading {heading}: {labels:?}"
+        );
+    }
+    let pos = |name: &str| labels.iter().position(|label| *label == name).unwrap();
+    assert!(pos("NPCs") < pos("Characters"));
+    assert!(pos("Characters") < pos("Items and Effects"));
+    assert!(pos("Items and Effects") < pos("Sizes"));
+    assert!(pos("Position") < pos("Name Tag"));
+    assert!(pos("Name Tag") < pos("Speech Balloon"));
+    assert!(pos("Speech Balloon") < pos("Health Bar"));
+    assert!(pos("Health Bar") < pos("Damage"));
+    assert!(pos("Damage") < pos("Characters"));
     assert!(
-        scene.lines.is_empty(),
-        "label boxes are only hit areas, not painted over the labels: {:?}",
-        scene.lines
+        rows.iter().filter(|row| !row.2).count() < 38,
+        "related values share rows instead of listing raw entries"
     );
+    for label in &labels {
+        let lower = label.to_ascii_lowercase();
+        for word in ["anchor", "bias", "index"] {
+            assert!(
+                !lower.contains(word),
+                "raw word {word} in Positions row {label:?}"
+            );
+        }
+    }
+
+    // Selecting a group shows its compact panel rows together.
+    let row_by_label = |h: &mut Harness<App>, label: &str, from: usize| -> usize {
+        let drawing = h
+            .app()
+            .documents
+            .iter()
+            .find(|d| d.key == doc)
+            .and_then(|d| d.client_drawing.as_ref())
+            .unwrap();
+        drawing.rows.borrow()[1]
+            .iter()
+            .enumerate()
+            .skip(from)
+            .find(|(_, row)| !row.heading && row.label == label)
+            .map(|(index, _)| index)
+            .unwrap_or_else(|| panic!("row {label} after {from}"))
+    };
+    let panel_labels = |h: &mut Harness<App>| -> Vec<String> {
+        let handles: Vec<_> = h
+            .app()
+            .documents
+            .iter()
+            .find(|d| d.key == doc)
+            .and_then(|d| d.client_drawing.as_ref())
+            .unwrap()
+            .panels[1]
+            .rows
+            .iter()
+            .map(|row| row.label)
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| h.ui()[handle].caption().to_owned())
+            .filter(|caption| !caption.is_empty())
+            .collect()
+    };
+    let npc_health_row = row_by_label(&mut h, "Health Bar", pos("NPCs"));
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::Tab {
+        doc: doc.clone(),
+        tab: 1,
+    }));
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::SelectRow {
+        doc: doc.clone(),
+        tab: 1,
+        row: npc_health_row,
+    }));
+    let _ = h.render();
+    let panel = panel_labels(&mut h);
+    assert_eq!(&panel[..2], ["Health Bar", "Fill"]);
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let subject = {
+        let drawing = h
+            .app()
+            .documents
+            .iter()
+            .find(|d| d.key == doc)
+            .and_then(|d| d.client_drawing.as_ref())
+            .unwrap();
+        crate::client_drawing::client_subject_for(drawing, &project, &source).unwrap()
+    };
+    assert!(matches!(
+        subject,
+        crate::client_view::ClientSubject::Labels {
+            actor: crate::client_view::LabelActor::Npc,
+            focus: Some(PlaceId::NpcHealth),
+            ..
+        }
+    ));
+    let before = project.client_tables.place(PlaceId::NpcHealth);
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::SetDocumentField {
+        doc: doc.clone(),
+        row: 0,
+        axis: 0,
+        value: FieldValue::Int(i64::from(before.x) + 5),
+    }));
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::SetDocumentField {
+        doc: doc.clone(),
+        row: 1,
+        axis: 1,
+        value: FieldValue::Int(i64::from(before.y) + 6),
+    }));
+    let _ = h.render();
+    let tables = &h.app().open.as_ref().unwrap().project.client_tables;
+    assert_eq!(tables.place(PlaceId::NpcHealth).x, before.x + 5);
+    assert_eq!(tables.place(PlaceId::NpcHealthFill).y, before.y + 6);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+
+    // Character health bar: pose choice switches Standing/Floor/Chair and the
+    // view shows the character sitting for floor and chair.
+    let character_health_row = row_by_label(&mut h, "Health Bar", pos("Characters"));
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::SelectRow {
+        doc: doc.clone(),
+        tab: 1,
+        row: character_health_row,
+    }));
+    let _ = h.render();
+    let pose_combo = {
+        let drawing = h
+            .app()
+            .documents
+            .iter()
+            .find(|d| d.key == doc)
+            .and_then(|d| d.client_drawing.as_ref())
+            .unwrap();
+        drawing
+            .position_pose_combo
+            .expect("Pose choice on character health")
+    };
+    assert!(h.widget_rect(pose_combo).is_some());
+    assert_eq!(panel_labels(&mut h)[..2], ["Health Bar", "Fill"]);
+    let subject = {
+        let drawing = h
+            .app()
+            .documents
+            .iter()
+            .find(|d| d.key == doc)
+            .and_then(|d| d.client_drawing.as_ref())
+            .unwrap();
+        crate::client_drawing::client_subject_for(drawing, &project, &source).unwrap()
+    };
+    assert!(matches!(
+        subject,
+        crate::client_view::ClientSubject::Labels {
+            actor: crate::client_view::LabelActor::Player,
+            focus: Some(PlaceId::PlayerHealth),
+            pose: eostudio_render::effects::HealthBarPose::Normal,
+            ..
+        }
+    ));
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::PositionPose {
+        doc: doc.clone(),
+        row: 1,
+    }));
+    let _ = h.render();
+    let subject = {
+        let drawing = h
+            .app()
+            .documents
+            .iter()
+            .find(|d| d.key == doc)
+            .and_then(|d| d.client_drawing.as_ref())
+            .unwrap();
+        crate::client_drawing::client_subject_for(drawing, &project, &source).unwrap()
+    };
+    assert!(matches!(
+        subject,
+        crate::client_view::ClientSubject::Labels {
+            actor: crate::client_view::LabelActor::Player,
+            focus: Some(PlaceId::PlayerHealthFloor),
+            pose: eostudio_render::effects::HealthBarPose::Floor,
+            ..
+        }
+    ));
+    let preview = h
+        .app()
+        .documents
+        .iter()
+        .find(|d| d.key == doc)
+        .and_then(|d| d.client_drawing.as_ref())
+        .unwrap()
+        .preview;
+    let scene = h.ui()[preview].renderer().scene().clone();
+    let anchor = {
+        let drawing = h
+            .app()
+            .documents
+            .iter()
+            .find(|d| d.key == doc)
+            .and_then(|d| d.client_drawing.as_ref())
+            .unwrap();
+        let place = drawing.client_state.resolved_place(&project).unwrap();
+        eostudio_render::map::tile_to_view((0, 0), place.tile())
+    };
+    let tables = &h.app().open.as_ref().unwrap().project.client_tables;
+    let char_anchor = tables.place(PlaceId::CharacterAnchor);
+    let floor_place = tables.place(PlaceId::PlayerHealthFloor);
+    let expected = (
+        anchor.0 + char_anchor.x + floor_place.x,
+        anchor.1 + char_anchor.y + floor_place.y,
+    );
+    let hud = eostudio_render::BitmapRef::new(2, 158);
+    assert!(
+        scene.sprites.iter().any(|sprite| {
+            sprite.src == hud
+                && sprite.src_rect == Some(eostudio_render::IRect::new(0, 28, 40, 7))
+                && sprite.dst == expected
+        }),
+        "the floor health bar sits at the floor place: expected {expected:?}"
+    );
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::PositionPose {
+        doc: doc.clone(),
+        row: 2,
+    }));
+    let _ = h.render();
+    let subject = {
+        let drawing = h
+            .app()
+            .documents
+            .iter()
+            .find(|d| d.key == doc)
+            .and_then(|d| d.client_drawing.as_ref())
+            .unwrap();
+        crate::client_drawing::client_subject_for(drawing, &project, &source).unwrap()
+    };
+    assert!(matches!(
+        subject,
+        crate::client_view::ClientSubject::Labels {
+            focus: Some(PlaceId::PlayerHealthChair),
+            pose: eostudio_render::effects::HealthBarPose::Chair,
+            ..
+        }
+    ));
+
+    // Damage row shares Miss and Digits in one list row and follows the pose.
+    let character_damage_row = row_by_label(&mut h, "Damage", pos("Characters"));
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::SelectRow {
+        doc: doc.clone(),
+        tab: 1,
+        row: character_damage_row,
+    }));
+    let _ = h.render();
+    assert_eq!(&panel_labels(&mut h)[..2], ["Miss", "Damage Digits"]);
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::PositionPose {
+        doc: doc.clone(),
+        row: 1,
+    }));
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::SelectDocumentRow {
+        doc: doc.clone(),
+        row: 1,
+    }));
+    let _ = h.render();
+    let subject = {
+        let drawing = h
+            .app()
+            .documents
+            .iter()
+            .find(|d| d.key == doc)
+            .and_then(|d| d.client_drawing.as_ref())
+            .unwrap();
+        crate::client_drawing::client_subject_for(drawing, &project, &source).unwrap()
+    };
+    assert!(matches!(
+        subject,
+        crate::client_view::ClientSubject::Labels {
+            focus: Some(PlaceId::PlayerDamageFloorDigits),
+            pose: eostudio_render::effects::HealthBarPose::Floor,
+            ..
+        }
+    ));
+
+    // The Pose choice only applies to character health/damage rows.
+    let npc_name_row = row_by_label(&mut h, "Name Tag", pos("NPCs"));
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::SelectRow {
+        doc: doc.clone(),
+        tab: 1,
+        row: npc_name_row,
+    }));
+    let _ = h.render();
+    assert!(h.widget_rect(pose_combo).is_none());
+    let player_name_row = row_by_label(&mut h, "Name Tag", pos("Characters"));
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::SelectRow {
+        doc: doc.clone(),
+        tab: 1,
+        row: player_name_row,
+    }));
+    let _ = h.render();
+    assert!(h.widget_rect(pose_combo).is_none());
+    let subject = {
+        let drawing = h
+            .app()
+            .documents
+            .iter()
+            .find(|d| d.key == doc)
+            .and_then(|d| d.client_drawing.as_ref())
+            .unwrap();
+        crate::client_drawing::client_subject_for(drawing, &project, &source).unwrap()
+    };
+    assert!(matches!(
+        subject,
+        crate::client_view::ClientSubject::Labels {
+            actor: crate::client_view::LabelActor::Player,
+            focus: Some(PlaceId::PlayerName),
+            pose: eostudio_render::effects::HealthBarPose::Normal,
+            ..
+        }
+    ));
+    let _ = project;
 }
 
 #[test]
@@ -2771,7 +3122,7 @@ fn r7_client_drawing_screenshots_both_sizes() {
         let _ = h.render();
         let _ = h.render();
         save_app_screenshot(&mut h, &format!("r7-client-drawing-{size}.png"));
-        let name_row = {
+        let row_for_key = |h: &Harness<App>, key: &str| -> usize {
             let drawing = h
                 .app()
                 .documents
@@ -2782,13 +3133,14 @@ fn r7_client_drawing_screenshots_both_sizes() {
             let rows = drawing.rows.borrow();
             rows[1]
                 .iter()
-                .position(|row| row.key == eostudio_core::client_tables::PlaceId::NpcName.key())
-                .expect("NPC name row")
+                .position(|row| !row.heading && row.key == key)
+                .unwrap_or_else(|| panic!("Positions row {key}"))
         };
         h.send(Msg::ClientDrawing(ClientDrawingMsg::Tab {
             doc: DocKey::ClientDrawing,
             tab: 1,
         }));
+        let name_row = row_for_key(&h, eostudio_core::client_tables::PlaceId::NpcName.key());
         h.send(Msg::ClientDrawing(ClientDrawingMsg::SelectRow {
             doc: DocKey::ClientDrawing,
             tab: 1,
@@ -2796,7 +3148,35 @@ fn r7_client_drawing_screenshots_both_sizes() {
         }));
         let _ = h.render();
         let _ = h.render();
-        save_app_screenshot(&mut h, &format!("r7-drag-labels-{size}.png"));
+        save_app_screenshot(&mut h, &format!("r7-position-name-npc-{size}.png"));
+        let balloon_row = row_for_key(
+            &h,
+            eostudio_core::client_tables::PlaceId::PlayerBalloon.key(),
+        );
+        h.send(Msg::ClientDrawing(ClientDrawingMsg::SelectRow {
+            doc: DocKey::ClientDrawing,
+            tab: 1,
+            row: balloon_row,
+        }));
+        let _ = h.render();
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r7-position-balloon-character-{size}.png"));
+        let health_row = row_for_key(
+            &h,
+            eostudio_core::client_tables::PlaceId::PlayerHealth.key(),
+        );
+        h.send(Msg::ClientDrawing(ClientDrawingMsg::SelectRow {
+            doc: DocKey::ClientDrawing,
+            tab: 1,
+            row: health_row,
+        }));
+        h.send(Msg::ClientDrawing(ClientDrawingMsg::PositionPose {
+            doc: DocKey::ClientDrawing,
+            row: 1,
+        }));
+        let _ = h.render();
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r7-position-health-floor-{size}.png"));
         h.send(Msg::ClientDrawing(ClientDrawingMsg::Tab {
             doc: DocKey::ClientDrawing,
             tab: 2,

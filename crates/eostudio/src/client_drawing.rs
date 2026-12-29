@@ -19,12 +19,13 @@ use eostudio_core::record::{Record, Value};
 use eostudio_core::schema::Role;
 use eostudio_render::CharacterAction;
 use eostudio_render::Direction;
+use eostudio_render::effects::HealthBarPose;
 use eostudio_render::gpu::SceneViewport;
 
 use crate::app::App;
 use crate::bitmap_source::AppBitmapSource;
 use crate::client_view::{
-    self, ClientSubject, ClientToolbar, ClientView, ClientViewEvent, LabelActor,
+    self, ClientSubject, ClientToolbar, ClientView, ClientViewEvent, EffectTarget, LabelActor,
 };
 use crate::documents::{DocKey, Document};
 use crate::msg::{ClientDrawingMsg, ClientViewAction, Msg};
@@ -685,23 +686,95 @@ fn document_rows(doc: &ClientDrawingDoc, project: &Project, tab: usize) -> Vec<D
             ));
             out
         }
-        1 => match row.group {
-            ClientGroup::Place => rows_from_fields(
-                ClientGroup::Place,
-                &row.key,
-                fields_for(ClientGroup::Place, &row.key),
-                Some(&row.label),
-                None,
-            ),
-            ClientGroup::Constant => rows_from_fields(
-                ClientGroup::Constant,
-                &row.key,
-                fields_for(ClientGroup::Constant, &row.key),
-                None,
-                Some(&row.label),
-            ),
-            _ => Vec::new(),
-        },
+        1 => {
+            if row.heading {
+                return Vec::new();
+            }
+            let pair = |key: &str, label: &str| {
+                rows_from_fields(
+                    ClientGroup::Place,
+                    key,
+                    fields_for(ClientGroup::Place, key),
+                    Some(label),
+                    None,
+                )
+            };
+            match row.position {
+                PositionRowKind::NpcHealth => {
+                    let mut out = pair(PlaceId::NpcHealth.key(), "Health Bar");
+                    out.extend(pair(PlaceId::NpcHealthFill.key(), "Fill"));
+                    out
+                }
+                PositionRowKind::NpcDamage => {
+                    let mut out = pair(PlaceId::NpcDamageMiss.key(), "Miss");
+                    out.extend(pair(PlaceId::NpcDamageDigits.key(), "Damage Digits"));
+                    out
+                }
+                PositionRowKind::PlayerHealth => {
+                    let key = match doc.position_pose.get() {
+                        HealthBarPose::Normal => PlaceId::PlayerHealth.key(),
+                        HealthBarPose::Floor => PlaceId::PlayerHealthFloor.key(),
+                        HealthBarPose::Chair => PlaceId::PlayerHealthChair.key(),
+                    };
+                    let mut out = pair(key, "Health Bar");
+                    out.extend(pair(PlaceId::PlayerHealthFill.key(), "Fill"));
+                    out
+                }
+                PositionRowKind::PlayerDamage => {
+                    let (miss, digits) = match doc.position_pose.get() {
+                        HealthBarPose::Normal => (
+                            PlaceId::PlayerDamageMiss.key(),
+                            PlaceId::PlayerDamageDigits.key(),
+                        ),
+                        HealthBarPose::Floor => (
+                            PlaceId::PlayerDamageFloorMiss.key(),
+                            PlaceId::PlayerDamageFloorDigits.key(),
+                        ),
+                        HealthBarPose::Chair => (
+                            PlaceId::PlayerDamageChairMiss.key(),
+                            PlaceId::PlayerDamageChairDigits.key(),
+                        ),
+                    };
+                    let mut out = pair(miss, "Miss");
+                    out.extend(pair(digits, "Damage Digits"));
+                    out
+                }
+                PositionRowKind::Item => {
+                    let mut out = pair(PlaceId::ItemAnchor.key(), "Position");
+                    out.extend(pair(PlaceId::ItemName.key(), "Name Tag"));
+                    out
+                }
+                PositionRowKind::Swing => {
+                    let mut out = pair(PlaceId::SwingAnchor.key(), "Position");
+                    for (id, label) in [
+                        (PlaceId::SwingDown, "Down"),
+                        (PlaceId::SwingLeft, "Left"),
+                        (PlaceId::SwingUp, "Up"),
+                        (PlaceId::SwingRight, "Right"),
+                    ] {
+                        out.extend(pair(id.key(), label));
+                    }
+                    out
+                }
+                PositionRowKind::None => match row.group {
+                    ClientGroup::Place => rows_from_fields(
+                        ClientGroup::Place,
+                        &row.key,
+                        fields_for(ClientGroup::Place, &row.key),
+                        Some(&row.label),
+                        None,
+                    ),
+                    ClientGroup::Constant => rows_from_fields(
+                        ClientGroup::Constant,
+                        &row.key,
+                        fields_for(ClientGroup::Constant, &row.key),
+                        None,
+                        Some(&row.label),
+                    ),
+                    _ => Vec::new(),
+                },
+            }
+        }
         _ => {
             let _ = project;
             rows_from_fields(
@@ -1338,12 +1411,26 @@ pub fn target_for_record(project: &Project, table: &str, key: &Key) -> Option<Ta
     }
 }
 
+/// How a Positions list row's compact fields are grouped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PositionRowKind {
+    None,
+    NpcHealth,
+    NpcDamage,
+    PlayerHealth,
+    PlayerDamage,
+    Item,
+    Swing,
+}
+
 /// A row in the Client Drawing document's list.
 #[derive(Debug, Clone)]
 pub struct DrawingRow {
     pub label: String,
     pub group: ClientGroup,
     pub key: String,
+    pub heading: bool,
+    pub position: PositionRowKind,
 }
 
 /// The Client Drawing project document.
@@ -1372,6 +1459,9 @@ pub struct ClientDrawingDoc {
     pub pose_gender_combo: Option<Handle<ComboBox<Msg>>>,
     pub pose_side: Cell<PoseSide>,
     pub pose_gender: Cell<PoseGender>,
+    pub position_pose_label: Option<Handle<Label>>,
+    pub position_pose_combo: Option<Handle<ComboBox<Msg>>>,
+    pub position_pose: Cell<HealthBarPose>,
     /// Direction shown in the view and used for the screen offsets.
     pub pose_direction: Cell<Direction>,
     /// Compact row picked in the numbers block.
@@ -1380,7 +1470,7 @@ pub struct ClientDrawingDoc {
     pub selected_pose_layer: RefCell<Option<String>>,
 }
 
-pub const DRAWING_TABS: [&str; 3] = ["Character Poses", "Labels", "Gold"];
+pub const DRAWING_TABS: [&str; 3] = ["Character Poses", "Positions", "Gold"];
 
 /// Builds the Client Drawing document into `root`.
 pub fn build_document(
@@ -1428,20 +1518,110 @@ pub fn build_document(
             label: action.label().to_owned(),
             group: ClientGroup::Pose,
             key: action.key().to_owned(),
+            heading: false,
+            position: PositionRowKind::None,
         });
     }
-    for place in &project.client_tables.places {
-        rows[1].push(DrawingRow {
-            label: place.id.label().to_owned(),
-            group: ClientGroup::Place,
-            key: place.id.key().to_owned(),
-        });
-    }
+    let place_row = |label: &str, id: PlaceId, position: PositionRowKind| DrawingRow {
+        label: label.to_owned(),
+        group: ClientGroup::Place,
+        key: id.key().to_owned(),
+        heading: false,
+        position,
+    };
+    let heading = |label: &str| DrawingRow {
+        label: label.to_owned(),
+        group: ClientGroup::Place,
+        key: String::new(),
+        heading: true,
+        position: PositionRowKind::None,
+    };
+    rows[1].push(heading("NPCs"));
+    rows[1].push(place_row(
+        "Position",
+        PlaceId::NpcAnchor,
+        PositionRowKind::None,
+    ));
+    rows[1].push(place_row(
+        "Name Tag",
+        PlaceId::NpcName,
+        PositionRowKind::None,
+    ));
+    rows[1].push(place_row(
+        "Speech Balloon",
+        PlaceId::NpcBalloon,
+        PositionRowKind::None,
+    ));
+    rows[1].push(place_row(
+        "Health Bar",
+        PlaceId::NpcHealth,
+        PositionRowKind::NpcHealth,
+    ));
+    rows[1].push(place_row(
+        "Damage",
+        PlaceId::NpcDamageMiss,
+        PositionRowKind::NpcDamage,
+    ));
+    rows[1].push(heading("Characters"));
+    rows[1].push(place_row(
+        "Position",
+        PlaceId::CharacterAnchor,
+        PositionRowKind::None,
+    ));
+    rows[1].push(place_row(
+        "Name Tag",
+        PlaceId::PlayerName,
+        PositionRowKind::None,
+    ));
+    rows[1].push(place_row(
+        "Text Label",
+        PlaceId::PlayerText,
+        PositionRowKind::None,
+    ));
+    rows[1].push(place_row(
+        "Speech Balloon",
+        PlaceId::PlayerBalloon,
+        PositionRowKind::None,
+    ));
+    rows[1].push(place_row(
+        "Health Bar",
+        PlaceId::PlayerHealth,
+        PositionRowKind::PlayerHealth,
+    ));
+    rows[1].push(place_row(
+        "Damage",
+        PlaceId::PlayerDamageMiss,
+        PositionRowKind::PlayerDamage,
+    ));
+    rows[1].push(place_row(
+        "Emote",
+        PlaceId::EmoteAnchor,
+        PositionRowKind::None,
+    ));
+    rows[1].push(heading("Items and Effects"));
+    rows[1].push(place_row(
+        "Item",
+        PlaceId::ItemAnchor,
+        PositionRowKind::Item,
+    ));
+    rows[1].push(place_row(
+        "Spell Effect",
+        PlaceId::EffectAnchor,
+        PositionRowKind::None,
+    ));
+    rows[1].push(place_row(
+        "Swing Effect",
+        PlaceId::SwingAnchor,
+        PositionRowKind::Swing,
+    ));
+    rows[1].push(heading("Sizes"));
     for constant in &project.client_tables.constants {
         rows[1].push(DrawingRow {
             label: constant.id.label().to_owned(),
             group: ClientGroup::Constant,
             key: constant.id.key().to_owned(),
+            heading: false,
+            position: PositionRowKind::None,
         });
     }
     for (index, _) in project.client_tables.gold.iter().enumerate() {
@@ -1449,9 +1629,11 @@ pub fn build_document(
             label: format!("Gold Pile {}", index + 1),
             group: ClientGroup::Gold,
             key: (index + 1).to_string(),
+            heading: false,
+            position: PositionRowKind::None,
         });
     }
-    let max_rows = [14usize, 6, 4];
+    let max_rows = [14usize, 8, 4];
     let mut lists_vec = Vec::new();
     let mut panels_vec = Vec::new();
     let mut exports_vec = Vec::new();
@@ -1460,6 +1642,8 @@ pub fn build_document(
     let mut pose_side_combo = None;
     let mut pose_gender_label = None;
     let mut pose_gender_combo = None;
+    let mut position_pose_label = None;
+    let mut position_pose_combo = None;
     for (tab, title) in DRAWING_TABS.iter().enumerate() {
         let sheet = ui.add(pages, TabSheet::new(*title));
         let captions: Vec<String> = rows[tab].iter().map(|row| row.label.clone()).collect();
@@ -1537,6 +1721,34 @@ pub fn build_document(
             pose_side_combo = Some(side_combo);
             pose_gender_label = Some(gender_label);
             pose_gender_combo = Some(gender_combo);
+        }
+        if tab == 1 {
+            let pose_label = ui.add(
+                sheet,
+                Label::new("Pose:")
+                    .show_accel_char(false)
+                    .bounds(8, 273, 60, 14),
+            );
+            let doc = doc_key.clone();
+            let pose_combo = ui.add(
+                sheet,
+                ComboBox::new()
+                    .accessible_name("Position Pose")
+                    .style(ComboStyle::DropDownList)
+                    .items(["Standing", "Floor", "Chair"])
+                    .selected(0)
+                    .bounds(72, 269, 150, 21)
+                    .on_change(move |row| {
+                        Msg::ClientDrawing(ClientDrawingMsg::PositionPose {
+                            doc: doc.clone(),
+                            row: row.unwrap_or(0),
+                        })
+                    }),
+            );
+            ui[pose_label].set_visible(false);
+            ui[pose_combo].set_visible(false);
+            position_pose_label = Some(pose_label);
+            position_pose_combo = Some(pose_combo);
         }
         let panel_scroll = ui.add(
             sheet,
@@ -1625,6 +1837,9 @@ pub fn build_document(
         pose_gender_combo,
         pose_side: Cell::new(PoseSide::Front),
         pose_gender: Cell::new(PoseGender::Female),
+        position_pose_label,
+        position_pose_combo,
+        position_pose: Cell::new(HealthBarPose::Normal),
         pose_direction: Cell::new(Direction::Down),
         selected_document_row: Cell::new(0),
         selected_pose_layer: RefCell::new(None),
@@ -1632,6 +1847,11 @@ pub fn build_document(
     layout_document(ui, &mut doc, 900, 560);
     refresh_document(ui, &mut doc, project, source);
     doc
+}
+
+fn export_y_for(doc: &ClientDrawingDoc, tab: usize, list_heights: &[i32; 3]) -> i32 {
+    let _ = doc;
+    8 + list_heights[tab] + 4 + 27
 }
 
 /// Lays out the Client Drawing document for a host size.
@@ -1657,6 +1877,11 @@ pub fn layout_document(ui: &mut Ui<Msg>, doc: &mut ClientDrawingDoc, width: i32,
             export_y = ey;
         }
     }
+    let position_pose_y = export_y_for(&doc, 1, &list_heights);
+    if let (Some(label), Some(combo)) = (doc.position_pose_label, doc.position_pose_combo) {
+        ui[label].set_bounds(8, position_pose_y + 3, 60, 14);
+        ui[combo].set_bounds(72, position_pose_y, 150, 21);
+    }
     let choices_y = export_y + 27;
     if let (Some(label), Some(combo)) = (doc.pose_side_label, doc.pose_side_combo) {
         ui[label].set_bounds(8, choices_y + 3, 60, 14);
@@ -1670,6 +1895,8 @@ pub fn layout_document(ui: &mut Ui<Msg>, doc: &mut ClientDrawingDoc, width: i32,
     for tab in 0..3 {
         let panel_y = if tab == 0 {
             choices_y + 52
+        } else if tab == 1 {
+            position_pose_y + 26
         } else {
             8 + list_heights[tab] + 4 + 27
         };
@@ -1717,6 +1944,31 @@ pub fn refresh_document(
         let selected = match doc.pose_gender.get() {
             PoseGender::Female => 0,
             PoseGender::Male => 1,
+        };
+        if ui[combo].selection() != Some(selected) {
+            ui[combo].select(Some(selected));
+        }
+    }
+    let show_position_pose = if tab == 1 {
+        let rows = doc.rows.borrow();
+        rows[1].get(doc.selected[1].get()).is_some_and(|row| {
+            matches!(
+                row.position,
+                PositionRowKind::PlayerHealth | PositionRowKind::PlayerDamage
+            )
+        })
+    } else {
+        false
+    };
+    if let Some(label) = doc.position_pose_label {
+        ui[label].set_visible(show_position_pose);
+    }
+    if let Some(combo) = doc.position_pose_combo {
+        ui[combo].set_visible(show_position_pose);
+        let selected = match doc.position_pose.get() {
+            HealthBarPose::Normal => 0,
+            HealthBarPose::Floor => 1,
+            HealthBarPose::Chair => 2,
         };
         if ui[combo].selection() != Some(selected) {
             ui[combo].select(Some(selected));
@@ -1789,6 +2041,9 @@ pub fn refresh_document(
 fn target_for_tab(doc: &ClientDrawingDoc, tab: usize, _project: &Project) -> Option<Target> {
     let rows = doc.rows.borrow();
     let row = rows.get(tab)?.get(doc.selected[tab].get())?;
+    if row.heading {
+        return None;
+    }
     if tab == 0 {
         let action = PoseAction::from_key(&row.key)?;
         Some(Target::new(
@@ -1845,14 +2100,54 @@ pub(crate) fn client_subject_for(
         }
         1 => {
             let row = rows[1].get(doc.selected[1].get())?;
-            let focus = if row.group == ClientGroup::Place {
-                PlaceId::from_key(&row.key)
-            } else {
-                None
+            if row.heading {
+                return None;
+            }
+            let pose = match row.position {
+                PositionRowKind::PlayerHealth | PositionRowKind::PlayerDamage => {
+                    doc.position_pose.get()
+                }
+                _ => HealthBarPose::Normal,
             };
+            let defs = document_rows(doc, _project, 1);
+            let focus = defs
+                .get(doc.selected_document_row.get())
+                .and_then(|def| {
+                    (def.x.group == ClientGroup::Place)
+                        .then(|| PlaceId::from_key(&def.x.key))
+                        .flatten()
+                })
+                .or_else(|| {
+                    (row.group == ClientGroup::Place)
+                        .then(|| PlaceId::from_key(&row.key))
+                        .flatten()
+                });
+            if row.position == PositionRowKind::Item {
+                return Some(ClientSubject::GroundItem { graphic: 1 });
+            }
+            if row.position == PositionRowKind::Swing {
+                return Some(ClientSubject::Pose {
+                    pose: PoseAction::Attack2,
+                    side: PoseSide::Front,
+                    gender: PoseGender::Female,
+                    direction: Direction::Down,
+                    action: CharacterAction::Attack,
+                    frame: 2,
+                    whole_figure: false,
+                });
+            }
+            if focus == Some(PlaceId::EffectAnchor) {
+                return Some(ClientSubject::Effect {
+                    graphic: 13,
+                    frame: 0,
+                    direction: Direction::Down,
+                    target: EffectTarget::Character,
+                });
+            }
             let actor = match focus {
                 Some(
-                    PlaceId::PlayerName
+                    PlaceId::CharacterAnchor
+                    | PlaceId::PlayerName
                     | PlaceId::PlayerText
                     | PlaceId::PlayerBalloon
                     | PlaceId::PlayerHealth
@@ -1864,11 +2159,12 @@ pub(crate) fn client_subject_for(
                     | PlaceId::PlayerDamageFloorMiss
                     | PlaceId::PlayerDamageFloorDigits
                     | PlaceId::PlayerDamageChairMiss
-                    | PlaceId::PlayerDamageChairDigits,
+                    | PlaceId::PlayerDamageChairDigits
+                    | PlaceId::EmoteAnchor,
                 ) => LabelActor::Player,
                 _ => LabelActor::Npc,
             };
-            Some(ClientSubject::Labels { actor, focus })
+            Some(ClientSubject::Labels { actor, pose, focus })
         }
         _ => Some(ClientSubject::GoldPiles {
             selected: Some(doc.selected[2].get()),
@@ -1955,10 +2251,14 @@ impl App {
                     let tab = tab.min(2);
                     let len = drawing.rows.borrow()[tab].len();
                     if len > 0 {
-                        drawing.selected[tab].set(row.min(len - 1));
-                    }
-                    if tab == 0 {
-                        drawing.selected_document_row.set(0);
+                        let row = row.min(len - 1);
+                        let heading = drawing.rows.borrow()[tab]
+                            .get(row)
+                            .is_some_and(|entry| entry.heading);
+                        if !heading {
+                            drawing.selected[tab].set(row);
+                            drawing.selected_document_row.set(0);
+                        }
                     }
                 }
                 self.refresh_client_drawing_doc(ui, &doc);
@@ -2066,6 +2366,21 @@ impl App {
                         PoseGender::Male
                     } else {
                         PoseGender::Female
+                    });
+                }
+                self.refresh_client_drawing_doc(ui, &doc);
+            }
+            ClientDrawingMsg::PositionPose { doc, row } => {
+                if let Some(drawing) = self
+                    .documents
+                    .iter_mut()
+                    .find(|d| d.key == doc)
+                    .and_then(|d| d.client_drawing.as_mut())
+                {
+                    drawing.position_pose.set(match row {
+                        1 => HealthBarPose::Floor,
+                        2 => HealthBarPose::Chair,
+                        _ => HealthBarPose::Normal,
                     });
                 }
                 self.refresh_client_drawing_doc(ui, &doc);

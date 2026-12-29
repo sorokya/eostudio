@@ -118,6 +118,8 @@ pub enum ClientDrawingMsg {
     PoseSide { doc: DocKey, row: usize },
     /// Character Poses gender choice (0 Female, 1 Male).
     PoseGender { doc: DocKey, row: usize },
+    /// Positions pose choice (0 Standing, 1 Floor, 2 Chair).
+    PositionPose { doc: DocKey, row: usize },
     /// Reset the named client drawing fields of one entry to their defaults.
     ResetOffset {
         doc: DocKey,

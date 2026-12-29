@@ -140,6 +140,7 @@ pub enum ClientSubject {
     /// A sample actor with its editable labels.
     Labels {
         actor: LabelActor,
+        pose: HealthBarPose,
         focus: Option<PlaceId>,
     },
     /// The gold piles shown side by side on the ground.
@@ -1413,8 +1414,8 @@ impl ClientView {
                     .find(|entry| in_rect(entry.rect))
                     .map(|entry| entry.hit)
             }
-            ClientSubject::Labels { actor, focus } => {
-                let mut boxes = label_hit_boxes(&tables, *actor, anchor, *focus);
+            ClientSubject::Labels { actor, pose, focus } => {
+                let mut boxes = label_hit_boxes(&tables, *actor, anchor, *pose, *focus);
                 if let Some(focus) = focus {
                     boxes.sort_by_key(|(id, _, _)| u8::from(id != focus));
                 }
@@ -2241,7 +2242,7 @@ fn subject_sprites_at(
             }
             sprites
         }
-        ClientSubject::Labels { actor, focus } => {
+        ClientSubject::Labels { actor, pose, focus } => {
             let tables = source.client_tables();
             let mut sprites = Vec::new();
             match actor {
@@ -2260,11 +2261,16 @@ fn subject_sprites_at(
                     if let Some((appearance, equipment)) =
                         subject_character(project, source, outfit, subject)
                     {
+                        let action = match pose {
+                            HealthBarPose::Normal => CharacterAction::Stand,
+                            HealthBarPose::Floor => CharacterAction::SitFloor,
+                            HealthBarPose::Chair => CharacterAction::SitChair,
+                        };
                         sprites.extend(character_sprites(
                             appearance,
                             equipment,
                             Direction::Down,
-                            CharacterAction::Stand,
+                            action,
                             0,
                             anchor,
                             source,
@@ -2273,7 +2279,7 @@ fn subject_sprites_at(
                 }
             }
             sprites.extend(label_sprites(
-                project, source, &tables, *actor, anchor, *focus,
+                project, source, &tables, *actor, anchor, *pose, *focus,
             ));
             sprites
         }
@@ -2858,10 +2864,11 @@ enum LabelItemKind {
     },
     DamageMiss {
         origin: (i32, i32),
-        rect: (i32, i32, i32, i32),
+        place_id: PlaceId,
     },
     DamageDigits {
         origin: (i32, i32),
+        place_id: PlaceId,
     },
 }
 
@@ -2872,10 +2879,36 @@ struct LabelItem {
     kind: LabelItemKind,
 }
 
+fn player_damage_places(pose: HealthBarPose, miss: bool) -> (PlaceId, PlaceId) {
+    match (miss, pose) {
+        (true, HealthBarPose::Normal) => (PlaceId::PlayerDamageMiss, PlaceId::PlayerDamageMiss),
+        (true, HealthBarPose::Floor) => (
+            PlaceId::PlayerDamageFloorMiss,
+            PlaceId::PlayerDamageFloorMiss,
+        ),
+        (true, HealthBarPose::Chair) => (
+            PlaceId::PlayerDamageChairMiss,
+            PlaceId::PlayerDamageChairMiss,
+        ),
+        (false, HealthBarPose::Normal) => {
+            (PlaceId::PlayerDamageDigits, PlaceId::PlayerDamageDigits)
+        }
+        (false, HealthBarPose::Floor) => (
+            PlaceId::PlayerDamageFloorDigits,
+            PlaceId::PlayerDamageFloorDigits,
+        ),
+        (false, HealthBarPose::Chair) => (
+            PlaceId::PlayerDamageChairDigits,
+            PlaceId::PlayerDamageChairDigits,
+        ),
+    }
+}
+
 fn label_layout(
     tables: &ClientTables,
     actor: LabelActor,
     anchor: (i32, i32),
+    pose: HealthBarPose,
     focus: Option<PlaceId>,
 ) -> Vec<LabelItem> {
     let mut items = Vec::new();
@@ -2907,15 +2940,17 @@ fn label_layout(
                 40,
                 7,
             );
-            items.push(LabelItem {
-                id: PlaceId::NpcHealth,
-                rect: health_rect,
-                kind: LabelItemKind::Health {
-                    target: HealthBarTarget::Npc,
-                    pose: HealthBarPose::Normal,
-                    origin: damage_origin,
-                },
-            });
+            if matches!(focus, Some(PlaceId::NpcHealth | PlaceId::NpcHealthFill)) {
+                items.push(LabelItem {
+                    id: PlaceId::NpcHealth,
+                    rect: health_rect,
+                    kind: LabelItemKind::Health {
+                        target: HealthBarTarget::Npc,
+                        pose: HealthBarPose::Normal,
+                        origin: damage_origin,
+                    },
+                });
+            }
             if matches!(focus, Some(PlaceId::NpcDamageMiss)) {
                 let place = tables.place(PlaceId::NpcDamageMiss);
                 let rect = (
@@ -2929,10 +2964,10 @@ fn label_layout(
                     rect,
                     kind: LabelItemKind::DamageMiss {
                         origin: damage_origin,
-                        rect,
+                        place_id: PlaceId::NpcDamageMiss,
                     },
                 });
-            } else {
+            } else if matches!(focus, Some(PlaceId::NpcDamageDigits)) {
                 let place = tables.place(PlaceId::NpcDamageDigits);
                 let step = tables.constant(ClientConstant::DamageDigitStep).max(1) as i32;
                 let digits = SAMPLE_DAMAGE_DIGITS.len() as i32;
@@ -2947,44 +2982,49 @@ fn label_layout(
                     rect,
                     kind: LabelItemKind::DamageDigits {
                         origin: damage_origin,
+                        place_id: PlaceId::NpcDamageDigits,
                     },
                 });
             }
-            let name_pos = npc_name_position(tables, anchor, head, name_mask.width, 20);
-            items.push(LabelItem {
-                id: PlaceId::NpcName,
-                rect: (
-                    name_pos.0,
-                    name_pos.1 - 1,
-                    name_mask.width + 2,
-                    name_mask.height + 2,
-                ),
-                kind: LabelItemKind::Name {
-                    pos: name_pos,
-                    mask: NPC_SAMPLE_NAME,
-                },
-            });
-            let balloon_pos = npc_balloon_position(
-                tables,
-                anchor,
-                head,
-                balloon_mask.width,
-                balloon_mask.height + 1,
-            );
-            items.push(LabelItem {
-                id: PlaceId::NpcBalloon,
-                rect: (
-                    balloon_pos.0,
-                    balloon_pos.1,
-                    balloon_mask.width + 16,
-                    balloon_mask.height + 1 + 13,
-                ),
-                kind: LabelItemKind::Balloon {
-                    pos: balloon_pos,
-                    mask: BALLOON_SAMPLE_TEXT,
-                    bubble: (balloon_mask.width + 16, balloon_mask.height + 1 + 13),
-                },
-            });
+            if matches!(focus, Some(PlaceId::NpcName)) {
+                let name_pos = npc_name_position(tables, anchor, head, name_mask.width, 20);
+                items.push(LabelItem {
+                    id: PlaceId::NpcName,
+                    rect: (
+                        name_pos.0,
+                        name_pos.1 - 1,
+                        name_mask.width + 2,
+                        name_mask.height + 2,
+                    ),
+                    kind: LabelItemKind::Name {
+                        pos: name_pos,
+                        mask: NPC_SAMPLE_NAME,
+                    },
+                });
+            }
+            if matches!(focus, Some(PlaceId::NpcBalloon)) {
+                let balloon_pos = npc_balloon_position(
+                    tables,
+                    anchor,
+                    head,
+                    balloon_mask.width,
+                    balloon_mask.height + 1,
+                );
+                items.push(LabelItem {
+                    id: PlaceId::NpcBalloon,
+                    rect: (
+                        balloon_pos.0,
+                        balloon_pos.1,
+                        balloon_mask.width + 16,
+                        balloon_mask.height + 1 + 13,
+                    ),
+                    kind: LabelItemKind::Balloon {
+                        pos: balloon_pos,
+                        mask: BALLOON_SAMPLE_TEXT,
+                        bubble: (balloon_mask.width + 16, balloon_mask.height + 1 + 13),
+                    },
+                });
+            }
         }
         LabelActor::Player => {
             let gender = 0;
@@ -2993,22 +3033,38 @@ fn label_layout(
                 anchor.0.saturating_add(char_anchor.x),
                 anchor.1.saturating_add(char_anchor.y),
             );
-            let health_place = tables.place(PlaceId::PlayerHealth);
+            let health_id = match pose {
+                HealthBarPose::Normal => PlaceId::PlayerHealth,
+                HealthBarPose::Floor => PlaceId::PlayerHealthFloor,
+                HealthBarPose::Chair => PlaceId::PlayerHealthChair,
+            };
+            let health_place = tables.place(health_id);
             let health_rect = (
                 damage_origin.0.saturating_add(health_place.x),
                 damage_origin.1.saturating_add(health_place.y),
                 40,
                 7,
             );
-            items.push(LabelItem {
-                id: PlaceId::PlayerHealth,
-                rect: health_rect,
-                kind: LabelItemKind::Health {
-                    target: HealthBarTarget::Player,
-                    pose: HealthBarPose::Normal,
-                    origin: damage_origin,
-                },
-            });
+            let health_focused = matches!(
+                focus,
+                Some(
+                    PlaceId::PlayerHealth
+                        | PlaceId::PlayerHealthFloor
+                        | PlaceId::PlayerHealthChair
+                        | PlaceId::PlayerHealthFill
+                )
+            );
+            if health_focused {
+                items.push(LabelItem {
+                    id: health_id,
+                    rect: health_rect,
+                    kind: LabelItemKind::Health {
+                        target: HealthBarTarget::Player,
+                        pose,
+                        origin: damage_origin,
+                    },
+                });
+            }
             let miss_selected = matches!(
                 focus,
                 Some(
@@ -3018,11 +3074,7 @@ fn label_layout(
                 )
             );
             if miss_selected {
-                let place_id = match focus {
-                    Some(PlaceId::PlayerDamageFloorMiss) => PlaceId::PlayerDamageFloorMiss,
-                    Some(PlaceId::PlayerDamageChairMiss) => PlaceId::PlayerDamageChairMiss,
-                    _ => PlaceId::PlayerDamageMiss,
-                };
+                let (place_id, _) = player_damage_places(pose, true);
                 let place = tables.place(place_id);
                 let rect = (
                     damage_origin.0.saturating_add(place.x),
@@ -3035,11 +3087,19 @@ fn label_layout(
                     rect,
                     kind: LabelItemKind::DamageMiss {
                         origin: damage_origin,
-                        rect,
+                        place_id,
                     },
                 });
-            } else {
-                let place = tables.place(PlaceId::PlayerDamageDigits);
+            } else if matches!(
+                focus,
+                Some(
+                    PlaceId::PlayerDamageDigits
+                        | PlaceId::PlayerDamageFloorDigits
+                        | PlaceId::PlayerDamageChairDigits
+                )
+            ) {
+                let (place_id, _) = player_damage_places(pose, false);
+                let place = tables.place(place_id);
                 let step = tables.constant(ClientConstant::DamageDigitStep).max(1) as i32;
                 let digits = SAMPLE_DAMAGE_DIGITS.len() as i32;
                 let rect = (
@@ -3049,69 +3109,76 @@ fn label_layout(
                     10,
                 );
                 items.push(LabelItem {
-                    id: PlaceId::PlayerDamageDigits,
+                    id: place_id,
                     rect,
                     kind: LabelItemKind::DamageDigits {
                         origin: damage_origin,
+                        place_id,
                     },
                 });
             }
-            let name_pos = player_name_position(tables, anchor, gender, name_mask.width, 20);
-            items.push(LabelItem {
-                id: PlaceId::PlayerName,
-                rect: (
-                    name_pos.0,
-                    name_pos.1 - 1,
-                    name_mask.width + 2,
-                    name_mask.height + 2,
-                ),
-                kind: LabelItemKind::Name {
-                    pos: name_pos,
-                    mask: PLAYER_SAMPLE_NAME,
-                },
-            });
-            let text_mask = sample_text_mask(PLAYER_SAMPLE_TEXT).unwrap_or(&placeholder);
-            let text_pos = player_text_position(
-                tables,
-                anchor,
-                gender,
-                text_mask.width + 4,
-                text_mask.height + 1,
-            );
-            items.push(LabelItem {
-                id: PlaceId::PlayerText,
-                rect: (
-                    text_pos.0,
-                    text_pos.1 - 1,
-                    text_mask.width + 2,
-                    text_mask.height + 2,
-                ),
-                kind: LabelItemKind::TextLabel {
-                    pos: (text_pos.0, text_pos.1),
-                    mask: PLAYER_SAMPLE_TEXT,
-                },
-            });
-            let balloon_pos = player_balloon_position(
-                tables,
-                anchor,
-                gender,
-                balloon_mask.width,
-                balloon_mask.height + 1,
-            );
-            items.push(LabelItem {
-                id: PlaceId::PlayerBalloon,
-                rect: (
-                    balloon_pos.0,
-                    balloon_pos.1,
-                    balloon_mask.width + 16,
-                    balloon_mask.height + 1 + 13,
-                ),
-                kind: LabelItemKind::Balloon {
-                    pos: balloon_pos,
-                    mask: BALLOON_SAMPLE_TEXT,
-                    bubble: (balloon_mask.width + 16, balloon_mask.height + 1 + 13),
-                },
-            });
+            if matches!(focus, Some(PlaceId::PlayerName)) {
+                let name_pos = player_name_position(tables, anchor, gender, name_mask.width, 20);
+                items.push(LabelItem {
+                    id: PlaceId::PlayerName,
+                    rect: (
+                        name_pos.0,
+                        name_pos.1 - 1,
+                        name_mask.width + 2,
+                        name_mask.height + 2,
+                    ),
+                    kind: LabelItemKind::Name {
+                        pos: name_pos,
+                        mask: PLAYER_SAMPLE_NAME,
+                    },
+                });
+            }
+            if matches!(focus, Some(PlaceId::PlayerText)) {
+                let text_mask = sample_text_mask(PLAYER_SAMPLE_TEXT).unwrap_or(&placeholder);
+                let text_pos = player_text_position(
+                    tables,
+                    anchor,
+                    gender,
+                    text_mask.width + 4,
+                    text_mask.height + 1,
+                );
+                items.push(LabelItem {
+                    id: PlaceId::PlayerText,
+                    rect: (
+                        text_pos.0,
+                        text_pos.1 - 1,
+                        text_mask.width + 2,
+                        text_mask.height + 2,
+                    ),
+                    kind: LabelItemKind::TextLabel {
+                        pos: (text_pos.0, text_pos.1),
+                        mask: PLAYER_SAMPLE_TEXT,
+                    },
+                });
+            }
+            if matches!(focus, Some(PlaceId::PlayerBalloon)) {
+                let balloon_pos = player_balloon_position(
+                    tables,
+                    anchor,
+                    gender,
+                    balloon_mask.width,
+                    balloon_mask.height + 1,
+                );
+                items.push(LabelItem {
+                    id: PlaceId::PlayerBalloon,
+                    rect: (
+                        balloon_pos.0,
+                        balloon_pos.1,
+                        balloon_mask.width + 16,
+                        balloon_mask.height + 1 + 13,
+                    ),
+                    kind: LabelItemKind::Balloon {
+                        pos: balloon_pos,
+                        mask: BALLOON_SAMPLE_TEXT,
+                        bubble: (balloon_mask.width + 16, balloon_mask.height + 1 + 13),
+                    },
+                });
+            }
         }
     }
     items
@@ -3121,9 +3188,10 @@ fn label_hit_boxes(
     tables: &ClientTables,
     actor: LabelActor,
     anchor: (i32, i32),
+    pose: HealthBarPose,
     focus: Option<PlaceId>,
 ) -> Vec<LabelBox> {
-    label_layout(tables, actor, anchor, focus)
+    label_layout(tables, actor, anchor, pose, focus)
         .into_iter()
         .map(|item| (item.id, item.rect, item.id.label().to_owned()))
         .collect()
@@ -3135,10 +3203,11 @@ fn label_sprites(
     tables: &ClientTables,
     actor: LabelActor,
     anchor: (i32, i32),
+    pose: HealthBarPose,
     focus: Option<PlaceId>,
 ) -> Vec<Sprite> {
     let mut sprites = Vec::new();
-    for item in label_layout(tables, actor, anchor, focus) {
+    for item in label_layout(tables, actor, anchor, pose, focus) {
         match item.kind {
             LabelItemKind::Name { pos, mask } | LabelItemKind::TextLabel { pos, mask } => {
                 let Some(text_mask) = sample_text_mask(mask) else {
@@ -3193,19 +3262,7 @@ fn label_sprites(
             } => {
                 sprites.extend(health_bar_sprites(source, target, pose, origin, 50, 0));
             }
-            LabelItemKind::DamageMiss { origin, rect } => {
-                let _ = rect;
-                let place_id = match item.id {
-                    PlaceId::PlayerDamageFloorMiss => PlaceId::PlayerDamageFloorMiss,
-                    PlaceId::PlayerDamageChairMiss => PlaceId::PlayerDamageChairMiss,
-                    _ => {
-                        if actor == LabelActor::Npc {
-                            PlaceId::NpcDamageMiss
-                        } else {
-                            PlaceId::PlayerDamageMiss
-                        }
-                    }
-                };
+            LabelItemKind::DamageMiss { origin, place_id } => {
                 let place = tables.place(place_id);
                 sprites.push(Sprite {
                     src: HUD_SHEET,
@@ -3218,12 +3275,7 @@ fn label_sprites(
                     blend: Blend::Keyed,
                 });
             }
-            LabelItemKind::DamageDigits { origin } => {
-                let place_id = if actor == LabelActor::Npc {
-                    PlaceId::NpcDamageDigits
-                } else {
-                    PlaceId::PlayerDamageDigits
-                };
+            LabelItemKind::DamageDigits { origin, place_id } => {
                 let place = tables.place(place_id);
                 let step = tables.constant(ClientConstant::DamageDigitStep).max(1) as i32;
                 for (index, digit) in SAMPLE_DAMAGE_DIGITS.iter().enumerate() {
