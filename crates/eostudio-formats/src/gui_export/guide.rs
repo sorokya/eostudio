@@ -664,7 +664,7 @@ frame starts at `[0, 0, width, height]`; a sprite with frames is a horizontal st
 graphic and `rect`/`frame_step` keep source coordinates. A frame outside `0..count` draws
 nothing. When a sprite is drawn with `width`/`height` different from its cut (or `grow: true`
 on a list background), a `slices` sprite is drawn as nine parts: corners keep their source
-size, sides and centre repeat across/down to fill the target rectangle. A `tile` image repeats
+size, sides and center repeat across/down to fill the target rectangle. A `tile` image repeats
 its sprite across the rect.
 
 ### Numeric pictures
@@ -919,7 +919,7 @@ keeps it inside `inside`.
 | `edit` | A text box: `value`, `style`, `max_length`, `filter`, `letter_case`, `password`, `multiline`, `editable`, `lines`, `look`, `border`, `background`, `strength`, `spaces`, `min`, `max`, `alpha`. Drawing follows `theme.edit_look`; typing follows the input rules. |
 | `list` | Repeats its child elements for each entry of `source`. `rows`, `columns`, `cell = [width, height]`, `flow` (`down`, `right`, `inventory`), `places`, `cell_height`, `span` and `grow` control placement. Inside, values start with `item.`. |
 | `scrollbar` | Draws/tests `up`, `down`, `thumb` parts (`rect`, optional `hit`, `sprite`, `action`) over `travel` pixels; scrolls `target` (list, label or edit); `step` and `repeat` control held repeats; `position` is the thumb offset number or value reference. |
-| `slider` | Draws a `knob` (`rect`, optional `hit`, `sprite`) travelling `travel` pixels between `min` and `max` for `value`. |
+| `slider` | Draws a `knob` (`rect`, optional `hit`, `sprite`) traveling `travel` pixels between `min` and `max` for `value`. |
 | `bar` | Value bar: `value`, `max` (default 100), `length` (default rect width), `direction` (`right`, `left`, `up`, `down`), optional `sprite` or `color`, `bar_background`, `alpha`, `bar_colors` bands, `segments`. |
 | `picture` | A graphic chosen by `value`: a sprite key or a numeric `picture_kind` picture. For sprites `state`/`frame` apply; `align` is `top-left` or `center`; `alpha` is the blend level. |
 | `toggle` | Two-state sprite: `value` selects the `on` or `off` state of `sprite`; `action` runs on click. |
