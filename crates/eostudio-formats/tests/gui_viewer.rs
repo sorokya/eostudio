@@ -377,6 +377,11 @@ function clickElement(id, options) {
   assert(area, `click missed ${id} at ${x},${y}`);
   return area;
 }
+assert(viewer.fitZoom(1280, 960) === 2, "2x fits at 1280x960");
+assert(viewer.fitZoom(1279, 960) === 1, "2x does not fit at 1279 wide");
+assert(viewer.fitZoom(1280, 959) === 1, "2x does not fit at 959 high");
+assert(viewer.fitZoom(1050, 720) === 1, "1280x800 page starts at 1x");
+assert(viewer.fitZoom(1670, 1000) === 2, "1920x1080 page starts at 2x");
 const keys = Object.keys(data.screens).sort();
 for (const key of keys) {
   game.startGame(key);

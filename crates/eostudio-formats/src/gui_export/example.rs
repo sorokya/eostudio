@@ -44,9 +44,10 @@ const INDEX_HTML: &str = r#"<!DOCTYPE html>
                  text-overflow: ellipsis; }
   .screen-item:hover { background: #454545; }
   .screen-item.active { background: #295a9a; color: #fff; }
-  main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column;
-         align-items: center; justify-content: flex-start; padding: 8px; gap: 4px;
-         overflow: auto; }
+  main { flex: 1; min-width: 0; min-height: 0; display: flex;
+         padding: 8px; overflow: auto; }
+  .stage { flex: 0 0 auto; margin: auto; display: flex; flex-direction: column;
+           align-items: center; gap: 4px; }
   canvas { flex: 0 0 auto; width: calc(640px * var(--scale));
            height: calc(480px * var(--scale)); background: #080808;
            image-rendering: pixelated; border: 2px solid #202020;
@@ -62,6 +63,10 @@ const INDEX_HTML: &str = r#"<!DOCTYPE html>
 <header>
   <span class="title">EO Studio Interface</span>
   <label>Preview <select id="preview-select"></select></label>
+  <label>Zoom <select id="zoom-select">
+    <option value="1">1x</option>
+    <option value="2">2x</option>
+  </select></label>
   <button id="reset-button" type="button">Start Screen</button>
 </header>
 <div class="workspace">
@@ -70,8 +75,10 @@ const INDEX_HTML: &str = r#"<!DOCTYPE html>
     <div id="screen-list"></div>
   </aside>
   <main>
-    <canvas id="screen-canvas" width="640" height="480"></canvas>
-    <div id="info-line"></div>
+    <div class="stage">
+      <canvas id="screen-canvas" width="640" height="480"></canvas>
+      <div id="info-line"></div>
+    </div>
   </main>
 </div>
 <div class="license">Pictures come from the user's own Endless Online game files.</div>

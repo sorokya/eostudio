@@ -46,6 +46,10 @@
     return value;
   }
 
+  function fitZoom(availWidth, availHeight) {
+    return availWidth >= 1280 && availHeight >= 960 ? 2 : 1;
+  }
+
   function parseInteger(text) {
     if (typeof text !== "string") return null;
     const trimmed = text.trim();
@@ -2707,6 +2711,7 @@
     hexFromRgb,
     evaluate,
     evaluatePreview,
+    fitZoom,
     evaluateWithHits,
     hitTest,
     hitTestAt,
@@ -2730,6 +2735,7 @@
     const data = JSON.parse(JSON.stringify(baseData));
     const screenList = document.getElementById("screen-list");
     const previewSelect = document.getElementById("preview-select");
+    const zoomSelect = document.getElementById("zoom-select");
     const resetButton = document.getElementById("reset-button");
     const infoLine = document.getElementById("info-line");
     const canvas = document.getElementById("screen-canvas");
@@ -3422,6 +3428,8 @@
       afterAction(before);
     }
 
+    let zoomTouched = false;
+
     function updateScale() {
       const styles = getComputedStyle(mainArea);
       const padX = parseFloat(styles.paddingLeft || "0") + parseFloat(styles.paddingRight || "0");
@@ -3430,7 +3438,10 @@
       const infoHeight = infoLine.offsetHeight || 20;
       const availW = Math.max(1, mainArea.clientWidth - padX - 4);
       const availH = Math.max(1, mainArea.clientHeight - padY - infoHeight - gap - 4);
-      const scale = Math.max(1, Math.floor(Math.min(availW / 640, availH / 480)));
+      const fit = fitZoom(availW, availH);
+      if (zoomSelect && !zoomTouched) zoomSelect.value = String(fit);
+      let scale = zoomSelect ? Number(zoomSelect.value) : fit;
+      if (scale !== 1 && scale !== 2) scale = fit;
       document.documentElement.style.setProperty("--scale", String(scale));
     }
 
@@ -3639,6 +3650,12 @@
           }
         }
       });
+      if (zoomSelect) {
+        zoomSelect.addEventListener("change", () => {
+          zoomTouched = true;
+          updateScale();
+        });
+      }
       window.addEventListener("resize", () => {
         updateScale();
       });
