@@ -907,62 +907,98 @@ fn design_id(index: usize) -> DesignId {
     DesignId::new(index as u32 + 1)
 }
 
-fn page_group_label(
-    screen: &Screen,
-    element_id: &str,
-    page_visible: &[(String, std::collections::BTreeSet<String>)],
-) -> String {
-    if screen.pages.is_empty() {
-        return "All Parts".to_owned();
-    }
-    let shown_pages: Vec<String> = page_visible
-        .iter()
-        .filter(|(_, visible)| visible.contains(element_id))
-        .map(|(page, _)| crate::display::title_case_label(page))
-        .collect();
-    if shown_pages.is_empty() {
-        "Other States".to_owned()
-    } else if shown_pages.len() == screen.pages.len() {
-        "All Pages".to_owned()
-    } else if shown_pages.len() == 1 {
-        format!("{} Page", shown_pages[0])
-    } else {
-        format!("{} Pages", shown_pages.join(", "))
+fn condition_page_state(condition: &gui::Condition, page_key: &str, page: &str) -> Option<bool> {
+    match condition {
+        gui::Condition::All(items) => {
+            let mut all_true = true;
+            for item in items {
+                match condition_page_state(item, page_key, page) {
+                    Some(false) => return Some(false),
+                    Some(true) => {}
+                    None => all_true = false,
+                }
+            }
+            if all_true { Some(true) } else { None }
+        }
+        gui::Condition::Any(items) => {
+            let mut all_false = true;
+            for item in items {
+                match condition_page_state(item, page_key, page) {
+                    Some(true) => return Some(true),
+                    Some(false) => {}
+                    None => all_false = false,
+                }
+            }
+            if all_false { Some(false) } else { None }
+        }
+        gui::Condition::Test(test) => {
+            let gui::Subject::Value(key) = &test.subject else {
+                return None;
+            };
+            if key != page_key {
+                return None;
+            }
+            let literal = match &test.op {
+                gui::ConditionOp::Is(operand)
+                | gui::ConditionOp::Not(operand)
+                | gui::ConditionOp::MoreThan(operand)
+                | gui::ConditionOp::LessThan(operand) => match operand {
+                    gui::Operand::Literal(gui::OperandValue::Text(text)) => text.clone(),
+                    gui::Operand::Literal(gui::OperandValue::Number(number)) => number.to_string(),
+                    gui::Operand::Literal(gui::OperandValue::Flag(flag)) => flag.to_string(),
+                    gui::Operand::Value(_) => return None,
+                },
+                gui::ConditionOp::Empty(_) => String::new(),
+            };
+            match &test.op {
+                gui::ConditionOp::Is(_) => Some(page == literal),
+                gui::ConditionOp::Not(_) => Some(page != literal),
+                gui::ConditionOp::Empty(empty) => Some(page.is_empty() == *empty),
+                gui::ConditionOp::MoreThan(_) | gui::ConditionOp::LessThan(_) => None,
+            }
+        }
     }
 }
 
-/// Evaluates one preview per page once, so a screen with many parts and pages
-/// does not repeat the same full model evaluation for every part.
-fn page_visibility(
-    data: &GuiData,
-    project: &Project,
-    screen_key: &str,
-    screen: &Screen,
-) -> Vec<(String, std::collections::BTreeSet<String>)> {
-    screen
+fn element_may_show_on_page(screen: &Screen, element: &Element, page: &str) -> bool {
+    let page_key = format!("{}.page", screen.key);
+    for condition in &element.when {
+        if condition_page_state(condition, &page_key, page) == Some(false) {
+            return false;
+        }
+    }
+    true
+}
+
+fn page_group_info(screen: &Screen, element_id: &str, element: &Element) -> (usize, String) {
+    if screen.pages.is_empty() {
+        return (0, "All Parts".to_owned());
+    }
+    let shown: Vec<usize> = screen
         .pages
         .iter()
-        .map(|page| {
-            let mut values = std::collections::BTreeMap::new();
-            values.insert(
-                format!("{screen_key}.page"),
-                gui::GuiValue::Text(page.clone()),
-            );
-            let preview = gui::Preview {
-                name: crate::display::title_case_label(page),
-                hover: None,
-                hovers: Vec::new(),
-                pressed: None,
-                focused: None,
-                open: vec![screen_key.to_owned()],
-                values,
-            };
-            (
-                page.clone(),
-                render::preview_visible_ids(data, project, screen_key, &preview),
-            )
+        .enumerate()
+        .filter_map(|(index, page)| {
+            element_may_show_on_page(screen, element, page).then_some(index)
         })
-        .collect()
+        .collect();
+    if shown.is_empty() {
+        return (usize::MAX, "Other States".to_owned());
+    }
+    if shown.len() == screen.pages.len() {
+        return (0, "All Pages".to_owned());
+    }
+    let labels: Vec<String> = shown
+        .iter()
+        .map(|index| crate::display::title_case_label(&screen.pages[*index]))
+        .collect();
+    let label = if labels.len() == 1 {
+        format!("{} Page", labels[0])
+    } else {
+        format!("{} Pages", labels.join(", "))
+    };
+    let _ = element_id;
+    (1 + shown[0], label)
 }
 
 fn part_base_name(element: &Element) -> String {
@@ -985,40 +1021,37 @@ fn build_parts_rows(
         .get(doc.preview)
         .map(|preview| render::preview_visible_ids(data, project, screen_key, preview))
         .unwrap_or_default();
-    let pages_visible = page_visibility(data, project, screen_key, screen);
-    let groups: Vec<(String, Vec<GuiPartRow>)> = {
-        let mut groups: Vec<(String, Vec<GuiPartRow>)> = Vec::new();
-        for (index, element) in screen.elements.iter().enumerate() {
-            let base = part_base_name(element);
-            let duplicate = screen
-                .elements
-                .iter()
-                .filter(|other| part_base_name(other) == base)
-                .count()
-                > 1;
-            let group = page_group_label(screen, &element.id, &pages_visible);
-            let name = if duplicate {
-                format!("{base}, {group}")
-            } else {
-                base
-            };
-            let visible = current_visible.contains(&element.id);
-            let row = GuiPartRow::Part {
-                element: element.id.clone(),
-                name,
-                visible,
-                depth: element_depth(screen, index),
-            };
-            if let Some((_, rows)) = groups.iter_mut().find(|(label, _)| *label == group) {
-                rows.push(row);
-            } else {
-                groups.push((group, vec![row]));
-            }
+    let mut groups: Vec<(usize, String, Vec<GuiPartRow>)> = Vec::new();
+    for (index, element) in screen.elements.iter().enumerate() {
+        let base = part_base_name(element);
+        let duplicate = screen
+            .elements
+            .iter()
+            .filter(|other| part_base_name(other) == base)
+            .count()
+            > 1;
+        let (order, group) = page_group_info(screen, &element.id, element);
+        let name = if duplicate {
+            format!("{base}, {group}")
+        } else {
+            base
+        };
+        let visible = current_visible.contains(&element.id);
+        let row = GuiPartRow::Part {
+            element: element.id.clone(),
+            name,
+            visible,
+            depth: element_depth(screen, index),
+        };
+        if let Some((_, _, rows)) = groups.iter_mut().find(|(_, label, _)| *label == group) {
+            rows.push(row);
+        } else {
+            groups.push((order, group, vec![row]));
         }
-        groups
-    };
+    }
+    groups.sort_by_key(|(order, _, _)| *order);
     let mut out = Vec::new();
-    for (heading, rows) in groups {
+    for (_, heading, rows) in groups {
         out.push(GuiPartRow::Heading(heading));
         out.extend(rows);
     }

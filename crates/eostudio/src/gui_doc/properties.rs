@@ -567,6 +567,17 @@ fn parse_draggable(text: &str) -> Option<Option<Rect>> {
     Some(Some([x0, y0, (x1 - x0).max(1), (y1 - y0).max(1)]))
 }
 
+fn layer_screen_name(screen: &Screen) -> String {
+    match screen.key.as_str() {
+        "hud" => "Top Bars".to_owned(),
+        "notification" => "Notification".to_owned(),
+        "fps" => "Frame Rate".to_owned(),
+        "social" => "Friends".to_owned(),
+        "panel-playerlist" => "Player List".to_owned(),
+        _ => screen.name.clone(),
+    }
+}
+
 fn layer_options(data: &GuiData, screen_key: &str, current_layer: i32) -> (Vec<String>, usize) {
     let mut others: Vec<&Screen> = data
         .screens
@@ -577,7 +588,7 @@ fn layer_options(data: &GuiData, screen_key: &str, current_layer: i32) -> (Vec<S
     let mut options = vec!["Behind All".to_owned()];
     let mut selected = 0usize;
     for (index, other) in others.iter().enumerate() {
-        options.push(format!("In Front Of {}", other.name));
+        options.push(format!("In Front Of {}", layer_screen_name(other)));
         if other.layer < current_layer {
             selected = index + 1;
         }

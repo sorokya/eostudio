@@ -742,6 +742,7 @@ fn sample_flag(key: &str) -> bool {
             | "crafter.can_craft"
             | "jukebox.is_playing"
             | "jukebox.requester_shown"
+            | "shop.has_craft_items"
     )
 }
 

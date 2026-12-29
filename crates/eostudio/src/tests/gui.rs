@@ -1917,6 +1917,7 @@ fn screen_properties_edit_reset_and_empty_selection() {
         "layer uses readable wording: {}",
         layer.display_text()
     );
+
     // Edit place, pages, layer and drag limits.
     h.send(Msg::Gui(GuiMsg::PropertyChange {
         doc: doc.clone(),
@@ -1960,6 +1961,25 @@ fn screen_properties_edit_reset_and_empty_selection() {
 }
 
 #[test]
+fn layer_values_shorten_long_screen_names() {
+    let Some((mut h, _temp, _hooks)) = open_0329_project("gui-layer-name", 1280, 900) else {
+        return;
+    };
+    let doc = DocKey::GuiScreen("bottom-hud".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    settle(&mut h);
+    let props = screen_doc(&h, &doc).props;
+    let layer_text = h.ui()[props]
+        .rows()
+        .iter()
+        .flat_map(|row| row.children_rows())
+        .find(|row| row.name() == "Layer")
+        .expect("Layer row")
+        .display_text();
+    assert_eq!(layer_text, "In Front Of Top Bars");
+}
+
+#[test]
 fn parts_group_by_page_and_selecting_hidden_part_switches_preview() {
     let Some((mut h, _temp, _hooks)) = open_project("gui-groups", 1280, 900) else {
         return;
@@ -1982,6 +2002,44 @@ fn parts_group_by_page_and_selecting_hidden_part_switches_preview() {
         headings.iter().any(|name| name == "Buy, Sell, Craft Pages"),
         "{headings:?}"
     );
+    let menu_heading = headings
+        .iter()
+        .position(|name| name == "Menu Page")
+        .unwrap();
+    let buy_heading = headings
+        .iter()
+        .position(|name| name == "Buy, Sell, Craft Pages")
+        .unwrap();
+    assert!(
+        menu_heading < buy_heading,
+        "groups follow the page order: {headings:?}"
+    );
+    if let Some(other) = headings.iter().position(|name| name == "Other States") {
+        assert_eq!(
+            other,
+            headings.len() - 1,
+            "Other States is last: {headings:?}"
+        );
+    }
+    // A part constrained by both a page and another value belongs to the page.
+    let mut current_heading = "";
+    let mut craft_visible = false;
+    for row in &state.parts_rows {
+        match row {
+            crate::gui_doc::GuiPartRow::Heading(name) => current_heading = name,
+            crate::gui_doc::GuiPartRow::Part {
+                element, visible, ..
+            } if element == "menu-craft-icon" => {
+                assert_eq!(current_heading, "Menu Page");
+                craft_visible = *visible;
+            }
+            _ => {}
+        }
+    }
+    assert!(
+        craft_visible,
+        "the craft list icon shows in the Menu preview"
+    );
     // The chosen preview is the first page (Menu); parts that only show on Buy
     // are gray and selecting one switches to the Buy preview.
     let buy_part = state
@@ -1990,7 +2048,7 @@ fn parts_group_by_page_and_selecting_hidden_part_switches_preview() {
         .find_map(|row| match row {
             crate::gui_doc::GuiPartRow::Part {
                 element, visible, ..
-            } if !*visible => Some(element.clone()),
+            } if !*visible && element == "items" => Some(element.clone()),
             _ => None,
         })
         .expect("a part hidden in the current preview");
