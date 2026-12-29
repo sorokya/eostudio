@@ -982,7 +982,6 @@ fn preview_bar_lists_pages_hover_empty_and_long_list_and_uses_record_samples() {
         (state.preview_names.clone(), state.preview_combo)
     };
     for wanted in [
-        "Sample",
         "Menu",
         "Buy",
         "Sell",

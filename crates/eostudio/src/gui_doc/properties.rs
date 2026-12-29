@@ -177,7 +177,7 @@ fn text_case_name(case: TextCase) -> &'static str {
         TextCase::Upper => "Upper case",
         TextCase::Lower => "Lower case",
         TextCase::FirstUpper => "First letter upper case",
-        TextCase::Name => "Name (first letter upper, rest lower)",
+        TextCase::Name => "Character name",
     }
 }
 
