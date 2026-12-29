@@ -4645,6 +4645,103 @@ fn r11_deleting_an_own_screen_in_use_lists_the_action_and_asks() {
 }
 
 #[test]
+fn r11c2_choosers_guard_builtins_and_show_name_errors_only_after_typing() {
+    use crate::msg::ChooserMsg;
+    let Some((mut h, _temp, _hooks)) = open_0329_project("r11c2-choosers", 1280, 900) else {
+        return;
+    };
+    let doc = open_shop(&mut h);
+    select_part(&mut h, &doc, "title");
+    for kind in [
+        crate::gui_doc::chooser::ChooserKind::Action,
+        crate::gui_doc::chooser::ChooserKind::Value,
+    ] {
+        let open_message = if kind == crate::gui_doc::chooser::ChooserKind::Action {
+            GuiMsg::OpenActionChooser {
+                doc: doc.clone(),
+                field: 0,
+            }
+        } else {
+            GuiMsg::OpenValueChooser {
+                doc: doc.clone(),
+                field: 0,
+            }
+        };
+        h.send(Msg::Gui(open_message));
+        settle(&mut h);
+        let (delete, create, validation, list, builtin, entry_count) = {
+            let chooser = h.app().gui_chooser.as_ref().expect("chooser open");
+            let entry = chooser
+                .selected
+                .and_then(|row| chooser.visible.get(row))
+                .and_then(|index| chooser.entries.get(*index))
+                .expect("selected entry");
+            (
+                chooser.delete_button,
+                chooser.create_button,
+                chooser.validation,
+                chooser.list,
+                entry.builtin,
+                chooser.entries.len(),
+            )
+        };
+        assert!(builtin, "starts on a built-in entry");
+        assert!(
+            !h.ui()[delete].is_enabled(),
+            "built-in entries cannot be deleted"
+        );
+        assert!(!h.ui()[create].is_enabled(), "create asks for a name");
+        assert_eq!(
+            h.ui()[validation].caption(),
+            "",
+            "no red message before typing"
+        );
+        let list_width = h.widget_rect(list).expect("list rectangle").width;
+        let columns: i32 = h.ui()[list]
+            .columns()
+            .iter()
+            .map(bevel::Column::get_width)
+            .sum();
+        assert!(
+            columns <= list_width - 17,
+            "chooser columns {columns} fit beside the {list_width} px list without a horizontal bar"
+        );
+        h.send(Msg::Gui(GuiMsg::Chooser(ChooserMsg::Delete)));
+        settle(&mut h);
+        assert!(
+            h.app().gui_delete_prompt.is_none(),
+            "deleting a built-in entry is ignored"
+        );
+        assert_eq!(
+            h.app()
+                .gui_chooser
+                .as_ref()
+                .map(|chooser| chooser.entries.len()),
+            Some(entry_count)
+        );
+        h.send(Msg::Gui(GuiMsg::Chooser(ChooserMsg::NewName(
+            "Temporary".to_owned(),
+        ))));
+        settle(&mut h);
+        assert!(h.ui()[create].is_enabled());
+        assert_eq!(h.ui()[validation].caption(), "");
+        h.send(Msg::Gui(GuiMsg::Chooser(
+            ChooserMsg::NewName(String::new()),
+        )));
+        settle(&mut h);
+        assert!(!h.ui()[create].is_enabled());
+        assert_eq!(
+            h.ui()[validation].caption(),
+            "Enter a name for your own entry."
+        );
+        h.send(Msg::Gui(GuiMsg::Chooser(ChooserMsg::Closed(
+            bevel::ModalResult::Cancel,
+        ))));
+        settle(&mut h);
+    }
+}
+
+#[test]
 fn r11c2_properties_have_one_action_and_value_chooser_row() {
     let Some((mut h, _temp, _hooks)) = open_0329_project("r11c2-prop-choosers", 1280, 900) else {
         return;

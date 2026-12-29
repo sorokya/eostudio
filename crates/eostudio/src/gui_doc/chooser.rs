@@ -40,6 +40,7 @@ pub struct ChooserEntry {
     pub name: String,
     pub kind: String,
     pub description: String,
+    pub builtin: bool,
 }
 
 pub struct GuiChooser {
@@ -53,6 +54,7 @@ pub struct GuiChooser {
     pub visible: Vec<usize>,
     pub selected: Option<usize>,
     pub new_name: String,
+    pub new_name_touched: bool,
     pub new_kind: usize,
     pub new_sample: String,
     pub new_description: String,
@@ -100,7 +102,7 @@ fn value_kind_label(kind: ValueType) -> &'static str {
     }
 }
 
-fn entries_for(data: &GuiData, kind: ChooserKind) -> Vec<ChooserEntry> {
+fn entries_for(data: &GuiData, builtin: &GuiData, kind: ChooserKind) -> Vec<ChooserEntry> {
     let mut entries = match kind {
         ChooserKind::Value => data
             .values
@@ -110,6 +112,7 @@ fn entries_for(data: &GuiData, kind: ChooserKind) -> Vec<ChooserEntry> {
                 name: value_label(value),
                 kind: value_kind_label(value.kind).to_owned(),
                 description: value.description.clone(),
+                builtin: builtin.values.contains_key(&value.key),
             })
             .collect::<Vec<_>>(),
         ChooserKind::Action => data
@@ -120,6 +123,7 @@ fn entries_for(data: &GuiData, kind: ChooserKind) -> Vec<ChooserEntry> {
                 name: action_label(action),
                 kind: "Action".to_owned(),
                 description: action.description.clone(),
+                builtin: builtin.actions.contains_key(&action.key),
             })
             .collect::<Vec<_>>(),
     };
@@ -140,9 +144,10 @@ pub(crate) fn open(
         return;
     };
     let data = project.gui_data();
-    let entries = entries_for(&data, kind);
+    let builtin = super::builtin_for(&project);
+    let entries = entries_for(&data, builtin, kind);
     let width = 720;
-    let height = 530;
+    let height = 506;
     let is_value = kind == ChooserKind::Value;
     let title = if is_value {
         "Choose Value"
@@ -186,10 +191,10 @@ pub(crate) fn open(
             .row_select(true)
             .hide_selection(false)
             .show_header(true)
-            .column(bevel::Column::new("Name").width(230))
-            .column(bevel::Column::new("Type").width(110))
-            .column(bevel::Column::new("Description").width(width - 24 - 340))
-            .bounds(12, 68, width - 24, 214)
+            .column(bevel::Column::new("Name").width(220))
+            .column(bevel::Column::new("Type").width(100))
+            .column(bevel::Column::new("Description").width(width - 24 - 17 - 320 - 6))
+            .bounds(12, 66, width - 24, 190)
             .on_change(|row| Msg::Gui(GuiMsg::Chooser(ChooserMsg::Select(row))))
             .on_activate(|_| Msg::Gui(GuiMsg::Chooser(ChooserMsg::Use))),
     );
@@ -199,7 +204,7 @@ pub(crate) fn open(
             .auto_size(false)
             .word_wrap(true)
             .text_color(bevel::ColorRole::GrayText)
-            .bounds(14, 290, width - 28, 42),
+            .bounds(14, 262, width - 28, 56),
     );
     let own_group = form.add(
         GroupBox::new(if is_value {
@@ -207,7 +212,7 @@ pub(crate) fn open(
         } else {
             "Make Your Own Action"
         })
-        .bounds(12, 338, width - 24, 148),
+        .bounds(12, 324, width - 24, 124),
     );
     form.add_to(own_group, Label::new("&Name:").bounds(12, 22, 48, 14));
     let new_name_edit = form.add_to(
@@ -255,7 +260,7 @@ pub(crate) fn open(
         own_group,
         Edit::new("")
             .accessible_name("Own description")
-            .bounds(102, 74, width - 12 - 12 - 102 - 96, 21)
+            .bounds(102, 74, width - 24 - 12 - 88 - 12 - 102 - 8, 21)
             .on_change(|text| Msg::Gui(GuiMsg::Chooser(ChooserMsg::NewDescription(text)))),
     );
     let create_button = form.add_to(
@@ -270,7 +275,7 @@ pub(crate) fn open(
         } else {
             "Create the new action"
         })
-        .bounds(width - 12 - 12 - 88, 73, 92, 23)
+        .bounds(width - 24 - 12 - 88, 73, 92, 23)
         .on_click(Msg::Gui(GuiMsg::Chooser(ChooserMsg::Create))),
     );
     let validation = form.add_to(
@@ -315,6 +320,7 @@ pub(crate) fn open(
         visible: Vec::new(),
         selected: None,
         new_name: String::new(),
+        new_name_touched: false,
         new_kind: 0,
         new_sample: String::new(),
         new_description: String::new(),
@@ -394,13 +400,16 @@ fn refresh(chooser: &mut GuiChooser, ui: &mut Ui<Msg>) {
     ui[chooser.sample_label].set_visible(is_value);
     ui[chooser.sample_edit].set_visible(is_value);
     ui[chooser.use_button].set_enabled(chooser.selected.is_some());
-    ui[chooser.delete_button].set_enabled(chooser.selected.is_some());
-    let name_error = if chooser.new_name.trim().is_empty() {
-        Some("Enter a name for your own entry.")
-    } else {
-        None
-    };
-    ui[chooser.create_button].set_enabled(name_error.is_none());
+    let selected_builtin = chooser
+        .selected
+        .and_then(|row| chooser.visible.get(row))
+        .and_then(|index| chooser.entries.get(*index))
+        .is_some_and(|entry| entry.builtin);
+    ui[chooser.delete_button].set_enabled(chooser.selected.is_some() && !selected_builtin);
+    let name_missing = chooser.new_name.trim().is_empty();
+    ui[chooser.create_button].set_enabled(!name_missing);
+    let name_error =
+        (chooser.new_name_touched && name_missing).then_some("Enter a name for your own entry.");
     ui[chooser.validation].set_caption(name_error.unwrap_or("").to_owned());
 }
 
@@ -431,6 +440,7 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: GuiMsg) {
         ChooserMsg::NewName(text) => {
             if let Some(chooser) = app.gui_chooser.as_mut() {
                 chooser.new_name = text;
+                chooser.new_name_touched = true;
                 refresh(chooser, ui);
             }
         }
@@ -463,6 +473,7 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: GuiMsg) {
                 return;
             }
             let data = project.gui_data();
+            let builtin = super::builtin_for(&project);
             let kind = chooser.kind;
             let new_kind = chooser.new_kind;
             let new_sample = chooser.new_sample.clone();
@@ -522,7 +533,7 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: GuiMsg) {
                 .map(|chooser| chooser.doc.clone())
                 .unwrap_or(DocKey::GuiTheme);
             if let Some(chooser) = app.gui_chooser.as_mut() {
-                chooser.entries = entries_for(&new_data, kind);
+                chooser.entries = entries_for(&new_data, builtin, kind);
                 chooser.filter.clear();
                 ui[search_edit].set_text(String::new());
                 chooser.selected = chooser
@@ -549,6 +560,7 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: GuiMsg) {
             );
             if let Some(chooser) = app.gui_chooser.as_mut() {
                 chooser.new_name.clear();
+                chooser.new_name_touched = false;
                 chooser.new_sample.clear();
                 chooser.new_description.clear();
                 ui[name_edit].set_text(String::new());
@@ -631,6 +643,10 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: GuiMsg) {
             let Some(entry) = chooser.entries.get(index).cloned() else {
                 return;
             };
+            if entry.builtin {
+                status::set_message(ui, app.status, "Built-in entries cannot be deleted");
+                return;
+            }
             let kind = chooser.kind;
             let history = chooser.doc.clone();
             let owner = chooser.form;
