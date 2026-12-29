@@ -589,6 +589,8 @@ pub struct App {
     pub(crate) map_edit_choices: Vec<crate::map_edit::entity_edit::EditChoice>,
     /// The pending Create Return Warp prompt/conflict dialog.
     pub(crate) pending_return_warp: Option<crate::map_edit::warps::PendingReturnWarp>,
+    /// The pending "move warps on other maps too?" question.
+    pub(crate) pending_landing_move: Option<crate::map_edit::warps::PendingLandingMove>,
     /// Pending Attach to NPC replacement confirmation, if any.
     pub(crate) pending_attach: Option<PendingAttach>,
     /// The open Replace Link message box form, closed on its result.
@@ -886,6 +888,7 @@ impl Application for App {
             paste_exact_replace: false,
             map_edit_choices: Vec::new(),
             pending_return_warp: None,
+            pending_landing_move: None,
             pending_attach: None,
             attach_prompt_form: None,
             last_picked_map: None,
@@ -9825,6 +9828,14 @@ impl App {
                 self.refresh_commands(ui);
                 return;
             }
+            MapMsg::WarpPictureRest { doc, token } => {
+                crate::map_doc::handle_warp_picture_rest(self, ui, &doc, token);
+                return;
+            }
+            MapMsg::WarpPictureReady { doc, key, image } => {
+                crate::map_doc::handle_warp_picture_ready(self, ui, &doc, key, image);
+                return;
+            }
             MapMsg::SetOpacity { doc, spec, marker } => {
                 let Some(index) = self
                     .documents
@@ -9953,6 +9964,10 @@ impl App {
                 self.map_entity_click(ui, &doc, node);
                 return;
             }
+            MapMsg::EntityHover { doc, node } => {
+                self.map_entity_hover(ui, &doc, node);
+                return;
+            }
             MapMsg::EntityOpen { doc, node } => {
                 self.map_entity_open(ui, &doc, node);
                 return;
@@ -9967,6 +9982,10 @@ impl App {
             }
             MapMsg::ReturnWarpResult { result } => {
                 crate::map_edit::warps::handle_prompt_result(self, ui, result);
+                return;
+            }
+            MapMsg::LandingMoveResult { result } => {
+                crate::map_edit::warps::handle_landing_move_result(self, ui, result);
                 return;
             }
             MapMsg::EntityExpand { doc, node } => {
@@ -10057,10 +10076,14 @@ impl App {
             | MapMsg::EntityFilter { .. }
             | MapMsg::EntityActivate { .. }
             | MapMsg::EntityClick { .. }
+            | MapMsg::EntityHover { .. }
             | MapMsg::EntityOpen { .. }
             | MapMsg::LeadActivate { .. }
             | MapMsg::CreateReturnWarp { .. }
             | MapMsg::ReturnWarpResult { .. }
+            | MapMsg::LandingMoveResult { .. }
+            | MapMsg::WarpPictureRest { .. }
+            | MapMsg::WarpPictureReady { .. }
             | MapMsg::EntityExpand { .. }
             | MapMsg::EntityCollapse { .. }
             | MapMsg::HeaderEdit { .. }
@@ -10101,10 +10124,14 @@ impl App {
             | MapMsg::EntityFilter { .. }
             | MapMsg::EntityActivate { .. }
             | MapMsg::EntityClick { .. }
+            | MapMsg::EntityHover { .. }
             | MapMsg::EntityOpen { .. }
             | MapMsg::LeadActivate { .. }
             | MapMsg::CreateReturnWarp { .. }
             | MapMsg::ReturnWarpResult { .. }
+            | MapMsg::LandingMoveResult { .. }
+            | MapMsg::WarpPictureRest { .. }
+            | MapMsg::WarpPictureReady { .. }
             | MapMsg::EntityExpand { .. }
             | MapMsg::EntityCollapse { .. }
             | MapMsg::HeaderEdit { .. }
@@ -10542,6 +10569,39 @@ impl App {
             return;
         }
         self.pick_entity_node(ui, &DocKey::Map(map_key), &node_key);
+    }
+
+    fn map_entity_hover(&mut self, ui: &mut Ui<Msg>, _doc: &DocKey, node: Option<bevel::NodeId>) {
+        let Some(map_key) = self
+            .entity_list_dock
+            .as_ref()
+            .map(|dock| dock.map_key.clone())
+        else {
+            return;
+        };
+        let Some(index) = self
+            .documents
+            .iter()
+            .position(|document| matches!(&document.key, DocKey::Map(key) if key == &map_key))
+        else {
+            return;
+        };
+        let warped_index = node.and_then(|node| {
+            let tree = self.entity_list_dock.as_ref()?.tree;
+            let key = ui[tree].key(node)?;
+            let (_, layer, record_index) = entity_list::parse_node_key(key)?;
+            let schema = self.open.as_ref()?.project.map_schema()?;
+            let def = schema.entity_layer(layer)?;
+            (def.role.as_deref() == Some("warp")).then_some(record_index)
+        });
+        let changed = self.documents[index].map.as_mut().is_some_and(|map_doc| {
+            let old = map_doc.hovered_entity_warp;
+            map_doc.hovered_entity_warp = warped_index;
+            old != warped_index
+        });
+        if changed {
+            crate::map_edit::refresh_overlay_at(self, ui, index);
+        }
     }
 
     fn map_entity_click(&mut self, ui: &mut Ui<Msg>, _doc: &DocKey, node: bevel::NodeId) {

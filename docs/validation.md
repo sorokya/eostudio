@@ -24,6 +24,7 @@ schema roles and references, never by hard-coded field names.
 | `list-size` | error | A list has fewer or more items than the field's `min_items..=max_items`. | Add/remove items to fit the schema bounds, or update the schema bounds (and layout count encoding) if the format allows it. |
 | `warp-off-map` | error | A warp's source tile lies outside its own map. | Move the warp onto a valid tile (`0..=width`, `0..=height` in the stored map header's coordinates) or remove it. |
 | `warp-target-off-map` | error | A warp's destination coordinate lies outside the destination map. | Pick a destination tile inside the target map's bounds; follow the warp in the map editor to verify it. |
+| `warp-target-blocked` | warning | One or more warps on a source map land on a tile with a blocking tile spec (wall/spec grid cell); the standable check matches the return-warp placement rule. Reported once per source map and destination landing tile at the first warp, naming the spec label when the schema has one (for example "which is blocked by a wall"). | Pick a standable landing tile, or clear the blocking spec if that is intended. |
 | `spawn-off-map` | error | An NPC spawn lies outside its map. | Move the spawn inside the map bounds or remove it. |
 | `sign-off-map` | error | A sign lies outside its map. | Move the sign inside the map bounds or remove it. |
 | `chest-off-map` | error | A chest item spawn lies outside its map. | Move the chest inside the map bounds or remove it. |

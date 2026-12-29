@@ -1383,6 +1383,11 @@ pub enum MapMsg {
         doc: DocKey,
         node: NodeId,
     },
+    /// The pointer entered or left an Entity List row.
+    EntityHover {
+        doc: DocKey,
+        node: Option<NodeId>,
+    },
     /// An Entity List row was opened with Enter or a double-click.
     EntityOpen {
         doc: DocKey,
@@ -1393,6 +1398,17 @@ pub enum MapMsg {
         doc: DocKey,
         row: usize,
     },
+    /// The rest timer after pointing at a warp destination fired.
+    WarpPictureRest {
+        doc: DocKey,
+        token: u64,
+    },
+    /// A background destination picture finished rendering.
+    WarpPictureReady {
+        doc: DocKey,
+        key: crate::map_doc::WarpPictureKey,
+        image: Option<bevel::Image>,
+    },
     /// The context menu asked for a return warp for the warp at `tile`.
     CreateReturnWarp {
         doc: DocKey,
@@ -1400,6 +1416,10 @@ pub enum MapMsg {
     },
     /// The Create Return Warp prompt/conflict dialog closed.
     ReturnWarpResult {
+        result: ModalResult,
+    },
+    /// The "move warps on other maps too?" prompt closed.
+    LandingMoveResult {
         result: ModalResult,
     },
     /// A stacked Entity List row was expanded.
@@ -1515,6 +1535,10 @@ pub enum CoordPickerMsg {
     #[allow(dead_code)] // available for scripted tests and callers
     CenterOn {
         tile: Option<(i32, i32)>,
+    },
+    /// The warp destination picker's apply-to choice changed.
+    WarpScope {
+        scope: crate::map_edit::warps::WarpDestinationScope,
     },
     /// The map selector link or drop button was clicked.
     OpenMapList,

@@ -21,8 +21,8 @@ use eostudio_core::validate::{
     LINKABLE_NUMBERS, LIST_SIZE, Location, MERGE_CONFLICT, MISSING_GRAPHIC,
     MISSING_GRAPHICS_LIBRARY, MISSING_REF, ORPHAN_ATTACHED, Problem, SIGN_OFF_MAP, SPAWN_OFF_MAP,
     STALE_LAYERS, STRING_ENCODING, TILE_OFF_MAP, UNKNOWN_ENUM_VALUE, UNREACHABLE_DROP,
-    UNREADABLE_REF, VALUE_OUT_OF_BOUNDS, VALUE_OUT_OF_RANGE, WARP_OFF_MAP, WARP_TARGET_OFF_MAP,
-    WORD_FILTER_DELIMITER,
+    UNREADABLE_REF, VALUE_OUT_OF_BOUNDS, VALUE_OUT_OF_RANGE, WARP_OFF_MAP, WARP_TARGET_BLOCKED,
+    WARP_TARGET_OFF_MAP, WORD_FILTER_DELIMITER,
 };
 use eostudio_formats::loss::{LossAction, LossEntry};
 
@@ -2095,6 +2095,7 @@ pub fn problem_category(code: &str) -> String {
         LIST_SIZE => "Wrong number of entries",
         WARP_OFF_MAP => "Warp starts off the map",
         WARP_TARGET_OFF_MAP => "Warp leads off the map",
+        WARP_TARGET_BLOCKED => "Warp lands on a blocked tile",
         SPAWN_OFF_MAP => "NPC spawn off the map",
         SIGN_OFF_MAP => "Sign off the map",
         CHEST_OFF_MAP => "Item spawn off the map",

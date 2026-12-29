@@ -6,7 +6,7 @@
 //! cursor. Following a warp reuses (or opens) the destination document and
 //! centres it on the destination tile with a brief highlight.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -32,17 +32,19 @@ use eostudio_render::gpu::SceneViewport;
 use eostudio_render::map::{
     EDITOR_MARKER_GFX, GROUP_VISIBLE_LIMIT, MARKER_OPACITY_DEFAULT, MapHooks, MapPreview,
     MapRenderOptions, MapSceneCache, MapSpatialIndex, OPACITY_MAX, OPACITY_MIN, PreviewEntityKind,
-    SPEC_OPACITY_DEFAULT, WARP_HOVER_FILL_ALPHA, WalkabilityKind, WalkabilityOverlay, WarpStyle,
-    effective_spec_opacity, group_marker_sprite, stack_badge_ref, tile_to_view, view_to_tile,
-    warp_fill_marker_ref, warp_outline_marker_ref,
+    SPEC_OPACITY_DEFAULT, WARP_FILL_LOCAL_MARKER, WARP_FILL_OTHER_MARKER,
+    WARP_HIGHLIGHT_OUTLINE_MARKER, WARP_HIGHLIGHT_POINTED_ALPHA, WalkabilityKind,
+    WalkabilityOverlay, WarpGroups, WarpHighlight, WarpPointKind, effective_spec_opacity,
+    group_marker_sprite, stack_badge_ref, tile_to_view, view_to_tile,
 };
 use eostudio_render::{
-    BitmapRef, BitmapSource, Blend, Camera, Clock, Direction, IRect, Line, NpcAction, Scene,
-    Sprite, npc_preview_sprites,
+    BitmapRef, BitmapSource, Camera, Clock, Direction, IRect, NpcAction, Scene, Sprite,
+    npc_preview_sprites,
 };
 
 use crate::bitmap_source::{AppBitmapSource, HIGHLIGHT_MARKER};
 use crate::documents::DocKey;
+use crate::map_edit::warps::WarpLandingDrag;
 use crate::map_edit::{self, layers, tools};
 use crate::msg::{CoordPickerMsg, MapMsg, Msg};
 use eostudio::thumbs::ThumbService;
@@ -153,6 +155,48 @@ impl MapViewState {
 pub struct MapPosition {
     pub center: (i32, i32),
     pub zoom: u16,
+}
+
+/// Frame size of the destination picture (about 300×170, caption included).
+pub const WARP_PICTURE_WIDTH: i32 = 300;
+pub const WARP_PICTURE_HEIGHT: i32 = 170;
+/// Height of the caption strip at the bottom of the frame.
+pub const WARP_PICTURE_CAPTION_HEIGHT: i32 = 24;
+/// Rendered map area inside the picture frame.
+pub const WARP_PICTURE_IMAGE_WIDTH: i32 = WARP_PICTURE_WIDTH - 4;
+pub const WARP_PICTURE_IMAGE_HEIGHT: i32 = WARP_PICTURE_HEIGHT - 4 - WARP_PICTURE_CAPTION_HEIGHT;
+/// Zoom percentage used for the destination preview.
+pub const WARP_PICTURE_ZOOM: u16 = 50;
+/// How long the pointer rests on a warp before its destination picture appears.
+pub const WARP_PICTURE_REST: Duration = Duration::from_millis(250);
+/// Number of destination pictures kept in the per-map cache.
+pub const WARP_PICTURE_CACHE_LIMIT: usize = 6;
+/// Nearest group tiles checked when placing the destination picture.
+const WARP_PICTURE_NEAR_TILES: usize = 24;
+
+/// Cache key of one rendered destination picture.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct WarpPictureKey {
+    pub dest_map: Key,
+    pub landing_tiles: Vec<(i32, i32)>,
+    pub local: bool,
+    pub revision: u64,
+}
+
+#[derive(Debug, Clone)]
+struct WarpPictureRequest {
+    key: WarpPictureKey,
+    caption: String,
+    pointed_tile: (i32, i32),
+    /// Source and landing tiles of the group nearest the pointed tile, so the
+    /// frame avoids covering them when another side has room.
+    avoid_tiles: Vec<(i32, i32)>,
+}
+
+#[derive(Debug, Clone)]
+struct ShownWarpPicture {
+    request: WarpPictureRequest,
+    image: Option<bevel::Image>,
 }
 
 /// Reads the current map view centre and zoom for workspace saving.
@@ -301,10 +345,33 @@ pub struct MapDocument {
     pub walkability_legend: Option<Handle<Canvas<Msg>>>,
     /// Cached walkability overlay for `(walkability revision, map)`.
     walkability_cache: Option<(u64, Key, std::sync::Arc<WalkabilityOverlay>)>,
-    /// Cached per-warp marker styles for `(project revision, map key)`.
-    warp_style_cache: Option<(u64, Key, std::sync::Arc<Vec<WarpStyle>>)>,
-    /// Number of times the warp colour table was computed (tests).
-    pub warp_style_computes: u64,
+    /// Cached warp groups for `(project revision, map key)`.
+    warp_group_cache: Option<(u64, Key, std::sync::Arc<WarpGroups>)>,
+    /// Warp/landing tile picked with the Select tool on the Warps layer.
+    pub(crate) picked_warp_tile: Option<(i32, i32)>,
+    /// Live local landing-tile drag on the Warps layer.
+    pub(crate) warp_landing_drag: Option<WarpLandingDrag>,
+    /// Moved landing tiles previewed while dragging (or while the question is open).
+    pub(crate) warp_landing_preview: Option<Vec<(i32, i32)>>,
+    /// Warp record hovered in the Entity List, whose group lights up on the map.
+    pub(crate) hovered_entity_warp: Option<usize>,
+    /// Number of times the warp groups were computed (tests).
+    pub warp_group_computes: u64,
+    /// Overlay canvas for the destination picture (hidden until shown).
+    warp_picture_canvas: Option<Handle<Canvas<Msg>>>,
+    /// Pending rest timer and its token for the destination picture.
+    warp_picture_rest_timer: Option<(TimerId, u64)>,
+    warp_picture_token: u64,
+    /// Candidate destination picture waiting for the rest timer.
+    warp_picture_request: Option<WarpPictureRequest>,
+    /// Destination picture currently shown (caption, optional image).
+    warp_picture_shown: Option<ShownWarpPicture>,
+    /// Last few rendered destination pictures.
+    warp_picture_cache: VecDeque<(WarpPictureKey, bevel::Image)>,
+    /// Background destination pictures currently rendering.
+    warp_picture_pending: HashSet<WarpPictureKey>,
+    /// Screen rect of the shown picture (tests and redraws).
+    warp_picture_last_rect: Option<Rect>,
     /// Cached Fill hover flood for the current map revision and layer.
     pub(crate) fill_preview_cache: Option<crate::map_edit::preview::FillPreviewCache>,
     /// Tile offsets of resize commands by undo sequence number, so undo/redo
@@ -470,6 +537,34 @@ impl MapDocument {
         self.hover_tile
     }
 
+    /// Caption of the destination picture currently shown, if any.
+    #[cfg(test)]
+    pub fn warp_picture_caption(&self) -> Option<String> {
+        self.warp_picture_shown
+            .as_ref()
+            .map(|shown| shown.request.caption.clone())
+    }
+
+    /// Whether the shown destination picture's map image finished rendering.
+    #[cfg(test)]
+    pub fn warp_picture_image_ready(&self) -> bool {
+        self.warp_picture_shown
+            .as_ref()
+            .is_some_and(|shown| shown.image.is_some())
+    }
+
+    /// Screen rect of the destination picture frame, when shown (tests).
+    #[cfg(test)]
+    pub fn warp_picture_rect(&self) -> Option<Rect> {
+        self.warp_picture_last_rect
+    }
+
+    /// The overlay canvas that draws the destination picture (tests).
+    #[cfg(test)]
+    pub fn warp_picture_canvas(&self) -> Option<Handle<Canvas<Msg>>> {
+        self.warp_picture_canvas
+    }
+
     /// The one-line status-bar hint for the pointer over this map view.
     pub fn pointer_hint(&self) -> Option<String> {
         self.last_pointer?;
@@ -617,29 +712,29 @@ impl MapDocument {
         self.hover_detail = None;
     }
 
-    /// Returns the cached warp marker styles for this map, recomputing them
-    /// only when the project revision or map key changed.
-    fn warp_styles_cached(
+    /// Returns the cached warp groups for this map, recomputing them only
+    /// when the project revision or map key changed.
+    pub(crate) fn warp_groups_cached(
         &mut self,
         project: &Project,
         schema: Option<&Schema>,
         map: &CoreMapDocument,
-    ) -> std::sync::Arc<Vec<WarpStyle>> {
+    ) -> std::sync::Arc<WarpGroups> {
         let revision = project.revision();
-        if let Some((cached_revision, cached_key, styles)) = &self.warp_style_cache
+        if let Some((cached_revision, cached_key, groups)) = &self.warp_group_cache
             && *cached_revision == revision
             && *cached_key == self.key
         {
-            return styles.clone();
+            return groups.clone();
         }
-        let styles = schema
-            .map(|schema| crate::map_edit::warps::map_warp_styles(project, schema, &self.key, map))
-            .unwrap_or_default();
-        let styles = std::sync::Arc::new(styles);
-        self.warp_style_cache = Some((revision, self.key.clone(), styles.clone()));
-        self.warp_style_computes = self.warp_style_computes.saturating_add(1);
+        let groups = schema
+            .map(|schema| crate::map_edit::warps::map_warp_groups(project, schema, &self.key, map))
+            .unwrap_or_else(|| WarpGroups::compute(self.key.as_str(), &[]));
+        let groups = std::sync::Arc::new(groups);
+        self.warp_group_cache = Some((revision, self.key.clone(), groups.clone()));
+        self.warp_group_computes = self.warp_group_computes.saturating_add(1);
         self.last_build = None;
-        styles
+        groups
     }
 
     fn visibility_vectors(&self, schema: Option<&Schema>) -> (Vec<bool>, Vec<bool>) {
@@ -767,7 +862,10 @@ impl MapDocument {
             preview: None,
             hidden_entity_layers: Vec::new(),
             walkability: None,
-            warp_styles: None,
+            warp_groups: None,
+            warp_visible: true,
+            warp_highlight: None,
+            warp_landing_preview: self.warp_landing_preview.clone().unwrap_or_default(),
             spec_opacity: effective_spec_opacity(self.spec_opacity, specs_active),
             marker_opacity: self.marker_opacity,
         }
@@ -798,7 +896,17 @@ impl MapDocument {
         self.spec_opacity = old.spec_opacity;
         self.marker_opacity = old.marker_opacity;
         self.walkability_cache = None;
-        self.warp_style_cache = None;
+        self.warp_group_cache = None;
+        self.picked_warp_tile = old.picked_warp_tile;
+        self.warp_landing_drag = None;
+        self.warp_landing_preview = None;
+        self.hovered_entity_warp = None;
+        self.warp_picture_rest_timer = None;
+        self.warp_picture_request = None;
+        self.warp_picture_shown = None;
+        self.warp_picture_cache.clear();
+        self.warp_picture_pending.clear();
+        self.warp_picture_last_rect = None;
         self.fill_preview_cache = None;
         self.resize_shifts = old.resize_shifts.clone();
         self.gesture = old.gesture.clone();
@@ -823,6 +931,10 @@ impl MapDocument {
         self.hover_detail = None;
         self.scene_visibility = None;
     }
+}
+
+fn entity_layer_by_role_for_warp(schema: &Schema) -> Option<String> {
+    entity_layer_by_role(schema, "warp").map(|layer| layer.key.clone())
 }
 
 fn graphic_field<'a>(project: &'a Project, table: &str, gfx_file: &str) -> Option<&'a str> {
@@ -1787,6 +1899,29 @@ pub(crate) fn build_scene_for_map(
     let camera = camera_for_center(view_size, center, zoom_percent);
     let mut world_options = options.clone();
     world_options.center = Some((0, 0));
+    if world_options.warp_groups.is_none() {
+        let display_name = eostudio_core::map_model::map_name(map, schema);
+        let found_key = project
+            .map_documents
+            .iter()
+            .find(|(_, document)| *document == map)
+            .or_else(|| {
+                project.map_documents.iter().find(|(_, document)| {
+                    eostudio_core::map_model::map_name(document, schema) == display_name
+                })
+            })
+            .map(|(key, _)| key.clone());
+        let groups = match found_key {
+            Some(key) => crate::map_edit::warps::map_warp_groups(project, schema, &key, map),
+            None => crate::map_edit::warps::map_warp_groups_named(
+                project,
+                schema,
+                eostudio_core::map_model::map_name(map, schema),
+                map,
+            ),
+        };
+        world_options.warp_groups = Some(std::sync::Arc::new(groups));
+    }
     build_scene_for_camera(
         map,
         project,
@@ -1818,13 +1953,13 @@ fn rebuild_scene(
         doc.scene_visibility = Some(visibility);
         doc.scene_cache.invalidate();
     }
-    let warp_styles = doc.warp_styles_cached(project, schema_for_preview, map);
+    let warp_groups = doc.warp_groups_cached(project, schema_for_preview, map);
     let key = doc.scene_key(schema_for_preview);
     if doc.last_build.as_ref() == Some(&key) {
         return false;
     }
     let mut options = doc.render_options(schema_for_preview);
-    options.warp_styles = Some(warp_styles.clone());
+    options.warp_groups = Some(warp_groups.clone());
     let hidden_entity_layers: Vec<String> = project
         .map_schema()
         .and_then(|schema| schema.map.as_ref())
@@ -1854,7 +1989,14 @@ fn rebuild_scene(
                 .collect()
         })
         .unwrap_or_default();
+    let warp_hidden = schema_for_preview
+        .and_then(entity_layer_by_role_for_warp)
+        .is_some_and(|key| hidden_entity_layers.iter().any(|hidden| hidden == &key));
     options.hidden_entity_layers = hidden_entity_layers;
+    options.warp_visible = !warp_hidden;
+    if doc.editable {
+        options.warp_highlight = warp_highlight_for_doc(doc, schema_for_preview, &warp_groups);
+    }
     if doc.show_walkability
         && let Some(schema) = schema_for_preview
     {
@@ -1923,16 +2065,6 @@ fn rebuild_scene(
         doc.zoom,
         &mut doc.scene_cache,
     );
-    if doc.editable {
-        append_warp_hover_overlay(
-            &mut scene,
-            doc,
-            map,
-            project,
-            schema_for_preview,
-            &warp_styles,
-        );
-    }
     if let Some(selection) = doc.edit.selection {
         map_edit::select::append_selection_overlay(
             &mut scene,
@@ -2054,305 +2186,756 @@ fn sync_controls(ui: &mut Ui<Msg>, doc: &MapDocument) {
     }
 }
 
-#[derive(Debug, Clone)]
-struct WarpHoverLink {
-    style: WarpStyle,
-    warp_tile: (i32, i32),
-    dest_tile: (i32, i32),
-}
-
-fn warp_hover_links(
-    project: &Project,
-    schema: &Schema,
-    map_key: &Key,
-    map: &CoreMapDocument,
-    styles: &[WarpStyle],
-    hover_tile: (i32, i32),
-) -> (Vec<WarpHoverLink>, Vec<WarpHoverLink>) {
-    let infos = crate::map_edit::warps::warp_records_with_styles(project, schema, map, styles);
-    let mut outgoing = Vec::new();
-    let mut incoming = Vec::new();
-    for info in infos {
-        let Some(warp_tile) = info.tile else {
-            continue;
-        };
-        if !info.style.valid || !info.valid_destination {
-            continue;
-        }
-        let Some(dest_map) = info.dest_map.as_ref() else {
-            continue;
-        };
-        if dest_map != map_key {
-            continue;
-        }
-        let link = WarpHoverLink {
-            style: info.style,
-            warp_tile,
-            dest_tile: info.dest_tile,
-        };
-        if warp_tile == hover_tile {
-            outgoing.push(link.clone());
-        }
-        if info.dest_tile == hover_tile {
-            incoming.push(link);
-        }
+fn brush_warp_groups(doc: &MapDocument, schema: &Schema, groups: &WarpGroups) -> Vec<usize> {
+    if !matches!(doc.edit.tool, tools::Tool::Brush | tools::Tool::Fill) {
+        return Vec::new();
     }
-    (outgoing, incoming)
-}
-
-fn warp_distance(from: (i32, i32), to: (i32, i32)) -> i32 {
-    let dx = f64::from(to.0 - from.0);
-    let dy = f64::from(to.1 - from.1);
-    (dx * dx + dy * dy).sqrt().round().max(1.0) as i32
-}
-
-fn warp_hover_distance(
-    project: &Project,
-    schema: &Schema,
-    map_key: &Key,
-    map: &CoreMapDocument,
-    doc: &MapDocument,
-    styles: &[WarpStyle],
-) -> Option<i32> {
-    let hover_tile = doc.hover_tile?;
-    let (outgoing, _) = warp_hover_links(project, schema, map_key, map, styles, hover_tile);
-    outgoing
+    let layers::LayerId::Entity(layer_key) = &doc.edit.active_layer else {
+        return Vec::new();
+    };
+    let Some(def) = schema.entity_layer(layer_key) else {
+        return Vec::new();
+    };
+    if def.role.as_deref() != Some("warp") {
+        return Vec::new();
+    }
+    let Some(record) = doc
+        .edit
+        .stamp(layer_key)
+        .and_then(|stamp| stamp.selected_record())
+    else {
+        return Vec::new();
+    };
+    let Some(triple) = entity_coord_triples(def, record)
         .into_iter()
-        .find(|link| !tile_in_view(doc, link.dest_tile))
-        .map(|link| warp_distance(link.warp_tile, link.dest_tile))
+        .find(|triple| triple.table.as_deref() == Some("maps") || triple.table.is_none())
+    else {
+        return Vec::new();
+    };
+    let RefValue::Key(dest_key) = triple.map else {
+        return Vec::new();
+    };
+    let dest_tile = (triple.x, triple.y);
+    groups
+        .groups()
+        .iter()
+        .filter(|group| {
+            group.dest_map.as_deref() == Some(dest_key.as_str())
+                && group.landing_tiles.contains(&dest_tile)
+        })
+        .map(|group| group.id)
+        .collect()
 }
 
-fn view_bounds(doc: &MapDocument) -> (f64, f64, f64, f64) {
-    let zoom = f64::from(doc.zoom.max(1));
-    let width = f64::from(doc.viewport_size.0.max(1)) * 100.0 / zoom;
-    let height = f64::from(doc.viewport_size.1.max(1)) * 100.0 / zoom;
-    (
-        doc.camera.0,
-        doc.camera.1,
-        doc.camera.0 + width,
-        doc.camera.1 + height,
-    )
-}
-
-fn clip_segment_to_view(
-    a: (i32, i32),
-    b: (i32, i32),
-    bounds: (f64, f64, f64, f64),
-) -> Option<((i32, i32), (i32, i32))> {
-    let (min_x, min_y, max_x, max_y) = bounds;
-    let x0 = f64::from(a.0);
-    let y0 = f64::from(a.1);
-    let dx = f64::from(b.0 - a.0);
-    let dy = f64::from(b.1 - a.1);
-    let mut t0 = 0.0f64;
-    let mut t1 = 1.0f64;
-    let checks = [
-        (-dx, x0 - min_x),
-        (dx, max_x - x0),
-        (-dy, y0 - min_y),
-        (dy, max_y - y0),
-    ];
-    for (p, q) in checks {
-        if p == 0.0 {
-            if q < 0.0 {
-                return None;
-            }
-        } else {
-            let r = q / p;
-            if p < 0.0 {
-                if r > t1 {
-                    return None;
-                }
-                if r > t0 {
-                    t0 = r;
-                }
+fn warp_highlight_for_doc(
+    doc: &MapDocument,
+    schema: Option<&Schema>,
+    groups: &WarpGroups,
+) -> Option<WarpHighlight> {
+    let mut ids = Vec::new();
+    let mut pointed_tile = None;
+    let mut pointed_kind = None;
+    if let Some(tile) = doc.hover_tile {
+        let sources = groups.groups_at_source(tile);
+        let landings = groups.groups_at_landing(tile);
+        if !sources.is_empty() || !landings.is_empty() {
+            pointed_tile = Some(tile);
+            pointed_kind = Some(if !sources.is_empty() {
+                WarpPointKind::Warp
             } else {
-                if r < t0 {
-                    return None;
-                }
-                if r < t1 {
-                    t1 = r;
-                }
-            }
+                WarpPointKind::Landing
+            });
+            ids.extend(sources);
+            ids.extend(landings);
         }
     }
-    let point = |t: f64| ((x0 + dx * t).round() as i32, (y0 + dy * t).round() as i32);
-    Some((point(t0), point(t1)))
-}
-
-fn tile_center_view(tile: (i32, i32)) -> (i32, i32) {
-    let origin = tile_to_view((0, 0), tile);
-    (origin.0 + 32, origin.1 + 16)
-}
-
-const WARP_HOVER_DARK: [u8; 3] = [24, 24, 34];
-
-#[allow(clippy::too_many_arguments)]
-fn push_parallel_segment(
-    scene: &mut Scene,
-    a: (f64, f64),
-    b: (f64, f64),
-    nx: f64,
-    ny: f64,
-    offset: f64,
-    color: [u8; 3],
-    bounds: (f64, f64, f64, f64),
-) {
-    let start = (
-        (a.0 + nx * offset).round() as i32,
-        (a.1 + ny * offset).round() as i32,
-    );
-    let end = (
-        (b.0 + nx * offset).round() as i32,
-        (b.1 + ny * offset).round() as i32,
-    );
-    if let Some((clipped_start, clipped_end)) = clip_segment_to_view(start, end, bounds) {
-        scene
-            .lines
-            .push(Line::new(clipped_start, clipped_end, color, 255));
+    if let Some(tile) = doc.picked_warp_tile {
+        ids.extend(groups.groups_at_source(tile));
+        ids.extend(groups.groups_at_landing(tile));
     }
-}
-
-/// A two-pixel warp-colour line with a one-pixel dark edge on each side.
-#[allow(clippy::too_many_arguments)]
-fn append_warp_line(
-    scene: &mut Scene,
-    start: (i32, i32),
-    end: (i32, i32),
-    color: [u8; 3],
-    bounds: (f64, f64, f64, f64),
-) {
-    let dx = f64::from(end.0 - start.0);
-    let dy = f64::from(end.1 - start.1);
-    let len = (dx * dx + dy * dy).sqrt();
-    if len < 0.5 {
-        return;
+    if let Some(index) = doc.hovered_entity_warp
+        && let Some(group_id) = groups.group_of(index)
+    {
+        ids.push(group_id);
     }
-    let nx = -dy / len;
-    let ny = dx / len;
-    let a = (f64::from(start.0), f64::from(start.1));
-    let b = (f64::from(end.0), f64::from(end.1));
-    for (offset, line_color) in [
-        (-2.0, WARP_HOVER_DARK),
-        (-1.0, color),
-        (0.0, color),
-        (1.0, WARP_HOVER_DARK),
-    ] {
-        push_parallel_segment(scene, a, b, nx, ny, offset, line_color, bounds);
+    if let Some(schema) = schema {
+        ids.extend(brush_warp_groups(doc, schema, groups));
     }
-}
-
-fn append_tile_warp_highlight(scene: &mut Scene, tile: (i32, i32), style: WarpStyle) {
-    let origin = tile_to_view((0, 0), tile);
-    scene.sprites.push(Sprite {
-        src: warp_fill_marker_ref(style.color),
-        src_rect: None,
-        dst: origin,
-        flip_x: false,
-        blend: Blend::Alpha(WARP_HOVER_FILL_ALPHA),
-    });
-    scene.sprites.push(Sprite {
-        src: warp_outline_marker_ref(style.color),
-        src_rect: None,
-        dst: origin,
-        flip_x: false,
-        blend: Blend::Keyed,
-    });
-}
-
-/// Small arrow head at `tip` pointing from `from` towards `to`.
-#[allow(clippy::too_many_arguments)]
-fn append_warp_arrow(
-    scene: &mut Scene,
-    tip: (i32, i32),
-    from: (i32, i32),
-    to: (i32, i32),
-    color: [u8; 3],
-    zoom: u16,
-    bounds: (f64, f64, f64, f64),
-) {
-    let dx = f64::from(to.0 - from.0);
-    let dy = f64::from(to.1 - from.1);
-    let len = (dx * dx + dy * dy).sqrt();
-    if len < 1.0 {
-        return;
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.is_empty() {
+        return None;
     }
-    let ux = dx / len;
-    let uy = dy / len;
-    let zoom_factor = f64::from(zoom.max(1)) / 100.0;
-    let arrow_len = 11.0 / zoom_factor;
-    let half_width = 6.0 / zoom_factor;
-    let base = (
-        f64::from(tip.0) - ux * arrow_len,
-        f64::from(tip.1) - uy * arrow_len,
-    );
-    let left = (
-        (base.0 - uy * half_width).round() as i32,
-        (base.1 + ux * half_width).round() as i32,
-    );
-    let right = (
-        (base.0 + uy * half_width).round() as i32,
-        (base.1 - ux * half_width).round() as i32,
-    );
-    append_warp_line(scene, tip, left, color, bounds);
-    append_warp_line(scene, tip, right, color, bounds);
+    Some(WarpHighlight {
+        groups: ids,
+        pointed_tile,
+        pointed_kind,
+    })
 }
 
-fn append_warp_hover_overlay(
-    scene: &mut Scene,
+fn warp_hover_status_text(
+    project: &Project,
     doc: &MapDocument,
+    groups: &WarpGroups,
+) -> Option<String> {
+    let tile = doc.hover_tile?;
+    let sources = groups.groups_at_source(tile);
+    if let Some(&group_id) = sources.first()
+        && let Some(group) = groups.group(group_id)
+        && let Some(dest_map) = group.dest_map.as_deref()
+        && let Ok(dest_key) = Key::new(dest_map)
+    {
+        let record = group
+            .warps
+            .iter()
+            .filter_map(|&index| groups.records().get(index))
+            .find(|record| record.source_tile == Some(tile))
+            .or_else(|| {
+                group
+                    .warps
+                    .first()
+                    .and_then(|&index| groups.records().get(index))
+            });
+        if let Some(record) = record {
+            let name = crate::display::map_name(project, &dest_key);
+            let count = group.warps.len();
+            let (noun, verb) = if count == 1 {
+                ("warp", "leads")
+            } else {
+                ("warps", "lead")
+            };
+            return Some(format!(
+                "Warp to {name} ({}, {}), {count} {noun} {verb} there",
+                record.dest_tile.0, record.dest_tile.1
+            ));
+        }
+    }
+    let landings = groups.groups_at_landing(tile);
+    if !landings.is_empty() {
+        let count = landings
+            .iter()
+            .filter_map(|&group_id| groups.group(group_id))
+            .flat_map(|group| group.warps.iter())
+            .filter_map(|&index| groups.records().get(index))
+            .filter(|record| record.local && record.dest_tile == tile)
+            .count();
+        if count > 0 {
+            return Some(if count == 1 {
+                "1 warp lands here".to_owned()
+            } else {
+                format!("{count} warps land here")
+            });
+        }
+    }
+    None
+}
+
+fn warp_picture_request_for_doc(
+    doc: &MapDocument,
+    project: &Project,
+    groups: &WarpGroups,
+) -> Option<WarpPictureRequest> {
+    let tile = doc.hover_tile?;
+    let source_groups = groups.groups_at_source(tile);
+    if source_groups.is_empty() {
+        return None;
+    }
+    for group_id in source_groups {
+        let Some(group) = groups.group(group_id) else {
+            continue;
+        };
+        let Some(dest_map_name) = group.dest_map.as_deref() else {
+            continue;
+        };
+        let Ok(dest_map) = Key::new(dest_map_name) else {
+            continue;
+        };
+        let record = group
+            .warps
+            .iter()
+            .filter_map(|&index| groups.records().get(index))
+            .find(|record| record.source_tile == Some(tile))
+            .or_else(|| {
+                group
+                    .warps
+                    .first()
+                    .and_then(|&index| groups.records().get(index))
+            })?;
+        if group.local && tile_in_view(doc, record.dest_tile) {
+            continue;
+        }
+        let map_name = crate::display::map_name(project, &dest_map);
+        let count = group.warps.len();
+        let caption = if count > 1 {
+            format!(
+                "{map_name} ({}, {}) - {count} warps",
+                record.dest_tile.0, record.dest_tile.1
+            )
+        } else {
+            format!(
+                "{map_name} ({}, {})",
+                record.dest_tile.0, record.dest_tile.1
+            )
+        };
+        let mut avoid_tiles: Vec<(i32, i32)> = group
+            .source_tiles
+            .iter()
+            .chain(group.landing_tiles.iter())
+            .copied()
+            .filter(|candidate| *candidate != tile)
+            .collect();
+        avoid_tiles.sort_by_key(|candidate| {
+            let dx = i64::from(candidate.0) - i64::from(tile.0);
+            let dy = i64::from(candidate.1) - i64::from(tile.1);
+            (dx * dx + dy * dy, *candidate)
+        });
+        avoid_tiles.truncate(WARP_PICTURE_NEAR_TILES);
+        return Some(WarpPictureRequest {
+            key: WarpPictureKey {
+                dest_map,
+                landing_tiles: group.landing_tiles.clone(),
+                local: group.local,
+                revision: project.revision(),
+            },
+            caption,
+            pointed_tile: tile,
+            avoid_tiles,
+        });
+    }
+    None
+}
+
+fn cancel_warp_picture_rest(ui: &mut Ui<Msg>, doc: &mut MapDocument) {
+    if let Some((timer, _)) = doc.warp_picture_rest_timer.take() {
+        ui.kill_timer(timer);
+    }
+}
+
+fn draw_warp_picture(ui: &mut Ui<Msg>, doc: &mut MapDocument) {
+    let Some(canvas) = doc.warp_picture_canvas else {
+        return;
+    };
+    let Some(shown) = doc.warp_picture_shown.clone() else {
+        if ui[canvas].is_visible() {
+            ui[canvas].set_visible(false);
+        }
+        doc.warp_picture_last_rect = None;
+        return;
+    };
+    let Some(rect) = warp_picture_rect_for(doc, &shown.request) else {
+        if ui[canvas].is_visible() {
+            ui[canvas].set_visible(false);
+        }
+        doc.warp_picture_last_rect = None;
+        return;
+    };
+    doc.warp_picture_last_rect = Some(rect);
+    let face = ui.scheme().button_face;
+    let shadow = ui.scheme().button_shadow;
+    let text = ui.scheme().window_text;
+    let caption = shown.request.caption.clone();
+    let picture = Rect::new(
+        rect.x + 2,
+        rect.y + 2,
+        (rect.width - 4).max(1),
+        (rect.height - 4 - WARP_PICTURE_CAPTION_HEIGHT).max(1),
+    );
+    let caption_at = Point::new(
+        rect.x + 6,
+        rect.y + rect.height - WARP_PICTURE_CAPTION_HEIGHT + 5,
+    );
+    let image = shown.image.clone();
+    ui[canvas].set_visible(true);
+    ui[canvas].set_accessible_description(format!("Destination preview: {caption}"));
+    ui[canvas].draw(move |d| {
+        d.fill_rect(rect, face);
+        d.frame_rect(rect, shadow);
+        if let Some(image) = image.as_ref() {
+            d.image_stretched(picture, image);
+        }
+        d.frame_rect(picture, shadow);
+        d.text(caption_at, caption.clone(), text);
+    });
+}
+
+fn hide_warp_picture(ui: &mut Ui<Msg>, doc: &mut MapDocument) {
+    cancel_warp_picture_rest(ui, doc);
+    doc.warp_picture_request = None;
+    doc.warp_picture_shown = None;
+    draw_warp_picture(ui, doc);
+}
+
+fn schedule_warp_picture(
+    ui: &mut Ui<Msg>,
+    doc: &mut MapDocument,
     map: &CoreMapDocument,
     project: &Project,
-    schema: Option<&Schema>,
-    styles: &[WarpStyle],
 ) {
-    let Some(schema) = schema else {
+    if doc.warp_picture_canvas.is_none() || !doc.editable {
+        return;
+    }
+    if doc.drag.is_some()
+        || doc.edit.active_stroke.is_some()
+        || doc.edit.selection_drag.is_some()
+        || doc.edit.paste_preview.is_some()
+    {
+        hide_warp_picture(ui, doc);
+        return;
+    }
+    let groups = doc.warp_groups_cached(project, project.map_schema(), map);
+    let request = if doc.show_editor_overlays {
+        warp_picture_request_for_doc(doc, project, &groups)
+    } else {
+        None
+    };
+    let Some(request) = request else {
+        hide_warp_picture(ui, doc);
         return;
     };
-    let Some(hover_tile) = doc.hover_tile else {
+    let same_candidate = doc.warp_picture_request.as_ref().is_some_and(|current| {
+        current.key == request.key && current.pointed_tile == request.pointed_tile
+    });
+    if same_candidate {
+        let shown_matches = doc.warp_picture_shown.as_ref().is_some_and(|shown| {
+            shown.request.key == request.key && shown.request.pointed_tile == request.pointed_tile
+        });
+        if !shown_matches && doc.warp_picture_rest_timer.is_none() {
+            doc.warp_picture_request = Some(request);
+            start_warp_picture_rest_timer(ui, doc);
+        } else if !shown_matches && doc.warp_picture_shown.is_some() {
+            doc.warp_picture_shown = None;
+            draw_warp_picture(ui, doc);
+        }
+        return;
+    }
+    hide_warp_picture(ui, doc);
+    doc.warp_picture_request = Some(request);
+    start_warp_picture_rest_timer(ui, doc);
+}
+
+fn start_warp_picture_rest_timer(ui: &mut Ui<Msg>, doc: &mut MapDocument) {
+    cancel_warp_picture_rest(ui, doc);
+    doc.warp_picture_token = doc.warp_picture_token.wrapping_add(1);
+    let token = doc.warp_picture_token;
+    let timer = ui.set_timer(
+        WARP_PICTURE_REST,
+        Msg::Map(MapMsg::WarpPictureRest {
+            doc: DocKey::Map(doc.key.clone()),
+            token,
+        }),
+    );
+    doc.warp_picture_rest_timer = Some((timer, token));
+}
+
+fn rects_overlap(a: Rect, b: Rect) -> bool {
+    a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
+}
+
+fn rect_overlap_area(a: Rect, b: Rect) -> i64 {
+    let width = i64::from(a.right().min(b.right()) - a.x.max(b.x));
+    let height = i64::from(a.bottom().min(b.bottom()) - a.y.max(b.y));
+    if width > 0 && height > 0 {
+        width * height
+    } else {
+        0
+    }
+}
+
+fn rect_distance_sq(a: Rect, b: Rect) -> i64 {
+    let dx = if a.right() <= b.x {
+        i64::from(b.x - a.right())
+    } else if b.right() <= a.x {
+        i64::from(a.x - b.right())
+    } else {
+        0
+    };
+    let dy = if a.bottom() <= b.y {
+        i64::from(b.y - a.bottom())
+    } else if b.bottom() <= a.y {
+        i64::from(a.y - b.bottom())
+    } else {
+        0
+    };
+    dx * dx + dy * dy
+}
+
+const WARP_PICTURE_VIEW_MARGIN: i32 = 4;
+const WARP_PICTURE_TILE_PADDING: i32 = 8;
+const WARP_PICTURE_MAX_GAP: i32 = 16;
+const WARP_PICTURE_MIN_WIDTH: i32 = 120;
+const WARP_PICTURE_MIN_HEIGHT: i32 = 90;
+
+fn try_warp_picture_rect(
+    view: (i32, i32),
+    pointed: Rect,
+    avoid: &[Rect],
+    width: i32,
+    height: i32,
+) -> Option<Rect> {
+    let (vw, vh) = view;
+    let margin = WARP_PICTURE_VIEW_MARGIN;
+    let max_x = vw - margin - width;
+    let max_y = vh - margin - height;
+    if max_x < margin || max_y < margin {
+        return None;
+    }
+    let forbidden = Rect::new(
+        pointed.x - WARP_PICTURE_TILE_PADDING,
+        pointed.y - WARP_PICTURE_TILE_PADDING,
+        pointed.width + WARP_PICTURE_TILE_PADDING * 2,
+        pointed.height + WARP_PICTURE_TILE_PADDING * 2,
+    );
+    let mut xs = Vec::new();
+    let mut push_x = |x: i32| {
+        let x = x.clamp(margin, max_x);
+        if !xs.contains(&x) {
+            xs.push(x);
+        }
+    };
+    push_x(margin);
+    push_x(max_x);
+    push_x(forbidden.right());
+    push_x(forbidden.x - width);
+    push_x(pointed.x + pointed.width / 2 - width / 2);
+    let mut ys = Vec::new();
+    let mut push_y = |y: i32| {
+        let y = y.clamp(margin, max_y);
+        if !ys.contains(&y) {
+            ys.push(y);
+        }
+    };
+    push_y(margin);
+    push_y(max_y);
+    push_y(forbidden.bottom());
+    push_y(forbidden.y - height);
+    push_y(pointed.y + pointed.height / 2 - height / 2);
+
+    let mut candidates = Vec::new();
+    for &x in &xs {
+        for &y in &ys {
+            let rect = Rect::new(x, y, width, height);
+            if rects_overlap(rect, forbidden) {
+                continue;
+            }
+            let avoid_overlap: i64 = avoid
+                .iter()
+                .map(|other| rect_overlap_area(rect, *other))
+                .sum();
+            candidates.push((rect, avoid_overlap, rect_distance_sq(rect, pointed), 0usize));
+        }
+    }
+    let max_gap_sq = i64::from(WARP_PICTURE_MAX_GAP) * i64::from(WARP_PICTURE_MAX_GAP);
+    let comfortable: Vec<_> = candidates
+        .iter()
+        .copied()
+        .filter(|(_, _, distance, _)| *distance <= max_gap_sq)
+        .collect();
+    let pool: &[_] = if comfortable.is_empty() {
+        &candidates
+    } else {
+        &comfortable
+    };
+    // Prefer a clear side over one that covers another group tile, then the
+    // side closest to the pointed tile; keep creation order as the tie-break.
+    let mut best: Option<(i64, i64, Rect)> = None;
+    for (rect, avoid_overlap, distance, _) in pool.iter().copied() {
+        let candidate = (avoid_overlap, distance, rect);
+        if best
+            .as_ref()
+            .is_none_or(|current| (candidate.0, candidate.1) < (current.0, current.1))
+        {
+            best = Some(candidate);
+        }
+    }
+    best.map(|(_, _, rect)| rect)
+}
+
+/// Places the destination picture frame inside `view`, keeping the pointed
+/// tile and 8 px around it clear. Another group tile only overlaps when no
+/// comfortable side is free of it. When the full frame cannot sit beside the
+/// pointed tile in a small view, the frame shrinks to the available strip.
+pub(crate) fn place_warp_picture_rect(
+    view: (i32, i32),
+    pointed: Rect,
+    avoid: &[Rect],
+) -> Option<Rect> {
+    let (vw, vh) = view;
+    let margin = WARP_PICTURE_VIEW_MARGIN;
+    let max_w = vw - margin * 2;
+    let max_h = vh - margin * 2;
+    if max_w < WARP_PICTURE_MIN_WIDTH || max_h < WARP_PICTURE_MIN_HEIGHT {
+        return None;
+    }
+    let width = WARP_PICTURE_WIDTH.min(max_w);
+    let height = WARP_PICTURE_HEIGHT.min(max_h);
+    if let Some(rect) = try_warp_picture_rect(view, pointed, avoid, width, height) {
+        return Some(rect);
+    }
+    let forbidden = Rect::new(
+        pointed.x - WARP_PICTURE_TILE_PADDING,
+        pointed.y - WARP_PICTURE_TILE_PADDING,
+        pointed.width + WARP_PICTURE_TILE_PADDING * 2,
+        pointed.height + WARP_PICTURE_TILE_PADDING * 2,
+    );
+    let horizontal = (forbidden.x - margin)
+        .max(vw - margin - forbidden.right())
+        .max(0);
+    let vertical = (forbidden.y - margin)
+        .max(vh - margin - forbidden.bottom())
+        .max(0);
+    let mut sizes = Vec::new();
+    if horizontal >= WARP_PICTURE_MIN_WIDTH {
+        sizes.push((width.min(horizontal), height));
+    }
+    if vertical >= WARP_PICTURE_MIN_HEIGHT {
+        sizes.push((width, height.min(vertical)));
+    }
+    sizes.sort_by_key(|&(w, h)| std::cmp::Reverse(i64::from(w) * i64::from(h)));
+    for (w, h) in sizes {
+        if let Some(rect) = try_warp_picture_rect(view, pointed, avoid, w, h) {
+            return Some(rect);
+        }
+    }
+    None
+}
+
+fn warp_picture_rect_for(doc: &MapDocument, request: &WarpPictureRequest) -> Option<Rect> {
+    let scale = f64::from(doc.zoom.max(1)) / 100.0;
+    let half_w = (32.0 * scale).ceil() as i32;
+    let half_h = (16.0 * scale).ceil() as i32;
+    let tile_rect = |(tx, ty): (i32, i32)| {
+        let (sx, sy) = doc.tile_screen_point((tx, ty));
+        Rect::new(sx - half_w, sy - half_h, half_w * 2, half_h * 2)
+    };
+    let pointed_rect = tile_rect(request.pointed_tile);
+    let avoid: Vec<Rect> = request
+        .avoid_tiles
+        .iter()
+        .map(|&tile| tile_rect(tile))
+        .collect();
+    place_warp_picture_rect(doc.viewport_size, pointed_rect, &avoid)
+}
+
+#[derive(Default)]
+struct WarpPictureHooks;
+
+impl MapHooks for WarpPictureHooks {}
+
+fn render_warp_picture(
+    project: &Project,
+    source: &AppBitmapSource,
+    key: &WarpPictureKey,
+) -> Option<bevel::Image> {
+    let schema = project.map_schema()?;
+    let map = project.map_documents.get(&key.dest_map)?;
+    let width = WARP_PICTURE_IMAGE_WIDTH;
+    let height = WARP_PICTURE_IMAGE_HEIGHT;
+    let center = if key.landing_tiles.is_empty() {
+        eostudio_render::map::default_view_center(schema, map)
+    } else {
+        let min_x = key.landing_tiles.iter().map(|tile| tile.0).min()?;
+        let max_x = key.landing_tiles.iter().map(|tile| tile.0).max()?;
+        let min_y = key.landing_tiles.iter().map(|tile| tile.1).min()?;
+        let max_y = key.landing_tiles.iter().map(|tile| tile.1).max()?;
+        ((min_x + max_x) / 2, (min_y + max_y) / 2)
+    };
+    let camera = camera_for_center((width, height), center, WARP_PICTURE_ZOOM);
+    let zoom = i64::from(WARP_PICTURE_ZOOM);
+    let view_w = ((i64::from(width) * 100 + zoom - 1) / zoom) as i32;
+    let view_h = ((i64::from(height) * 100 + zoom - 1) / zoom) as i32;
+    let view = IRect::new(
+        camera.0.floor() as i32 - 2,
+        camera.1.floor() as i32 - 2,
+        view_w + 4,
+        view_h + 4,
+    );
+    let layers = vec![
+        true;
+        schema
+            .map
+            .as_ref()
+            .map(|map_schema| map_schema.graphic_layers.len())
+            .unwrap_or(0)
+    ];
+    let options = MapRenderOptions {
+        layers,
+        show_editor_overlays: false,
+        animate: false,
+        center: Some((0, 0)),
+        trap_reveal_timer: 0,
+        show_specs: false,
+        show_iso_grid: false,
+        cursor_tile: None,
+        show_npcs: false,
+        show_items: false,
+        preview: None,
+        hidden_entity_layers: Vec::new(),
+        walkability: None,
+        warp_groups: None,
+        warp_visible: false,
+        warp_highlight: None,
+        warp_landing_preview: Vec::new(),
+        spec_opacity: SPEC_OPACITY_DEFAULT,
+        marker_opacity: MARKER_OPACITY_DEFAULT,
+    };
+    let mut hooks = WarpPictureHooks;
+    let mut scene = eostudio_render::map::map_scene(
+        map,
+        schema,
+        view,
+        &Clock::default(),
+        source,
+        &options,
+        &mut hooks,
+    );
+    let fill = if key.local {
+        WARP_FILL_LOCAL_MARKER
+    } else {
+        WARP_FILL_OTHER_MARKER
+    };
+    for &tile in &key.landing_tiles {
+        let origin = tile_to_view((0, 0), tile);
+        scene.sprites.push(Sprite {
+            src: BitmapRef::new(EDITOR_MARKER_GFX, fill),
+            src_rect: None,
+            dst: origin,
+            flip_x: false,
+            blend: eostudio_render::Blend::Alpha(WARP_HIGHLIGHT_POINTED_ALPHA),
+        });
+        scene.sprites.push(Sprite {
+            src: BitmapRef::new(EDITOR_MARKER_GFX, WARP_HIGHLIGHT_OUTLINE_MARKER),
+            src_rect: None,
+            dst: origin,
+            flip_x: false,
+            blend: eostudio_render::Blend::Keyed,
+        });
+    }
+    let rgba = eostudio_render::rasterise(
+        &scene,
+        source,
+        width as u32,
+        height as u32,
+        Camera::at(camera.0, camera.1, WARP_PICTURE_ZOOM),
+    );
+    bevel::Image::from_rgba(width as u32, height as u32, rgba.pixels).ok()
+}
+
+/// The rest timer after pointing at a warp destination fired.
+pub(crate) fn handle_warp_picture_rest(
+    app: &mut crate::app::App,
+    ui: &mut Ui<Msg>,
+    doc_key: &DocKey,
+    token: u64,
+) {
+    let DocKey::Map(map_key) = doc_key else {
         return;
     };
-    let (outgoing, incoming) = warp_hover_links(project, schema, &doc.key, map, styles, hover_tile);
-    if outgoing.is_empty() && incoming.is_empty() {
+    let Some(index) = app
+        .documents
+        .iter()
+        .position(|document| &document.key == doc_key)
+    else {
+        return;
+    };
+    let Some(project) = app.open.as_ref().map(|open| open.project.clone()) else {
+        return;
+    };
+    let Some(source) = app.bitmaps.as_ref().cloned() else {
+        return;
+    };
+    let Some(map) = project.map_documents.get(map_key).cloned() else {
+        return;
+    };
+    let Some(doc) = app.documents[index].map.as_mut() else {
+        return;
+    };
+    let Some((timer, stored_token)) = doc.warp_picture_rest_timer else {
+        return;
+    };
+    if stored_token != token {
         return;
     }
-    let bounds = view_bounds(doc);
-    for link in &outgoing {
-        let inside = tile_in_view(doc, link.dest_tile);
-        if inside {
-            append_tile_warp_highlight(scene, link.dest_tile, link.style);
-        }
-        let start = tile_center_view(link.warp_tile);
-        let end = tile_center_view(link.dest_tile);
-        append_warp_line(scene, start, end, link.style.color_rgb(), bounds);
-        if inside {
-            append_warp_arrow(
-                scene,
-                end,
-                start,
-                end,
-                link.style.color_rgb(),
-                doc.zoom,
-                bounds,
-            );
-        } else if let Some((_, border)) = clip_segment_to_view(start, end, bounds) {
-            append_warp_arrow(
-                scene,
-                border,
-                start,
-                end,
-                link.style.color_rgb(),
-                doc.zoom,
-                bounds,
-            );
-        }
+    doc.warp_picture_rest_timer = None;
+    ui.kill_timer(timer);
+    if doc.drag.is_some()
+        || doc.edit.active_stroke.is_some()
+        || doc.edit.selection_drag.is_some()
+        || doc.edit.paste_preview.is_some()
+    {
+        doc.warp_picture_request = None;
+        return;
     }
-    for link in &incoming {
-        append_tile_warp_highlight(scene, link.warp_tile, link.style);
-        let start = tile_center_view(link.warp_tile);
-        let end = tile_center_view(link.dest_tile);
-        append_warp_line(scene, start, end, link.style.color_rgb(), bounds);
+    let groups = doc.warp_groups_cached(&project, project.map_schema(), &map);
+    let Some(live) = warp_picture_request_for_doc(doc, &project, &groups) else {
+        hide_warp_picture(ui, doc);
+        return;
+    };
+    let Some(saved) = doc.warp_picture_request.clone() else {
+        return;
+    };
+    if live.key != saved.key || live.pointed_tile != saved.pointed_tile {
+        hide_warp_picture(ui, doc);
+        return;
     }
+    let cached = doc
+        .warp_picture_cache
+        .iter()
+        .find(|(key, _)| key == &live.key)
+        .map(|(_, image)| image.clone());
+    doc.warp_picture_shown = Some(ShownWarpPicture {
+        request: live.clone(),
+        image: cached.clone(),
+    });
+    if cached.is_none() && !doc.warp_picture_pending.contains(&live.key) {
+        doc.warp_picture_pending.insert(live.key.clone());
+        let key = live.key.clone();
+        let doc_clone = doc_key.clone();
+        let _ = ui.spawn(async move {
+            let image = render_warp_picture(&project, &source, &key);
+            Msg::Map(MapMsg::WarpPictureReady {
+                doc: doc_clone,
+                key,
+                image,
+            })
+        });
+    }
+    draw_warp_picture(ui, doc);
+}
+
+/// A background destination picture finished rendering.
+pub(crate) fn handle_warp_picture_ready(
+    app: &mut crate::app::App,
+    ui: &mut Ui<Msg>,
+    doc_key: &DocKey,
+    key: WarpPictureKey,
+    image: Option<bevel::Image>,
+) {
+    let Some(index) = app
+        .documents
+        .iter()
+        .position(|document| &document.key == doc_key)
+    else {
+        return;
+    };
+    let Some(doc) = app.documents[index].map.as_mut() else {
+        return;
+    };
+    doc.warp_picture_pending.remove(&key);
+    let Some(image) = image else {
+        return;
+    };
+    doc.warp_picture_cache.retain(|(cached, _)| cached != &key);
+    doc.warp_picture_cache
+        .push_front((key.clone(), image.clone()));
+    while doc.warp_picture_cache.len() > WARP_PICTURE_CACHE_LIMIT {
+        doc.warp_picture_cache.pop_back();
+    }
+    if let Some(shown) = doc.warp_picture_shown.as_mut()
+        && shown.request.key == key
+    {
+        shown.image = Some(image);
+    }
+    draw_warp_picture(ui, doc);
 }
 
 fn update_status(
@@ -2367,8 +2950,8 @@ fn update_status(
     };
     let layer_text = active_layer_status(project, map, doc);
     let tool_text = tool_status_text(doc);
-    let warp_styles = doc.warp_styles_cached(project, project.map_schema(), map);
-    let (context_full, context_variants) = context_status_variants(project, map, doc, &warp_styles);
+    let warp_groups = doc.warp_groups_cached(project, project.map_schema(), map);
+    let (context_full, context_variants) = context_status_variants(project, map, doc, &warp_groups);
     let available = status_specials_text_width(ui, doc);
     let context = context_variants
         .iter()
@@ -2504,7 +3087,7 @@ fn context_status_variants(
     project: &Project,
     map: &CoreMapDocument,
     doc: &MapDocument,
-    warp_styles: &[WarpStyle],
+    warp_groups: &WarpGroups,
 ) -> (String, Vec<String>) {
     let select = doc.edit.tool == tools::Tool::Select;
     let scope_note = if select {
@@ -2550,6 +3133,9 @@ fn context_status_variants(
             }
         };
     }
+    if let Some(status) = warp_hover_status_text(project, doc, warp_groups) {
+        return (status.clone(), vec![status]);
+    }
     if let Some(selection) = doc.edit.selection {
         let full = format!(
             "Selection {}×{} · Ctrl+C/X/V · Del{scope_note}",
@@ -2592,21 +3178,11 @@ fn context_status_variants(
             None => String::new(),
         },
     };
-    let mut full = if specials == "—" {
+    let full = if specials == "—" {
         String::new()
     } else {
         specials
     };
-    if let Some(schema) = project.map_schema()
-        && let Some(distance) =
-            warp_hover_distance(project, schema, &doc.key, map, doc, warp_styles)
-    {
-        if full.is_empty() {
-            full = format!("{distance} tiles");
-        } else {
-            full.push_str(&format!(" \u{00b7} {distance} tiles"));
-        }
-    }
     (full.clone(), vec![full])
 }
 
@@ -3052,6 +3628,7 @@ pub fn set_tool(
     if doc.edit.tool == tool {
         return;
     }
+    hide_warp_picture(ui, doc);
     doc.edit.tool = tool;
     doc.last_build = None;
     sync_controls(ui, doc);
@@ -3117,6 +3694,7 @@ pub(crate) fn build_map_view_inner(
     };
 
     let mut edit_state = map_edit::EditState::new(schema);
+    edit_state.map_key = Some(key.clone());
     if let Some(project_map_schema) = schema {
         edit_state.ensure_defaults(project, project_map_schema);
     }
@@ -3360,6 +3938,17 @@ pub(crate) fn build_map_view_inner(
             }),
     );
 
+    let warp_picture_canvas = editable.then(|| {
+        ui.add(
+            content,
+            Canvas::new()
+                .align(Align::Client)
+                .bounds(0, 0, 1, 1)
+                .mouse_transparent(true)
+                .visible(false)
+                .accessible_name("Warp destination picture"),
+        )
+    });
     let center = initial_center.unwrap_or_else(|| {
         map.zip(schema)
             .map(|(map, schema)| eostudio_render::map::default_view_center(schema, map))
@@ -3393,8 +3982,20 @@ pub(crate) fn build_map_view_inner(
         marker_opacity: view.marker_opacity.clamp(OPACITY_MIN, OPACITY_MAX),
         walkability_legend,
         walkability_cache: None,
-        warp_style_cache: None,
-        warp_style_computes: 0,
+        warp_group_cache: None,
+        picked_warp_tile: None,
+        warp_landing_drag: None,
+        warp_landing_preview: None,
+        hovered_entity_warp: None,
+        warp_group_computes: 0,
+        warp_picture_canvas,
+        warp_picture_rest_timer: None,
+        warp_picture_token: 0,
+        warp_picture_request: None,
+        warp_picture_shown: None,
+        warp_picture_cache: VecDeque::new(),
+        warp_picture_pending: HashSet::new(),
+        warp_picture_last_rect: None,
         fill_preview_cache: None,
         resize_shifts: HashMap::new(),
         gesture: ScrollZoom::new().scroll_zooms(true),
@@ -3646,6 +4247,7 @@ pub fn refresh_after_edit(
     project: &Project,
     source: &AppBitmapSource,
 ) {
+    hide_warp_picture(ui, doc);
     doc.invalidate_map_data();
     rebuild_scene(ui, doc, map, project, source);
     sync_controls(ui, doc);
@@ -3660,6 +4262,7 @@ pub(crate) fn refresh_overlay(
     project: &Project,
     source: &AppBitmapSource,
 ) {
+    hide_warp_picture(ui, doc);
     doc.last_build = None;
     rebuild_scene(ui, doc, map, project, source);
     update_status(ui, doc, project, map);
@@ -3675,6 +4278,7 @@ pub fn center_view(
     source: &AppBitmapSource,
     tile: (i32, i32),
 ) {
+    hide_warp_picture(ui, doc);
     doc.camera = camera_for_center(doc.viewport_size, tile, doc.zoom);
     doc.center = tile;
     doc.last_build = None;
@@ -3692,6 +4296,7 @@ pub fn refresh_edit_state(
     _thumbs: Option<&ThumbService>,
     _force_palette: bool,
 ) {
+    hide_warp_picture(ui, doc);
     doc.invalidate_map_data();
     doc.last_build = None;
     sync_controls(ui, doc);
@@ -3714,6 +4319,7 @@ pub fn handle_resize(
     if doc.viewport_size == new_size {
         return;
     }
+    hide_warp_picture(ui, doc);
     // Keep the same world point at the viewport centre across a resize.
     let old_zoom = f64::from(doc.zoom.max(1));
     let world_x = doc.camera.0 + f64::from(doc.viewport_size.0) * 100.0 / (2.0 * old_zoom);
@@ -3752,6 +4358,7 @@ pub fn set_layer_visible(
     layer: LayerToggle,
     visible: bool,
 ) {
+    hide_warp_picture(ui, doc);
     match layer {
         LayerToggle::Entity(role) if role == "npc_spawn" => doc.show_npcs = visible,
         LayerToggle::Entity(role) if role == "item_spawn" => doc.show_items = visible,
@@ -3786,6 +4393,7 @@ pub fn set_editor_overlays(
     source: &AppBitmapSource,
     visible: bool,
 ) {
+    hide_warp_picture(ui, doc);
     doc.show_editor_overlays = visible;
     sync_controls(ui, doc);
     rebuild_scene(ui, doc, map, project, source);
@@ -3865,6 +4473,7 @@ fn zoom_to_at(
         sync_controls(ui, doc);
         return;
     }
+    hide_warp_picture(ui, doc);
     let anchor = anchor.unwrap_or((
         f64::from(doc.viewport_size.0.max(1)) / 2.0,
         f64::from(doc.viewport_size.1.max(1)) / 2.0,
@@ -3933,6 +4542,7 @@ fn scroll_by_screen(
     if dx == 0 && dy == 0 {
         return;
     }
+    hide_warp_picture(ui, doc);
     let camera = scroll_camera(doc.camera, doc.zoom, dx, dy);
     if camera != doc.camera {
         doc.camera = camera;
@@ -3954,6 +4564,18 @@ pub fn handle_mouse(
     let previous_shift = doc.edit.shift_held;
     doc.edit.shift_held = event.modifiers.shift;
     let shift_changed = previous_shift != doc.edit.shift_held;
+    let buttons_held = event.buttons.left || event.buttons.right || event.buttons.middle;
+    let suppressed = matches!(
+        event.kind,
+        MouseKind::Down(_)
+            | MouseKind::Wheel(_)
+            | MouseKind::HorizontalWheel(_)
+            | MouseKind::WheelPixels { .. }
+            | MouseKind::Zoom { .. }
+    ) || (matches!(event.kind, MouseKind::Move) && buttons_held);
+    if suppressed {
+        hide_warp_picture(ui, doc);
+    }
     match event.kind {
         MouseKind::Down(MouseButton::Left) if event.clicks >= 2 => {
             let hit = doc.marker_hit_at(map, project, source, point);
@@ -4069,6 +4691,14 @@ pub fn handle_mouse(
         }
         _ => {}
     }
+    if !suppressed
+        && matches!(
+            event.kind,
+            MouseKind::Move | MouseKind::Enter | MouseKind::Up(_) | MouseKind::Leave
+        )
+    {
+        schedule_warp_picture(ui, doc, map, project);
+    }
     None
 }
 
@@ -4142,6 +4772,7 @@ pub fn handle_key(
         BevelKey::Char('-') => zoom_out(ui, doc, map, project, source),
         BevelKey::Char(ch) => {
             if let Some(tool) = tools::Tool::from_shortcut(ch) {
+                hide_warp_picture(ui, doc);
                 doc.edit.tool = tool;
                 doc.last_build = None;
                 sync_controls(ui, doc);
@@ -4217,6 +4848,7 @@ pub fn center_on(
     source: &AppBitmapSource,
     tile: Option<(i32, i32)>,
 ) {
+    hide_warp_picture(ui, doc);
     if let Some(tile) = tile {
         doc.camera = camera_for_center(doc.viewport_size, tile, doc.zoom);
         doc.center = tile;
