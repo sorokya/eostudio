@@ -1,0 +1,145 @@
+//! Runs the standard-library Python XML consumer against the XML export.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+
+use eostudio_core::gui::{DrawItem, DrawKind, GuiData, GuiState, builtin, evaluate};
+use eostudio_formats::gui_export::{
+    GuiExportFormat, GuiExportOptions, SpriteImages, render_gui_export,
+};
+
+const CONSUMER: &str = include_str!("xml_consumer.py");
+
+fn temp_dir(label: &str) -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!(
+        "eostudio-gui-xml-{label}-{}-{nanos}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::create_dir_all(&dir).expect("create temp dir");
+    dir
+}
+
+fn item_rect(item: &DrawItem) -> [i32; 4] {
+    match &item.kind {
+        DrawKind::Sprite(sprite) => [sprite.x, sprite.y, sprite.width, sprite.height],
+        DrawKind::Fill(fill) => fill.rect,
+        DrawKind::Text(text) => [text.x, text.y, text.width, text.height],
+        DrawKind::Graphic(graphic) => graphic.rect,
+        DrawKind::Figure(figure) => figure.rect,
+        DrawKind::Special(special) => special.rect,
+    }
+}
+
+fn python_available() -> bool {
+    Command::new("python3")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success())
+}
+
+fn main_preview_rects(data: &GuiData, key: &str) -> Vec<[i32; 4]> {
+    let screen = data.screens.get(key).expect("screen");
+    let preview = screen
+        .previews
+        .iter()
+        .find(|preview| preview.main)
+        .or_else(|| screen.previews.first())
+        .expect("main preview");
+    let state = GuiState::for_preview(data, key, preview);
+    evaluate(data, &state).iter().map(item_rect).collect()
+}
+
+#[test]
+fn python_xml_consumer_matches_core_for_all_screens_and_main_preview_rects() {
+    if !python_available() {
+        println!("skipping XML consumer test: python3 is not installed");
+        return;
+    }
+    let data = builtin();
+    let options_xml = GuiExportOptions {
+        format: GuiExportFormat::Xml,
+        include_previews: true,
+        ..GuiExportOptions::default()
+    };
+    let xml = render_gui_export(data, &BTreeMap::new(), &SpriteImages::new(), &options_xml)
+        .expect("XML export");
+    let options_json = GuiExportOptions {
+        format: GuiExportFormat::Json,
+        include_previews: true,
+        ..GuiExportOptions::default()
+    };
+    let json = render_gui_export(data, &BTreeMap::new(), &SpriteImages::new(), &options_json)
+        .expect("JSON export");
+    let dir = temp_dir("consumer");
+    for (path, bytes) in &xml.files {
+        let target = dir.join(path);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).expect("create folder");
+        }
+        fs::write(&target, bytes).expect("write XML file");
+    }
+    let script = dir.join("xml_consumer.py");
+    fs::write(&script, CONSUMER).expect("write consumer script");
+
+    let parsed = Command::new("python3")
+        .arg("-B")
+        .arg(&script)
+        .arg("parse")
+        .arg(&dir)
+        .output()
+        .expect("run XML consumer");
+    assert!(
+        parsed.status.success(),
+        "XML consumer failed: {}",
+        String::from_utf8_lossy(&parsed.stderr)
+    );
+    let model_from_xml: serde_json::Value =
+        serde_json::from_slice(&parsed.stdout).expect("consumer JSON");
+    let expected_model: serde_json::Value = serde_json::to_value(&json.model).expect("model JSON");
+    assert_eq!(
+        model_from_xml, expected_model,
+        "the stdlib XML consumer must read every screen the same as the core export"
+    );
+
+    let drawn = Command::new("python3")
+        .arg("-B")
+        .arg(&script)
+        .arg("main-draw")
+        .arg(&dir)
+        .arg("main-menu")
+        .output()
+        .expect("run main preview consumer");
+    assert!(
+        drawn.status.success(),
+        "main preview consumer failed: {}",
+        String::from_utf8_lossy(&drawn.stderr)
+    );
+    let rects: serde_json::Value = serde_json::from_slice(&drawn.stdout).expect("draw JSON");
+    assert_eq!(
+        rects["screen"], "main-menu",
+        "the consumer resolves the requested screen"
+    );
+    assert_eq!(rects["preview"], "normal");
+    assert!(
+        rects["open"]
+            .as_array()
+            .is_some_and(|open| open.iter().any(|key| key == "main-menu")),
+        "main preview open list includes the screen"
+    );
+    let actual: Vec<[i32; 4]> = serde_json::from_value(rects["rects"].clone()).expect("draw rects");
+    let expected = main_preview_rects(data, "main-menu");
+    assert_eq!(
+        actual, expected,
+        "the XML consumer draw rectangles must match the core main preview order"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
