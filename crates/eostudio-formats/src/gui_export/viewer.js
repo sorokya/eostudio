@@ -2740,7 +2740,8 @@
     const infoLine = document.getElementById("info-line");
     const canvas = document.getElementById("screen-canvas");
     const ctx = canvas.getContext("2d");
-    const mainArea = canvas.parentElement;
+    const stage = canvas.parentElement;
+    const mainArea = canvas.closest("main") || stage;
     const imageCache = new Map();
     const game = createGame(data);
     game.measureText = (text, face, size, bold) => {
@@ -3432,9 +3433,10 @@
 
     function updateScale() {
       const styles = getComputedStyle(mainArea);
+      const stageStyles = getComputedStyle(stage);
       const padX = parseFloat(styles.paddingLeft || "0") + parseFloat(styles.paddingRight || "0");
       const padY = parseFloat(styles.paddingTop || "0") + parseFloat(styles.paddingBottom || "0");
-      const gap = parseFloat(styles.rowGap || styles.gap || "8") || 8;
+      const gap = parseFloat(stageStyles.rowGap || stageStyles.gap || "4") || 4;
       const infoHeight = infoLine.offsetHeight || 20;
       const availW = Math.max(1, mainArea.clientWidth - padX - 4);
       const availH = Math.max(1, mainArea.clientHeight - padY - infoHeight - gap - 4);
