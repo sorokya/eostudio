@@ -778,6 +778,7 @@ dependencies = [
  "eostudio-egf",
  "eostudio-formats",
  "eostudio-testdata",
+ "serde_json",
 ]
 
 [[package]]

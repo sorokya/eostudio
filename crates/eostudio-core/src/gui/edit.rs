@@ -47,6 +47,7 @@ pub enum ElementField {
     Text(Option<String>),
     Style(Option<String>),
     Underline(Option<bool>),
+    Bold(Option<bool>),
     Size(Option<i32>),
     Align(Option<Align>),
     Wrap(Option<i32>),
@@ -145,6 +146,9 @@ impl Element {
             }
             ElementField::Underline(value) => {
                 ElementField::Underline(std::mem::replace(&mut self.underline, value))
+            }
+            ElementField::Bold(value) => {
+                ElementField::Bold(std::mem::replace(&mut self.bold, value))
             }
             ElementField::Size(value) => {
                 ElementField::Size(std::mem::replace(&mut self.size, value))
@@ -314,6 +318,7 @@ pub enum RenameKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant)]
 pub enum FileSnapshot {
     Theme(GuiTheme),
     Sprites(BTreeMap<String, SpriteDef>),

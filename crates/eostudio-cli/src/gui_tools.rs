@@ -22,7 +22,7 @@ use eostudio_render::types::{BitmapRef, BitmapSource, Rgba8};
 use serde_json::Value;
 
 const SANS_FONT: &[u8] = include_bytes!("../../../../bevel/assets/fonts/wine-ms-sans-serif.bvf");
-const ARIAL_FONT: &[u8] = include_bytes!("../../../../bevel/assets/fonts/bevel-ui-sans.bvf");
+const ARIAL_FONT: &[u8] = include_bytes!("../../../../bevel/assets/fonts/bevel-arial-metric.bvf");
 
 fn parse_bool(value: Option<&Value>) -> bool {
     value.and_then(Value::as_bool).unwrap_or(false)
@@ -630,11 +630,11 @@ fn left_position(text: &DrawText, fonts: &GuiFonts) -> i32 {
     match text.align {
         Align::Left | Align::TopLeft => text.x,
         Align::Center => {
-            let (width, _) = fonts.measure(&text.text, &text.face, text.size);
+            let (width, _) = fonts.measure_weight(&text.text, &text.face, text.size, text.bold);
             text.x - width / 2
         }
         Align::Right => {
-            let (width, _) = fonts.measure(&text.text, &text.face, text.size);
+            let (width, _) = fonts.measure_weight(&text.text, &text.face, text.size, text.bold);
             text.x - width
         }
     }
@@ -736,7 +736,7 @@ fn model_ops(screen: &str, items: &[DrawItem], fonts: &GuiFonts) -> ModelEvaluat
             }
             DrawKind::Text(text) => {
                 let left = left_position(text, fonts);
-                let (width, _) = fonts.measure(&text.text, &text.face, text.size);
+                let (width, _) = fonts.measure_weight(&text.text, &text.face, text.size, text.bold);
                 bounds.include(left, text.y, width.max(1), text.height.max(1));
                 if baked || text.text.is_empty() {
                     continue;

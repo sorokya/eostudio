@@ -156,6 +156,7 @@ pub struct DrawText {
     pub color: [u8; 3],
     pub alpha: u8,
     pub underline: bool,
+    pub bold: bool,
     /// X anchor (left, center or right according to `align`).
     pub x: i32,
     pub y: i32,
@@ -490,10 +491,10 @@ fn resolve_element(element: &Element, ctx: &Context<'_>) -> Option<Element> {
         let value = ctx.lookup_text(key);
         resolved.style = if value.is_empty() { None } else { Some(value) };
     }
-    if let Some(key) = &resolved.alpha_value {
-        if let Some(value) = ctx.lookup_number(key) {
-            resolved.alpha = Some(value.clamp(0, 255) as u8);
-        }
+    if let Some(key) = &resolved.alpha_value
+        && let Some(value) = ctx.lookup_number(key)
+    {
+        resolved.alpha = Some(value.clamp(0, 255) as u8);
     }
     if let Some(width) = &resolved.width
         && let Some(value) = numeric_ref_value(width, ctx)
@@ -519,7 +520,7 @@ fn shift_offset(element: &Element, ctx: &Context<'_>) -> (i32, i32) {
     (x as i32, y as i32)
 }
 
-fn style_for_label(data: &GuiData, element: &Element) -> (String, i32, [u8; 3], bool) {
+fn style_for_label(data: &GuiData, element: &Element) -> (String, i32, [u8; 3], bool, bool) {
     let style = element
         .style
         .as_ref()
@@ -541,7 +542,11 @@ fn style_for_label(data: &GuiData, element: &Element) -> (String, i32, [u8; 3], 
         .underline
         .or_else(|| style.map(|style| style.underline))
         .unwrap_or(false);
-    (face, size, color, underline)
+    let bold = element
+        .bold
+        .or_else(|| style.map(|style| style.bold))
+        .unwrap_or(false);
+    (face, size, color, underline, bold)
 }
 
 fn choose_sprite(
@@ -636,7 +641,7 @@ fn draw_text_lines(
     text_template: &str,
     list_entry: Option<usize>,
 ) {
-    let (face, size, color, underline) = style_for_label(ctx.data, resolved);
+    let (face, size, color, underline, bold) = style_for_label(ctx.data, resolved);
     let mut text = ctx.render(text_template);
     // A list line starting with `*` is a link; the client hides the marker.
     if ctx
@@ -683,6 +688,7 @@ fn draw_text_lines(
                 color,
                 alpha: resolved.alpha.unwrap_or(255),
                 underline,
+                bold,
                 x,
                 y: y + index as i32 * line_height,
                 width: resolved.rect[2],
@@ -871,7 +877,7 @@ fn draw_edit(
             }),
         });
     }
-    let (face, size, color, underline) = style_for_label(ctx.data, resolved);
+    let (face, size, color, underline, bold) = style_for_label(ctx.data, resolved);
     output.push(DrawItem {
         element: element.id.clone(),
         list_entry,
@@ -883,6 +889,7 @@ fn draw_edit(
             color,
             alpha: resolved.alpha.unwrap_or(255),
             underline,
+            bold,
             x: x + 5,
             y: y + 3,
             width: width - 8,
@@ -908,6 +915,7 @@ fn draw_edit(
                 color,
                 alpha: resolved.alpha.unwrap_or(255),
                 underline,
+                bold,
                 x: x + width - 27,
                 y: y + 2,
                 width: 0,
@@ -986,6 +994,7 @@ fn draw_credits_special(
                 color: resolve_color(ctx.data, &style.color),
                 alpha: resolved.alpha.unwrap_or(255),
                 underline: style.underline,
+                bold: style.bold,
                 x: base_x + indent,
                 y,
                 width: 0,
@@ -1402,7 +1411,7 @@ fn draw_normal_element(
                         width: resolved.rect[2],
                         height: resolved.rect[3],
                         transparent: sprite.transparent,
-                        alpha: alpha,
+                        alpha,
                         sprite_key: background.clone(),
                         state: None,
                         frame: 0,
@@ -1651,11 +1660,7 @@ fn visible_entries(list: &Element, ctx: &Context<'_>) -> VisibleEntries {
             if index >= count {
                 break;
             }
-            let col = if visible_rows > 0 {
-                slot / visible_rows
-            } else {
-                slot % cols
-            };
+            let col = slot.checked_div(visible_rows).unwrap_or(slot % cols);
             if col >= column_y.len() {
                 column_y.resize(col + 1, 0);
             }

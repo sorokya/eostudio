@@ -14,6 +14,7 @@ face = "MS Sans Serif"
 size = 8
 color = "dialog"
 underline = true
+bold = true
 "##;
     let theme = parse_theme("gui/theme.toml", source).expect("theme parses");
     let text = write_theme(&theme);
@@ -372,6 +373,40 @@ fn preview_state_sets_hover_and_open_screens() {
 }
 
 #[test]
+fn label_bold_round_trips() {
+    let source = r##"
+key = "demo"
+name = "Demo"
+kind = "panel"
+rect = [0, 0, 100, 100]
+layer = 10
+
+[[element]]
+id = "heading"
+name = "Heading"
+kind = "label"
+rect = [2, 2, 80, 12]
+text = "{item.text}"
+style = "panel-list"
+[[element.case]]
+when = [{ value = "item.title", is = true }]
+bold = true
+"##;
+    let screen = parse_screen("gui/screens/demo.toml", source).expect("screen parses");
+    let label = screen
+        .elements
+        .iter()
+        .find(|element| element.id == "heading")
+        .expect("heading element");
+    assert_eq!(label.cases[0].fields.bold, Some(true));
+    let text = write_screen(&screen);
+    assert_eq!(
+        parse_screen("gui/screens/demo.toml", &text).unwrap(),
+        screen
+    );
+}
+
+#[test]
 fn checks_find_missing_refs_geometry_and_overlaps() {
     let mut data = GuiData::default();
     data.theme.styles.insert(
@@ -382,6 +417,7 @@ fn checks_find_missing_refs_geometry_and_overlaps() {
             size: 8,
             color: "#000000".to_owned(),
             underline: false,
+            bold: false,
         },
     );
     data.texts.insert(
