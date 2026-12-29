@@ -29,7 +29,9 @@ Principles
 | `gui/messages.toml` | every status bar message: what triggers it, its category and its game string |
 | `gui/texts.toml` | which string table and line each `{text:...}` name stands for |
 
-The client's own data is built into EO Studio (`crates/eostudio-core/presets/gui/`, same files). A project without a
+The client's own data is built into EO Studio (`crates/eostudio-core/presets/gui/`, same files). They
+describe the 0.3.29K client. The 0.0.28 client has other sizes in 11 interface graphics, lacks 8 of them and some screens: `presets/gui-0.0.28/` holds the files that differ (same path =
+replaces, `removed.toml` lists what does not exist), and a project gets the set of its preset. A project without a
 file uses the built-in one; the first change writes that file in full; Reset to Client Default removes it.
 
 ## theme.toml
