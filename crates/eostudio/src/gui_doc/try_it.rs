@@ -151,6 +151,7 @@ struct Selection {
     look: OutfitSettings,
     gold: i64,
     inventory: Vec<Option<Key>>,
+    inventory_places: BTreeMap<usize, (usize, usize)>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -177,6 +178,24 @@ struct ScaledCanvas {
     scaled: Image,
     width: i32,
     height: i32,
+}
+
+#[derive(Debug, Clone)]
+struct InventoryDrag {
+    slot: usize,
+    name: String,
+    source: (i32, i32),
+    span: (i32, i32),
+}
+
+#[derive(Debug, Clone)]
+struct PlacedRow {
+    slot: usize,
+    name: String,
+    column: i32,
+    row: i32,
+    columns: i32,
+    rows: i32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -226,6 +245,8 @@ pub struct TryItState {
     shop_lists: ShopLists,
     map_cache: Option<MapCache>,
     scaled_canvas: Option<ScaledCanvas>,
+    inventory_omitted: Vec<String>,
+    inventory_drag: Option<InventoryDrag>,
     side_collapsed: bool,
     side_pref: Option<bool>,
     log_height: i32,
@@ -317,6 +338,15 @@ fn push_log(state: &mut TryItState, line: String) {
     if state.log.len() > LOG_LIMIT {
         state.log.truncate(LOG_LIMIT);
     }
+}
+
+pub(crate) fn log_new_omitted(state: &mut TryItState, omitted: Vec<String>) {
+    for name in omitted.iter().rev() {
+        if !state.inventory_omitted.contains(name) {
+            push_log(state, format!("Inventory Full: {name} was left out"));
+        }
+    }
+    state.inventory_omitted = omitted;
 }
 
 fn sorted_keys(project: &Project, table: &str) -> Vec<Key> {
@@ -472,6 +502,7 @@ fn default_selection(project: &Project) -> Selection {
             .chain(std::iter::repeat_n(None, 12))
             .take(12)
             .collect(),
+        inventory_places: BTreeMap::new(),
     }
 }
 
@@ -585,7 +616,7 @@ struct ItemInfo {
     type_value: i64,
     gender: bool,
     weight: i64,
-    size: i64,
+    size: u8,
 }
 
 fn item_info(project: &Project, key: &Key) -> Option<ItemInfo> {
@@ -598,7 +629,7 @@ fn item_info(project: &Project, key: &Key) -> Option<ItemInfo> {
     let type_value = enum_as_int(project, "items", "ItemType", record.get("type"));
     let gender = record_int(record, "spec2") != 0;
     let weight = record_int(record, "weight");
-    let size = record_int(record, "size");
+    let size = crate::editor::preview::item_size_value(project, record);
     Some(ItemInfo {
         name,
         graphic,
@@ -684,21 +715,77 @@ fn shop_lists(project: &Project, shop_key: Option<&Key>) -> ShopLists {
     ShopLists { buy, sell, craft }
 }
 
-fn inventory_rows(project: &Project, keys: &[Option<Key>]) -> Vec<GuiValue> {
-    // The client inventory is 17 columns by 4 rows. A size <= 3 item spans one
-    // column and size + 1 rows; larger items span two columns and size - 3 rows
-    // (`docs/rendering/effects.md` §2.1).
-    let (cols, rows) = (17usize, 4usize);
-    let mut occupied = vec![vec![false; cols]; rows];
-    let mut out = Vec::new();
-    for key in keys.iter().flatten() {
+#[derive(Debug, Clone, Default)]
+pub(crate) struct InventoryLayout {
+    pub(crate) rows: Vec<GuiValue>,
+    pub(crate) omitted: Vec<String>,
+    pub(crate) weight: i64,
+}
+
+fn inventory_grid_size(data: &GuiData) -> (usize, usize) {
+    data.screens
+        .get("panel-inventory")
+        .and_then(|screen| screen.elements.iter().find(|element| element.id == "grid"))
+        .map(|grid| {
+            (
+                grid.columns.unwrap_or(17).max(1) as usize,
+                grid.rows.unwrap_or(4).max(1) as usize,
+            )
+        })
+        .unwrap_or((17, 4))
+}
+
+pub(crate) fn inventory_rows(
+    project: &Project,
+    keys: &[Option<Key>],
+    columns: usize,
+    rows: usize,
+    places: &BTreeMap<usize, (usize, usize)>,
+) -> InventoryLayout {
+    let mut occupied = vec![vec![false; columns]; rows];
+    let mut pending = Vec::new();
+    for (slot, key) in keys.iter().enumerate() {
+        let Some(key) = key else {
+            continue;
+        };
         let Some(info) = item_info(project, key) else {
             continue;
         };
-        let size = info.size.clamp(0, 7) as usize;
-        let span_cols = if size <= 3 { 1 } else { 2 };
-        let span_rows = if size <= 3 { size + 1 } else { size - 3 };
-        let Some((column, row)) = place_item(&occupied, cols, rows, span_cols, span_rows) else {
+        let (span_cols, span_rows) = eostudio_core::gfx_ids::item_grid_span(info.size);
+        pending.push((slot, info, span_cols as usize, span_rows as usize));
+    }
+    let mut placed: Vec<(usize, BTreeMap<String, GuiValue>)> = Vec::new();
+    let mut placed_flags = vec![false; pending.len()];
+    // Restore the positions the user already arranged first, then fill free places in order.
+    for (index, (slot, info, span_cols, span_rows)) in pending.iter().enumerate() {
+        let Some(&(column, row)) = places.get(slot) else {
+            continue;
+        };
+        if column + span_cols > columns
+            || row + span_rows > rows
+            || (row..row + span_rows).any(|r| (column..column + span_cols).any(|c| occupied[r][c]))
+        {
+            continue;
+        }
+        for row_slice in &mut occupied[row..row + span_rows] {
+            for cell in &mut row_slice[column..column + span_cols] {
+                *cell = true;
+            }
+        }
+        placed.push((
+            *slot,
+            inventory_row_map(info, *slot, column, row, *span_cols, *span_rows),
+        ));
+        placed_flags[index] = true;
+    }
+    let mut omitted = Vec::new();
+    for (index, (slot, info, span_cols, span_rows)) in pending.iter().enumerate() {
+        if placed_flags[index] {
+            continue;
+        }
+        let Some((column, row)) = place_item(&occupied, columns, rows, *span_cols, *span_rows)
+        else {
+            omitted.push(info.name.clone());
             continue;
         };
         for row_slice in &mut occupied[row..row + span_rows] {
@@ -706,29 +793,62 @@ fn inventory_rows(project: &Project, keys: &[Option<Key>]) -> Vec<GuiValue> {
                 *cell = true;
             }
         }
-        let mut map = BTreeMap::new();
-        map.insert("item.name".to_owned(), GuiValue::Text(info.name.clone()));
-        map.insert(
-            "item.icon".to_owned(),
-            GuiValue::Number(info.graphic.max(1)),
-        );
-        map.insert("item.amount".to_owned(), GuiValue::Number(1));
-        map.insert("item.size".to_owned(), GuiValue::Number(info.size));
-        map.insert("item.weight".to_owned(), GuiValue::Number(info.weight));
-        map.insert("item.column".to_owned(), GuiValue::Number(column as i64));
-        map.insert("item.row".to_owned(), GuiValue::Number(row as i64));
-        map.insert(
-            "item.columns".to_owned(),
-            GuiValue::Number(span_cols as i64),
-        );
-        map.insert("item.rows".to_owned(), GuiValue::Number(span_rows as i64));
-        map.insert("item.visible".to_owned(), GuiValue::Flag(true));
-        map.insert("item.type".to_owned(), GuiValue::Number(info.type_value));
-        map.insert("item.gender".to_owned(), GuiValue::Flag(info.gender));
-        map.insert("item.blocked".to_owned(), GuiValue::Flag(false));
-        out.push(GuiValue::Map(map));
+        placed.push((
+            *slot,
+            inventory_row_map(info, *slot, column, row, *span_cols, *span_rows),
+        ));
     }
-    out
+    placed.sort_by_key(|(slot, _)| *slot);
+    let weight = placed
+        .iter()
+        .filter_map(|(_, map)| map.get("item.weight").and_then(GuiValue::as_number))
+        .sum();
+    InventoryLayout {
+        rows: placed
+            .into_iter()
+            .map(|(_, map)| GuiValue::Map(map))
+            .collect(),
+        omitted,
+        weight,
+    }
+}
+
+fn inventory_row_map(
+    info: &ItemInfo,
+    slot: usize,
+    column: usize,
+    row: usize,
+    span_cols: usize,
+    span_rows: usize,
+) -> BTreeMap<String, GuiValue> {
+    let mut map = BTreeMap::new();
+    map.insert("item.name".to_owned(), GuiValue::Text(info.name.clone()));
+    map.insert(
+        "item.icon".to_owned(),
+        GuiValue::Number(info.graphic.max(1)),
+    );
+    map.insert("item.amount".to_owned(), GuiValue::Number(1));
+    map.insert(
+        "item.size".to_owned(),
+        GuiValue::Number(i64::from(info.size)),
+    );
+    map.insert("item.weight".to_owned(), GuiValue::Number(info.weight));
+    map.insert("item.column".to_owned(), GuiValue::Number(column as i64));
+    map.insert("item.row".to_owned(), GuiValue::Number(row as i64));
+    map.insert(
+        "item.columns".to_owned(),
+        GuiValue::Number(span_cols as i64),
+    );
+    map.insert("item.rows".to_owned(), GuiValue::Number(span_rows as i64));
+    map.insert("item.visible".to_owned(), GuiValue::Flag(true));
+    map.insert("item.type".to_owned(), GuiValue::Number(info.type_value));
+    map.insert("item.gender".to_owned(), GuiValue::Flag(info.gender));
+    map.insert("item.blocked".to_owned(), GuiValue::Flag(false));
+    map.insert(
+        "item.inventory_slot".to_owned(),
+        GuiValue::Number(slot as i64),
+    );
+    map
 }
 
 fn place_item(
@@ -801,14 +921,6 @@ fn set_value(contents: &mut Contents, key: &str, value: GuiValue) {
     contents.set(key, value);
 }
 
-fn inventory_weight(project: &Project, keys: &[Option<Key>]) -> i64 {
-    keys.iter()
-        .flatten()
-        .filter_map(|key| item_info(project, key))
-        .map(|info| info.weight.max(0))
-        .sum()
-}
-
 fn class_max_weight(project: &Project, class_key: Option<&Key>) -> Option<i64> {
     let key = class_key?;
     let character = eostudio_core::combat::Character::from_project(
@@ -823,12 +935,190 @@ fn class_max_weight(project: &Project, class_key: Option<&Key>) -> Option<i64> {
     Some(i64::from(character.max_weight))
 }
 
+fn start_inventory_drag(run: &mut GuiRun, entry: usize) -> Option<InventoryDrag> {
+    let row = match run.value("inventory.items") {
+        Some(GuiValue::List(rows)) => match rows.get(entry) {
+            Some(GuiValue::Map(map)) => map.clone(),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let number = |key: &str| row.get(key).and_then(GuiValue::as_number).unwrap_or(0);
+    let text = |key: &str| match row.get(key) {
+        Some(GuiValue::Text(text)) => text.clone(),
+        _ => String::new(),
+    };
+    let slot = usize::try_from(number("item.inventory_slot")).ok()?;
+    let size = u8::try_from(number("item.size").clamp(0, 7)).ok()?;
+    let (cols, rows) = eostudio_core::gfx_ids::item_grid_span(size);
+    let icon = number("item.icon").max(1);
+    let extra_cols = i64::from(cols.saturating_sub(1));
+    let half_width = if extra_cols > 0 { 24 } else { 12 };
+    let half_height = if size <= 3 {
+        12 * i64::from(size) + 12
+    } else {
+        12 * i64::from(size) - 36
+    };
+    run.set_value("inventory.tooltip_visible", GuiValue::Flag(false));
+    run.set_value("inventory.dragging", GuiValue::Flag(true));
+    run.set_value("inventory.drag_icon", GuiValue::Number(icon));
+    run.set_value("drag.item_offset_x", GuiValue::Number(-half_width));
+    run.set_value("drag.item_offset_y", GuiValue::Number(-half_height));
+    Some(InventoryDrag {
+        slot,
+        name: text("item.name"),
+        source: (number("item.column") as i32, number("item.row") as i32),
+        span: (i32::from(cols), i32::from(rows)),
+    })
+}
+
+fn placed_rows(run: &GuiRun) -> Vec<PlacedRow> {
+    let Some(GuiValue::List(rows)) = run.value("inventory.items") else {
+        return Vec::new();
+    };
+    rows.iter()
+        .filter_map(|row| {
+            let GuiValue::Map(map) = row else {
+                return None;
+            };
+            let number = |key: &str| map.get(key).and_then(GuiValue::as_number).unwrap_or(0);
+            let slot = usize::try_from(number("item.inventory_slot")).ok()?;
+            let name = match map.get("item.name") {
+                Some(GuiValue::Text(text)) => text.clone(),
+                _ => String::new(),
+            };
+            Some(PlacedRow {
+                slot,
+                name,
+                column: number("item.column") as i32,
+                row: number("item.row") as i32,
+                columns: number("item.columns").max(1) as i32,
+                rows: number("item.rows").max(1) as i32,
+            })
+        })
+        .collect()
+}
+
+fn rectangles_overlap(left: (i32, i32, i32, i32), right: (i32, i32, i32, i32)) -> bool {
+    let (lx, ly, lw, lh) = left;
+    let (rx, ry, rw, rh) = right;
+    lx < rx + rw && lx + lw > rx && ly < ry + rh && ly + lh > ry
+}
+
+fn finish_inventory_drag(
+    doc: &mut TryItDoc,
+    data: &GuiData,
+    x: i32,
+    y: i32,
+) -> (bool, Option<String>) {
+    let Some(drag) = doc.state.inventory_drag.take() else {
+        return (false, None);
+    };
+    doc.state
+        .run
+        .set_value("inventory.dragging", GuiValue::Flag(false));
+    doc.state
+        .run
+        .set_value("inventory.highlights", GuiValue::List(Vec::new()));
+    doc.state
+        .run
+        .set_value("inventory.tooltip_visible", GuiValue::Flag(false));
+    let put_back = |drag: &InventoryDrag| Some(format!("Put Item Back: {}", drag.name));
+    let Some(screen) = data.screens.get("panel-inventory") else {
+        return (false, put_back(&drag));
+    };
+    let Some(grid) = screen.elements.iter().find(|element| element.id == "grid") else {
+        return (false, put_back(&drag));
+    };
+    let Some(place) = doc.state.run.screen_place("panel-inventory") else {
+        return (false, put_back(&drag));
+    };
+    let hit = grid.hit.unwrap_or(grid.rect);
+    let (hit_x, hit_y) = (place[0] + hit[0], place[1] + hit[1]);
+    if x < hit_x || y < hit_y || x >= hit_x + hit[2] || y >= hit_y + hit[3] {
+        return (false, put_back(&drag));
+    }
+    let cell = grid.cell.unwrap_or([26, 26]);
+    if cell[0] <= 0 || cell[1] <= 0 {
+        return (false, put_back(&drag));
+    }
+    let columns = grid.columns.unwrap_or(17).max(1);
+    let rows = grid.rows.unwrap_or(4).max(1);
+    let grid_x = place[0] + grid.rect[0];
+    let grid_y = place[1] + grid.rect[1];
+    let extra_cols = drag.span.0 - 1;
+    let extra_rows = drag.span.1 - 1;
+    let x_offset = 12 * i64::from(extra_cols > 0);
+    let y_offset = 12 * i64::from(extra_rows);
+    let mut column = ((i64::from(x) - i64::from(grid_x) - x_offset) / i64::from(cell[0])) as i32;
+    let mut row = ((i64::from(y) - i64::from(grid_y) - y_offset) / i64::from(cell[1])) as i32;
+    column = column.clamp(0, (columns - 1 - extra_cols).max(0));
+    row = row.clamp(0, (rows - 1 - extra_rows).max(0));
+    if (column, row) == drag.source {
+        return (false, Some(format!("Picked Up Item: {}", drag.name)));
+    }
+    let placed = placed_rows(&doc.state.run);
+    let overlaps: Vec<&PlacedRow> = placed
+        .iter()
+        .filter(|item| {
+            item.slot != drag.slot
+                && rectangles_overlap(
+                    (column, row, drag.span.0, drag.span.1),
+                    (item.column, item.row, item.columns, item.rows),
+                )
+        })
+        .collect();
+    let mut places: BTreeMap<usize, (usize, usize)> = placed
+        .iter()
+        .map(|item| {
+            (
+                item.slot,
+                (item.column.max(0) as usize, item.row.max(0) as usize),
+            )
+        })
+        .collect();
+    match overlaps.as_slice() {
+        [] => {
+            places.insert(drag.slot, (column as usize, row as usize));
+            doc.state.selection.inventory_places = places;
+            (true, Some(format!("Moved Item: {}", drag.name)))
+        }
+        [other] => {
+            let source_column = drag.source.0;
+            let source_row = drag.source.1;
+            let third_overlap = placed.iter().any(|item| {
+                item.slot != drag.slot
+                    && item.slot != other.slot
+                    && rectangles_overlap(
+                        (source_column, source_row, other.columns, other.rows),
+                        (item.column, item.row, item.columns, item.rows),
+                    )
+            });
+            if source_column + other.columns <= columns
+                && source_row + other.rows <= rows
+                && !third_overlap
+            {
+                places.insert(drag.slot, (column as usize, row as usize));
+                places.insert(other.slot, (source_column as usize, source_row as usize));
+                doc.state.selection.inventory_places = places;
+                (
+                    true,
+                    Some(format!("Swapped Item: {} and {}", drag.name, other.name)),
+                )
+            } else {
+                (false, Some(format!("Could Not Move Item: {}", drag.name)))
+            }
+        }
+        _ => (false, Some(format!("Could Not Move Item: {}", drag.name))),
+    }
+}
+
 fn build_contents(
     project: &Project,
     data: &GuiData,
     selection: &Selection,
     target: &str,
-) -> (Contents, ShopLists) {
+) -> (Contents, ShopLists, Vec<String>) {
     let mut state = GuiState::new(data);
     let texts = render::gui_texts(project, data);
     render::fill_samples(&mut state, data, project, false, false, &texts);
@@ -907,8 +1197,19 @@ fn build_contents(
     }
 
     // Inventory, gold and status.
-    let inventory = inventory_rows(project, &selection.inventory);
-    set_value(&mut contents, "inventory.items", GuiValue::List(inventory));
+    let (grid_columns, grid_rows) = inventory_grid_size(data);
+    let inventory = inventory_rows(
+        project,
+        &selection.inventory,
+        grid_columns,
+        grid_rows,
+        &selection.inventory_places,
+    );
+    set_value(
+        &mut contents,
+        "inventory.items",
+        GuiValue::List(inventory.rows),
+    );
     set_value(
         &mut contents,
         "inventory.highlights",
@@ -925,7 +1226,7 @@ fn build_contents(
         "status.gold",
         GuiValue::Number(selection.gold),
     );
-    let carried_weight = inventory_weight(project, &selection.inventory);
+    let carried_weight = inventory.weight;
     let sample_max = data
         .values
         .get("status.max_weight")
@@ -1049,7 +1350,7 @@ fn build_contents(
     // The map is drawn by the app; keep the map name out of raw values.
     let _ = data;
 
-    (contents, lists)
+    (contents, lists, inventory.omitted)
 }
 
 fn screens_behind(data: &GuiData, target: &str) -> Vec<String> {
@@ -1153,8 +1454,8 @@ fn make_run(
     selection: &Selection,
     target: &str,
     preserve: Option<&Preserve>,
-) -> (GuiRun, ShopLists) {
-    let (mut contents, lists) = build_contents(project, data, selection, target);
+) -> (GuiRun, ShopLists, Vec<String>) {
+    let (mut contents, lists, omitted) = build_contents(project, data, selection, target);
     if let Some(preserve) = preserve {
         if !preserve.open.is_empty() {
             contents.open = preserve.open.clone();
@@ -1171,7 +1472,7 @@ fn make_run(
     }
     let mut run = GuiRun::new(data, contents);
     sync_page_lists(&mut run, &lists);
-    (run, lists)
+    (run, lists, omitted)
 }
 
 fn sync_page_lists(run: &mut GuiRun, lists: &ShopLists) {
@@ -1575,7 +1876,7 @@ pub(crate) fn build_document(
     );
     let selection = default_selection(project);
     let data = game_data(project);
-    let (run, lists) = make_run(project, &data, &selection, screen, None);
+    let (run, lists, omitted) = make_run(project, &data, &selection, screen, None);
     let mut state = TryItState {
         run,
         selection,
@@ -1586,6 +1887,8 @@ pub(crate) fn build_document(
         shop_lists: lists,
         map_cache: None,
         scaled_canvas: None,
+        inventory_omitted: Vec::new(),
+        inventory_drag: None,
         side_collapsed: false,
         side_pref: None,
         log_height: BOTTOM_HEIGHT,
@@ -1608,6 +1911,7 @@ pub(crate) fn build_document(
     };
     let opened = format!("Opened {}", screen_name(&data, screen));
     push_log(&mut state, opened);
+    log_new_omitted(&mut state, omitted);
     TryItDoc {
         screen: screen.to_owned(),
         width: 600,
@@ -2608,7 +2912,7 @@ fn rebuild_doc(
     } else {
         None
     };
-    let (run, lists) = make_run(
+    let (run, lists, omitted) = make_run(
         project,
         &data,
         &doc.state.selection,
@@ -2617,6 +2921,7 @@ fn rebuild_doc(
     );
     doc.state.run = run;
     doc.state.shop_lists = lists;
+    log_new_omitted(&mut doc.state, omitted);
     doc.state.last_click = None;
     if !preserve {
         doc.state.map_cache = None;
@@ -2726,7 +3031,7 @@ pub(crate) fn refresh_all(app: &mut App, ui: &mut Ui<Msg>, project: &Project) {
             continue;
         }
         let preserved = preserve_from_run(&doc.state.run, &data);
-        let (run, lists) = make_run(
+        let (run, lists, omitted) = make_run(
             project,
             &data,
             &doc.state.selection,
@@ -2735,6 +3040,7 @@ pub(crate) fn refresh_all(app: &mut App, ui: &mut Ui<Msg>, project: &Project) {
         );
         doc.state.run = run;
         doc.state.shop_lists = lists;
+        log_new_omitted(&mut doc.state, omitted);
         doc.state.project_revision = revision;
         doc.state.gui_generation = generation;
         if doc
@@ -2958,6 +3264,7 @@ fn finish_pick(
             } else if let Some(index) = id.get().checked_sub(ID_INVENTORY_BASE) {
                 if let Some(slot) = doc.state.selection.inventory.get_mut(index as usize) {
                     *slot = key;
+                    doc.state.selection.inventory_places.clear();
                     changed = true;
                 }
             } else if let Some(key) = key {
@@ -3102,7 +3409,13 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: TryItMsg)
             let logical = doc.state.logical_point(event.position);
             let (lx, ly) = (logical.x, logical.y);
             if matches!(event.kind, MouseKind::Move) {
-                apply_hover_messages(&mut doc.state.run, lx, ly);
+                if doc.state.inventory_drag.is_some() {
+                    doc.state
+                        .run
+                        .set_value("inventory.tooltip_visible", GuiValue::Flag(false));
+                } else {
+                    apply_hover_messages(&mut doc.state.run, lx, ly);
+                }
                 let events = doc.state.run.pointer_move(lx, ly);
                 if events.is_empty() {
                     normalize_status_line(&mut doc.state.run);
@@ -3121,6 +3434,7 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: TryItMsg)
             match event.kind {
                 MouseKind::Move => {}
                 MouseKind::Down(button) => {
+                    let left_button = matches!(button, MouseButton::Left);
                     let button = match button {
                         MouseButton::Left => RunButton::Left,
                         MouseButton::Right => RunButton::Right,
@@ -3128,7 +3442,14 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: TryItMsg)
                             RunButton::Left
                         }
                     };
+                    let mut drag_entry = None;
                     if let Some((screen, hit)) = hit_at_point(&mut doc.state.run, lx, ly) {
+                        let is_inventory_grid = left_button
+                            && screen == "panel-inventory"
+                            && original_element_id(&screen, &hit.element) == "grid";
+                        if is_inventory_grid {
+                            drag_entry = hit.list_entry;
+                        }
                         let element = original_element_id(&screen, &hit.element);
                         doc.state.last_click = Some(LastClick {
                             screen,
@@ -3140,11 +3461,35 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: TryItMsg)
                     } else {
                         doc.state.last_click = None;
                     }
+                    if let Some(entry) = drag_entry
+                        && let Some(drag) = start_inventory_drag(&mut doc.state.run, entry)
+                    {
+                        doc.state.inventory_drag = Some(drag);
+                    }
                     events.extend(doc.state.run.pointer_down(lx, ly, button));
                 }
                 MouseKind::Up(_) => {
                     stop_timer = true;
+                    let dragging = doc.state.inventory_drag.is_some();
                     events.extend(doc.state.run.pointer_up(lx, ly));
+                    if dragging {
+                        events.retain(|event| {
+                            !matches!(
+                                event,
+                                RunEvent::Action { action, screen, .. }
+                                    if action == "inventory.grid-click"
+                                        && screen == "panel-inventory"
+                            )
+                        });
+                        let (moved, line) = finish_inventory_drag(doc, &data, lx, ly);
+                        if let Some(line) = line {
+                            push_log(&mut doc.state, line);
+                        }
+                        if moved {
+                            rebuild_doc(ui, doc, project.as_deref(), source.as_ref(), true);
+                            return;
+                        }
+                    }
                 }
                 MouseKind::Wheel(delta) if delta != 0 => {
                     let step = if delta > 0 { 1 } else { -1 };

@@ -1061,6 +1061,356 @@ fn weight_and_clock_come_from_inventory_items_and_class() {
 }
 
 #[test]
+fn inventory_places_items_by_size_omits_overflow_and_moves_drag() {
+    use eostudio_core::gui::GuiValue;
+    let Some((mut h, _temp, _hooks)) = open_project("gui-try-inv-size", 1280, 900) else {
+        return;
+    };
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let doc = open_try_it(&mut h, "panel-inventory");
+    let read_rows = |h: &Harness<App>| -> Vec<BTreeMap<String, GuiValue>> {
+        match try_it_doc(h, &doc).state.run.value("inventory.items") {
+            Some(GuiValue::List(rows)) => rows
+                .iter()
+                .filter_map(|row| match row {
+                    GuiValue::Map(map) => Some(map.clone()),
+                    _ => None,
+                })
+                .collect(),
+            other => panic!("inventory items: {other:?}"),
+        }
+    };
+    // Every ItemSize enum variant maps to its client cell footprint.
+    for (index, variant) in [
+        "Size1x1", "Size1x2", "Size1x3", "Size1x4", "Size2x1", "Size2x2", "Size2x3", "Size2x4",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let record = eostudio_core::record::Record::from_iter([(
+            "size".to_owned(),
+            eostudio_core::record::Value::Enum(variant.to_owned()),
+        )]);
+        let size = crate::editor::preview::item_size_value(&project, &record);
+        assert_eq!(
+            i64::from(size),
+            index as i64,
+            "{variant} parses as its enum value"
+        );
+        let span = eostudio_core::gfx_ids::item_grid_span(size);
+        let expected = if index > 3 {
+            (2, index - 3)
+        } else {
+            (1, index + 1)
+        };
+        assert_eq!(
+            (span.0 as usize, span.1 as usize),
+            expected,
+            "{variant} span"
+        );
+    }
+    let rows = read_rows(&h);
+    assert_eq!(rows.len(), 12, "the default twelve items are placed");
+    let gui_data = project.gui_data();
+    let grid = gui_data
+        .screens
+        .get("panel-inventory")
+        .and_then(|screen| screen.elements.iter().find(|e| e.id == "grid"))
+        .expect("inventory grid");
+    let (grid_columns, grid_rows) = (grid.columns.unwrap_or(17), grid.rows.unwrap_or(4));
+    assert_eq!(grid_columns, 14, "the 0.0.28 inventory grid has 14 columns");
+    assert_eq!(grid_rows, 4, "the 0.0.28 inventory grid has 4 rows");
+    let mut occupied = vec![vec![false; grid_columns as usize]; grid_rows as usize];
+    for row in &rows {
+        let number = |key: &str| row.get(key).and_then(GuiValue::as_number).unwrap_or(0);
+        let slot = number("item.inventory_slot") as usize;
+        let name = match row.get("item.name") {
+            Some(GuiValue::Text(text)) => text.clone(),
+            _ => String::new(),
+        };
+        let key = {
+            let mut keys: Vec<Key> = project
+                .tables
+                .get("items")
+                .expect("items")
+                .keys()
+                .cloned()
+                .collect();
+            keys.sort_by(|left, right| {
+                let lock = project.lock.table("items");
+                let lid = lock.as_ref().and_then(|lock| lock.id_of(left));
+                let rid = lock.as_ref().and_then(|lock| lock.id_of(right));
+                lid.cmp(&rid)
+                    .then_with(|| left.as_str().cmp(right.as_str()))
+            });
+            keys[slot].clone()
+        };
+        let record = project
+            .tables
+            .get("items")
+            .and_then(|items| items.get(&key))
+            .expect("item record");
+        let (span_cols, span_rows) = eostudio_core::gfx_ids::item_grid_span(
+            crate::editor::preview::item_size_value(&project, record),
+        );
+        assert_eq!(
+            (number("item.columns"), number("item.rows")),
+            (i64::from(span_cols), i64::from(span_rows)),
+            "{name} keeps its record size"
+        );
+        let column = number("item.column") as i32;
+        let row_index = number("item.row") as i32;
+        assert!(
+            column >= 0
+                && row_index >= 0
+                && column + i32::from(span_cols) <= grid_columns
+                && row_index + i32::from(span_rows) <= grid_rows,
+            "{name} is inside the grid"
+        );
+        for r in row_index..row_index + i32::from(span_rows) {
+            for c in column..column + i32::from(span_cols) {
+                assert!(
+                    !occupied[r as usize][c as usize],
+                    "{name} overlaps another item at {c},{r}"
+                );
+                occupied[r as usize][c as usize] = true;
+            }
+        }
+    }
+    assert_eq!(
+        rows.len(),
+        12,
+        "all twelve default items fit without overlaps"
+    );
+
+    // Dragging an item to a free place moves it there.
+    let row = rows
+        .iter()
+        .find(|row| {
+            row.get("item.columns").and_then(GuiValue::as_number) == Some(1)
+                && row.get("item.rows").and_then(GuiValue::as_number) == Some(1)
+        })
+        .or_else(|| rows.first())
+        .expect("a draggable row");
+    let number = |key: &str| row.get(key).and_then(GuiValue::as_number).unwrap_or(0);
+    let slot = number("item.inventory_slot") as usize;
+    let span_cols = number("item.columns") as i32;
+    let span_rows = number("item.rows") as i32;
+    let source_col = number("item.column") as i32;
+    let source_row = number("item.row") as i32;
+    let mut placed = vec![vec![false; grid_columns as usize]; grid_rows as usize];
+    for item in &rows {
+        if item
+            .get("item.inventory_slot")
+            .and_then(GuiValue::as_number)
+            == Some(slot as i64)
+        {
+            continue;
+        }
+        let n = |key: &str| item.get(key).and_then(GuiValue::as_number).unwrap_or(0) as i32;
+        for r in n("item.row")..n("item.row") + n("item.rows") {
+            for c in n("item.column")..n("item.column") + n("item.columns") {
+                placed[r as usize][c as usize] = true;
+            }
+        }
+    }
+    let mut target = None;
+    for r in 0..=grid_rows - span_rows {
+        for c in 0..=grid_columns - span_cols {
+            if (c, r) == (source_col, source_row) {
+                continue;
+            }
+            if (r..r + span_rows)
+                .all(|rr| (c..c + span_cols).all(|cc| !placed[rr as usize][cc as usize]))
+            {
+                target = Some((c, r));
+                break;
+            }
+        }
+        if target.is_some() {
+            break;
+        }
+    }
+    let (target_col, target_row) = target.expect("a free place for the dragged item");
+    let screen_rect = gui_data
+        .screens
+        .get("panel-inventory")
+        .expect("inventory screen")
+        .rect;
+    let grid_origin_x = screen_rect[0] + grid.rect[0];
+    let grid_origin_y = screen_rect[1] + grid.rect[1];
+    let extra_cols = span_cols - 1;
+    let extra_rows = span_rows - 1;
+    let from = point_for(
+        &h,
+        &doc,
+        grid_origin_x + source_col * 26 + 13,
+        grid_origin_y + source_row * 26 + 13,
+    );
+    let to = point_for(
+        &h,
+        &doc,
+        grid_origin_x + 12 * extra_cols + target_col * 26 + 13,
+        grid_origin_y + 12 * extra_rows + target_row * 26 + 13,
+    );
+    // Pump between pointer steps so queued layout messages are flushed first.
+    h.pointer_move(from);
+    settle(&mut h);
+    h.pointer_down();
+    settle(&mut h);
+    h.pointer_move(to);
+    settle(&mut h);
+    h.pointer_up();
+    settle(&mut h);
+    let rows_after = read_rows(&h);
+    let moved = rows_after
+        .iter()
+        .find(|item| {
+            item.get("item.inventory_slot")
+                .and_then(GuiValue::as_number)
+                == Some(slot as i64)
+        })
+        .expect("dragged item still placed");
+    assert_eq!(
+        moved.get("item.column").and_then(GuiValue::as_number),
+        Some(target_col as i64),
+        "dragging moves the item to the free cell column"
+    );
+    assert_eq!(
+        moved.get("item.row").and_then(GuiValue::as_number),
+        Some(target_row as i64),
+        "dragging moves the item to the free cell row"
+    );
+    assert!(
+        try_it_doc(&h, &doc)
+            .state
+            .log
+            .iter()
+            .any(|line| line.starts_with("Moved Item:")),
+        "moving logs a line"
+    );
+    // A simple click on an item logs a pickup line instead of the generic action.
+    let clicked = point_for(
+        &h,
+        &doc,
+        grid_origin_x + target_col * 26 + 13,
+        grid_origin_y + target_row * 26 + 13,
+    );
+    h.click(clicked);
+    settle(&mut h);
+    let moved_name = match moved.get("item.name") {
+        Some(GuiValue::Text(name)) => name.clone(),
+        _ => String::new(),
+    };
+    assert!(
+        try_it_doc(&h, &doc)
+            .state
+            .log
+            .iter()
+            .any(|line| line == &format!("Picked Up Item: {moved_name}")),
+        "clicking an item logs a pickup line: {:?}",
+        try_it_doc(&h, &doc).state.log
+    );
+    // Overflowing items are left out and logged.
+    let large = {
+        let mut keys: Vec<Key> = project
+            .tables
+            .get("items")
+            .expect("items")
+            .keys()
+            .cloned()
+            .collect();
+        keys.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+        keys.into_iter()
+            .max_by_key(|key| {
+                let record = project
+                    .tables
+                    .get("items")
+                    .and_then(|items| items.get(key))
+                    .expect("item");
+                crate::editor::preview::item_size_value(&project, record)
+            })
+            .expect("an item")
+    };
+    let overflow_keys = vec![Some(large); 40];
+    let layout = crate::gui_doc::try_it::inventory_rows(
+        &project,
+        &overflow_keys,
+        grid_columns as usize,
+        grid_rows as usize,
+        &BTreeMap::new(),
+    );
+    assert!(
+        !layout.omitted.is_empty(),
+        "forty large items do not all fit: {} placed",
+        layout.rows.len()
+    );
+    let form = h.app().form;
+    let root = h.ui().add(form, bevel::Panel::new());
+    let key = DocKey::GuiTryIt("panel-inventory".to_owned());
+    let mut local =
+        crate::gui_doc::try_it::build_document(h.ui(), root, &key, "panel-inventory", &project);
+    crate::gui_doc::try_it::log_new_omitted(&mut local.state, layout.omitted.clone());
+    assert!(
+        local
+            .state
+            .log
+            .iter()
+            .any(|line| line.starts_with("Inventory Full:") && line.ends_with("was left out")),
+        "overflow leaves a What Happened line: {:?}",
+        local.state.log
+    );
+}
+
+#[test]
+fn inventory_grid_follows_0329_17_column_layout() {
+    use eostudio_core::gui::GuiValue;
+    let temp = TempDir::new("gui-try-inv-0329");
+    let project_dir = temp.path.join("project");
+    if !import_0329_project(&project_dir) {
+        eprintln!("skipping inventory_grid_follows_0329_17_column_layout: test data missing");
+        return;
+    }
+    let Some((mut h, _temp, _hooks)) =
+        open_project_dir("gui-try-inv-0329-open", &project_dir, 1280, 900)
+    else {
+        return;
+    };
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let doc = open_try_it(&mut h, "panel-inventory");
+    let gui_data = project.gui_data();
+    let screen = gui_data.screens.get("panel-inventory").expect("screen");
+    let grid = screen
+        .elements
+        .iter()
+        .find(|element| element.id == "grid")
+        .expect("grid");
+    assert_eq!(grid.columns, Some(17), "0.3.x has 17 inventory columns");
+    assert_eq!(grid.rows, Some(4), "0.3.x has 4 inventory rows");
+    let rows = match try_it_doc(&h, &doc).state.run.value("inventory.items") {
+        Some(GuiValue::List(rows)) => rows.clone(),
+        other => panic!("inventory items: {other:?}"),
+    };
+    assert_eq!(rows.len(), 12);
+    let mut occupied = vec![vec![false; 17]; 4];
+    for row in &rows {
+        let GuiValue::Map(map) = row else {
+            panic!("row map");
+        };
+        let n = |key: &str| map.get(key).and_then(GuiValue::as_number).unwrap_or(0);
+        let (column, row_index) = (n("item.column") as usize, n("item.row") as usize);
+        let (columns, height) = (n("item.columns") as usize, n("item.rows") as usize);
+        assert!(column + columns <= 17 && row_index + height <= 4);
+        for (r, row) in occupied.iter_mut().enumerate().skip(row_index).take(height) {
+            for (c, cell) in row.iter_mut().enumerate().skip(column).take(columns) {
+                assert!(!*cell, "0.3.x item overlap at {c},{r}");
+                *cell = true;
+            }
+        }
+    }
+}
+
+#[test]
 fn scroll_drag_window_type_filter_and_restart() {
     let Some((mut h, _temp, _hooks)) = open_project("gui-try-input", 1280, 900) else {
         return;
