@@ -1433,17 +1433,19 @@ pub fn property_rows(
             .id(pid(P::HitShape))
             .description("A non-rectangular click shape, when the original client has one."),
     );
-    let drag_names: Vec<String> = [
-        DragKind::Window,
-        DragKind::Item,
-        DragKind::Spell,
-        DragKind::Skill,
-        DragKind::Scroll,
-        DragKind::None,
-    ]
-    .into_iter()
-    .map(|kind| drag_kind_name(kind).to_owned())
-    .collect();
+    let mut drag_names: Vec<String> = vec!["(none)".to_owned()];
+    drag_names.extend(
+        [
+            DragKind::Window,
+            DragKind::Item,
+            DragKind::Spell,
+            DragKind::Skill,
+            DragKind::Scroll,
+            DragKind::None,
+        ]
+        .into_iter()
+        .map(|kind| drag_kind_name(kind).to_owned()),
+    );
     let drag_index = element
         .drag
         .and_then(|drag| {

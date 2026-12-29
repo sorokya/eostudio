@@ -3745,6 +3745,32 @@ fn r11_palette_parts_are_usable_and_selection_saves_as_a_project_part() {
         data.values["status.health"].sample,
         Some(eostudio_core::gui::GuiValue::Number(86))
     );
+    assert_eq!(
+        button.drag, None,
+        "a placed button does not drag the window"
+    );
+    assert_eq!(list.drag, None, "a placed list does not drag the window");
+    assert_eq!(edit.drag, None, "a text box does not drag the window");
+    assert_eq!(bar.drag, None, "a bar does not drag the window");
+    assert_eq!(
+        element(&shop_screen(&h), "background").drag,
+        Some(eostudio_core::gui::DragKind::Window),
+        "only the window background drags the window"
+    );
+    select_part(&mut h, &doc, &button.id);
+    let props = screen_doc(&h, &doc).props;
+    let drag_row = h.ui()[props]
+        .rows()
+        .iter()
+        .flat_map(|row| row.children_rows())
+        .find(|row| row.name() == "Drag")
+        .cloned()
+        .expect("Drag row");
+    assert_eq!(
+        drag_row.value(),
+        &PropValue::Enum(0),
+        "Drag defaults to none"
+    );
     let findings = gui::check(&data, None);
     assert!(findings.is_empty(), "{findings:#?}");
 
