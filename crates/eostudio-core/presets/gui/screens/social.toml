@@ -1,5 +1,5 @@
 key = "social"
-name = "Friends and Ignore"
+name = "Friends And Ignore"
 kind = "window"
 rect = [333, 13, 284, 290]
 draggable = [10, 8, 346, 19]
@@ -9,7 +9,7 @@ pages = ["friends", "ignored"]
 
 [[element]]
 id = "background"
-name = "Social window"
+name = "Social Window"
 kind = "image"
 rect = [0, 0, 284, 290]
 hit = [0, 0, 285, 291]
@@ -19,7 +19,7 @@ sprite = "shop.background"
 
 [[element]]
 id = "title"
-name = "Social list title"
+name = "Social List Title"
 kind = "label"
 rect = [22, 17, 250, 16]
 text = "{social.title} [{social.count}]"
@@ -27,7 +27,7 @@ style = "dialog"
 
 [[element]]
 id = "friends"
-name = "Friend list"
+name = "Friend List"
 kind = "list"
 rect = [16, 47, 232, 192]
 hover_hit = [2, -3, 234, 199]
@@ -40,7 +40,7 @@ cell = [232, 16]
 
 [[element]]
 id = "friends-highlight"
-name = "Hovered friend row"
+name = "Hovered Friend Row"
 kind = "image"
 parent = "friends"
 rect = [0, 0, 232, 16]
@@ -50,7 +50,7 @@ alpha = 12
 
 [[element]]
 id = "friend-name"
-name = "Friend name"
+name = "Friend Name"
 kind = "label"
 parent = "friends"
 rect = [6, 1, 220, 14]
@@ -63,7 +63,7 @@ style = "dialog-link-over"
 
 [[element]]
 id = "ignored"
-name = "Ignored players"
+name = "Ignored Players"
 kind = "list"
 rect = [16, 47, 232, 192]
 hover_hit = [2, -3, 234, 199]
@@ -75,7 +75,7 @@ cell = [232, 16]
 
 [[element]]
 id = "ignored-highlight"
-name = "Hovered ignored row"
+name = "Hovered Ignored Row"
 kind = "image"
 parent = "ignored"
 rect = [0, 0, 232, 16]
@@ -85,7 +85,7 @@ alpha = 12
 
 [[element]]
 id = "ignored-name"
-name = "Ignored name"
+name = "Ignored Name"
 kind = "label"
 parent = "ignored"
 rect = [6, 1, 220, 14]
@@ -94,7 +94,7 @@ style = "dialog"
 
 [[element]]
 id = "scrollbar-friends"
-name = "Friend list scroll bar"
+name = "Friend List Scroll Bar"
 kind = "scrollbar"
 rect = [252, 44, 16, 200]
 when = [{ value = "social.page", is = "friends" }]
@@ -109,7 +109,7 @@ repeat = 4
 
 [[element]]
 id = "scrollbar-ignored"
-name = "Ignore list scroll bar"
+name = "Ignore List Scroll Bar"
 kind = "scrollbar"
 rect = [252, 44, 16, 200]
 when = [{ value = "social.page", is = "ignored" }]
@@ -124,7 +124,7 @@ repeat = 4
 
 [[element]]
 id = "add"
-name = "Add friend or ignored name"
+name = "Add Friend Or Ignored Name"
 kind = "button"
 rect = [48, 252, 90, 28]
 hit = [48, 253, 91, 27]

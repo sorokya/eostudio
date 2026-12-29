@@ -10,7 +10,7 @@ pages = ["main", "membership", "manage", "lookup", "join", "leave", "create", "i
 
 [[element]]
 id = "background"
-name = "Guild window"
+name = "Guild Window"
 kind = "image"
 rect = [0, 0, 284, 290]
 accept = ["overlapping-click-areas"]
@@ -20,7 +20,7 @@ drag = "window"
 
 [[element]]
 id = "title"
-name = "Guild master title"
+name = "Guild Master Title"
 kind = "label"
 rect = [22, 17, 230, 16]
 text = "{guild.title}"
@@ -29,7 +29,7 @@ size = 7
 
 [[element]]
 id = "menu-highlight"
-name = "Hovered guild menu row"
+name = "Hovered Guild Menu Row"
 kind = "image"
 rect = [16, 49, 232, 36]
 sprite = "control.tall-row-highlight"
@@ -40,7 +40,7 @@ when = [{ any = [{ value = "guild.page", is = "main" }, { value = "guild.page", 
 # ---------- Main page ----------
 [[element]]
 id = "main-icon-info"
-name = "Information icon"
+name = "Information Icon"
 kind = "image"
 rect = [22, 50, 32, 31]
 sprite = "game.icon-9"
@@ -48,7 +48,7 @@ when = [{ value = "guild.page", is = "main" }]
 
 [[element]]
 id = "main-icon-membership"
-name = "Membership icon"
+name = "Membership Icon"
 kind = "image"
 rect = [22, 87, 32, 31]
 sprite = "game.icon-10"
@@ -56,7 +56,7 @@ when = [{ value = "guild.page", is = "main" }]
 
 [[element]]
 id = "main-icon-manage"
-name = "Management icon"
+name = "Management Icon"
 kind = "image"
 rect = [22, 124, 32, 31]
 sprite = "game.icon-11"
@@ -64,7 +64,7 @@ when = [{ value = "guild.page", is = "main" }]
 
 [[element]]
 id = "main-icon-bank"
-name = "Bank icon"
+name = "Bank Icon"
 kind = "image"
 rect = [22, 161, 32, 31]
 sprite = "game.icon-12"
@@ -72,7 +72,7 @@ when = [{ value = "guild.page", is = "main" }]
 
 [[element]]
 id = "main-info-title"
-name = "Information title"
+name = "Information Title"
 kind = "label"
 rect = [78, 54, 180, 14]
 text = "{text:game.Information2}"
@@ -82,7 +82,7 @@ when = [{ value = "guild.page", is = "main" }]
 
 [[element]]
 id = "main-info-detail"
-name = "Information detail"
+name = "Information Detail"
 kind = "label"
 rect = [78, 68, 180, 14]
 text = "{text:game.LearnMoreAboutGuilds}"
@@ -92,7 +92,7 @@ when = [{ value = "guild.page", is = "main" }]
 
 [[element]]
 id = "main-membership-title"
-name = "Administration title"
+name = "Administration Title"
 kind = "label"
 rect = [78, 91, 180, 14]
 text = "{text:game.Administration}"
@@ -102,7 +102,7 @@ when = [{ value = "guild.page", is = "main" }]
 
 [[element]]
 id = "main-membership-detail"
-name = "Administration detail"
+name = "Administration Detail"
 kind = "label"
 rect = [78, 105, 180, 14]
 text = "{text:game.JoinLeaveRegister}"
@@ -112,7 +112,7 @@ when = [{ value = "guild.page", is = "main" }]
 
 [[element]]
 id = "main-manage-title"
-name = "Management title"
+name = "Management Title"
 kind = "label"
 rect = [78, 128, 180, 14]
 text = "{text:game.Managment}"
@@ -122,7 +122,7 @@ when = [{ value = "guild.page", is = "main" }]
 
 [[element]]
 id = "main-manage-detail"
-name = "Management detail"
+name = "Management Detail"
 kind = "label"
 rect = [78, 142, 180, 14]
 text = "{text:game.ModifyRankingDisband}"
@@ -132,7 +132,7 @@ when = [{ value = "guild.page", is = "main" }]
 
 [[element]]
 id = "main-bank-title"
-name = "Bank account title"
+name = "Bank Account Title"
 kind = "label"
 rect = [78, 165, 180, 14]
 text = "{text:game.BankAccount}"
@@ -142,7 +142,7 @@ when = [{ value = "guild.page", is = "main" }]
 
 [[element]]
 id = "main-bank-detail"
-name = "Bank account detail"
+name = "Bank Account Detail"
 kind = "label"
 rect = [78, 179, 180, 14]
 text = "{text:game.DespositToGuildAccount}"
@@ -152,7 +152,7 @@ when = [{ value = "guild.page", is = "main" }]
 
 [[element]]
 id = "main-row-info"
-name = "Guild information row"
+name = "Guild Information Row"
 kind = "area"
 rect = [18, 44, 234, 43]
 action = "guild.show-lookup"
@@ -160,7 +160,7 @@ when = [{ value = "guild.page", is = "main" }]
 
 [[element]]
 id = "main-row-membership"
-name = "Guild membership row"
+name = "Guild Membership Row"
 kind = "area"
 rect = [18, 87, 234, 37]
 action = "guild.show-membership"
@@ -168,7 +168,7 @@ when = [{ value = "guild.page", is = "main" }]
 
 [[element]]
 id = "main-row-manage"
-name = "Guild management row"
+name = "Guild Management Row"
 kind = "area"
 rect = [18, 124, 234, 37]
 action = "guild.show-manage"
@@ -176,7 +176,7 @@ when = [{ value = "guild.page", is = "main" }]
 
 [[element]]
 id = "main-row-bank"
-name = "Guild bank row"
+name = "Guild Bank Row"
 kind = "area"
 rect = [18, 161, 234, 37]
 action = "guild.open-bank"
@@ -185,7 +185,7 @@ when = [{ value = "guild.page", is = "main" }]
 # ---------- Membership page ----------
 [[element]]
 id = "membership-icon-join"
-name = "Join guild icon"
+name = "Join Guild Icon"
 kind = "image"
 rect = [22, 50, 32, 31]
 sprite = "game.icon-13"
@@ -193,7 +193,7 @@ when = [{ value = "guild.page", is = "membership" }]
 
 [[element]]
 id = "membership-icon-leave"
-name = "Leave guild icon"
+name = "Leave Guild Icon"
 kind = "image"
 rect = [22, 87, 32, 31]
 sprite = "game.icon-14"
@@ -201,7 +201,7 @@ when = [{ value = "guild.page", is = "membership" }]
 
 [[element]]
 id = "membership-icon-create"
-name = "Register guild icon"
+name = "Register Guild Icon"
 kind = "image"
 rect = [22, 124, 32, 31]
 sprite = "game.icon-15"
@@ -209,7 +209,7 @@ when = [{ value = "guild.page", is = "membership" }]
 
 [[element]]
 id = "membership-join-title"
-name = "Join guild title"
+name = "Join Guild Title"
 kind = "label"
 rect = [78, 54, 180, 14]
 text = "{text:game.JoinGuild}"
@@ -219,7 +219,7 @@ when = [{ value = "guild.page", is = "membership" }]
 
 [[element]]
 id = "membership-join-detail"
-name = "Join guild detail"
+name = "Join Guild Detail"
 kind = "label"
 rect = [78, 68, 180, 14]
 text = "{text:game.JoinExistingGuild}"
@@ -229,7 +229,7 @@ when = [{ value = "guild.page", is = "membership" }]
 
 [[element]]
 id = "membership-leave-title"
-name = "Leave guild title"
+name = "Leave Guild Title"
 kind = "label"
 rect = [78, 91, 180, 14]
 text = "{text:game.LeaveGuild}"
@@ -239,7 +239,7 @@ when = [{ value = "guild.page", is = "membership" }]
 
 [[element]]
 id = "membership-leave-detail"
-name = "Leave guild detail"
+name = "Leave Guild Detail"
 kind = "label"
 rect = [78, 105, 180, 14]
 text = "{text:game.LeaveYourCurrentGuild}"
@@ -249,7 +249,7 @@ when = [{ value = "guild.page", is = "membership" }]
 
 [[element]]
 id = "membership-create-title"
-name = "Register guild title"
+name = "Register Guild Title"
 kind = "label"
 rect = [78, 128, 180, 14]
 text = "{text:game.RegisterGuild}"
@@ -259,7 +259,7 @@ when = [{ value = "guild.page", is = "membership" }]
 
 [[element]]
 id = "membership-create-detail"
-name = "Register guild detail"
+name = "Register Guild Detail"
 kind = "label"
 rect = [78, 142, 180, 14]
 text = "{text:game.CreateYourOwnGuild}"
@@ -269,7 +269,7 @@ when = [{ value = "guild.page", is = "membership" }]
 
 [[element]]
 id = "membership-row-join"
-name = "Join guild row"
+name = "Join Guild Row"
 kind = "area"
 rect = [18, 44, 234, 43]
 action = "guild.show-join"
@@ -277,7 +277,7 @@ when = [{ value = "guild.page", is = "membership" }]
 
 [[element]]
 id = "membership-row-leave"
-name = "Leave guild row"
+name = "Leave Guild Row"
 kind = "area"
 rect = [18, 87, 234, 37]
 action = "guild.show-leave"
@@ -285,7 +285,7 @@ when = [{ value = "guild.page", is = "membership" }]
 
 [[element]]
 id = "membership-row-create"
-name = "Register guild row"
+name = "Register Guild Row"
 kind = "area"
 rect = [18, 124, 234, 37]
 action = "guild.show-create"
@@ -294,7 +294,7 @@ when = [{ value = "guild.page", is = "membership" }]
 # ---------- Manage page ----------
 [[element]]
 id = "manage-icon-modify"
-name = "Modify guild icon"
+name = "Modify Guild Icon"
 kind = "image"
 rect = [22, 50, 32, 31]
 sprite = "game.icon-16"
@@ -302,7 +302,7 @@ when = [{ value = "guild.page", is = "manage" }]
 
 [[element]]
 id = "manage-icon-ranks"
-name = "Guild ranking icon"
+name = "Guild Ranking Icon"
 kind = "image"
 rect = [22, 87, 32, 31]
 sprite = "game.icon-17"
@@ -310,7 +310,7 @@ when = [{ value = "guild.page", is = "manage" }]
 
 [[element]]
 id = "manage-icon-assign"
-name = "Assign rank icon"
+name = "Assign Rank Icon"
 kind = "image"
 rect = [22, 124, 32, 31]
 sprite = "game.icon-17"
@@ -318,7 +318,7 @@ when = [{ value = "guild.page", is = "manage" }]
 
 [[element]]
 id = "manage-icon-remove"
-name = "Remove member icon"
+name = "Remove Member Icon"
 kind = "image"
 rect = [22, 161, 32, 31]
 sprite = "game.icon-18"
@@ -326,7 +326,7 @@ when = [{ value = "guild.page", is = "manage" }]
 
 [[element]]
 id = "manage-icon-disband"
-name = "Disband guild icon"
+name = "Disband Guild Icon"
 kind = "image"
 rect = [22, 198, 32, 31]
 sprite = "game.icon-19"
@@ -334,7 +334,7 @@ when = [{ value = "guild.page", is = "manage" }]
 
 [[element]]
 id = "manage-modify-title"
-name = "Modify guild title"
+name = "Modify Guild Title"
 kind = "label"
 rect = [78, 54, 180, 14]
 text = "{text:game.ModifyGuild}"
@@ -344,7 +344,7 @@ when = [{ value = "guild.page", is = "manage" }]
 
 [[element]]
 id = "manage-modify-detail"
-name = "Modify guild detail"
+name = "Modify Guild Detail"
 kind = "label"
 rect = [78, 68, 180, 14]
 text = "{text:game.ChangeYourGuildDetails}"
@@ -354,7 +354,7 @@ when = [{ value = "guild.page", is = "manage" }]
 
 [[element]]
 id = "manage-ranks-title"
-name = "Ranking title"
+name = "Ranking Title"
 kind = "label"
 rect = [78, 91, 180, 14]
 text = "{text:game.Ranking}"
@@ -364,7 +364,7 @@ when = [{ value = "guild.page", is = "manage" }]
 
 [[element]]
 id = "manage-ranks-detail"
-name = "Ranking detail"
+name = "Ranking Detail"
 kind = "label"
 rect = [78, 105, 180, 14]
 text = "{text:game.ManageMemberRankings}"
@@ -374,7 +374,7 @@ when = [{ value = "guild.page", is = "manage" }]
 
 [[element]]
 id = "manage-assign-title"
-name = "Assign rank title"
+name = "Assign Rank Title"
 kind = "label"
 rect = [78, 128, 180, 14]
 text = "{text:game.Ranking}"
@@ -384,7 +384,7 @@ when = [{ value = "guild.page", is = "manage" }]
 
 [[element]]
 id = "manage-assign-detail"
-name = "Assign rank detail"
+name = "Assign Rank Detail"
 kind = "label"
 rect = [78, 142, 180, 14]
 text = "{text:game.AssignRankToMember}"
@@ -394,7 +394,7 @@ when = [{ value = "guild.page", is = "manage" }]
 
 [[element]]
 id = "manage-remove-title"
-name = "Remove member title"
+name = "Remove Member Title"
 kind = "label"
 rect = [78, 165, 180, 14]
 text = "{text:game.RemoveMember}"
@@ -404,7 +404,7 @@ when = [{ value = "guild.page", is = "manage" }]
 
 [[element]]
 id = "manage-remove-detail"
-name = "Remove member detail"
+name = "Remove Member Detail"
 kind = "label"
 rect = [78, 179, 180, 14]
 text = "{text:game.RemoveMemberFromGuild}"
@@ -414,7 +414,7 @@ when = [{ value = "guild.page", is = "manage" }]
 
 [[element]]
 id = "manage-disband-title"
-name = "Disband guild title"
+name = "Disband Guild Title"
 kind = "label"
 rect = [78, 202, 180, 14]
 text = "{text:game.Disband}"
@@ -424,7 +424,7 @@ when = [{ value = "guild.page", is = "manage" }]
 
 [[element]]
 id = "manage-disband-detail"
-name = "Disband guild detail"
+name = "Disband Guild Detail"
 kind = "label"
 rect = [78, 216, 180, 14]
 text = "{text:game.DisbandYourGuild}"
@@ -434,7 +434,7 @@ when = [{ value = "guild.page", is = "manage" }]
 
 [[element]]
 id = "manage-row-modify"
-name = "Modify guild row"
+name = "Modify Guild Row"
 kind = "area"
 rect = [18, 44, 234, 43]
 action = "guild.request-description"
@@ -442,7 +442,7 @@ when = [{ value = "guild.page", is = "manage" }]
 
 [[element]]
 id = "manage-row-ranks"
-name = "Guild ranking row"
+name = "Guild Ranking Row"
 kind = "area"
 rect = [18, 87, 234, 37]
 action = "guild.request-ranks"
@@ -450,7 +450,7 @@ when = [{ value = "guild.page", is = "manage" }]
 
 [[element]]
 id = "manage-row-assign"
-name = "Assign rank row"
+name = "Assign Rank Row"
 kind = "area"
 rect = [18, 124, 234, 37]
 action = "guild.show-rank"
@@ -458,7 +458,7 @@ when = [{ value = "guild.page", is = "manage" }]
 
 [[element]]
 id = "manage-row-remove"
-name = "Remove member row"
+name = "Remove Member Row"
 kind = "area"
 rect = [18, 161, 234, 37]
 action = "guild.show-remove-member"
@@ -466,7 +466,7 @@ when = [{ value = "guild.page", is = "manage" }]
 
 [[element]]
 id = "manage-row-disband"
-name = "Disband guild row"
+name = "Disband Guild Row"
 kind = "area"
 rect = [18, 198, 234, 37]
 action = "guild.show-disband"
@@ -475,7 +475,7 @@ when = [{ value = "guild.page", is = "manage" }]
 # ---------- Lookup page ----------
 [[element]]
 id = "lookup-icon-info"
-name = "Guild lookup icon"
+name = "Guild Lookup Icon"
 kind = "image"
 rect = [22, 50, 32, 31]
 sprite = "game.icon-15"
@@ -483,7 +483,7 @@ when = [{ value = "guild.page", is = "lookup" }]
 
 [[element]]
 id = "lookup-icon-members"
-name = "Guild member list icon"
+name = "Guild Member List Icon"
 kind = "image"
 rect = [22, 87, 32, 31]
 sprite = "game.icon-15"
@@ -491,7 +491,7 @@ when = [{ value = "guild.page", is = "lookup" }]
 
 [[element]]
 id = "lookup-info-title"
-name = "Guild lookup title"
+name = "Guild Lookup Title"
 kind = "label"
 rect = [78, 54, 180, 14]
 text = "{text:game.GuildLookup}"
@@ -501,7 +501,7 @@ when = [{ value = "guild.page", is = "lookup" }]
 
 [[element]]
 id = "lookup-info-detail"
-name = "Guild lookup detail"
+name = "Guild Lookup Detail"
 kind = "label"
 rect = [78, 68, 180, 14]
 text = "{text:game.ViewGuildDetails}"
@@ -511,7 +511,7 @@ when = [{ value = "guild.page", is = "lookup" }]
 
 [[element]]
 id = "lookup-members-title"
-name = "Member list title"
+name = "Member List Title"
 kind = "label"
 rect = [78, 91, 180, 14]
 text = "{text:game.Memberlist}"
@@ -521,7 +521,7 @@ when = [{ value = "guild.page", is = "lookup" }]
 
 [[element]]
 id = "lookup-members-detail"
-name = "Member list detail"
+name = "Member List Detail"
 kind = "label"
 rect = [78, 105, 180, 14]
 text = "{text:game.ViewGuildMembers}"
@@ -531,7 +531,7 @@ when = [{ value = "guild.page", is = "lookup" }]
 
 [[element]]
 id = "lookup-row-info"
-name = "Guild lookup row"
+name = "Guild Lookup Row"
 kind = "area"
 rect = [18, 44, 234, 43]
 action = "guild.lookup-info"
@@ -539,7 +539,7 @@ when = [{ value = "guild.page", is = "lookup" }]
 
 [[element]]
 id = "lookup-row-members"
-name = "Guild member list row"
+name = "Guild Member List Row"
 kind = "area"
 rect = [18, 87, 234, 37]
 action = "guild.lookup-members"
@@ -548,7 +548,7 @@ when = [{ value = "guild.page", is = "lookup" }]
 # ---------- Text pages ----------
 [[element]]
 id = "lines"
-name = "Guild text lines"
+name = "Guild Text Lines"
 kind = "list"
 rect = [16, 47, 232, 192]
 hover_hit = [2, -3, 234, 199]
@@ -559,7 +559,7 @@ when = [{ any = [{ value = "guild.page", is = "join" }, { value = "guild.page", 
 
 [[element]]
 id = "row-highlight"
-name = "Hovered guild text line"
+name = "Hovered Guild Text Line"
 kind = "image"
 parent = "lines"
 rect = [0, 0, 232, 16]
@@ -569,7 +569,7 @@ when = [{ value = "item.hovered", is = true }]
 
 [[element]]
 id = "line-text"
-name = "Guild text line"
+name = "Guild Text Line"
 kind = "label"
 parent = "lines"
 rect = [6, 1, 220, 14]
@@ -587,7 +587,7 @@ underline = true
 
 [[element]]
 id = "line-rank"
-name = "Member rank title"
+name = "Member Rank Title"
 kind = "label"
 parent = "lines"
 rect = [126, 1, 100, 14]
@@ -598,7 +598,7 @@ when = [{ value = "guild.page", is = "member-list" }]
 
 [[element]]
 id = "link-join"
-name = "Join guild link"
+name = "Join Guild Link"
 kind = "area"
 parent = "lines"
 rect = [2, 0, 234, 16]
@@ -609,7 +609,7 @@ when = [{ value = "guild.page", is = "join" }, { value = "item.link", is = true 
 
 [[element]]
 id = "link-leave"
-name = "Leave guild link"
+name = "Leave Guild Link"
 kind = "area"
 parent = "lines"
 rect = [2, 0, 234, 16]
@@ -620,7 +620,7 @@ when = [{ value = "guild.page", is = "leave" }, { value = "item.link", is = true
 
 [[element]]
 id = "link-create"
-name = "Create guild link"
+name = "Create Guild Link"
 kind = "area"
 parent = "lines"
 rect = [2, 0, 234, 16]
@@ -631,7 +631,7 @@ when = [{ value = "guild.page", is = "create" }, { value = "item.link", is = tru
 
 [[element]]
 id = "link-description"
-name = "Change guild description link"
+name = "Change Guild Description Link"
 kind = "area"
 parent = "lines"
 rect = [2, 0, 234, 16]
@@ -642,7 +642,7 @@ when = [{ value = "guild.page", is = "description" }, { value = "item.link", is 
 
 [[element]]
 id = "link-remove-member"
-name = "Remove member link"
+name = "Remove Member Link"
 kind = "area"
 parent = "lines"
 rect = [2, 0, 234, 16]
@@ -653,7 +653,7 @@ when = [{ value = "guild.page", is = "remove-member" }, { value = "item.link", i
 
 [[element]]
 id = "link-disband"
-name = "Disband guild link"
+name = "Disband Guild Link"
 kind = "area"
 parent = "lines"
 rect = [2, 0, 234, 16]
@@ -664,7 +664,7 @@ when = [{ value = "guild.page", is = "disband" }, { value = "item.link", is = tr
 
 [[element]]
 id = "link-bank"
-name = "Guild bank deposit link"
+name = "Guild Bank Deposit Link"
 kind = "area"
 parent = "lines"
 rect = [2, 0, 234, 16]
@@ -675,7 +675,7 @@ when = [{ value = "guild.page", is = "bank" }, { value = "item.link", is = true 
 
 [[element]]
 id = "link-rank"
-name = "Assign rank link"
+name = "Assign Rank Link"
 kind = "area"
 parent = "lines"
 rect = [2, 0, 234, 16]
@@ -686,7 +686,7 @@ when = [{ value = "guild.page", is = "rank" }, { value = "item.link", is = true 
 
 [[element]]
 id = "link-info-noop"
-name = "Information link (no action)"
+name = "Information Link (No Action)"
 kind = "area"
 parent = "lines"
 rect = [2, 0, 234, 16]
@@ -697,7 +697,7 @@ when = [{ value = "guild.page", is = "info" }, { value = "item.index", is = 0 }]
 
 [[element]]
 id = "link-members-noop"
-name = "Member list link (no action)"
+name = "Member List Link (No Action)"
 kind = "area"
 parent = "lines"
 rect = [2, 0, 234, 16]
@@ -708,7 +708,7 @@ when = [{ value = "guild.page", is = "member-list" }, { value = "item.index", is
 
 [[element]]
 id = "scrollbar"
-name = "Guild scroll bar"
+name = "Guild Scroll Bar"
 kind = "scrollbar"
 rect = [252, 44, 16, 200]
 target = "lines"

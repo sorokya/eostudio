@@ -43,6 +43,7 @@ pub enum Msg {
     Preview(PreviewMsg),
     Formula(FormulaMsg),
     ClientDrawing(ClientDrawingMsg),
+    GuiExport(GuiExportMsg),
     Gfx(GfxMsg),
     Paint(PaintMsg),
     Schema(SchemaMsg),
@@ -323,6 +324,29 @@ pub enum ClientDrawingMsg {
     ExportStart,
     /// The export dialog closed.
     ExportResult(bevel::ModalResult),
+}
+
+/// Events from the Export Interface dialog.
+#[derive(Debug, Clone)]
+pub enum GuiExportMsg {
+    /// The format combo changed.
+    Format(usize),
+    /// The pictures combo changed.
+    Pictures(usize),
+    /// "Include example page and guide" changed.
+    Example(bool),
+    /// "Include previews" changed.
+    Previews(bool),
+    /// "Include item, spell and NPC pictures" changed.
+    IncludePictures(bool),
+    /// The output folder changed.
+    Output(String),
+    /// Browse for the output folder.
+    Browse,
+    /// Start writing the interface export.
+    Start,
+    /// The dialog closed.
+    Result(bevel::ModalResult),
 }
 
 /// Events from the Start page (dashboard, recent documents, quick create, builds).
@@ -2002,6 +2026,7 @@ pub enum MenuMsg {
     ImportProject,
     ExportProject(usize),
     ExportClientDrawing,
+    ExportGui,
     BuildProject,
     BuildTarget(String),
     BuildAll,

@@ -65,7 +65,7 @@ picture_kind = "sprite"
 
 [[element]]
 id = "at-sign"
-name = "Type at Sign"
+name = "Type At Sign"
 kind = "button"
 rect = [580, 362, 20, 20]
 hit = [580, 363, 21, 21]

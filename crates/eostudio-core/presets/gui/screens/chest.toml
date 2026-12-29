@@ -8,7 +8,7 @@ behind = ["main", "hud", "bottom-hud", "panel-chat"]
 
 [[element]]
 id = "background"
-name = "Chest window"
+name = "Chest Window"
 kind = "image"
 rect = [0, 0, 272, 270]
 drag = "window"
@@ -16,7 +16,7 @@ sprite = "chest.background"
 
 [[element]]
 id = "items"
-name = "Chest items"
+name = "Chest Items"
 kind = "list"
 rect = [18, 23, 234, 185]
 right_action = "chest.take-item"
@@ -28,7 +28,7 @@ flow = "down"
 
 [[element]]
 id = "row-highlight"
-name = "Hovered chest row"
+name = "Hovered Chest Row"
 kind = "image"
 parent = "items"
 rect = [0, 0, 232, 36]
@@ -38,7 +38,7 @@ alpha = 12
 
 [[element]]
 id = "slot"
-name = "Chest item slot"
+name = "Chest Item Slot"
 kind = "image"
 parent = "items"
 rect = [0, 4, 64, 32]
@@ -46,7 +46,7 @@ sprite = "chest.item-slot"
 
 [[element]]
 id = "item-picture"
-name = "Item picture"
+name = "Item Picture"
 kind = "picture"
 parent = "items"
 rect = [-1, 4, 64, 32]
@@ -57,7 +57,7 @@ picture_kind = "item-ground"
 
 [[element]]
 id = "item-name"
-name = "Item name"
+name = "Item Name"
 kind = "label"
 parent = "items"
 rect = [58, 7, 160, 14]
@@ -80,17 +80,17 @@ text = "x {item.amount}"
 
 [[element.case]]
 when = [{ value = "item.type", is = 12 }, { value = "item.gender", is = false }]
-name = "Amount, female"
+name = "Amount, Female"
 text = "x {item.amount}  ({text:game.Female})"
 
 [[element.case]]
 when = [{ value = "item.type", is = 12 }, { value = "item.gender", is = true }]
-name = "Amount, male"
+name = "Amount, Male"
 text = "x {item.amount}  ({text:game.Male})"
 
 [[element]]
 id = "drop-area"
-name = "Chest drop area"
+name = "Chest Drop Area"
 kind = "area"
 rect = [18, 18, 234, 199]
 drop = [{ item = "chest.add-item" }]

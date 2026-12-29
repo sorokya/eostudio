@@ -8,7 +8,7 @@ behind = ["main", "hud", "bottom-hud", "panel-chat"]
 
 [[element]]
 id = "background"
-name = "Experience window"
+name = "Experience Window"
 kind = "image"
 rect = [0, 0, 284, 250]
 drag = "window"
@@ -16,7 +16,7 @@ sprite = "stat.background"
 
 [[element]]
 id = "title"
-name = "Performance title"
+name = "Performance Title"
 kind = "label"
 rect = [22, 17, 230, 16]
 text = "{text:game.Performance}"
@@ -24,7 +24,7 @@ style = "dialog"
 
 [[element]]
 id = "metrics"
-name = "Performance rows"
+name = "Performance Rows"
 kind = "list"
 rect = [22, 48, 240, 128]
 source = "stat.metrics"
@@ -35,7 +35,7 @@ flow = "down"
 
 [[element]]
 id = "bullet"
-name = "Row bullet"
+name = "Row Bullet"
 kind = "image"
 parent = "metrics"
 rect = [0, 0, 15, 15]
@@ -43,7 +43,7 @@ sprite = "iface.list-icon-0-0"
 
 [[element]]
 id = "bullet-second"
-name = "Value bullet"
+name = "Value Bullet"
 kind = "image"
 parent = "metrics"
 rect = [120, 0, 15, 15]
@@ -52,7 +52,7 @@ sprite = "iface.list-icon-1-0"
 
 [[element]]
 id = "row-label"
-name = "Row label"
+name = "Row Label"
 kind = "label"
 parent = "metrics"
 rect = [18, 0, 110, 14]
@@ -61,7 +61,7 @@ style = "dialog"
 
 [[element]]
 id = "row-value"
-name = "Row value"
+name = "Row Value"
 kind = "label"
 parent = "metrics"
 rect = [138, 0, 90, 14]

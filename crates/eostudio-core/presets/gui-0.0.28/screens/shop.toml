@@ -10,7 +10,7 @@ pages = ["menu", "buy", "sell", "craft"]
 
 [[element]]
 id = "background"
-name = "Shop window"
+name = "Shop Window"
 kind = "image"
 rect = [0, 0, 284, 290]
 accept = ["overlapping-click-areas"]
@@ -20,7 +20,7 @@ sprite = "shop.background"
 
 [[element]]
 id = "title"
-name = "Shop keeper name"
+name = "Shop Keeper Name"
 kind = "label"
 rect = [22, 17, 230, 16]
 text = "{shop.npc_name}"
@@ -29,7 +29,7 @@ size = 7
 
 [[element]]
 id = "menu-row-0-highlight"
-name = "Hovered buy row"
+name = "Hovered Buy Row"
 kind = "image"
 parent = "background"
 rect = [16, 49, 232, 36]
@@ -39,7 +39,7 @@ alpha = 12
 
 [[element]]
 id = "menu-row-1-highlight"
-name = "Hovered sell row"
+name = "Hovered Sell Row"
 kind = "image"
 parent = "background"
 rect = [16, 86, 232, 36]
@@ -49,7 +49,7 @@ alpha = 12
 
 [[element]]
 id = "menu-row-2-highlight"
-name = "Hovered craft row"
+name = "Hovered Craft Row"
 kind = "image"
 parent = "background"
 rect = [16, 123, 232, 36]
@@ -59,7 +59,7 @@ alpha = 12
 
 [[element]]
 id = "menu-buy-icon"
-name = "Buy list icon"
+name = "Buy List Icon"
 kind = "image"
 parent = "background"
 rect = [22, 50, 32, 31]
@@ -68,7 +68,7 @@ sprite = "game.icon-0"
 
 [[element]]
 id = "menu-sell-icon"
-name = "Sell list icon"
+name = "Sell List Icon"
 kind = "image"
 parent = "background"
 rect = [22, 87, 32, 31]
@@ -77,7 +77,7 @@ sprite = "game.icon-1"
 
 [[element]]
 id = "menu-craft-icon"
-name = "Craft list icon"
+name = "Craft List Icon"
 kind = "image"
 parent = "background"
 rect = [22, 124, 32, 31]
@@ -86,7 +86,7 @@ sprite = "game.icon-4"
 
 [[element]]
 id = "menu-buy-title"
-name = "Buy list entry"
+name = "Buy List Entry"
 kind = "label"
 parent = "background"
 rect = [78, 54, 170, 14]
@@ -97,7 +97,7 @@ size = 7
 
 [[element]]
 id = "menu-buy-count"
-name = "Buy list count"
+name = "Buy List Count"
 kind = "label"
 parent = "background"
 rect = [78, 68, 170, 14]
@@ -108,7 +108,7 @@ size = 7
 
 [[element]]
 id = "menu-sell-title"
-name = "Sell list entry"
+name = "Sell List Entry"
 kind = "label"
 parent = "background"
 rect = [78, 91, 170, 14]
@@ -119,7 +119,7 @@ size = 7
 
 [[element]]
 id = "menu-sell-count"
-name = "Sell list count"
+name = "Sell List Count"
 kind = "label"
 parent = "background"
 rect = [78, 105, 170, 14]
@@ -130,7 +130,7 @@ size = 7
 
 [[element]]
 id = "menu-craft-title"
-name = "Craft list entry"
+name = "Craft List Entry"
 kind = "label"
 parent = "background"
 rect = [78, 128, 170, 14]
@@ -141,7 +141,7 @@ size = 7
 
 [[element]]
 id = "menu-craft-count"
-name = "Craft list count"
+name = "Craft List Count"
 kind = "label"
 parent = "background"
 rect = [78, 142, 170, 14]
@@ -152,7 +152,7 @@ size = 7
 
 [[element]]
 id = "menu-buy-row"
-name = "Buy list menu row"
+name = "Buy List Menu Row"
 kind = "area"
 parent = "background"
 rect = [18, 44, 234, 43]
@@ -161,7 +161,7 @@ action = "shop.show-buy"
 
 [[element]]
 id = "menu-sell-row"
-name = "Sell list menu row"
+name = "Sell List Menu Row"
 kind = "area"
 parent = "background"
 rect = [18, 87, 234, 37]
@@ -170,7 +170,7 @@ action = "shop.show-sell"
 
 [[element]]
 id = "menu-craft-row"
-name = "Craft list menu row"
+name = "Craft List Menu Row"
 kind = "area"
 parent = "background"
 rect = [18, 124, 234, 37]
@@ -182,11 +182,11 @@ action = "shop.show-craft"
 
 [[element.case]]
 when = [{ value = "shop.has_craft_items", is = false }]
-name = "Craft list menu row, no recipes"
+name = "Craft List Menu Row, No Recipes"
 
 [[element]]
 id = "items"
-name = "Shop items"
+name = "Shop Items"
 kind = "list"
 parent = "background"
 rect = [18, 50, 234, 185]
@@ -205,7 +205,7 @@ hint = ""
 
 [[element]]
 id = "row-highlight"
-name = "Hovered item row"
+name = "Hovered Item Row"
 kind = "image"
 parent = "items"
 rect = [-2, -1, 232, 36]
@@ -216,7 +216,7 @@ alpha = 12
 
 [[element]]
 id = "slot"
-name = "Item slot"
+name = "Item Slot"
 kind = "image"
 parent = "items"
 rect = [0, 0, 64, 32]
@@ -224,7 +224,7 @@ sprite = "shop.item-slot"
 
 [[element]]
 id = "item-picture"
-name = "Item picture"
+name = "Item Picture"
 kind = "picture"
 parent = "items"
 rect = [-1, 0, 64, 32]
@@ -235,7 +235,7 @@ picture_kind = "item-ground"
 
 [[element]]
 id = "item-name"
-name = "Item name"
+name = "Item Name"
 kind = "label"
 parent = "items"
 rect = [68, 4, 160, 14]
@@ -245,7 +245,7 @@ size = 7
 
 [[element]]
 id = "item-price"
-name = "Item price"
+name = "Item Price"
 kind = "label"
 parent = "items"
 rect = [68, 18, 160, 14]
@@ -255,42 +255,42 @@ size = 7
 
 [[element.case]]
 when = [{ value = "shop.page", is = "sell" }]
-name = "Item price"
+name = "Item Price"
 text = "{text:game.Price}: {item.price}"
 
 [[element.case]]
 when = [{ value = "shop.page", is = "buy" }, { value = "item.type", not = 12 }]
-name = "Item price"
+name = "Item Price"
 text = "{text:game.Price}: {item.price}"
 
 [[element.case]]
 when = [{ value = "shop.page", is = "buy" }, { value = "item.type", is = 12 }, { value = "item.gender", is = false }]
-name = "Item price, female"
+name = "Item Price, Female"
 text = "{text:game.Price}: {item.price}  ({text:game.Female})"
 
 [[element.case]]
 when = [{ value = "shop.page", is = "buy" }, { value = "item.type", is = 12 }, { value = "item.gender", is = true }]
-name = "Item price, male"
+name = "Item Price, Male"
 text = "{text:game.Price}: {item.price}  ({text:game.Male})"
 
 [[element.case]]
 when = [{ value = "shop.page", is = "craft" }, { value = "item.type", not = 12 }]
-name = "Ingredient count"
+name = "Ingredient Count"
 text = "{text:game.Ingredients}: {item.price}"
 
 [[element.case]]
 when = [{ value = "shop.page", is = "craft" }, { value = "item.type", is = 12 }, { value = "item.gender", is = false }]
-name = "Ingredient count, female"
+name = "Ingredient Count, Female"
 text = "{text:game.Ingredients}: {item.price}  ({text:game.Female})"
 
 [[element.case]]
 when = [{ value = "shop.page", is = "craft" }, { value = "item.type", is = 12 }, { value = "item.gender", is = true }]
-name = "Ingredient count, male"
+name = "Ingredient Count, Male"
 text = "{text:game.Ingredients}: {item.price}  ({text:game.Male})"
 
 [[element]]
 id = "scrollbar"
-name = "Shop scroll bar"
+name = "Shop Scroll Bar"
 kind = "scrollbar"
 parent = "background"
 rect = [252, 44, 16, 200]
@@ -305,7 +305,7 @@ repeat = 4
 
 [[element]]
 id = "close-menu"
-name = "Close"
+name = "Close Menu Button"
 kind = "button"
 parent = "background"
 rect = [96, 252, 90, 28]
@@ -317,7 +317,7 @@ sprite = "game.button-1"
 
 [[element]]
 id = "close"
-name = "Close"
+name = "Close Window Button"
 kind = "button"
 parent = "background"
 rect = [144, 252, 90, 28]

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
+mod gui_export_cmd;
 mod gui_tools;
 
 use anyhow::{Context, Result, bail};
@@ -75,6 +76,13 @@ commands:
                                     check built-in or project GUI data
   gui-compare <reference_dir> [--screen KEY] [--out DIR] [--gfx DIR] [--strict]
                                     compare GUI previews with client captures
+  gui-export <project_dir> <out_dir> [--format json|xml]
+             [--pictures parts|sheet] [--all-sprites] [--include-pictures]
+             [--previews] [--no-previews] [--no-guide] [--no-example] [--client DIR]
+                                    export resolved GUI data, sprites, schemas, guide and example
+                                    (--include-pictures adds sample item, spell and NPC pictures)
+  gui-export --builtin <out_dir> [options] [--client DIR]
+                                    export the built-in GUI data without a project
   merge-ids <base> <ours> <theirs> [<marker-size> <path>]
                                     git merge driver for ids.lock.toml
 
@@ -384,6 +392,10 @@ fn run() -> Result<()> {
         Some("gui-compare") => {
             let rest: Vec<String> = args.collect();
             gui_tools::gui_compare(&rest)
+        }
+        Some("gui-export") => {
+            let rest: Vec<String> = args.collect();
+            gui_export_cmd::gui_export(&rest)
         }
         Some("merge-ids") => {
             let base = args

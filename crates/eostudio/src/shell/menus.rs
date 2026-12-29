@@ -425,6 +425,7 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
                 .item(command(CommandId::ImportProject))
                 .item(export_submenu(false))
                 .item(command(CommandId::ExportClientDrawing))
+                .item(command(CommandId::ExportGui))
                 .separator()
                 .item(command(CommandId::UpdateSchemas)),
         )

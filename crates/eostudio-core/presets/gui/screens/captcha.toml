@@ -8,7 +8,7 @@ behind = ["main", "hud", "bottom-hud", "panel-chat"]
 
 [[element]]
 id = "background"
-name = "Captcha window"
+name = "Captcha Window"
 kind = "image"
 rect = [0, 0, 225, 185]
 hit = [0, 0, 226, 186]
@@ -18,7 +18,7 @@ sprite = "captcha.background"
 
 [[element]]
 id = "title"
-name = "Captcha title"
+name = "Captcha Title"
 kind = "label"
 rect = [20, 9, 180, 12]
 text = "Captcha Reward"
@@ -26,7 +26,7 @@ style = "popup-caption-small"
 
 [[element]]
 id = "prompt"
-name = "Captcha instruction"
+name = "Captcha Instruction"
 kind = "label"
 rect = [112, 34, 300, 12]
 accept = ["outside-parent"]
@@ -36,7 +36,7 @@ align = "center"
 
 [[element]]
 id = "reward"
-name = "Captcha reward line"
+name = "Captcha Reward Line"
 kind = "label"
 rect = [112, 48, 300, 12]
 accept = ["outside-parent"]
@@ -46,7 +46,7 @@ align = "center"
 
 [[element]]
 id = "answer-label"
-name = "Answer label"
+name = "Answer Label"
 kind = "label"
 rect = [22, 119, 80, 12]
 text = "Answer:"
@@ -54,7 +54,7 @@ style = "popup-small"
 
 [[element]]
 id = "picture"
-name = "Captcha letters and noise"
+name = "Captcha Letters And Noise"
 kind = "special"
 rect = [16, 72, 192, 41]
 special = "captcha-picture"
@@ -62,7 +62,7 @@ settings = { answer = "captcha.answer", decoy_alpha = 180, decoy_letter = "captc
 
 [[element]]
 id = "warning"
-name = "Captcha data warning"
+name = "Captcha Data Warning"
 kind = "label"
 rect = [32, 84, 200, 12]
 when = [{ value = "captcha.music_paused", is = true }]
@@ -72,7 +72,7 @@ style = "captcha-warning"
 
 [[element]]
 id = "answer-edit"
-name = "Captcha answer"
+name = "Captcha Answer"
 kind = "edit"
 rect = [118, 116, 100, 20]
 accept = ["overlapping-click-areas"]

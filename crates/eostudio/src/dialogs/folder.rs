@@ -77,6 +77,11 @@ impl App {
                 .as_ref()
                 .map(|dialog| (dialog.output.clone(), Some(dialog.form)))
                 .unwrap_or_default(),
+            FolderTarget::GuiExportOutput => self
+                .gui_export_dialog
+                .as_ref()
+                .map(|dialog| (dialog.output.clone(), Some(dialog.form)))
+                .unwrap_or_default(),
             FolderTarget::TargetOutput => self
                 .targets_dialog
                 .as_ref()
@@ -176,6 +181,16 @@ impl App {
                     crate::client_drawing_export::update_dialog(ui, dialog);
                 }
                 self.remember_client_drawing_export(ui);
+            }
+            FolderTarget::GuiExportOutput => {
+                if let Some(dialog) = self.gui_export_dialog.as_mut() {
+                    dialog.output = path.clone();
+                    ui[dialog.output_edit].set_text(path);
+                    let end = ui[dialog.output_edit].text().chars().count();
+                    ui[dialog.output_edit].select(end, end);
+                    crate::gui_export_dialog::update_dialog(ui, dialog);
+                }
+                self.remember_gui_export(ui);
             }
             FolderTarget::TargetOutput => {
                 if let Some(dialog) = self.targets_dialog.as_mut() {

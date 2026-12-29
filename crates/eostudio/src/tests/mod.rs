@@ -16,6 +16,7 @@ mod gfx;
 mod gfx_edit;
 mod git;
 mod gui;
+mod gui_export;
 mod gui_try;
 mod harness;
 mod icons;

@@ -10,7 +10,7 @@ pages = ["text", "item", "npc"]
 
 [[element]]
 id = "background"
-name = "Memo window"
+name = "Memo Window"
 kind = "image"
 rect = [0, 0, 284, 290]
 hit = [0, 0, 285, 291]
@@ -20,7 +20,7 @@ sprite = "shop.background"
 
 [[element]]
 id = "title"
-name = "Memo title"
+name = "Memo Title"
 kind = "label"
 rect = [22, 17, 230, 16]
 text = "{memo.title}"
@@ -28,7 +28,7 @@ style = "dialog"
 
 [[element]]
 id = "preview-background"
-name = "Preview dark background"
+name = "Preview Dark Background"
 kind = "fill"
 rect = [23, 52, 220, 99]
 when = [{ value = "memo.page", not = "text" }, { value = "memo.scroll", less_than = 6 }]
@@ -36,7 +36,7 @@ color = "#0c0c0c"
 
 [[element]]
 id = "preview"
-name = "Item picture"
+name = "Item Picture"
 kind = "picture"
 rect = [23, 52, 223, 104]
 when = [{ value = "memo.page", is = "item" }, { value = "memo.scroll", less_than = 6 }]
@@ -65,7 +65,7 @@ rect = [23, 52, 223, 24]
 
 [[element]]
 id = "npc-preview"
-name = "Npc picture"
+name = "NPC Picture"
 kind = "picture"
 rect = [23, 52, 223, 104]
 when = [{ value = "memo.page", is = "npc" }, { value = "memo.scroll", less_than = 6 }]
@@ -94,7 +94,7 @@ rect = [23, 52, 223, 24]
 
 [[element]]
 id = "lines"
-name = "Memo lines"
+name = "Memo Lines"
 kind = "list"
 rect = [16, 47, 232, 192]
 hover_hit = [2, -3, 234, 199]
@@ -104,7 +104,7 @@ cell = [232, 16]
 
 [[element]]
 id = "row-highlight"
-name = "Hovered memo line"
+name = "Hovered Memo Line"
 kind = "image"
 parent = "lines"
 rect = [0, 0, 232, 16]
@@ -114,7 +114,7 @@ alpha = 12
 
 [[element]]
 id = "line-name"
-name = "Memo line"
+name = "Memo Line"
 kind = "label"
 parent = "lines"
 rect = [6, 1, 220, 14]
@@ -123,7 +123,7 @@ style = "dialog"
 
 [[element]]
 id = "line-value"
-name = "Memo line value"
+name = "Memo Line Value"
 kind = "label"
 parent = "lines"
 rect = [226, 1, 200, 14]
@@ -133,7 +133,7 @@ align = "right"
 
 [[element]]
 id = "scrollbar"
-name = "Memo scroll bar"
+name = "Memo Scroll Bar"
 kind = "scrollbar"
 rect = [252, 44, 16, 200]
 target = "lines"
@@ -184,7 +184,6 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars",
 
 [[preview]]
 name = "long-scrolled-middle"
-hover = "lines#9"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "memo.lines" = [{ "item.hovered" = false, "item.name" = "Memo entry 1", "item.value" = "3" }, { "item.hovered" = false, "item.name" = "Memo entry 2", "item.value" = "6" }, { "item.hovered" = false, "item.name" = "Memo entry 3", "item.value" = "9" }, { "item.hovered" = false, "item.name" = "Memo entry 4", "item.value" = "12" }, { "item.hovered" = false, "item.name" = "Memo entry 5", "item.value" = "15" }, { "item.hovered" = false, "item.name" = "Memo entry 6", "item.value" = "18" }, { "item.hovered" = false, "item.name" = "Memo entry 7", "item.value" = "21" }, { "item.hovered" = false, "item.name" = "Memo entry 8", "item.value" = "24" }, { "item.hovered" = false, "item.name" = "Memo entry 9", "item.value" = "27" }, { "item.hovered" = false, "item.name" = "Memo entry 10", "item.value" = "30" }, { "item.hovered" = false, "item.name" = "Memo entry 11", "item.value" = "33" }, { "item.hovered" = false, "item.name" = "Memo entry 12", "item.value" = "36" }, { "item.hovered" = false, "item.name" = "Memo entry 13", "item.value" = "39" }, { "item.hovered" = false, "item.name" = "Memo entry 14", "item.value" = "42" }, { "item.hovered" = false, "item.name" = "Memo entry 15", "item.value" = "45" }, { "item.hovered" = false, "item.name" = "Memo entry 16", "item.value" = "48" }, { "item.hovered" = false, "item.name" = "Memo entry 17", "item.value" = "51" }, { "item.hovered" = false, "item.name" = "Memo entry 18", "item.value" = "54" }, { "item.hovered" = false, "item.name" = "Memo entry 19", "item.value" = "57" }, { "item.hovered" = false, "item.name" = "Memo entry 20", "item.value" = "60" }, { "item.hovered" = false, "item.name" = "Memo entry 21", "item.value" = "63" }, { "item.hovered" = false, "item.name" = "Memo entry 22", "item.value" = "66" }, { "item.hovered" = false, "item.name" = "Memo entry 23", "item.value" = "69" }, { "item.hovered" = false, "item.name" = "Memo entry 24", "item.value" = "72" }]
@@ -240,7 +239,7 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars",
 
 [[preview]]
 name = "close-hover"
-hover = ["close", "lines#2"]
+hover = "close"
 open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "memo.lines" = [{ "item.hovered" = false, "item.name" = "Name", "item.value" = "Aria" }, { "item.hovered" = false, "item.name" = "", "item.value" = "" }, { "item.hovered" = false, "item.name" = "Class", "item.value" = "Warrior" }]
@@ -254,7 +253,7 @@ open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup
 
 [[preview]]
 name = "scroll-up-hover"
-hover = ["lines#9", "scrollbar#up"]
+hover = "scrollbar#up"
 open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "memo.lines" = [{ "item.hovered" = false, "item.name" = "Memo entry 1", "item.value" = "3" }, { "item.hovered" = false, "item.name" = "Memo entry 2", "item.value" = "6" }, { "item.hovered" = false, "item.name" = "Memo entry 3", "item.value" = "9" }, { "item.hovered" = false, "item.name" = "Memo entry 4", "item.value" = "12" }, { "item.hovered" = false, "item.name" = "Memo entry 5", "item.value" = "15" }, { "item.hovered" = false, "item.name" = "Memo entry 6", "item.value" = "18" }, { "item.hovered" = false, "item.name" = "Memo entry 7", "item.value" = "21" }, { "item.hovered" = false, "item.name" = "Memo entry 8", "item.value" = "24" }, { "item.hovered" = false, "item.name" = "Memo entry 9", "item.value" = "27" }, { "item.hovered" = false, "item.name" = "Memo entry 10", "item.value" = "30" }, { "item.hovered" = false, "item.name" = "Memo entry 11", "item.value" = "33" }, { "item.hovered" = false, "item.name" = "Memo entry 12", "item.value" = "36" }, { "item.hovered" = false, "item.name" = "Memo entry 13", "item.value" = "39" }, { "item.hovered" = false, "item.name" = "Memo entry 14", "item.value" = "42" }, { "item.hovered" = false, "item.name" = "Memo entry 15", "item.value" = "45" }, { "item.hovered" = false, "item.name" = "Memo entry 16", "item.value" = "48" }, { "item.hovered" = false, "item.name" = "Memo entry 17", "item.value" = "51" }, { "item.hovered" = false, "item.name" = "Memo entry 18", "item.value" = "54" }, { "item.hovered" = false, "item.name" = "Memo entry 19", "item.value" = "57" }, { "item.hovered" = false, "item.name" = "Memo entry 20", "item.value" = "60" }, { "item.hovered" = false, "item.name" = "Memo entry 21", "item.value" = "63" }, { "item.hovered" = false, "item.name" = "Memo entry 22", "item.value" = "66" }, { "item.hovered" = false, "item.name" = "Memo entry 23", "item.value" = "69" }, { "item.hovered" = false, "item.name" = "Memo entry 24", "item.value" = "72" }]
@@ -268,7 +267,7 @@ open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup
 
 [[preview]]
 name = "scroll-down-hover"
-hover = ["lines#9", "scrollbar#down"]
+hover = "scrollbar#down"
 open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "memo.lines" = [{ "item.hovered" = false, "item.name" = "Memo entry 1", "item.value" = "3" }, { "item.hovered" = false, "item.name" = "Memo entry 2", "item.value" = "6" }, { "item.hovered" = false, "item.name" = "Memo entry 3", "item.value" = "9" }, { "item.hovered" = false, "item.name" = "Memo entry 4", "item.value" = "12" }, { "item.hovered" = false, "item.name" = "Memo entry 5", "item.value" = "15" }, { "item.hovered" = false, "item.name" = "Memo entry 6", "item.value" = "18" }, { "item.hovered" = false, "item.name" = "Memo entry 7", "item.value" = "21" }, { "item.hovered" = false, "item.name" = "Memo entry 8", "item.value" = "24" }, { "item.hovered" = false, "item.name" = "Memo entry 9", "item.value" = "27" }, { "item.hovered" = false, "item.name" = "Memo entry 10", "item.value" = "30" }, { "item.hovered" = false, "item.name" = "Memo entry 11", "item.value" = "33" }, { "item.hovered" = false, "item.name" = "Memo entry 12", "item.value" = "36" }, { "item.hovered" = false, "item.name" = "Memo entry 13", "item.value" = "39" }, { "item.hovered" = false, "item.name" = "Memo entry 14", "item.value" = "42" }, { "item.hovered" = false, "item.name" = "Memo entry 15", "item.value" = "45" }, { "item.hovered" = false, "item.name" = "Memo entry 16", "item.value" = "48" }, { "item.hovered" = false, "item.name" = "Memo entry 17", "item.value" = "51" }, { "item.hovered" = false, "item.name" = "Memo entry 18", "item.value" = "54" }, { "item.hovered" = false, "item.name" = "Memo entry 19", "item.value" = "57" }, { "item.hovered" = false, "item.name" = "Memo entry 20", "item.value" = "60" }, { "item.hovered" = false, "item.name" = "Memo entry 21", "item.value" = "63" }, { "item.hovered" = false, "item.name" = "Memo entry 22", "item.value" = "66" }, { "item.hovered" = false, "item.name" = "Memo entry 23", "item.value" = "69" }, { "item.hovered" = false, "item.name" = "Memo entry 24", "item.value" = "72" }]

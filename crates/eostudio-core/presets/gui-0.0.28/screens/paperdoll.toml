@@ -8,7 +8,7 @@ behind = ["main", "hud", "bottom-hud", "panel-chat"]
 
 [[element]]
 id = "background"
-name = "Paperdoll background, first frame"
+name = "Paperdoll Background, First Frame"
 kind = "image"
 rect = [0, 0, 380, 290]
 accept = ["overlapping-click-areas"]
@@ -18,53 +18,53 @@ drag = "window"
 
 [[element.case]]
 when = [{ value = "paperdoll.frame_index", is = 0 }]
-name = "Paperdoll background, first frame"
+name = "Paperdoll Background, First Frame"
 sprite = "paperdoll.background-0"
 
 [[element.case]]
 when = [{ value = "paperdoll.frame_index", is = 1 }]
-name = "Paperdoll background, second frame"
+name = "Paperdoll Background, Second Frame"
 sprite = "paperdoll.background-1"
 
 [[element]]
 id = "small-icon"
-name = "Character icon"
+name = "Character Icon"
 kind = "image"
 rect = [241, 262, 13, 13]
 
 [[element.case]]
 when = [{ value = "paperdoll.icon_type", not = 4 }, { value = "paperdoll.icon_type", not = 5 }, { value = "paperdoll.icon_type", not = 6 }, { value = "paperdoll.icon_type", not = 9 }, { value = "paperdoll.icon_type", not = 10 }]
-name = "Character icon"
+name = "Character Icon"
 sprite = "iface.small-icon-9"
 
 [[element.case]]
 when = [{ value = "paperdoll.icon_type", is = 4 }]
-name = "Character icon, kind 4"
+name = "Character Icon, Kind 4"
 sprite = "iface.small-icon-12"
 
 [[element.case]]
 when = [{ value = "paperdoll.icon_type", is = 9 }]
-name = "Character icon, kind 9"
+name = "Character Icon, Kind 9"
 sprite = "iface.small-icon-13"
 
 [[element.case]]
 when = [{ value = "paperdoll.icon_type", is = 5 }]
-name = "Character icon, kind 5"
+name = "Character Icon, Kind 5"
 sprite = "iface.small-icon-14"
 
 [[element.case]]
 when = [{ value = "paperdoll.icon_type", is = 10 }]
-name = "Character icon, kind 10"
+name = "Character Icon, Kind 10"
 sprite = "iface.small-icon-15"
 
 [[element.case]]
 when = [{ value = "paperdoll.icon_type", is = 6 }]
-name = "Character icon, kind 6"
+name = "Character Icon, Kind 6"
 sprite = "iface.small-icon-10"
 
 [[element]]
 id = "weapon-picture"
-name = "Weapon picture"
+name = "Weapon Picture"
 kind = "picture"
 rect = [21, 80, 0, 0]
 when = [{ value = "paperdoll.weapon_graphic", more_than = 0 }]
@@ -75,7 +75,7 @@ picture_kind = "item-icon"
 
 [[element]]
 id = "armor-picture"
-name = "Armor picture"
+name = "Armor Picture"
 kind = "picture"
 rect = [86, 80, 0, 0]
 when = [{ value = "paperdoll.armor_graphic", more_than = 0 }]
@@ -86,7 +86,7 @@ picture_kind = "item-icon"
 
 [[element]]
 id = "shield-picture"
-name = "Shield picture"
+name = "Shield Picture"
 kind = "picture"
 rect = [151, 80, 0, 0]
 when = [{ value = "paperdoll.shield_graphic", more_than = 0 }]
@@ -97,7 +97,7 @@ picture_kind = "item-icon"
 
 [[element]]
 id = "head-picture"
-name = "Head item picture"
+name = "Head Item Picture"
 kind = "picture"
 rect = [91, -2, 0, 0]
 accept = ["outside-parent"]
@@ -109,7 +109,7 @@ picture_kind = "item-icon"
 
 [[element]]
 id = "necklace-picture"
-name = "Necklace picture"
+name = "Necklace Picture"
 kind = "picture"
 rect = [156, 50, 0, 0]
 when = [{ value = "paperdoll.necklace_graphic", more_than = 0 }]
@@ -118,7 +118,7 @@ picture_kind = "item-icon"
 
 [[element]]
 id = "gloves-picture"
-name = "Gloves picture"
+name = "Gloves Picture"
 kind = "picture"
 rect = [26, 187, 0, 0]
 when = [{ value = "paperdoll.gloves_graphic", more_than = 0 }]
@@ -127,7 +127,7 @@ picture_kind = "item-icon"
 
 [[element]]
 id = "boots-picture"
-name = "Boots picture"
+name = "Boots Picture"
 kind = "picture"
 rect = [91, 218, 0, 0]
 when = [{ value = "paperdoll.boots_graphic", more_than = 0 }]
@@ -136,7 +136,7 @@ picture_kind = "item-icon"
 
 [[element]]
 id = "belt-picture"
-name = "Belt picture"
+name = "Belt Picture"
 kind = "picture"
 rect = [91, 187, 0, 0]
 when = [{ value = "paperdoll.belt_graphic", more_than = 0 }]
@@ -145,7 +145,7 @@ picture_kind = "item-icon"
 
 [[element]]
 id = "ring1-picture"
-name = "First ring picture"
+name = "First Ring Picture"
 kind = "picture"
 rect = [151, 187, 0, 0]
 when = [{ value = "paperdoll.ring1_graphic", more_than = 0 }]
@@ -154,7 +154,7 @@ picture_kind = "item-icon"
 
 [[element]]
 id = "ring2-picture"
-name = "Second ring picture"
+name = "Second Ring Picture"
 kind = "picture"
 rect = [184, 187, 0, 0]
 when = [{ value = "paperdoll.ring2_graphic", more_than = 0 }]
@@ -163,7 +163,7 @@ picture_kind = "item-icon"
 
 [[element]]
 id = "armlet1-picture"
-name = "First armlet picture"
+name = "First Armlet Picture"
 kind = "picture"
 rect = [151, 218, 0, 0]
 when = [{ value = "paperdoll.armlet1_graphic", more_than = 0 }]
@@ -172,7 +172,7 @@ picture_kind = "item-icon"
 
 [[element]]
 id = "armlet2-picture"
-name = "Second armlet picture"
+name = "Second Armlet Picture"
 kind = "picture"
 rect = [184, 218, 0, 0]
 when = [{ value = "paperdoll.armlet2_graphic", more_than = 0 }]
@@ -181,7 +181,7 @@ picture_kind = "item-icon"
 
 [[element]]
 id = "bracer1-picture"
-name = "First bracer picture"
+name = "First Bracer Picture"
 kind = "picture"
 rect = [151, 249, 0, 0]
 when = [{ value = "paperdoll.bracer1_graphic", more_than = 0 }]
@@ -190,7 +190,7 @@ picture_kind = "item-icon"
 
 [[element]]
 id = "bracer2-picture"
-name = "Second bracer picture"
+name = "Second Bracer Picture"
 kind = "picture"
 rect = [184, 249, 0, 0]
 when = [{ value = "paperdoll.bracer2_graphic", more_than = 0 }]
@@ -199,7 +199,7 @@ picture_kind = "item-icon"
 
 [[element]]
 id = "accessory-picture"
-name = "Accessory picture"
+name = "Accessory Picture"
 kind = "picture"
 rect = [54, 249, 0, 0]
 when = [{ value = "paperdoll.accessory_graphic", more_than = 0 }]
@@ -218,7 +218,7 @@ sprite = "game.button-4"
 
 [[element]]
 id = "player-name"
-name = "Player name"
+name = "Player Name"
 kind = "label"
 rect = [231, 23, 200, 16]
 accept = ["outside-parent"]
@@ -228,7 +228,7 @@ size = 7
 
 [[element]]
 id = "home-name"
-name = "Home town"
+name = "Home Town"
 kind = "label"
 rect = [231, 53, 200, 16]
 accept = ["outside-parent"]
@@ -238,7 +238,7 @@ size = 7
 
 [[element]]
 id = "class-name"
-name = "Class name"
+name = "Class Name"
 kind = "label"
 rect = [231, 83, 200, 16]
 accept = ["outside-parent"]
@@ -248,7 +248,7 @@ size = 7
 
 [[element]]
 id = "partner-name"
-name = "Partner name"
+name = "Partner Name"
 kind = "label"
 rect = [231, 113, 200, 16]
 accept = ["outside-parent"]
@@ -268,7 +268,7 @@ size = 7
 
 [[element]]
 id = "guild-name"
-name = "Guild name"
+name = "Guild Name"
 kind = "label"
 rect = [231, 203, 200, 16]
 accept = ["outside-parent"]
@@ -278,7 +278,7 @@ size = 7
 
 [[element]]
 id = "guild-rank-name"
-name = "Guild rank"
+name = "Guild Rank"
 kind = "label"
 rect = [231, 233, 200, 16]
 accept = ["outside-parent"]
@@ -288,7 +288,7 @@ size = 7
 
 [[element]]
 id = "head-slot"
-name = "Head slot"
+name = "Head Slot"
 kind = "area"
 rect = [86, 19, 56, 54]
 action = "paperdoll.take-item"
@@ -299,7 +299,7 @@ drop = [{ item = "paperdoll.equip-item" }]
 
 [[element]]
 id = "necklace-slot"
-name = "Necklace slot"
+name = "Necklace Slot"
 kind = "area"
 rect = [151, 50, 56, 23]
 action = "paperdoll.take-item"
@@ -310,7 +310,7 @@ drop = [{ item = "paperdoll.equip-item" }]
 
 [[element]]
 id = "weapon-slot"
-name = "Weapon slot"
+name = "Weapon Slot"
 kind = "area"
 rect = [21, 81, 56, 98]
 action = "paperdoll.take-item"
@@ -321,7 +321,7 @@ drop = [{ item = "paperdoll.equip-item" }]
 
 [[element]]
 id = "armor-slot"
-name = "Armor slot"
+name = "Armor Slot"
 kind = "area"
 rect = [86, 81, 56, 98]
 accept = ["overlapping-click-areas"]
@@ -333,7 +333,7 @@ drop = [{ item = "paperdoll.equip-item" }]
 
 [[element]]
 id = "shield-slot"
-name = "Shield slot"
+name = "Shield Slot"
 kind = "area"
 rect = [151, 81, 56, 98]
 action = "paperdoll.take-item"
@@ -344,7 +344,7 @@ drop = [{ item = "paperdoll.equip-item" }]
 
 [[element]]
 id = "gloves-slot"
-name = "Gloves slot"
+name = "Gloves Slot"
 kind = "area"
 rect = [21, 187, 56, 54]
 action = "paperdoll.take-item"
@@ -355,7 +355,7 @@ drop = [{ item = "paperdoll.equip-item" }]
 
 [[element]]
 id = "belt-slot"
-name = "Belt slot"
+name = "Belt Slot"
 kind = "area"
 rect = [86, 187, 56, 23]
 action = "paperdoll.take-item"
@@ -366,7 +366,7 @@ drop = [{ item = "paperdoll.equip-item" }]
 
 [[element]]
 id = "ring1-slot"
-name = "First ring slot"
+name = "First Ring Slot"
 kind = "area"
 rect = [151, 187, 23, 23]
 action = "paperdoll.take-item"
@@ -377,7 +377,7 @@ drop = [{ item = "paperdoll.equip-item" }]
 
 [[element]]
 id = "ring2-slot"
-name = "Second ring slot"
+name = "Second Ring Slot"
 kind = "area"
 rect = [184, 187, 23, 23]
 action = "paperdoll.take-item"
@@ -388,7 +388,7 @@ drop = [{ item = "paperdoll.equip-item" }]
 
 [[element]]
 id = "boots-slot"
-name = "Boots slot"
+name = "Boots Slot"
 kind = "area"
 rect = [86, 218, 56, 54]
 action = "paperdoll.take-item"
@@ -399,7 +399,7 @@ drop = [{ item = "paperdoll.equip-item" }]
 
 [[element]]
 id = "armlet1-slot"
-name = "First armlet slot"
+name = "First Armlet Slot"
 kind = "area"
 rect = [151, 218, 23, 23]
 accept = ["overlapping-click-areas"]
@@ -411,7 +411,7 @@ drop = [{ item = "paperdoll.equip-item" }]
 
 [[element]]
 id = "armlet2-slot"
-name = "Second armlet slot"
+name = "Second Armlet Slot"
 kind = "area"
 rect = [184, 218, 23, 23]
 accept = ["overlapping-click-areas"]
@@ -423,7 +423,7 @@ drop = [{ item = "paperdoll.equip-item" }]
 
 [[element]]
 id = "bracer1-slot"
-name = "First bracer slot"
+name = "First Bracer Slot"
 kind = "area"
 rect = [151, 249, 23, 23]
 action = "paperdoll.take-item"
@@ -434,7 +434,7 @@ drop = [{ item = "paperdoll.equip-item" }]
 
 [[element]]
 id = "bracer2-slot"
-name = "Second bracer slot"
+name = "Second Bracer Slot"
 kind = "area"
 rect = [184, 249, 23, 23]
 action = "paperdoll.take-item"
@@ -445,7 +445,7 @@ drop = [{ item = "paperdoll.equip-item" }]
 
 [[element]]
 id = "accessory-slot"
-name = "Accessory slot"
+name = "Accessory Slot"
 kind = "area"
 rect = [54, 249, 23, 23]
 accept = ["overlapping-click-areas"]

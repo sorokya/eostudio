@@ -8,7 +8,7 @@ behind = ["main", "hud", "bottom-hud", "panel-chat"]
 
 [[element]]
 id = "background"
-name = "Jukebox window"
+name = "Jukebox Window"
 kind = "image"
 rect = [0, 0, 272, 202]
 drag = "window"
@@ -16,7 +16,7 @@ sprite = "jukebox.background"
 
 [[element]]
 id = "row-0-highlight"
-name = "Hovered song row"
+name = "Hovered Song Row"
 kind = "image"
 rect = [19, 58, 232, 36]
 when = [{ hovered = "row-song" }]
@@ -25,7 +25,7 @@ alpha = 12
 
 [[element]]
 id = "row-1-highlight"
-name = "Hovered play row"
+name = "Hovered Play Row"
 kind = "image"
 rect = [19, 95, 232, 36]
 when = [{ hovered = "row-play" }]
@@ -34,35 +34,35 @@ alpha = 12
 
 [[element]]
 id = "browse-icon"
-name = "Browse songs icon"
+name = "Browse Songs Icon"
 kind = "image"
 rect = [26, 61, 32, 31]
 sprite = "game.icon-1"
 
 [[element]]
 id = "play-icon"
-name = "Play song icon"
+name = "Play Song Icon"
 kind = "image"
 rect = [26, 98, 32, 31]
 sprite = "game.icon-8"
 
 [[element]]
 id = "row-song"
-name = "Choose the next song"
+name = "Choose The Next Song"
 kind = "area"
 rect = [18, 51, 234, 38]
 action = "jukebox.next-song"
 
 [[element]]
 id = "row-play"
-name = "Play the selected song"
+name = "Play The Selected Song"
 kind = "area"
 rect = [18, 89, 234, 37]
 action = "jukebox.request-song"
 
 [[element]]
 id = "status"
-name = "Jukebox ready"
+name = "Jukebox Ready"
 kind = "label"
 rect = [24, 22, 230, 14]
 when = [{ any = [{ value = "jukebox.is_playing", is = false }, { all = [{ value = "jukebox.is_playing", is = true }, { value = "jukebox.requester_shown", is = false }] }, { all = [{ value = "jukebox.is_playing", is = true }, { value = "jukebox.requester_shown", is = true }] }] }]
@@ -70,22 +70,22 @@ style = "dialog"
 
 [[element.case]]
 when = [{ value = "jukebox.is_playing", is = false }]
-name = "Jukebox ready"
+name = "Jukebox Ready"
 text = "{text:game.JukeboxIsReady}"
 
 [[element.case]]
 when = [{ value = "jukebox.is_playing", is = true }, { value = "jukebox.requester_shown", is = false }]
-name = "Playing request"
+name = "Playing Request"
 text = "{text:game.PlayingRequest}"
 
 [[element.case]]
 when = [{ value = "jukebox.is_playing", is = true }, { value = "jukebox.requester_shown", is = true }]
-name = "Playing request with requester"
+name = "Playing Request With Requester"
 text = "{text:game.PlayingRequest} ({jukebox.requester_name})"
 
 [[element]]
 id = "browse-text"
-name = "Browse through songs"
+name = "Browse Through Songs"
 kind = "label"
 rect = [76, 64, 180, 14]
 text = "{text:game.BrowseThroughSongs}"
@@ -93,7 +93,7 @@ style = "dialog"
 
 [[element]]
 id = "current-text"
-name = "Current song"
+name = "Current Song"
 kind = "label"
 rect = [76, 78, 180, 14]
 text = "{text:game.Current} : {jukebox.song_name}"
@@ -101,7 +101,7 @@ style = "dialog"
 
 [[element]]
 id = "play-text"
-name = "Play selected song"
+name = "Play Selected Song"
 kind = "label"
 rect = [76, 101, 180, 14]
 text = "{text:game.PlaySelectedSong}"
@@ -109,7 +109,7 @@ style = "dialog"
 
 [[element]]
 id = "price-text"
-name = "Song price"
+name = "Song Price"
 kind = "label"
 rect = [76, 115, 180, 14]
 text = "{text:game.Current} : 25 {jukebox.gold_name}"

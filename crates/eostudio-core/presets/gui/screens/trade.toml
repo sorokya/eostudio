@@ -9,7 +9,7 @@ behind = ["main", "hud", "bottom-hud", "panel-chat"]
 
 [[element]]
 id = "background"
-name = "Trade window"
+name = "Trade Window"
 kind = "image"
 rect = [0, 0, 550, 290]
 drag = "window"
@@ -17,7 +17,7 @@ sprite = "trade.background"
 
 [[element]]
 id = "partner-name"
-name = "Partner name"
+name = "Partner Name"
 kind = "label"
 rect = [20, 17, 170, 16]
 when = [{ any = [{ value = "trade.partner_count", less_than = 1 }, { value = "trade.partner_count", more_than = 0 }] }]
@@ -25,17 +25,17 @@ style = "dialog"
 
 [[element.case]]
 when = [{ value = "trade.partner_count", less_than = 1 }]
-name = "Partner name"
+name = "Partner Name"
 text = "{trade.partner_name}"
 
 [[element.case]]
 when = [{ value = "trade.partner_count", more_than = 0 }]
-name = "Partner name and item count"
+name = "Partner Name And Item Count"
 text = "{trade.partner_name} [{trade.partner_count}]"
 
 [[element]]
 id = "partner-status"
-name = "Partner status"
+name = "Partner Status"
 kind = "label"
 rect = [197, 17, 80, 16]
 text = "{trade.partner_status}"
@@ -43,7 +43,7 @@ style = "dialog"
 
 [[element]]
 id = "own-name"
-name = "Own name"
+name = "Own Name"
 kind = "label"
 rect = [287, 17, 170, 16]
 when = [{ any = [{ value = "trade.own_count", less_than = 1 }, { value = "trade.own_count", more_than = 0 }] }]
@@ -51,17 +51,17 @@ style = "dialog"
 
 [[element.case]]
 when = [{ value = "trade.own_count", less_than = 1 }]
-name = "Own name"
+name = "Own Name"
 text = "{trade.own_name}"
 
 [[element.case]]
 when = [{ value = "trade.own_count", more_than = 0 }]
-name = "Own name and item count"
+name = "Own Name And Item Count"
 text = "{trade.own_name} [{trade.own_count}]"
 
 [[element]]
 id = "own-status"
-name = "Own status"
+name = "Own Status"
 kind = "label"
 rect = [464, 17, 80, 16]
 text = "{trade.own_status}"
@@ -69,7 +69,7 @@ style = "dialog"
 
 [[element]]
 id = "partner-items"
-name = "Partner's offer"
+name = "Partner's Offer"
 kind = "list"
 rect = [18, 50, 234, 185]
 source = "trade.partner_items"
@@ -80,7 +80,7 @@ flow = "down"
 
 [[element]]
 id = "partner-slot"
-name = "Partner item slot"
+name = "Partner Item Slot"
 kind = "image"
 parent = "partner-items"
 rect = [0, 0, 64, 32]
@@ -88,7 +88,7 @@ sprite = "trade.item-slot"
 
 [[element]]
 id = "partner-picture"
-name = "Partner item picture"
+name = "Partner Item Picture"
 kind = "picture"
 parent = "partner-items"
 rect = [-1, 0, 64, 32]
@@ -99,7 +99,7 @@ picture_kind = "item-ground"
 
 [[element]]
 id = "partner-icon-tooltip"
-name = "Partner item icon tooltip"
+name = "Partner Item Icon Tooltip"
 kind = "area"
 parent = "partner-items"
 rect = [-8, 0, 64, 37]
@@ -108,7 +108,7 @@ accept = ["outside-parent"]
 
 [[element]]
 id = "partner-item-name"
-name = "Partner item name"
+name = "Partner Item Name"
 kind = "label"
 parent = "partner-items"
 rect = [68, 3, 160, 14]
@@ -117,7 +117,7 @@ style = "dialog"
 
 [[element]]
 id = "partner-amount"
-name = "Partner item amount"
+name = "Partner Item Amount"
 kind = "label"
 parent = "partner-items"
 rect = [68, 18, 160, 14]
@@ -126,22 +126,22 @@ style = "dialog"
 
 [[element.case]]
 when = [{ value = "item.type", not = 12 }]
-name = "Partner item amount"
+name = "Partner Item Amount"
 text = "x {item.amount}"
 
 [[element.case]]
 when = [{ value = "item.type", is = 12 }, { value = "item.gender", is = false }]
-name = "Partner item amount, female"
+name = "Partner Item Amount, Female"
 text = "x {item.amount}  ({text:game.Female})"
 
 [[element.case]]
 when = [{ value = "item.type", is = 12 }, { value = "item.gender", is = true }]
-name = "Partner item amount, male"
+name = "Partner Item Amount, Male"
 text = "x {item.amount}  ({text:game.Male})"
 
 [[element]]
 id = "own-items"
-name = "Own offer"
+name = "Own Offer"
 kind = "list"
 rect = [284, 50, 230, 185]
 hit = [281, 44, 234, 199]
@@ -154,7 +154,7 @@ flow = "down"
 
 [[element]]
 id = "own-highlight"
-name = "Hovered own row"
+name = "Hovered Own Row"
 kind = "image"
 parent = "own-items"
 rect = [-2, -3, 232, 36]
@@ -165,7 +165,7 @@ alpha = 12
 
 [[element]]
 id = "own-slot"
-name = "Own item slot"
+name = "Own Item Slot"
 kind = "image"
 parent = "own-items"
 rect = [0, 0, 64, 32]
@@ -173,7 +173,7 @@ sprite = "trade.item-slot"
 
 [[element]]
 id = "own-picture"
-name = "Own item picture"
+name = "Own Item Picture"
 kind = "picture"
 parent = "own-items"
 rect = [-1, 0, 64, 32]
@@ -184,7 +184,7 @@ picture_kind = "item-ground"
 
 [[element]]
 id = "own-item-name"
-name = "Own item name"
+name = "Own Item Name"
 kind = "label"
 parent = "own-items"
 rect = [68, 3, 160, 14]
@@ -193,7 +193,7 @@ style = "dialog"
 
 [[element]]
 id = "own-amount"
-name = "Own item amount"
+name = "Own Item Amount"
 kind = "label"
 parent = "own-items"
 rect = [68, 18, 160, 14]
@@ -202,29 +202,29 @@ style = "dialog"
 
 [[element.case]]
 when = [{ value = "item.type", not = 12 }]
-name = "Own item amount"
+name = "Own Item Amount"
 text = "x {item.amount}"
 
 [[element.case]]
 when = [{ value = "item.type", is = 12 }, { value = "item.gender", is = false }]
-name = "Own item amount, female"
+name = "Own Item Amount, Female"
 text = "x {item.amount}  ({text:game.Female})"
 
 [[element.case]]
 when = [{ value = "item.type", is = 12 }, { value = "item.gender", is = true }]
-name = "Own item amount, male"
+name = "Own Item Amount, Male"
 text = "x {item.amount}  ({text:game.Male})"
 
 [[element]]
 id = "own-drop"
-name = "Own offer drop area"
+name = "Own Offer Drop Area"
 kind = "area"
 rect = [281, 44, 234, 199]
 drop = [{ item = "trade.add-item" }]
 
 [[element]]
 id = "partner-scrollbar"
-name = "Partner's scroll bar"
+name = "Partner's Scroll Bar"
 kind = "scrollbar"
 rect = [252, 44, 16, 200]
 target = "partner-items"
@@ -238,7 +238,7 @@ offset = "trade.partner_thumb_offset"
 
 [[element]]
 id = "own-scrollbar"
-name = "Own scroll bar"
+name = "Own Scroll Bar"
 kind = "scrollbar"
 rect = [518, 44, 16, 200]
 target = "own-items"

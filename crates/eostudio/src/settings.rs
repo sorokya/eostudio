@@ -108,6 +108,42 @@ pub struct ClientDrawingExportSettings {
     pub output: String,
 }
 
+/// One project's remembered Export Interface choices.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuiExportSettings {
+    /// Selected export format index (`GuiExportFormat::ALL` order).
+    #[serde(default)]
+    pub format: usize,
+    /// Selected pictures mode index (`GuiPictures::ALL` order).
+    #[serde(default)]
+    pub pictures: usize,
+    /// Whether GUIDE.md and the example viewer page are written.
+    #[serde(default = "default_true")]
+    pub include_example: bool,
+    /// Whether previews are written with the screens.
+    #[serde(default)]
+    pub include_previews: bool,
+    /// Whether sample item, spell and NPC pictures are written.
+    #[serde(default)]
+    pub include_pictures: bool,
+    /// Last output folder chosen for this project.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub output: String,
+}
+
+impl Default for GuiExportSettings {
+    fn default() -> Self {
+        Self {
+            format: 0,
+            pictures: 0,
+            include_example: true,
+            include_previews: false,
+            include_pictures: false,
+            output: String::new(),
+        }
+    }
+}
+
 /// The user's settings file contents.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
@@ -221,6 +257,9 @@ pub struct Settings {
     /// Remembered Client Drawing export choices per canonical project path.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub project_client_drawing_exports: BTreeMap<String, ClientDrawingExportSettings>,
+    /// Remembered Export Interface choices per canonical project path.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub project_gui_exports: BTreeMap<String, GuiExportSettings>,
     /// Remembered recent documents per canonical project path, most recent
     /// first (encoded with `documents::encode_document_key`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -273,6 +312,7 @@ impl Default for Settings {
             project_import_folders: BTreeMap::new(),
             project_export_folders: BTreeMap::new(),
             project_client_drawing_exports: BTreeMap::new(),
+            project_gui_exports: BTreeMap::new(),
             project_columns: BTreeMap::new(),
             project_grid_columns: BTreeMap::new(),
             project_workspace: BTreeMap::new(),
@@ -644,6 +684,24 @@ impl Settings {
             self.project_client_drawing_exports.remove(project);
         } else {
             self.project_client_drawing_exports
+                .insert(project.to_owned(), settings);
+        }
+    }
+
+    /// Remembered Export Interface choices for `project`.
+    pub fn gui_export_for(&self, project: &str) -> GuiExportSettings {
+        self.project_gui_exports
+            .get(project)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Saves or clears the remembered Export Interface choices for `project`.
+    pub fn set_gui_export(&mut self, project: &str, settings: GuiExportSettings) {
+        if settings == GuiExportSettings::default() {
+            self.project_gui_exports.remove(project);
+        } else {
+            self.project_gui_exports
                 .insert(project.to_owned(), settings);
         }
     }

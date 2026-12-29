@@ -961,7 +961,7 @@ fn compare_with_client_default_lists_differences_and_jumps_to_the_part() {
         .iter()
         .position(|row| row.part.as_deref() == Some("title") && row.property == "Place")
         .expect("changed place row");
-    assert_eq!(rows[row].part_name, "Shop keeper name");
+    assert_eq!(rows[row].part_name, "Shop Keeper Name");
     assert_eq!(h.ui()[list].len(), rows.len());
     h.send(Msg::Dock(DockMsg::CloseRequested(doc.panel_id())));
     settle(&mut h);
@@ -995,21 +995,29 @@ fn preview_bar_lists_pages_hover_empty_and_long_list_and_uses_record_samples() {
             "preview {wanted} missing: {names:?}"
         );
     }
-    let menu_image = screen_doc(&h, &doc)
-        .rendered_image
-        .clone()
-        .expect("menu preview rendered");
     let buy = names.iter().position(|name| name == "Buy").unwrap();
-    h.send(Msg::Gui(GuiMsg::Preview {
-        doc: doc.clone(),
-        index: buy,
-    }));
-    settle(&mut h);
+    assert_eq!(
+        screen_doc(&h, &doc).preview,
+        buy,
+        "the first look opens the main Buy preview"
+    );
+    assert!(screen_doc(&h, &doc).previews[buy].main);
     assert_eq!(h.ui()[combo].selection(), Some(buy));
     let buy_image = screen_doc(&h, &doc)
         .rendered_image
         .clone()
         .expect("buy preview rendered");
+    let menu = names.iter().position(|name| name == "Menu").unwrap();
+    h.send(Msg::Gui(GuiMsg::Preview {
+        doc: doc.clone(),
+        index: menu,
+    }));
+    settle(&mut h);
+    assert_eq!(h.ui()[combo].selection(), Some(menu));
+    let menu_image = screen_doc(&h, &doc)
+        .rendered_image
+        .clone()
+        .expect("menu preview rendered");
     assert_ne!(
         menu_image.rgba(),
         buy_image.rgba(),
@@ -1045,6 +1053,22 @@ fn preview_bar_lists_pages_hover_empty_and_long_list_and_uses_record_samples() {
         item_names.contains(&first),
         "sample item {first} is from the project"
     );
+
+    for key in ["panel-inventory", "character-select"] {
+        let doc = DocKey::GuiScreen(key.to_owned());
+        h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        settle(&mut h);
+        let state = screen_doc(&h, &doc);
+        let main = state
+            .previews
+            .iter()
+            .position(|preview| preview.main)
+            .expect("main preview");
+        assert_eq!(
+            state.preview, main,
+            "{key} first look should open its main preview"
+        );
+    }
 }
 
 #[test]
@@ -1894,7 +1918,7 @@ fn search_finds_interface_screens_and_parts_and_opens_them() {
             .search_state
             .entries
             .iter()
-            .any(|entry| entry.kind == "Interface part" && entry.text == "Shop keeper name")
+            .any(|entry| entry.kind == "Interface part" && entry.text == "Shop Keeper Name")
     );
     h.send(Msg::Search(SearchMsg::Filter(
         "shop keeper name".to_owned(),
@@ -1904,7 +1928,7 @@ fn search_finds_interface_screens_and_parts_and_opens_them() {
     assert!(!shown.is_empty());
     let top = &h.app().search_state.entries[shown[0]];
     assert_eq!(top.group, crate::shell::search::SearchGroup::InterfaceParts);
-    assert_eq!(top.text, "Shop keeper name");
+    assert_eq!(top.text, "Shop Keeper Name");
     let entry_row = h
         .app()
         .search_state
@@ -2057,7 +2081,7 @@ fn properties_panel_shows_empty_single_and_multiple_selection_states() {
     select_part(&mut h, &doc, "menu-buy-title");
     let props = screen_doc(&h, &doc).props;
     let name_row = leaf(&mut h, props, "Name");
-    assert_eq!(name_row.display_text(), "Buy list entry");
+    assert_eq!(name_row.display_text(), "Buy List Entry");
     assert!(!name_row.is_different());
 
     // Two parts: differing values show "(different)", matching values stay plain.
@@ -2148,30 +2172,31 @@ fn parts_group_by_page_and_selecting_hidden_part_switches_preview() {
         }
     }
     assert!(
-        craft_visible,
-        "the craft list icon shows in the Menu preview"
+        !craft_visible,
+        "the craft list icon belongs to the Menu page and is hidden on Buy"
     );
-    // The chosen preview is the first page (Menu); parts that only show on Buy
-    // are gray and selecting one switches to the Buy preview.
-    let buy_part = state
+    // The first look is the main Buy preview; Menu parts are gray and
+    // selecting one switches to the Menu preview.
+    let menu_part = state
         .parts_rows
         .iter()
         .find_map(|row| match row {
             crate::gui_doc::GuiPartRow::Part {
                 element, visible, ..
-            } if !*visible && element == "items" => Some(element.clone()),
+            } if !*visible && element == "menu-buy-title" => Some(element.clone()),
             _ => None,
         })
-        .expect("a part hidden in the current preview");
+        .expect("a part hidden in the Buy preview");
     let preview_before = screen_doc(&h, &doc).preview;
-    select_part(&mut h, &doc, &buy_part);
+    select_part(&mut h, &doc, &menu_part);
     settle(&mut h);
     let state = screen_doc(&h, &doc);
     assert_ne!(
         state.preview, preview_before,
         "switched to a preview showing the part"
     );
-    assert_eq!(state.primary.as_deref(), Some(buy_part.as_str()));
+    assert_eq!(state.preview_names[state.preview], "Menu");
+    assert_eq!(state.primary.as_deref(), Some(menu_part.as_str()));
 }
 
 #[test]

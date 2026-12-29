@@ -8,7 +8,7 @@ behind = ["main", "hud", "bottom-hud", "panel-chat"]
 
 [[element]]
 id = "background"
-name = "Picture document window"
+name = "Picture Document Window"
 kind = "image"
 rect = [0, 0, 405, 290]
 hit = [0, 0, 406, 281]
@@ -18,7 +18,7 @@ sprite = "visual-doc.background"
 
 [[element]]
 id = "picture"
-name = "Document picture"
+name = "Document Picture"
 kind = "special"
 rect = [26, 26, 352, 216]
 drag = "scroll"

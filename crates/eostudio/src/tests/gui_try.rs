@@ -4,7 +4,10 @@ use super::harness::*;
 
 use crate::gui_doc::try_it::{TryItAction, TryItDoc, TryItMsg};
 use crate::msg::{DocumentMsg, GuiMsg, MenuMsg, Msg, TreeAction, TreeMsg};
-use bevel::{CheckBox, Key as InputKey, Modifiers, Point, Value as PropValue};
+use bevel::{
+    CheckBox, Key as InputKey, KeyEvent, Modifiers, MouseButton, MouseButtons, MouseEvent,
+    MouseKind, Point, Value as PropValue,
+};
 
 fn settle(h: &mut Harness<App>) {
     let _ = h.render();
@@ -510,10 +513,42 @@ fn buy_page_shows_real_shop_items_and_logs_buy() {
             state
                 .log()
                 .iter()
-                .any(|line| line == &format!("Buy Item: {first} (would be sent to the server)")),
+                .any(|line| line == &format!("Bought Item: {first} (would be sent to the server)")),
             "log has the real item name: {:?}",
             state.log()
         );
+        assert!(
+            state.log().iter().any(|line| line == "Opened the buy list"),
+            "the buy page action is logged in past tense: {:?}",
+            state.log()
+        );
+        assert!(
+            !state.log().iter().any(|line| line == "Open the buy list"),
+            "the imperative preset name is not logged directly"
+        );
+    }
+    // Back and Close are past tense too, and Close is logged once.
+    click_client(&mut h, &doc, 49 + 48 + 45, 13 + 253 + 13);
+    assert!(
+        try_it_doc(&h, &doc)
+            .state
+            .log()
+            .iter()
+            .any(|line| line == "Went back to shop menu"),
+        "Back to shop menu is past tense: {:?}",
+        try_it_doc(&h, &doc).state.log
+    );
+    click_client(&mut h, &doc, 49 + 96 + 45, 13 + 253 + 13);
+    {
+        let log = try_it_doc(&h, &doc).state.log();
+        assert_eq!(
+            log.iter()
+                .filter(|line| line.as_str() == "Closed Shop")
+                .count(),
+            1,
+            "closing the shop logs once: {log:?}"
+        );
+        assert!(!log.iter().any(|line| line == "Close shop"));
     }
 }
 
@@ -722,6 +757,49 @@ fn character_look_drives_characters_map_and_paperdoll() {
             "Contents has {label}: {labels:?}"
         );
     }
+    {
+        let props = try_it_doc(&h, &characters).props;
+        let rows = h.ui()[props].rows();
+        let find = |name: &str| {
+            rows.iter()
+                .flat_map(|row| row.children_rows().iter())
+                .find(|row| row.name() == name)
+                .unwrap_or_else(|| panic!("Contents row {name}"))
+        };
+        let hair_color = find("Hair Color");
+        match hair_color.kind() {
+            bevel::PropertyKind::Enum(options) => {
+                assert_eq!(
+                    options,
+                    &[
+                        "Brown", "Green", "Pink", "Red", "Blond", "Blue", "Purple", "Luna",
+                        "White", "Black"
+                    ],
+                    "Hair Color is a named choice of the ten client colors"
+                );
+            }
+            other => panic!("Hair Color kind: {other:?}"),
+        }
+        assert_eq!(hair_color.display_text(), "Green");
+        let skin = find("Skin");
+        match skin.kind() {
+            bevel::PropertyKind::Enum(options) => {
+                assert!(options.first().is_some_and(|first| first == "Skin 1"));
+                assert!(
+                    options.iter().all(|name| name.starts_with("Skin ")),
+                    "Skin choices are named: {options:?}"
+                );
+                assert!(options.len() >= 7, "Skin has the body rows: {options:?}");
+            }
+            other => panic!("Skin kind: {other:?}"),
+        }
+        assert_eq!(skin.display_text(), "Skin 2");
+        assert_eq!(find("Gender").display_text(), "Male");
+        assert!(
+            matches!(find("Gold").kind(), bevel::PropertyKind::Integer { .. }),
+            "Gold stays a number"
+        );
+    }
 
     // Changing the look updates the first character only.
     h.send(Msg::Gui(GuiMsg::TryIt(TryItMsg::ContentsChange {
@@ -758,6 +836,46 @@ fn character_look_drives_characters_map_and_paperdoll() {
     assert!(
         try_it_doc(&h, &shop).state.map_builds > before,
         "the map figure rebuilds with the new hair style"
+    );
+    // Hair Color and Skin choices update the look and rebuild the map too.
+    h.send(Msg::Gui(GuiMsg::TryIt(TryItMsg::ContentsChange {
+        doc: characters.clone(),
+        id: bevel::PropertyId::new(11),
+        value: PropValue::Enum(3),
+    })));
+    settle(&mut h);
+    let maps = character_maps(&h);
+    assert_eq!(
+        maps[0]
+            .get("menu.character_1.hair_color")
+            .and_then(GuiValue::as_number),
+        Some(3),
+        "choosing Red sets hair color 3"
+    );
+    h.send(Msg::Gui(GuiMsg::TryIt(TryItMsg::ContentsChange {
+        doc: characters.clone(),
+        id: bevel::PropertyId::new(12),
+        value: PropValue::Enum(2),
+    })));
+    settle(&mut h);
+    let maps = character_maps(&h);
+    assert_eq!(
+        maps[0]
+            .get("menu.character_1.skin")
+            .and_then(GuiValue::as_number),
+        Some(2),
+        "choosing Skin 3 sets skin 2"
+    );
+    let before = try_it_doc(&h, &shop).state.map_builds;
+    h.send(Msg::Gui(GuiMsg::TryIt(TryItMsg::ContentsChange {
+        doc: shop.clone(),
+        id: bevel::PropertyId::new(11),
+        value: PropValue::Enum(3),
+    })));
+    settle(&mut h);
+    assert!(
+        try_it_doc(&h, &shop).state.map_builds > before,
+        "changing the hair color rebuilds the map figure"
     );
 
     // Paperdoll pictures come from the chosen look, and the picker has "(none)".
@@ -1070,6 +1188,442 @@ fn weight_and_clock_come_from_inventory_items_and_class() {
 }
 
 #[test]
+fn inventory_places_items_by_size_omits_overflow_and_moves_drag() {
+    use eostudio_core::gui::GuiValue;
+    let Some((mut h, _temp, _hooks)) = open_project("gui-try-inv-size", 1280, 900) else {
+        return;
+    };
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let doc = open_try_it(&mut h, "panel-inventory");
+    let read_rows = |h: &Harness<App>| -> Vec<BTreeMap<String, GuiValue>> {
+        match try_it_doc(h, &doc).state.run.value("inventory.items") {
+            Some(GuiValue::List(rows)) => rows
+                .iter()
+                .filter_map(|row| match row {
+                    GuiValue::Map(map) => Some(map.clone()),
+                    _ => None,
+                })
+                .collect(),
+            other => panic!("inventory items: {other:?}"),
+        }
+    };
+    // Every ItemSize enum variant maps to its client cell footprint.
+    for (index, variant) in [
+        "Size1x1", "Size1x2", "Size1x3", "Size1x4", "Size2x1", "Size2x2", "Size2x3", "Size2x4",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let record = eostudio_core::record::Record::from_iter([(
+            "size".to_owned(),
+            eostudio_core::record::Value::Enum(variant.to_owned()),
+        )]);
+        let size = crate::editor::preview::item_size_value(&project, &record);
+        assert_eq!(
+            i64::from(size),
+            index as i64,
+            "{variant} parses as its enum value"
+        );
+        let span = eostudio_core::gfx_ids::item_grid_span(size);
+        let expected = if index > 3 {
+            (2, index - 3)
+        } else {
+            (1, index + 1)
+        };
+        assert_eq!(
+            (span.0 as usize, span.1 as usize),
+            expected,
+            "{variant} span"
+        );
+    }
+    let rows = read_rows(&h);
+    assert_eq!(rows.len(), 12, "the default twelve items are placed");
+    let gui_data = project.gui_data();
+    let grid = gui_data
+        .screens
+        .get("panel-inventory")
+        .and_then(|screen| screen.elements.iter().find(|e| e.id == "grid"))
+        .expect("inventory grid");
+    let (grid_columns, grid_rows) = (grid.columns.unwrap_or(17), grid.rows.unwrap_or(4));
+    assert_eq!(grid_columns, 14, "the 0.0.28 inventory grid has 14 columns");
+    assert_eq!(grid_rows, 4, "the 0.0.28 inventory grid has 4 rows");
+    let mut occupied = vec![vec![false; grid_columns as usize]; grid_rows as usize];
+    for row in &rows {
+        let number = |key: &str| row.get(key).and_then(GuiValue::as_number).unwrap_or(0);
+        let slot = number("item.inventory_slot") as usize;
+        let name = match row.get("item.name") {
+            Some(GuiValue::Text(text)) => text.clone(),
+            _ => String::new(),
+        };
+        let key = {
+            let mut keys: Vec<Key> = project
+                .tables
+                .get("items")
+                .expect("items")
+                .keys()
+                .cloned()
+                .collect();
+            keys.sort_by(|left, right| {
+                let lock = project.lock.table("items");
+                let lid = lock.as_ref().and_then(|lock| lock.id_of(left));
+                let rid = lock.as_ref().and_then(|lock| lock.id_of(right));
+                lid.cmp(&rid)
+                    .then_with(|| left.as_str().cmp(right.as_str()))
+            });
+            keys[slot].clone()
+        };
+        let record = project
+            .tables
+            .get("items")
+            .and_then(|items| items.get(&key))
+            .expect("item record");
+        let (span_cols, span_rows) = eostudio_core::gfx_ids::item_grid_span(
+            crate::editor::preview::item_size_value(&project, record),
+        );
+        assert_eq!(
+            (number("item.columns"), number("item.rows")),
+            (i64::from(span_cols), i64::from(span_rows)),
+            "{name} keeps its record size"
+        );
+        let column = number("item.column") as i32;
+        let row_index = number("item.row") as i32;
+        assert!(
+            column >= 0
+                && row_index >= 0
+                && column + i32::from(span_cols) <= grid_columns
+                && row_index + i32::from(span_rows) <= grid_rows,
+            "{name} is inside the grid"
+        );
+        for r in row_index..row_index + i32::from(span_rows) {
+            for c in column..column + i32::from(span_cols) {
+                assert!(
+                    !occupied[r as usize][c as usize],
+                    "{name} overlaps another item at {c},{r}"
+                );
+                occupied[r as usize][c as usize] = true;
+            }
+        }
+    }
+    assert_eq!(
+        rows.len(),
+        12,
+        "all twelve default items fit without overlaps"
+    );
+
+    // Dragging an item to a free place moves it there.
+    let row = rows
+        .iter()
+        .find(|row| {
+            row.get("item.columns").and_then(GuiValue::as_number) == Some(1)
+                && row.get("item.rows").and_then(GuiValue::as_number) == Some(1)
+        })
+        .or_else(|| rows.first())
+        .expect("a draggable row");
+    let number = |key: &str| row.get(key).and_then(GuiValue::as_number).unwrap_or(0);
+    let slot = number("item.inventory_slot") as usize;
+    let span_cols = number("item.columns") as i32;
+    let span_rows = number("item.rows") as i32;
+    let source_col = number("item.column") as i32;
+    let source_row = number("item.row") as i32;
+    let mut placed = vec![vec![false; grid_columns as usize]; grid_rows as usize];
+    for item in &rows {
+        if item
+            .get("item.inventory_slot")
+            .and_then(GuiValue::as_number)
+            == Some(slot as i64)
+        {
+            continue;
+        }
+        let n = |key: &str| item.get(key).and_then(GuiValue::as_number).unwrap_or(0) as i32;
+        for r in n("item.row")..n("item.row") + n("item.rows") {
+            for c in n("item.column")..n("item.column") + n("item.columns") {
+                placed[r as usize][c as usize] = true;
+            }
+        }
+    }
+    let mut target = None;
+    for r in 0..=grid_rows - span_rows {
+        for c in 0..=grid_columns - span_cols {
+            if (c, r) == (source_col, source_row) {
+                continue;
+            }
+            if (r..r + span_rows)
+                .all(|rr| (c..c + span_cols).all(|cc| !placed[rr as usize][cc as usize]))
+            {
+                target = Some((c, r));
+                break;
+            }
+        }
+        if target.is_some() {
+            break;
+        }
+    }
+    let (target_col, target_row) = target.expect("a free place for the dragged item");
+    let screen_rect = gui_data
+        .screens
+        .get("panel-inventory")
+        .expect("inventory screen")
+        .rect;
+    let grid_origin_x = screen_rect[0] + grid.rect[0];
+    let grid_origin_y = screen_rect[1] + grid.rect[1];
+    let extra_cols = span_cols - 1;
+    let extra_rows = span_rows - 1;
+    let from = point_for(
+        &h,
+        &doc,
+        grid_origin_x + source_col * 26 + 13,
+        grid_origin_y + source_row * 26 + 13,
+    );
+    let to = point_for(
+        &h,
+        &doc,
+        grid_origin_x + 12 * extra_cols + target_col * 26 + 13,
+        grid_origin_y + 12 * extra_rows + target_row * 26 + 13,
+    );
+    // Pump between pointer steps so queued layout messages are flushed first.
+    h.pointer_move(from);
+    settle(&mut h);
+    h.pointer_down();
+    settle(&mut h);
+    h.pointer_move(to);
+    settle(&mut h);
+    h.pointer_up();
+    settle(&mut h);
+    let rows_after = read_rows(&h);
+    let moved = rows_after
+        .iter()
+        .find(|item| {
+            item.get("item.inventory_slot")
+                .and_then(GuiValue::as_number)
+                == Some(slot as i64)
+        })
+        .expect("dragged item still placed");
+    assert_eq!(
+        moved.get("item.column").and_then(GuiValue::as_number),
+        Some(target_col as i64),
+        "dragging moves the item to the free cell column"
+    );
+    assert_eq!(
+        moved.get("item.row").and_then(GuiValue::as_number),
+        Some(target_row as i64),
+        "dragging moves the item to the free cell row"
+    );
+    assert!(
+        try_it_doc(&h, &doc)
+            .state
+            .log
+            .iter()
+            .any(|line| line.starts_with("Moved Item:")),
+        "moving logs a line"
+    );
+    // A simple click on an item logs a pickup line instead of the generic action.
+    let clicked = point_for(
+        &h,
+        &doc,
+        grid_origin_x + target_col * 26 + 13,
+        grid_origin_y + target_row * 26 + 13,
+    );
+    h.click(clicked);
+    settle(&mut h);
+    let moved_name = match moved.get("item.name") {
+        Some(GuiValue::Text(name)) => name.clone(),
+        _ => String::new(),
+    };
+    assert!(
+        try_it_doc(&h, &doc)
+            .state
+            .log
+            .iter()
+            .any(|line| line == &format!("Picked Up Item: {moved_name}")),
+        "clicking an item logs a pickup line: {:?}",
+        try_it_doc(&h, &doc).state.log
+    );
+    // Overflowing items are left out and logged.
+    let large = {
+        let mut keys: Vec<Key> = project
+            .tables
+            .get("items")
+            .expect("items")
+            .keys()
+            .cloned()
+            .collect();
+        keys.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+        keys.into_iter()
+            .max_by_key(|key| {
+                let record = project
+                    .tables
+                    .get("items")
+                    .and_then(|items| items.get(key))
+                    .expect("item");
+                crate::editor::preview::item_size_value(&project, record)
+            })
+            .expect("an item")
+    };
+    let overflow_keys = vec![Some(large); 40];
+    let layout = crate::gui_doc::try_it::inventory_rows(
+        &project,
+        &overflow_keys,
+        grid_columns as usize,
+        grid_rows as usize,
+        &BTreeMap::new(),
+    );
+    assert!(
+        !layout.omitted.is_empty(),
+        "forty large items do not all fit: {} placed",
+        layout.rows.len()
+    );
+    let form = h.app().form;
+    let root = h.ui().add(form, bevel::Panel::new());
+    let key = DocKey::GuiTryIt("panel-inventory".to_owned());
+    let mut local =
+        crate::gui_doc::try_it::build_document(h.ui(), root, &key, "panel-inventory", &project);
+    crate::gui_doc::try_it::log_new_omitted(&mut local.state, layout.omitted.clone());
+    assert!(
+        local
+            .state
+            .log
+            .iter()
+            .any(|line| line.starts_with("Inventory Full:") && line.ends_with("was left out")),
+        "overflow leaves a What Happened line: {:?}",
+        local.state.log
+    );
+}
+
+#[test]
+fn inventory_grid_follows_0329_17_column_layout() {
+    use eostudio_core::gui::GuiValue;
+    let temp = TempDir::new("gui-try-inv-0329");
+    let project_dir = temp.path.join("project");
+    if !import_0329_project(&project_dir) {
+        eprintln!("skipping inventory_grid_follows_0329_17_column_layout: test data missing");
+        return;
+    }
+    let Some((mut h, _temp, _hooks)) =
+        open_project_dir("gui-try-inv-0329-open", &project_dir, 1280, 900)
+    else {
+        return;
+    };
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let doc = open_try_it(&mut h, "panel-inventory");
+    let gui_data = project.gui_data();
+    let screen = gui_data.screens.get("panel-inventory").expect("screen");
+    let grid = screen
+        .elements
+        .iter()
+        .find(|element| element.id == "grid")
+        .expect("grid");
+    assert_eq!(grid.columns, Some(17), "0.3.x has 17 inventory columns");
+    assert_eq!(grid.rows, Some(4), "0.3.x has 4 inventory rows");
+    let rows = match try_it_doc(&h, &doc).state.run.value("inventory.items") {
+        Some(GuiValue::List(rows)) => rows.clone(),
+        other => panic!("inventory items: {other:?}"),
+    };
+    assert_eq!(rows.len(), 12);
+    let mut occupied = vec![vec![false; 17]; 4];
+    for row in &rows {
+        let GuiValue::Map(map) = row else {
+            panic!("row map");
+        };
+        let n = |key: &str| map.get(key).and_then(GuiValue::as_number).unwrap_or(0);
+        let (column, row_index) = (n("item.column") as usize, n("item.row") as usize);
+        let (columns, height) = (n("item.columns") as usize, n("item.rows") as usize);
+        assert!(column + columns <= 17 && row_index + height <= 4);
+        for (r, row) in occupied.iter_mut().enumerate().skip(row_index).take(height) {
+            for (c, cell) in row.iter_mut().enumerate().skip(column).take(columns) {
+                assert!(!*cell, "0.3.x item overlap at {c},{r}");
+                *cell = true;
+            }
+        }
+    }
+}
+
+#[test]
+fn text_boxes_start_empty_except_client_filled_amount() {
+    use eostudio_core::gui::GuiValue;
+    let check = |h: &mut Harness<App>, label: &str| {
+        let project = h.app().open.as_ref().expect("open").project.clone();
+        let data = project.gui_data();
+        let doc = open_try_it(h, "login");
+        let mut edit_keys = BTreeSet::new();
+        for screen in data.screens.values() {
+            for element in &screen.elements {
+                if element.kind == eostudio_core::gui::ElementKind::Edit
+                    && let Some(key) = &element.value
+                {
+                    edit_keys.insert(key.clone());
+                }
+            }
+        }
+        assert!(!edit_keys.is_empty(), "{label}: edit elements exist");
+        for key in &edit_keys {
+            let value = try_it_doc(h, &doc).state.run.value(key).cloned();
+            if key == "game.amount_text" {
+                assert_eq!(
+                    value,
+                    Some(GuiValue::Text("1".to_owned())),
+                    "{label}: the amount box starts at the client value 1"
+                );
+            } else {
+                assert_eq!(
+                    value,
+                    Some(GuiValue::Text(String::new())),
+                    "{label}: text box {key} starts empty"
+                );
+            }
+        }
+        assert_eq!(
+            try_it_doc(h, &doc)
+                .state
+                .run
+                .value("game.amount_slider_offset"),
+            Some(&GuiValue::Number(0)),
+            "{label}: the amount slider starts at the left"
+        );
+        // The chat input starts empty and accepts typing.
+        let chat = open_try_it(h, "main");
+        let (chat_rect, screen_rect) = {
+            let data = project.gui_data();
+            let screen = &data.screens["bottom-hud"];
+            let element = screen
+                .elements
+                .iter()
+                .find(|element| element.id == "chat-input")
+                .expect("chat input");
+            (element.rect, screen.rect)
+        };
+        assert_eq!(
+            try_it_doc(h, &chat).state.run.value("chat.input"),
+            Some(&GuiValue::Text(String::new())),
+            "{label}: chat input starts empty"
+        );
+        click_client(
+            h,
+            &chat,
+            screen_rect[0] + chat_rect[0] + chat_rect[2] / 2,
+            screen_rect[1] + chat_rect[1] + chat_rect[3] / 2,
+        );
+        h.type_text("hi");
+        settle(h);
+        assert_eq!(
+            try_it_doc(h, &chat).state.run.value("chat.input"),
+            Some(&GuiValue::Text("hi".to_owned())),
+            "{label}: typing fills the chat input"
+        );
+    };
+    if let Some((mut h, _temp, _hooks)) = open_project("gui-try-empty-text", 1280, 900) {
+        check(&mut h, "0.0.28");
+    }
+    let temp = TempDir::new("gui-try-empty-text-0329");
+    let project_dir = temp.path.join("project");
+    if import_0329_project(&project_dir)
+        && let Some((mut h, _temp, _hooks)) =
+            open_project_dir("gui-try-empty-text-0329-open", &project_dir, 1280, 900)
+    {
+        check(&mut h, "0.3.x");
+    }
+}
+
+#[test]
 fn scroll_drag_window_type_filter_and_restart() {
     let Some((mut h, _temp, _hooks)) = open_project("gui-try-input", 1280, 900) else {
         return;
@@ -1141,7 +1695,10 @@ fn scroll_drag_window_type_filter_and_restart() {
             .and_then(|value| value.as_text())
             .unwrap_or("");
         let _ = first_upper;
-        assert_eq!(value, "Aevenabc", "the letters filter drops the digits");
+        assert_eq!(
+            value, "Abc",
+            "empty name box takes only letters and uppercases"
+        );
     }
 }
 
@@ -1732,4 +2289,666 @@ fn gui_try_review_screenshots() {
             let _ = &hooks;
         }
     }
+}
+
+#[derive(Default)]
+struct WalkReport {
+    screens: usize,
+    hovered: usize,
+    clicked: usize,
+    typed: usize,
+    scrolled: usize,
+    escaped: usize,
+    only_log: BTreeMap<String, BTreeSet<String>>,
+    errors: Vec<String>,
+}
+
+fn walk_mouse(h: &mut Harness<App>, doc: &DocKey, point: (i32, i32), kind: MouseKind) {
+    let position = {
+        let state = &try_it_doc(h, doc).state;
+        state.canvas_point(point.0, point.1)
+    };
+    h.send(Msg::Gui(GuiMsg::TryIt(TryItMsg::Mouse {
+        doc: doc.clone(),
+        event: MouseEvent {
+            kind,
+            position,
+            buttons: MouseButtons::default(),
+            modifiers: Modifiers::NONE,
+            clicks: 1,
+        },
+    })));
+}
+
+fn walk_wheel(h: &mut Harness<App>, doc: &DocKey, point: (i32, i32), delta: i32) {
+    walk_mouse(h, doc, point, MouseKind::Wheel(delta));
+}
+
+fn walk_key(h: &mut Harness<App>, doc: &DocKey, key: InputKey) {
+    h.send(Msg::Gui(GuiMsg::TryIt(TryItMsg::Key {
+        doc: doc.clone(),
+        event: KeyEvent::press(key, Modifiers::NONE),
+    })));
+}
+
+fn point_in_shape(x: i32, y: i32, shape: &[[i32; 2]]) -> bool {
+    let mut inside = false;
+    let mut j = shape.len().saturating_sub(1);
+    for i in 0..shape.len() {
+        let (xi, yi) = (shape[i][0], shape[i][1]);
+        let (xj, yj) = (shape[j][0], shape[j][1]);
+        if ((yi > y) != (yj > y))
+            && (f64::from(x)
+                < f64::from(xj - xi) * f64::from(y - yi) / f64::from(yj - yi) + f64::from(xi))
+        {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
+fn walk_hit_point(hit: &eostudio_core::gui::HitArea) -> (i32, i32) {
+    let rect = hit.rect;
+    let rect_center = (rect[0] + rect[2] / 2, rect[1] + rect[3] / 2);
+    if let Some(shape) = &hit.shape
+        && !shape.is_empty()
+    {
+        let count = shape.len() as i32;
+        let centroid = (
+            shape.iter().map(|point| point[0]).sum::<i32>() / count,
+            shape.iter().map(|point| point[1]).sum::<i32>() / count,
+        );
+        for point in [centroid, rect_center, (shape[0][0], shape[0][1])] {
+            if point_in_shape(point.0, point.1, shape) {
+                return point;
+            }
+        }
+    }
+    rect_center
+}
+
+fn walk_exposed_point(
+    h: &Harness<App>,
+    doc: &DocKey,
+    screen: &str,
+    hit: &eostudio_core::gui::HitArea,
+) -> (i32, i32) {
+    let state = &try_it_doc(h, doc).state;
+    let run = &state.run;
+    let data = run.data();
+    let evaluation = eostudio_core::gui::evaluate_with_hits(data, run.state());
+    let mut screens: Vec<&str> = run.open_screens().iter().map(String::as_str).collect();
+    screens.sort_by_key(|key| {
+        data.screens
+            .get(*key)
+            .map(|definition| definition.layer)
+            .unwrap_or(i32::MAX)
+    });
+    let page = run.page(screen).unwrap_or_default();
+    let target = walk_hit_key(hit, screen, &page);
+    let rect = hit.rect;
+    let center = walk_hit_point(hit);
+    let mut points: Vec<(i32, i32)> = [
+        (rect[0], rect[1]),
+        (rect[0] + rect[2] - 1, rect[1]),
+        (rect[0], rect[1] + rect[3] - 1),
+        (rect[0] + rect[2] - 1, rect[1] + rect[3] - 1),
+        (rect[0] + rect[2] / 2, rect[1]),
+        (rect[0] + rect[2] / 2, rect[1] + rect[3] - 1),
+        (rect[0], rect[1] + rect[3] / 2),
+        (rect[0] + rect[2] - 1, rect[1] + rect[3] / 2),
+    ]
+    .into_iter()
+    .collect();
+    points.push(center);
+    for step_y in 1..8 {
+        let y = rect[1] + rect[3] * step_y / 8;
+        for step_x in 1..8 {
+            let x = rect[0] + rect[2] * step_x / 8;
+            points.push((x, y));
+        }
+    }
+    for point in points {
+        if rect[2] <= 0 || rect[3] <= 0 {
+            break;
+        }
+        let inside = match &hit.shape {
+            Some(shape) => point_in_shape(point.0, point.1, shape),
+            None => {
+                point.0 >= rect[0]
+                    && point.0 < rect[0] + rect[2]
+                    && point.1 >= rect[1]
+                    && point.1 < rect[1] + rect[3]
+            }
+        };
+        if !inside {
+            continue;
+        }
+        let mut top = None;
+        for candidate in evaluation.hits.iter().rev() {
+            let Some(owner) = screens.iter().rev().copied().find(|key| {
+                data.screens.get(*key).is_some_and(|definition| {
+                    definition
+                        .elements
+                        .iter()
+                        .any(|item| item.id == candidate.element)
+                })
+            }) else {
+                continue;
+            };
+            let contains = match &candidate.shape {
+                Some(shape) => point_in_shape(point.0, point.1, shape),
+                None => {
+                    let r = candidate.rect;
+                    point.0 >= r[0]
+                        && point.0 < r[0] + r[2]
+                        && point.1 >= r[1]
+                        && point.1 < r[1] + r[3]
+                }
+            };
+            if contains {
+                top = Some((owner.to_owned(), candidate.clone()));
+                break;
+            }
+        }
+        if let Some((owner, top_hit)) = top
+            && owner == screen
+            && walk_hit_key(&top_hit, &owner, &page) == target
+        {
+            return point;
+        }
+    }
+    center
+}
+
+fn hit_owner_screen(
+    data: &eostudio_core::gui::GuiData,
+    open: &[String],
+    element: &str,
+) -> Option<String> {
+    let mut screens: Vec<&str> = open.iter().map(String::as_str).collect();
+    screens.sort_by_key(|key| {
+        data.screens
+            .get(*key)
+            .map(|screen| screen.layer)
+            .unwrap_or(i32::MAX)
+    });
+    screens
+        .iter()
+        .rev()
+        .find(|key| {
+            data.screens
+                .get(**key)
+                .is_some_and(|screen| screen.elements.iter().any(|item| item.id == element))
+        })
+        .map(|screen| (*screen).to_owned())
+}
+
+fn walk_snapshot(
+    h: &Harness<App>,
+    doc: &DocKey,
+) -> (Vec<eostudio_core::gui::DrawItem>, Vec<String>) {
+    let state = &try_it_doc(h, doc).state;
+    let items = eostudio_core::gui::evaluate_with_hits(state.run.data(), state.run.state()).items;
+    (items, state.log.clone())
+}
+
+fn check_walk_state(state: &TryItDoc, label: &str) {
+    let run = &state.state.run;
+    let data = run.data();
+    for screen in run.open_screens() {
+        assert!(
+            data.screens.contains_key(screen),
+            "{label}: open screen {screen} does not exist"
+        );
+        if let Some(definition) = data.screens.get(screen)
+            && !definition.pages.is_empty()
+        {
+            let page = run.page(screen).unwrap_or_default();
+            assert!(
+                definition.pages.iter().any(|candidate| candidate == &page),
+                "{label}: {screen} has invalid page {page:?}"
+            );
+        }
+    }
+    if let Some(focused) = run.focused() {
+        let visible = run.open_screens().iter().any(|screen| {
+            data.screens.get(screen).is_some_and(|definition| {
+                definition
+                    .elements
+                    .iter()
+                    .any(|element| element.id == focused)
+            })
+        });
+        assert!(
+            visible,
+            "{label}: focused element {focused} is not on an open screen"
+        );
+    }
+    assert!(
+        state.state.log.len() <= 100,
+        "{label}: What Happened is longer than the log limit"
+    );
+}
+
+fn walk_hit_present(h: &Harness<App>, doc: &DocKey, screen: &str, key: &str) -> bool {
+    let state = &try_it_doc(h, doc).state;
+    let run = &state.run;
+    let page = run.page(screen).unwrap_or_default();
+    let evaluation = eostudio_core::gui::evaluate_with_hits(run.data(), run.state());
+    evaluation.hits.iter().any(|hit| {
+        hit_owner_screen(run.data(), run.open_screens(), &hit.element).as_deref() == Some(screen)
+            && walk_hit_key(hit, screen, &page) == key
+    })
+}
+
+fn walk_hit_key(hit: &eostudio_core::gui::HitArea, screen: &str, page: &str) -> String {
+    format!(
+        "{}|{}|{}|{}|{:?}|{}|{}",
+        screen,
+        page,
+        hit.element,
+        hit.list_entry
+            .map_or(String::new(), |entry| entry.to_string()),
+        hit.part,
+        hit.action.as_deref().unwrap_or(""),
+        hit.right_action.as_deref().unwrap_or("")
+    )
+}
+
+fn walk_restore(
+    h: &mut Harness<App>,
+    doc: &DocKey,
+    screen: &str,
+    baseline: &BTreeSet<String>,
+    label: &str,
+    report: &mut WalkReport,
+) {
+    for _ in 0..12 {
+        let (open, target_open) = {
+            let run = &try_it_doc(h, doc).state.run;
+            (run.open_screens().to_vec(), run.is_open(screen))
+        };
+        if !target_open {
+            send_action(h, doc, TryItAction::Restart);
+            check_walk_state(try_it_doc(h, doc), label);
+            return;
+        }
+        let extra: Vec<String> = open
+            .into_iter()
+            .filter(|key| !baseline.contains(key))
+            .collect();
+        if extra.is_empty() {
+            return;
+        }
+        walk_key(h, doc, InputKey::Escape);
+        report.escaped += 1;
+        check_walk_state(try_it_doc(h, doc), label);
+    }
+    let target_open = try_it_doc(h, doc).state.run.is_open(screen);
+    assert!(target_open, "{label}: could not close overlay windows");
+}
+
+#[allow(clippy::too_many_arguments)]
+fn walk_operation(
+    h: &mut Harness<App>,
+    doc: &DocKey,
+    screen: &str,
+    baseline: &BTreeSet<String>,
+    hit: &eostudio_core::gui::HitArea,
+    point: (i32, i32),
+    operation: &str,
+    label: &str,
+    report: &mut WalkReport,
+) {
+    walk_mouse(h, doc, point, MouseKind::Move);
+    let (before_items, before_log) = walk_snapshot(h, doc);
+    match operation {
+        "left" => {
+            walk_mouse(h, doc, point, MouseKind::Down(MouseButton::Left));
+            walk_mouse(h, doc, point, MouseKind::Up(MouseButton::Left));
+        }
+        "right" => {
+            walk_mouse(h, doc, point, MouseKind::Down(MouseButton::Right));
+            walk_mouse(h, doc, point, MouseKind::Up(MouseButton::Right));
+        }
+        "drag" => {
+            let end = match hit.part.as_deref() {
+                Some("knob") => (point.0 + 12, point.1),
+                Some("thumb") => (point.0, point.1 + 8),
+                _ => (point.0 + 10, point.1 + 6),
+            };
+            walk_mouse(h, doc, point, MouseKind::Down(MouseButton::Left));
+            walk_mouse(h, doc, end, MouseKind::Move);
+            walk_mouse(h, doc, end, MouseKind::Up(MouseButton::Left));
+        }
+        "edit" => {
+            walk_mouse(h, doc, point, MouseKind::Down(MouseButton::Left));
+            walk_mouse(h, doc, point, MouseKind::Up(MouseButton::Left));
+            walk_key(h, doc, InputKey::Char('a'));
+            walk_key(h, doc, InputKey::Char('5'));
+        }
+        other => panic!("unknown walk operation {other}"),
+    }
+    let (after_items, after_log) = walk_snapshot(h, doc);
+    check_walk_state(
+        try_it_doc(h, doc),
+        &format!("{label} {screen} {operation} {}", hit.element),
+    );
+    match operation {
+        "edit" => report.typed += 1,
+        "drag" => report.clicked += 1,
+        "left" => report.clicked += 1,
+        "right" => report.clicked += 1,
+        _ => {}
+    }
+    let visible = after_items != before_items;
+    let logged = after_log != before_log;
+    if !visible && !logged {
+        report.errors.push(format!(
+            "{label} {screen}: {operation} on {} ({:?}/{:?}) gave no visible change or What Happened line",
+            hit.element,
+            if operation == "right" {
+                hit.right_action.as_deref()
+            } else {
+                hit.action.as_deref()
+            },
+            hit.part
+        ));
+    } else if !visible && logged && (operation == "left" || operation == "right") {
+        let action = if operation == "right" {
+            hit.right_action.clone()
+        } else {
+            hit.action.clone()
+        }
+        .unwrap_or_else(|| hit.element.clone());
+        let line = after_log.first().cloned().unwrap_or_default();
+        report
+            .only_log
+            .entry(action)
+            .or_default()
+            .insert(format!("{screen}: {line}"));
+    }
+    if operation == "edit" {
+        // Clearing the focused text box keeps the rest of the screen walk clean.
+        walk_key(h, doc, InputKey::Escape);
+        report.escaped += 1;
+        check_walk_state(try_it_doc(h, doc), &format!("{label} {screen} edit clear"));
+    }
+    walk_restore(h, doc, screen, baseline, label, report);
+}
+
+fn walk_every_screen_for(label: &str, h: &mut Harness<App>, report: &mut WalkReport) {
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let screens: Vec<(String, String)> = {
+        let data = project.gui_data();
+        let mut list: Vec<(String, String)> = data
+            .screens
+            .iter()
+            .map(|(key, screen)| (key.clone(), screen.name.clone()))
+            .collect();
+        list.sort_by(|left, right| left.0.cmp(&right.0));
+        list
+    };
+    assert!(
+        screens.len() >= 50,
+        "{label}: every preset screen is present"
+    );
+    for (screen, screen_title) in screens {
+        let doc = open_try_it(h, &screen);
+        report.screens += 1;
+        {
+            let doc_ref = try_it_doc(h, &doc);
+            assert!(
+                doc_ref.state.run.is_open(&screen),
+                "{label}: Try It opened {screen}"
+            );
+            let opened = format!("Opened {screen_title}");
+            assert!(
+                doc_ref.state.log.iter().any(|line| line == &opened),
+                "{label}: {screen} starts with {opened:?}: {:?}",
+                doc_ref.state.log
+            );
+            check_walk_state(doc_ref, &format!("{label} open {screen}"));
+        }
+        let baseline: BTreeSet<String> = try_it_doc(h, &doc)
+            .state
+            .run
+            .open_screens()
+            .iter()
+            .cloned()
+            .collect();
+        let baseline_page = try_it_doc(h, &doc)
+            .state
+            .run
+            .page(&screen)
+            .unwrap_or_default();
+
+        // Scroll every visible list and scroll bar, then restore the starting scroll.
+        let scroll_targets: Vec<(String, (i32, i32))> = {
+            let doc_ref = try_it_doc(h, &doc);
+            let run = &doc_ref.state.run;
+            let data = run.data();
+            let evaluation = eostudio_core::gui::evaluate_with_hits(data, run.state());
+            let mut seen = BTreeSet::new();
+            let mut targets = Vec::new();
+            for hit in &evaluation.hits {
+                if hit_owner_screen(data, run.open_screens(), &hit.element).as_deref()
+                    != Some(screen.as_str())
+                {
+                    continue;
+                }
+                let Some(definition) = data.screens.get(&screen).and_then(|definition| {
+                    definition
+                        .elements
+                        .iter()
+                        .find(|item| item.id == hit.element)
+                }) else {
+                    continue;
+                };
+                if matches!(
+                    definition.kind,
+                    eostudio_core::gui::ElementKind::List
+                        | eostudio_core::gui::ElementKind::Scrollbar
+                ) && seen.insert(hit.element.clone())
+                {
+                    targets.push((hit.element.clone(), walk_hit_point(hit)));
+                }
+            }
+            targets
+        };
+        for (_element, point) in scroll_targets {
+            walk_wheel(h, &doc, point, 1);
+            report.scrolled += 1;
+            check_walk_state(
+                try_it_doc(h, &doc),
+                &format!("{label} {screen} scroll down"),
+            );
+            walk_wheel(h, &doc, point, -1);
+            report.scrolled += 1;
+            check_walk_state(try_it_doc(h, &doc), &format!("{label} {screen} scroll up"));
+        }
+
+        let mut visited = BTreeSet::new();
+        let mut steps = 0usize;
+        loop {
+            steps += 1;
+            assert!(
+                steps < 1000,
+                "{label}: walking {screen} did not finish after {steps} steps"
+            );
+            let target_hits: Vec<eostudio_core::gui::HitArea> = {
+                let doc_ref = try_it_doc(h, &doc);
+                let run = &doc_ref.state.run;
+                if !run.is_open(&screen) {
+                    Vec::new()
+                } else {
+                    let evaluation =
+                        eostudio_core::gui::evaluate_with_hits(run.data(), run.state());
+                    evaluation
+                        .hits
+                        .into_iter()
+                        .filter(|hit| {
+                            hit_owner_screen(run.data(), run.open_screens(), &hit.element)
+                                .as_deref()
+                                == Some(screen.as_str())
+                        })
+                        .collect()
+                }
+            };
+            let current_page = try_it_doc(h, &doc)
+                .state
+                .run
+                .page(&screen)
+                .unwrap_or_default();
+            let next = target_hits
+                .iter()
+                .find(|hit| !visited.contains(&walk_hit_key(hit, &screen, &current_page)))
+                .cloned();
+            let Some(hit) = next else {
+                let (target_open, page) = {
+                    let run = &try_it_doc(h, &doc).state.run;
+                    (run.is_open(&screen), run.page(&screen).unwrap_or_default())
+                };
+                if !target_open {
+                    walk_restore(h, &doc, &screen, &baseline, label, report);
+                    continue;
+                }
+                if page != baseline_page {
+                    send_action(h, &doc, TryItAction::Restart);
+                    check_walk_state(try_it_doc(h, &doc), &format!("{label} {screen} restart"));
+                    continue;
+                }
+                break;
+            };
+            let key = walk_hit_key(&hit, &screen, &current_page);
+            visited.insert(key.clone());
+            let point = walk_exposed_point(h, &doc, &screen, &hit);
+            walk_mouse(h, &doc, point, MouseKind::Move);
+            report.hovered += 1;
+            check_walk_state(
+                try_it_doc(h, &doc),
+                &format!("{label} {screen} hover {}", hit.element),
+            );
+
+            let element = {
+                let data = try_it_doc(h, &doc).state.run.data();
+                data.screens
+                    .get(&screen)
+                    .and_then(|definition| {
+                        definition
+                            .elements
+                            .iter()
+                            .find(|item| item.id == hit.element)
+                    })
+                    .cloned()
+            };
+            let is_edit = element
+                .as_ref()
+                .is_some_and(|item| item.kind == eostudio_core::gui::ElementKind::Edit);
+            if is_edit {
+                let editable = element
+                    .as_ref()
+                    .is_some_and(|item| item.editable != Some(false))
+                    && !(screen == "message-board"
+                        && try_it_doc(h, &doc)
+                            .state
+                            .run
+                            .page("message-board")
+                            .as_deref()
+                            != Some("write"));
+                if editable {
+                    walk_operation(
+                        h, &doc, &screen, &baseline, &hit, point, "edit", label, report,
+                    );
+                }
+                continue;
+            }
+            let part = hit.part.as_deref();
+            let is_knob = part == Some("knob");
+            let is_thumb = part == Some("thumb");
+            let drag_direct = hit.action.is_none()
+                && hit.right_action.is_none()
+                && hit.part.is_none()
+                && hit.drag.is_some()
+                && hit.drag != Some(eostudio_core::gui::DragKind::Scroll);
+            let has_left = hit.action.is_some() || is_knob || (is_thumb && hit.action.is_some());
+            if has_left || drag_direct {
+                let operation = if is_knob || (is_thumb && hit.action.is_some()) || drag_direct {
+                    "drag"
+                } else {
+                    "left"
+                };
+                walk_operation(
+                    h, &doc, &screen, &baseline, &hit, point, operation, label, report,
+                );
+            }
+            if hit.right_action.is_some() && walk_hit_present(h, &doc, &screen, &key) {
+                walk_operation(
+                    h, &doc, &screen, &baseline, &hit, point, "right", label, report,
+                );
+            }
+        }
+
+        // Esc leaves the walked screen on every pass.
+        walk_key(h, &doc, InputKey::Escape);
+        report.escaped += 1;
+        check_walk_state(try_it_doc(h, &doc), &format!("{label} {screen} escape"));
+        h.send(Msg::Document(DocumentMsg::CloseAll));
+    }
+    h.send(Msg::Document(DocumentMsg::CloseAll));
+}
+
+fn report_walk(label: &str, report: &WalkReport) {
+    eprintln!(
+        "TRYIT WALK {label}: screens={} hovered={} clicked={} typed={} scrolled={} escaped={} only_log_actions={} errors={}",
+        report.screens,
+        report.hovered,
+        report.clicked,
+        report.typed,
+        report.scrolled,
+        report.escaped,
+        report.only_log.len(),
+        report.errors.len()
+    );
+    for (action, lines) in &report.only_log {
+        eprintln!(
+            "TRYIT ONLY-LOG {label} {action}: {}",
+            lines.iter().next().cloned().unwrap_or_default()
+        );
+    }
+    assert!(
+        report.errors.is_empty(),
+        "{label}: unresponsive click areas:\n{}",
+        report.errors.join("\n")
+    );
+}
+
+#[test]
+fn automatic_walk_every_screen_of_0028() {
+    let Some((mut h, _temp, _hooks)) = open_project("gui-try-walk-0028", 1280, 900) else {
+        return;
+    };
+    let mut report = WalkReport::default();
+    walk_every_screen_for("0.0.28", &mut h, &mut report);
+    report_walk("0.0.28", &report);
+}
+
+#[test]
+fn automatic_walk_every_screen_of_0329() {
+    let temp = TempDir::new("gui-try-walk-0329");
+    let project_dir = temp.path.join("project");
+    if !import_0329_project(&project_dir) {
+        eprintln!("skipping automatic_walk_every_screen_of_0329: test data missing");
+        return;
+    }
+    let Some((mut h, _temp, _hooks)) =
+        open_project_dir("gui-try-walk-0329-open", &project_dir, 1280, 900)
+    else {
+        return;
+    };
+    let mut report = WalkReport::default();
+    walk_every_screen_for("0.3.x", &mut h, &mut report);
+    report_walk("0.3.x", &report);
 }

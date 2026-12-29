@@ -143,6 +143,7 @@ pub enum CommandId {
     ExportEoserv,
     ExportDeep,
     ExportClientDrawing,
+    ExportGui,
     UpdateSchemas,
     BuildProject,
     BuildAll,
@@ -224,6 +225,7 @@ impl CommandId {
         Self::ExportEoserv,
         Self::ExportDeep,
         Self::ExportClientDrawing,
+        Self::ExportGui,
         Self::UpdateSchemas,
         Self::BuildProject,
         Self::BuildAll,
@@ -764,6 +766,13 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
             None,
             Menu(MenuMsg::ExportClientDrawing),
         ),
+        CommandId::ExportGui => spec(
+            "Export &Interface\u{2026}",
+            None,
+            None,
+            None,
+            Menu(MenuMsg::ExportGui),
+        ),
         CommandId::UpdateSchemas => {
             let mut s = spec(
                 "Update &Schemas from Preset\u{2026}",
@@ -1163,6 +1172,7 @@ pub fn command_enabled(id: CommandId, availability: &CommandAvailability) -> boo
         | CommandId::ExportEoserv
         | CommandId::ExportDeep
         | CommandId::ExportClientDrawing
+        | CommandId::ExportGui
         | CommandId::UpdateSchemas
         | CommandId::ManageTargets
         | CommandId::NextProblem
