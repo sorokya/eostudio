@@ -3,118 +3,118 @@
 [[action]]
 key = "ui.toggle-minimap"
 name = "Toggle Minimap"
-description = "Left button at (62, 330) or Tab with one text box: steps the minimap by the Minimap setting (toggled, overlay, radar) and plays the button click. On a map without a minimap shows the 'there is no map' warning."
+description = "Left button at (62, 330) or Tab with one text box: plays the button click and steps the minimap by the Minimap setting (toggled, overlay, radar); on a map without a minimap shows the 'there is no map' warning. The button sprite is tab-button-0 at y 330 even though the click at y 330..348 toggles the minimap; all panel/tab clicks wait while the 5-tick player list cooldown runs and none fire while an inventory, spell or skill drag is in progress."
 opens = ["minimap"]
 
 [[action]]
 key = "ui.open-inventory"
 name = "Open Inventory Panel"
-description = "Left button at (62, 350) or Alt+I: plays the button click and shows the inventory panel, leaving global chat."
+description = "Left button at (62, 350) or Alt+I: plays the button click and shows the inventory panel, leaving global chat. Tab click waits for the 5-tick player list cooldown and is ignored during an inventory, spell or skill drag."
 opens = ["panel-inventory"]
 
 [[action]]
 key = "ui.open-spells"
 name = "Open Spells Panel"
-description = "Left button at (62, 370) or Alt+S: plays the button click and shows the active skills panel."
+description = "Left button at (62, 370) or Alt+S: plays the button click and shows the active skills panel. Tab click waits for the 5-tick player list cooldown and is ignored during an inventory, spell or skill drag."
 opens = ["panel-spells"]
 
 [[action]]
 key = "ui.open-skills"
 name = "Open Skills Panel"
-description = "Left button at (62, 390) or Alt+A: plays the button click and shows the passive skills panel."
+description = "Left button at (62, 390) or Alt+A: plays the button click and shows the passive skills panel. Tab click waits for the 5-tick player list cooldown and is ignored during an inventory, spell or skill drag."
 opens = ["panel-skills"]
 
 [[action]]
 key = "ui.open-chat"
 name = "Open Chat Panel"
-description = "Left button at (62, 410) or Alt+C/V/B/N: plays the button click, subscribes or unsubscribes global chat and shows the chat panel with the 'chat panel is now' status message."
+description = "Left button at (62, 410) or Alt+C/V/B/N: plays the button click, subscribes or unsubscribes global chat and shows the chat panel with the 'chat panel is now' status message. SyncGlobalSubscription runs on any chat panel open. Tab click waits for the 5-tick player list cooldown and is ignored during an inventory, spell or skill drag."
 opens = ["panel-chat"]
 
 [[action]]
 key = "ui.open-status"
 name = "Open Status Panel"
-description = "Left button at (62, 430) or Alt+F: plays the button click and shows the character status panel with the 'status panel is now' status message."
+description = "Left button at (62, 430) or Alt+F: plays the button click and shows the character status panel with the 'status panel is now' status message. Tab click waits for the 5-tick player list cooldown and is ignored during an inventory, spell or skill drag."
 opens = ["panel-status"]
 
 [[action]]
 key = "ui.open-paperdoll"
 name = "Show Own Paperdoll"
-description = "Right button at (590, 350): asks the server for the own paperdoll and closes the hotkeys window; when the paperdoll is already open, plays the dialog click and closes it. Opens the inventory panel too when Auto Open Inventory is set."
+description = "Right button at (590, 350) or Alt+P: asks the server for the own paperdoll and closes the hotkeys window; when the paperdoll is already open, plays the dialog click and closes it. Opens the inventory panel too when Auto Open Inventory is set. The button at y 350 draws tab-button-6; the click area is x 590..633, y 350..368 and waits for the player list cooldown and drag gate."
 opens = ["paperdoll"]
 
 [[action]]
 key = "ui.open-hotkeys"
 name = "Open Hotkeys"
-description = "Right button at (590, 370) or Alt+H: plays the button click, closes the paperdoll and opens the hotkeys window; when open, closes it. On the first open the hotkeys window closes nothing else."
+description = "Right button at (590, 370) or Alt+H: plays the button click, closes the paperdoll and opens the hotkeys window; when open, closes it. The click area is x 590..633, y 370..388 and waits for the player list cooldown and drag gate."
 opens = ["hotkeys"]
 
 [[action]]
 key = "ui.open-playerlist"
 name = "Open Player List Panel"
-description = "Right button at (590, 390) or Alt+W: plays the button click, clears the list, asks the server for online players, starts the 5-tick panel cooldown and shows the player list panel."
+description = "Right button at (590, 390) or Alt+W: plays the button click, clears the list, asks the server for online players, starts the 5-tick panel click cooldown and shows the player list panel. The click area is x 590..633, y 390..408 and is ignored during a drag. loads background 136; no status message."
 opens = ["panel-playerlist"]
 
 [[action]]
 key = "ui.open-group"
 name = "Open Group Panel"
-description = "Right button at (590, 410) or Alt+G: plays the button click and shows the group panel, asking the server for the member list at most every 50 ticks."
+description = "Right button at (590, 410) or Alt+G: plays the button click and shows the group panel, asking the server for the member list at most every 50 ticks; loads background 142, clears counts on logout. The click area is x 590..633, y 410..428; ignored during a drag."
 opens = ["panel-group"]
 
 [[action]]
 key = "ui.open-settings"
 name = "Open Settings Panel"
-description = "Right button at (590, 430) or Alt+O: plays the button click and shows the settings panel."
+description = "Right button at (590, 430) or Alt+O: plays the button click and shows the settings panel. The click area is x 590..633, y 430..448; ignored during a drag."
 opens = ["panel-settings"]
 
 [[action]]
 key = "ui.open-friends"
 name = "Open Friends List"
-description = "Friend button at (592, 311): plays the button click, opens the social window on the friend list and asks the server for online names; the status line shows 'Friend list - use right mouse click'."
+description = "Friend button at (592, 311): plays the button click, opens the social window on the friend list and asks the server for online names; the status line shows 'Friend list - use right mouse click'. The click area is x 598..615, y 311..330 and does nothing while the social window is already open."
 opens = ["social"]
 
 [[action]]
 key = "ui.open-ignore"
 name = "Open Ignore List"
-description = "Ignore button at (609, 311): plays the button click, opens the social window on the ignore list; the status line shows 'Ignore list - use right mouse click'."
+description = "Ignore button at (609, 311): plays the button click, opens the social window on the ignore list; the status line shows 'Ignore list - use right mouse click'. The click area is x 616..633, y 311..330 and does nothing while the social window is already open."
 opens = ["social"]
 
 [[action]]
 key = "ui.corner-exit"
 name = "Exit Game"
-description = "Corner button at (590, 328): during a warp or map download logs out at once; otherwise plays the message box asking to exit the game and pauses the text boxes."
+description = "Corner button at (590, 328): during a warp or map download logs out at once; otherwise plays the message box asking to exit the game and pauses the text boxes. Hover lights the second corner-button sprite (0,22)."
 opens = ["message-box"]
 
 [[action]]
 key = "ui.stats-button"
 name = "Open Character Stats"
-description = "Top strip button at (55, 0): plays the HUD bar click and opens the character stats window."
+description = "Top strip button at (55, 0): plays the HUD bar click and opens the character stats window. The whole top edge 55..563, y <= 13 is taken by these top-bar clicks before the interface below. Click accepts y 0..13."
 opens = ["stats"]
 
 [[action]]
 key = "ui.quest-button"
 name = "Request Quest Progress"
-description = "Top strip button at (75, 0) or Alt+Q: plays the HUD bar click and asks the server for quest progress at most every 20 ticks."
+description = "Top strip button at (75, 0) or Alt+Q: plays the HUD bar click and asks the server for quest progress at most every 20 ticks. Click accepts y 0..13."
 opens = ["quests"]
 
 [[action]]
 key = "ui.toggle-health-text"
 name = "Show Health Numbers"
-description = "Click on the health bar at the top: plays the HUD bar click and toggles the health / maximum text for 40 ticks."
+description = "Click on the health bar at the top: plays the HUD bar click and toggles the health / maximum text for 40 ticks; auto damage or recovery can show it for 14 ticks. Bar click accepts y 0..10."
 
 [[action]]
 key = "ui.toggle-mana-text"
 name = "Show Mana Numbers"
-description = "Click on the mana bar at the top: plays the HUD bar click and toggles the mana / maximum text for 40 ticks."
+description = "Click on the mana bar at the top: plays the HUD bar click and toggles the mana / maximum text for 40 ticks; auto recovery can show it for 14 ticks. Bar click accepts y 0..10."
 
 [[action]]
 key = "ui.toggle-stamina-text"
 name = "Show Stamina Numbers"
-description = "Click on the stamina bar at the top: plays the HUD bar click and toggles the stamina / maximum text for 40 ticks."
+description = "Click on the stamina bar at the top: plays the HUD bar click and toggles the stamina / maximum text for 40 ticks; auto recovery can show it for 14 ticks. Bar click accepts y 0..10."
 
 [[action]]
 key = "ui.toggle-experience-text"
 name = "Show Experience Numbers"
-description = "Click on the experience bar at the top: plays the HUD bar click and toggles the experience-to-next-level text for 40 ticks."
+description = "Click on the experience bar at the top: plays the HUD bar click and toggles the experience-to-next-level text for 40 ticks; automatic experience gain can show it for 14 ticks. Bar click accepts y 0..10."
 
 [[action]]
 key = "ui.nothing"
@@ -124,92 +124,92 @@ description = "The right end of the top strip (546 to 565, top edge) consumes th
 [[action]]
 key = "chat.show-private-1"
 name = "Show First Private Chat"
-description = "Tab at (125, 435), right of the close corner: leaves global chat and shows the first private conversation; clears its unread mark."
+description = "Tab at (139..256, 435..451), right of the close corner: leaves global chat and shows the first private conversation; clears its unread mark."
 
 [[action]]
 key = "chat.show-private-2"
 name = "Show Second Private Chat"
-description = "Tab at (258, 435), right of the close corner: leaves global chat and shows the second private conversation; clears its unread mark."
+description = "Tab at (272..389, 435..451), right of the close corner: leaves global chat and shows the second private conversation; clears its unread mark."
 
 [[action]]
 key = "chat.close-private-1"
 name = "Close First Private Chat"
-description = "Corner of the first private tab at (125, 435): closes it, clears its lines and switches to the second private tab if open, else local chat."
+description = "Corner of the first private tab at (125..138, 435..451): closes it, clears its lines and switches to the second private tab if open, else local chat."
 
 [[action]]
 key = "chat.close-private-2"
 name = "Close Second Private Chat"
-description = "Corner of the second private tab at (258, 435): closes it, clears its lines and switches to the first private tab if open, else local chat."
+description = "Corner of the second private tab at (258..271, 435..451): closes it, clears its lines and switches to the first private tab if open, else local chat."
 
 [[action]]
 key = "chat.show-local"
 name = "Show Local Chat"
-description = "Local tab at (391, 435) or Alt+C: leaves global chat, shows local chat and clears its unread mark."
+description = "Local tab at (391..433, 435..451) or Alt+C: leaves global chat, shows local chat and clears its unread mark."
 
 [[action]]
 key = "chat.show-global"
 name = "Show Global Chat"
-description = "Global tab at (435, 435) or Alt+V: subscribes to global chat, shows it and clears its unread mark."
+description = "Global tab at (435..476, 435..451) or Alt+V: subscribes to global chat, shows it and clears its unread mark."
 
 [[action]]
 key = "chat.show-group"
 name = "Show Group Chat"
-description = "Group tab at (479, 435) or Alt+B: leaves global chat, shows group chat and clears its unread mark."
+description = "Group tab at (479..521, 435..451) or Alt+B: leaves global chat, shows group chat and clears its unread mark."
 
 [[action]]
 key = "chat.show-system"
 name = "Show System Chat"
-description = "System tab at (523, 435) or Alt+N: leaves global chat, shows system chat and clears its unread mark."
+description = "System tab at (523..565, 435..451) or Alt+N: leaves global chat, shows system chat and clears its unread mark."
 
 [[action]]
 key = "chat.toggle-auto-scroll"
 name = "Toggle Chat Auto Scroll"
-description = "Small button at (568, 433): switches whether the chat follows new lines."
+description = "Small button at (573..587, 435..451): switches whether the chat follows new lines."
 
 [[action]]
 key = "chat.message-sender"
 name = "Address Chat Sender"
-description = "Right click on a line of local, global or group chat: puts '!' and the line's sender into the chat input."
+description = "Right click on a local, global or group line x 127..560, y 333..430: computes the line from the open tab and puts '!' and the line's sender plus a space into the chat input."
 
 [[action]]
 key = "chat.scroll-up"
 name = "Scroll Chat Up"
-description = "Up arrow, mouse wheel up or held arrow: scrolls the open chat tab up one line; repeats after 4 ticks."
+description = "Up arrow hit [569,332,17,16], mouse wheel up or held arrow: scrolls the open chat tab up one line; the scrollbar repeat field is 4 ticks between held steps; thumb travel 50 maps 0..50 to lines (line_count - 7) * ratio."
 
 [[action]]
 key = "chat.scroll-down"
 name = "Scroll Chat Down"
-description = "Down arrow, mouse wheel down or held arrow: scrolls the open chat tab down one line; repeats after 4 ticks."
+description = "Down arrow hit [569,414,17,16], mouse wheel down or held arrow: scrolls the open chat tab down one line; repeats after 4 ticks while held; thumb travel 50 maps to lines (line_count - 7) * ratio."
 
 [[action]]
 key = "chat.scroll-page"
 name = "Drag Chat Scroll Thumb"
-description = "Grab and drag the chat scroll thumb: scrolls the open chat tab over its 50-pixel travel."
+description = "Grab and drag the chat scroll thumb: scrolls the open chat tab over its 50-pixel travel; thumb y = scroll offset + 348, 0..50."
 
 [[action]]
 key = "inventory.grid-click"
 name = "Pick Up Or Place Item"
-description = "Left click on the inventory grid: picks up the item under the cursor; while dragging, drops it on the cell, swaps it with one overlapping item, or refuses the drop on two or more; a quick second click on the same cell uses the item."
+description = "Left click on the inventory grid hit area 110..555, y 334..442: picks up the item under the cursor (plays the item pickup sound, records the start cell; drag starts at once and drag_started after drag_delay_ticks > 1). While dragging, left click drops on the clamped target cell when nothing overlaps (plays the use sound and saves the layout), swaps with one overlapping item (plays ItemPickup, remains dragged), or refuses when two or more items overlap (blocked highlight). A quick second click on the same cell (click_ticks < 3) uses the item. SaveLayout writes all 68 grid slots to LayoutKey_Inventory; PlaceLoadedItems restores saved slots then fills free cells."
 
 [[action]]
 key = "inventory.use-item"
 name = "Use Or Equip Item"
-description = "Double click on an item in the grid: uses or equips it after the type, class, level, stat, map and worn-slot checks."
+description = "Double click or quick second click on an item in the grid: uses or equips it after the type, class, level, stat, map and worn-slot checks. UseItem: visual document opens; title certificate opens the input box; cure curse asks; effect potion sends when no effect; hair tool checks hair; heal/exp/teleport/skill book check need and map restrictions; worn items check class, level, all stats, worn slot and gender; refusals show the status line and notification; successes send packets and play item sounds."
 
 [[action]]
 key = "inventory.right-click-grid"
 name = "Right Click Inventory Item"
-description = "Right click on the grid: cancels a drag; with the locker open adds the clicked item to the locker (one at a time) while under 200; otherwise uses or equips the clicked item."
+description = "Right click on the grid: cancels a drag; with the locker open adds the clicked item to the locker (one at a time) while under 200, else opens a box; otherwise uses or equips the clicked item."
 
 [[action]]
 key = "inventory.drop-button"
 name = "Drop Item Button"
-description = "Left button at (558, 391): drops the dragged item onto the map (asking an amount for a stack) or shows the drag hint when nothing is dragged."
+description = "Left button at (558, 391) or drop of a dragged item on it: drops the dragged item onto the map (asking an amount for a stack), or shows the drag hint when nothing is dragged. Drop at map centre (-1, -1); a bound item or restricted map shows a message box; empty button shows the drag hint box. Hover status is DragItemToThis."
 
 [[action]]
 key = "inventory.junk-button"
 name = "Junk Item Button"
-description = "Left button at (558, 418): destroys the dragged item after confirming, or asks an amount for a stack."
+description = "Left button at (558, 418) or drop of a dragged item on it: destroys the dragged item after confirming, or asks an amount for a stack; empty button shows the drag hint box. Hover status is DragItemToThisButton."
 
 [[action]]
 key = "inventory.cancel-drag"
@@ -219,219 +219,274 @@ description = "Right click outside the inventory grid or on the drag source: put
 [[action]]
 key = "inventory.paperdoll-drop"
 name = "Unequip Into Inventory"
-description = "Dropping an item dragged from the paperdoll on a free inventory cell: sends the unequip when there is room; cursed items show a message box."
+description = "Dropping an item dragged from the paperdoll on a free inventory cell or the grid: sends the unequip when there is room; cursed items show a message box; no room cancels; right click restores the slot picture."
 
 [[action]]
 key = "spells.grid-click"
 name = "Select Or Place Spell"
-description = "Left click on the spell grid: selects the spell; a second click on the selected spell picks it up; while dragging places it on the cell or swaps with the spell there."
+description = "Left click on the spell grid: selects the spell; a left click on the already selected spell picks it up (plays ItemPickup) and hides it on the grid; while dragging, left click places it on the cell or swaps with the spell there (saves layout); right click or leaving the grid cancels. Hover reaches row 0..1 for x > 201, y > 333; click area stops at y 440."
 
 [[action]]
 key = "spells.use-spell"
 name = "Cast Spell"
-description = "Right click on a spell slot or quick double click while dragging: casts the spell (checks mana, cooldown, casting state, target type and group)."
+description = "Right click on a spell slot or quick second click while dragging uses UseSpell: checks held, cooldown 2 ticks, mana cost, casting state, action blocking and target type (self, group, npc, player), chant, city/arena restrictions; plays Denied/Exhausted/Select sounds and the notification lose/need mana mark. Cast countdown is 4 * cast_time ticks; losing the npc/player target cancels; bard type 2 opens the musician window with weapon 49 or 50; discover type 3 sets target under A032; the target icon is raised while awaiting target or casting at npc/player under A034."
 
 [[action]]
 key = "spells.train"
 name = "Train Selected Spell"
-description = "Click either raise button at (173, 407) or (173, 425) with skill points and a selected spell: asks to confirm the training box, then sends TrainSkill; repeats are ignored for 200 ticks."
+description = "Click either raise button at (173, 407) or (173, 425) with skill points and a selected spell: asks to confirm the training box, then sends TrainSkill; repeats inside 195 ticks confirm immediately, cooldown 200 ticks and clicks during 195..199 are ignored. Buttons blink with the 0..10 phase (lit when phase > 5 and even) while skill points and a selected spell exist."
 
 [[action]]
 key = "spells.scroll-up"
 name = "Scroll Spells Up"
-description = "Up arrow, mouse wheel up or held arrow: scrolls the spell grid up one row over 3 positions."
+description = "Up arrow hit [569,332,17,16], mouse wheel up or held arrow: scrolls the spell grid up one row over 3 positions; repeats after 4 ticks while held."
 
 [[action]]
 key = "spells.scroll-down"
 name = "Scroll Spells Down"
-description = "Down arrow, mouse wheel down or held arrow: scrolls the spell grid down one row."
+description = "Down arrow hit [569,432,17,16], mouse wheel down or held arrow: scrolls the spell grid down one row; repeats after 4 ticks while held."
 
 [[action]]
 key = "spells.scroll-thumb"
 name = "Drag Spell Scroll Thumb"
-description = "Grab and drag the spell scroll thumb: scrolls the spell grid over its 68-pixel travel."
+description = "Grab and drag the spell scroll thumb: scrolls the spell grid over its 68-pixel travel; thumb y = 348 + offset, top_row = (4 - 2) * offset / 68."
 
 [[action]]
 key = "skills.grid-click"
 name = "Pick Or Place Skill"
-description = "Left click on the skill grid: selects the skill and starts dragging it at once; while dragging drops it on the cell, swaps with the skill there, or cancels outside."
+description = "Left click on the skill grid: selects the skill and starts dragging it at once; while dragging drops it on the cell, swaps with the skill there, or cancels outside. Hover reaches row 0..1 for x > 201, y > 333; click area stops at y 440; the skill has no use action."
 
 [[action]]
 key = "skills.cancel-drag"
 name = "Cancel Skill Drag"
-description = "Right click on the skill grid or outside the grid: puts the dragged skill back where it started."
+description = "Right click on the skill grid or outside it puts the dragged skill back where it started. Outside cancel rule: cancel if x > 585 or y < 339 or y > 440, except over the scroll bar x 569..585, y 332..447; a left click at x < 201 inside the y band does not cancel."
 
 [[action]]
 key = "skills.train"
 name = "Train Selected Skill"
-description = "Click either raise button at (173, 407) or (173, 425) with skill points and a selected skill: asks to confirm the training box, then sends TrainSkill; repeats are ignored for 200 ticks."
+description = "Click either raise button at (173, 407) or (173, 425) with skill points and a selected skill: asks to confirm the training box, then sends TrainSkill; repeats inside 195 ticks confirm immediately, cooldown 200 ticks and clicks during 195..199 are ignored. Buttons blink with the 0..10 phase while skill points and a selected skill exist."
 
 [[action]]
 key = "skills.scroll-up"
 name = "Scroll Skills Up"
-description = "Up arrow, mouse wheel up or held arrow: scrolls the skill grid up one row."
+description = "Up arrow hit [569,332,17,16], mouse wheel up or held arrow: scrolls the skill grid up one row; repeats after 4 ticks while held."
 
 [[action]]
 key = "skills.scroll-down"
 name = "Scroll Skills Down"
-description = "Down arrow, mouse wheel down or held arrow: scrolls the skill grid down one row."
+description = "Down arrow hit [569,432,17,16], mouse wheel down or held arrow: scrolls the skill grid down one row; repeats after 4 ticks while held."
 
 [[action]]
 key = "skills.scroll-thumb"
 name = "Drag Skill Scroll Thumb"
-description = "Grab and drag the skill scroll thumb: scrolls the skill grid over its 68-pixel travel."
+description = "Grab and drag the skill scroll thumb: scrolls the skill grid over its 68-pixel travel; thumb y = 348 + offset, top_row = (4 - 2) * offset / 68."
 
 [[action]]
 key = "status.train-str"
 name = "Train Strength"
-description = "Raise button at (208, 337) when stat points are left: asks to confirm 'Character training' / 'Do you want to train?', then sends TrainStat 1."
+description = "Raise button at (208, 337), hit x 209..226 y 338..353, when stat points are left: a click while train_confirm_ticks is 1..194 sends TrainStat at once and resets 200 ticks; clicks during 195..199 are ignored; otherwise asks ConfirmAction_TrainStat ('Character training' / 'Do you want to train?'). It ignores the mouse button."
 
 [[action]]
 key = "status.train-int"
 name = "Train Intelligence"
-description = "Raise button at (208, 355): asks to confirm, then sends TrainStat 2."
+description = "Raise button at (208, 355), hit y 356..371 when stat points are left: confirms Character training then sends TrainStat 2; click during 1..194 sends at once, 195..199 ignored; ignores the mouse button."
 
 [[action]]
 key = "status.train-wis"
 name = "Train Wisdom"
-description = "Raise button at (208, 373): asks to confirm, then sends TrainStat 3."
+description = "Raise button at (208, 373), hit y 374..389 when stat points are left: confirms Character training then sends TrainStat 3; click during 1..194 sends at once, 195..199 ignored; ignores the mouse button."
 
 [[action]]
 key = "status.train-agi"
 name = "Train Agility"
-description = "Raise button at (208, 391): asks to confirm, then sends TrainStat 4."
+description = "Raise button at (208, 391), hit y 392..407 when stat points are left: confirms Character training then sends TrainStat 4; click during 1..194 sends at once, 195..199 ignored; ignores the mouse button."
 
 [[action]]
 key = "status.train-con"
 name = "Train Constitution"
-description = "Raise button at (208, 409): asks to confirm, then sends TrainStat 5."
+description = "Raise button at (208, 409), hit y 410..425 when stat points are left: confirms Character training then sends TrainStat 5; click during 1..194 sends at once, 195..199 ignored; ignores the mouse button."
 
 [[action]]
 key = "status.train-cha"
 name = "Train Charisma"
-description = "Raise button at (208, 427): asks to confirm, then sends TrainStat 6."
+description = "Raise button at (208, 427), hit y 428..443 when stat points are left: confirms Character training then sends TrainStat 6; click during 1..194 sends at once, 195..199 ignored; ignores the mouse button."
 
 [[action]]
 key = "settings.toggle-sound"
 name = "Sound Switch"
-description = "Row at (317, 355): cycles sound volume 100% to 0% to 50% to 100% (playing the dialog click when available) or asks to enable sound when unavailable."
+description = "Row row-rectangle at x 317..336, y 355..370: cycles sound volume 100% to 0% to 50% to 100% (playing the dialog click when available) or asks to enable sound when unavailable. Marker sprite states plain/hover show the hovered row; click uses same rectangles as hover."
 
 [[action]]
 key = "settings.toggle-music"
 name = "Music Switch"
-description = "Row at (317, 373): cycles music volume 100% to 0% to 50% to 100%, or asks to enable music when unavailable; plays the dialog click."
+description = "Row at x 317..336, y 373..388: cycles music volume 100% to 0% to 50% to 100%, or asks to enable music when unavailable; plays the dialog click. Hover lights the row marker; marker redrawn only when the hovered option changes."
 
 [[action]]
 key = "settings.next-keyboard"
 name = "Keyboard Layout Switch"
-description = "Row at (317, 391): cycles keyboard layout 0 to 3 (default, Dutch, Swedish, French) and plays the dialog click."
+description = "Row at x 317..336, y 391..406: cycles keyboard layout 0 to 3 (default, Dutch, Swedish, French), reloads the layout and plays the dialog click."
 
 [[action]]
 key = "settings.next-language"
 name = "Language Switch"
-description = "Row at (317, 409): cycles language 0 to 3, reloads the string table and plays the dialog click."
+description = "Row at x 317..336, y 409..424: cycles language 0 to 3, reloads the string table and plays the dialog click."
 
 [[action]]
 key = "settings.toggle-private-messages"
 name = "Private Messages Switch"
-description = "Row at (317, 427): turns private messages on or off and tells the server; plays the dialog click and marks the game for redraw."
+description = "Row at x 317..336, y 427..443: turns private messages on or off, tells the server, plays the dialog click and marks the game for redraw."
 
 [[action]]
 key = "settings.toggle-balloons"
 name = "Speech Balloons Switch"
-description = "Row at (557, 355): turns speech balloons on or off and marks the game for redraw."
+description = "Row at x 557..576, y 355..370: turns speech balloons on or off and marks the game for redraw."
 
 [[action]]
 key = "settings.toggle-shadows"
 name = "Shadows Switch"
-description = "Row at (557, 373): turns map shadows on or off and marks the game for redraw."
+description = "Row at x 557..576, y 373..388: turns map shadows on or off and marks the game for redraw."
 
 [[action]]
 key = "settings.cycle-filter"
 name = "Word Filter Switch"
-description = "Row at (557, 391): cycles the word filter disabled, normal, exclusive."
+description = "Row at x 557..576, y 391..406: cycles the word filter Disabled, Normal, Exclusive."
 
 [[action]]
 key = "settings.toggle-log"
 name = "Chat Log Switch"
-description = "Row at (557, 409): turns the chat log file on or off, opening or closing it."
+description = "Row at x 557..576, y 409..424: turns the chat log file on or off, opening or closing it."
 
 [[action]]
 key = "settings.toggle-requests"
 name = "Player Requests Switch"
-description = "Row at (557, 427): turns requests from players on or off and marks the game for redraw."
+description = "Row at x 557..576, y 427..443: turns requests from players on or off and marks the game for redraw."
 
 [[action]]
 key = "settings.open-help"
 name = "Game Help Button"
-description = "Small button at (556, 330): plays the button click and shows the help panel at its index page; when help is open already reloads the index page."
+description = "Small help button at x 558..588, y 331..348 (sprite x 556, y 330): plays the button click and shows the help panel at its index page, loading background 163 and help/index.ehf; when help is open already reloads the index page; status message GameHelp. All switch clicks play the dialog-button click except sound when unavailable; sound starts playing it after enabling."
 
 [[action]]
 key = "playerlist.cycle-filter"
 name = "Cycle Player Filter"
-description = "Filter icon at (106, 332): cycles All, Friends, Marked, and Guild (only when in a guild), sorts and filters the list, scrolls to top and plays the dialog click."
+description = "Filter icon at x 100..115, y 332..347: cycles All, Friends, Marked, and Guild (only when in a guild), sorts and filters the list, scrolls to top and plays the dialog click. Hover/click rectangle is the same 16x16 area."
 
 [[action]]
 key = "playerlist.message"
 name = "Address Player"
-description = "Right click on a row at (127, 347): puts '!' and that player's name into the chat input."
+description = "Right click on a row at x 127..560, y 347..444: computes row = top_line + (y - 347) / 14 and puts '!' plus the shown name and a space into the chat input."
 
 [[action]]
 key = "playerlist.scroll-up"
 name = "Scroll Players Up"
-description = "Up arrow, wheel up or held arrow: scrolls the player list up one line."
+description = "Up arrow hit [569,350,17,16], wheel up or held arrow: scrolls the player list up one line; held arrows repeat after 4 ticks; wheel scrolls; thumb travel 50 maps 0..50 to lines (count - 7) * ratio."
 
 [[action]]
 key = "playerlist.scroll-down"
 name = "Scroll Players Down"
-description = "Down arrow, wheel down or held arrow: scrolls the player list down one line."
+description = "Down arrow hit [569,432,17,16], wheel down or held arrow: scrolls the player list down one line; repeats after 4 ticks; thumb travel 50 maps to lines (count - 7) * ratio."
 
 [[action]]
 key = "group.remove-member"
 name = "Remove Group Member"
-description = "Click on the member column at (460, 350) for a removable member: plays the dialog click and sends OP_GROUP delete for that player."
+description = "Click on the member remove column x 460..520, y 350..428 for a row whose member.removable is set: plays the dialog click and sends AC_DELETE / OP_GROUP player_id (2 bytes). Hover lights the remove icon (iface.group-icon-2)."
 
 [[action]]
 key = "group.scroll-up"
 name = "Scroll Group Up"
-description = "Up arrow, wheel up or held arrow: scrolls the group list up one line."
+description = "Up arrow hit [569,350,17,16], wheel up or held arrow: scrolls the group list up one line; repeats after 4 ticks while held."
 
 [[action]]
 key = "group.scroll-down"
 name = "Scroll Group Down"
-description = "Down arrow, wheel down or held arrow: scrolls the group list down one line."
+description = "Down arrow hit [569,432,17,16], wheel down or held arrow: scrolls the group list down one line; repeats after 4 ticks while held."
 
 [[action]]
 key = "help.follow-link"
 name = "Follow Help Link"
-description = "Click on a help line at (124, 350): when the line has a link, plays the select sound, keeps its text as the next title and loads that help page."
+description = "Click on a help line at x 124..568, y 350..447: row = (y - 350) / 14 and line = row + top_line (adds top_line; no check that line < count). When its link target is nonempty plays the select sound, records the clicked text as the next title and loads that page; the title shows the clicked link's text and is underlined."
 
 [[action]]
 key = "help.scroll-up"
 name = "Scroll Help Up"
-description = "Up arrow, wheel up or held arrow: scrolls the help page up one line."
+description = "Up arrow hit [569,350,17,16], wheel up or held arrow: scrolls the help page up one line; repeats after 4 ticks; thumb travel 50 maps 0..50 to lines (count - 7) * ratio."
 
 [[action]]
 key = "help.scroll-down"
 name = "Scroll Help Down"
-description = "Down arrow, wheel down or held arrow: scrolls the help page down one line."
+description = "Down arrow hit [569,432,17,16], wheel down or held arrow: scrolls the help page down one line; repeats after 4 ticks; thumb travel 50 maps to lines (count - 7) * ratio."
 
 [[action]]
 key = "news.scroll-up"
 name = "Scroll News Up"
-description = "Up arrow, wheel up or held arrow: scrolls the news up one line and stops the blinking hint."
+description = "Up arrow hit [569,350,17,16], wheel up or held arrow: scrolls the news up one line, repeats after 4 ticks and stops the blinking scroll hint."
 
 [[action]]
 key = "news.scroll-down"
 name = "Scroll News Down"
-description = "Down arrow, wheel down or held arrow: scrolls the news down one line and stops the blinking hint."
+description = "Down arrow hit [569,432,17,16], wheel down or held arrow: scrolls the news down one line, repeats after 4 ticks and stops the blinking scroll hint."
 
 [[action]]
 key = "item-tooltip.scroll-up"
 name = "Scroll Item Tooltip Up"
-description = "Mouse wheel up over the item tooltip: scrolls its lines up one when it has more than six."
+description = "Mouse wheel up over the item tooltip: scrolls its lines up one when it has more than six; returns true while line_count > 6 even at the end and marks items dirty; decrements scroll offset only when > 0."
 
 [[action]]
 key = "item-tooltip.scroll-down"
 name = "Scroll Item Tooltip Down"
-description = "Mouse wheel down over the item tooltip: scrolls its lines down one when it has more than six."
+description = "Mouse wheel down over the item tooltip: scrolls its lines down one when line_count - 6 > scroll offset; returns true while line_count > 6 even at the end and marks items dirty."
+
+[[action]]
+key = "ui.show-bar-texts"
+name = "Show All Bar Texts"
+description = "Alt+E shows the health, mana, stamina and experience bar text boxes at once. Each box lives 40 ticks after a click or 14 ticks after an automatic change and hides when its timer reaches 0."
+
+[[action]]
+key = "ui.screenshot-scroll-lock"
+name = "Screenshot With Scroll Lock"
+description = "Scroll Lock saves a screenshot of the game screen; a short screenshot cooldown blocks repeats."
+
+[[action]]
+key = "ui.screenshot-print-screen"
+name = "Screenshot With Print Screen"
+description = "Print Screen saves a screenshot of the game screen; a short screenshot cooldown blocks repeats."
+
+[[action]]
+key = "ui.escape"
+name = "Escape Key"
+description = "Escape clears the focused text box when one is focused, else closes the top open window."
+
+[[action]]
+key = "ui.panel-click-gate"
+name = "Panel Button Click Gate"
+description = "All panel/tab clicks wait while the 5-tick player list cooldown runs and none fire while an inventory, spell or skill drag is in progress. Buttons themselves are the tab-button elements, the two small social buttons, the friends and ignore buttons and the corner button."
+
+[[action]]
+key = "chat.reset"
+name = "Reset Chat On Logout"
+description = "ResetChat on logout empties every chat tab, closes both private tabs, returns the active tab to local and turns auto scroll on."
+
+[[action]]
+key = "help.open"
+name = "Load Help Page"
+description = "OpenHelpPanel loads background 163 and help/index.ehf and shows the GameHelp status message; from the settings help button or when report help lines are made. When shown already it reloads the index page; the help panel has no tab button of its own. Page lines are read from ./help/<page>.ehf; only lines containing <tag> or <tag value> are read."
+
+[[action]]
+key = "news.show"
+name = "Show News On Welcome Reply"
+description = "On a welcome reply, up to eight news items are added; if any lines load background 148 and the news panel is shown, otherwise chat is shown. The news panel has no direct tab button or close."
+
+[[action]]
+key = "inventory.drop-on-map"
+name = "Drop An Item On The Map"
+description = "Drag drop on the map view: first over trade, hotkeys, paperdoll, bank, locker or chest windows, else a reachable non-wall tile within reach; bound, restricted and protected map checks apply; stacks open the amount box; out of reach shows the out-of-range warning and a chat line. Panel buttons drop and junk use AmountBox or send drop/junk; paperdoll equip and locker/chest/bank/trade windows are handled by their own controllers. The dragged picture is drawn alpha 128 after the panel and FPS overlay, and the background under it is restored right after the flip."
+
+[[action]]
+key = "notification.toggle"
+name = "Hotkey Notification Rule"
+description = "Config HotkeyNotifications off shows nothing. A ready notification lives 6 ticks; if one is shown already, hides and waits 2 ticks before showing the new one. Item notifications show +hp/+tp and exp reward shows +spec_value; negative amounts are empty; amounts below 10000 are prefix + number and from 10000 prefix + number / 1000 + K."
+
+[[action]]
+key = "boss.bars"
+name = "Boss Bars Scan"
+description = "Every animation pass scans npcs for boss >= 1; a free bar (npc_index < 0) is taken, else slot 2. Health percent = npc.health_bar_width * 2.8 truncated, capped 100; killed_by_hit or a heal packet with was_hit starts the blink from 0 percent. Each bar hides 5000 ms after its last shown time. Blinking counter cycles 0..8, lit frame 1 at counter 0 and back to 0 at counter 4."

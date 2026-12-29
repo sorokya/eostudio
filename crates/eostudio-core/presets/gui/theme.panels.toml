@@ -71,3 +71,8 @@ color = "#101010"
 face = "MS Sans Serif"
 size = 8
 color = "#101010"
+
+[styles.panels-actor-name]
+face = "MS Sans Serif"
+size = 8
+color = "#ffffff"
