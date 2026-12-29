@@ -898,6 +898,59 @@ fn contents_groups_item_names_help_collapse_and_splitter() {
 }
 
 #[test]
+fn small_window_uses_area_averaging_and_starts_with_contents_collapsed() {
+    // A 2x2 picture downscaled to 1x1 averages all four pixels (area filter).
+    let source = bevel::Image::from_rgba(
+        2,
+        2,
+        vec![
+            255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
+        ],
+    )
+    .expect("2x2 image");
+    let averaged = crate::gui_doc::try_it::fit_game_image(&source, 1, 1).expect("downscaled image");
+    assert_eq!((averaged.width(), averaged.height()), (1, 1));
+    let pixel = &averaged.rgba()[..4];
+    assert!(
+        pixel[..3]
+            .iter()
+            .all(|channel| (126..=128).contains(channel)),
+        "area averaging mixes all four pixels: {pixel:?}"
+    );
+
+    let Some((mut h, _temp, _hooks)) = open_project("gui-try-fit1024", 1024, 1000) else {
+        return;
+    };
+    let doc = open_try_it(&mut h, "shop");
+    let side = try_it_doc(&h, &doc).side;
+    let visible = h.ui()[side].is_visible();
+    assert!(
+        !visible,
+        "Contents starts collapsed when that allows a 1:1 game"
+    );
+    {
+        let state = &try_it_doc(&h, &doc).state;
+        assert_eq!(state.zoom(), 1);
+        assert!(
+            (state.scale() - 1.0).abs() < 0.001,
+            "the game is shown 1:1 at 1024 wide: scale {}",
+            state.scale()
+        );
+    }
+    // Expanding Contents keeps the game fitted with readable area downscaling.
+    h.send(Msg::Gui(GuiMsg::TryIt(TryItMsg::Action {
+        doc: doc.clone(),
+        action: TryItAction::ToggleSide,
+    })));
+    settle(&mut h);
+    assert!(h.ui()[side].is_visible());
+    assert!(
+        try_it_doc(&h, &doc).state.scale() < 1.0,
+        "expanding Contents fits the game below 1:1"
+    );
+}
+
+#[test]
 fn scroll_drag_window_type_filter_and_restart() {
     let Some((mut h, _temp, _hooks)) = open_project("gui-try-input", 1280, 900) else {
         return;

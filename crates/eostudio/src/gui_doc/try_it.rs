@@ -260,6 +260,11 @@ impl TryItState {
         self.zoom
     }
 
+    #[cfg(test)]
+    pub fn scale(&self) -> f64 {
+        self.scale
+    }
+
     /// The screen and part under the last click.
     #[cfg(test)]
     pub fn last_click(&self) -> Option<(String, Option<String>)> {
@@ -1578,14 +1583,22 @@ pub(crate) fn layout(ui: &mut Ui<Msg>, doc: &mut TryItDoc, width: i32, height: i
     let bottom_h = doc.state.log_height.clamp(MIN_LOG_HEIGHT, max_log_height);
     doc.state.log_height = bottom_h;
     let bottom_y = height - bottom_h;
+    let expanded_side_w = SIDE_WIDTH.min((width / 3).max(150));
+    let canvas_h = (bottom_y - LOG_SPLITTER_HEIGHT - TOOLBAR_HEIGHT).max(1);
+    if doc.state.side_pref.is_none() {
+        let expanded_fits =
+            (width - expanded_side_w - 8) >= SCREEN_WIDTH && canvas_h >= SCREEN_HEIGHT;
+        let collapsed_fits =
+            (width - COLLAPSED_SIDE_WIDTH - 8) >= SCREEN_WIDTH && canvas_h >= SCREEN_HEIGHT;
+        doc.state.side_collapsed = !expanded_fits && collapsed_fits;
+    }
     let collapsed = doc.state.side_collapsed;
     let side_w = if collapsed {
         COLLAPSED_SIDE_WIDTH
     } else {
-        SIDE_WIDTH.min((width / 3).max(150))
+        expanded_side_w
     };
     let canvas_w = (width - side_w - 8).max(1);
-    let canvas_h = (bottom_y - LOG_SPLITTER_HEIGHT - TOOLBAR_HEIGHT).max(1);
     ui[doc.toolbar].set_bounds(0, 0, width, TOOLBAR_HEIGHT);
     // Keep the toolbar buttons together on the left at any width.
     ui[doc.restart].set_bounds(4, 3, 70, 24);
@@ -2103,12 +2116,24 @@ fn render_image(doc: &mut TryItDoc, project: &Project, source: &AppBitmapSource)
     Image::from_rgba(SCREEN_WIDTH as u32, SCREEN_HEIGHT as u32, rendered.pixels).ok()
 }
 
+pub(crate) fn fit_game_image(image: &Image, dest_w: i32, dest_h: i32) -> Option<Image> {
+    let width = dest_w.max(1) as u32;
+    let height = dest_h.max(1) as u32;
+    if width < SCREEN_WIDTH as u32 || height < SCREEN_HEIGHT as u32 {
+        bevel::area_downscale(image, width, height)
+    } else {
+        Some(image.clone())
+    }
+}
+
 fn draw_canvas(ui: &mut Ui<Msg>, doc: &TryItDoc, image: Option<&Image>, hits: &[gui::HitArea]) {
     let scale = doc.state.scale.max(0.001);
     let origin = doc.state.origin;
     let show_areas = doc.state.show_areas;
     let scheme = ui.scheme().clone();
-    let drawn = image.cloned();
+    let dest_w = (f64::from(SCREEN_WIDTH) * scale).round() as i32;
+    let dest_h = (f64::from(SCREEN_HEIGHT) * scale).round() as i32;
+    let drawn = image.and_then(|image| fit_game_image(image, dest_w, dest_h));
     let hits: Vec<gui::HitArea> = if show_areas {
         hits.to_vec()
     } else {
@@ -2121,8 +2146,8 @@ fn draw_canvas(ui: &mut Ui<Msg>, doc: &TryItDoc, image: Option<&Image>, hits: &[
                 BevelRect::new(
                     origin.x,
                     origin.y,
-                    (f64::from(SCREEN_WIDTH) * scale).round() as i32,
-                    (f64::from(SCREEN_HEIGHT) * scale).round() as i32,
+                    image.width() as i32,
+                    image.height() as i32,
                 ),
                 image,
             );
