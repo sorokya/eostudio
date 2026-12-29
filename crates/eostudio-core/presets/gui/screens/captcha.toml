@@ -54,7 +54,7 @@ name = "Captcha letters and noise"
 kind = "special"
 rect = [16, 71, 192, 41]
 special = "captcha-picture"
-settings = { frame = "captcha.frame", answer = "captcha.answer", letter_offsets = "captcha.letter_offsets", noise_x = 16, noise_y = 72, noise_width = 191, noise_height = 37, noise_rows = 160, noise_shift = 30, letter_pitch = 34, letter_width = 33, letter_height = 37, sway_min = 7, sway_max = 14, hidden_count = 2, decoy_alpha = 180, transparent = "black" }
+settings = { frame = "captcha.frame", answer = "captcha.answer", letter_offsets = "captcha.letter_offsets", noise_x = 16, noise_y = 72, noise_width = 191, noise_height = 37, noise_rows = 160, noise_shift = 30, letter_pitch = 34, letter_offset_px = 34, letter_width = 33, letter_height = 37, letter_y_sub = 1, sway_min = 7, sway_max = 14, hidden_count = 2, decoy_alpha = 180, decoy_x_base = 33, decoy_x_pitch = 34, decoy_y_min = 73, decoy_y_max = 74, transparent = "black" }
 
 [[element]]
 id = "warning"

@@ -63,10 +63,6 @@ rect = [6, 1, 260, 14]
 text = "{item.text}"
 style = "dialog"
 [[element.case]]
-when = [{ value = "item.link", is = true }, { value = "item.hovered", is = true }]
-style = "dialog-link-over"
-underline = true
-[[element.case]]
 when = [{ value = "item.link", is = true }]
 style = "dialog-link"
 underline = true
@@ -141,10 +137,19 @@ sound = "click"
 when = [{ value = "dialog.has_quest_list", is = true }]
 
 [[element]]
+id = "quest-list-mark-hit"
+name = "Quest list toggle area when the mark is hidden"
+kind = "area"
+rect = [252, 14, 18, 15]
+action = "dialog.toggle-quest-list"
+sound = "click"
+when = [{ value = "dialog.has_quest_list", is = false }]
+
+[[element]]
 id = "scrollbar-talk"
 name = "Dialog scroll bar"
 kind = "scrollbar"
-rect = [252, 44, 16, 112]
+rect = [252, 44, 16, 100]
 target = "lines"
 travel = 52
 step = 1
@@ -158,7 +163,7 @@ when = [{ value = "dialog.page", is = "talk" }]
 id = "scrollbar-quests"
 name = "Quest list scroll bar"
 kind = "scrollbar"
-rect = [252, 44, 16, 112]
+rect = [252, 44, 16, 100]
 target = "quest-names"
 travel = 52
 step = 1
@@ -181,6 +186,19 @@ when = [{ value = "dialog.page", is = "talk" }]
 [[element.case]]
 when = [{ value = "dialog.first_page", is = true }]
 sprite = "game.button-1"
+action = "dialog.close"
+sound = "dialog-button-click"
+
+[[element]]
+id = "previous-hidden"
+name = "Previous or Close hit area on the quest list"
+kind = "area"
+rect = [89, 153, 81, 27]
+action = "dialog.previous"
+sound = "select"
+when = [{ value = "dialog.page", is = "quest-list" }]
+[[element.case]]
+when = [{ value = "dialog.first_page", is = true }]
 action = "dialog.close"
 sound = "dialog-button-click"
 

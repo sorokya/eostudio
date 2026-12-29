@@ -14,12 +14,12 @@ description = "Plays the dialog button click sound, asks the server for the ques
 [[action]]
 key = "quest.scroll-up"
 name = "Scroll quest book up"
-description = "Moves the visible quest or history lines up by one; a held arrow repeats after four timer ticks."
+description = "Moves the visible quest or history lines up by one. The controller stores held and repeat-delay fields but has no Tick method, so a held arrow never repeats."
 
 [[action]]
 key = "quest.scroll-down"
 name = "Scroll quest book down"
-description = "Moves the visible quest or history lines down by one; a held arrow repeats after four timer ticks."
+description = "Moves the visible quest or history lines down by one. The controller stores held and repeat-delay fields but has no Tick method, so a held arrow never repeats."
 
 # ---------- Quest dialog ----------
 [[action]]
@@ -356,12 +356,12 @@ description = "Hides the book window and plays the dialog button click sound; th
 [[action]]
 key = "book.scroll-up"
 name = "Scroll book up"
-description = "Moves the book lines up by one when more than 14 lines exist; a held arrow repeats after four timer ticks."
+description = "Moves the book lines up by one when more than 14 lines exist. The controller has no Tick method, so a held arrow never repeats."
 
 [[action]]
 key = "book.scroll-down"
 name = "Scroll book down"
-description = "Moves the book lines down by one when more than 14 lines exist; a held arrow repeats after four timer ticks."
+description = "Moves the book lines down by one when more than 14 lines exist. The controller has no Tick method, so a held arrow never repeats."
 
 # ---------- Message board ----------
 [[action]]
@@ -408,7 +408,7 @@ description = "Plays the dialog button click sound, shows the amount edit, makes
 [[action]]
 key = "social.add"
 name = "Add a friend or ignored name"
-description = "Plays the dialog button click sound and opens the input box asking for a name (alphanumeric, 14 characters): Add Friend on the friends page, Add Ignore on the ignored page."
+description = "Plays the dialog button click sound and opens the input box asking for a name (letters, no spaces, 14 characters; the input box forces its default letters filter at length 14): Add Friend on the friends page, Add Ignore on the ignored page. On OK a name shorter than four characters shows the wrong name box; otherwise the name is added to that list and a status line is shown."
 
 [[action]]
 key = "social.message-friend"

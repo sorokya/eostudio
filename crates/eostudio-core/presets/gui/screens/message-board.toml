@@ -46,8 +46,6 @@ hover_hit = [2, -3, 449, 199]
 source = "message-board.posts"
 rows = 12
 cell = [430, 16]
-action = "message-board.read-post"
-right_action = "message-board.read-post"
 when = [{ value = "message-board.page", is = "list" }]
 
 [[element]]

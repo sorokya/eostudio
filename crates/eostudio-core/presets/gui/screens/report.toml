@@ -74,7 +74,7 @@ id = "link-web"
 name = "Password recovery link"
 kind = "area"
 parent = "lines"
-rect = [2, -3, 234, 19]
+rect = [2, 0, 234, 16]
 action = "report.open-web"
 sound = "select"
 when = [{ value = "item.link", is = true }, { value = "item.link_kind", is = 0 }]
@@ -84,7 +84,7 @@ id = "link-report-player"
 name = "Report a player link"
 kind = "area"
 parent = "lines"
-rect = [2, -3, 234, 19]
+rect = [2, 0, 234, 16]
 action = "report.report-player"
 sound = "select"
 when = [{ value = "item.link", is = true }, { value = "item.link_kind", is = 1 }]
@@ -94,7 +94,7 @@ id = "link-question"
 name = "Ask a question link"
 kind = "area"
 parent = "lines"
-rect = [2, -3, 234, 19]
+rect = [2, 0, 234, 16]
 action = "report.ask-question"
 sound = "select"
 when = [{ value = "item.link", is = true }, { value = "item.link_kind", is = 2 }]

@@ -278,3 +278,30 @@ name = "Quest history, long list"
   { "item.text" = "Quest 13", "item.hovered" = false },
 ]
 "quest.scroll" = 1
+
+[[preview]]
+name = "Quest progress, long list"
+[preview.values]
+"quest.page" = "progress"
+"quest.lines" = [
+  { "item.name" = "Quest 1", "item.detail" = "Step 1", "item.progress" = "1 / 5", "item.step_icon" = 0, "item.hovered" = false },
+  { "item.name" = "Quest 2", "item.detail" = "Step 2", "item.progress" = "2 / 5", "item.step_icon" = 1, "item.hovered" = false },
+  { "item.name" = "Quest 3", "item.detail" = "Step 3", "item.progress" = "3 / 5", "item.step_icon" = 2, "item.hovered" = false },
+  { "item.name" = "Quest 4", "item.detail" = "Step 4", "item.progress" = "4 / 5", "item.step_icon" = 3, "item.hovered" = false },
+  { "item.name" = "Quest 5", "item.detail" = "Step 5", "item.progress" = "n/a", "item.step_icon" = 0, "item.hovered" = false },
+  { "item.name" = "Quest 6", "item.detail" = "Step 6", "item.progress" = "n/a", "item.step_icon" = 1, "item.hovered" = false },
+  { "item.name" = "Quest 7", "item.detail" = "Step 7", "item.progress" = "n/a", "item.step_icon" = 2, "item.hovered" = false },
+  { "item.name" = "Quest 8", "item.detail" = "Step 8", "item.progress" = "n/a", "item.step_icon" = 3, "item.hovered" = false },
+  { "item.name" = "Quest 9", "item.detail" = "Step 9", "item.progress" = "n/a", "item.step_icon" = 0, "item.hovered" = false },
+  { "item.name" = "Quest 10", "item.detail" = "Step 10", "item.progress" = "n/a", "item.step_icon" = 1, "item.hovered" = false },
+  { "item.name" = "Quest 11", "item.detail" = "Step 11", "item.progress" = "n/a", "item.step_icon" = 2, "item.hovered" = false },
+  { "item.name" = "Quest 12", "item.detail" = "Step 12", "item.progress" = "n/a", "item.step_icon" = 3, "item.hovered" = false },
+  { "item.name" = "Quest 13", "item.detail" = "Step 13", "item.progress" = "n/a", "item.step_icon" = 0, "item.hovered" = false },
+]
+"quest.scroll" = 1
+
+[[preview]]
+name = "Quest history, empty"
+[preview.values]
+"quest.page" = "history"
+"quest.history_lines" = []

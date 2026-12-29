@@ -203,9 +203,11 @@ name = "Report lines"
 type = "list"
 description = "Wrapped help lines, up to 12 shown, each with an optional right-hand value; link lines start with an asterisk in the client list and are underlined."
 sample = [
-  { "item.text" = "List with helpful topics", "item.value" = "", "item.link" = true, "item.link_kind" = 0, "item.hovered" = false },
-  { "item.text" = "I want to report a player", "item.value" = "", "item.link" = true, "item.link_kind" = 1, "item.hovered" = false },
-  { "item.text" = "I want to speak to someone", "item.value" = "", "item.link" = true, "item.link_kind" = 2, "item.hovered" = false },
+  { "item.text" = "List with helpfull topics", "item.value" = "", "item.link" = true, "item.link_kind" = 0, "item.hovered" = false },
+  { "item.text" = "You can always ask us", "item.value" = "", "item.link" = false, "item.link_kind" = -1, "item.hovered" = false },
+  { "item.text" = "I forgot my password", "item.value" = "", "item.link" = true, "item.link_kind" = 0, "item.hovered" = false },
+  { "item.text" = "I want to report", "item.value" = "", "item.link" = true, "item.link_kind" = 1, "item.hovered" = false },
+  { "item.text" = "I want to speak", "item.value" = "", "item.link" = true, "item.link_kind" = 2, "item.hovered" = false },
 ]
 [[value.fields]]
 key = "item.text"

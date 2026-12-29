@@ -195,3 +195,11 @@ name = "Ignored, long list"
 ]
 "social.count" = 13
 "social.scroll" = 1
+
+[[preview]]
+name = "Ignored players, empty"
+[preview.values]
+"social.page" = "ignored"
+"social.title" = "Alice's Ignore List"
+"social.ignored" = []
+"social.count" = 0
