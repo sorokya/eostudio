@@ -1,0 +1,67 @@
+key = "credits"
+name = "Credits"
+kind = "screen"
+rect = [0, 0, 640, 480]
+layer = 100
+
+[[element]]
+id = "background"
+name = "Menu Backdrop"
+kind = "picture"
+rect = [0, 0, 640, 480]
+value = "menu.background"
+
+[[element]]
+id = "artwork"
+name = "Main Artwork After Credits"
+kind = "picture"
+rect = [229, 70, 400, 400]
+when = [{ value = "menu.credits_running", is = false }]
+value = "menu.artwork"
+
+[[element]]
+id = "create-account"
+name = "Create Account"
+kind = "button"
+rect = [25, 280, 179, 39]
+hit = [30, 280, 181, 41]
+action = "menu.create-account"
+sound = "button-click"
+sprite = "menu.main-menu-button-0"
+
+[[element]]
+id = "play"
+name = "Play"
+kind = "button"
+rect = [25, 320, 179, 39]
+hit = [30, 320, 181, 41]
+action = "menu.play"
+sound = "button-click"
+sprite = "menu.main-menu-button-1"
+
+[[element]]
+id = "credits"
+name = "Credits"
+kind = "button"
+rect = [25, 360, 179, 39]
+hit = [30, 360, 181, 41]
+action = "menu.credits"
+sound = "button-click"
+sprite = "menu.main-menu-button-2"
+
+[[element]]
+id = "exit"
+name = "Exit"
+kind = "button"
+rect = [25, 400, 179, 39]
+hit = [30, 400, 181, 41]
+action = "menu.exit"
+sprite = "menu.main-menu-button-3"
+
+[[element]]
+id = "credit-lines"
+name = "Scrolling Credits"
+kind = "special"
+rect = [340, 50, 300, 380]
+special = "credits-scroll"
+settings = { heading_delay = 4, title_delay = 65, normal_delay = 35, line_height = 10, name_indent = 10, start_y = 420, top_y = 50, step = 1, finish_delay = 380, title_underline = { x = 350, dy = 29, width = 200, height = 1, color = "#dcaa46" }, source = "menu.credits_lines", styles = { head = "credits-head", title = "credits-title", name = "credits-name", small = "credits-small", default = "credits" } }

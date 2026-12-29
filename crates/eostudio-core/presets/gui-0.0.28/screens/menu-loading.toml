@@ -1,0 +1,67 @@
+key = "menu-loading"
+name = "Loading World"
+kind = "overlay"
+rect = [0, 0, 640, 480]
+layer = 110
+
+[[element]]
+id = "spinner"
+name = "Loading Spinner"
+kind = "image"
+rect = [397, 333, 220, 127]
+sprite = "menu.loading-spinner"
+frame = { value = "menu.loading.frame" }
+
+[[element]]
+id = "status"
+name = "Please Wait"
+kind = "label"
+rect = [410, 341, 220, 15]
+text = "{text:game.Wait}"
+style = "dialog-caption"
+
+[[element.case]]
+when = [{ value = "menu.loading.entering_game", is = true }, { value = "menu.loading.map_needed", is = true }]
+name = "Updating Map"
+text = "{text:game.UpdatingMap}"
+
+[[element.case]]
+when = [{ value = "menu.loading.entering_game", is = true }, { value = "menu.loading.item_file_needed", is = true }]
+name = "Updating Items"
+text = "{text:game.UpdatingItems}"
+
+[[element.case]]
+when = [{ value = "menu.loading.entering_game", is = true }, { value = "menu.loading.npc_file_needed", is = true }]
+name = "Updating NPCs"
+text = "{text:game.UpdatingNpcs}"
+
+[[element.case]]
+when = [{ value = "menu.loading.entering_game", is = true }, { value = "menu.loading.skill_file_needed", is = true }]
+name = "Updating Skills"
+text = "{text:game.UpdatingSkills}"
+
+[[element.case]]
+when = [{ value = "menu.loading.entering_game", is = true }, { value = "menu.loading.class_file_needed", is = true }]
+name = "Updating Classes"
+text = "{text:game.UpdatingClasses}"
+
+[[element.case]]
+when = [{ value = "menu.loading.entering_game", is = true }, { value = "menu.loading.guild_file_needed", is = true }]
+name = "Updating Guilds"
+text = "{text:game.UpdatingGuilds}"
+
+[[element.case]]
+when = [{ value = "menu.loading.entering_game", is = true }]
+name = "Loading Game"
+text = "{text:game.LoadingGame}"
+
+[[element]]
+id = "tip"
+name = "Loading Tip"
+kind = "label"
+rect = [416, 394, 180, 64]
+text = "{menu.loading.tip}"
+style = "dialog-soft"
+color = "#b9b9b9"
+wrap = 180
+line_height = 16
