@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use bevel::testing::Image as FrameImage;
 use bevel::{Cursor, Rect};
+use crate::gui_doc::try_it::TryItMsg;
 use eostudio_core::project::Project;
 use eostudio_render::{Camera, Clock};
 use png::{BitDepth, ColorType, Compression, Encoder, Filter};
@@ -1420,34 +1421,36 @@ fn capture_map_paint(out: &Path) {
         doc: doc.clone(),
         edit: MapEditMsg::SetActiveLayer(LayerId::Graphic(ground.clone())),
     }));
+    // A 2-tile-wide brush makes the painted path a proper two-tile lane.
+    h.send(Msg::View(crate::msg::ViewMsg::SetBrushShapePreset(2)));
     let _ = h.render();
     w2_settle_thumbs(&mut h);
-    let center = map_doc(&h, &doc).center;
-    center_map(&mut h, &doc, center);
+    // A park corner just south of Aeven's main street: the street runs along
+    // y=48 and open grass fills the block below it.
+    let scene_center = (57, 53);
+    center_map(&mut h, &doc, scene_center);
     wait_for_minimap(&mut h);
     let _ = h.render();
 
     let path_tile = 23;
     let palette_select = palette_point(&mut h, path_tile)
         .unwrap_or_else(|| panic!("palette cell for tile {path_tile}"));
-    // A short curved path near the view centre.
-    let (cx, cy) = map_doc(&h, &doc).center;
+    // Cursor path for the 2x2 brush: down from the street, then curve east.
     let curve_tiles = [
-        (cx - 3, cy + 1),
-        (cx - 2, cy),
-        (cx - 1, cy - 1),
-        (cx, cy - 1),
-        (cx + 1, cy),
+        (52, 48),
+        (52, 49),
+        (52, 50),
+        (53, 51),
+        (54, 52),
+        (56, 52),
+        (57, 52),
     ];
     let curve: Vec<Point> = curve_tiles
         .iter()
         .map(|&tile| map_tile_point(&h, &doc, tile))
         .collect();
-    let line_target = map_tile_point(&h, &doc, (cx + 3, cy - 2));
-    // A spot on grass/road beside the curve for the tree.
-    let tree_tile = (cx + 4, cy);
-    let tree_point = map_tile_point(&h, &doc, tree_tile);
-    let objects_row = layer_row_point(&h, &doc, &LayerId::Graphic(objects));
+    let line_target = map_tile_point(&h, &doc, (62, 52));
+    let objects_row = layer_row_point(&h, &doc, &LayerId::Graphic(objects.clone()));
     let viewport = {
         let map = map_doc(&h, &doc);
         h.widget_rect(map.viewport).expect("map viewport")
@@ -1456,50 +1459,60 @@ fn capture_map_paint(out: &Path) {
         viewport.x + viewport.width / 2,
         viewport.y + viewport.height / 2,
     );
-    let pan_to = Point::new(pan_from.x - 70, pan_from.y - 34);
+    let pan_to = Point::new(pan_from.x - 38, pan_from.y - 18);
+    // Plants for the finished corner: a tree plus three bushes/flowers in the
+    // first page of the Objects palette (all visible without scrolling).
+    let planting = [
+        (1, (59, 56)),
+        (4, (55, 55)),
+        (38, (57, 54)),
+        (39, (61, 54)),
+    ];
 
     let mut d = Director::new(h, "map-paint", Some(out), None);
     d.begin();
     // Pick the path tile.
-    d.move_to(palette_select, Duration::from_millis(420));
+    d.move_to(palette_select, Duration::from_millis(360));
     d.click();
-    d.wait(Duration::from_millis(220));
-    // Paint the curved path with a live stroke preview.
-    d.move_to(curve[0], Duration::from_millis(380));
-    d.drag_path(&curve, Duration::from_millis(900));
     d.wait(Duration::from_millis(180));
-    // One Shift+click line from the last painted tile.
+    // Paint the curved path with a live stroke preview.
+    d.move_to(curve[0], Duration::from_millis(320));
+    d.wait(Duration::from_millis(120));
+    d.drag_path(&curve, Duration::from_millis(820));
+    d.wait(Duration::from_millis(160));
+    // One Shift+click extends it in a straight line.
     d.h.hold_shift(true);
-    d.move_to(line_target, Duration::from_millis(450));
+    d.move_to(line_target, Duration::from_millis(380));
     d.click();
     d.h.hold_shift(false);
-    d.wait(Duration::from_millis(220));
-    // Choose Objects and place a tree.
-    d.move_to(objects_row, Duration::from_millis(420));
-    d.click();
-    d.h.hold_shift(false);
-    while d.h.wait_for_message(Duration::from_millis(15)) {}
-    let objects_palette = {
-        let palette = d.h.app().palette_dock.as_ref().expect("palette dock");
-        palette.cell_center(1).and_then(|cell| {
-            palette.canvas.and_then(|canvas| {
-                d.h.widget_rect(canvas)
-                    .map(|rect| Point::new(rect.x + cell.x, rect.y + cell.y))
-            })
-        })
-    };
-    if let Some(point) = objects_palette {
-        d.move_to(point, Duration::from_millis(420));
-        d.click();
-    }
-    d.wait(Duration::from_millis(260));
-    d.move_to(tree_point, Duration::from_millis(380));
+    d.wait(Duration::from_millis(200));
+    // Choose Objects and place the plants.
+    d.move_to(objects_row, Duration::from_millis(360));
     d.click();
     d.wait(Duration::from_millis(320));
-    // Pan a little so the minimap follows.
-    d.move_to(pan_from, Duration::from_millis(300));
-    d.pan_drag(pan_from, pan_to, Duration::from_millis(650));
-    d.wait(Duration::from_millis(650));
+    for _ in 0..3 {
+        let _ = d.h.render();
+        while d.h.wait_for_message(Duration::from_millis(10)) {}
+    }
+    for (value, tile) in planting {
+        let palette = palette_point(&mut d.h, value)
+            .unwrap_or_else(|| panic!("object palette cell for {value}"));
+        d.move_to(palette, Duration::from_millis(300));
+        d.click();
+        d.wait(Duration::from_millis(160));
+        let point = map_tile_point(&d.h, &doc, tile);
+        d.move_to(point, Duration::from_millis(300));
+        d.click();
+        d.wait(Duration::from_millis(200));
+    }
+    // Pan a little so that the minimap follows, then park the pointer off the
+    // map so the last frame has no object ghost under it.
+    let neutral = layer_row_point(&d.h, &doc, &LayerId::Graphic(ground));
+    d.move_to(pan_from, Duration::from_millis(260));
+    d.pan_drag(pan_from, pan_to, Duration::from_millis(520));
+    d.wait(Duration::from_millis(320));
+    d.move_to(neutral, Duration::from_millis(320));
+    d.wait(Duration::from_millis(420));
     d.hold_end(Duration::from_millis(1500));
     d.finish_recording();
 }
@@ -1540,45 +1553,56 @@ fn capture_map_warps(out: &Path) {
     let schema = project.map_schema().expect("maps schema").clone();
     let map = project.map_documents[&map_key].clone();
     let groups = crate::map_edit::warps::map_warp_groups(&project, &schema, &map_key, &map);
-    let mut locals: Vec<_> = groups
+    let grocery_warp = (88, 34);
+    // Stay in the top-right corner of the maze: show a multi-warp group near
+    // the cross-map warp, then pan only a little to reach it.
+    let dist2 = |a: (i32, i32), b: (i32, i32)| {
+        let dx = i64::from(a.0 - b.0);
+        let dy = i64::from(a.1 - b.1);
+        dx * dx + dy * dy
+    };
+    let group_a = groups
         .groups()
         .iter()
-        .filter(|group| group.local && group.warps.len() >= 8)
-        .cloned()
-        .collect();
-    locals.sort_by_key(|group| std::cmp::Reverse(group.warps.len()));
-    let group_a = locals
-        .iter()
-        .find(|group| {
-            group.landing_tiles == vec![(14, 123)] || group.source_tiles.contains(&(5, 118))
+        .filter(|group| group.local && group.warps.len() >= 2)
+        .min_by_key(|group| {
+            group
+                .landing_tiles
+                .iter()
+                .map(|&tile| dist2(tile, grocery_warp))
+                .min()
+                .unwrap_or(i64::MAX)
         })
-        .or_else(|| locals.first())
-        .expect("local warp group")
-        .clone();
-    let group_b = locals
-        .iter()
-        .find(|group| group.id != group_a.id && group.source_tiles.iter().any(|t| *t == (14, 118)))
-        .or_else(|| locals.iter().find(|group| group.id != group_a.id))
-        .expect("second local warp group")
+        .expect("local warp group near the cross-map warp")
         .clone();
     let warp_a = group_a
         .source_tiles
         .iter()
         .copied()
-        .find(|tile| {
-            let landing = group_a.landing_tiles[0];
-            let dx = (tile.0 - tile.1) - (landing.0 - landing.1);
-            let dy = (tile.0 + tile.1) - (landing.0 + landing.1);
-            dx.abs() <= 14 && dy.abs() <= 15
+        .min_by_key(|&tile| {
+            group_a
+                .landing_tiles
+                .iter()
+                .map(|&landing| dist2(tile, landing))
+                .min()
+                .unwrap_or(i64::MAX)
         })
-        .or_else(|| group_a.source_tiles.first().copied())
         .expect("warp source tile");
-    let warp_b = *group_b.source_tiles.first().expect("second warp source");
-    let grocery_warp = (88, 34);
     let center_start = (
         (warp_a.0 + group_a.landing_tiles[0].0) / 2,
         (warp_a.1 + group_a.landing_tiles[0].1) / 2,
     );
+    let group_b = groups
+        .groups()
+        .iter()
+        .filter(|group| group.local && group.id != group_a.id)
+        .min_by_key(|group| {
+            let landing = group.landing_tiles.first().copied().unwrap_or(center_start);
+            dist2(landing, center_start)
+        })
+        .expect("second local warp group")
+        .clone();
+    let warp_b = *group_b.source_tiles.first().expect("second warp source");
     center_map(&mut h, &doc, center_start);
     let _ = h.render();
     // Warm the destination picture cache during setup so the recording stays deterministic.
@@ -1645,30 +1669,35 @@ fn capture_map_warps(out: &Path) {
     d.wait(Duration::from_millis(800));
     d.move_to(point_b, Duration::from_millis(520));
     d.wait(Duration::from_millis(800));
-    // Pan across the maze to the one warp leading to another map.
-    for _ in 0..8 {
+    // Pan across the maze to the one warp leading to another map, keeping
+    // the drag inside the recorded picture and stopping as soon as the warp
+    // sits comfortably inside it.
+    let center = (
+        region.x + region.width / 2,
+        region.y + region.height / 2,
+    );
+    for _ in 0..24 {
         let target_point = map_tile_point(&d.h, &doc, grocery_warp);
-        let vp =
-            d.h.widget_rect(map_doc(&d.h, &doc).viewport)
-                .expect("map viewport");
-        let dx = target_point.x - (vp.x + vp.width / 2);
-        let dy = target_point.y - (vp.y + vp.height / 2);
-        if dx.abs() < 240 && dy.abs() < 180 {
+        let margin_x = 200;
+        let margin_y = 120;
+        if target_point.x >= region.x + margin_x
+            && target_point.x <= region.x + region.width - margin_x
+            && target_point.y >= region.y + margin_y
+            && target_point.y <= region.y + region.height - margin_y
+        {
             break;
         }
-        let max_dx = (vp.width - 80).min(1180);
-        let drag_x = dx.clamp(-max_dx, max_dx);
-        let drag_y = dy.clamp(-220, 220);
-        let from = Point::new(
-            vp.x + vp.width / 2 + drag_x / 2,
-            vp.y + vp.height / 2 + drag_y / 2,
-        );
-        let to = Point::new(from.x - drag_x, from.y - drag_y);
-        d.pan_drag(from, to, Duration::from_millis(260));
-        d.wait(Duration::from_millis(40));
+        let dx = target_point.x - center.0;
+        let dy = target_point.y - center.1;
+        let drag_x = dx.clamp(-700, 700);
+        let drag_y = dy.clamp(-300, 300);
+        let from = Point::new(center.0 + drag_x / 2, center.1 + drag_y / 2);
+        let to = Point::new(center.0 - drag_x / 2, center.1 - drag_y / 2);
+        d.pan_drag(from, to, Duration::from_millis(220));
+        d.wait(Duration::from_millis(20));
     }
     let grocery_point = map_tile_point(&d.h, &doc, grocery_warp);
-    d.move_to(grocery_point, Duration::from_millis(520));
+    d.move_to(grocery_point, Duration::from_millis(420));
     d.wait(Duration::from_millis(1500));
     d.hold_end(Duration::from_millis(1500));
     d.finish_recording();
@@ -2126,48 +2155,55 @@ state finish
     let memo = quest_memo_handle(&h, &doc);
     let _ = h.render();
     let source_now = h.ui()[memo].text().to_owned();
+    let previous_line = "action GiveItem(@item:small_health_potion, 2)";
     let rule_line = "rule InputNpc(1) goto lanterns";
     assert!(source_now.contains(rule_line), "custom quest source loaded");
-    let rule_point = memo_point(&mut h, memo, &source_now, rule_line);
-    let finish_point = memo_point(&mut h, memo, &source_now, "finish");
+    assert!(source_now.contains(previous_line), "line before rule exists");
+    let previous_point = memo_point(&mut h, memo, &source_now, previous_line);
     let region = usable_rect(doc_rect(&h, &doc));
+    // Park the pointer on the header's right margin while typing so it never
+    // sits over the script text or a control.
+    let park = Point::new(region.x + region.width - 6, region.y + 15);
     let mut d = Director::new(h, "quest-typing", Some(out), Some(region));
     d.begin();
-    d.move_to(rule_point, Duration::from_millis(420));
+    d.move_to(previous_point, Duration::from_millis(380));
     d.click();
-    d.wait(Duration::from_millis(160));
-    d.press_key(bevel::Key::Home, Modifiers::NONE);
     d.wait(Duration::from_millis(140));
+    // Put the caret at the very end of the line before the rule.
+    d.press_key(bevel::Key::End, Modifiers::NONE);
+    d.wait(Duration::from_millis(140));
+    d.move_to(park, Duration::from_millis(280));
+    d.wait(Duration::from_millis(160));
     d.press_key(bevel::Key::Enter, Modifiers::NONE);
     d.wait(Duration::from_millis(180));
-    d.type_text("action GiveItem(", 16.0);
-    d.wait(Duration::from_millis(500));
+    d.type_text("action GiveItem(", 18.0);
+    d.wait(Duration::from_millis(450));
     assert!(
         d.h.ui()[memo].completion_open(),
         "typing GiveItem( opens item completion"
     );
-    d.type_text("gol", 9.0);
-    d.wait(Duration::from_millis(350));
+    d.type_text("gol", 11.0);
+    d.wait(Duration::from_millis(300));
     d.press_key(bevel::Key::Enter, Modifiers::NONE);
+    d.wait(Duration::from_millis(380));
+    d.type_text(", 5)", 13.0);
     d.wait(Duration::from_millis(450));
-    d.type_text(", 5)", 11.0);
-    d.wait(Duration::from_millis(500));
     let after = d.h.ui()[memo].text().to_owned();
+    let expected_line = "\taction GiveItem(@item:gold, 5)";
     assert!(
-        after.contains("GiveItem(") && after.contains('5'),
-        "typed the action line: {after}"
+        after.contains(&format!("{expected_line}\n\t{rule_line}")),
+        "typed action line sits tidy above the rule: {after}"
     );
     let finish_point = memo_point(&mut d.h, memo, &after, "finish");
     d.ctrl_down();
-    d.move_to(finish_point, Duration::from_millis(520));
-    d.wait(Duration::from_millis(450));
+    d.move_to(finish_point, Duration::from_millis(480));
+    d.wait(Duration::from_millis(420));
     d.click();
-    d.wait(Duration::from_millis(350));
+    d.wait(Duration::from_millis(320));
     d.ctrl_up();
-    d.wait(Duration::from_millis(700));
+    d.wait(Duration::from_millis(650));
     d.hold_end(Duration::from_millis(1500));
     d.finish_recording();
-    let _ = finish_point;
 }
 
 fn paint_doc_handle<'a>(
@@ -2202,6 +2238,35 @@ fn find_paint_pixel(
     out
 }
 
+fn paint_canvas_point(h: &Harness<App>, doc: &DocKey, x: u32, y: u32) -> Point {
+    let paint = paint_doc_handle(h, doc);
+    let local = paint.canvas_point_for_pixel(x, y);
+    let rect = h.widget_rect(paint.canvas).expect("paint canvas");
+    Point::new(rect.x + local.x, rect.y + local.y)
+}
+
+fn paint_swatch_point(h: &Harness<App>, doc: &DocKey, color: [u8; 3]) -> Point {
+    let paint = paint_doc_handle(h, doc);
+    let local = paint
+        .palette_swatch_point(color)
+        .unwrap_or_else(|| panic!("palette swatch {color:?}"));
+    let rect = h.widget_rect(paint.palette_canvas).expect("palette canvas");
+    Point::new(rect.x + local.x, rect.y + local.y)
+}
+
+fn paint_tool_point(h: &Harness<App>, doc: &DocKey, tool: PaintTool) -> Point {
+    let paint = paint_doc_handle(h, doc);
+    let button = paint
+        .buttons
+        .tools
+        .iter()
+        .find(|(candidate, _)| *candidate == tool)
+        .map(|(_, button)| *button)
+        .unwrap_or_else(|| panic!("paint tool {tool:?} button"));
+    let rect = h.widget_rect(button).expect("paint tool button");
+    Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2)
+}
+
 fn capture_paint_hat(out: &Path) {
     let (mut h, _temp, _hooks, project) =
         open_demo("site-paint-hat", 1024, 768, "Classic", "Windows Standard");
@@ -2217,30 +2282,28 @@ fn capture_paint_hat(out: &Path) {
     open_doc(&mut h, doc.clone());
     w2_settle_thumbs(&mut h);
     close_bottom_docks(&mut h);
+    // The project tree is not needed here: unpin/hide it so the canvas and
+    // the live game view get the whole window width.
+    let project_panel = h.app().project_panel;
+    h.ui().hide_panel(project_panel);
+    let _ = h.render();
     let _ = h.render();
     {
         let paint = paint_doc_handle(&h, &doc);
         assert!(!paint.frames.is_empty(), "hat sheet has frames");
-        if paint
+        if let Some(frame) = paint
             .frames
             .iter()
-            .any(|frame| frame.caption.eq_ignore_ascii_case("Front"))
+            .position(|frame| frame.caption.eq_ignore_ascii_case("Front"))
+            && paint.current_frame != frame
+            && let Some(center) = paint.frame_cell_center(frame)
         {
-            let frame = paint
-                .frames
-                .iter()
-                .position(|frame| frame.caption.eq_ignore_ascii_case("Front"))
-                .unwrap_or(0);
-            if paint.current_frame != frame {
-                if let Some(center) = paint.frame_cell_center(frame) {
-                    let canvas = paint.frame_canvas;
-                    let rect = h.widget_rect(canvas).expect("frame grid");
-                    let point = Point::new(rect.x + center.x, rect.y + center.y);
-                    h.click(point);
-                    let _ = h.render();
-                    let _ = h.render();
-                }
-            }
+            let canvas = paint.frame_canvas;
+            let rect = h.widget_rect(canvas).expect("frame grid");
+            let point = Point::new(rect.x + center.x, rect.y + center.y);
+            h.click(point);
+            let _ = h.render();
+            let _ = h.render();
         }
     }
     if !paint_doc_handle(&h, &doc).client_view_visible {
@@ -2254,200 +2317,158 @@ fn capture_paint_hat(out: &Path) {
     }
     h.send(Msg::Paint(PaintMsg::BrushSize {
         doc: doc.clone(),
-        size: 2,
+        size: 1,
     }));
     let _ = h.render();
     let _ = h.render();
     let paint = paint_doc_handle(&h, &doc);
     let layer = &paint.layers[paint.selected].image;
-    let is_blue = |x: u32, y: u32| -> bool {
-        let at = ((y * layer.width + x) * 4) as usize;
-        let Some(pixel) = layer.pixels.get(at..at + 4) else {
-            return false;
-        };
-        pixel[3] > 0 && i32::from(pixel[2]) > i32::from(pixel[0]) + 25 && pixel[2] > 70
-    };
     let blue_pixels = find_paint_pixel(layer, |pixel| {
         pixel[3] > 0 && i32::from(pixel[2]) > i32::from(pixel[0]) + 25 && pixel[2] > 70
     });
-    let mut counts: BTreeMap<[u8; 3], usize> = BTreeMap::new();
-    for (x, y) in &blue_pixels {
-        let at = ((*y * layer.width + *x) * 4) as usize;
-        if let Some(pixel) = layer.pixels.get(at..at + 3) {
-            *counts.entry([pixel[0], pixel[1], pixel[2]]).or_insert(0) += 1;
-        }
-    }
-    let body_color = counts
-        .into_iter()
-        .max_by_key(|(_, count)| *count)
-        .map(|(color, _)| color)
-        .expect("a blue hat body colour");
-    let blue_count = blue_pixels.len();
-    let mut body_pixels: Vec<(u32, u32)> = blue_pixels
-        .into_iter()
-        .filter(|(x, y)| {
-            let at = ((*y * layer.width + *x) * 4) as usize;
-            layer
-                .pixels
-                .get(at..at + 3)
-                .is_some_and(|p| [p[0], p[1], p[2]] == body_color)
-        })
-        .collect();
-    let interior: Vec<(u32, u32)> = body_pixels
+    let blue_set: BTreeSet<(u32, u32)> = blue_pixels.iter().copied().collect();
+    let top_y = blue_pixels.iter().map(|(_, y)| *y).min().expect("blue cone");
+    let star_y = top_y + 5;
+    let row_xs: Vec<u32> = blue_pixels
         .iter()
-        .copied()
-        .filter(|(x, y)| {
-            (1..layer.width.saturating_sub(1)).contains(x)
-                && (1..layer.height.saturating_sub(1)).contains(y)
-                && (-1..=1).all(|dy| {
-                    (-1..=1).all(|dx| is_blue((*x as i32 + dx) as u32, (*y as i32 + dy) as u32))
-                })
-        })
+        .filter(|(_, y)| *y == star_y)
+        .map(|(x, _)| *x)
         .collect();
-    if !interior.is_empty() {
-        body_pixels = interior;
-    }
-    body_pixels.sort_by_key(|(_, y)| *y);
-    let body_pixel = body_pixels
-        .get(body_pixels.len() / 2)
-        .copied()
-        .unwrap_or((layer.width / 2, layer.height / 3));
-    if std::env::var_os("EOSTUDIO_SITE_DEBUG").is_some() {
-        eprintln!(
-            "paint debug: layer {}x{} blue_count={} body_color={:?} body_pixel={:?} body_pixels_head={:?}",
-            layer.width,
-            layer.height,
-            blue_count,
-            body_color,
-            body_pixel,
-            &body_pixels.iter().take(6).collect::<Vec<_>>()
+    let cone_center_x = (row_xs.iter().min().copied().unwrap_or(0)
+        + row_xs.iter().max().copied().unwrap_or(0))
+        / 2;
+    let star_x = cone_center_x.saturating_sub(3);
+    // 7x7 five-point star pixel list.
+    let star_mask: &[(u32, u32)] = &[
+        (3, 0),
+        (2, 1),
+        (3, 1),
+        (4, 1),
+        (0, 2),
+        (1, 2),
+        (2, 2),
+        (3, 2),
+        (4, 2),
+        (5, 2),
+        (6, 2),
+        (1, 3),
+        (2, 3),
+        (3, 3),
+        (4, 3),
+        (5, 3),
+        (2, 4),
+        (3, 4),
+        (4, 4),
+        (1, 5),
+        (2, 5),
+        (4, 5),
+        (5, 5),
+        (1, 6),
+        (5, 6),
+    ];
+    let star_pixels: Vec<(u32, u32)> = star_mask
+        .iter()
+        .map(|(dx, dy)| (star_x + dx, star_y + dy))
+        .collect();
+    for pixel in &star_pixels {
+        assert!(
+            blue_set.contains(pixel),
+            "star pixel {pixel:?} lies on the blue cone"
         );
     }
-    let band_pixels = find_paint_pixel(layer, |pixel| {
-        pixel[3] > 0 && pixel[0] > 80 && pixel[1] < 170 && pixel[2] < 60 && pixel[0] > pixel[1] + 20
+    let orange_pixels = find_paint_pixel(layer, |pixel| {
+        pixel[3] > 0 && pixel[0] > 180 && (50..170).contains(&pixel[1]) && pixel[2] < 70
     });
-    let band_xs: Vec<u32> = band_pixels.iter().map(|(x, _)| *x).collect();
-    let band_ys: Vec<u32> = band_pixels.iter().map(|(_, y)| *y).collect();
-    let _ = (&band_xs, &band_ys);
-    let (band_x0, band_x1, band_y) = if band_pixels.is_empty() {
-        (layer.width / 3, layer.width * 2 / 3, layer.height / 2)
-    } else {
-        let y = band_ys.iter().sum::<u32>() / band_ys.len() as u32;
-        (
-            band_xs.iter().min().copied().unwrap_or(0) + 1,
-            band_xs.iter().max().copied().unwrap_or(layer.width) - 1,
-            y,
-        )
-    };
-    let canvas_rect = h
-        .widget_rect(paint_doc_handle(&h, &doc).canvas)
-        .expect("paint canvas");
-    let canvas_point = |paint: &crate::gfx_paint_doc::GfxPaintDocument, x: u32, y: u32| {
-        let local = paint.canvas_point_for_pixel(x, y);
-        Point::new(canvas_rect.x + local.x, canvas_rect.y + local.y)
-    };
-    let body_point = canvas_point(paint, body_pixel.0, body_pixel.1);
-    let band_start_pixel = (band_x0, band_y);
-    let band_end_pixel = (band_x1, band_y);
-    let band_mid = ((band_x0 + band_x1) / 2, band_y + 1);
-    let band_start = canvas_point(paint, band_start_pixel.0, band_start_pixel.1);
-    let band_mid = canvas_point(paint, band_mid.0, band_mid.1);
-    let band_end = canvas_point(paint, band_end_pixel.0, band_end_pixel.1);
-    let red_swatch = {
-        let p = paint_doc_handle(&h, &doc);
-        let local = p
-            .palette_swatch_point([0xff, 0x00, 0x00])
-            .expect("red swatch");
-        let rect = h.widget_rect(p.palette_canvas).expect("palette");
-        Point::new(rect.x + local.x, rect.y + local.y)
-    };
-    let yellow_swatch = {
-        let p = paint_doc_handle(&h, &doc);
-        let local = p
-            .palette_swatch_point([0xff, 0xff, 0x00])
-            .expect("yellow swatch");
-        let rect = h.widget_rect(p.palette_canvas).expect("palette");
-        Point::new(rect.x + local.x, rect.y + local.y)
-    };
-    let fill_tool = {
-        let paint = paint_doc_handle(&h, &doc);
-        let button = paint
-            .buttons
-            .tools
-            .iter()
-            .find(|(tool, _)| *tool == PaintTool::Fill)
-            .map(|(_, button)| *button)
-            .expect("Fill tool button");
-        let rect = h.widget_rect(button).expect("Fill button");
-        Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2)
-    };
-    let pencil_tool = {
-        let paint = paint_doc_handle(&h, &doc);
-        let button = paint
-            .buttons
-            .tools
-            .iter()
-            .find(|(tool, _)| *tool == PaintTool::Pencil)
-            .map(|(_, button)| *button)
-            .expect("Pencil tool button");
-        let rect = h.widget_rect(button).expect("Pencil button");
-        Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2)
-    };
+    assert!(
+        !orange_pixels.is_empty(),
+        "the hat has orange buckle pixels to turn yellow"
+    );
+    let mut orange_pixels = orange_pixels;
+    orange_pixels.sort();
+    let yellow = [0xff, 0xff, 0x00];
+    // Star rows drawn as tidy pencil strokes, from the top point down.
+    let star_strokes: Vec<((u32, u32), Option<(u32, u32)>)> = vec![
+        ((star_x + 3, star_y), None),
+        ((star_x + 2, star_y + 1), Some((star_x + 4, star_y + 1))),
+        ((star_x, star_y + 2), Some((star_x + 6, star_y + 2))),
+        ((star_x + 1, star_y + 3), Some((star_x + 5, star_y + 3))),
+        ((star_x + 2, star_y + 4), Some((star_x + 4, star_y + 4))),
+        ((star_x + 1, star_y + 5), Some((star_x + 2, star_y + 5))),
+        ((star_x + 4, star_y + 5), Some((star_x + 5, star_y + 5))),
+        ((star_x + 1, star_y + 6), None),
+        ((star_x + 5, star_y + 6), None),
+    ];
+
     let mut d = Director::new(h, "paint-hat", Some(out), None);
     d.begin();
-    d.move_to(red_swatch, Duration::from_millis(420));
+    // Pick the same pure yellow for the star and the buckle.
+    let swatch = paint_swatch_point(&d.h, &doc, yellow);
+    d.move_to(swatch, Duration::from_millis(320));
     d.click();
-    d.wait(Duration::from_millis(300));
-    let yellow_swatch = {
-        let p = paint_doc_handle(&d.h, &doc);
-        let local = p
-            .palette_swatch_point([0xff, 0xff, 0x00])
-            .expect("yellow swatch after recent row");
-        let rect = d.h.widget_rect(p.palette_canvas).expect("palette");
-        Point::new(rect.x + local.x, rect.y + local.y)
-    };
-    let body_point = {
-        let paint = paint_doc_handle(&d.h, &doc);
-        let local = paint.canvas_point_for_pixel(body_pixel.0, body_pixel.1);
-        let rect = d.h.widget_rect(paint.canvas).expect("canvas");
-        Point::new(rect.x + local.x, rect.y + local.y)
-    };
-    d.move_to(fill_tool, Duration::from_millis(360));
+    d.wait(Duration::from_millis(220));
+    let pencil = paint_tool_point(&d.h, &doc, PaintTool::Pencil);
+    d.move_to(pencil, Duration::from_millis(280));
     d.click();
-    d.wait(Duration::from_millis(250));
-    d.move_to(body_point, Duration::from_millis(460));
-    d.click();
-    d.wait(Duration::from_millis(500));
-    d.move_to(yellow_swatch, Duration::from_millis(420));
-    d.click();
-    d.wait(Duration::from_millis(320));
-    d.move_to(pencil_tool, Duration::from_millis(360));
-    d.click();
-    d.wait(Duration::from_millis(250));
-    let paint_rect = {
-        let paint = paint_doc_handle(&d.h, &doc);
-        d.h.widget_rect(paint.canvas).expect("canvas")
-    };
-    let to_desktop = |paint: &crate::gfx_paint_doc::GfxPaintDocument, pixel: (u32, u32)| {
-        let local = paint.canvas_point_for_pixel(pixel.0, pixel.1);
-        Point::new(paint_rect.x + local.x, paint_rect.y + local.y)
-    };
-    let band_points = {
-        let paint = paint_doc_handle(&d.h, &doc);
-        let mut points = Vec::new();
-        let steps = 6;
-        for index in 0..=steps {
-            let t = index as f32 / steps as f32;
-            let x = band_x0 as f32 + (band_x1 - band_x0) as f32 * t;
-            let y = band_y as f32 + (if index % 2 == 0 { 0.0 } else { 1.0 });
-            points.push(to_desktop(paint, (x.round() as u32, y.round() as u32)));
+    d.wait(Duration::from_millis(180));
+    for (start, end) in star_strokes {
+        let from = paint_canvas_point(&d.h, &doc, start.0, start.1);
+        match end {
+            Some(end) => {
+                let to = paint_canvas_point(&d.h, &doc, end.0, end.1);
+                d.drag(from, to, Duration::from_millis(150));
+            }
+            None => {
+                d.move_to(from, Duration::from_millis(180));
+                d.click();
+            }
         }
-        points
-    };
-    d.move_to(band_points[0], Duration::from_millis(420));
-    let batched: Vec<Point> = band_points.clone();
-    d.drag_path(&batched, Duration::from_millis(950));
-    d.wait(Duration::from_millis(500));
+        d.wait(Duration::from_millis(80));
+    }
+    // Turn each orange buckle pixel into the same yellow.
+    if let Some((first, second)) = orange_pixels
+        .first()
+        .zip(orange_pixels.get(1))
+        .filter(|((_, ay), (_, by))| ay == by)
+    {
+        let from = paint_canvas_point(&d.h, &doc, first.0, first.1);
+        let to = paint_canvas_point(&d.h, &doc, second.0, second.1);
+        d.drag(from, to, Duration::from_millis(140));
+        for pixel in orange_pixels.iter().skip(2) {
+            let point = paint_canvas_point(&d.h, &doc, pixel.0, pixel.1);
+            d.move_to(point, Duration::from_millis(180));
+            d.click();
+        }
+    } else {
+        for pixel in &orange_pixels {
+            let point = paint_canvas_point(&d.h, &doc, pixel.0, pixel.1);
+            d.move_to(point, Duration::from_millis(180));
+            d.click();
+        }
+    }
+    d.wait(Duration::from_millis(220));
+    {
+        let paint = paint_doc_handle(&d.h, &doc);
+        let layer = &paint.layers[paint.selected].image;
+        let pixel_at = |x: u32, y: u32| -> [u8; 4] {
+            let at = ((y * layer.width + x) * 4) as usize;
+            let slice = &layer.pixels[at..at + 4];
+            [slice[0], slice[1], slice[2], slice[3]]
+        };
+        for &(x, y) in &star_pixels {
+            assert_eq!(
+                &pixel_at(x, y)[..3],
+                &yellow,
+                "star pixel ({x},{y}) is yellow"
+            );
+        }
+        for &(x, y) in &orange_pixels {
+            assert_eq!(
+                &pixel_at(x, y)[..3],
+                &yellow,
+                "buckle pixel ({x},{y}) is yellow"
+            );
+        }
+    }
     let client_view = {
         let paint = paint_doc_handle(&d.h, &doc);
         d.h.widget_rect(paint.client_view).expect("client view")
@@ -2457,12 +2478,11 @@ fn capture_paint_hat(out: &Path) {
             client_view.x + client_view.width / 2,
             client_view.y + client_view.height * 3 / 4,
         ),
-        Duration::from_millis(500),
+        Duration::from_millis(420),
     );
-    d.wait(Duration::from_millis(900));
+    d.wait(Duration::from_millis(800));
     d.hold_end(Duration::from_millis(1500));
     d.finish_recording();
-    let _ = (yellow_swatch, band_start, band_mid, band_end);
 }
 
 fn try_it_doc_handle<'a>(
@@ -2559,11 +2579,88 @@ fn capture_gui_try(out: &Path) {
     dismiss_link_prompt(&mut h);
     let _ = h.render();
     let project = h.app().open.as_ref().expect("project open").project.clone();
+    let project_panel = h.app().project_panel;
+    h.ui().hide_panel(project_panel);
+    let _ = h.render();
     let doc = DocKey::GuiTryIt("shop".to_owned());
     open_doc(&mut h, doc.clone());
     let _ = h.wait_for_message(Duration::from_millis(100));
     let _ = h.render();
     close_bottom_docks(&mut h);
+    // Pick the shop's real host NPC in Contents so Try It shows a fitting
+    // shop keeper instead of falling back to the first NPC in the project.
+    let sorted_shops: Vec<Key> = {
+        let mut keys: Vec<Key> = project
+            .tables
+            .get("shops")
+            .expect("shops")
+            .keys()
+            .cloned()
+            .collect();
+        keys.sort_by(|left, right| {
+            let lock = project.lock.table("shops");
+            let lid = lock.as_ref().and_then(|lock| lock.id_of(left));
+            let rid = lock.as_ref().and_then(|lock| lock.id_of(right));
+            lid.cmp(&rid)
+                .then_with(|| left.as_str().cmp(right.as_str()))
+        });
+        keys
+    };
+    let shop_key = sorted_shops.first().expect("shop").clone();
+    let sorted_npcs: Vec<Key> = {
+        let mut keys: Vec<Key> = project
+            .tables
+            .get("npcs")
+            .expect("npcs")
+            .keys()
+            .cloned()
+            .collect();
+        keys.sort_by(|left, right| {
+            let lock = project.lock.table("npcs");
+            let lid = lock.as_ref().and_then(|lock| lock.id_of(left));
+            let rid = lock.as_ref().and_then(|lock| lock.id_of(right));
+            lid.cmp(&rid)
+                .then_with(|| left.as_str().cmp(right.as_str()))
+        });
+        keys
+    };
+    let keeper_key = sorted_npcs
+        .iter()
+        .find(|key| {
+            let npc = &project.tables["npcs"][*key];
+            let is_shop = matches!(npc.get("type"), Some(Value::Enum(kind)) if kind == "Shop");
+            let hosts_shop = match npc.get("behavior_id") {
+                Some(Value::Ref(RefValue::Key(target))) => target == &shop_key,
+                Some(Value::Str(target)) => target == shop_key.as_str(),
+                _ => false,
+            };
+            is_shop && hosts_shop
+        })
+        .cloned()
+        .expect("shop keeper NPC for the first shop");
+    let keeper_row = 1 + sorted_npcs
+        .iter()
+        .position(|key| key == &keeper_key)
+        .expect("keeper row");
+    h.send(Msg::Gui(GuiMsg::TryIt(TryItMsg::ContentsActivate {
+        doc: doc.clone(),
+        id: bevel::PropertyId::new(2),
+    })));
+    let _ = h.wait_for_message(Duration::from_millis(50));
+    let _ = h.render();
+    h.send(Msg::Gui(GuiMsg::TryIt(TryItMsg::Picked {
+        doc: doc.clone(),
+        row: keeper_row,
+    })));
+    let _ = h.wait_for_message(Duration::from_millis(50));
+    let _ = h.render();
+    let npc_name = try_it_doc_handle(&h, &doc)
+        .state
+        .run
+        .value("shop.npc_name")
+        .and_then(|value| value.as_text())
+        .unwrap_or("");
+    assert_eq!(npc_name, "Shop Bob", "shop keeper fits the weapon shop");
     let _ = h.render();
     let buy_row = gui_client_point(&project, "shop", "menu-buy-row");
     let sell_row = gui_client_point(&project, "shop", "menu-sell-row");
@@ -2627,6 +2724,20 @@ fn capture_gui_try(out: &Path) {
             state.active_tooltip().is_some(),
             "hovering a shop item shows its tooltip"
         );
+        let lines = state
+            .value("tooltip.lines")
+            .and_then(|value| match value {
+                eostudio_core::gui::GuiValue::List(rows) => rows.first(),
+                _ => None,
+            })
+            .and_then(|row| match row {
+                eostudio_core::gui::GuiValue::Map(map) => map.get("item.text"),
+                _ => None,
+            })
+            .and_then(|value| value.as_text())
+            .unwrap_or("");
+        assert_eq!(lines, "Lance", "the scrolled row under the pointer is the Lance");
+        assert!(status.text.contains("Lance"), "status names the Lance: {status:?}");
     }
     d.move_to(back_point, Duration::from_millis(520));
     d.wait(Duration::from_millis(300));
