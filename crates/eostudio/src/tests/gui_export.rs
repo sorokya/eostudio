@@ -104,8 +104,14 @@ fn gui_export_dialog_writes_json_xml_and_remembers_choices() {
             dialog.status_label,
         )
     };
-    assert_eq!(h.ui()[output_edit].selection(), (0, 0));
-    assert_eq!(h.ui()[output_edit].caret(), 0);
+    let output_end = h.ui()[output_edit].text().chars().count();
+    assert_eq!(
+        h.ui()[output_edit].selection(),
+        (output_end, output_end),
+        "the folder box scrolls to show the last folder without a selection"
+    );
+    assert_eq!(h.ui()[output_edit].caret(), output_end);
+    assert!(h.ui()[output_edit].selected_text().is_empty());
     assert!(!h.ui()[status_label].caption().contains("sprites"));
     let form_rect = h.form_rect(dialog_form).expect("dialog form rect");
     assert!(
@@ -322,6 +328,14 @@ fn gui_export_dialog_theme_review_screenshots() {
             let _ = h.render();
             h.send(Msg::Menu(MenuMsg::ExportGui));
             let _ = h.render();
+            let _ = h.render();
+            let output_edit = h
+                .app()
+                .gui_export_dialog
+                .as_ref()
+                .expect("dialog")
+                .output_edit;
+            h.ui()[output_edit].set_text(r"C:\Exports\Interface");
             let _ = h.render();
             save_app_screenshot(
                 &mut h,
