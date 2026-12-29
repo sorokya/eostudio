@@ -692,6 +692,241 @@ fn viewer_contains_no_preset_screen_keys_or_graphic_numbers() {
 }
 
 #[test]
+fn project_overlay_exports_own_screen_picture_value_and_changed_original() {
+    use eostudio_core::gui::{
+        GuiProject, GuiValue, PictureKind, SpriteDef, Transparent, ValueDef, ValueType,
+    };
+    use eostudio_egf::bitmap::Rgba8Image;
+
+    let base = builtin();
+    let mut project = GuiProject::default();
+
+    let mut theme = base.theme.clone();
+    theme.picture_kinds.insert(
+        "own-mark".to_owned(),
+        PictureKind {
+            graphic: 23,
+            multiply: 2,
+            add: 100,
+            frames: 1,
+            ..Default::default()
+        },
+    );
+    project.theme = Some(theme);
+
+    let mut values = base.values.clone();
+    values.insert(
+        "own.graphic".to_owned(),
+        ValueDef {
+            key: "own.graphic".to_owned(),
+            name: "Own picture".to_owned(),
+            kind: ValueType::Graphic,
+            description: "A project picture".to_owned(),
+            sample: Some(GuiValue::Number(7)),
+            fields: Vec::new(),
+            choices: Vec::new(),
+        },
+    );
+    values.insert(
+        "own.message".to_owned(),
+        ValueDef {
+            key: "own.message".to_owned(),
+            name: "Own message".to_owned(),
+            kind: ValueType::Text,
+            description: "A project value".to_owned(),
+            sample: Some(GuiValue::Text("Project value".to_owned())),
+            fields: Vec::new(),
+            choices: Vec::new(),
+        },
+    );
+    project.values = Some(values);
+
+    let mut sprites = base.sprites.clone();
+    sprites.insert(
+        "own.button".to_owned(),
+        SpriteDef {
+            key: "own.button".to_owned(),
+            name: "Own button".to_owned(),
+            file: 2,
+            graphic: 127,
+            rect: [0, 0, 4, 4],
+            transparent: Transparent::Black,
+            states: BTreeMap::new(),
+            frames: None,
+            slices: None,
+            accept: Vec::new(),
+        },
+    );
+    project.sprites = Some(sprites);
+
+    project
+        .set_file_text(
+            "screens/own-screen.toml",
+            r#"key = "own-screen"
+name = "Own Screen"
+kind = "screen"
+rect = [0, 0, 200, 120]
+layer = 100
+
+[[element]]
+id = "title"
+name = "Own title"
+kind = "label"
+rect = [4, 4, 180, 14]
+text = "{own.message}"
+style = "dialog"
+
+[[element]]
+id = "icon"
+name = "Own sprite"
+kind = "image"
+rect = [4, 24, 4, 4]
+sprite = "own.button"
+
+[[element]]
+id = "picture"
+name = "Own picture"
+kind = "picture"
+rect = [20, 24, 18, 18]
+value = "own.graphic"
+picture_kind = "own-mark"
+
+[[preview]]
+name = "own"
+main = true
+[preview.values]
+"own.graphic" = 7
+"own.message" = "Project value"
+"#,
+        )
+        .expect("own screen parses");
+
+    let mut changed_shop = base.screens["shop"].clone();
+    let title = changed_shop
+        .elements
+        .iter_mut()
+        .find(|element| element.id == "title")
+        .expect("shop title");
+    title.text = Some("Project shop".to_owned());
+    project.screens.insert("shop".to_owned(), changed_shop);
+
+    let data = project.merged(&base);
+    let mut images = SpriteImages::new();
+    images.insert(
+        (2, 127),
+        Rgba8Image::new(4, 4, [12, 34, 56, 255].repeat(16)).expect("sprite image"),
+    );
+    images.insert(
+        (23, 114),
+        Rgba8Image::new(3, 3, [200, 10, 20, 255].repeat(9)).expect("picture image"),
+    );
+    let options = GuiExportOptions {
+        format: GuiExportFormat::Json,
+        include_previews: true,
+        include_pictures: true,
+        ..GuiExportOptions::default()
+    };
+    let rendered =
+        render_gui_export(&data, &BTreeMap::new(), &images, &options).expect("project export");
+    let model = &rendered.model;
+    assert!(model.screens.contains_key("own-screen"));
+    assert_eq!(
+        model.screens["shop"]
+            .elements
+            .iter()
+            .find(|element| element.id == "title")
+            .and_then(|element| element.text.as_deref()),
+        Some("Project shop")
+    );
+    assert_eq!(
+        model.screens["own-screen"]
+            .elements
+            .iter()
+            .find(|element| element.id == "title")
+            .and_then(|element| element.text.as_deref()),
+        Some("{own.message}")
+    );
+    assert_eq!(
+        model.values["own.message"]
+            .sample
+            .as_ref()
+            .and_then(|value| value.text()),
+        Some("Project value")
+    );
+    assert!(model.sprites.contains_key("own.button"));
+    assert!(model.theme.picture_kind.contains_key("own-mark"));
+    let picture = model
+        .pictures
+        .get("own-mark-7")
+        .unwrap_or_else(|| panic!("pictures: {:?}", model.pictures.keys().collect::<Vec<_>>()));
+    assert_eq!(picture.file, Some(23));
+    assert_eq!(picture.resource, Some(114));
+    assert_eq!(picture.image.as_deref(), Some("pictures/own-mark-7.png"));
+    assert!(rendered.files.contains_key("pictures/own-mark-7.png"));
+    assert!(rendered.files.contains_key("sprites/own.button.png"));
+    let parsed = json::read_json(&rendered.files["gui.json"]).expect("JSON parses");
+    assert_eq!(&parsed, model);
+
+    let builtin_options = GuiExportOptions {
+        format: GuiExportFormat::Json,
+        include_previews: true,
+        include_pictures: true,
+        ..GuiExportOptions::default()
+    };
+    let builtin_rendered = render_gui_export(
+        builtin(),
+        &BTreeMap::new(),
+        &SpriteImages::new(),
+        &builtin_options,
+    )
+    .expect("builtin export");
+    for (key, screen) in &builtin_rendered.model.screens {
+        if key == "shop" || key == "own-screen" {
+            continue;
+        }
+        assert_eq!(
+            &model.screens[key], screen,
+            "unchanged screen {key} differs from the built-in export"
+        );
+    }
+
+    let xml_options = GuiExportOptions {
+        format: GuiExportFormat::Xml,
+        include_previews: true,
+        include_pictures: true,
+        ..GuiExportOptions::default()
+    };
+    let xml = render_gui_export(&data, &BTreeMap::new(), &images, &xml_options)
+        .expect("project XML export");
+    assert!(xml.files.contains_key("gui/own-screen.xml"));
+    assert!(xml.files.contains_key("gui/shop.xml"));
+    assert!(xml.files.contains_key("sprites/own.button.png"));
+    assert!(xml.files.contains_key("pictures/own-mark-7.png"));
+    let xml_files: BTreeMap<String, Vec<u8>> = xml
+        .files
+        .iter()
+        .filter(|(path, _)| path.ends_with(".xml"))
+        .map(|(path, bytes)| (path.clone(), bytes.clone()))
+        .collect();
+    let parsed_xml = xml::read_xml(&xml_files).expect("project XML parses");
+    assert_eq!(parsed_xml, xml.model);
+    let builtin_xml = render_gui_export(
+        builtin(),
+        &BTreeMap::new(),
+        &SpriteImages::new(),
+        &xml_options,
+    )
+    .expect("builtin XML export");
+    for key in ["main-menu", "panel-inventory", "character-select"] {
+        let path = format!("gui/{key}.xml");
+        assert_eq!(
+            xml.files[&path], builtin_xml.files[&path],
+            "unchanged screen {key} differs in XML"
+        );
+    }
+}
+
+#[test]
 fn sprite_export_twice_is_identical_in_both_picture_modes() {
     let data = test_sprite_data();
     let mut images = SpriteImages::new();

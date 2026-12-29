@@ -2729,6 +2729,7 @@ pub fn picture_defs(data: &GuiData) -> BTreeMap<String, ExportPicture> {
         }
         for state in states {
             for item in evaluate(data, &state) {
+                let element_id = item.element.clone();
                 let DrawKind::Graphic(graphic) = item.kind else {
                     continue;
                 };
@@ -2738,12 +2739,28 @@ pub fn picture_defs(data: &GuiData) -> BTreeMap<String, ExportPicture> {
                 if number <= 0 {
                     continue;
                 }
-                let Some((kind_name, rule)) = data
+                let named_match = screen
+                    .elements
+                    .iter()
+                    .find(|element| element.id == element_id)
+                    .and_then(|element| element.picture_kind.as_ref())
+                    .and_then(|name| {
+                        data.theme
+                            .picture_kinds
+                            .get(name)
+                            .map(|rule| (name.clone(), rule))
+                    })
+                    .filter(|(_, rule)| *rule == &graphic.picture);
+                let (kind_name, rule) = if let Some((name, rule)) = named_match {
+                    (name, rule.clone())
+                } else if let Some((name, rule)) = data
                     .theme
                     .picture_kinds
                     .iter()
                     .find(|(_, rule)| *rule == &graphic.picture)
-                else {
+                {
+                    (name.clone(), rule.clone())
+                } else {
                     continue;
                 };
                 if rule.graphic == 0 {
@@ -2766,11 +2783,12 @@ pub fn picture_defs(data: &GuiData) -> BTreeMap<String, ExportPicture> {
                 } else {
                     [0, 0]
                 };
+                let name = format!("{kind_name} picture {number}");
                 out.entry(key.clone()).or_insert_with(|| ExportPicture {
                     key,
-                    kind: kind_name.clone(),
+                    kind: kind_name,
                     number,
-                    name: format!("{kind_name} picture {number}"),
+                    name,
                     value: None,
                     file: Some(rule.graphic),
                     resource: Some(resource),
