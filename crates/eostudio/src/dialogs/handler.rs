@@ -89,7 +89,9 @@ impl App {
             | WorkMsg::TargetsRestoreDefaults
             | WorkMsg::TargetsCommit
             | WorkMsg::TargetsResult(_) => self.handle_targets_message(ui, message),
-            WorkMsg::SettingsProjectsFolder(_)
+            WorkMsg::SettingsTheme(_)
+            | WorkMsg::SettingsScheme(_)
+            | WorkMsg::SettingsProjectsFolder(_)
             | WorkMsg::SettingsImportFolder(_)
             | WorkMsg::SettingsExportFolder(_)
             | WorkMsg::SettingsResetLayout

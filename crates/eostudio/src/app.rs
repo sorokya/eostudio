@@ -460,6 +460,8 @@ pub struct App {
     /// dock that is still at the default instead of overriding a user drag.
     last_default_bottom: i32,
     pub(crate) settings: Settings,
+    /// The theme and color scheme currently applied to the UI.
+    pub(crate) appearance: crate::appearance::Appearance,
     pub(crate) open: Option<OpenProject>,
     pub(crate) documents: Vec<Document>,
     pub(crate) output_lines: Vec<String>,
@@ -715,12 +717,12 @@ impl Application for App {
                 .expect("the bundled font is valid")
                 .with_fallback_symbols(),
         );
-        ui.set_theme(bevel::Theme::classic());
+        let settings = Settings::load();
+        let appearance =
+            crate::appearance::apply(ui, &settings.theme, &settings.color_scheme, None);
         ui.set_command_bar_style(CommandBarStyle::Flat);
         let images = art::images();
         ui.set_menu_images(images.clone());
-
-        let settings = Settings::load();
         let interrupted_auto_open = settings.auto_open_in_progress;
         let auto_recent = settings
             .reopen_last_project
@@ -811,6 +813,7 @@ impl Application for App {
             default_layout,
             last_default_bottom,
             settings,
+            appearance,
             open: None,
             documents: Vec::new(),
             output_lines: Vec::new(),

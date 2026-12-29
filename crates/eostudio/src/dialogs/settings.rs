@@ -1,12 +1,14 @@
-//! Settings dialog (M11 B, Tools > Options): default folders, recent projects
-//! and layout reset. Preferences are stored per user in `settings.rs`.
+//! Settings dialog (M11 B, Tools > Options): theme and color scheme, default
+//! folders, recent projects, startup and layout reset. Preferences are stored
+//! per user in `settings.rs`.
 
 use bevel::{
-    BorderStyle, Button, CheckBox, Column, Edit, FormId, GroupBox, Handle, Label, ListItem,
-    ListView, Ui,
+    BorderStyle, Button, CheckBox, Column, ComboBox, ComboStyle, Edit, FormId, GroupBox, Handle,
+    Label, ListItem, ListView, Ui,
 };
 
 use crate::app::App;
+use crate::appearance::{self, Appearance};
 use crate::dialogs::messages::{FolderTarget, WorkMsg};
 use crate::msg::Msg;
 use crate::settings::Settings;
@@ -15,15 +17,20 @@ use crate::shell::status;
 pub struct SettingsDialog {
     #[allow(dead_code)] // kept for tests and future focus handling
     pub form: FormId,
+    pub theme_combo: Handle<ComboBox<Msg>>,
+    pub scheme_combo: Handle<ComboBox<Msg>>,
     pub projects_edit: Handle<Edit<Msg>>,
     pub import_edit: Handle<Edit<Msg>>,
     pub export_edit: Handle<Edit<Msg>>,
     pub recent_list: Handle<ListView<Msg>>,
     #[allow(dead_code)] // kept for tests and future focus tweaks
     pub reopen_check: Handle<CheckBox<Msg>>,
-    #[allow(dead_code)] // kept for tests and focus handling
+    #[allow(dead_code)] // kept for tests and future focus handling
     pub start_page_check: Handle<CheckBox<Msg>>,
     pub layout_label: Handle<Label>,
+    pub theme_index: usize,
+    pub scheme_index: usize,
+    pub schemes: Vec<String>,
     pub projects_folder: String,
     pub import_folder: String,
     pub export_folder: String,
@@ -52,9 +59,10 @@ pub fn show_settings_dialog(
     ui: &mut Ui<Msg>,
     owner: FormId,
     settings: &Settings,
+    appearance: &Appearance,
 ) -> SettingsDialog {
     let width = 640;
-    let height = 587;
+    let height = 605;
     let mut form = ui
         .form()
         .caption("Options")
@@ -64,7 +72,49 @@ pub fn show_settings_dialog(
         .centered()
         .on_result(|result| Msg::Work(WorkMsg::SettingsResult(result)));
 
-    let folders = form.add(GroupBox::new("Default Folders").bounds(12, 10, width - 24, 160));
+    let appearance_group = form.add(GroupBox::new("Appearance").bounds(12, 10, width - 24, 64));
+    form.add_to(
+        appearance_group,
+        Label::new("&Theme:").bounds(12, 28, 70, 14),
+    );
+    let theme_index = appearance::THEME_NAMES
+        .iter()
+        .position(|name| *name == appearance.theme)
+        .unwrap_or(0);
+    let theme_combo = form.add_to(
+        appearance_group,
+        ComboBox::new()
+            .style(ComboStyle::DropDownList)
+            .accessible_name("Theme")
+            .hint("Window and control style")
+            .items(appearance::THEME_NAMES)
+            .selected(theme_index)
+            .bounds(86, 24, 186, 21)
+            .on_change(|row| Msg::Work(WorkMsg::SettingsTheme(row.unwrap_or(0)))),
+    );
+    form.add_to(
+        appearance_group,
+        Label::new("&Color Scheme:").bounds(292, 28, 96, 14),
+    );
+    let themes = appearance::build_theme(&appearance.theme);
+    let schemes = appearance::scheme_names(&themes);
+    let scheme_index = schemes
+        .iter()
+        .position(|name| *name == appearance.scheme)
+        .unwrap_or(0);
+    let scheme_combo = form.add_to(
+        appearance_group,
+        ComboBox::new()
+            .style(ComboStyle::DropDownList)
+            .accessible_name("Color Scheme")
+            .hint("Colors for the selected theme")
+            .items(schemes.clone())
+            .selected(scheme_index)
+            .bounds(392, 24, 212, 21)
+            .on_change(|row| Msg::Work(WorkMsg::SettingsScheme(row))),
+    );
+
+    let folders = form.add(GroupBox::new("Default Folders").bounds(12, 80, width - 24, 160));
     form.add_to(folders, Label::new("&Projects:").bounds(12, 28, 80, 14));
     let projects_edit = form.add_to(
         folders,
@@ -128,7 +178,7 @@ pub fn show_settings_dialog(
         .bounds(98, 120, 480, 32),
     );
 
-    let recent_group = form.add(GroupBox::new("Recent Projects").bounds(12, 178, width - 24, 174));
+    let recent_group = form.add(GroupBox::new("Recent Projects").bounds(12, 248, width - 24, 118));
     let recent_button_x = width - 24 - 12 - 96;
     let recent_list = form.add_to(
         recent_group,
@@ -139,7 +189,7 @@ pub fn show_settings_dialog(
             .show_header(false)
             .column(Column::new("Project").width(recent_button_x - 8 - 12))
             .items(recent_items(&settings.recent_projects))
-            .bounds(12, 24, recent_button_x - 8 - 12, 116),
+            .bounds(12, 24, recent_button_x - 8 - 12, 62),
     );
     form.add_to(
         recent_group,
@@ -152,10 +202,10 @@ pub fn show_settings_dialog(
         Label::new("Most recent first, up to 10 entries.")
             .show_accel_char(false)
             .text_color(bevel::ColorRole::GrayText)
-            .bounds(12, 144, 400, 14),
+            .bounds(12, 90, 400, 14),
     );
 
-    let startup_group = form.add(GroupBox::new("Startup").bounds(12, 360, width - 24, 96));
+    let startup_group = form.add(GroupBox::new("Startup").bounds(12, 374, width - 24, 96));
     let reopen_check = form.add_to(
         startup_group,
         CheckBox::new("Reopen last project on start")
@@ -187,7 +237,7 @@ pub fn show_settings_dialog(
             .bounds(12, 76, 520, 14),
     );
 
-    let layout_group = form.add(GroupBox::new("Layout").bounds(12, 464, width - 24, 76));
+    let layout_group = form.add(GroupBox::new("Layout").bounds(12, 478, width - 24, 76));
     form.add_to(
         layout_group,
         Button::new("&Reset Layout")
@@ -220,6 +270,8 @@ pub fn show_settings_dialog(
     form.ui().focus(projects_edit);
     SettingsDialog {
         form: form.id(),
+        theme_combo,
+        scheme_combo,
         projects_edit,
         import_edit,
         export_edit,
@@ -227,6 +279,9 @@ pub fn show_settings_dialog(
         reopen_check,
         start_page_check,
         layout_label,
+        theme_index,
+        scheme_index,
+        schemes,
         projects_folder: settings.default_projects_folder.clone(),
         import_folder: settings.default_import_folder.clone(),
         export_folder: settings.default_export_folder.clone(),
@@ -240,6 +295,46 @@ pub fn show_settings_dialog(
 impl App {
     pub(crate) fn handle_settings_message(&mut self, ui: &mut Ui<Msg>, message: WorkMsg) {
         match message {
+            WorkMsg::SettingsTheme(index) => {
+                let Some(theme_name) = appearance::THEME_NAMES.get(index).copied() else {
+                    return;
+                };
+                let previous = ui.scheme().clone();
+                let applied = appearance::switch_theme(ui, theme_name, &previous);
+                self.appearance = applied.clone();
+                if let Some(dialog) = self.settings_dialog.as_mut() {
+                    dialog.theme_index = index;
+                    let theme = appearance::build_theme(&applied.theme);
+                    dialog.schemes = appearance::scheme_names(&theme);
+                    dialog.scheme_index = dialog
+                        .schemes
+                        .iter()
+                        .position(|name| *name == applied.scheme)
+                        .unwrap_or(0);
+                    ui[dialog.scheme_combo].set_items(dialog.schemes.clone());
+                    ui[dialog.scheme_combo].select(Some(dialog.scheme_index));
+                }
+            }
+            WorkMsg::SettingsScheme(index) => {
+                let Some(index) = index else {
+                    return;
+                };
+                let Some(name) = self
+                    .settings_dialog
+                    .as_ref()
+                    .and_then(|dialog| dialog.schemes.get(index))
+                    .cloned()
+                else {
+                    return;
+                };
+                if let Some(actual) = appearance::select_scheme(ui, &name) {
+                    if let Some(dialog) = self.settings_dialog.as_mut() {
+                        dialog.scheme_index = index;
+                        ui[dialog.scheme_combo].select(Some(index));
+                    }
+                    self.appearance.scheme = actual;
+                }
+            }
             WorkMsg::SettingsProjectsFolder(text) => {
                 if let Some(dialog) = self.settings_dialog.as_mut() {
                     dialog.projects_folder = text;
@@ -283,6 +378,12 @@ impl App {
                     return;
                 };
                 if result != bevel::ModalResult::Ok {
+                    self.appearance = appearance::apply(
+                        ui,
+                        &self.settings.theme,
+                        &self.settings.color_scheme,
+                        Some(&self.appearance.theme),
+                    );
                     return;
                 }
                 self.commit_settings(ui, dialog);
@@ -298,6 +399,20 @@ impl App {
         self.settings.recent_projects = dialog.recent_projects;
         self.settings.reopen_last_project = dialog.reopen_last_project;
         self.settings.show_start_page_on_open = dialog.show_start_page_on_open;
+        self.settings.theme = appearance::THEME_NAMES
+            .get(dialog.theme_index)
+            .copied()
+            .unwrap_or(appearance::DEFAULT_THEME)
+            .to_owned();
+        self.settings.color_scheme = dialog
+            .schemes
+            .get(dialog.scheme_index)
+            .cloned()
+            .unwrap_or_else(|| self.appearance.scheme.clone());
+        self.appearance = Appearance {
+            theme: self.settings.theme.clone(),
+            scheme: self.settings.color_scheme.clone(),
+        };
         if dialog.reset_layout {
             self.reset_layout(ui);
         }
@@ -323,7 +438,7 @@ impl App {
         if self.settings_dialog.is_some() {
             return;
         }
-        let dialog = show_settings_dialog(ui, self.form, &self.settings);
+        let dialog = show_settings_dialog(ui, self.form, &self.settings, &self.appearance);
         self.settings_dialog = Some(dialog);
     }
 }

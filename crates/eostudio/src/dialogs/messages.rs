@@ -215,6 +215,8 @@ pub enum WorkMsg {
     TargetsResult(ModalResult),
 
     // Settings dialog.
+    SettingsTheme(usize),
+    SettingsScheme(Option<usize>),
     SettingsProjectsFolder(String),
     SettingsImportFolder(String),
     SettingsExportFolder(String),
