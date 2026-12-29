@@ -1051,6 +1051,13 @@ impl Director {
         );
         self.sink = Sink::Still;
     }
+
+    fn finish_memory(mut self) -> Vec<(u32, u32, Vec<u8>)> {
+        match std::mem::replace(&mut self.sink, Sink::Still) {
+            Sink::Memory(frames) => frames,
+            _ => panic!("director was not recording into memory"),
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1339,28 +1346,18 @@ fn banner_center(
 fn capture_theme(out: &Path, name: &str, theme: &str, scheme: &str) {
     let (mut h, _temp, _hooks, project) =
         open_demo(&format!("site-{name}"), 1024, 768, theme, scheme);
-    close_bottom_docks(&mut h);
-    let item = find_hat_item(&project);
-    let doc = DocKey::Record {
-        table: "items".to_owned(),
-        key: item,
-    };
+    let map_key = find_town_map(&project)
+        .or_else(|| find_map_with_ground(&project))
+        .expect("Aeven map");
+    let doc = DocKey::Map(map_key.clone());
     open_doc(&mut h, doc.clone());
-    settle_thumbs(&mut h);
+    w2_settle_thumbs(&mut h);
     close_bottom_docks(&mut h);
+    center_map(&mut h, &doc, (57, 53));
+    wait_for_minimap(&mut h);
     let _ = h.render();
     let mut d = Director::new(h, name, Some(out), None);
     d.finish_still(out);
-}
-
-fn find_hat_item(project: &Project) -> Key {
-    let records = project.tables.get("items").expect("items table");
-    if let Some(key) = records.keys().find(|key| {
-        crate::display::record_name(project, "items", key).eq_ignore_ascii_case("Blue Magical Hat")
-    }) {
-        return key.clone();
-    }
-    find_record(project, "items", "Small Health Potion")
 }
 
 // ---------------------------------------------------------------------------
@@ -1542,6 +1539,38 @@ fn wait_for_minimap(h: &mut Harness<App>) {
     }
 }
 
+fn warm_warp_picture(h: &mut Harness<App>, doc: &DocKey, tile: (i32, i32)) {
+    center_map(h, doc, tile);
+    let point = map_tile_point(h, doc, tile);
+    h.pointer_move(point);
+    let mut time = Duration::ZERO;
+    for _ in 0..30 {
+        time += Duration::from_millis(40);
+        h.set_elapsed(time);
+        h.fire_due_timers();
+        let _ = h.render();
+        while h.wait_for_message(Duration::from_millis(10)) {}
+        if map_doc(h, doc).warp_picture_image_ready() {
+            break;
+        }
+    }
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !map_doc(h, doc).warp_picture_image_ready() {
+        assert!(
+            Instant::now() < deadline,
+            "warp destination picture timed out"
+        );
+        while h.wait_for_message(Duration::from_millis(20)) {}
+        time += Duration::from_millis(40);
+        h.set_elapsed(time);
+        h.fire_due_timers();
+        let _ = h.render();
+    }
+    h.pointer_leave();
+    h.set_elapsed(Duration::ZERO);
+    h.fire_due_timers();
+}
+
 fn capture_map_warps(out: &Path) {
     let (mut h, _temp, _hooks, project) =
         open_demo("site-map-warps", 1800, 820, "Classic", "Windows Standard");
@@ -1606,41 +1635,7 @@ fn capture_map_warps(out: &Path) {
     center_map(&mut h, &doc, center_start);
     let _ = h.render();
     // Warm the destination picture cache during setup so the recording stays deterministic.
-    center_map(&mut h, &doc, grocery_warp);
-    if let Some(point) = map_doc(&h, &doc)
-        .zoom
-        .checked_sub(0)
-        .and_then(|_| Some(map_tile_point(&h, &doc, grocery_warp)))
-    {
-        h.pointer_move(point);
-        let mut time = Duration::ZERO;
-        for _ in 0..30 {
-            time += Duration::from_millis(40);
-            h.set_elapsed(time);
-            h.fire_due_timers();
-            let _ = h.render();
-            while h.wait_for_message(Duration::from_millis(10)) {}
-            let ready = map_doc(&h, &doc).warp_picture_image_ready();
-            if ready {
-                break;
-            }
-        }
-        let deadline = Instant::now() + Duration::from_secs(15);
-        while !map_doc(&h, &doc).warp_picture_image_ready() {
-            assert!(
-                Instant::now() < deadline,
-                "warp destination picture timed out"
-            );
-            while h.wait_for_message(Duration::from_millis(20)) {}
-            time += Duration::from_millis(40);
-            h.set_elapsed(time);
-            h.fire_due_timers();
-            let _ = h.render();
-        }
-        h.pointer_leave();
-    }
-    h.set_elapsed(Duration::ZERO);
-    h.fire_due_timers();
+    warm_warp_picture(&mut h, &doc, grocery_warp);
     center_map(&mut h, &doc, center_start);
     let _ = h.render();
 
@@ -2755,6 +2750,51 @@ fn capture_gui_try(out: &Path) {
     d.hold_end(Duration::from_millis(1500));
     d.finish_recording();
     let _hooks = hooks;
+}
+
+// ---------------------------------------------------------------------------
+// Determinism test
+// ---------------------------------------------------------------------------
+
+fn determinism_frames() -> Vec<(u32, u32, Vec<u8>)> {
+    let (mut h, _temp, _hooks, project) =
+        open_demo("site-determinism", 800, 600, "Classic", "Windows Standard");
+    let map_key = map_key_by_id(&project, 136);
+    let doc = DocKey::Map(map_key);
+    open_doc(&mut h, doc.clone());
+    w2_settle_thumbs(&mut h);
+    close_bottom_docks(&mut h);
+    let grocery_warp = (88, 34);
+    warm_warp_picture(&mut h, &doc, grocery_warp);
+    center_map(&mut h, &doc, grocery_warp);
+    let _ = h.render();
+    let mut d = Director::new(h, "determinism", None, None);
+    d.begin();
+    let point = map_tile_point(&d.h, &doc, grocery_warp);
+    d.move_to(point, Duration::from_millis(160));
+    d.wait(Duration::from_millis(900));
+    d.hold_end(Duration::from_millis(200));
+    d.finish_memory()
+}
+
+#[test]
+fn site_frames_are_deterministic() {
+    if eostudio_testdata::server().is_none() || eostudio_testdata::client().is_none() {
+        eprintln!("skipping site determinism test: test data is missing");
+        return;
+    }
+    let first = determinism_frames();
+    let second = determinism_frames();
+    assert!(first.len() > 10, "the short scene should record frames");
+    assert_eq!(
+        first, second,
+        "two runs of the same scene must produce identical pixels"
+    );
+    assert_ne!(
+        first.first().map(|frame| &frame.2),
+        first.last().map(|frame| &frame.2),
+        "the hover timer should change the final frame"
+    );
 }
 
 // ---------------------------------------------------------------------------
