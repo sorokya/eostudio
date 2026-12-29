@@ -37,7 +37,7 @@ right_action = "spells.cancel-drag"
 double_action = "spells.use-spell"
 drag = "spell"
 drop = [{ spell = "spells.grid-click" }]
-hint = "{spells.hover_status}"
+hint = "spells.row-hover-spell"
 
 [[element]]
 id = "slot-frame"

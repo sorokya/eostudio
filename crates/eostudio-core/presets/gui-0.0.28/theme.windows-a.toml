@@ -1,0 +1,3 @@
+# The 0.3.29K-only styles dialog-large, dialog-link-over-underline,
+# dialog-link-underline and dialog-underline are not used by any 0.0.28 screen;
+# the 0.0.28 sizes and colours come from shared theme.toml instead.

@@ -57,7 +57,7 @@ action = "inventory.grid-click"
 double_action = "inventory.use-item"
 drag = "item"
 drop = [{ item = "inventory.grid-click" }]
-hint = "{inventory.hover_status}"
+hint = "inventory.item-hover"
 tooltip = { screen = "inventory-tooltip", at = [145, 342], flip = [474, 36] }
 
 [[element]]

@@ -33,7 +33,7 @@ action = "skills.grid-click"
 right_action = "skills.cancel-drag"
 drag = "skill"
 drop = [{ skill = "skills.grid-click" }]
-hint = "{skills.hover_status}"
+hint = "skills.row-hover-spell"
 
 [[element]]
 id = "slot-frame"

@@ -1,0 +1,427 @@
+key = "paperdoll"
+name = "Paperdoll"
+kind = "window"
+rect = [133, 13, 380, 290]
+draggable = [10, 8, 250, 19]
+layer = 250
+
+[[element]]
+id = "background"
+name = "Paperdoll background, first frame"
+kind = "image"
+rect = [0, 0, 380, 290]
+hit = [0, 0, 361, 281]
+when = [{ any = [{ value = "paperdoll.frame_index", is = 0 }, { value = "paperdoll.frame_index", is = 1 }] }]
+drag = "window"
+
+[[element.case]]
+when = [{ value = "paperdoll.frame_index", is = 0 }]
+name = "Paperdoll background, first frame"
+sprite = "paperdoll.background-0"
+
+[[element.case]]
+when = [{ value = "paperdoll.frame_index", is = 1 }]
+name = "Paperdoll background, second frame"
+sprite = "paperdoll.background-1"
+
+[[element]]
+id = "small-icon"
+name = "Character icon"
+kind = "image"
+rect = [241, 262, 13, 13]
+
+[[element.case]]
+when = [{ value = "paperdoll.icon_type", not = 4 }, { value = "paperdoll.icon_type", not = 5 }, { value = "paperdoll.icon_type", not = 6 }, { value = "paperdoll.icon_type", not = 9 }, { value = "paperdoll.icon_type", not = 10 }]
+name = "Character icon"
+sprite = "iface.small-icon-9"
+
+[[element.case]]
+when = [{ value = "paperdoll.icon_type", is = 4 }]
+name = "Character icon, kind 4"
+sprite = "iface.small-icon-12"
+
+[[element.case]]
+when = [{ value = "paperdoll.icon_type", is = 9 }]
+name = "Character icon, kind 9"
+sprite = "iface.small-icon-13"
+
+[[element.case]]
+when = [{ value = "paperdoll.icon_type", is = 5 }]
+name = "Character icon, kind 5"
+sprite = "iface.small-icon-14"
+
+[[element.case]]
+when = [{ value = "paperdoll.icon_type", is = 10 }]
+name = "Character icon, kind 10"
+sprite = "iface.small-icon-15"
+
+[[element.case]]
+when = [{ value = "paperdoll.icon_type", is = 6 }]
+name = "Character icon, kind 6"
+sprite = "iface.small-icon-10"
+
+[[element]]
+id = "weapon-picture"
+name = "Weapon picture"
+kind = "picture"
+rect = [21, 80, 0, 0]
+when = [{ value = "paperdoll.weapon_graphic", more_than = 0 }]
+shift = [{ value = "paperdoll.weapon_offset_x", x = 1 }, { value = "paperdoll.weapon_offset_y", y = 1 }]
+align = "top-left"
+value = "paperdoll.weapon_graphic"
+
+[[element]]
+id = "armor-picture"
+name = "Armor picture"
+kind = "picture"
+rect = [86, 80, 0, 0]
+when = [{ value = "paperdoll.armor_graphic", more_than = 0 }]
+shift = [{ value = "paperdoll.armor_offset_x", x = 1 }, { value = "paperdoll.armor_offset_y", y = 1 }]
+align = "top-left"
+value = "paperdoll.armor_graphic"
+
+[[element]]
+id = "shield-picture"
+name = "Shield picture"
+kind = "picture"
+rect = [151, 80, 0, 0]
+when = [{ value = "paperdoll.shield_graphic", more_than = 0 }]
+shift = [{ value = "paperdoll.shield_offset_x", x = 1 }, { value = "paperdoll.shield_offset_y", y = 1 }]
+align = "top-left"
+value = "paperdoll.shield_graphic"
+
+[[element]]
+id = "head-picture"
+name = "Head item picture"
+kind = "picture"
+rect = [91, -2, 0, 0]
+when = [{ value = "paperdoll.head_graphic", more_than = 0 }]
+shift = [{ value = "paperdoll.head_offset_y", y = 1 }]
+align = "top-left"
+value = "paperdoll.head_graphic"
+
+[[element]]
+id = "necklace-picture"
+name = "Necklace picture"
+kind = "picture"
+rect = [156, 50, 0, 0]
+when = [{ value = "paperdoll.necklace_graphic", more_than = 0 }]
+value = "paperdoll.necklace_graphic"
+
+[[element]]
+id = "gloves-picture"
+name = "Gloves picture"
+kind = "picture"
+rect = [26, 187, 0, 0]
+when = [{ value = "paperdoll.gloves_graphic", more_than = 0 }]
+value = "paperdoll.gloves_graphic"
+
+[[element]]
+id = "boots-picture"
+name = "Boots picture"
+kind = "picture"
+rect = [91, 218, 0, 0]
+when = [{ value = "paperdoll.boots_graphic", more_than = 0 }]
+value = "paperdoll.boots_graphic"
+
+[[element]]
+id = "belt-picture"
+name = "Belt picture"
+kind = "picture"
+rect = [91, 187, 0, 0]
+when = [{ value = "paperdoll.belt_graphic", more_than = 0 }]
+value = "paperdoll.belt_graphic"
+
+[[element]]
+id = "ring1-picture"
+name = "First ring picture"
+kind = "picture"
+rect = [151, 187, 0, 0]
+when = [{ value = "paperdoll.ring1_graphic", more_than = 0 }]
+value = "paperdoll.ring1_graphic"
+
+[[element]]
+id = "ring2-picture"
+name = "Second ring picture"
+kind = "picture"
+rect = [184, 187, 0, 0]
+when = [{ value = "paperdoll.ring2_graphic", more_than = 0 }]
+value = "paperdoll.ring2_graphic"
+
+[[element]]
+id = "armlet1-picture"
+name = "First armlet picture"
+kind = "picture"
+rect = [151, 218, 0, 0]
+when = [{ value = "paperdoll.armlet1_graphic", more_than = 0 }]
+value = "paperdoll.armlet1_graphic"
+
+[[element]]
+id = "armlet2-picture"
+name = "Second armlet picture"
+kind = "picture"
+rect = [184, 218, 0, 0]
+when = [{ value = "paperdoll.armlet2_graphic", more_than = 0 }]
+value = "paperdoll.armlet2_graphic"
+
+[[element]]
+id = "bracer1-picture"
+name = "First bracer picture"
+kind = "picture"
+rect = [151, 249, 0, 0]
+when = [{ value = "paperdoll.bracer1_graphic", more_than = 0 }]
+value = "paperdoll.bracer1_graphic"
+
+[[element]]
+id = "bracer2-picture"
+name = "Second bracer picture"
+kind = "picture"
+rect = [184, 249, 0, 0]
+when = [{ value = "paperdoll.bracer2_graphic", more_than = 0 }]
+value = "paperdoll.bracer2_graphic"
+
+[[element]]
+id = "accessory-picture"
+name = "Accessory picture"
+kind = "picture"
+rect = [54, 249, 0, 0]
+when = [{ value = "paperdoll.accessory_graphic", more_than = 0 }]
+value = "paperdoll.accessory_graphic"
+
+[[element]]
+id = "close"
+name = "Close"
+kind = "button"
+rect = [276, 253, 90, 28]
+hit = [277, 254, 91, 28]
+action = "paperdoll.close"
+sound = "dialog-button-click"
+sprite = "game.button-4"
+
+[[element]]
+id = "player-name"
+name = "Player name"
+kind = "label"
+rect = [231, 23, 200, 16]
+text = "{paperdoll.player_name}"
+style = "dialog"
+size = 7
+
+[[element]]
+id = "home-name"
+name = "Home town"
+kind = "label"
+rect = [231, 53, 200, 16]
+text = "{paperdoll.home_name}"
+style = "dialog"
+size = 7
+
+[[element]]
+id = "class-name"
+name = "Class name"
+kind = "label"
+rect = [231, 83, 200, 16]
+text = "{paperdoll.class_name}"
+style = "dialog"
+size = 7
+
+[[element]]
+id = "partner-name"
+name = "Partner name"
+kind = "label"
+rect = [231, 113, 200, 16]
+text = "{paperdoll.partner_name}"
+style = "dialog"
+size = 7
+
+[[element]]
+id = "title"
+name = "Title"
+kind = "label"
+rect = [231, 143, 200, 16]
+text = "{paperdoll.title}"
+style = "dialog"
+size = 7
+
+[[element]]
+id = "guild-name"
+name = "Guild name"
+kind = "label"
+rect = [231, 203, 200, 16]
+text = "{paperdoll.guild_name}"
+style = "dialog"
+size = 7
+
+[[element]]
+id = "guild-rank-name"
+name = "Guild rank"
+kind = "label"
+rect = [231, 233, 200, 16]
+text = "{paperdoll.guild_rank_name}"
+style = "dialog"
+size = 7
+
+[[element]]
+id = "head-slot"
+name = "Head slot"
+kind = "area"
+rect = [86, 19, 56, 54]
+action = "paperdoll.take-item"
+right_action = "paperdoll.unequip-item"
+hint = "paperdoll.slot-hat"
+drag = "item"
+drop = [{ item = "paperdoll.equip-item" }]
+
+[[element]]
+id = "necklace-slot"
+name = "Necklace slot"
+kind = "area"
+rect = [151, 50, 56, 23]
+action = "paperdoll.take-item"
+right_action = "paperdoll.unequip-item"
+hint = "paperdoll.slot-necklace"
+drag = "item"
+drop = [{ item = "paperdoll.equip-item" }]
+
+[[element]]
+id = "weapon-slot"
+name = "Weapon slot"
+kind = "area"
+rect = [21, 81, 56, 98]
+action = "paperdoll.take-item"
+right_action = "paperdoll.unequip-item"
+hint = "paperdoll.slot-weapon"
+drag = "item"
+drop = [{ item = "paperdoll.equip-item" }]
+
+[[element]]
+id = "armor-slot"
+name = "Armor slot"
+kind = "area"
+rect = [86, 81, 56, 98]
+action = "paperdoll.take-item"
+right_action = "paperdoll.unequip-item"
+hint = "paperdoll.slot-armor"
+drag = "item"
+drop = [{ item = "paperdoll.equip-item" }]
+
+[[element]]
+id = "shield-slot"
+name = "Shield slot"
+kind = "area"
+rect = [151, 81, 56, 98]
+action = "paperdoll.take-item"
+right_action = "paperdoll.unequip-item"
+hint = "paperdoll.slot-shield"
+drag = "item"
+drop = [{ item = "paperdoll.equip-item" }]
+
+[[element]]
+id = "gloves-slot"
+name = "Gloves slot"
+kind = "area"
+rect = [21, 187, 56, 54]
+action = "paperdoll.take-item"
+right_action = "paperdoll.unequip-item"
+hint = "paperdoll.slot-gloves"
+drag = "item"
+drop = [{ item = "paperdoll.equip-item" }]
+
+[[element]]
+id = "belt-slot"
+name = "Belt slot"
+kind = "area"
+rect = [86, 187, 56, 23]
+action = "paperdoll.take-item"
+right_action = "paperdoll.unequip-item"
+hint = "paperdoll.slot-belt"
+drag = "item"
+drop = [{ item = "paperdoll.equip-item" }]
+
+[[element]]
+id = "ring1-slot"
+name = "First ring slot"
+kind = "area"
+rect = [151, 187, 23, 23]
+action = "paperdoll.take-item"
+right_action = "paperdoll.unequip-item"
+hint = "paperdoll.slot-ring"
+drag = "item"
+drop = [{ item = "paperdoll.equip-item" }]
+
+[[element]]
+id = "ring2-slot"
+name = "Second ring slot"
+kind = "area"
+rect = [184, 187, 23, 23]
+action = "paperdoll.take-item"
+right_action = "paperdoll.unequip-item"
+hint = "paperdoll.slot-ring"
+drag = "item"
+drop = [{ item = "paperdoll.equip-item" }]
+
+[[element]]
+id = "boots-slot"
+name = "Boots slot"
+kind = "area"
+rect = [86, 218, 56, 54]
+action = "paperdoll.take-item"
+right_action = "paperdoll.unequip-item"
+hint = "paperdoll.slot-boots"
+drag = "item"
+drop = [{ item = "paperdoll.equip-item" }]
+
+[[element]]
+id = "armlet1-slot"
+name = "First armlet slot"
+kind = "area"
+rect = [151, 218, 23, 23]
+action = "paperdoll.take-item"
+right_action = "paperdoll.unequip-item"
+hint = "paperdoll.slot-armlet"
+drag = "item"
+drop = [{ item = "paperdoll.equip-item" }]
+
+[[element]]
+id = "armlet2-slot"
+name = "Second armlet slot"
+kind = "area"
+rect = [184, 218, 23, 23]
+action = "paperdoll.take-item"
+right_action = "paperdoll.unequip-item"
+hint = "paperdoll.slot-armlet"
+drag = "item"
+drop = [{ item = "paperdoll.equip-item" }]
+
+[[element]]
+id = "bracer1-slot"
+name = "First bracer slot"
+kind = "area"
+rect = [151, 249, 23, 23]
+action = "paperdoll.take-item"
+right_action = "paperdoll.unequip-item"
+hint = "paperdoll.slot-bracer"
+drag = "item"
+drop = [{ item = "paperdoll.equip-item" }]
+
+[[element]]
+id = "bracer2-slot"
+name = "Second bracer slot"
+kind = "area"
+rect = [184, 249, 23, 23]
+action = "paperdoll.take-item"
+right_action = "paperdoll.unequip-item"
+hint = "paperdoll.slot-bracer"
+drag = "item"
+drop = [{ item = "paperdoll.equip-item" }]
+
+[[element]]
+id = "accessory-slot"
+name = "Accessory slot"
+kind = "area"
+rect = [54, 249, 23, 23]
+action = "paperdoll.take-item"
+right_action = "paperdoll.unequip-item"
+hint = "paperdoll.slot-miscellaneous"
+drag = "item"
+drop = [{ item = "paperdoll.equip-item" }]
