@@ -337,6 +337,7 @@ pub(crate) struct PaintRenameDialog {
 #[derive(Debug, Clone, PartialEq)]
 struct ClientToolbarLayoutKey {
     place: Option<client_view::ClientPlace>,
+    caption: String,
     width: i32,
     layer_available: bool,
     layer: Option<String>,
@@ -2353,14 +2354,14 @@ fn client_painted_bitmap(doc: &GfxPaintDocument) -> Option<BitmapRef> {
 fn sync_client_toolbar(ui: &mut Ui<Msg>, doc: &mut GfxPaintDocument, project: &Project) {
     let place = doc.client_state.resolved_place(project);
     let key = ClientToolbarLayoutKey {
-        place: place.clone(),
+        caption: client_place_caption(project, place.as_ref()),
+        place,
         width: doc.client_size.0,
         layer_available: doc.client_layer_available,
         layer: doc.client_state.layer.clone(),
     };
     if doc.client_toolbar_layout.as_ref() != Some(&key) {
-        let caption = client_place_caption(project, place.as_ref());
-        ui[doc.client_toolbar.place].set_caption(caption);
+        ui[doc.client_toolbar.place].set_caption(key.caption.clone());
         client_view::layout_toolbar(
             ui,
             &doc.client_toolbar,
