@@ -24,13 +24,14 @@ use eostudio_core::keys::Key;
 use eostudio_core::map_model::map_tile_size;
 use eostudio_core::project::Project;
 use eostudio_core::schema::{Anchor, DrawPass, GraphicLayerDef};
+use eostudio_render::effects::emotes::EMOTE_SHEET;
 use eostudio_render::effects::{
     EffectAnchor, EffectLayer, effect_sprites_with_clock, ground_item_sprites,
 };
 use eostudio_render::effects::{
-    HUD_SHEET, HealthBarPose, HealthBarTarget, health_bar_sprites, npc_balloon_position,
-    npc_name_position, player_balloon_position, player_name_position, player_text_position,
-    swing_effect_sprites,
+    HUD_SHEET, HealthBarPose, HealthBarTarget, emote_bubble_rect, health_bar_sprites,
+    npc_balloon_position, npc_name_position, player_balloon_position, player_name_position,
+    player_text_position, swing_effect_sprites,
 };
 use eostudio_render::gpu::SceneViewport;
 use eostudio_render::map::{MapHooks, MapRenderOptions, MapSceneCache};
@@ -2873,6 +2874,9 @@ enum LabelItemKind {
         origin: (i32, i32),
         place_id: PlaceId,
     },
+    Emote {
+        dst: (i32, i32),
+    },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -3182,6 +3186,21 @@ fn label_layout(
                     },
                 });
             }
+            if matches!(focus, Some(PlaceId::EmoteAnchor)) {
+                let place = tables.place(PlaceId::EmoteAnchor);
+                let size = tables
+                    .constant(ClientConstant::EmoteFrameSize)
+                    .clamp(1, i64::from(i32::MAX)) as i32;
+                let dst = (
+                    anchor.0.saturating_add(place.x),
+                    anchor.1.saturating_add(place.y),
+                );
+                items.push(LabelItem {
+                    id: PlaceId::EmoteAnchor,
+                    rect: (dst.0, dst.1, size, size),
+                    kind: LabelItemKind::Emote { dst },
+                });
+            }
         }
     }
     items
@@ -3295,6 +3314,17 @@ fn label_sprites(
                         ),
                         flip_x: false,
                         blend: Blend::Keyed,
+                    });
+                }
+            }
+            LabelItemKind::Emote { dst } => {
+                if let Some(src_rect) = emote_bubble_rect(1, 0) {
+                    sprites.push(Sprite {
+                        src: EMOTE_SHEET,
+                        src_rect: Some(src_rect),
+                        dst,
+                        flip_x: false,
+                        blend: Blend::Alpha(170),
                     });
                 }
             }

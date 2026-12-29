@@ -2693,6 +2693,95 @@ fn r7_drag2_point3_labels_draw_text_balloon_damage_and_health_at_places() {
 }
 
 #[test]
+fn r7_drag3_point5_emote_row_draws_the_client_emote_bubble() {
+    let Some((mut h, _temp, _hooks, project)) = open_review_project("r7-drag3-point5", 1024, 768)
+    else {
+        eprintln!("skipping r7_drag3_point5: test data is missing");
+        return;
+    };
+    let doc = DocKey::ClientDrawing;
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::Tab {
+        doc: doc.clone(),
+        tab: 1,
+    }));
+    let emote_row = {
+        let drawing = h
+            .app()
+            .documents
+            .iter()
+            .find(|d| d.key == doc)
+            .and_then(|d| d.client_drawing.as_ref())
+            .unwrap();
+        drawing.rows.borrow()[1]
+            .iter()
+            .position(|row| !row.heading && row.key == PlaceId::EmoteAnchor.key())
+            .expect("Emote row")
+    };
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::SelectRow {
+        doc: doc.clone(),
+        tab: 1,
+        row: emote_row,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    let preview = h
+        .app()
+        .documents
+        .iter()
+        .find(|d| d.key == doc)
+        .and_then(|d| d.client_drawing.as_ref())
+        .unwrap()
+        .preview;
+    let anchor = {
+        let drawing = h
+            .app()
+            .documents
+            .iter()
+            .find(|d| d.key == doc)
+            .and_then(|d| d.client_drawing.as_ref())
+            .unwrap();
+        let place = drawing
+            .client_state
+            .resolved_place(&project)
+            .expect("sample place");
+        eostudio_render::map::tile_to_view((0, 0), place.tile())
+    };
+    let place = project.client_tables.place(PlaceId::EmoteAnchor);
+    let expected_dst = (anchor.0 + place.x, anchor.1 + place.y);
+    let expected_rect = eostudio_render::effects::emote_bubble_rect(1, 0).expect("emote frame");
+    let scene = h.ui()[preview].renderer().scene().clone();
+    let emote = scene.sprites.iter().find(|sprite| {
+        sprite.src == eostudio_render::BitmapRef::new(2, 138)
+            && sprite.src_rect == Some(expected_rect)
+    });
+    let emote = emote.unwrap_or_else(|| {
+        panic!(
+            "the Emote row draws the client emote sheet frame {expected_rect:?}; sprites: {:?}",
+            scene
+                .sprites
+                .iter()
+                .filter(|sprite| sprite.src.gfx == 2)
+                .collect::<Vec<_>>()
+        )
+    });
+    assert_eq!(emote.dst, expected_dst, "emote uses the Emote place");
+    assert_eq!(
+        emote.blend,
+        eostudio_render::Blend::Alpha(170),
+        "first emote step alpha"
+    );
+    let point = find_offset_point(&mut h, &doc, preview, |hit| {
+        hit.group == ClientGroup::Place && hit.key == PlaceId::EmoteAnchor.key()
+    });
+    assert!(
+        point.is_some(),
+        "the emote bubble is a draggable Emote place handle too"
+    );
+}
+#[test]
 fn r7_drag2_point4_positions_page_headings_groups_poses_and_clean_words() {
     let Some((mut h, _temp, _hooks, project)) = open_review_project("r7-drag2-point4", 1024, 768)
     else {
