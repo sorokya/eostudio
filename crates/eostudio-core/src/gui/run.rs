@@ -3196,6 +3196,31 @@ mod tests {
     }
 
     #[test]
+    fn shared_tooltip_screen_opens_for_window_tooltips() {
+        let mut contents = contents_with(&["main", "hud", "hotkeys"]);
+        contents.set(
+            "hotkeys.left_slots",
+            GuiValue::List(
+                (0..8)
+                    .map(|_| {
+                        map(&[
+                            ("item.kind", number(0)),
+                            ("item.name", GuiValue::Text(String::new())),
+                        ])
+                    })
+                    .collect(),
+            ),
+        );
+        let mut run = GuiRun::from_builtin(contents);
+        // The first left hotkey slot in the window's default place.
+        run.pointer_move(97 + 18 + 25, 135 + 25 + 23);
+        assert_eq!(run.active_tooltip(), Some("tooltip"));
+        let items = run.evaluate();
+        assert!(items.iter().any(|item| item.element == "frame"));
+        assert!(items.iter().any(|item| item.element == "line-text"));
+    }
+
+    #[test]
     fn panels_chat_settings_and_player_filter() {
         let mut contents =
             contents_with(&["main", "hud", "bottom-hud", "panel-chat", "panel-settings"]);

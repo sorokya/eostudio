@@ -304,6 +304,10 @@ static FILES: &[BuiltinFile] = &[
         text: include_str!("../../presets/gui/screens/status-icons.toml"),
     },
     BuiltinFile {
+        path: "screens/tooltip.toml",
+        text: include_str!("../../presets/gui/screens/tooltip.toml"),
+    },
+    BuiltinFile {
         path: "screens/trade.toml",
         text: include_str!("../../presets/gui/screens/trade.toml"),
     },

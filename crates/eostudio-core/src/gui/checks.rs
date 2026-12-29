@@ -1133,7 +1133,6 @@ fn check_screen(
             }
         }
         if let Some(tooltip) = &element.tooltip
-            && tooltip.screen != "tooltip"
             && !data.screens.contains_key(&tooltip.screen)
         {
             findings.push(Finding::element(

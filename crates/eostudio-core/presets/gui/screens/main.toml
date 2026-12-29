@@ -559,7 +559,7 @@ open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup
 [[preview]]
 name = "locker-item"
 hover = "items#0"
-open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "locker", "drag", "fps"]
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "locker", "drag", "fps", "tooltip"]
 [preview.values]
 "locker.count" = 20
 "locker.items" = [{ "item.amount" = 1, "item.highlight" = false, "item.hovered" = false, "item.icon" = 35, "item.name" = "Sample Item 1", "item.shown_amount" = 1 }, { "item.amount" = 4, "item.highlight" = false, "item.hovered" = false, "item.icon" = 29, "item.name" = "Sample Item 2", "item.shown_amount" = 4 }, { "item.amount" = 7, "item.highlight" = false, "item.hovered" = false, "item.icon" = 184, "item.name" = "Sample Item 3", "item.shown_amount" = 7 }, { "item.amount" = 10, "item.highlight" = false, "item.hovered" = false, "item.icon" = 36, "item.name" = "Sample Item 4", "item.shown_amount" = 10 }, { "item.amount" = 13, "item.highlight" = false, "item.hovered" = false, "item.icon" = 37, "item.name" = "Sample Item 5", "item.shown_amount" = 13 }, { "item.amount" = 16, "item.highlight" = false, "item.hovered" = false, "item.icon" = 38, "item.name" = "Sample Item 6", "item.shown_amount" = 16 }, { "item.amount" = 19, "item.highlight" = false, "item.hovered" = false, "item.icon" = 39, "item.name" = "Sample Item 7", "item.shown_amount" = 19 }, { "item.amount" = 22, "item.highlight" = false, "item.hovered" = false, "item.icon" = 40, "item.name" = "Sample Item 8", "item.shown_amount" = 22 }, { "item.amount" = 25, "item.highlight" = false, "item.hovered" = false, "item.icon" = 41, "item.name" = "Sample Item 9", "item.shown_amount" = 25 }, { "item.amount" = 1, "item.highlight" = false, "item.hovered" = false, "item.icon" = 42, "item.name" = "Sample Item 10", "item.shown_amount" = 1 }, { "item.amount" = 4, "item.highlight" = false, "item.hovered" = false, "item.icon" = 43, "item.name" = "Sample Item 11", "item.shown_amount" = 4 }, { "item.amount" = 7, "item.highlight" = false, "item.hovered" = false, "item.icon" = 44, "item.name" = "Sample Item 12", "item.shown_amount" = 7 }, { "item.amount" = 10, "item.highlight" = false, "item.hovered" = false, "item.icon" = 45, "item.name" = "Sample Item 13", "item.shown_amount" = 10 }, { "item.amount" = 13, "item.highlight" = false, "item.hovered" = false, "item.icon" = 46, "item.name" = "Sample Item 14", "item.shown_amount" = 13 }, { "item.amount" = 16, "item.highlight" = false, "item.hovered" = false, "item.icon" = 47, "item.name" = "Sample Item 15", "item.shown_amount" = 16 }, { "item.amount" = 19, "item.highlight" = false, "item.hovered" = false, "item.icon" = 48, "item.name" = "Sample Item 16", "item.shown_amount" = 19 }, { "item.amount" = 22, "item.highlight" = false, "item.hovered" = false, "item.icon" = 49, "item.name" = "Sample Item 17", "item.shown_amount" = 22 }, { "item.amount" = 25, "item.highlight" = false, "item.hovered" = false, "item.icon" = 50, "item.name" = "Sample Item 18", "item.shown_amount" = 25 }, { "item.amount" = 1, "item.highlight" = false, "item.hovered" = false, "item.icon" = 51, "item.name" = "Sample Item 19", "item.shown_amount" = 1 }, { "item.amount" = 4, "item.highlight" = false, "item.hovered" = false, "item.icon" = 54, "item.name" = "Sample Item 20", "item.shown_amount" = 4 }]
@@ -571,6 +571,12 @@ open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup
 "news.scroll_hint_on" = true
 "news.thumb_offset" = 0
 "panel-chat.page" = "local"
+"tooltip.height" = 38
+"tooltip.left" = 125
+"tooltip.line_count" = 2
+"tooltip.lines" = [{ "item.color" = "#e1e1e1", "item.kind" = "title", "item.text" = "1 Gold" }, { "item.color" = "#c0bcb0", "item.kind" = "type", "item.text" = "currency" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"tooltip.top" = 63
+"tooltip.width" = 61
 
 [[preview]]
 name = "learn-skill"
@@ -602,7 +608,7 @@ open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup
 [[preview]]
 name = "paperdoll-head"
 hover = "head-slot"
-open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps"]
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps", "tooltip"]
 [preview.values]
 "main.status_line" = "[ Information ] Hat equipment, Blue Magical Hat, 2 weight, 37 / 100 carried."
 "main.status_message_visible" = true
@@ -644,11 +650,17 @@ open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup
 "paperdoll.weapon_offset_x" = 16
 "paperdoll.weapon_offset_y" = 0
 "paperdoll.weapon_size" = 0
+"tooltip.height" = 38
+"tooltip.left" = 267
+"tooltip.line_count" = 2
+"tooltip.lines" = [{ "item.color" = "#e1e1e1", "item.kind" = "title", "item.text" = "Blue Magical Hat" }, { "item.color" = "#c0bcb0", "item.kind" = "type", "item.text" = "wearable hat" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"tooltip.top" = 41
+"tooltip.width" = 101
 
 [[preview]]
 name = "paperdoll-necklace"
 hover = "necklace-slot"
-open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps"]
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps", "tooltip"]
 [preview.values]
 "main.status_line" = "[ Information ] Necklace equipment, Emerald Necklace, 1 weight, 37 / 100 carried."
 "main.status_message_visible" = true
@@ -690,11 +702,17 @@ open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup
 "paperdoll.weapon_offset_x" = 16
 "paperdoll.weapon_offset_y" = 0
 "paperdoll.weapon_size" = 0
+"tooltip.height" = 68
+"tooltip.left" = 332
+"tooltip.line_count" = 4
+"tooltip.lines" = [{ "item.color" = "#fac85a", "item.kind" = "title", "item.text" = "Emerald Necklace" }, { "item.color" = "#c0bcb0", "item.kind" = "type", "item.text" = "wearable necklace" }, { "item.color" = "#bebebe", "item.kind" = "stat", "item.text" = "add+ 10hp" }, { "item.color" = "#bebebe", "item.kind" = "stat", "item.text" = "stat+ 1s" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"tooltip.top" = 32
+"tooltip.width" = 110
 
 [[preview]]
 name = "paperdoll-weapon"
 hover = "weapon-slot"
-open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps"]
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps", "tooltip"]
 [preview.values]
 "main.status_line" = "[ Information ] Weapon equipment, Lance, 3 weight, 37 / 100 carried."
 "main.status_message_visible" = true
@@ -736,11 +754,17 @@ open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup
 "paperdoll.weapon_offset_x" = 16
 "paperdoll.weapon_offset_y" = 0
 "paperdoll.weapon_size" = 0
+"tooltip.height" = 68
+"tooltip.left" = 202
+"tooltip.line_count" = 4
+"tooltip.lines" = [{ "item.color" = "#e1e1e1", "item.kind" = "title", "item.text" = "Lance" }, { "item.color" = "#c0bcb0", "item.kind" = "type", "item.text" = "wearable weapon" }, { "item.color" = "#bebebe", "item.kind" = "stat", "item.text" = "damage: 1-2" }, { "item.color" = "#bebebe", "item.kind" = "stat", "item.text" = "plus+ 1hit" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"tooltip.top" = 113
+"tooltip.width" = 104
 
 [[preview]]
 name = "paperdoll-armor"
 hover = "armor-slot"
-open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps"]
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps", "tooltip"]
 [preview.values]
 "main.status_line" = "[ Information ] Armor equipment, Cleric Custome, 5 weight, 37 / 100 carried."
 "main.status_message_visible" = true
@@ -782,11 +806,17 @@ open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup
 "paperdoll.weapon_offset_x" = 16
 "paperdoll.weapon_offset_y" = 0
 "paperdoll.weapon_size" = 0
+"tooltip.height" = 53
+"tooltip.left" = 267
+"tooltip.line_count" = 3
+"tooltip.lines" = [{ "item.color" = "#e1e1e1", "item.kind" = "title", "item.text" = "Cleric Custome" }, { "item.color" = "#c0bcb0", "item.kind" = "type", "item.text" = "male clothing" }, { "item.color" = "#bebebe", "item.kind" = "stat", "item.text" = "def+ 1eva 1ar" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"tooltip.top" = 121
+"tooltip.width" = 90
 
 [[preview]]
 name = "paperdoll-shield"
 hover = "shield-slot"
-open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps"]
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps", "tooltip"]
 [preview.values]
 "main.status_line" = "[ Information ] Shield equipment, Iron Shield, 3 weight, 37 / 100 carried."
 "main.status_message_visible" = true
@@ -828,11 +858,17 @@ open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup
 "paperdoll.weapon_offset_x" = 16
 "paperdoll.weapon_offset_y" = 0
 "paperdoll.weapon_size" = 0
+"tooltip.height" = 38
+"tooltip.left" = 332
+"tooltip.line_count" = 2
+"tooltip.lines" = [{ "item.color" = "#e1e1e1", "item.kind" = "title", "item.text" = "Iron Shield" }, { "item.color" = "#c0bcb0", "item.kind" = "type", "item.text" = "wearable shield" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"tooltip.top" = 128
+"tooltip.width" = 93
 
 [[preview]]
 name = "paperdoll-gloves"
 hover = "gloves-slot"
-open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps"]
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps", "tooltip"]
 [preview.values]
 "main.status_line" = "[ Information ] Gloves equipment, Leather Gloves, 1 weight, 37 / 100 carried."
 "main.status_message_visible" = true
@@ -874,11 +910,17 @@ open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup
 "paperdoll.weapon_offset_x" = 16
 "paperdoll.weapon_offset_y" = 0
 "paperdoll.weapon_size" = 0
+"tooltip.height" = 53
+"tooltip.left" = 202
+"tooltip.line_count" = 3
+"tooltip.lines" = [{ "item.color" = "#e1e1e1", "item.kind" = "title", "item.text" = "Leather Gloves" }, { "item.color" = "#c0bcb0", "item.kind" = "type", "item.text" = "wearable gloves" }, { "item.color" = "#bebebe", "item.kind" = "stat", "item.text" = "def+ 1ar" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"tooltip.top" = 202
+"tooltip.width" = 97
 
 [[preview]]
 name = "paperdoll-belt"
 hover = "belt-slot"
-open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps"]
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps", "tooltip"]
 [preview.values]
 "main.status_line" = "[ Information ] Belt equipment, Leather Belt, 1 weight, 37 / 100 carried."
 "main.status_message_visible" = true
@@ -920,11 +962,17 @@ open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup
 "paperdoll.weapon_offset_x" = 16
 "paperdoll.weapon_offset_y" = 0
 "paperdoll.weapon_size" = 0
+"tooltip.height" = 98
+"tooltip.left" = 267
+"tooltip.line_count" = 6
+"tooltip.lines" = [{ "item.color" = "#e1e1e1", "item.kind" = "title", "item.text" = "Leather Belt" }, { "item.color" = "#c0bcb0", "item.kind" = "type", "item.text" = "wearable belt" }, { "item.color" = "#bebebe", "item.kind" = "stat", "item.text" = "damage: 100 air" }, { "item.color" = "#bebebe", "item.kind" = "stat", "item.text" = "add+ 10hp" }, { "item.color" = "#bebebe", "item.kind" = "stat", "item.text" = "def+ 1eva" }, { "item.color" = "#bebebe", "item.kind" = "stat", "item.text" = "stat+ 2a 2c" }]
+"tooltip.top" = 154
+"tooltip.width" = 96
 
 [[preview]]
 name = "paperdoll-ring1"
 hover = "ring1-slot"
-open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps"]
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps", "tooltip"]
 [preview.values]
 "main.status_line" = "[ Information ] Ring equipment, Silver Ring, 1 weight, 37 / 100 carried."
 "main.status_message_visible" = true
@@ -966,11 +1014,17 @@ open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup
 "paperdoll.weapon_offset_x" = 16
 "paperdoll.weapon_offset_y" = 0
 "paperdoll.weapon_size" = 0
+"tooltip.height" = 53
+"tooltip.left" = 299
+"tooltip.line_count" = 3
+"tooltip.lines" = [{ "item.color" = "#e1e1e1", "item.kind" = "title", "item.text" = "Silver Ring" }, { "item.color" = "#c0bcb0", "item.kind" = "type", "item.text" = "wearable ring" }, { "item.color" = "#bebebe", "item.kind" = "stat", "item.text" = "add+ 15hp" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"tooltip.top" = 177
+"tooltip.width" = 83
 
 [[preview]]
 name = "paperdoll-ring2"
 hover = "ring2-slot"
-open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps"]
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps", "tooltip"]
 [preview.values]
 "main.status_line" = "[ Information ] Ring equipment, Silver Ring, 1 weight, 37 / 100 carried."
 "main.status_message_visible" = true
@@ -1012,11 +1066,17 @@ open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup
 "paperdoll.weapon_offset_x" = 16
 "paperdoll.weapon_offset_y" = 0
 "paperdoll.weapon_size" = 0
+"tooltip.height" = 53
+"tooltip.left" = 332
+"tooltip.line_count" = 3
+"tooltip.lines" = [{ "item.color" = "#e1e1e1", "item.kind" = "title", "item.text" = "Silver Ring" }, { "item.color" = "#c0bcb0", "item.kind" = "type", "item.text" = "wearable ring" }, { "item.color" = "#bebebe", "item.kind" = "stat", "item.text" = "add+ 15hp" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"tooltip.top" = 177
+"tooltip.width" = 83
 
 [[preview]]
 name = "paperdoll-boots"
 hover = "boots-slot"
-open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps"]
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps", "tooltip"]
 [preview.values]
 "main.status_line" = "[ Information ] Boots equipment, Blue Boots, 1 weight, 37 / 100 carried."
 "main.status_message_visible" = true
@@ -1058,11 +1118,17 @@ open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup
 "paperdoll.weapon_offset_x" = 16
 "paperdoll.weapon_offset_y" = 0
 "paperdoll.weapon_size" = 0
+"tooltip.height" = 38
+"tooltip.left" = 267
+"tooltip.line_count" = 2
+"tooltip.lines" = [{ "item.color" = "#e1e1e1", "item.kind" = "title", "item.text" = "Blue Boots" }, { "item.color" = "#c0bcb0", "item.kind" = "type", "item.text" = "wearable boots" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"tooltip.top" = 240
+"tooltip.width" = 92
 
 [[preview]]
 name = "paperdoll-armlet1"
 hover = "armlet1-slot"
-open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps"]
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps", "tooltip"]
 [preview.values]
 "main.status_line" = "[ Information ] Armlet equipment, Silver Elf Braclet, 1 weight, 37 / 100 carried."
 "main.status_message_visible" = true
@@ -1104,11 +1170,17 @@ open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup
 "paperdoll.weapon_offset_x" = 16
 "paperdoll.weapon_offset_y" = 0
 "paperdoll.weapon_size" = 0
+"tooltip.height" = 68
+"tooltip.left" = 299
+"tooltip.line_count" = 4
+"tooltip.lines" = [{ "item.color" = "#e1e1e1", "item.kind" = "title", "item.text" = "Silver Elf Braclet" }, { "item.color" = "#c0bcb0", "item.kind" = "type", "item.text" = "wearable bracelet" }, { "item.color" = "#bebebe", "item.kind" = "stat", "item.text" = "add+ 5hp" }, { "item.color" = "#bebebe", "item.kind" = "stat", "item.text" = "def+ 1eva" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"tooltip.top" = 200
+"tooltip.width" = 104
 
 [[preview]]
 name = "paperdoll-armlet2"
 hover = "armlet2-slot"
-open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps"]
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps", "tooltip"]
 [preview.values]
 "main.status_line" = "[ Information ] Armlet equipment, Silver Elf Braclet, 1 weight, 37 / 100 carried."
 "main.status_message_visible" = true
@@ -1150,11 +1222,17 @@ open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup
 "paperdoll.weapon_offset_x" = 16
 "paperdoll.weapon_offset_y" = 0
 "paperdoll.weapon_size" = 0
+"tooltip.height" = 68
+"tooltip.left" = 332
+"tooltip.line_count" = 4
+"tooltip.lines" = [{ "item.color" = "#e1e1e1", "item.kind" = "title", "item.text" = "Silver Elf Braclet" }, { "item.color" = "#c0bcb0", "item.kind" = "type", "item.text" = "wearable bracelet" }, { "item.color" = "#bebebe", "item.kind" = "stat", "item.text" = "add+ 5hp" }, { "item.color" = "#bebebe", "item.kind" = "stat", "item.text" = "def+ 1eva" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"tooltip.top" = 200
+"tooltip.width" = 104
 
 [[preview]]
 name = "paperdoll-bracer1"
 hover = "bracer1-slot"
-open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps"]
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps", "tooltip"]
 [preview.values]
 "main.status_line" = "[ Information ] Bracer equipment, Leather Bracer, 1 weight, 37 / 100 carried."
 "main.status_message_visible" = true
@@ -1196,11 +1274,17 @@ open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup
 "paperdoll.weapon_offset_x" = 16
 "paperdoll.weapon_offset_y" = 0
 "paperdoll.weapon_size" = 0
+"tooltip.height" = 53
+"tooltip.left" = 299
+"tooltip.line_count" = 3
+"tooltip.lines" = [{ "item.color" = "#e1e1e1", "item.kind" = "title", "item.text" = "Leather Bracer" }, { "item.color" = "#c0bcb0", "item.kind" = "type", "item.text" = "wearable bracer" }, { "item.color" = "#bebebe", "item.kind" = "stat", "item.text" = "def+ 1ar" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"tooltip.top" = 239
+"tooltip.width" = 96
 
 [[preview]]
 name = "paperdoll-bracer2"
 hover = "bracer2-slot"
-open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps"]
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps", "tooltip"]
 [preview.values]
 "main.status_line" = "[ Information ] Bracer equipment, Leather Bracer, 1 weight, 37 / 100 carried."
 "main.status_message_visible" = true
@@ -1242,11 +1326,17 @@ open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup
 "paperdoll.weapon_offset_x" = 16
 "paperdoll.weapon_offset_y" = 0
 "paperdoll.weapon_size" = 0
+"tooltip.height" = 53
+"tooltip.left" = 332
+"tooltip.line_count" = 3
+"tooltip.lines" = [{ "item.color" = "#e1e1e1", "item.kind" = "title", "item.text" = "Leather Bracer" }, { "item.color" = "#c0bcb0", "item.kind" = "type", "item.text" = "wearable bracer" }, { "item.color" = "#bebebe", "item.kind" = "stat", "item.text" = "def+ 1ar" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"tooltip.top" = 239
+"tooltip.width" = 96
 
 [[preview]]
 name = "paperdoll-accessory"
 hover = "accessory-slot"
-open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps"]
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps", "tooltip"]
 [preview.values]
 "main.status_line" = "[ Information ] Miscellaneous equipment, Water Crystal, 1 weight, 37 / 100 carried."
 "main.status_message_visible" = true
@@ -1288,3 +1378,9 @@ open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup
 "paperdoll.weapon_offset_x" = 16
 "paperdoll.weapon_offset_y" = 0
 "paperdoll.weapon_size" = 0
+"tooltip.height" = 38
+"tooltip.left" = 202
+"tooltip.line_count" = 2
+"tooltip.lines" = [{ "item.color" = "#fac85a", "item.kind" = "title", "item.text" = "Water Crystal" }, { "item.color" = "#c0bcb0", "item.kind" = "type", "item.text" = "wearable accessory" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"tooltip.top" = 246
+"tooltip.width" = 114

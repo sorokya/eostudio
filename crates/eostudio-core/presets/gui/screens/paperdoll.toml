@@ -564,7 +564,7 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars",
 [[preview]]
 name = "slot-hover"
 hover = "armor-slot"
-open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps", "tooltip"]
 [preview.values]
 "news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
 "news.scroll_hint_on" = true
@@ -606,6 +606,12 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars",
 "paperdoll.weapon_offset_x" = 16
 "paperdoll.weapon_offset_y" = 0
 "paperdoll.weapon_size" = 0
+"tooltip.height" = 53
+"tooltip.left" = 212
+"tooltip.line_count" = 3
+"tooltip.lines" = [{ "item.color" = "#e1e1e1", "item.kind" = "title", "item.text" = "Cleric Custome" }, { "item.color" = "#c0bcb0", "item.kind" = "type", "item.text" = "male clothing" }, { "item.color" = "#bebebe", "item.kind" = "stat", "item.text" = "def+ 1eva 1ar" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"tooltip.top" = 70
+"tooltip.width" = 90
 
 [[preview]]
 name = "close-hover"

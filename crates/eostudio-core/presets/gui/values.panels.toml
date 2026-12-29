@@ -1388,3 +1388,78 @@ name = "Weight Carried"
 type = "number"
 description = "Weight of carried and worn items."
 sample = 37
+
+[[value]]
+key = "tooltip.height"
+name = "Tooltip Height"
+type = "number"
+description = "2 * pad_y (8) + 15 * min(line_count, 6) for the shared Ctrl_tooltip.cpp tip (the same class as the inventory and spell tips)."
+sample = 68
+
+[[value]]
+key = "tooltip.left"
+name = "Tooltip Left"
+type = "number"
+description = "Left of the shared Ctrl_tooltip.cpp tip in screen pixels. Each controller sets its base, anchor and flip edge (Ctrl_tooltip.cpp:41-44, 616-660; Ctrl_locker.cpp:43-44, 363-364; Ctrl_paperdoll.cpp:41-44, 935-936; Ctrl_crafter.cpp:30-32, 289-290; Ctrl_hotkeys.cpp:25-28, 65-66; Ctrl_learn.cpp, Ctrl_shop.cpp, Ctrl_trade.cpp): locker base 76,50 flip (630,63) anchor 57*col+window_x; paperdoll base 6,0 flip (630,63) centered anchor window_x+slot_x; crafter base 80,36 flip (630,83) centered anchor slot_x; hotkeys base 6,18 flip (600,52) bottom limit 310 margin 23 anchor tip_x. When flip_edge_x > 0 and flip_edge_x < x + anchor_x + width + 20, left -= 20 + width + flip_gap."
+sample = 145
+
+[[value]]
+key = "tooltip.line_count"
+name = "Tooltip Line Count"
+type = "number"
+description = "Number of lines built by Tooltip::ShowItemCount or Tooltip::ShowSpell. The frame is 20 + width by 8 + 15 * min(line_count, 6) filled #0c0c0c at alpha 175; lines start at left + 10, top + 4 with line step 15; max 6 shown lines and scroll arrows when line_count > 6."
+sample = 4
+
+[[value]]
+key = "tooltip.lines"
+name = "Tooltip Lines"
+type = "list"
+description = "The lines built by Tooltip::ShowItemCount or Tooltip::ShowSpell. Palette by color index: 0 #e1e1e1, 1 #91b7e6, 2 #d99cd9, 3 #fac85a, 4 #faaa46, 5 #c0bcb0, 6 #bebebe, 7 #bec8aa, 8 #f59191, 9 #f5bef0. Fixed two lines are drawn first, then scrolled lines; past line_count are empty. The same builder and palette as item_tooltip.lines."
+sample = [{ "item.color" = "#e1e1e1", "item.kind" = "title", "item.text" = "Broadsword x5" }, { "item.color" = "#c0bcb0", "item.kind" = "type", "item.text" = "wearable weapon" }, { "item.color" = "#bebebe", "item.kind" = "stat", "item.text" = "damage: 1-2" }, { "item.color" = "#bebebe", "item.kind" = "stat", "item.text" = "plus+ 2hit" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+fields = [
+  { key = "item.text", name = "Line Text", type = "text" },
+  { key = "item.color", name = "Line Color", type = "color" },
+  { key = "item.kind", name = "Line Kind", type = "text" },
+]
+
+[[value]]
+key = "tooltip.scroll_down_visible"
+name = "Tooltip More Lines Below"
+type = "flag"
+description = "True when line_count - 6 > scroll offset; the down arrow is shown at scroll_x, scroll_down_y only when line_count > 6."
+sample = false
+
+[[value]]
+key = "tooltip.scroll_down_y"
+name = "Tooltip Scroll Down Arrow Y"
+type = "number"
+description = "top + anchor_y + 4 + 81 when line_count - 6 > scroll_offset and line_count > 6."
+sample = 0
+
+[[value]]
+key = "tooltip.scroll_up_y"
+name = "Tooltip Scroll Up Arrow Y"
+type = "number"
+description = "top + anchor_y + 4 + 21 when scroll_offset > 0 and line_count > 6."
+sample = 0
+
+[[value]]
+key = "tooltip.scroll_x"
+name = "Tooltip Scroll Arrow X"
+type = "number"
+description = "left + anchor_x + 10 + width - 2 for the up/down arrows (6x4 each) when line_count > 6."
+sample = 0
+
+[[value]]
+key = "tooltip.top"
+name = "Tooltip Top"
+type = "number"
+description = "Top of the shared Ctrl_tooltip.cpp tip: base plus anchor_y, raised by 1 while extended tips are on (raise = 1), shifted up when top + anchor_y + height exceeds the controller bottom limit or placed above/centered by vertical align (Ctrl_tooltip.cpp:616-680; Ctrl_paperdoll.cpp, Ctrl_crafter.cpp, Ctrl_hotkeys.cpp SetVerticalAlign/BottomLimit)."
+sample = 342
+
+[[value]]
+key = "tooltip.width"
+name = "Tooltip Width"
+type = "number"
+description = "20 + widest line width; title width is the first line width + 4; grow by 6 when an element icon is shown; by 8 when line_count > 6 (Tooltip::Measure, Ctrl_tooltip.cpp:806-833)."
+sample = 104
