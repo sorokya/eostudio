@@ -5049,6 +5049,88 @@ fn r11c2_dialogs_draw_no_literal_mnemonics() {
 }
 
 #[test]
+fn r11c3_any_size_window_is_always_the_first_ready_frame_and_takes_its_size() {
+    use crate::msg::ScreenDialogMsg;
+    for preset in ["0.3.x", "0.0.28"] {
+        let data = gui::builtin_for_preset(preset);
+        let frames = crate::gui_doc::create::ready_frames(data);
+        assert_eq!(frames[0].name, "Any Size Window", "{preset}");
+        assert_eq!(frames[0].sprite, "window.any-size", "{preset}");
+        let sprite = &data.sprites["window.any-size"];
+        assert_eq!(sprite.slices, Some([11, 32, 11, 10]), "{preset}");
+    }
+    let Some((mut h, _temp, _hooks)) = open_0329_project("r11c3-any-size-new", 1280, 900) else {
+        return;
+    };
+    h.send(Msg::Menu(MenuMsg::NewScreen));
+    settle(&mut h);
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Start(1))));
+    settle(&mut h);
+    let (width_spin, height_spin) = match h.app().gui_screen_dialog.as_ref() {
+        Some(crate::gui_doc::create::GuiScreenDialog::New(dialog)) => {
+            assert_eq!(dialog.kind, 0, "windows are the default kind");
+            assert_eq!(
+                dialog.frame_selected,
+                Some(0),
+                "Any Size Window is selected by default for a Window"
+            );
+            assert_eq!(dialog.frames[0].name, "Any Size Window");
+            (dialog.width_spin, dialog.height_spin)
+        }
+        _ => panic!("new screen dialog"),
+    };
+    assert!(h.ui()[width_spin].is_visible());
+    assert!(h.ui()[height_spin].is_visible());
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Name(
+        "Any Size Custom".to_owned(),
+    ))));
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Width(420))));
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Height(260))));
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Accept)));
+    settle(&mut h);
+    let doc = DocKey::GuiScreen("any-size-custom".to_owned());
+    {
+        let project = h.app().open.as_ref().unwrap().project.clone();
+        let data = project.gui_data();
+        let screen = &data.screens["any-size-custom"];
+        assert_eq!(screen.rect, [110, 110, 420, 260]);
+        let background = element(screen, "background");
+        assert_eq!(background.sprite.as_deref(), Some("window.any-size"));
+        assert_eq!(background.rect, [0, 0, 420, 260]);
+        assert_eq!(
+            background.drag,
+            Some(eostudio_core::gui::DragKind::Window),
+            "the any-size window background drags the window"
+        );
+    }
+    h.send(Msg::Gui(GuiMsg::SelectPart {
+        doc: doc.clone(),
+        part: None,
+    }));
+    settle(&mut h);
+    h.send(Msg::Gui(GuiMsg::PropertyChange {
+        doc: doc.clone(),
+        id: PropertyId::new(5),
+        value: PropValue::Integer(500),
+    }));
+    h.send(Msg::Gui(GuiMsg::PropertyChange {
+        doc: doc.clone(),
+        id: PropertyId::new(6),
+        value: PropValue::Integer(300),
+    }));
+    settle(&mut h);
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let data = project.gui_data();
+    let screen = &data.screens["any-size-custom"];
+    assert_eq!(screen.rect, [110, 110, 500, 300]);
+    assert_eq!(
+        element(screen, "background").rect,
+        [0, 0, 500, 300],
+        "the Any Size Window picture follows the screen size"
+    );
+}
+
+#[test]
 fn r11c2_new_screen_frame_names_use_the_owning_screen() {
     let Some((mut h, _temp, _hooks)) = open_0329_project("r11c2-frame-names", 1280, 900) else {
         return;

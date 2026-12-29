@@ -571,3 +571,11 @@ file = 3
 graphic = 100
 rect = [0, 0, 64, 32]
 transparent = "black"
+
+[[sprite]]
+key = "window.any-size"
+name = "Any Size Window"
+file = 2
+graphic = 174
+rect = [0, 0, 290, 260]
+slices = [11, 32, 11, 10]

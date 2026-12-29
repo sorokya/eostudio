@@ -100,6 +100,8 @@ pub enum ScreenDialogMsg {
     Name(String),
     Kind(usize),
     Start(usize),
+    Width(i32),
+    Height(i32),
     Frame(Option<usize>),
     Copy(Option<usize>),
     FrameActivate(usize),

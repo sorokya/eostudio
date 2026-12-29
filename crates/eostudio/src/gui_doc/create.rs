@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use bevel::{
     BorderStyle, Button, ComboBox, Edit, FormId, GroupBox, Handle, Image, ImageList, Label,
-    ListItem, ListView, ListViewStyle, ModalResult, RadioButton, Ui,
+    ListItem, ListView, ListViewStyle, ModalResult, RadioButton, SpinEdit, Ui,
 };
 use eostudio_core::gui::{
     self, ActionDef, DragKind, Element, ElementKind, GuiData, GuiValue, Preview, Rect, Screen,
@@ -34,6 +34,11 @@ fn kind_from_index(index: usize) -> ScreenKind {
     }
 }
 
+pub(crate) const ANY_SIZE_WINDOW_KEY: &str = "window.any-size";
+pub(crate) const ANY_SIZE_WINDOW_NAME: &str = "Any Size Window";
+pub(crate) const ANY_SIZE_DEFAULT_WIDTH: i32 = 340;
+pub(crate) const ANY_SIZE_DEFAULT_HEIGHT: i32 = 220;
+
 /// One ready frame in the New Screen dialog: a client screen background picture.
 #[derive(Debug, Clone)]
 pub struct FrameChoice {
@@ -41,6 +46,10 @@ pub struct FrameChoice {
     pub name: String,
     pub width: i32,
     pub height: i32,
+}
+
+fn is_any_size_frame(frame: &FrameChoice) -> bool {
+    frame.sprite == ANY_SIZE_WINDOW_KEY
 }
 
 pub(crate) fn ready_frames(data: &GuiData) -> Vec<FrameChoice> {
@@ -117,6 +126,18 @@ pub(crate) fn ready_frames(data: &GuiData) -> Vec<FrameChoice> {
                 index += 1;
             }
         }
+    }
+    if data.sprites.contains_key(ANY_SIZE_WINDOW_KEY) {
+        out.retain(|frame| !is_any_size_frame(frame));
+        out.insert(
+            0,
+            FrameChoice {
+                sprite: ANY_SIZE_WINDOW_KEY.to_owned(),
+                name: ANY_SIZE_WINDOW_NAME.to_owned(),
+                width: ANY_SIZE_DEFAULT_WIDTH,
+                height: ANY_SIZE_DEFAULT_HEIGHT,
+            },
+        );
     }
     out
 }
@@ -334,15 +355,17 @@ fn screen_from_frame(
     name: String,
     kind: ScreenKind,
     frame: &FrameChoice,
+    size: Option<(i32, i32)>,
 ) -> Screen {
+    let (frame_w, frame_h) = size.unwrap_or((frame.width, frame.height));
     let (x, y, w, h) = if kind == ScreenKind::Screen {
-        (0, 0, frame.width, frame.height)
+        (0, 0, frame_w, frame_h)
     } else {
         (
-            ((640 - frame.width) / 2).max(0),
-            ((480 - frame.height) / 2).max(0),
-            frame.width,
-            frame.height,
+            ((640 - frame_w) / 2).max(0),
+            ((480 - frame_h) / 2).max(0),
+            frame_w,
+            frame_h,
         )
     };
     let background = Element {
@@ -555,6 +578,13 @@ pub struct NewScreenDialog {
     pub empty_hint: Handle<Label>,
     pub frame_list: Handle<ListView<Msg>>,
     pub screen_list: Handle<ListView<Msg>>,
+    pub width: i32,
+    pub height: i32,
+    pub width_label: Handle<Label>,
+    pub height_label: Handle<Label>,
+    pub width_spin: Handle<SpinEdit<Msg>>,
+    pub height_spin: Handle<SpinEdit<Msg>>,
+    pub size_hint: Handle<Label>,
     pub validation: Handle<Label>,
     pub ok: Handle<Button<Msg>>,
     pub frame_images: ImageList,
@@ -608,7 +638,7 @@ pub(crate) fn open_new_screen(app: &mut App, ui: &mut Ui<Msg>, source: Option<&A
         .collect();
     screens.sort_by_key(|(_, name, _)| name.to_lowercase());
     let width = 640;
-    let height = 520;
+    let height = 560;
     let mut form = ui
         .form()
         .caption("New Screen")
@@ -643,7 +673,38 @@ pub(crate) fn open_new_screen(app: &mut App, ui: &mut Ui<Msg>, source: Option<&A
                 )))
             }),
     );
-    let start_group = form.add(GroupBox::new("Start From").bounds(12, 72, width - 24, 398));
+    let width_label = form.add(Label::new("&Width:").visible(false).bounds(12, 76, 50, 14));
+    let width_spin = form.add(
+        SpinEdit::new()
+            .range(40, 2000)
+            .value(ANY_SIZE_DEFAULT_WIDTH)
+            .accessible_name("Screen width")
+            .visible(false)
+            .bounds(64, 72, 72, 21)
+            .on_change(|value| Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Width(value)))),
+    );
+    let height_label = form.add(
+        Label::new("&Height:")
+            .visible(false)
+            .bounds(152, 76, 54, 14),
+    );
+    let height_spin = form.add(
+        SpinEdit::new()
+            .range(40, 2000)
+            .value(ANY_SIZE_DEFAULT_HEIGHT)
+            .accessible_name("Screen height")
+            .visible(false)
+            .bounds(208, 72, 72, 21)
+            .on_change(|value| Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Height(value)))),
+    );
+    let size_hint = form.add(
+        Label::new("Width and height for Any Size Window.")
+            .show_accel_char(false)
+            .text_color(bevel::ColorRole::GrayText)
+            .visible(false)
+            .bounds(292, 76, width - 304, 14),
+    );
+    let start_group = form.add(GroupBox::new("Start From").bounds(12, 100, width - 24, 398));
     let radio_empty = form.add_to(
         start_group,
         RadioButton::new("&Empty")
@@ -703,7 +764,7 @@ pub(crate) fn open_new_screen(app: &mut App, ui: &mut Ui<Msg>, source: Option<&A
         Label::new("")
             .show_accel_char(false)
             .text_color(bevel::ColorRole::ErrorText)
-            .bounds(14, height - 62, width - 28, 16),
+            .bounds(14, height - 54, width - 28, 16),
     );
     let ok = form.add(
         Button::new("Create")
@@ -733,6 +794,13 @@ pub(crate) fn open_new_screen(app: &mut App, ui: &mut Ui<Msg>, source: Option<&A
         empty_hint,
         frame_list,
         screen_list,
+        width: ANY_SIZE_DEFAULT_WIDTH,
+        height: ANY_SIZE_DEFAULT_HEIGHT,
+        width_label,
+        height_label,
+        width_spin,
+        height_spin,
+        size_hint,
         validation,
         ok,
         frame_images: ImageList::new(48, 48),
@@ -765,7 +833,17 @@ fn refresh_new_dialog(
         .frame_selected
         .is_none_or(|row| row >= dialog.frames.len())
     {
-        dialog.frame_selected = (!dialog.frames.is_empty()).then_some(0);
+        let preferred = if dialog.kind == 0 && dialog.frames.first().is_some_and(is_any_size_frame)
+        {
+            0
+        } else {
+            dialog
+                .frames
+                .iter()
+                .position(|frame| !is_any_size_frame(frame))
+                .unwrap_or(0)
+        };
+        dialog.frame_selected = (!dialog.frames.is_empty()).then_some(preferred);
     }
     ui[dialog.frame_list].select(dialog.frame_selected);
     let screen_items: Vec<ListItem> = dialog
@@ -789,6 +867,23 @@ fn refresh_new_dialog(
     ui[dialog.frame_list].set_visible(dialog.start == 1);
     ui[dialog.screen_list].set_visible(dialog.start == 2);
     ui[dialog.kind_combo].select(Some(dialog.kind.min(KIND_LABELS.len() - 1)));
+    let any_size = dialog.start == 1
+        && dialog
+            .frame_selected
+            .and_then(|row| dialog.frames.get(row))
+            .is_some_and(is_any_size_frame);
+    for handle in [dialog.width_label, dialog.height_label, dialog.size_hint] {
+        ui[handle].set_visible(any_size);
+    }
+    for handle in [dialog.width_spin, dialog.height_spin] {
+        ui[handle].set_visible(any_size);
+    }
+    if ui[dialog.width_spin].get_value() != dialog.width {
+        ui[dialog.width_spin].set_value(dialog.width);
+    }
+    if ui[dialog.height_spin].get_value() != dialog.height {
+        ui[dialog.height_spin].set_value(dialog.height);
+    }
 
     let trimmed = dialog.name.trim();
     let error = if trimmed.is_empty() {
@@ -797,6 +892,8 @@ fn refresh_new_dialog(
         Some("There are no client window backgrounds to use.")
     } else if dialog.start == 2 && dialog.screens.is_empty() {
         Some("There are no screens to copy.")
+    } else if any_size && (dialog.width < 40 || dialog.height < 40) {
+        Some("Width and height must be at least 40 pixels.")
     } else {
         None
     };
@@ -934,12 +1031,48 @@ pub(crate) fn handle_screen_dialog_message(
         ScreenDialogMsg::Kind(index) => {
             if let Some(GuiScreenDialog::New(dialog)) = app.gui_screen_dialog.as_mut() {
                 dialog.kind = index.min(KIND_LABELS.len() - 1);
+                if dialog.kind == 0 && dialog.frames.first().is_some_and(is_any_size_frame) {
+                    dialog.frame_selected = Some(0);
+                } else if dialog
+                    .frame_selected
+                    .and_then(|row| dialog.frames.get(row))
+                    .is_some_and(is_any_size_frame)
+                {
+                    dialog.frame_selected = dialog
+                        .frames
+                        .iter()
+                        .position(|frame| !is_any_size_frame(frame));
+                }
                 refresh_new_dialog(dialog, ui, &data, source.as_ref());
             }
         }
         ScreenDialogMsg::Start(index) => {
             if let Some(GuiScreenDialog::New(dialog)) = app.gui_screen_dialog.as_mut() {
                 dialog.start = index.min(2);
+                if dialog.start == 1 && dialog.frame_selected.is_none() {
+                    dialog.frame_selected = if dialog.kind == 0
+                        && dialog.frames.first().is_some_and(is_any_size_frame)
+                    {
+                        Some(0)
+                    } else {
+                        dialog
+                            .frames
+                            .iter()
+                            .position(|frame| !is_any_size_frame(frame))
+                    };
+                }
+                refresh_new_dialog(dialog, ui, &data, source.as_ref());
+            }
+        }
+        ScreenDialogMsg::Width(width) => {
+            if let Some(GuiScreenDialog::New(dialog)) = app.gui_screen_dialog.as_mut() {
+                dialog.width = width.max(40);
+                refresh_new_dialog(dialog, ui, &data, source.as_ref());
+            }
+        }
+        ScreenDialogMsg::Height(height) => {
+            if let Some(GuiScreenDialog::New(dialog)) = app.gui_screen_dialog.as_mut() {
+                dialog.height = height.max(40);
                 refresh_new_dialog(dialog, ui, &data, source.as_ref());
             }
         }
@@ -1014,7 +1147,8 @@ fn finish_new_screen(
             else {
                 return;
             };
-            screen_from_frame(data, key.clone(), name.clone(), kind, frame)
+            let size = is_any_size_frame(frame).then_some((dialog.width, dialog.height));
+            screen_from_frame(data, key.clone(), name.clone(), kind, frame, size)
         }
         2 => {
             let Some((source_key, _, _)) = dialog
