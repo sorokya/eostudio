@@ -392,7 +392,7 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars",
 
 [[preview]]
 name = "skill-info"
-hover = "back"
+hover = ["back", "text#4"]
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "learn.known_count" = 0
@@ -407,6 +407,7 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars",
 
 [[preview]]
 name = "reset"
+hover = "text#4"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "learn.known_count" = 0

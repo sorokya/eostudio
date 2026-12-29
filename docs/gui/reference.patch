@@ -1,7 +1,7 @@
 diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
 --- a/client/adapt/GuiReference.cpp	1970-01-01 00:00:00.000000000 -0500
-+++ b/client/adapt/GuiReference.cpp	2026-12-29 06:15:02.714336085 -0500
-@@ -0,0 +1,5116 @@
++++ b/client/adapt/GuiReference.cpp	2026-12-29 12:25:51.414000511 -0500
+@@ -0,0 +1,5161 @@
 +// GUI reference driver: sets the 0.3.29K client's state directly (no server), renders each screen/state once, and
 +// writes its picture and drawing-call record (docs/gui/reference.md). Built into the 0.3.29K tree only.
 +#include <vcl.h>
@@ -975,6 +975,10 @@ diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
 +    anim.game->amount_cancel_hovered = false;
 +    anim.game->input_box_ok_hovered = false;
 +    anim.game->input_box_cancel_hovered = false;
++    anim.game->form_ok_hovered = false;
++    anim.game->form_cancel_hovered = false;
++    anim.game->form_scroll_up_hovered = false;
++    anim.game->form_scroll_down_hovered = false;
 +    anim.popup->is_visible = false;
 +    anim.popup->is_rendered = false;
 +    anim.popup->needs_render = false;
@@ -1096,29 +1100,56 @@ diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
 +    anim.social->is_open = false;
 +    anim.learn->back_hovered = false;
 +    anim.learn->close_hovered = false;
++    anim.learn->hovered_row = -1;
++    anim.learn->scroll_up_hovered = false;
++    anim.learn->scroll_down_hovered = false;
 +    anim.quests->close_hovered = false;
 +    anim.quests->history_button_hovered = false;
++    anim.quests->hovered_line = -1;
++    anim.quests->scroll_up_hovered = false;
++    anim.quests->scroll_down_hovered = false;
 +    anim.stat->close_hovered = false;
 +    anim.barber->accept_hovered = false;
 +    anim.barber->close_hovered = false;
 +    anim.barber->previous_hovered = false;
 +    anim.barber->next_hovered = false;
 +    anim.barber->reset_hovered = false;
++    anim.barber->hovered_column = -1;
++    anim.barber->hovered_row = -1;
 +    anim.chest->close_hovered = false;
++    anim.chest->hovered_row = -1;
 +    anim.memo->close_hovered = false;
++    anim.memo->hovered_line = -1;
++    anim.memo->scroll_up_hovered = false;
++    anim.memo->scroll_down_hovered = false;
 +    anim.dialog->prev_button_hovered = false;
 +    anim.dialog->next_button_hovered = false;
++    anim.dialog->hovered_row = -1;
 +    anim.report->close_hovered = false;
++    anim.report->hovered_line = -1;
++    anim.report->scroll_up_hovered = false;
++    anim.report->scroll_down_hovered = false;
 +    anim.guild->close_hovered = false;
 +    anim.guild->back_hovered = false;
++    anim.guild->hovered_row = -1;
++    anim.guild->scroll_up_hovered = false;
++    anim.guild->scroll_down_hovered = false;
 +    anim.inn->close_hovered = false;
 +    anim.inn->back_hovered = false;
++    anim.inn->hovered_row = -1;
++    anim.inn->scroll_up_hovered = false;
++    anim.inn->scroll_down_hovered = false;
 +    anim.law->close_hovered = false;
 +    anim.law->back_hovered = false;
++    anim.law->hovered_row = -1;
++    anim.law->scroll_up_hovered = false;
++    anim.law->scroll_down_hovered = false;
 +    anim.locker->close_hovered = false;
 +    anim.locker->scroll_up_hovered = false;
 +    anim.locker->scroll_down_hovered = false;
 +    anim.locker->hovered_slot = -1;
++    anim.locker->hovered_col = -1;
++    anim.locker->hovered_row = -1;
 +    anim.shop->close_hovered = false;
 +    anim.shop->back_hovered = false;
 +    anim.shop->scroll_up_hovered = false;
@@ -1159,6 +1190,11 @@ diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
 +    anim.hotkeys->tooltip->Hide();
 +    anim.trade->agree_hovered = false;
 +    anim.trade->cancel_hovered = false;
++    anim.trade->hovered_row = -1;
++    anim.trade->partner_scroll_up_hovered = false;
++    anim.trade->partner_scroll_down_hovered = false;
++    anim.trade->own_scroll_up_hovered = false;
++    anim.trade->own_scroll_down_hovered = false;
 +    anim.trade->tooltip->Hide();
 +    anim.message_board->close_hovered = false;
 +    anim.message_board->action_button_hovered = false;
@@ -1906,6 +1942,7 @@ diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
 +                 populateChat();
 +                 MainForm->animation->SetSubState(GamePanel_Chat);
 +                 ic->chat->active_tab = 3;
++             }, false, [&] {
 +                 setStatusMsg("Welcome to Endless Online.");
 +             });
 +    GameSnap("main-screen-chat-line", "main screen", "chat-line",
@@ -2624,6 +2661,14 @@ diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
 +    // ---- Barber ----
 +    auto barberBase = [&] {
 +        an.barber->Open(11, 40, 25, 5);
++        // Earlier menu captures clear the game players, so later captures have no own hair to copy.
++        if (MainForm->players->GetHairStyle(PlayerId_Preview) != 2 ||
++            MainForm->players->GetHairColor(PlayerId_Preview) != 1) {
++            MainForm->players->SetPreviewHairStyle(2);
++            MainForm->players->SetPreviewHairColor(1);
++            MainForm->players->ReloadGraphics(PlayerId_Preview);
++        }
++        MainForm->gfx->barber->RenderHairStyles(0, 0, 1, 0);
 +        an.barber->hair_style = 3;
 +        an.barber->hair_color = 2;
 +        an.barber->price = 60;
@@ -5128,8 +5173,8 @@ diff --git a/client/adapt/GuiReference.h b/client/adapt/GuiReference.h
 +}
 diff --git a/client/adapt/GuiReference028.cpp b/client/adapt/GuiReference028.cpp
 --- a/client/adapt/GuiReference028.cpp	1970-01-01 00:00:00.000000000 -0500
-+++ b/client/adapt/GuiReference028.cpp	2026-12-29 06:15:02.715809611 -0500
-@@ -0,0 +1,4440 @@
++++ b/client/adapt/GuiReference028.cpp	2026-12-29 12:17:59.317989349 -0500
+@@ -0,0 +1,4446 @@
 +// GUI reference driver for the 0.0.28 client: sets its state directly (no server), renders each screen/state once,
 +// and writes its picture and drawing-call record (docs/gui/reference.md).
 +#include <vcl.h>
@@ -6175,16 +6220,16 @@ diff --git a/client/adapt/GuiReference028.cpp b/client/adapt/GuiReference028.cpp
 +    anim.game->form_scroll_up_hovered = false;
 +    anim.game->form_scroll_down_hovered = false;
 +    anim.game->player_menu_hovered_option = -1;
-+    anim.game->message_x = 170;
++    anim.game->message_x = 190;
 +    anim.game->message_y = 100;
-+    anim.game->large_box_x = 170;
++    anim.game->large_box_x = 190;
 +    anim.game->large_box_y = 68;
 +    anim.game->input_box_x = 175;
 +    anim.game->input_box_y = 95;
 +    anim.game->amount_box_x = 190;
 +    anim.game->amount_box_y = 70;
-+    anim.game->form_x = 150;
-+    anim.game->form_y = 120;
++    anim.game->form_x = 155;
++    anim.game->form_y = 32;
 +    anim.interface_controller->is_shaking = false;
 +    anim.interface_controller->shake_offset = 0;
 +    anim.interface_controller->timed_text_visible = false;
@@ -6309,8 +6354,14 @@ diff --git a/client/adapt/GuiReference028.cpp b/client/adapt/GuiReference028.cpp
 +    anim.social->is_open = false;
 +    anim.learn->back_hovered = false;
 +    anim.learn->close_hovered = false;
++    anim.learn->hovered_row = -1;
++    anim.learn->scroll_up_hovered = false;
++    anim.learn->scroll_down_hovered = false;
 +    anim.quests->close_hovered = false;
 +    anim.quests->history_button_hovered = false;
++    anim.quests->hovered_line = -1;
++    anim.quests->scroll_up_hovered = false;
++    anim.quests->scroll_down_hovered = false;
 +    anim.stat->close_hovered = false;
 +    anim.barber->close_hovered = false;
 +    anim.barber->hovered_row = -1;

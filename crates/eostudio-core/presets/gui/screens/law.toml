@@ -259,7 +259,7 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars",
 name = "marriage-menu"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
-"law.hovered_row" = 0
+"law.hovered_row" = -1
 "law.npc_name" = "Registrar"
 "law.page" = "services"
 "law.scroll" = 0
@@ -285,7 +285,6 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars",
 
 [[preview]]
 name = "long-scrolled-middle"
-hover = "lines#10"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "law.hovered_row" = -1
@@ -303,7 +302,7 @@ name = "back-hover"
 hover = ["back", "close"]
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
-"law.hovered_row" = 2
+"law.hovered_row" = -1
 "law.npc_name" = "Registrar"
 "law.page" = "services"
 "law.scroll" = 0
@@ -360,7 +359,7 @@ name = "main-close-hover"
 hover = "close"
 open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
-"law.hovered_row" = 3
+"law.hovered_row" = -1
 "law.npc_name" = "Registrar"
 "law.page" = "menu"
 "law.scroll" = 0
@@ -374,7 +373,7 @@ name = "back-only-hover"
 hover = "back"
 open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
-"law.hovered_row" = 3
+"law.hovered_row" = -1
 "law.npc_name" = "Registrar"
 "law.page" = "services"
 "law.scroll" = 0
@@ -388,7 +387,7 @@ name = "close-only-hover"
 hover = "close"
 open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
-"law.hovered_row" = 3
+"law.hovered_row" = -1
 "law.npc_name" = "Registrar"
 "law.page" = "services"
 "law.scroll" = 0

@@ -150,20 +150,7 @@ fn gui_compare_does_not_worsen_past_baseline() {
     assert_eq!(captures.len(), 469, "reference capture count changed");
     // Small baseline table: (screen, max reference-only, max model-only, minimum pixel share).
     // Every screen not in this table must have no differences and a 100% pixel share.
-    let baseline = [
-        ("barber", 3usize, 0usize, 0.9791f64),
-        ("chest", 2, 0, 0.9485),
-        ("crafter", 0, 0, 0.9972),
-        ("hotkeys", 0, 0, 0.9916),
-        ("inventory-tooltip", 0, 0, 0.9978),
-        ("learn", 8, 0, 0.9782),
-        ("main", 0, 2, 0.9701),
-        ("memo", 1, 0, 0.9778),
-        ("paperdoll", 0, 0, 0.9887),
-        ("quest", 4, 0, 0.9681),
-        ("report", 2, 0, 0.9773),
-        ("trade", 8, 0, 0.9652),
-    ];
+    let baseline = [("main", 0usize, 0usize, 0.9999f64)];
     let mut per_screen: std::collections::BTreeMap<&str, (usize, usize, f64)> =
         std::collections::BTreeMap::new();
     for capture in captures {
@@ -195,8 +182,8 @@ fn gui_compare_does_not_worsen_past_baseline() {
     }
     let total_ref: usize = per_screen.values().map(|entry| entry.0).sum();
     let total_model: usize = per_screen.values().map(|entry| entry.1).sum();
-    assert!(total_ref <= 28, "reference-only total {total_ref} > 28");
-    assert!(total_model <= 2, "model-only total {total_model} > 2");
+    assert_eq!(total_ref, 0, "reference-only total {total_ref}");
+    assert_eq!(total_model, 0, "model-only total {total_model}");
 
     // The comparison document must keep a table row for every recording.
     let docs = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/gui/comparison.md");
@@ -266,15 +253,7 @@ fn gui_compare_028_does_not_worsen_past_baseline() {
     );
     // Small baseline table: (screen, max reference-only, max model-only, minimum pixel share).
     // Every screenshot not in this table must have no differences and a 100% pixel share.
-    let baseline = [
-        ("account-name-grid", 0usize, 4usize, 0.9979f64),
-        ("create-account", 0, 60, 0.9884),
-        ("input-form", 152, 152, 0.6952),
-        ("large-message-box", 39, 39, 0.7407),
-        ("login", 0, 16, 0.9963),
-        ("message-box", 18, 18, 0.8043),
-        ("quest", 4, 0, 0.9681),
-    ];
+    let baseline = [("main", 0usize, 0usize, 0.9998f64)];
     let mut per_screen: std::collections::BTreeMap<&str, (usize, usize, f64)> =
         std::collections::BTreeMap::new();
     for capture in captures {
@@ -306,14 +285,8 @@ fn gui_compare_028_does_not_worsen_past_baseline() {
     }
     let total_ref: usize = per_screen.values().map(|entry| entry.0).sum();
     let total_model: usize = per_screen.values().map(|entry| entry.1).sum();
-    assert!(
-        total_ref <= 213,
-        "0.0.28 reference-only total {total_ref} > 213"
-    );
-    assert!(
-        total_model <= 289,
-        "0.0.28 model-only total {total_model} > 289"
-    );
+    assert_eq!(total_ref, 0, "0.0.28 reference-only total {total_ref}");
+    assert_eq!(total_model, 0, "0.0.28 model-only total {total_model}");
 
     let docs = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/gui/comparison.md");
     let comparison = fs::read_to_string(&docs)

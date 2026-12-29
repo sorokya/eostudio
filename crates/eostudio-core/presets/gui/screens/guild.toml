@@ -783,7 +783,6 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars",
 
 [[preview]]
 name = "long-scrolled-middle"
-hover = "lines#10"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "guild.hovered_row" = -1
@@ -801,7 +800,7 @@ name = "back-hover"
 hover = ["back", "close"]
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
-"guild.hovered_row" = 2
+"guild.hovered_row" = -1
 "guild.page" = "membership"
 "guild.scroll" = 0
 "guild.thumb_offset" = 0
@@ -964,7 +963,7 @@ name = "main-close-hover"
 hover = "close"
 open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
-"guild.hovered_row" = 0
+"guild.hovered_row" = -1
 "guild.page" = "main"
 "guild.scroll" = 0
 "guild.thumb_offset" = 0
@@ -978,7 +977,7 @@ name = "back-only-hover"
 hover = "back"
 open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
-"guild.hovered_row" = 0
+"guild.hovered_row" = -1
 "guild.page" = "membership"
 "guild.scroll" = 0
 "guild.thumb_offset" = 0
@@ -992,7 +991,7 @@ name = "close-only-hover"
 hover = "close"
 open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
-"guild.hovered_row" = 0
+"guild.hovered_row" = -1
 "guild.page" = "membership"
 "guild.scroll" = 0
 "guild.thumb_offset" = 0
