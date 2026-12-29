@@ -223,7 +223,7 @@ export. Map objects without a hover message in the original can get one (`trigge
 ```toml
 [[text]]
 key = "game.SeeInventory"
-table = 1                    # string table (datNNN) and line, as the client's Stringunit numbers them
+table = 6                    # string table (datNNN) and line, as the client's Stringunit numbers them
 line = 4
 ```
 
