@@ -7,14 +7,16 @@ copy of eo-verity that produce them are in [reference.patch](reference.patch).
 
 The 0.3.29K reference run produced **469 pictures and 469 drawing-call records** (`index.json` lists them all). Two
 runs of the same binary produce byte-identical PNG, JSON and index files (checked with `diff -rq` and SHA-256
-hashes). The first 255 captures are unchanged from the earlier run: every one of those PNG and JSON files is
-byte-identical to the baseline copy, and the first 255 entries of `index.json` are unchanged; the new 214 captures
-are appended.
+hashes). The captures were regenerated after the recorder state fixes listed below; only those states changed
+relative to the previous run (43 PNG/JSON files changed: `credits-scrolling` PNG, `loading-updating-skills`,
+`login-plain-*`, `menu-message-progress*`, `password-reset-*`, `signup-code-*` and
+`window-paperdoll-close-hover`), and `index.json` is unchanged.
 
 The 0.0.28 reference run produced **405 pictures and 405 drawing-call records** in `target/gui-reference-0.0.28/`
 (two runs are byte-identical, checked with `diff -rq`). It uses the same driver states and names where the 0.0.28
 client has the corresponding screen or control; see [0.0.28 client reference](#0028-client-reference) for what
-differs.
+differs. Regenerated with the same recorder fixes, only `credits-scrolling` PNG, `loading-updating-skills`,
+`login-plain-*` PNGs and `menu-message-progress` changed (9 files); `index.json` is unchanged.
 
 ## How the reference is made
 
@@ -105,6 +107,29 @@ addresses are never written.
 - `platform/src/legacy-0.3/Legacy03.cpp`, `compat/core/src/DateTime.cpp`: frozen clock/time for the reference run
   when `VERITY_GUI_REFERENCE` is set (`Now()`/`Time()` also used by 0.0.28).
 - `platform/CMakeLists.txt`, `client/cmake/SDL3.cmake`: build wiring and system SDL3 fallback.
+
+### Recorder state fixes (r9-fonts)
+
+The drivers in `client/adapt/GuiReference.cpp` and `GuiReference028.cpp` now follow the client state order and
+reset the stale state that caused these capture faults:
+
+- Menu graphics are loaded for the current `skip_softpad` setting before composing a screen, and the login layout
+  setting is set before `MenuGraphicsFor("login")`; `login-plain-*` now show the single lower panel and checkbox
+  sheet instead of the soft keypad panel with a black strip. The loaded form sheet also completes the
+  `password-reset-*` and `signup-code-*` backgrounds.
+- `credits-scrolling` sets the Credits substate and calls `LoadMenuBackground`, which erases the artwork as the
+  Credits button does.
+- `loading-updating-skills` wraps `loading_frame` at 8 (the client wraps it in `UpdateIntroAndDelays`), so it draws
+  spinner frame 0 instead of an out-of-range frame.
+- `window-paperdoll-close-hover` clears `paperdoll->hovered_slot` between states, so the paperdoll text is not
+  darkened by the previous slot-hover state.
+- `menu-message-progress*` sets `reply_progress` (the field `GetAccountProgress()` returns in 0.3.29K) and the
+  0.0.28 `progress` state sets `account_progress`, so the progress fill has width 142 (0.3.29K) or 71 (0.0.28)
+  instead of a zero-size fill.
+- Status `blink_phase`, the player-menu hovered option and the menu screen state/hover resets are initialised like
+  the 0.0.28 driver; these keep the recordings deterministic (no pixel change in the current captures).
+- Password-reset and sign-up set their substate/step before loading the screen background; character select sets
+  its substate before composing its backdrop.
 
 ## Screens and states captured
 
