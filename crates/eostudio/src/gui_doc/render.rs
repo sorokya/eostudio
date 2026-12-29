@@ -932,9 +932,9 @@ fn fit_inventory_sample(data: &GuiData, screen_key: &str, state: &mut GuiState) 
         let Some((column, row)) = place else {
             continue;
         };
-        for y in row..row + span_rows {
-            for x in column..column + span_cols {
-                occupied[y][x] = true;
+        for row_cells in occupied.iter_mut().skip(row).take(span_rows) {
+            for cell in row_cells.iter_mut().skip(column).take(span_cols) {
+                *cell = true;
             }
         }
         map.insert("item.column".to_owned(), GuiValue::Number(column as i64));

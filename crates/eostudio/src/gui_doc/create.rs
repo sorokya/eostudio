@@ -559,6 +559,7 @@ pub(crate) fn default_element(data: &GuiData, id: &str, kind: ElementKind, rect:
 }
 
 /// The New Screen or Rename Screen modal dialog.
+#[allow(clippy::large_enum_variant)]
 pub enum GuiScreenDialog {
     New(NewScreenDialog),
     Rename(RenameScreenDialog),
