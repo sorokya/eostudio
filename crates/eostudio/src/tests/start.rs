@@ -1095,6 +1095,10 @@ fn start_page_refreshes_only_while_visible_and_at_a_bounded_rate() {
         "showing the Start page refreshes it once"
     );
     assert!(h.app().start_state.timer.is_none());
+    // Simulate a change inside the current refresh interval without depending on how long
+    // the machine takes to deliver the messages.
+    h.send(Msg::Start(crate::msg::StartMsg::PinRefreshForTest));
+    settle(&mut h);
     let project = h.app().open.as_ref().expect("project").project.clone();
     let command =
         eostudio_core::edit::create_record_command(&project, "items").expect("create item command");
@@ -1115,6 +1119,8 @@ fn start_page_refreshes_only_while_visible_and_at_a_bounded_rate() {
     );
     assert_eq!(h.app().start_refresh_count, hidden_count + 2);
     // Several rapid changes in one interval still refresh at most once per interval.
+    h.send(Msg::Start(crate::msg::StartMsg::PinRefreshForTest));
+    settle(&mut h);
     for _ in 0..8 {
         let project = h.app().open.as_ref().expect("project").project.clone();
         let command = eostudio_core::edit::create_record_command(&project, "items")

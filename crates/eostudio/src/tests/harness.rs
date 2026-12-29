@@ -272,6 +272,49 @@ impl Drop for TestHooks {
     }
 }
 
+/// Waits until the page problems satisfy `ready` and no validation timer or background full
+/// pass is still running. Fires due debounce timers instead of sleeping for a fixed duration.
+pub(super) fn wait_for_problems<F>(h: &mut Harness<App>, timeout: Duration, mut ready: F) -> bool
+where
+    F: FnMut(&Harness<App>) -> bool,
+{
+    let deadline = Instant::now() + timeout;
+    loop {
+        let _ = h.render();
+        if ready(h) && !h.app().validation_busy_for_test() {
+            return true;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for the Problems panel to settle"
+        );
+        if h.app().problem_state.timer.is_some() {
+            h.run_timers_after(
+                crate::shell::problems::VALIDATE_DEBOUNCE + Duration::from_millis(50),
+            );
+        } else {
+            let _ = h.wait_for_message(Duration::from_millis(20));
+        }
+    }
+}
+
+/// Waits for a background save to finish and show `message` in the status bar.
+pub(super) fn wait_for_save_message(h: &mut Harness<App>, message: &str) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let status_handle = h.app().status;
+    loop {
+        let text = h.ui()[status_handle]
+            .text(crate::shell::status::MESSAGE)
+            .map(str::to_owned);
+        if !h.app().save_in_progress_for_test() && text.as_deref() == Some(message) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "background save timed out");
+        let _ = h.wait_for_message(Duration::from_millis(20));
+    }
+    let _ = h.render();
+}
+
 pub(super) fn read_tree(root: &Path) -> Vec<VanillaFile> {
     fn walk(root: &Path, dir: &Path, out: &mut Vec<VanillaFile>) {
         let mut entries: Vec<PathBuf> = fs::read_dir(dir)

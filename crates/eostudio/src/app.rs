@@ -3316,6 +3316,11 @@ impl App {
                     self.start_build_target(ui, &target.name);
                 }
             }
+            #[cfg(test)]
+            StartMsg::PinRefreshForTest => {
+                self.start_state.last_refresh =
+                    Some(std::time::Instant::now() + Duration::from_secs(3600));
+            }
             StartMsg::BuildSelected => {
                 let row = self
                     .start_page
@@ -4421,6 +4426,14 @@ impl App {
     #[cfg(test)]
     pub(crate) fn save_in_progress_for_test(&self) -> bool {
         self.save_state.active.is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn validation_busy_for_test(&self) -> bool {
+        self.problem_state.timer.is_some()
+            || self.problem_state.pending_full
+            || !self.problem_state.pending_records.is_empty()
+            || self.problem_state.background_full > 0
     }
 
     #[cfg(test)]
