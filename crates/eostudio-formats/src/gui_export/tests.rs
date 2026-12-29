@@ -208,6 +208,9 @@ fn export_carries_the_new_format_fields() {
     assert_eq!(model.theme.picture_kind["spell-icon"].frames, 2);
     assert_eq!(model.theme.picture_kind["memo-npc"].fit, Some([200, 88]));
     assert!(model.theme.styles.values().all(|style| !style.bold));
+    assert_eq!(model.theme.default_style.face, "MS Sans Serif");
+    assert_eq!(model.theme.default_style.size, 8);
+    assert_eq!(model.theme.default_style.color, "#000000");
     let main_menu = &model.screens["main-menu"];
     assert!(!main_menu.wheel);
     assert!(!main_menu.behind.is_empty() == false || main_menu.behind.is_empty());
@@ -573,6 +576,61 @@ fn example_viewer_files_are_generated_and_self_contained() {
         rendered.files["example/viewer.js"],
         again.files["example/viewer.js"]
     );
+}
+
+#[test]
+fn viewer_contains_no_preset_screen_keys_or_graphic_numbers() {
+    use eostudio_core::gui::builtin_for_preset;
+
+    let viewer = include_str!("viewer.js");
+    let presets = [builtin(), builtin_for_preset("0.0.28")];
+    for data in &presets {
+        for key in data.screens.keys() {
+            for quote in ['"', '\'', '`'] {
+                let needle = format!("{quote}{key}{quote}");
+                assert!(
+                    !viewer.contains(&needle),
+                    "viewer.js contains the preset screen key {needle}"
+                );
+            }
+        }
+    }
+    let mut graphic_numbers = std::collections::BTreeSet::new();
+    for data in &presets {
+        for sprite in data.sprites.values() {
+            if sprite.graphic > 0 {
+                graphic_numbers.insert(i64::from(sprite.graphic));
+            }
+        }
+    }
+    let chars: Vec<char> = viewer.chars().collect();
+    let mut index = 0;
+    while index < chars.len() {
+        if chars[index].is_ascii_digit()
+            && (index == 0
+                || !(chars[index - 1].is_ascii_alphanumeric()
+                    || chars[index - 1] == '_'
+                    || chars[index - 1] == '.'))
+        {
+            let start = index;
+            while index < chars.len() && chars[index].is_ascii_digit() {
+                index += 1;
+            }
+            let followed_by_identifier = index < chars.len()
+                && (chars[index].is_ascii_alphanumeric() || chars[index] == '_');
+            if !followed_by_identifier
+                && let Ok(number) = chars[start..index]
+                    .iter()
+                    .collect::<String>()
+                    .parse::<i64>()
+                && graphic_numbers.contains(&number)
+            {
+                panic!("viewer.js contains the preset graphic number {number}");
+            }
+        } else {
+            index += 1;
+        }
+    }
 }
 
 #[test]

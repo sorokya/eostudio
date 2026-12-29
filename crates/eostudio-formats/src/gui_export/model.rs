@@ -962,6 +962,8 @@ pub struct ExportPictureKindRule {
 pub struct ExportTheme {
     pub colors: BTreeMap<String, String>,
     pub styles: BTreeMap<String, ExportStyle>,
+    /// Fallback text style for labels or edits without a style or override.
+    pub default_style: ExportStyle,
     pub edit_look: BTreeMap<String, ExportEditLook>,
     pub picture_kind: BTreeMap<String, ExportPictureKindRule>,
 }
@@ -1113,6 +1115,15 @@ fn export_theme(theme: &GuiTheme) -> ExportTheme {
     ExportTheme {
         colors: colors_out,
         styles: styles_out,
+        default_style: ExportStyle {
+            name: None,
+            face: "MS Sans Serif".to_owned(),
+            size: 8,
+            color: "#000000".to_owned(),
+            color_hex: Some("#000000".to_owned()),
+            underline: false,
+            bold: false,
+        },
         edit_look,
         picture_kind,
     }

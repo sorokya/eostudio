@@ -62,7 +62,7 @@ const INDEX_HTML: &str = r#"<!DOCTYPE html>
 <header>
   <span class="title">EO Studio Interface</span>
   <label>Preview <select id="preview-select"></select></label>
-  <button id="reset-button" type="button">Main Menu</button>
+  <button id="reset-button" type="button">Start Screen</button>
 </header>
 <div class="workspace">
   <aside class="screens">

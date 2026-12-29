@@ -304,11 +304,11 @@ malformed color draws black `#000000`.\n\n",
     out.push_str("## Theme, styles and fonts\n\n");
     out.push_str(
         "`theme.colors` defines every named color as `#rrggbb`. `theme.styles` defines every \
-named text style: `face`, point `size`, `color` (a color name or fixed `#rrggbb`) and \
-`underline`; `color_hex` is the resolved color. A label or edit may override `color`, `size` \
-and `underline` on top of its style; when no style is given the fallback is MS Sans Serif, \
-8 point, black, not underlined. Style names are used by name and their definitions are always \
-in the export.\n\n\
+named text style: `face`, point `size`, `color` (a color name or fixed `#rrggbb`), `underline` \
+and `bold`; `color_hex` is the resolved color. A label or edit may override `color`, `size`, \
+`underline` and `bold` on top of its style; `theme.default_style` carries the fallback used \
+when neither style nor override sets a field (MS Sans Serif, 8 point, black, not underlined, \
+not bold). Style names are used by name and their definitions are always in the export.\n\n\
 Text drawing uses the strikes shipped in bevel's fonts: `wine-ms-sans-serif.bvf` stands in for \
 MS Sans Serif (8, 10 and 12 point) and Arial uses the closest available strike, \
 `bevel-ui-sans.bvf` (Selawik 9 point), for its 7 and 10 point labels and credits. A client \

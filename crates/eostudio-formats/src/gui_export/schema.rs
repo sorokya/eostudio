@@ -398,6 +398,7 @@ fn model_defs() -> Vec<StructDef> {
             fields: vec![
                 field("colors", Ty::map(Ty::string())),
                 field("styles", Ty::map(ref_str("Style"))),
+                field("default_style", ref_str("Style")),
                 field("edit_look", Ty::map(ref_str("EditLook"))),
                 field("picture_kind", Ty::map(ref_str("PictureKindRule"))),
             ],

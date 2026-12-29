@@ -127,6 +127,8 @@ fn draw_item(item: &DrawItem) -> Value {
             object.insert("color".to_owned(), Value::String(hex(text.color)));
             object.insert("alpha".to_owned(), json!(text.alpha));
             object.insert("underline".to_owned(), Value::Bool(text.underline));
+            object.insert("bold".to_owned(), Value::Bool(text.bold));
+            object.insert("content".to_owned(), Value::Bool(text.content));
             object.insert("x".to_owned(), json!(text.x));
             object.insert("y".to_owned(), json!(text.y));
             object.insert("width".to_owned(), json!(text.width));
@@ -147,6 +149,24 @@ fn draw_item(item: &DrawItem) -> Value {
                 Value::String(align_name(graphic.align).to_owned()),
             );
             object.insert("alpha".to_owned(), json!(graphic.alpha));
+            object.insert(
+                "picture".to_owned(),
+                json!({
+                    "graphic": graphic.picture.graphic,
+                    "multiply": graphic.picture.multiply,
+                    "add": graphic.picture.add,
+                    "frames": graphic.picture.frames,
+                    "frame_width": graphic.picture.frame_width,
+                    "crop": graphic.picture.crop,
+                    "anchor": graphic.picture.anchor,
+                    "view": graphic.picture.view,
+                    "fit": graphic.picture.fit,
+                    "trim_step": graphic.picture.trim_step,
+                    "trim_every": graphic.picture.trim_every,
+                    "trim_steps": graphic.picture.trim_steps,
+                }),
+            );
+            object.insert("frame".to_owned(), json!(graphic.frame));
             "graphic"
         }
         DrawKind::Figure(figure) => {
@@ -471,7 +491,7 @@ fn viewer_jumps_every_screen_and_clicks_through_the_interface() {
         println!("skipping GUI viewer runtime test: client or node is missing");
         return;
     }
-    assert_eq!(check_runtime_for(builtin(), "0.3.29K"), 69);
+    assert_eq!(check_runtime_for(builtin(), "0.3.29K"), 70);
     assert_eq!(
         check_runtime_for(builtin_for_preset("0.0.28"), "0.0.28"),
         59
@@ -494,6 +514,6 @@ fn viewer_draw_list_matches_core_evaluation_for_every_preview() {
     }
     let current = compare_viewer_for(builtin(), "0.3.29K");
     let older = compare_viewer_for(builtin_for_preset("0.0.28"), "0.0.28");
-    assert_eq!(current, 469, "0.3.29K preview count");
-    assert_eq!(older, 140, "0.0.28 preview count");
+    assert_eq!(current, 479, "0.3.29K preview count");
+    assert_eq!(older, 486, "0.0.28 preview count");
 }

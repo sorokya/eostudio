@@ -6,14 +6,35 @@
 "use strict";
 
 (function (root) {
-  const MS_SANS_10_WIDTHS = [
-    3, 3, 5, 7, 7, 12, 9, 3, 4, 4, 5, 7, 3, 4, 3, 4, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 3, 3,
-    7, 7, 7, 7, 14, 9, 9, 9, 10, 9, 8, 10, 10, 3, 7, 8, 7, 11, 10, 10, 9, 10, 10, 9, 9, 10, 9,
-    13, 8, 9, 8, 4, 4, 4, 7, 7, 4, 8, 8, 7, 8, 8, 3, 8, 7, 3, 3, 7, 3, 11, 7, 8, 8, 8, 4, 7,
-    3, 7, 7, 9, 6, 7, 6, 5, 3, 5, 9,
-  ];
-
   const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+  const DEFAULT_BAR_MAX = 10 * 10;
+
+  function screenWithBehind(data, screenKey) {
+    const open = [];
+    const screen = data.screens[screenKey];
+    if (!screen) return open;
+    for (const key of screen.behind || []) {
+      if (key !== screenKey && data.screens[key] && !open.includes(key)) open.push(key);
+    }
+    open.push(screenKey);
+    return open;
+  }
+
+  function initialScreen(data) {
+    const keys = Object.keys(data.screens || {}).sort();
+    let best = "";
+    let bestLayer = Number.MAX_SAFE_INTEGER;
+    for (const key of keys) {
+      const screen = data.screens[key];
+      if (!screen || screen.kind !== "screen") continue;
+      const layer = typeof screen.layer === "number" ? screen.layer : Number.MAX_SAFE_INTEGER;
+      if (!best || layer < bestLayer) {
+        best = key;
+        bestLayer = layer;
+      }
+    }
+    return best || keys[0] || "";
+  }
 
   function copy(value) {
     if (Array.isArray(value)) return value.map(copy);
@@ -89,7 +110,7 @@
     state.pressed = preview && preview.pressed ? preview.pressed : null;
     state.focused = preview && preview.focused ? preview.focused : null;
     if (!preview || !preview.open || preview.open.length === 0) {
-      state.open = [screenKey];
+      state.open = screenWithBehind(data, screenKey);
     } else {
       state.open = preview.open.slice();
       if (!state.open.includes(screenKey)) state.open.push(screenKey);
@@ -218,7 +239,7 @@
       (state.hovers || []).some(check);
   }
 
-  function makeContext(data, state, screen, item) {
+  function makeContext(data, state, screen, item, metrics) {
     function lookup(key) {
       if (key.startsWith("item.") && item) {
         if (hasOwn(item, key)) return item[key];
@@ -280,7 +301,13 @@
       return renderTemplate(template, lookup, state.texts);
     }
 
-    return { data, state, screen, item: item || null, lookup, lookupText, lookupNumber, render };
+    function measure(text, face, size, bold) {
+      return metrics ? metrics(text, face, size, bold) : 0;
+    }
+
+    return {
+      data, state, screen, item: item || null, lookup, lookupText, lookupNumber, render, measure,
+    };
   }
 
   function operandValue(operand, ctx) {
@@ -455,21 +482,32 @@
     return value === null ? 255 : value;
   }
 
+  function defaultStyle(ctx) {
+    return ctx.data.theme.default_style || {
+      face: "", size: 0, color: "#000000", underline: false, bold: false,
+    };
+  }
+
   function styleForLabel(ctx, element) {
     const styleName = stringRef(ctx, element.style);
     const style = styleName ? ctx.data.theme.styles[styleName] : undefined;
-    const face = style ? style.face : "MS Sans Serif";
-    let size = element.size !== undefined && element.size !== null
+    const fallback = defaultStyle(ctx);
+    const base = style || fallback;
+    const face = base.face;
+    const size = element.size !== undefined && element.size !== null
       ? element.size
-      : (style ? style.size : 8);
-    let colorName = element.color !== undefined && element.color !== null
+      : base.size;
+    const colorName = element.color !== undefined && element.color !== null
       ? stringRef(ctx, element.color)
-      : (style ? style.color : "#000000");
+      : base.color;
     const color = resolveColor(ctx.data, colorName);
-    let underline = element.underline !== undefined && element.underline !== null
+    const underline = element.underline !== undefined && element.underline !== null
       ? element.underline
-      : (style ? style.underline : false);
-    return { face, size, color, underline };
+      : base.underline;
+    const bold = element.bold !== undefined && element.bold !== null
+      ? element.bold
+      : base.bold;
+    return { face, size, color, underline, bold };
   }
 
   function chooseSprite(data, key, stateName) {
@@ -492,21 +530,14 @@
   }
 
   function followPosition(follow, width, height, ctx, origins) {
+    const keys = follow.keys || [];
     let base = null;
     switch (follow.what) {
       case "pointer":
-        base = ctx.state.pointer || firstValuePosition(ctx, [
-          ["pointer.x", "pointer.y"],
-          ["drag.x", "drag.y"],
-          ["mouse.x", "mouse.y"],
-        ]);
+        base = ctx.state.pointer || firstValuePosition(ctx, keys);
         break;
       case "tile":
-        base = ctx.state.tile || firstValuePosition(ctx, [
-          ["tile.screen_x", "tile.screen_y"],
-          ["main.tile_cursor_x", "main.tile_cursor_y"],
-          ["tile.x", "tile.y"],
-        ]);
+        base = ctx.state.tile || firstValuePosition(ctx, keys);
         break;
       case "part":
       case "entry": {
@@ -527,19 +558,11 @@
             }
           }
         }
-        if (!base) {
-          base = firstValuePosition(ctx, [["entry.x", "entry.y"], ["part.x", "part.y"]]);
-        }
+        if (!base) base = firstValuePosition(ctx, keys);
         break;
       }
-      case "player":
-        base = firstValuePosition(ctx, [["player.x", "player.y"]]);
-        break;
-      case "npc":
-        base = firstValuePosition(ctx, [["npc.x", "npc.y"]]);
-        break;
       default:
-        base = null;
+        base = firstValuePosition(ctx, keys);
     }
     if (!base) return null;
     const offset = follow.offset || [0, 0];
@@ -558,23 +581,13 @@
     return [x, y];
   }
 
-  function approxTextWidth(text, size) {
-    let units = 0;
-    for (const ch of text) {
-      const code = ch.codePointAt(0);
-      const width = code >= 32 && code < 127 ? MS_SANS_10_WIDTHS[code - 32] : 7;
-      units += width;
-    }
-    const factor = Math.max(1, size);
-    return Math.trunc((units * factor + 5) / 10);
-  }
-
-  function wrapParagraph(paragraph, wrapWidth, size, lines) {
+  function wrapParagraph(paragraph, wrapWidth, style, ctx, lines) {
+    const measure = (text) => ctx.measure(text, style.face, style.size, style.bold);
     if (paragraph === "") {
       lines.push("");
       return;
     }
-    if (approxTextWidth(paragraph, size) <= wrapWidth) {
+    if (measure(paragraph) <= wrapWidth) {
       lines.push(paragraph);
       return;
     }
@@ -584,7 +597,7 @@
       let end = start;
       let width = 0;
       while (end < chars.length) {
-        width += approxTextWidth(chars[end], size);
+        width += measure(chars[end]);
         end++;
         if (width >= wrapWidth) break;
       }
@@ -613,8 +626,14 @@
     return String(value);
   }
 
+  function templateIsContent(template) {
+    const parsed = parseTemplate(template);
+    return !parsed.error && parsed.parts.some((part) => part.kind === "value");
+  }
+
   function drawTextLines(element, resolved, ctx, output, x, y, template, listEntry) {
     const style = styleForLabel(ctx, resolved);
+    const content = templateIsContent(template);
     let text = ctx.render(template);
     if (ctx.item && ctx.item["item.link"] === true && text.startsWith("*")) {
       text = text.slice(1);
@@ -631,7 +650,7 @@
     if (resolved.wrap !== undefined && resolved.wrap !== null) {
       if (resolved.wrap > 0) {
         for (const paragraph of text.split("\n")) {
-          wrapParagraph(paragraph, resolved.wrap, style.size, lines);
+          wrapParagraph(paragraph, resolved.wrap, style, ctx, lines);
         }
       } else {
         lines = text.split("\n");
@@ -655,6 +674,8 @@
         color: style.color,
         alpha: alphaValue(ctx, resolved),
         underline: style.underline,
+        bold: style.bold,
+        content,
         x,
         y: y + index * lineHeight,
         width: resolved.rect[2],
@@ -695,111 +716,209 @@
     return Math.min(strength, 10);
   }
 
+  function roundRectInset(row, cornerWidth, cornerHeight) {
+    const insets = [
+      [0, -1, 0, 0, 0, 0, 0, 0, 0],
+      [0, -1, 0, 0, 0, 0, 0, 0, 0],
+      [1, 0, -1, 0, 0, 0, 0, 0, 0],
+      [1, 0, -1, 0, 0, 0, 0, 0, 0],
+      [1, 0, -1, 0, 0, 0, 0, 0, 0],
+      [2, 1, 0, -1, 0, 0, 0, 0, 0],
+      [2, 1, 0, -1, 0, 0, 0, 0, 0],
+      [3, 1, 1, 0, -1, 0, 0, 0, 0],
+      [3, 1, 1, 0, -1, 0, 0, 0, 0],
+      [4, 2, 1, 1, 0, -1, 0, 0, 0],
+      [4, 2, 1, 1, 0, -1, 0, 0, 0],
+      [5, 2, 1, 1, 1, 0, -1, 0, 0],
+      [4, 3, 2, 1, 1, 0, -1, 0, 0],
+      [4, 3, 2, 1, 0, -1, 0, 0, 0],
+      [5, 3, 2, 1, 1, 0, -1, 0, 0],
+      [5, 4, 2, 2, 1, 0, -1, 0, 0],
+      [6, 4, 3, 2, 1, 1, 0, -1, 0],
+      [6, 4, 3, 2, 1, 1, 0, -1, 0],
+      [7, 5, 3, 2, 2, 1, 1, 0, -1],
+      [7, 5, 4, 3, 2, 1, 1, 0, -1],
+      [8, 5, 4, 3, 2, 1, 1, 1, 0],
+      [8, 6, 4, 3, 2, 2, 1, 1, 0],
+    ];
+    if (cornerWidth === cornerHeight && cornerWidth >= 0 && cornerWidth < insets.length) {
+      const rowInsets = insets[cornerWidth];
+      if (row < 0 || row >= rowInsets.length || rowInsets[row] < 0) return 0;
+      return rowInsets[row];
+    }
+    const radiusX = cornerWidth / 2.0;
+    const radiusY = cornerHeight / 2.0;
+    const nearEdge = row + 0.5;
+    if (nearEdge >= radiusY || radiusY <= 0.0) return 0;
+    const t = (radiusY - nearEdge) / radiusY;
+    return Math.trunc(radiusX * (1.0 - Math.sqrt(Math.max(0.0, 1.0 - t * t))) + 0.5);
+  }
+
+  function drawRoundedFrame(element, resolved, ctx, output, x, y, width, height, rounded,
+    fill, line, listEntry) {
+    if (width <= 0 || height <= 0) return;
+    const alpha = alphaValue(ctx, resolved);
+    const pushFill = (rect, color) => {
+      if (rect[2] <= 0 || rect[3] <= 0) return;
+      output.push({
+        kind: "fill",
+        element: element.id,
+        list_entry: listEntry,
+        clip: null,
+        rect,
+        color,
+        alpha,
+      });
+    };
+    const inset = (row) => roundRectInset(row, rounded.radius[0], rounded.radius[1]);
+    for (let row = 0; row < height; row++) {
+      const current = inset(Math.min(row, height - 1 - row));
+      const rowWidth = width - 2 * current;
+      if (rowWidth <= 0) continue;
+      pushFill([x + current, y + row, rowWidth, 1], fill);
+      if (row === 0 || row === height - 1) {
+        pushFill([x + current, y + row, rowWidth, 1], line);
+        continue;
+      }
+      const nearer = inset(row < height - 1 - row ? row - 1 : row + 1);
+      const penWidth = Math.max(nearer - 1 - current, 0) + 1;
+      pushFill([x + current, y + row, penWidth, 1], line);
+      pushFill([x + width - current - penWidth, y + row, penWidth, 1], line);
+    }
+    if (rounded.inner_line) {
+      const color = resolveColor(ctx.data, rounded.inner_line);
+      pushFill([x + 1, y + 1, width - 2, 1], color);
+      pushFill([x + 1, y + 1, 1, height], color);
+    }
+  }
+
+  function editLook(ctx, resolved) {
+    const looks = ctx.data.theme.edit_look || {};
+    const lookName = resolved.look || "standard";
+    return looks[lookName] || looks.standard || null;
+  }
+
+  function drawEditStrength(element, resolved, ctx, output, x, y, width, height, strength,
+    listEntry, textValue) {
+    const alpha = alphaValue(ctx, resolved);
+    const drawPart = (key, partX, partY, src, destWidth, destHeight, level) => {
+      const sprite = ctx.data.sprites[key];
+      if (!sprite) return;
+      output.push({
+        kind: "sprite",
+        element: element.id,
+        list_entry: listEntry,
+        clip: null,
+        file: sprite.file,
+        graphic: sprite.graphic,
+        src,
+        x: partX,
+        y: partY,
+        width: destWidth,
+        height: destHeight,
+        transparent: sprite.transparent,
+        alpha: level,
+        sprite_key: key,
+        state: null,
+        frame: 0,
+      });
+    };
+    const sprite = ctx.data.sprites[strength.sprite];
+    if (sprite) {
+      drawPart(strength.sprite,
+        x + width + strength.place[0], y + strength.place[1],
+        sprite.rect.slice(), sprite.rect[2], sprite.rect[3], strength.alpha);
+    }
+    const back = ctx.data.sprites[strength.back];
+    if (back) {
+      drawPart(strength.back,
+        x + width + strength.back_place[0], y + height + strength.back_place[1],
+        back.rect.slice(), back.rect[2], back.rect[3], alpha);
+    }
+    const level = passwordStrength(textValue);
+    const fill = ctx.data.sprites[strength.fill];
+    if (fill) {
+      const row = Math.max(0, Math.min(5, Math.trunc(level / 2)));
+      const fillWidth = strength.fill_step * level;
+      drawPart(strength.fill,
+        x + width + strength.fill_place[0], y + height + strength.fill_place[1],
+        [fill.rect[0], fill.rect[1] + 2 * row, fillWidth, 1],
+        fillWidth, 1, alpha);
+    }
+  }
+
   function drawEdit(element, resolved, ctx, output, x, y, listEntry) {
     const width = resolved.rect[2];
     const height = resolved.rect[3];
     const alpha = alphaValue(ctx, resolved);
-    if (resolved.border) {
-      const boxWidth = Math.min(width, 298) - 3;
-      if (boxWidth > 0) {
-        output.push({
-          kind: "sprite",
-          element: element.id,
-          list_entry: listEntry,
-          clip: null,
-          file: 2,
-          graphic: 173,
-          src: [0, 0, boxWidth, 20],
-          x,
-          y,
-          width: boxWidth,
-          height: 20,
-          transparent: "black",
-          alpha,
-          sprite_key: "edit.box",
-          state: null,
-          frame: 0,
-        });
+    const look = editLook(ctx, resolved);
+    const textOffset = look && look.text_offset ? look.text_offset : [5, 3];
+    if (look) {
+      if (look.rounded) {
+        const fill = resolveColor(ctx.data, look.rounded.fill);
+        const line = resolveColor(ctx.data, look.rounded.line);
+        drawRoundedFrame(element, resolved, ctx, output, x, y, width, height,
+          look.rounded, fill, line, listEntry);
+      } else {
+        if (look.body) {
+          const sprite = ctx.data.sprites[look.body];
+          if (sprite) {
+            const boxWidth = Math.min(width, sprite.rect[2] + 3) - 3;
+            if (boxWidth > 0) {
+              output.push({
+                kind: "sprite",
+                element: element.id,
+                list_entry: listEntry,
+                clip: null,
+                file: sprite.file,
+                graphic: sprite.graphic,
+                src: [sprite.rect[0], sprite.rect[1], boxWidth, sprite.rect[3]],
+                x,
+                y,
+                width: boxWidth,
+                height: sprite.rect[3],
+                transparent: sprite.transparent,
+                alpha,
+                sprite_key: look.body,
+                state: null,
+                frame: 0,
+              });
+            }
+          }
+        }
+        if (look.end) {
+          const sprite = ctx.data.sprites[look.end];
+          if (sprite) {
+            output.push({
+              kind: "sprite",
+              element: element.id,
+              list_entry: listEntry,
+              clip: null,
+              file: sprite.file,
+              graphic: sprite.graphic,
+              src: sprite.rect.slice(),
+              x: x + width - 3,
+              y,
+              width: sprite.rect[2],
+              height: sprite.rect[3],
+              transparent: sprite.transparent,
+              alpha,
+              sprite_key: look.end,
+              state: null,
+              frame: 0,
+            });
+          }
+        }
       }
-      output.push({
-        kind: "sprite",
-        element: element.id,
-        list_entry: listEntry,
-        clip: null,
-        file: 2,
-        graphic: 173,
-        src: [297, 0, 3, 20],
-        x: x + width - 3,
-        y,
-        width: 3,
-        height: 20,
-        transparent: "black",
-        alpha,
-        sprite_key: "edit.end",
-        state: null,
-        frame: 0,
-      });
     }
     const textValue = resolved.value ? ctx.lookupText(resolved.value) : "";
     const masked = resolved.password ? "*".repeat(Array.from(textValue).length) : textValue;
-    if (resolved.strength) {
-      output.push({
-        kind: "sprite",
-        element: element.id,
-        list_entry: listEntry,
-        clip: null,
-        file: 2,
-        graphic: 173,
-        src: [313, 0, 49, 19],
-        x: x + width - 51,
-        y: y + 1,
-        width: 49,
-        height: 19,
-        transparent: "black",
-        alpha: 25,
-        sprite_key: "edit.meter",
-        state: null,
-        frame: 0,
-      });
-      output.push({
-        kind: "sprite",
-        element: element.id,
-        list_entry: listEntry,
-        clip: null,
-        file: 2,
-        graphic: 173,
-        src: [321, 1, 40, 1],
-        x: x + width - 46,
-        y: y + height - 3,
-        width: 40,
-        height: 1,
-        transparent: "black",
-        alpha,
-        sprite_key: "edit.meter-back",
-        state: null,
-        frame: 0,
-      });
-      const level = passwordStrength(textValue);
-      output.push({
-        kind: "sprite",
-        element: element.id,
-        list_entry: listEntry,
-        clip: null,
-        file: 2,
-        graphic: 173,
-        src: [370, 2 * Math.min(Math.trunc(level / 2), 5), 4 * level, 1],
-        x: x + width - 46,
-        y: y + height - 3,
-        width: 4 * level,
-        height: 1,
-        transparent: "black",
-        alpha,
-        sprite_key: "edit.meter-fill",
-        state: null,
-        frame: 0,
-      });
-    }
     const style = styleForLabel(ctx, resolved);
+    const strength = resolved.strength && look ? look.strength : null;
+    if (strength) {
+      drawEditStrength(element, resolved, ctx, output, x, y, width, height,
+        strength, listEntry, textValue);
+    }
     output.push({
       kind: "text",
       element: element.id,
@@ -811,15 +930,24 @@
       color: style.color,
       alpha,
       underline: style.underline,
-      x: x + 5,
-      y: y + 3,
+      bold: style.bold,
+      content: true,
+      x: x + textOffset[0],
+      y: y + textOffset[1],
       width: width - 8,
       height,
       align: "left",
     });
-    if (resolved.strength) {
+    if (strength) {
       const level = passwordStrength(textValue);
-      const word = level <= 4 ? "weak" : level <= 6 ? "okay" : level <= 9 ? "good" : "strong";
+      let index = level <= 4 ? 0 : level <= 6 ? 1 : level <= 9 ? 2 : 3;
+      const words = strength.words || [];
+      const colors = strength.colors || [];
+      index = Math.min(index, Math.max(0, words.length - 1));
+      const word = words.length > index ? words[index] : "weak";
+      const wordColor = colors.length > index
+        ? resolveColor(ctx.data, colors[index])
+        : style.color;
       output.push({
         kind: "text",
         element: element.id,
@@ -828,11 +956,13 @@
         text: word,
         face: style.face,
         size: style.size,
-        color: style.color,
+        color: wordColor,
         alpha,
         underline: style.underline,
-        x: x + width - 27,
-        y: y + 2,
+        bold: style.bold,
+        content: false,
+        x: x + width + strength.words_place[0],
+        y: y + strength.words_place[1],
         width: 0,
         height: 0,
         align: "center",
@@ -855,7 +985,7 @@
       const text = get("item.text") ?? get("text") ?? "";
       const styleKey = get("item.style") ?? get("style") ?? "n";
       const y = get("item.y") ?? get("y") ?? 0;
-      const styleName = typeof styles[styleKey] === "string" ? styles[styleKey] : "dialog";
+      const styleName = typeof styles[styleKey] === "string" ? styles[styleKey] : "";
       const style = ctx.data.theme.styles[styleName];
       if (!style) continue;
       const indent = styleKey === "n" || styleKey === "s" ? nameIndent : 0;
@@ -870,13 +1000,70 @@
         color: resolveColor(ctx.data, style.color),
         alpha: alphaValue(ctx, resolved),
         underline: style.underline,
+        bold: style.bold,
+        content: true,
         x: baseX + indent,
         y,
         width: 0,
         height: 0,
         align: "left",
       });
+      if (styleKey === "t" && settings.title_underline && typeof settings.title_underline === "object") {
+        const underline = settings.title_underline;
+        const number = (key) => {
+          const value = underline[key];
+          if (typeof value === "number") return value;
+          if (typeof value === "string") {
+            const parsed = parseInteger(value);
+            return parsed === null ? 0 : parsed;
+          }
+          return 0;
+        };
+        const color = typeof underline.color === "string"
+          ? resolveColor(ctx.data, underline.color)
+          : "#000000";
+        const rect = [number("x"), y + number("dy"), number("width"), number("height")];
+        if (rect[2] > 0 && rect[3] > 0) {
+          output.push({
+            kind: "fill",
+            element: element.id,
+            list_entry: listEntry,
+            clip: null,
+            rect,
+            color,
+            alpha: alphaValue(ctx, resolved),
+          });
+        }
+      }
     }
+  }
+
+  function resolveSpecialSettings(settings, ctx) {
+    const out = copy(settings || {});
+    for (const [key, value] of Object.entries(out)) {
+      if (typeof value !== "string") continue;
+      const number = ctx.lookupNumber(value);
+      if (number !== null) {
+        out[key] = number;
+        continue;
+      }
+      const looked = ctx.lookup(value);
+      if (Array.isArray(looked)) {
+        out[key] = looked.map((item) => {
+          if (typeof item === "number") return item;
+          if (item && typeof item === "object") {
+            const offset = hasOwn(item, "item.offset") ? item["item.offset"] : item.offset;
+            return typeof offset === "number" ? offset : 0;
+          }
+          return 0;
+        });
+        continue;
+      }
+      if (looked !== undefined && looked !== null) {
+        out[key] = ctx.lookupText(value);
+      }
+    }
+    return out;
   }
 
   function drawSpecial(element, resolved, ctx, output, x, y, listEntry) {
@@ -887,36 +1074,7 @@
       drawCreditsSpecial(element, itemResolved, ctx, output, listEntry);
       return;
     }
-    let settings = copy(resolved.settings || {});
-    if (name === "hair-styles") {
-      for (const key of ["style", "gender", "skin", "hair_color", "hair_page", "style_count"]) {
-        if (typeof settings[key] === "string") {
-          const number = ctx.lookupNumber(settings[key]);
-          if (number !== null) settings[key] = number;
-        }
-      }
-      const fill = (key, source) => {
-        if (!hasOwn(settings, key)) settings[key] = ctx.lookupNumber(source) ?? 0;
-      };
-      if (ctx.screen.key === "create-character") {
-        fill("gender", "menu.preview.gender");
-        fill("skin", "menu.preview.skin");
-        fill("hair_color", "menu.preview.hair_color");
-        fill("hair_page", "menu.preview.hair_page");
-        fill("style_count", "menu.preview.hair_style_count");
-      } else if (ctx.screen.key === "barber") {
-        fill("gender", "barber.preview.gender");
-        fill("skin", "barber.preview.skin");
-        fill("hair_color", "barber.hair_color");
-      }
-    } else if (name === "document-picture") {
-      for (const key of ["graphic", "library", "scroll_x", "scroll_y", "image_width", "image_height"]) {
-        if (typeof settings[key] === "string") {
-          const number = ctx.lookupNumber(settings[key]);
-          if (number !== null) settings[key] = number;
-        }
-      }
-    }
+    const settings = resolveSpecialSettings(resolved.settings, ctx);
     output.push({
       kind: "special",
       element: element.id,
@@ -975,7 +1133,7 @@
     return text;
   }
 
-  function hitRect(resolved, parentOrigin) {
+  function hitRect(resolved, x, y, parentOrigin) {
     if (resolved.hit) {
       return [
         parentOrigin[0] + resolved.hit[0],
@@ -984,12 +1142,30 @@
         resolved.hit[3],
       ];
     }
-    return [
-      parentOrigin[0] + resolved.rect[0],
-      parentOrigin[1] + resolved.rect[1],
-      resolved.rect[2],
-      resolved.rect[3],
-    ];
+    return [x, y, resolved.rect[2], resolved.rect[3]];
+  }
+
+  function defaultPictureKind() {
+    return {
+      graphic: 0,
+      multiply: 1,
+      add: 0,
+      frames: 1,
+      frame_width: null,
+      crop: null,
+      anchor: null,
+      view: null,
+      fit: null,
+      trim_step: 20,
+      trim_every: 50,
+      trim_steps: 3,
+    };
+  }
+
+  function pictureRuleFor(ctx, resolved) {
+    const name = resolved.picture_kind || "item-icon";
+    const kinds = ctx.data.theme.picture_kind || {};
+    return kinds[name] || defaultPictureKind();
   }
 
   function drawNormalElement(element, resolved, ctx, output, hits, x, y, parentOrigin, listEntry) {
@@ -1069,18 +1245,40 @@
             ? resolved.rect[3]
             : rect[3];
           const alpha = alphaValue(ctx, resolved);
-          if (Array.isArray(sprite.slices) && dstHeight !== rect[3]) {
-            const top = Math.max(0, sprite.slices[0]);
-            const middle = sprite.slices[1];
-            const bottom = Math.max(0, sprite.slices[2]);
-            const midTarget = Math.max(0, dstHeight - top - bottom);
-            pushSprite(spriteKey, sprite, [source[0], source[1], source[2], top],
-              x, y, dstWidth, top, stateName, frame, alpha);
-            pushSprite(spriteKey, sprite, [source[0], source[1] + top, source[2], Math.max(0, middle)],
-              x, y + top, dstWidth, midTarget, stateName, frame, alpha);
-            pushSprite(spriteKey, sprite, [source[0], source[1] + top + Math.max(0, middle), source[2], bottom],
-              x, y + dstHeight - bottom, dstWidth, bottom, stateName, frame, alpha);
+          if (Array.isArray(sprite.slices) &&
+              (dstWidth !== rect[2] || dstHeight !== rect[3])) {
+            const left = Math.max(0, sprite.slices[0]);
+            const top = Math.max(0, sprite.slices[1]);
+            const right = Math.max(0, sprite.slices[2]);
+            const bottom = Math.max(0, sprite.slices[3]);
+            const midSrcW = Math.max(0, source[2] - left - right);
+            const midSrcH = Math.max(0, source[3] - top - bottom);
+            const midDstW = Math.max(0, dstWidth - left - right);
+            const midDstH = Math.max(0, dstHeight - top - bottom);
+            const columns = [
+              { src: source[0], srcW: left, dstX: x, dstW: left },
+              { src: source[0] + left, srcW: midSrcW, dstX: x + left, dstW: midDstW },
+              { src: source[0] + source[2] - right, srcW: right, dstX: x + dstWidth - right, dstW: right },
+            ];
+            const rows = [
+              { src: source[1], srcH: top, dstY: y, dstH: top },
+              { src: source[1] + top, srcH: midSrcH, dstY: y + top, dstH: midDstH },
+              { src: source[1] + source[3] - bottom, srcH: bottom, dstY: y + dstHeight - bottom, dstH: bottom },
+            ];
+            for (const row of rows) {
+              for (const column of columns) {
+                pushSprite(spriteKey, sprite,
+                  [column.src, row.src, column.srcW, row.srcH],
+                  column.dstX, row.dstY, column.dstW, row.dstH, stateName, frame, alpha);
+              }
+            }
           } else {
+            if (resolved.width !== undefined && resolved.width !== null) {
+              source[2] = Math.min(source[2], resolved.rect[2]);
+            }
+            if (resolved.height !== undefined && resolved.height !== null) {
+              source[3] = Math.min(source[3], resolved.rect[3]);
+            }
             pushSprite(spriteKey, sprite, source, x, y, dstWidth, dstHeight, stateName, frame, alpha);
           }
         }
@@ -1149,23 +1347,31 @@
         }
       }
       if (!drawn) {
-        output.push({
-          kind: "graphic",
-          element: element.id,
-          list_entry: listEntry,
-          clip: null,
-          key,
-          value: copy(value),
-          rect: [x, y, resolved.rect[2], resolved.rect[3]],
-          align,
-          alpha: alphaValue(ctx, resolved),
-        });
+        const picture = pictureRuleFor(ctx, resolved);
+        const frame = resolved.frame !== undefined && resolved.frame !== null
+          ? (numberRef(ctx, resolved.frame) ?? 0)
+          : 0;
+        if (picture.frames > 0 && frame >= 0 && frame < picture.frames) {
+          output.push({
+            kind: "graphic",
+            element: element.id,
+            list_entry: listEntry,
+            clip: null,
+            key,
+            value: copy(value),
+            rect: [x, y, resolved.rect[2], resolved.rect[3]],
+            align,
+            alpha: alphaValue(ctx, resolved),
+            picture: copy(picture),
+            frame,
+          });
+        }
       }
     } else if (resolved.kind === "bar") {
       const value = resolved.value ? (ctx.lookupNumber(resolved.value) ?? 0) : 0;
       const max = resolved.max !== undefined && resolved.max !== null
         ? (numberRef(ctx, resolved.max) ?? 0)
-        : 100;
+        : DEFAULT_BAR_MAX;
       const length = resolved.length !== undefined && resolved.length !== null
         ? resolved.length
         : resolved.rect[2];
@@ -1212,7 +1418,7 @@
       }
       let color = resolveColor(ctx.data, stringRef(ctx, resolved.color));
       if (Array.isArray(resolved.bar_colors) && resolved.bar_colors.length) {
-        const percent = max > 0 ? Math.trunc((value * 100) / max) : 0;
+        const percent = max > 0 ? Math.trunc((value * DEFAULT_BAR_MAX) / max) : 0;
         const band = resolved.bar_colors.find((entry) => percent < entry.below);
         if (band) color = resolveColor(ctx.data, stringRef(ctx, band.color));
       }
@@ -1332,7 +1538,8 @@
       ]);
       pushHitArea(hits, element, resolved, ctx, [0, 0, 0, 0], absolute, listEntry, null, hoverRect);
     } else {
-      pushHitArea(hits, element, resolved, ctx, hitRect(resolved, parentOrigin), null, listEntry, null, hoverRect);
+      pushHitArea(hits, element, resolved, ctx,
+        hitRect(resolved, x, y, parentOrigin), null, listEntry, null, hoverRect);
     }
   }
 
@@ -1553,7 +1760,7 @@
 
   function drawSlider(element, resolved, ctx, output, hits, parentOrigin, listEntry) {
     const min = resolved.min !== undefined && resolved.min !== null ? (numberRef(ctx, resolved.min) ?? 0) : 0;
-    const max = resolved.max !== undefined && resolved.max !== null ? (numberRef(ctx, resolved.max) ?? 0) : 100;
+    const max = resolved.max !== undefined && resolved.max !== null ? (numberRef(ctx, resolved.max) ?? 0) : DEFAULT_BAR_MAX;
     const value = resolved.value ? (ctx.lookupNumber(resolved.value) ?? min) : min;
     const travel = resolved.travel !== undefined && resolved.travel !== null ? resolved.travel : 0;
     const offset = max > min ? Math.trunc(((value - min) / (max - min)) * travel) : 0;
@@ -1630,10 +1837,10 @@
     return clipIntersect(a, b);
   }
 
-  function evaluateScreenInner(data, state, screenKey, output, hits) {
+  function evaluateScreenInner(data, state, screenKey, metrics, output, hits, frontItems, frontHits) {
     const screen = data.screens[screenKey];
     if (!screen) return;
-    const rootCtx = makeContext(data, state, screen);
+    const rootCtx = makeContext(data, state, screen, null, metrics);
     if (!evalConditions(screen.when, rootCtx)) return;
     let layoutRect = screen.rect;
     for (const layout of screen.layouts || []) {
@@ -1659,6 +1866,7 @@
     );
     const visible = new Map();
     const clips = new Map();
+    const frontIds = new Set();
     for (const element of screen.elements || []) {
       if (element.parent && listIds.has(element.parent)) continue;
       if (element.parent && visible.get(element.parent) === false) {
@@ -1695,10 +1903,14 @@
            resolved.clip[2], resolved.clip[3]]
         : null;
       const elementClip = mergeClip(inheritedClip, ownClip);
+      const inFront = Boolean(resolved.in_front) ||
+        Boolean(element.parent && frontIds.has(element.parent));
+      if (inFront) frontIds.add(element.id);
       visible.set(element.id, true);
       origins.set(element.id, [absX, absY]);
       clips.set(element.id, elementClip);
       const outputStart = output.length;
+      const hitStart = hits.length;
       if (resolved.kind === "list") {
         const entries = listEntries(resolved, rootCtx);
         const cell = resolved.cell || [resolved.rect[2], resolved.rect[3]];
@@ -1714,7 +1926,7 @@
           const rowIndex = cell[1] !== 0 ? Math.trunc(entry.place[1] / cell[1]) : 0;
           if (!hasOwn(itemMap, "item.row")) itemMap["item.row"] = rowIndex;
           if (!hasOwn(itemMap, "item.column")) itemMap["item.column"] = column;
-          const itemCtx = makeContext(data, state, screen, itemMap);
+          const itemCtx = makeContext(data, state, screen, itemMap, metrics);
           let spanCols = 1;
           let spanRows = 1;
           if (resolved.span) {
@@ -1805,10 +2017,14 @@
       for (let index = outputStart; index < output.length; index++) {
         output[index].clip = mergeClip(output[index].clip, elementClip);
       }
+      if (inFront) {
+        if (output.length > outputStart) frontItems.push(...output.splice(outputStart));
+        if (hits.length > hitStart) frontHits.push(...hits.splice(hitStart));
+      }
     }
   }
 
-  function evaluateWithHits(data, state) {
+  function evaluateWithHits(data, state, metrics) {
     const screens = state.open.slice();
     const order = new Map();
     screens.forEach((key, index) => order.set(key, index));
@@ -1820,16 +2036,22 @@
     });
     const items = [];
     const hits = [];
-    for (const key of screens) evaluateScreenInner(data, state, key, items, hits);
+    const frontItems = [];
+    const frontHits = [];
+    for (const key of screens) {
+      evaluateScreenInner(data, state, key, metrics, items, hits, frontItems, frontHits);
+    }
+    items.push(...frontItems);
+    hits.push(...frontHits);
     return { items, hits };
   }
 
-  function evaluate(data, state) {
-    return evaluateWithHits(data, state).items;
+  function evaluate(data, state, metrics) {
+    return evaluateWithHits(data, state, metrics).items;
   }
 
-  function evaluatePreview(data, screenKey, preview) {
-    return evaluate(data, forPreview(data, screenKey, preview));
+  function evaluatePreview(data, screenKey, preview, metrics) {
+    return evaluate(data, forPreview(data, screenKey, preview), metrics);
   }
 
   function pointInPolygon(x, y, points) {
@@ -2044,16 +2266,10 @@
     const candidates = [];
     if (activeTooltip && data.screens[activeTooltip]) candidates.push(activeTooltip);
     candidates.push(...sortedOpenScreensState(state, data).reverse());
-    const noWheel = new Set([
-      "intro", "main-menu", "credits", "create-account", "login",
-      "account-name-grid", "password-grid", "password-reset", "signup-code",
-      "character-select", "create-character", "change-password",
-      "menu-loading", "menu-message-box", "menu-text-window", "trade",
-    ]);
     for (const key of candidates) {
-      if (noWheel.has(key) && activeTooltip !== key) continue;
       const screen = data.screens[key];
       if (!screen) continue;
+      if (!screen.wheel && activeTooltip !== key) continue;
       if (!conditionsHold(data, state, key, screen.when || [], null)) continue;
       let origin = [screen.rect[0], screen.rect[1]];
       for (const layout of screen.layouts || []) {
@@ -2083,6 +2299,74 @@
     return false;
   }
 
+  function elementSuffix(element) {
+    if (typeof element !== "string") return null;
+    const dash = element.lastIndexOf("-");
+    if (dash < 0) return null;
+    return parseInteger(element.slice(dash + 1));
+  }
+
+  function charAllowed(ch, filter) {
+    const alphanumeric = /^[A-Za-z0-9]$/.test(ch);
+    const passwordSymbol = "#$%&!_+-*^@".includes(ch);
+    switch (filter) {
+      case "letters":
+      case "name":
+        return /^[A-Za-z]$/.test(ch);
+      case "digits":
+        return /^[0-9]$/.test(ch);
+      case "letters-digits":
+        return alphanumeric;
+      case "password":
+        return alphanumeric || passwordSymbol;
+      case "email":
+        return alphanumeric || passwordSymbol || ch === ".";
+      case "amount":
+        return /^[0-9]$/.test(ch);
+      default:
+        return ch.charCodeAt(0) >= 32 && ch.charCodeAt(0) !== 0x7f;
+    }
+  }
+
+  function applyTextCase(text, letterCase) {
+    switch (letterCase || "as-typed") {
+      case "upper":
+        return text.toUpperCase();
+      case "lower":
+        return text.toLowerCase();
+      case "first-upper": {
+        const chars = Array.from(text);
+        if (!chars.length) return "";
+        const first = chars[0].toUpperCase();
+        return first + chars.slice(1).join("");
+      }
+      case "name": {
+        const chars = Array.from(text);
+        if (!chars.length) return "";
+        chars[0] = chars[0].toUpperCase();
+        let letterCount = 0;
+        let afterSpace = false;
+        for (let index = 0; index < chars.length; index++) {
+          const ch = chars[index];
+          if (ch >= "A" && ch <= "Z") {
+            if (letterCount > 1 || afterSpace) {
+              chars[index] = ch.toLowerCase();
+              afterSpace = false;
+            } else {
+              letterCount += 1;
+              afterSpace = true;
+            }
+          } else {
+            afterSpace = false;
+          }
+        }
+        return chars.join("");
+      }
+      default:
+        return text;
+    }
+  }
+
   function createGame(data) {
     const initial = {};
     for (const [key, screen] of Object.entries(data.screens || {})) {
@@ -2094,13 +2378,13 @@
     const game = {
       data,
       state: createState(data),
-      viewKey: data.screens && data.screens["main-menu"]
-        ? "main-menu"
-        : (Object.keys(data.screens || {}).sort()[0] || ""),
+      viewKey: initialScreen(data),
       statusText: "",
       lastActionKey: null,
       activeTooltip: null,
       pointer: null,
+      password: "",
+      measureText: null,
     };
 
     function resetWindows() {
@@ -2148,9 +2432,45 @@
           case "page":
             game.state.values[effect.screen + ".page"] = effect.page;
             break;
-          case "set":
-            game.state.values[effect.value] = copy(effect.literal);
+          case "set": {
+            let next;
+            if (effect.value_from !== undefined && effect.value_from !== null) {
+              const source = effect.value_from;
+              let looked;
+              if (source === "item.index") {
+                looked = area.list_entry !== null && area.list_entry !== undefined
+                  ? area.list_entry
+                  : undefined;
+              } else if (source === "element.index" || source === "element.suffix") {
+                const suffix = elementSuffix(area.element);
+                looked = suffix === null ? undefined : suffix;
+              } else {
+                const key = source.startsWith("value:") ? source.slice(6) : source;
+                looked = ctx.lookup(key);
+              }
+              if (looked !== undefined && looked !== null) {
+                const value = copy(looked);
+                if (typeof value === "number") {
+                  const base = effect.base
+                    ? (ctx.lookupNumber(effect.base) ?? 0)
+                    : 0;
+                  looked = value * (effect.multiply ?? 1) + (effect.add ?? 0) +
+                    base * (effect.base_multiply ?? 0);
+                } else {
+                  looked = value;
+                }
+                next = looked;
+              }
+            } else if (effect.literal !== undefined && effect.literal !== null) {
+              next = copy(effect.literal);
+            }
+            if (typeof next === "number" && effect.max_from) {
+              const max = ctx.lookupNumber(effect.max_from);
+              if (max !== null && next > max) next = undefined;
+            }
+            if (next !== undefined) game.state.values[effect.value] = next;
             break;
+          }
           case "toggle": {
             const current = ctx.lookup(effect.value);
             if (typeof current === "boolean") game.state.values[effect.value] = !current;
@@ -2187,6 +2507,92 @@
               selectEntryState(data, game.state, effect.list, area.list_entry);
             }
             break;
+          case "keypad": {
+            const maxLength = Math.max(0,
+              effect.max_length === undefined || effect.max_length === null
+                ? 16
+                : effect.max_length);
+            const passwordLength = () => Array.from(game.password).length;
+            if (effect.operation === "select") {
+              const col = effect.column
+                ? Math.max(0, Math.min(5, ctx.lookupNumber(effect.column) ?? 0))
+                : 0;
+              const row = effect.row
+                ? Math.max(0, Math.min(5, ctx.lookupNumber(effect.row) ?? 0))
+                : 0;
+              const keys = "abcdefghijklmnopqrstuvwxyz0123456789";
+              const ch = keys[row * 6 + col];
+              if (ch && passwordLength() < maxLength) game.password += ch;
+            } else if (effect.operation === "space") {
+              if (passwordLength() < maxLength) game.password += " ";
+            } else if (effect.operation === "delete") {
+              const chars = Array.from(game.password);
+              chars.pop();
+              game.password = chars.join("");
+            }
+            game.state.values[effect.value] = "*".repeat(passwordLength());
+            break;
+          }
+          case "type": {
+            let found = null;
+            for (const screenKey of sortedOpenScreensState(game.state, data).reverse()) {
+              const screen = data.screens[screenKey];
+              if (!screen) continue;
+              const element = (screen.elements || []).find((candidate) =>
+                candidate.id === effect.element && candidate.kind === "edit");
+              if (!element) continue;
+              const editCtx = makeContext(data, game.state, screen, null);
+              const resolved = resolveElement(element, editCtx);
+              if (resolved) {
+                found = { element: resolved, ctx: editCtx };
+                break;
+              }
+            }
+            if (found) {
+              const element = found.element;
+              if (element.editable !== false) {
+                const key = element.value || "";
+                const currentRaw = found.ctx.lookup(key);
+                const current = typeof currentRaw === "string" ? currentRaw :
+                  (typeof currentRaw === "number" ? String(currentRaw) :
+                    (typeof currentRaw === "boolean" ? String(currentRaw) : ""));
+                let next = current;
+                const filter = element.filter || "any";
+                const spaces = element.spaces || "any";
+                const maxLength = Math.max(0,
+                  element.max_length === undefined || element.max_length === null
+                    ? 64
+                    : element.max_length);
+                let maxAmount = null;
+                if (element.max !== undefined && element.max !== null) {
+                  maxAmount = numberRef(found.ctx, element.max);
+                }
+                for (const ch of Array.from(effect.text || "")) {
+                  if (ch === "\n" || ch === "\r") {
+                    if (element.multiline && Array.from(next).length < maxLength) next += "\n";
+                    continue;
+                  }
+                  if (Array.from(next).length >= maxLength) break;
+                  if (ch === " ") {
+                    if (spaces === "none") continue;
+                    if (spaces === "single" && (next === "" || next.endsWith(" "))) continue;
+                  } else if (!charAllowed(ch, filter)) {
+                    continue;
+                  }
+                  next += ch;
+                  if ((filter === "amount" || filter === "digits") && maxAmount !== null) {
+                    const number = parseInteger(next.trim());
+                    if (number !== null && number > maxAmount) next = String(maxAmount);
+                  }
+                }
+                if (next !== current) {
+                  next = applyTextCase(next, element.letter_case);
+                  game.state.values[key] = next;
+                }
+              }
+            }
+            break;
+          }
           default:
             break;
         }
@@ -2208,6 +2614,7 @@
       game.statusText = "";
       game.lastActionKey = null;
       game.pointer = null;
+      game.password = "";
       return game.state;
     };
     game.jumpToScreen = game.startGame;
@@ -2246,7 +2653,7 @@
         game.state.open.push(game.activeTooltip);
         pushed = game.activeTooltip;
       }
-      const result = evaluateWithHits(data, game.state);
+      const result = evaluateWithHits(data, game.state, game.measureText || null);
       if (pushed) {
         const index = game.state.open.lastIndexOf(pushed);
         if (index >= 0) game.state.open.splice(index, 1);
@@ -2328,6 +2735,13 @@
     const mainArea = canvas.parentElement;
     const imageCache = new Map();
     const game = createGame(data);
+    game.measureText = (text, face, size, bold) => {
+      ctx.save();
+      ctx.font = (bold ? "bold " : "") + size + "px \"" + face + "\", sans-serif";
+      const width = ctx.measureText(String(text)).width;
+      ctx.restore();
+      return width;
+    };
     let lastViewKey = game.viewKey;
     let pendingClick = null;
     let windowDrag = null;
@@ -2418,33 +2832,6 @@
     function drawSpriteOp(op) {
       const sprite = data.sprites[op.sprite_key];
       if (!sprite) {
-        if (op.file === 2 && op.graphic === 173) {
-          const image = imageFor("pictures/edit-173.png");
-          if (image) {
-            ctx.save();
-            ctx.globalAlpha = op.alpha / 255;
-            ctx.drawImage(image, op.src[0], op.src[1], op.src[2], op.src[3],
-              op.x, op.y, op.width, op.height);
-            ctx.restore();
-          } else {
-            ctx.save();
-            ctx.globalAlpha = op.alpha / 255;
-            ctx.strokeStyle = "#808080";
-            ctx.fillStyle = "#ffffff";
-            if (op.sprite_key === "edit.box" || op.sprite_key === "edit.end") {
-              ctx.fillRect(op.x, op.y, op.width, op.height);
-              ctx.strokeRect(op.x + 0.5, op.y + 0.5, op.width - 1, op.height - 1);
-            } else if (op.sprite_key === "edit.meter") {
-              ctx.fillStyle = "#c8c8c8";
-              ctx.fillRect(op.x, op.y, op.width, op.height);
-            } else {
-              ctx.fillStyle = "#3c8200";
-              ctx.fillRect(op.x, op.y, op.width, op.height);
-            }
-            ctx.restore();
-          }
-          return;
-        }
         ctx.save();
         ctx.strokeStyle = "#606060";
         ctx.strokeRect(op.x + 0.5, op.y + 0.5, op.width - 1, op.height - 1);
@@ -2483,43 +2870,24 @@
       ctx.restore();
     }
 
-    function pictureKindFor(item) {
-      const key = item.key || "";
-      if (key === "item.graphic") return "item-map";
-      if (key === "item.sub_graphic") return "item";
-      if (key === "inventory.drag_icon" || key.startsWith("paperdoll.")) return "item";
-      if (key === "item.icon") {
-        if (["slot-icon", "selected-icon", "skill-picture",
-             "left-spell-picture", "right-spell-picture"].includes(item.element)) {
-          return "spell";
-        }
-        return "item";
+    function graphicNumber(value) {
+      if (typeof value === "number") return Math.trunc(value);
+      if (typeof value === "string") {
+        const parsed = parseInteger(value);
+        return parsed === null ? null : parsed;
       }
-      if (key === "skills.drag_icon" || key === "skills.selected_icon" ||
-          key === "spells.drag_icon" || key === "spells.selected_icon") return "spell";
-      if (key === "notification.icon") return item.element === "spell-icon" ? "spell" : "item";
-      if (key === "memo.preview_graphic") {
-        const page = game.state.values && game.state.values["memo.page"];
-        return page === "npc" ? "npc" : "item";
-      }
-      if (key.startsWith("skills.") || key.startsWith("spells.")) return "spell";
-      return "item";
+      if (typeof value === "boolean") return value ? 1 : 0;
+      return null;
     }
 
-    function spellFrameFor(item) {
-      if (item.key === "spells.drag_icon" || item.key === "skills.drag_icon") return 1;
-      if (item.element === "spell-icon") {
-        return (game.state.values["notification.status"] || 0) === 0 ? 1 : 0;
+    function findPictureGraphic(rule, value) {
+      const number = graphicNumber(value);
+      if (number === null || number <= 0 || !rule || rule.graphic === 0) return null;
+      const resource = number * rule.multiply + rule.add;
+      for (const meta of Object.values(data.pictures || {})) {
+        if (meta && meta.file === rule.graphic && meta.resource === resource) return meta;
       }
-      if (item.element === "slot-icon" && item.list_entry !== null && item.list_entry !== undefined) {
-        const hovers = game.state.hovers || [];
-        const hovered = hovers.some((hover) =>
-          hover.endsWith("#" + item.list_entry) &&
-          (hover.startsWith("grid#") || hover.startsWith("spells-grid#") ||
-           hover.startsWith("skills-grid#") || hover.indexOf("#") === hover.length - String(item.list_entry).length - 1));
-        if (hovered) return 1;
-      }
-      return 0;
+      return null;
     }
 
     function figureKeyFor(item) {
@@ -2538,108 +2906,16 @@
       return null;
     }
 
-    function drawPictureImage(meta, frame, px, py, clipRect, alpha) {
-      if (!meta || !meta.image) return false;
-      const image = imageFor(meta.image);
-      if (!image) return false;
-      const rect = meta.rect || [0, 0, image.width, image.height];
-      const step = meta.frame_step || [0, 0];
-      const count = meta.frame_count || 1;
-      const chosen = frame >= 0 && frame < count ? frame : 0;
-      const sx = rect[0] + chosen * step[0];
-      const sy = rect[1] + chosen * step[1];
-      const sw = Math.max(1, rect[2] || image.width);
-      const sh = Math.max(1, rect[3] || image.height);
-      ctx.save();
-      if (clipRect) {
-        ctx.beginPath();
-        ctx.rect(clipRect[0], clipRect[1], clipRect[2], clipRect[3]);
-        ctx.clip();
-      }
-      ctx.globalAlpha = (alpha === undefined ? 255 : alpha) / 255;
-      ctx.drawImage(image, sx, sy, sw, sh, px, py, sw, sh);
-      ctx.restore();
-      return true;
-    }
-
-    function drawMemoPicture(item, meta) {
-      const page = game.state.values["memo.page"];
-      const baseX = item.rect[0];
-      const baseY = item.rect[1];
-      const image = imageFor(meta.image);
-      if (!image) return false;
-      const rect = meta.rect || [0, 0, image.width, image.height];
-      const w = rect[2] || image.width;
-      const h = rect[3] || image.height;
-      const scroll = Math.max(0, Math.min(5, game.state.values["memo.scroll"] || 0));
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(baseX, baseY, item.rect[2], item.rect[3]);
-      ctx.clip();
-      ctx.globalAlpha = (item.alpha === undefined ? 255 : item.alpha) / 255;
-      if (page === "npc") {
-        let x = Math.trunc(108 - w / 2);
-        let y = Math.trunc(55 - h / 2);
-        if (y < 0) y = 0;
-        let sx = 0;
-        let sy = 0;
-        let sw = w;
-        let sh = h;
-        if (h > 88) {
-          const excess = h - 88;
-          sy = 0;
-          sh = 88;
-          if (excess > 50) sy += 20;
-          if (excess > 100) sy += 20;
-          if (excess > 150) sy += 20;
-        }
-        if (w > 200) {
-          const trim = Math.trunc((w - 200) / 2);
-          sx += trim;
-          sw = 200;
-          x = 0;
-        }
-        ctx.drawImage(image, rect[0] + sx, rect[1] + sy, sw, sh,
-          baseX + x, baseY + y - 16 * scroll, sw, sh);
-      } else {
-        const x = Math.trunc(108 - w / 2);
-        const y = Math.trunc(50 - h / 2);
-        ctx.drawImage(image, rect[0], rect[1], w, h,
-          baseX + x, baseY + y - 16 * scroll, w, h);
-      }
-      ctx.restore();
-      return true;
-    }
-
-    function drawGraphic(item) {
-      const picture = item.value;
-      if (typeof picture === "number" && picture <= 0) return;
-      if (typeof picture === "number") {
-        const kind = pictureKindFor(item);
-        const meta = data.pictures ? data.pictures[kind + "-" + picture] : null;
-        if (meta && meta.image) {
-          if (item.key === "memo.preview_graphic") {
-            if (drawMemoPicture(item, meta)) return;
-          } else {
-            const rect = meta.rect || [0, 0, 0, 0];
-            let px = item.rect[0];
-            let py = item.rect[1];
-            if (item.align === "center") {
-              px += Math.trunc((item.rect[2] - rect[2]) / 2);
-              py += Math.trunc((item.rect[3] - rect[3]) / 2);
-            }
-            const frame = kind === "spell" ? spellFrameFor(item) : 0;
-            if (drawPictureImage(meta, frame, px, py, null, item.alpha)) return;
-          }
-        }
-      }
+    function drawGraphicPlaceholder(item) {
       ctx.save();
       ctx.globalAlpha = (item.alpha === undefined ? 255 : item.alpha) / 255;
       ctx.strokeStyle = "#a0a0a0";
       ctx.strokeRect(item.rect[0] + 0.5, item.rect[1] + 0.5,
         item.rect[2] - 1, item.rect[3] - 1);
       ctx.fillStyle = "#dcdcdc";
-      ctx.font = "11px \"MS Sans Serif\", sans-serif";
+      const fallback = defaultStyle({ data });
+      ctx.font = ((fallback.bold ? "bold " : "") + fallback.size) +
+        "px \"" + fallback.face + "\", sans-serif";
       ctx.textBaseline = "top";
       const label = typeof item.value === "string" || typeof item.value === "number"
         ? String(item.value) : item.key;
@@ -2647,21 +2923,125 @@
       ctx.restore();
     }
 
+    function drawGraphic(item) {
+      const rule = item.picture || defaultPictureKind();
+      const meta = findPictureGraphic(rule, item.value);
+      if (!meta || !meta.image) {
+        drawGraphicPlaceholder(item);
+        return;
+      }
+      const image = imageFor(meta.image);
+      if (!image) return;
+      const base = Array.isArray(rule.crop) && rule.crop.length === 4
+        ? rule.crop
+        : [0, 0, image.width, image.height];
+      const step = rule.frame_width !== null && rule.frame_width !== undefined
+        ? rule.frame_width
+        : base[2];
+      const frame = item.frame || 0;
+      const src = [base[0] + frame * step, base[1], base[2], base[3]];
+      let drawSrc = src.slice();
+      let drawW = src[2];
+      let drawH = src[3];
+      let dstX;
+      let dstY;
+      if (rule.anchor) {
+        const [anchorX, anchorY] = rule.anchor;
+        if (rule.fit) {
+          const maxW = rule.fit[0];
+          const maxH = rule.fit[1];
+          const frameW = src[2];
+          const frameH = src[3];
+          dstX = item.rect[0] + anchorX - Math.trunc(frameW / 2);
+          dstY = item.rect[1] + Math.max(anchorY - Math.trunc(frameH / 2), 0);
+          if (frameH > maxH) {
+            const excess = frameH - maxH;
+            const steps = rule.trim_every > 0
+              ? Math.min(Math.trunc((excess - 1) / rule.trim_every), rule.trim_steps)
+              : 0;
+            drawSrc[1] += steps * rule.trim_step;
+            drawH = maxH;
+          }
+          if (frameW > maxW) {
+            const trim = Math.trunc((frameW - maxW) / 2);
+            drawSrc[0] += trim;
+            drawW = maxW;
+            dstX = item.rect[0];
+          }
+        } else {
+          dstX = item.rect[0] + anchorX - Math.trunc(src[2] / 2);
+          dstY = item.rect[1] + anchorY - Math.trunc(src[3] / 2);
+        }
+        if (rule.view) {
+          const clipLeft = item.rect[0];
+          const clipTop = item.rect[1];
+          const clipRight = clipLeft + rule.view[0];
+          const clipBottom = clipTop + rule.view[1];
+          const cutLeft = Math.max(0, clipLeft - dstX);
+          const cutTop = Math.max(0, clipTop - dstY);
+          const overRight = Math.max(0, dstX + drawW - clipRight);
+          const overBottom = Math.max(0, dstY + drawH - clipBottom);
+          if (cutLeft > 0) {
+            drawSrc[0] += cutLeft;
+            drawW -= cutLeft;
+            dstX = clipLeft;
+          }
+          if (cutTop > 0) {
+            drawSrc[1] += cutTop;
+            drawH -= cutTop;
+            dstY = clipTop;
+          }
+          drawW -= overRight;
+          drawH -= overBottom;
+        }
+      } else if (item.align === "center") {
+        dstX = item.rect[0] + Math.trunc(item.rect[2] / 2) - Math.trunc(src[2] / 2);
+        dstY = item.rect[1] + Math.trunc(item.rect[3] / 2) - Math.trunc(src[3] / 2);
+      } else {
+        dstX = item.rect[0];
+        dstY = item.rect[1];
+      }
+      if (drawW <= 0 || drawH <= 0) return;
+      ctx.save();
+      ctx.globalAlpha = (item.alpha === undefined ? 255 : item.alpha) / 255;
+      ctx.drawImage(image, drawSrc[0], drawSrc[1], drawW, drawH,
+        dstX, dstY, drawW, drawH);
+      ctx.restore();
+    }
+
     function drawFigure(item) {
       const valueKey = figureKeyFor(item);
-      const meta = valueKey && data.pictures ? data.pictures["figure-" + valueKey] : null;
+      let meta = null;
+      for (const candidate of Object.values(data.pictures || {})) {
+        if (candidate && candidate.kind === "figure" && candidate.value === valueKey) {
+          meta = candidate;
+          break;
+        }
+      }
+      if (!meta && valueKey && data.pictures) meta = data.pictures["figure-" + valueKey];
       if (meta && meta.image) {
-        const rect = meta.rect || [0, 0, 68, 84];
-        const px = item.rect[0] + Math.trunc((item.rect[2] - rect[2]) / 2);
-        const py = item.rect[1] + Math.trunc((item.rect[3] - rect[3]) / 2);
-        if (drawPictureImage(meta, 0, px, py, null, 255)) return;
+        const image = imageFor(meta.image);
+        if (image) {
+          const rect = meta.rect || [0, 0, image.width, image.height];
+          const width = rect[2] || image.width;
+          const height = rect[3] || image.height;
+          const px = item.rect[0] + Math.trunc((item.rect[2] - width) / 2);
+          const py = item.rect[1] + Math.trunc((item.rect[3] - height) / 2);
+          ctx.save();
+          ctx.globalAlpha = 1;
+          ctx.drawImage(image, rect[0], rect[1], width, height, px, py, width, height);
+          ctx.restore();
+          return;
+        }
       }
       ctx.save();
       ctx.strokeStyle = "#c8c878";
       ctx.strokeRect(item.rect[0] + 0.5, item.rect[1] + 0.5,
         item.rect[2] - 1, item.rect[3] - 1);
       ctx.fillStyle = "#dcdcdc";
-      ctx.font = "11px \"MS Sans Serif\", sans-serif";
+      const fallback = defaultStyle({ data });
+      ctx.font = ((fallback.bold ? "bold " : "") + fallback.size) +
+        "px \"" + fallback.face + "\", sans-serif";
       ctx.textBaseline = "top";
       ctx.fillText("figure", item.rect[0] + 2, item.rect[1] + 2);
       ctx.restore();
@@ -2687,7 +3067,7 @@
           } else if (item.kind === "text") {
             ctx.save();
             ctx.globalAlpha = (item.alpha === undefined ? 255 : item.alpha) / 255;
-            ctx.font = item.size + "px \"" + item.face + "\", sans-serif";
+            ctx.font = (item.bold ? "bold " : "") + item.size + "px \"" + item.face + "\", sans-serif";
             ctx.fillStyle = item.color;
             ctx.textBaseline = "top";
             ctx.textAlign = item.align === "center" ? "center" :
@@ -2705,20 +3085,22 @@
           } else if (item.kind === "figure") {
             drawFigure(item);
           } else if (item.kind === "special") {
-            if (item.name === "map-view") {
+            const fill = item.settings && typeof item.settings.fill === "string"
+              ? item.settings.fill : null;
+            if (fill) {
               ctx.save();
-              const fill = item.settings && typeof item.settings.fill === "string"
-                ? item.settings.fill : "#080808";
               ctx.fillStyle = resolveColor(data, fill);
               ctx.fillRect(item.rect[0], item.rect[1], item.rect[2], item.rect[3]);
               ctx.restore();
-            } else if (item.name !== "damage-number") {
+            } else {
               ctx.save();
               ctx.strokeStyle = "#b4b4f0";
               ctx.strokeRect(item.rect[0] + 0.5, item.rect[1] + 0.5,
                 item.rect[2] - 1, item.rect[3] - 1);
               ctx.fillStyle = "#e6e6fa";
-              ctx.font = "11px \"MS Sans Serif\", sans-serif";
+              const fallback = defaultStyle({ data });
+              ctx.font = ((fallback.bold ? "bold " : "") + fallback.size) +
+                "px \"" + fallback.face + "\", sans-serif";
               ctx.textBaseline = "top";
               ctx.fillText(item.name, item.rect[0] + 2, item.rect[1] + 2);
               ctx.restore();
@@ -2728,11 +3110,12 @@
       }
       // Status line message at the client's place, using the bottom-bar style.
       if (game.statusText) {
-        const style = data.theme.styles["bottom-bar"];
+        const style = data.theme.styles["bottom-bar"] || data.theme.default_style;
         ctx.save();
-        ctx.font = (style ? style.size : 8) + "px \"" +
-          (style ? style.face : "MS Sans Serif") + "\", sans-serif";
-        ctx.fillStyle = style ? resolveColor(data, style.color) : "#c8c8c8";
+        ctx.font = ((style && style.bold) ? "bold " : "") +
+          (style ? style.size : 0) + "px \"" +
+          (style ? style.face : "") + "\", sans-serif";
+        ctx.fillStyle = style ? resolveColor(data, style.color) : "#000000";
         ctx.textBaseline = "top";
         ctx.fillText(game.statusText, 99, 455);
         ctx.restore();
@@ -2896,7 +3279,7 @@
         return fallback;
       };
       const min = resolve(element.min, 0);
-      const max = resolve(element.max, 100);
+      const max = resolve(element.max, DEFAULT_BAR_MAX);
       const value = max > min && travel > 0
         ? min + Math.trunc((offset * (max - min)) / travel)
         : min;
@@ -2961,14 +3344,11 @@
 
     function rebuildScreenList() {
       screenList.innerHTML = "";
-      const groupOrder = ["Menu Screens", "Main Screen", "Panels", "Windows", "Boxes", "Tips", "More"];
-      const moreScreens = new Set(["drag", "actor-overlays", "fps"]);
-      function groupFor(key, screen) {
-        if (moreScreens.has(key)) return "More";
-        if (key === "main") return "Main Screen";
+      const groupOrder = ["Screens", "Panels", "Windows", "Boxes", "Tips"];
+      function groupFor(screen) {
         switch (screen.kind) {
-          case "screen": return "Menu Screens";
-          case "panel": return "Panels";
+          case "screen": return "Screens";
+          case "panel":
           case "overlay": return "Panels";
           case "window": return "Windows";
           case "box": return "Boxes";
@@ -2980,7 +3360,7 @@
       const keys = Object.keys(data.screens).sort((left, right) =>
         screenLabel(left).localeCompare(screenLabel(right)));
       for (const key of keys) {
-        const title = groupFor(key, data.screens[key]);
+        const title = groupFor(data.screens[key]);
         if (!groups.has(title)) groups.set(title, []);
         groups.get(title).push(key);
       }
@@ -3080,8 +3460,8 @@
     updateScale();
     preloadImages(() => {
       rebuildScreenList();
-      const startKey = requestedScreen() ||
-        (data.screens["main-menu"] ? "main-menu" : Object.keys(data.screens).sort()[0]);
+      const startKey = requestedScreen() || initialScreen(data);
+      if (resetButton) resetButton.textContent = screenLabel(startKey);
       startGame(startKey);
 
       screenList.addEventListener("click", (event) => {
@@ -3109,7 +3489,7 @@
         draw();
       });
       if (resetButton) {
-        resetButton.addEventListener("click", () => startGame("main-menu"));
+        resetButton.addEventListener("click", () => startGame(initialScreen(data)));
       }
       canvas.addEventListener("mousemove", (event) => {
         const { x, y } = hitPoint(event);
@@ -3178,7 +3558,7 @@
                 return fallback;
               };
               const min = resolve(element.min, 0);
-              const max = resolve(element.max, 100);
+              const max = resolve(element.max, DEFAULT_BAR_MAX);
               const value = element.value ? (lookupNumber(element.value) ?? min) : min;
               const travel = element.travel !== undefined && element.travel !== null ? element.travel : 0;
               return max > min ? Math.trunc(((value - min) / (max - min)) * travel) : 0;
