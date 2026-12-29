@@ -1,735 +1,735 @@
 [[action]]
 key = "amount.cancel"
-name = "Cancel the amount box"
+name = "Cancel The Amount Box"
 description = "Closes the amount box without sending anything."
 
 [[action]]
 key = "amount.confirm-amount"
-name = "Confirm the amount"
-description = "Unused amount kind; completes the same leave as other kinds."
+name = "Confirm The Amount"
+description = "Closes the amount box without sending anything."
 
 [[action]]
 key = "amount.confirm-bank-deposit"
-name = "Deposit to the bank"
-description = "Sends a bank deposit of the typed amount."
+name = "Deposit To The Bank"
+description = "Deposits the typed amount into the bank."
 
 [[action]]
 key = "amount.confirm-bank-withdraw"
-name = "Withdraw from the bank"
-description = "Sends a bank withdrawal of the typed amount."
+name = "Withdraw From The Bank"
+description = "Withdraws the typed amount from the bank."
 
 [[action]]
 key = "amount.confirm-chest-add"
-name = "Add to the chest"
-description = "Sends the typed amount of the item to the remembered chest tile."
+name = "Add To The Chest"
+description = "Adds the typed amount to the chest."
 
 [[action]]
 key = "amount.confirm-drop-item"
-name = "Drop the amount"
-description = "Sends a drop item request to the remembered map tile with the typed amount."
+name = "Drop The Amount"
+description = "Drops the typed amount of the item on the map."
 
 [[action]]
 key = "amount.confirm-guild-deposit"
-name = "Deposit to the guild account"
-description = "Sends the typed amount to the guild account when it is at least 1000 gold."
+name = "Deposit To The Guild Account"
+description = "Deposits the typed amount into the guild bank."
 
 [[action]]
 key = "amount.confirm-junk-item"
-name = "Destroy the amount"
-description = "Sends a junk item request with the typed amount."
+name = "Destroy The Amount"
+description = "Junks the typed amount of the item."
 
 [[action]]
 key = "amount.confirm-locker-add"
-name = "Store in the locker"
-description = "Sends the typed amount to the locker when the total for that item stays at or below 200."
+name = "Store In The Locker"
+description = "Stores the typed amount in the locker."
 
 [[action]]
 key = "amount.confirm-shop-buy"
-name = "Buy the amount"
-description = "Shows the buy confirmation box for the typed amount and unit price."
+name = "Buy The Amount"
+description = "Buys the typed amount from the shop."
 
 [[action]]
 key = "amount.confirm-shop-sell"
-name = "Sell the amount"
-description = "Shows the sell confirmation box for the typed amount and unit price."
+name = "Sell The Amount"
+description = "Sells the typed amount to the shop."
 
 [[action]]
 key = "amount.confirm-trade-add"
-name = "Add to the trade"
-description = "Sends the typed amount of the item to the trade, unless the trade is locked."
+name = "Add To The Trade"
+description = "Adds the typed amount to the trade offer."
 
 [[action]]
 key = "bank.close"
-name = "Close bank"
+name = "Close Bank"
 description = "Closes the bank window."
 
 [[action]]
 key = "bank.deposit"
-name = "Deposit gold"
-description = "Deposits one gold at once or opens the amount box when more is carried; no gold shows a message box."
+name = "Deposit Gold"
+description = "Deposits gold into the bank."
 messages = ["bank.cannot-deposit"]
 
 [[action]]
 key = "bank.upgrade"
-name = "Buy locker upgrade"
-description = "Checks the locker upgrade level and gold, then asks to confirm the next upgrade costing 1000 times the level plus 1000."
+name = "Buy Locker Upgrade"
+description = "Buys the next locker upgrade."
 
 [[action]]
 key = "bank.withdraw"
-name = "Withdraw gold"
-description = "Withdraws one gold at once or opens the amount box when more is banked; an empty bank shows a message box."
+name = "Withdraw Gold"
+description = "Withdraws gold from the bank."
 messages = ["bank.cannot-withdraw"]
 
 [[action]]
 key = "barber.accept"
-name = "Buy the hairstyle"
-description = "Checks the gold and asks to confirm buying the previewed hair style and color."
+name = "Buy The Hairstyle"
+description = "Buy the hairstyle."
 
 [[action]]
 key = "barber.close"
-name = "Close barber"
-description = "Closes the barber window and removes the preview figure."
+name = "Close Barber"
+description = "Closes the barber window."
 
 [[action]]
 key = "barber.next-page"
-name = "Next style page"
-description = "Shows the next page of up to sixteen hair styles."
+name = "Next Style Page"
+description = "Shows the next page of hair styles."
 
 [[action]]
 key = "barber.pick-color"
-name = "Pick a hair color"
-description = "Picks one of ten hair colors for the preview and redraws the style strip."
+name = "Pick A Hair Color"
+description = "Chooses a hair color for the preview."
 
 [[action]]
 key = "barber.pick-style"
-name = "Pick a hair style"
-description = "Previews the hair style in that cell, when the style number is within the style count."
+name = "Pick A Hair Style"
+description = "Chooses a hair style for the preview."
 
 [[action]]
 key = "barber.previous-page"
-name = "Previous style page"
-description = "Shows the previous page of up to sixteen hair styles."
+name = "Previous Style Page"
+description = "Shows the previous page of hair styles."
 
 [[action]]
 key = "barber.reset-style"
-name = "Reset hair style"
-description = "Sets the previewed hair style back to zero and turns the preview."
+name = "Reset Hair Style"
+description = "Resets the preview hair style and turns the preview."
 
 [[action]]
 key = "barber.turn-preview"
-name = "Turn the preview"
-description = "Turns the previewed character to the next facing direction."
+name = "Turn The Preview"
+description = "Turns the barber preview to the next facing."
 
 [[action]]
 key = "chest.add-item"
-name = "Add an item to the chest"
-description = "Drops an inventory item into the chest: one at once or an amount box when more than one is carried; bound items are refused."
+name = "Add An Item To The Chest"
+description = "Adds an inventory item to the chest."
 
 [[action]]
 key = "chest.close"
-name = "Close chest"
+name = "Close Chest"
 description = "Closes the chest window."
 
 [[action]]
 key = "chest.take-item"
-name = "Take a chest item"
-description = "Right click asks the server to take the item when there is room and weight for it, otherwise warns."
+name = "Take A Chest Item"
+description = "Takes an item from the chest."
 messages = ["container.too-heavy", "container.cannot-pick"]
 
 [[action]]
 key = "crafter.close"
-name = "Close crafting"
-description = "Closes the crafting window and its tooltip."
+name = "Close Crafting"
+description = "Closes the crafting window."
 
 [[action]]
 key = "crafter.craft"
-name = "Craft item"
-description = "Asks to confirm crafting when the result fits the inventory, otherwise shows a warning."
+name = "Craft Item"
+description = "Asks to confirm crafting the item."
 messages = ["inventory.no-space"]
 
 [[action]]
 key = "crafter.pick-result"
-name = "Pick the result slot"
-description = "Same as the craft button: asks to confirm the crafting."
+name = "Pick The Result Slot"
+description = "Asks to confirm crafting the item."
 messages = ["inventory.no-space"]
 
 [[action]]
 key = "form.scroll-down"
-name = "Scroll the form down"
-description = "Saves the typed rows, shows the next row and moves the thumb."
+name = "Scroll The Form Down"
+description = "Shows the next row of the input form."
 
 [[action]]
 key = "form.scroll-up"
-name = "Scroll the form up"
-description = "Saves the typed rows, shows the previous row and moves the thumb."
+name = "Scroll The Form Up"
+description = "Shows the previous row of the input form."
 
 [[action]]
 key = "hotkeys.clear-slot"
-name = "Clear a hotkey slot"
-description = "Right click on a filled slot empties it and saves the hotkey bar."
+name = "Clear A Hotkey Slot"
+description = "Clears a hotkey slot with right click."
 
 [[action]]
 key = "hotkeys.close"
-name = "Close hotkeys"
-description = "Closes the hotkey bar."
+name = "Close Hotkeys"
+description = "Closes the hotkeys window."
 
 [[action]]
 key = "hotkeys.drop-item"
-name = "Put an item on a hotkey"
-description = "Drops an inventory item on a hotkey slot when the item type can be used from the hotkey bar."
+name = "Put An Item On A Hotkey"
+description = "Places an inventory item in a hotkey slot."
 
 [[action]]
 key = "hotkeys.drop-spell"
-name = "Put a spell on a hotkey"
-description = "Drops a spell on a hotkey slot and shows its tooltip."
+name = "Put A Spell On A Hotkey"
+description = "Places a spell in a hotkey slot."
 
 [[action]]
 key = "hotkeys.slot-click"
-name = "Click a hotkey slot"
-description = "A filled slot plays a pick-up sound and shows the right-click hint; an empty slot starts moving the bar."
+name = "Click A Hotkey Slot"
+description = "Uses or picks up the clicked hotkey slot."
 messages = ["hotkeys.drag-hint"]
 
 [[action]]
 key = "hotkeys.use-item"
-name = "Use a hotkey item"
-description = "Uses the item in the slot, or says it is not held."
+name = "Use A Hotkey Item"
+description = "Uses the item in the hotkey slot."
 messages = ["hotkeys.item-missing", "spells.hotkey-empty", "inventory.no-need-hotkey", "inventory.transformation-aborted", "inventory.already-learned", "inventory.teleport-refused-hotkey", "inventory.class-required", "inventory.level-required", "inventory.stats-required", "inventory.cannot-remove", "inventory.hotswap-unsupported-weapon", "inventory.hotswap-unsupported-shield", "equipment.armor-wrong-gender", "equipment.slot-occupied", "spells.not-held", "spells.no-mana", "spells.selected-spell", "spells.selected-skill", "spells.group-required"]
 
 [[action]]
 key = "hotkeys.use-spell"
-name = "Use a hotkey spell"
-description = "Casts the spell in the slot, or says it was not learned."
+name = "Use A Hotkey Spell"
+description = "Casts the spell in the hotkey slot."
 messages = ["hotkeys.spell-missing", "spells.not-held", "spells.no-mana", "spells.selected-spell", "spells.selected-skill", "spells.group-required"]
 
 [[action]]
 key = "input-box.cancel"
-name = "Cancel the input box"
+name = "Cancel The Input Box"
 description = "Closes the input box without sending anything."
 
 [[action]]
 key = "input-box.confirm-add-friend"
-name = "Add a friend"
-description = "Adds the typed name to the friend list when it has at least four characters."
+name = "Add A Friend"
+description = "Adds the typed name to the friends list."
 messages = ["social.friend-added"]
 
 [[action]]
 key = "input-box.confirm-add-ignore"
-name = "Add an ignored player"
-description = "Adds the typed name to the ignore list when it has at least four characters."
+name = "Add An Ignored Player"
+description = "Adds the typed name to the ignore list."
 messages = ["social.ignore-added"]
 
 [[action]]
 key = "input-box.confirm-choose-title"
-name = "Choose a title"
-description = "Sends the typed title for the pending title certificate item."
+name = "Choose A Title"
+description = "Applies the chosen title to the character."
 
 [[action]]
 key = "input-box.confirm-find-skill"
-name = "Forget a skill"
-description = "Finds the typed name in the skill list; unknown or unlearned names show a message box, otherwise the forget request is sent."
+name = "Forget Skill Prompt"
+description = "Asks the skill master to forget the typed skill."
 
 [[action]]
 key = "input-box.confirm-guild-description"
-name = "Set the guild description"
-description = "Sends the typed description to the guild master."
+name = "Set The Guild Description"
+description = "Changes the guild description to the typed text."
 
 [[action]]
 key = "input-box.confirm-guild-info"
-name = "Look up a guild"
-description = "Requests the guild's information when the tag has at least two characters."
+name = "Look Up Guild Prompt"
+description = "Looks up the guild with the typed tag."
 
 [[action]]
 key = "input-box.confirm-guild-member-list"
-name = "Look up guild members"
-description = "Requests the guild's member list when the tag has at least two characters."
+name = "Look Up Guild Members"
+description = "Looks up the members of the typed guild."
 
 [[action]]
 key = "input-box.confirm-help-question"
-name = "Send a help question"
-description = "Sends the typed question and shows the thank-you message box."
+name = "Send A Help Question"
+description = "Sends the typed help question."
 
 [[action]]
 key = "input-box.confirm-inn-answer"
-name = "Send a citizenship answer"
-description = "Stores the non-empty answer and asks the next of three questions, or sends all three answers."
+name = "Send A Citizenship Answer"
+description = "Sends the typed citizenship answer."
 
 [[action]]
 key = "input-box.confirm-law-option-1"
-name = "Request marriage approval"
-description = "Sends the typed person's name when longer than three characters."
+name = "Request Marriage Approval"
+description = "Sends the typed partner name for marriage approval."
 
 [[action]]
 key = "input-box.confirm-law-option-2"
-name = "Request divorce"
-description = "Sends the typed partner's name when longer than three characters."
+name = "Request Divorce"
+description = "Sends the typed partner name for divorce."
 
 [[action]]
 key = "input-box.confirm-remove-guild-member"
-name = "Remove a guild member"
-description = "Asks the server to remove the typed member name when it has at least four characters."
+name = "Remove Guild Member Prompt"
+description = "Removes the typed member from the guild."
 
 [[action]]
 key = "input-box.confirm-wedding-partner"
-name = "Request marriage"
-description = "Asks the server for marriage to the typed partner name when it is longer than three characters."
+name = "Request Marriage"
+description = "Proposes marriage to the typed partner."
 
 [[action]]
 key = "input-form.cancel"
-name = "Cancel the form"
-description = "Closes the form and removes its five row boxes."
+name = "Cancel The Form"
+description = "Closes the input form without sending anything."
 
 [[action]]
 key = "input-form.confirm-guild-create"
-name = "Register a guild"
-description = "Validates tag, name, matching first letter and 50000 gold, then sends the guild create request."
+name = "Register A Guild"
+description = "Creates a guild from the entered details."
 
 [[action]]
 key = "input-form.confirm-guild-join"
-name = "Join a guild"
-description = "Validates the tag and recruiter, then sends the guild join request and closes the form."
+name = "Join A Guild"
+description = "Joins the guild with the entered tag and recruiter."
 
 [[action]]
 key = "input-form.confirm-guild-member-rank"
-name = "Set a member's rank"
-description = "Validates name and rank (0 becomes 9), then sends the member rank and closes the form."
+name = "Set A Member'S Rank"
+description = "Sets the typed member's rank."
 
 [[action]]
 key = "input-form.confirm-guild-rank-names"
-name = "Set guild rank names"
-description = "Saves the rows and sends all nine rank names."
+name = "Set Guild Rank Names"
+description = "Sets the names of the guild ranks."
 
 [[action]]
 key = "input-form.confirm-report-player"
-name = "Report a player"
-description = "Sends the report, closes the form and shows the thank-you message box."
+name = "Report A Player"
+description = "Reports the named player for the stated reason."
 
 [[action]]
 key = "jukebox.close"
-name = "Close jukebox"
+name = "Close Jukebox"
 description = "Closes the jukebox window."
 
 [[action]]
 key = "jukebox.next-song"
-name = "Choose the next song"
-description = "Steps the selected song to the next of twenty and wraps back to the first."
+name = "Choose The Next Song"
+description = "Selects the next song in the jukebox."
 
 [[action]]
 key = "jukebox.request-song"
-name = "Request the selected song"
-description = "Checks gold and whether a song is playing, then asks to confirm the request for 25 gold."
+name = "Request The Selected Song"
+description = "Requests the selected song from the jukebox."
 
 [[action]]
 key = "large-message-box.accept-guild-invite"
-name = "Accept the guild invitation"
-description = "Sends the guild invitation acceptance with a fixed session value of 20202 and the inviter's player id."
+name = "Accept The Guild Invitation"
+description = "Accepts the guild invitation."
 
 [[action]]
 key = "large-message-box.accept-guild-join-request"
-name = "Accept the guild join request"
-description = "Sends the guild join request acceptance for the requester's player id."
+name = "Accept The Guild Join Request"
+description = "Accepts the guild join request."
 
 [[action]]
 key = "large-message-box.cancel"
-name = "Close the large message box"
-description = "Closes the large message box without acting."
+name = "Close The Large Message Box"
+description = "Closes the large message box."
 
 [[action]]
 key = "large-message-box.craft-item"
-name = "Acknowledge crafting"
-description = "The original leaves this branch empty: clicking OK does not close the box."
+name = "Acknowledge Crafting"
+description = "Acknowledges the crafting message."
 
 [[action]]
 key = "large-message-box.wedding-request"
-name = "Accept the wedding"
-description = "Closes the box and opens the input box that asks for the partner's name."
+name = "Accept The Wedding"
+description = "Accepts the wedding and opens the partner name prompt."
 
 [[action]]
 key = "learn.back"
 name = "Back"
-description = "Returns from the skill list or reset page to the menu, or from a skill's details to the skill list."
+description = "Returns to the previous skill master page."
 
 [[action]]
 key = "learn.close"
-name = "Close skill master"
-description = "Closes the skill master window and hides its tooltip."
+name = "Close Skill Master"
+description = "Closes the skill master window."
 
 [[action]]
 key = "learn.confirm-reset"
-name = "Ask to reset the character"
-description = "Shows the confirmation box for forgetting all skills and spells."
+name = "Ask To Reset The Character"
+description = "Asks to reset all skills and spells."
 
 [[action]]
 key = "learn.forget"
-name = "Forget a skill"
-description = "Opens the input box that asks for the name of a skill to forget."
+name = "Forget Skill Menu"
+description = "Opens the prompt to forget a skill."
 
 [[action]]
 key = "learn.pick-skill"
-name = "Pick a skill row"
-description = "The requirements link shows the skill's details; the rest of the row asks to learn it after checking class, gold, level, stats and prerequisite skills."
+name = "Pick A Skill Row"
+description = "Shows the skill details or asks to learn it."
 
 [[action]]
 key = "learn.reset-page"
-name = "Forget everything page"
-description = "Shows the reset text page whose link asks to reset the character's skills and spells."
+name = "Forget Everything Page"
+description = "Shows the skill reset page."
 
 [[action]]
 key = "learn.scroll-down"
-name = "Scroll the skill master down"
-description = "Moves the visible skill rows or text lines down by one."
+name = "Scroll The Skill Master Down"
+description = "Scrolls the skill master down one row."
 
 [[action]]
 key = "learn.scroll-up"
-name = "Scroll the skill master up"
-description = "Moves the visible skill rows or text lines up by one."
+name = "Scroll The Skill Master Up"
+description = "Scrolls the skill master up one row."
 
 [[action]]
 key = "learn.show-list"
-name = "Show skills to learn"
-description = "Copies the offered skills into the shown list and opens the skill list; an empty offer shows a message box."
+name = "Show Skills To Learn"
+description = "Shows the skills offered by the master."
 
 [[action]]
 key = "learn.show-skill-info"
-name = "Show skill requirements"
-description = "Builds and shows the details page for the underlined requirements link of that skill."
+name = "Show Skill Requirements"
+description = "Shows the requirements for a skill."
 
 [[action]]
 key = "locker.add-item"
-name = "Add an item to the locker"
-description = "Drops an inventory item into the locker: one at once or an amount box; gold and a full locker are refused."
+name = "Add An Item To The Locker"
+description = "Adds an inventory item to the locker."
 
 [[action]]
 key = "locker.close"
-name = "Close locker"
-description = "Closes the locker window and hides its tooltip."
+name = "Close Locker"
+description = "Closes the locker window."
 
 [[action]]
 key = "locker.scroll-down"
-name = "Scroll the locker down"
-description = "Shows the next row of four items."
+name = "Scroll The Locker Down"
+description = "Scrolls the locker down one row."
 
 [[action]]
 key = "locker.scroll-up"
-name = "Scroll the locker up"
-description = "Shows the previous row of four items."
+name = "Scroll The Locker Up"
+description = "Scrolls the locker up one row."
 
 [[action]]
 key = "locker.take-item"
-name = "Take a locker item"
-description = "Right click asks the server to take the item when there is room and weight for it, otherwise warns."
+name = "Take A Locker Item"
+description = "Takes an item from the locker."
 messages = ["container.too-heavy", "container.cannot-pick"]
 
 [[action]]
 key = "message.accept-party-invite"
-name = "Accept the party invitation"
-description = "Accepts the waiting player's invitation to their party."
+name = "Accept The Party Invitation"
+description = "Accepts the party invitation."
 
 [[action]]
 key = "message.accept-party-join"
-name = "Accept the party join request"
-description = "Accepts the waiting player's request to join your party."
+name = "Accept The Party Join Request"
+description = "Accepts the party join request."
 
 [[action]]
 key = "message.accept-trade"
-name = "Accept the trade invitation"
-description = "Accepts the waiting player's trade request when weight is below the maximum."
+name = "Accept The Trade Invitation"
+description = "Accepts the trade invitation."
 messages = ["trade.too-heavy"]
 
 [[action]]
 key = "message.accept-wedding-request"
-name = "Accept the wedding request"
-description = "Accepts the priest's wedding request."
+name = "Accept The Wedding Request"
+description = "Accepts the wedding request."
 
 [[action]]
 key = "message.buy-hairstyle"
-name = "Confirm buying the hairstyle"
-description = "Sends the hairstyle purchase; a zero style plays the surprised emote."
+name = "Confirm Buying The Hairstyle"
+description = "Confirms buying the hairstyle."
 
 [[action]]
 key = "message.buy-item"
-name = "Confirm buying"
-description = "Checks weight, inventory room and gold, then sends the buy request for the chosen amount."
+name = "Confirm Buying"
+description = "Confirms buying the item."
 messages = ["inventory.no-space", "trade.too-heavy"]
 
 [[action]]
 key = "message.buy-locker-upgrade"
-name = "Confirm the locker upgrade"
-description = "Sends the locker upgrade purchase request."
+name = "Confirm The Locker Upgrade"
+description = "Confirms buying the locker upgrade."
 
 [[action]]
 key = "message.close"
-name = "Close the message box"
-description = "Closes the message box and turns the caret back on."
+name = "Close The Message Box"
+description = "Closes the message box."
 
 [[action]]
 key = "message.confirm-wedding-vow"
-name = "Confirm the wedding vow"
-description = "Confirms the wedding vow with the priest."
+name = "Confirm The Wedding Vow"
+description = "Confirms the wedding vow."
 
 [[action]]
 key = "message.connection-lost"
-name = "Acknowledge the lost connection"
-description = "Closes the connection-lost message and logs out."
+name = "Acknowledge The Lost Connection"
+description = "Acknowledges the lost connection."
 
 [[action]]
 key = "message.craft-item"
-name = "Confirm crafting"
-description = "Sends the craft request for the result item."
+name = "Confirm Crafting"
+description = "Confirms crafting the item."
 
 [[action]]
 key = "message.create-guild"
-name = "Confirm creating the guild"
-description = "Sends the guild create request with the saved tag, name and description."
+name = "Confirm Creating The Guild"
+description = "Confirms creating the guild."
 
 [[action]]
 key = "message.destroy-item"
-name = "Confirm destroying the item"
-description = "Sends a junk item request for one of the dragged item."
+name = "Confirm Destroying The Item"
+description = "Confirms destroying the item."
 
 [[action]]
 key = "message.disband-guild"
-name = "Disband the guild"
-description = "Sends the disband request and plays the delete sound."
+name = "Disband Guild Confirmation"
+description = "Confirms disbanding the guild."
 
 [[action]]
 key = "message.enable-music"
-name = "Enable music"
-description = "Initializes the MIDI player and enables music at full volume."
+name = "Enable Music"
+description = "Enables music in the game."
 
 [[action]]
 key = "message.enable-sound"
-name = "Enable sound"
-description = "Initializes sound with the first driver at full volume and marks the settings dirty."
+name = "Enable Sound"
+description = "Enables sound in the game."
 
 [[action]]
 key = "message.inn-sleep"
-name = "Confirm sleeping at the inn"
-description = "Confirms the inn sleep request."
+name = "Confirm Sleeping At The Inn"
+description = "Confirms sleeping at the inn."
 
 [[action]]
 key = "message.jukebox-request"
-name = "Request the song"
-description = "Sends the jukebox request for the selected song."
+name = "Request The Song"
+description = "Confirms requesting the song."
 
 [[action]]
 key = "message.learn-skill"
-name = "Confirm learning the skill"
-description = "Sends the learn skill request to the skill master."
+name = "Confirm Learning The Skill"
+description = "Confirms learning the skill."
 
 [[action]]
 key = "message.leave-guild"
-name = "Leave the guild"
-description = "Clears the guild status text, sends the leave request and plays the delete sound."
+name = "Leave The Guild"
+description = "Confirms leaving the guild."
 
 [[action]]
 key = "message.logout"
-name = "Exit the game"
-description = "Closes the message and logs out."
+name = "Exit The Game"
+description = "Exits the game."
 
 [[action]]
 key = "message.sell-item"
-name = "Confirm selling"
-description = "Sends the sell request for the chosen amount."
+name = "Confirm Selling"
+description = "Confirms selling the item."
 
 [[action]]
 key = "message.skill-reset"
-name = "Confirm the skill reset"
-description = "Sends the skill reset request to the skill master."
+name = "Confirm The Skill Reset"
+description = "Confirms resetting skills and spells."
 
 [[action]]
 key = "message.trade-agree"
-name = "Agree to the deal"
-description = "Checks both offers, trade lock, delay and inventory fit, then marks the deal agreed and sends the agree."
+name = "Agree To The Deal"
+description = "Agrees to the trade deal."
 messages = ["trade.accepted", "inventory.no-space"]
 
 [[action]]
 key = "message.train-skill"
-name = "Confirm training the skill"
-description = "Sends the skill training request and starts the confirmation delay."
+name = "Confirm Training The Skill"
+description = "Confirms training the skill."
 
 [[action]]
 key = "message.train-spell"
-name = "Confirm training the spell"
-description = "Sends the spell training request and starts the confirmation delay."
+name = "Confirm Training The Spell"
+description = "Confirms training the spell."
 
 [[action]]
 key = "message.train-stat"
-name = "Confirm training the stat"
-description = "Sends the stat training request and starts the confirmation delay."
+name = "Confirm Training The Stat"
+description = "Confirms training the stat."
 
 [[action]]
 key = "message.use-item"
-name = "Use the item"
-description = "Sends the use item request for the pending item."
+name = "Use The Item"
+description = "Uses the item."
 
 [[action]]
 key = "musician.close"
-name = "Close musician"
+name = "Close Musician"
 description = "Closes the musician window."
 
 [[action]]
 key = "musician.play-note"
-name = "Play a note"
-description = "Plays the note of that grid cell on the held instrument and sends it, waiting two ticks before the next."
+name = "Play A Note"
+description = "Plays the clicked note on the held instrument."
 
 [[action]]
 key = "paperdoll.close"
-name = "Close paperdoll"
-description = "Closes the paperdoll window and hides its tooltip."
+name = "Close Paperdoll"
+description = "Closes the paperdoll window."
 
 [[action]]
 key = "paperdoll.equip-item"
-name = "Equip an item"
-description = "Drops an inventory item onto an equipment slot when the class and gender fit and the slot is free."
+name = "Equip An Item"
+description = "Equips an item on the paperdoll."
 
 [[action]]
 key = "paperdoll.take-item"
-name = "Pick up an equipped item"
-description = "Left click on an own item starts dragging it, when the inventory has room and the item is not cursed."
+name = "Pick Up An Equipped Item"
+description = "Picks up an equipped item to drag."
 messages = ["paperdoll.open-inventory-first", "inventory.cannot-remove"]
 
 [[action]]
 key = "paperdoll.unequip-item"
-name = "Unequip an item"
-description = "Right click asks the server to take an equipped own item off, when the inventory has room and the item is not cursed."
+name = "Unequip An Item"
+description = "Unequips the clicked item."
 messages = ["inventory.cannot-remove"]
 
 [[action]]
 key = "player-menu.book"
-name = "View character book"
-description = "Asks the server for the player's character book and closes the menu."
+name = "View Character Book"
+description = "Opens the character book."
 messages = ["player.book-opened"]
 
 [[action]]
 key = "player-menu.close"
-name = "Close the player menu"
-description = "Closes the menu when a click lands outside it."
+name = "Close The Player Menu"
+description = "Closes the player menu."
 
 [[action]]
 key = "player-menu.friend"
-name = "Add or remove a friend"
-description = "Toggles the player in the friend list."
+name = "Add Or Remove A Friend"
+description = "Adds or removes the player as a friend."
 messages = ["social.friend-toggle"]
 
 [[action]]
 key = "player-menu.ignore"
-name = "Add or remove an ignored player"
-description = "Toggles the player in the ignore list."
+name = "Add Or Remove An Ignored Player"
+description = "Adds or removes the player from the ignore list."
 messages = ["social.ignore-toggle"]
 
 [[action]]
 key = "player-menu.paperdoll"
-name = "View paperdoll"
-description = "Asks the server for the player's paperdoll and closes the menu."
+name = "View Paperdoll"
+description = "Opens the player's paperdoll."
 messages = ["player.paperdoll-opened"]
 
 [[action]]
 key = "player-menu.party-invite"
-name = "Invite to party"
-description = "Invites the player to your party, after a cooldown and membership check."
+name = "Invite To Party"
+description = "Invites the player to a party."
 messages = ["party.invited", "party.already-in-yours", "party.invite-cooldown"]
 
 [[action]]
 key = "player-menu.party-join"
-name = "Ask to join the party"
-description = "Asks the player to invite you to their party, after a cooldown and membership check."
+name = "Ask To Join The Party"
+description = "Asks to join the player's party."
 messages = ["party.join-requested", "party.already-in-yours", "party.join-cooldown"]
 
 [[action]]
 key = "player-menu.private-message"
-name = "Send a private message"
-description = "Fills the chat line with an exclamation mark and the player's capitalized name."
+name = "Send A Private Message"
+description = "Starts a private message to the player."
 
 [[action]]
 key = "player-menu.trade"
-name = "Request a trade"
-description = "Checks the map, weight and cooldown, then asks the player to trade."
+name = "Request A Trade"
+description = "Asks the player to trade."
 messages = ["trade.requested", "trade.request-cooldown", "trade.too-heavy"]
 
 [[action]]
 key = "shop.back"
-name = "Back to shop menu"
-description = "Leaves the buy, sell or craft list, clears the shown items and resets the scroll bar."
+name = "Back To Shop Menu"
+description = "Returns to the shop menu."
 
 [[action]]
 key = "shop.close"
-name = "Close shop"
-description = "Closes the shop window and hides its tooltip."
+name = "Close Shop"
+description = "Closes the shop window."
 
 [[action]]
 key = "shop.pick"
-name = "Pick a shop row"
-description = "Buy or sell: check weight, room and gold, then ask to confirm or open the amount box. Craft: open the crafter window for that recipe."
+name = "Pick A Shop Row"
+description = "Picks or crafts the clicked shop item."
 messages = ["inventory.no-space", "trade.too-heavy"]
 
 [[action]]
 key = "shop.scroll-down"
-name = "Scroll the shop down"
-description = "Moves the visible rows down by one; a held arrow repeats."
+name = "Scroll The Shop Down"
+description = "Scrolls the shop list down one row."
 
 [[action]]
 key = "shop.scroll-up"
-name = "Scroll the shop up"
-description = "Moves the visible rows up by one; a held arrow repeats."
+name = "Scroll The Shop Up"
+description = "Scrolls the shop list up one row."
 
 [[action]]
 key = "shop.show-buy"
-name = "Open the buy list"
-description = "Copies the shop's buy items into the shown list and turns to the buy page; an empty store shows a message box."
+name = "Open The Buy List"
+description = "Opens the shop buy list."
 
 [[action]]
 key = "shop.show-craft"
-name = "Open the craft list"
-description = "Shows the craft recipes with their ingredient counts and turns to the craft page."
+name = "Open The Craft List"
+description = "Opens the shop craft list."
 
 [[action]]
 key = "shop.show-sell"
-name = "Open the sell list"
-description = "Offers the sellable items the inventory holds and turns to the sell page; nothing to sell shows a message box."
+name = "Open The Sell List"
+description = "Opens the shop sell list."
 
 [[action]]
 key = "stat.close"
-name = "Close experience window"
-description = "Closes the experience window."
+name = "Close Experience Window"
+description = "Closes the Experience window."
 
 [[action]]
 key = "trade.add-item"
-name = "Add an item to the trade"
-description = "Drops an inventory item onto the own offer: one at once or an amount box; bound items are refused."
+name = "Add An Item To The Trade"
+description = "Adds an inventory item to the trade offer."
 
 [[action]]
 key = "trade.agree"
-name = "Agree to the trade"
-description = "Checks both offers and fit, then asks to confirm the deal."
+name = "Agree To The Trade"
+description = "Agrees to the trade."
 messages = ["trade.both-need-items", "inventory.no-space"]
 
 [[action]]
 key = "trade.cancel"
-name = "Cancel the trade"
-description = "Closes the window and sends a trade close, or disagrees and sends a trade disagree when already agreed."
+name = "Cancel The Trade"
+description = "Cancels or leaves the trade."
 messages = ["trade.aborted-click", "trade.canceled"]
 
 [[action]]
 key = "trade.own-down"
-name = "Scroll your offer down"
-description = "Shows the next row of your own offered items."
+name = "Scroll Your Offer Down"
+description = "Scrolls the player's offer down one row."
 
 [[action]]
 key = "trade.own-up"
-name = "Scroll your offer up"
-description = "Shows the previous row of your own offered items."
+name = "Scroll Your Offer Up"
+description = "Scrolls the player's offer up one row."
 
 [[action]]
 key = "trade.partner-down"
-name = "Scroll the partner's offer down"
-description = "Shows the next row of the partner's items."
+name = "Scroll The Partner'S Offer Down"
+description = "Scrolls the partner's offer down one row."
 
 [[action]]
 key = "trade.partner-up"
-name = "Scroll the partner's offer up"
-description = "Shows the previous row of the partner's items."
+name = "Scroll The Partner'S Offer Up"
+description = "Scrolls the partner's offer up one row."
 
 [[action]]
 key = "trade.remove-item"
-name = "Take back an offered item"
-description = "Right click on the own offer asks the server to remove that item while the offer fits on one page."
+name = "Take Back An Offered Item"
+description = "Removes an item from the player's offer."

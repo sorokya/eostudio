@@ -2378,8 +2378,13 @@ fn robustness_external_malformed_unreadable_and_deleted_record_files() {
             .is_some_and(|open| open.project.broken_file("items/sword.toml").is_some()),
         "broken record is listed"
     );
-    h.run_timers_after(Duration::from_millis(400));
-    let _ = h.render();
+    wait_for_problems(&mut h, Duration::from_secs(10), |h| {
+        h.app()
+            .problem_state
+            .view
+            .iter()
+            .any(|row| row.problem.code == eostudio_core::validate::BROKEN_FILE)
+    });
     assert!(
         h.app()
             .problem_state

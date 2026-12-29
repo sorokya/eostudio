@@ -1984,6 +1984,16 @@ fn m49_l_out_of_range_values_display_marked_and_stay_editable() {
         Value::Int(64005),
         "opening and saving did not rewrite the drop rate"
     );
+    // Saving schedules a full validation pass; wait for it before Problems
+    // navigation and the next edit so a slow background pass cannot overwrite
+    // the newer warning.
+    wait_for_problems(&mut h, Duration::from_secs(10), |h| {
+        h.app()
+            .problem_state
+            .view
+            .iter()
+            .any(|row| row.problem.code == "value-out-of-range")
+    });
 
     // Clicking the Problems row opens the record, switches to the field's tab
     // and focuses the out-of-range widget.
@@ -2037,7 +2047,11 @@ fn m49_l_out_of_range_values_display_marked_and_stay_editable() {
         h.ui()[focused_spin].hint_text(),
         "180 is outside the usual range 0\u{2013}100. The game may not handle it."
     );
-    h.run_timers_after(Duration::from_millis(320));
+    wait_for_problems(&mut h, Duration::from_secs(10), |h| {
+        h.app().problem_state.view.iter().any(|row| {
+            row.problem.code == "value-out-of-range" && row.problem.message.contains("180")
+        })
+    });
     let edited_row = find_warning_row(&h, "talk", 0, "rate");
     let message = &h.app().problem_state.view[edited_row].problem.message;
     assert!(

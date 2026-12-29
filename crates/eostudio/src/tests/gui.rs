@@ -1011,6 +1011,7 @@ fn preview_bar_lists_pages_hover_empty_and_long_list_and_uses_record_samples() {
         (state.preview_names.clone(), state.preview_combo)
     };
     for wanted in [
+        "Sample",
         "Menu",
         "Buy",
         "Sell",
@@ -1024,18 +1025,18 @@ fn preview_bar_lists_pages_hover_empty_and_long_list_and_uses_record_samples() {
             "preview {wanted} missing: {names:?}"
         );
     }
-    let buy = names.iter().position(|name| name == "Buy").unwrap();
+    let sample = names.iter().position(|name| name == "Sample").unwrap();
     assert_eq!(
         screen_doc(&h, &doc).preview,
-        buy,
-        "the first look opens the main Buy preview"
+        sample,
+        "the first look opens the main Sample preview"
     );
-    assert!(screen_doc(&h, &doc).previews[buy].main);
-    assert_eq!(h.ui()[combo].selection(), Some(buy));
-    let buy_image = screen_doc(&h, &doc)
+    assert!(screen_doc(&h, &doc).previews[sample].main);
+    assert_eq!(h.ui()[combo].selection(), Some(sample));
+    let sample_image = screen_doc(&h, &doc)
         .rendered_image
         .clone()
-        .expect("buy preview rendered");
+        .expect("sample preview rendered");
     let menu = names.iter().position(|name| name == "Menu").unwrap();
     h.send(Msg::Gui(GuiMsg::Preview {
         doc: doc.clone(),
@@ -1049,7 +1050,7 @@ fn preview_bar_lists_pages_hover_empty_and_long_list_and_uses_record_samples() {
         .expect("menu preview rendered");
     assert_ne!(
         menu_image.rgba(),
-        buy_image.rgba(),
+        sample_image.rgba(),
         "pages draw different contents"
     );
 

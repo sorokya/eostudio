@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
-use eostudio_core::gui::{builtin, builtin_for_preset};
+use eostudio_core::gui::{GuiValue, builtin, builtin_for_preset};
 
 fn coverage_text() -> String {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/gui/coverage.md");
@@ -110,6 +110,200 @@ fn screen_and_part_names_are_title_case_and_unique() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn value_and_action_names_are_title_case_and_descriptions_are_plain() {
+    for (label, data) in [
+        ("0.3.29K", builtin()),
+        ("0.0.28", builtin_for_preset("0.0.28")),
+    ] {
+        let mut names: BTreeMap<String, String> = BTreeMap::new();
+        let mut seen = |key: &str, name: &str, context: &str| {
+            assert_title_case(name, context);
+            let lower = name.to_lowercase();
+            assert!(
+                names.insert(lower, format!("{context} ({key})")).is_none(),
+                "{context}: duplicate value or action name {name:?} (also {})",
+                names.get(&name.to_lowercase()).cloned().unwrap_or_default()
+            );
+        };
+        for (key, value) in &data.values {
+            seen(key, &value.name, &format!("{label} value {key}"));
+            let description = &value.description;
+            assert!(
+                !description.is_empty(),
+                "{label} value {key} has no description"
+            );
+            assert!(
+                !["::", "_", ".cpp", "->"]
+                    .iter()
+                    .any(|token| description.contains(token)),
+                "{label} value {key} description is not plain: {description:?}"
+            );
+            assert!(
+                description.chars().count() <= 120,
+                "{label} value {key} description is too long ({} chars): {description:?}",
+                description.chars().count()
+            );
+        }
+        for (key, action) in &data.actions {
+            seen(key, &action.name, &format!("{label} action {key}"));
+            let description = &action.description;
+            assert!(
+                !description.is_empty(),
+                "{label} action {key} has no description"
+            );
+            assert!(
+                !["::", "_", ".cpp", "->"]
+                    .iter()
+                    .any(|token| description.contains(token)),
+                "{label} action {key} description is not plain: {description:?}"
+            );
+            assert!(
+                description.chars().count() <= 120,
+                "{label} action {key} description is too long ({} chars): {description:?}",
+                description.chars().count()
+            );
+        }
+    }
+}
+
+#[test]
+fn builtin_main_samples_look_like_the_game() {
+    fn numbered_placeholder(prefix: &str, text: &str) -> bool {
+        let mut rest = text;
+        while let Some(at) = rest.find(prefix) {
+            let after = &rest[at + prefix.len()..];
+            if after.chars().next().is_some_and(|ch| ch.is_ascii_digit()) {
+                return true;
+            }
+            rest = after;
+        }
+        false
+    }
+    fn check_text(preset: &str, context: &str, text: &str) {
+        for forbidden in [
+            "Sample Item",
+            "Sample Skill",
+            "Sample Ingredient",
+            "Sample Result",
+            "Sample Song",
+            "Greetings from the GUI reference!",
+            "Own Item ",
+            "Partner Item ",
+        ] {
+            assert!(
+                !text.contains(forbidden),
+                "{preset} {context} has placeholder text {text:?}"
+            );
+        }
+        for prefix in ["Item ", "Skill ", "Spell "] {
+            assert!(
+                !numbered_placeholder(prefix, text),
+                "{preset} {context} has numbered placeholder text {text:?}"
+            );
+        }
+    }
+    fn check_value(preset: &str, context: &str, value: &GuiValue) {
+        match value {
+            GuiValue::Text(text) => check_text(preset, context, text),
+            GuiValue::List(items) => {
+                for item in items {
+                    check_value(preset, context, item);
+                }
+            }
+            GuiValue::Map(map) => {
+                for field in map.values() {
+                    check_value(preset, context, field);
+                }
+            }
+            GuiValue::Number(_) | GuiValue::Flag(_) => {}
+        }
+    }
+    for (preset, data) in [
+        ("0.3.29K", builtin()),
+        ("0.0.28", builtin_for_preset("0.0.28")),
+    ] {
+        for (key, screen) in &data.screens {
+            let main = screen
+                .previews
+                .iter()
+                .find(|preview| preview.main)
+                .unwrap_or_else(|| panic!("{preset} screen {key} has a main preview"));
+            for (value_key, value) in &main.values {
+                check_value(
+                    preset,
+                    &format!("screen {key} preview {} value {value_key}", main.name),
+                    value,
+                );
+            }
+        }
+        for (key, value) in &data.values {
+            if let Some(sample) = &value.sample {
+                check_value(preset, &format!("value {key} sample"), sample);
+            }
+        }
+    }
+
+    for (preset, data) in [
+        ("0.3.29K", builtin()),
+        ("0.0.28", builtin_for_preset("0.0.28")),
+    ] {
+        let screen = data
+            .screens
+            .get("character-select")
+            .expect("character-select screen");
+        let main = screen
+            .previews
+            .iter()
+            .find(|preview| preview.main)
+            .expect("character-select main preview");
+        let character_field = |slot: usize, field: &str| -> Option<&GuiValue> {
+            let name = format!("menu.character_{slot}");
+            match main.values.get(&name) {
+                Some(GuiValue::Map(map)) => map
+                    .get(&format!("{name}.{field}"))
+                    .or_else(|| map.get(field)),
+                _ => None,
+            }
+        };
+        for field in ["gender", "hair_style", "hair_color", "skin"] {
+            let values: Vec<&GuiValue> = (1..=3)
+                .map(|slot| {
+                    character_field(slot, field)
+                        .unwrap_or_else(|| panic!("{preset} character {slot} {field}"))
+                })
+                .collect();
+            if field == "gender" {
+                assert!(
+                    values.iter().any(|value| *value != values[0]),
+                    "{preset} sample characters do not differ in {field}: {values:?}"
+                );
+            } else {
+                assert!(
+                    values[0] != values[1] && values[0] != values[2] && values[1] != values[2],
+                    "{preset} sample characters do not all differ in {field}: {values:?}"
+                );
+            }
+        }
+        let armor: Vec<i64> = (1..=3)
+            .map(|slot| {
+                character_field(slot, "armor_doll")
+                    .and_then(GuiValue::as_number)
+                    .unwrap_or_else(|| panic!("{preset} character {slot} armor_doll"))
+            })
+            .collect();
+        assert!(
+            armor.iter().all(|value| *value > 0)
+                && armor
+                    .iter()
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .len()
+                    == 3,
+            "{preset} sample characters do not all wear different armor: {armor:?}"
+        );
     }
 }
 

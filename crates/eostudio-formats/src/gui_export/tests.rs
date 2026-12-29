@@ -125,7 +125,7 @@ fn screen_sample_is_exported_with_and_without_previews() {
         let rendered = builtin_json_export(previews);
         let model = &rendered.model;
         let shop = &model.screens["shop"];
-        assert_eq!(shop.sample.preview.as_deref(), Some("buy"));
+        assert_eq!(shop.sample.preview.as_deref(), Some("sample"));
         assert!(shop.sample.open.iter().any(|screen| screen == "main"));
         assert_eq!(
             shop.sample
@@ -162,17 +162,17 @@ fn screen_sample_is_exported_with_and_without_previews() {
                     ExportValue::Map(fields) => fields.get("item.name").and_then(ExportValue::text),
                     _ => None,
                 }),
-            Some("Sample Item 1")
+            Some("Apple")
         );
         let inventory = &model.screens["panel-inventory"];
-        assert_eq!(inventory.sample.preview.as_deref(), Some("full"));
+        assert_eq!(inventory.sample.preview.as_deref(), Some("sample"));
         assert!(
             inventory.sample.values.get("inventory.items").is_some_and(
                 |value| matches!(value, ExportValue::List(items) if !items.is_empty())
             )
         );
         let characters = &model.screens["character-select"];
-        assert_eq!(characters.sample.preview.as_deref(), Some("3-characters"));
+        assert_eq!(characters.sample.preview.as_deref(), Some("sample"));
         assert_eq!(
             characters
                 .sample
@@ -214,12 +214,12 @@ fn screen_sample_is_exported_with_and_without_previews() {
             "the sample open list follows the main preview"
         );
         if previews {
-            assert_eq!(shop.previews.len(), 11);
+            assert_eq!(shop.previews.len(), 12);
             assert_eq!(shop.previews[0].name, "menu");
             assert!(
                 shop.previews
                     .iter()
-                    .any(|preview| preview.main && preview.name == "buy")
+                    .any(|preview| preview.main && preview.name == "sample")
             );
         } else {
             assert!(shop.previews.is_empty());
@@ -233,7 +233,7 @@ fn screen_sample_is_exported_with_and_without_previews() {
     )
     .expect("0.0.28 export");
     let shop = &older.model.screens["shop"];
-    assert_eq!(shop.sample.preview.as_deref(), Some("buy"));
+    assert_eq!(shop.sample.preview.as_deref(), Some("sample"));
     assert!(!shop.sample.values.is_empty());
     assert!(
         shop.sample.open.iter().any(|screen| screen == "main"),
@@ -275,7 +275,7 @@ fn export_carries_the_new_format_fields() {
     assert!(main_menu.previews.iter().any(|preview| preview.main));
     let shop = &model.screens["shop"];
     assert!(shop.behind.iter().any(|key| key == "main"));
-    assert_eq!(shop.sample.preview.as_deref(), Some("buy"));
+    assert_eq!(shop.sample.preview.as_deref(), Some("sample"));
     let inventory = &model.screens["panel-inventory"];
     assert!(
         inventory
@@ -857,6 +857,7 @@ fn project_overlay_exports_own_screen_picture_value_and_changed_original() {
             name: "Own picture".to_owned(),
             kind: ValueType::Graphic,
             description: "A project picture".to_owned(),
+            details: String::new(),
             sample: Some(GuiValue::Number(7)),
             fields: Vec::new(),
             choices: Vec::new(),
@@ -869,6 +870,7 @@ fn project_overlay_exports_own_screen_picture_value_and_changed_original() {
             name: "Own message".to_owned(),
             kind: ValueType::Text,
             description: "A project value".to_owned(),
+            details: String::new(),
             sample: Some(GuiValue::Text("Project value".to_owned())),
             fields: Vec::new(),
             choices: Vec::new(),
@@ -889,6 +891,7 @@ fn project_overlay_exports_own_screen_picture_value_and_changed_original() {
             name: "Own items".to_owned(),
             kind: ValueType::List,
             description: "Items shown on the own screen".to_owned(),
+            details: String::new(),
             sample: Some(GuiValue::List(vec![
                 item("Alpha Item", 36, 10),
                 item("Beta Item", 38, 20),
@@ -904,6 +907,7 @@ fn project_overlay_exports_own_screen_picture_value_and_changed_original() {
             name: "Own progress".to_owned(),
             kind: ValueType::Number,
             description: "Progress bar value".to_owned(),
+            details: String::new(),
             sample: Some(GuiValue::Number(75)),
             fields: Vec::new(),
             choices: Vec::new(),
@@ -916,6 +920,7 @@ fn project_overlay_exports_own_screen_picture_value_and_changed_original() {
             name: "Own text".to_owned(),
             kind: ValueType::Text,
             description: "Text box value".to_owned(),
+            details: String::new(),
             sample: Some(GuiValue::Text("Own text".to_owned())),
             fields: Vec::new(),
             choices: Vec::new(),
@@ -930,6 +935,7 @@ fn project_overlay_exports_own_screen_picture_value_and_changed_original() {
             key: "own.action".to_owned(),
             name: "Own Action".to_owned(),
             description: "Runs the own screen action.".to_owned(),
+            details: String::new(),
             opens: Vec::new(),
             closes: Vec::new(),
             messages: Vec::new(),

@@ -2589,19 +2589,7 @@ fn r5_edits_during_save_keep_document_and_title_markers_in_step() {
     let _ = h.render();
     edit(&mut h, "Edited During Save");
     hold.store(false, std::sync::atomic::Ordering::SeqCst);
-    let status_handle = h.app().status;
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        let message = h.ui()[status_handle]
-            .text(crate::shell::status::MESSAGE)
-            .map(str::to_owned);
-        if message.as_deref() == Some("Project saved") {
-            break;
-        }
-        assert!(Instant::now() < deadline, "background save timed out");
-        let _ = h.wait_for_message(Duration::from_millis(20));
-        let _ = h.render();
-    }
+    wait_for_save_message(&mut h, "Project saved");
     let panel = h
         .app()
         .documents
@@ -7169,6 +7157,10 @@ fn problems_badge_turns_warning_when_there_are_no_errors_and_follows_edit_undo_s
     else {
         return;
     };
+    wait_for_problems(&mut h, Duration::from_secs(10), |h| {
+        let (errors, warnings, _) = crate::shell::problems::counts(h.app().problem_state.all());
+        errors == 0 && warnings > 0
+    });
     let (errors, warnings, _) = crate::shell::problems::counts(h.app().problem_state.all());
     assert_eq!(errors, 0, "fixture has no errors");
     assert!(warnings > 0, "fixture has a warning");
@@ -7201,8 +7193,9 @@ fn problems_badge_turns_warning_when_there_are_no_errors_and_follows_edit_undo_s
         coalesce: false,
     }));
     let _ = h.render();
-    h.run_timers_after(crate::shell::problems::VALIDATE_DEBOUNCE + Duration::from_millis(50));
-    let _ = h.render();
+    wait_for_problems(&mut h, Duration::from_secs(10), |h| {
+        crate::shell::problems::counts(h.app().problem_state.all()).0 < before_errors
+    });
     let (after_edit, _, _) = crate::shell::problems::counts(h.app().problem_state.all());
     assert!(
         after_edit < before_errors,
@@ -7214,8 +7207,9 @@ fn problems_badge_turns_warning_when_there_are_no_errors_and_follows_edit_undo_s
     );
     h.send(Msg::Menu(MenuMsg::Undo));
     let _ = h.render();
-    h.run_timers_after(crate::shell::problems::VALIDATE_DEBOUNCE + Duration::from_millis(50));
-    let _ = h.render();
+    wait_for_problems(&mut h, Duration::from_secs(10), |h| {
+        crate::shell::problems::counts(h.app().problem_state.all()).0 == before_errors
+    });
     let (after_undo, _, _) = crate::shell::problems::counts(h.app().problem_state.all());
     assert_eq!(after_undo, before_errors, "undo restores the problem");
     assert_eq!(
@@ -7231,8 +7225,9 @@ fn problems_badge_turns_warning_when_there_are_no_errors_and_follows_edit_undo_s
     let _ = h.render();
     h.send(Msg::Menu(MenuMsg::Save));
     let _ = h.render();
-    h.run_timers_after(crate::shell::problems::VALIDATE_DEBOUNCE + Duration::from_millis(50));
-    let _ = h.render();
+    wait_for_problems(&mut h, Duration::from_secs(10), |h| {
+        crate::shell::problems::counts(h.app().problem_state.all()).0 < before_errors
+    });
     let (after_save, _, _) = crate::shell::problems::counts(h.app().problem_state.all());
     assert!(
         after_save < before_errors,

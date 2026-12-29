@@ -5160,6 +5160,19 @@ fn r7_paint_client_view_shared_library_has_a_layer_chooser() {
         h.ui()[layer_button].hint_text().contains("Right Wall"),
         "tooltip follows the chosen layer"
     );
+    // A heavy map build may finish on a background task; wait for the new scene.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let _ = h.render();
+        if h.ui()[view].renderer().scene().sprites != before.sprites {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "layer choice redraws the subject"
+        );
+        let _ = h.wait_for_message(Duration::from_millis(20));
+    }
     let after = h.ui()[view].renderer().scene().clone();
     assert_ne!(
         before.sprites, after.sprites,

@@ -2226,6 +2226,7 @@ pub fn parse_values(file: &str, text: &str) -> Result<Vec<ValueDef>, GuiError> {
                 "name",
                 "type",
                 "description",
+                "details",
                 "sample",
                 "fields",
                 "choices",
@@ -2236,6 +2237,7 @@ pub fn parse_values(file: &str, text: &str) -> Result<Vec<ValueDef>, GuiError> {
         let kind = ValueType::parse(&type_text)
             .ok_or_else(|| vp.err(format!("unknown value type `{type_text}`")))?;
         let description = opt_str(&vp, raw, "description")?.unwrap_or_default();
+        let details = opt_str(&vp, raw, "details")?.unwrap_or_default();
         let sample = match raw.get("sample") {
             None => None,
             Some(value) => Some(parse_value(&vp, value)?),
@@ -2277,6 +2279,7 @@ pub fn parse_values(file: &str, text: &str) -> Result<Vec<ValueDef>, GuiError> {
             name,
             kind,
             description,
+            details,
             sample,
             fields,
             choices,
@@ -2315,12 +2318,21 @@ pub fn parse_actions(file: &str, text: &str) -> Result<Vec<ActionDef>, GuiError>
         check_keys(
             &ap,
             raw,
-            &["key", "name", "description", "opens", "closes", "messages"],
+            &[
+                "key",
+                "name",
+                "description",
+                "details",
+                "opens",
+                "closes",
+                "messages",
+            ],
         )?;
         out.push(ActionDef {
             key,
             name: opt_str(&ap, raw, "name")?.unwrap_or_default(),
             description: opt_str(&ap, raw, "description")?.unwrap_or_default(),
+            details: opt_str(&ap, raw, "details")?.unwrap_or_default(),
             opens: opt_string_list(&ap, raw, "opens")?,
             closes: opt_string_list(&ap, raw, "closes")?,
             messages: opt_string_list(&ap, raw, "messages")?,

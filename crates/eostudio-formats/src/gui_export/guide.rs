@@ -417,8 +417,8 @@ the same condition syntax.
 
 ## Values, templates, looks and strings
 
-`values` maps each value key to its `name`, `type`, `description`, optional `sample`, `fields`
-and `choices`. Types are `text`, `number`, `flag`, `choice`, `color`, `graphic`, `figure` and
+`values` maps each value key to its `name`, `type`, `description`, optional `details` with the
+exact rule, formula, limits and source, optional `sample`, `fields` and `choices`. Types are `text`, `number`, `flag`, `choice`, `color`, `graphic`, `figure` and
 `list`. A color value is a theme color name or `#rrggbb`. A list value holds objects; inside a
 list element each entry also has `item.index`, `item.hovered`, `item.selected`, `item.row` and
 `item.column`. Every screen has `<screen>.page` (default first page) and `<screen>.scroll`
@@ -531,8 +531,8 @@ line, and an empty paragraph is one empty line. `wrap = 0` only splits on newlin
 label draws nothing. Within a list, a label text starting with `*` when `item.link` is true
 drops that marker.
 
-A sprite with `transparent: "black"` skips pure black source pixels; `transparent: "none"` draws
-every pixel. Alpha blending and the exact half-blend at 128 are described under "Drawing order
+A sprite with `transparent: "black"` uses pure black as the color key and skips those source
+pixels; `transparent: "none"` draws every pixel. Alpha blending and the exact half-blend at 128 are described under "Drawing order
 and visibility". Text coverage multiplies the text `alpha` (`coverage * alpha / 255`).
 
 ### Edit looks
@@ -1044,8 +1044,8 @@ offsets, and `document-picture` scrolls by 16-pixel steps in the named view rect
 
     out.push_str(r###"## Actions and effects
 
-Each action in `actions` has `key`, `name`, `description`, `opens`, `closes`, `messages` and an
-`effects` list in file order. An action without effects only emits an event (`action` key,
+Each action in `actions` has `key`, `name`, `description`, optional `details` with the exact
+rule, limits and source, `opens`, `closes`, `messages` and an `effects` list in file order. An action without effects only emits an event (`action` key,
 source `screen`, `element` and clicked list `entry`) for the application or server connection to
 handle. The `description` explains the intended game/server meaning; the `effects` are the
 visible local state changes. Every effect optionally has a `when` condition list tested against

@@ -135,6 +135,8 @@ pub struct ProblemsState {
     pub timer: Option<TimerId>,
     pub pending_records: Vec<RecordRef>,
     pub pending_full: bool,
+    /// Number of full validation tasks currently running on background threads.
+    pub background_full: usize,
     pub generation: u64,
     pub last_full_ms: u64,
     pub last_incremental_us: u128,
@@ -172,6 +174,7 @@ impl ProblemsState {
             timer: None,
             pending_records: Vec::new(),
             pending_full: false,
+            background_full: 0,
             generation: 0,
             last_full_ms: 0,
             last_incremental_us: 0,
@@ -759,6 +762,8 @@ impl App {
                 validate_ms,
                 announce,
             } => {
+                self.problem_state.background_full =
+                    self.problem_state.background_full.saturating_sub(1);
                 if self.open.is_none() {
                     return;
                 }
@@ -1002,6 +1007,7 @@ impl App {
         if self.problem_state.last_full_ms > SLOW_FULL_VALIDATION_MS {
             let project = open.project.clone();
             let refs = open.refs.clone();
+            self.problem_state.background_full += 1;
             ui.spawn(async move {
                 let start = Instant::now();
                 let problems = crate::app::validate_with_source(&project, &refs, source.as_ref());

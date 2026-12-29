@@ -249,23 +249,30 @@ Text template: plain text with `{value}` for a value and `{text:Name}` for a lin
 ```toml
 [[value]]
 key = "shop.items"
-name = "Items shown"
+name = "Shop Items"
 type = "list"                # text | number | flag | choice | color | graphic | figure | list
 description = "The rows of the open page: items to buy, to sell or to craft."
+details = "Up to five rows; page contents and price rules from Ctrl_shop.cpp:10-20."   # optional: exact rule, formula, limits and source reference
 sample = [{ "item.name" = "Apple", "item.price" = 5 }]   # invented contents for previews; EO Studio prefers records of the project
 fields = [{ key = "item.name", name = "Item name", type = "text" }, { key = "item.icon", name = "Item picture", type = "graphic", description = "..." }]
 [[value]]
 key = "menu.background"
-name = "Menu background"
+name = "Menu Background"
 type = "graphic"
 choices = ["menu.background-130", "menu.background-131"]     # sprite keys; the client picks one at random
 sample = "menu.background-130"
 [[action]]
 key = "shop.pick"
-name = "Pick a shop row"
+name = "Pick A Shop Row"
 description = "Buy or sell: ask for confirmation or an amount. Craft: open the crafting window."
+details = "Buy checks weight, room and gold; craft opens the crafter window (Ctrl_shop.cpp:120-160)."
 opens = ["amount-box", "message-box", "crafter"]
 ```
+
+`name` is Title Case and unique among the values and actions. `description` is one plain sentence
+for a game designer (what the item is, when it shows), no longer than about 100 characters, with
+no code names, file names, formulas or raw keys. `details` is optional and keeps the exact rule,
+formula, limits and source reference (`file:line`) for people who write a client.
 
 ## messages.toml and texts.toml
 

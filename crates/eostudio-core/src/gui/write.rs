@@ -821,6 +821,9 @@ pub fn write_values(values: &[ValueDef]) -> String {
         if !value.description.is_empty() {
             let _ = writeln!(out, "description = {}", toml_string(&value.description));
         }
+        if !value.details.is_empty() {
+            let _ = writeln!(out, "details = {}", toml_string(&value.details));
+        }
         if let Some(sample) = &value.sample {
             let _ = writeln!(out, "sample = {}", write_gui_value(sample));
         }
@@ -870,6 +873,9 @@ pub fn write_actions(actions: &[ActionDef]) -> String {
         let _ = writeln!(out, "key = {}", toml_string(&action.key));
         let _ = writeln!(out, "name = {}", toml_string(&action.name));
         let _ = writeln!(out, "description = {}", toml_string(&action.description));
+        if !action.details.is_empty() {
+            let _ = writeln!(out, "details = {}", toml_string(&action.details));
+        }
         if !action.opens.is_empty() {
             let _ = writeln!(out, "opens = {}", write_string_array(&action.opens));
         }

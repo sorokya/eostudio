@@ -1150,6 +1150,8 @@ pub struct ExportValueDef {
     #[serde(rename = "type")]
     pub kind: ExportValueType,
     pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<String>,
     pub sample: Option<ExportValue>,
     pub fields: Vec<ExportValueField>,
     pub choices: Vec<String>,
@@ -1161,6 +1163,7 @@ fn export_value_def(value: &ValueDef) -> ExportValueDef {
         name,
         kind,
         description,
+        details,
         sample,
         fields,
         choices,
@@ -1170,6 +1173,7 @@ fn export_value_def(value: &ValueDef) -> ExportValueDef {
         name: name.clone(),
         kind: ExportValueType::from(*kind),
         description: description.clone(),
+        details: (!details.is_empty()).then(|| details.clone()),
         sample: sample.as_ref().map(export_value),
         fields: fields
             .iter()
@@ -1198,6 +1202,8 @@ pub struct ExportActionDef {
     pub key: String,
     pub name: String,
     pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<String>,
     pub opens: Vec<String>,
     pub closes: Vec<String>,
     pub messages: Vec<String>,
@@ -1209,6 +1215,7 @@ fn export_action_def(action: &ActionDef, effects: &[ExportEffect]) -> ExportActi
         key,
         name,
         description,
+        details,
         opens,
         closes,
         messages,
@@ -1217,6 +1224,7 @@ fn export_action_def(action: &ActionDef, effects: &[ExportEffect]) -> ExportActi
         key: key.clone(),
         name: name.clone(),
         description: description.clone(),
+        details: (!details.is_empty()).then(|| details.clone()),
         opens: opens.clone(),
         closes: closes.clone(),
         messages: messages.clone(),

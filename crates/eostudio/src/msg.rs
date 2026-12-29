@@ -439,6 +439,10 @@ pub enum StartMsg {
     BuildTargetRow(usize),
     /// The Build button was clicked (builds the selected target).
     BuildSelected,
+    /// Test only: keep the last refresh instant in the future so rapid changes stay inside
+    /// one refresh interval regardless of machine load.
+    #[cfg(test)]
+    PinRefreshForTest,
 }
 
 /// Events from the main status bar's link panels.

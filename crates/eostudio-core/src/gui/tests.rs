@@ -65,6 +65,63 @@ slices = [6, 5, 4, 3]
 }
 
 #[test]
+fn values_and_actions_round_trip_details_canonically() {
+    let values_source = r##"[[value]]
+key = "demo.plain"
+name = "Demo Plain"
+type = "text"
+description = "Plain text shown to people."
+
+[[value]]
+key = "demo.value"
+name = "Demo Value"
+type = "number"
+description = "A readable sentence."
+details = "The exact rule from TMainForm.cpp:12-20."
+sample = 7
+"##;
+    let values = parse_values("gui/values.toml", values_source).expect("values parse");
+    assert_eq!(values[0].details, "");
+    assert_eq!(
+        values[1].details,
+        "The exact rule from TMainForm.cpp:12-20."
+    );
+    let written = write_values(&values);
+    assert_eq!(parse_values("gui/values.toml", &written).unwrap(), values);
+    assert_eq!(
+        write_values(&parse_values("gui/values.toml", &written).unwrap()),
+        written
+    );
+
+    let actions_source = r##"[[action]]
+key = "demo.close"
+name = "Close Demo"
+description = "Closes the demo screen."
+
+[[action]]
+key = "demo.open"
+name = "Open Demo"
+description = "Opens the demo screen."
+details = "Click region x10..20; plays the click sound."
+"##;
+    let actions = parse_actions("gui/actions.toml", actions_source).expect("actions parse");
+    assert_eq!(actions[0].details, "");
+    assert_eq!(
+        actions[1].details,
+        "Click region x10..20; plays the click sound."
+    );
+    let written = write_actions(&actions);
+    assert_eq!(
+        parse_actions("gui/actions.toml", &written).unwrap(),
+        actions
+    );
+    assert_eq!(
+        write_actions(&parse_actions("gui/actions.toml", &written).unwrap()),
+        written
+    );
+}
+
+#[test]
 fn theme_round_trips_canonically() {
     let source = r##"
 [colors]
@@ -230,6 +287,12 @@ fn checks_report_bad_behind_entries() {
         "main".to_owned(),
         "main".to_owned(),
     ];
+    shop.closes = vec!["missing-close".to_owned()];
+    shop.previews
+        .first_mut()
+        .expect("shop preview")
+        .open
+        .push("missing-open".to_owned());
     let findings = check(&data, None);
     let kinds: Vec<(&str, &str)> = findings
         .iter()
@@ -239,6 +302,21 @@ fn checks_report_bad_behind_entries() {
     assert!(kinds.contains(&("shop", "behind-self")));
     assert!(kinds.contains(&("shop", "missing-screen")));
     assert!(kinds.contains(&("shop", "doubled-behind")));
+    let messages: Vec<&str> = findings
+        .iter()
+        .filter(|finding| finding.screen.as_deref() == Some("shop"))
+        .map(|finding| finding.message.as_str())
+        .collect();
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("missing-close"))
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("missing-open"))
+    );
 }
 
 #[test]
@@ -961,6 +1039,7 @@ fn checks_find_missing_refs_geometry_and_overlaps() {
             name: "List".to_owned(),
             kind: ValueType::List,
             description: String::new(),
+            details: String::new(),
             sample: Some(GuiValue::List(Vec::new())),
             fields: Vec::new(),
             choices: Vec::new(),
@@ -1393,8 +1472,53 @@ special = "graphic-at"
 
 #[test]
 fn builtin_gui_data_has_no_unaccepted_findings() {
-    let findings = check(builtin(), None);
-    assert!(findings.is_empty(), "{findings:#?}");
+    for data in [builtin(), builtin_for_preset("0.0.28")] {
+        let findings = check(data, None);
+        assert!(findings.is_empty(), "{findings:#?}");
+    }
+}
+
+#[test]
+fn builtin_screen_references_are_valid() {
+    for (preset, data) in [
+        ("0.3.x", builtin()),
+        ("0.0.28", builtin_for_preset("0.0.28")),
+    ] {
+        let screen_findings: Vec<_> = check(data, None)
+            .into_iter()
+            .filter(|finding| matches!(finding.kind, "missing-screen" | "unknown-screen"))
+            .collect();
+        assert!(
+            screen_findings.is_empty(),
+            "{preset} screens reference unknown screens: {screen_findings:#?}"
+        );
+        let mut effect_entries = Vec::new();
+        for (path, text) in super::builtin::builtin_effect_sources_for_preset(preset) {
+            if preset == "0.0.28" && !path.starts_with("effects.0028") {
+                continue;
+            }
+            if preset == "0.3.x" && path.starts_with("effects.0028") {
+                continue;
+            }
+            let file = format!("gui/{path}");
+            effect_entries.extend(
+                parse_effects(&file, text).unwrap_or_else(|error| panic!("{file}: {error}")),
+            );
+        }
+        let effect_findings: Vec<_> = check_effects(data, &effect_entries)
+            .into_iter()
+            .filter(|finding| matches!(finding.kind, "missing-screen" | "unknown-screen"))
+            .collect();
+        assert!(
+            effect_findings.is_empty(),
+            "{preset} effects reference unknown screens: {effect_findings:#?}"
+        );
+    }
+    assert_eq!(builtin().screens["message-board"].closes, ["quest"]);
+    assert_eq!(
+        builtin_for_preset("0.0.28").screens["message-board"].closes,
+        ["quest"]
+    );
 }
 
 #[test]

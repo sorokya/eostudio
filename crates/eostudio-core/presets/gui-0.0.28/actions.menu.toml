@@ -1,219 +1,263 @@
 [[action]]
 key = "menu.account-cancel"
 name = "Cancel Account Creation"
-description = "Stops account progress, clears the edits, loads the main menu and returns to it. Plays a click."
+description = "Closes the account form and returns to the main menu."
+details = "Stops account progress, clears the edits, loads the main menu and returns to it. Plays a click."
 
 [[action]]
 key = "menu.account-create"
 name = "Create Account"
-description = "When create account is enabled and all six boxes are non-empty: checks account name length >=4 and >=3 distinct characters, password and confirm match, password length >=6 and >=3 distinct characters, and a loose email (5+ chars, @ after char 1, dot after @); otherwise shows a plain message box. If valid, disables create, asks the server to check the account name and later shows the progress box. Plays a click before validation. 0.0.28 has no leading/double-space or password-complexity checks."
+description = "Checks the account details and asks the server to create the account."
+details = "When create account is enabled and all six boxes are non-empty: checks account name length >=4 and >=3 distinct characters, password and confirm match, password length >=6 and >=3 distinct characters, and a loose email (5+ chars, @ after char 1, dot after @); otherwise shows a plain message box. If valid, disables create, asks the server to check the account name and later shows the progress box. Plays a click before validation. 0.0.28 has no leading/double-space or password-complexity checks."
 
 [[action]]
 key = "menu.account-next"
-name = "Continue to Password"
-description = "Reads the account name box, stores the capitalized name, picks a random keypad column and row 1..4, clears the password and edits, loads the password keypad screen and moves to it; restores the saved retry password when retry_ticks > 0 and the saved account name matches (case-insensitive). Triggered by any click on the account-name grid screen when the box is not empty (no coordinate test) and by Enter in the account name box."
+name = "Continue To Password"
+description = "Stores the account name and moves on to the password keypad."
+details = "Reads the account name box, stores the capitalized name, picks a random keypad column and row 1..4, clears the password and edits, loads the password keypad screen and moves to it; restores the saved retry password when retry_ticks > 0 and the saved account name matches (case-insensitive). Triggered by any click on the account-name grid screen when the box is not empty (no coordinate test) and by Enter in the account name box."
 
 [[action]]
 key = "menu.at-sign"
-name = "Type at Sign"
-description = "Focuses the Email box and types an at sign into it. Plays a click."
+name = "Type At Sign"
+description = "Focuses the email box and types an at sign."
+details = "Focuses the Email box and types an at sign into it. Plays a click."
 
 [[action]]
 key = "menu.change-password-cancel"
 name = "Cancel Change Password"
-description = "Closes the form, removes the preview player, clears the edits and plays the dialog click sound."
+description = "Closes the Change Password form without saving."
+details = "Closes the form, removes the preview player, clears the edits and plays the dialog click sound."
 
 [[action]]
 key = "menu.change-password-ok"
-name = "Change Password"
-description = "When change password is enabled and all four boxes are filled: checks new and confirm match (WrongPasswordTwo), new length >=6 (WrongPasswordSafety), and >=3 distinct characters (PasswordTooObvious), clearing new/confirm and showing a plain message box on failure; otherwise disables change and sends account, old and new password. Plays a click."
+name = "Confirm Change Password"
+description = "Checks the password fields and asks the server to change the password."
+details = "When change password is enabled and all four boxes are filled: checks new and confirm match (WrongPasswordTwo), new length >=6 (WrongPasswordSafety), and >=3 distinct characters (PasswordTooObvious), clearing new/confirm and showing a plain message box on failure; otherwise disables change and sends account, old and new password. Plays a click."
 
 [[action]]
 key = "menu.character-close"
 name = "Close Character Select"
-description = "Closes the server connection if active and stops the loading spinner. Does not return to the main menu and plays no sound."
+description = "Closes the server connection and stops the loading spinner."
+details = "Closes the server connection if active and stops the loading spinner. Does not return to the main menu and plays no sound."
 
 [[action]]
 key = "menu.corner-close"
 name = "Close Account Form"
-description = "Stops the account progress, clears the edits, loads the main menu and returns to it. Plays a click."
+description = "Closes the account form and returns to the main menu."
+details = "Stops the account progress, clears the edits, loads the main menu and returns to it. Plays a click."
 
 [[action]]
 key = "menu.create-account"
-name = "Create an Account"
-description = "Closes the current menu screens, clears the edit boxes and opens the Create Account screen; connects to the server first when no session exists. Plays a click."
+name = "Create An Account"
+description = "Closes the menu and opens the Create Account screen."
+details = "Closes the current menu screens, clears the edit boxes and opens the Create Account screen; connects to the server first when no session exists. Plays a click."
 
 [[action]]
 key = "menu.create-character-cancel"
 name = "Cancel Character Creation"
-description = "Closes the form, removes the preview player, clears the edits and plays the dialog click sound."
+description = "Closes the Create Character form without saving."
+details = "Closes the form, removes the preview player, clears the edits and plays the dialog click sound."
 
 [[action]]
 key = "menu.create-character-ok"
 name = "Create Character"
-description = "When character creation is enabled: plays a click. With a non-empty name shorter than 4 characters opens the Wrong Name message box and clears/focuses the box; otherwise disables create and sends the character create packet with the name, gender, hair style, hair color and skin. Empty name does nothing; 0.0.28 has no skin lock check."
+description = "Checks the character name and skin, then asks the server to create the character."
+details = "When character creation is enabled: plays a click. With a non-empty name shorter than 4 characters opens the Wrong Name message box and clears/focuses the box; otherwise disables create and sends the character create packet with the name, gender, hair style, hair color and skin. Empty name does nothing; 0.0.28 has no skin lock check."
 
 [[action]]
 key = "menu.credits"
 name = "Credits"
-description = "Clears the edit boxes and opens the credits screen, reloads the plain backdrop (erasing artwork), starts the scrolling credits if not already running, and plays a click. 0.0.28 reads the credits from data/dat001.edf (verified against dat002.edf) and does not sample a credit name color."
+description = "Opens the scrolling credits screen."
+details = "Clears the edit boxes and opens the credits screen, reloads the plain backdrop (erasing artwork), starts the scrolling credits if not already running, and plays a click. 0.0.28 reads the credits from data/dat001.edf (verified against dat002.edf) and does not sample a credit name color."
 
 [[action]]
 key = "menu.delete-character-1"
 name = "Delete First Character"
-description = "Click region x495..615, y121..148. When cooldown is 0 and slot 1 is occupied: first click arms slot 1 and opens the plain Delete Character Confirm message box (no sound); second click plays a click, starts the 10-tick cooldown and asks the server to delete the character. The server confirms with a Confirm message box."
+description = "Asks to confirm and delete the first character."
+details = "Click region x495..615, y121..148. When cooldown is 0 and slot 1 is occupied: first click arms slot 1 and opens the plain Delete Character Confirm message box (no sound); second click plays a click, starts the 10-tick cooldown and asks the server to delete the character. The server confirms with a Confirm message box."
 
 [[action]]
 key = "menu.delete-character-2"
 name = "Delete Second Character"
-description = "Click region x495..615, y245..272. Same as first slot for the second character slot."
+description = "Asks to confirm and delete the second character."
+details = "Click region x495..615, y245..272. Same as first slot for the second character slot."
 
 [[action]]
 key = "menu.delete-character-3"
 name = "Delete Third Character"
-description = "Click region x495..615, y369..396. Same as first slot for the third character slot."
+description = "Asks to confirm and delete the third character."
+details = "Click region x495..615, y369..396. Same as first slot for the third character slot."
 
 [[action]]
 key = "menu.exit"
 name = "Exit"
-description = "Stops the timer and connection, clears the edits, players, effects and map graphics, frees the menu and game graphics, destroys DirectX and terminates the application."
+description = "Leaves the game and closes the client."
+details = "Stops the timer and connection, clears the edits, players, effects and map graphics, frees the menu and game graphics, destroys DirectX and terminates the application."
 
 [[action]]
 key = "menu.login"
 name = "Log In"
-description = "Uses last mouse-move x,y in x360..450, y388..417. When login is enabled and both boxes are filled: sets login_enabled false, stores the account name, plays a click and sends the login request with the account name and password. 0.0.28 does not store host/port."
+description = "Sends the login request with the entered account name and password."
+details = "Uses last mouse-move x,y in x360..450, y388..417. When login is enabled and both boxes are filled: sets login_enabled false, stores the account name, plays a click and sends the login request with the account name and password. 0.0.28 does not store host/port."
 
 [[action]]
 key = "menu.login-cancel"
 name = "Cancel Login"
-description = "Uses last mouse-move x,y in x452..542, y388..417; clears the edits, reloads the main menu screen with new artwork and returns to it. Does not play a sound."
+description = "Cancels login and returns to the main menu."
+details = "Uses last mouse-move x,y in x452..542, y388..417; clears the edits, reloads the main menu screen with new artwork and returns to it. Does not play a sound."
 
 [[action]]
 key = "menu.login-character-1"
 name = "Log In First Character"
-description = "Click region x495..615, y93..120. When cooldown is 0 and slot 1 is occupied: stores the character name, plays a click, closes any form, starts the 10-tick cooldown, clears the map/item/class/guild/entering flags and asks the server to select that character."
+description = "Logs in the first character."
+details = "Click region x495..615, y93..120. When cooldown is 0 and slot 1 is occupied: stores the character name, plays a click, closes any form, starts the 10-tick cooldown, clears the map/item/class/guild/entering flags and asks the server to select that character."
 
 [[action]]
 key = "menu.login-character-2"
 name = "Log In Second Character"
-description = "Click region x495..615, y217..244. Same as first slot for the second character slot."
+description = "Logs in the second character."
+details = "Click region x495..615, y217..244. Same as first slot for the second character slot."
 
 [[action]]
 key = "menu.login-character-3"
 name = "Log In Third Character"
-description = "Click region x495..615, y341..368. Same as first slot for the third character slot."
+description = "Logs in the third character."
+details = "Click region x495..615, y341..368. Same as first slot for the third character slot."
 
 [[action]]
 key = "menu.message-close"
 name = "Close Message Box"
-description = "Closes the message box, turns the caret back on and plays the dialog click sound. 0.0.28 has no password reset side effects; closing a progress box cancels the pending account send when the account timer next runs."
+description = "Closes the message box."
+details = "Closes the message box, turns the caret back on and plays the dialog click sound. 0.0.28 has no password reset side effects; closing a progress box cancels the pending account send when the account timer next runs."
 
 [[action]]
 key = "menu.message-confirm"
 name = "Confirm Delete Character"
-description = "Sends the character delete confirmation to the server, closes the message box and turns the caret back on. Does not play a sound."
+description = "Confirms deleting the character and closes the message box."
+details = "Sends the character delete confirmation to the server, closes the message box and turns the caret back on. Does not play a sound."
 
 [[action]]
 key = "menu.new-character"
 name = "New Character"
-description = "Clears the edits, plays a click, starts the character select cooldown and asks the server to create a character; the reply opens the Create Character form."
+description = "Asks the server to create a new character."
+details = "Clears the edits, plays a click, starts the character select cooldown and asks the server to create a character; the reply opens the Create Character form."
 
 [[action]]
 key = "menu.open-change-password"
-name = "Change Password"
-description = "Loads the 360x240 change password panel, enables the form, clears the edits, plays a click, adds four 132x20 boxes at form x200, y60/89/119/149 (hidden border/background, popup-edits color, max lengths 16/12/12/12, AlphanumericSpaces filter, password mode on New and Confirm only), focuses Account Name and opens the Change Password form."
+name = "Open Change Password Form"
+description = "Opens the Change Password form."
+details = "Loads the 360x240 change password panel, enables the form, clears the edits, plays a click, adds four 132x20 boxes at form x200, y60/89/119/149 (hidden border/background, popup-edits color, max lengths 16/12/12/12, AlphanumericSpaces filter, password mode on New and Confirm only), focuses Account Name and opens the Change Password form."
 
 [[action]]
 key = "menu.password-delete"
 name = "Delete Last Password Character"
-description = "Removes the last keypad password character and plays the send sound."
+description = "Deletes the last character typed on the password keypad."
+details = "Removes the last keypad password character and plays the send sound."
 
 [[action]]
 key = "menu.password-down"
 name = "Move Keypad Cursor Down"
-description = "Moves the letter-pad cursor down one row when it is not on row 5, sets cursor_blink to 5 and plays the item pickup sound."
+description = "Moves the keypad cursor down one step."
+details = "Moves the letter-pad cursor down one row when it is not on row 5, sets cursor_blink to 5 and plays the item pickup sound."
 
 [[action]]
 key = "menu.password-grid-info"
 name = "Keypad Help"
-description = "Opens the plain message box with the Information title, the Use Your Arrowkeys text and the key picture, and turns the caret off. Does not play a sound."
+description = "Shows help for using the password keypad."
+details = "Opens the plain message box with the Information title, the Use Your Arrowkeys text and the key picture, and turns the caret off. Does not play a sound."
 
 [[action]]
 key = "menu.password-left"
 name = "Move Keypad Cursor Left"
-description = "Moves the letter-pad cursor left one column when it is not on column 0, sets cursor_blink to 5 and plays the item pickup sound."
+description = "Moves the keypad cursor left one step."
+details = "Moves the letter-pad cursor left one column when it is not on column 0, sets cursor_blink to 5 and plays the item pickup sound."
 
 [[action]]
 key = "menu.password-login"
-name = "Log In with Keypad Password"
-description = "Uses last mouse-move x,y in x360..450, y388..417. When login is enabled and the stored account name and keypad password are both non-empty: sets login_enabled false, plays a click and sends the login request with both in lower case."
+name = "Log In With Keypad Password"
+description = "Sends the login request with the keypad password."
+details = "Uses last mouse-move x,y in x360..450, y388..417. When login is enabled and the stored account name and keypad password are both non-empty: sets login_enabled false, plays a click and sends the login request with both in lower case."
 
 [[action]]
 key = "menu.password-right"
 name = "Move Keypad Cursor Right"
-description = "Moves the letter-pad cursor right one column when it is not on column 5, sets cursor_blink to 5 and plays the item pickup sound."
+description = "Moves the keypad cursor right one step."
+details = "Moves the letter-pad cursor right one column when it is not on column 5, sets cursor_blink to 5 and plays the item pickup sound."
 
 [[action]]
 key = "menu.password-select"
 name = "Pick Keypad Letter"
-description = "Adds the letter or digit under the cursor to the password while length <=15 (16 characters allowed); plays the dialog click sound when the new length is even (and jumps the cursor to a random column and row 1..4) or the normal click sound when odd."
+description = "Types the selected keypad key into the password."
+details = "Adds the letter or digit under the cursor to the password while length <=15 (16 characters allowed); plays the dialog click sound when the new length is even (and jumps the cursor to a random column and row 1..4) or the normal click sound when odd."
 
 [[action]]
 key = "menu.password-space"
-name = "Type a Space"
-description = "Adds a space to the password (guard allows up to 16 characters) and plays a click."
+name = "Type A Space"
+description = "Adds a space to the keypad password."
+details = "Adds a space to the password (guard allows up to 16 characters) and plays a click."
 
 [[action]]
 key = "menu.password-up"
 name = "Move Keypad Cursor Up"
-description = "Moves the letter-pad cursor up one row when it is not on row 0, sets cursor_blink to 5 and plays the item pickup sound."
+description = "Moves the keypad cursor up one step."
+details = "Moves the letter-pad cursor up one row when it is not on row 0, sets cursor_blink to 5 and plays the item pickup sound."
 
 [[action]]
 key = "menu.pick-hair-color"
 name = "Pick Hair Color"
-description = "Clicking the hair color row advances the preview hair color 0 to 9 (9 wraps to 0), reloads the preview graphics and plays the select sound."
+description = "Chooses a hair color for the character preview."
+details = "Clicking the hair color row advances the preview hair color 0 to 9 (9 wraps to 0), reloads the preview graphics and plays the select sound."
 
 [[action]]
 key = "menu.pick-hair-style"
 name = "Pick Hair Style"
-description = "Clicking the hair style row advances the preview hair style 1 to 20 (20 wraps to 1), reloads the preview graphics and plays the select sound."
+description = "Chooses a hair style for the character preview."
+details = "Clicking the hair style row advances the preview hair style 1 to 20 (20 wraps to 1), reloads the preview graphics and plays the select sound."
 
 [[action]]
 key = "menu.pick-skin"
 name = "Pick Skin"
-description = "Clicking the skin row advances the preview skin 0 to 3 (3 wraps to 0), reloads the preview graphics and plays the select sound. 0.0.28 has no locked skins."
+description = "Chooses a skin tone for the character preview."
+details = "Clicking the skin row advances the preview skin 0 to 3 (3 wraps to 0), reloads the preview graphics and plays the select sound. 0.0.28 has no locked skins."
 
 [[action]]
 key = "menu.play"
 name = "Play"
-description = "Closes the current menu screens, clears the edit boxes and opens the login screen (two boxes at x402, y315/351 when the soft keypad is skipped, account-name grid at x402, y353 otherwise); connects to the server first when no session exists. 0.0.28 defaults to showing the soft keypad (skip_softpad false). Plays a click."
+description = "Opens the login screen."
+details = "Closes the current menu screens, clears the edit boxes and opens the login screen (two boxes at x402, y315/351 when the soft keypad is skipped, account-name grid at x402, y353 otherwise); connects to the server first when no session exists. 0.0.28 defaults to showing the soft keypad (skip_softpad false). Plays a click."
 
 [[action]]
 key = "menu.rotate-preview"
 name = "Turn Preview"
-description = "Clicking the preview area at form x244..325, y75..159 turns the preview figure a quarter (0->1->2->3->0) and plays the select sound. It does not overlap the choice rows."
+description = "Turns the character preview to the next facing."
+details = "Clicking the preview area at form x244..325, y75..159 turns the preview figure a quarter (0->1->2->3->0) and plays the select sound. It does not overlap the choice rows."
 
 [[action]]
 key = "menu.text-scroll-down"
 name = "Scroll Text Down"
-description = "Scrolls the text window down one line; holding the button repeats after 4 ticks and each tick after that."
+description = "Scrolls the text window down one line."
+details = "Scrolls the text window down one line; holding the button repeats after 4 ticks and each tick after that."
 
 [[action]]
 key = "menu.text-scroll-up"
 name = "Scroll Text Up"
-description = "Scrolls the text window up one line; holding the button repeats after 4 ticks and each tick after that."
+description = "Scrolls the text window up one line."
+details = "Scrolls the text window up one line; holding the button repeats after 4 ticks and each tick after that."
 
 [[action]]
 key = "menu.text-thumb-drag"
 name = "Drag Text Scroll Thumb"
-description = "Drags the scroll thumb between 0 and 72 pixels; the first visible line is (line count - 7) * position / 72 rounded down."
+description = "Drags the text scroll thumb to a new position."
+details = "Drags the scroll thumb between 0 and 72 pixels; the first visible line is (line count - 7) * position / 72 rounded down."
 
 [[action]]
 key = "menu.text-window-ok"
 name = "Close Text Window"
-description = "Closes the menu text window, turns the caret back on and plays the dialog click sound."
+description = "Closes the text window."
+details = "Closes the menu text window, turns the caret back on and plays the dialog click sound."
 
 [[action]]
 key = "menu.toggle-gender"
 name = "Switch Gender"
-description = "Clicking the gender row toggles the preview gender between 0 and 1, reloads the preview graphics and plays the select sound."
+description = "Switches the preview gender between male and female."
+details = "Clicking the gender row toggles the preview gender between 0 and 1, reloads the preview graphics and plays the select sound."
