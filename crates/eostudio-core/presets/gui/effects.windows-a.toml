@@ -1,6 +1,3 @@
-# Visible effects for the windows-a actions: windows closing, pages, scrolls,
-# the amount box and simple value switches.
-
 [[effect]]
 action = "amount.cancel"
 effect = "close"
@@ -120,7 +117,6 @@ screen = "stat"
 action = "barber.next-page"
 effect = "step"
 value = "barber.style_page"
-by = 1
 min = 0
 max = 1
 
@@ -142,7 +138,6 @@ literal = 0
 action = "barber.turn-preview"
 effect = "step"
 value = "barber.preview_direction"
-by = 1
 min = 0
 max = 3
 wrap = true
@@ -151,7 +146,6 @@ wrap = true
 action = "form.scroll-down"
 effect = "step"
 value = "input-form.scroll"
-by = 1
 min = 0
 
 [[effect]]
@@ -255,7 +249,6 @@ screen = "input-form"
 action = "jukebox.next-song"
 effect = "step"
 value = "jukebox.selected_song"
-by = 1
 min = 0
 max = 19
 wrap = true
@@ -342,7 +335,6 @@ literal = 0
 action = "learn.scroll-down"
 effect = "step"
 value = "learn.scroll"
-by = 1
 min = 0
 
 [[effect]]
@@ -356,7 +348,6 @@ min = 0
 action = "locker.scroll-down"
 effect = "step"
 value = "locker.scroll"
-by = 1
 min = 0
 
 [[effect]]
@@ -577,7 +568,6 @@ screen = "shop"
 action = "shop.scroll-down"
 effect = "step"
 value = "shop.scroll"
-by = 1
 min = 0
 
 [[effect]]
@@ -627,7 +617,6 @@ literal = 0
 action = "trade.own-down"
 effect = "step"
 value = "trade.scroll"
-by = 1
 min = 0
 
 [[effect]]
@@ -641,7 +630,6 @@ min = 0
 action = "trade.partner-down"
 effect = "step"
 value = "trade.scroll"
-by = 1
 min = 0
 
 [[effect]]

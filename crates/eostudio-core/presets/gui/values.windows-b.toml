@@ -462,7 +462,7 @@ fields = [
 key = "quest.lines"
 name = "Current quest lines"
 type = "list"
-description = "Wrapped lines of the current quests, sorted by name; up to 12 shown at a time. The progress text is \"n/a\" when the server sent 0/0."
+description = "Wrapped lines of the current quests, sorted by the packed token string; up to 12 shown at a time. The progress text is \"n/a\" when the server sent 0/0."
 sample = [{ "item.detail" = "Defeat 5 slimes", "item.hovered" = false, "item.name" = "A Test of Strength", "item.progress" = "2 / 5", "item.step_icon" = 1 }, { "item.detail" = "Return to the jeweler", "item.hovered" = false, "item.name" = "The Missing Ring", "item.progress" = "n/a", "item.step_icon" = 0 }]
 fields = [
   { key = "item.name", name = "Quest name", type = "text" },

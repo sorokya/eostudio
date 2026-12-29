@@ -129,7 +129,7 @@ description = "Character name box on the create character form (letters only, no
 key = "menu.credits_lines"
 name = "Credit Lines"
 type = "list"
-description = "The built-in credit list from Ctrl_credits.cpp: title, heading and name lines with their style letter (h, t, n, s), including theme author and co-authors when a theme is loaded."
+description = "The built-in credit list from Ctrl_credits.cpp: title, heading and name lines with their style letter (h, t, n), including theme author and co-authors when a theme is loaded."
 fields = [
   { key = "item.text", name = "Credit line", type = "text" },
   { key = "item.style", name = "Line style", type = "text" },

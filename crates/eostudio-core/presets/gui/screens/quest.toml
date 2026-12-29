@@ -206,7 +206,6 @@ down = { rect = [449, 228, 16, 15], hit = [449, 228, 16, 16], sprite = "window.s
 thumb = { rect = [449, 60, 16, 15], hit = [449, 58, 16, 16], sprite = "window.scroll-thumb" }
 travel = 152
 step = 1
-repeat = 4
 
 [[element]]
 id = "scrollbar-history"
@@ -221,7 +220,6 @@ down = { rect = [449, 228, 16, 15], hit = [449, 228, 16, 16], sprite = "window.s
 thumb = { rect = [449, 60, 16, 15], hit = [449, 58, 16, 16], sprite = "window.scroll-thumb" }
 travel = 152
 step = 1
-repeat = 4
 
 [[element]]
 id = "history-button"

@@ -1036,6 +1036,34 @@ fn draw_credits_special(
                 align: Align::Left,
             }),
         });
+        if style_key == "t"
+            && let Some(SettingValue::Table(underline)) = settings.get("title_underline")
+        {
+            let number = |key: &str| match underline.get(key) {
+                Some(SettingValue::Number(value)) => *value as i32,
+                Some(SettingValue::Text(value)) => value.trim().parse().unwrap_or(0),
+                _ => 0,
+            };
+            let color = match underline.get("color") {
+                Some(SettingValue::Text(value)) => resolve_color(ctx.data, value),
+                _ => [0, 0, 0],
+            };
+            output.push(DrawItem {
+                element: element.id.clone(),
+                list_entry,
+                clip: None,
+                kind: DrawKind::Fill(DrawFill {
+                    rect: [
+                        number("x"),
+                        y + number("dy"),
+                        number("width"),
+                        number("height"),
+                    ],
+                    color,
+                    alpha: resolved.alpha.unwrap_or(255),
+                }),
+            });
+        }
     }
 }
 
@@ -1308,9 +1336,14 @@ fn push_hit_area(
     let _ = ctx;
 }
 
-fn hit_rect(resolved: &Element, x: i32, y: i32) -> Rect {
+fn hit_rect(resolved: &Element, x: i32, y: i32, parent_origin: (i32, i32)) -> Rect {
     if let Some(hit) = resolved.hit {
-        [x + hit[0], y + hit[1], hit[2], hit[3]]
+        [
+            parent_origin.0 + hit[0],
+            parent_origin.1 + hit[1],
+            hit[2],
+            hit[3],
+        ]
     } else {
         [x, y, resolved.rect[2], resolved.rect[3]]
     }
@@ -1474,6 +1507,13 @@ fn draw_normal_element(
                             bottom,
                         );
                     } else {
+                        let mut src = src;
+                        if resolved.width.is_some() {
+                            src[2] = src[2].min(resolved.rect[2]);
+                        }
+                        if resolved.height.is_some() {
+                            src[3] = src[3].min(resolved.rect[3]);
+                        }
                         push_piece(output, x, y, src, dst_w, dst_h);
                     }
                 }
@@ -1758,7 +1798,7 @@ fn draw_normal_element(
             element,
             resolved,
             ctx,
-            hit_rect(resolved, parent_origin.0, parent_origin.1),
+            hit_rect(resolved, x, y, parent_origin),
             None,
             list_entry,
             None,

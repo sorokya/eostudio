@@ -150,7 +150,6 @@ down = { rect = [190, 255, 16, 15], hit = [190, 255, 16, 16], sprite = "book.scr
 thumb = { rect = [190, 51, 16, 15], hit = [190, 51, 15, 16], sprite = "book.scroll-thumb" }
 travel = 188
 step = 1
-repeat = 4
 
 [[element]]
 id = "close"

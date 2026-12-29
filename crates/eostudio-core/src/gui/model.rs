@@ -187,6 +187,54 @@ pub struct ActionDef {
     pub messages: Vec<String>,
 }
 
+/// One effect attached to an action in `effects.<area>.toml`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EffectKind {
+    Open {
+        screen: String,
+        page: Option<String>,
+    },
+    Close {
+        screen: Option<String>,
+    },
+    Page {
+        screen: String,
+        page: String,
+    },
+    Set {
+        value: String,
+        literal: GuiValue,
+    },
+    Toggle {
+        value: String,
+    },
+    Step {
+        value: String,
+        by: i64,
+        min: Option<i64>,
+        max: Option<i64>,
+        wrap: bool,
+    },
+    Focus {
+        element: Option<String>,
+    },
+    Message {
+        message: String,
+    },
+    Sound {
+        sound: String,
+    },
+    Select {
+        list: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Effect {
+    pub when: Vec<Condition>,
+    pub kind: EffectKind,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MessageTrigger {
     Hover,
@@ -449,6 +497,7 @@ pub enum TextCase {
     Upper,
     Lower,
     FirstUpper,
+    Name,
 }
 
 impl TextCase {
@@ -458,6 +507,7 @@ impl TextCase {
             Self::Upper => "upper",
             Self::Lower => "lower",
             Self::FirstUpper => "first-upper",
+            Self::Name => "name",
         }
     }
 
@@ -467,6 +517,7 @@ impl TextCase {
             "upper" => Self::Upper,
             "lower" => Self::Lower,
             "first-upper" => Self::FirstUpper,
+            "name" => Self::Name,
             _ => return None,
         })
     }
@@ -1238,6 +1289,16 @@ pub struct Screen {
     pub layouts: Vec<ScreenLayout>,
     pub elements: Vec<Element>,
     pub previews: Vec<Preview>,
+}
+
+/// Key lists from a preset's `removed.toml`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RemovedKeys {
+    pub screens: Vec<String>,
+    pub sprites: Vec<String>,
+    pub values: Vec<String>,
+    pub actions: Vec<String>,
+    pub messages: Vec<String>,
 }
 
 /// Every GUI data collection merged (built-in or built-in plus a project overlay).

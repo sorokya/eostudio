@@ -374,13 +374,6 @@ rect = [109, 114, 60, 15]
 transparent = "black"
 
 [[sprite]]
-key = "iface.back"
-name = "Tooltip Dark Back Surface"
-file = 0
-graphic = 0
-rect = [0, 0, 442, 99]
-
-[[sprite]]
 key = "iface.bar-row-0"
 name = "Boss Bar Row 0"
 file = 2
@@ -5892,15 +5885,6 @@ name = "Interface Small Button 1"
 file = 2
 graphic = 122
 rect = [0, 16, 31, 16]
-transparent = "black"
-
-[[sprite]]
-key = "iface.small-icon--1"
-name = "Small Icon -1"
-file = 2
-graphic = 132
-rect = [0, -13, 13, 13]
-accept = ["cut-out-outside-bitmap"]
 transparent = "black"
 
 [[sprite]]

@@ -77,7 +77,7 @@ max_length = 16
 filter = "letters-digits"
 border = true
 background = true
-spaces = "single"
+spaces = "any"
 
 [[element]]
 id = "password"

@@ -154,7 +154,7 @@ rect = [126, 70, 170, 20]
 max_length = 3
 filter = "letters"
 letter_case = "upper"
-spaces = "single"
+spaces = "none"
 
 [[element.case]]
 when = [{ value = "game.form_kind", is = 2 }, { value = "game.message_visible", is = false }]
@@ -163,7 +163,7 @@ rect = [126, 70, 170, 20]
 max_length = 3
 filter = "letters"
 letter_case = "upper"
-spaces = "single"
+spaces = "none"
 
 [[element.case]]
 when = [{ value = "game.form_kind", is = 3 }, { value = "game.message_visible", is = false }]
@@ -172,7 +172,7 @@ rect = [126, 70, 145, 20]
 max_length = 16
 filter = "password"
 letter_case = "as-typed"
-spaces = "none"
+spaces = "any"
 
 [[element.case]]
 when = [{ value = "game.form_kind", is = 4 }, { value = "game.message_visible", is = false }]
@@ -181,7 +181,7 @@ rect = [126, 70, 170, 20]
 max_length = 14
 filter = "letters"
 letter_case = "as-typed"
-spaces = "single"
+spaces = "any"
 
 [[element.case]]
 when = [{ value = "game.form_kind", is = 5 }, { value = "game.message_visible", is = false }]
@@ -190,7 +190,7 @@ rect = [126, 70, 170, 20]
 max_length = 16
 filter = "email"
 letter_case = "as-typed"
-spaces = "none"
+spaces = "any"
 
 [[element]]
 id = "edit-2"
@@ -209,7 +209,7 @@ name = "Guild name"
 rect = [126, 93, 170, 20]
 max_length = 24
 filter = "letters-digits"
-spaces = "single"
+spaces = "any"
 
 [[element.case]]
 when = [{ value = "game.form_kind", is = 2 }, { value = "game.message_visible", is = false }]
@@ -217,7 +217,7 @@ name = "Recruiter"
 rect = [126, 93, 170, 20]
 max_length = 14
 filter = "letters"
-spaces = "single"
+spaces = "any"
 
 [[element.case]]
 when = [{ value = "game.form_kind", is = 3 }, { value = "game.message_visible", is = false }]
@@ -225,15 +225,15 @@ name = "Rank 2 name"
 rect = [126, 93, 145, 20]
 max_length = 16
 filter = "password"
-spaces = "none"
+spaces = "any"
 
 [[element.case]]
 when = [{ value = "game.form_kind", is = 4 }, { value = "game.message_visible", is = false }]
 name = "Rank number"
 rect = [126, 93, 170, 20]
 max_length = 1
-filter = "letters-digits"
-spaces = "single"
+filter = "digits"
+spaces = "none"
 min = 1
 max = 9
 
@@ -243,7 +243,7 @@ name = "Report reason"
 rect = [126, 93, 170, 20]
 max_length = 48
 filter = "any"
-spaces = "none"
+spaces = "any"
 
 [[element]]
 id = "edit-3"
@@ -256,7 +256,7 @@ style = "popup-edits"
 value = "game.form_row_text3"
 filter = "password"
 letter_case = "as-typed"
-spaces = "none"
+spaces = "any"
 
 [[element.case]]
 when = [{ value = "game.form_kind", is = 1 }, { value = "game.message_visible", is = false }]
@@ -281,7 +281,7 @@ value = "game.form_row_text4"
 max_length = 16
 filter = "password"
 letter_case = "as-typed"
-spaces = "none"
+spaces = "any"
 
 [[element.case]]
 when = [{ value = "game.form_kind", is = 3 }, { value = "game.message_visible", is = false }]
@@ -297,7 +297,7 @@ value = "game.form_row_text5"
 max_length = 16
 filter = "password"
 letter_case = "as-typed"
-spaces = "none"
+spaces = "any"
 
 [[element.case]]
 when = [{ value = "game.form_kind", is = 3 }, { value = "game.message_visible", is = false }]

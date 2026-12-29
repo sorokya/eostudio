@@ -4,7 +4,6 @@ kind = "overlay"
 rect = [0, 0, 640, 480]
 layer = 210
 
-when = [{ value = "main.page", is = "play" }]
 # The parts of the 0.0.28 bottom panel drawn after the panel contents:
 # tab buttons, status line, clock widget, chat input line and chat mode icon
 # (TMainForm.cpp:2420-2960, DrawTabButtons Gfx_interface.cpp:1365-1465).
@@ -148,6 +147,7 @@ id = "status-line-background"
 name = "Status Line Background"
 kind = "image"
 rect = [99, 452, 443, 18]
+when = [{ value = "main.status_message_visible", is = true }]
 sprite = "panels.status-line-background"
 
 [[element]]
@@ -187,6 +187,7 @@ id = "chat-mode-icon"
 name = "Chat Mode Icon"
 kind = "image"
 rect = [16, 309, 83, 21]
+when = [{ any = [{ value = "chat.mode", not = 0 }, { value = "chat.locked", is = true }] }]
 sprite = "iface.chat-mode-icon-0"
 [[element.case]]
 when = [{ value = "chat.locked", is = true }]
@@ -215,6 +216,7 @@ id = "chat-input"
 name = "Chat Input"
 kind = "edit"
 rect = [120, 309, 470, 20]
+accept = ["overlapping-click-areas"]
 hit = [120, 309, 471, 21]
 value = "chat.input"
 style = "chat-edit"

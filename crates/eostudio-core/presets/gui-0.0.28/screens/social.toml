@@ -11,6 +11,7 @@ id = "background"
 name = "Social window"
 kind = "image"
 rect = [0, 0, 284, 290]
+accept = ["overlapping-click-areas"]
 hit = [0, 0, 285, 291]
 sprite = "shop.background"
 drag = "window"
@@ -99,6 +100,7 @@ name = "Friend list scroll bar"
 kind = "scrollbar"
 rect = [252, 44, 16, 200]
 target = "friends"
+position = { value = "social.thumb_offset" }
 travel = 152
 step = 1
 repeat = 4
@@ -113,6 +115,7 @@ name = "Ignore list scroll bar"
 kind = "scrollbar"
 rect = [252, 44, 16, 200]
 target = "ignored"
+position = { value = "social.thumb_offset" }
 travel = 152
 step = 1
 repeat = 4
@@ -126,6 +129,7 @@ id = "add"
 name = "Add friend or ignored name"
 kind = "button"
 rect = [48, 252, 90, 28]
+accept = ["overlapping-click-areas"]
 hit = [48, 253, 91, 27]
 sprite = "game.button-6"
 action = "social.add"
@@ -207,3 +211,120 @@ name = "Ignored players, empty"
 "social.title" = "Alice's Ignore List"
 "social.ignored" = []
 "social.count" = 0
+
+[[preview]]
+name = "friends"
+hover = "friends#1"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+"social.count" = 6
+"social.friends" = [{ "item.hovered" = false, "item.name" = "friend100", "item.online" = true }, { "item.hovered" = false, "item.name" = "friend101", "item.online" = false }, { "item.hovered" = false, "item.name" = "friend102", "item.online" = false }, { "item.hovered" = false, "item.name" = "friend103", "item.online" = true }, { "item.hovered" = false, "item.name" = "friend104", "item.online" = false }, { "item.hovered" = false, "item.name" = "friend105", "item.online" = false }]
+"social.page" = "friends"
+"social.scroll" = 0
+"social.thumb_offset" = 0
+"social.title" = "Social"
+
+[[preview]]
+name = "ignore"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+"social.count" = 5
+"social.ignored" = [{ "item.hovered" = false, "item.name" = "foe100" }, { "item.hovered" = false, "item.name" = "foe101" }, { "item.hovered" = false, "item.name" = "foe102" }, { "item.hovered" = false, "item.name" = "foe103" }, { "item.hovered" = false, "item.name" = "foe104" }]
+"social.page" = "ignored"
+"social.scroll" = 0
+"social.thumb_offset" = 0
+"social.title" = "Social"
+
+[[preview]]
+name = "long-scrolled-middle"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+"social.count" = 24
+"social.friends" = [{ "item.hovered" = false, "item.name" = "friend100", "item.online" = true }, { "item.hovered" = false, "item.name" = "friend101", "item.online" = false }, { "item.hovered" = false, "item.name" = "friend102", "item.online" = false }, { "item.hovered" = false, "item.name" = "friend103", "item.online" = true }, { "item.hovered" = false, "item.name" = "friend104", "item.online" = false }, { "item.hovered" = false, "item.name" = "friend105", "item.online" = false }, { "item.hovered" = false, "item.name" = "friend106", "item.online" = true }, { "item.hovered" = false, "item.name" = "friend107", "item.online" = false }, { "item.hovered" = false, "item.name" = "friend108", "item.online" = false }, { "item.hovered" = false, "item.name" = "friend109", "item.online" = true }, { "item.hovered" = false, "item.name" = "friend110", "item.online" = false }, { "item.hovered" = false, "item.name" = "friend111", "item.online" = false }, { "item.hovered" = false, "item.name" = "friend112", "item.online" = true }, { "item.hovered" = false, "item.name" = "friend113", "item.online" = false }, { "item.hovered" = false, "item.name" = "friend114", "item.online" = false }, { "item.hovered" = false, "item.name" = "friend115", "item.online" = true }, { "item.hovered" = false, "item.name" = "friend116", "item.online" = false }, { "item.hovered" = false, "item.name" = "friend117", "item.online" = false }, { "item.hovered" = false, "item.name" = "friend118", "item.online" = true }, { "item.hovered" = false, "item.name" = "friend119", "item.online" = false }, { "item.hovered" = false, "item.name" = "friend120", "item.online" = false }, { "item.hovered" = false, "item.name" = "friend121", "item.online" = true }, { "item.hovered" = false, "item.name" = "friend122", "item.online" = false }, { "item.hovered" = false, "item.name" = "friend123", "item.online" = false }]
+"social.page" = "friends"
+"social.scroll" = 8
+"social.thumb_offset" = 50
+"social.title" = "Social"
+
+[[preview]]
+name = "empty"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+"social.count" = 0
+"social.friends" = []
+"social.page" = "friends"
+"social.scroll" = 0
+"social.thumb_offset" = 0
+"social.title" = "Social"
+
+[[preview]]
+name = "buttons-hover"
+hover = ["add", "close", "scrollbar-friends#up"]
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+"social.count" = 3
+"social.friends" = [{ "item.hovered" = false, "item.name" = "friend100", "item.online" = true }, { "item.hovered" = false, "item.name" = "friend101", "item.online" = false }, { "item.hovered" = false, "item.name" = "friend102", "item.online" = false }]
+"social.page" = "friends"
+"social.scroll" = 0
+"social.thumb_offset" = 0
+"social.title" = "Social"
+
+[[preview]]
+name = "add-hover"
+hover = "add"
+open = ["main", "hud", "actor-overlays", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+"social.count" = 4
+"social.friends" = [{ "item.hovered" = false, "item.name" = "friend100", "item.online" = true }, { "item.hovered" = false, "item.name" = "friend101", "item.online" = false }, { "item.hovered" = false, "item.name" = "friend102", "item.online" = false }, { "item.hovered" = false, "item.name" = "friend103", "item.online" = true }]
+"social.page" = "friends"
+"social.scroll" = 0
+"social.thumb_offset" = 0
+"social.title" = "Social"
+
+[[preview]]
+name = "close-hover"
+hover = "close"
+open = ["main", "hud", "actor-overlays", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+"social.count" = 4
+"social.friends" = [{ "item.hovered" = false, "item.name" = "friend100", "item.online" = true }, { "item.hovered" = false, "item.name" = "friend101", "item.online" = false }, { "item.hovered" = false, "item.name" = "friend102", "item.online" = false }, { "item.hovered" = false, "item.name" = "friend103", "item.online" = true }]
+"social.page" = "friends"
+"social.scroll" = 0
+"social.thumb_offset" = 0
+"social.title" = "Social"
+
+[[preview]]
+name = "scroll-down-hover"
+hover = "scrollbar-friends#down"
+open = ["main", "hud", "actor-overlays", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+"social.count" = 12
+"social.friends" = [{ "item.hovered" = false, "item.name" = "friend100", "item.online" = true }, { "item.hovered" = false, "item.name" = "friend101", "item.online" = false }, { "item.hovered" = false, "item.name" = "friend102", "item.online" = false }, { "item.hovered" = false, "item.name" = "friend103", "item.online" = true }, { "item.hovered" = false, "item.name" = "friend104", "item.online" = false }, { "item.hovered" = false, "item.name" = "friend105", "item.online" = false }, { "item.hovered" = false, "item.name" = "friend106", "item.online" = true }, { "item.hovered" = false, "item.name" = "friend107", "item.online" = false }, { "item.hovered" = false, "item.name" = "friend108", "item.online" = false }, { "item.hovered" = false, "item.name" = "friend109", "item.online" = true }, { "item.hovered" = false, "item.name" = "friend110", "item.online" = false }, { "item.hovered" = false, "item.name" = "friend111", "item.online" = false }]
+"social.page" = "friends"
+"social.scroll" = 0
+"social.thumb_offset" = 0
+"social.title" = "Social"

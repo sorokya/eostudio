@@ -742,6 +742,90 @@ pub fn write_actions(actions: &[ActionDef]) -> String {
     out
 }
 
+pub fn write_effects(effects: &[(String, Effect)]) -> String {
+    let mut out = String::new();
+    for (index, (action, effect)) in effects.iter().enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        out.push_str("[[effect]]\n");
+        let _ = writeln!(out, "action = {}", toml_string(action));
+        if !effect.when.is_empty() {
+            let _ = writeln!(out, "when = {}", write_conditions(&effect.when));
+        }
+        match &effect.kind {
+            EffectKind::Open { screen, page } => {
+                out.push_str("effect = \"open\"\n");
+                let _ = writeln!(out, "screen = {}", toml_string(screen));
+                if let Some(page) = page {
+                    let _ = writeln!(out, "page = {}", toml_string(page));
+                }
+            }
+            EffectKind::Close { screen } => {
+                out.push_str("effect = \"close\"\n");
+                if let Some(screen) = screen {
+                    let _ = writeln!(out, "screen = {}", toml_string(screen));
+                }
+            }
+            EffectKind::Page { screen, page } => {
+                out.push_str("effect = \"page\"\n");
+                let _ = writeln!(out, "screen = {}", toml_string(screen));
+                let _ = writeln!(out, "page = {}", toml_string(page));
+            }
+            EffectKind::Set { value, literal } => {
+                out.push_str("effect = \"set\"\n");
+                let _ = writeln!(out, "value = {}", toml_string(value));
+                let _ = writeln!(out, "literal = {}", write_gui_value(literal));
+            }
+            EffectKind::Toggle { value } => {
+                out.push_str("effect = \"toggle\"\n");
+                let _ = writeln!(out, "value = {}", toml_string(value));
+            }
+            EffectKind::Step {
+                value,
+                by,
+                min,
+                max,
+                wrap,
+            } => {
+                out.push_str("effect = \"step\"\n");
+                let _ = writeln!(out, "value = {}", toml_string(value));
+                if *by != 1 {
+                    let _ = writeln!(out, "by = {by}");
+                }
+                if let Some(min) = min {
+                    let _ = writeln!(out, "min = {min}");
+                }
+                if let Some(max) = max {
+                    let _ = writeln!(out, "max = {max}");
+                }
+                if *wrap {
+                    out.push_str("wrap = true\n");
+                }
+            }
+            EffectKind::Focus { element } => {
+                out.push_str("effect = \"focus\"\n");
+                if let Some(element) = element {
+                    let _ = writeln!(out, "element = {}", toml_string(element));
+                }
+            }
+            EffectKind::Message { message } => {
+                out.push_str("effect = \"message\"\n");
+                let _ = writeln!(out, "message = {}", toml_string(message));
+            }
+            EffectKind::Sound { sound } => {
+                out.push_str("effect = \"sound\"\n");
+                let _ = writeln!(out, "sound = {}", toml_string(sound));
+            }
+            EffectKind::Select { list } => {
+                out.push_str("effect = \"select\"\n");
+                let _ = writeln!(out, "list = {}", toml_string(list));
+            }
+        }
+    }
+    out
+}
+
 pub fn write_messages(messages: &MessagesFile) -> String {
     let mut out = String::new();
     for (key, category) in &messages.categories {

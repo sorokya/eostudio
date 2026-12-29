@@ -346,6 +346,167 @@ pub fn check(data: &GuiData, sizes: Option<SizeLookup<'_>>) -> Vec<Finding> {
     findings
 }
 
+/// Values the runtime engine can create for any screen (`<screen>.scroll`).
+pub fn effect_value_exists(data: &GuiData, key: &str) -> bool {
+    if data.values.contains_key(key) {
+        return true;
+    }
+    if let Some(screen) = key.strip_suffix(".scroll") {
+        return data.screens.contains_key(screen);
+    }
+    if let Some(screen) = key.strip_suffix(".page") {
+        return data
+            .screens
+            .get(screen)
+            .is_some_and(|screen| !screen.pages.is_empty());
+    }
+    false
+}
+
+/// Checks an `effects.<area>.toml` list against the GUI data.
+pub fn check_effects(data: &GuiData, effects: &[(String, Effect)]) -> Vec<Finding> {
+    let value_names = collect_value_names(data);
+    let mut findings = Vec::new();
+    let mut unknown = |action: &str, kind: &'static str, message: String| {
+        findings.push(Finding::sprite(action, kind, message));
+    };
+    for (action, effect) in effects {
+        if !data.actions.contains_key(action) {
+            unknown(
+                action,
+                "unknown-action",
+                format!("Effect names unknown action `{action}`."),
+            );
+            continue;
+        }
+        let mut refs = Vec::new();
+        for condition in &effect.when {
+            condition_refs(condition, &mut refs);
+        }
+        for key in &refs {
+            if !value_names.contains(key) && !effect_value_exists(data, key) {
+                unknown(
+                    action,
+                    "unknown-value",
+                    format!("Effect `{action}` condition names unknown value `{key}`."),
+                );
+            }
+        }
+        match &effect.kind {
+            EffectKind::Open { screen, page } => {
+                if let Some(target) = data.screens.get(screen) {
+                    if let Some(page) = page
+                        && !target.pages.contains(page)
+                    {
+                        unknown(
+                            action,
+                            "unknown-page",
+                            format!(
+                                "Effect `{action}` opens screen `{screen}` on unknown page `{page}`."
+                            ),
+                        );
+                    }
+                } else {
+                    unknown(
+                        action,
+                        "unknown-screen",
+                        format!("Effect `{action}` names unknown screen `{screen}`."),
+                    );
+                }
+            }
+            EffectKind::Close {
+                screen: Some(screen),
+            } => {
+                if !data.screens.contains_key(screen) {
+                    unknown(
+                        action,
+                        "unknown-screen",
+                        format!("Effect `{action}` names unknown screen `{screen}`."),
+                    );
+                }
+            }
+            EffectKind::Close { screen: None } => {}
+            EffectKind::Page { screen, page } => {
+                if let Some(target) = data.screens.get(screen) {
+                    if !target.pages.contains(page) {
+                        unknown(
+                            action,
+                            "unknown-page",
+                            format!(
+                                "Effect `{action}` names unknown page `{page}` of screen `{screen}`."
+                            ),
+                        );
+                    }
+                } else {
+                    unknown(
+                        action,
+                        "unknown-screen",
+                        format!("Effect `{action}` names unknown screen `{screen}`."),
+                    );
+                }
+            }
+            EffectKind::Set { value, .. }
+            | EffectKind::Toggle { value }
+            | EffectKind::Step { value, .. } => {
+                if !value_names.contains(value) && !effect_value_exists(data, value) {
+                    unknown(
+                        action,
+                        "unknown-value",
+                        format!("Effect `{action}` names unknown value `{value}`."),
+                    );
+                }
+            }
+            EffectKind::Focus { element } => {
+                if let Some(element) = element
+                    && !data
+                        .screens
+                        .values()
+                        .any(|screen| screen.elements.iter().any(|item| item.id == *element))
+                {
+                    unknown(
+                        action,
+                        "unknown-element",
+                        format!("Effect `{action}` focuses unknown element `{element}`."),
+                    );
+                }
+            }
+            EffectKind::Message { message } => {
+                if !data.messages.messages.contains_key(message) {
+                    unknown(
+                        action,
+                        "unknown-message",
+                        format!("Effect `{action}` names unknown message `{message}`."),
+                    );
+                }
+            }
+            EffectKind::Sound { sound } => {
+                if !data.sounds.contains_key(sound) {
+                    unknown(
+                        action,
+                        "unknown-sound",
+                        format!("Effect `{action}` names unknown sound `{sound}`."),
+                    );
+                }
+            }
+            EffectKind::Select { list } => {
+                let is_value = value_names.contains(list);
+                let is_element = data
+                    .screens
+                    .values()
+                    .any(|screen| screen.elements.iter().any(|element| element.id == *list));
+                if !is_value && !is_element {
+                    unknown(
+                        action,
+                        "unknown-value",
+                        format!("Effect `{action}` selects unknown list `{list}`."),
+                    );
+                }
+            }
+        }
+    }
+    findings
+}
+
 fn effective_rect(element: &Element, rect: Rect) -> Rect {
     if element.kind == ElementKind::Label {
         match element.align.unwrap_or(Align::Left) {

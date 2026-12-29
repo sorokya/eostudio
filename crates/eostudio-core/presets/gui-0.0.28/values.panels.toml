@@ -181,7 +181,7 @@ key = "chat.lines"
 name = "Chat Lines"
 type = "list"
 description = "The seven visible lines of the open chat tab with icon, color, indent and sender. 0.0.28 color codes (Gfx_interface.cpp:1791-1902): 0 #000000, 1 #5a3c00, 2 #e6d2c8, 3 #7d0a0a, 4 #f0f0c8, 5 #c8aa96 (private lines only use 0..4); otherwise default #000000. Icon is iface.small-icon-N: 0 speech, 1 server, 2 error, 3 map notice, 4 announce, 5 experience, 6 warning, 7 lookup, 10 party joined, 11 party, 12 admin, 16 item dropped, 17 item picked up, 18 out of range, 19 guild, 20 arena kill, 21 arena winner, 22 help request, 23 system notice. Indent in pixels is added to text x 124 (private later lines use sender width, local/global/group their stored indents, system none). Limits: private 100 lines, local/global/group 300, system 100; wrap at 420 pixels into at most 6 lines with a hyphen past width. Only 7 rows are visible; scroll clamps to count - 7."
-sample = [{ "item.icon" = "iface.small-icon-1", "item.text" = "Guard  Move along now.", "item.color" = "#f0f0c8", "item.indent" = 0, "item.sender" = "Guard", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Bram  Want to hunt together?", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Bram", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Aria  Sure, give me a minute.", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Aria", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Cora  I will join too.", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Cora", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Bram  Great!", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Bram", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Aria  Where should we meet?", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Aria", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Bram  By the fountain.", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Bram", "item.unread" = false }]
+sample = [{ "item.icon" = "iface.small-icon-1", "item.text" = "Guard  Move along now.", "item.color" = "#e6d2c8", "item.indent" = 0, "item.sender" = "Guard", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Bram  Want to hunt together?", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Bram", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Aria  Sure, give me a minute.", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Aria", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Cora  I will join too.", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Cora", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Bram  Great!", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Bram", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Aria  Where should we meet?", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Aria", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Bram  By the fountain.", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Bram", "item.unread" = false }]
 fields = [
   { key = "item.icon", name = "Line Icon", type = "graphic" },
   { key = "item.text", name = "Line Text", type = "text" },
@@ -677,7 +677,7 @@ key = "help.lines"
 name = "Help Lines"
 type = "list"
 description = "The wrapped lines of the open help page, seven visible rows 14 pixels apart at x 108 (icon) and x 124 (text), MS Sans Serif 8 black (#000000). Lines come from ./help/<page>.ehf: only <tag> or <tag value> lines are read; tag bold sets line_flag 1 and draws the line bold (title lines use bold, not underline); link value sets the link target and draws the line underlined; newline inserts a blank line; <noicon> hides the icon; plain lines wrap at 420 px into at most 13 pieces with a hyphen past width. The first piece of a plain line without a link and not noicon gets small icon 1 (iface.small-icon-1, 13x13); blank lines have no icon. Clicking x 124..568, y 350..447 maps row = (y - 350) / 14, adds top_line, and follows the target when nonempty (plays select sound); the clicked link text becomes the new title line with line_flag true."
-sample = [{ "item.icon" = "iface.small-icon-1", "item.has_icon" = true, "item.text" = "Endless help topics", "item.link" = "", "item.title" = true, "item.underlined" = false }, { "item.icon" = "", "item.has_icon" = false, "item.text" = "", "item.link" = "", "item.title" = false, "item.underlined" = false }, { "item.icon" = "iface.small-icon-0", "item.has_icon" = false, "item.text" = "Click on a topic to read more..", "item.link" = "", "item.title" = false, "item.underlined" = false }, { "item.icon" = "", "item.has_icon" = false, "item.text" = "", "item.link" = "", "item.title" = false, "item.underlined" = false }, { "item.icon" = "iface.small-icon-1", "item.has_icon" = true, "item.text" = "1. Using the endless client", "item.link" = "using", "item.title" = false, "item.underlined" = true }, { "item.icon" = "iface.small-icon-1", "item.has_icon" = true, "item.text" = "1.1 Buttons", "item.link" = "buttons", "item.title" = false, "item.underlined" = true }, { "item.icon" = "iface.small-icon-1", "item.has_icon" = true, "item.text" = "1.2 Chat Manual", "item.link" = "chat", "item.title" = false, "item.underlined" = true }]
+sample = [{ "item.icon" = "iface.small-icon-1", "item.has_icon" = true, "item.text" = "Endless help topics", "item.link" = "", "item.title" = true, "item.underlined" = false }, { "item.icon" = "", "item.has_icon" = false, "item.text" = "", "item.link" = "", "item.title" = false, "item.underlined" = false }, { "item.icon" = "", "item.has_icon" = false, "item.text" = "Click on a topic to read more..", "item.link" = "", "item.title" = false, "item.underlined" = false }, { "item.icon" = "", "item.has_icon" = false, "item.text" = "", "item.link" = "", "item.title" = false, "item.underlined" = false }, { "item.icon" = "iface.small-icon-1", "item.has_icon" = true, "item.text" = "1. Using the endless client", "item.link" = "using", "item.title" = true, "item.underlined" = false }, { "item.icon" = "", "item.has_icon" = false, "item.text" = "1.1 Buttons", "item.link" = "buttons", "item.title" = false, "item.underlined" = true }, { "item.icon" = "", "item.has_icon" = false, "item.text" = "1.2 Chat Manual", "item.link" = "chat", "item.title" = false, "item.underlined" = true }]
 fields = [
   { key = "item.icon", name = "Line Icon", type = "graphic" },
   { key = "item.has_icon", name = "Has Icon", type = "flag" },
@@ -1016,3 +1016,52 @@ type = "color"
 description = "Text color of the single-line item tooltip by item special: 0 and 5 #e1e1e1, 1 and 2 #f5c89c, 3 and 4 #fff0a5 (0.0.28 Gfx_interface.cpp:2736-2755 TColor literals 0xE1E1E1, 0x9CC8F5, 0xA5F0FF)."
 choices = ["#e1e1e1", "#f5c89c", "#fff0a5"]
 sample = "#e1e1e1"
+
+[[value]]
+key = "chat.scrollbar_position"
+name = "Chat Scroll Thumb Position"
+type = "number"
+description = "Thumb offset in pixels from the 348 top of the chat track; the client starts every tab at 50 and updates it from the scroll ratio."
+sample = 50
+
+[[value]]
+key = "group.thumb_offset"
+name = "Group Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the group scroll bar."
+sample = 0
+
+[[value]]
+key = "help.thumb_offset"
+name = "Help Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the help scroll bar."
+sample = 0
+
+[[value]]
+key = "news.thumb_offset"
+name = "News Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the news scroll bar."
+sample = 0
+
+[[value]]
+key = "playerlist.thumb_offset"
+name = "Player List Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the player list scroll bar."
+sample = 0
+
+[[value]]
+key = "skills.thumb_offset"
+name = "Skills Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the skills scroll bar."
+sample = 0
+
+[[value]]
+key = "spells.thumb_offset"
+name = "Spells Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the spells scroll bar."
+sample = 0

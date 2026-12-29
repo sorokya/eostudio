@@ -10,6 +10,7 @@ id = "background"
 name = "Book window"
 kind = "image"
 rect = [0, 0, 380, 290]
+accept = ["overlapping-click-areas"]
 hit = [0, 0, 361, 281]
 sprite = "book.background"
 drag = "window"
@@ -19,6 +20,7 @@ id = "player-name"
 name = "Player name"
 kind = "label"
 rect = [231, 23, 200, 16]
+accept = ["outside-parent"]
 text = "{book.player_name}"
 style = "dialog"
 size = 7
@@ -28,6 +30,7 @@ id = "home-name"
 name = "Home town"
 kind = "label"
 rect = [231, 53, 200, 16]
+accept = ["outside-parent"]
 text = "{book.home_name}"
 style = "dialog"
 size = 7
@@ -37,6 +40,7 @@ id = "class-name"
 name = "Class name"
 kind = "label"
 rect = [231, 83, 200, 16]
+accept = ["outside-parent"]
 text = "{book.class_name}"
 style = "dialog"
 size = 7
@@ -46,6 +50,7 @@ id = "partner-name"
 name = "Partner name"
 kind = "label"
 rect = [231, 113, 200, 16]
+accept = ["outside-parent"]
 text = "{book.partner_name}"
 style = "dialog"
 size = 7
@@ -55,6 +60,7 @@ id = "title"
 name = "Title"
 kind = "label"
 rect = [231, 143, 200, 16]
+accept = ["outside-parent"]
 text = "{book.title}"
 style = "dialog"
 size = 7
@@ -64,6 +70,7 @@ id = "guild-name"
 name = "Guild name"
 kind = "label"
 rect = [231, 203, 200, 16]
+accept = ["outside-parent"]
 text = "{book.guild_name}"
 style = "dialog"
 size = 7
@@ -73,6 +80,7 @@ id = "guild-rank-name"
 name = "Guild rank"
 kind = "label"
 rect = [231, 233, 200, 16]
+accept = ["outside-parent"]
 text = "{book.guild_rank_name}"
 style = "dialog"
 size = 7
@@ -100,6 +108,26 @@ when = [{ value = "book.icon_type", is = 6 }]
 sprite = "iface.small-icon-10"
 
 [[element]]
+id = "scrollbar-track"
+name = "Book scroll bar track"
+kind = "image"
+rect = [188, 33, 19, 238]
+sprite = "book.scrollbar-track"
+
+[[element]]
+id = "scrollbar"
+name = "Book scroll bar"
+kind = "scrollbar"
+rect = [190, 35, 16, 235]
+target = "lines"
+position = { value = "book.thumb_offset" }
+travel = 188
+step = 1
+up = { rect = [190, 35, 16, 15], hit = [190, 35, 16, 16], sprite = "book.scroll-up" }
+down = { rect = [190, 255, 16, 15], hit = [190, 255, 16, 16], sprite = "book.scroll-down" }
+thumb = { rect = [190, 51, 16, 15], hit = [190, 51, 15, 16], sprite = "book.scroll-thumb" }
+
+[[element]]
 id = "lines"
 name = "Book lines"
 kind = "list"
@@ -125,25 +153,6 @@ rect = [23, 0, 270, 14]
 text = "{item.text}"
 style = "dialog"
 size = 7
-
-[[element]]
-id = "scrollbar-track"
-name = "Book scroll bar track"
-kind = "image"
-rect = [188, 33, 19, 238]
-sprite = "book.scrollbar-track"
-
-[[element]]
-id = "scrollbar"
-name = "Book scroll bar"
-kind = "scrollbar"
-rect = [190, 35, 16, 235]
-target = "lines"
-travel = 188
-step = 1
-up = { rect = [190, 35, 16, 15], hit = [190, 35, 16, 16], sprite = "book.scroll-up" }
-down = { rect = [190, 255, 16, 15], hit = [190, 255, 16, 16], sprite = "book.scroll-down" }
-thumb = { rect = [190, 51, 16, 15], hit = [190, 51, 15, 16], sprite = "book.scroll-thumb" }
 
 [[element]]
 id = "close"
@@ -184,3 +193,102 @@ name = "Book, long list"
   { "item.text" = "Line 15 of a long story about the lands of Endless Online." },
 ]
 "book.scroll" = 1
+
+[[preview]]
+name = "info"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"book.class_name" = "Warrior"
+"book.guild_name" = "Night Watch"
+"book.guild_rank_name" = "Scout"
+"book.home_name" = "Evergreen"
+"book.icon_type" = 0
+"book.lines" = [{ "item.hovered" = false, "item.text" = "Biography" }, { "item.hovered" = false, "item.text" = "Aria grew up in the quiet village of Evergreen." }, { "item.hovered" = false, "item.text" = "She enjoys exploring the woods and helping travelers." }]
+"book.partner_name" = "Bram"
+"book.player_name" = "Aria"
+"book.scroll" = 0
+"book.thumb_offset" = 0
+"book.title" = "the Brave"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+
+[[preview]]
+name = "long-scrolled-middle"
+hover = "scrollbar#down"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"book.class_name" = "Warrior"
+"book.guild_name" = "Night Watch"
+"book.guild_rank_name" = "Scout"
+"book.home_name" = "Evergreen"
+"book.icon_type" = 0
+"book.lines" = [{ "item.hovered" = false, "item.text" = "Biography line 1 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 2 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 3 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 4 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 5 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 6 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 7 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 8 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 9 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 10 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 11 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 12 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 13 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 14 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 15 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 16 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 17 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 18 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 19 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 20 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 21 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 22 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 23 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 24 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 25 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 26 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 27 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 28 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 29 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 30 about Aria's adventures." }]
+"book.partner_name" = "Bram"
+"book.player_name" = "Aria"
+"book.scroll" = 10
+"book.thumb_offset" = 90
+"book.title" = "the Brave"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+
+[[preview]]
+name = "close-hover"
+hover = "close"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"book.class_name" = "Warrior"
+"book.guild_name" = "Night Watch"
+"book.guild_rank_name" = "Scout"
+"book.home_name" = "Evergreen"
+"book.icon_type" = 0
+"book.lines" = [{ "item.hovered" = false, "item.text" = "Biography" }, { "item.hovered" = false, "item.text" = "Aria grew up in the quiet village of Evergreen." }, { "item.hovered" = false, "item.text" = "She enjoys exploring the woods and helping travelers." }]
+"book.partner_name" = "Bram"
+"book.player_name" = "Aria"
+"book.scroll" = 10
+"book.thumb_offset" = 90
+"book.title" = "the Brave"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+
+[[preview]]
+name = "scroll-up-hover"
+hover = "scrollbar#up"
+open = ["main", "hud", "actor-overlays", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"book.class_name" = "Warrior"
+"book.guild_name" = "Night Watch"
+"book.guild_rank_name" = "Scout"
+"book.home_name" = "Evergreen"
+"book.icon_type" = 0
+"book.lines" = [{ "item.hovered" = false, "item.text" = "Biography line 1 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 2 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 3 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 4 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 5 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 6 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 7 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 8 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 9 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 10 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 11 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 12 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 13 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 14 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 15 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 16 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 17 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 18 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 19 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 20 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 21 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 22 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 23 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 24 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 25 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 26 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 27 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 28 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 29 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 30 about Aria's adventures." }]
+"book.partner_name" = "Bram"
+"book.player_name" = "Aria"
+"book.scroll" = 10
+"book.thumb_offset" = 90
+"book.title" = "the Brave"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+
+[[preview]]
+name = "scroll-down-hover"
+hover = "scrollbar#down"
+open = ["main", "hud", "actor-overlays", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"book.class_name" = "Warrior"
+"book.guild_name" = "Night Watch"
+"book.guild_rank_name" = "Scout"
+"book.home_name" = "Evergreen"
+"book.icon_type" = 0
+"book.lines" = [{ "item.hovered" = false, "item.text" = "Biography line 1 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 2 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 3 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 4 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 5 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 6 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 7 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 8 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 9 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 10 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 11 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 12 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 13 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 14 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 15 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 16 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 17 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 18 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 19 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 20 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 21 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 22 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 23 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 24 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 25 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 26 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 27 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 28 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 29 about Aria's adventures." }, { "item.hovered" = false, "item.text" = "Biography line 30 about Aria's adventures." }]
+"book.partner_name" = "Bram"
+"book.player_name" = "Aria"
+"book.scroll" = 10
+"book.thumb_offset" = 90
+"book.title" = "the Brave"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25

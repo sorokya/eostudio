@@ -49,7 +49,7 @@ name = "Hovered craft row"
 kind = "image"
 parent = "background"
 rect = [16, 123, 232, 36]
-when = [{ value = "shop.page", is = "menu" }, { hovered = "menu-row-2" }]
+when = [{ value = "shop.page", is = "menu" }, { value = "shop.has_craft_items", is = true }, { hovered = "menu-row-2" }]
 sprite = "control.tall-row-highlight"
 alpha = 12
 
@@ -164,7 +164,7 @@ name = "Craft list menu row"
 kind = "area"
 parent = "background"
 rect = [18, 124, 234, 37]
-when = [{ value = "shop.page", is = "menu" }]
+when = [{ value = "shop.page", is = "menu" }, { value = "shop.has_craft_items", is = true }]
 action = "shop.show-craft"
 
 [[element]]
@@ -176,7 +176,6 @@ rect = [18, 50, 234, 185]
 when = [{ value = "shop.page", not = "menu" }]
 action = "shop.pick"
 hint = "shop.row-hover"
-tooltip = { screen = "tooltip" }
 source = "shop.items"
 rows = 5
 columns = 1
@@ -211,6 +210,17 @@ rect = [-1, 0, 64, 32]
 accept = ["outside-parent"]
 align = "center"
 value = "item.icon"
+
+[[element]]
+id = "icon-tooltip"
+name = "Item icon tooltip"
+kind = "area"
+parent = "items"
+rect = [0, 0, 58, 32]
+when = [{ any = [{ value = "shop.page", is = "buy" }, { value = "shop.page", is = "craft" }] }]
+action = "shop.pick"
+tooltip = { screen = "tooltip" }
+accept = ["overlapping-click-areas"]
 
 [[element]]
 id = "item-name"
