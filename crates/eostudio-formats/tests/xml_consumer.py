@@ -777,33 +777,23 @@ def draw_normal_element(shared, resolved, ctx, output, x, y):
                     src[0] += requested * frames["step"][0]
                     src[1] += requested * frames["step"][1]
             if drawable:
-                dst_w = rect[2] if resolved.get("width") is not None else source[2]
+                nine_part = sprite.get("slices") is not None
+                dst_w = (
+                    rect[2]
+                    if resolved.get("width") is not None or nine_part
+                    else source[2]
+                )
                 dst_h = (
                     rect[3]
-                    if resolved.get("height") is not None or resolved.get("grow")
+                    if resolved.get("height") is not None or resolved.get("grow") or nine_part
                     else source[3]
                 )
-                slices = sprite.get("slices")
-                if slices is not None and dst_h != source[3]:
-                    top = max(slices[1], 0)
-                    bottom = max(slices[3], 0)
-                    middle = max(source[3] - top - bottom, 0)
-                    mid_target = max(dst_h - top - bottom, 0)
-                    push_sprite_piece(output, x, y, [src[0], src[1], src[2], top], dst_w, top)
-                    push_sprite_piece(
-                        output, x, y + top,
-                        [src[0], src[1] + top, src[2], middle], dst_w, mid_target,
-                    )
-                    push_sprite_piece(
-                        output, x, y + dst_h - bottom,
-                        [src[0], src[1] + top + middle, src[2], bottom], dst_w, bottom,
-                    )
-                else:
+                if not nine_part:
                     if resolved.get("width") is not None:
                         src[2] = min(src[2], rect[2])
                     if resolved.get("height") is not None:
                         src[3] = min(src[3], rect[3])
-                    push_sprite_piece(output, x, y, src, dst_w, dst_h)
+                push_sprite_piece(output, x, y, src, dst_w, dst_h)
         return
     if kind == "label":
         draw_text_lines(resolved, ctx, output, x, y)

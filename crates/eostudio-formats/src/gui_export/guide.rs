@@ -662,10 +662,58 @@ original game graphic), `frame_step` (offset to the next frame inside `image`) a
 frame starts at `[0, 0, width, height]`; a sprite with frames is a horizontal strip and
 `frame_step` is `[width, 0]`. In one-sheet-per-graphic mode the PNG is the whole source
 graphic and `rect`/`frame_step` keep source coordinates. A frame outside `0..count` draws
-nothing. When a sprite is drawn with `width`/`height` different from its cut (or `grow: true`
-on a list background), a `slices` sprite is drawn as nine parts: corners keep their source
-size, sides and center repeat across/down to fill the target rectangle. A `tile` image repeats
-its sprite across the rect.
+nothing.
+
+### Nine-part sprites (`slices`)
+
+A sprite with `slices = [left, top, right, bottom]` resizes as a nine-part frame when an
+`image`, `button` or `toggle` draws it. The destination rectangle is the element's resolved
+`rect` (so `width`, `height` and `grow` still apply); the source rectangle is the sprite's
+chosen state cut, with any frame offset added. If the destination width and height equal the
+source width and height, draw the single source rectangle as usual. Otherwise draw it in this
+exact order (each part copies its source rectangle at its native size; it is not scaled):
+
+1. Clamp the slices to the source and destination:
+   `left = clamp(slices[0], 0, min(src_w, dst_w))`,
+   `right = clamp(slices[2], 0, min(src_w - left, dst_w - left))`,
+   `top = clamp(slices[1], 0, min(src_h, dst_h))`,
+   `bottom = clamp(slices[3], 0, min(src_h - top, dst_h - top))`.
+   Then `middle_w = src_w - left - right`, `middle_h = src_h - top - bottom`,
+   `dest_middle_w = dst_w - left - right`, `dest_middle_h = dst_h - top - bottom`.
+2. Corners stay at their native size: top-left source `[sx, sy, left, top]` at `(x, y)`;
+   top-right `[sx + src_w - right, sy, right, top]` at `(x + dst_w - right, y)`;
+   bottom-left `[sx, sy + src_h - bottom, left, bottom]` at `(x, y + dst_h - bottom)`;
+   bottom-right `[sx + src_w - right, sy + src_h - bottom, right, bottom]` at
+   `(x + dst_w - right, y + dst_h - bottom)`.
+3. Top and bottom edges repeat across the middle: start `dx = left`; while
+   `dx < left + dest_middle_w`, take `w = min(middle_w, left + dest_middle_w - dx)`, copy
+   source `[sx + left, sy, w, top]` to `(x + dx, y)` and
+   `[sx + left, sy + src_h - bottom, w, bottom]` to `(x + dx, y + dst_h - bottom)`, then
+   `dx += w`.
+4. Left and right edges repeat down the middle: start `dy = top`; while
+   `dy < top + dest_middle_h`, take `h = min(middle_h, top + dest_middle_h - dy)`, copy
+   source `[sx, sy + top, left, h]` to `(x, y + dy)` and
+   `[sx + src_w - right, sy + top, right, h]` to `(x + dst_w - right, y + dy)`, then
+   `dy += h`.
+5. The center repeats in both directions: for each `dy` and `h` as in step 4, start
+   `dx = left`; while `dx < left + dest_middle_w`, take
+   `w = min(middle_w, left + dest_middle_w - dx)`, copy source
+   `[sx + left, sy + top, w, h]` to `(x + dx, y + dy)`, then `dx += w`.
+
+Skip any part whose source or destination width or height is zero. All arithmetic is whole
+pixels. A `picture` element draws its sprite cut without nine-part resizing.
+
+Small picture-free example: source rectangle `[0, 0, 6, 4]`, `slices = [2, 1, 2, 1]`,
+destination rectangle `(0, 0, 10, 6)`. Clamped slices are `left = 2`, `right = 2`, `top = 1`,
+`bottom = 1`; `middle_w = 2`, `middle_h = 2`, `dest_middle_w = 6`, `dest_middle_h = 4`.
+The corners are source `[0, 0, 2, 1]` at `(0, 0)`, `[4, 0, 2, 1]` at `(8, 0)`,
+`[0, 3, 2, 1]` at `(0, 5)` and `[4, 3, 2, 1]` at `(8, 5)`. The top edge copies `[2, 0, 2, 1]`
+at x `2`, `4` and `6`; the bottom edge copies `[2, 3, 2, 1]` at the same x values and y `5`;
+the left edge copies `[0, 1, 2, 2]` at y `1` and `3`; the right edge copies `[4, 1, 2, 2]`
+at x `8` and y `1` and `3`; the center copies `[2, 1, 2, 2]` at `(2, 1)`, `(4, 1)`, `(6, 1)`,
+`(2, 3)`, `(4, 3)` and `(6, 3)`. A `tile` image repeats its sprite across the rect.
+
+Editor template parts are saved only in the project and are not part of this client export.
 
 ### Numeric pictures
 
@@ -1300,7 +1348,7 @@ Fields that hold `{"value": "..."}` are resolved from the named value at draw ti
     out.push_str(
         r###"## Appendix: a small Python reader
 
-Save this 65-line script as `read_export.py` (it only uses the Python standard library) and run
+Save this small script as `read_export.py` (it only uses the Python standard library) and run
 `python3 read_export.py gui.json` to list the screens, or `python3 read_export.py gui.json
 main-menu` to print every part and click area of one screen with absolute rectangles and
 actions. It also ships beside this guide as `read_export.py`.

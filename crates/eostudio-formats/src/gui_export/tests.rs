@@ -526,6 +526,76 @@ fn missing_game_graphics_leave_metadata_without_panicking() {
 }
 
 #[test]
+fn nine_part_slices_export_to_json_xml_schemas_and_guide() {
+    use eostudio_core::gui::{SpriteDef, Transparent};
+    let mut data = builtin().clone();
+    data.sprites.insert(
+        "any-size-window".to_owned(),
+        SpriteDef {
+            key: "any-size-window".to_owned(),
+            name: "Any Size Window".to_owned(),
+            file: 2,
+            graphic: 127,
+            rect: [0, 0, 30, 20],
+            transparent: Transparent::Black,
+            states: BTreeMap::new(),
+            frames: None,
+            slices: Some([8, 5, 7, 4]),
+            accept: Vec::new(),
+        },
+    );
+    let json_options = GuiExportOptions {
+        format: GuiExportFormat::Json,
+        include_previews: true,
+        all_sprites: true,
+        ..GuiExportOptions::default()
+    };
+    let rendered = render_gui_export(&data, &BTreeMap::new(), &SpriteImages::new(), &json_options)
+        .expect("JSON export");
+    let sprite = &rendered.model.sprites["any-size-window"];
+    assert_eq!(sprite.slices, Some([8, 5, 7, 4]));
+    let json_text = String::from_utf8(rendered.files["gui.json"].clone()).expect("UTF-8");
+    assert!(json_text.contains("\"slices\": [\n"));
+    let parsed = json::read_json(&rendered.files["gui.json"]).expect("JSON parses");
+    assert_eq!(parsed, rendered.model);
+    schema::validate_json_document(&json_text, &schema::json_schema().expect("JSON Schema"))
+        .expect("JSON with slices validates");
+
+    let xml_options = GuiExportOptions {
+        format: GuiExportFormat::Xml,
+        include_previews: true,
+        all_sprites: true,
+        ..GuiExportOptions::default()
+    };
+    let xml = render_gui_export(&data, &BTreeMap::new(), &SpriteImages::new(), &xml_options)
+        .expect("XML export");
+    let xml_files: BTreeMap<String, Vec<u8>> = xml
+        .files
+        .iter()
+        .filter(|(path, _)| path.ends_with(".xml"))
+        .map(|(path, bytes)| (path.clone(), bytes.clone()))
+        .collect();
+    let shared = String::from_utf8(xml_files["gui/shared.xml"].clone()).expect("UTF-8");
+    assert!(shared.contains("<slices t=\"a\">"));
+    let parsed_xml = xml::read_xml(&xml_files).expect("XML parses");
+    assert_eq!(
+        parsed_xml.sprites["any-size-window"].slices,
+        Some([8, 5, 7, 4])
+    );
+    assert_eq!(parsed_xml, xml.model);
+    schema::validate_xml_documents(&xml.files, &schema::xsd().expect("XSD"))
+        .expect("XML with slices validates");
+
+    let guide = String::from_utf8(rendered.files["GUIDE.md"].clone()).expect("UTF-8");
+    assert!(guide.contains("### Nine-part sprites (`slices`)"));
+    assert!(guide.contains("Small picture-free example"));
+    assert!(guide.contains("dest_middle_w"));
+    assert!(guide.contains("slices = [left, top, right, bottom]"));
+    let schema_text = String::from_utf8(rendered.files["gui.schema.json"].clone()).expect("UTF-8");
+    assert!(schema_text.contains("\"slices\""));
+}
+
+#[test]
 fn generated_schemas_validate_json_and_xml_exports() {
     let json_schema = schema::json_schema().expect("JSON Schema generated");
     assert!(json_schema.contains("https://json-schema.org/draft/2020-12/schema"));
@@ -759,7 +829,7 @@ fn viewer_contains_no_preset_screen_keys_or_graphic_numbers() {
 #[test]
 fn project_overlay_exports_own_screen_picture_value_and_changed_original() {
     use eostudio_core::gui::{
-        GuiProject, GuiValue, PictureKind, SpriteDef, Transparent, ValueDef, ValueType,
+        ActionDef, GuiProject, GuiValue, PictureKind, SpriteDef, Transparent, ValueDef, ValueType,
     };
     use eostudio_egf::bitmap::Rgba8Image;
 
@@ -804,7 +874,68 @@ fn project_overlay_exports_own_screen_picture_value_and_changed_original() {
             choices: Vec::new(),
         },
     );
+    let item = |name: &str, icon: i64, price: i64| {
+        let mut map = BTreeMap::new();
+        map.insert("item.name".to_owned(), GuiValue::Text(name.to_owned()));
+        map.insert("item.icon".to_owned(), GuiValue::Number(icon));
+        map.insert("item.price".to_owned(), GuiValue::Number(price));
+        map.insert("item.visible".to_owned(), GuiValue::Flag(true));
+        GuiValue::Map(map)
+    };
+    values.insert(
+        "own.items".to_owned(),
+        ValueDef {
+            key: "own.items".to_owned(),
+            name: "Own items".to_owned(),
+            kind: ValueType::List,
+            description: "Items shown on the own screen".to_owned(),
+            sample: Some(GuiValue::List(vec![
+                item("Alpha Item", 36, 10),
+                item("Beta Item", 38, 20),
+            ])),
+            fields: Vec::new(),
+            choices: Vec::new(),
+        },
+    );
+    values.insert(
+        "own.progress".to_owned(),
+        ValueDef {
+            key: "own.progress".to_owned(),
+            name: "Own progress".to_owned(),
+            kind: ValueType::Number,
+            description: "Progress bar value".to_owned(),
+            sample: Some(GuiValue::Number(75)),
+            fields: Vec::new(),
+            choices: Vec::new(),
+        },
+    );
+    values.insert(
+        "own.text".to_owned(),
+        ValueDef {
+            key: "own.text".to_owned(),
+            name: "Own text".to_owned(),
+            kind: ValueType::Text,
+            description: "Text box value".to_owned(),
+            sample: Some(GuiValue::Text("Own text".to_owned())),
+            fields: Vec::new(),
+            choices: Vec::new(),
+        },
+    );
     project.values = Some(values);
+
+    let mut actions = base.actions.clone();
+    actions.insert(
+        "own.action".to_owned(),
+        ActionDef {
+            key: "own.action".to_owned(),
+            name: "Own Action".to_owned(),
+            description: "Runs the own screen action.".to_owned(),
+            opens: Vec::new(),
+            closes: Vec::new(),
+            messages: Vec::new(),
+        },
+    );
+    project.actions = Some(actions);
 
     let mut sprites = base.sprites.clone();
     sprites.insert(
@@ -827,10 +958,10 @@ fn project_overlay_exports_own_screen_picture_value_and_changed_original() {
     project
         .set_file_text(
             "screens/own-screen.toml",
-            r#"key = "own-screen"
+            r##"key = "own-screen"
 name = "Own Screen"
 kind = "screen"
-rect = [0, 0, 200, 120]
+rect = [0, 0, 420, 300]
 layer = 100
 
 [[element]]
@@ -856,13 +987,149 @@ rect = [20, 24, 18, 18]
 value = "own.graphic"
 picture_kind = "own-mark"
 
+[[element]]
+id = "list-background"
+name = "List Background"
+kind = "fill"
+rect = [4, 48, 146, 80]
+color = "#241a12"
+alpha = 210
+
+[[element]]
+id = "own-list"
+name = "Own List"
+kind = "list"
+rect = [6, 50, 140, 76]
+source = "own.items"
+rows = 2
+columns = 1
+cell = [140, 37]
+flow = "down"
+
+[[element]]
+id = "own-list-slot"
+name = "Own List Slot"
+kind = "image"
+parent = "own-list"
+rect = [2, 2, 64, 32]
+sprite = "shop.item-slot"
+
+[[element]]
+id = "own-list-picture"
+name = "Own List Picture"
+kind = "picture"
+parent = "own-list"
+rect = [2, 2, 64, 32]
+value = "item.icon"
+picture_kind = "item-ground"
+when = [{ value = "item.visible", is = true }]
+
+[[element]]
+id = "own-list-name"
+name = "Own List Name"
+kind = "label"
+parent = "own-list"
+rect = [70, 6, 68, 14]
+text = "{item.name|capitalize}"
+style = "dialog"
+
+[[element]]
+id = "own-list-price"
+name = "Own List Price"
+kind = "label"
+parent = "own-list"
+rect = [70, 20, 68, 14]
+text = "{text:game.Price}: {item.price}"
+style = "dialog"
+
+[[element]]
+id = "own-list-scroll"
+name = "Own List Scroll Bar"
+kind = "scrollbar"
+rect = [146, 50, 16, 76]
+target = "own-list"
+up = { rect = [146, 50, 16, 15], hit = [146, 50, 16, 16], sprite = "shop.scroll-up", action = "shop.scroll-up" }
+down = { rect = [146, 111, 16, 15], hit = [146, 111, 16, 16], sprite = "shop.scroll-down", action = "shop.scroll-down" }
+thumb = { rect = [146, 65, 16, 15], hit = [146, 65, 16, 16], sprite = "shop.scroll-thumb", action = "menu.text-thumb-drag" }
+travel = 46
+step = 1
+repeat = 4
+
+[[element]]
+id = "grid-background"
+name = "Grid Background"
+kind = "fill"
+rect = [160, 48, 132, 80]
+color = "#2a2118"
+
+[[element]]
+id = "slot-grid"
+name = "Item Slot Grid"
+kind = "list"
+rect = [160, 48, 132, 80]
+source = "own.items"
+rows = 2
+columns = 3
+cell = [26, 26]
+flow = "down"
+
+[[element]]
+id = "slot-icon"
+name = "Slot Picture"
+kind = "picture"
+parent = "slot-grid"
+rect = [0, 0, 26, 26]
+value = "item.icon"
+picture_kind = "item-icon"
+when = [{ value = "item.visible", is = true }]
+
+[[element]]
+id = "progress-background"
+name = "Progress Background"
+kind = "fill"
+rect = [296, 48, 100, 8]
+color = "#1d140d"
+
+[[element]]
+id = "progress-bar"
+name = "Progress Bar"
+kind = "bar"
+rect = [296, 49, 100, 5]
+value = "own.progress"
+max = 100
+length = 100
+direction = { value = "right" }
+sprite = "panels.status-bar-fill-0"
+
+[[element]]
+id = "own-text"
+name = "Own Text Box"
+kind = "edit"
+rect = [296, 70, 100, 21]
+style = "edits"
+value = "own.text"
+max_length = 32
+filter = "any"
+border = true
+background = true
+lines = 1
+
+[[element]]
+id = "own-button"
+name = "Own Action Button"
+kind = "button"
+rect = [296, 100, 90, 28]
+caption = "Run"
+action = "own.action"
+sprite = "game.button-4"
+
 [[preview]]
 name = "own"
 main = true
 [preview.values]
 "own.graphic" = 7
 "own.message" = "Project value"
-"#,
+"##,
         )
         .expect("own screen parses");
 
@@ -917,6 +1184,63 @@ main = true
             .as_ref()
             .and_then(|value| value.text()),
         Some("Project value")
+    );
+    let own_screen = &model.screens["own-screen"];
+    let own_element = |id: &str| {
+        own_screen
+            .elements
+            .iter()
+            .find(|element| element.id == id)
+            .unwrap_or_else(|| panic!("own screen element {id}"))
+    };
+    assert_eq!(own_element("own-list").kind, ExportElementKind::List);
+    assert_eq!(own_element("slot-grid").kind, ExportElementKind::List);
+    assert_eq!(own_element("progress-bar").kind, ExportElementKind::Bar);
+    assert_eq!(own_element("own-text").kind, ExportElementKind::Edit);
+    assert_eq!(own_element("own-button").kind, ExportElementKind::Button);
+    assert_eq!(
+        own_element("own-button").action.as_deref(),
+        Some("own.action")
+    );
+    assert_eq!(
+        own_element("own-list-picture").parent.as_deref(),
+        Some("own-list")
+    );
+    assert_eq!(
+        own_element("slot-icon").parent.as_deref(),
+        Some("slot-grid")
+    );
+    assert_eq!(
+        own_element("progress-bar").value.as_deref(),
+        Some("own.progress")
+    );
+    assert_eq!(own_element("own-text").value.as_deref(), Some("own.text"));
+    assert!(own_element("own-list").source.as_deref() == Some("own.items"));
+    assert!(
+        own_screen
+            .elements
+            .iter()
+            .filter(|element| element.parent.as_deref() == Some("own-list"))
+            .count()
+            >= 4
+    );
+    let own_progress = model
+        .values
+        .get("own.progress")
+        .and_then(|value| value.sample.as_ref())
+        .and_then(ExportValue::number);
+    assert_eq!(own_progress, Some(75));
+    assert_eq!(
+        model.values["own.text"]
+            .sample
+            .as_ref()
+            .and_then(ExportValue::text),
+        Some("Own text")
+    );
+    assert_eq!(model.actions["own.action"].name, "Own Action");
+    assert_eq!(
+        model.actions["own.action"].description,
+        "Runs the own screen action."
     );
     assert!(model.sprites.contains_key("own.button"));
     assert!(model.theme.picture_kind.contains_key("own-mark"));
@@ -987,6 +1311,82 @@ main = true
         assert_eq!(
             xml.files[&path], builtin_xml.files[&path],
             "unchanged screen {key} differs in XML"
+        );
+    }
+
+    let node_available = std::process::Command::new("node")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success());
+    if node_available {
+        let dir = std::env::temp_dir().join(format!(
+            "eostudio-own-screen-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |duration| duration.as_nanos())
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp folder");
+        let json_path = dir.join("gui.json");
+        std::fs::write(&json_path, &rendered.files["gui.json"]).expect("write gui.json");
+        let script = r#"
+const fs = require("fs");
+const viewer = require(process.argv[2]);
+const data = JSON.parse(fs.readFileSync(process.argv[3], "utf8"));
+function assert(value, message) { if (!value) throw new Error(message); }
+assert(data.actions["own.action"] && data.actions["own.action"].name === "Own Action",
+  "own action exported");
+const screen = data.screens["own-screen"];
+assert(screen, "own screen exported");
+const preview = screen.previews.find((item) => item.main);
+assert(preview && preview.name === "own", "own preview exported");
+const state = viewer.forPreview(data, "own-screen", preview);
+const result = viewer.evaluateWithHits(data, state);
+const items = result.items;
+const elements = new Set(items.map((item) => item.element));
+for (const id of ["own-list-slot", "own-list-picture", "own-list-name", "own-list-price",
+  "slot-icon", "progress-bar", "own-text", "own-button"]) {
+  assert(elements.has(id), `own screen draws ${id}`);
+}
+const texts = items.filter((item) => item.kind === "text").map((item) => item.text);
+for (const text of ["Alpha Item", "Beta Item", ": 10", ": 20", "Own text"]) {
+  assert(texts.includes(text), `own screen text ${JSON.stringify(text)} in ${JSON.stringify(texts)}`);
+}
+assert(items.some((item) => item.kind === "sprite" && item.element === "progress-bar"),
+  "progress bar draws its fill sprite");
+assert(items.some((item) => item.kind === "graphic" && item.element === "own-list-picture"),
+  "list draws its item pictures");
+assert(items.some((item) => item.kind === "graphic" && item.element === "slot-icon"),
+  "slot grid draws its item pictures");
+assert(items.filter((item) => item.kind === "graphic" && item.element === "slot-icon").length === 2,
+  "slot grid draws one picture per own item");
+const button = result.hits.find((hit) => hit.element === "own-button" && hit.action === "own.action");
+assert(button, "own action button is clickable");
+const game = viewer.createGame(data);
+game.startGame("own-screen");
+assert(game.clickArea(button), "own action button click handled");
+assert(game.lastActionKey === "own.action", "own action ran");
+assert(data.actions[game.lastActionKey].description === "Runs the own screen action.",
+  "own action description shown");
+console.log("own screen ok");
+"#;
+        let script_path = dir.join("own-screen.js");
+        std::fs::write(&script_path, script).expect("write node script");
+        let output = std::process::Command::new("node")
+            .arg(&script_path)
+            .arg(
+                std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("src/gui_export/viewer.js"),
+            )
+            .arg(&json_path)
+            .output()
+            .expect("run node");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            output.status.success(),
+            "own screen viewer check failed: {}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
         );
     }
 }
