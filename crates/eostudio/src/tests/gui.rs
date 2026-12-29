@@ -3691,7 +3691,7 @@ fn r11_palette_parts_are_usable_and_selection_saves_as_a_project_part() {
         .iter()
         .find(|element| element.kind == eostudio_core::gui::ElementKind::List)
         .expect("list part");
-    assert_eq!(list.source.as_deref(), Some("inventory.items"));
+    assert_eq!(list.source.as_deref(), Some("shop.items"));
     let scroll = screen
         .elements
         .iter()
@@ -3699,13 +3699,26 @@ fn r11_palette_parts_are_usable_and_selection_saves_as_a_project_part() {
         .expect("scroll bar");
     assert_eq!(scroll.target.as_deref(), Some(list.id.as_str()));
     let up = scroll.up.as_ref().expect("scroll up");
-    assert_eq!(up.action.as_deref(), Some("menu.text-scroll-up"));
+    assert_eq!(up.action.as_deref(), Some("shop.scroll-up"));
     assert!(
         screen.elements.iter().any(
             |element| element.parent.as_deref() == Some(list.id.as_str())
                 && element.kind == eostudio_core::gui::ElementKind::Label
-                && element.text.as_deref() == Some("{item.name}")
+                && element.text.as_deref() == Some("{item.name|capitalize}")
         )
+    );
+    let price = screen
+        .elements
+        .iter()
+        .find(|element| {
+            element.parent.as_deref() == Some(list.id.as_str())
+                && element.kind == eostudio_core::gui::ElementKind::Label
+                && element.name == "Item Price"
+        })
+        .expect("second list line");
+    assert_eq!(
+        price.text.as_deref(),
+        Some("{text:game.Price}: {item.price}")
     );
     let grid = screen
         .elements
@@ -4703,6 +4716,146 @@ fn r11c2_dialogs_draw_no_literal_mnemonics() {
 }
 
 #[test]
+fn r11c2_every_palette_part_fits_its_box_and_list_rows_do_not_overlap() {
+    use crate::msg::ScreenDialogMsg;
+    let Some((mut h, _temp, _hooks)) = open_0329_project("r11c2-palette-boxes", 1280, 900) else {
+        return;
+    };
+    h.send(Msg::Menu(MenuMsg::NewScreen));
+    settle(&mut h);
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Name(
+        "Parts Check".to_owned(),
+    ))));
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Kind(4))));
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Accept)));
+    settle(&mut h);
+    let doc = DocKey::GuiScreen("parts-check".to_owned());
+    let (origin_x, origin_y) = {
+        let state = screen_doc(&h, &doc);
+        (state.surface_origin_x, state.surface_origin_y)
+    };
+    let all_items = {
+        let project = h.app().open.as_ref().unwrap().project.clone();
+        let data = project.gui_data();
+        let builtin = crate::gui_doc::builtin_for(&project);
+        crate::gui_doc::palette::build_all(&data, builtin)
+    };
+    let origin = 20;
+    let bounds = |item: &eostudio_core::gui::DrawItem| -> Option<[i32; 4]> {
+        use eostudio_core::gui::DrawKind;
+        Some(match &item.kind {
+            DrawKind::Sprite(sprite) => [sprite.x, sprite.y, sprite.width, sprite.height],
+            DrawKind::Fill(fill) => fill.rect,
+            DrawKind::Text(text) => [text.x, text.y, text.width, text.height.min(14)],
+            DrawKind::Graphic(graphic) => graphic.rect,
+            DrawKind::Figure(figure) => figure.rect,
+            DrawKind::Special(special) => special.rect,
+        })
+    };
+    for item in &all_items {
+        h.send(Msg::Gui(GuiMsg::PaletteGroup(item.group)));
+        settle(&mut h);
+        let row = {
+            let state = screen_doc(&h, &doc);
+            state
+                .palette
+                .visible
+                .iter()
+                .position(|index| state.palette.all_items[*index].key == item.key)
+                .unwrap_or_else(|| panic!("palette row {}", item.key))
+        };
+        h.send(Msg::Gui(GuiMsg::PaletteActivate(Some(row))));
+        settle(&mut h);
+        let before = {
+            let project = h.app().open.as_ref().unwrap().project.clone();
+            project.gui_data().screens["parts-check"].elements.len()
+        };
+        h.send(Msg::Gui(GuiMsg::Design {
+            doc: doc.clone(),
+            event: bevel::DesignEvent::Create(bevel::DesignCreate {
+                rect: bevel::Rect::new(
+                    origin + origin_x,
+                    origin + origin_y,
+                    item.width,
+                    item.height,
+                ),
+                clicked: true,
+            }),
+        }));
+        settle(&mut h);
+        let project = h.app().open.as_ref().unwrap().project.clone();
+        let data = project.gui_data();
+        let screen = &data.screens["parts-check"];
+        let new_ids: BTreeSet<String> = screen.elements[before..]
+            .iter()
+            .map(|element| element.id.clone())
+            .collect();
+        assert_eq!(
+            new_ids.len(),
+            item.elements.len(),
+            "{} placed all its elements",
+            item.key
+        );
+        let preview = gui::Preview {
+            name: "Sample".to_owned(),
+            main: false,
+            hover: None,
+            hovers: Vec::new(),
+            pressed: None,
+            focused: None,
+            open: vec!["parts-check".to_owned()],
+            values: BTreeMap::new(),
+        };
+        let state = crate::gui_doc::render::preview_state(
+            &data,
+            &project,
+            &preview,
+            "parts-check",
+            false,
+            false,
+        );
+        let drawn = gui::evaluate_screen(&data, "parts-check", &state);
+        let mut list_pieces: Vec<(usize, String, [i32; 4])> = Vec::new();
+        for piece in &drawn {
+            if !new_ids.contains(&piece.element) {
+                continue;
+            }
+            let Some(rect) = bounds(piece) else {
+                continue;
+            };
+            let inside = rect[0] >= origin
+                && rect[1] >= origin
+                && rect[0] + rect[2] <= origin + item.width
+                && rect[1] + rect[3] <= origin + item.height;
+            assert!(
+                inside,
+                "{} piece {} {:?} lies outside its box [0,0,{},{}]",
+                item.key, piece.element, rect, item.width, item.height
+            );
+            if let Some(entry) = piece.list_entry {
+                list_pieces.push((entry, piece.element.clone(), rect));
+            }
+        }
+        for (i, (entry_a, element_a, a)) in list_pieces.iter().enumerate() {
+            for (entry_b, element_b, b) in list_pieces.iter().skip(i + 1) {
+                if entry_a == entry_b {
+                    continue;
+                }
+                let overlap = a[0] < b[0] + b[2]
+                    && b[0] < a[0] + a[2]
+                    && a[1] < b[1] + b[3]
+                    && b[1] < a[1] + a[3];
+                assert!(
+                    !overlap,
+                    "{} list rows {entry_a} and {entry_b} overlap: {element_a} {a:?} vs {element_b} {b:?}",
+                    item.key
+                );
+            }
+        }
+    }
+}
+
+#[test]
 #[ignore = "perf: run with cargo xtask perf"]
 fn perf_gui_drop_part_and_property_typing_release_timing() {
     let Some((mut h, _temp, _hooks)) = open_0329_project("r11-gui-perf", 1280, 900) else {
@@ -4796,7 +4949,7 @@ fn r11_create_review_screenshots() {
             Some(crate::gui_doc::create::GuiScreenDialog::New(dialog)) => dialog
                 .frames
                 .iter()
-                .position(|frame| frame.sprite == "shop.background")
+                .position(|frame| frame.sprite == "trade.background")
                 .or_else(|| {
                     dialog
                         .frames
@@ -4854,12 +5007,13 @@ fn r11_create_review_screenshots() {
                 .clone()
                 .expect("new part selected")
         };
-        let title = place(&mut h, 1, "builtin.title", 12, 8);
-        let _list = place(&mut h, 2, "builtin.list", 12, 34);
-        let _text_box = place(&mut h, 1, "builtin.text-box", 12, 122);
-        let ok = place(&mut h, 0, "builtin.button", 12, 150);
-        let cancel = place(&mut h, 0, "builtin.cancel-button", 112, 150);
-        let bar = place(&mut h, 3, "builtin.bar", 12, 190);
+        let title = place(&mut h, 1, "builtin.title", 16, 10);
+        let _list = place(&mut h, 2, "builtin.list", 16, 40);
+        let _text_box = place(&mut h, 1, "builtin.text-box", 286, 40);
+        let _grid = place(&mut h, 2, "builtin.item-grid", 286, 70);
+        let bar = place(&mut h, 3, "builtin.bar", 286, 184);
+        let ok = place(&mut h, 0, "builtin.button", 316, 208);
+        let cancel = place(&mut h, 0, "builtin.cancel-button", 414, 208);
         let change = |h: &mut Harness<App>, part: &str, id: u32, value: PropValue| {
             h.send(Msg::Gui(GuiMsg::SelectPart {
                 doc: doc.clone(),
