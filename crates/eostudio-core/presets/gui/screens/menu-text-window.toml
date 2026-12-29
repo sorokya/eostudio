@@ -17,7 +17,7 @@ id = "lines"
 name = "Text Lines"
 kind = "list"
 rect = [30, 70, 280, 112]
-source = "menu.text-lines"
+source = "menu.text_lines"
 rows = 7
 columns = 1
 cell = [280, 16]
@@ -33,32 +33,17 @@ text = "{item.text}"
 style = "dialog-soft"
 
 [[element]]
-id = "scroll-up"
-name = "Scroll Up"
-kind = "button"
-rect = [320, 66, 16, 15]
-hit = [320, 66, 16, 16]
-sprite = "menu.text-scroll-up"
-action = "menu.text-scroll-up"
-
-[[element]]
-id = "scroll-down"
-name = "Scroll Down"
-kind = "button"
-rect = [320, 170, 16, 15]
-hit = [320, 170, 16, 16]
-sprite = "menu.text-scroll-down"
-action = "menu.text-scroll-down"
-
-[[element]]
-id = "scroll-thumb"
-name = "Scroll Thumb"
-kind = "special"
-rect = [320, 82, 16, 15]
-special = "scroll-thumb"
-settings = { sprite = "menu.text-scroll-thumb", x = 320, y = 82, value = "menu.text.scrollbar-position", track = 72, drag_rect = [320, 81, 16, 16] }
-drag = "menu.text-thumb-drag"
-action = "menu.text-thumb-drag"
+id = "scrollbar"
+name = "Text Scroll Bar"
+kind = "scrollbar"
+rect = [320, 66, 16, 119]
+target = "lines"
+up = { rect = [320, 66, 16, 15], hit = [320, 66, 16, 16], sprite = "menu.text-scroll-up", action = "menu.text-scroll-up" }
+down = { rect = [320, 170, 16, 15], hit = [320, 170, 16, 16], sprite = "menu.text-scroll-down", action = "menu.text-scroll-down" }
+thumb = { rect = [320, 82, 16, 15], hit = [320, 81, 16, 16], sprite = "menu.text-scroll-thumb", action = "menu.text-thumb-drag" }
+travel = 72
+step = 1
+repeat = 4
 
 [[element]]
 id = "ok"
@@ -66,6 +51,6 @@ name = "OK"
 kind = "button"
 rect = [137, 196, 90, 28]
 hit = [137, 196, 89, 29]
-sprite = "menu.small-button-4"
 action = "menu.text-window-ok"
-sound = "dialog-click"
+sound = "dialog-button-click"
+sprite = "menu.small-button-4"

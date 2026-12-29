@@ -18,25 +18,26 @@ name = "Show Or Hide Preview Hair"
 kind = "button"
 rect = [429, 46, 11, 16]
 hit = [430, 44, 16, 23]
-sprite = "menu.preview-toggle"
 action = "menu.preview-toggle"
-sound = "arrow"
+sound = "arrow-button"
+sprite = "menu.preview-toggle"
 
 [[element]]
-id = "gender-0"
+id = "gender"
 name = "Male Icon"
 kind = "image"
 rect = [30, 28, 32, 32]
-sprite = "menu.gender-0"
-when = [{ value = "menu.preview.gender", is = 0 }]
+when = [{ any = [{ value = "menu.preview.gender", is = 0 }, { value = "menu.preview.gender", is = 1 }] }]
 
-[[element]]
-id = "gender-1"
-name = "Female Icon"
-kind = "image"
-rect = [30, 28, 32, 32]
-sprite = "menu.gender-1"
+[[element.case]]
+when = [{ value = "menu.preview.gender", is = 0 }]
+name = "Male Icon"
+sprite = "menu.gender-0"
+
+[[element.case]]
 when = [{ value = "menu.preview.gender", is = 1 }]
+name = "Female Icon"
+sprite = "menu.gender-1"
 
 [[element]]
 id = "skin-head-0"
@@ -127,112 +128,112 @@ id = "skin-lock-0"
 name = "Skin 1 Lock"
 kind = "image"
 rect = [57, 95, 4, 8]
+when = [{ value = "menu.preview.skin_count", less_than = 1 }]
 sprite = "menu.lock"
-when = [{ value = "menu.preview.skin-count", less_than = 1 }]
 
 [[element]]
 id = "skin-lock-1"
 name = "Skin 2 Lock"
 kind = "image"
 rect = [79, 95, 4, 8]
+when = [{ value = "menu.preview.skin_count", less_than = 2 }]
 sprite = "menu.lock"
-when = [{ value = "menu.preview.skin-count", less_than = 2 }]
 
 [[element]]
 id = "skin-lock-2"
 name = "Skin 3 Lock"
 kind = "image"
 rect = [101, 95, 4, 8]
+when = [{ value = "menu.preview.skin_count", less_than = 3 }]
 sprite = "menu.lock"
-when = [{ value = "menu.preview.skin-count", less_than = 3 }]
 
 [[element]]
 id = "skin-lock-3"
 name = "Skin 4 Lock"
 kind = "image"
 rect = [123, 95, 4, 8]
+when = [{ value = "menu.preview.skin_count", less_than = 4 }]
 sprite = "menu.lock"
-when = [{ value = "menu.preview.skin-count", less_than = 4 }]
 
 [[element]]
 id = "skin-lock-4"
 name = "Skin 5 Lock"
 kind = "image"
 rect = [145, 95, 4, 8]
+when = [{ value = "menu.preview.skin_count", less_than = 5 }]
 sprite = "menu.lock"
-when = [{ value = "menu.preview.skin-count", less_than = 5 }]
 
 [[element]]
 id = "skin-lock-5"
 name = "Skin 6 Lock"
 kind = "image"
 rect = [167, 95, 4, 8]
+when = [{ value = "menu.preview.skin_count", less_than = 6 }]
 sprite = "menu.lock"
-when = [{ value = "menu.preview.skin-count", less_than = 6 }]
 
 [[element]]
 id = "skin-lock-6"
 name = "Skin 7 Lock"
 kind = "image"
 rect = [189, 95, 4, 8]
+when = [{ value = "menu.preview.skin_count", less_than = 7 }]
 sprite = "menu.lock"
-when = [{ value = "menu.preview.skin-count", less_than = 7 }]
 
 [[element]]
 id = "skin-lock-7"
 name = "Skin 8 Lock"
 kind = "image"
 rect = [211, 95, 4, 8]
+when = [{ value = "menu.preview.skin_count", less_than = 8 }]
 sprite = "menu.lock"
-when = [{ value = "menu.preview.skin-count", less_than = 8 }]
 
 [[element]]
 id = "skin-lock-8"
 name = "Skin 9 Lock"
 kind = "image"
 rect = [233, 95, 4, 8]
+when = [{ value = "menu.preview.skin_count", less_than = 9 }]
 sprite = "menu.lock"
-when = [{ value = "menu.preview.skin-count", less_than = 9 }]
 
 [[element]]
 id = "skin-lock-9"
 name = "Skin 10 Lock"
 kind = "image"
 rect = [255, 95, 4, 8]
+when = [{ value = "menu.preview.skin_count", less_than = 10 }]
 sprite = "menu.lock"
-when = [{ value = "menu.preview.skin-count", less_than = 10 }]
 
 [[element]]
 id = "skin-lock-10"
 name = "Skin 11 Lock"
 kind = "image"
 rect = [277, 95, 4, 8]
+when = [{ value = "menu.preview.skin_count", less_than = 11 }]
 sprite = "menu.lock"
-when = [{ value = "menu.preview.skin-count", less_than = 11 }]
 
 [[element]]
 id = "skin-lock-11"
 name = "Skin 12 Lock"
 kind = "image"
 rect = [299, 95, 4, 8]
+when = [{ value = "menu.preview.skin_count", less_than = 12 }]
 sprite = "menu.lock"
-when = [{ value = "menu.preview.skin-count", less_than = 12 }]
 
 [[element]]
 id = "skin-marker"
 name = "Chosen Skin Marker"
-kind = "special"
+kind = "image"
 rect = [47, 87, 4, 4]
-special = "value-marker"
-settings = { sprite = "menu.marker", x = 47, y = 87, x_step = 22, value = "menu.preview.skin" }
+shift = [{ value = "menu.preview.skin", x = 22 }]
+sprite = "menu.marker"
 
 [[element]]
 id = "skin-selected-lock"
 name = "Selected Skin Lock"
 kind = "image"
 rect = [410, 90, 4, 8]
+when = [{ value = "menu.preview.skin_locked", is = true }]
 sprite = "menu.lock"
-when = [{ value = "menu.preview.skin-locked", is = true }]
 
 [[element]]
 id = "hair-prev"
@@ -240,10 +241,10 @@ name = "Previous Hair Page"
 kind = "button"
 rect = [35, 137, 7, 11]
 hit = [25, 125, 20, 37]
-sprite = "menu.hair-arrow-left"
+when = [{ value = "menu.preview.hair_page", more_than = 0 }]
 action = "menu.hair-page-prev"
 sound = "select"
-when = [{ value = "menu.preview.hair-page", more_than = 0 }]
+sprite = "menu.hair-arrow-left"
 
 [[element]]
 id = "hair-next"
@@ -251,10 +252,10 @@ name = "Next Hair Page"
 kind = "button"
 rect = [297, 137, 7, 11]
 hit = [292, 125, 22, 37]
-sprite = "menu.hair-arrow-right"
+when = [{ value = "menu.preview.next_hair_page", is = true }]
 action = "menu.hair-page-next"
 sound = "select"
-when = [{ value = "menu.preview.next-hair-page", is = true }]
+sprite = "menu.hair-arrow-right"
 
 [[element]]
 id = "hair-styles"
@@ -262,24 +263,24 @@ name = "Hair Style Samples"
 kind = "special"
 rect = [41, 127, 248, 32]
 special = "hair-styles"
-settings = { target_width = 248, target_height = 32, surface_width = 252, surface_height = 32, columns = 8, column_pitch = 31, head_x = 12, head_y_base = 7, head_y_step = 2, head_step = 22, head_gap = 9, hair_x = 6, hair_y_base = 0, hair_y_step = 2, hair_top = 5, hair_width = 28, hair_height = 27, hair_extra_male = 2, hair_extra_female = 0, male_library = 9, female_library = 10, hair_resource_base = 101, hair_resource_second = 102, hair_style_step = 40, hair_colour_step = 4, page_size = 8, transparent = "black", file = 8, graphic = 101, sprites = { head = "figure.head-and-neck", head_rect = "GetHeadAndNeckRect(gender, skin)", cache_key = ["menu.preview.gender", "menu.preview.skin", "menu.preview.hair-page", "menu.preview.hair-color"] } }
+settings = { column_pitch = 31, columns = 8, female_library = 10, file = 8, graphic = 101, hair_colour_step = 4, hair_extra_female = 0, hair_extra_male = 2, hair_height = 27, hair_resource_base = 101, hair_resource_second = 102, hair_style_step = 40, hair_top = 5, hair_width = 28, hair_x = 6, hair_y_base = 0, hair_y_step = 2, head_gap = 9, head_step = 22, head_x = 12, head_y_base = 7, head_y_step = 2, male_library = 9, page_size = 8, sprites = { cache_key = ["menu.preview.gender", "menu.preview.skin", "menu.preview.hair_page", "menu.preview.hair_color"], head = "figure.head-and-neck", head_rect = "GetHeadAndNeckRect(gender, skin)" }, surface_height = 32, surface_width = 252, target_height = 32, target_width = 248, transparent = "black" }
 
 [[element]]
 id = "hair-style-marker"
 name = "Chosen Hair Style Marker"
-kind = "special"
-rect = [59, 126, 4, 4]
-special = "hair-style-marker"
-settings = { sprite = "menu.marker", y = 126, column_pitch = 31, offset = 28, page_size = 8, value = "menu.preview.hair-style", page_value = "menu.preview.hair-page", count_value = "menu.preview.hair-style-count" }
-when = [{ value = "menu.preview.hair-style-visible", is = true }]
+kind = "image"
+rect = [28, 126, 4, 4]
+when = [{ value = "menu.preview.hair_style_visible", is = true }]
+shift = [{ value = "menu.preview.hair_style_column", x = 31 }]
+sprite = "menu.marker"
 
 [[element]]
 id = "hair-color-marker"
 name = "Chosen Hair Colour Marker"
-kind = "special"
+kind = "image"
 rect = [66, 165, 4, 4]
-special = "value-marker"
-settings = { sprite = "menu.marker", x = 66, y = 165, x_step = 22, value = "menu.preview.hair-color" }
+shift = [{ value = "menu.preview.hair_color", x = 22 }]
+sprite = "menu.marker"
 
 [[element]]
 id = "ok"
@@ -287,9 +288,9 @@ name = "Create Character"
 kind = "button"
 rect = [79, 216, 90, 28]
 hit = [79, 216, 89, 27]
-sprite = "menu.small-button-4"
 action = "menu.create-character-ok"
-sound = "click"
+sound = "button-click"
+sprite = "menu.small-button-4"
 
 [[element]]
 id = "cancel"
@@ -297,17 +298,17 @@ name = "Cancel"
 kind = "button"
 rect = [172, 216, 90, 28]
 hit = [172, 216, 89, 27]
-sprite = "menu.small-button-1"
 action = "menu.create-character-cancel"
-sound = "dialog-click"
+sound = "dialog-button-click"
+sprite = "menu.small-button-1"
 
 [[element]]
 id = "preview"
 name = "Character Preview"
 kind = "figure"
 rect = [351, 76, 68, 84]
-value = "menu.preview-character"
-direction = "menu.preview.direction"
+value = "menu.preview_character"
+direction = { value = "menu.preview.direction" }
 pose = "standing"
 
 [[element]]
@@ -315,13 +316,12 @@ id = "name"
 name = "Character Name"
 kind = "edit"
 rect = [113, 38, 132, 20]
-value = "menu.create-character.name"
 style = "popup-edits"
+value = "menu.create_character.name"
 max_length = 12
 filter = "letters"
-case = "name"
-border = false
-background = false
+letter_case = "first-upper"
+spaces = "none"
 
 [[element]]
 id = "gender-hit"

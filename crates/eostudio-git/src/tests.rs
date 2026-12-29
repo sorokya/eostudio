@@ -486,6 +486,10 @@ fn project_paths_map_to_kind_table_and_key() {
     assert_eq!(quest_meta.kind, PathKind::QuestMeta);
     assert_eq!(quest_meta.key.as_deref(), Some("intro"));
 
+    let gui = map_path("gui/screens/main-menu.toml");
+    assert_eq!(gui.kind, PathKind::Gui);
+    assert_eq!(gui.key.as_deref(), Some("screens/main-menu.toml"));
+
     let client = map_path("client/help/faq.txt");
     assert_eq!(client.kind, PathKind::Client);
     assert_eq!(client.table.as_deref(), Some("client"));

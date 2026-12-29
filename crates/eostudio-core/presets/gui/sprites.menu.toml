@@ -1,5 +1,425 @@
-# Menu surfaces and cut-outs from Gfx_menu.cpp, Gfx_intro.cpp and Gfxprotection.cpp.
-# Rects are [x, y, width, height]. File 1 is gfx001.egf (menu), file 2 is gfx002.egf (interface), file 8 is the character body sheet.
+[[sprite]]
+key = "figure.head-0-0"
+name = "Head Skin 0 for Male"
+file = 8
+graphic = 101
+rect = [0, 0, 15, 16]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-0-1"
+name = "Head Skin 1 for Male"
+file = 8
+graphic = 101
+rect = [0, 58, 15, 16]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-0-10"
+name = "Head Skin 10 for Male"
+file = 8
+graphic = 101
+rect = [0, 580, 15, 16]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-0-11"
+name = "Head Skin 11 for Male"
+file = 8
+graphic = 101
+rect = [0, 638, 15, 16]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-0-2"
+name = "Head Skin 2 for Male"
+file = 8
+graphic = 101
+rect = [0, 116, 15, 16]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-0-3"
+name = "Head Skin 3 for Male"
+file = 8
+graphic = 101
+rect = [0, 174, 15, 16]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-0-4"
+name = "Head Skin 4 for Male"
+file = 8
+graphic = 101
+rect = [0, 232, 15, 16]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-0-5"
+name = "Head Skin 5 for Male"
+file = 8
+graphic = 101
+rect = [0, 290, 15, 16]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-0-6"
+name = "Head Skin 6 for Male"
+file = 8
+graphic = 101
+rect = [0, 348, 15, 16]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-0-7"
+name = "Head Skin 7 for Male"
+file = 8
+graphic = 101
+rect = [0, 406, 15, 16]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-0-8"
+name = "Head Skin 8 for Male"
+file = 8
+graphic = 101
+rect = [0, 464, 15, 16]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-0-9"
+name = "Head Skin 9 for Male"
+file = 8
+graphic = 101
+rect = [0, 522, 15, 16]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-1-0"
+name = "Head Skin 0 for Female"
+file = 8
+graphic = 101
+rect = [36, 0, 15, 16]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-1-1"
+name = "Head Skin 1 for Female"
+file = 8
+graphic = 101
+rect = [36, 58, 15, 16]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-1-10"
+name = "Head Skin 10 for Female"
+file = 8
+graphic = 101
+rect = [36, 580, 15, 16]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-1-11"
+name = "Head Skin 11 for Female"
+file = 8
+graphic = 101
+rect = [36, 638, 15, 16]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-1-2"
+name = "Head Skin 2 for Female"
+file = 8
+graphic = 101
+rect = [36, 116, 15, 16]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-1-3"
+name = "Head Skin 3 for Female"
+file = 8
+graphic = 101
+rect = [36, 174, 15, 16]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-1-4"
+name = "Head Skin 4 for Female"
+file = 8
+graphic = 101
+rect = [36, 232, 15, 16]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-1-5"
+name = "Head Skin 5 for Female"
+file = 8
+graphic = 101
+rect = [36, 290, 15, 16]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-1-6"
+name = "Head Skin 6 for Female"
+file = 8
+graphic = 101
+rect = [36, 348, 15, 16]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-1-7"
+name = "Head Skin 7 for Female"
+file = 8
+graphic = 101
+rect = [36, 406, 15, 16]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-1-8"
+name = "Head Skin 8 for Female"
+file = 8
+graphic = 101
+rect = [36, 464, 15, 16]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-1-9"
+name = "Head Skin 9 for Female"
+file = 8
+graphic = 101
+rect = [36, 522, 15, 16]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-and-neck-0-0"
+name = "Head and Neck Skin 0 for Male"
+file = 8
+graphic = 101
+rect = [0, 0, 15, 22]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-and-neck-0-1"
+name = "Head and Neck Skin 1 for Male"
+file = 8
+graphic = 101
+rect = [0, 58, 15, 22]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-and-neck-0-10"
+name = "Head and Neck Skin 10 for Male"
+file = 8
+graphic = 101
+rect = [0, 580, 15, 22]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-and-neck-0-11"
+name = "Head and Neck Skin 11 for Male"
+file = 8
+graphic = 101
+rect = [0, 638, 15, 22]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-and-neck-0-2"
+name = "Head and Neck Skin 2 for Male"
+file = 8
+graphic = 101
+rect = [0, 116, 15, 22]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-and-neck-0-3"
+name = "Head and Neck Skin 3 for Male"
+file = 8
+graphic = 101
+rect = [0, 174, 15, 22]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-and-neck-0-4"
+name = "Head and Neck Skin 4 for Male"
+file = 8
+graphic = 101
+rect = [0, 232, 15, 22]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-and-neck-0-5"
+name = "Head and Neck Skin 5 for Male"
+file = 8
+graphic = 101
+rect = [0, 290, 15, 22]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-and-neck-0-6"
+name = "Head and Neck Skin 6 for Male"
+file = 8
+graphic = 101
+rect = [0, 348, 15, 22]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-and-neck-0-7"
+name = "Head and Neck Skin 7 for Male"
+file = 8
+graphic = 101
+rect = [0, 406, 15, 22]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-and-neck-0-8"
+name = "Head and Neck Skin 8 for Male"
+file = 8
+graphic = 101
+rect = [0, 464, 15, 22]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-and-neck-0-9"
+name = "Head and Neck Skin 9 for Male"
+file = 8
+graphic = 101
+rect = [0, 522, 15, 22]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-and-neck-1-0"
+name = "Head and Neck Skin 0 for Female"
+file = 8
+graphic = 101
+rect = [36, 0, 15, 20]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-and-neck-1-1"
+name = "Head and Neck Skin 1 for Female"
+file = 8
+graphic = 101
+rect = [36, 58, 15, 20]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-and-neck-1-10"
+name = "Head and Neck Skin 10 for Female"
+file = 8
+graphic = 101
+rect = [36, 580, 15, 20]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-and-neck-1-11"
+name = "Head and Neck Skin 11 for Female"
+file = 8
+graphic = 101
+rect = [36, 638, 15, 20]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-and-neck-1-2"
+name = "Head and Neck Skin 2 for Female"
+file = 8
+graphic = 101
+rect = [36, 116, 15, 20]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-and-neck-1-3"
+name = "Head and Neck Skin 3 for Female"
+file = 8
+graphic = 101
+rect = [36, 174, 15, 20]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-and-neck-1-4"
+name = "Head and Neck Skin 4 for Female"
+file = 8
+graphic = 101
+rect = [36, 232, 15, 20]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-and-neck-1-5"
+name = "Head and Neck Skin 5 for Female"
+file = 8
+graphic = 101
+rect = [36, 290, 15, 20]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-and-neck-1-6"
+name = "Head and Neck Skin 6 for Female"
+file = 8
+graphic = 101
+rect = [36, 348, 15, 20]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-and-neck-1-7"
+name = "Head and Neck Skin 7 for Female"
+file = 8
+graphic = 101
+rect = [36, 406, 15, 20]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-and-neck-1-8"
+name = "Head and Neck Skin 8 for Female"
+file = 8
+graphic = 101
+rect = [36, 464, 15, 20]
+transparent = "black"
+
+[[sprite]]
+key = "figure.head-and-neck-1-9"
+name = "Head and Neck Skin 9 for Female"
+file = 8
+graphic = 101
+rect = [36, 522, 15, 20]
+transparent = "black"
+
+[[sprite]]
+key = "intro.logo"
+name = "Intro Logo Picture"
+file = 1
+graphic = 101
+rect = [0, 0, 358, 187]
+
+[[sprite]]
+key = "menu.artwork-141"
+name = "Main Menu Artwork 1"
+file = 1
+graphic = 141
+rect = [0, 0, 400, 400]
+transparent = "black"
+
+[[sprite]]
+key = "menu.artwork-142"
+name = "Main Menu Artwork 2"
+file = 1
+graphic = 142
+rect = [0, 0, 400, 400]
+transparent = "black"
+
+[[sprite]]
+key = "menu.artwork-143"
+name = "Main Menu Artwork 3"
+file = 1
+graphic = 143
+rect = [0, 0, 400, 400]
+transparent = "black"
+
+[[sprite]]
+key = "menu.artwork-144"
+name = "Main Menu Artwork 4"
+file = 1
+graphic = 144
+rect = [0, 0, 400, 400]
+transparent = "black"
 
 [[sprite]]
 key = "menu.background-130"
@@ -51,55 +471,185 @@ graphic = 136
 rect = [0, 0, 640, 480]
 
 [[sprite]]
-key = "menu.upper-panel"
-name = "Password Screen Upper Panel"
+key = "menu.badge-multi"
+name = "Higher Level Badge"
 file = 1
-graphic = 201
-rect = [0, 0, 320, 259]
+graphic = 122
+rect = [233, 39, 17, 16]
 
 [[sprite]]
-key = "menu.lower-panel"
-name = "Login Screen Lower Panel"
+key = "menu.badge-single"
+name = "Single Level Badge"
 file = 1
-graphic = 200
-rect = [0, 0, 320, 159]
+graphic = 122
+rect = [252, 39, 17, 16]
 
 [[sprite]]
-key = "menu.single-lower-panel"
-name = "Single Login Lower Panel"
+key = "menu.change-password-background"
+name = "Change Password Panel"
 file = 1
-graphic = 102
-rect = [0, 0, 320, 159]
+graphic = 121
+rect = [0, 0, 465, 257]
 
 [[sprite]]
-key = "menu.slot-frame"
-name = "Character Slot Frame"
+key = "menu.create-character-background"
+name = "Create Character Panel"
 file = 1
-graphic = 111
-rect = [0, 0, 276, 123]
+graphic = 120
+rect = [0, 0, 465, 257]
 
 [[sprite]]
-key = "menu.label-sheet"
-name = "Menu Label Sheet"
+key = "menu.form-code-label"
+name = "Code Label"
 file = 1
-graphic = 112
-rect = [0, 0, 149, 115]
+graphic = 104
+rect = [7, 13, 73, 14]
 transparent = "black"
 
 [[sprite]]
-key = "menu.label-header"
-name = "Form Header Label"
+key = "menu.form-cursor"
+name = "Password Reset and Signup Arrow"
 file = 1
-graphic = 112
-rect = [0, 0, 110, 13]
+graphic = 104
+rect = [234, 4, 6, 8]
 transparent = "black"
 
 [[sprite]]
-key = "menu.label-password"
-name = "Password Label"
+key = "menu.form-field-top"
+name = "Password Reset Field Top"
+file = 1
+graphic = 104
+rect = [7, 1, 100, 12]
+transparent = "black"
+
+[[sprite]]
+key = "menu.form-fill-password"
+name = "Password Reset Form Fill"
+file = 1
+graphic = 104
+rect = [1, 30, 241, 97]
+
+[[sprite]]
+key = "menu.form-fill-short"
+name = "Signup Form Lower Fill"
+file = 1
+graphic = 104
+rect = [1, 30, 241, 47]
+
+[[sprite]]
+key = "menu.form-fill-tall"
+name = "Signup Form Upper Fill"
+file = 1
+graphic = 104
+rect = [1, 30, 241, 67]
+
+[[sprite]]
+key = "menu.form-line"
+name = "Form Separator Line"
+file = 1
+graphic = 104
+rect = [0, 28, 243, 4]
+transparent = "black"
+
+[[sprite]]
+key = "menu.form-sheet"
+name = "Menu Form Sheet"
+file = 1
+graphic = 104
+rect = [0, 0, 243, 136]
+transparent = "black"
+
+[[sprite]]
+key = "menu.gender-0"
+name = "Gender Icon 0"
+file = 1
+graphic = 122
+rect = [0, 0, 32, 32]
+transparent = "black"
+
+[[sprite]]
+key = "menu.gender-1"
+name = "Gender Icon 1"
+file = 1
+graphic = 122
+rect = [32, 0, 32, 32]
+transparent = "black"
+
+[[sprite]]
+key = "menu.hair-arrow-left"
+name = "Previous Hair Page Arrow"
+file = 1
+graphic = 122
+rect = [65, 0, 7, 11]
+transparent = "black"
+[sprite.states]
+hover = [73, 0, 7, 11]
+
+[[sprite]]
+key = "menu.hair-arrow-right"
+name = "Next Hair Page Arrow"
+file = 1
+graphic = 122
+rect = [81, 0, 7, 11]
+transparent = "black"
+[sprite.states]
+hover = [89, 0, 7, 11]
+
+[[sprite]]
+key = "menu.key-delete"
+name = "Keypad Delete Key Lit"
+file = 1
+graphic = 202
+rect = [131, 81, 15, 15]
+
+[[sprite]]
+key = "menu.key-down"
+name = "Keypad Down Key Lit"
+file = 1
+graphic = 202
+rect = [154, 20, 23, 20]
+
+[[sprite]]
+key = "menu.key-left"
+name = "Keypad Left Key Lit"
+file = 1
+graphic = 202
+rect = [131, 20, 23, 20]
+
+[[sprite]]
+key = "menu.key-right"
+name = "Keypad Right Key Lit"
+file = 1
+graphic = 202
+rect = [177, 20, 23, 20]
+
+[[sprite]]
+key = "menu.key-select"
+name = "Keypad Select Key Lit"
+file = 1
+graphic = 202
+rect = [131, 61, 49, 20]
+
+[[sprite]]
+key = "menu.key-space"
+name = "Keypad Space Key Lit"
+file = 1
+graphic = 202
+rect = [131, 41, 49, 20]
+
+[[sprite]]
+key = "menu.key-up"
+name = "Keypad Up Key Lit"
+file = 1
+graphic = 202
+rect = [154, 0, 23, 20]
+
+[[sprite]]
+key = "menu.label-at-sign"
+name = "At Sign Label"
 file = 1
 graphic = 112
-rect = [0, 14, 61, 13]
+rect = [3, 93, 20, 20]
 transparent = "black"
 
 [[sprite]]
@@ -135,101 +685,28 @@ rect = [0, 75, 70, 14]
 transparent = "black"
 
 [[sprite]]
-key = "menu.label-at-sign"
-name = "At Sign Label"
+key = "menu.label-header"
+name = "Form Header Label"
 file = 1
 graphic = 112
-rect = [3, 93, 20, 20]
+rect = [0, 0, 110, 13]
 transparent = "black"
 
 [[sprite]]
-key = "menu.form-sheet"
-name = "Menu Form Sheet"
+key = "menu.label-password"
+name = "Password Label"
 file = 1
-graphic = 104
-rect = [0, 0, 243, 136]
+graphic = 112
+rect = [0, 14, 61, 13]
 transparent = "black"
 
 [[sprite]]
-key = "menu.form-code-label"
-name = "Code Label"
+key = "menu.label-sheet"
+name = "Menu Label Sheet"
 file = 1
-graphic = 104
-rect = [7, 13, 73, 14]
+graphic = 112
+rect = [0, 0, 149, 115]
 transparent = "black"
-
-[[sprite]]
-key = "menu.form-line"
-name = "Form Separator Line"
-file = 1
-graphic = 104
-rect = [0, 28, 243, 4]
-transparent = "black"
-
-[[sprite]]
-key = "menu.form-field-top"
-name = "Password Reset Field Top"
-file = 1
-graphic = 104
-rect = [7, 1, 100, 12]
-transparent = "black"
-
-[[sprite]]
-key = "menu.form-fill-short"
-name = "Signup Form Lower Fill"
-file = 1
-graphic = 104
-rect = [1, 30, 241, 47]
-
-[[sprite]]
-key = "menu.form-fill-tall"
-name = "Signup Form Upper Fill"
-file = 1
-graphic = 104
-rect = [1, 30, 241, 67]
-
-[[sprite]]
-key = "menu.form-fill-password"
-name = "Password Reset Form Fill"
-file = 1
-graphic = 104
-rect = [1, 30, 241, 97]
-
-[[sprite]]
-key = "menu.form-cursor"
-name = "Password Reset and Signup Arrow"
-file = 1
-graphic = 104
-rect = [234, 4, 6, 8]
-transparent = "black"
-
-[[sprite]]
-key = "menu.create-character-background"
-name = "Create Character Panel"
-file = 1
-graphic = 120
-rect = [0, 0, 465, 257]
-
-[[sprite]]
-key = "menu.change-password-background"
-name = "Change Password Panel"
-file = 1
-graphic = 121
-rect = [0, 0, 465, 257]
-
-[[sprite]]
-key = "menu.progress-bar"
-name = "Account Progress Bar Frame"
-file = 1
-graphic = 119
-rect = [0, 0, 260, 12]
-
-[[sprite]]
-key = "menu.message-box-background"
-name = "Menu Message Box Background"
-file = 1
-graphic = 118
-rect = [0, 0, 290, 157]
 
 [[sprite]]
 key = "menu.list-box-background"
@@ -237,126 +714,6 @@ name = "Menu Text Window Background"
 file = 1
 graphic = 140
 rect = [0, 0, 360, 240]
-
-[[sprite]]
-key = "menu.slot-icons"
-name = "Menu Slot Icons Sheet"
-file = 1
-graphic = 122
-rect = [0, 0, 460, 57]
-transparent = "black"
-
-[[sprite]]
-key = "menu.preview-toggle"
-name = "Preview Hair Toggle"
-file = 1
-graphic = 122
-rect = [76, 14, 11, 16]
-transparent = "black"
-[sprite.states]
-hover = [87, 14, 11, 16]
-
-[[sprite]]
-key = "menu.gender-0"
-name = "Gender Icon 0"
-file = 1
-graphic = 122
-rect = [0, 0, 32, 32]
-transparent = "black"
-
-[[sprite]]
-key = "menu.gender-1"
-name = "Gender Icon 1"
-file = 1
-graphic = 122
-rect = [32, 0, 32, 32]
-transparent = "black"
-
-[[sprite]]
-key = "menu.marker"
-name = "Character Choice Marker"
-file = 1
-graphic = 122
-rect = [66, 13, 4, 4]
-transparent = "black"
-
-[[sprite]]
-key = "menu.lock"
-name = "Locked Choice Mark"
-file = 1
-graphic = 122
-rect = [72, 23, 4, 8]
-transparent = "black"
-
-[[sprite]]
-key = "menu.badge-single"
-name = "Single Level Badge"
-file = 1
-graphic = 122
-rect = [252, 39, 17, 16]
-
-[[sprite]]
-key = "menu.badge-multi"
-name = "Higher Level Badge"
-file = 1
-graphic = 122
-rect = [233, 39, 17, 16]
-
-[[sprite]]
-key = "menu.key-up"
-name = "Keypad Up Key Lit"
-file = 1
-graphic = 202
-rect = [154, 0, 23, 20]
-
-[[sprite]]
-key = "menu.key-down"
-name = "Keypad Down Key Lit"
-file = 1
-graphic = 202
-rect = [154, 20, 23, 20]
-
-[[sprite]]
-key = "menu.key-left"
-name = "Keypad Left Key Lit"
-file = 1
-graphic = 202
-rect = [131, 20, 23, 20]
-
-[[sprite]]
-key = "menu.key-right"
-name = "Keypad Right Key Lit"
-file = 1
-graphic = 202
-rect = [177, 20, 23, 20]
-
-[[sprite]]
-key = "menu.key-space"
-name = "Keypad Space Key Lit"
-file = 1
-graphic = 202
-rect = [131, 41, 49, 20]
-
-[[sprite]]
-key = "menu.key-select"
-name = "Keypad Select Key Lit"
-file = 1
-graphic = 202
-rect = [131, 61, 49, 20]
-
-[[sprite]]
-key = "menu.key-delete"
-name = "Keypad Delete Key Lit"
-file = 1
-graphic = 202
-rect = [131, 81, 15, 15]
-
-[[sprite]]
-key = "menu.message-icon"
-name = "Message Box Information Picture"
-file = 1
-graphic = 202
-rect = [181, 41, 71, 58]
 
 [[sprite]]
 key = "menu.loading-frame-0"
@@ -387,434 +744,164 @@ graphic = 133
 rect = [660, 0, 220, 127]
 
 [[sprite]]
-key = "intro.logo"
-name = "Intro Logo Picture"
+key = "menu.loading-spinner"
+name = "Loading World Spinner"
+file = 2
+graphic = 133
+rect = [0, 0, 220, 127]
+[sprite.frames]
+count = 4
+step = [220, 0]
+ticks = 2
+
+[[sprite]]
+key = "menu.lock"
+name = "Locked Choice Mark"
 file = 1
-graphic = 101
-rect = [0, 0, 358, 187]
-
-[[sprite]]
-key = "figure.head-0-0"
-name = "Head Skin 0 for Male"
-file = 8
-graphic = 101
-rect = [0, 0, 15, 16]
+graphic = 122
+rect = [72, 23, 4, 8]
 transparent = "black"
 
 [[sprite]]
-key = "figure.head-1-0"
-name = "Head Skin 0 for Female"
-file = 8
-graphic = 101
-rect = [36, 0, 15, 16]
+key = "menu.lower-panel"
+name = "Login Screen Lower Panel"
+file = 1
+graphic = 200
+rect = [0, 0, 320, 159]
+
+[[sprite]]
+key = "menu.marker"
+name = "Character Choice Marker"
+file = 1
+graphic = 122
+rect = [66, 13, 4, 4]
 transparent = "black"
 
 [[sprite]]
-key = "figure.head-and-neck-0-0"
-name = "Head and Neck Skin 0 for Male"
-file = 8
-graphic = 101
-rect = [0, 0, 15, 22]
-transparent = "black"
+key = "menu.message-box-background"
+name = "Menu Message Box Background"
+file = 1
+graphic = 118
+rect = [0, 0, 290, 157]
 
 [[sprite]]
-key = "figure.head-and-neck-1-0"
-name = "Head and Neck Skin 0 for Female"
-file = 8
-graphic = 101
-rect = [36, 0, 15, 20]
-transparent = "black"
+key = "menu.message-icon"
+name = "Message Box Information Picture"
+file = 1
+graphic = 202
+rect = [181, 41, 71, 58]
 
 [[sprite]]
-key = "figure.head-0-1"
-name = "Head Skin 1 for Male"
-file = 8
-graphic = 101
-rect = [0, 58, 15, 16]
+key = "menu.preview-toggle"
+name = "Preview Hair Toggle"
+file = 1
+graphic = 122
+rect = [76, 14, 11, 16]
 transparent = "black"
+[sprite.states]
+hover = [87, 14, 11, 16]
 
 [[sprite]]
-key = "figure.head-1-1"
-name = "Head Skin 1 for Female"
-file = 8
-graphic = 101
-rect = [36, 58, 15, 16]
-transparent = "black"
+key = "menu.progress-bar"
+name = "Account Progress Bar Frame"
+file = 1
+graphic = 119
+rect = [0, 0, 260, 12]
 
-[[sprite]]
-key = "figure.head-and-neck-0-1"
-name = "Head and Neck Skin 1 for Male"
-file = 8
-graphic = 101
-rect = [0, 58, 15, 22]
-transparent = "black"
-
-[[sprite]]
-key = "figure.head-and-neck-1-1"
-name = "Head and Neck Skin 1 for Female"
-file = 8
-graphic = 101
-rect = [36, 58, 15, 20]
-transparent = "black"
-
-[[sprite]]
-key = "figure.head-0-2"
-name = "Head Skin 2 for Male"
-file = 8
-graphic = 101
-rect = [0, 116, 15, 16]
-transparent = "black"
-
-[[sprite]]
-key = "figure.head-1-2"
-name = "Head Skin 2 for Female"
-file = 8
-graphic = 101
-rect = [36, 116, 15, 16]
-transparent = "black"
-
-[[sprite]]
-key = "figure.head-and-neck-0-2"
-name = "Head and Neck Skin 2 for Male"
-file = 8
-graphic = 101
-rect = [0, 116, 15, 22]
-transparent = "black"
-
-[[sprite]]
-key = "figure.head-and-neck-1-2"
-name = "Head and Neck Skin 2 for Female"
-file = 8
-graphic = 101
-rect = [36, 116, 15, 20]
-transparent = "black"
-
-[[sprite]]
-key = "figure.head-0-3"
-name = "Head Skin 3 for Male"
-file = 8
-graphic = 101
-rect = [0, 174, 15, 16]
-transparent = "black"
-
-[[sprite]]
-key = "figure.head-1-3"
-name = "Head Skin 3 for Female"
-file = 8
-graphic = 101
-rect = [36, 174, 15, 16]
-transparent = "black"
-
-[[sprite]]
-key = "figure.head-and-neck-0-3"
-name = "Head and Neck Skin 3 for Male"
-file = 8
-graphic = 101
-rect = [0, 174, 15, 22]
-transparent = "black"
-
-[[sprite]]
-key = "figure.head-and-neck-1-3"
-name = "Head and Neck Skin 3 for Female"
-file = 8
-graphic = 101
-rect = [36, 174, 15, 20]
-transparent = "black"
-
-[[sprite]]
-key = "figure.head-0-4"
-name = "Head Skin 4 for Male"
-file = 8
-graphic = 101
-rect = [0, 232, 15, 16]
-transparent = "black"
-
-[[sprite]]
-key = "figure.head-1-4"
-name = "Head Skin 4 for Female"
-file = 8
-graphic = 101
-rect = [36, 232, 15, 16]
-transparent = "black"
-
-[[sprite]]
-key = "figure.head-and-neck-0-4"
-name = "Head and Neck Skin 4 for Male"
-file = 8
-graphic = 101
-rect = [0, 232, 15, 22]
-transparent = "black"
-
-[[sprite]]
-key = "figure.head-and-neck-1-4"
-name = "Head and Neck Skin 4 for Female"
-file = 8
-graphic = 101
-rect = [36, 232, 15, 20]
-transparent = "black"
-
-[[sprite]]
-key = "figure.head-0-5"
-name = "Head Skin 5 for Male"
-file = 8
-graphic = 101
-rect = [0, 290, 15, 16]
-transparent = "black"
-
-[[sprite]]
-key = "figure.head-1-5"
-name = "Head Skin 5 for Female"
-file = 8
-graphic = 101
-rect = [36, 290, 15, 16]
-transparent = "black"
-
-[[sprite]]
-key = "figure.head-and-neck-0-5"
-name = "Head and Neck Skin 5 for Male"
-file = 8
-graphic = 101
-rect = [0, 290, 15, 22]
-transparent = "black"
-
-[[sprite]]
-key = "figure.head-and-neck-1-5"
-name = "Head and Neck Skin 5 for Female"
-file = 8
-graphic = 101
-rect = [36, 290, 15, 20]
-transparent = "black"
-
-[[sprite]]
-key = "figure.head-0-6"
-name = "Head Skin 6 for Male"
-file = 8
-graphic = 101
-rect = [0, 348, 15, 16]
-transparent = "black"
-
-[[sprite]]
-key = "figure.head-1-6"
-name = "Head Skin 6 for Female"
-file = 8
-graphic = 101
-rect = [36, 348, 15, 16]
-transparent = "black"
-
-[[sprite]]
-key = "figure.head-and-neck-0-6"
-name = "Head and Neck Skin 6 for Male"
-file = 8
-graphic = 101
-rect = [0, 348, 15, 22]
-transparent = "black"
-
-[[sprite]]
-key = "figure.head-and-neck-1-6"
-name = "Head and Neck Skin 6 for Female"
-file = 8
-graphic = 101
-rect = [36, 348, 15, 20]
-transparent = "black"
-
-[[sprite]]
-key = "figure.head-0-7"
-name = "Head Skin 7 for Male"
-file = 8
-graphic = 101
-rect = [0, 406, 15, 16]
-transparent = "black"
-
-[[sprite]]
-key = "figure.head-1-7"
-name = "Head Skin 7 for Female"
-file = 8
-graphic = 101
-rect = [36, 406, 15, 16]
-transparent = "black"
-
-[[sprite]]
-key = "figure.head-and-neck-0-7"
-name = "Head and Neck Skin 7 for Male"
-file = 8
-graphic = 101
-rect = [0, 406, 15, 22]
-transparent = "black"
-
-[[sprite]]
-key = "figure.head-and-neck-1-7"
-name = "Head and Neck Skin 7 for Female"
-file = 8
-graphic = 101
-rect = [36, 406, 15, 20]
-transparent = "black"
-
-[[sprite]]
-key = "figure.head-0-8"
-name = "Head Skin 8 for Male"
-file = 8
-graphic = 101
-rect = [0, 464, 15, 16]
-transparent = "black"
-
-[[sprite]]
-key = "figure.head-1-8"
-name = "Head Skin 8 for Female"
-file = 8
-graphic = 101
-rect = [36, 464, 15, 16]
-transparent = "black"
-
-[[sprite]]
-key = "figure.head-and-neck-0-8"
-name = "Head and Neck Skin 8 for Male"
-file = 8
-graphic = 101
-rect = [0, 464, 15, 22]
-transparent = "black"
-
-[[sprite]]
-key = "figure.head-and-neck-1-8"
-name = "Head and Neck Skin 8 for Female"
-file = 8
-graphic = 101
-rect = [36, 464, 15, 20]
-transparent = "black"
-
-[[sprite]]
-key = "figure.head-0-9"
-name = "Head Skin 9 for Male"
-file = 8
-graphic = 101
-rect = [0, 522, 15, 16]
-transparent = "black"
-
-[[sprite]]
-key = "figure.head-1-9"
-name = "Head Skin 9 for Female"
-file = 8
-graphic = 101
-rect = [36, 522, 15, 16]
-transparent = "black"
-
-[[sprite]]
-key = "figure.head-and-neck-0-9"
-name = "Head and Neck Skin 9 for Male"
-file = 8
-graphic = 101
-rect = [0, 522, 15, 22]
-transparent = "black"
-
-[[sprite]]
-key = "figure.head-and-neck-1-9"
-name = "Head and Neck Skin 9 for Female"
-file = 8
-graphic = 101
-rect = [36, 522, 15, 20]
-transparent = "black"
-
-[[sprite]]
-key = "figure.head-0-10"
-name = "Head Skin 10 for Male"
-file = 8
-graphic = 101
-rect = [0, 580, 15, 16]
-transparent = "black"
-
-[[sprite]]
-key = "figure.head-1-10"
-name = "Head Skin 10 for Female"
-file = 8
-graphic = 101
-rect = [36, 580, 15, 16]
-transparent = "black"
-
-[[sprite]]
-key = "figure.head-and-neck-0-10"
-name = "Head and Neck Skin 10 for Male"
-file = 8
-graphic = 101
-rect = [0, 580, 15, 22]
-transparent = "black"
-
-[[sprite]]
-key = "figure.head-and-neck-1-10"
-name = "Head and Neck Skin 10 for Female"
-file = 8
-graphic = 101
-rect = [36, 580, 15, 20]
-transparent = "black"
-
-[[sprite]]
-key = "figure.head-0-11"
-name = "Head Skin 11 for Male"
-file = 8
-graphic = 101
-rect = [0, 638, 15, 16]
-transparent = "black"
-
-[[sprite]]
-key = "figure.head-1-11"
-name = "Head Skin 11 for Female"
-file = 8
-graphic = 101
-rect = [36, 638, 15, 16]
-transparent = "black"
-
-[[sprite]]
-key = "figure.head-and-neck-0-11"
-name = "Head and Neck Skin 11 for Male"
-file = 8
-graphic = 101
-rect = [0, 638, 15, 22]
-transparent = "black"
-
-[[sprite]]
-key = "figure.head-and-neck-1-11"
-name = "Head and Neck Skin 11 for Female"
-file = 8
-graphic = 101
-rect = [36, 638, 15, 20]
-transparent = "black"
 [[sprite]]
 key = "menu.recover-row"
 name = "Password Recovery Row"
 file = 1
 graphic = 103
 rect = [0, 0, 199, 14]
-transparent = "none"
 [sprite.states]
 hover = [0, 15, 199, 14]
 
 [[sprite]]
-key = "menu.hair-arrow-left"
-name = "Previous Hair Page Arrow"
+key = "menu.side-artwork-161"
+name = "Side Artwork 1"
 file = 1
-graphic = 122
-rect = [65, 0, 7, 11]
+graphic = 161
+rect = [0, 0, 254, 330]
 transparent = "black"
-[sprite.states]
-hover = [73, 0, 7, 11]
 
 [[sprite]]
-key = "menu.hair-arrow-right"
-name = "Next Hair Page Arrow"
+key = "menu.side-artwork-162"
+name = "Side Artwork 2"
 file = 1
-graphic = 122
-rect = [81, 0, 7, 11]
+graphic = 162
+rect = [0, 0, 254, 330]
 transparent = "black"
-[sprite.states]
-hover = [89, 0, 7, 11]
 
 [[sprite]]
-key = "menu.text-scroll-up"
-name = "Text Window Scroll Up Arrow"
-file = 2
-graphic = 129
-rect = [0, 150, 16, 15]
-transparent = "none"
-[sprite.states]
-hover = [0, 165, 16, 15]
+key = "menu.side-artwork-163"
+name = "Side Artwork 3"
+file = 1
+graphic = 163
+rect = [0, 0, 254, 330]
+transparent = "black"
+
+[[sprite]]
+key = "menu.side-artwork-164"
+name = "Side Artwork 4"
+file = 1
+graphic = 164
+rect = [0, 0, 254, 330]
+transparent = "black"
+
+[[sprite]]
+key = "menu.side-artwork-165"
+name = "Side Artwork 5"
+file = 1
+graphic = 165
+rect = [0, 0, 254, 330]
+transparent = "black"
+
+[[sprite]]
+key = "menu.side-artwork-166"
+name = "Side Artwork 6"
+file = 1
+graphic = 166
+rect = [0, 0, 254, 330]
+transparent = "black"
+
+[[sprite]]
+key = "menu.side-artwork-167"
+name = "Side Artwork 7"
+file = 1
+graphic = 167
+rect = [0, 0, 254, 330]
+transparent = "black"
+
+[[sprite]]
+key = "menu.side-artwork-168"
+name = "Side Artwork 8"
+file = 1
+graphic = 168
+rect = [0, 0, 254, 330]
+transparent = "black"
+
+[[sprite]]
+key = "menu.single-lower-panel"
+name = "Single Login Lower Panel"
+file = 1
+graphic = 102
+rect = [0, 0, 320, 159]
+
+[[sprite]]
+key = "menu.slot-frame"
+name = "Character Slot Frame"
+file = 1
+graphic = 111
+rect = [0, 0, 276, 123]
+
+[[sprite]]
+key = "menu.slot-icons"
+name = "Menu Slot Icons Sheet"
+file = 1
+graphic = 122
+rect = [0, 0, 460, 57]
+transparent = "black"
 
 [[sprite]]
 key = "menu.text-scroll-down"
@@ -822,7 +909,6 @@ name = "Text Window Scroll Down Arrow"
 file = 2
 graphic = 129
 rect = [0, 120, 16, 15]
-transparent = "none"
 [sprite.states]
 hover = [0, 135, 16, 15]
 
@@ -832,17 +918,19 @@ name = "Text Window Scroll Thumb"
 file = 2
 graphic = 129
 rect = [0, 105, 16, 15]
-transparent = "none"
 
 [[sprite]]
-key = "menu.loading-spinner"
-name = "Loading World Spinner"
+key = "menu.text-scroll-up"
+name = "Text Window Scroll Up Arrow"
 file = 2
-graphic = 133
-rect = [0, 0, 220, 127]
-transparent = "none"
-[sprite.frames]
-count = 4
-step = [220, 0]
-ticks = 2
+graphic = 129
+rect = [0, 150, 16, 15]
+[sprite.states]
+hover = [0, 165, 16, 15]
 
+[[sprite]]
+key = "menu.upper-panel"
+name = "Password Screen Upper Panel"
+file = 1
+graphic = 201
+rect = [0, 0, 320, 259]

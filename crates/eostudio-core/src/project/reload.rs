@@ -20,6 +20,7 @@ use super::{
 };
 use crate::client_tables::{CLIENT_TABLES_FILE, ClientTables};
 use crate::formulas::{FORMULAS_FILE, Formulas};
+use crate::gui::{GUI_DIR, GuiProject};
 use crate::idlock::{self, IdLock};
 use crate::keys::Key;
 use crate::map_model::MapDocument;
@@ -91,6 +92,10 @@ pub enum ReloadChange {
     Lock,
     Formulas,
     ClientTables,
+    GuiFile {
+        relative: String,
+        removed: bool,
+    },
 }
 
 impl ReloadChange {
@@ -106,6 +111,7 @@ impl ReloadChange {
                 | Self::GfxLayers { removed: true, .. }
                 | Self::ClientFile { removed: true, .. }
                 | Self::Passthrough { removed: true, .. }
+                | Self::GuiFile { removed: true, .. }
         )
     }
 
@@ -160,6 +166,10 @@ impl ReloadChange {
             Self::Lock => "Reloaded ids.lock.toml".to_owned(),
             Self::Formulas => "Reloaded formulas.toml".to_owned(),
             Self::ClientTables => "Reloaded gfx/client_tables.toml".to_owned(),
+            Self::GuiFile { relative, removed } => format!(
+                "{} GUI file {relative}",
+                if *removed { "Removed" } else { "Reloaded" }
+            ),
         }
     }
 }
@@ -396,6 +406,10 @@ impl Project {
         {
             return true;
         }
+        if let Some(rest) = relative.strip_prefix(&format!("{GUI_DIR}/")) {
+            return self.dirty.gui_files.contains(rest)
+                || self.dirty.deleted_gui_files.contains(rest);
+        }
         if let Some(rest) = relative.strip_prefix(&format!("{SCHEMA_DIR}/"))
             && !rest.contains('/')
             && let Some(table) = rest.strip_suffix(".toml")
@@ -505,6 +519,12 @@ impl Project {
             add(path.clone());
         }
         let rest = prefix.strip_suffix('/').unwrap_or(prefix);
+        if rest == GUI_DIR || rest.starts_with(&format!("{GUI_DIR}/")) {
+            for relative in self.gui.file_paths() {
+                add(format!("{GUI_DIR}/{relative}"));
+            }
+            return out;
+        }
         if rest == GFX_DIR || rest.starts_with(&format!("{GFX_DIR}/")) {
             add(CLIENT_TABLES_FILE.to_owned());
             let after = rest.strip_prefix(&format!("{GFX_DIR}/")).unwrap_or("");
@@ -979,7 +999,15 @@ impl Project {
                 self.client_tables_missing = !present;
             }
             _ => {
-                if let Some(rest) = relative.strip_prefix(&format!("{SCHEMA_DIR}/"))
+                if let Some(rest) = relative.strip_prefix(&format!("{GUI_DIR}/")) {
+                    if present {
+                        self.dirty.deleted_gui_files.remove(rest);
+                        self.dirty.gui_files.insert(rest.to_owned());
+                    } else {
+                        self.dirty.gui_files.remove(rest);
+                        self.dirty.deleted_gui_files.insert(rest.to_owned());
+                    }
+                } else if let Some(rest) = relative.strip_prefix(&format!("{SCHEMA_DIR}/"))
                     && !rest.contains('/')
                     && let Some(table) = rest.strip_suffix(".toml")
                 {
@@ -1085,6 +1113,9 @@ impl Project {
             LOCK_FILE => self.reload_lock(fs, &full, report),
             FORMULAS_FILE => self.reload_formulas(fs, &full, report),
             CLIENT_TABLES_FILE => self.reload_client_tables(fs, &full, report),
+            _ if relative.starts_with(&format!("{GUI_DIR}/")) => {
+                self.reload_gui_file(fs, root, relative, report);
+            }
             _ => {
                 if let Some(rest) = relative.strip_prefix(&format!("{SCHEMA_DIR}/"))
                     && !rest.contains('/')
@@ -1382,6 +1413,60 @@ impl Project {
                 }
             }
             Err(error) => report.error(FORMULAS_FILE, error),
+        }
+    }
+
+    fn reload_gui_file(
+        &mut self,
+        fs: &dyn super::Fs,
+        root: &str,
+        relative: &str,
+        report: &mut ReloadReport,
+    ) {
+        let Some(rest) = relative.strip_prefix(&format!("{GUI_DIR}/")) else {
+            return;
+        };
+        let full = join(root, relative);
+        if !fs.exists(&full).unwrap_or(false) {
+            self.broken_files.remove(relative);
+            self.dirty.gui_files.remove(rest);
+            if self.gui.clear_file(rest) {
+                self.gui_generation = self.gui_generation.wrapping_add(1);
+                self.touch();
+                report.change(ReloadChange::GuiFile {
+                    relative: rest.to_owned(),
+                    removed: true,
+                });
+            }
+            self.dirty.deleted_gui_files.remove(rest);
+            return;
+        }
+        let text = match read_utf8(fs, &full) {
+            Ok(text) => text,
+            Err(error) => {
+                report.error(relative, error);
+                return;
+            }
+        };
+        let before = self.gui.file_toml(rest);
+        match self.gui.set_file_text(rest, &text) {
+            Ok(()) => {
+                self.broken_files.remove(relative);
+                self.dirty.gui_files.remove(rest);
+                self.dirty.deleted_gui_files.remove(rest);
+                let after = self.gui.file_toml(rest);
+                if after != before {
+                    self.gui_generation = self.gui_generation.wrapping_add(1);
+                    self.touch();
+                    report.change(ReloadChange::GuiFile {
+                        relative: rest.to_owned(),
+                        removed: false,
+                    });
+                }
+            }
+            Err(error) => {
+                report.error(relative, error.to_string());
+            }
         }
     }
 

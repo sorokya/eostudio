@@ -146,12 +146,12 @@ Grep commands used (run in `K/`):
 |---|---|---|---|
 | DrawMessageBoxText | 432-483 | 474,477,479 | message-box title, line-1, line-2 |
 | DrawTextBoxText | 484-544 | 534,538 | large-message-box title, line-1..line-6 (538 loop) |
-| DrawListBox | 545-595 | 547,550,566,573,577,581,585,588 | input-form body-2/3/4/5, scrollbar-background, footer-2/3/4, scrollbar |
+| DrawListBox | 545-595 | 547,550,566,573,577,581,585,588 | input-form body/3/4/5, scrollbar-background, footer/3/4, scrollbar |
 | DrawInputBoxText | 596-656 | 641,643,651 | input-box prompt-line-1/2, input-text-over |
 | DrawListBoxButtons | 657-682 | 665,669,673,677 | input-form ok-*/cancel-* |
 | DrawInputBoxButtons | 683-703 | 686,690,694,698 | input-box ok-*/cancel |
-| DrawMessageBoxButtons | 704-733 | 713,717,723,727 | message-box right-ok/right-cancel/right-ok-connection-lost, ok-* |
-| DrawTextBoxButtons | 734-762 | 741,745,751,755 | large-message-box right-ok/right-cancel, left-* |
+| DrawMessageBoxButtons | 704-733 | 713,717,723,727 | message-box right/right/right, ok-* |
+| DrawTextBoxButtons | 734-762 | 741,745,751,755 | large-message-box right/right, left-* |
 | DrawItemAmountText | 763-804 | 788,790,798 | amount-box amount-title, prompt-*, amount-text-over |
 | DrawChestWindow | 805-858 | 809,812,819,847 | chest background, row-highlight, slot, item-picture |
 | DrawBarberWindow | 859-914 | 863,869,882,887,892,898,903,906 | barber background, style-highlight, reset-arrow, previous-glow/arrow, next-glow/arrow, styles |
@@ -160,12 +160,12 @@ Grep commands used (run in `K/`):
 | DrawStatWindow | 952-968 | 954,960,963 | stat background, bullet, bullet-second |
 | DrawBankWindow | 969-989 | 971,974,977,980,983 | bank background, deposit/withdraw/upgrade-highlight, icon-deposit/withdraw/upgrade |
 | DrawLockerWindow | 990-1061 | 998,1001,1016,1030,1040,1044,1048,1052,1055 | locker background, slot-highlight, slot, item-picture, scrollbar |
-| DrawCrafterWindow | 1586-1707 | 1597,1600,1605,1616,1618,1620,1625,1649,1659,1664,1667,1673,1676,1679,1682,1685,1691,1694,1697,1700 | crafter background-upper/lower/full, slot-glow/slot-glow-hover, slot-frame, slot-parts, blocked-mark, slot-picture, link-center, link-left-2/link-right-2, glow-left-3/glow-right-3/glow-lower-3, link-left-3/link-right-3, glow-four-4, link-left-4-top/link-left-4-bottom/link-right-4 |
+| DrawCrafterWindow | 1586-1707 | 1597,1600,1605,1616,1618,1620,1625,1649,1659,1664,1667,1673,1676,1679,1682,1685,1691,1694,1697,1700 | crafter background/lower/full, slot-glow/slot-glow, slot-frame, slot-parts, blocked-mark, slot-picture, link-center, link-left-2/link-right-2, glow-left-3/glow-right-3/glow-lower-3, link-left-3/link-right-3, glow-four-4, link-left-4-top/link-left-4-bottom/link-right-4 |
 | DrawShopWindow | 1708-1787 | 1714,1717,1727,1741,1751,1755,1759,1763,1768,1771,1776,1780 | shop background, row-highlight, slot/item-picture, scrollbar, menu icons, scrollbar thumb |
-| DrawLearnWindow | 1788-1875 | 1798,1803,1809,1831,1841,1845,1849,1853,1858,1861,1864,1868 | learn background, menu-row highlights, skill-highlight, skill-picture, scrollbar-list/text, menu icons |
+| DrawLearnWindow | 1788-1875 | 1798,1803,1809,1831,1841,1845,1849,1853,1858,1861,1864,1868 | learn background, menu-row highlights, skill-highlight, skill-picture, scrollbar/text, menu icons |
 | DrawTradeWindow | 1876-2012 | 1882,1885,1889,1893,1897,1901,1905,1909,1913,1917,1926,1953,1966,1993,2001,2005 | trade background, own-highlight, partner/own-scrollbar, partner-slot/picture, own-slot/picture |
 | DrawSubItem | 2078-2093 | 2085 | paperdoll picture elements |
-| DrawPaperdollWindow | 2094-2181 | 2100,2116, DrawSubItem calls 2121-2177 (14) | paperdoll background-0/1, small-icon-*, weapon/armor/shield/head-picture, necklace..accessory-picture |
+| DrawPaperdollWindow | 2094-2181 | 2100,2116, DrawSubItem calls 2121-2177 (14) | paperdoll background/1, small-icon-*, weapon/armor/shield/head-picture, necklace..accessory-picture |
 | DrawHotkeys | 2182-2331 | 2203,2220,2245,2258,2278,2298,2304,2308,2313,2318,2323,2326 | hotkeys background, left/right-highlight, left/right-slot-frame, item/sub-item/spell pictures, label-0..15, close |
 | DrawChestButtons | 2332-2344 | 2335,2339 | chest close |
 | DrawBarberButtons | 2345-2365 | 2348,2352,2356,2360 | barber accept, close |
@@ -183,12 +183,12 @@ Grep commands used (run in `K/`):
 | DrawFormText | 3065-3098 | 3071,3074,3081,3093 | input-form title, caption, row-label, edit-text-1..5 |
 | DrawChestText | 3099-3131 | 3114,3119,3122,3126 | chest item-name, item-amount/female/male |
 | DrawBarberText | 3132-3148 | 3144 | barber price |
-| DrawJukeboxText | 3149-3183 | 3169,3173,3174,3177,3178 | jukebox status-ready/playing/playing-name, browse/current/play/price-text |
+| DrawJukeboxText | 3149-3183 | 3169,3173,3174,3177,3178 | jukebox status/playing/playing-name, browse/current/play/price-text |
 | DrawStatText | 3184-3280 | 3249,3254,3256,3259,3262,3265,3268,3270,3272,3275 | stat title, row-label, row-value |
 | DrawBankText | 3281-3308 | 3291,3295,3296,3299,3300,3303,3304 | bank balance-label, deposit/withdraw/upgrade-title/detail |
 | DrawLockerText | 3468-3516 | 3483,3506,3508 | locker title, amount-one/many normal/highlight |
 | DrawLearnText | 3916-3999 | 3924,3931,3932,3938,3939,3941,3942,3956,3959,3988,3991 | learn title, menu labels, skill-name/skill-requirements, text-line/link/link-over, text-right |
-| DrawCrafterText | 4000-4051 | 4006,4014,4046 | crafter title-full/short, state-ready/missing, ingredient/result labels |
+| DrawCrafterText | 4000-4051 | 4006,4014,4046 | crafter title/short, state-ready/missing, ingredient/result labels |
 | DrawShopText | 4052-4132 | 4059,4064,4065,4068,4069,4074,4075,4094,4102,4106,4111,4117,4121,4126 | shop title, menu labels, item-name, item-price/price-buy/price-craft variants |
 | DrawTradeText | 4133-4219 | 4144,4147,4150,4153,4156,4158,4173,4180,4183,4187,4202,4207,4210,4214 | trade partner/own names/counts/status, partner/own item names and amount variants |
 | DrawPaperdollText | 4258-4275 | DrawInfoLine 4267-4273 (7) | paperdoll player-name, class-name, title, partner-name, home-name, guild-name, guild-rank-name |
@@ -202,8 +202,8 @@ Grep commands used (run in `K/`):
 | TMainForm.cpp:2453-2454 | player_menu rect `BlitClipped` | player-menu background |
 | TMainForm.cpp:2456-2458 | player_menu highlight | player-menu highlight-0..7 |
 | TMainForm.cpp:2834-2835 | amount box background | amount-box background |
-| TMainForm.cpp:2837-2853 | five title strips (`junk,amount,trade,bank,shop`) | amount-box title-junk/amount/trade/bank/shop |
-| TMainForm.cpp:2855-2887 | slider knob (4 branches: grabbed, hover, normal with/without offset) | amount-box slider-knob |
+| TMainForm.cpp:2837-2853 | five title strips (`junk,amount,trade,bank,shop`) | amount-box title/amount/trade/bank/shop |
+| TMainForm.cpp:2855-2887 | slider knob (4 branches: grabbed, hover, normal with/without offset) | amount-box slider |
 | TMainForm.cpp:2944-2945 | input box background | input-box background |
 | TMainForm.cpp:2961-2962 | large box background | large-message-box background |
 | TMainForm.cpp:2978-2979 | message box background | message-box background |
@@ -215,10 +215,10 @@ Grep commands used (run in `K/`):
 |---|---|
 | Ctrl_game.cpp:872 (FormFirstRow) | input-form edit-1-* (per form kind) |
 | Ctrl_game.cpp:881 (FormSecondRow) | input-form edit-2-* |
-| Ctrl_game.cpp:892 (FormThirdRow) | input-form edit-3-guild-create / edit-3-guild-rank-names |
-| Ctrl_game.cpp:904 (FormFourthRow) | input-form edit-4-guild-rank-names |
-| Ctrl_game.cpp:916 (FormFifthRow) | input-form edit-5-guild-rank-names |
-| Ctrl_game.cpp:950 (InputBox) | input-box edit-add-friend/.../edit-choose-title |
+| Ctrl_game.cpp:892 (FormThirdRow) | input-form edit-3 / edit-3 |
+| Ctrl_game.cpp:904 (FormFourthRow) | input-form edit-4 |
+| Ctrl_game.cpp:916 (FormFifthRow) | input-form edit-5 |
+| Ctrl_game.cpp:950 (InputBox) | input-box edit/.../edit |
 | Ctrl_game.cpp:985 (Amount, tile variant) | amount-box amount-edit |
 | Ctrl_game.cpp:1012 (Amount, normal variant) | amount-box amount-edit |
 
@@ -295,8 +295,8 @@ Grep commands used (run in `K/`):
 2. **Runtime screen size/position and draggable bounds per state.** Crafter opens at two y/height layouts; input form body/footer/button y depends on row count and its max drag y changes; paperdoll resource/surface width mismatch; message/amount/input boxes move. Used nearest: one screen `rect`/`draggable` plus conditional duplicate elements and notes. Proposal: allow `rect`/`draggable` per `when` state (or screen `states` list).
 3. **Arbitrary list cell placement.** Crafter ingredient slots are laid out by ingredient count with hard-coded nonuniform positions (1: 30,183; 2: 18,106,195; 3: 60/18/106/195 at two rows; 4: 2x2 + result at 195,99). Format `list` only has uniform rows/columns/cell/flow. Used nearest: a 3-column inventory-flow list with cell [88,75] and documented exact positions. Proposal: allow per-entry `rect`/`x`,`y` fields on the list value or a placement table/flow "fixed".
 4. **Text clipping/formatting beyond `{value}`/case.** Client clamps locker amount at 999, appends `+` to craft count at 99, chooses `owned/amount` vs `amount+/amount` by measured width, capitalizes via `Capitalize`, builds `"x N (Female)"`, wraps at pixel widths, computes truncation/ellipsis and dynamic gold names. Used nearest: precomputed value keys (`item.shown_amount`, `item.max_crafts` prefixes) and conditional label variants (`result-label` / `result-label-max`), wrap/max_lines on message/large labels. Proposal: add formatting/case/filter functions (number clamp, prefix/suffix condition) or let label text have conditional variants.
-5. **Hover pairs from different shared cut-outs.** Shared `iface.scroll-icon-10` and `iface.scroll-icon-11` are separate getter arguments, not a state parameter, and `menu.button-*` gets states from a state argument. We added own state-pair aliases (`shop.scroll-up`, `shop.scroll-down`, `form.scroll-up`, `form.scroll-down`, `amount.knob`) while keeping shared keys for single cut-outs. Proposal: let shared sprite entries declare a `hover`/`state` cut-out or let elements name `hover_sprite` / `pressed_sprite`.
-6. **Frames selected by numeric values.** Paperdoll 2 background frames (`paperdoll.frame_index`), skill icon frame 1 when hotkey slot hovered, musician 36-cell sheet, gold pile graphics 134..138, barber 16-style rendered sheet, item graphic by item id. Used nearest: two conditional `background-0/1`, special `hair-style-preview`, picture value fields and notes; `sprite.frames` exists but has no value selector (only count/step/ticks). Proposal: add `frame = "{value}"` (with count/step, wrap or sheet) on image/picture.
+5. **Hover pairs from different shared cut-outs.** Shared `iface.scroll-icon-10` and `iface.scroll-icon-11` are separate getter arguments, not a state parameter, and `menu.button-*` gets states from a state argument. We added own state-pair aliases (`shop.scrollbar`, `shop.scrollbar`, `form.scrollbar`, `form.scrollbar`, `amount.knob`) while keeping shared keys for single cut-outs. Proposal: let shared sprite entries declare a `hover`/`state` cut-out or let elements name `hover_sprite` / `pressed_sprite`.
+6. **Frames selected by numeric values.** Paperdoll 2 background frames (`paperdoll.frame_index`), skill icon frame 1 when hotkey slot hovered, musician 36-cell sheet, gold pile graphics 134..138, barber 16-style rendered sheet, item graphic by item id. Used nearest: two conditional `background/1`, special `hair-style-preview`, picture value fields and notes; `sprite.frames` exists but has no value selector (only count/step/ticks). Proposal: add `frame = "{value}"` (with count/step, wrap or sheet) on image/picture.
 7. **Edit box options.** `edit` has no `allow_spaces`, `no_double_spaces`, `no_leading_space`, numeric min/max clamp semantics (max only during typing, min on Escape), password strength meter, caret, or multi-line scrolling; it also lacks a `form`/per-row filter/case switch (we made 14 conditional edit variants + 13 input-box variants). Used nearest: `filter`/`case`/`min`/`max`/`max_length` and duplicate conditional edits; documented missing no-space flag. Proposal: add spaces flags, numeric filter values, strength/caret flags, and a `rows`/conditional list binding for edits or allow `filter`/`max_length` to reference list fields.
 8. **Message buttons/action switching.** One element has one `action`; ConfirmActions 0..27 switch both the OK action and whether the box closes/restores edits, and DialogButtons 0..3 select the right button graphic/action. Used nearest: stacked conditional buttons with `when` on `game.message_kind`/`game.message_buttons` and `game.large_box_kind`/`game.large_box_buttons` (26 left buttons etc.). Proposal: allow `action_when`/`value_action` table on a button (value -> action) or a `switch` element.
 9. **Scrollbar parts and actions.** `scrollbar` nested `up`/`down`/`thumb` only have `rect`/`sprite`; they cannot express separate hit rects (pictures 16x15 vs hit 16x16; form thumb 87 vs 85; amount slider grab), hover pictures, or scroll actions/repeat delay. Used nearest: scrollbar with `target`/`travel` and shared/custom sprites, plus separate `area` elements for slider/row drops; actions listed in `actions.windows-a.toml` and notes. Proposal: give scrollbar parts `hit`, `sprite` states, `action`, `repeat`, `step`; add a dedicated `slider` kind for the amount box track.

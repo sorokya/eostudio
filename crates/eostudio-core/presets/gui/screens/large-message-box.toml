@@ -10,8 +10,8 @@ id = "background"
 name = "Large message box"
 kind = "image"
 rect = [0, 0, 290, 189]
-sprite = "large-message-box.background"
 drag = "window"
+sprite = "large-message-box.background"
 
 [[element]]
 id = "title"
@@ -82,63 +82,50 @@ wrap = 254
 max_lines = 6
 
 [[element]]
-id = "right-ok"
+id = "right"
 name = "OK"
 kind = "button"
 rect = [183, 147, 90, 28]
 hit = [184, 147, 89, 27]
-sprite = "game.button-4"
+when = [{ any = [{ all = [{ value = "game.large_box_buttons", not = 2 }, { value = "game.large_box_buttons", not = 3 }] }, { any = [{ value = "game.large_box_buttons", is = 2 }, { value = "game.large_box_buttons", is = 3 }] }] }]
 action = "large-message-box.cancel"
 sound = "dialog-button-click"
+
+[[element.case]]
 when = [{ value = "game.large_box_buttons", not = 2 }, { value = "game.large_box_buttons", not = 3 }]
+name = "OK"
+sprite = "game.button-4"
 
-[[element]]
-id = "right-cancel"
-name = "Cancel"
-kind = "button"
-rect = [183, 147, 90, 28]
-hit = [184, 147, 89, 27]
-sprite = "game.button-1"
-action = "large-message-box.cancel"
-sound = "dialog-button-click"
+[[element.case]]
 when = [{ any = [{ value = "game.large_box_buttons", is = 2 }, { value = "game.large_box_buttons", is = 3 }] }]
+name = "Cancel"
+sprite = "game.button-1"
 
 [[element]]
-id = "left-craft-item"
+id = "left"
 name = "OK"
 kind = "button"
 rect = [90, 147, 90, 28]
 hit = [90, 147, 89, 27]
+when = [{ any = [{ all = [{ value = "game.large_box_buttons", is = 3 }, { value = "game.large_box_kind", is = 1 }] }, { all = [{ value = "game.large_box_buttons", is = 3 }, { value = "game.large_box_kind", is = 2 }] }, { all = [{ value = "game.large_box_buttons", is = 3 }, { value = "game.large_box_kind", is = 3 }] }, { all = [{ value = "game.large_box_buttons", is = 3 }, { value = "game.large_box_kind", is = 4 }] }] }]
 sprite = "game.button-4"
-action = "large-message-box.craft-item"
+
+[[element.case]]
 when = [{ value = "game.large_box_buttons", is = 3 }, { value = "game.large_box_kind", is = 1 }]
+name = "OK"
+action = "large-message-box.craft-item"
 
-[[element]]
-id = "left-accept-guild-invite"
-name = "Accept the guild invitation"
-kind = "button"
-rect = [90, 147, 90, 28]
-hit = [90, 147, 89, 27]
-sprite = "game.button-4"
-action = "large-message-box.accept-guild-invite"
+[[element.case]]
 when = [{ value = "game.large_box_buttons", is = 3 }, { value = "game.large_box_kind", is = 2 }]
+name = "Accept the guild invitation"
+action = "large-message-box.accept-guild-invite"
 
-[[element]]
-id = "left-accept-guild-join"
-name = "Accept the guild join request"
-kind = "button"
-rect = [90, 147, 90, 28]
-hit = [90, 147, 89, 27]
-sprite = "game.button-4"
-action = "large-message-box.accept-guild-join-request"
+[[element.case]]
 when = [{ value = "game.large_box_buttons", is = 3 }, { value = "game.large_box_kind", is = 3 }]
+name = "Accept the guild join request"
+action = "large-message-box.accept-guild-join-request"
 
-[[element]]
-id = "left-wedding-request"
-name = "Accept the wedding"
-kind = "button"
-rect = [90, 147, 90, 28]
-hit = [90, 147, 89, 27]
-sprite = "game.button-4"
-action = "large-message-box.wedding-request"
+[[element.case]]
 when = [{ value = "game.large_box_buttons", is = 3 }, { value = "game.large_box_kind", is = 4 }]
+name = "Accept the wedding"
+action = "large-message-box.wedding-request"

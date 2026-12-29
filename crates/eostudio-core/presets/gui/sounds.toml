@@ -295,3 +295,8 @@ number = 3
 key = "arrow"
 name = "Arrow Button"
 number = 67
+
+[[sound]]
+key = "button-click"
+name = "Button Click"
+number = 2

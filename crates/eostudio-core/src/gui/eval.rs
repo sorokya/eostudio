@@ -1,0 +1,1777 @@
+//! Evaluation of GUI screens into ordered draw items and click areas.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use super::model::*;
+use super::template::{parse_template, render_parts, render_template};
+
+/// State of the client used to evaluate a screen.
+#[derive(Debug, Clone, Default)]
+pub struct GuiState {
+    pub values: BTreeMap<String, GuiValue>,
+    pub hovered: Option<String>,
+    pub pressed: Option<String>,
+    pub focused: Option<String>,
+    pub open_screens: Vec<String>,
+    pub texts: BTreeMap<String, String>,
+}
+
+impl GuiState {
+    /// A state filled with every value's sample (or the type's default).
+    pub fn new(data: &GuiData) -> Self {
+        let mut state = Self::default();
+        for value in data.values.values() {
+            let default = value.sample.clone().unwrap_or_else(|| default_value(value));
+            state.values.insert(value.key.clone(), default);
+        }
+        state
+    }
+
+    pub fn set(&mut self, key: impl Into<String>, value: GuiValue) -> &mut Self {
+        self.values.insert(key.into(), value);
+        self
+    }
+
+    pub fn open(&mut self, screen: impl Into<String>) -> &mut Self {
+        let key = screen.into();
+        if !self.open_screens.contains(&key) {
+            self.open_screens.push(key);
+        }
+        self
+    }
+
+    /// Builds the state of one preview of `screen_key`.
+    pub fn for_preview(data: &GuiData, screen_key: &str, preview: &Preview) -> Self {
+        let mut state = Self::new(data);
+        for (key, value) in &preview.values {
+            state.values.insert(key.clone(), value.clone());
+        }
+        state.hovered = preview.hover.clone();
+        state.pressed = preview.pressed.clone();
+        state.focused = preview.focused.clone();
+        if preview.open.is_empty() {
+            state.open_screens.push(screen_key.to_owned());
+        } else {
+            state.open_screens = preview.open.clone();
+            if !state.open_screens.iter().any(|key| key == screen_key) {
+                state.open_screens.push(screen_key.to_owned());
+            }
+        }
+        state
+    }
+}
+
+fn default_value(value: &ValueDef) -> GuiValue {
+    match value.kind {
+        ValueType::Text | ValueType::Choice | ValueType::Color => GuiValue::Text(String::new()),
+        ValueType::Number => GuiValue::Number(0),
+        ValueType::Flag => GuiValue::Flag(false),
+        ValueType::Graphic => value
+            .choices
+            .first()
+            .map(|choice| GuiValue::Text(choice.clone()))
+            .unwrap_or(GuiValue::Number(0)),
+        ValueType::Figure => GuiValue::Map(BTreeMap::new()),
+        ValueType::List => GuiValue::List(Vec::new()),
+    }
+}
+
+/// One draw item produced by evaluation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DrawItem {
+    pub element: String,
+    pub list_entry: Option<usize>,
+    pub kind: DrawKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DrawKind {
+    Sprite(DrawSprite),
+    Fill(DrawFill),
+    Text(DrawText),
+    Graphic(DrawGraphic),
+    Figure(DrawFigure),
+    Special(DrawSpecial),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DrawSprite {
+    pub file: u32,
+    pub graphic: u32,
+    pub src: Rect,
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub transparent: Transparent,
+    pub alpha: u8,
+    pub sprite_key: String,
+    pub state: Option<String>,
+    pub frame: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DrawFill {
+    pub rect: Rect,
+    pub color: [u8; 3],
+    pub alpha: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DrawText {
+    pub text: String,
+    pub face: String,
+    pub size: i32,
+    pub color: [u8; 3],
+    pub underline: bool,
+    /// X anchor (left, centre or right according to `align`).
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub align: Align,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DrawGraphic {
+    pub key: String,
+    pub value: GuiValue,
+    pub rect: Rect,
+    pub align: Align,
+    pub alpha: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DrawFigure {
+    pub value: GuiValue,
+    pub direction: GuiValue,
+    pub pose: String,
+    pub rect: Rect,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DrawSpecial {
+    pub name: String,
+    pub rect: Rect,
+    pub settings: SettingMap,
+}
+
+/// One clickable area found while evaluating (coordinates on the 640x480 screen).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HitArea {
+    pub element: String,
+    pub rect: Rect,
+    pub shape: Option<Vec<[i32; 2]>>,
+    pub action: Option<String>,
+    pub right_action: Option<String>,
+    pub double_action: Option<String>,
+    pub hint: Option<String>,
+    pub status_message: Option<String>,
+    pub tooltip: Option<TooltipRef>,
+    pub sound: Option<String>,
+    pub drag: Option<DragKind>,
+    pub drop: Vec<DropRule>,
+    pub list_entry: Option<usize>,
+    pub part: Option<String>,
+}
+
+/// The result of a hit test.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HitResult {
+    pub element: String,
+    pub action: Option<String>,
+    pub right_action: Option<String>,
+    pub double_action: Option<String>,
+    pub hint: Option<String>,
+    pub status_message: Option<String>,
+    pub tooltip: Option<TooltipRef>,
+    pub sound: Option<String>,
+    pub drag: Option<DragKind>,
+    pub drop: Vec<DropRule>,
+    pub list_entry: Option<usize>,
+    pub part: Option<String>,
+    pub rect: Rect,
+}
+
+/// Resolves a named palette colour or `#rrggbb` to RGB.
+pub fn resolve_color(data: &GuiData, color: &str) -> [u8; 3] {
+    let value = if let Some(hex) = color.strip_prefix('#') {
+        hex
+    } else if let Some(hex) = data.theme.colors.get(color) {
+        hex.strip_prefix('#').unwrap_or(hex)
+    } else {
+        return [0, 0, 0];
+    };
+    if value.len() != 6 {
+        return [0, 0, 0];
+    }
+    let parse = |range: std::ops::Range<usize>| {
+        u8::from_str_radix(&value[range], 16).unwrap_or(0)
+    };
+    [parse(0..2), parse(2..4), parse(4..6)]
+}
+
+fn parse_hex_rgb(hex: &str) -> Option<[u8; 3]> {
+    let value = hex.strip_prefix('#')?;
+    if value.len() != 6 {
+        return None;
+    }
+    Some([
+        u8::from_str_radix(&value[0..2], 16).ok()?,
+        u8::from_str_radix(&value[2..4], 16).ok()?,
+        u8::from_str_radix(&value[4..6], 16).ok()?,
+    ])
+}
+
+/// The thumb offset on a scrollbar track (`travel * top / (count - visible)`).
+pub fn scrollbar_thumb_offset(travel: i32, count: usize, visible: usize, top_row: i32) -> i32 {
+    if count <= visible || visible == 0 || travel <= 0 {
+        return 0;
+    }
+    let max_top = (count - visible) as i32;
+    let top = top_row.clamp(0, max_top);
+    let ratio = f64::from(top) / f64::from(max_top);
+    (f64::from(travel) * ratio) as i32
+}
+
+struct Context<'a> {
+    data: &'a GuiData,
+    state: &'a GuiState,
+    screen: &'a Screen,
+    item: Option<&'a BTreeMap<String, GuiValue>>,
+    list_id: Option<&'a str>,
+    item_index: Option<usize>,
+}
+
+impl<'a> Context<'a> {
+    fn with_item<'b>(&'b self, item: &'b BTreeMap<String, GuiValue>, list_id: &'b str, index: usize) -> Context<'b> {
+        Context {
+            data: self.data,
+            state: self.state,
+            screen: self.screen,
+            item: Some(item),
+            list_id: Some(list_id),
+            item_index: Some(index),
+        }
+    }
+
+    fn lookup(&self, key: &str) -> Option<GuiValue> {
+        if key.starts_with("item.") {
+            if let Some(item) = self.item {
+                if let Some(value) = item.get(key) {
+                    return Some(value.clone());
+                }
+                if let Some(value) = item.get(key.trim_start_matches("item.")) {
+                    return Some(value.clone());
+                }
+                if key == "item.hovered" {
+                    return Some(GuiValue::Flag(false));
+                }
+                if key == "item.selected" {
+                    return Some(GuiValue::Flag(false));
+                }
+            }
+        }
+        if key == format!("{}.page", self.screen.key) {
+            if let Some(GuiValue::Text(page)) = self.state.values.get(key)
+                && !page.is_empty()
+            {
+                return Some(GuiValue::Text(page.clone()));
+            }
+            return self.screen.pages.first().cloned().map(GuiValue::Text);
+        }
+        if key == format!("{}.scroll", self.screen.key) {
+            return Some(
+                self.state
+                    .values
+                    .get(key)
+                    .cloned()
+                    .unwrap_or(GuiValue::Number(0)),
+            );
+        }
+        if let Some(value) = self.state.values.get(key) {
+            return Some(value.clone());
+        }
+        self.data
+            .values
+            .get(key)
+            .map(|def| def.sample.clone().unwrap_or_else(|| default_value(def)))
+    }
+
+    fn lookup_text(&self, key: &str) -> String {
+        match self.lookup(key) {
+            Some(GuiValue::Text(text)) => text,
+            Some(GuiValue::Number(number)) => number.to_string(),
+            Some(GuiValue::Flag(flag)) => flag.to_string(),
+            _ => String::new(),
+        }
+    }
+
+    fn lookup_number(&self, key: &str) -> Option<i64> {
+        match self.lookup(key) {
+            Some(GuiValue::Number(number)) => Some(number),
+            Some(GuiValue::Text(text)) => text.trim().parse().ok(),
+            Some(GuiValue::Flag(flag)) => Some(i64::from(flag)),
+            _ => None,
+        }
+    }
+
+    fn render(&self, template: &str) -> String {
+        let lookup = |key: &str| self.lookup(key);
+        render_template(template, lookup, &self.state.texts)
+    }
+}
+
+fn eval_condition(condition: &Condition, ctx: &Context<'_>) -> bool {
+    match condition {
+        Condition::All(items) => items.iter().all(|item| eval_condition(item, ctx)),
+        Condition::Any(items) => items.iter().any(|item| eval_condition(item, ctx)),
+        Condition::Test(test) => eval_test(test, ctx),
+    }
+}
+
+fn eval_conditions(conditions: &[Condition], ctx: &Context<'_>) -> bool {
+    conditions.iter().all(|condition| eval_condition(condition, ctx))
+}
+
+fn operand_value(operand: &Operand, ctx: &Context<'_>) -> Option<GuiValue> {
+    match operand {
+        Operand::Literal(OperandValue::Text(text)) => Some(GuiValue::Text(text.clone())),
+        Operand::Literal(OperandValue::Number(number)) => Some(GuiValue::Number(*number)),
+        Operand::Literal(OperandValue::Flag(flag)) => Some(GuiValue::Flag(*flag)),
+        Operand::Value(key) => ctx.lookup(key),
+    }
+}
+
+fn value_eq(left: &Option<GuiValue>, right: &Option<GuiValue>) -> bool {
+    match (left, right) {
+        (None, None) => true,
+        (None, Some(value)) | (Some(value), None) => matches!(value, GuiValue::Text(text) if text.is_empty()),
+        (Some(left), Some(right)) => match (left, right) {
+            (GuiValue::Text(a), GuiValue::Text(b)) => a == b,
+            (GuiValue::Number(a), GuiValue::Number(b)) => a == b,
+            (GuiValue::Flag(a), GuiValue::Flag(b)) => a == b,
+            (GuiValue::Number(a), GuiValue::Text(b)) => b.trim().parse::<i64>().ok() == Some(*a),
+            (GuiValue::Text(a), GuiValue::Number(b)) => a.trim().parse::<i64>().ok() == Some(*b),
+            _ => false,
+        },
+    }
+}
+
+fn operand_number(operand: &Operand, ctx: &Context<'_>) -> Option<i64> {
+    match operand_value(operand, ctx) {
+        Some(GuiValue::Number(number)) => Some(number),
+        Some(GuiValue::Text(text)) => text.trim().parse().ok(),
+        Some(GuiValue::Flag(flag)) => Some(i64::from(flag)),
+        _ => None,
+    }
+}
+
+fn eval_test(test: &ConditionTest, ctx: &Context<'_>) -> bool {
+    let subject_bool = match &test.subject {
+        Subject::Value(key) => None,
+        Subject::Hovered(id) => Some(ctx.state.hovered.as_deref() == Some(id.as_str())),
+        Subject::Pressed(id) => Some(ctx.state.pressed.as_deref() == Some(id.as_str())),
+        Subject::Focused(id) => Some(ctx.state.focused.as_deref() == Some(id.as_str())),
+    };
+    if let Some(truth) = subject_bool {
+        return match &test.op {
+            ConditionOp::Is(Operand::Literal(OperandValue::Flag(flag))) => truth == *flag,
+            ConditionOp::Not(Operand::Literal(OperandValue::Flag(flag))) => truth != *flag,
+            ConditionOp::Is(_) | ConditionOp::Not(_) => false,
+            ConditionOp::MoreThan(_) | ConditionOp::LessThan(_) | ConditionOp::Empty(_) => truth,
+        };
+    }
+    let key = match &test.subject {
+        Subject::Value(key) => key,
+        _ => return false,
+    };
+    let left = ctx.lookup(key);
+    match &test.op {
+        ConditionOp::Is(operand) => value_eq(&left, &operand_value(operand, ctx)),
+        ConditionOp::Not(operand) => !value_eq(&left, &operand_value(operand, ctx)),
+        ConditionOp::MoreThan(operand) => {
+            let l = match &left {
+                Some(GuiValue::Number(number)) => Some(*number),
+                Some(GuiValue::Text(text)) => text.trim().parse().ok(),
+                _ => None,
+            };
+            matches!((l, operand_number(operand, ctx)), (Some(a), Some(b)) if a > b)
+        }
+        ConditionOp::LessThan(operand) => {
+            let l = match &left {
+                Some(GuiValue::Number(number)) => Some(*number),
+                Some(GuiValue::Text(text)) => text.trim().parse().ok(),
+                _ => None,
+            };
+            matches!((l, operand_number(operand, ctx)), (Some(a), Some(b)) if a < b)
+        }
+        ConditionOp::Empty(empty) => {
+            let is_empty = match &left {
+                None => true,
+                Some(GuiValue::Text(text)) => text.is_empty(),
+                Some(GuiValue::List(items)) => items.is_empty(),
+                Some(GuiValue::Map(map)) => map.is_empty(),
+                Some(GuiValue::Number(_)) | Some(GuiValue::Flag(_)) => false,
+            };
+            is_empty == *empty
+        }
+    }
+}
+
+fn resolve_element(element: &Element, ctx: &Context<'_>) -> Option<Element> {
+    if !eval_conditions(&element.when, ctx) {
+        return None;
+    }
+    let mut resolved = element.clone();
+    for case in &element.cases {
+        if eval_conditions(&case.when, ctx) {
+            resolved.apply_case(&case.fields);
+            break;
+        }
+    }
+    Some(resolved)
+}
+
+fn shift_offset(element: &Element, ctx: &Context<'_>) -> (i32, i32) {
+    let mut x = 0i64;
+    let mut y = 0i64;
+    for rule in &element.shift {
+        let value = ctx.lookup_number(&rule.value).unwrap_or(rule.from);
+        x += (value - rule.from).saturating_mul(rule.x);
+        y += (value - rule.from).saturating_mul(rule.y);
+    }
+    (x as i32, y as i32)
+}
+
+fn style_for_label(data: &GuiData, element: &Element) -> (String, i32, [u8; 3], bool) {
+    let style = element
+        .style
+        .as_ref()
+        .and_then(|name| data.theme.styles.get(name));
+    let face = style
+        .map(|style| style.face.clone())
+        .unwrap_or_else(|| "MS Sans Serif".to_owned());
+    let size = element.size.or_else(|| style.map(|style| style.size)).unwrap_or(8);
+    let color_name = element
+        .color
+        .as_deref()
+        .or_else(|| style.map(|style| style.color.as_str()))
+        .unwrap_or("#000000");
+    let color = resolve_color(data, color_name);
+    let underline = element
+        .underline
+        .or_else(|| style.map(|style| style.underline))
+        .unwrap_or(false);
+    (face, size, color, underline)
+}
+
+fn choose_sprite(data: &GuiData, sprite_key: &str, state_name: Option<&str>) -> Option<(SpriteDef, Rect)> {
+    let sprite = data.sprites.get(sprite_key)?.clone();
+    let rect = state_name
+        .and_then(|name| sprite.states.get(name).copied())
+        .unwrap_or(sprite.rect);
+    Some((sprite, rect))
+}
+
+fn draw_text_lines(
+    element: &Element,
+    resolved: &Element,
+    ctx: &Context<'_>,
+    output: &mut Vec<DrawItem>,
+    x: i32,
+    y: i32,
+    text_template: &str,
+    list_entry: Option<usize>,
+) {
+    let (face, size, color, underline) = style_for_label(ctx.data, resolved);
+    let text = ctx.render(text_template);
+    if text.is_empty() {
+        // Empty edit text still produces a text draw in the client; labels with empty text are skipped.
+        return;
+    }
+    let align = resolved.align.unwrap_or(Align::Left);
+    let line_height = resolved.line_height.unwrap_or(16);
+    let max_lines = resolved.max_lines.unwrap_or(i32::MAX).max(0) as usize;
+    let mut lines: Vec<String> = Vec::new();
+    if let Some(wrap_width) = resolved.wrap {
+        if wrap_width > 0 {
+            // Word wrapping using a conservative character width of 7 px for the 8 pt UI face
+            // (the renderer still clips to the label box).
+            let char_width = (size.max(6) as f32 * 0.65).max(1.0);
+            let max_chars = ((wrap_width as f32) / char_width).floor().max(1.0) as usize;
+            for paragraph in text.split('\n') {
+                let mut line = String::new();
+                for word in paragraph.split(' ') {
+                    if line.is_empty() {
+                        line.push_str(word);
+                    } else if line.chars().count() + 1 + word.chars().count() <= max_chars {
+                        line.push(' ');
+                        line.push_str(word);
+                    } else {
+                        lines.push(std::mem::take(&mut line));
+                        line.push_str(word);
+                    }
+                }
+                lines.push(line);
+            }
+        } else {
+            lines = text.split('\n').map(str::to_owned).collect();
+        }
+    } else {
+        lines = text.split('\n').map(str::to_owned).collect();
+    }
+    lines.truncate(max_lines);
+    for (index, line) in lines.into_iter().enumerate() {
+        if line.is_empty() && resolved.wrap.is_none() && index > 0 {
+            continue;
+        }
+        output.push(DrawItem {
+            element: element.id.clone(),
+            list_entry,
+            kind: DrawKind::Text(DrawText {
+                text: line,
+                face: face.clone(),
+                size,
+                color,
+                underline,
+                x,
+                y: y + index as i32 * line_height,
+                width: resolved.rect[2],
+                height: resolved.rect[3],
+                align,
+            }),
+        });
+    }
+    let _ = element;
+}
+
+fn password_strength(text: &str) -> i32 {
+    // Port of Sys_edits.cpp GetPasswordStrength.
+    let mut strength = 0;
+    if text.len() > 6 {
+        strength += text.len() as i32 - 6;
+    }
+    let mut kinds = 0;
+    let mut has_lower = false;
+    let mut has_upper = false;
+    let mut has_digit = false;
+    let mut has_symbol = false;
+    for ch in text.chars() {
+        if ch.is_ascii_lowercase() {
+            if !has_lower {
+                has_lower = true;
+                kinds += 1;
+                strength += 1;
+            }
+        } else if ch.is_ascii_uppercase() {
+            if !has_upper {
+                has_upper = true;
+                kinds += 1;
+                strength += 1;
+            }
+        } else if ch.is_ascii_digit() {
+            if !has_digit {
+                has_digit = true;
+                kinds += 1;
+                strength += 1;
+            }
+        } else if !ch.is_whitespace() && !has_symbol {
+            has_symbol = true;
+            kinds += 1;
+            strength += 1;
+        }
+    }
+    if kinds <= 1 && strength > 5 {
+        strength = 5;
+    }
+    if strength > 10 {
+        strength = 10;
+    }
+    strength
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_edit(
+    element: &Element,
+    resolved: &Element,
+    ctx: &Context<'_>,
+    output: &mut Vec<DrawItem>,
+    x: i32,
+    y: i32,
+    list_entry: Option<usize>,
+) {
+    let width = resolved.rect[2];
+    let height = resolved.rect[3];
+    let border = resolved.border;
+    if border {
+        let box_width = width.min(298) - 3;
+        if box_width > 0 {
+            output.push(DrawItem {
+                element: element.id.clone(),
+                list_entry,
+                kind: DrawKind::Sprite(DrawSprite {
+                    file: 2,
+                    graphic: 173,
+                    src: [0, 0, box_width, 20],
+                    x,
+                    y,
+                    width: box_width,
+                    height: 20,
+                    transparent: Transparent::Black,
+                    alpha: 255,
+                    sprite_key: "edit.box".to_owned(),
+                    state: None,
+                    frame: 0,
+                }),
+            });
+        }
+        output.push(DrawItem {
+            element: element.id.clone(),
+            list_entry,
+            kind: DrawKind::Sprite(DrawSprite {
+                file: 2,
+                graphic: 173,
+                src: [297, 0, 300, 20],
+                x: x + width - 3,
+                y,
+                width: 3,
+                height: 20,
+                transparent: Transparent::Black,
+                alpha: 255,
+                sprite_key: "edit.end".to_owned(),
+                state: None,
+                frame: 0,
+            }),
+        });
+    }
+    let text_value = resolved
+        .value
+        .as_deref()
+        .map(|key| ctx.lookup_text(key))
+        .unwrap_or_default();
+    let masked = if resolved.password {
+        "*".repeat(text_value.chars().count())
+    } else {
+        text_value.clone()
+    };
+    if resolved.strength {
+        output.push(DrawItem {
+            element: element.id.clone(),
+            list_entry,
+            kind: DrawKind::Sprite(DrawSprite {
+                file: 2,
+                graphic: 173,
+                src: [313, 0, 362, 19],
+                x: x + width - 51,
+                y: y + 1,
+                width: 49,
+                height: 19,
+                transparent: Transparent::Black,
+                alpha: 25,
+                sprite_key: "edit.meter".to_owned(),
+                state: None,
+                frame: 0,
+            }),
+        });
+        output.push(DrawItem {
+            element: element.id.clone(),
+            list_entry,
+            kind: DrawKind::Sprite(DrawSprite {
+                file: 2,
+                graphic: 173,
+                src: [321, 1, 361, 2],
+                x: x + width - 46,
+                y: y + height - 3,
+                width: 40,
+                height: 1,
+                transparent: Transparent::Black,
+                alpha: 255,
+                sprite_key: "edit.meter-back".to_owned(),
+                state: None,
+                frame: 0,
+            }),
+        });
+        let level = password_strength(&text_value);
+        let row = (level / 2).min(5);
+        output.push(DrawItem {
+            element: element.id.clone(),
+            list_entry,
+            kind: DrawKind::Sprite(DrawSprite {
+                file: 2,
+                graphic: 173,
+                src: [370, 2 * row, 370 + 4 * level, 2 * row + 1],
+                x: x + width - 46,
+                y: y + height - 3,
+                width: 4 * level,
+                height: 1,
+                transparent: Transparent::Black,
+                alpha: 255,
+                sprite_key: "edit.meter-fill".to_owned(),
+                state: None,
+                frame: 0,
+            }),
+        });
+    }
+    let (face, size, color, underline) = style_for_label(ctx.data, resolved);
+    output.push(DrawItem {
+        element: element.id.clone(),
+        list_entry,
+        kind: DrawKind::Text(DrawText {
+            text: masked,
+            face: face.clone(),
+            size,
+            color,
+            underline,
+            x: x + 5,
+            y: y + 3,
+            width: width - 8,
+            height: height,
+            align: Align::Left,
+        }),
+    });
+    if resolved.strength {
+        let strength_text = match password_strength(&text_value) {
+            0..=4 => "weak",
+            5..=6 => "okay",
+            7..=9 => "good",
+            _ => "strong",
+        };
+        output.push(DrawItem {
+            element: element.id.clone(),
+            list_entry,
+            kind: DrawKind::Text(DrawText {
+                text: strength_text.to_owned(),
+                face,
+                size,
+                color,
+                underline,
+                x: x + width - 27,
+                y: y + 2,
+                width: 0,
+                height: 0,
+                align: Align::Center,
+            }),
+        });
+    }
+}
+
+fn draw_credits_special(
+    element: &Element,
+    resolved: &Element,
+    ctx: &Context<'_>,
+    output: &mut Vec<DrawItem>,
+    list_entry: Option<usize>,
+) {
+    let settings = resolved.settings.clone().unwrap_or_default();
+    let source = match settings.get("source") {
+        Some(SettingValue::Text(text)) => text.clone(),
+        _ => return,
+    };
+    let rows = match ctx.lookup(&source) {
+        Some(GuiValue::List(rows)) => rows,
+        _ => return,
+    };
+    let styles = match settings.get("styles") {
+        Some(SettingValue::Table(table)) => table.clone(),
+        _ => BTreeMap::new(),
+    };
+    let name_indent = match settings.get("name_indent") {
+        Some(SettingValue::Number(number)) => *number as i32,
+        _ => 0,
+    };
+    let base_x = resolved.rect[0];
+    for row in rows {
+        let map = match row {
+            GuiValue::Map(map) => map,
+            _ => continue,
+        };
+        let text = map
+            .get("item.text")
+            .or_else(|| map.get("text"))
+            .and_then(GuiValue::as_text)
+            .unwrap_or("");
+        let style_key = map
+            .get("item.style")
+            .or_else(|| map.get("style"))
+            .and_then(GuiValue::as_text)
+            .unwrap_or("n");
+        let y = map
+            .get("item.y")
+            .or_else(|| map.get("y"))
+            .and_then(GuiValue::as_number)
+            .unwrap_or(0) as i32;
+        let style_name = match styles.get(style_key) {
+            Some(SettingValue::Text(name)) => name.clone(),
+            _ => "dialog".to_owned(),
+        };
+        let Some(style) = ctx.data.theme.styles.get(&style_name) else {
+            continue;
+        };
+        let indent = if matches!(style_key, "n" | "s") {
+            name_indent
+        } else {
+            0
+        };
+        output.push(DrawItem {
+            element: element.id.clone(),
+            list_entry,
+            kind: DrawKind::Text(DrawText {
+                text: text.to_owned(),
+                face: style.face.clone(),
+                size: style.size,
+                color: resolve_color(ctx.data, &style.color),
+                underline: style.underline,
+                x: base_x + indent,
+                y,
+                width: 0,
+                height: 0,
+                align: Align::Left,
+            }),
+        });
+    }
+}
+
+fn draw_special(
+    element: &Element,
+    resolved: &Element,
+    ctx: &Context<'_>,
+    output: &mut Vec<DrawItem>,
+    x: i32,
+    y: i32,
+    list_entry: Option<usize>,
+) {
+    let name = resolved.special.clone().unwrap_or_default();
+    if name == "credits-scroll" {
+        let mut item_resolved = resolved.clone();
+        item_resolved.rect[0] = x;
+        item_resolved.rect[1] = y;
+        draw_credits_special(element, &item_resolved, ctx, output, list_entry);
+        return;
+    }
+    let settings = resolved.settings.clone().unwrap_or_default();
+    output.push(DrawItem {
+        element: element.id.clone(),
+        list_entry,
+        kind: DrawKind::Special(DrawSpecial {
+            name,
+            rect: [x, y, resolved.rect[2], resolved.rect[3]],
+            settings,
+        }),
+    });
+}
+
+fn push_hit_area(
+    hits: &mut Vec<HitArea>,
+    element: &Element,
+    resolved: &Element,
+    ctx: &Context<'_>,
+    rect: Rect,
+    shape: Option<Vec<[i32; 2]>>,
+    list_entry: Option<usize>,
+    part: Option<String>,
+) {
+    let clickable = matches!(
+        resolved.kind,
+        ElementKind::Area
+            | ElementKind::Button
+            | ElementKind::List
+            | ElementKind::Edit
+            | ElementKind::Toggle
+            | ElementKind::Scrollbar
+            | ElementKind::Slider
+    ) || resolved.action.is_some()
+        || resolved.right_action.is_some()
+        || resolved.double_action.is_some()
+        || !resolved.drop.is_empty()
+        || resolved.drag.is_some()
+        || resolved.hint.is_some()
+        || resolved.tooltip.is_some()
+        || resolved.hit.is_some()
+        || resolved.hover_hit.is_some()
+        || resolved.hit_shape.is_some();
+    if !clickable {
+        return;
+    }
+    let status_message = resolved.hint.as_ref().map(|hint| {
+        let template = ctx
+            .data
+            .messages
+            .messages
+            .get(hint)
+            .map(|message| message.text.as_str())
+            .unwrap_or(hint.as_str());
+        ctx.render(template)
+    });
+    hits.push(HitArea {
+        element: resolved.id.clone(),
+        rect,
+        shape,
+        action: resolved.action.clone(),
+        right_action: resolved.right_action.clone(),
+        double_action: resolved.double_action.clone(),
+        hint: resolved.hint.clone(),
+        status_message,
+        tooltip: resolved.tooltip.clone(),
+        sound: resolved.sound.clone(),
+        drag: resolved.drag,
+        drop: resolved.drop.clone(),
+        list_entry,
+        part,
+    });
+    let _ = element;
+    let _ = ctx;
+}
+
+fn hit_rect(resolved: &Element, x: i32, y: i32) -> Rect {
+    if let Some(hit) = resolved.hit {
+        [x + hit[0], y + hit[1], hit[2], hit[3]]
+    } else {
+        [x, y, resolved.rect[2], resolved.rect[3]]
+    }
+}
+
+fn draw_normal_element(
+    element: &Element,
+    resolved: &Element,
+    ctx: &Context<'_>,
+    output: &mut Vec<DrawItem>,
+    hits: &mut Vec<HitArea>,
+    x: i32,
+    y: i32,
+    parent_origin: (i32, i32),
+    list_entry: Option<usize>,
+) {
+    // Absolute click area uses the same parent origin as the element itself.
+    let parent_x = parent_origin.0;
+    let parent_y = parent_origin.1;
+    let _ = parent_x;
+    let _ = parent_y;
+    match resolved.kind {
+        ElementKind::Fill => {
+            let color = resolved
+                .color
+                .as_deref()
+                .map(|color| resolve_color(ctx.data, color))
+                .unwrap_or([0, 0, 0]);
+            output.push(DrawItem {
+                element: element.id.clone(),
+                list_entry,
+                kind: DrawKind::Fill(DrawFill {
+                    rect: [x, y, resolved.rect[2], resolved.rect[3]],
+                    color,
+                    alpha: resolved.alpha.unwrap_or(255),
+                }),
+            });
+        }
+        ElementKind::Image | ElementKind::Button | ElementKind::Toggle => {
+            let sprite_key = resolved.sprite.clone().unwrap_or_default();
+            let mut state_name = match &resolved.state {
+                Some(StateRef::Name(name)) => Some(name.clone()),
+                Some(StateRef::Value(key)) => Some(ctx.lookup_text(key)),
+                None => None,
+            };
+            if resolved.kind == ElementKind::Toggle {
+                let on = match resolved
+                    .value
+                    .as_deref()
+                    .and_then(|key| ctx.lookup(key))
+                {
+                    Some(GuiValue::Flag(flag)) => flag,
+                    Some(GuiValue::Text(text)) => text == "on" || text == "true",
+                    Some(GuiValue::Number(number)) => number != 0,
+                    _ => false,
+                };
+                state_name = Some(if on { "on" } else { "off" }.to_owned());
+            }
+            if state_name.is_none() {
+                if ctx.state.hovered.as_deref() == Some(resolved.id.as_str()) {
+                    if ctx
+                        .data
+                        .sprites
+                        .get(&sprite_key)
+                        .is_some_and(|sprite| sprite.states.contains_key("hover"))
+                    {
+                        state_name = Some("hover".to_owned());
+                    }
+                } else if ctx.state.pressed.as_deref() == Some(resolved.id.as_str()) {
+                    if ctx
+                        .data
+                        .sprites
+                        .get(&sprite_key)
+                        .is_some_and(|sprite| sprite.states.contains_key("pressed"))
+                    {
+                        state_name = Some("pressed".to_owned());
+                    }
+                }
+            }
+            if let Some((sprite, rect)) = choose_sprite(ctx.data, &sprite_key, state_name.as_deref()) {
+                let mut frame = 0i32;
+                let mut src = rect;
+                if let Some(frames) = &sprite.frames {
+                    if let Some(frame_ref) = &resolved.frame {
+                        let requested = match frame_ref {
+                            NumericRef::Fixed(number) => *number as i32,
+                            NumericRef::Value(key) => ctx.lookup_number(key).unwrap_or(0) as i32,
+                        };
+                        let count = frames.count.max(1) as i32;
+                        let wrapped = requested.rem_euclid(count);
+                        frame = wrapped;
+                        src[0] += wrapped * frames.step[0];
+                        src[1] += wrapped * frames.step[1];
+                    }
+                }
+                output.push(DrawItem {
+                    element: element.id.clone(),
+                    list_entry,
+                    kind: DrawKind::Sprite(DrawSprite {
+                        file: sprite.file,
+                        graphic: sprite.graphic,
+                        src,
+                        x,
+                        y,
+                        width: rect[2],
+                        height: rect[3],
+                        transparent: sprite.transparent,
+                        alpha: resolved.alpha.unwrap_or(255),
+                        sprite_key,
+                        state: state_name,
+                        frame: frame as u32,
+                    }),
+                });
+            }
+        }
+        ElementKind::Label => {
+            let template = resolved.text.clone().unwrap_or_default();
+            draw_text_lines(element, resolved, ctx, output, x, y, &template, list_entry);
+        }
+        ElementKind::Edit => {
+            draw_edit(element, resolved, ctx, output, x, y, list_entry);
+        }
+        ElementKind::Picture => {
+            let key = resolved.value.clone().unwrap_or_default();
+            let value = ctx.lookup(&key).unwrap_or(GuiValue::Text(String::new()));
+            let align = resolved.align.unwrap_or(Align::TopLeft);
+            if let Some(sprite_key) = value.as_text()
+                && let Some((sprite, rect)) = choose_sprite(ctx.data, sprite_key, None)
+            {
+                let (px, py) = match align {
+                    Align::Center => (
+                        x + (resolved.rect[2] - rect[2]) / 2,
+                        y + (resolved.rect[3] - rect[3]) / 2,
+                    ),
+                    _ => (x, y),
+                };
+                output.push(DrawItem {
+                    element: element.id.clone(),
+                    list_entry,
+                    kind: DrawKind::Sprite(DrawSprite {
+                        file: sprite.file,
+                        graphic: sprite.graphic,
+                        src: rect,
+                        x: px,
+                        y: py,
+                        width: rect[2],
+                        height: rect[3],
+                        transparent: sprite.transparent,
+                        alpha: resolved.alpha.unwrap_or(255),
+                        sprite_key: sprite_key.to_owned(),
+                        state: None,
+                        frame: 0,
+                    }),
+                });
+            } else {
+                output.push(DrawItem {
+                    element: element.id.clone(),
+                    list_entry,
+                    kind: DrawKind::Graphic(DrawGraphic {
+                        key,
+                        value,
+                        rect: [x, y, resolved.rect[2], resolved.rect[3]],
+                        align,
+                        alpha: resolved.alpha.unwrap_or(255),
+                    }),
+                });
+            }
+        }
+        ElementKind::Bar => {
+            let value = resolved
+                .value
+                .as_deref()
+                .and_then(|key| ctx.lookup_number(key))
+                .unwrap_or(0);
+            let max = match &resolved.max {
+                Some(NumericRef::Fixed(number)) => *number,
+                Some(NumericRef::Value(key)) => ctx.lookup_number(key).unwrap_or(0),
+                None => 100,
+            };
+            let length = resolved.length.unwrap_or(resolved.rect[2]);
+            let mut drawn = if max > 0 {
+                ((length as i64 * value) / max).clamp(0, i64::from(length)) as i32
+            } else {
+                0
+            };
+            if let Some(segments) = resolved.segments
+                && segments > 0
+            {
+                let step = (length as f64 / segments as f64).max(1.0);
+                drawn = ((drawn as f64 / step).floor() * step) as i32;
+            }
+            let color = resolved
+                .color
+                .as_deref()
+                .map(|color| resolve_color(ctx.data, color))
+                .unwrap_or([0, 0, 0]);
+            let alpha = resolved.alpha.unwrap_or(255);
+            if let Some(sprite_key) = &resolved.sprite
+                && let Some((sprite, rect)) = choose_sprite(ctx.data, sprite_key, None)
+            {
+                if drawn > 0 {
+                    output.push(DrawItem {
+                        element: element.id.clone(),
+                        list_entry,
+                        kind: DrawKind::Sprite(DrawSprite {
+                            file: sprite.file,
+                            graphic: sprite.graphic,
+                            src: [rect[0], rect[1], rect[0] + drawn.min(rect[2]), rect[1] + rect[3]],
+                            x,
+                            y,
+                            width: drawn.min(rect[2]),
+                            height: rect[3],
+                            transparent: sprite.transparent,
+                            alpha,
+                            sprite_key: sprite_key.clone(),
+                            state: None,
+                            frame: 0,
+                        }),
+                    });
+                }
+            } else if drawn > 0 {
+                let direction = match &resolved.direction {
+                    Some(NumericRef::Value(text)) => text.as_str(),
+                    _ => "right",
+                };
+                let rect = match direction {
+                    "left" => [x + length - drawn, y, drawn, resolved.rect[3]],
+                    "up" => [x, y + length - drawn, resolved.rect[2], drawn],
+                    "down" => [x, y, resolved.rect[2], drawn],
+                    _ => [x, y, drawn, resolved.rect[3]],
+                };
+                output.push(DrawItem {
+                    element: element.id.clone(),
+                    list_entry,
+                    kind: DrawKind::Fill(DrawFill { rect, color, alpha }),
+                });
+            }
+        }
+        ElementKind::Figure => {
+            let key = resolved.value.clone().unwrap_or_default();
+            let value = ctx.lookup(&key).unwrap_or(GuiValue::Map(BTreeMap::new()));
+            let direction = resolved
+                .direction
+                .as_ref()
+                .map(|dir| match dir {
+                    NumericRef::Fixed(number) => GuiValue::Number(*number),
+                    NumericRef::Value(key) => ctx
+                        .lookup(key)
+                        .unwrap_or_else(|| GuiValue::Number(0)),
+                })
+                .unwrap_or(GuiValue::Number(0));
+            output.push(DrawItem {
+                element: element.id.clone(),
+                list_entry,
+                kind: DrawKind::Figure(DrawFigure {
+                    value,
+                    direction,
+                    pose: resolved.pose.clone().unwrap_or_else(|| "standing".to_owned()),
+                    rect: [x, y, resolved.rect[2], resolved.rect[3]],
+                }),
+            });
+        }
+        ElementKind::Special => {
+            draw_special(element, resolved, ctx, output, x, y, list_entry);
+        }
+        ElementKind::Area
+        | ElementKind::Group
+        | ElementKind::List
+        | ElementKind::Scrollbar
+        | ElementKind::Slider => {}
+    }
+    // Click area (hit is relative to the same parent as rect).
+    if let Some(shape) = &resolved.hit_shape {
+        let absolute: Vec<[i32; 2]> = shape
+            .iter()
+            .map(|point| [parent_origin.0 + point[0], parent_origin.1 + point[1]])
+            .collect();
+        push_hit_area(hits, element, resolved, ctx, [0, 0, 0, 0], Some(absolute), list_entry, None);
+    } else {
+        push_hit_area(
+            hits,
+            element,
+            resolved,
+            ctx,
+            hit_rect(resolved, parent_origin.0, parent_origin.1),
+            None,
+            list_entry,
+            None,
+        );
+    }
+}
+
+fn visible_entries(
+    list: &Element,
+    ctx: &Context<'_>,
+) -> (Vec<GuiValue>, Vec<(usize, (i32, i32))>, usize) {
+    let rows = match list
+        .source
+        .as_deref()
+        .and_then(|source| ctx.lookup(source))
+    {
+        Some(GuiValue::List(rows)) => rows,
+        _ => Vec::new(),
+    };
+    let count = rows.len();
+    let visible_rows = list.rows.unwrap_or(count as i32).max(0) as usize;
+    let columns = list.columns.unwrap_or(1).max(0) as usize;
+    let cell = list.cell.unwrap_or([0, 0]);
+    let flow = list.flow.unwrap_or(ListFlow::Down);
+    if let Some(places) = &list.places {
+        if let Some(positions) = places.get(&(count as u32)) {
+            let entries = rows
+                .into_iter()
+                .enumerate()
+                .take(positions.len().max(visible_rows * columns))
+                .map(|(index, row)| {
+                    let pos = positions.get(index).copied().unwrap_or([0, 0]);
+                    (index, (pos[0], pos[1]))
+                })
+                .collect();
+            return (Vec::new(), entries, count);
+        }
+    }
+    let top_row = ctx
+        .lookup_number(&format!("{}.scroll", ctx.screen.key))
+        .unwrap_or(0)
+        .max(0) as usize;
+    let visible_count = visible_rows.saturating_mul(columns.max(1));
+    let start = top_row.saturating_mul(columns.max(1));
+    let mut entries = Vec::new();
+    for slot in 0..visible_count {
+        let index = start + slot;
+        if index >= count {
+            break;
+        }
+        let (col, row) = match flow {
+            ListFlow::Down if visible_rows > 0 => (slot / visible_rows, slot % visible_rows),
+            ListFlow::Down | ListFlow::Right | ListFlow::Inventory => {
+                let cols = columns.max(1);
+                (slot % cols, slot / cols)
+            }
+        };
+        let x = col as i32 * cell[0];
+        let y = row as i32 * cell[1];
+        entries.push((index, (x, y)));
+    }
+    (rows, entries, count)
+}
+
+fn row_map(row: &GuiValue, index: usize, hovered: bool) -> BTreeMap<String, GuiValue> {
+    let mut map = match row {
+        GuiValue::Map(map) => map.clone(),
+        _ => BTreeMap::new(),
+    };
+    map.insert("item.index".to_owned(), GuiValue::Number(index as i64));
+    map.insert("item.hovered".to_owned(), GuiValue::Flag(hovered));
+    map.entry("item.selected".to_owned())
+        .or_insert(GuiValue::Flag(false));
+    map
+}
+
+fn list_entries(
+    list: &Element,
+    resolved: &Element,
+    ctx: &Context<'_>,
+) -> Vec<(usize, (i32, i32), GuiValue)> {
+    let (all_rows, entries, _count) = visible_entries(resolved, ctx);
+    let mut out = Vec::new();
+    for (index, place) in entries {
+        let row = if let Some(row) = all_rows.get(index) {
+            row.clone()
+        } else {
+            match resolved
+                .source
+                .as_deref()
+                .and_then(|source| ctx.lookup(source))
+            {
+                Some(GuiValue::List(rows)) => rows.get(index).cloned().unwrap_or(GuiValue::Map(BTreeMap::new())),
+                _ => GuiValue::Map(BTreeMap::new()),
+            }
+        };
+        out.push((index, place, row));
+    }
+    out
+}
+
+fn scrollbar_draw(
+    element: &Element,
+    resolved: &Element,
+    ctx: &Context<'_>,
+    output: &mut Vec<DrawItem>,
+    hits: &mut Vec<HitArea>,
+    parent_origin: (i32, i32),
+    list_entry: Option<usize>,
+) {
+    let target = resolved.target.as_deref().unwrap_or("");
+    let (list_rows, visible_rows) = ctx
+        .screen
+        .elements
+        .iter()
+        .find(|candidate| candidate.id == target)
+        .and_then(|list| {
+            let rows = match list
+                .source
+                .as_deref()
+                .and_then(|source| ctx.lookup(source))
+            {
+                Some(GuiValue::List(rows)) => rows.len(),
+                _ => 0,
+            };
+            let visible = list.rows.unwrap_or(rows as i32).max(0) as usize;
+            Some((rows, visible))
+        })
+        .unwrap_or((0, 0));
+    let top_row = ctx
+        .lookup_number(&format!("{}.scroll", ctx.screen.key))
+        .unwrap_or(0) as i32;
+    let travel = resolved.travel.unwrap_or(0);
+    let thumb_offset = scrollbar_thumb_offset(travel, list_rows, visible_rows, top_row);
+    let hovered = ctx.state.hovered.as_deref();
+    let mut draw_part = |part_name: &str, part: &ScrollPart, offset_y: i32, active: bool| {
+        let sprite_key = &part.sprite;
+        let part_hovered = hovered == Some(format!("{}#{part_name}", resolved.id).as_str())
+            || hovered == Some(format!("{}:{part_name}", resolved.id).as_str())
+            || (active && hovered == Some(resolved.id.as_str()));
+        let state_name = if part_hovered {
+            ctx.data
+                .sprites
+                .get(sprite_key)
+                .filter(|sprite| sprite.states.contains_key("hover"))
+                .map(|_| "hover")
+        } else {
+            None
+        };
+        if let Some((sprite, rect)) = choose_sprite(ctx.data, sprite_key, state_name) {
+            output.push(DrawItem {
+                element: element.id.clone(),
+                list_entry,
+                kind: DrawKind::Sprite(DrawSprite {
+                    file: sprite.file,
+                    graphic: sprite.graphic,
+                    src: rect,
+                    x: parent_origin.0 + part.rect[0],
+                    y: parent_origin.1 + part.rect[1] + offset_y,
+                    width: rect[2],
+                    height: rect[3],
+                    transparent: sprite.transparent,
+                    alpha: resolved.alpha.unwrap_or(255),
+                    sprite_key: sprite_key.clone(),
+                    state: state_name.map(str::to_owned),
+                    frame: 0,
+                }),
+            });
+        }
+        let hit = part.hit.unwrap_or(part.rect);
+        let hit_x = parent_origin.0 + hit[0];
+        let hit_y = parent_origin.1 + hit[1] + offset_y;
+        hits.push(HitArea {
+            element: resolved.id.clone(),
+            rect: [hit_x, hit_y, hit[2], hit[3]],
+            shape: None,
+            action: part.action.clone().or_else(|| resolved.action.clone()),
+            right_action: resolved.right_action.clone(),
+            double_action: resolved.double_action.clone(),
+            hint: resolved.hint.clone(),
+            status_message: resolved.hint.as_ref().map(|hint| {
+                let template = ctx
+                    .data
+                    .messages
+                    .messages
+                    .get(hint)
+                    .map(|message| message.text.as_str())
+                    .unwrap_or(hint.as_str());
+                ctx.render(template)
+            }),
+            tooltip: resolved.tooltip.clone(),
+            sound: resolved.sound.clone(),
+            drag: if part_name == "thumb" {
+                resolved.drag
+            } else {
+                None
+            },
+            drop: Vec::new(),
+            list_entry,
+            part: Some(part_name.to_owned()),
+        });
+        let _ = element;
+    };
+    if let Some(up) = &resolved.up {
+        draw_part("up", up, 0, false);
+    }
+    if let Some(down) = &resolved.down {
+        draw_part("down", down, 0, false);
+    }
+    if let Some(thumb) = &resolved.thumb {
+        draw_part("thumb", thumb, thumb_offset, false);
+    }
+}
+
+fn draw_slider(
+    element: &Element,
+    resolved: &Element,
+    ctx: &Context<'_>,
+    output: &mut Vec<DrawItem>,
+    hits: &mut Vec<HitArea>,
+    parent_origin: (i32, i32),
+    list_entry: Option<usize>,
+) {
+    let min = match &resolved.min {
+        Some(NumericRef::Fixed(number)) => *number,
+        Some(NumericRef::Value(key)) => ctx.lookup_number(key).unwrap_or(0),
+        None => 0,
+    };
+    let max = match &resolved.max {
+        Some(NumericRef::Fixed(number)) => *number,
+        Some(NumericRef::Value(key)) => ctx.lookup_number(key).unwrap_or(0),
+        None => 100,
+    };
+    let value = resolved
+        .value
+        .as_deref()
+        .and_then(|key| ctx.lookup_number(key))
+        .unwrap_or(min);
+    let travel = resolved.travel.unwrap_or(0);
+    let offset = if max > min {
+        ((value - min) as f64 / (max - min) as f64 * f64::from(travel)) as i32
+    } else {
+        0
+    };
+    if let Some(knob) = &resolved.knob {
+        let state_name = if ctx.state.hovered.as_deref() == Some(resolved.id.as_str())
+            || ctx.state.pressed.as_deref() == Some(resolved.id.as_str())
+        {
+            ctx.data
+                .sprites
+                .get(&knob.sprite)
+                .filter(|sprite| {
+                    sprite.states.contains_key("hover") || sprite.states.contains_key("grabbed")
+                })
+                .map(|sprite| {
+                    if sprite.states.contains_key("grabbed")
+                        && ctx.state.pressed.as_deref() == Some(resolved.id.as_str())
+                    {
+                        "grabbed"
+                    } else {
+                        "hover"
+                    }
+                })
+        } else {
+            None
+        };
+        if let Some((sprite, rect)) = choose_sprite(ctx.data, &knob.sprite, state_name) {
+            output.push(DrawItem {
+                element: element.id.clone(),
+                list_entry,
+                kind: DrawKind::Sprite(DrawSprite {
+                    file: sprite.file,
+                    graphic: sprite.graphic,
+                    src: rect,
+                    x: parent_origin.0 + knob.rect[0] + offset,
+                    y: parent_origin.1 + knob.rect[1],
+                    width: rect[2],
+                    height: rect[3],
+                    transparent: sprite.transparent,
+                    alpha: resolved.alpha.unwrap_or(255),
+                    sprite_key: knob.sprite.clone(),
+                    state: state_name.map(str::to_owned),
+                    frame: 0,
+                }),
+            });
+        }
+        let hit = knob.hit.unwrap_or(knob.rect);
+        hits.push(HitArea {
+            element: resolved.id.clone(),
+            rect: [
+                parent_origin.0 + hit[0] + offset,
+                parent_origin.1 + hit[1],
+                hit[2],
+                hit[3],
+            ],
+            shape: None,
+            action: resolved.action.clone(),
+            right_action: resolved.right_action.clone(),
+            double_action: resolved.double_action.clone(),
+            hint: resolved.hint.clone(),
+            status_message: resolved.hint.as_ref().map(|hint| ctx.render(hint)),
+            tooltip: resolved.tooltip.clone(),
+            sound: resolved.sound.clone(),
+            drag: resolved.drag,
+            drop: Vec::new(),
+            list_entry,
+            part: Some("knob".to_owned()),
+        });
+    }
+}
+
+pub struct Evaluation {
+    pub items: Vec<DrawItem>,
+    pub hits: Vec<HitArea>,
+}
+
+fn evaluate_screen_inner(
+    data: &GuiData,
+    state: &GuiState,
+    screen_key: &str,
+    output: &mut Vec<DrawItem>,
+    hits: &mut Vec<HitArea>,
+) {
+    let Some(screen) = data.screens.get(screen_key) else {
+        return;
+    };
+    let root_ctx = Context {
+        data,
+        state,
+        screen,
+        item: None,
+        list_id: None,
+        item_index: None,
+    };
+    if !eval_conditions(&screen.when, &root_ctx) {
+        return;
+    }
+    let mut layout_rect = screen.rect;
+    for layout in &screen.layouts {
+        if eval_conditions(&layout.when, &root_ctx) {
+            layout_rect = layout.rect;
+            break;
+        }
+    }
+    let screen_origin = (layout_rect[0], layout_rect[1]);
+    let list_ids: HashSet<&str> = screen
+        .elements
+        .iter()
+        .filter(|element| element.kind == ElementKind::List)
+        .map(|element| element.id.as_str())
+        .collect();
+    let mut visible: HashMap<String, bool> = HashMap::new();
+    let mut origins: HashMap<String, (i32, i32)> = HashMap::new();
+    let mut parent_abs: HashMap<String, (i32, i32)> = HashMap::new();
+
+    for element in &screen.elements {
+        if let Some(parent) = &element.parent
+            && list_ids.contains(parent.as_str())
+        {
+            continue;
+        }
+        if let Some(parent) = &element.parent {
+            if visible.get(parent) == Some(&false) {
+                visible.insert(element.id.clone(), false);
+                continue;
+            }
+        }
+        let parent_origin = element
+            .parent
+            .as_ref()
+            .and_then(|parent| origins.get(parent).copied())
+            .unwrap_or(screen_origin);
+        let Some(resolved) = resolve_element(element, &root_ctx) else {
+            visible.insert(element.id.clone(), false);
+            continue;
+        };
+        let (sx, sy) = shift_offset(&resolved, &root_ctx);
+        let abs_x = parent_origin.0 + resolved.rect[0] + sx;
+        let abs_y = parent_origin.1 + resolved.rect[1] + sy;
+        visible.insert(element.id.clone(), true);
+        origins.insert(element.id.clone(), (abs_x, abs_y));
+        parent_abs.insert(element.id.clone(), parent_origin);
+
+        match resolved.kind {
+            ElementKind::List => {
+                origin_marker();
+                let entries = list_entries(element, &resolved, &root_ctx);
+                let cell = resolved.cell.unwrap_or([resolved.rect[2], resolved.rect[3]]);
+                let child_elements: Vec<&Element> = screen
+                    .elements
+                    .iter()
+                    .filter(|child| child.parent.as_deref() == Some(element.id.as_str()))
+                    .collect();
+                for (index, place, row) in entries {
+                    let entry_x = parent_origin.0 + resolved.rect[0] + place.0 + sx;
+                    let entry_y = parent_origin.1 + resolved.rect[1] + place.1 + sy;
+                    let hovered = state.hovered.as_deref() == Some(format!("{}#{}", element.id, index).as_str());
+                    let item_map = row_map(&row, index, hovered);
+                    let item_ctx = root_ctx.with_item(&item_map, &element.id, index);
+                    push_hit_area(
+                        hits,
+                        element,
+                        &resolved,
+                        &item_ctx,
+                        [entry_x, entry_y, cell[0], cell[1]],
+                        None,
+                        Some(index),
+                        Some("entry".to_owned()),
+                    );
+                    for child in &child_elements {
+                        let Some(child_resolved) = resolve_element(child, &item_ctx) else {
+                            continue;
+                        };
+                        let (csx, csy) = shift_offset(&child_resolved, &item_ctx);
+                        let child_x = entry_x + child_resolved.rect[0] + csx;
+                        let child_y = entry_y + child_resolved.rect[1] + csy;
+                        draw_normal_element(
+                            child,
+                            &child_resolved,
+                            &item_ctx,
+                            output,
+                            hits,
+                            child_x,
+                            child_y,
+                            (entry_x, entry_y),
+                            Some(index),
+                        );
+                    }
+                }
+            }
+            ElementKind::Scrollbar => {
+                scrollbar_draw(element, &resolved, &root_ctx, output, hits, parent_origin, None);
+            }
+            ElementKind::Slider => {
+                draw_slider(element, &resolved, &root_ctx, output, hits, parent_origin, None);
+            }
+            _ => {
+                draw_normal_element(
+                    element,
+                    &resolved,
+                    &root_ctx,
+                    output,
+                    hits,
+                    abs_x,
+                    abs_y,
+                    parent_origin,
+                    None,
+                );
+            }
+        }
+    }
+}
+
+fn origin_marker() {}
+
+/// Evaluates the open screens of `state` in drawing order.
+pub fn evaluate(data: &GuiData, state: &GuiState) -> Vec<DrawItem> {
+    evaluate_with_hits(data, state).items
+}
+
+/// Evaluates one screen as if only it is open (with preview values from `state`).
+pub fn evaluate_screen(data: &GuiData, screen_key: &str, state: &GuiState) -> Vec<DrawItem> {
+    let mut state = state.clone();
+    if state.open_screens.is_empty() {
+        state.open_screens.push(screen_key.to_owned());
+    }
+    evaluate(data, &state)
+}
+
+/// Evaluates open screens and returns both draw items and click areas.
+pub fn evaluate_with_hits(data: &GuiData, state: &GuiState) -> Evaluation {
+    let mut screens: Vec<&str> = state.open_screens.iter().map(String::as_str).collect();
+    screens.sort_by_key(|key| data.screens.get(*key).map(|screen| screen.layer).unwrap_or(i32::MAX));
+    let mut output = Vec::new();
+    let mut hits = Vec::new();
+    for key in screens {
+        evaluate_screen_inner(data, state, key, &mut output, &mut hits);
+    }
+    Evaluation { items: output, hits }
+}
+
+fn point_in_polygon(x: i32, y: i32, points: &[[i32; 2]]) -> bool {
+    if points.len() < 3 {
+        return false;
+    }
+    let mut inside = false;
+    let mut j = points.len() - 1;
+    for i in 0..points.len() {
+        let (xi, yi) = (points[i][0], points[i][1]);
+        let (xj, yj) = (points[j][0], points[j][1]);
+        if ((yi > y) != (yj > y))
+            && (x as f64) < ((xj - xi) as f64 * (y - yi) as f64 / (yj - yi) as f64 + xi as f64)
+        {
+            inside = !inside;
+        }
+        j = i;
+    }
+    // Include points on edges (the client's slanted tests include the border).
+    for i in 0..points.len() {
+        let (x1, y1) = (points[i][0], points[i][1]);
+        let (x2, y2) = (points[j][0], points[j][1]);
+        j = i;
+        if (x - x1) * (y2 - y1) == (y - y1) * (x2 - x1)
+            && x >= x1.min(x2)
+            && x <= x1.max(x2)
+            && y >= y1.min(y2)
+            && y <= y1.max(y2)
+        {
+            return true;
+        }
+    }
+    inside
+}
+
+/// The topmost click area at `(x, y)` and what it does, with its status bar message.
+pub fn hit_test(data: &GuiData, state: &GuiState, x: i32, y: i32) -> Option<HitResult> {
+    let evaluation = evaluate_with_hits(data, state);
+    for area in evaluation.hits.iter().rev() {
+        let inside = if let Some(shape) = &area.shape {
+            point_in_polygon(x, y, shape)
+        } else {
+            x >= area.rect[0]
+                && y >= area.rect[1]
+                && x < area.rect[0] + area.rect[2]
+                && y < area.rect[1] + area.rect[3]
+        };
+        if inside {
+            return Some(HitResult {
+                element: area.element.clone(),
+                action: area.action.clone(),
+                right_action: area.right_action.clone(),
+                double_action: area.double_action.clone(),
+                hint: area.hint.clone(),
+                status_message: area.status_message.clone(),
+                tooltip: area.tooltip.clone(),
+                sound: area.sound.clone(),
+                drag: area.drag,
+                drop: area.drop.clone(),
+                list_entry: area.list_entry,
+                part: area.part.clone(),
+                rect: area.rect,
+            });
+        }
+    }
+    None
+}
+
+/// Parses a template and reports its error, used by checks.
+pub fn template_error(template: &str) -> Option<String> {
+    parse_template(template).err()
+}
+
+/// Renders a template with explicit values and texts.
+pub fn render_template_with(
+    template: &str,
+    values: &BTreeMap<String, GuiValue>,
+    texts: &BTreeMap<String, String>,
+) -> String {
+    let parts = match parse_template(template) {
+        Ok(parts) => parts,
+        Err(_) => return template.to_owned(),
+    };
+    render_parts(&parts, |key| values.get(key).cloned(), texts)
+}

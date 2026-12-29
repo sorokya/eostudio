@@ -28,6 +28,7 @@ Principles
 | `gui/values.toml`, `gui/actions.toml` | values and actions the project adds itself |
 | `gui/messages.toml` | every status bar message: what triggers it, its category and its game string |
 | `gui/texts.toml` | which string table and line each `{text:...}` name stands for |
+| `gui/sounds.toml` | named client sounds (`[[sound]] key`, `name`, `number` = the client's sound file number) |
 
 The client's own data is built into EO Studio (`crates/eostudio-core/presets/gui/`, same files). They
 describe the 0.3.29K client. The 0.0.28 client has other sizes in 11 interface graphics, lacks 8 of them and some screens: `presets/gui-0.0.28/` holds the files that differ (same path =
@@ -105,9 +106,9 @@ Element kinds and their own fields
 | `button` | `sprite` with states, `action`, `caption` (text drawn by the client on it) |
 | `area` | click area only: `action`, `hint` |
 | `label` | `text`, `style`, `color` (overrides), `align` (left, center, right: x is then the left, middle or right point), `wrap` width, `line_height`, `max_lines` |
-| `edit` | `value`, `style`, `max_length`, `filter`, `case`, `password`, `multiline`, `lines`, `border`, `background`, `strength` |
+| `edit` | `value`, `style`, `max_length`, `filter`, `letter_case`, `password`, `multiline`, `lines`, `border`, `background`, `strength` |
 | `list` | `source` (a list value), `rows`, `columns`, `cell = [w, h]`, `flow` (down, right, inventory); its children are one entry, placed relative to the cell; inside, values start with `item.` |
-| `scrollbar` | `target` (list, label or edit id), `up`, `down`, `thumb` (each `{ rect, hit, sprite }`), `travel`, `step`, `repeat` (ticks between steps while held) |
+| `scrollbar` | `target` (list, label or edit id), `up`, `down`, `thumb` (each `{ rect, hit, sprite, action }`), `travel`, `step`, `repeat` (ticks between steps while held) |
 | `slider` | `value`, `min`, `max`, `knob = { rect, hit, sprite }`, `travel`: the amount box |
 | `bar` | `value`, `max`, `sprite` or `color`, `direction`, `length`, `segments` |
 | `picture` | a graphic that depends on a value: `value` (item icon, spell icon, npc, face, background; the value is a graphic or the key of a sprite, see `choices`), `align` (top-left, or center = rect is the box it is centered in), `alpha` |
@@ -117,7 +118,7 @@ Element kinds and their own fields
 | `special` | something with its own drawing rule (map view, minimap, chat text, speech balloon): `special` = its name, `[element.settings]` = its numbers; the rule is described in words in the export's guide |
 
 Variants of one element: when only some fields change with a state, write them once more under `[[element.case]]` with a `when`; the first case that holds
-replaces those fields (any of `hidden`, `rect`, `hit`, `sprite`, `state`, `text`, `style`, `color`, `action`, `value`, `filter`, `max_length`, ..). So a message box has one OK button, not 26.
+replaces those fields (any of `name`, `hidden`, `rect`, `hit`, `sprite`, `state`, `text`, `style`, `color`, `action`, `value`, `filter`, `max_length`, ..). So a message box has one OK button, not 26.
 Screens whose size changes have `[[layout]]` with `when`, `rect` and `draggable`; the first that holds wins. A `list` may have `places`, the entry positions by number of entries:
 `places = { 1 = [[30, 183]], 2 = [[18, 183], [106, 183]] }`.
 `tooltip = { screen = "item-tip", at = [76, 50], flip = [630, 63] }`: tips are screens of kind popup, drawn from the same elements, placed at the hovered part.
@@ -130,10 +131,12 @@ theme color name or "#rrggbb"; choices list the ones the client uses.
 `bar`: `background` sprite, `alpha`, `colors = [{ below = 25, color = "#.." }, ..]` (percent bands, first match).
 `follow = { what = "pointer", offset = [x, y], inside = [x, y, w, h], flip = [x, y] }` on a screen or element: it is placed at the pointer, the hovered part (`"part"`), an entry (`"entry"`), a map object
 (`"player"`, `"npc"`, `"tile"`) instead of its fixed place, and kept inside a rectangle. Drag pictures, tips, balloons, name labels and the tile cursor use it.
+`width` and `height` take a value where the client computes a size (tip frames). `follow` is applied first, then `shift`. `picture` has `state` and `frame` like `image`; `label` and `edit` have `alpha`.
+A scroll bar may name `position = { value = ".." }`, the thumb's own place in pixels, where the client keeps it apart from the first row. In previews `hover = "scroll#up"`, `#down`, `#thumb` name its parts.
 A scroll arrow with a third look (new lines below) is an `image` on top with `when` and `frame`.
 
 More fields: `clip = [x, y, w, h]` (parent coordinates) cuts off what an element and its children draw. `shift = [{ value = "menu.preview.skin", from = 0, x = 22, y = 0 }]` moves an element by (value - from) times x and y (markers, cursors; whole
-numbers, cut off towards zero). `edit`: `filter` = any, letters, digits, letters-digits, name, password, email, amount; `case` = as-typed, upper, lower, first-upper;
+numbers, cut off towards zero). `edit`: `filter` = any, letters, digits, letters-digits, name, password, email, amount; `letter_case` = as-typed, upper, lower, first-upper (named so because `case` is the list of variants);
 `spaces` = any, single, none; `min`, `max` for amounts. `hover_hit`: the hover area where it differs from the click area. `hit_shape = [[x, y], ..]`: a click area
 that is no rectangle. `bar`: drawn length = whole part of `length * value / max`; `segments` rounds it to steps. `drag`: window, item, spell, skill, scroll,
 or `none`; `drop`: list of what is accepted, with the action (`{ item = "bank.deposit-item" }`).
@@ -156,6 +159,7 @@ comparison with the real client; a client ignores them.
 name = "Buy, long list"
 hover = "close"              # optional: the element the mouse is over ("rows#2" is the third entry of a list)
 pressed = "scroll.up"        # optional
+open = ["main-menu"]        # optional: screens beneath an overlay preview
 [preview.values]             # differences from the samples in values.toml
 "shop.page" = "buy"
 "shop.scroll" = 3
@@ -174,7 +178,7 @@ name = "Items shown"
 type = "list"                # text | number | flag | choice | color | graphic | figure | list
 description = "The rows of the open page: items to buy, to sell or to craft."
 sample = [{ "item.name" = "Apple", "item.price" = 5 }]   # invented contents for previews; EO Studio prefers records of the project
-fields = [{ key = "item.name", name = "Item name", type = "text" }, { key = "item.icon", name = "Item picture", type = "graphic" }]
+fields = [{ key = "item.name", name = "Item name", type = "text" }, { key = "item.icon", name = "Item picture", type = "graphic", description = "..." }]
 [[value]]
 key = "menu.background"
 name = "Menu background"
@@ -228,6 +232,8 @@ line = 4
 ```
 
 Texts the client addresses by number only (keyboard layouts, loading tips) get a readable key here as well.
+
+Text drawing uses the strikes in `../bevel/assets/fonts`: `wine-ms-sans-serif.bvf` stands in for MS Sans Serif (8, 10 and 12 pt). Arial uses the closest available strike, `bevel-ui-sans.bvf` (Selawik 9 pt), for its 7 and 10 pt labels and credits.
 
 The editor shows the real words, never the name: pick a string from a list, edit it in place, or open it in its table;
 the string tables show where a string is used. The export carries the names, the numbers and the words themselves.

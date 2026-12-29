@@ -1,237 +1,3 @@
-# Values of the trade and storage windows and of the game-screen boxes.
-
-# ---------- Shop ----------
-[[value]]
-key = "shop.page"
-name = "Shop page"
-type = "choice"
-description = "Menu, buy list, sell list or craft list."
-
-[[value]]
-key = "shop.npc_name"
-name = "Shop keeper name"
-type = "text"
-description = "Name of the shop npc, drawn in the header."
-
-[[value]]
-key = "shop.buy_count"
-name = "Items in store"
-type = "number"
-description = "Number of entries in the shop's buy list."
-
-[[value]]
-key = "shop.sell_count"
-name = "Items accepted"
-type = "number"
-description = "Number of sell-list entries the inventory currently holds."
-
-[[value]]
-key = "shop.craft_count"
-name = "Craft recipes"
-type = "number"
-description = "Number of craft recipes the shop offers."
-
-[[value]]
-key = "shop.has_craft_items"
-name = "Shop has craft recipes"
-type = "flag"
-description = "True when the shop has at least one craft recipe, showing the craft menu row."
-
-[[value]]
-key = "shop.hovered_row"
-name = "Hovered shop row"
-type = "number"
-description = "Row under the mouse, -1 when none."
-
-[[value]]
-key = "shop.items"
-name = "Items shown"
-type = "list"
-description = "The rows of the open buy, sell or craft page, up to five shown at a time."
-[[value.fields]]
-key = "item.name"
-name = "Item name"
-type = "text"
-[[value.fields]]
-key = "item.icon"
-name = "Item picture"
-type = "graphic"
-[[value.fields]]
-key = "item.price"
-name = "Price or ingredient count"
-type = "number"
-[[value.fields]]
-key = "item.max_amount"
-name = "Available amount"
-type = "number"
-[[value.fields]]
-key = "item.gender"
-name = "Made for male"
-type = "flag"
-[[value.fields]]
-key = "item.type"
-name = "Item type"
-type = "number"
-[[value.fields]]
-key = "item.hovered"
-name = "Row is hovered"
-type = "flag"
-
-# ---------- Crafter ----------
-[[value]]
-key = "crafter.ingredient_count"
-name = "Ingredient count"
-type = "number"
-description = "Number of ingredients in the recipe, one to four; the window height and slot layout follow it."
-
-[[value]]
-key = "crafter.result_name"
-name = "Crafted item name"
-type = "text"
-description = "Name of the result, shown in the title."
-
-[[value]]
-key = "crafter.can_craft"
-name = "Ingredients complete"
-type = "flag"
-description = "True when the inventory holds every ingredient."
-
-[[value]]
-key = "crafter.max_crafts"
-name = "Maximum crafts"
-type = "number"
-description = "How many times the result can be crafted from the held ingredients."
-
-[[value]]
-key = "crafter.blink_counter"
-name = "Blocked mark blink"
-type = "number"
-description = "Tick counter of the blocked mark; the mark shows for the first ten ticks of twenty-one."
-
-[[value]]
-key = "crafter.ingredients"
-name = "Crafting slots"
-type = "list"
-description = "The one to four ingredient slots followed by the result slot."
-[[value.fields]]
-key = "item.name"
-name = "Item name"
-type = "text"
-[[value.fields]]
-key = "item.icon"
-name = "Item picture"
-type = "graphic"
-[[value.fields]]
-key = "item.amount"
-name = "Needed amount"
-type = "number"
-[[value.fields]]
-key = "item.owned"
-name = "Amount held"
-type = "number"
-[[value.fields]]
-key = "item.is_result"
-name = "Is the result slot"
-type = "flag"
-[[value.fields]]
-key = "item.hovered"
-name = "Slot is hovered"
-type = "flag"
-[[value.fields]]
-key = "item.blocked"
-name = "Blocked mark shown"
-type = "flag"
-
-# ---------- Skill master (learn) ----------
-[[value]]
-key = "learn.page"
-name = "Skill master page"
-type = "choice"
-description = "Menu, skill list, skill details, reset text or the unknown page 15."
-
-[[value]]
-key = "learn.npc_name"
-name = "Skill master name"
-type = "text"
-description = "Name of the trainer npc drawn in the header."
-
-[[value]]
-key = "learn.skill_count"
-name = "Skills on offer"
-type = "number"
-description = "Number of skills the master offers."
-
-[[value]]
-key = "learn.known_count"
-name = "Known skills and spells"
-type = "number"
-description = "Number of skills plus spells the character knows."
-
-[[value]]
-key = "learn.hovered_row"
-name = "Hovered skill row or text line"
-type = "number"
-description = "Row or line under the mouse, -1 when none."
-
-[[value]]
-key = "learn.top_line"
-name = "Top visible line"
-type = "number"
-description = "First visible skill row or text line."
-
-[[value]]
-key = "learn.skill_list"
-name = "Skills shown"
-type = "list"
-description = "The offered skills, five shown at a time."
-[[value.fields]]
-key = "item.name"
-name = "Skill name"
-type = "text"
-[[value.fields]]
-key = "item.icon"
-name = "Skill icon"
-type = "graphic"
-[[value.fields]]
-key = "item.level"
-name = "Required level"
-type = "number"
-[[value.fields]]
-key = "item.price"
-name = "Price"
-type = "number"
-[[value.fields]]
-key = "item.hovered"
-name = "Row is hovered"
-type = "flag"
-
-[[value]]
-key = "learn.text_lines"
-name = "Details or reset lines"
-type = "list"
-description = "The twelve visible text lines of the details or reset page."
-[[value.fields]]
-key = "item.text"
-name = "Line text"
-type = "text"
-[[value.fields]]
-key = "item.link"
-name = "Line is a link"
-type = "flag"
-[[value.fields]]
-key = "item.hovered"
-name = "Line is hovered"
-type = "flag"
-[[value.fields]]
-key = "item.right_text"
-name = "Right-hand text"
-type = "text"
-[[value.fields]]
-key = "item.unknown_right"
-name = "Show right-hand text"
-type = "flag"
-
-# ---------- Bank ----------
 [[value]]
 key = "bank.gold"
 name = "Bank gold"
@@ -245,327 +11,51 @@ type = "text"
 description = "Lower-case name of the gold item."
 
 [[value]]
-key = "bank.hovered_row"
-name = "Hovered bank row"
-type = "number"
-description = "Menu row under the mouse, -1 when none."
-
-[[value]]
 key = "bank.rows"
 name = "Bank menu rows"
 type = "list"
 description = "The deposit, withdraw and locker upgrade rows."
-[[value.fields]]
-key = "item.title"
-name = "Row title"
-type = "text"
-[[value.fields]]
-key = "item.detail"
-name = "Row detail"
-type = "text"
-[[value.fields]]
-key = "item.icon"
-name = "Row icon"
-type = "graphic"
-[[value.fields]]
-key = "item.hovered"
-name = "Row is hovered"
-type = "flag"
-
-# ---------- Chest ----------
-[[value]]
-key = "chest.items"
-name = "Chest items"
-type = "list"
-description = "Up to five items in the chest."
-[[value.fields]]
-key = "item.name"
-name = "Item name"
-type = "text"
-[[value.fields]]
-key = "item.amount"
-name = "Amount"
-type = "number"
-[[value.fields]]
-key = "item.gender"
-name = "Made for male"
-type = "flag"
-[[value.fields]]
-key = "item.type"
-name = "Item type"
-type = "number"
-[[value.fields]]
-key = "item.icon"
-name = "Item picture"
-type = "graphic"
-[[value.fields]]
-key = "item.hovered"
-name = "Row is hovered"
-type = "flag"
-
-# ---------- Locker ----------
-[[value]]
-key = "locker.title"
-name = "Locker title"
-type = "text"
-description = "Title of the open locker, usually Private Locker."
-
-[[value]]
-key = "locker.count"
-name = "Locker item count"
-type = "number"
-description = "Number of item stacks in the locker, shown in brackets."
-
-[[value]]
-key = "locker.items"
-name = "Locker items"
-type = "list"
-description = "The items in the locker, four to a row, five rows shown."
-[[value.fields]]
-key = "item.name"
-name = "Item name"
-type = "text"
-[[value.fields]]
-key = "item.amount"
-name = "Amount"
-type = "number"
-[[value.fields]]
-key = "item.shown_amount"
-name = "Amount shown (at most 999)"
-type = "number"
-[[value.fields]]
-key = "item.icon"
-name = "Item picture"
-type = "graphic"
-[[value.fields]]
-key = "item.hovered"
-name = "Slot is hovered"
-type = "flag"
-[[value.fields]]
-key = "item.highlight"
-name = "Amount is highlighted"
-type = "flag"
-
-# ---------- Trade ----------
-[[value]]
-key = "trade.partner_name"
-name = "Partner name"
-type = "text"
-description = "Capitalized name of the other player."
-
-[[value]]
-key = "trade.partner_count"
-name = "Partner item count"
-type = "number"
-description = "Number of stacks in the partner's offer."
-
-[[value]]
-key = "trade.partner_status"
-name = "Partner trade status"
-type = "text"
-description = "Trading or Agree."
-
-[[value]]
-key = "trade.own_name"
-name = "Own name"
-type = "text"
-description = "Capitalized name of the own player."
-
-[[value]]
-key = "trade.own_count"
-name = "Own item count"
-type = "number"
-description = "Number of stacks in the own offer."
-
-[[value]]
-key = "trade.own_status"
-name = "Own trade status"
-type = "text"
-description = "Trading or Agree."
-
-[[value]]
-key = "trade.partner_items"
-name = "Partner's offer"
-type = "list"
-description = "Items the other player offers, five rows shown."
-[[value.fields]]
-key = "item.name"
-name = "Item name"
-type = "text"
-[[value.fields]]
-key = "item.amount"
-name = "Amount"
-type = "number"
-[[value.fields]]
-key = "item.gender"
-name = "Made for male"
-type = "flag"
-[[value.fields]]
-key = "item.type"
-name = "Item type"
-type = "number"
-[[value.fields]]
-key = "item.icon"
-name = "Item picture"
-type = "graphic"
-
-[[value]]
-key = "trade.own_items"
-name = "Own offer"
-type = "list"
-description = "Items the player offers, five rows shown."
-[[value.fields]]
-key = "item.name"
-name = "Item name"
-type = "text"
-[[value.fields]]
-key = "item.amount"
-name = "Amount"
-type = "number"
-[[value.fields]]
-key = "item.gender"
-name = "Made for male"
-type = "flag"
-[[value.fields]]
-key = "item.type"
-name = "Item type"
-type = "number"
-[[value.fields]]
-key = "item.icon"
-name = "Item picture"
-type = "graphic"
-[[value.fields]]
-key = "item.hovered"
-name = "Row is hovered"
-type = "flag"
-
-# ---------- Paperdoll ----------
-[[value]]
-key = "paperdoll.frame_index"
-name = "Background frame"
-type = "number"
-description = "Paperdoll background frame number from the server (0 or 1 on the two-frame sheet)."
-
-[[value]]
-key = "paperdoll.icon_type"
-name = "Character icon kind"
-type = "number"
-description = "Icon kind that picks the small icon at the foot of the window."
-
-[[value]]
-key = "paperdoll.is_own_character"
-name = "Own paperdoll"
-type = "flag"
-description = "True when the paperdoll belongs to the player."
-
-[[value]]
-key = "paperdoll.hovered_slot"
-name = "Hovered equipment slot"
-type = "choice"
-description = "Equipment slot under the mouse."
-
-[[value]]
-key = "paperdoll.player_name"
-name = "Player name"
-type = "text"
-[[value]]
-key = "paperdoll.class_name"
-name = "Class name"
-type = "text"
-[[value]]
-key = "paperdoll.title"
-name = "Title"
-type = "text"
-[[value]]
-key = "paperdoll.partner_name"
-name = "Partner name"
-type = "text"
-[[value]]
-key = "paperdoll.home_name"
-name = "Home town"
-type = "text"
-[[value]]
-key = "paperdoll.guild_name"
-name = "Guild name"
-type = "text"
-[[value]]
-key = "paperdoll.guild_rank_name"
-name = "Guild rank"
-type = "text"
-
-[[value]]
-key = "paperdoll.head_graphic"
-name = "Head item picture"
-type = "graphic"
-[[value]]
-key = "paperdoll.necklace_graphic"
-name = "Necklace item picture"
-type = "graphic"
-[[value]]
-key = "paperdoll.armor_graphic"
-name = "Armor item picture"
-type = "graphic"
-[[value]]
-key = "paperdoll.weapon_graphic"
-name = "Weapon item picture"
-type = "graphic"
-[[value]]
-key = "paperdoll.shield_graphic"
-name = "Shield item picture"
-type = "graphic"
-[[value]]
-key = "paperdoll.gloves_graphic"
-name = "Gloves item picture"
-type = "graphic"
-[[value]]
-key = "paperdoll.belt_graphic"
-name = "Belt item picture"
-type = "graphic"
-[[value]]
-key = "paperdoll.boots_graphic"
-name = "Boots item picture"
-type = "graphic"
-[[value]]
-key = "paperdoll.ring1_graphic"
-name = "First ring item picture"
-type = "graphic"
-[[value]]
-key = "paperdoll.ring2_graphic"
-name = "Second ring item picture"
-type = "graphic"
-[[value]]
-key = "paperdoll.armlet1_graphic"
-name = "First armlet item picture"
-type = "graphic"
-[[value]]
-key = "paperdoll.armlet2_graphic"
-name = "Second armlet item picture"
-type = "graphic"
-[[value]]
-key = "paperdoll.bracer1_graphic"
-name = "First bracer item picture"
-type = "graphic"
-[[value]]
-key = "paperdoll.bracer2_graphic"
-name = "Second bracer item picture"
-type = "graphic"
-[[value]]
-key = "paperdoll.accessory_graphic"
-name = "Accessory item picture"
-type = "graphic"
-
-# ---------- Barber ----------
-[[value]]
-key = "barber.price"
-name = "Hairstyle price"
-type = "number"
-description = "Base price plus price per level times the character's level."
+fields = [
+  { key = "item.title", name = "Row title", type = "text" },
+  { key = "item.detail", name = "Row detail", type = "text" },
+  { key = "item.icon", name = "Row icon", type = "graphic" },
+  { key = "item.hovered", name = "Row is hovered", type = "flag" },
+]
 
 [[value]]
 key = "barber.gold_name"
 name = "Gold item name"
 type = "text"
 description = "Lower-case name of the gold item."
+
+[[value]]
+key = "barber.hair_color"
+name = "Preview hair colour"
+type = "number"
+description = "Colour index from zero to nine."
+
+[[value]]
+key = "barber.hair_style"
+name = "Preview hair style"
+type = "number"
+
+[[value]]
+key = "barber.preview"
+name = "Preview figure"
+type = "figure"
+description = "The player figure shown with the preview hair style, colour and facing."
+
+[[value]]
+key = "barber.preview_direction"
+name = "Preview facing"
+type = "number"
+description = "Facing direction of the preview figure, 0 down, 1 left, 2 up, 3 right."
+
+[[value]]
+key = "barber.price"
+name = "Hairstyle price"
+type = "number"
+description = "Base price plus price per level times the character's level."
 
 [[value]]
 key = "barber.style_count"
@@ -580,233 +70,89 @@ type = "number"
 description = "Page of up to sixteen styles shown."
 
 [[value]]
-key = "barber.hair_style"
-name = "Preview hair style"
-type = "number"
-
-[[value]]
-key = "barber.hair_color"
-name = "Preview hair colour"
-type = "number"
-description = "Colour index from zero to nine."
-
-[[value]]
-key = "barber.previous_hovered"
-name = "Previous page arrow hovered"
-type = "flag"
-[[value]]
-key = "barber.next_hovered"
-name = "Next page arrow hovered"
-type = "flag"
-[[value]]
-key = "barber.reset_hovered"
-name = "Reset hair arrow hovered"
-type = "flag"
-[[value]]
-key = "barber.accept_hovered"
-name = "Accept button hovered"
-type = "flag"
-[[value]]
-key = "barber.close_hovered"
-name = "Close button hovered"
-type = "flag"
-
-[[value]]
 key = "barber.styles"
 name = "Hairstyle cells"
 type = "list"
 description = "The two rows of eight hair style previews on the current page."
-[[value.fields]]
-key = "item.style"
-name = "Style number"
-type = "number"
-[[value.fields]]
-key = "item.hovered"
-name = "Cell is hovered"
-type = "flag"
+fields = [
+  { key = "item.style", name = "Style number", type = "number" },
+  { key = "item.hovered", name = "Cell is hovered", type = "flag" },
+]
 
 [[value]]
-key = "barber.preview"
-name = "Preview figure"
-type = "figure"
-description = "The player figure shown with the preview hair style, colour and facing."
-
-# ---------- Jukebox ----------
-[[value]]
-key = "jukebox.is_playing"
-name = "Song is playing"
-type = "flag"
-[[value]]
-key = "jukebox.requester_name"
-name = "Requester name"
-type = "text"
-[[value]]
-key = "jukebox.selected_song"
-name = "Selected song"
-type = "number"
-description = "Index from zero to nineteen of the selected song."
-[[value]]
-key = "jukebox.song_name"
-name = "Selected song name"
-type = "text"
-[[value]]
-key = "jukebox.status_text"
-name = "Playing status text"
-type = "text"
-[[value]]
-key = "jukebox.gold_name"
-name = "Gold item name"
-type = "text"
-
-# ---------- Musician ----------
-[[value]]
-key = "musician.hovered_col"
-name = "Hovered note column"
-type = "number"
-[[value]]
-key = "musician.hovered_row"
-name = "Hovered note row"
-type = "number"
-[[value]]
-key = "musician.notes"
-name = "Note grid"
+key = "chest.items"
+name = "Chest items"
 type = "list"
-description = "Twelve columns by three rows of note cells; clicking plays note column plus one plus twelve times row."
-[[value.fields]]
-key = "item.note"
-name = "Note number"
-type = "number"
-[[value.fields]]
-key = "item.hovered"
-name = "Cell is hovered"
-type = "flag"
+description = "Up to five items in the chest."
+fields = [
+  { key = "item.name", name = "Item name", type = "text" },
+  { key = "item.amount", name = "Amount", type = "number" },
+  { key = "item.gender", name = "Made for male", type = "flag" },
+  { key = "item.type", name = "Item type", type = "number" },
+  { key = "item.icon", name = "Item picture", type = "graphic" },
+  { key = "item.hovered", name = "Row is hovered", type = "flag" },
+]
 
-# ---------- Experience (stat) ----------
 [[value]]
-key = "stat.metrics"
-name = "Performance rows"
+key = "crafter.blink_counter"
+name = "Blocked mark blink"
+type = "number"
+description = "Tick counter of the blocked mark; the mark shows for the first ten ticks of twenty-one."
+
+[[value]]
+key = "crafter.can_craft"
+name = "Ingredients complete"
+type = "flag"
+description = "True when the inventory holds every ingredient."
+
+[[value]]
+key = "crafter.ingredient_count"
+name = "Ingredient count"
+type = "number"
+description = "Number of ingredients in the recipe, one to four; the window height and slot layout follow it."
+
+[[value]]
+key = "crafter.ingredients"
+name = "Crafting slots"
 type = "list"
-description = "The eight performance rows: experience, next level, experience left, session gain, hourly rates, best and last gains."
-[[value.fields]]
-key = "item.label"
-name = "Row label"
-type = "text"
-[[value.fields]]
-key = "item.value"
-name = "Row value"
-type = "number"
-[[value.fields]]
-key = "item.second"
-name = "Has second column bullet"
-type = "flag"
+description = "The one to four ingredient slots followed by the result slot."
+fields = [
+  { key = "item.name", name = "Item name", type = "text" },
+  { key = "item.icon", name = "Item picture", type = "graphic" },
+  { key = "item.amount", name = "Needed amount", type = "number" },
+  { key = "item.owned", name = "Amount held", type = "number" },
+  { key = "item.is_result", name = "Is the result slot", type = "flag" },
+  { key = "item.hovered", name = "Slot is hovered", type = "flag" },
+  { key = "item.blocked", name = "Blocked mark shown", type = "flag" },
+]
 
-# ---------- Hotkeys ----------
 [[value]]
-key = "hotkeys.left_slots"
-name = "Left hotkey grid"
+key = "crafter.max_crafts"
+name = "Maximum crafts"
+type = "number"
+description = "How many times the result can be crafted from the held ingredients."
+
+[[value]]
+key = "crafter.result_name"
+name = "Crafted item name"
+type = "text"
+description = "Name of the result, shown in the title."
+
+[[value]]
+key = "form.rows"
+name = "Visible form rows"
 type = "list"
-description = "Columns one to four of both rows (slots 0 to 3 and 8 to 11)."
-[[value.fields]]
-key = "item.kind"
-name = "Slot content kind"
-type = "number"
-description = "1 for an item, 2 for a spell."
-[[value.fields]]
-key = "item.name"
-name = "Item or spell name"
-type = "text"
-[[value.fields]]
-key = "item.icon"
-name = "Skill icon"
-type = "graphic"
-[[value.fields]]
-key = "item.graphic"
-name = "Item picture"
-type = "graphic"
-[[value.fields]]
-key = "item.hovered"
-name = "Slot is hovered"
-type = "flag"
-[[value.fields]]
-key = "item.last_hovered"
-name = "Slot was last hovered"
-type = "flag"
-[[value.fields]]
-key = "item.type"
-name = "Item type"
-type = "number"
-[[value.fields]]
-key = "item.slot_frame"
-name = "Draws item slot frame"
-type = "flag"
-[[value.fields]]
-key = "item.sub_graphic"
-name = "Sub-item picture"
-type = "graphic"
+description = "The five row slots on screen; only the form's row count of them are filled."
+fields = [
+  { key = "item.label", name = "Row label", type = "text" },
+  { key = "item.text", name = "Row text", type = "text" },
+  { key = "item.filter", name = "Character filter", type = "number" },
+  { key = "item.max_length", name = "Maximum length", type = "number" },
+  { key = "item.case", name = "Case rule", type = "number" },
+  { key = "item.password", name = "Password box", type = "flag" },
+  { key = "item.visible", name = "Row exists", type = "flag" },
+]
 
-[[value]]
-key = "hotkeys.right_slots"
-name = "Right hotkey grid"
-type = "list"
-description = "Columns five to eight of both rows (slots 4 to 7 and 12 to 15)."
-[[value.fields]]
-key = "item.kind"
-name = "Slot content kind"
-type = "number"
-[[value.fields]]
-key = "item.name"
-name = "Item or spell name"
-type = "text"
-[[value.fields]]
-key = "item.icon"
-name = "Skill icon"
-type = "graphic"
-[[value.fields]]
-key = "item.graphic"
-name = "Item picture"
-type = "graphic"
-[[value.fields]]
-key = "item.hovered"
-name = "Slot is hovered"
-type = "flag"
-[[value.fields]]
-key = "item.last_hovered"
-name = "Slot was last hovered"
-type = "flag"
-[[value.fields]]
-key = "item.type"
-name = "Item type"
-type = "number"
-[[value.fields]]
-key = "item.slot_frame"
-name = "Draws item slot frame"
-type = "flag"
-[[value.fields]]
-key = "item.sub_graphic"
-name = "Sub-item picture"
-type = "graphic"
-
-[[value]]
-key = "hotkeys.slot_count"
-name = "Filled slots"
-type = "number"
-
-# ---------- Player popup menu ----------
-[[value]]
-key = "game.player_menu_visible"
-name = "Player menu shown"
-type = "flag"
-[[value]]
-key = "game.player_menu_name"
-name = "Player menu owner"
-type = "text"
-[[value]]
-key = "game.player_menu_hovered_option"
-name = "Hovered player menu option"
-type = "number"
-description = "Option under the mouse from 0 to 7, -1 for none."
-
-# ---------- Amount box ----------
 [[value]]
 key = "game.amount_box_kind"
 name = "Amount box purpose"
@@ -817,65 +163,28 @@ description = "Drop, junk, amount, trade, chest, bank deposit or withdraw, shop 
 key = "game.amount_item_name"
 name = "Item name"
 type = "text"
+
 [[value]]
 key = "game.amount_max"
 name = "Largest amount"
 type = "number"
-[[value]]
-key = "game.amount_text"
-name = "Typed amount"
-type = "text"
+
 [[value]]
 key = "game.amount_slider_offset"
 name = "Slider offset"
 type = "number"
 description = "Knob offset from zero to one hundred seven pixels."
-[[value]]
-key = "game.amount_slider_hovered"
-name = "Slider knob hovered"
-type = "flag"
-[[value]]
-key = "game.amount_slider_grabbed"
-name = "Slider knob grabbed"
-type = "flag"
-[[value]]
-key = "game.amount_ok_hovered"
-name = "Amount OK hovered"
-type = "flag"
-[[value]]
-key = "game.amount_cancel_hovered"
-name = "Amount cancel hovered"
-type = "flag"
-
-# ---------- Input box ----------
-[[value]]
-key = "game.input_box_kind"
-name = "Input box purpose"
-type = "choice"
-description = "The thirteen input box uses from adding a friend to choosing a title."
 
 [[value]]
-key = "game.input_prompt1"
-name = "Prompt first line"
+key = "game.amount_text"
+name = "Typed amount"
 type = "text"
-[[value]]
-key = "game.input_prompt2"
-name = "Prompt second line"
-type = "text"
-[[value]]
-key = "game.input_text"
-name = "Typed answer"
-type = "text"
-[[value]]
-key = "game.input_ok_hovered"
-name = "Input OK hovered"
-type = "flag"
-[[value]]
-key = "game.input_cancel_hovered"
-name = "Input cancel hovered"
-type = "flag"
 
-# ---------- Input form (list box) ----------
+[[value]]
+key = "game.form_caption"
+name = "Form caption"
+type = "text"
+
 [[value]]
 key = "game.form_kind"
 name = "Form purpose"
@@ -889,112 +198,65 @@ type = "number"
 description = "Number of rows, from two to twenty-five."
 
 [[value]]
-key = "game.form_top_row"
-name = "Top visible form row"
+key = "game.form_row_text1"
+name = "First row text"
+type = "text"
+
+[[value]]
+key = "game.form_row_text2"
+name = "Second row text"
+type = "text"
+
+[[value]]
+key = "game.form_row_text3"
+name = "Third row text"
+type = "text"
+
+[[value]]
+key = "game.form_row_text4"
+name = "Fourth row text"
+type = "text"
+
+[[value]]
+key = "game.form_row_text5"
+name = "Fifth row text"
+type = "text"
+
+[[value]]
+key = "game.form_thumb_offset"
+name = "Form scroll thumb offset"
 type = "number"
 
 [[value]]
 key = "game.form_title"
 name = "Form title"
 type = "text"
-[[value]]
-key = "game.form_caption"
-name = "Form caption"
-type = "text"
-[[value]]
-key = "game.form_thumb_offset"
-name = "Form scroll thumb offset"
-type = "number"
-[[value]]
-key = "game.form_ok_hovered"
-name = "Form OK hovered"
-type = "flag"
-[[value]]
-key = "game.form_cancel_hovered"
-name = "Form cancel hovered"
-type = "flag"
-[[value]]
-key = "game.form_scroll_up_hovered"
-name = "Form up arrow hovered"
-type = "flag"
-[[value]]
-key = "game.form_scroll_down_hovered"
-name = "Form down arrow hovered"
-type = "flag"
 
 [[value]]
-key = "form.rows"
-name = "Visible form rows"
-type = "list"
-description = "The five row slots on screen; only the form's row count of them are filled."
-[[value.fields]]
-key = "item.label"
-name = "Row label"
-type = "text"
-[[value.fields]]
-key = "item.text"
-name = "Row text"
-type = "text"
-[[value.fields]]
-key = "item.filter"
-name = "Character filter"
+key = "game.form_top_row"
+name = "Top visible form row"
 type = "number"
-[[value.fields]]
-key = "item.max_length"
-name = "Maximum length"
-type = "number"
-[[value.fields]]
-key = "item.case"
-name = "Case rule"
-type = "number"
-[[value.fields]]
-key = "item.password"
-name = "Password box"
-type = "flag"
-[[value.fields]]
-key = "item.visible"
-name = "Row exists"
-type = "flag"
-
-# ---------- Small and large message boxes ----------
-[[value]]
-key = "game.message_kind"
-name = "Message box action"
-type = "number"
-description = "ConfirmAction value from 0 (none) to 27 (craft item)."
 
 [[value]]
-key = "game.message_buttons"
-name = "Message box buttons"
-type = "number"
-description = "DialogButtons value: 0 default, 1 OK, 2 Cancel, 3 OK and Cancel."
+key = "game.input_box_kind"
+name = "Input box purpose"
+type = "choice"
+description = "The thirteen input box uses from adding a friend to choosing a title."
 
 [[value]]
-key = "game.message_title"
-name = "Message title"
+key = "game.input_prompt1"
+name = "Prompt first line"
 type = "text"
-[[value]]
-key = "game.message_line1"
-name = "Message first line"
-type = "text"
-[[value]]
-key = "game.message_line2"
-name = "Message second line"
-type = "text"
-[[value]]
-key = "game.message_ok_hovered"
-name = "Message right button hovered"
-type = "flag"
-[[value]]
-key = "game.message_cancel_hovered"
-name = "Message left button hovered"
-type = "flag"
 
 [[value]]
-key = "game.large_box_kind"
-name = "Large message box purpose"
-type = "number"
-description = "LargeBoxKind value from 1 (craft item) to 4 (wedding request)."
+key = "game.input_prompt2"
+name = "Prompt second line"
+type = "text"
+
+[[value]]
+key = "game.input_text"
+name = "Typed answer"
+type = "text"
 
 [[value]]
 key = "game.large_box_buttons"
@@ -1003,83 +265,150 @@ type = "number"
 description = "DialogButtons value."
 
 [[value]]
-key = "game.large_box_title"
-name = "Large message title"
-type = "text"
+key = "game.large_box_kind"
+name = "Large message box purpose"
+type = "number"
+description = "LargeBoxKind value from 1 (craft item) to 4 (wedding request)."
+
 [[value]]
 key = "game.large_box_line1"
 name = "Large message line 1"
 type = "text"
+
 [[value]]
 key = "game.large_box_line2"
 name = "Large message line 2"
 type = "text"
+
 [[value]]
 key = "game.large_box_line3"
 name = "Large message line 3"
 type = "text"
+
 [[value]]
 key = "game.large_box_line4"
 name = "Large message line 4"
 type = "text"
+
 [[value]]
 key = "game.large_box_line5"
 name = "Large message line 5"
 type = "text"
+
 [[value]]
 key = "game.large_box_line6"
 name = "Large message line 6"
 type = "text"
-[[value]]
-key = "game.large_box_ok_hovered"
-name = "Large box right button hovered"
-type = "flag"
-[[value]]
-key = "game.large_box_cancel_hovered"
-name = "Large box left button hovered"
-type = "flag"
 
-# Drag and hover helpers
 [[value]]
-key = "window.dragging"
-name = "Window is being dragged"
+key = "game.large_box_title"
+name = "Large message title"
+type = "text"
+
+[[value]]
+key = "game.large_box_visible"
+name = "Large message box open"
 type = "flag"
 
 [[value]]
-key = "paperdoll.head_size"
-name = "Head item size"
+key = "game.message_buttons"
+name = "Message box buttons"
 type = "number"
-description = "Raw item size 0 to 7 used to centre the head slot picture."
+description = "DialogButtons value: 0 default, 1 OK, 2 Cancel, 3 OK and Cancel."
 
 [[value]]
-key = "paperdoll.weapon_size"
-name = "Weapon item size"
+key = "game.message_kind"
+name = "Message box action"
 type = "number"
-description = "Raw item size 0 to 7 used to centre the weapon slot picture."
+description = "ConfirmAction value from 0 (none) to 27 (craft item)."
 
 [[value]]
-key = "paperdoll.armor_size"
-name = "Armor item size"
-type = "number"
-description = "Raw item size 0 to 7 used to centre the armor slot picture."
+key = "game.message_line1"
+name = "Message first line"
+type = "text"
 
 [[value]]
-key = "paperdoll.shield_size"
-name = "Shield item size"
-type = "number"
-description = "Raw item size 0 to 7 used to centre the shield slot picture."
+key = "game.message_line2"
+name = "Message second line"
+type = "text"
 
 [[value]]
-key = "barber.preview_direction"
-name = "Preview facing"
-type = "number"
-description = "Facing direction of the preview figure, 0 down, 1 left, 2 up, 3 right."
+key = "game.message_title"
+name = "Message title"
+type = "text"
 
 [[value]]
-key = "jukebox.hovered_row"
-name = "Hovered jukebox row"
+key = "game.message_visible"
+name = "Message box open"
+type = "flag"
+
+[[value]]
+key = "game.player_menu_name"
+name = "Player menu owner"
+type = "text"
+
+[[value]]
+key = "game.player_menu_visible"
+name = "Player menu shown"
+type = "flag"
+
+[[value]]
+key = "game.social_is_open"
+name = "Friends or ignore window open"
+type = "flag"
+description = "True while the social window is open; it hides the amount edit like a message box does."
+
+[[value]]
+key = "hotkeys.left_slots"
+name = "Left hotkey grid"
+type = "list"
+description = "Columns one to four of both rows (slots 0 to 3 and 8 to 11)."
+fields = [
+  { key = "item.kind", name = "Slot content kind", type = "number", description = "1 for an item, 2 for a spell." },
+  { key = "item.name", name = "Item or spell name", type = "text" },
+  { key = "item.icon", name = "Skill icon", type = "graphic" },
+  { key = "item.graphic", name = "Item picture", type = "graphic" },
+  { key = "item.hovered", name = "Slot is hovered", type = "flag" },
+  { key = "item.type", name = "Item type", type = "number" },
+  { key = "item.slot_frame", name = "Draws item slot frame", type = "flag" },
+  { key = "item.sub_graphic", name = "Sub-item picture", type = "graphic" },
+]
+
+[[value]]
+key = "hotkeys.right_slots"
+name = "Right hotkey grid"
+type = "list"
+description = "Columns five to eight of both rows (slots 4 to 7 and 12 to 15)."
+fields = [
+  { key = "item.kind", name = "Slot content kind", type = "number" },
+  { key = "item.name", name = "Item or spell name", type = "text" },
+  { key = "item.icon", name = "Skill icon", type = "graphic" },
+  { key = "item.graphic", name = "Item picture", type = "graphic" },
+  { key = "item.hovered", name = "Slot is hovered", type = "flag" },
+  { key = "item.type", name = "Item type", type = "number" },
+  { key = "item.slot_frame", name = "Draws item slot frame", type = "flag" },
+  { key = "item.sub_graphic", name = "Sub-item picture", type = "graphic" },
+]
+
+[[value]]
+key = "hotkeys.slot_count"
+name = "Filled slots"
 type = "number"
-description = "Song row or play row under the mouse, -1 for none."
+
+[[value]]
+key = "jukebox.gold_name"
+name = "Gold item name"
+type = "text"
+
+[[value]]
+key = "jukebox.is_playing"
+name = "Song is playing"
+type = "flag"
+
+[[value]]
+key = "jukebox.requester_name"
+name = "Requester name"
+type = "text"
 
 [[value]]
 key = "jukebox.requester_shown"
@@ -1088,37 +417,447 @@ type = "flag"
 description = "True when a song is playing and the requester's name is longer than three characters."
 
 [[value]]
-key = "game.form_row_text1"
-name = "First row text"
-type = "text"
+key = "jukebox.selected_song"
+name = "Selected song"
+type = "number"
+description = "Index from zero to nineteen of the selected song."
+
 [[value]]
-key = "game.form_row_text2"
-name = "Second row text"
-type = "text"
-[[value]]
-key = "game.form_row_text3"
-name = "Third row text"
-type = "text"
-[[value]]
-key = "game.form_row_text4"
-name = "Fourth row text"
-type = "text"
-[[value]]
-key = "game.form_row_text5"
-name = "Fifth row text"
+key = "jukebox.song_name"
+name = "Selected song name"
 type = "text"
 
 [[value]]
-key = "game.message_visible"
-name = "Message box open"
-type = "flag"
-[[value]]
-key = "game.large_box_visible"
-name = "Large message box open"
-type = "flag"
+key = "jukebox.status_text"
+name = "Playing status text"
+type = "text"
 
 [[value]]
-key = "game.social_is_open"
-name = "Friends or ignore window open"
+key = "learn.known_count"
+name = "Known skills and spells"
+type = "number"
+description = "Number of skills plus spells the character knows."
+
+[[value]]
+key = "learn.npc_name"
+name = "Skill master name"
+type = "text"
+description = "Name of the trainer npc drawn in the header."
+
+[[value]]
+key = "learn.page"
+name = "Skill master page"
+type = "choice"
+description = "Menu, skill list, skill details, reset text or the unknown page 15."
+
+[[value]]
+key = "learn.skill_count"
+name = "Skills on offer"
+type = "number"
+description = "Number of skills the master offers."
+
+[[value]]
+key = "learn.skill_list"
+name = "Skills shown"
+type = "list"
+description = "The offered skills, five shown at a time."
+fields = [
+  { key = "item.name", name = "Skill name", type = "text" },
+  { key = "item.icon", name = "Skill icon", type = "graphic" },
+  { key = "item.level", name = "Required level", type = "number" },
+  { key = "item.price", name = "Price", type = "number" },
+  { key = "item.hovered", name = "Row is hovered", type = "flag" },
+]
+
+[[value]]
+key = "learn.text_lines"
+name = "Details or reset lines"
+type = "list"
+description = "The twelve visible text lines of the details or reset page."
+fields = [
+  { key = "item.text", name = "Line text", type = "text" },
+  { key = "item.link", name = "Line is a link", type = "flag" },
+  { key = "item.hovered", name = "Line is hovered", type = "flag" },
+  { key = "item.right_text", name = "Right-hand text", type = "text" },
+  { key = "item.unknown_right", name = "Show right-hand text", type = "flag" },
+]
+
+[[value]]
+key = "learn.top_line"
+name = "Top visible line"
+type = "number"
+description = "First visible skill row or text line."
+
+[[value]]
+key = "locker.count"
+name = "Locker item count"
+type = "number"
+description = "Number of item stacks in the locker, shown in brackets."
+
+[[value]]
+key = "locker.items"
+name = "Locker items"
+type = "list"
+description = "The items in the locker, four to a row, five rows shown."
+fields = [
+  { key = "item.name", name = "Item name", type = "text" },
+  { key = "item.amount", name = "Amount", type = "number" },
+  { key = "item.shown_amount", name = "Amount shown (at most 999)", type = "number" },
+  { key = "item.icon", name = "Item picture", type = "graphic" },
+  { key = "item.hovered", name = "Slot is hovered", type = "flag" },
+  { key = "item.highlight", name = "Amount is highlighted", type = "flag" },
+]
+
+[[value]]
+key = "locker.title"
+name = "Locker title"
+type = "text"
+description = "Title of the open locker, usually Private Locker."
+
+[[value]]
+key = "musician.notes"
+name = "Note grid"
+type = "list"
+description = "Twelve columns by three rows of note cells; clicking plays note column plus one plus twelve times row."
+fields = [
+  { key = "item.note", name = "Note number", type = "number" },
+  { key = "item.hovered", name = "Cell is hovered", type = "flag" },
+]
+
+[[value]]
+key = "paperdoll.accessory_graphic"
+name = "Accessory item picture"
+type = "graphic"
+
+[[value]]
+key = "paperdoll.armlet1_graphic"
+name = "First armlet item picture"
+type = "graphic"
+
+[[value]]
+key = "paperdoll.armlet2_graphic"
+name = "Second armlet item picture"
+type = "graphic"
+
+[[value]]
+key = "paperdoll.armor_graphic"
+name = "Armor item picture"
+type = "graphic"
+
+[[value]]
+key = "paperdoll.armor_offset_x"
+name = "Armor Picture Offset X"
+type = "number"
+description = "GetPaperdollSlotOffset offset x for the armor item size: (55 - slot width) / 2."
+sample = 0
+
+[[value]]
+key = "paperdoll.armor_offset_y"
+name = "Armor Picture Offset Y"
+type = "number"
+description = "GetPaperdollSlotOffset offset y for the armor item size: (101 - slot height) / 2."
+sample = 0
+
+[[value]]
+key = "paperdoll.armor_size"
+name = "Armor item size"
+type = "number"
+description = "Raw item size 0 to 7 used to centre the armor slot picture."
+
+[[value]]
+key = "paperdoll.belt_graphic"
+name = "Belt item picture"
+type = "graphic"
+
+[[value]]
+key = "paperdoll.boots_graphic"
+name = "Boots item picture"
+type = "graphic"
+
+[[value]]
+key = "paperdoll.bracer1_graphic"
+name = "First bracer item picture"
+type = "graphic"
+
+[[value]]
+key = "paperdoll.bracer2_graphic"
+name = "Second bracer item picture"
+type = "graphic"
+
+[[value]]
+key = "paperdoll.class_name"
+name = "Class name"
+type = "text"
+
+[[value]]
+key = "paperdoll.frame_index"
+name = "Background frame"
+type = "number"
+description = "Paperdoll background frame number from the server (0 or 1 on the two-frame sheet)."
+
+[[value]]
+key = "paperdoll.gloves_graphic"
+name = "Gloves item picture"
+type = "graphic"
+
+[[value]]
+key = "paperdoll.guild_name"
+name = "Guild name"
+type = "text"
+
+[[value]]
+key = "paperdoll.guild_rank_name"
+name = "Guild rank"
+type = "text"
+
+[[value]]
+key = "paperdoll.head_graphic"
+name = "Head item picture"
+type = "graphic"
+
+[[value]]
+key = "paperdoll.head_offset_x"
+name = "Head Picture Offset X"
+type = "number"
+description = "GetPaperdollSlotOffset offset x for the head item size: (55 - slot width) / 2."
+sample = 0
+
+[[value]]
+key = "paperdoll.head_offset_y"
+name = "Head Picture Offset Y"
+type = "number"
+description = "GetPaperdollSlotOffset offset y for the head item size: (101 - slot height) / 2."
+sample = 0
+
+[[value]]
+key = "paperdoll.head_size"
+name = "Head item size"
+type = "number"
+description = "Raw item size 0 to 7 used to centre the head slot picture."
+
+[[value]]
+key = "paperdoll.home_name"
+name = "Home town"
+type = "text"
+
+[[value]]
+key = "paperdoll.icon_type"
+name = "Character icon kind"
+type = "number"
+description = "Icon kind that picks the small icon at the foot of the window."
+
+[[value]]
+key = "paperdoll.is_own_character"
+name = "Own paperdoll"
 type = "flag"
-description = "True while the social window is open; it hides the amount edit like a message box does."
+description = "True when the paperdoll belongs to the player."
+
+[[value]]
+key = "paperdoll.necklace_graphic"
+name = "Necklace item picture"
+type = "graphic"
+
+[[value]]
+key = "paperdoll.partner_name"
+name = "Partner name"
+type = "text"
+
+[[value]]
+key = "paperdoll.player_name"
+name = "Player name"
+type = "text"
+
+[[value]]
+key = "paperdoll.ring1_graphic"
+name = "First ring item picture"
+type = "graphic"
+
+[[value]]
+key = "paperdoll.ring2_graphic"
+name = "Second ring item picture"
+type = "graphic"
+
+[[value]]
+key = "paperdoll.shield_graphic"
+name = "Shield item picture"
+type = "graphic"
+
+[[value]]
+key = "paperdoll.shield_offset_x"
+name = "Shield Picture Offset X"
+type = "number"
+description = "GetPaperdollSlotOffset offset x for the shield item size: (55 - slot width) / 2."
+sample = 0
+
+[[value]]
+key = "paperdoll.shield_offset_y"
+name = "Shield Picture Offset Y"
+type = "number"
+description = "GetPaperdollSlotOffset offset y for the shield item size: (101 - slot height) / 2."
+sample = 0
+
+[[value]]
+key = "paperdoll.shield_size"
+name = "Shield item size"
+type = "number"
+description = "Raw item size 0 to 7 used to centre the shield slot picture."
+
+[[value]]
+key = "paperdoll.title"
+name = "Title"
+type = "text"
+
+[[value]]
+key = "paperdoll.weapon_graphic"
+name = "Weapon item picture"
+type = "graphic"
+
+[[value]]
+key = "paperdoll.weapon_offset_x"
+name = "Weapon Picture Offset X"
+type = "number"
+description = "GetPaperdollSlotOffset offset x for the weapon item size: (55 - slot width) / 2."
+sample = 0
+
+[[value]]
+key = "paperdoll.weapon_offset_y"
+name = "Weapon Picture Offset Y"
+type = "number"
+description = "GetPaperdollSlotOffset offset y for the weapon item size: (101 - slot height) / 2."
+sample = 0
+
+[[value]]
+key = "paperdoll.weapon_size"
+name = "Weapon item size"
+type = "number"
+description = "Raw item size 0 to 7 used to centre the weapon slot picture."
+
+[[value]]
+key = "shop.buy_count"
+name = "Items in store"
+type = "number"
+description = "Number of entries in the shop's buy list."
+
+[[value]]
+key = "shop.craft_count"
+name = "Craft recipes"
+type = "number"
+description = "Number of craft recipes the shop offers."
+
+[[value]]
+key = "shop.has_craft_items"
+name = "Shop has craft recipes"
+type = "flag"
+description = "True when the shop has at least one craft recipe, showing the craft menu row."
+
+[[value]]
+key = "shop.items"
+name = "Items shown"
+type = "list"
+description = "The rows of the open buy, sell or craft page, up to five shown at a time."
+fields = [
+  { key = "item.name", name = "Item name", type = "text" },
+  { key = "item.icon", name = "Item picture", type = "graphic" },
+  { key = "item.price", name = "Price or ingredient count", type = "number" },
+  { key = "item.max_amount", name = "Available amount", type = "number" },
+  { key = "item.gender", name = "Made for male", type = "flag" },
+  { key = "item.type", name = "Item type", type = "number" },
+  { key = "item.hovered", name = "Row is hovered", type = "flag" },
+]
+
+[[value]]
+key = "shop.npc_name"
+name = "Shop keeper name"
+type = "text"
+description = "Name of the shop npc, drawn in the header."
+
+[[value]]
+key = "shop.page"
+name = "Shop page"
+type = "choice"
+description = "Menu, buy list, sell list or craft list."
+
+[[value]]
+key = "shop.sell_count"
+name = "Items accepted"
+type = "number"
+description = "Number of sell-list entries the inventory currently holds."
+
+[[value]]
+key = "stat.metrics"
+name = "Performance rows"
+type = "list"
+description = "The eight performance rows: experience, next level, experience left, session gain, hourly rates, best and last gains."
+fields = [
+  { key = "item.label", name = "Row label", type = "text" },
+  { key = "item.value", name = "Row value", type = "number" },
+  { key = "item.second", name = "Has second column bullet", type = "flag" },
+]
+
+[[value]]
+key = "trade.own_count"
+name = "Own item count"
+type = "number"
+description = "Number of stacks in the own offer."
+
+[[value]]
+key = "trade.own_items"
+name = "Own offer"
+type = "list"
+description = "Items the player offers, five rows shown."
+fields = [
+  { key = "item.name", name = "Item name", type = "text" },
+  { key = "item.amount", name = "Amount", type = "number" },
+  { key = "item.gender", name = "Made for male", type = "flag" },
+  { key = "item.type", name = "Item type", type = "number" },
+  { key = "item.icon", name = "Item picture", type = "graphic" },
+  { key = "item.hovered", name = "Row is hovered", type = "flag" },
+]
+
+[[value]]
+key = "trade.own_name"
+name = "Own name"
+type = "text"
+description = "Capitalized name of the own player."
+
+[[value]]
+key = "trade.own_status"
+name = "Own trade status"
+type = "text"
+description = "Trading or Agree."
+
+[[value]]
+key = "trade.partner_count"
+name = "Partner item count"
+type = "number"
+description = "Number of stacks in the partner's offer."
+
+[[value]]
+key = "trade.partner_items"
+name = "Partner's offer"
+type = "list"
+description = "Items the other player offers, five rows shown."
+fields = [
+  { key = "item.name", name = "Item name", type = "text" },
+  { key = "item.amount", name = "Amount", type = "number" },
+  { key = "item.gender", name = "Made for male", type = "flag" },
+  { key = "item.type", name = "Item type", type = "number" },
+  { key = "item.icon", name = "Item picture", type = "graphic" },
+]
+
+[[value]]
+key = "trade.partner_name"
+name = "Partner name"
+type = "text"
+description = "Capitalized name of the other player."
+
+[[value]]
+key = "trade.partner_status"
+name = "Partner trade status"
+type = "text"
+description = "Trading or Agree."
+
+[[value]]
+key = "window.dragging"
+name = "Window is being dragged"
+type = "flag"

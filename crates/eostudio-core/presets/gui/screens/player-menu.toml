@@ -10,7 +10,7 @@ name = "Menu shadow"
 kind = "image"
 rect = [4, 4, 88, 129]
 sprite = "player-menu.shadow"
-opacity = 50
+alpha = 128
 
 [[element]]
 id = "background"
@@ -24,64 +24,64 @@ id = "highlight-0"
 name = "Hovered paperdoll option"
 kind = "image"
 rect = [13, 9, 60, 15]
+when = [{ hovered = "option-0" }]
 sprite = "game.popup-item-0"
-when = [{ value = "game.player_menu_hovered_option", is = 0 }]
 
 [[element]]
 id = "highlight-1"
 name = "Hovered book option"
 kind = "image"
 rect = [13, 24, 60, 15]
+when = [{ hovered = "option-1" }]
 sprite = "game.popup-item-1"
-when = [{ value = "game.player_menu_hovered_option", is = 1 }]
 
 [[element]]
 id = "highlight-2"
 name = "Hovered party join option"
 kind = "image"
 rect = [13, 39, 60, 15]
+when = [{ hovered = "option-2" }]
 sprite = "game.popup-item-2"
-when = [{ value = "game.player_menu_hovered_option", is = 2 }]
 
 [[element]]
 id = "highlight-3"
 name = "Hovered party invite option"
 kind = "image"
 rect = [13, 54, 60, 15]
+when = [{ hovered = "option-3" }]
 sprite = "game.popup-item-3"
-when = [{ value = "game.player_menu_hovered_option", is = 3 }]
 
 [[element]]
 id = "highlight-4"
 name = "Hovered trade option"
 kind = "image"
 rect = [13, 69, 60, 15]
+when = [{ hovered = "option-4" }]
 sprite = "game.popup-item-4"
-when = [{ value = "game.player_menu_hovered_option", is = 4 }]
 
 [[element]]
 id = "highlight-5"
 name = "Hovered private message option"
 kind = "image"
 rect = [13, 84, 60, 15]
+when = [{ hovered = "option-5" }]
 sprite = "game.popup-item-5"
-when = [{ value = "game.player_menu_hovered_option", is = 5 }]
 
 [[element]]
 id = "highlight-6"
 name = "Hovered friend option"
 kind = "image"
 rect = [13, 99, 60, 15]
+when = [{ hovered = "option-6" }]
 sprite = "game.popup-item-6"
-when = [{ value = "game.player_menu_hovered_option", is = 6 }]
 
 [[element]]
 id = "highlight-7"
 name = "Hovered ignore option"
 kind = "image"
 rect = [13, 114, 60, 15]
+when = [{ hovered = "option-7" }]
 sprite = "game.popup-item-7"
-when = [{ value = "game.player_menu_hovered_option", is = 7 }]
 
 [[element]]
 id = "option-0"

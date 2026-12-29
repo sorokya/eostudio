@@ -5,68 +5,18 @@ rect = [0, 0, 640, 480]
 layer = 100
 
 [[element]]
-id = "background-130"
-name = "Menu Backdrop 1"
-kind = "image"
+id = "background"
+name = "Menu Backdrop"
+kind = "picture"
 rect = [0, 0, 640, 480]
-sprite = "menu.background-130"
-when = [{ value = "menu.background-id", is = 130 }]
-
-[[element]]
-id = "background-131"
-name = "Menu Backdrop 2"
-kind = "image"
-rect = [0, 0, 640, 480]
-sprite = "menu.background-131"
-when = [{ value = "menu.background-id", is = 131 }]
-
-[[element]]
-id = "background-132"
-name = "Menu Backdrop 3"
-kind = "image"
-rect = [0, 0, 640, 480]
-sprite = "menu.background-132"
-when = [{ value = "menu.background-id", is = 132 }]
-
-[[element]]
-id = "background-133"
-name = "Menu Backdrop 4"
-kind = "image"
-rect = [0, 0, 640, 480]
-sprite = "menu.background-133"
-when = [{ value = "menu.background-id", is = 133 }]
-
-[[element]]
-id = "background-134"
-name = "Menu Backdrop 5"
-kind = "image"
-rect = [0, 0, 640, 480]
-sprite = "menu.background-134"
-when = [{ value = "menu.background-id", is = 134 }]
-
-[[element]]
-id = "background-135"
-name = "Menu Backdrop 6"
-kind = "image"
-rect = [0, 0, 640, 480]
-sprite = "menu.background-135"
-when = [{ value = "menu.background-id", is = 135 }]
-
-[[element]]
-id = "background-136"
-name = "Menu Backdrop 7"
-kind = "image"
-rect = [0, 0, 640, 480]
-sprite = "menu.background-136"
-when = [{ value = "menu.background-id", is = 136 }]
+value = "menu.background"
 
 [[element]]
 id = "artwork"
 name = "Main Artwork"
-kind = "special"
+kind = "picture"
 rect = [229, 70, 400, 400]
-special = "graphic-at"
-settings = { file = 1, value = "menu.artwork-id", graphics = [141, 142, 143, 144], x = 229, y = 70, transparent = "black" }
+value = "menu.artwork"
 
 [[element]]
 id = "create-account"
@@ -74,9 +24,9 @@ name = "Create Account"
 kind = "button"
 rect = [25, 280, 179, 39]
 hit = [30, 280, 181, 41]
-sprite = "menu.main-menu-button-0"
 action = "menu.create-account"
-sound = "click"
+sound = "button-click"
+sprite = "menu.main-menu-button-0"
 
 [[element]]
 id = "play"
@@ -84,9 +34,9 @@ name = "Play"
 kind = "button"
 rect = [25, 320, 179, 39]
 hit = [30, 320, 181, 41]
-sprite = "menu.main-menu-button-1"
 action = "menu.play"
-sound = "click"
+sound = "button-click"
+sprite = "menu.main-menu-button-1"
 
 [[element]]
 id = "credits"
@@ -94,9 +44,9 @@ name = "Credits"
 kind = "button"
 rect = [25, 360, 179, 39]
 hit = [30, 360, 181, 41]
-sprite = "menu.main-menu-button-2"
 action = "menu.credits"
-sound = "click"
+sound = "button-click"
+sprite = "menu.main-menu-button-2"
 
 [[element]]
 id = "exit"
@@ -104,13 +54,13 @@ name = "Exit"
 kind = "button"
 rect = [25, 400, 179, 39]
 hit = [30, 400, 181, 41]
-sprite = "menu.main-menu-button-3"
 action = "menu.exit"
+sprite = "menu.main-menu-button-3"
 
 [[element]]
 id = "version"
 name = "Version and Host"
 kind = "label"
 rect = [28, 456, 580, 14]
-text = "{menu.version-line}"
+text = "{menu.version_line}"
 style = "menu-version"

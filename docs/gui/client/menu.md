@@ -202,7 +202,7 @@ Each screen file has the element ids named below. Screen layers in the data: int
 - Triggered by `OP_PLAY AC_RESULT` WelcomeReply_FileCheck (1): sets `is_loading_world=true`, `loading_frame=0`, random `loading_tip` from 9 strings (indices 0..6 map `GetText(tip_index+369)`, 7 = GameText_ItsRecommendedToChange, 8 = GameText_MakeSureNooneIs`, `Packetproces.cpp:237-246`), creates/loads game graphics; `StartReplyTimeout`. Loading flags `map_needed`, `item_file_needed`, `npc_file_needed`, `skill_file_needed`, `class_file_needed`, `reserved_file_needed` are set from checksum mismatches in the file check packet (`Packetproces.cpp:149-224`) and cleared as each download part completes (`Packetproces.cpp:77-133`); `entering_game` set true when the world reply arrives at reply_timeout 12 (`Animationprotector.cpp:675-684`), `loading_frame` increments each `UpdateIntroAndDelays` and wraps at 8 (`Animationprotector.cpp:669-674`), spinner shows frame `loading_frame/2` (0..3) for 2 increments each. On reply_timeout>=150 (if still loading) game graphics freed, ServerBusy message shown, loading stopped (`Animationprotector.cpp:685-694`). WelcomeReply_EnterGame (2) stops loading, clears edits/players/effects/map items, enters game, frees menu graphics (`Packetproces.cpp:253-292`).
 - Drawing (`TMainForm.cpp:3579-3673`): spinner get animation sheet graphic 133 source rect x=220*(loading_frame/2), y0, 220x127, drawn at (397,333). Status text at (410,341) style dialog-caption (MS Sans Serif 10, #f0f0c8), first true in priority order when entering: Map needed → GameText_UpdatingMap; Item → UpdatingItems; NPC → UpdatingNpcs; Skill → UpdatingSkills; Class → UpdatingClasses; Guild(reserved) → UpdatingGuilds; else if entering → LoadingGame; if not entering → Wait (even if flags true). Tip at (416,394) style dialog-soft (MS Sans Serif 8, #b4b4b4), wrapped at spaces to width 180, line height 16, as many lines as needed (no max); bug if a >180px tip has no space: loop draws/deletes zero and can hang (see §5).
 - Interactions: `Sys_mouse.cpp:3545-3547` includes `is_loading_world` in the overlay branch that calls `menu->OnMouseDown` (so dragging message/text/form if open? normally none) and processes text window/message/form clicks if also open; while loading the menus' background buttons are not reachable because overlay branch takes precedence. No wheel/keys specific to loading; compression loading has no cancel button. `GetSubState` remains whatever screen was current (usually CharacterSelect after character login); loading overlay draws on top after base screen/controls. No sounds; tips/status text are transparent text over background (no message box).
-- Page/value fields: `menu.loading.entering-game`, six needed flags, `menu.loading.tip`; label conditions encode exact priority.
+- Page/value fields: `menu.loading.entering_game`, six needed flags, `menu.loading.tip`; label conditions encode exact priority.
 
 ### 2.15 Character Select (`character-select`, layer 100)
 
@@ -237,7 +237,7 @@ Each screen file has the element ids named below. Screen layers in the data: int
   - `TypeLineBreak`: focused/editable and length<max_length; if multi_line appends char13 and resets scroll_offset=0; change_notify marks changed.
   - `ClearFocusedText`: clears focused editable text (or resets numeric to `min_value`), returns whether changed; multi-line scroll reset; called by Escape on menu and by game commands.
   - `Backspace`: removes last char of focused editable text, sets dirty, resets multi-line scroll; repeat in keyboard handler after initial 64 fast ticks then every 16 (`Sys_keyboard.cpp:2475-2487`).
-  - Focus: click hit test in `TMainForm::FormMouseDown` uses inclusive `X >= x && X <= x+width` and `Y >= y && Y <= y+height` (width+1 x height+1 pixels), only when `caret_enabled`, focuses the edit and plays `SfxSound_Select` (`TMainForm.cpp:1142-1156`). Tab in `HandleEditKeys` (`Sys_keyboard.cpp:919-947`) cycles focus with `FocusNext` and select sound; if only one edit and not Alt, Tab toggles minimap (global behaviour, happens on menu screens with one edit too); wait 60 fast ticks. Enter in HandleEditKeys (`948-960` and `HandleTypedKeys:2468-2473`) adds line break/submits chat, not menu form; Escape in HandleMenuKeys (`255-265`) clears focused text. Ctrl+V pastes clipboard up to 64 chars if `IsChatAllowed()` and records chat message (`Sys_keyboard.cpp:227-253`). Numpad digits/point type only on menu (`2387-2467`).
+  - Focus: click hit test in `TMainForm::FormMouseDown` uses inclusive `X >= x && X <= x+width` and `Y >= y && Y <= y+height` (width+1 x height+1 pixels), only when `caret_enabled`, focuses the edit and plays `SfxSound_Select` (`TMainForm.cpp:1142-1156`). Tab in `HandleEditKeys` (`Sys_keyboard.cpp:919-947`) cycles focus with `FocusNext` and select sound; if only one edit and not Alt, Tab toggles minimap (global behaviour, happens on menu screens with one edit too); status 60 fast ticks. Enter in HandleEditKeys (`948-960` and `HandleTypedKeys:2468-2473`) adds line break/submits chat, not menu form; Escape in HandleMenuKeys (`255-265`) clears focused text. Ctrl+V pastes clipboard up to 64 chars if `IsChatAllowed()` and records chat message (`Sys_keyboard.cpp:227-253`). Numpad digits/point type only on menu (`2387-2467`).
   - Validation helpers: `HasFewDistinctChars` returns true when <3 different chars (including empty) (`Sys_edits.cpp:1105-1137`); `GetPasswordProblem` length<6 →4, few distinct →5, no A-Z → −1, no char >= 'a' (unbounded bug) → −2, no digit or listed symbol → −3, returns0 (or −100 if id missing) (`393-495`); `IsValidEmail` requires length>=5, an '@' at index>=2 and a '.' after any '@' (`1139-1156`).
   - Chat lock helper hides/edits chat box for 150 slow ticks (`1158-1172`) — game only.
 
@@ -333,11 +333,11 @@ Grep for `BltFast|AlphaBlt|Blt[[:space:]]*\(|DrawString` in the menu scope found
 | Gfx_menu.cpp:706 | `MainForm->fonts->DrawString(356, 384, IntToStr(handle.display_number));` | character-select.number-3 |
 | Gfx_menu.cpp:732 | `MainForm->fonts->DrawString(text_x, text_y, entry);` | menu-text-window.line-text (inside lines) |
 | Gfx_menu.cpp:793 | `MainForm->fonts->DrawString((short)MainForm->animation->menu->message_x + 60,` | menu-message-box.title |
-| Gfx_menu.cpp:796 | `MainForm->fonts->DrawString((short)MainForm->animation->menu->message_x + text_x` | menu-message-box.line-1 / line-1-image |
-| Gfx_menu.cpp:798 | `MainForm->fonts->DrawString((short)MainForm->animation->menu->message_x + text_x` | menu-message-box.line-2 / line-2-image |
+| Gfx_menu.cpp:796 | `MainForm->fonts->DrawString((short)MainForm->animation->menu->message_x + text_x` | menu-message-box.line-1 / line-1 |
+| Gfx_menu.cpp:798 | `MainForm->fonts->DrawString((short)MainForm->animation->menu->message_x + text_x` | menu-message-box.line-2 / line-2 |
 | Gfx_menu.cpp:808 | `MainForm->fonts->DrawString(370, 152, "Password reset instructions:");` | password-reset.instructions-title |
-| Gfx_menu.cpp:810 | `MainForm->fonts->DrawString(378, 178, "1. Enter your accountname.");` | password-reset.step-1-enter |
-| Gfx_menu.cpp:812 | `MainForm->fonts->DrawString(378, 178, "1. Account: " + MainForm->animation->acco` | password-reset.step-1-account |
+| Gfx_menu.cpp:810 | `MainForm->fonts->DrawString(378, 178, "1. Enter your accountname.");` | password-reset.step-1 |
+| Gfx_menu.cpp:812 | `MainForm->fonts->DrawString(378, 178, "1. Account: " + MainForm->animation->acco` | password-reset.step-1 |
 | Gfx_menu.cpp:813 | `MainForm->fonts->DrawString(378, 192, "2. Receive an email with 7-digit code.");` | password-reset.step-2 |
 | Gfx_menu.cpp:814 | `MainForm->fonts->DrawString(378, 206, "3. Enter the code in the next step.");` | password-reset.step-3 |
 | Gfx_menu.cpp:815 | `MainForm->fonts->DrawString(378, 220, "4. Setup and confirm a new password.");` | password-reset.step-4 |
@@ -348,11 +348,11 @@ Grep for `BltFast|AlphaBlt|Blt[[:space:]]*\(|DrawString` in the menu scope found
 | Gfx_menu.cpp:860 | `MainForm->fonts->DrawString(370, 186, "email:");` | signup-code.email-label |
 | Gfx_menu.cpp:861 | `MainForm->fonts->DrawString(378, 232, "1. Receive an email with 7-digit code.");` | signup-code.step-1 |
 | Gfx_menu.cpp:862 | `MainForm->fonts->DrawString(378, 246, "2. Enter the code in the next step.");` | signup-code.step-2 |
-| Gfx_menu.cpp:869 | `MainForm->OffscreenSurface->BltFast(MainForm->animation->menu->text_window_x + 3` | menu-text-window.scroll-up (hover) |
-| Gfx_menu.cpp:873 | `MainForm->OffscreenSurface->BltFast(MainForm->animation->menu->text_window_x + 3` | menu-text-window.scroll-up |
-| Gfx_menu.cpp:877 | `MainForm->OffscreenSurface->BltFast(MainForm->animation->menu->text_window_x + 3` | menu-text-window.scroll-down (hover) |
-| Gfx_menu.cpp:881 | `MainForm->OffscreenSurface->BltFast(MainForm->animation->menu->text_window_x + 3` | menu-text-window.scroll-down |
-| Gfx_menu.cpp:884 | `MainForm->OffscreenSurface->BltFast(MainForm->animation->menu->text_window_x + 3` | menu-text-window.scroll-thumb |
+| Gfx_menu.cpp:869 | `MainForm->OffscreenSurface->BltFast(MainForm->animation->menu->text_window_x + 3` | menu-text-window.scrollbar (hover) |
+| Gfx_menu.cpp:873 | `MainForm->OffscreenSurface->BltFast(MainForm->animation->menu->text_window_x + 3` | menu-text-window.scrollbar |
+| Gfx_menu.cpp:877 | `MainForm->OffscreenSurface->BltFast(MainForm->animation->menu->text_window_x + 3` | menu-text-window.scrollbar (hover) |
+| Gfx_menu.cpp:881 | `MainForm->OffscreenSurface->BltFast(MainForm->animation->menu->text_window_x + 3` | menu-text-window.scrollbar |
+| Gfx_menu.cpp:884 | `MainForm->OffscreenSurface->BltFast(MainForm->animation->menu->text_window_x + 3` | menu-text-window.scrollbar |
 | Gfx_menu.cpp:888 | `MainForm->OffscreenSurface->BltFast(MainForm->animation->menu->text_window_x + 1` | menu-text-window.ok (hover) |
 | Gfx_menu.cpp:892 | `MainForm->OffscreenSurface->BltFast(MainForm->animation->menu->text_window_x + 1` | menu-text-window.ok |
 | Gfx_menu.cpp:918 | `MainForm->OffscreenSurface->BltFast(MainForm->animation->menu->message_x + 14,` | menu-message-box.progress-track |
@@ -367,7 +367,7 @@ Grep for `BltFast|AlphaBlt|Blt[[:space:]]*\(|DrawString` in the menu scope found
 | Gfx_menu.cpp:960 | `MainForm->fonts->DrawString((short)MainForm->animation->menu->form_x + 40,` | change-password.label-new-password |
 | Gfx_menu.cpp:962 | `MainForm->fonts->DrawString((short)MainForm->animation->menu->form_x + 40,` | change-password.label-retype-password |
 | Gfx_menu.cpp:1002 | `MainForm->OffscreenSurface->BltFast(MainForm->animation->menu->form_x + 429,` | create-character.preview-toggle |
-| Gfx_menu.cpp:1016 | `MainForm->OffscreenSurface->BltFast(MainForm->animation->menu->form_x + 30,` | create-character.gender-0 / gender-1 |
+| Gfx_menu.cpp:1016 | `MainForm->OffscreenSurface->BltFast(MainForm->animation->menu->form_x + 30,` | create-character.gender / gender |
 | Gfx_menu.cpp:1025 | `MainForm->OffscreenSurface->BltFast(MainForm->animation->menu->form_x + x,` | create-character.skin-head-0..11 |
 | Gfx_menu.cpp:1029 | `MainForm->OffscreenSurface->BltFast(MainForm->animation->menu->form_x + x + 16,` | create-character.skin-lock-0..11 |
 | Gfx_menu.cpp:1034 | `MainForm->OffscreenSurface->BltFast(MainForm->animation->menu->form_x + 410,` | create-character.skin-selected-lock |
@@ -451,17 +451,17 @@ Grep for `BltFast|AlphaBlt|Blt[[:space:]]*\(|DrawString` in the menu scope found
 | Gfx_menu.cpp:1431 | `MainForm->OffscreenSurface->BltFast(485, 369, small_buttons, &GetSmallButtonRect` | character-select.delete-3 |
 | Gfx_menu.cpp:1446 | `MainForm->OffscreenSurface->BltFast(handle.x + 40, handle.y + 62, slot_icons, &s` | character-select.badge-1/2/3-single |
 | Gfx_menu.cpp:1456 | `MainForm->OffscreenSurface->BltFast(handle.x + 40, handle.y + 62, slot_icons, &b` | character-select.badge-1/2/3-multi |
-| TMainForm.cpp:3492 | `OffscreenSurface->BltFast(0, 0, gfx->menu->background, &gfx->menu->background_re` | background-130..136 / screen background (all menu screens) |
+| TMainForm.cpp:3492 | `OffscreenSurface->BltFast(0, 0, gfx->menu->background, &gfx->menu->background_re` | background / screen background (all menu screens) |
 | TMainForm.cpp:3575 | `fonts->DrawString(28, 456, version_text);` | main-menu.version |
 | TMainForm.cpp:3585 | `OffscreenSurface->BltFast(397, 333, gfx->menu->animation_sheet, &loading_rect, D` | menu-loading.spinner |
-| TMainForm.cpp:3596 | `fonts->DrawString(410, 341, MainForm->strings->GetText(GameText_UpdatingMap));` | menu-loading.updating-map |
-| TMainForm.cpp:3601 | `fonts->DrawString(410, 341, MainForm->strings->GetText(GameText_UpdatingItems));` | menu-loading.updating-items |
-| TMainForm.cpp:3606 | `fonts->DrawString(410, 341, MainForm->strings->GetText(GameText_UpdatingNpcs));` | menu-loading.updating-npcs |
-| TMainForm.cpp:3611 | `fonts->DrawString(410, 341, MainForm->strings->GetText(GameText_UpdatingSkills))` | menu-loading.updating-skills |
-| TMainForm.cpp:3616 | `fonts->DrawString(410, 341, MainForm->strings->GetText(GameText_UpdatingClasses)` | menu-loading.updating-classes |
-| TMainForm.cpp:3621 | `fonts->DrawString(410, 341, MainForm->strings->GetText(GameText_UpdatingGuilds))` | menu-loading.updating-guilds |
-| TMainForm.cpp:3627 | `fonts->DrawString(410, 341, MainForm->strings->GetText(GameText_LoadingGame));` | menu-loading.loading-game |
-| TMainForm.cpp:3629 | `fonts->DrawString(410, 341, MainForm->strings->GetText(GameText_Wait));` | menu-loading.wait |
+| TMainForm.cpp:3596 | `fonts->DrawString(410, 341, MainForm->strings->GetText(GameText_UpdatingMap));` | menu-loading.status |
+| TMainForm.cpp:3601 | `fonts->DrawString(410, 341, MainForm->strings->GetText(GameText_UpdatingItems));` | menu-loading.status |
+| TMainForm.cpp:3606 | `fonts->DrawString(410, 341, MainForm->strings->GetText(GameText_UpdatingNpcs));` | menu-loading.status |
+| TMainForm.cpp:3611 | `fonts->DrawString(410, 341, MainForm->strings->GetText(GameText_UpdatingSkills))` | menu-loading.status |
+| TMainForm.cpp:3616 | `fonts->DrawString(410, 341, MainForm->strings->GetText(GameText_UpdatingClasses)` | menu-loading.status |
+| TMainForm.cpp:3621 | `fonts->DrawString(410, 341, MainForm->strings->GetText(GameText_UpdatingGuilds))` | menu-loading.status |
+| TMainForm.cpp:3627 | `fonts->DrawString(410, 341, MainForm->strings->GetText(GameText_LoadingGame));` | menu-loading.status |
+| TMainForm.cpp:3629 | `fonts->DrawString(410, 341, MainForm->strings->GetText(GameText_Wait));` | menu-loading.status |
 | TMainForm.cpp:3650 | `fonts->DrawString(416, tip_y, tip.SubString(1, line_end - 1));` | menu-loading.tip |
 | TMainForm.cpp:3660 | `fonts->DrawString(416, tip_y, tip);` | menu-loading.tip |
 | TMainForm.cpp:3676 | `OffscreenSurface->BltFast(animation->menu->form_x, animation->menu->form_y,` | create-character.background / change-password.background |
@@ -497,10 +497,10 @@ Grep `^(void|bool|int|TRect) (MenuGraphics|IntroGraphics|EditCanvas)::(Draw|Rend
 | Gfx_menu.cpp:660 DrawLoginText | password-grid.account-name, password-grid.password-shown |
 | Gfx_menu.cpp:679 DrawCharacterSlotText | character-select.name-1..3, number-1..3 |
 | Gfx_menu.cpp:714 DrawListBoxText | menu-text-window.lines, .line-text |
-| Gfx_menu.cpp:740 DrawMessageBoxText | menu-message-box.title, .line-1/2, .line-1-image/2-image |
-| Gfx_menu.cpp:803 DrawPasswordResetText | password-reset.instructions-title, step-1-enter/account, step-2..4 |
+| Gfx_menu.cpp:740 DrawMessageBoxText | menu-message-box.title, .line-1/2, .line-1/2-image |
+| Gfx_menu.cpp:803 DrawPasswordResetText | password-reset.instructions-title, step-1/account, step-2..4 |
 | Gfx_menu.cpp:835 DrawSignupCodeText | signup-code.notice/account/email-label/email/step-1/2 |
-| Gfx_menu.cpp:866 DrawListBoxControls | menu-text-window.scroll-up/down/thumb/ok |
+| Gfx_menu.cpp:866 DrawListBoxControls | menu-text-window.scrollbar/down/thumb/ok |
 | Gfx_menu.cpp:898 DrawMessageBoxControls | menu-message-box.progress-track/fill/picture/close-*/confirm |
 | Gfx_menu.cpp:947 DrawChangePasswordText | change-password.label-* |
 | Gfx_menu.cpp:974 DrawCreateCharacterControls | create-character preview-toggle/gender/skin-*/hair-*/markers/ok/cancel |
@@ -603,13 +603,13 @@ The menu ranges `Sys_mouse.cpp:400-748`, `Sys_mouse.cpp:3540-4609`, `Ctrl_menu.c
 | Sys_mouse.cpp:732-735 | hover | play in main-menu, credits, login, account-name-grid, password-grid | x30..210, y322..358 |
 | Sys_mouse.cpp:736-739 | hover | credits in main-menu, credits, login, account-name-grid, password-grid | x30..210, y362..398 |
 | Sys_mouse.cpp:740-743 | hover | exit in main-menu, credits, login, account-name-grid, password-grid | x30..210, y402..438 |
-| Ctrl_menu.cpp:541-548 | hover | menu-text-window.scroll-up | x+320..335, y+66..81; sets text_scroll_up_hover |
-| Ctrl_menu.cpp:549-556 | hover | menu-text-window.scroll-down | x+320..335, y+170..185; sets text_scroll_down_hover |
+| Ctrl_menu.cpp:541-548 | hover | menu-text-window.scrollbar | x+320..335, y+66..81; sets text_scroll_up_hover |
+| Ctrl_menu.cpp:549-556 | hover | menu-text-window.scrollbar | x+320..335, y+170..185; sets text_scroll_down_hover |
 | TMainForm.cpp:1142-1156 | click | every edit element (edit hit test) | X in x..x+width inclusive, Y in y..y+height inclusive; focuses clicked edit and plays select sound; only when caret_enabled |
-| Ctrl_menu.cpp:437-445 | drag | menu-text-window.scroll-thumb | thumb x+320..335, y+position+81..+96 starts drag; sets thumb grab offset |
+| Ctrl_menu.cpp:437-445 | drag | menu-text-window.scrollbar | thumb x+320..335, y+position+81..+96 starts drag; sets thumb grab offset |
 | Ctrl_menu.cpp:448-454 | drag | create-character / change-password window (draggable) | form_x..+465, form_y..+257 inclusive; starts form drag |
-| Ctrl_menu.cpp:458-464 | click | menu-text-window.scroll-up | x+320..335, y+66..81 starts held scroll and ScrollUp |
-| Ctrl_menu.cpp:465-471 | click | menu-text-window.scroll-down | x+320..335, y+170..185 starts held scroll and ScrollDown |
+| Ctrl_menu.cpp:458-464 | click | menu-text-window.scrollbar | x+320..335, y+66..81 starts held scroll and ScrollUp |
+| Ctrl_menu.cpp:465-471 | click | menu-text-window.scrollbar | x+320..335, y+170..185 starts held scroll and ScrollDown |
 | Ctrl_menu.cpp:472-479 | drag | menu-text-window window (draggable) | whole window x..+360,y..+240 unless dragging thumb |
 | Ctrl_menu.cpp:480-487 | drag | menu-message-box window (draggable) | whole window x..+290,y..+157 inclusive; overrides form/text drag |
 | Sys_mouse.cpp:3549-3557 | click | menu-text-window.ok | x+137..225, y+196..224 closes text window, plays dialog click |
@@ -708,12 +708,12 @@ The menu ranges `Sys_mouse.cpp:400-748`, `Sys_mouse.cpp:3540-4609`, `Ctrl_menu.c
 1. **Screens have no visibility/condition**: overlay screens (message box, text window, loading overlay, form windows) are represented as always-existing screen files; format has no `when`/`visible` field on a screen and no "overlay open" value relation. Proposal: allow `when` on screens or `opens` flags/conditions; document that these screens are shown only when their client controller open flag is true (message/text/form/loading values).
 2. **Dynamic getter geometry**: `GetBackRect(width,height)` returns a variable crop of a solid-filled `chat_panel_surface` (no bitmap resource); we stored synthetic `iface.back` with `file=0, graphic=0` and `color` in document (fill #0c0c0c). `GetPercentBarRect(percent,row)`, `GetHealthBarFillRect(color,length)`, `GetStatusBarFillRect(bar,segments)`, `GetSpellProgressRect(progress)` return variable-width strips; we enumerated the bounded client ranges as separate sprites, but a format-native `bar` would be better. Proposal: add `sprite` with `fill`/`crop_from` or allow `bar` to name a source strip plus `value`/`max`; define how dynamic argument sprite keys are represented (or add `sprite = "pattern"` with parameter expressions).
 3. **Runtime-valued sprite/position/index**: keypad cursor position `x=22*col+294`, `GetKeyRect(column,row)` depends on values; hair preview is composed from dynamic gfx009/gfx010 resources with cache key; hair-style marker x depends on `hair_style %8`; scroll thumb y depends on `scrollbar-position`; step arrows move with tick/20; artwork/background choice is random. Format has no expressions, no `x = base + step * value`, no dynamic sprite lookup by value, and `[sprite.frames]` only expresses fixed source step/animation. We used `special` elements with documented `settings`, but an export player cannot render them from plain `image` rules. Proposal: add optional `place`/`offset_by` value binding on elements and `sprite`/`graphic` value selection (e.g. `when` on derived values or `sprite = "{value}"`), and represent composed graphics as a documented `special` recipe.
-4. **Conditions can only compare a value to a literal**, not two values or compounds (`8*hair_page < hair_style <= 8*hair_page+8 && hair_style <= hair_style_count`, `skin_count <= skin`, `8*page+8 < count`). We introduced derived flag values (`menu.preview.skin-locked`, `menu.preview.hair-style-visible`, `menu.preview.next-hair-page`) computed in the client, described in values.menu.toml; proposal allow arithmetic/comparison conditions or bound expressions. Also `is/not` has no empty-string test, so `DrawLoginText`'s "only if password != ''" is described in prose rather than condition.
+4. **Conditions can only compare a value to a literal**, not two values or compounds (`8*hair_page < hair_style <= 8*hair_page+8 && hair_style <= hair_style_count`, `skin_count <= skin`, `8*page+8 < count`). We introduced derived flag values (`menu.preview.skin_locked`, `menu.preview.hair_style_visible`, `menu.preview.next_hair_page`) computed in the client, described in values.menu.toml; proposal allow arithmetic/comparison conditions or bound expressions. Also `is/not` has no empty-string test, so `DrawLoginText`'s "only if password != ''" is described in prose rather than condition.
 5. **One `hit` per element cannot model separate hover, click and drawing boxes**: many controls have three different rectangles (e.g. login recover 199x14 drawn, 83x16 hit, hover same hit; login confirm 90x28 drawn but hover 91x30 and click 91x33; delete key 15x15 drawn but 5x15 click; create-character OK 90x28 drawn vs 89x27 hit; character-select buttons 90 wide drawn vs 101 wide hit; slanted corner close). Proposal: separate `hover`, `click`/`hit` (already) and `rect`, plus a shape/polygon or `slant` field for corner close; document format currently only allows rect/hit and we put click bounds in `hit` and hover differences in text/coverage.
 6. **Edit fields missing** for the client's edit rules: `allow_spaces` / `no_leading_space` / `no_double_spaces`, numeric `min`/`max` (format has min/max fields but not documented in format.md), `char_filter` exact enum semantics, `case` mode semantics (names like Upper/Lower/CapitalFirst/Code/Name differ from free text), `strength` meter thresholds/colours and `len/max` counter, `redraw_ticks`, `editable`, `background_visible` (empty), `multiline` scroll offset/lines count, `max_length` default 64, caret blink/hit rules. We stored `filter` as descriptive strings (`alphanumeric`, `password`, `letters`, `email`) and `case` as `code`/`name`, `border`/`background`, `password`, `strength`, but the space flags and numeric restrictions are only in this document. Proposal: extend edit schema with `spaces`, `leading_space`, `double_space`, `numeric_min`, `numeric_max`, enumerated filters/case values and strength rule reference.
 7. **Screens/pages cannot express per-page button sprite/action ids cleanly in one element**: we used five separate `close-*` elements with `when` page (same rect) and four separate `password-reset` confirm conditions; format allows duplicate rects but editor/export will show multiple overlapping elements. Proposal: `pages` on elements or conditional fields (`sprite_by_page`, `action_by_page`) or a `page` variant element. Similarly screen pages are a flat list; page names are ours (`enter-account` etc) mapping to enum numbers (documented).
 8. **Sprite rectangle convention / right-bottom exclusive** is not stated in format.md; source code `right/bottom` are exclusive (width = right-left, height = bottom-top). Format examples use width/height; we converted all; add note to format.md. Also `transparent` only `black`/`none`, while surfaces may be color-keyed or alpha-blended (`AlphaBlt` level) — `opacity` is only on image elements, not sprites, and `bar` has no background sprite.
-9. **`special` settings are untyped/unchecked**; `credits-scroll`, `graphic-at`, `hair-styles`, `hair-style-marker`, `value-marker`, `keypad-cursor`, `menu-step-cursor`, `scroll-thumb`, `fill-color` have settings objects documented only here. Proposal: define a named settings schema per special rule in format.md or add first-class kinds for fill/scroll/animation/composed graphic.
+9. **`special` settings are untyped/unchecked**; `credits-scroll`, `graphic-at`, `hair-styles`, `hair-style-marker`, `value-marker`, `keypad-cursor`, `menu-step-cursor`, `scrollbar`, `fill-color` have settings objects documented only here. Proposal: define a named settings schema per special rule in format.md or add first-class kinds for fill/scroll/animation/composed graphic.
 10. **Sound names / drag targets / hints**: `sound` is free text; no enumeration or mapping to `SfxSound_*`. We used readable names (`click`, `dialog-click`, `arrow`, `select`, `item-pickup`, `send`, `notice`, `delete`, `disconnect`) and mapped them to client constants in §2; `drag` values and slider track travel are free text. Proposal: define shared sound keys and drag/drop target conventions.
 11. **Hidden hot areas and dead controls**: login/grid/password recover hot area without visible checkbox in two layouts, password reset old at-sign hot area with no visible control, and dead hover flags have no natural element semantics; we added `area` elements without sprites and documented dead flags as gaps. `account-name-grid.continue` click is unconditional (whole-screen click) which `hit` cannot express without pretending a whole-screen button; we kept its visual/hover bounds (`382,391,91,30`) and documented the actual handler. Proposal: allow `hit = "screen"` or an `area` element with `when` state (and separate `click`/`hover`).
 12. **Sprite aliases**: `iface.status-icon-<n>` bare aliases next to `-false`/`-0` and `menu.arrow-*`/menu-specific arrow aliases are duplicate cut-outs for tool compatibility; format has no alias keyword. Proposal: allow multiple keys or canonicalization rule; currently harmless duplicate sprites.

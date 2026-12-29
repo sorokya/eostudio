@@ -6,68 +6,19 @@ layer = 100
 pages = ["waiting", "enter-code"]
 
 [[element]]
-id = "background-130"
-name = "Menu Backdrop 1"
-kind = "image"
+id = "background"
+name = "Menu Backdrop"
+kind = "picture"
 rect = [0, 0, 640, 480]
-sprite = "menu.background-130"
-when = [{ value = "menu.background-id", is = 130 }]
-
-[[element]]
-id = "background-131"
-name = "Menu Backdrop 2"
-kind = "image"
-rect = [0, 0, 640, 480]
-sprite = "menu.background-131"
-when = [{ value = "menu.background-id", is = 131 }]
-
-[[element]]
-id = "background-132"
-name = "Menu Backdrop 3"
-kind = "image"
-rect = [0, 0, 640, 480]
-sprite = "menu.background-132"
-when = [{ value = "menu.background-id", is = 132 }]
-
-[[element]]
-id = "background-133"
-name = "Menu Backdrop 4"
-kind = "image"
-rect = [0, 0, 640, 480]
-sprite = "menu.background-133"
-when = [{ value = "menu.background-id", is = 133 }]
-
-[[element]]
-id = "background-134"
-name = "Menu Backdrop 5"
-kind = "image"
-rect = [0, 0, 640, 480]
-sprite = "menu.background-134"
-when = [{ value = "menu.background-id", is = 134 }]
-
-[[element]]
-id = "background-135"
-name = "Menu Backdrop 6"
-kind = "image"
-rect = [0, 0, 640, 480]
-sprite = "menu.background-135"
-when = [{ value = "menu.background-id", is = 135 }]
-
-[[element]]
-id = "background-136"
-name = "Menu Backdrop 7"
-kind = "image"
-rect = [0, 0, 640, 480]
-sprite = "menu.background-136"
-when = [{ value = "menu.background-id", is = 136 }]
+value = "menu.background"
 
 [[element]]
 id = "label-code"
 name = "Code Label"
 kind = "image"
 rect = [362, 303, 73, 14]
-sprite = "menu.form-code-label"
 when = [{ value = "signup-code.page", is = "enter-code" }]
+sprite = "menu.form-code-label"
 
 [[element]]
 id = "label-header"
@@ -110,7 +61,7 @@ name = "Form Upper Fill"
 kind = "image"
 rect = [358, 143, 241, 67]
 sprite = "menu.form-fill-tall"
-opacity = 37
+alpha = 94
 
 [[element]]
 id = "form-fill-bottom"
@@ -118,15 +69,14 @@ name = "Form Lower Fill"
 kind = "image"
 rect = [358, 224, 241, 47]
 sprite = "menu.form-fill-short"
-opacity = 37
+alpha = 94
 
 [[element]]
 id = "artwork"
 name = "Side Artwork"
-kind = "special"
+kind = "picture"
 rect = [42, 140, 254, 330]
-special = "graphic-at"
-settings = { file = 1, value = "menu.side-artwork-id", graphics = [161, 162, 163, 164, 165, 166, 167, 168], x = 42, y = 140, transparent = "black" }
+value = "menu.side_artwork"
 
 [[element]]
 id = "notice"
@@ -141,7 +91,7 @@ id = "account"
 name = "Account Line"
 kind = "label"
 rect = [370, 172, 250, 14]
-text = "account: {menu.signup-code.account-name}"
+text = "account: {menu.signup_code.account_name}"
 style = "menu"
 
 [[element]]
@@ -157,7 +107,7 @@ id = "email"
 name = "Email Address"
 kind = "label"
 rect = [416, 186, 190, 14]
-text = "{menu.signup-code.email}"
+text = "{menu.signup_code.email}"
 style = "menu"
 
 [[element]]
@@ -179,10 +129,14 @@ style = "menu"
 [[element]]
 id = "cursor"
 name = "Step Arrow"
-kind = "special"
+kind = "image"
 rect = [369, 235, 6, 8]
-special = "menu-step-cursor"
-settings = { sprite = "menu.form-cursor", x = 369, y = 235, x_step = 1, x_interval = 20, max_ticks = 60, y_step = 14, y_by_page = { waiting = 235, enter-code = 249 } }
+shift = [{ value = "menu.signup_code.cursor_x", x = 1 }]
+sprite = "menu.form-cursor"
+
+[[element.case]]
+when = [{ value = "signup-code.page", is = "enter-code" }]
+rect = [369, 249, 6, 8]
 
 [[element]]
 id = "corner-close"
@@ -190,9 +144,9 @@ name = "Close"
 kind = "button"
 rect = [589, 0, 50, 53]
 hit = [594, 11, 31, 20]
-sprite = "menu.corner-button"
 action = "menu.signup-close"
-sound = "click"
+sound = "button-click"
+sprite = "menu.corner-button"
 
 [[element]]
 id = "confirm"
@@ -200,10 +154,10 @@ name = "Confirm"
 kind = "button"
 rect = [358, 416, 119, 39]
 hit = [358, 416, 119, 40]
-sprite = "menu.wide-button-0"
-action = "menu.signup-confirm"
-sound = "click"
 when = [{ value = "signup-code.page", is = "enter-code" }]
+action = "menu.signup-confirm"
+sound = "button-click"
+sprite = "menu.wide-button-0"
 
 [[element]]
 id = "cancel"
@@ -211,20 +165,21 @@ name = "Cancel"
 kind = "button"
 rect = [480, 416, 119, 39]
 hit = [480, 416, 119, 40]
-sprite = "menu.wide-button-1"
 action = "menu.signup-cancel"
-sound = "click"
+sound = "button-click"
+sprite = "menu.wide-button-1"
 
 [[element]]
 id = "code"
 name = "Signup Code"
 kind = "edit"
 rect = [358, 320, 80, 20]
-value = "menu.signup-code.code"
+when = [{ value = "signup-code.page", is = "enter-code" }]
 style = "edits"
+value = "menu.signup_code.code"
 max_length = 7
-filter = "alphanumeric"
-case = "code"
+filter = "letters-digits"
+letter_case = "upper"
 border = true
 background = true
-when = [{ value = "signup-code.page", is = "enter-code" }]
+spaces = "none"

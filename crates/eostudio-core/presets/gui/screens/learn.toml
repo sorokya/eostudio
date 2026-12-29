@@ -12,8 +12,8 @@ id = "background"
 name = "Skill master window"
 kind = "image"
 rect = [0, 0, 284, 290]
-sprite = "shop.background"
 drag = "window"
+sprite = "shop.background"
 
 [[element]]
 id = "title"
@@ -23,151 +23,149 @@ rect = [22, 17, 230, 16]
 text = "{learn.npc_name}"
 style = "dialog"
 
-# Menu page
 [[element]]
 id = "menu-learn-icon"
 name = "Learn skills icon"
 kind = "image"
 rect = [22, 50, 32, 31]
-sprite = "game.icon-20"
 when = [{ value = "learn.page", is = "menu" }]
+sprite = "game.icon-20"
 
 [[element]]
 id = "menu-forget-icon"
 name = "Forget a skill icon"
 kind = "image"
 rect = [22, 87, 32, 31]
-sprite = "game.icon-21"
 when = [{ value = "learn.page", is = "menu" }]
+sprite = "game.icon-21"
 
 [[element]]
 id = "menu-reset-icon"
 name = "Forget everything icon"
 kind = "image"
 rect = [22, 124, 32, 31]
-sprite = "game.icon-21"
 when = [{ value = "learn.page", is = "menu" }]
+sprite = "game.icon-21"
 
 [[element]]
 id = "menu-learn-title"
 name = "Learn entry"
 kind = "label"
 rect = [78, 54, 170, 14]
+when = [{ value = "learn.page", is = "menu" }]
 text = "{text:game.Learn}"
 style = "dialog"
-when = [{ value = "learn.page", is = "menu" }]
 
 [[element]]
 id = "menu-learn-count"
 name = "Skills to learn count"
 kind = "label"
 rect = [78, 68, 170, 14]
+when = [{ value = "learn.page", is = "menu" }]
 text = "{learn.skill_count}{text:game.ItemsToLearn}"
 style = "dialog"
-when = [{ value = "learn.page", is = "menu" }]
 
 [[element]]
 id = "menu-forget-title"
 name = "Forget entry"
 kind = "label"
 rect = [78, 91, 170, 14]
+when = [{ value = "learn.page", is = "menu" }]
 text = "{text:game.Forget}"
 style = "dialog"
-when = [{ value = "learn.page", is = "menu" }]
 
 [[element]]
 id = "menu-forget-count"
 name = "Known skills count"
 kind = "label"
 rect = [78, 105, 170, 14]
+when = [{ value = "learn.page", is = "menu" }]
 text = "{learn.known_count}{text:game.ItemsLearned}"
 style = "dialog"
-when = [{ value = "learn.page", is = "menu" }]
 
 [[element]]
 id = "menu-reset-title"
 name = "Forget everything entry"
 kind = "label"
 rect = [78, 128, 170, 14]
+when = [{ value = "learn.page", is = "menu" }]
 text = "{text:game.ForgetAll}"
 style = "dialog"
-when = [{ value = "learn.page", is = "menu" }]
 
 [[element]]
 id = "menu-reset-detail"
 name = "Reset entry detail"
 kind = "label"
 rect = [78, 142, 170, 14]
+when = [{ value = "learn.page", is = "menu" }]
 text = "{text:game.ResetYourCharacter}"
 style = "dialog"
-when = [{ value = "learn.page", is = "menu" }]
 
 [[element]]
 id = "menu-row-0-highlight"
 name = "Hovered learn row"
 kind = "image"
 rect = [16, 49, 232, 36]
+when = [{ value = "learn.page", is = "menu" }, { hovered = "menu-row-learn" }]
 sprite = "control.tall-row-highlight"
-opacity = 5
-when = [{ value = "learn.page", is = "menu" }, { value = "learn.hovered_row", is = 0 }]
+alpha = 12
 
 [[element]]
 id = "menu-row-1-highlight"
 name = "Hovered forget row"
 kind = "image"
 rect = [16, 86, 232, 36]
+when = [{ value = "learn.page", is = "menu" }, { hovered = "menu-row-forget" }]
 sprite = "control.tall-row-highlight"
-opacity = 5
-when = [{ value = "learn.page", is = "menu" }, { value = "learn.hovered_row", is = 1 }]
+alpha = 12
 
 [[element]]
 id = "menu-row-2-highlight"
 name = "Hovered reset row"
 kind = "image"
 rect = [16, 123, 232, 36]
+when = [{ value = "learn.page", is = "menu" }, { hovered = "menu-row-reset" }]
 sprite = "control.tall-row-highlight"
-opacity = 5
-when = [{ value = "learn.page", is = "menu" }, { value = "learn.hovered_row", is = 2 }]
+alpha = 12
 
 [[element]]
 id = "menu-row-learn"
 name = "Show skills to learn"
 kind = "area"
 rect = [18, 44, 234, 43]
-action = "learn.show-list"
 when = [{ value = "learn.page", is = "menu" }]
+action = "learn.show-list"
 
 [[element]]
 id = "menu-row-forget"
 name = "Forget a skill"
 kind = "area"
 rect = [18, 87, 234, 37]
-action = "learn.forget"
 when = [{ value = "learn.page", is = "menu" }]
+action = "learn.forget"
 
 [[element]]
 id = "menu-row-reset"
 name = "Forget everything"
 kind = "area"
 rect = [18, 124, 234, 37]
-action = "learn.reset-page"
 when = [{ value = "learn.page", is = "menu" }]
+action = "learn.reset-page"
 
-# Skill list page
 [[element]]
 id = "skills"
 name = "Skills on offer"
 kind = "list"
 rect = [18, 50, 234, 185]
+when = [{ value = "learn.page", is = "list" }]
+action = "learn.pick-skill"
+hint = "{item.name|capitalize}, {item.level} LVL, {item.price}"
+tooltip = { screen = "tooltip" }
 source = "learn.skill_list"
 rows = 5
 columns = 1
 cell = [234, 37]
 flow = "down"
-action = "learn.pick-skill"
-hint = "{item.name|capitalize}, {item.level} LVL, {item.price}"
-tooltip = "tooltip"
-when = [{ value = "learn.page", is = "list" }]
 
 [[element]]
 id = "skill-highlight"
@@ -175,9 +173,9 @@ name = "Hovered skill row"
 kind = "image"
 parent = "skills"
 rect = [-2, -1, 232, 36]
-sprite = "control.tall-row-highlight"
-opacity = 5
 when = [{ value = "item.hovered", is = true }]
+sprite = "control.tall-row-highlight"
+alpha = 12
 
 [[element]]
 id = "skill-picture"
@@ -185,8 +183,8 @@ name = "Skill icon"
 kind = "picture"
 parent = "skills"
 rect = [-5, -8, 34, 32]
-value = "item.icon"
 align = "center"
+value = "item.icon"
 
 [[element]]
 id = "skill-name"
@@ -204,7 +202,8 @@ kind = "label"
 parent = "skills"
 rect = [60, 18, 120, 14]
 text = "{text:game.Requirements}"
-style = "dialog-underline"
+style = "dialog"
+underline = true
 
 [[element]]
 id = "skill-link-click"
@@ -212,21 +211,20 @@ name = "Show requirements"
 kind = "area"
 parent = "skills"
 rect = [58, 19, 64, 18]
-action = "learn.show-skill-info"
 when = [{ value = "item.hovered", is = true }]
+action = "learn.show-skill-info"
 
-# Details, reset and page 15 text
 [[element]]
 id = "text"
 name = "Skill master text"
 kind = "list"
 rect = [18, 47, 234, 192]
+when = [{ any = [{ value = "learn.page", is = "info" }, { value = "learn.page", is = "reset" }, { value = "learn.page", is = "unknown" }] }]
 source = "learn.text_lines"
 rows = 12
 columns = 1
 cell = [234, 16]
 flow = "down"
-when = [{ any = [{ value = "learn.page", is = "info" }, { value = "learn.page", is = "reset" }, { value = "learn.page", is = "unknown" }] }]
 
 [[element]]
 id = "text-highlight"
@@ -234,9 +232,9 @@ name = "Hovered text line"
 kind = "image"
 parent = "text"
 rect = [-2, 0, 232, 16]
-sprite = "control.row-highlight"
-opacity = 5
 when = [{ value = "item.hovered", is = true }]
+sprite = "control.row-highlight"
+alpha = 12
 
 [[element]]
 id = "text-line"
@@ -244,29 +242,25 @@ name = "Text line"
 kind = "label"
 parent = "text"
 rect = [4, 1, 220, 14]
+when = [{ any = [{ value = "item.link", is = false }, { all = [{ value = "item.link", is = true }, { value = "item.hovered", is = false }] }, { all = [{ value = "item.link", is = true }, { value = "item.hovered", is = true }] }] }]
 text = "{item.text}"
-style = "dialog"
+
+[[element.case]]
 when = [{ value = "item.link", is = false }]
+name = "Text line"
+style = "dialog"
 
-[[element]]
-id = "text-link"
-name = "Link text line"
-kind = "label"
-parent = "text"
-rect = [4, 1, 220, 14]
-text = "{item.text}"
-style = "dialog-link-underline"
+[[element.case]]
 when = [{ value = "item.link", is = true }, { value = "item.hovered", is = false }]
+name = "Link text line"
+style = "dialog-link"
+underline = true
 
-[[element]]
-id = "text-link-over"
-name = "Hovered link text line"
-kind = "label"
-parent = "text"
-rect = [4, 1, 220, 14]
-text = "{item.text}"
-style = "dialog-link-over-underline"
+[[element.case]]
 when = [{ value = "item.link", is = true }, { value = "item.hovered", is = true }]
+name = "Hovered link text line"
+style = "dialog-link-over"
+underline = true
 
 [[element]]
 id = "text-right"
@@ -274,9 +268,9 @@ name = "Right-hand text line"
 kind = "label"
 parent = "text"
 rect = [124, 1, 100, 14]
+when = [{ value = "item.unknown_right", is = true }]
 text = "{item.right_text}"
 style = "dialog"
-when = [{ value = "item.unknown_right", is = true }]
 
 [[element]]
 id = "reset-link"
@@ -284,45 +278,42 @@ name = "Forget everything link"
 kind = "area"
 rect = [18, 44, 234, 19]
 hit = [18, 44, 234, 19]
-action = "learn.confirm-reset"
 when = [{ value = "learn.page", is = "reset" }]
+action = "learn.confirm-reset"
 
-# Scroll bar
 [[element]]
-id = "scrollbar-list"
+id = "scrollbar"
 name = "Skill list scroll bar"
 kind = "scrollbar"
 rect = [252, 44, 16, 200]
-target = "skills"
+when = [{ any = [{ any = [{ value = "learn.page", is = "menu" }, { value = "learn.page", is = "list" }] }, { any = [{ value = "learn.page", is = "info" }, { value = "learn.page", is = "reset" }, { value = "learn.page", is = "unknown" }] }] }]
+up = { rect = [252, 44, 16, 15], hit = [252, 44, 16, 16], sprite = "shop.scroll-up", action = "learn.scroll-up" }
+down = { rect = [252, 228, 16, 15], hit = [252, 228, 16, 16], sprite = "shop.scroll-down", action = "learn.scroll-down" }
+thumb = { rect = [252, 60, 16, 15], hit = [252, 58, 16, 16], sprite = "shop.scroll-thumb" }
 travel = 152
-up = { rect = [252, 44, 16, 15], sprite = "shop.scroll-up" }
-down = { rect = [252, 228, 16, 15], sprite = "shop.scroll-down" }
-thumb = { rect = [252, 60, 16, 15], sprite = "shop.scroll-thumb" }
+step = 1
+repeat = 4
+
+[[element.case]]
 when = [{ any = [{ value = "learn.page", is = "menu" }, { value = "learn.page", is = "list" }] }]
+name = "Skill list scroll bar"
+target = "skills"
 
-[[element]]
-id = "scrollbar-text"
-name = "Text scroll bar"
-kind = "scrollbar"
-rect = [252, 44, 16, 200]
-target = "text"
-travel = 152
-up = { rect = [252, 44, 16, 15], sprite = "shop.scroll-up" }
-down = { rect = [252, 228, 16, 15], sprite = "shop.scroll-down" }
-thumb = { rect = [252, 60, 16, 15], sprite = "shop.scroll-thumb" }
+[[element.case]]
 when = [{ any = [{ value = "learn.page", is = "info" }, { value = "learn.page", is = "reset" }, { value = "learn.page", is = "unknown" }] }]
+name = "Text scroll bar"
+target = "text"
 
-# Buttons
 [[element]]
 id = "close-menu"
 name = "Close"
 kind = "button"
 rect = [96, 252, 90, 28]
 hit = [92, 253, 91, 27]
-sprite = "game.button-1"
+when = [{ value = "learn.page", is = "menu" }]
 action = "learn.close"
 sound = "dialog-button-click"
-when = [{ value = "learn.page", is = "menu" }]
+sprite = "game.button-1"
 
 [[element]]
 id = "close"
@@ -330,10 +321,10 @@ name = "Close"
 kind = "button"
 rect = [144, 252, 90, 28]
 hit = [144, 253, 91, 27]
-sprite = "game.button-1"
+when = [{ value = "learn.page", not = "menu" }]
 action = "learn.close"
 sound = "dialog-button-click"
-when = [{ value = "learn.page", not = "menu" }]
+sprite = "game.button-1"
 
 [[element]]
 id = "back"
@@ -341,7 +332,7 @@ name = "Back"
 kind = "button"
 rect = [48, 252, 90, 28]
 hit = [48, 253, 91, 27]
-sprite = "game.button-5"
+when = [{ value = "learn.page", not = "menu" }]
 action = "learn.back"
 sound = "dialog-button-click"
-when = [{ value = "learn.page", not = "menu" }]
+sprite = "game.button-5"

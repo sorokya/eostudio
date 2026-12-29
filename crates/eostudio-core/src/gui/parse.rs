@@ -1,0 +1,1778 @@
+//! TOML reader for the GUI format with plain error messages that name the file,
+//! the element or entity and the field.
+
+use std::collections::BTreeMap;
+
+use thiserror::Error;
+use toml::{Table, Value};
+
+use super::model::*;
+
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("{file}: {context}: {message}")]
+pub struct GuiError {
+    pub file: String,
+    pub context: String,
+    pub message: String,
+}
+
+impl GuiError {
+    pub fn new(
+        file: impl Into<String>,
+        context: impl Into<String>,
+        message: impl Into<String>,
+    ) -> Self {
+        Self {
+            file: file.into(),
+            context: context.into(),
+            message: message.into(),
+        }
+    }
+}
+
+struct P<'a> {
+    file: &'a str,
+    context: &'a str,
+}
+
+impl<'a> P<'a> {
+    fn err(&self, message: impl Into<String>) -> GuiError {
+        GuiError::new(self.file, self.context, message)
+    }
+
+    fn with_context<'b>(&'a self, context: &'b str) -> P<'b>
+    where
+        'a: 'b,
+    {
+        P {
+            file: self.file,
+            context,
+        }
+    }
+}
+
+fn table<'a>(p: &P<'_>, value: &'a Value, what: &str) -> Result<&'a Table, GuiError> {
+    value
+        .as_table()
+        .ok_or_else(|| p.err(format!("{what} must be a table")))
+}
+
+fn check_keys(p: &P<'_>, table: &Table, allowed: &[&str]) -> Result<(), GuiError> {
+    for key in table.keys() {
+        if !allowed.contains(&key.as_str()) {
+            return Err(p.err(format!("unknown field `{key}`")));
+        }
+    }
+    Ok(())
+}
+
+fn str_value<'a>(p: &P<'_>, value: &'a Value, what: &str) -> Result<&'a str, GuiError> {
+    value
+        .as_str()
+        .ok_or_else(|| p.err(format!("`{what}` must be text")))
+}
+
+fn opt_str(p: &P<'_>, table: &Table, key: &str) -> Result<Option<String>, GuiError> {
+    match table.get(key) {
+        None => Ok(None),
+        Some(value) => Ok(Some(
+            str_value(p, value, key)?.to_owned(),
+        )),
+    }
+}
+
+fn req_str(p: &P<'_>, table: &Table, key: &str) -> Result<String, GuiError> {
+    opt_str(p, table, key)?.ok_or_else(|| p.err(format!("missing required field `{key}`")))
+}
+
+fn opt_i64(p: &P<'_>, table: &Table, key: &str) -> Result<Option<i64>, GuiError> {
+    match table.get(key) {
+        None => Ok(None),
+        Some(value) => value
+            .as_integer()
+            .map(Some)
+            .ok_or_else(|| p.err(format!("`{key}` must be a whole number"))),
+    }
+}
+
+fn i64_value(p: &P<'_>, value: &Value, what: &str) -> Result<i64, GuiError> {
+    value
+        .as_integer()
+        .ok_or_else(|| p.err(format!("`{what}` must be a whole number")))
+}
+
+fn req_i64(p: &P<'_>, table: &Table, key: &str) -> Result<i64, GuiError> {
+    opt_i64(p, table, key)?.ok_or_else(|| p.err(format!("missing required field `{key}`")))
+}
+
+fn opt_bool(p: &P<'_>, table: &Table, key: &str) -> Result<Option<bool>, GuiError> {
+    match table.get(key) {
+        None => Ok(None),
+        Some(value) => value
+            .as_bool()
+            .map(Some)
+            .ok_or_else(|| p.err(format!("`{key}` must be true or false"))),
+    }
+}
+
+fn bool_value(p: &P<'_>, value: &Value, what: &str) -> Result<bool, GuiError> {
+    value
+        .as_bool()
+        .ok_or_else(|| p.err(format!("`{what}` must be true or false")))
+}
+
+fn rect_from_value(p: &P<'_>, value: &Value, what: &str) -> Result<Rect, GuiError> {
+    let array = value
+        .as_array()
+        .ok_or_else(|| p.err(format!("`{what}` must be a list of four numbers")))?;
+    if array.len() != 4 {
+        return Err(p.err(format!("`{what}` must have four numbers")));
+    }
+    let mut rect = [0; 4];
+    for (index, item) in array.iter().enumerate() {
+        rect[index] = i64_value(p, item, what)? as i32;
+    }
+    Ok(rect)
+}
+
+fn opt_rect(p: &P<'_>, table: &Table, key: &str) -> Result<Option<Rect>, GuiError> {
+    match table.get(key) {
+        None => Ok(None),
+        Some(value) => Ok(Some(rect_from_value(p, value, key)?)),
+    }
+}
+
+fn req_rect(p: &P<'_>, table: &Table, key: &str) -> Result<Rect, GuiError> {
+    opt_rect(p, table, key)?.ok_or_else(|| p.err(format!("missing required field `{key}`")))
+}
+
+fn string_list(p: &P<'_>, value: &Value, what: &str) -> Result<Vec<String>, GuiError> {
+    let array = value
+        .as_array()
+        .ok_or_else(|| p.err(format!("`{what}` must be a list of text values")))?;
+    let mut out = Vec::with_capacity(array.len());
+    for item in array {
+        out.push(str_value(p, item, what)?.to_owned());
+    }
+    Ok(out)
+}
+
+fn opt_string_list(p: &P<'_>, table: &Table, key: &str) -> Result<Vec<String>, GuiError> {
+    match table.get(key) {
+        None => Ok(Vec::new()),
+        Some(value) => string_list(p, value, key),
+    }
+}
+
+fn opt_rect_table(p: &P<'_>, table: &Table, key: &str) -> Result<Option<[i32; 2]>, GuiError> {
+    match table.get(key) {
+        None => Ok(None),
+        Some(value) => {
+            let array = value
+                .as_array()
+                .ok_or_else(|| p.err(format!("`{key}` must be a pair of numbers")))?;
+            if array.len() != 2 {
+                return Err(p.err(format!("`{key}` must have two numbers")));
+            }
+            Ok(Some([
+                i64_value(p, &array[0], key)? as i32,
+                i64_value(p, &array[1], key)? as i32,
+            ]))
+        }
+    }
+}
+
+fn check_color(p: &P<'_>, color: &str, what: &str) -> Result<(), GuiError> {
+    let bytes = color.as_bytes();
+    if bytes.len() == 7
+        && bytes[0] == b'#'
+        && bytes[1..].iter().all(|byte| byte.is_ascii_hexdigit())
+    {
+        Ok(())
+    } else {
+        Err(p.err(format!(
+            "`{what}` must be a colour like #rrggbb, found `{color}`"
+        )))
+    }
+}
+
+/// Parses a TOML document into a table with a clear file-level error.
+pub fn parse_table(file: &str, text: &str) -> Result<Table, GuiError> {
+    toml::from_str::<Table>(text).map_err(|error| GuiError::new(file, "file", error.to_string()))
+}
+
+fn parse_value(p: &P<'_>, value: &Value) -> Result<GuiValue, GuiError> {
+    Ok(match value {
+        Value::String(text) => GuiValue::Text(text.clone()),
+        Value::Integer(number) => GuiValue::Number(*number),
+        Value::Boolean(flag) => GuiValue::Flag(*flag),
+        Value::Array(items) => GuiValue::List(
+            items
+                .iter()
+                .map(|item| parse_value(p, item))
+                .collect::<Result<_, _>>()?,
+        ),
+        Value::Table(map) => GuiValue::Map(
+            map.iter()
+                .map(|(key, item)| Ok((key.clone(), parse_value(p, item)?)))
+                .collect::<Result<_, GuiError>>()?,
+        ),
+        Value::Float(number) => {
+            return Err(p.err(format!("floating point value `{number}` is not allowed here")));
+        }
+        Value::Datetime(datetime) => {
+            return Err(p.err(format!("date/time value `{datetime}` is not allowed here")));
+        }
+    })
+}
+
+fn parse_setting_value(p: &P<'_>, value: &Value) -> Result<SettingValue, GuiError> {
+    Ok(match value {
+        Value::String(text) => SettingValue::Text(text.clone()),
+        Value::Integer(number) => SettingValue::Number(*number),
+        Value::Boolean(flag) => SettingValue::Flag(*flag),
+        Value::Array(items) => SettingValue::List(
+            items
+                .iter()
+                .map(|item| parse_setting_value(p, item))
+                .collect::<Result<_, _>>()?,
+        ),
+        Value::Table(map) => SettingValue::Table(
+            map.iter()
+                .map(|(key, item)| Ok((key.clone(), parse_setting_value(p, item)?)))
+                .collect::<Result<_, GuiError>>()?,
+        ),
+        Value::Float(number) => SettingValue::Number(*number as i64),
+        Value::Datetime(_) => return Err(p.err("date/time values are not allowed in settings")),
+    })
+}
+
+fn parse_settings(p: &P<'_>, raw: &Table) -> Result<Option<SettingMap>, GuiError> {
+    match raw.get("settings") {
+        None => Ok(None),
+        Some(value) => {
+            let map = table(p, value, "settings")?;
+            Ok(Some(
+                map.iter()
+                    .map(|(key, item)| Ok((key.clone(), parse_setting_value(p, item)?)))
+                    .collect::<Result<_, GuiError>>()?,
+            ))
+        }
+    }
+}
+
+// ----- Theme -----
+
+pub fn parse_theme(file: &str, text: &str) -> Result<GuiTheme, GuiError> {
+    let document = parse_table(file, text)?;
+    let p = P {
+        file,
+        context: "theme",
+    };
+    check_keys(&p, &document, &["colors", "styles"])?;
+    let mut theme = GuiTheme::default();
+    if let Some(value) = document.get("colors") {
+        let colors = table(&p, value, "colors")?;
+        for (name, value) in colors {
+            let color = str_value(&p, value, name)?;
+            check_color(&p, color, name)?;
+            theme.colors.insert(name.clone(), color.to_owned());
+        }
+    }
+    if let Some(value) = document.get("styles") {
+        let styles = table(&p, value, "styles")?;
+        for (name, value) in styles {
+            let style_table = table(&p, value, name)?;
+            let sp = P {
+                file,
+                context: &format!("style `{name}`"),
+            };
+            check_keys(&sp, style_table, &["name", "face", "size", "color", "underline"])?;
+            let face = req_str(&sp, style_table, "face")?;
+            let size = req_i64(&sp, style_table, "size")? as i32;
+            let color = req_str(&sp, style_table, "color")?;
+            if color.starts_with('#') {
+                check_color(&sp, &color, "color")?;
+            }
+            let underline = opt_bool(&sp, style_table, "underline")?.unwrap_or(false);
+            let display_name = opt_str(&sp, style_table, "name")?;
+            theme.styles.insert(
+                name.clone(),
+                TextStyle {
+                    name: display_name,
+                    face,
+                    size,
+                    color,
+                    underline,
+                },
+            );
+        }
+    }
+    Ok(theme)
+}
+
+pub fn merge_theme(into: &mut GuiTheme, other: GuiTheme) {
+    into.colors.extend(other.colors);
+    into.styles.extend(other.styles);
+}
+
+// ----- Sprites -----
+
+pub fn parse_sprites(file: &str, text: &str) -> Result<Vec<SpriteDef>, GuiError> {
+    let document = parse_table(file, text)?;
+    let p = P {
+        file,
+        context: "sprites",
+    };
+    check_keys(&p, &document, &["sprite"])?;
+    let mut out = Vec::new();
+    let Some(Value::Array(items)) = document.get("sprite") else {
+        if document.get("sprite").is_some() {
+            return Err(p.err("`sprite` must be an array of tables (`[[sprite]]`)"));
+        }
+        return Ok(out);
+    };
+    for (index, item) in items.iter().enumerate() {
+        let raw = item
+            .as_table()
+            .ok_or_else(|| p.err(format!("sprite {index} must be a table")))?;
+        let key_for_context = raw
+            .get("key")
+            .and_then(Value::as_str)
+            .map(|key| format!("sprite `{key}`"))
+            .unwrap_or_else(|| format!("sprite {}", index + 1));
+        let sp = P {
+            file,
+            context: &key_for_context,
+        };
+        check_keys(
+            &sp,
+            raw,
+            &[
+                "key", "name", "file", "graphic", "rect", "transparent", "states", "frames",
+            ],
+        )?;
+        let key = req_str(&sp, raw, "key")?;
+        let name = req_str(&sp, raw, "name")?;
+        let file_no = req_i64(&sp, raw, "file")?;
+        if file_no < 0 {
+            return Err(sp.err("`file` must not be negative"));
+        }
+        let graphic = req_i64(&sp, raw, "graphic")?;
+        if graphic < 0 {
+            return Err(sp.err("`graphic` must not be negative"));
+        }
+        let rect = req_rect(&sp, raw, "rect")?;
+        let transparent = match opt_str(&sp, raw, "transparent")? {
+            None => Transparent::None,
+            Some(value) => match value.as_str() {
+                "black" => Transparent::Black,
+                "none" => Transparent::None,
+                other => {
+                    return Err(sp.err(format!(
+                        "`transparent` must be `black` or `none`, found `{other}`"
+                    )));
+                }
+            },
+        };
+        let mut states = BTreeMap::new();
+        if let Some(value) = raw.get("states") {
+            let state_table = table(&sp, value, "states")?;
+            for (state_name, rect_value) in state_table {
+                states.insert(
+                    state_name.clone(),
+                    rect_from_value(&sp, rect_value, state_name)?,
+                );
+            }
+        }
+        let frames = match raw.get("frames") {
+            None => None,
+            Some(value) => {
+                let frames_table = table(&sp, value, "frames")?;
+                let fp = P {
+                    file,
+                    context: &format!("{key_for_context} frames"),
+                };
+                check_keys(&fp, frames_table, &["count", "step", "ticks"])?;
+                let count = req_i64(&fp, frames_table, "count")?;
+                if count <= 0 {
+                    return Err(fp.err("`count` must be at least 1"));
+                }
+                let step_value = frames_table
+                    .get("step")
+                    .ok_or_else(|| fp.err("missing required field `step`"))?;
+                let step_array = step_value
+                    .as_array()
+                    .ok_or_else(|| fp.err("`step` must be a pair of numbers"))?;
+                if step_array.len() != 2 {
+                    return Err(fp.err("`step` must have two numbers"));
+                }
+                let step = [
+                    i64_value(&fp, &step_array[0], "step")? as i32,
+                    i64_value(&fp, &step_array[1], "step")? as i32,
+                ];
+                let ticks = req_i64(&fp, frames_table, "ticks")?;
+                if ticks < 0 {
+                    return Err(fp.err("`ticks` must not be negative"));
+                }
+                Some(SpriteFrames {
+                    count: count as u32,
+                    step,
+                    ticks: ticks as u32,
+                })
+            }
+        };
+        out.push(SpriteDef {
+            key,
+            name,
+            file: file_no as u32,
+            graphic: graphic as u32,
+            rect,
+            transparent,
+            states,
+            frames,
+        });
+    }
+    Ok(out)
+}
+
+// ----- Screens -----
+
+fn parse_cond_list(p: &P<'_>, value: &Value, what: &str) -> Result<Vec<Condition>, GuiError> {
+    let array = value
+        .as_array()
+        .ok_or_else(|| p.err(format!("`{what}` must be a list of conditions")))?;
+    array
+        .iter()
+        .map(|item| parse_condition(p, item))
+        .collect()
+}
+
+fn parse_opt_conditions(p: &P<'_>, table: &Table, key: &str) -> Result<Vec<Condition>, GuiError> {
+    match table.get(key) {
+        None => Ok(Vec::new()),
+        Some(value) => parse_cond_list(p, value, key),
+    }
+}
+
+fn parse_condition(p: &P<'_>, value: &Value) -> Result<Condition, GuiError> {
+    let raw = value
+        .as_table()
+        .ok_or_else(|| p.err("condition must be a table"))?;
+    if raw.len() == 1 {
+        if let Some(any_value) = raw.get("any") {
+            let array = any_value
+                .as_array()
+                .ok_or_else(|| p.err("`any` must be a list of conditions"))?;
+            let items = array
+                .iter()
+                .map(|item| parse_condition(p, item))
+                .collect::<Result<Vec<_>, _>>()?;
+            return Ok(Condition::Any(items));
+        }
+        if let Some(all_value) = raw.get("all") {
+            let array = all_value
+                .as_array()
+                .ok_or_else(|| p.err("`all` must be a list of conditions"))?;
+            let items = array
+                .iter()
+                .map(|item| parse_condition(p, item))
+                .collect::<Result<Vec<_>, _>>()?;
+            return Ok(Condition::All(items));
+        }
+    }
+    let mut subject: Option<Subject> = None;
+    let mut ops: Vec<ConditionOp> = Vec::new();
+    for (key, item) in raw {
+        match key.as_str() {
+            "value" => {
+                if subject.is_some() {
+                    return Err(p.err("condition has more than one subject"));
+                }
+                subject = Some(Subject::Value(str_value(p, item, "value")?.to_owned()));
+            }
+            "hovered" => {
+                if subject.is_some() {
+                    return Err(p.err("condition has more than one subject"));
+                }
+                subject = Some(Subject::Hovered(str_value(p, item, "hovered")?.to_owned()));
+            }
+            "pressed" => {
+                if subject.is_some() {
+                    return Err(p.err("condition has more than one subject"));
+                }
+                subject = Some(Subject::Pressed(str_value(p, item, "pressed")?.to_owned()));
+            }
+            "focused" => {
+                if subject.is_some() {
+                    return Err(p.err("condition has more than one subject"));
+                }
+                subject = Some(Subject::Focused(str_value(p, item, "focused")?.to_owned()));
+            }
+            "is" => ops.push(ConditionOp::Is(parse_operand(p, item)?)),
+            "not" => ops.push(ConditionOp::Not(parse_operand(p, item)?)),
+            "more_than" => ops.push(ConditionOp::MoreThan(parse_operand(p, item)?)),
+            "less_than" => ops.push(ConditionOp::LessThan(parse_operand(p, item)?)),
+            "empty" => ops.push(ConditionOp::Empty(bool_value(p, item, "empty")?)),
+            other => {
+                return Err(p.err(format!("unknown condition field `{other}`")));
+            }
+        }
+    }
+    let subject = subject.ok_or_else(|| {
+        p.err("condition needs a subject (`value`, `hovered`, `pressed` or `focused`)")
+    })?;
+    if ops.is_empty() {
+        if matches!(subject, Subject::Value(_)) {
+            return Err(p.err("condition needs a test (`is`, `not`, `more_than`, `less_than` or `empty`)"));
+        }
+        ops.push(ConditionOp::Is(Operand::Literal(OperandValue::Flag(true))));
+    }
+    if ops.len() == 1 {
+        Ok(Condition::Test(ConditionTest {
+            subject,
+            op: ops.remove(0),
+        }))
+    } else {
+        Ok(Condition::All(
+            ops.into_iter()
+                .map(|op| {
+                    Condition::Test(ConditionTest {
+                        subject: subject.clone(),
+                        op,
+                    })
+                })
+                .collect(),
+        ))
+    }
+}
+
+fn parse_operand(p: &P<'_>, value: &Value) -> Result<Operand, GuiError> {
+    match value {
+        Value::Table(map) => {
+            let op = P {
+                file: p.file,
+                context: p.context,
+            };
+            check_keys(&op, map, &["value"])?;
+            let key = map
+                .get("value")
+                .ok_or_else(|| p.err("value reference needs `value = \"key\"`"))?;
+            Ok(Operand::Value(str_value(p, key, "value")?.to_owned()))
+        }
+        Value::String(text) => Ok(Operand::Literal(OperandValue::Text(text.clone()))),
+        Value::Integer(number) => Ok(Operand::Literal(OperandValue::Number(*number))),
+        Value::Boolean(flag) => Ok(Operand::Literal(OperandValue::Flag(*flag))),
+        _ => Err(p.err("condition value must be text, a number, true/false or { value = \"...\" }")),
+    }
+}
+
+fn parse_shift(p: &P<'_>, value: &Value) -> Result<Vec<ShiftRule>, GuiError> {
+    let array = value
+        .as_array()
+        .ok_or_else(|| p.err("`shift` must be a list of rules"))?;
+    let mut out = Vec::new();
+    for item in array {
+        let raw = item
+            .as_table()
+            .ok_or_else(|| p.err("each shift rule must be a table"))?;
+        let sp = P {
+            file: p.file,
+            context: &format!("{} shift rule", p.context),
+        };
+        check_keys(&sp, raw, &["value", "from", "x", "y"])?;
+        let value_key = req_str(&sp, raw, "value")?;
+        let from = opt_i64(&sp, raw, "from")?.unwrap_or(0);
+        let x = opt_i64(&sp, raw, "x")?.unwrap_or(0);
+        let y = opt_i64(&sp, raw, "y")?.unwrap_or(0);
+        out.push(ShiftRule {
+            value: value_key,
+            from,
+            x,
+            y,
+        });
+    }
+    Ok(out)
+}
+
+fn parse_tooltip(p: &P<'_>, value: &Value) -> Result<TooltipRef, GuiError> {
+    let raw = value
+        .as_table()
+        .ok_or_else(|| p.err("`tooltip` must be a table like { screen = \"item-tip\" }"))?;
+    let tp = P {
+        file: p.file,
+        context: &format!("{} tooltip", p.context),
+    };
+    check_keys(&tp, raw, &["screen", "at", "flip"])?;
+    let screen = req_str(&tp, raw, "screen")?;
+    let at = opt_rect_table(&tp, raw, "at")?;
+    let flip = opt_rect_table(&tp, raw, "flip")?;
+    Ok(TooltipRef { screen, at, flip })
+}
+
+fn parse_drop(p: &P<'_>, value: &Value) -> Result<Vec<DropRule>, GuiError> {
+    let array = value
+        .as_array()
+        .ok_or_else(|| p.err("`drop` must be a list of rules like [{ item = \"action\" }]"))?;
+    let mut out = Vec::new();
+    for item in array {
+        let raw = item
+            .as_table()
+            .ok_or_else(|| p.err("each drop rule must be a table"))?;
+        if raw.len() != 1 {
+            return Err(p.err("a drop rule has one `kind = \"action\"` entry"));
+        }
+        for (kind, action) in raw {
+            out.push(DropRule {
+                kind: kind.clone(),
+                action: str_value(p, action, kind)?.to_owned(),
+            });
+        }
+    }
+    Ok(out)
+}
+
+fn parse_scroll_part(p: &P<'_>, value: &Value, what: &str) -> Result<ScrollPart, GuiError> {
+    let raw = value
+        .as_table()
+        .ok_or_else(|| p.err(format!("`{what}` must be a table")))?;
+    let sp = P {
+        file: p.file,
+        context: &format!("{} `{what}`", p.context),
+    };
+    check_keys(&sp, raw, &["rect", "hit", "sprite", "action"])?;
+    let rect = req_rect(&sp, raw, "rect")?;
+    let hit = opt_rect(&sp, raw, "hit")?;
+    let sprite = req_str(&sp, raw, "sprite")?;
+    let action = opt_str(&sp, raw, "action")?;
+    Ok(ScrollPart {
+        rect,
+        hit,
+        sprite,
+        action,
+    })
+}
+
+fn parse_slider_knob(p: &P<'_>, value: &Value) -> Result<SliderKnob, GuiError> {
+    let raw = value
+        .as_table()
+        .ok_or_else(|| p.err("`knob` must be a table"))?;
+    let kp = P {
+        file: p.file,
+        context: &format!("{} knob", p.context),
+    };
+    check_keys(&kp, raw, &["rect", "hit", "sprite"])?;
+    Ok(SliderKnob {
+        rect: req_rect(&kp, raw, "rect")?,
+        hit: opt_rect(&kp, raw, "hit")?,
+        sprite: req_str(&kp, raw, "sprite")?,
+    })
+}
+
+fn parse_places(p: &P<'_>, value: &Value) -> Result<Places, GuiError> {
+    let raw = table(p, value, "places")?;
+    let mut out = Places::new();
+    for (count_key, places_value) in raw {
+        let count: u32 = count_key
+            .parse()
+            .map_err(|_| p.err(format!("`places` key `{count_key}` is not a number of entries")))?;
+        let array = places_value
+            .as_array()
+            .ok_or_else(|| p.err(format!("`places.{count}` must be a list of [x, y] positions")))?;
+        let mut positions = Vec::with_capacity(array.len());
+        for item in array {
+            let pair = item
+                .as_array()
+                .ok_or_else(|| p.err(format!("`places.{count}` entries must be [x, y]")))?;
+            if pair.len() != 2 {
+                return Err(p.err(format!("`places.{count}` entries must have two numbers")));
+            }
+            positions.push([
+                i64_value(p, &pair[0], "places")? as i32,
+                i64_value(p, &pair[1], "places")? as i32,
+            ]);
+        }
+        out.insert(count, positions);
+    }
+    Ok(out)
+}
+
+fn parse_numeric_ref(p: &P<'_>, value: &Value, what: &str) -> Result<NumericRef, GuiError> {
+    match value {
+        Value::Integer(number) => Ok(NumericRef::Fixed(*number)),
+        Value::String(key) => Ok(NumericRef::Value(key.clone())),
+        Value::Table(raw) => {
+            let rp = P {
+                file: p.file,
+                context: &format!("{} `{what}`", p.context),
+            };
+            check_keys(&rp, raw, &["value"])?;
+            let key = raw
+                .get("value")
+                .ok_or_else(|| rp.err("expected `{ value = \"...\" }`"))?;
+            Ok(NumericRef::Value(str_value(&rp, key, "value")?.to_owned()))
+        }
+        _ => Err(p.err(format!("`{what}` must be a number or a value key"))),
+    }
+}
+
+fn opt_numeric_ref(
+    p: &P<'_>,
+    table: &Table,
+    key: &str,
+) -> Result<Option<NumericRef>, GuiError> {
+    match table.get(key) {
+        None => Ok(None),
+        Some(value) => Ok(Some(parse_numeric_ref(p, value, key)?)),
+    }
+}
+
+fn parse_frame_ref(p: &P<'_>, value: &Value) -> Result<NumericRef, GuiError> {
+    parse_numeric_ref(p, value, "frame")
+}
+
+fn parse_state_ref(p: &P<'_>, value: &Value) -> Result<StateRef, GuiError> {
+    match value {
+        Value::String(name) => Ok(StateRef::Name(name.clone())),
+        Value::Table(raw) => {
+            let sp = P {
+                file: p.file,
+                context: &format!("{} state", p.context),
+            };
+            check_keys(&sp, raw, &["value"])?;
+            let key = raw
+                .get("value")
+                .ok_or_else(|| sp.err("expected `{ value = \"...\" }`"))?;
+            Ok(StateRef::Value(str_value(&sp, key, "value")?.to_owned()))
+        }
+        _ => Err(p.err("`state` must be a state name or { value = \"...\" }")),
+    }
+}
+
+fn parse_align(p: &P<'_>, text: &str, kind: ElementKind) -> Result<Align, GuiError> {
+    match (kind, text) {
+        (ElementKind::Label, "left") => Ok(Align::Left),
+        (ElementKind::Label, "center") => Ok(Align::Center),
+        (ElementKind::Label, "right") => Ok(Align::Right),
+        (ElementKind::Picture, "top-left") => Ok(Align::TopLeft),
+        (ElementKind::Picture, "center") => Ok(Align::Center),
+        _ => Err(p.err(format!("`align` value `{text}` is not valid for this element"))),
+    }
+}
+
+fn parse_element_kind(p: &P<'_>, text: &str) -> Result<ElementKind, GuiError> {
+    ElementKind::parse(text).ok_or_else(|| {
+        p.err(format!(
+            "unknown element kind `{text}` (expected image, fill, button, area, label, edit, list, scrollbar, slider, bar, picture, toggle, figure, group or special)"
+        ))
+    })
+}
+
+const COMMON_FIELDS: &[&str] = &[
+    "id", "name", "kind", "parent", "rect", "hit", "hover_hit", "hit_shape", "when", "action",
+    "right_action", "double_action", "hint", "tooltip", "sound", "drag", "drop", "anchor", "shift",
+    "case",
+];
+
+fn allowed_fields(kind: ElementKind) -> &'static [&'static str] {
+    match kind {
+        ElementKind::Image => &["sprite", "state", "frame", "alpha", "tile"],
+        ElementKind::Fill => &["color", "alpha"],
+        ElementKind::Button => &["sprite", "state", "action", "caption"],
+        ElementKind::Area => &["action", "hint"],
+        ElementKind::Label => &[
+            "text", "style", "color", "underline", "size", "align", "wrap", "line_height",
+            "max_lines",
+        ],
+        ElementKind::Edit => &[
+            "value", "style", "max_length", "filter", "letter_case", "password", "multiline", "lines",
+            "border", "background", "strength", "spaces", "min", "max",
+        ],
+        ElementKind::List => &[
+            "source", "rows", "columns", "cell", "flow", "places", "tooltip",
+        ],
+        ElementKind::Scrollbar => &[
+            "target", "up", "down", "thumb", "travel", "step", "repeat",
+        ],
+        ElementKind::Slider => &["value", "min", "max", "knob", "travel"],
+        ElementKind::Bar => &[
+            "value", "max", "sprite", "color", "direction", "length", "segments",
+        ],
+        ElementKind::Picture => &["value", "align", "alpha"],
+        ElementKind::Toggle => &["value", "sprite", "action"],
+        ElementKind::Figure => &["value", "direction", "pose"],
+        ElementKind::Group => &[],
+        ElementKind::Special => &["special", "settings"],
+    }
+}
+
+fn parse_hit_shape(p: &P<'_>, value: &Value) -> Result<Vec<[i32; 2]>, GuiError> {
+    let array = value
+        .as_array()
+        .ok_or_else(|| p.err("`hit_shape` must be a list of [x, y] points"))?;
+    let mut points = Vec::with_capacity(array.len());
+    for point in array {
+        let pair = point
+            .as_array()
+            .ok_or_else(|| p.err("`hit_shape` points must be [x, y]"))?;
+        if pair.len() != 2 {
+            return Err(p.err("`hit_shape` points must have two numbers"));
+        }
+        points.push([
+            i64_value(p, &pair[0], "hit_shape")? as i32,
+            i64_value(p, &pair[1], "hit_shape")? as i32,
+        ]);
+    }
+    if points.len() < 3 {
+        return Err(p.err("`hit_shape` needs at least three points"));
+    }
+    Ok(points)
+}
+
+fn check_common_and_kind(
+    p: &P<'_>,
+    raw: &Table,
+    kind: Option<ElementKind>,
+    is_case: bool,
+) -> Result<(), GuiError> {
+    for key in raw.keys() {
+        if is_case && key == "when" {
+            continue;
+        }
+        if COMMON_FIELDS.contains(&key.as_str()) {
+            if !is_case && matches!(key.as_str(), "id" | "name" | "kind") {
+                continue;
+            }
+            if !is_case && key == "case" {
+                continue;
+            }
+            if is_case && matches!(key.as_str(), "id" | "kind" | "case") {
+                return Err(p.err(format!("`{key}` is not allowed in an element case")));
+            }
+            continue;
+        }
+        if let Some(kind) = kind
+            && allowed_fields(kind).contains(&key.as_str())
+        {
+            continue;
+        }
+        let Some(kind) = kind else {
+            // Element kind not known yet (fields before kind); checked later.
+            continue;
+        };
+        return Err(p.err(format!("unknown field `{key}` for a {} element", kind.as_str())));
+    }
+    Ok(())
+}
+
+fn parse_case_fields(p: &P<'_>, raw: &Table, kind: ElementKind) -> Result<CaseFields, GuiError> {
+    check_common_and_kind(p, raw, Some(kind), true)?;
+    let mut fields = CaseFields::default();
+    if let Some(value) = raw.get("name") {
+        fields.name = Some(str_value(p, value, "name")?.to_owned());
+    }
+    if let Some(value) = raw.get("parent") {
+        fields.parent = Some(match value {
+            Value::String(text) => Some(text.clone()),
+            _ => return Err(p.err("`parent` must be text")),
+        });
+    }
+    if let Some(value) = raw.get("hit") {
+        fields.hit = Some(match value {
+            Value::String(text) if text == "none" => None,
+            _ => Some(rect_from_value(p, value, "hit")?),
+        });
+    }
+    if let Some(value) = raw.get("hover_hit") {
+        fields.hover_hit = Some(match value {
+            Value::String(text) if text == "none" => None,
+            _ => Some(rect_from_value(p, value, "hover_hit")?),
+        });
+    }
+    if let Some(value) = raw.get("hit_shape") {
+        fields.hit_shape = Some(match value {
+            Value::String(text) if text == "none" => None,
+            _ => Some(parse_hit_shape(p, value)?),
+        });
+    }
+    if let Some(value) = raw.get("rect") {
+        fields.rect = Some(rect_from_value(p, value, "rect")?);
+    }
+    if let Some(value) = raw.get("action") {
+        fields.action = Some(opt_str(p, raw, "action")?);
+    }
+    if let Some(value) = raw.get("right_action") {
+        fields.right_action = Some(opt_str(p, raw, "right_action")?);
+    }
+    if let Some(value) = raw.get("double_action") {
+        fields.double_action = Some(opt_str(p, raw, "double_action")?);
+    }
+    if let Some(value) = raw.get("hint") {
+        fields.hint = Some(opt_str(p, raw, "hint")?);
+    }
+    if let Some(value) = raw.get("tooltip") {
+        fields.tooltip = Some(Some(parse_tooltip(p, value)?));
+    }
+    if let Some(value) = raw.get("sound") {
+        fields.sound = Some(opt_str(p, raw, "sound")?);
+    }
+    if let Some(value) = raw.get("drag") {
+        let text = str_value(p, value, "drag")?;
+        fields.drag = Some(Some(
+            DragKind::parse(text)
+                .ok_or_else(|| p.err(format!("unknown `drag` value `{text}`")))?,
+        ));
+    }
+    if let Some(value) = raw.get("drop") {
+        fields.drop = Some(parse_drop(p, value)?);
+    }
+    if let Some(value) = raw.get("shift") {
+        fields.shift = Some(parse_shift(p, value)?);
+    }
+    if let Some(value) = raw.get("sprite") {
+        fields.sprite = Some(str_value(p, value, "sprite")?.to_owned());
+    }
+    if let Some(value) = raw.get("state") {
+        fields.state = Some(parse_state_ref(p, value)?);
+    }
+    if let Some(value) = raw.get("frame") {
+        fields.frame = Some(parse_frame_ref(p, value)?);
+    }
+    if let Some(value) = raw.get("alpha") {
+        let alpha = i64_value(p, value, "alpha")?;
+        if !(0..=255).contains(&alpha) {
+            return Err(p.err("`alpha` must be between 0 and 255"));
+        }
+        fields.alpha = Some(alpha as u8);
+    }
+    if let Some(value) = raw.get("tile") {
+        fields.tile = Some(bool_value(p, value, "tile")?);
+    }
+    if let Some(value) = raw.get("color") {
+        let color = str_value(p, value, "color")?;
+        if color.starts_with('#') {
+            check_color(p, color, "color")?;
+        }
+        fields.color = Some(color.to_owned());
+    }
+    if let Some(value) = raw.get("caption") {
+        fields.caption = Some(str_value(p, value, "caption")?.to_owned());
+    }
+    if let Some(value) = raw.get("text") {
+        fields.text = Some(str_value(p, value, "text")?.to_owned());
+    }
+    if let Some(value) = raw.get("style") {
+        fields.style = Some(str_value(p, value, "style")?.to_owned());
+    }
+    if let Some(value) = raw.get("underline") {
+        fields.underline = Some(bool_value(p, value, "underline")?);
+    }
+    if let Some(value) = raw.get("size") {
+        fields.size = Some(i64_value(p, value, "size")? as i32);
+    }
+    if let Some(value) = raw.get("align") {
+        fields.align = Some(parse_align(p, str_value(p, value, "align")?, kind)?);
+    }
+    if let Some(value) = raw.get("wrap") {
+        fields.wrap = Some(i64_value(p, value, "wrap")? as i32);
+    }
+    if let Some(value) = raw.get("line_height") {
+        fields.line_height = Some(i64_value(p, value, "line_height")? as i32);
+    }
+    if let Some(value) = raw.get("max_lines") {
+        fields.max_lines = Some(i64_value(p, value, "max_lines")? as i32);
+    }
+    if let Some(value) = raw.get("value") {
+        fields.value = Some(str_value(p, value, "value")?.to_owned());
+    }
+    if let Some(value) = raw.get("max_length") {
+        fields.max_length = Some(i64_value(p, value, "max_length")? as i32);
+    }
+    if let Some(value) = raw.get("filter") {
+        let text = str_value(p, value, "filter")?;
+        fields.filter = Some(
+            EditFilter::parse(text)
+                .ok_or_else(|| p.err(format!("unknown edit filter `{text}`")))?,
+        );
+    }
+    if let Some(value) = raw.get("letter_case") {
+        let text = str_value(p, value, "letter_case")?;
+        fields.letter_case = Some(
+            TextCase::parse(text).ok_or_else(|| p.err(format!("unknown text case `{text}`")))?,
+        );
+    }
+    if let Some(value) = raw.get("password") {
+        fields.password = Some(bool_value(p, value, "password")?);
+    }
+    if let Some(value) = raw.get("multiline") {
+        fields.multiline = Some(bool_value(p, value, "multiline")?);
+    }
+    if let Some(value) = raw.get("lines") {
+        fields.lines = Some(i64_value(p, value, "lines")? as i32);
+    }
+    if let Some(value) = raw.get("border") {
+        fields.border = Some(bool_value(p, value, "border")?);
+    }
+    if let Some(value) = raw.get("background") {
+        fields.background = Some(bool_value(p, value, "background")?);
+    }
+    if let Some(value) = raw.get("strength") {
+        fields.strength = Some(bool_value(p, value, "strength")?);
+    }
+    if let Some(value) = raw.get("spaces") {
+        let text = str_value(p, value, "spaces")?;
+        fields.spaces = Some(
+            Spaces::parse(text).ok_or_else(|| p.err(format!("unknown spaces rule `{text}`")))?,
+        );
+    }
+    if let Some(value) = raw.get("min") {
+        fields.min = Some(parse_numeric_ref(p, value, "min")?);
+    }
+    if let Some(value) = raw.get("max") {
+        fields.max = Some(parse_numeric_ref(p, value, "max")?);
+    }
+    if let Some(value) = raw.get("source") {
+        fields.source = Some(str_value(p, value, "source")?.to_owned());
+    }
+    if let Some(value) = raw.get("rows") {
+        fields.rows = Some(i64_value(p, value, "rows")? as i32);
+    }
+    if let Some(value) = raw.get("columns") {
+        fields.columns = Some(i64_value(p, value, "columns")? as i32);
+    }
+    if let Some(value) = raw.get("cell") {
+        let array = value
+            .as_array()
+            .ok_or_else(|| p.err("`cell` must be [width, height]"))?;
+        if array.len() != 2 {
+            return Err(p.err("`cell` must have two numbers"));
+        }
+        fields.cell = Some([
+            i64_value(p, &array[0], "cell")? as i32,
+            i64_value(p, &array[1], "cell")? as i32,
+        ]);
+    }
+    if let Some(value) = raw.get("flow") {
+        let text = str_value(p, value, "flow")?;
+        fields.flow = Some(
+            ListFlow::parse(text).ok_or_else(|| p.err(format!("unknown list flow `{text}`")))?,
+        );
+    }
+    if let Some(value) = raw.get("places") {
+        fields.places = Some(parse_places(p, value)?);
+    }
+    if let Some(value) = raw.get("target") {
+        fields.target = Some(str_value(p, value, "target")?.to_owned());
+    }
+    if let Some(value) = raw.get("up") {
+        fields.up = Some(parse_scroll_part(p, value, "up")?);
+    }
+    if let Some(value) = raw.get("down") {
+        fields.down = Some(parse_scroll_part(p, value, "down")?);
+    }
+    if let Some(value) = raw.get("thumb") {
+        fields.thumb = Some(parse_scroll_part(p, value, "thumb")?);
+    }
+    if let Some(value) = raw.get("travel") {
+        fields.travel = Some(i64_value(p, value, "travel")? as i32);
+    }
+    if let Some(value) = raw.get("step") {
+        fields.step = Some(i64_value(p, value, "step")? as i32);
+    }
+    if let Some(value) = raw.get("repeat") {
+        fields.repeat = Some(i64_value(p, value, "repeat")? as i32);
+    }
+    if let Some(value) = raw.get("knob") {
+        fields.knob = Some(parse_slider_knob(p, value)?);
+    }
+    if let Some(value) = raw.get("segments") {
+        fields.segments = Some(i64_value(p, value, "segments")? as i32);
+    }
+    if let Some(value) = raw.get("length") {
+        fields.length = Some(i64_value(p, value, "length")? as i32);
+    }
+    if let Some(value) = raw.get("direction") {
+        fields.direction = Some(parse_numeric_ref(p, value, "direction")?);
+    }
+    if let Some(value) = raw.get("pose") {
+        fields.pose = Some(str_value(p, value, "pose")?.to_owned());
+    }
+    if let Some(value) = raw.get("special") {
+        let name = str_value(p, value, "special")?;
+        if !ALLOWED_SPECIALS.contains(&name) {
+            return Err(p.err(format!(
+                "unknown special `{name}` (allowed: {})",
+                ALLOWED_SPECIALS.join(", ")
+            )));
+        }
+        fields.special = Some(name.to_owned());
+    }
+    if let Some(value) = raw.get("settings") {
+        fields.settings = parse_settings(p, raw)?.or(Some(BTreeMap::new()));
+        let _ = value;
+    }
+    Ok(fields)
+}
+
+fn parse_element(p: &P<'_>, value: &Value) -> Result<Element, GuiError> {
+    let raw = value
+        .as_table()
+        .ok_or_else(|| p.err("element must be a table (`[[element]]`)"))?;
+    let id = raw
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| p.err("missing required field `id`"))?
+        .to_owned();
+    let ep = P {
+        file: p.file,
+        context: &format!("element `{id}`"),
+    };
+    let kind_text = req_str(&ep, raw, "kind")?;
+    let kind = parse_element_kind(&ep, &kind_text)?;
+    check_common_and_kind(&ep, raw, Some(kind), false)?;
+    let name = opt_str(&ep, raw, "name")?.unwrap_or_default();
+    let parent = opt_str(&ep, raw, "parent")?;
+    let rect = req_rect(&ep, raw, "rect")?;
+    let hit = opt_rect(&ep, raw, "hit")?;
+    let hover_hit = opt_rect(&ep, raw, "hover_hit")?;
+    let hit_shape = match raw.get("hit_shape") {
+        None => None,
+        Some(value) => Some(parse_hit_shape(&ep, value)?),
+    };
+    let when = parse_opt_conditions(&ep, raw, "when")?;
+    let shift = match raw.get("shift") {
+        None => Vec::new(),
+        Some(value) => parse_shift(&ep, value)?,
+    };
+    let action = opt_str(&ep, raw, "action")?;
+    let right_action = opt_str(&ep, raw, "right_action")?;
+    let double_action = opt_str(&ep, raw, "double_action")?;
+    let hint = opt_str(&ep, raw, "hint")?;
+    let tooltip = match raw.get("tooltip") {
+        None => None,
+        Some(value) => Some(parse_tooltip(&ep, value)?),
+    };
+    let sound = opt_str(&ep, raw, "sound")?;
+    let drag = match raw.get("drag") {
+        None => None,
+        Some(value) => {
+            let text = str_value(&ep, value, "drag")?;
+            Some(
+                DragKind::parse(text)
+                    .ok_or_else(|| ep.err(format!("unknown `drag` value `{text}`")))?,
+            )
+        }
+    };
+    let drop = match raw.get("drop") {
+        None => Vec::new(),
+        Some(value) => parse_drop(&ep, value)?,
+    };
+    let anchor = match raw.get("anchor") {
+        None => None,
+        Some(value) => Some(match value {
+            Value::String(text) => vec![text.clone()],
+            Value::Array(_) => string_list(&ep, value, "anchor")?,
+            _ => return Err(ep.err("`anchor` must be text or a list of edge names")),
+        }),
+    };
+    let mut element = Element {
+        id,
+        name,
+        kind,
+        parent,
+        rect,
+        hit,
+        hover_hit,
+        hit_shape,
+        when,
+        shift,
+        action,
+        right_action,
+        double_action,
+        hint,
+        tooltip,
+        sound,
+        drag,
+        drop,
+        anchor,
+        sprite: opt_str(&ep, raw, "sprite")?,
+        state: match raw.get("state") {
+            None => None,
+            Some(value) => Some(parse_state_ref(&ep, value)?),
+        },
+        frame: opt_numeric_ref(&ep, raw, "frame")?,
+        alpha: match opt_i64(&ep, raw, "alpha")? {
+            None => None,
+            Some(alpha) => {
+                if !(0..=255).contains(&alpha) {
+                    return Err(ep.err("`alpha` must be between 0 and 255"));
+                }
+                Some(alpha as u8)
+            }
+        },
+        tile: opt_bool(&ep, raw, "tile")?.unwrap_or(false),
+        color: match opt_str(&ep, raw, "color")? {
+            None => None,
+            Some(color) => {
+                if color.starts_with('#') {
+                    check_color(&ep, &color, "color")?;
+                }
+                Some(color)
+            }
+        },
+        caption: opt_str(&ep, raw, "caption")?,
+        text: opt_str(&ep, raw, "text")?,
+        style: opt_str(&ep, raw, "style")?,
+        underline: opt_bool(&ep, raw, "underline")?,
+        size: opt_i64(&ep, raw, "size")?.map(|value| value as i32),
+        align: match raw.get("align") {
+            None => None,
+            Some(value) => Some(parse_align(&ep, str_value(&ep, value, "align")?, kind)?),
+        },
+        wrap: opt_i64(&ep, raw, "wrap")?.map(|value| value as i32),
+        line_height: opt_i64(&ep, raw, "line_height")?.map(|value| value as i32),
+        max_lines: opt_i64(&ep, raw, "max_lines")?.map(|value| value as i32),
+        value: opt_str(&ep, raw, "value")?,
+        max_length: opt_i64(&ep, raw, "max_length")?.map(|value| value as i32),
+        filter: match raw.get("filter") {
+            None => None,
+            Some(value) => {
+                let text = str_value(&ep, value, "filter")?;
+                Some(
+                    EditFilter::parse(text)
+                        .ok_or_else(|| ep.err(format!("unknown edit filter `{text}`")))?,
+                )
+            }
+        },
+        letter_case: match raw.get("letter_case") {
+            None => None,
+            Some(value) => {
+                let text = str_value(&ep, value, "letter_case")?;
+                Some(
+                    TextCase::parse(text)
+                        .ok_or_else(|| ep.err(format!("unknown text case `{text}`")))?,
+                )
+            }
+        },
+        password: opt_bool(&ep, raw, "password")?.unwrap_or(false),
+        multiline: opt_bool(&ep, raw, "multiline")?.unwrap_or(false),
+        lines: opt_i64(&ep, raw, "lines")?.map(|value| value as i32),
+        border: opt_bool(&ep, raw, "border")?.unwrap_or(false),
+        background: opt_bool(&ep, raw, "background")?.unwrap_or(false),
+        strength: opt_bool(&ep, raw, "strength")?.unwrap_or(false),
+        spaces: match raw.get("spaces") {
+            None => None,
+            Some(value) => {
+                let text = str_value(&ep, value, "spaces")?;
+                Some(
+                    Spaces::parse(text)
+                        .ok_or_else(|| ep.err(format!("unknown spaces rule `{text}`")))?,
+                )
+            }
+        },
+        min: opt_numeric_ref(&ep, raw, "min")?,
+        max: opt_numeric_ref(&ep, raw, "max")?,
+        source: opt_str(&ep, raw, "source")?,
+        rows: opt_i64(&ep, raw, "rows")?.map(|value| value as i32),
+        columns: opt_i64(&ep, raw, "columns")?.map(|value| value as i32),
+        cell: match raw.get("cell") {
+            None => None,
+            Some(value) => {
+                let array = value
+                    .as_array()
+                    .ok_or_else(|| ep.err("`cell` must be [width, height]"))?;
+                if array.len() != 2 {
+                    return Err(ep.err("`cell` must have two numbers"));
+                }
+                Some([
+                    i64_value(&ep, &array[0], "cell")? as i32,
+                    i64_value(&ep, &array[1], "cell")? as i32,
+                ])
+            }
+        },
+        flow: match raw.get("flow") {
+            None => None,
+            Some(value) => {
+                let text = str_value(&ep, value, "flow")?;
+                Some(
+                    ListFlow::parse(text)
+                        .ok_or_else(|| ep.err(format!("unknown list flow `{text}`")))?,
+                )
+            }
+        },
+        places: match raw.get("places") {
+            None => None,
+            Some(value) => Some(parse_places(&ep, value)?),
+        },
+        target: opt_str(&ep, raw, "target")?,
+        up: match raw.get("up") {
+            None => None,
+            Some(value) => Some(parse_scroll_part(&ep, value, "up")?),
+        },
+        down: match raw.get("down") {
+            None => None,
+            Some(value) => Some(parse_scroll_part(&ep, value, "down")?),
+        },
+        thumb: match raw.get("thumb") {
+            None => None,
+            Some(value) => Some(parse_scroll_part(&ep, value, "thumb")?),
+        },
+        travel: opt_i64(&ep, raw, "travel")?.map(|value| value as i32),
+        step: opt_i64(&ep, raw, "step")?.map(|value| value as i32),
+        repeat: opt_i64(&ep, raw, "repeat")?.map(|value| value as i32),
+        knob: match raw.get("knob") {
+            None => None,
+            Some(value) => Some(parse_slider_knob(&ep, value)?),
+        },
+        segments: opt_i64(&ep, raw, "segments")?.map(|value| value as i32),
+        length: opt_i64(&ep, raw, "length")?.map(|value| value as i32),
+        direction: opt_numeric_ref(&ep, raw, "direction")?,
+        pose: opt_str(&ep, raw, "pose")?,
+        special: match opt_str(&ep, raw, "special")? {
+            None => None,
+            Some(name) => {
+                if !ALLOWED_SPECIALS.contains(&name.as_str()) {
+                    return Err(ep.err(format!(
+                        "unknown special `{name}` (allowed: {})",
+                        ALLOWED_SPECIALS.join(", ")
+                    )));
+                }
+                Some(name)
+            }
+        },
+        settings: parse_settings(&ep, raw)?,
+        cases: Vec::new(),
+    };
+    if kind == ElementKind::Special && element.special.is_none() {
+        return Err(ep.err("a special element needs `special = \"name\"`"));
+    }
+    if let Some(value) = raw.get("case") {
+        let array = value
+            .as_array()
+            .ok_or_else(|| ep.err("`case` must be an array of tables (`[[element.case]]`)"))?;
+        for case_item in array {
+            let case_table = case_item
+                .as_table()
+                .ok_or_else(|| ep.err("each element case must be a table"))?;
+            let when = parse_opt_conditions(&ep, case_table, "when")?;
+            let fields = parse_case_fields(&ep, case_table, kind)?;
+            element.cases.push(ElementCase { when, fields });
+        }
+    }
+    Ok(element)
+}
+
+fn parse_layout(p: &P<'_>, value: &Value) -> Result<ScreenLayout, GuiError> {
+    let raw = value
+        .as_table()
+        .ok_or_else(|| p.err("layout must be a table (`[[layout]]`)"))?;
+    let lp = P {
+        file: p.file,
+        context: "layout",
+    };
+    check_keys(&lp, raw, &["when", "rect", "draggable"])?;
+    let when = parse_opt_conditions(&lp, raw, "when")?;
+    if when.is_empty() {
+        return Err(lp.err("a layout needs `when`"));
+    }
+    Ok(ScreenLayout {
+        when,
+        rect: req_rect(&lp, raw, "rect")?,
+        draggable: opt_rect(&lp, raw, "draggable")?,
+    })
+}
+
+fn parse_preview(p: &P<'_>, value: &Value) -> Result<Preview, GuiError> {
+    let raw = value
+        .as_table()
+        .ok_or_else(|| p.err("preview must be a table (`[[preview]]`)"))?;
+    let pp = P {
+        file: p.file,
+        context: "preview",
+    };
+    check_keys(&pp, raw, &["name", "hover", "pressed", "focused", "open", "values"])?;
+    let name = req_str(&pp, raw, "name")?;
+    let pp = P {
+        file: p.file,
+        context: &format!("preview `{name}`"),
+    };
+    let hover = opt_str(&pp, raw, "hover")?;
+    let pressed = opt_str(&pp, raw, "pressed")?;
+    let focused = opt_str(&pp, raw, "focused")?;
+    let open = opt_string_list(&pp, raw, "open")?;
+    let mut values = BTreeMap::new();
+    if let Some(value) = raw.get("values") {
+        let value_table = table(&pp, value, "values")?;
+        for (key, item) in value_table {
+            values.insert(key.clone(), parse_value(&pp, item)?);
+        }
+    }
+    Ok(Preview {
+        name,
+        hover,
+        pressed,
+        focused,
+        open,
+        values,
+    })
+}
+
+pub fn parse_screen(file: &str, text: &str) -> Result<Screen, GuiError> {
+    let document = parse_table(file, text)?;
+    let p = P {
+        file,
+        context: "screen",
+    };
+    check_keys(
+        &p,
+        &document,
+        &[
+            "key", "name", "kind", "rect", "draggable", "layer", "closes", "pages", "when",
+            "layout", "element", "preview",
+        ],
+    )?;
+    let key = req_str(&p, &document, "key")?;
+    let sp = P {
+        file,
+        context: &format!("screen `{key}`"),
+    };
+    let name = req_str(&sp, &document, "name")?;
+    let kind_text = req_str(&sp, &document, "kind")?;
+    let kind = ScreenKind::parse(&kind_text).ok_or_else(|| {
+        sp.err(format!(
+            "unknown screen kind `{kind_text}` (expected screen, panel, window, box, popup or overlay)"
+        ))
+    })?;
+    let rect = req_rect(&sp, &document, "rect")?;
+    let draggable = opt_rect(&sp, &document, "draggable")?;
+    let layer = req_i64(&sp, &document, "layer")? as i32;
+    let closes = opt_string_list(&sp, &document, "closes")?;
+    let pages = opt_string_list(&sp, &document, "pages")?;
+    let when = parse_opt_conditions(&sp, &document, "when")?;
+    let mut layouts = Vec::new();
+    if let Some(value) = document.get("layout") {
+        let array = value
+            .as_array()
+            .ok_or_else(|| sp.err("`layout` must be an array of tables (`[[layout]]`)"))?;
+        for item in array {
+            layouts.push(parse_layout(&sp, item)?);
+        }
+    }
+    let mut elements = Vec::new();
+    if let Some(value) = document.get("element") {
+        let array = value
+            .as_array()
+            .ok_or_else(|| sp.err("`element` must be an array of tables (`[[element]]`)"))?;
+        for item in array {
+            elements.push(parse_element(&sp, item)?);
+        }
+    }
+    let mut previews = Vec::new();
+    if let Some(value) = document.get("preview") {
+        let array = value
+            .as_array()
+            .ok_or_else(|| sp.err("`preview` must be an array of tables (`[[preview]]`)"))?;
+        for item in array {
+            previews.push(parse_preview(&sp, item)?);
+        }
+    }
+    Ok(Screen {
+        key,
+        name,
+        kind,
+        rect,
+        draggable,
+        layer,
+        closes,
+        pages,
+        when,
+        layouts,
+        elements,
+        previews,
+    })
+}
+
+// ----- Values, actions, messages, texts, sounds -----
+
+pub fn parse_values(file: &str, text: &str) -> Result<Vec<ValueDef>, GuiError> {
+    let document = parse_table(file, text)?;
+    let p = P {
+        file,
+        context: "values",
+    };
+    check_keys(&p, &document, &["value"])?;
+    let mut out = Vec::new();
+    let Some(value) = document.get("value") else {
+        return Ok(out);
+    };
+    let array = value
+        .as_array()
+        .ok_or_else(|| p.err("`value` must be an array of tables (`[[value]]`)"))?;
+    for item in array {
+        let raw = item
+            .as_table()
+            .ok_or_else(|| p.err("value must be a table"))?;
+        let key = raw
+            .get("key")
+            .and_then(Value::as_str)
+            .ok_or_else(|| p.err("value is missing `key`"))?
+            .to_owned();
+        let vp = P {
+            file,
+            context: &format!("value `{key}`"),
+        };
+        check_keys(
+            &vp,
+            raw,
+            &["key", "name", "type", "description", "sample", "fields", "choices"],
+        )?;
+        let name = opt_str(&vp, raw, "name")?.unwrap_or_default();
+        let type_text = req_str(&vp, raw, "type")?;
+        let kind = ValueType::parse(&type_text)
+            .ok_or_else(|| vp.err(format!("unknown value type `{type_text}`")))?;
+        let description = opt_str(&vp, raw, "description")?.unwrap_or_default();
+        let sample = match raw.get("sample") {
+            None => None,
+            Some(value) => Some(parse_value(&vp, value)?),
+        };
+        let mut fields = Vec::new();
+        if let Some(value) = raw.get("fields") {
+            let array = value
+                .as_array()
+                .ok_or_else(|| vp.err("`fields` must be a list of field tables"))?;
+            for field in array {
+                let field_table = field
+                    .as_table()
+                    .ok_or_else(|| vp.err("each field must be a table"))?;
+                let field_key = field_table
+                    .get("key")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| vp.err("field is missing `key`"))?
+                    .to_owned();
+                let fp = P {
+                    file,
+                    context: &format!("value `{key}` field `{field_key}`"),
+                };
+                check_keys(&fp, field_table, &["key", "name", "type", "description"])?;
+                let field_name = opt_str(&fp, field_table, "name")?.unwrap_or_default();
+                let field_type_text = req_str(&fp, field_table, "type")?;
+                let field_type = ValueType::parse(&field_type_text)
+                    .ok_or_else(|| fp.err(format!("unknown field type `{field_type_text}`")))?;
+                fields.push(ValueField {
+                    key: field_key,
+                    name: field_name,
+                    kind: field_type,
+                    description: opt_str(&fp, field_table, "description")?.unwrap_or_default(),
+                });
+            }
+        }
+        let choices = opt_string_list(&vp, raw, "choices")?;
+        out.push(ValueDef {
+            key,
+            name,
+            kind,
+            description,
+            sample,
+            fields,
+            choices,
+        });
+    }
+    Ok(out)
+}
+
+pub fn parse_actions(file: &str, text: &str) -> Result<Vec<ActionDef>, GuiError> {
+    let document = parse_table(file, text)?;
+    let p = P {
+        file,
+        context: "actions",
+    };
+    check_keys(&p, &document, &["action"])?;
+    let mut out = Vec::new();
+    let Some(value) = document.get("action") else {
+        return Ok(out);
+    };
+    let array = value
+        .as_array()
+        .ok_or_else(|| p.err("`action` must be an array of tables (`[[action]]`)"))?;
+    for item in array {
+        let raw = item
+            .as_table()
+            .ok_or_else(|| p.err("action must be a table"))?;
+        let key = raw
+            .get("key")
+            .and_then(Value::as_str)
+            .ok_or_else(|| p.err("action is missing `key`"))?
+            .to_owned();
+        let ap = P {
+            file,
+            context: &format!("action `{key}`"),
+        };
+        check_keys(
+            &ap,
+            raw,
+            &["key", "name", "description", "opens", "closes", "messages"],
+        )?;
+        out.push(ActionDef {
+            key,
+            name: opt_str(&ap, raw, "name")?.unwrap_or_default(),
+            description: opt_str(&ap, raw, "description")?.unwrap_or_default(),
+            opens: opt_string_list(&ap, raw, "opens")?,
+            closes: opt_string_list(&ap, raw, "closes")?,
+            messages: opt_string_list(&ap, raw, "messages")?,
+        });
+    }
+    Ok(out)
+}
+
+pub fn parse_messages(file: &str, text: &str) -> Result<MessagesFile, GuiError> {
+    let document = parse_table(file, text)?;
+    let p = P {
+        file,
+        context: "messages",
+    };
+    check_keys(&p, &document, &["categories", "message"])?;
+    let mut data = MessagesFile::default();
+    if let Some(value) = document.get("categories") {
+        let categories = table(&p, value, "categories")?;
+        for (key, item) in categories {
+            let cat_table = table(&p, item, key)?;
+            let cp = P {
+                file,
+                context: &format!("message category `{key}`"),
+            };
+            check_keys(&cp, cat_table, &["label"])?;
+            data.categories.insert(
+                key.clone(),
+                MessageCategory {
+                    label: req_str(&cp, cat_table, "label")?,
+                },
+            );
+        }
+    }
+    if let Some(value) = document.get("message") {
+        let array = value
+            .as_array()
+            .ok_or_else(|| p.err("`message` must be an array of tables (`[[message]]`)"))?;
+        for item in array {
+            let raw = item
+                .as_table()
+                .ok_or_else(|| p.err("message must be a table"))?;
+            let key = raw
+                .get("key")
+                .and_then(Value::as_str)
+                .ok_or_else(|| p.err("message is missing `key`"))?
+                .to_owned();
+            let mp = P {
+                file,
+                context: &format!("message `{key}`"),
+            };
+            check_keys(
+                &mp,
+                raw,
+                &[
+                    "key", "name", "trigger", "on", "when", "category", "text", "hold", "fixed",
+                ],
+            )?;
+            let trigger_text = req_str(&mp, raw, "trigger")?;
+            let trigger = MessageTrigger::parse(&trigger_text)
+                .ok_or_else(|| mp.err(format!("unknown message trigger `{trigger_text}`")))?;
+            let when = parse_opt_conditions(&mp, raw, "when")?;
+            data.messages.insert(
+                key.clone(),
+                MessageDef {
+                    key,
+                    name: opt_str(&mp, raw, "name")?.unwrap_or_default(),
+                    trigger,
+                    on: opt_str(&mp, raw, "on")?,
+                    when,
+                    category: opt_str(&mp, raw, "category")?,
+                    text: opt_str(&mp, raw, "text")?.unwrap_or_default(),
+                    hold: opt_bool(&mp, raw, "hold")?.unwrap_or(false),
+                    fixed: opt_bool(&mp, raw, "fixed")?.unwrap_or(false),
+                },
+            );
+        }
+    }
+    Ok(data)
+}
+
+pub fn parse_texts(file: &str, text: &str) -> Result<Vec<TextDef>, GuiError> {
+    let document = parse_table(file, text)?;
+    let p = P {
+        file,
+        context: "texts",
+    };
+    check_keys(&p, &document, &["text"])?;
+    let mut out = Vec::new();
+    let Some(value) = document.get("text") else {
+        return Ok(out);
+    };
+    let array = value
+        .as_array()
+        .ok_or_else(|| p.err("`text` must be an array of tables (`[[text]]`)"))?;
+    for item in array {
+        let raw = item.as_table().ok_or_else(|| p.err("text must be a table"))?;
+        let key = raw
+            .get("key")
+            .and_then(Value::as_str)
+            .ok_or_else(|| p.err("text is missing `key`"))?
+            .to_owned();
+        let tp = P {
+            file,
+            context: &format!("text `{key}`"),
+        };
+        check_keys(&tp, raw, &["key", "table", "line"])?;
+        let table_no = req_i64(&tp, raw, "table")?;
+        let line_no = req_i64(&tp, raw, "line")?;
+        if table_no < 0 || line_no < 0 {
+            return Err(tp.err("`table` and `line` must not be negative"));
+        }
+        out.push(TextDef {
+            key,
+            table: table_no as u32,
+            line: line_no as u32,
+        });
+    }
+    Ok(out)
+}
+
+pub fn parse_sounds(file: &str, text: &str) -> Result<Vec<SoundDef>, GuiError> {
+    let document = parse_table(file, text)?;
+    let p = P {
+        file,
+        context: "sounds",
+    };
+    check_keys(&p, &document, &["sound"])?;
+    let mut out = Vec::new();
+    let Some(value) = document.get("sound") else {
+        return Ok(out);
+    };
+    let array = value
+        .as_array()
+        .ok_or_else(|| p.err("`sound` must be an array of tables (`[[sound]]`)"))?;
+    for item in array {
+        let raw = item
+            .as_table()
+            .ok_or_else(|| p.err("sound must be a table"))?;
+        let key = raw
+            .get("key")
+            .and_then(Value::as_str)
+            .ok_or_else(|| p.err("sound is missing `key`"))?
+            .to_owned();
+        let sp = P {
+            file,
+            context: &format!("sound `{key}`"),
+        };
+        check_keys(&sp, raw, &["key", "name", "number"])?;
+        let number = req_i64(&sp, raw, "number")?;
+        if number < 0 {
+            return Err(sp.err("`number` must not be negative"));
+        }
+        out.push(SoundDef {
+            key,
+            name: opt_str(&sp, raw, "name")?.unwrap_or_default(),
+            number: number as u32,
+        });
+    }
+    Ok(out)
+}

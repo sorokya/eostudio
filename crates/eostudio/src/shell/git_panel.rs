@@ -577,7 +577,7 @@ fn group_for(mapping: &ProjectPath) -> (u8, String, usize) {
         PathKind::Schema => (130, "Schemas".to_owned(), ICON_SCHEMAS),
         PathKind::Graphics => (140, "Graphics".to_owned(), ICON_GRAPHICS),
         PathKind::Passthrough => (150, "Passthrough".to_owned(), ICON_DEFAULT),
-        PathKind::Formulas | PathKind::ClientTables => (160, "Project".to_owned(), ICON_FORMULAS),
+        PathKind::Formulas | PathKind::ClientTables | PathKind::Gui => (160, "Project".to_owned(), ICON_FORMULAS),
         PathKind::Manifest | PathKind::Lock => (160, "Project".to_owned(), ICON_DEFAULT),
         PathKind::Other => (170, "Other files".to_owned(), ICON_DEFAULT),
     }

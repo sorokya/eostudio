@@ -10,20 +10,20 @@ id = "background"
 name = "Chest window"
 kind = "image"
 rect = [0, 0, 272, 270]
-sprite = "chest.background"
 drag = "window"
+sprite = "chest.background"
 
 [[element]]
 id = "items"
 name = "Chest items"
 kind = "list"
 rect = [18, 23, 234, 185]
+right_action = "chest.take-item"
 source = "chest.items"
 rows = 5
 columns = 1
 cell = [234, 37]
 flow = "down"
-right_action = "chest.take-item"
 
 [[element]]
 id = "row-highlight"
@@ -31,9 +31,9 @@ name = "Hovered chest row"
 kind = "image"
 parent = "items"
 rect = [0, 0, 232, 36]
-sprite = "control.item-row-highlight"
-opacity = 5
 when = [{ value = "item.hovered", is = true }]
+sprite = "control.item-row-highlight"
+alpha = 12
 
 [[element]]
 id = "slot"
@@ -49,8 +49,8 @@ name = "Item picture"
 kind = "picture"
 parent = "items"
 rect = [-10, -4, 64, 32]
-value = "item.icon"
 align = "center"
+value = "item.icon"
 
 [[element]]
 id = "item-name"
@@ -67,36 +67,30 @@ name = "Amount"
 kind = "label"
 parent = "items"
 rect = [58, 22, 160, 14]
-text = "x {item.amount}"
+when = [{ any = [{ value = "item.type", not = 12 }, { all = [{ value = "item.type", is = 12 }, { value = "item.gender", is = false }] }, { all = [{ value = "item.type", is = 12 }, { value = "item.gender", is = true }] }] }]
 style = "dialog"
+
+[[element.case]]
 when = [{ value = "item.type", not = 12 }]
+name = "Amount"
+text = "x {item.amount}"
 
-[[element]]
-id = "item-amount-female"
-name = "Amount, female"
-kind = "label"
-parent = "items"
-rect = [58, 22, 160, 14]
-text = "x {item.amount}  ({text:game.Female})"
-style = "dialog"
+[[element.case]]
 when = [{ value = "item.type", is = 12 }, { value = "item.gender", is = false }]
+name = "Amount, female"
+text = "x {item.amount}  ({text:game.Female})"
 
-[[element]]
-id = "item-amount-male"
-name = "Amount, male"
-kind = "label"
-parent = "items"
-rect = [58, 22, 160, 14]
-text = "x {item.amount}  ({text:game.Male})"
-style = "dialog"
+[[element.case]]
 when = [{ value = "item.type", is = 12 }, { value = "item.gender", is = true }]
+name = "Amount, male"
+text = "x {item.amount}  ({text:game.Male})"
 
 [[element]]
 id = "drop-area"
 name = "Chest drop area"
 kind = "area"
 rect = [18, 18, 234, 199]
-drop = "inventory-item"
+drop = [{ item = "chest.add-item" }]
 
 [[element]]
 id = "close"
@@ -104,6 +98,6 @@ name = "Close"
 kind = "button"
 rect = [92, 227, 90, 28]
 hit = [92, 231, 91, 24]
-sprite = "game.button-1"
 action = "chest.close"
 sound = "dialog-button-click"
+sprite = "game.button-1"

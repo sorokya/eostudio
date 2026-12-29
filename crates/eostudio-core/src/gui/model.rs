@@ -1,0 +1,1105 @@
+//! Typed model of the GUI data files described in `docs/gui/format.md`.
+
+use std::collections::BTreeMap;
+
+/// A rectangle `[x, y, width, height]`.
+pub type Rect = [i32; 4];
+
+/// The 12 specials allowed by the format (docs/gui/format.md).
+pub const ALLOWED_SPECIALS: &[&str] = &[
+    "credits-scroll",
+    "hair-styles",
+    "map-view",
+    "minimap",
+    "chat-text",
+    "speech-balloon",
+    "name-label",
+    "damage-number",
+    "health-bar",
+    "drag-picture",
+    "captcha-picture",
+    "document-picture",
+];
+
+/// A plain value used in samples, conditions and templates.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GuiValue {
+    Text(String),
+    Number(i64),
+    Flag(bool),
+    List(Vec<GuiValue>),
+    Map(BTreeMap<String, GuiValue>),
+}
+
+impl GuiValue {
+    pub fn as_text(&self) -> Option<&str> {
+        match self {
+            Self::Text(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    pub fn as_number(&self) -> Option<i64> {
+        match self {
+            Self::Number(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    pub fn as_flag(&self) -> Option<bool> {
+        match self {
+            Self::Flag(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        match self {
+            Self::Text(value) => value.is_empty(),
+            Self::List(values) => values.is_empty(),
+            Self::Map(values) => values.is_empty(),
+            Self::Number(_) | Self::Flag(_) => false,
+        }
+    }
+}
+
+/// A theme colour and text style store.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GuiTheme {
+    pub colors: BTreeMap<String, String>,
+    pub styles: BTreeMap<String, TextStyle>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextStyle {
+    pub name: Option<String>,
+    pub face: String,
+    pub size: i32,
+    pub color: String,
+    pub underline: bool,
+}
+
+/// How a sprite treats its source colour key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Transparent {
+    #[default]
+    None,
+    Black,
+}
+
+impl Transparent {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Black => "black",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpriteDef {
+    pub key: String,
+    pub name: String,
+    pub file: u32,
+    pub graphic: u32,
+    pub rect: Rect,
+    pub transparent: Transparent,
+    pub states: BTreeMap<String, Rect>,
+    pub frames: Option<SpriteFrames>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpriteFrames {
+    pub count: u32,
+    pub step: [i32; 2],
+    pub ticks: u32,
+}
+
+/// One named value in `values.toml`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ValueType {
+    Text,
+    Number,
+    Flag,
+    Choice,
+    Color,
+    Graphic,
+    Figure,
+    List,
+}
+
+impl ValueType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Text => "text",
+            Self::Number => "number",
+            Self::Flag => "flag",
+            Self::Choice => "choice",
+            Self::Color => "color",
+            Self::Graphic => "graphic",
+            Self::Figure => "figure",
+            Self::List => "list",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        Some(match text {
+            "text" => Self::Text,
+            "number" => Self::Number,
+            "flag" => Self::Flag,
+            "choice" => Self::Choice,
+            "color" => Self::Color,
+            "graphic" => Self::Graphic,
+            "figure" => Self::Figure,
+            "list" => Self::List,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValueField {
+    pub key: String,
+    pub name: String,
+    pub kind: ValueType,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValueDef {
+    pub key: String,
+    pub name: String,
+    pub kind: ValueType,
+    pub description: String,
+    pub sample: Option<GuiValue>,
+    pub fields: Vec<ValueField>,
+    pub choices: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActionDef {
+    pub key: String,
+    pub name: String,
+    pub description: String,
+    pub opens: Vec<String>,
+    pub closes: Vec<String>,
+    pub messages: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MessageTrigger {
+    Hover,
+    Click,
+    Key,
+    Map,
+    Server,
+    Time,
+}
+
+impl MessageTrigger {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Hover => "hover",
+            Self::Click => "click",
+            Self::Key => "key",
+            Self::Map => "map",
+            Self::Server => "server",
+            Self::Time => "time",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        Some(match text {
+            "hover" => Self::Hover,
+            "click" => Self::Click,
+            "key" => Self::Key,
+            "map" => Self::Map,
+            "server" => Self::Server,
+            "time" => Self::Time,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageCategory {
+    pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageDef {
+    pub key: String,
+    pub name: String,
+    pub trigger: MessageTrigger,
+    pub on: Option<String>,
+    pub when: Vec<Condition>,
+    pub category: Option<String>,
+    pub text: String,
+    pub hold: bool,
+    pub fixed: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MessagesFile {
+    pub categories: BTreeMap<String, MessageCategory>,
+    pub messages: BTreeMap<String, MessageDef>,
+}
+
+impl MessagesFile {
+    pub fn is_empty(&self) -> bool {
+        self.categories.is_empty() && self.messages.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextDef {
+    pub key: String,
+    pub table: u32,
+    pub line: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SoundDef {
+    pub key: String,
+    pub name: String,
+    pub number: u32,
+}
+
+/// A condition in an element, screen, layout or preview.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Condition {
+    All(Vec<Condition>),
+    Any(Vec<Condition>),
+    Test(ConditionTest),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConditionTest {
+    pub subject: Subject,
+    pub op: ConditionOp,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Subject {
+    Value(String),
+    Hovered(String),
+    Pressed(String),
+    Focused(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConditionOp {
+    Is(Operand),
+    Not(Operand),
+    MoreThan(Operand),
+    LessThan(Operand),
+    Empty(bool),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Operand {
+    Literal(OperandValue),
+    Value(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OperandValue {
+    Text(String),
+    Number(i64),
+    Flag(bool),
+}
+
+/// `shift = [{ value = "...", from = 0, x = 22, y = 0 }]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShiftRule {
+    pub value: String,
+    pub from: i64,
+    pub x: i64,
+    pub y: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TooltipRef {
+    pub screen: String,
+    pub at: Option<[i32; 2]>,
+    pub flip: Option<[i32; 2]>,
+}
+
+/// One entry of `drop = [{ item = "action" }]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DropRule {
+    pub kind: String,
+    pub action: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScrollPart {
+    pub rect: Rect,
+    pub hit: Option<Rect>,
+    pub sprite: String,
+    pub action: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SliderKnob {
+    pub rect: Rect,
+    pub hit: Option<Rect>,
+    pub sprite: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StateRef {
+    Name(String),
+    Value(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NumericRef {
+    Fixed(i64),
+    Value(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Align {
+    Left,
+    Center,
+    Right,
+    TopLeft,
+}
+
+impl Align {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Center => "center",
+            Self::Right => "right",
+            Self::TopLeft => "top-left",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditFilter {
+    Any,
+    Letters,
+    Digits,
+    LettersDigits,
+    Name,
+    Password,
+    Email,
+    Amount,
+}
+
+impl EditFilter {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Any => "any",
+            Self::Letters => "letters",
+            Self::Digits => "digits",
+            Self::LettersDigits => "letters-digits",
+            Self::Name => "name",
+            Self::Password => "password",
+            Self::Email => "email",
+            Self::Amount => "amount",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        Some(match text {
+            "any" => Self::Any,
+            "letters" => Self::Letters,
+            "digits" => Self::Digits,
+            "letters-digits" => Self::LettersDigits,
+            "name" => Self::Name,
+            "password" => Self::Password,
+            "email" => Self::Email,
+            "amount" => Self::Amount,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextCase {
+    AsTyped,
+    Upper,
+    Lower,
+    FirstUpper,
+}
+
+impl TextCase {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::AsTyped => "as-typed",
+            Self::Upper => "upper",
+            Self::Lower => "lower",
+            Self::FirstUpper => "first-upper",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        Some(match text {
+            "as-typed" => Self::AsTyped,
+            "upper" => Self::Upper,
+            "lower" => Self::Lower,
+            "first-upper" => Self::FirstUpper,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Spaces {
+    Any,
+    Single,
+    None,
+}
+
+impl Spaces {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Any => "any",
+            Self::Single => "single",
+            Self::None => "none",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        Some(match text {
+            "any" => Self::Any,
+            "single" => Self::Single,
+            "none" => Self::None,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListFlow {
+    Down,
+    Right,
+    Inventory,
+}
+
+impl ListFlow {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Down => "down",
+            Self::Right => "right",
+            Self::Inventory => "inventory",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        Some(match text {
+            "down" => Self::Down,
+            "right" => Self::Right,
+            "inventory" => Self::Inventory,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DragKind {
+    Window,
+    Item,
+    Spell,
+    Skill,
+    Scroll,
+    None,
+}
+
+impl DragKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Window => "window",
+            Self::Item => "item",
+            Self::Spell => "spell",
+            Self::Skill => "skill",
+            Self::Scroll => "scroll",
+            Self::None => "none",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        Some(match text {
+            "window" => Self::Window,
+            "item" => Self::Item,
+            "spell" => Self::Spell,
+            "skill" => Self::Skill,
+            "scroll" => Self::Scroll,
+            "none" => Self::None,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScreenKind {
+    Screen,
+    Panel,
+    Window,
+    Box,
+    Popup,
+    Overlay,
+}
+
+impl ScreenKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Screen => "screen",
+            Self::Panel => "panel",
+            Self::Window => "window",
+            Self::Box => "box",
+            Self::Popup => "popup",
+            Self::Overlay => "overlay",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        Some(match text {
+            "screen" => Self::Screen,
+            "panel" => Self::Panel,
+            "window" => Self::Window,
+            "box" => Self::Box,
+            "popup" => Self::Popup,
+            "overlay" => Self::Overlay,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ElementKind {
+    Image,
+    Fill,
+    Button,
+    Area,
+    Label,
+    Edit,
+    List,
+    Scrollbar,
+    Slider,
+    Bar,
+    Picture,
+    Toggle,
+    Figure,
+    Group,
+    Special,
+}
+
+impl ElementKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Image => "image",
+            Self::Fill => "fill",
+            Self::Button => "button",
+            Self::Area => "area",
+            Self::Label => "label",
+            Self::Edit => "edit",
+            Self::List => "list",
+            Self::Scrollbar => "scrollbar",
+            Self::Slider => "slider",
+            Self::Bar => "bar",
+            Self::Picture => "picture",
+            Self::Toggle => "toggle",
+            Self::Figure => "figure",
+            Self::Group => "group",
+            Self::Special => "special",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        Some(match text {
+            "image" => Self::Image,
+            "fill" => Self::Fill,
+            "button" => Self::Button,
+            "area" => Self::Area,
+            "label" => Self::Label,
+            "edit" => Self::Edit,
+            "list" => Self::List,
+            "scrollbar" => Self::Scrollbar,
+            "slider" => Self::Slider,
+            "bar" => Self::Bar,
+            "picture" => Self::Picture,
+            "toggle" => Self::Toggle,
+            "figure" => Self::Figure,
+            "group" => Self::Group,
+            "special" => Self::Special,
+            _ => return None,
+        })
+    }
+}
+
+/// Special element settings; plain data (keys are sorted for canonical output).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SettingValue {
+    Text(String),
+    Number(i64),
+    Flag(bool),
+    List(Vec<SettingValue>),
+    Table(BTreeMap<String, SettingValue>),
+}
+
+pub type SettingMap = BTreeMap<String, SettingValue>;
+
+/// A list's named places by entry count: `places = { 1 = [[30, 183]], 2 = ... }`.
+pub type Places = BTreeMap<u32, Vec<[i32; 2]>>;
+
+/// Fields that a `[[element.case]]` may override.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CaseFields {
+    pub name: Option<String>,
+    pub rect: Option<Rect>,
+    pub hit: Option<Option<Rect>>,
+    pub hover_hit: Option<Option<Rect>>,
+    pub hit_shape: Option<Option<Vec<[i32; 2]>>>,
+    pub parent: Option<Option<String>>,
+    pub action: Option<Option<String>>,
+    pub right_action: Option<Option<String>>,
+    pub double_action: Option<Option<String>>,
+    pub hint: Option<Option<String>>,
+    pub tooltip: Option<Option<TooltipRef>>,
+    pub sound: Option<Option<String>>,
+    pub drag: Option<Option<DragKind>>,
+    pub drop: Option<Vec<DropRule>>,
+    pub shift: Option<Vec<ShiftRule>>,
+    pub sprite: Option<String>,
+    pub state: Option<StateRef>,
+    pub frame: Option<NumericRef>,
+    pub alpha: Option<u8>,
+    pub tile: Option<bool>,
+    pub color: Option<String>,
+    pub caption: Option<String>,
+    pub text: Option<String>,
+    pub style: Option<String>,
+    pub underline: Option<bool>,
+    pub size: Option<i32>,
+    pub align: Option<Align>,
+    pub wrap: Option<i32>,
+    pub line_height: Option<i32>,
+    pub max_lines: Option<i32>,
+    pub value: Option<String>,
+    pub max_length: Option<i32>,
+    pub filter: Option<EditFilter>,
+    pub letter_case: Option<TextCase>,
+    pub password: Option<bool>,
+    pub multiline: Option<bool>,
+    pub lines: Option<i32>,
+    pub border: Option<bool>,
+    pub background: Option<bool>,
+    pub strength: Option<bool>,
+    pub spaces: Option<Spaces>,
+    pub min: Option<NumericRef>,
+    pub max: Option<NumericRef>,
+    pub source: Option<String>,
+    pub rows: Option<i32>,
+    pub columns: Option<i32>,
+    pub cell: Option<[i32; 2]>,
+    pub flow: Option<ListFlow>,
+    pub places: Option<Places>,
+    pub target: Option<String>,
+    pub up: Option<ScrollPart>,
+    pub down: Option<ScrollPart>,
+    pub thumb: Option<ScrollPart>,
+    pub travel: Option<i32>,
+    pub step: Option<i32>,
+    pub repeat: Option<i32>,
+    pub knob: Option<SliderKnob>,
+    pub segments: Option<i32>,
+    pub length: Option<i32>,
+    pub direction: Option<NumericRef>,
+    pub pose: Option<String>,
+    pub special: Option<String>,
+    pub settings: Option<SettingMap>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ElementCase {
+    pub when: Vec<Condition>,
+    pub fields: CaseFields,
+}
+
+/// One element in a screen's drawing order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Element {
+    pub id: String,
+    pub name: String,
+    pub kind: ElementKind,
+    pub parent: Option<String>,
+    pub rect: Rect,
+    pub hit: Option<Rect>,
+    pub hover_hit: Option<Rect>,
+    pub hit_shape: Option<Vec<[i32; 2]>>,
+    pub when: Vec<Condition>,
+    pub shift: Vec<ShiftRule>,
+    pub action: Option<String>,
+    pub right_action: Option<String>,
+    pub double_action: Option<String>,
+    pub hint: Option<String>,
+    pub tooltip: Option<TooltipRef>,
+    pub sound: Option<String>,
+    pub drag: Option<DragKind>,
+    pub drop: Vec<DropRule>,
+    pub anchor: Option<Vec<String>>,
+    pub sprite: Option<String>,
+    pub state: Option<StateRef>,
+    pub frame: Option<NumericRef>,
+    pub alpha: Option<u8>,
+    pub tile: bool,
+    pub color: Option<String>,
+    pub caption: Option<String>,
+    pub text: Option<String>,
+    pub style: Option<String>,
+    pub underline: Option<bool>,
+    pub size: Option<i32>,
+    pub align: Option<Align>,
+    pub wrap: Option<i32>,
+    pub line_height: Option<i32>,
+    pub max_lines: Option<i32>,
+    pub value: Option<String>,
+    pub max_length: Option<i32>,
+    pub filter: Option<EditFilter>,
+    pub letter_case: Option<TextCase>,
+    pub password: bool,
+    pub multiline: bool,
+    pub lines: Option<i32>,
+    pub border: bool,
+    pub background: bool,
+    pub strength: bool,
+    pub spaces: Option<Spaces>,
+    pub min: Option<NumericRef>,
+    pub max: Option<NumericRef>,
+    pub source: Option<String>,
+    pub rows: Option<i32>,
+    pub columns: Option<i32>,
+    pub cell: Option<[i32; 2]>,
+    pub flow: Option<ListFlow>,
+    pub places: Option<Places>,
+    pub target: Option<String>,
+    pub up: Option<ScrollPart>,
+    pub down: Option<ScrollPart>,
+    pub thumb: Option<ScrollPart>,
+    pub travel: Option<i32>,
+    pub step: Option<i32>,
+    pub repeat: Option<i32>,
+    pub knob: Option<SliderKnob>,
+    pub segments: Option<i32>,
+    pub length: Option<i32>,
+    pub direction: Option<NumericRef>,
+    pub pose: Option<String>,
+    pub special: Option<String>,
+    pub settings: Option<SettingMap>,
+    pub cases: Vec<ElementCase>,
+}
+
+impl Element {
+    /// The fields before any case is applied (all optional case fields copied).
+    pub fn base_case_fields(&self) -> CaseFields {
+        CaseFields {
+            name: Some(self.name.clone()),
+            rect: Some(self.rect),
+            hit: Some(self.hit),
+            hover_hit: Some(self.hover_hit),
+            hit_shape: Some(self.hit_shape.clone()),
+            parent: Some(self.parent.clone()),
+            action: Some(self.action.clone()),
+            right_action: Some(self.right_action.clone()),
+            double_action: Some(self.double_action.clone()),
+            hint: Some(self.hint.clone()),
+            tooltip: Some(self.tooltip.clone()),
+            sound: Some(self.sound.clone()),
+            drag: Some(self.drag),
+            drop: Some(self.drop.clone()),
+            shift: Some(self.shift.clone()),
+            sprite: self.sprite.clone(),
+            state: self.state.clone(),
+            frame: self.frame.clone(),
+            alpha: self.alpha,
+            tile: Some(self.tile),
+            color: self.color.clone(),
+            caption: self.caption.clone(),
+            text: self.text.clone(),
+            style: self.style.clone(),
+            underline: self.underline,
+            size: self.size,
+            align: self.align,
+            wrap: self.wrap,
+            line_height: self.line_height,
+            max_lines: self.max_lines,
+            value: self.value.clone(),
+            max_length: self.max_length,
+            filter: self.filter,
+            letter_case: self.letter_case,
+            password: Some(self.password),
+            multiline: Some(self.multiline),
+            lines: self.lines,
+            border: Some(self.border),
+            background: Some(self.background),
+            strength: Some(self.strength),
+            spaces: self.spaces,
+            min: self.min.clone(),
+            max: self.max.clone(),
+            source: self.source.clone(),
+            rows: self.rows,
+            columns: self.columns,
+            cell: self.cell,
+            flow: self.flow,
+            places: self.places.clone(),
+            target: self.target.clone(),
+            up: self.up.clone(),
+            down: self.down.clone(),
+            thumb: self.thumb.clone(),
+            travel: self.travel,
+            step: self.step,
+            repeat: self.repeat,
+            knob: self.knob.clone(),
+            segments: self.segments,
+            length: self.length,
+            direction: self.direction.clone(),
+            pose: self.pose.clone(),
+            special: self.special.clone(),
+            settings: self.settings.clone(),
+        }
+    }
+
+    /// Applies one case's overrides to a resolved copy of the element fields.
+    pub fn apply_case(&mut self, patch: &CaseFields) {
+        if let Some(value) = &patch.name {
+            self.name = value.clone();
+        }
+        if let Some(value) = patch.rect {
+            self.rect = value;
+        }
+        if let Some(value) = &patch.hit {
+            self.hit = value.clone();
+        }
+        if let Some(value) = &patch.hover_hit {
+            self.hover_hit = value.clone();
+        }
+        if let Some(value) = &patch.hit_shape {
+            self.hit_shape = value.clone();
+        }
+        if let Some(value) = &patch.parent {
+            self.parent = value.clone();
+        }
+        if let Some(value) = &patch.action {
+            self.action = value.clone();
+        }
+        if let Some(value) = &patch.right_action {
+            self.right_action = value.clone();
+        }
+        if let Some(value) = &patch.double_action {
+            self.double_action = value.clone();
+        }
+        if let Some(value) = &patch.hint {
+            self.hint = value.clone();
+        }
+        if let Some(value) = &patch.tooltip {
+            self.tooltip = value.clone();
+        }
+        if let Some(value) = &patch.sound {
+            self.sound = value.clone();
+        }
+        if let Some(value) = &patch.drag {
+            self.drag = *value;
+        }
+        if let Some(value) = &patch.drop {
+            self.drop = value.clone();
+        }
+        if let Some(value) = &patch.shift {
+            self.shift = value.clone();
+        }
+        if let Some(value) = &patch.sprite {
+            self.sprite = Some(value.clone());
+        }
+        if let Some(value) = &patch.state {
+            self.state = Some(value.clone());
+        }
+        if let Some(value) = &patch.frame {
+            self.frame = Some(value.clone());
+        }
+        if let Some(value) = patch.alpha {
+            self.alpha = Some(value);
+        }
+        if let Some(value) = patch.tile {
+            self.tile = value;
+        }
+        if let Some(value) = &patch.color {
+            self.color = Some(value.clone());
+        }
+        if let Some(value) = &patch.caption {
+            self.caption = Some(value.clone());
+        }
+        if let Some(value) = &patch.text {
+            self.text = Some(value.clone());
+        }
+        if let Some(value) = &patch.style {
+            self.style = Some(value.clone());
+        }
+        if let Some(value) = patch.underline {
+            self.underline = Some(value);
+        }
+        if let Some(value) = patch.size {
+            self.size = Some(value);
+        }
+        if let Some(value) = patch.align {
+            self.align = Some(value);
+        }
+        if let Some(value) = patch.wrap {
+            self.wrap = Some(value);
+        }
+        if let Some(value) = patch.line_height {
+            self.line_height = Some(value);
+        }
+        if let Some(value) = patch.max_lines {
+            self.max_lines = Some(value);
+        }
+        if let Some(value) = &patch.value {
+            self.value = Some(value.clone());
+        }
+        if let Some(value) = patch.max_length {
+            self.max_length = Some(value);
+        }
+        if let Some(value) = patch.filter {
+            self.filter = Some(value);
+        }
+        if let Some(value) = patch.letter_case {
+            self.letter_case = Some(value);
+        }
+        if let Some(value) = patch.password {
+            self.password = value;
+        }
+        if let Some(value) = patch.multiline {
+            self.multiline = value;
+        }
+        if let Some(value) = patch.lines {
+            self.lines = Some(value);
+        }
+        if let Some(value) = patch.border {
+            self.border = value;
+        }
+        if let Some(value) = patch.background {
+            self.background = value;
+        }
+        if let Some(value) = patch.strength {
+            self.strength = value;
+        }
+        if let Some(value) = patch.spaces {
+            self.spaces = Some(value);
+        }
+        if let Some(value) = &patch.min {
+            self.min = Some(value.clone());
+        }
+        if let Some(value) = &patch.max {
+            self.max = Some(value.clone());
+        }
+        if let Some(value) = &patch.source {
+            self.source = Some(value.clone());
+        }
+        if let Some(value) = patch.rows {
+            self.rows = Some(value);
+        }
+        if let Some(value) = patch.columns {
+            self.columns = Some(value);
+        }
+        if let Some(value) = patch.cell {
+            self.cell = Some(value);
+        }
+        if let Some(value) = patch.flow {
+            self.flow = Some(value);
+        }
+        if let Some(value) = &patch.places {
+            self.places = Some(value.clone());
+        }
+        if let Some(value) = &patch.target {
+            self.target = Some(value.clone());
+        }
+        if let Some(value) = &patch.up {
+            self.up = Some(value.clone());
+        }
+        if let Some(value) = &patch.down {
+            self.down = Some(value.clone());
+        }
+        if let Some(value) = &patch.thumb {
+            self.thumb = Some(value.clone());
+        }
+        if let Some(value) = patch.travel {
+            self.travel = Some(value);
+        }
+        if let Some(value) = patch.step {
+            self.step = Some(value);
+        }
+        if let Some(value) = patch.repeat {
+            self.repeat = Some(value);
+        }
+        if let Some(value) = &patch.knob {
+            self.knob = Some(value.clone());
+        }
+        if let Some(value) = patch.segments {
+            self.segments = Some(value);
+        }
+        if let Some(value) = patch.length {
+            self.length = Some(value);
+        }
+        if let Some(value) = &patch.direction {
+            self.direction = Some(value.clone());
+        }
+        if let Some(value) = &patch.pose {
+            self.pose = Some(value.clone());
+        }
+        if let Some(value) = &patch.special {
+            self.special = Some(value.clone());
+        }
+        if let Some(value) = &patch.settings {
+            self.settings = Some(value.clone());
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScreenLayout {
+    pub when: Vec<Condition>,
+    pub rect: Rect,
+    pub draggable: Option<Rect>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Preview {
+    pub name: String,
+    pub hover: Option<String>,
+    pub pressed: Option<String>,
+    pub focused: Option<String>,
+    pub open: Vec<String>,
+    pub values: BTreeMap<String, GuiValue>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Screen {
+    pub key: String,
+    pub name: String,
+    pub kind: ScreenKind,
+    pub rect: Rect,
+    pub draggable: Option<Rect>,
+    pub layer: i32,
+    pub closes: Vec<String>,
+    pub pages: Vec<String>,
+    pub when: Vec<Condition>,
+    pub layouts: Vec<ScreenLayout>,
+    pub elements: Vec<Element>,
+    pub previews: Vec<Preview>,
+}
+
+/// Every GUI data collection merged (built-in or built-in plus a project overlay).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GuiData {
+    pub theme: GuiTheme,
+    pub sprites: BTreeMap<String, SpriteDef>,
+    pub screens: BTreeMap<String, Screen>,
+    pub values: BTreeMap<String, ValueDef>,
+    pub actions: BTreeMap<String, ActionDef>,
+    pub messages: MessagesFile,
+    pub texts: BTreeMap<String, TextDef>,
+    pub sounds: BTreeMap<String, SoundDef>,
+}

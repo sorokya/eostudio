@@ -10,18 +10,8 @@ id = "background"
 name = "Barber window"
 kind = "image"
 rect = [0, 0, 425, 193]
-sprite = "barber.background"
 drag = "window"
-
-[[element]]
-id = "reset-glow-arrow"
-name = "Reset hair arrow"
-kind = "image"
-rect = [392, 29, 10, 16]
-sprite = "barber.reset-arrow"
-opacity = 71
-state = "hover"
-when = [{ value = "barber.reset_hovered", is = true }]
+sprite = "barber.background"
 
 [[element]]
 id = "reset-arrow"
@@ -29,17 +19,20 @@ name = "Reset hair arrow"
 kind = "image"
 rect = [392, 29, 10, 16]
 sprite = "barber.reset-arrow"
-opacity = 71
-when = [{ value = "barber.reset_hovered", is = false }]
+alpha = 180
+
+[[element.case]]
+when = [{ hovered = "reset-style" }]
+state = "hover"
 
 [[element]]
 id = "previous-glow"
 name = "Previous page glow"
 kind = "image"
 rect = [16, 24, 15, 91]
+when = [{ hovered = "previous-page" }]
 sprite = "barber.arrow-glow"
-opacity = 5
-when = [{ value = "barber.previous_hovered", is = true }]
+alpha = 12
 
 [[element]]
 id = "previous-arrow"
@@ -47,26 +40,24 @@ name = "Previous page arrow"
 kind = "image"
 rect = [20, 65, 5, 5]
 sprite = "barber.previous-arrow"
-opacity = 24
-when = [{ value = "barber.previous_hovered", is = false }]
 
-[[element]]
-id = "previous-arrow-hover"
+[[element.case]]
+when = [{ hovered = "previous-page" }]
 name = "Previous page arrow, hovered"
-kind = "image"
-rect = [20, 65, 5, 5]
-sprite = "barber.previous-arrow"
-opacity = 47
-when = [{ value = "barber.previous_hovered", is = true }]
+alpha = 120
+
+[[element.case]]
+name = "Previous page arrow"
+alpha = 60
 
 [[element]]
 id = "next-glow"
 name = "Next page glow"
 kind = "image"
 rect = [278, 24, 15, 91]
+when = [{ hovered = "next-page" }]
 sprite = "barber.arrow-glow"
-opacity = 5
-when = [{ value = "barber.next_hovered", is = true }]
+alpha = 12
 
 [[element]]
 id = "next-arrow"
@@ -74,29 +65,27 @@ name = "Next page arrow"
 kind = "image"
 rect = [284, 65, 4, 5]
 sprite = "barber.next-arrow"
-opacity = 24
-when = [{ value = "barber.next_hovered", is = false }]
 
-[[element]]
-id = "next-arrow-hover"
+[[element.case]]
+when = [{ hovered = "next-page" }]
 name = "Next page arrow, hovered"
-kind = "image"
-rect = [284, 65, 4, 5]
-sprite = "barber.next-arrow"
-opacity = 47
-when = [{ value = "barber.next_hovered", is = true }]
+alpha = 120
+
+[[element.case]]
+name = "Next page arrow"
+alpha = 60
 
 [[element]]
 id = "styles"
 name = "Hairstyles"
 kind = "list"
 rect = [30, 32, 248, 72]
+action = "barber.pick-style"
 source = "barber.styles"
 rows = 2
 columns = 8
 cell = [31, 36]
 flow = "inventory"
-action = "barber.pick-style"
 
 [[element]]
 id = "style-highlight"
@@ -104,9 +93,9 @@ name = "Hovered style cell"
 kind = "image"
 parent = "styles"
 rect = [1, 0, 31, 31]
-sprite = "control.short-highlight"
-opacity = 5
 when = [{ value = "item.hovered", is = true }]
+sprite = "control.short-highlight"
+alpha = 12
 
 [[element]]
 id = "style-preview"
@@ -114,7 +103,7 @@ name = "Hair style preview"
 kind = "special"
 parent = "styles"
 rect = [0, 0, 31, 36]
-special = "hair-style-preview"
+special = "hair-styles"
 settings = { style = "item.style" }
 
 [[element]]
@@ -123,7 +112,7 @@ name = "Preview figure"
 kind = "figure"
 rect = [350, 50, 68, 84]
 value = "barber.preview"
-direction = "barber.preview_direction"
+direction = { value = "barber.preview_direction" }
 
 [[element]]
 id = "preview-click"
@@ -252,8 +241,8 @@ name = "Accept"
 kind = "button"
 rect = [215, 151, 90, 28]
 hit = [215, 151, 90, 28]
-sprite = "game.button-4"
 action = "barber.accept"
+sprite = "game.button-4"
 
 [[element]]
 id = "close"
@@ -261,6 +250,6 @@ name = "Close"
 kind = "button"
 rect = [308, 151, 90, 28]
 hit = [308, 151, 91, 28]
-sprite = "game.button-1"
 action = "barber.close"
 sound = "dialog-button-click"
+sprite = "game.button-1"
