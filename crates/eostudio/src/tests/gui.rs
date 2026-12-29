@@ -2452,18 +2452,18 @@ fn both_client_presets_show_their_own_screens_and_graphics() {
 
 #[test]
 fn every_screen_opens_in_both_presets_without_gui_problems() {
-    for (label, preset, expected_screens, open_fn) in [
+    for (label, preset, expected_count, open_fn) in [
         (
             "gui-all-028",
             "0.0.28",
-            "0.0.28",
+            59usize,
             (|label: &str, w: i32, h: i32| open_project(label, w, h))
                 as fn(&str, i32, i32) -> Option<(Harness<App>, TempDir, TestHooks)>,
         ),
         (
             "gui-all-03x",
             "0.3.x",
-            "0.3.x",
+            69usize,
             (|label: &str, w: i32, h: i32| open_0329_project(label, w, h))
                 as fn(&str, i32, i32) -> Option<(Harness<App>, TempDir, TestHooks)>,
         ),
@@ -2491,8 +2491,11 @@ fn every_screen_opens_in_both_presets_without_gui_problems() {
             "{preset} has no GUI problems: {gui_problems:?}"
         );
         let keys: Vec<String> = data.screens.keys().cloned().collect();
-        assert!(keys.len() >= 55, "{preset} screens: {}", keys.len());
-        let _ = expected_screens;
+        assert_eq!(
+            keys.len(),
+            expected_count,
+            "{preset} opens all built-in screens"
+        );
         for key in keys {
             let doc = DocKey::GuiScreen(key.clone());
             h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
@@ -2671,4 +2674,576 @@ fn layout_fits_main_and_shop_screens_at_1024_and_1920() {
             settle(&mut h);
         }
     }
+}
+
+fn save_and_wait(h: &mut Harness<App>) {
+    h.send(Msg::Menu(MenuMsg::Save));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        settle(h);
+        let dirty = h
+            .app()
+            .open
+            .as_ref()
+            .is_some_and(|open| open.project.is_dirty());
+        if !dirty || Instant::now() >= deadline {
+            break;
+        }
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+    assert!(!h.app().open.as_ref().unwrap().project.is_dirty(), "saved");
+}
+
+fn reloaded_gui(project_dir: &std::path::Path) -> eostudio_core::gui::GuiData {
+    let loaded = Project::load(&NativeFs, project_dir.to_string_lossy().as_ref()).expect("reload");
+    loaded.gui_data()
+}
+
+fn proof_shop(
+    label: &str,
+) -> Option<(Harness<App>, TempDir, TestHooks, std::path::PathBuf, DocKey)> {
+    let (mut h, temp, hooks) = open_project(label, 1280, 900)?;
+    let doc = open_shop(&mut h);
+    let path = h.app().open.as_ref().unwrap().path.clone();
+    Some((h, temp, hooks, path, doc))
+}
+
+#[test]
+fn proof_move_undo_redo_save_reload_and_reset() {
+    let Some((mut h, _temp, _hooks, path, doc)) = proof_shop("gui-proof-move-c") else {
+        return;
+    };
+    select_part(&mut h, &doc, "title");
+    let default = element(&shop_screen(&h), "title").rect;
+    assert_ne!(default[0], 40);
+    let change = || {
+        Msg::Gui(GuiMsg::PropertyChange {
+            doc: doc.clone(),
+            id: PropertyId::new(21),
+            value: PropValue::Integer(40),
+        })
+    };
+    h.send(change());
+    settle(&mut h);
+    assert_eq!(element(&shop_screen(&h), "title").rect[0], 40);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    assert_eq!(element(&shop_screen(&h), "title").rect, default);
+    h.send(Msg::Menu(MenuMsg::Redo));
+    settle(&mut h);
+    assert_eq!(element(&shop_screen(&h), "title").rect[0], 40);
+    save_and_wait(&mut h);
+    assert_eq!(
+        element(&reloaded_gui(&path).screens["shop"], "title").rect[0],
+        40
+    );
+    h.send(Msg::Gui(GuiMsg::PropertyReset {
+        doc: doc.clone(),
+        id: PropertyId::new(21),
+    }));
+    settle(&mut h);
+    assert_eq!(element(&shop_screen(&h), "title").rect, default);
+    save_and_wait(&mut h);
+    assert_eq!(
+        element(&reloaded_gui(&path).screens["shop"], "title").rect,
+        default
+    );
+}
+
+#[test]
+fn proof_resize_undo_redo_save_reload_and_reset() {
+    let Some((mut h, _temp, _hooks, path, doc)) = proof_shop("gui-proof-resize-c") else {
+        return;
+    };
+    select_part(&mut h, &doc, "title");
+    let default = element(&shop_screen(&h), "title").rect;
+    h.send(Msg::Gui(GuiMsg::PropertyChange {
+        doc: doc.clone(),
+        id: PropertyId::new(23),
+        value: PropValue::Integer(150),
+    }));
+    settle(&mut h);
+    assert_eq!(element(&shop_screen(&h), "title").rect[2], 150);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    assert_eq!(element(&shop_screen(&h), "title").rect, default);
+    h.send(Msg::Menu(MenuMsg::Redo));
+    settle(&mut h);
+    assert_eq!(element(&shop_screen(&h), "title").rect[2], 150);
+    save_and_wait(&mut h);
+    assert_eq!(
+        element(&reloaded_gui(&path).screens["shop"], "title").rect[2],
+        150
+    );
+    h.send(Msg::Gui(GuiMsg::PropertyReset {
+        doc: doc.clone(),
+        id: PropertyId::new(23),
+    }));
+    settle(&mut h);
+    assert_eq!(element(&shop_screen(&h), "title").rect, default);
+    save_and_wait(&mut h);
+    assert_eq!(
+        element(&reloaded_gui(&path).screens["shop"], "title").rect,
+        default
+    );
+}
+
+#[test]
+fn proof_align_undo_redo_save_reload_and_reset() {
+    let Some((mut h, _temp, _hooks, path, doc)) = proof_shop("gui-proof-align-c") else {
+        return;
+    };
+    let screen = shop_screen(&h);
+    let ids: Vec<bevel::DesignId> = ["background", "title"]
+        .iter()
+        .map(|id| {
+            let index = screen
+                .elements
+                .iter()
+                .position(|element| element.id == *id)
+                .unwrap();
+            bevel::DesignId::new(index as u32 + 1)
+        })
+        .collect();
+    h.send(Msg::Gui(GuiMsg::Design {
+        doc: doc.clone(),
+        event: bevel::DesignEvent::Select(ids),
+    }));
+    settle(&mut h);
+    let title_left = element(&shop_screen(&h), "title").rect[0];
+    let default_left = element(&shop_screen(&h), "background").rect[0];
+    assert_ne!(title_left, default_left);
+    h.send(Msg::Gui(GuiMsg::Tool {
+        doc: doc.clone(),
+        action: GuiToolAction::AlignLeft,
+    }));
+    settle(&mut h);
+    assert_eq!(element(&shop_screen(&h), "background").rect[0], title_left);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    assert_eq!(
+        element(&shop_screen(&h), "background").rect[0],
+        default_left
+    );
+    h.send(Msg::Menu(MenuMsg::Redo));
+    settle(&mut h);
+    assert_eq!(element(&shop_screen(&h), "background").rect[0], title_left);
+    save_and_wait(&mut h);
+    assert_eq!(
+        element(&reloaded_gui(&path).screens["shop"], "background").rect[0],
+        title_left
+    );
+    select_part(&mut h, &doc, "background");
+    h.send(Msg::Gui(GuiMsg::PropertyReset {
+        doc: doc.clone(),
+        id: PropertyId::new(21),
+    }));
+    settle(&mut h);
+    assert_eq!(
+        element(&shop_screen(&h), "background").rect[0],
+        default_left
+    );
+    save_and_wait(&mut h);
+    assert_eq!(
+        element(&reloaded_gui(&path).screens["shop"], "background").rect[0],
+        default_left
+    );
+}
+
+#[test]
+fn proof_picture_undo_redo_save_reload_and_reset() {
+    let Some((mut h, _temp, _hooks, path, doc)) = proof_shop("gui-proof-picture-c") else {
+        return;
+    };
+    select_part(&mut h, &doc, "background");
+    let default = element(&shop_screen(&h), "background").sprite.clone();
+    h.send(Msg::Gui(GuiMsg::PropertyActivate {
+        doc: doc.clone(),
+        id: PropertyId::new(40),
+    }));
+    settle(&mut h);
+    h.send(Msg::Gui(GuiMsg::PickerFilter(String::new())));
+    settle(&mut h);
+    h.send(Msg::Gui(GuiMsg::PickerSelect(Some(0))));
+    settle(&mut h);
+    h.send(Msg::Gui(GuiMsg::PickerAccept {
+        mode: GuiPickerMode::Sprites,
+    }));
+    settle(&mut h);
+    let chosen = element(&shop_screen(&h), "background").sprite.clone();
+    assert_ne!(chosen, default);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    assert_eq!(element(&shop_screen(&h), "background").sprite, default);
+    h.send(Msg::Menu(MenuMsg::Redo));
+    settle(&mut h);
+    assert_eq!(element(&shop_screen(&h), "background").sprite, chosen);
+    save_and_wait(&mut h);
+    assert_eq!(
+        element(&reloaded_gui(&path).screens["shop"], "background").sprite,
+        chosen
+    );
+    h.send(Msg::Gui(GuiMsg::PropertyReset {
+        doc: doc.clone(),
+        id: PropertyId::new(40),
+    }));
+    settle(&mut h);
+    assert_eq!(element(&shop_screen(&h), "background").sprite, default);
+    save_and_wait(&mut h);
+    assert_eq!(
+        element(&reloaded_gui(&path).screens["shop"], "background").sprite,
+        default
+    );
+}
+
+#[test]
+fn proof_text_undo_redo_save_reload_and_reset() {
+    let Some((mut h, _temp, _hooks)) = open_project("gui-proof-text-c", 1280, 900) else {
+        return;
+    };
+    let doc = DocKey::GuiScreen("panel-group".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    settle(&mut h);
+    let path = h.app().open.as_ref().unwrap().path.clone();
+    select_part(&mut h, &doc, "member-hp-label");
+    let default = element(
+        &h.app().open.as_ref().unwrap().project.gui_data().screens["panel-group"],
+        "member-hp-label",
+    )
+    .text
+    .clone();
+    assert_eq!(default.as_deref(), Some("HP"));
+    h.send(Msg::Gui(GuiMsg::PropertyChange {
+        doc: doc.clone(),
+        id: PropertyId::new(60),
+        value: PropValue::Text("HP+".to_owned()),
+    }));
+    settle(&mut h);
+    assert_eq!(
+        element(
+            &h.app().open.as_ref().unwrap().project.gui_data().screens["panel-group"],
+            "member-hp-label"
+        )
+        .text
+        .as_deref(),
+        Some("HP+")
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    assert_eq!(
+        element(
+            &h.app().open.as_ref().unwrap().project.gui_data().screens["panel-group"],
+            "member-hp-label"
+        )
+        .text,
+        default
+    );
+    h.send(Msg::Menu(MenuMsg::Redo));
+    settle(&mut h);
+    save_and_wait(&mut h);
+    assert_eq!(
+        element(
+            &reloaded_gui(&path).screens["panel-group"],
+            "member-hp-label"
+        )
+        .text
+        .as_deref(),
+        Some("HP+")
+    );
+    h.send(Msg::Gui(GuiMsg::PropertyReset {
+        doc: doc.clone(),
+        id: PropertyId::new(60),
+    }));
+    settle(&mut h);
+    assert_eq!(
+        element(
+            &h.app().open.as_ref().unwrap().project.gui_data().screens["panel-group"],
+            "member-hp-label"
+        )
+        .text,
+        default
+    );
+    save_and_wait(&mut h);
+    assert_eq!(
+        element(
+            &reloaded_gui(&path).screens["panel-group"],
+            "member-hp-label"
+        )
+        .text,
+        default
+    );
+}
+
+#[test]
+fn proof_color_undo_redo_save_reload_and_reset() {
+    let Some((mut h, _temp, _hooks)) = open_project("gui-proof-color-c", 1280, 900) else {
+        return;
+    };
+    let doc = DocKey::GuiScreen("panel-group".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    settle(&mut h);
+    let path = h.app().open.as_ref().unwrap().path.clone();
+    select_part(&mut h, &doc, "count");
+    let default = element(
+        &h.app().open.as_ref().unwrap().project.gui_data().screens["panel-group"],
+        "count",
+    )
+    .color
+    .clone();
+    assert_eq!(default.as_deref(), Some("#e6e6e6"));
+    h.send(Msg::Gui(GuiMsg::PropertyChange {
+        doc: doc.clone(),
+        id: PropertyId::new(69),
+        value: PropValue::Color(bevel::Color::rgb(0x123456)),
+    }));
+    settle(&mut h);
+    assert_eq!(
+        element(
+            &h.app().open.as_ref().unwrap().project.gui_data().screens["panel-group"],
+            "count"
+        )
+        .color
+        .as_deref(),
+        Some("#123456")
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    assert_eq!(
+        element(
+            &h.app().open.as_ref().unwrap().project.gui_data().screens["panel-group"],
+            "count"
+        )
+        .color,
+        default
+    );
+    h.send(Msg::Menu(MenuMsg::Redo));
+    settle(&mut h);
+    save_and_wait(&mut h);
+    assert_eq!(
+        element(&reloaded_gui(&path).screens["panel-group"], "count")
+            .color
+            .as_deref(),
+        Some("#123456")
+    );
+    h.send(Msg::Gui(GuiMsg::PropertyReset {
+        doc: doc.clone(),
+        id: PropertyId::new(69),
+    }));
+    settle(&mut h);
+    assert_eq!(
+        element(
+            &h.app().open.as_ref().unwrap().project.gui_data().screens["panel-group"],
+            "count"
+        )
+        .color,
+        default
+    );
+    save_and_wait(&mut h);
+    assert_eq!(
+        element(&reloaded_gui(&path).screens["panel-group"], "count").color,
+        default
+    );
+}
+
+#[test]
+fn proof_font_undo_redo_save_reload_and_reset() {
+    let Some((mut h, _temp, _hooks)) = open_project("gui-proof-font-c", 1280, 900) else {
+        return;
+    };
+    let doc = DocKey::GuiScreen("panel-group".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    settle(&mut h);
+    let path = h.app().open.as_ref().unwrap().path.clone();
+    select_part(&mut h, &doc, "count");
+    let data = h.app().open.as_ref().unwrap().project.gui_data();
+    let default = element(&data.screens["panel-group"], "count").style.clone();
+    assert_eq!(default.as_deref(), Some("panel"));
+    let dialog_index = data
+        .theme
+        .styles
+        .keys()
+        .position(|key| key == "dialog")
+        .expect("dialog style")
+        + 1;
+    h.send(Msg::Gui(GuiMsg::PropertyChange {
+        doc: doc.clone(),
+        id: PropertyId::new(62),
+        value: PropValue::Enum(dialog_index),
+    }));
+    settle(&mut h);
+    assert_eq!(
+        element(
+            &h.app().open.as_ref().unwrap().project.gui_data().screens["panel-group"],
+            "count"
+        )
+        .style
+        .as_deref(),
+        Some("dialog")
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    assert_eq!(
+        element(
+            &h.app().open.as_ref().unwrap().project.gui_data().screens["panel-group"],
+            "count"
+        )
+        .style,
+        default
+    );
+    h.send(Msg::Menu(MenuMsg::Redo));
+    settle(&mut h);
+    save_and_wait(&mut h);
+    assert_eq!(
+        element(&reloaded_gui(&path).screens["panel-group"], "count")
+            .style
+            .as_deref(),
+        Some("dialog")
+    );
+    h.send(Msg::Gui(GuiMsg::PropertyReset {
+        doc: doc.clone(),
+        id: PropertyId::new(62),
+    }));
+    settle(&mut h);
+    assert_eq!(
+        element(
+            &h.app().open.as_ref().unwrap().project.gui_data().screens["panel-group"],
+            "count"
+        )
+        .style,
+        default
+    );
+    save_and_wait(&mut h);
+    assert_eq!(
+        element(&reloaded_gui(&path).screens["panel-group"], "count").style,
+        default
+    );
+}
+
+#[test]
+fn proof_click_area_undo_redo_save_reload_and_reset() {
+    let Some((mut h, _temp, _hooks, path, doc)) = proof_shop("gui-proof-click-c") else {
+        return;
+    };
+    select_part(&mut h, &doc, "title");
+    let default = element(&shop_screen(&h), "title").hit;
+    assert_eq!(default, None);
+    h.send(Msg::Gui(GuiMsg::PropertyChange {
+        doc: doc.clone(),
+        id: PropertyId::new(201),
+        value: PropValue::Integer(40),
+    }));
+    settle(&mut h);
+    let changed = element(&shop_screen(&h), "title").hit;
+    assert_eq!(changed.map(|hit| hit[0]), Some(40));
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    assert_eq!(element(&shop_screen(&h), "title").hit, default);
+    h.send(Msg::Menu(MenuMsg::Redo));
+    settle(&mut h);
+    assert_eq!(element(&shop_screen(&h), "title").hit, changed);
+    save_and_wait(&mut h);
+    assert_eq!(
+        element(&reloaded_gui(&path).screens["shop"], "title").hit,
+        changed
+    );
+    h.send(Msg::Gui(GuiMsg::PropertyReset {
+        doc: doc.clone(),
+        id: PropertyId::new(201),
+    }));
+    settle(&mut h);
+    assert_eq!(element(&shop_screen(&h), "title").hit, default);
+    save_and_wait(&mut h);
+    assert_eq!(
+        element(&reloaded_gui(&path).screens["shop"], "title").hit,
+        default
+    );
+}
+
+#[test]
+fn proof_hover_message_undo_redo_save_reload_and_reset() {
+    let Some((mut h, _temp, _hooks)) = open_project("gui-proof-hover-c", 1280, 900) else {
+        return;
+    };
+    let doc = DocKey::GuiScreen("panel-inventory".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    settle(&mut h);
+    let path = h.app().open.as_ref().unwrap().path.clone();
+    select_part(&mut h, &doc, "grid");
+    let key = element(
+        &h.app().open.as_ref().unwrap().project.gui_data().screens["panel-inventory"],
+        "grid",
+    )
+    .hint
+    .clone()
+    .expect("grid hint message");
+    let default = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .gui_data()
+        .messages
+        .messages[&key]
+        .text
+        .clone();
+    assert_ne!(default, "Look closely");
+    h.send(Msg::Gui(GuiMsg::PropertyChange {
+        doc: doc.clone(),
+        id: PropertyId::new(280),
+        value: PropValue::Text("Look closely".to_owned()),
+    }));
+    settle(&mut h);
+    assert_eq!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .gui_data()
+            .messages
+            .messages[&key]
+            .text,
+        "Look closely"
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    assert_eq!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .gui_data()
+            .messages
+            .messages[&key]
+            .text,
+        default
+    );
+    h.send(Msg::Menu(MenuMsg::Redo));
+    settle(&mut h);
+    save_and_wait(&mut h);
+    assert_eq!(
+        reloaded_gui(&path).messages.messages[&key].text,
+        "Look closely"
+    );
+    h.send(Msg::Gui(GuiMsg::PropertyReset {
+        doc: doc.clone(),
+        id: PropertyId::new(280),
+    }));
+    settle(&mut h);
+    assert_eq!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .gui_data()
+            .messages
+            .messages[&key]
+            .text,
+        default
+    );
+    save_and_wait(&mut h);
+    assert_eq!(reloaded_gui(&path).messages.messages[&key].text, default);
 }

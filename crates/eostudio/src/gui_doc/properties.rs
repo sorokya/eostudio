@@ -2517,6 +2517,10 @@ pub fn is_hover_area_property(id: PropertyId) -> bool {
     id == pid(P::HoverArea)
 }
 
+pub fn is_hint_property(id: PropertyId) -> bool {
+    id == pid(P::Hint)
+}
+
 pub fn is_color_property(id: PropertyId) -> bool {
     id == pid(P::Color) || id == pid(P::TextColor)
 }

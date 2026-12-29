@@ -778,6 +778,37 @@ pub(crate) fn open_string_picker(
     );
 }
 
+/// Restores a message's built-in definition in `messages.toml` as one undo step.
+pub(crate) fn reset_message_to_builtin(
+    app: &mut App,
+    ui: &mut bevel::Ui<Msg>,
+    key: &DocKey,
+    message_key: &str,
+    default_message: &MessageDef,
+) -> Result<bool, String> {
+    let mut changes = Vec::new();
+    app.edit_project(|project, _refs| -> Result<(), String> {
+        let mut data = project.gui_data();
+        if data.messages.messages.get(message_key) == Some(default_message) {
+            return Ok(());
+        }
+        data.messages
+            .messages
+            .insert(message_key.to_owned(), default_message.clone());
+        let after = gui::write::write_messages(&data.messages);
+        if let Some(change) = write_gui_file(project, "messages.toml", after)? {
+            changes.push(change);
+        }
+        Ok(())
+    })
+    .ok_or_else(|| "No project open".to_owned())??;
+    if changes.is_empty() {
+        return Ok(false);
+    }
+    record_full_history_and_refresh(app, ui, key, "Reset Message", changes, Vec::new(), false);
+    Ok(true)
+}
+
 /// Changes any plain field of a message and writes `messages.toml` as one undo
 /// step.
 pub(crate) fn edit_message_field(

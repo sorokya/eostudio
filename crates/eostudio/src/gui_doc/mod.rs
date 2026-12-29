@@ -3442,6 +3442,30 @@ fn handle_property_reset(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, id: Prop
         }
         return;
     };
+    if properties::is_hint_property(id) {
+        let data = project.gui_data();
+        let hint_key = data
+            .screens
+            .get(&screen_key)
+            .and_then(|screen| screen.elements.iter().find(|element| element.id == part))
+            .and_then(|element| element.hint.clone());
+        if let Some(hint_key) = hint_key
+            && let Some(default_message) = builtin_for(&project)
+                .messages
+                .messages
+                .get(&hint_key)
+                .cloned()
+        {
+            match content::reset_message_to_builtin(app, ui, key, &hint_key, &default_message) {
+                Ok(true) => return,
+                Ok(false) => {}
+                Err(error) => {
+                    status::set_message(ui, app.status, error);
+                    return;
+                }
+            }
+        }
+    }
     let Some(field) =
         properties::element_from_builtin_field(builtin_for(&project), &screen_key, &part, id.get())
     else {
