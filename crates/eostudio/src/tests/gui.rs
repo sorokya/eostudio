@@ -1051,7 +1051,7 @@ fn preview_bar_lists_pages_hover_empty_and_long_list_and_uses_record_samples() {
 #[test]
 fn sample_contents_keep_builtin_list_samples_and_the_game_screen_stays_plain() {
     use eostudio_core::gui::{DrawKind, GuiState, GuiValue};
-    let Some((mut h, _temp, _hooks)) = open_0329_project("gui-samples-c", 1280, 900) else {
+    let Some((h, _temp, _hooks)) = open_0329_project("gui-samples-c", 1280, 900) else {
         return;
     };
     let project = h.app().open.as_ref().unwrap().project.clone();
@@ -1543,6 +1543,132 @@ fn messages_document_filters_edits_makes_strings_and_adds_map_hover_messages() {
     assert_eq!(added.on.as_deref(), Some("door"));
     assert!(added.fixed);
     assert!(project.gui.messages.is_some());
+}
+
+#[test]
+fn message_placeholders_preview_samples_and_used_by_navigation() {
+    use crate::msg::MessagesMsg;
+    let Some((mut h, _temp, _hooks)) = open_0329_project("gui-messages-c", 1280, 900) else {
+        return;
+    };
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let data = project.gui_data();
+    let words = |key: &str| {
+        crate::gui_doc::content::words_for_template(
+            &data,
+            &project,
+            &data.messages.messages[key].text,
+        )
+    };
+    assert_eq!(
+        words("paperdoll.slot-armlet"),
+        "Armlet equipment <worn item>"
+    );
+    assert_eq!(words("experience.gained"), "You gained <experience> EXP");
+    assert_eq!(
+        words("party.already-in-yours"),
+        "<player name> is already in your party"
+    );
+    assert_eq!(
+        crate::gui_doc::content::message_preview_words(&data, &project, "experience.gained"),
+        "You gained 1250 EXP"
+    );
+    assert_eq!(
+        crate::gui_doc::content::message_preview_words(&data, &project, "paperdoll.slot-armlet"),
+        "Armlet equipment, Gold, 3 weight, 37 / 100 carried"
+    );
+
+    let doc = open_messages_doc(&mut h);
+    h.send(Msg::Gui(GuiMsg::Messages(MessagesMsg::SelectKey {
+        doc: doc.clone(),
+        key: "experience.gained".to_owned(),
+    })));
+    settle(&mut h);
+    let (preview, list) = {
+        let state = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.gui_messages.as_ref())
+            .expect("messages doc");
+        (state.preview, state.list)
+    };
+    assert!(
+        h.ui()[preview].caption().contains("You gained 1250 EXP"),
+        "preview uses real samples: {}",
+        h.ui()[preview].caption()
+    );
+    assert!(h.ui()[list].len() > 0);
+
+    // A part used by a message opens its screen and selects the part.
+    h.send(Msg::Gui(GuiMsg::Messages(MessagesMsg::SelectKey {
+        doc: doc.clone(),
+        key: "inventory.item-hover".to_owned(),
+    })));
+    settle(&mut h);
+    let (used_list, targets) = {
+        let state = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.gui_messages.as_ref())
+            .unwrap();
+        (state.used_by_list, state.used_by_targets.clone())
+    };
+    assert_eq!(h.ui()[used_list].len(), targets.len());
+    let part_row = targets
+        .iter()
+        .position(|usage| usage.part.is_some())
+        .expect("a part use");
+    assert!(
+        targets[part_row].label.contains("Inventory"),
+        "{}",
+        targets[part_row].label
+    );
+    h.send(Msg::Gui(GuiMsg::Messages(MessagesMsg::UsageActivate {
+        doc: doc.clone(),
+        row: part_row,
+    })));
+    settle(&mut h);
+    let screen_doc_key = DocKey::GuiScreen("panel-inventory".to_owned());
+    assert!(h.app().documents.iter().any(|d| d.key == screen_doc_key));
+    assert_eq!(
+        screen_doc(&h, &screen_doc_key).primary.as_deref(),
+        Some("grid")
+    );
+
+    // An action used by a message is listed and opens its place as well.
+    h.send(Msg::Gui(GuiMsg::Messages(MessagesMsg::SelectKey {
+        doc: doc.clone(),
+        key: "inventory.no-gold".to_owned(),
+    })));
+    settle(&mut h);
+    let targets = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.gui_messages.as_ref())
+        .unwrap()
+        .used_by_targets
+        .clone();
+    let action_row = targets
+        .iter()
+        .position(|usage| usage.label.starts_with("Action:"))
+        .expect("an action use");
+    h.send(Msg::Gui(GuiMsg::Messages(MessagesMsg::UsageActivate {
+        doc: doc.clone(),
+        row: action_row,
+    })));
+    settle(&mut h);
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .any(|document| matches!(document.key, DocKey::GuiScreen(_)))
+    );
 }
 
 #[test]

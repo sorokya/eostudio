@@ -2145,6 +2145,10 @@ pub enum MessagesMsg {
     AddMap {
         doc: DocKey,
     },
+    UsageActivate {
+        doc: DocKey,
+        row: usize,
+    },
 }
 
 /// Document tab actions.

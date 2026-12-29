@@ -40,6 +40,9 @@ pub struct MessagesDoc {
     pub preview: Handle<Label>,
     pub details_group: Handle<GroupBox>,
     pub props: Handle<PropertyGrid<Msg>>,
+    pub used_by_label: Handle<Label>,
+    pub used_by_list: Handle<ListView<Msg>>,
+    pub used_by_targets: Vec<super::content::Usage>,
     pub make_string: Handle<Button<Msg>>,
     pub open_table: Handle<Button<Msg>>,
     pub filter: String,
@@ -238,6 +241,31 @@ pub(crate) fn open_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, previ
                 }))
             }),
     );
+    let used_by_label = ui.add(
+        details_group,
+        Label::new("Used By")
+            .show_accel_char(false)
+            .bounds(8, 232, 364, 15),
+    );
+    let usage_doc = doc_key.clone();
+    let used_by_list = ui.add(
+        details_group,
+        ListView::new()
+            .accessible_name("Used By")
+            .style(ListViewStyle::Report)
+            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
+            .row_select(true)
+            .hide_selection(false)
+            .show_header(true)
+            .column(Column::new("Used By").width(340))
+            .bounds(8, 250, 364, 90)
+            .on_activate(move |row| {
+                Msg::Gui(GuiMsg::Messages(MessagesMsg::UsageActivate {
+                    doc: usage_doc.clone(),
+                    row,
+                }))
+            }),
+    );
     let make_doc = doc_key.clone();
     let make_string = ui.add(
         details_group,
@@ -274,6 +302,9 @@ pub(crate) fn open_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, previ
         preview,
         details_group,
         props,
+        used_by_label,
+        used_by_list,
+        used_by_targets: Vec::new(),
         make_string,
         open_table,
         filter: String::new(),
@@ -321,11 +352,18 @@ pub fn layout(ui: &mut Ui<Msg>, doc: &mut MessagesDoc, width: i32, height: i32) 
     let details_y = 78 + 76 + 8;
     let details_h = (height - details_y - margin).max(180);
     ui[doc.details_group].set_bounds(side_x, details_y, side_w, details_h);
-    let grid_h = (details_h - 72).max(100);
+    let buttons_y = details_h - 32;
+    let grid_h = (details_h - 150).clamp(120, 210);
     ui[doc.props].set_bounds(8, 18, inner_w, grid_h);
     ui[doc.props].set_name_width((inner_w / 3).clamp(86, 140));
-    ui[doc.make_string].set_bounds(8, details_h - 32, 122, 23);
-    ui[doc.open_table].set_bounds(136, details_h - 32, 126, 23);
+    let used_by_y = 18 + grid_h + 6;
+    ui[doc.used_by_label].set_bounds(8, used_by_y, inner_w, 15);
+    let used_by_list_y = used_by_y + 17;
+    let used_by_h = (buttons_y - used_by_list_y - 4).max(40);
+    ui[doc.used_by_list].set_bounds(8, used_by_list_y, inner_w, used_by_h);
+    ui[doc.used_by_list].set_column_width(0, inner_w.saturating_sub(24).max(80));
+    ui[doc.make_string].set_bounds(8, buttons_y, 122, 23);
+    ui[doc.open_table].set_bounds(136, buttons_y, 126, 23);
     let usable = (list_w - 20).max(120);
     ui[doc.list].set_column_width(0, usable * 26 / 100);
     ui[doc.list].set_column_width(1, usable * 15 / 100);
@@ -449,6 +487,7 @@ pub fn refresh(ui: &mut Ui<Msg>, doc: &mut MessagesDoc, project: &Project) {
         .cloned();
     if let Some(message) = &selected_message {
         let words = super::content::message_words(&data, project, &message.key);
+        let preview_words = super::content::message_preview_words(&data, project, &message.key);
         let prefix = message
             .category
             .as_deref()
@@ -456,9 +495,9 @@ pub fn refresh(ui: &mut Ui<Msg>, doc: &mut MessagesDoc, project: &Project) {
             .map(|category| super::content::words_for_template(&data, project, &category.label))
             .unwrap_or_default();
         let preview = if prefix.is_empty() {
-            words.clone()
+            preview_words.clone()
         } else {
-            format!("[{prefix}] {words}")
+            format!("[{prefix}] {preview_words}")
         };
         ui[doc.preview].set_caption(preview);
         let characters = words.chars().count();
@@ -468,6 +507,18 @@ pub fn refresh(ui: &mut Ui<Msg>, doc: &mut MessagesDoc, project: &Project) {
         let text_key = super::content::message_text_key(&data, &message.key);
         ui[doc.make_string].set_enabled(message.fixed && !message.text.contains('{'));
         ui[doc.open_table].set_enabled(text_key.is_some());
+        doc.used_by_targets = super::content::message_usages(&data, &message.key);
+        let items: Vec<ListItem> = doc
+            .used_by_targets
+            .iter()
+            .map(|usage| ListItem::new(usage.label.clone()))
+            .collect();
+        ui[doc.used_by_list].set_items(items);
+        ui[doc.used_by_label].set_caption(if doc.used_by_targets.is_empty() {
+            "Used By".to_owned()
+        } else {
+            format!("Used By ({})", doc.used_by_targets.len())
+        });
     } else {
         ui[doc.preview].set_caption("Select a message to see its words.");
         ui[doc.props].set_rows(vec![PropertyRow::read_only(
@@ -476,6 +527,9 @@ pub fn refresh(ui: &mut Ui<Msg>, doc: &mut MessagesDoc, project: &Project) {
         )]);
         ui[doc.make_string].set_enabled(false);
         ui[doc.open_table].set_enabled(false);
+        doc.used_by_targets.clear();
+        ui[doc.used_by_list].set_items(Vec::new());
+        ui[doc.used_by_label].set_caption("Used By");
     }
 }
 
@@ -717,6 +771,20 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: MessagesM
                             let _ = original.trigger;
                         },
                     );
+                }
+            }
+        }
+        MessagesMsg::UsageActivate { doc, row } => {
+            let Some(usage) =
+                ensure_doc(app, &doc).and_then(|state| state.used_by_targets.get(row).cloned())
+            else {
+                return;
+            };
+            if let DocKey::GuiScreen(_) = &usage.doc {
+                let target = usage.doc.clone();
+                app.open_document(target.clone(), ui);
+                if let Some(part) = usage.part {
+                    crate::gui_doc::select_part(app, ui, &target, Some(part));
                 }
             }
         }

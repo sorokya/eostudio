@@ -1,7 +1,7 @@
 //! GUI messages and string-table text: resolve the real words shown at a
 //! part and edit them in one undo step.
 
-use eostudio_core::gui::template::{TemplatePart, parse_template, render_template};
+use eostudio_core::gui::template::{TemplateFilter, TemplatePart, parse_template};
 use eostudio_core::gui::{self, Condition, GuiData, GuiValue, MessageDef, MessageTrigger, TextDef};
 use eostudio_core::project::Project;
 use eostudio_core::text::cp1252_unencodable;
@@ -21,38 +21,215 @@ pub struct Usage {
     pub part: Option<String>,
 }
 
-fn value_display_name(data: &GuiData, key: &str) -> String {
-    if let Some(value) = data.values.get(key) {
-        return value.name.clone();
+/// A short readable placeholder name for a value in a template, for example
+/// `message.experience_gained` -> "experience" and
+/// `message.paperdoll_item_part` -> "worn item".
+fn placeholder_label(data: &GuiData, key: &str) -> String {
+    let fixed = match key {
+        "message.captcha_reward" => "captcha reward",
+        "message.carried_weight" => "carried weight",
+        "message.class_name" => "class",
+        "message.experience_gained" => "experience",
+        "message.gold_name" => "gold name",
+        "message.item_amount" => "amount",
+        "message.item_level" | "message.skill_level" | "message.warp_level" => "required level",
+        "message.item_name" => "item name",
+        "message.item_title" => "item title",
+        "message.item_total" => "item total",
+        "message.item_weight" => "weight",
+        "message.key_name" => "key name",
+        "message.learn_requirements" | "message.required_stats" => "stat requirements",
+        "message.locker_full_text" => "locker size",
+        "message.notice_text" => "notice",
+        "message.npc_name" => "npc name",
+        "message.paperdoll_item_part" => "worn item",
+        "message.player_name" => "player name",
+        "message.price" | "message.shop_price_part" => "price",
+        "message.shop_carried_part" => "carried weight",
+        "message.shop_class_part" => "class",
+        "message.shop_weight_part" => "weight",
+        "message.skill_name" => "skill name",
+        "message.spell_name" => "spell name",
+        _ => "",
+    };
+    if !fixed.is_empty() {
+        return fixed.to_owned();
     }
-    for value in data.values.values() {
-        if let Some(field) = value.fields.iter().find(|field| field.key == key) {
-            return field.name.clone();
+    if let Some(value) = data.values.get(key) {
+        let name = value.name.trim();
+        if !name.is_empty() {
+            return name.to_lowercase();
+        }
+        return value
+            .key
+            .rsplit('.')
+            .next()
+            .unwrap_or(&value.key)
+            .replace(['_', '-'], " ")
+            .to_lowercase();
+    }
+    key.rsplit('.')
+        .next()
+        .unwrap_or(key)
+        .replace(['_', '-'], " ")
+        .to_lowercase()
+}
+
+fn apply_filter(text: String, filter: Option<TemplateFilter>) -> String {
+    match filter {
+        Some(TemplateFilter::Capitalize) => {
+            let mut chars = text.chars();
+            match chars.next() {
+                Some(first) => {
+                    let mut out = first.to_uppercase().collect::<String>();
+                    out.push_str(chars.as_str());
+                    out
+                }
+                None => String::new(),
+            }
+        }
+        Some(TemplateFilter::Lower) => text.to_lowercase(),
+        Some(TemplateFilter::Upper) => text.to_uppercase(),
+        None => text,
+    }
+}
+
+fn push_separated(out: &mut String, token: &str, placeholder: bool) {
+    if token.is_empty() {
+        return;
+    }
+    if !out.is_empty() && !out.ends_with(char::is_whitespace) {
+        let first = token.chars().next().unwrap_or(' ');
+        let needs_space = if placeholder {
+            !matches!(out.chars().last(), Some('(' | '[' | '/' | '-'))
+        } else {
+            first.is_alphanumeric() && out.chars().last().is_some_and(|ch| ch.is_alphanumeric())
+        };
+        if needs_space {
+            out.push(' ');
         }
     }
-    crate::display::title_case_label(
-        &key.rsplit('.')
-            .next()
-            .unwrap_or(key)
-            .replace(['_', '-'], " "),
-    )
+    out.push_str(token);
 }
 
 /// The real words of a template with its strings resolved and value
-/// placeholders shown by their readable names.
+/// placeholders shown as `<name>` so the sentence stays readable.
 pub fn words_for_template(data: &GuiData, project: &Project, template: &str) -> String {
     let texts = super::render::gui_texts(project, data);
-    render_template(
-        template,
-        |key| Some(GuiValue::Text(value_display_name(data, key))),
-        &texts,
-    )
+    let Ok(parts) = parse_template(template) else {
+        return template.to_owned();
+    };
+    let mut out = String::new();
+    for part in &parts {
+        match part {
+            TemplatePart::Literal(text) => push_separated(&mut out, text, false),
+            TemplatePart::Text(key) => {
+                if let Some(words) = texts.get(key) {
+                    push_separated(&mut out, words, false);
+                }
+            }
+            TemplatePart::Value { key, filter } => {
+                let label = apply_filter(placeholder_label(data, key), *filter);
+                push_separated(&mut out, &format!("<{label}>"), true);
+            }
+        }
+    }
+    out
+}
+
+fn first_item_name(project: &Project) -> Option<String> {
+    let records = project.tables.get("items")?;
+    let mut keys: Vec<&eostudio_core::keys::Key> = records.keys().collect();
+    keys.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+    keys.into_iter()
+        .find_map(|key| {
+            let name = crate::display::record_name(project, "items", key);
+            (!name.trim().is_empty()).then_some(name)
+        })
+        .or_else(|| Some("Gold".to_owned()))
+}
+
+fn sample_placeholder_value(data: &GuiData, project: &Project, key: &str) -> String {
+    let item = first_item_name(project).unwrap_or_else(|| "Gold".to_owned());
+    match key {
+        "message.captcha_reward" => "100".to_owned(),
+        "message.carried_weight" => "37 / 100 carried".to_owned(),
+        "message.class_name" => "Warrior".to_owned(),
+        "message.experience_gained" => "1250".to_owned(),
+        "message.gold_name" => "gold".to_owned(),
+        "message.item_amount" => "5".to_owned(),
+        "message.item_level" => "10".to_owned(),
+        "message.item_name" | "message.item_title" => item,
+        "message.item_total" => "15 total, ".to_owned(),
+        "message.item_weight" => "3".to_owned(),
+        "message.key_name" => "Door Key".to_owned(),
+        "message.learn_requirements" => "STR 10, INT 5, ".to_owned(),
+        "message.locker_full_text" => "The locker only holds 150 items.".to_owned(),
+        "message.notice_text" => "Welcome to Endless Online!".to_owned(),
+        "message.npc_name" => "Shop Keeper".to_owned(),
+        "message.paperdoll_item_part" => ", Gold, 3 weight, 37 / 100 carried".to_owned(),
+        "message.player_name" => "Aeven".to_owned(),
+        "message.price" => "100".to_owned(),
+        "message.required_stats" => "STR 10, ".to_owned(),
+        "message.shop_carried_part" => ", 37 / 100 carried".to_owned(),
+        "message.shop_class_part" => ", Warrior".to_owned(),
+        "message.shop_price_part" => ", 100 gold".to_owned(),
+        "message.shop_weight_part" => ", 3 weight".to_owned(),
+        "message.skill_level" => "21".to_owned(),
+        "message.skill_name" | "message.spell_name" => "Wind".to_owned(),
+        "message.warp_level" => "10".to_owned(),
+        _ => data
+            .values
+            .get(key)
+            .and_then(|value| value.sample.as_ref())
+            .map(|sample| match sample {
+                GuiValue::Text(text) => text.clone(),
+                GuiValue::Number(number) => number.to_string(),
+                GuiValue::Flag(flag) => flag.to_string(),
+                _ => String::new(),
+            })
+            .filter(|text| !text.is_empty())
+            .unwrap_or_else(|| placeholder_label(data, key)),
+    }
+}
+
+/// A preview sentence with real sample values, for example
+/// `You gained 1250 EXP`.
+pub fn preview_template_words(data: &GuiData, project: &Project, template: &str) -> String {
+    let texts = super::render::gui_texts(project, data);
+    let Ok(parts) = parse_template(template) else {
+        return template.to_owned();
+    };
+    let mut out = String::new();
+    for part in &parts {
+        match part {
+            TemplatePart::Literal(text) => push_separated(&mut out, text, false),
+            TemplatePart::Text(key) => {
+                if let Some(words) = texts.get(key) {
+                    push_separated(&mut out, words, false);
+                }
+            }
+            TemplatePart::Value { key, filter } => {
+                let sample = apply_filter(sample_placeholder_value(data, project, key), *filter);
+                push_separated(&mut out, &sample, false);
+            }
+        }
+    }
+    out
 }
 
 /// The real words of a message, or its key if it does not exist.
 pub fn message_words(data: &GuiData, project: &Project, key: &str) -> String {
     match data.messages.messages.get(key) {
         Some(message) => words_for_template(data, project, &message.text),
+        None => String::new(),
+    }
+}
+
+/// The sample sentence shown as the message preview line.
+pub fn message_preview_words(data: &GuiData, project: &Project, key: &str) -> String {
+    match data.messages.messages.get(key) {
+        Some(message) => preview_template_words(data, project, &message.text),
         None => String::new(),
     }
 }
@@ -482,6 +659,68 @@ pub fn string_usages(data: &GuiData, text_key: &str) -> Vec<Usage> {
                 });
             }
         }
+    }
+    out
+}
+
+/// The screen parts and actions that use `message_key`.
+pub fn message_usages(data: &GuiData, message_key: &str) -> Vec<Usage> {
+    let mut out = Vec::new();
+    let mut screens: Vec<&gui::Screen> = data.screens.values().collect();
+    screens.sort_by_key(|screen| screen.name.to_lowercase());
+    for screen in screens {
+        for element in &screen.elements {
+            if element.hint.as_deref() == Some(message_key) {
+                let part = if element.name.trim().is_empty() {
+                    crate::display::humanize_slug(&element.id)
+                } else {
+                    element.name.clone()
+                };
+                out.push(Usage {
+                    label: format!("{} - {part}", screen.name),
+                    doc: DocKey::GuiScreen(screen.key.clone()),
+                    part: Some(element.id.clone()),
+                });
+            }
+        }
+    }
+    let mut actions: Vec<&gui::ActionDef> = data.actions.values().collect();
+    actions.sort_by_key(|action| action.name.to_lowercase());
+    for action in actions {
+        if !action.messages.iter().any(|name| name == message_key) {
+            continue;
+        }
+        let mut place = None;
+        for screen in data.screens.values() {
+            if let Some(element) = screen.elements.iter().find(|element| {
+                element.action.as_deref() == Some(action.key.as_str())
+                    || element.right_action.as_deref() == Some(action.key.as_str())
+                    || element.double_action.as_deref() == Some(action.key.as_str())
+            }) {
+                place = Some((
+                    DocKey::GuiScreen(screen.key.clone()),
+                    Some(element.id.clone()),
+                ));
+                break;
+            }
+        }
+        let (doc, part) = place.unwrap_or_else(|| {
+            action
+                .opens
+                .first()
+                .map(|screen| (DocKey::GuiScreen(screen.clone()), None))
+                .unwrap_or((DocKey::GuiMessages, None))
+        });
+        let label = if action.name.trim().is_empty() {
+            crate::display::title_case_label(&action.key.replace(['-', '_'], " "))
+        } else {
+            action.name.clone()
+        };
+        out.push(Usage {
+            label: format!("Action: {label}"),
+            doc,
+            part,
+        });
     }
     out
 }
