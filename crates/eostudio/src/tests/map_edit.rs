@@ -11702,6 +11702,199 @@ fn r7_warps_picker_offers_this_warp_or_the_doorway_and_keeps_arrangement() {
 }
 
 #[test]
+fn r7_warps_picker_this_warp_click_changes_one_warp_splits_group_and_undoes_once() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r7-warps-this-warp") else {
+        eprintln!("skipping r7 warps this warp test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map.clone());
+    let key = create_small_map(&mut h, &base_doc, 12, 12);
+    let doc = DocKey::Map(key.clone());
+    let dest_key = create_small_map(&mut h, &base_doc, 16, 16);
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let warp_layer = entity_layer_by_role(&schema, "warp")
+        .expect("warp layer")
+        .clone();
+    let make_warp = |x: i32, y: i32, dx: i32, dy: i32| {
+        let mut record = map_model::entity_record(&schema, &warp_layer.key, &[]);
+        map_model::set_entity_coord(&warp_layer, &mut record, x, y);
+        crate::map_edit::set_record_value_path(
+            &mut record,
+            &warp_layer.fields,
+            "to.map",
+            Value::Ref(RefValue::Key(dest_key.clone())),
+        );
+        crate::map_edit::set_record_value_path(
+            &mut record,
+            &warp_layer.fields,
+            "to.x",
+            Value::Int(i64::from(dx)),
+        );
+        crate::map_edit::set_record_value_path(
+            &mut record,
+            &warp_layer.fields,
+            "to.y",
+            Value::Int(i64::from(dy)),
+        );
+        record
+    };
+    let records = vec![
+        make_warp(1, 1, 6, 6),
+        make_warp(2, 1, 6, 6),
+        make_warp(3, 1, 7, 6),
+        make_warp(4, 1, 7, 6),
+    ];
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: doc.clone(),
+        command: Command::SetMapEntityTiles {
+            key: key.clone(),
+            layer: warp_layer.key.clone(),
+            old: Vec::new(),
+            new: records,
+        },
+        coalesce: false,
+    }));
+    let _ = h.render();
+    r2_mb_activate(&mut h, &doc);
+    let before_map = project_map(&h, &key);
+    let before_dest_map = project_map(&h, &dest_key);
+    let before_groups = crate::map_edit::warps::map_warp_groups(
+        &h.app().open.as_ref().expect("open").project,
+        &schema,
+        &key,
+        &before_map,
+    );
+    assert_eq!(
+        before_groups.groups().len(),
+        1,
+        "four warps share one doorway"
+    );
+    send_layer(&mut h, &doc, LayerId::Entity(warp_layer.key.clone()));
+    send_tool(&mut h, &doc, Tool::Select);
+    let (_, _) = center_tile(&mut h, &doc, (1, 1));
+    let warp_point = {
+        let map = map_doc_at(&h, &doc);
+        let rect = h.widget_rect(map.viewport).expect("viewport");
+        let (sx, sy) = map.tile_screen_point((1, 1));
+        Point::new(rect.x + sx, rect.y + sy)
+    };
+    h.click(warp_point);
+    let _ = h.render();
+    assert!(map_doc_at(&h, &doc).edit.editing.is_some());
+    let pick_button = {
+        let palette = h.app().palette_dock.as_ref().expect("palette");
+        palette.stamp_coord_pick.expect("pick button")
+    };
+    h.click_widget(pick_button);
+    let _ = h.render();
+    let (this_radio, all_radio) = {
+        let picker = h.app().coord_picker.as_ref().expect("picker");
+        (
+            picker.warp_scope_this.expect("this radio"),
+            picker.warp_scope_all.expect("all radio"),
+        )
+    };
+    assert!(
+        h.ui()[all_radio].is_checked(),
+        "the doorway starts selected"
+    );
+    h.click_widget(this_radio);
+    let _ = h.render();
+    assert!(
+        h.ui()[this_radio].is_checked() && !h.ui()[all_radio].is_checked(),
+        "clicking This warp selects it and clears the doorway"
+    );
+    assert_eq!(
+        h.app().coord_picker.as_ref().expect("picker").warp_scope,
+        crate::map_edit::warps::WarpDestinationScope::ThisWarp
+    );
+    h.send(Msg::CoordPicker(crate::msg::CoordPickerMsg::CenterOn {
+        tile: Some((9, 9)),
+    }));
+    let _ = h.render();
+    let click_point = {
+        let picker = h.app().coord_picker.as_ref().expect("picker");
+        let rect = h
+            .widget_rect(picker.map_view.viewport)
+            .expect("picker viewport");
+        let (sx, sy) = picker.map_view.tile_screen_point((9, 9));
+        Point::new(rect.x + sx, rect.y + sy)
+    };
+    let undo_before = h.app().documents[doc_index(&h, &doc)].undo.len();
+    h.click(click_point);
+    let _ = h.render();
+    let form = h
+        .app()
+        .pending_return_warp
+        .as_ref()
+        .map(|pending| pending.form)
+        .expect("return warp prompt");
+    r2_mb_click_form_button(&mut h, form, "Only This Warp");
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let after_map = project.map_documents.get(&key).expect("map");
+    let records = entity_layer_records(after_map, &warp_layer.key);
+    assert_eq!(records.len(), 4, "no warp added or removed");
+    let dest = |record: &Record| {
+        let x = crate::map_edit::record_value_path(record, "to.x")
+            .and_then(map_model::value_i32)
+            .unwrap_or(0);
+        let y = crate::map_edit::record_value_path(record, "to.y")
+            .and_then(map_model::value_i32)
+            .unwrap_or(0);
+        (x, y)
+    };
+    assert_eq!(dest(&records[0]), (9, 9), "the picked warp moves");
+    assert_eq!(dest(&records[1]), (6, 6), "the rest of the doorway stays");
+    assert_eq!(dest(&records[2]), (7, 6));
+    assert_eq!(dest(&records[3]), (7, 6));
+    assert_eq!(
+        project.map_documents.get(&dest_key),
+        Some(&before_dest_map),
+        "Only This Warp creates no return warp"
+    );
+    let after_groups = crate::map_edit::warps::map_warp_groups(&project, &schema, &key, after_map);
+    let first_group = after_groups.group_of(0).expect("first warp group");
+    let rest_group = after_groups.group_of(1).expect("rest group");
+    assert_ne!(
+        first_group, rest_group,
+        "the edited warp splits from the doorway"
+    );
+    assert_eq!(after_groups.group_of(2), Some(rest_group));
+    assert_eq!(after_groups.group_of(3), Some(rest_group));
+    assert_eq!(
+        after_groups
+            .group(first_group)
+            .expect("first group")
+            .warps
+            .len(),
+        1
+    );
+    assert_eq!(
+        after_groups
+            .group(rest_group)
+            .expect("rest group")
+            .warps
+            .len(),
+        3
+    );
+    assert_eq!(
+        h.app().documents[doc_index(&h, &doc)].undo.len(),
+        undo_before + 1,
+        "the destination change is one undo step"
+    );
+    r2_mb_focus_view(&mut h, &doc);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    let _ = h.render();
+    assert_eq!(
+        project_map(&h, &key),
+        before_map,
+        "one undo restores the whole doorway"
+    );
+}
+
+#[test]
 fn r7_warps_new_destination_button_picker_from_this_map_and_brush_click() {
     let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r7-warps-new-dest") else {
         eprintln!("skipping r7 warps new destination test: test data missing");
