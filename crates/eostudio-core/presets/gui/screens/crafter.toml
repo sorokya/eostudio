@@ -365,7 +365,6 @@ hit = [144, 216, 93, 29]
 
 [[preview]]
 name = "1-ingredients"
-main = true
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "crafter.blink_counter" = 0
@@ -469,3 +468,18 @@ open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup
 "news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
 "news.scroll_hint_on" = true
 "news.thumb_offset" = 25
+
+[[preview]]
+name = "sample"
+main = true
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"crafter.blink_counter" = 0
+"crafter.can_craft" = true
+"crafter.ingredient_count" = 1
+"crafter.ingredients" = [{ "item.amount" = 2, "item.blocked" = false, "item.hovered" = true, "item.icon" = 29, "item.is_result" = false, "item.name" = "Iron Ore", "item.owned" = 0 }, { "item.amount" = 1, "item.blocked" = false, "item.hovered" = false, "item.icon" = 135, "item.is_result" = true, "item.name" = "Iron Dagger", "item.owned" = 0 }]
+"crafter.max_crafts" = 8
+"crafter.result_name" = "Iron Dagger"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0

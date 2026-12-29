@@ -319,7 +319,6 @@ name = "2-characters"
 
 [[preview]]
 name = "3-characters"
-main = true
 [preview.values]
 "menu.character_1" = { "menu.character_1.badge" = 0, "menu.character_1.direction" = 0, "menu.character_1.gender" = 1, "menu.character_1.hair_color" = 1, "menu.character_1.hair_style" = 2, "menu.character_1.name" = "Aria", "menu.character_1.number" = 2, "menu.character_1.occupied" = true, "menu.character_1.skin" = 1 }
 "menu.character_2" = { "menu.character_2.badge" = 1, "menu.character_2.direction" = 0, "menu.character_2.gender" = 0, "menu.character_2.hair_color" = 2, "menu.character_2.hair_style" = 4, "menu.character_2.name" = "Bram", "menu.character_2.number" = 3, "menu.character_2.occupied" = true, "menu.character_2.skin" = 2 }
@@ -396,3 +395,11 @@ hover = "delete-3"
 "menu.character_1" = { "menu.character_1.badge" = 0, "menu.character_1.direction" = 0, "menu.character_1.gender" = 1, "menu.character_1.hair_color" = 1, "menu.character_1.hair_style" = 2, "menu.character_1.name" = "Aria", "menu.character_1.number" = 2, "menu.character_1.occupied" = true, "menu.character_1.skin" = 1 }
 "menu.character_2" = { "menu.character_2.badge" = 1, "menu.character_2.direction" = 0, "menu.character_2.gender" = 0, "menu.character_2.hair_color" = 2, "menu.character_2.hair_style" = 4, "menu.character_2.name" = "Bram", "menu.character_2.number" = 3, "menu.character_2.occupied" = true, "menu.character_2.skin" = 2 }
 "menu.character_3" = { "menu.character_3.badge" = 0, "menu.character_3.direction" = 0, "menu.character_3.gender" = 1, "menu.character_3.hair_color" = 3, "menu.character_3.hair_style" = 6, "menu.character_3.name" = "Cora", "menu.character_3.number" = 4, "menu.character_3.occupied" = true, "menu.character_3.skin" = 0 }
+
+[[preview]]
+name = "sample"
+main = true
+[preview.values]
+"menu.character_1" = { "menu.character_1.armor_doll" = 2, "menu.character_1.badge" = 0, "menu.character_1.boots_doll" = 1, "menu.character_1.direction" = 0, "menu.character_1.gender" = 1, "menu.character_1.hair_color" = 1, "menu.character_1.hair_style" = 2, "menu.character_1.name" = "Aria", "menu.character_1.number" = 2, "menu.character_1.occupied" = true, "menu.character_1.skin" = 1 }
+"menu.character_2" = { "menu.character_2.armor_doll" = 3, "menu.character_2.badge" = 1, "menu.character_2.boots_doll" = 2, "menu.character_2.direction" = 0, "menu.character_2.gender" = 0, "menu.character_2.hair_color" = 2, "menu.character_2.hair_style" = 4, "menu.character_2.name" = "Bram", "menu.character_2.number" = 3, "menu.character_2.occupied" = true, "menu.character_2.skin" = 2 }
+"menu.character_3" = { "menu.character_3.armor_doll" = 4, "menu.character_3.badge" = 0, "menu.character_3.boots_doll" = 3, "menu.character_3.direction" = 0, "menu.character_3.gender" = 1, "menu.character_3.hair_color" = 3, "menu.character_3.hair_style" = 6, "menu.character_3.name" = "Cora", "menu.character_3.number" = 4, "menu.character_3.occupied" = true, "menu.character_3.skin" = 0 }

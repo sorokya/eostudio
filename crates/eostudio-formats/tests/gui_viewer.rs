@@ -417,12 +417,12 @@ for (const key of keys) {
       `screen ${key} without previews should have a null sample preview`);
   }
 }
-assert(data.screens["panel-inventory"].sample.preview === "full",
-  "inventory sample should be the full preview");
-assert(data.screens["character-select"].sample.preview === "3-characters",
+assert(data.screens["panel-inventory"].sample.preview === "sample",
+  "inventory sample should be the sample preview");
+assert(data.screens["character-select"].sample.preview === "sample",
   "character select sample should be the three character preview");
-assert(data.screens["shop"].sample.preview === "buy",
-  "shop sample should be the buy preview");
+assert(data.screens["shop"].sample.preview === "sample",
+  "shop sample should be the sample preview");
 // Click-through: main menu -> Play -> login -> character select -> game screen.
 game.startGame("main-menu");
 assert(game.state.open.includes("main-menu"), "main menu should start open");
@@ -528,6 +528,6 @@ fn viewer_draw_list_matches_core_evaluation_for_every_preview() {
     }
     let current = compare_viewer_for(builtin(), "0.3.29K");
     let older = compare_viewer_for(builtin_for_preset("0.0.28"), "0.0.28");
-    assert_eq!(current, 479, "0.3.29K preview count");
-    assert_eq!(older, 486, "0.0.28 preview count");
+    assert_eq!(current, 492, "0.3.29K preview count");
+    assert_eq!(older, 498, "0.0.28 preview count");
 }
