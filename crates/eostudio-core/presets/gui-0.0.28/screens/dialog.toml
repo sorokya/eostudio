@@ -1,0 +1,253 @@
+key = "dialog"
+name = "Quest Dialog"
+kind = "window"
+rect = [49, 115, 284, 190]
+draggable = [10, 8, 346, 119]
+layer = 140
+pages = ["talk", "quest-list"]
+
+[[element]]
+id = "background"
+name = "Quest dialog window"
+kind = "image"
+rect = [0, 0, 284, 190]
+hit = [0, 0, 285, 191]
+sprite = "dialog.background"
+drag = "window"
+
+[[element]]
+id = "title"
+name = "Dialog title"
+kind = "label"
+rect = [22, 17, 240, 16]
+text = "{dialog.npc_name} - {dialog.quest_name}"
+style = "dialog"
+size = 7
+when = [{ value = "dialog.page", is = "talk" }]
+
+[[element]]
+id = "quest-list-title"
+name = "Select quest title"
+kind = "label"
+rect = [22, 17, 240, 16]
+text = "{text:game.SelectQuest}"
+style = "dialog"
+size = 7
+when = [{ value = "dialog.page", is = "quest-list" }]
+
+[[element]]
+id = "lines"
+name = "Dialog lines"
+kind = "list"
+rect = [16, 47, 232, 96]
+hover_hit = [2, -3, 234, 99]
+source = "dialog.lines"
+rows = 6
+cell = [232, 16]
+when = [{ value = "dialog.page", is = "talk" }]
+
+[[element]]
+id = "row-highlight"
+name = "Hovered dialog line"
+kind = "image"
+parent = "lines"
+rect = [0, 0, 232, 16]
+sprite = "control.row-highlight"
+alpha = 12
+when = [{ value = "item.hovered", is = true }]
+
+[[element]]
+id = "line-text"
+name = "Dialog line"
+kind = "label"
+parent = "lines"
+rect = [6, 1, 260, 14]
+text = "{item.text}"
+style = "dialog"
+size = 7
+[[element.case]]
+when = [{ value = "item.link", is = true }]
+style = "dialog-link"
+underline = true
+
+[[element]]
+id = "line-right"
+name = "Dialog line value"
+kind = "label"
+parent = "lines"
+rect = [226, 1, 200, 14]
+text = "{item.right}"
+style = "dialog"
+size = 7
+align = "right"
+
+[[element]]
+id = "link-area"
+name = "Reply link"
+kind = "area"
+parent = "lines"
+rect = [2, 0, 234, 16]
+action = "dialog.pick-link"
+sound = "click"
+when = [{ value = "item.link", is = true }]
+
+[[element]]
+id = "quest-names"
+name = "Npc quest list"
+kind = "list"
+rect = [16, 47, 232, 96]
+hover_hit = [2, -3, 234, 99]
+source = "dialog.quest_names"
+rows = 6
+cell = [232, 16]
+when = [{ value = "dialog.page", is = "quest-list" }]
+
+[[element]]
+id = "quest-highlight"
+name = "Hovered quest row"
+kind = "image"
+parent = "quest-names"
+rect = [0, 0, 232, 16]
+sprite = "control.row-highlight"
+alpha = 12
+when = [{ value = "item.hovered", is = true }]
+
+[[element]]
+id = "quest-name"
+name = "Quest name"
+kind = "label"
+parent = "quest-names"
+rect = [6, 1, 220, 14]
+text = "{item.name}"
+style = "dialog"
+size = 7
+
+[[element]]
+id = "quest-area"
+name = "Pick quest"
+kind = "area"
+parent = "quest-names"
+rect = [2, 0, 234, 16]
+action = "dialog.pick-quest"
+
+[[element]]
+id = "quest-list-mark"
+name = "Close dialog to quest list"
+kind = "image"
+rect = [251, 16, 16, 15]
+hit = [252, 14, 18, 15]
+sprite = "dialog.quest-list-mark"
+action = "dialog.toggle-quest-list"
+sound = "click"
+when = [{ value = "dialog.has_quest_list", is = true }]
+
+[[element]]
+id = "quest-list-mark-hit"
+name = "Quest list toggle area when the mark is hidden"
+kind = "area"
+rect = [252, 14, 18, 15]
+action = "dialog.toggle-quest-list"
+sound = "click"
+when = [{ value = "dialog.has_quest_list", is = false }]
+
+[[element]]
+id = "scrollbar-talk"
+name = "Dialog scroll bar"
+kind = "scrollbar"
+rect = [252, 44, 16, 100]
+target = "lines"
+travel = 52
+step = 1
+repeat = 4
+up = { rect = [252, 44, 16, 15], hit = [252, 44, 16, 16], sprite = "window.scroll-up" }
+down = { rect = [252, 128, 16, 15], hit = [252, 128, 16, 16], sprite = "window.scroll-down" }
+thumb = { rect = [252, 60, 16, 15], hit = [252, 58, 16, 16], sprite = "window.scroll-thumb" }
+when = [{ value = "dialog.page", is = "talk" }]
+
+[[element]]
+id = "scrollbar-quests"
+name = "Quest list scroll bar"
+kind = "scrollbar"
+rect = [252, 44, 16, 100]
+target = "quest-names"
+travel = 52
+step = 1
+repeat = 4
+up = { rect = [252, 44, 16, 15], hit = [252, 44, 16, 16], sprite = "window.scroll-up" }
+down = { rect = [252, 128, 16, 15], hit = [252, 128, 16, 16], sprite = "window.scroll-down" }
+thumb = { rect = [252, 60, 16, 15], hit = [252, 58, 16, 16], sprite = "window.scroll-thumb" }
+when = [{ value = "dialog.page", is = "quest-list" }]
+
+[[element]]
+id = "previous"
+name = "Previous or Close"
+kind = "button"
+rect = [89, 152, 90, 28]
+hit = [89, 153, 81, 27]
+sprite = "game.button-5"
+action = "dialog.previous"
+sound = "select"
+when = [{ value = "dialog.page", is = "talk" }]
+[[element.case]]
+when = [{ value = "dialog.first_page", is = true }]
+sprite = "game.button-1"
+action = "dialog.close"
+sound = "dialog-button-click"
+
+[[element]]
+id = "previous-hidden"
+name = "Previous or Close hit area on the quest list"
+kind = "area"
+rect = [89, 153, 81, 27]
+action = "dialog.previous"
+sound = "select"
+when = [{ value = "dialog.page", is = "quest-list" }]
+[[element.case]]
+when = [{ value = "dialog.first_page", is = true }]
+action = "dialog.close"
+sound = "dialog-button-click"
+
+[[element]]
+id = "next"
+name = "Next, Finish or Cancel"
+kind = "button"
+rect = [183, 152, 90, 28]
+hit = [183, 153, 91, 27]
+sprite = "game.button-7"
+action = "dialog.next"
+sound = "select"
+[[element.case]]
+when = [{ value = "dialog.page", is = "quest-list" }]
+sprite = "game.button-1"
+action = "dialog.close"
+sound = "dialog-button-click"
+[[element.case]]
+when = [{ value = "dialog.last_page", is = true }]
+sprite = "game.button-4"
+action = "dialog.finish"
+sound = "dialog-button-click"
+
+[[preview]]
+name = "Dialog, first page"
+[preview.values]
+"dialog.page" = "talk"
+"dialog.first_page" = true
+"dialog.last_page" = false
+
+[[preview]]
+name = "Dialog, last page with links"
+[preview.values]
+"dialog.page" = "talk"
+"dialog.first_page" = false
+"dialog.last_page" = true
+
+[[preview]]
+name = "Dialog, empty"
+[preview.values]
+"dialog.page" = "talk"
+"dialog.lines" = []
+
+[[preview]]
+name = "Dialog, quest list"
+[preview.values]
+"dialog.page" = "quest-list"

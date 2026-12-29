@@ -1,0 +1,541 @@
+# Values of the talk, service and reading windows (windows-b).
+
+# ---------- Quest book ----------
+[[value]]
+key = "quest.page"
+name = "Quest book page"
+type = "choice"
+description = "Current quest progress page or the character's quest history."
+
+[[value]]
+key = "quest.title"
+name = "Quest book title"
+type = "text"
+description = "Capitalized character name + \"'s \" + the Quest Progress string, or the Quest History string on the history page."
+
+[[value]]
+key = "quest.lines"
+name = "Current quest lines"
+type = "list"
+description = "Wrapped lines of the current quests, sorted by the packed name, detail and numbers string; up to 12 shown at a time. The progress text is \"n/a\" when the server sent 0/0."
+sample = [
+  { "item.name" = "A Test of Strength", "item.detail" = "Defeat 5 slimes", "item.progress" = "2 / 5", "item.step_icon" = 1, "item.hovered" = false },
+  { "item.name" = "The Missing Ring", "item.detail" = "Return to the jeweller", "item.progress" = "n/a", "item.step_icon" = 0, "item.hovered" = false },
+]
+[[value.fields]]
+key = "item.name"
+name = "Quest name"
+type = "text"
+[[value.fields]]
+key = "item.detail"
+name = "Quest step"
+type = "text"
+[[value.fields]]
+key = "item.progress"
+name = "Progress"
+type = "text"
+[[value.fields]]
+key = "item.step_icon"
+name = "Step icon index"
+type = "number"
+[[value.fields]]
+key = "item.hovered"
+name = "Row is hovered"
+type = "flag"
+
+[[value]]
+key = "quest.history_lines"
+name = "Quest history lines"
+type = "list"
+description = "Finished quest names from the server; up to 12 shown at a time, each with the Quest Completed text in the second column."
+sample = [
+  { "item.text" = "The Missing Ring", "item.hovered" = false },
+  { "item.text" = "A Test of Strength", "item.hovered" = false },
+]
+[[value.fields]]
+key = "item.text"
+name = "Finished quest name"
+type = "text"
+[[value.fields]]
+key = "item.hovered"
+name = "Row is hovered"
+type = "flag"
+
+# ---------- Quest dialog ----------
+[[value]]
+key = "dialog.page"
+name = "Dialog page"
+type = "choice"
+description = "The npc's dialog page or the list of the npc's other quests."
+
+[[value]]
+key = "dialog.npc_name"
+name = "Npc name"
+type = "text"
+description = "Name of the npc being talked to; the header shows npc name, a dash and the quest name."
+
+[[value]]
+key = "dialog.quest_name"
+name = "Quest name"
+type = "text"
+description = "Name of the quest whose dialog is shown."
+
+[[value]]
+key = "dialog.has_quest_list"
+name = "Npc has more than one quest"
+type = "flag"
+description = "True when the server's talk packet listed at least two quests; the close mark at the top right is drawn, and clicking it toggles the quest list."
+
+[[value]]
+key = "dialog.page_index"
+name = "Dialog text page"
+type = "number"
+description = "Zero-based index of the current dialog page."
+
+[[value]]
+key = "dialog.first_page"
+name = "First dialog page"
+type = "flag"
+description = "True when page_index is 0; the left button then closes the dialog."
+
+[[value]]
+key = "dialog.last_page"
+name = "Last dialog page"
+type = "flag"
+description = "True when page_index is the last page; the right button sends OK and closes."
+
+[[value]]
+key = "dialog.lines"
+name = "Visible dialog lines"
+type = "list"
+description = "Up to six wrapped lines of the current page; reply links on the last page are underlined link lines with a trailing right value."
+sample = [
+  { "item.text" = "Welcome, traveller.", "item.link" = false, "item.right" = "", "item.hovered" = false },
+  { "item.text" = "Will you help us?", "item.link" = false, "item.right" = "", "item.hovered" = false },
+  { "item.text" = "Accept the quest", "item.link" = true, "item.right" = "", "item.hovered" = false },
+]
+[[value.fields]]
+key = "item.text"
+name = "Line text"
+type = "text"
+[[value.fields]]
+key = "item.link"
+name = "Reply link"
+type = "flag"
+[[value.fields]]
+key = "item.right"
+name = "Right-hand value"
+type = "text"
+[[value.fields]]
+key = "item.hovered"
+name = "Row is hovered"
+type = "flag"
+
+[[value]]
+key = "dialog.quest_names"
+name = "Npc's quests"
+type = "list"
+description = "Quests the npc offers in the quest list, up to six shown, scrolled by top line."
+sample = [
+  { "item.name" = "A Test of Strength", "item.hovered" = false },
+  { "item.name" = "The Missing Ring", "item.hovered" = false },
+]
+[[value.fields]]
+key = "item.name"
+name = "Quest name"
+type = "text"
+[[value.fields]]
+key = "item.hovered"
+name = "Row is hovered"
+type = "flag"
+
+# ---------- Memo ----------
+[[value]]
+key = "memo.title"
+name = "Memo title"
+type = "text"
+description = "Heading from the server's admin character info (\"<name> - <hours>h.<minutes>m.\"), admin item/bank list or system notice."
+
+[[value]]
+key = "memo.lines"
+name = "Memo lines"
+type = "list"
+description = "Wrapped memo lines, up to 12 shown, each with an optional right-hand value. Character stats show the map name (not the map id) for Location and have no \"specpoints\" or \"devine ele.\" lines in 0.0.28; item lists, locker lists, bank gold and notices use the same plain text page. There is no item or npc memo page or preview picture."
+sample = [
+  { "item.name" = "Level", "item.value" = "1200 [5]", "item.hovered" = false },
+  { "item.name" = "Location", "item.value" = "East Mainland", "item.hovered" = false },
+]
+[[value.fields]]
+key = "item.name"
+name = "Line text"
+type = "text"
+[[value.fields]]
+key = "item.value"
+name = "Right-hand value"
+type = "text"
+[[value.fields]]
+key = "item.hovered"
+name = "Row is hovered"
+type = "flag"
+
+# ---------- Help report ----------
+[[value]]
+key = "report.title"
+name = "Report title"
+type = "text"
+description = "Window heading, the Endless Help string."
+
+[[value]]
+key = "report.lines"
+name = "Report lines"
+type = "list"
+description = "Wrapped help lines, up to 12 shown, each with an optional right-hand value; link lines start with an asterisk in the client list and are underlined."
+sample = [
+  { "item.text" = "List with helpfull topics", "item.value" = "", "item.link" = true, "item.link_kind" = 0, "item.hovered" = false },
+  { "item.text" = "You can always ask us", "item.value" = "", "item.link" = false, "item.link_kind" = -1, "item.hovered" = false },
+  { "item.text" = "I forgot my password", "item.value" = "", "item.link" = true, "item.link_kind" = 0, "item.hovered" = false },
+  { "item.text" = "I want to report", "item.value" = "", "item.link" = true, "item.link_kind" = 1, "item.hovered" = false },
+  { "item.text" = "I want to speak", "item.value" = "", "item.link" = true, "item.link_kind" = 2, "item.hovered" = false },
+]
+[[value.fields]]
+key = "item.text"
+name = "Line text"
+type = "text"
+[[value.fields]]
+key = "item.value"
+name = "Right-hand value"
+type = "text"
+[[value.fields]]
+key = "item.link"
+name = "Link line"
+type = "flag"
+[[value.fields]]
+key = "item.link_kind"
+name = "Link action"
+type = "number"
+[[value.fields]]
+key = "item.hovered"
+name = "Row is hovered"
+type = "flag"
+
+# ---------- Guild master ----------
+[[value]]
+key = "guild.page"
+name = "Guild window page"
+type = "choice"
+description = "Main, membership, manage, lookup, join, leave, create, info, description, remove member, disband, bank, rank or member list."
+
+[[value]]
+key = "guild.title"
+name = "Guild window title"
+type = "text"
+description = "The Guild Master string shown in the header."
+
+[[value]]
+key = "guild.lines"
+name = "Guild text lines"
+type = "list"
+description = "Wrapped lines of a guild text page, up to 12 shown; link lines start with an asterisk and are underlined with dialog-link/dialog-link-over colours. The member list page also has a rank title column at x+120."
+sample = [
+  { "item.text" = "You are about to join a guild.", "item.link" = false, "item.rank_title" = "", "item.hovered" = false },
+  { "item.text" = "Click here to join", "item.link" = true, "item.rank_title" = "", "item.hovered" = false },
+]
+[[value.fields]]
+key = "item.text"
+name = "Line text"
+type = "text"
+[[value.fields]]
+key = "item.link"
+name = "Link line"
+type = "flag"
+[[value.fields]]
+key = "item.rank_title"
+name = "Member rank title"
+type = "text"
+[[value.fields]]
+key = "item.hovered"
+name = "Row is hovered"
+type = "flag"
+
+# ---------- Inn ----------
+[[value]]
+key = "inn.page"
+name = "Inn window page"
+type = "choice"
+description = "Menu, citizenship services, sign-up text or unsubscribe text. Pages 2..5 exist in the controller but no action opens them."
+
+[[value]]
+key = "inn.npc_name"
+name = "Innkeeper name"
+type = "text"
+description = "Name of the innkeeper npc, drawn in the header."
+
+[[value]]
+key = "inn.is_citizen"
+name = "Citizen of this town"
+type = "flag"
+description = "True when the server opened the window with the citizen flag; sign-up then only shows the already-a-citizen message."
+
+[[value]]
+key = "inn.lines"
+name = "Inn text lines"
+type = "list"
+description = "Wrapped lines of the sign-up or unsubscribe page, up to 12 shown; link lines are underlined and coloured."
+sample = [
+  { "item.text" = "Sign up", "item.link" = true, "item.hovered" = false },
+  { "item.text" = "Click here to take the citizen test", "item.link" = true, "item.hovered" = false },
+]
+[[value.fields]]
+key = "item.text"
+name = "Line text"
+type = "text"
+[[value.fields]]
+key = "item.link"
+name = "Link line"
+type = "flag"
+[[value.fields]]
+key = "item.hovered"
+name = "Row is hovered"
+type = "flag"
+
+[[value]]
+key = "inn.questions"
+name = "Citizenship questions"
+type = "list"
+description = "The three questions the server sends with the inn open; the input box asks them in order with a \"1. \" prefix."
+sample = [
+  { "item.text" = "What is your name?" },
+  { "item.text" = "Where do you live?" },
+  { "item.text" = "Why do you want to be a citizen?" },
+]
+[[value.fields]]
+key = "item.text"
+name = "Question"
+type = "text"
+
+# ---------- Law ----------
+[[value]]
+key = "law.page"
+name = "Law window page"
+type = "choice"
+description = "Menu, services, marriage text or divorce text. Pages 2..5 exist in the controller but no action opens them."
+
+[[value]]
+key = "law.npc_name"
+name = "Law npc name"
+type = "text"
+description = "Name of the law npc, drawn in the header."
+
+[[value]]
+key = "law.lines"
+name = "Law text lines"
+type = "list"
+description = "Wrapped lines of the marriage or divorce page, up to 12 shown; link lines are underlined and coloured."
+sample = [
+  { "item.text" = "Marriage", "item.link" = true, "item.hovered" = false },
+  { "item.text" = "Click here to buy", "item.link" = true, "item.hovered" = false },
+]
+[[value.fields]]
+key = "item.text"
+name = "Line text"
+type = "text"
+[[value.fields]]
+key = "item.link"
+name = "Link line"
+type = "flag"
+[[value.fields]]
+key = "item.hovered"
+name = "Row is hovered"
+type = "flag"
+
+# ---------- Book ----------
+[[value]]
+key = "book.player_name"
+name = "Book player name"
+type = "text"
+description = "Capitalized name of the player whose book is shown."
+
+[[value]]
+key = "book.class_name"
+name = "Book class name"
+type = "text"
+description = "Capitalized class name from the class record."
+
+[[value]]
+key = "book.title"
+name = "Book title"
+type = "text"
+description = "Character's title, or empty."
+
+[[value]]
+key = "book.partner_name"
+name = "Book partner"
+type = "text"
+description = "Partner's name; cleared to empty when shorter than four characters."
+
+[[value]]
+key = "book.home_name"
+name = "Book home town"
+type = "text"
+description = "Character's home town."
+
+[[value]]
+key = "book.guild_name"
+name = "Book guild name"
+type = "text"
+description = "Character's guild name, or empty."
+
+[[value]]
+key = "book.guild_rank_name"
+name = "Book guild rank"
+type = "text"
+description = "Character's guild rank title, or empty."
+
+[[value]]
+key = "book.icon_type"
+name = "Book icon kind"
+type = "number"
+description = "Server icon kind: 4 shows small icon 12, 9 shows 13, 5 shows 14, 10 shows 15, 6 shows 10, anything else shows 9."
+
+[[value]]
+key = "book.lines"
+name = "Book lines"
+type = "list"
+description = "Book text lines, up to 14 non-empty lines shown; empty entries are skipped without taking a row."
+sample = [
+  { "item.text" = "A long time ago in a land far away..." },
+  { "item.text" = "The End." },
+]
+[[value.fields]]
+key = "item.text"
+name = "Line text"
+type = "text"
+
+# ---------- Message board ----------
+[[value]]
+key = "message-board.page"
+name = "Message board page"
+type = "choice"
+description = "Post list, a post opened read-only, or a new post being written."
+
+[[value]]
+key = "message-board.posts"
+name = "Board posts"
+type = "list"
+description = "Posts on the board, up to 12 shown; author is capitalized for display and subject is censored by the server."
+sample = [
+  { "item.author" = "Alice", "item.subject" = "Welcome to the town board", "item.hovered" = false },
+  { "item.author" = "Bob", "item.subject" = "Selling apples", "item.hovered" = false },
+]
+[[value.fields]]
+key = "item.author"
+name = "Author"
+type = "text"
+[[value.fields]]
+key = "item.subject"
+name = "Subject"
+type = "text"
+[[value.fields]]
+key = "item.hovered"
+name = "Row is hovered"
+type = "flag"
+
+[[value]]
+key = "message-board.author_shown"
+name = "Shown post author"
+type = "text"
+description = "Capitalized author of the opened post, or the capitalized PostingNewMessage text while writing."
+
+[[value]]
+key = "message-board.subject"
+name = "Post subject text"
+type = "text"
+description = "Contents of the subject edit box: read-only for an opened post, editable while writing; maximum 32 characters; no-punctuation filter in 0.0.28 (letters, digits, spaces and . _ - @; email is the closest available format name), MS Sans Serif 8 in #c8c8c8."
+
+[[value]]
+key = "message-board.body"
+name = "Post body text"
+type = "text"
+description = "Contents of the multiline body edit box, height 170; read-only for an opened post, editable while writing; maximum 1200 characters; no character filter, MS Sans Serif 7 in #c8c8c8."
+
+[[value]]
+key = "message-board.is_admin"
+name = "Reader is an admin"
+type = "flag"
+description = "True when the player's admin level is above zero; a read post then shows the delete action button instead of nothing."
+
+# ---------- Social ----------
+[[value]]
+key = "social.page"
+name = "Social list kind"
+type = "choice"
+description = "Friends list or ignored players list."
+
+[[value]]
+key = "social.title"
+name = "Social window title"
+type = "text"
+description = "Capitalized player name + \"'s \" + Friend List or Ignore List string."
+
+[[value]]
+key = "social.count"
+name = "Names in the open list"
+type = "number"
+description = "Number of friends or ignored names; appended to the title in brackets."
+
+[[value]]
+key = "social.friends"
+name = "Friend list"
+type = "list"
+description = "Friend names sorted alphabetically, up to 12 shown; online friends are drawn in #f0f0f0 (not dialog-link-over #dcdcdc), others in dialog-link #b4b4b4, all 7pt."
+sample = [
+  { "item.name" = "alice", "item.online" = true, "item.hovered" = false },
+  { "item.name" = "bob", "item.online" = false, "item.hovered" = false },
+]
+[[value.fields]]
+key = "item.name"
+name = "Character name"
+type = "text"
+[[value.fields]]
+key = "item.online"
+name = "Name is online"
+type = "flag"
+[[value.fields]]
+key = "item.hovered"
+name = "Row is hovered"
+type = "flag"
+
+[[value]]
+key = "social.ignored"
+name = "Ignore list"
+type = "list"
+description = "Ignored character names sorted alphabetically, up to 12 shown, drawn in the dialog colour (#c8c8c8), 7pt."
+sample = [
+  { "item.name" = "eve", "item.hovered" = false },
+]
+[[value.fields]]
+key = "item.name"
+name = "Character name"
+type = "text"
+[[value.fields]]
+key = "item.hovered"
+name = "Row is hovered"
+type = "flag"
+
+[[value]]
+key = "guild.hovered_row"
+name = "Hovered guild row"
+type = "number"
+description = "Menu row 0..4 or text line 0..11 under the mouse, -1 when none; the highlight and link colour follow it."
+
+[[value]]
+key = "inn.hovered_row"
+name = "Hovered inn row"
+type = "number"
+description = "Menu row 0..1 or text line 0..11 under the mouse, -1 when none; the highlight and link colour follow it."
+
+[[value]]
+key = "law.hovered_row"
+name = "Hovered law row"
+type = "number"
+description = "Menu row 0..1 or text line 0..11 under the mouse, -1 when none; the highlight and link colour follow it."
