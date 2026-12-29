@@ -3,113 +3,96 @@ name = "Status Panel"
 kind = "panel"
 rect = [102, 330, 485, 119]
 layer = 200
+when = [{ value = "main.page", is = "play" }]
 closes = ["panel-chat", "panel-inventory", "panel-spells", "panel-skills", "panel-playerlist", "panel-group", "panel-settings", "panel-help", "panel-news"]
 
 # Ctrl_status.cpp:1-385, Gfx_interface.cpp:1737-1844, TMainForm.cpp:3021-3065.
 # Text is MS Sans Serif 8 in theme color_panel (#c8c8c8).
 
 [[element]]
-id = "active"
-name = "Status Panel While Playing"
-kind = "group"
-rect = [0, 0, 640, 480]
-when = [{ value = "main.page", is = "play" }]
-
-[[element]]
 id = "background"
 name = "Status Panel Background"
 kind = "image"
-parent = "active"
-rect = [102, 330, 485, 119]
+rect = [0, 0, 485, 119]
 sprite = "panels.background-status"
 
 [[element]]
 id = "strength"
 name = "Strength"
 kind = "label"
-parent = "active"
-rect = [153, 338, 50, 12]
-text = "{status.stat-str}"
+rect = [51, 8, 50, 12]
+text = "{status.stat_str}"
 style = "panel"
 
 [[element]]
 id = "intelligence"
 name = "Intelligence"
 kind = "label"
-parent = "active"
-rect = [153, 356, 50, 12]
-text = "{status.stat-int}"
+rect = [51, 26, 50, 12]
+text = "{status.stat_int}"
 style = "panel"
 
 [[element]]
 id = "wisdom"
 name = "Wisdom"
 kind = "label"
-parent = "active"
-rect = [153, 374, 50, 12]
-text = "{status.stat-wis}"
+rect = [51, 44, 50, 12]
+text = "{status.stat_wis}"
 style = "panel"
 
 [[element]]
 id = "agility"
 name = "Agility"
 kind = "label"
-parent = "active"
-rect = [153, 392, 50, 12]
-text = "{status.stat-agi}"
+rect = [51, 62, 50, 12]
+text = "{status.stat_agi}"
 style = "panel"
 
 [[element]]
 id = "constitution"
 name = "Constitution"
 kind = "label"
-parent = "active"
-rect = [153, 410, 50, 12]
-text = "{status.stat-con}"
+rect = [51, 80, 50, 12]
+text = "{status.stat_con}"
 style = "panel"
 
 [[element]]
 id = "charisma"
 name = "Charisma"
 kind = "label"
-parent = "active"
-rect = [153, 428, 50, 12]
-text = "{status.stat-cha}"
+rect = [51, 98, 50, 12]
+text = "{status.stat_cha}"
 style = "panel"
 
 [[element]]
 id = "health"
 name = "Health"
 kind = "label"
-parent = "active"
-rect = [261, 338, 110, 12]
-text = "{status.health} / {status.max-health}"
+rect = [159, 8, 110, 12]
+text = "{status.health} / {status.max_health}"
 style = "panel"
 
 [[element]]
 id = "mana"
 name = "Mana"
 kind = "label"
-parent = "active"
-rect = [261, 356, 110, 12]
-text = "{status.mana} / {status.max-mana}"
+rect = [159, 26, 110, 12]
+text = "{status.mana} / {status.max_mana}"
 style = "panel"
 
 [[element]]
 id = "damage"
 name = "Damage Range"
 kind = "label"
-parent = "active"
-rect = [261, 374, 110, 12]
-text = "{status.damage-min}-{status.damage-max}"
+rect = [159, 44, 110, 12]
+text = "{status.damage_min}-{status.damage_max}"
 style = "panel"
 
 [[element]]
 id = "hitrate"
 name = "Hit Rate"
 kind = "label"
-parent = "active"
-rect = [261, 392, 110, 12]
+rect = [159, 62, 110, 12]
 text = "{status.hitrate}"
 style = "panel"
 
@@ -117,8 +100,7 @@ style = "panel"
 id = "armor"
 name = "Armor"
 kind = "label"
-parent = "active"
-rect = [261, 410, 110, 12]
+rect = [159, 80, 110, 12]
 text = "{status.armor}"
 style = "panel"
 
@@ -126,8 +108,7 @@ style = "panel"
 id = "dodge"
 name = "Dodge"
 kind = "label"
-parent = "active"
-rect = [261, 428, 110, 12]
+rect = [159, 98, 110, 12]
 text = "{status.dodge}"
 style = "panel"
 
@@ -135,53 +116,47 @@ style = "panel"
 id = "character-name"
 name = "Character Name"
 kind = "label"
-parent = "active"
-rect = [382, 338, 90, 12]
-text = "{status.character-name}"
+rect = [280, 8, 90, 12]
+text = "{status.character_name}"
 style = "panel"
 
 [[element]]
 id = "guild-name"
 name = "Guild Name"
 kind = "label"
-parent = "active"
-rect = [382, 356, 90, 12]
-text = "{status.guild-name}"
+rect = [280, 26, 90, 12]
+text = "{status.guild_name}"
 style = "panel"
 
 [[element]]
 id = "weight"
 name = "Weight"
 kind = "label"
-parent = "active"
-rect = [382, 374, 90, 12]
-text = "{status.weight} / {status.max-weight}"
+rect = [280, 44, 90, 12]
+text = "{status.weight} / {status.max_weight}"
 style = "panel"
 
 [[element]]
 id = "stat-points"
 name = "Stat Points"
 kind = "label"
-parent = "active"
-rect = [382, 392, 90, 12]
-text = "{status.stat-points}"
+rect = [280, 62, 90, 12]
+text = "{status.stat_points}"
 style = "panel"
 
 [[element]]
 id = "skill-points"
 name = "Skill Points"
 kind = "label"
-parent = "active"
-rect = [382, 410, 90, 12]
-text = "{status.skill-points}"
+rect = [280, 80, 90, 12]
+text = "{status.skill_points}"
 style = "panel"
 
 [[element]]
 id = "gold"
 name = "Gold"
 kind = "label"
-parent = "active"
-rect = [482, 374, 60, 12]
+rect = [380, 44, 60, 12]
 text = "{status.gold}"
 style = "panel"
 
@@ -189,8 +164,7 @@ style = "panel"
 id = "experience"
 name = "Experience"
 kind = "label"
-parent = "active"
-rect = [482, 392, 60, 12]
+rect = [380, 62, 60, 12]
 text = "{status.experience}"
 style = "panel"
 
@@ -198,26 +172,23 @@ style = "panel"
 id = "experience-next"
 name = "Experience To Next Level"
 kind = "label"
-parent = "active"
-rect = [482, 410, 60, 12]
-text = "{status.experience-to-next-level}"
+rect = [380, 80, 60, 12]
+text = "{status.experience_to_next_level}"
 style = "panel"
 
 [[element]]
 id = "karma"
 name = "Karma"
 kind = "label"
-parent = "active"
-rect = [482, 428, 60, 12]
-text = "{status.alignment-word}"
+rect = [380, 98, 60, 12]
+text = "{status.alignment_word}"
 style = "panel"
 
 [[element]]
 id = "level"
 name = "Level"
 kind = "label"
-parent = "active"
-rect = [554, 338, 30, 12]
+rect = [452, 8, 30, 12]
 text = "{status.level}"
 style = "panel"
 
@@ -225,77 +196,88 @@ style = "panel"
 id = "raise-str"
 name = "Train Strength"
 kind = "button"
-parent = "active"
-rect = [208, 337, 19, 15]
-hit = [209, 338, 18, 16]
+rect = [106, 7, 19, 15]
+hit = [107, 8, 18, 16]
 sprite = "panels.raise-button"
 action = "status.train-str"
-when = [{ value = "status.stat-points", more_than = 0 }]
+when = [{ value = "status.stat_points", more_than = 0 }]
+[[element.case]]
+when = [{ value = "status.raise_lit", is = true }]
+state = "on"
 
 [[element]]
 id = "raise-int"
 name = "Train Intelligence"
 kind = "button"
-parent = "active"
-rect = [208, 355, 19, 15]
-hit = [209, 356, 18, 16]
+rect = [106, 25, 19, 15]
+hit = [107, 26, 18, 16]
 sprite = "panels.raise-button"
 action = "status.train-int"
-when = [{ value = "status.stat-points", more_than = 0 }]
+when = [{ value = "status.stat_points", more_than = 0 }]
+[[element.case]]
+when = [{ value = "status.raise_lit", is = true }]
+state = "on"
 
 [[element]]
 id = "raise-wis"
 name = "Train Wisdom"
 kind = "button"
-parent = "active"
-rect = [208, 373, 19, 15]
-hit = [209, 374, 18, 16]
+rect = [106, 43, 19, 15]
+hit = [107, 44, 18, 16]
 sprite = "panels.raise-button"
 action = "status.train-wis"
-when = [{ value = "status.stat-points", more_than = 0 }]
+when = [{ value = "status.stat_points", more_than = 0 }]
+[[element.case]]
+when = [{ value = "status.raise_lit", is = true }]
+state = "on"
 
 [[element]]
 id = "raise-agi"
 name = "Train Agility"
 kind = "button"
-parent = "active"
-rect = [208, 391, 19, 15]
-hit = [209, 392, 18, 16]
+rect = [106, 61, 19, 15]
+hit = [107, 62, 18, 16]
 sprite = "panels.raise-button"
 action = "status.train-agi"
-when = [{ value = "status.stat-points", more_than = 0 }]
+when = [{ value = "status.stat_points", more_than = 0 }]
+[[element.case]]
+when = [{ value = "status.raise_lit", is = true }]
+state = "on"
 
 [[element]]
 id = "raise-con"
 name = "Train Constitution"
 kind = "button"
-parent = "active"
-rect = [208, 409, 19, 15]
-hit = [209, 410, 18, 16]
+rect = [106, 79, 19, 15]
+hit = [107, 80, 18, 16]
 sprite = "panels.raise-button"
 action = "status.train-con"
-when = [{ value = "status.stat-points", more_than = 0 }]
+when = [{ value = "status.stat_points", more_than = 0 }]
+[[element.case]]
+when = [{ value = "status.raise_lit", is = true }]
+state = "on"
 
 [[element]]
 id = "raise-cha"
 name = "Train Charisma"
 kind = "button"
-parent = "active"
-rect = [208, 427, 19, 15]
-hit = [209, 428, 18, 16]
+rect = [106, 97, 19, 15]
+hit = [107, 98, 18, 16]
 sprite = "panels.raise-button"
 action = "status.train-cha"
-when = [{ value = "status.stat-points", more_than = 0 }]
+when = [{ value = "status.stat_points", more_than = 0 }]
+[[element.case]]
+when = [{ value = "status.raise_lit", is = true }]
+state = "on"
 
-[[element]]
-id = "behavior"
-name = "Status Panel Behaviour"
-kind = "special"
-special = "status-panel-behaviour"
-parent = "active"
-rect = [102, 330, 485, 119]
-[element.settings]
-texts = { columns = "stats x 153, combat/health x 261, character/guild/weight/points x 382, gold/experience/karma x 482, level x 554", y_rows = [338, 356, 374, 392, 410, 428], font = "MS Sans Serif 8 color_panel", karma_bands = "-900 Demonic, -899..-500 Doomed, -499..-250 Cursed, -249..-100 Evil, -99..99 Neutral, 100..249 Good, 250..499 Blessed, 500..899 Saint, 900+ Pure" }
-train = "A click while stat_points > 0 checks x 209..226 and the six y bands (338..353, 356..371, 374..389, 392..407, 410..425, 428..443); it ignores the mouse button. The first click asks ConfirmAction_TrainStat ('Character training' / 'Do you want to train?'); a click while train_confirm_ticks is 1..194 sends TrainStat at once and resets the 200 tick wait; clicks during 195..199 ignore; 0 starts the box."
-blink = "The six raise buttons blink when blink_phase > 5 (on even phases 0..10) while stat points are left."
-source = "Ctrl_status.cpp:163-195 and 294-385, Gfx_interface.cpp:1737-1844, TMainForm.cpp:3021-3065"
+[[preview]]
+name = "values"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
+[preview.values]
+"status.stat_points" = 5
+
+[[preview]]
+name = "no-points"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
+[preview.values]
+"status.stat_points" = 0

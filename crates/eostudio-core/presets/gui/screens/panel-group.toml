@@ -3,6 +3,7 @@ name = "Group Panel"
 kind = "panel"
 rect = [102, 330, 485, 119]
 layer = 200
+when = [{ value = "main.page", is = "play" }]
 closes = ["panel-chat", "panel-inventory", "panel-spells", "panel-skills", "panel-status", "panel-playerlist", "panel-settings", "panel-help", "panel-news"]
 
 # Ctrl_group.cpp:1-413, Gfx_interface.cpp:1846-1968, Sys_mouse.cpp:5213-5233.
@@ -10,26 +11,17 @@ closes = ["panel-chat", "panel-inventory", "panel-spells", "panel-skills", "pane
 # color_panel_list. Health bars are GDI filled rectangles with a black outline.
 
 [[element]]
-id = "active"
-name = "Group Panel While Playing"
-kind = "group"
-rect = [0, 0, 640, 480]
-when = [{ value = "main.page", is = "play" }]
-
-[[element]]
 id = "background"
 name = "Group Panel Background"
 kind = "image"
-parent = "active"
-rect = [102, 330, 485, 119]
+rect = [0, 0, 485, 119]
 sprite = "panels.background-group"
 
 [[element]]
 id = "count"
 name = "Group Member Count"
 kind = "label"
-parent = "active"
-rect = [580, 332, 1, 12]
+rect = [478, 2, 1, 12]
 align = "right"
 text = "{group.count}"
 style = "panel"
@@ -38,8 +30,7 @@ style = "panel"
 id = "list"
 name = "Group Members"
 kind = "list"
-parent = "active"
-rect = [108, 350, 408, 98]
+rect = [6, 20, 408, 98]
 source = "group.members"
 rows = 7
 columns = 1
@@ -87,50 +78,107 @@ name = "Remove Member Icon"
 kind = "picture"
 parent = "list"
 rect = [352, 1, 56, 10]
-hit = [352, 0, 61, 14]
-value = "item.remove-icon"
-action = "group.remove-member"
+value = "item.remove_icon"
+[[element.case]]
+when = [{ value = "item.removable", is = true }, { value = "item.hovered", is = true }]
+value = "iface.group-icon-2"
 
 [[element]]
-id = "health-bars"
-name = "Group Health Bars"
-kind = "special"
-special = "group-health-bars"
-parent = "active"
-rect = [350, 350, 102, 98]
-[element.settings]
-rows = 7
-row_height = 14
-fill_rect = "left 351, right 351 + health_percent, top 14 * row + 352, bottom 14 * row + 360 (8 high)"
-colors = { above_40 = "#00823c", 21_to_40 = "#00a4ca", 20_or_less = "#ff6432", note = "TColor 33340, 42186, 0x3264FF; GDI FillRect" }
-outline = "black pen, points (350, 14r+353), (352, 14r+351), (449, 351), (451, 353), (451, 358), (449, 360), (352, 360), (350, 358), back to start (Polyline 8 points)"
-note = "health_percent is not clamped in SetMemberHealth; a percent over 100 draws past the outline's right edge at 451."
-source = "Gfx_interface.cpp:1878-1955, Ctrl_group.cpp:1-413"
+id = "remove-action"
+name = "Remove Member Click Area"
+kind = "area"
+parent = "list"
+rect = [352, 0, 61, 14]
+action = "group.remove-member"
+when = [{ value = "item.removable", is = true }]
+
+[[element]]
+id = "member-health"
+name = "Member Health Bar"
+kind = "bar"
+parent = "list"
+rect = [243, 2, 100, 8]
+value = "item.health"
+max = 100
+length = 100
+direction = "right"
+colors = [
+  { below = 21, color = "#ff6432" },
+  { below = 41, color = "#caa400" },
+  { below = 101, color = "#3c8200" },
+]
+
+[[element]]
+id = "health-outline-top"
+name = "Member Health Outline Top"
+kind = "fill"
+parent = "list"
+rect = [244, 1, 98, 1]
+color = "#000000"
+
+[[element]]
+id = "health-outline-bottom"
+name = "Member Health Outline Bottom"
+kind = "fill"
+parent = "list"
+rect = [244, 10, 98, 1]
+color = "#000000"
+
+[[element]]
+id = "health-outline-left"
+name = "Member Health Outline Left"
+kind = "fill"
+parent = "list"
+rect = [242, 3, 1, 6]
+color = "#000000"
+
+[[element]]
+id = "health-outline-right"
+name = "Member Health Outline Right"
+kind = "fill"
+parent = "list"
+rect = [343, 3, 1, 6]
+color = "#000000"
 
 [[element]]
 id = "scroll"
 name = "Group Scroll Bar"
 kind = "scrollbar"
-parent = "active"
-rect = [569, 350, 17, 98]
+rect = [467, 20, 17, 98]
 target = "list"
 travel = 50
-up = { rect = [569, 350, 17, 16], sprite = "panels.scroll-up" }
-down = { rect = [569, 432, 17, 16], sprite = "panels.scroll-down" }
-thumb = { rect = [569, 366, 16, 15], sprite = "panels.scroll-thumb" }
+step = 1
+repeat = 4
+up = { rect = [467, 20, 16, 15], hit = [467, 20, 17, 16], sprite = "panels.scroll-up" }
+down = { rect = [467, 102, 16, 15], hit = [467, 102, 17, 16], sprite = "panels.scroll-down" }
+thumb = { rect = [467, 36, 16, 15], hit = [467, 36, 16, 15], sprite = "panels.scroll-thumb" }
 
-[[element]]
-id = "behavior"
-name = "Group Panel Behaviour"
-kind = "special"
-special = "group-behaviour"
-parent = "active"
-rect = [102, 330, 485, 119]
-[element.settings]
-open = "OpenGroupPanel loads background 142, sets panel and asks OP_GROUP list at most every 50 ticks; clears counts on logout."
-rows = "leader icon small icon 5 when is_leader >= 1 else 9; removable icon group graphic 143 GetGroupIconRect 0 normal, 1 not removable, 2 hovered; 56x10 at 460, 14*row + 351; hover x 460..520 y 350..428 row = top_row + (y - 350) / 14"
-remove = "Click x 460..520 y 350..428 on a row whose member.removable is set: plays DialogButtonClick and sends AC_DELETE / OP_GROUP player_id (2 bytes)."
-texts = "Count right aligned at 580,332; rows x 124 name, 266 level, 325 'HP'; color_panel / color_panel_list."
-scroll = "Up 350..365, down 432..447, thumb 366 + offset..+381, travel 50; repeat delay 4; wheel scrolls; hover lights arrows."
-cooldowns = "invite cooldown 200/300 set by menu; list request cooldown 50; Tick counts both and repeats held arrows."
-source = "Ctrl_group.cpp:1-413, Gfx_interface.cpp:1846-1968, Sys_mouse.cpp:5213-5233"
+[[preview]]
+name = "empty"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
+[preview.values]
+"group.members" = []
+"group.count" = 0
+
+[[preview]]
+name = "full"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
+[preview.values]
+"group.members" = [{ "item.icon" = "iface.small-icon-5", "item.name" = "Aria", "item.level" = 5, "item.health" = 82, "item.remove_icon" = "iface.group-icon-1", "item.removable" = false }, { "item.icon" = "iface.small-icon-9", "item.name" = "Bram", "item.level" = 6, "item.health" = 35, "item.remove_icon" = "iface.group-icon-0", "item.removable" = true }, { "item.icon" = "iface.small-icon-9", "item.name" = "Cora", "item.level" = 7, "item.health" = 12, "item.remove_icon" = "iface.group-icon-0", "item.removable" = true }, { "item.icon" = "iface.small-icon-9", "item.name" = "Dax", "item.level" = 8, "item.health" = 64, "item.remove_icon" = "iface.group-icon-0", "item.removable" = true }, { "item.icon" = "iface.small-icon-9", "item.name" = "Elowen", "item.level" = 9, "item.health" = 48, "item.remove_icon" = "iface.group-icon-0", "item.removable" = true }]
+"group.count" = 5
+
+[[preview]]
+name = "hover"
+hover = "list#1"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
+[preview.values]
+"group.members" = [{ "item.icon" = "iface.small-icon-5", "item.name" = "Aria", "item.level" = 5, "item.health" = 90, "item.remove_icon" = "iface.group-icon-1", "item.removable" = false }, { "item.icon" = "iface.small-icon-9", "item.name" = "Bram", "item.level" = 6, "item.health" = 73, "item.remove_icon" = "iface.group-icon-0", "item.removable" = true }, { "item.icon" = "iface.small-icon-9", "item.name" = "Cora", "item.level" = 7, "item.health" = 56, "item.remove_icon" = "iface.group-icon-0", "item.removable" = true }]
+"group.count" = 3
+
+[[preview]]
+name = "scrolled-middle"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
+[preview.values]
+"group.members" = [{ "item.icon" = "iface.small-icon-5", "item.name" = "Aria", "item.level" = 5, "item.health" = 90, "item.remove_icon" = "iface.group-icon-1", "item.removable" = false }, { "item.icon" = "iface.small-icon-9", "item.name" = "Bram", "item.level" = 6, "item.health" = 73, "item.remove_icon" = "iface.group-icon-0", "item.removable" = true }, { "item.icon" = "iface.small-icon-9", "item.name" = "Cora", "item.level" = 7, "item.health" = 56, "item.remove_icon" = "iface.group-icon-0", "item.removable" = true }, { "item.icon" = "iface.small-icon-9", "item.name" = "Dax", "item.level" = 8, "item.health" = 39, "item.remove_icon" = "iface.group-icon-0", "item.removable" = true }, { "item.icon" = "iface.small-icon-9", "item.name" = "Elowen", "item.level" = 9, "item.health" = 22, "item.remove_icon" = "iface.group-icon-0", "item.removable" = true }, { "item.icon" = "iface.small-icon-9", "item.name" = "Finn", "item.level" = 10, "item.health" = 90, "item.remove_icon" = "iface.group-icon-0", "item.removable" = true }, { "item.icon" = "iface.small-icon-9", "item.name" = "Gwen", "item.level" = 11, "item.health" = 73, "item.remove_icon" = "iface.group-icon-0", "item.removable" = true }, { "item.icon" = "iface.small-icon-9", "item.name" = "Hale", "item.level" = 12, "item.health" = 56, "item.remove_icon" = "iface.group-icon-0", "item.removable" = true }, { "item.icon" = "iface.small-icon-9", "item.name" = "Iris", "item.level" = 13, "item.health" = 39, "item.remove_icon" = "iface.group-icon-0", "item.removable" = true }, { "item.icon" = "iface.small-icon-9", "item.name" = "Jory", "item.level" = 14, "item.health" = 22, "item.remove_icon" = "iface.group-icon-0", "item.removable" = true }]
+"group.count" = 10
+"panel-group.scroll" = 3

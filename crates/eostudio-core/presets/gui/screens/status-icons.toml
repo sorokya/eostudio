@@ -1,35 +1,35 @@
 key = "status-icons"
 name = "Status Icons"
 kind = "overlay"
-rect = [18, 282, 600, 16]
+rect = [0, 0, 640, 480]
 layer = 40
+when = [{ value = "main.page", is = "play" }]
 
-# TMainForm.cpp:2390-2441. Six 16x16 icons from the status icons graphic (146),
-# each drawn with AlphaBlt at level 140 (55% opacity).
+# TMainForm.cpp:2390-2441. The visible icons are computed into status.icons:
+# boss, pvp, drain, then shield and weapon, plus the spell target icon at 602.
+# Each 16x16 icon comes from status icons graphic 146 (GetStatusIconRect(icon,
+# false) = [20 * icon + 2, 2, 16, 16]) and is drawn with AlphaBlt at level 140.
 
 [[element]]
-id = "status-icon-row"
+id = "icons"
 name = "Map And Equipment Status Icons"
-kind = "special"
-special = "status-icon-row"
-rect = [18, 282, 600, 16]
-when = [{ value = "main.page", is = "play" }]
-[element.settings]
-sheet = { file = 2, graphic = 146, rect = "GetStatusIconRect(icon, false) = [20 * icon + 2, 2, 16, 16]" }
-alpha_level = 140
-opacity_percent = 55
-y = 282
-start_x = 18
-icons = { weapon = 0, shield = 1, spell_target = 2, pvp = 3, boss = 4, drain = 5 }
-draw_order = [
-  { id = "boss", condition = "map->HasBoss()", icon = 4, advance = 18, count = true },
-  { id = "pvp", condition = "map->GetMapType() == PVP_MAP_TYPE", icon = 3, advance = 18, count = true },
-  { id = "drain", condition = "map->GetMapAttribute() == 1 or 2", icon = 5, advance = 18, count = true },
+kind = "list"
+rect = [0, 0, 640, 480]
+source = "status.icons"
+rows = 1
+columns = 1
+cell = [0, 0]
+flow = "down"
+
+[[element]]
+id = "status-icon"
+name = "Status Icon"
+kind = "image"
+parent = "icons"
+rect = [0, 0, 16, 16]
+sprite = { value = "item.icon" }
+alpha = 140
+shift = [
+  { value = "item.x", from = 0, x = 1, y = 0 },
+  { value = "item.y", from = 0, x = 0, y = 1 },
 ]
-after_map_icons = "If icon_count >= 2, and minimap_visible == 2 and RadarPosition == 0, status_icon_x is set to 145, then += 10. Else if own has shield and weapon, status_icon_x += 10."
-equipment = [
-  { id = "shield", condition = "own_has_shield", icon = 1, advance = 17 },
-  { id = "weapon", condition = "own_has_weapon", icon = 0, advance = 18 },
-]
-spell_target = { condition = "spells->IsTargetIconShown() (awaiting_target, or verity A034 cast at npc/player)", x = 602, y = 282, icon = 2 }
-source = "TMainForm.cpp:2390-2441, Gfx_interface.cpp:619-636, Ctrl_spells.cpp:928-936, docs/rendering/actors.md"

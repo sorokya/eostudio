@@ -3,32 +3,24 @@ name = "News Panel"
 kind = "panel"
 rect = [102, 330, 485, 119]
 layer = 200
+when = [{ value = "main.page", is = "play" }]
 closes = ["panel-chat", "panel-inventory", "panel-spells", "panel-skills", "panel-status", "panel-playerlist", "panel-group", "panel-settings", "panel-help"]
 
 # Ctrl_news.cpp:1-352, Gfx_interface.cpp:2137-2188, Packetproces.cpp:270-295.
 # Seven visible lines, 14 pixels apart; text MS Sans Serif 8 theme color_panel_list.
 
 [[element]]
-id = "active"
-name = "News Panel While Playing"
-kind = "group"
-rect = [0, 0, 640, 480]
-when = [{ value = "main.page", is = "play" }]
-
-[[element]]
 id = "background"
 name = "News Panel Background"
 kind = "image"
-parent = "active"
-rect = [102, 330, 485, 119]
+rect = [0, 0, 485, 119]
 sprite = "panels.background-news"
 
 [[element]]
 id = "list"
 name = "News Lines"
 kind = "list"
-parent = "active"
-rect = [108, 350, 452, 98]
+rect = [6, 20, 452, 98]
 source = "news.lines"
 rows = 7
 columns = 1
@@ -42,6 +34,7 @@ kind = "picture"
 parent = "list"
 rect = [0, 0, 13, 13]
 value = "item.icon"
+when = [{ value = "item.has_icon", is = true }]
 
 [[element]]
 id = "line-text"
@@ -56,25 +49,49 @@ style = "panel-list"
 id = "scroll"
 name = "News Scroll Bar"
 kind = "scrollbar"
-parent = "active"
-rect = [569, 350, 17, 98]
+rect = [467, 20, 17, 98]
 target = "list"
 travel = 50
-up = { rect = [569, 350, 17, 16], sprite = "panels.scroll-up" }
-down = { rect = [569, 432, 17, 16], sprite = "panels.scroll-down" }
-thumb = { rect = [569, 366, 16, 15], sprite = "panels.scroll-thumb" }
+step = 1
+repeat = 4
+up = { rect = [467, 20, 16, 15], hit = [467, 20, 17, 16], sprite = "panels.scroll-up" }
+down = { rect = [467, 102, 16, 15], hit = [467, 102, 17, 16], sprite = "panels.scroll-down" }
+thumb = { rect = [467, 36, 16, 15], hit = [467, 36, 16, 15], sprite = "panels.scroll-thumb" }
 
 [[element]]
-id = "behavior"
-name = "News Panel Behaviour"
-kind = "special"
-special = "news-behaviour"
-parent = "active"
-rect = [102, 330, 485, 119]
-[element.settings]
-open = "On welcome reply, up to 8 news items are added; if any lines load background 148 and show news, otherwise chat is shown. No direct tab button or close."
-add_item = "AddNewsItem wraps text at 420 px in MS Sans Serif 8 into at most 13 pieces with hyphen; inserts a blank line before each item after the first; first wrapped line of each item gets marker 1 (small icon 1 at 108, 14*row+350)."
-text = "Lines x 124, y 350 + 14 * row, colour theme color_panel_list."
-scroll = "Up 350..365, down 432..447, thumb 366 + offset..+381, travel 50; held arrows repeat after 4 ticks; wheel scrolls; hover lights arrows; thumb drag maps 0..50 to lines (count - 7) * ratio."
-hint = "StartScrollHint activates when lines > 7: scroll_hint_frame cycles 0,1,2,3,-1,...; down arrow draws lit (icon 2) when scroll_hint_frame > 1 or hovered; any scroll click/hover clears the hint."
-source = "Ctrl_news.cpp:1-352, Gfx_interface.cpp:2137-2188, Packetproces.cpp:270-295"
+id = "scroll-hint"
+name = "News New Lines Hint"
+kind = "image"
+rect = [467, 102, 16, 15]
+sprite = "panels.scroll-down"
+state = "hover"
+when = [{ value = "news.scroll_hint_on", is = true }]
+
+[[preview]]
+name = "empty"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
+[preview.values]
+"news.lines" = []
+"news.scroll_hint_on" = false
+
+[[preview]]
+name = "full"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
+[preview.values]
+"news.lines" = [{ "item.icon" = "iface.small-icon-1", "item.has_icon" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false, "item.marked" = true }, { "item.icon" = "", "item.has_icon" = false, "item.text" = "", "item.underlined" = false, "item.marked" = false }, { "item.icon" = "iface.small-icon-1", "item.has_icon" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false, "item.marked" = true }, { "item.icon" = "", "item.has_icon" = false, "item.text" = "", "item.underlined" = false, "item.marked" = false }, { "item.icon" = "iface.small-icon-1", "item.has_icon" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false, "item.marked" = true }, { "item.icon" = "", "item.has_icon" = false, "item.text" = "", "item.underlined" = false, "item.marked" = false }, { "item.icon" = "iface.small-icon-1", "item.has_icon" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false, "item.marked" = true }]
+"news.scroll_hint_on" = false
+
+[[preview]]
+name = "scrolled-middle"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
+[preview.values]
+"news.lines" = [{ "item.icon" = "iface.small-icon-1", "item.has_icon" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false, "item.marked" = true }, { "item.icon" = "", "item.has_icon" = false, "item.text" = "", "item.underlined" = false, "item.marked" = false }, { "item.icon" = "iface.small-icon-1", "item.has_icon" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false, "item.marked" = true }, { "item.icon" = "", "item.has_icon" = false, "item.text" = "", "item.underlined" = false, "item.marked" = false }, { "item.icon" = "iface.small-icon-1", "item.has_icon" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false, "item.marked" = true }, { "item.icon" = "", "item.has_icon" = false, "item.text" = "", "item.underlined" = false, "item.marked" = false }, { "item.icon" = "", "item.has_icon" = false, "item.text" = "", "item.underlined" = false, "item.marked" = false }]
+"news.scroll_hint_on" = false
+
+[[preview]]
+name = "scroll-hover"
+hover = "scroll#down"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
+[preview.values]
+"news.lines" = [{ "item.icon" = "iface.small-icon-1", "item.has_icon" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false, "item.marked" = true }, { "item.icon" = "", "item.has_icon" = false, "item.text" = "", "item.underlined" = false, "item.marked" = false }, { "item.icon" = "iface.small-icon-1", "item.has_icon" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false, "item.marked" = true }, { "item.icon" = "", "item.has_icon" = false, "item.text" = "", "item.underlined" = false, "item.marked" = false }, { "item.icon" = "iface.small-icon-1", "item.has_icon" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false, "item.marked" = true }, { "item.icon" = "", "item.has_icon" = false, "item.text" = "", "item.underlined" = false, "item.marked" = false }, { "item.icon" = "iface.small-icon-1", "item.has_icon" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false, "item.marked" = true }]
+"news.scroll_hint_on" = false

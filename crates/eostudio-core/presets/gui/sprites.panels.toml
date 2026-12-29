@@ -149,7 +149,7 @@ rect = [0, 0, 485, 119]
 transparent = "none"
 
 # Scroll strip pictures (GetScrollIconRect): thumb icon 0, down icon 1 and 2,
-# up icon 3 and 4. The strip is loaded without a colour key (Gfx_interface.cpp:1001).
+# up icon 3 and 4. The strip is loaded without a color key (Gfx_interface.cpp:1001).
 [[sprite]]
 key = "panels.scroll-thumb"
 name = "Scroll Thumb"
@@ -178,7 +178,7 @@ transparent = "none"
 [sprite.states]
 hover = [0, 30, 16, 15]
 
-# GetSettingMarkerRect(0..1): the plain and lit row marker (control sheet, no colour key).
+# GetSettingMarkerRect(0..1): the plain and lit row marker (control sheet, no color key).
 [[sprite]]
 key = "panels.setting-marker"
 name = "Settings Row Marker"
@@ -395,4 +395,86 @@ name = "Spell Level Bar"
 file = 2
 graphic = 127
 rect = [0, 405, 36, 6]
+transparent = "black"
+
+# Tile cursor sheet (graphic 124): GetWideCellRect(frame) = [64 * frame, 0, 64, 32].
+[[sprite]]
+key = "panels.tile-cursor"
+name = "Tile Cursor"
+file = 2
+graphic = 124
+rect = [0, 0, 64, 32]
+transparent = "black"
+[sprite.frames]
+count = 5
+step = [64, 0]
+ticks = 0
+
+# Overhead actor health bar pieces from the HUD sheet (graphic 158).
+[[sprite]]
+key = "panels.health-bar-shadow"
+name = "Actor Health Bar Shadow"
+file = 2
+graphic = 158
+rect = [0, 77, 40, 7]
+transparent = "black"
+
+[[sprite]]
+key = "panels.health-bar-frame"
+name = "Actor Health Bar Frame"
+file = 2
+graphic = 158
+rect = [0, 28, 40, 7]
+transparent = "black"
+
+# Emote sheet (graphic 138): GetWideIconRect(frame) = [50 * frame, 0, 50, 50].
+[[sprite]]
+key = "panels.emote-face"
+name = "Emote Face"
+file = 2
+graphic = 138
+rect = [0, 0, 50, 50]
+transparent = "black"
+[sprite.frames]
+count = 60
+step = [50, 0]
+ticks = 0
+
+# Boss rank icon frames (graphic 171): GetRankIconRect(frame) = [207 + 9 * frame, 0, 9, 9].
+[[sprite]]
+key = "panels.boss-rank"
+name = "Boss Rank Mark"
+file = 2
+graphic = 171
+rect = [207, 0, 9, 9]
+transparent = "black"
+[sprite.frames]
+count = 2
+step = [9, 0]
+ticks = 0
+
+# Tooltip scroll arrows from the element icon sheet (graphic 170).
+[[sprite]]
+key = "panels.tooltip-scroll-up"
+name = "Tooltip Scroll Up Arrow"
+file = 2
+graphic = 170
+rect = [177, 47, 6, 4]
+transparent = "black"
+
+[[sprite]]
+key = "panels.tooltip-scroll-down"
+name = "Tooltip Scroll Down Arrow"
+file = 2
+graphic = 170
+rect = [177, 52, 6, 4]
+transparent = "black"
+
+# Transformation preview arrow from the HUD sheet (graphic 158).
+[[sprite]]
+key = "panels.transform-arrow"
+name = "Transformation Arrow"
+file = 2
+graphic = 158
+rect = [136, 91, 8, 9]
 transparent = "black"

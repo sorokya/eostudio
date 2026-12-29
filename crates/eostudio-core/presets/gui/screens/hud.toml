@@ -39,7 +39,7 @@ name = "Health Bar"
 kind = "bar"
 rect = [125, 4, 80, 5]
 hit = [99, 0, 115, 11]
-value = "hud.health-segments"
+value = "hud.health_segments"
 max = 20
 sprite = "panels.status-bar-fill-0"
 direction = "right"
@@ -53,7 +53,7 @@ name = "Mana Bar"
 kind = "bar"
 rect = [234, 4, 80, 5]
 hit = [214, 0, 109, 11]
-value = "hud.mana-segments"
+value = "hud.mana_segments"
 max = 20
 sprite = "panels.status-bar-fill-1"
 direction = "right"
@@ -67,7 +67,7 @@ name = "Stamina Bar"
 kind = "bar"
 rect = [345, 4, 80, 5]
 hit = [325, 0, 109, 11]
-value = "hud.stamina-segments"
+value = "hud.stamina_segments"
 max = 20
 sprite = "panels.status-bar-fill-2"
 direction = "right"
@@ -81,7 +81,7 @@ name = "Experience Bar"
 kind = "bar"
 rect = [454, 4, 80, 5]
 hit = [434, 0, 109, 11]
-value = "hud.experience-segments"
+value = "hud.experience_segments"
 max = 20
 sprite = "panels.status-bar-fill-3"
 direction = "right"
@@ -104,7 +104,7 @@ name = "Health Text Box"
 kind = "image"
 rect = [101, 10, 109, 20]
 sprite = "panels.hud-bar-text-box"
-when = [{ value = "hud.show-health-text", is = true }]
+when = [{ value = "hud.show_health_text", is = true }]
 
 [[element]]
 id = "mana-text-box"
@@ -112,7 +112,7 @@ name = "Mana Text Box"
 kind = "image"
 rect = [210, 10, 109, 20]
 sprite = "panels.hud-bar-text-box"
-when = [{ value = "hud.show-mana-text", is = true }]
+when = [{ value = "hud.show_mana_text", is = true }]
 
 [[element]]
 id = "stamina-text-box"
@@ -120,7 +120,7 @@ name = "Stamina Text Box"
 kind = "image"
 rect = [321, 10, 109, 20]
 sprite = "panels.hud-bar-text-box"
-when = [{ value = "hud.show-stamina-text", is = true }]
+when = [{ value = "hud.show_stamina_text", is = true }]
 
 [[element]]
 id = "experience-text-box"
@@ -128,43 +128,43 @@ name = "Experience Text Box"
 kind = "image"
 rect = [430, 10, 109, 20]
 sprite = "panels.hud-bar-text-box"
-when = [{ value = "hud.show-experience-text", is = true }]
+when = [{ value = "hud.show_experience_text", is = true }]
 
 [[element]]
 id = "health-text"
 name = "Health Numbers"
 kind = "label"
 rect = [104, 14, 109, 12]
-text = "{status.health}/{status.max-health}"
+text = "{status.health}/{status.max_health}"
 style = "top-bar"
-when = [{ value = "hud.show-health-text", is = true }]
+when = [{ value = "hud.show_health_text", is = true }]
 
 [[element]]
 id = "mana-text"
 name = "Mana Numbers"
 kind = "label"
 rect = [213, 14, 109, 12]
-text = "{status.mana}/{status.max-mana}"
+text = "{status.mana}/{status.max_mana}"
 style = "top-bar"
-when = [{ value = "hud.show-mana-text", is = true }]
+when = [{ value = "hud.show_mana_text", is = true }]
 
 [[element]]
 id = "stamina-text"
 name = "Stamina Numbers"
 kind = "label"
 rect = [324, 14, 109, 12]
-text = "{status.stamina}/{status.max-stamina}"
+text = "{status.stamina}/{status.max_stamina}"
 style = "top-bar"
-when = [{ value = "hud.show-stamina-text", is = true }]
+when = [{ value = "hud.show_stamina_text", is = true }]
 
 [[element]]
 id = "experience-text"
 name = "Experience To Next Level"
 kind = "label"
 rect = [433, 14, 109, 12]
-text = "{status.experience-to-next-level}"
+text = "{status.experience_to_next_level}"
 style = "top-bar"
-when = [{ value = "hud.show-experience-text", is = true }]
+when = [{ value = "hud.show_experience_text", is = true }]
 
 [[element]]
 id = "corner-button"
@@ -175,16 +175,3 @@ hit = [594, 333, 30, 17]
 sprite = "iface.corner-button"
 action = "ui.corner-exit"
 hint = "[ {text:game.Button} ] {text:game.ExitGameAndGo}"
-
-[[element]]
-id = "behavior"
-name = "Top Bars Behaviour"
-kind = "special"
-special = "top-bars-behaviour"
-rect = [0, 0, 640, 30]
-when = [{ value = "main.page", is = "play" }]
-[element.settings]
-bar_fills = "Each bar has 20 segments of 5 percent: setHealthBar / setManaBar / setStaminaBar / setExperiencePercent use percent / 5, 0 below 5%, full 20 above 98%."
-text_timers = "Each bar text shows or hides on click (40 ticks) and hides itself when its timer reaches 0; auto drop damage/recovery/exp can show it for 14 ticks."
-hit_note = "Health/ mana/ stamina/ experience clicks accept y 0..10; stats and quest accept y 0..13; the whole top edge 55..563 y<=13 is taken first by Sys_mouse.cpp:2419-2438."
-source = "Ctrl_gamebars.cpp:1-333, TMainForm.cpp:3275-3395, Sys_mouse.cpp:2419-2440"

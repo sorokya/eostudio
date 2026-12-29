@@ -5,44 +5,42 @@ rect = [0, 0, 640, 480]
 layer = 240
 
 # Gfx_interface.cpp:2517-2709, TMainForm.cpp:3907-3960. The dragged picture is
-# drawn half blended at the mouse after the panel and FPS overlay; the screen
-# under it is saved and put back right after the flip (RenderDragUndo).
+# drawn half blended (alpha level 128) at the mouse after the panel and FPS
+# overlay; the screen under it is saved and put back right after the flip
+# (RenderDragUndo). The client blits the item source surface clipped to the
+# screen; exact offsets are declared in drag.item_offset_x/y and the action
+# descriptions cover the drop targets.
 
 [[element]]
 id = "drag-item"
 name = "Dragged Item Picture"
-kind = "special"
-special = "drag-item"
-rect = [0, 0, 640, 480]
+kind = "picture"
+rect = [0, 0, 50, 102]
+value = "inventory.drag_icon"
+alpha = 128
 when = [{ value = "inventory.dragging", is = true }]
-[element.settings]
-item = { source = "item picture gfx023 resource 2 * graphic + 100, source rect surface_rect", save_rect = "50x102 at drag_x - 25, drag_y - 46, clipped to 0..640 and 0..480", save_surface = "50x102", half_width = "12 for narrow items (size <= 3), else 24", half_height = "12 * size + 12 for narrow items, else 12 * size - 36", draw_x = "drag_x - half_width", draw_y = "drag_y - half_height", source_clipped = "left/top/right/bottom cut to screen", blend = "half (50%)", restore = "RestoreItemDragBackground puts back drag_width x drag_height at drag_rect.left, drag_rect.top" }
-trigger = "starts when an inventory item is clicked; drag_started becomes true after drag_delay_ticks > 1 while the mouse moves; drawing does not wait for drag_started"
-drop_targets = "Map view (Sys_mouse.cpp:2458-2730): over trade/hotkeys/paperdoll/bank/locker/chest windows first, else a reachable non-wall tile within reach: bound/restricted/protected checks, amount box for stacks; out of reach shows the out-of-range warning and chat line. Panel buttons drop/ junk use AmountBox or send drop/junk. Paperdoll equip and locker/chest/bank/trade windows are handled by their own controllers."
-source = "Gfx_interface.cpp:2517-2575, TMainForm.cpp:3907-3950, Ctrl_inventory.cpp:745-793 and 900-1330, Sys_mouse.cpp:2458-2730"
+follow = { what = "pointer", inside = [0, 0, 640, 480] }
+shift = [
+  { value = "drag.item_offset_x", from = 0, x = 1, y = 0 },
+  { value = "drag.item_offset_y", from = 0, x = 0, y = 1 },
+]
 
 [[element]]
 id = "drag-spell"
 name = "Dragged Spell Picture"
-kind = "special"
-special = "drag-spell"
-rect = [0, 0, 640, 480]
+kind = "picture"
+rect = [0, 0, 34, 32]
+value = "spells.drag_icon"
+alpha = 128
 when = [{ value = "spells.dragging", is = true }]
-[element.settings]
-spell = { source = "spell icon gfx025 resource icon + 100, frame 1 [34, 0, 34, 32]", save_rect = "50x50 at drag_x - 25, drag_y - 25, clipped", save_surface = "50x50", half_size = [16, 16], draw_x = "drag_x - 16", draw_y = "drag_y - 16", source_clipped = "left += 0 - draw_x, top = 0 - draw_y, right cut, bottom cut (original uses = for top and += for left/right)", blend = "half (50%)", restore = "RestoreSpellDragBackground" }
-trigger = "second click on the selected spell starts the drag; right click or leaving the grid cancels it; dropping swaps cells or cancels"
-drop_targets = "Hotkeys window drop (Sys_mouse.cpp:4805-4818 and 2448-2456); double click uses the spell; drop on another grid cell swaps"
-source = "Gfx_interface.cpp:2577-2639, TMainForm.cpp:3915-3927, Ctrl_spells.cpp:317-460"
+follow = { what = "pointer", offset = [-16, -16], inside = [0, 0, 640, 480] }
 
 [[element]]
 id = "drag-skill"
 name = "Dragged Skill Picture"
-kind = "special"
-special = "drag-skill"
-rect = [0, 0, 640, 480]
+kind = "picture"
+rect = [0, 0, 34, 32]
+value = "skills.drag_icon"
+alpha = 128
 when = [{ value = "skills.dragging", is = true }]
-[element.settings]
-skill = { source = "skill icon gfx025 resource icon + 100, frame 1 [34, 0, 34, 32]", save_rect = "50x50 at drag_x - 25, drag_y - 25, clipped", save_surface = "50x50", half_size = [16, 16], draw_x = "drag_x - 16", draw_y = "drag_y - 16", source_clipped = "left = 0 - draw_x, top = 0 - draw_y, right cut, bottom cut", blend = "half (50%)", restore = "RestoreSkillDragBackground" }
-trigger = "first click on a skill starts the drag at once; right click or leaving the grid cancels it"
-drop_targets = "Grid cell drop or swap; outside the grid cancels except over the scroll bar (Ctrl_skills.cpp:204-430)"
-source = "Gfx_interface.cpp:2641-2709, TMainForm.cpp:3928-3938, Ctrl_skills.cpp:204-430"
+follow = { what = "pointer", offset = [-16, -16], inside = [0, 0, 640, 480] }

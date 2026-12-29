@@ -19,7 +19,7 @@ Data written:
   `hud`, `bottom-hud`, `fps`, `drag`, `panel-chat`, `panel-inventory`,
   `panel-spells`, `panel-skills`, `panel-status`, `panel-playerlist`,
   `panel-group`, `panel-settings`, `panel-help`, `panel-news`, `inventory-tooltip`,
-  `spell-tooltip` — 255 elements).
+  `spell-tooltip` — 1061 elements after conversion to the expanded format).
 
 Shared keys used without defining them here (the `menu` task describes the shared
 `Get…Rect` cut-outs and shared `theme.toml` styles): sprites
@@ -572,7 +572,7 @@ Direct drawing call lines found: 262 in `Gfx_interface.cpp`, 5 in `Ctrl_bossbar.
 MapLoadScreen 12, FpsOverlay 1) = **356 lines, all covered** (0 unexplained gaps; the
 only shared/not-executed note is Gfx_edits border/strength branches for other edit
 boxes). `AddEdit` grep in the area: `Packetproces.cpp:286` (chat edit) covered by
-`bottom-hud:chat-input`; `Sys_edits.cpp:498` is the helper definition; other AddEdit
+`bottom-hud: chat-input`; `Sys_edits.cpp:498` is the helper definition; other AddEdit
 calls in `Ctrl_game.cpp`, `Ctrl_captcha.cpp`, `Packetproces.cpp` belong to the
 windows tasks.
 
@@ -581,41 +581,41 @@ windows tasks.
 | Element / method | Lines | Covered by |
 |---|---|---|
 | Gfx_interface.cpp 38 Draw methods (below) | 1069–3470 | screen elements listed per row |
-| Ctrl_interface.cpp (no draw functions; status text/none) | — | bottom-hud behavior |
-| Ctrl_chat/inventory/spells/skills/status/playerlist/group/settings/help/news/gamebars .cpp | 0 draw functions | panel elements + list/special fields |
-| Ctrl_bossbar.cpp `BossBar::RenderName`, `BossBar::Draw` | 85–191 | boss-bars: boss-bar-stack |
-| Ctrl_bossbars.cpp `BossBars::RenderNames`, `BossBars::Draw` | 34, 173 | boss-bars: boss-bar-stack |
-| Ctrl_notification.cpp `Notification::Draw`, `DrawAmounts` | 155–289 | notification: frame, icon, amounts, behavior |
-| Ctrl_popupelement.cpp `PopupElement::Render`, `Draw` | 69–130 | weakness-popup: frame, icon, title-*, wording, behavior |
-| Ctrl_tooltip.cpp `Tooltip::DrawFrame`, `DrawString` | 616–847 | inventory-tooltip / spell-tooltip: frame, lines, transform-preview, scroll-arrows |
+| Ctrl_interface.cpp (no draw functions; status text/none) | — | bottom-hud status-line-text and values |
+| Ctrl_chat/inventory/spells/skills/status/playerlist/group/settings/help/news/gamebars .cpp | 0 draw functions | panel elements, list fields and actions |
+| Ctrl_bossbar.cpp `BossBar::RenderName`, `BossBar::Draw` | 85–191 | boss-bars: bars, bar-back, bar-rank-1, bar-rank-2, bar-name, bar-health-unknown, bar-health |
+| Ctrl_bossbars.cpp `BossBars::RenderNames`, `BossBars::Draw` | 34, 173 | boss-bars: bars, bar-back, bar-rank-1, bar-rank-2, bar-name, bar-health-unknown, bar-health |
+| Ctrl_notification.cpp `Notification::Draw`, `DrawAmounts` | 155–289 | notification: frame-single/frame-top/frame-bottom/frame-divider, item-icon/spell-icon, item-mark/spell-mark, amount/second-amount |
+| Ctrl_popupelement.cpp `PopupElement::Render`, `Draw` | 69–130 | weakness-popup: frame, weakness-icon, title-discovered/title-none, wording |
+| Ctrl_tooltip.cpp `Tooltip::DrawFrame`, `DrawString` | 616–847 | inventory-tooltip / spell-tooltip: frame, lines line-text, scroll-up/scroll-down; inventory-tooltip transform-current-head/transform-arrow/transform-new-head |
 | Gfx_balloon.cpp `Balloon::Render`, `Draw` | 122–225 | actor-overlays: speech-balloons |
 | Gfx_edits.cpp `DrawEditBoxes`, `DrawCaret`, `DrawBoxes`, `DrawTexts` | 107–380 | bottom-hud: chat-input |
 | TMainForm.cpp `RenderMainLoop_Game`, `RenderGame_ViewPort_Frame`, `RenderGame_BottomPanel`, `RenderGame_MapLoadScreen`, `RenderFpsOverlay`, `RenderDrag`, `RenderDragUndo` | 1467–3960 | main, hud, status-icons, panels, bottom-hud, fps, drag (map scene excluded) |
-| Gfx_playername.cpp constructor (draws label) | 14–85 | actor-overlays: name-label |
-| Gfx_global_sprites.cpp `DrawNameLabel`, `DrawHealthBar` (overlay; `DrawPlayer*` map actor functions are in actors.md) | 1344–1578 | actor-overlays: name-label, health-bars, damage-numbers |
+| Gfx_playername.cpp constructor (draws label) | 14–85 | actor-overlays: name-labels / name-label-text / name-label-element |
+| Gfx_global_sprites.cpp `DrawNameLabel`, `DrawHealthBar` (overlay; `DrawPlayer*` map actor functions are in actors.md) | 1344–1578 | actor-overlays: name-labels / name-label-text / name-label-element, health-bars, damage-numbers |
 | Gfx_global_npcs.cpp `DrawHealthBar`, `DrawDamageNumber` (overlay; `DrawNpc` map actor) | 216–275 | actor-overlays: health-bars, damage-numbers |
-| Sys_player.cpp `DrawEmote`, `DrawBalloon`, `DrawHoverLabel`, `DrawTextLabel`; Sys_npc.cpp `DrawBalloon` | 275–365 / 194–213 | actor-overlays specials |
+| Sys_player.cpp `DrawEmote`, `DrawBalloon`, `DrawHoverLabel`, `DrawTextLabel`; Sys_npc.cpp `DrawBalloon` | 275–365 / 194–213 | actor-overlays elements (name-labels, health-bars, speech-balloons, emotes; damage-numbers special) |
 
 ### 2.2 Direct drawing calls (grep list)
 
 | File | Function / calls | Lines | Count | Call lines | Element ids | Status |
 |---|---|---:|---:|---|---|---|
-| Gfx_interface.cpp | DrawChatModeIcon | 1069-1143 | 2 | 1130, 1137 | bottom-hud: chat-mode-0..8, behavior | covered |
+| Gfx_interface.cpp | DrawChatModeIcon | 1069-1143 | 2 | 1130, 1137 | bottom-hud: chat-mode-icon; chat.mode and chat.locked values | covered |
 | Gfx_interface.cpp | DrawCornerButton | 1144-1154 | 2 | 1147, 1150 | hud: corner-button | covered |
 | Gfx_interface.cpp | DrawPlayerListScrollButtons | 1155-1171 | 4 | 1158, 1161, 1164, 1167 | panel-playerlist: scroll | covered |
 | Gfx_interface.cpp | DrawSpellScrollButtons | 1172-1188 | 4 | 1175, 1178, 1181, 1184 | panel-spells: scroll | covered |
 | Gfx_interface.cpp | DrawSkillScrollButtons | 1189-1205 | 4 | 1192, 1195, 1198, 1201 | panel-skills: scroll | covered |
 | Gfx_interface.cpp | DrawChatScrollButtons | 1206-1222 | 4 | 1209, 1212, 1215, 1218 | panel-chat: scroll | covered |
 | Gfx_interface.cpp | DrawTabButtons | 1223-1321 | 26 | 1226, 1230, 1234, 1237, 1241, 1244, 1247, 1250, 1253, 1256, 1259, 1262, 1265, 1268, 1272, 1276, 1280, 1284, 1288, 1292, 1296, 1300, 1304, 1308, 1312, 1316 | bottom-hud: tab-* / friends-button / ignore-button | covered |
-| Gfx_interface.cpp | DrawPlayerList | 1322-1403 | 13 | 1325, 1329, 1339, 1345, 1351, 1357, 1363, 1368, 1383, 1391, 1393, 1395, 1397 | panel-playerlist: scroll, filter-*, list row-icon, count, row-* | covered |
-| Gfx_interface.cpp | DrawChatPanel | 1404-1586 | 46 | 1407, 1411, 1421, 1426, 1429, 1431, 1433, 1435, 1437, 1449, 1454, 1457, 1459, 1461, 1463, 1465, 1475, 1481, 1484, 1486, 1488, 1490, 1492, 1502, 1508, 1511, 1513, 1515, 1517, 1519, 1529, 1535, 1538, 1540, 1542, 1544, 1546, 1556, 1562, 1565, 1567, 1569, 1571, 1573, 1578, 1581 | panel-chat: scroll, tab-strip, *-tab-*, auto-scroll-*, lines | covered |
-| Gfx_interface.cpp | DrawChatText | 1587-1728 | 11 | 1603, 1611, 1619, 1626, 1633, 1640, 1654, 1670, 1687, 1704, 1721 | panel-chat: tab-labels, lines | covered |
+| Gfx_interface.cpp | DrawPlayerList | 1322-1403 | 13 | 1325, 1329, 1339, 1345, 1351, 1357, 1363, 1368, 1383, 1391, 1393, 1395, 1397 | panel-playerlist: scroll, filter, list row-icon, count, row-name, row-second, row-guild, row-class | covered |
+| Gfx_interface.cpp | DrawChatPanel | 1404-1586 | 46 | 1407, 1411, 1421, 1426, 1429, 1431, 1433, 1435, 1437, 1449, 1454, 1457, 1459, 1461, 1463, 1465, 1475, 1481, 1484, 1486, 1488, 1490, 1492, 1502, 1508, 1511, 1513, 1515, 1517, 1519, 1529, 1535, 1538, 1540, 1542, 1544, 1546, 1556, 1562, 1565, 1567, 1569, 1571, 1573, 1578, 1581 | panel-chat: scroll, tab-strip, private1-tab/private2-tab/local-tab/global-tab/group-tab/system-tab, auto-scroll, lines/line-icon/line-text | covered |
+| Gfx_interface.cpp | DrawChatText | 1587-1728 | 11 | 1603, 1611, 1619, 1626, 1633, 1640, 1654, 1670, 1687, 1704, 1721 | panel-chat: private1-label, private2-label, local-label, global-label, group-label, system-label, lines | covered |
 | Gfx_interface.cpp | DrawStatusValues | 1729-1791 | 22 | 1734, 1735, 1736, 1737, 1738, 1739, 1740, 1743, 1746, 1749, 1750, 1751, 1752, 1754, 1759, 1760, 1761, 1762, 1763, 1764, 1787, 1788 | panel-status: 22 value labels | covered |
 | Gfx_interface.cpp | DrawGroupScrollButtons | 1792-1808 | 4 | 1795, 1798, 1801, 1804 | panel-group: scroll | covered |
 | Gfx_interface.cpp | DrawNewsScrollButtons | 1809-1826 | 4 | 1812, 1815, 1819, 1822 | panel-news: scroll (hint state noted) | covered |
 | Gfx_interface.cpp | DrawHelpScrollButtons | 1827-1843 | 4 | 1830, 1833, 1836, 1839 | panel-help: scroll | covered |
-| Gfx_interface.cpp | DrawGroupList | 1844-1877 | 6 | 1847, 1857, 1860, 1865, 1868, 1872 | panel-group: scroll, list leader-icon, remove-icon | covered |
-| Gfx_interface.cpp | DrawGroupHealthBars | 1878-1943 | 2 | 1907, 1937 | panel-group: health-bars (FillRect/Polyline) | covered |
+| Gfx_interface.cpp | DrawGroupList | 1844-1877 | 6 | 1847, 1857, 1860, 1865, 1868, 1872 | panel-group: scroll, list leader-icon, remove-icon, remove-action | covered |
+| Gfx_interface.cpp | DrawGroupHealthBars | 1878-1943 | 2 | 1907, 1937 | panel-group: list member-health, health-outline-top, health-outline-bottom, health-outline-left, health-outline-right | covered |
 | Gfx_interface.cpp | DrawGroupText | 1944-1969 | 4 | 1952, 1960, 1962, 1964 | panel-group: count, member-name, member-level, member-hp-label | covered |
 | Gfx_interface.cpp | DrawSettingMarkers | 1970-2019 | 22 | 1973, 1975, 1977, 1979, 1981, 1983, 1985, 1987, 1989, 1991, 1993, 1995, 1997, 1999, 2001, 2003, 2005, 2007, 2009, 2011, 2013, 2015 | panel-settings: *-switch, help-button | covered |
 | Gfx_interface.cpp | DrawSettingsText | 2020-2077 | 14 | 2026, 2028, 2030, 2032, 2034, 2036, 2037, 2039, 2044, 2049, 2054, 2064, 2069, 2074 | panel-settings: *-text | covered |
@@ -626,42 +626,42 @@ windows tasks.
 | Gfx_interface.cpp | DrawInventoryButtons | 2162-2183 | 4 | 2165, 2169, 2173, 2177 | panel-inventory: drop-button, junk-button | covered |
 | Gfx_interface.cpp | DrawSpellInfoText | 2184-2216 | 5 | 2202, 2205, 2209, 2212, 2213 | panel-spells: selected-*, skill-points; spell-tooltip: lines | covered |
 | Gfx_interface.cpp | DrawSkillInfoText | 2217-2247 | 4 | 2235, 2238, 2242, 2243 | panel-skills: selected-*, skill-points | covered |
-| Gfx_interface.cpp | DrawSpellPanel | 2248-2340 | 8 | 2257, 2270, 2280, 2288, 2290, 2311, 2319, 2324 | panel-spells: scroll, slot-highlight, selected-icon, raise-*, grid | covered |
-| Gfx_interface.cpp | DrawSkillPanel | 2341-2430 | 8 | 2350, 2363, 2373, 2381, 2383, 2404, 2412, 2417 | panel-skills: scroll, slot-highlight, selected-icon, raise-*, grid | covered |
-| Gfx_interface.cpp | DrawInventoryGrid | 2431-2506 | 3 | 2464, 2481, 2503 | panel-inventory: slot-hover, grid, item-picture; inventory-tooltip: frame, lines | covered |
+| Gfx_interface.cpp | DrawSpellPanel | 2248-2340 | 8 | 2257, 2270, 2280, 2288, 2290, 2311, 2319, 2324 | panel-spells: scroll, grid slot-frame, selected-icon, raise-button-one, raise-button-two, grid | covered |
+| Gfx_interface.cpp | DrawSkillPanel | 2341-2430 | 8 | 2350, 2363, 2373, 2381, 2383, 2404, 2412, 2417 | panel-skills: scroll, grid slot-frame, selected-icon, raise-button-one, raise-button-two, grid | covered |
+| Gfx_interface.cpp | DrawInventoryGrid | 2431-2506 | 3 | 2464, 2481, 2503 | panel-inventory: highlights list slot-highlight, grid, item-picture; inventory-tooltip: frame, lines line-text | covered |
 | Gfx_interface.cpp | DrawDraggedItem | 2507-2576 | 2 | 2548, 2569 | drag: drag-item | covered |
 | Gfx_interface.cpp | DrawDraggedSpell | 2577-2640 | 2 | 2612, 2633 | drag: drag-spell | covered |
 | Gfx_interface.cpp | DrawDraggedSkill | 2641-2704 | 2 | 2675, 2696 | drag: drag-skill | covered |
-| Gfx_interface.cpp | DrawMinimap | 2705-3048 | 1 | 3037 | minimap: small-radar (BlitClipped helpers noted in settings) | covered |
-| Gfx_interface.cpp | DrawStatusBars | 3363-3407 | 11 | 3365, 3367, 3369, 3371, 3375, 3379, 3383, 3393, 3396, 3399, 3402 | hud: bars-frame, *-bar, *-text-box | covered |
-| Gfx_interface.cpp | DrawStatusBarText | 3408-3439 | 4 | 3419, 3423, 3427, 3431 | hud: *-text | covered |
+| Gfx_interface.cpp | DrawMinimap | 2705-3048 | 1 | 3037 | minimap: small-radar (special minimap) (BlitClipped helpers noted in settings) | covered |
+| Gfx_interface.cpp | DrawStatusBars | 3363-3407 | 11 | 3365, 3367, 3369, 3371, 3375, 3379, 3383, 3393, 3396, 3399, 3402 | hud: bars-frame, health-bar, mana-bar, stamina-bar, experience-bar, health-text-box, mana-text-box, stamina-text-box, experience-text-box | covered |
+| Gfx_interface.cpp | DrawStatusBarText | 3408-3439 | 4 | 3419, 3423, 3427, 3431 | hud: health-text, mana-text, stamina-text, experience-text | covered |
 | Gfx_interface.cpp | RestoreItem/Spell/SkillDragBackground | 3440-3470 | 3 | 3444, 3455, 3466 | drag: drag-item / drag-spell / drag-skill | covered |
 | Gfx_interface.cpp | ClearChatPanel (helper) | 990-1020 | 1 | 1017 | inventory-tooltip: frame; spell-tooltip: frame | covered |
 
 | File | Function / calls | Lines | Count | Call lines | Element ids | Status |
 |---|---|---:|---:|---|---|---|
-| Ctrl_bossbar.cpp | BossBar::RenderName / Draw | 1-191 | 5 | 90, 104, 169, 176, 187 | boss-bars: boss-bar-stack | covered |
-| Ctrl_bossbars.cpp | BossBars::RenderNames / Draw | 1-185 | 0 |  | boss-bars: boss-bar-stack | covered |
-| Ctrl_notification.cpp | Notification::Draw / DrawAmounts | 147-289 | 6 | 200, 213, 233, 242, 273, 281 | notification: frame, icon, amounts, behavior | covered |
-| Ctrl_popupelement.cpp | PopupElement ctor / Render / Draw | 12-130 | 6 | 36, 75, 92, 95, 126, 127 | weakness-popup: frame, weakness-icon, title-*, wording, behavior | covered |
-| Ctrl_tooltip.cpp | Tooltip::DrawFrame / DrawString | 572-847 | 9 | 661, 668, 675, 679, 692, 694, 696, 762, 769 | inventory-tooltip and spell-tooltip: frame, lines, transform-preview, scroll-arrows | covered |
+| Ctrl_bossbar.cpp | BossBar::RenderName / Draw | 1-191 | 5 | 90, 104, 169, 176, 187 | boss-bars: bars, bar-back, bar-rank-1, bar-rank-2, bar-name, bar-health-unknown, bar-health | covered |
+| Ctrl_bossbars.cpp | BossBars::RenderNames / Draw | 1-185 | 0 |  | boss-bars: bars, bar-back, bar-rank-1, bar-rank-2, bar-name, bar-health-unknown, bar-health | covered |
+| Ctrl_notification.cpp | Notification::Draw / DrawAmounts | 147-289 | 6 | 200, 213, 233, 242, 273, 281 | notification: frame-single/frame-top/frame-bottom/frame-divider, item-icon/spell-icon, item-mark/spell-mark, amount/second-amount | covered |
+| Ctrl_popupelement.cpp | PopupElement ctor / Render / Draw | 12-130 | 6 | 36, 75, 92, 95, 126, 127 | weakness-popup: frame, weakness-icon, title-discovered/title-none, wording | covered |
+| Ctrl_tooltip.cpp | Tooltip::DrawFrame / DrawString | 572-847 | 9 | 661, 668, 675, 679, 692, 694, 696, 762, 769 | inventory-tooltip and spell-tooltip: frame, lines line-text, scroll-up/scroll-down; inventory-tooltip transform-current-head/transform-arrow/transform-new-head | covered |
 | Gfx_balloon.cpp | Balloon::CreateSurfaces/Render/Draw | 92-225 | 11 | 116, 117, 137, 139, 141, 143, 162, 169, 181, 199, 207 | actor-overlays: speech-balloons | covered |
-| Gfx_playername.cpp | PlayerNameGraphics ctor | 14-85 | 3 | 37, 59, 68 | actor-overlays: name-label | covered |
+| Gfx_playername.cpp | PlayerNameGraphics ctor | 14-85 | 3 | 37, 59, 68 | actor-overlays: name-labels / name-label-text / name-label-element | covered |
 | Gfx_edits.cpp | EditCanvas::DrawEditBoxes/Caret/Boxes/Texts | 107-380 | 10 | 129, 146, 148, 156, 159, 161, 307, 334, 346, 357 | bottom-hud: chat-input (129,334 execute for chat; setting fields suppress border/background/strength) | covered |
-| Gfx_global_sprites.cpp | DrawNameLabel / DrawHealthBar (overlay; player draw functions in actors.md) | 1344-1578 | 0 |  | actor-overlays: name-label, health-bars, damage-numbers | covered |
+| Gfx_global_sprites.cpp | DrawNameLabel / DrawHealthBar (overlay; player draw functions in actors.md) | 1344-1578 | 0 |  | actor-overlays: name-labels / name-label-text / name-label-element, health-bars, damage-numbers | covered |
 | Gfx_global_npcs.cpp | DrawHealthBar / DrawDamageNumber (overlay; DrawNpc in actors.md) | 216-275 | 0 |  | actor-overlays: health-bars, damage-numbers | covered |
-| Sys_player.cpp | DrawEmote / DrawBalloon / DrawHoverLabel / DrawTextLabel | 275-365 | 0 |  | actor-overlays: emote, speech-balloons, name-label | covered |
+| Sys_player.cpp | DrawEmote / DrawBalloon / DrawHoverLabel / DrawTextLabel | 275-365 | 0 |  | actor-overlays: emotes / emote-face, speech-balloons, name-labels | covered |
 | Sys_npc.cpp | DrawBalloon | 194-213 | 0 |  | actor-overlays: speech-balloons | covered |
 
 | File | Function / calls | Lines | Count | Call lines | Element ids | Status |
 |---|---|---:|---:|---|---|---|
 | TMainForm.cpp | RenderMainLoop_Game background | 1470-1478 | 1 | 1473 | main: background | covered |
 | TMainForm.cpp | RenderGame_ViewPort_Frame view fill | 1538-1546 | 1 | 1543 | main: map-view | covered |
-| TMainForm.cpp | RenderGame_ViewPort_Frame status icons | 2390-2442 | 6 | 2397, 2404, 2411, 2426, 2433, 2439 | status-icons: status-icon-row | covered |
+| TMainForm.cpp | RenderGame_ViewPort_Frame status icons | 2390-2442 | 6 | 2397, 2404, 2411, 2426, 2433, 2439 | status-icons: icons / status-icon | covered |
 | TMainForm.cpp | RenderGame_BottomPanel panel/tab/hud | 3016-3411 | 23 | 3024, 3033, 3053, 3055, 3057, 3059, 3061, 3063, 3071, 3096, 3121, 3147, 3173, 3199, 3234, 3253, 3278, 3312, 3321, 3330, 3380, 3390, 3404 | panel backgrounds, panel-status raise, bottom-hud status-line/clock/chat-input | covered |
-| TMainForm.cpp | RenderGame_MapLoadScreen | 3413-3481 | 12 | 3415, 3416, 3418, 3420, 3422, 3426, 3429, 3433, 3447, 3457, 3466, 3467 | hud: bars-frame/*-bar; main: loading-fill/loading-box/loading-text/loading-wait-text/timed-text | covered |
+| TMainForm.cpp | RenderGame_MapLoadScreen | 3413-3481 | 12 | 3415, 3416, 3418, 3420, 3422, 3426, 3429, 3433, 3447, 3457, 3466, 3467 | hud: bars-frame/health-bar/mana-bar/stamina-bar/experience-bar; main: loading-fill/loading-box/loading-text/loading-wait-text/timed-text | covered |
 | TMainForm.cpp | RenderFpsOverlay | 3822-3845 | 1 | 3835 | fps: frame-rate | covered |
-| TMainForm.cpp | RenderDrag / RenderDragUndo | 3907-3960 | 0 |  | drag: drag-* (calls Gfx_interface helpers, no direct calls found) | covered |
+| TMainForm.cpp | RenderDrag / RenderDragUndo | 3907-3960 | 0 |  | drag: drag-item, drag-spell, drag-skill (calls Gfx_interface helpers, no direct calls found) | covered |
 
 Notes:
 - `Gfx_balloon.cpp` GDI lines 137, 139, 141, 143, 162, 169, 181 are inside
@@ -691,16 +691,16 @@ element hits/scrollbars or the panel behaviour settings:
 | File | Grep lines | Element ids |
 |---|---:|---|
 | Ctrl_interface.cpp | 22 (274–499) | bottom-hud tab-*/friends/ignore + hud corner-button |
-| Ctrl_chat.cpp | 32 (267–1011) | panel-chat tabs/private-close/auto-scroll/message-sender-link/scroll/behavior |
-| Ctrl_inventory.cpp | 14 (719–1517) | panel-inventory grid/drop-button/junk-button/slot-hover/behavior |
-| Ctrl_spells.cpp | 13 (168–491) | panel-spells grid/slot-highlight/scroll/raise-*/behavior |
-| Ctrl_skills.cpp | 13 (114–409) | panel-skills grid/slot-highlight/scroll/raise-*/behavior |
+| Ctrl_chat.cpp | 32 (267–1011) | panel-chat tabs/private-close/auto-scroll/message-sender-link/scroll + actions |
+| Ctrl_inventory.cpp | 14 (719–1517) | panel-inventory grid/drop-button/junk-button/highlights + actions |
+| Ctrl_spells.cpp | 13 (168–491) | panel-spells grid/slot-frame/scroll/raise-button-one/raise-button-two + actions |
+| Ctrl_skills.cpp | 13 (114–409) | panel-skills grid/slot-frame/scroll/raise-button-one/raise-button-two + actions |
 | Ctrl_status.cpp | 6 (165–175) | panel-status raise-str/int/wis/agi/con/cha |
-| Ctrl_playerlist.cpp | 6 (267–302) | panel-playerlist list/filter-*/scroll |
-| Ctrl_group.cpp | 10 (281–365) | panel-group list remove-icon/scroll/behavior |
+| Ctrl_playerlist.cpp | 6 (267–302) | panel-playerlist list/filter/scroll |
+| Ctrl_group.cpp | 10 (281–365) | panel-group list remove-icon/remove-action/scroll + actions |
 | Ctrl_settings.cpp | 26 (40–251) | panel-settings 10 switches + help-button |
 | Ctrl_help.cpp | 6 (69–101) | panel-help list/scroll |
-| Ctrl_news.cpp | 8 (63–286) | panel-news scroll/behavior |
+| Ctrl_news.cpp | 8 (63–286) | panel-news scroll/scroll-hint + actions |
 | Ctrl_gamebars.cpp | 6 (169–179) | hud stats-button/quest-button/health-bar/mana-bar/stamina-bar/experience-bar |
 
 Additional click/hover tests outside controllers:
@@ -713,8 +713,8 @@ Additional click/hover tests outside controllers:
   clicks (13 button tests) → `bottom-hud` tabs/friends/ignore and the panel
   controllers.
 - `Sys_mouse.cpp:4644-4649, 4716-4721` wheel over the inventory tooltip →
-  `inventory-tooltip: behavior`; `Sys_mouse.cpp:4761-4789` wheel over panels (14
-  state branches) → each panel's `scroll`/behavior.
+  `inventory-tooltip: scroll-up/scroll-down, inventory.tooltip_visible and item_tooltip values`; `Sys_mouse.cpp:4761-4789` wheel over panels (14
+  state branches) → each panel's `scroll` element and actions.
 - `Sys_mouse.cpp:2448-2730` and `4805-5075` drag/drop branches (spell onto hotkeys,
   item onto map/trade/hotkeys/paperdoll/bank/locker/chest, map drop range and tile)
   → `drag: drag-item / drag-spell / drag-skill` (`settings.drop_targets`), plus
@@ -722,7 +722,7 @@ Additional click/hover tests outside controllers:
   these are not separate panel hit rectangles. No unexplained gap: the drag pictures
   and inventory/paperdoll-side tests are in `drag.toml`/`panel-inventory.toml`.
 - `Sys_keyboard.cpp:464-950` keys (screenshot, Escape, Alt shortcuts, F1–F8, F11/F12,
-  Tab, Enter, Ctrl+V, Space) are documented in §1 and `bottom-hud: behavior.keys`;
+  Tab, Enter, Ctrl+V, Space) are documented in §1 and `bottom-hud: ui.tab keyboard actions`;
   they are not mouse hit tests.
 - `Sys_edits.cpp` lock chat (150 ticks) hides the chat edit and shows locked mode 6
   (`Sys_edits.cpp:1159-1173`, `Gfx_interface.cpp:1128-1131`).
@@ -873,6 +873,9 @@ Coordinates and numbers are kept as the client has them.
 
 ## 4. Format gaps
 
+The original survey listed these gaps; the expanded format resolved most of them. What
+remains after the conversion and recording checks is listed in section 6.
+
 1. **Screen open/visibility and initial screen.** `format.md` has `pages` and
    `closes` on a screen and `opens` on an action, but no screen-level `when` or
    `initial` flag; `pages` current value is implicit. We used a root `group` with
@@ -983,3 +986,86 @@ TMainForm.cpp, Sys_mouse.cpp). Corrections made in that pass (10):
     spell target_type 2 type-line quirk, and news hint 2-of-5 timing after reading
     the code again. Also corrected the HUD bar width/segments source positions in
     the documentation to match the sprites above.
+
+---
+
+## 6. Conversion to the expanded format and recording checks (29 December 2026)
+
+All 23 screens, `values.panels.toml`, `actions.panels.toml`, `sprites.panels.toml`
+and `theme.panels.toml` were converted to the expanded `docs/gui/format.md`: value
+keys are `snake_case`; roots with `main.page` conditions became screen `when`;
+`behavior` settings blobs were removed (interaction geometry is in `hit`/`hover_hit`,
+`drag`/`drop`, scrollbar `hit`/`step`/`repeat`, and the remaining rules are in value
+and action descriptions); and only `map-view`, `minimap`, `speech-balloon` and
+`damage-number` remain special. Tips, boss bars, notifications, weakness popup, chat
+lines/tabs, inventory grid/highlights, group health bars, drag pictures, tile cursor,
+name labels, timed text, status icons, clock, FPS and markers are real elements or
+lists. The old screen-absolute top-level rectangles were corrected to be relative to
+the screen origin, as the format and evaluator require.
+
+Corrections proved by `target/gui-reference/*.json`:
+
+- Group health fills are `#3c8200` above 40, `#caa400` from 21 to 40 and `#ff6432`
+  at 20 or less (the old survey values `#00823c` and `#00a4ca` were wrong).
+- Spell and skill level bars are drawn with alpha level 128 (`HalfBlendBlt`), not
+  opaque; widths are `floor(36 * level / 100)` (3, 9, 15, 21, 28, 5, 11, 17 for
+  the first recorded row).
+- The spell tooltip leaks its title colour into the skill-points label while it is
+  shown: `panel-spells-hover` records `3` in `#e1e1e1` instead of `#c8c8c8`;
+  `panel-skills` keeps `#c8c8c8`. This is a case on the label.
+- Scrollbar part pictures are 16x15 (arrows and thumb), while hit tests are 17x16
+  for arrows; old parts used 17x16 for the picture rectangles.
+- Settings texts are lowercase: `enabled`, `disabled`, `english`, `normal`.
+- `panel-inventory-hover` records the item tooltip at 145,342 (104x68) and six text
+  rows at 155,346 + 15n, including the two empty rows in `#bebebe`; the spell tooltip
+  records 252,351 (103x53), lines at 262,355 + 15n and title `#e1e1e1`, type
+  `#bec8aa`, use `#bebebe`.
+- Hovered spell and skill icons use frame 1 (`[34,0,68,32]` in gfx025); the frame
+  beside the cell is `iface.spell-slot-frame-1` / `iface.skill-slot-frame-1` at
+  42x36, recorded before the icons.
+- The inventory hover highlight is drawn at cell x + 1, 23x23, with one highlight
+  for each covered row of the size-2 item (rows 0, 1 and 2 at y 339, 365, 391).
+- Notification frames sit at 29,28 (BlitClipped view offset 9,8 added to the
+  Notification(20,20) place); the item icon is 24x23 at 41,34 and the spell icon
+  34x32 at 37,37 (frame 1); the amount is centred at x 52, y 61 in `#d2e0d4`.
+- The boss bar back sits at 410,45 (view clip offsets added to 401,37), the name is
+  at 565,30 with alpha level 200, and the 64 percent health fill is 128x2 at 486,47
+  (it depletes from the left, right edge fixed at 614). The recording has no rank
+  icon, so its rank count is 0.
+- The weakness popup recording calls Show(260, 130); the data keeps the real caller
+  default 230,244 in `popup.x`/`popup.y` and the preview sets 260,130. The icon at
+  +16,+12 is `[30,39,44,56]` for weakness 2.
+- The speech balloon is 86x41 at 276,56 with fill alpha level 160; the name label
+  is a 71x14 surface at 284,78. Both use the view clip offsets.
+- `main-screen-loading-map` records `"Loading world data [3 Kb]"` with
+  `map-size-kb = 3` (3000 / 1024 + 1); the index prose saying 4 Kb is not what the
+  client drew.
+- Dynamic positions are recorded in values: status icon positions (boss at 18,
+  shield 46, weapon 63 in `main-screen-boss-bars`), notification icon/mark offsets,
+  tooltip frame/line anchors, path marker coordinates, and preview values/list samples
+  equal the recorded contents (including the exact chat, player, group, help, news,
+  spell/skill and inventory rows).
+
+Remaining format gaps found during the conversion:
+
+1. `picture` has no `frame`/`state`: hovered spell/skill icons (frame 1) and the
+   notification spell icon (frame 1 while status 0, frame 0 while status > 0) cannot
+   be expressed as one data-driven element.
+2. Scrollbar thumb pixel position is derived from `<screen>.scroll` and the list
+   count, but the client keeps independent pixel positions (e.g. chat 25/21/50,
+   spells 25, player list 30, empty chat at 50) and the recordings record those
+   pixels; there is no scrollbar thumb offset value or pixel mode.
+3. Labels have no `alpha`/blend level in the element field set, so the boss bar
+   name alpha `200 - 10 * blink_frame` (and its blink) is documented in the value
+   description but not drawable from the label element.
+4. Tooltip frames need value-driven width and height (`2*pad_x + width`,
+   `2*pad_y + 15*min(lines,6)`); `grow` covers a growing list but a plain `fill`
+   rectangle cannot take value-driven sizes while remaining valid under the checker
+   (rect must be four whole numbers).
+5. `follow` offsets are fixed numbers; the dragged item offset depends on the item
+   size (`-12`/`-24` x and `-(12*size+12)` / `-(12*size-36)` y). The data uses
+   `follow = pointer` plus `shift` over `drag.item_offset_x/y` values, which requires
+   a renderer to apply shift after follow.
+6. The preview hover syntax for scrollbar sub-parts (`scroll#up`/`scroll#down`) is
+   understood by the evaluator but is not described in `format.md`; the preview
+   example only shows an element id (and `rows#2`).

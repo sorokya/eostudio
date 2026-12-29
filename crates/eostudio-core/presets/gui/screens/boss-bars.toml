@@ -1,31 +1,96 @@
 key = "boss-bars"
 name = "Boss Bars"
 kind = "overlay"
-rect = [401, 22, 230, 88]
+rect = [410, 30, 206, 75]
 layer = 60
+when = [{ value = "boss.any_visible", is = true }]
 
 # Ctrl_bossbars.cpp:1-185, Ctrl_bossbar.cpp:1-191, Animationprotector.cpp:116.
 # BossBars(410, 30): three bars, each 25 pixels below the last.
+# The bar back is drawn through BlitClippedHalfBlend, which adds the view clip
+# offset (9, 8), so the recorded back sits at 410, 45. The health fill is a
+# direct BltFast at 414 + 2 * (100 - percent), 47, so it depletes from the left
+# while its right edge stays at 614.
 
 [[element]]
-id = "boss-bar-stack"
+id = "bars"
 name = "Boss Bars"
-kind = "special"
-special = "boss-bars"
-rect = [401, 22, 230, 88]
-when = [{ value = "boss.any-visible", is = true }]
-[element.settings]
-origin = [410, 30]
-bar_count = 3
-vertical_step = 25
-lifetime_ms = 5000
-scan = "Every animation pass scans npcs for boss >= 1; a free bar (npc_index < 0) is taken, else slot 2. Health percent = npc.health_bar_width * 2.8 truncated, capped 100; killed_by_hit or heal packet with was_hit starts the blink from 0 percent."
-[element.settings.bar]
-back = { sprite = "iface.bar-row-0 [0, 0, 206, 5] on popup_icons graphic 171", position = "x - 9, top + 7", blend = "half (50%)" }
-name_surface = { size = [190, 14], font = "MS Sans Serif 8", color = "#ffffff", black_colour_key = true, name_width = "text width + 20", name_left = "190 - name_width", x = "10 * rank_icons + x + name_left", y = "top - 8", alpha_level = "200 - 10 * blink_frame", opacity_percent = "78 at frame 0, 75 at frame 1" }
-rank_icons = { sprite = "GetRankIconRect(frame) = [207 + 9 * frame, 0, 9, 9] on popup_icons (iface.boss-rank-0/1)", count = "1 if boss >= 1, 2 if boss >= 2", position = "10 * i + x + name_left + 3, top + 3", frame = "blink_frame" }
-health_full_unknown = { condition = "not blinking and not has_health and health_percent <= 0", sprite = "GetPercentBarRect(100, 3) = [0, 16, 200, 2] on popup_icons", position = "x + 4, top + 17" }
-health_known = { sprite = "GetPercentBarRect(health_percent, health_color) = [0, 3 * row + 7, 2 * percent, 2] on popup_icons", position = "x + 4 + 2 * (100 - health_percent), top + 17", colour_rows = "row 2 red when percent < 14, row 0 green when > 35, else row 1 yellow", note = "the fill width is 2 * percent and its left edge moves right as health drops, so the bar depletes from the left." }
-blink = { counter_cycle = "0..8", lit_at = "blink_frame 1 when blink_counter == 0, back to 0 when == 4", effect = "name alpha and rank icon frame blink while the bar is emptied by a hit" }
+kind = "list"
+rect = [0, 0, 206, 75]
+source = "boss.bars"
+rows = 3
+columns = 1
+cell = [206, 25]
+flow = "down"
 
-source = "Ctrl_bossbars.cpp:1-185, Ctrl_bossbar.cpp:1-191, Gfx_interface.cpp:555-577, Animationprotector.cpp:116"
+[[element]]
+id = "bar-back"
+name = "Boss Bar Background"
+kind = "image"
+parent = "bars"
+rect = [0, 15, 206, 5]
+sprite = "panels.boss-bar-back"
+alpha = 128
+
+[[element]]
+id = "bar-rank-1"
+name = "Boss Rank Icon One"
+kind = "image"
+parent = "bars"
+rect = [0, 3, 9, 9]
+sprite = "panels.boss-rank"
+frame = { value = "item.blink_frame" }
+shift = [{ value = "item.rank_x", from = 0, x = 1, y = 0 }]
+when = [{ value = "item.rank_count", more_than = 0 }]
+
+[[element]]
+id = "bar-rank-2"
+name = "Boss Rank Icon Two"
+kind = "image"
+parent = "bars"
+rect = [10, 3, 9, 9]
+sprite = "panels.boss-rank"
+frame = { value = "item.blink_frame" }
+shift = [{ value = "item.rank_x", from = 0, x = 1, y = 0 }]
+when = [{ value = "item.rank_count", more_than = 1 }]
+
+[[element]]
+id = "bar-name"
+name = "Boss Name"
+kind = "label"
+parent = "bars"
+rect = [0, 0, 190, 14]
+text = "{item.name}"
+style = "panels-boss-name"
+shift = [{ value = "item.name_x", from = 0, x = 1, y = 0 }]
+
+[[element]]
+id = "bar-health-unknown"
+name = "Boss Health Unknown"
+kind = "image"
+parent = "bars"
+rect = [4, 17, 200, 2]
+sprite = "panels.boss-health-full"
+when = [
+  { value = "item.has_health", is = false },
+  { value = "item.blinking", is = false },
+]
+
+[[element]]
+id = "bar-health"
+name = "Boss Health Fill"
+kind = "bar"
+parent = "bars"
+rect = [4, 17, 200, 2]
+value = "item.health"
+max = 100
+length = 200
+direction = "left"
+sprite = "panels.boss-health-fill-2"
+when = [{ value = "item.has_health", is = true }]
+[[element.case]]
+when = [{ value = "item.health", more_than = 35 }]
+sprite = "panels.boss-health-fill-0"
+[[element.case]]
+when = [{ value = "item.health", more_than = 13 }]
+sprite = "panels.boss-health-fill-1"

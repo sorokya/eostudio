@@ -3,33 +3,25 @@ name = "Settings Panel"
 kind = "panel"
 rect = [102, 330, 485, 119]
 layer = 200
+when = [{ value = "main.page", is = "play" }]
 closes = ["panel-chat", "panel-inventory", "panel-spells", "panel-skills", "panel-status", "panel-playerlist", "panel-group", "panel-help", "panel-news"]
 
 # Ctrl_settings.cpp:1-259, Gfx_interface.cpp:1970-2081, Sys_mouse.cpp:5267-5281.
 # Ten switches in two columns; text MS Sans Serif 8 theme color_panel.
 
 [[element]]
-id = "active"
-name = "Settings Panel While Playing"
-kind = "group"
-rect = [0, 0, 640, 480]
-when = [{ value = "main.page", is = "play" }]
-
-[[element]]
 id = "background"
 name = "Settings Panel Background"
 kind = "image"
-parent = "active"
-rect = [102, 330, 485, 119]
+rect = [0, 0, 485, 119]
 sprite = "panels.background-settings"
 
 [[element]]
 id = "sound-switch"
 name = "Sound Switch"
 kind = "button"
-parent = "active"
-rect = [317, 355, 19, 15]
-hit = [317, 355, 20, 16]
+rect = [215, 25, 19, 15]
+hit = [215, 25, 20, 16]
 sprite = "panels.setting-marker"
 action = "settings.toggle-sound"
 
@@ -37,9 +29,8 @@ action = "settings.toggle-sound"
 id = "music-switch"
 name = "Music Switch"
 kind = "button"
-parent = "active"
-rect = [317, 373, 19, 15]
-hit = [317, 373, 20, 16]
+rect = [215, 43, 19, 15]
+hit = [215, 43, 20, 16]
 sprite = "panels.setting-marker"
 action = "settings.toggle-music"
 
@@ -47,9 +38,8 @@ action = "settings.toggle-music"
 id = "keyboard-switch"
 name = "Keyboard Layout Switch"
 kind = "button"
-parent = "active"
-rect = [317, 391, 19, 15]
-hit = [317, 391, 20, 16]
+rect = [215, 61, 19, 15]
+hit = [215, 61, 20, 16]
 sprite = "panels.setting-marker"
 action = "settings.next-keyboard"
 
@@ -57,9 +47,8 @@ action = "settings.next-keyboard"
 id = "language-switch"
 name = "Language Switch"
 kind = "button"
-parent = "active"
-rect = [317, 409, 19, 15]
-hit = [317, 409, 20, 16]
+rect = [215, 79, 19, 15]
+hit = [215, 79, 20, 16]
 sprite = "panels.setting-marker"
 action = "settings.next-language"
 
@@ -67,9 +56,8 @@ action = "settings.next-language"
 id = "private-switch"
 name = "Private Messages Switch"
 kind = "button"
-parent = "active"
-rect = [317, 427, 19, 15]
-hit = [317, 427, 20, 17]
+rect = [215, 97, 19, 15]
+hit = [215, 97, 20, 17]
 sprite = "panels.setting-marker"
 action = "settings.toggle-private-messages"
 
@@ -77,9 +65,8 @@ action = "settings.toggle-private-messages"
 id = "balloons-switch"
 name = "Speech Balloons Switch"
 kind = "button"
-parent = "active"
-rect = [557, 355, 19, 15]
-hit = [557, 355, 20, 16]
+rect = [455, 25, 19, 15]
+hit = [455, 25, 20, 16]
 sprite = "panels.setting-marker"
 action = "settings.toggle-balloons"
 
@@ -87,9 +74,8 @@ action = "settings.toggle-balloons"
 id = "shadows-switch"
 name = "Shadows Switch"
 kind = "button"
-parent = "active"
-rect = [557, 373, 19, 15]
-hit = [557, 373, 20, 16]
+rect = [455, 43, 19, 15]
+hit = [455, 43, 20, 16]
 sprite = "panels.setting-marker"
 action = "settings.toggle-shadows"
 
@@ -97,9 +83,8 @@ action = "settings.toggle-shadows"
 id = "filter-switch"
 name = "Word Filter Switch"
 kind = "button"
-parent = "active"
-rect = [557, 391, 19, 15]
-hit = [557, 391, 20, 16]
+rect = [455, 61, 19, 15]
+hit = [455, 61, 20, 16]
 sprite = "panels.setting-marker"
 action = "settings.cycle-filter"
 
@@ -107,9 +92,8 @@ action = "settings.cycle-filter"
 id = "log-switch"
 name = "Chat Log Switch"
 kind = "button"
-parent = "active"
-rect = [557, 409, 19, 15]
-hit = [557, 409, 20, 16]
+rect = [455, 79, 19, 15]
+hit = [455, 79, 20, 16]
 sprite = "panels.setting-marker"
 action = "settings.toggle-log"
 
@@ -117,9 +101,8 @@ action = "settings.toggle-log"
 id = "requests-switch"
 name = "Player Requests Switch"
 kind = "button"
-parent = "active"
-rect = [557, 427, 19, 15]
-hit = [557, 427, 20, 17]
+rect = [455, 97, 19, 15]
+hit = [455, 97, 20, 17]
 sprite = "panels.setting-marker"
 action = "settings.toggle-requests"
 
@@ -127,9 +110,8 @@ action = "settings.toggle-requests"
 id = "help-button"
 name = "Game Help Button"
 kind = "button"
-parent = "active"
-rect = [556, 330, 31, 16]
-hit = [558, 331, 31, 18]
+rect = [454, 0, 31, 16]
+hit = [456, 1, 31, 18]
 sprite = "panels.small-button"
 action = "settings.open-help"
 hint = "[ {text:game.Button} ] {text:game.GameHelp}"
@@ -138,102 +120,87 @@ hint = "[ {text:game.Button} ] {text:game.GameHelp}"
 id = "sound-text"
 name = "Sound Setting"
 kind = "label"
-parent = "active"
-rect = [222, 356, 80, 12]
-text = "{settings.sound-text}"
+rect = [120, 26, 80, 12]
+text = "{settings.sound_text}"
 style = "panel"
 
 [[element]]
 id = "music-text"
 name = "Music Setting"
 kind = "label"
-parent = "active"
-rect = [222, 374, 80, 12]
-text = "{settings.music-text}"
+rect = [120, 44, 80, 12]
+text = "{settings.music_text}"
 style = "panel"
 
 [[element]]
 id = "keyboard-text"
 name = "Keyboard Layout Setting"
 kind = "label"
-parent = "active"
-rect = [222, 392, 80, 12]
-text = "{settings.keyboard-text}"
+rect = [120, 62, 80, 12]
+text = "{settings.keyboard_text}"
 style = "panel"
 
 [[element]]
 id = "language-text"
 name = "Language Setting"
 kind = "label"
-parent = "active"
-rect = [222, 410, 80, 12]
-text = "{settings.language-text}"
+rect = [120, 80, 80, 12]
+text = "{settings.language_text}"
 style = "panel"
 
 [[element]]
 id = "private-text"
 name = "Private Messages Setting"
 kind = "label"
-parent = "active"
-rect = [222, 428, 80, 12]
-text = "{settings.private-text}"
+rect = [120, 98, 80, 12]
+text = "{settings.private_text}"
 style = "panel"
 
 [[element]]
 id = "balloons-text"
 name = "Speech Balloons Setting"
 kind = "label"
-parent = "active"
-rect = [462, 356, 80, 12]
-text = "{settings.balloons-text}"
+rect = [360, 26, 80, 12]
+text = "{settings.balloons_text}"
 style = "panel"
 
 [[element]]
 id = "shadows-text"
 name = "Shadows Setting"
 kind = "label"
-parent = "active"
-rect = [462, 374, 80, 12]
-text = "{settings.shadows-text}"
+rect = [360, 44, 80, 12]
+text = "{settings.shadows_text}"
 style = "panel"
 
 [[element]]
 id = "filter-text"
 name = "Word Filter Setting"
 kind = "label"
-parent = "active"
-rect = [462, 392, 80, 12]
-text = "{settings.filter-text}"
+rect = [360, 62, 80, 12]
+text = "{settings.filter_text}"
 style = "panel"
 
 [[element]]
 id = "log-text"
 name = "Chat Log Setting"
 kind = "label"
-parent = "active"
-rect = [462, 410, 80, 12]
-text = "{settings.log-text}"
+rect = [360, 80, 80, 12]
+text = "{settings.log_text}"
 style = "panel"
 
 [[element]]
 id = "requests-text"
 name = "Player Requests Setting"
 kind = "label"
-parent = "active"
-rect = [462, 428, 80, 12]
-text = "{settings.requests-text}"
+rect = [360, 98, 80, 12]
+text = "{settings.requests_text}"
 style = "panel"
 
-[[element]]
-id = "behavior"
-name = "Settings Panel Behaviour"
-kind = "special"
-special = "settings-behaviour"
-parent = "active"
-rect = [102, 330, 485, 119]
-[element.settings]
-markers = "GetSettingMarkerRect(state): normal [0,0,19,15], lit [19,0,19,15] on control_sheet (graphic 127); lit by the hovered row; help button GetSmallButtonRect(0/1) [0,0,31,16] / [0,16,31,16] on small_buttons (graphic 122)."
-hover = "Hover x 317..336 / 557..576 on rows y 355..370, 373..388, 391..406, 409..424, 427..443; help x 558..588 y 331..348 shows the GameHelp status message; marker re-drawn only when hovered_option changes."
-click = "Click uses the same left/right rectangles as hover; sound and music cycles need Config SoundAvailable / MusicAvailable else open ConfirmAction_EnableSound / EnableMusic message boxes; filter cycles Disabled/Normal/Exclusive; log opens/closes chat_log; private messages and requests send packets; language changes string table and reloads; keyboard cycles 0..3."
-sounds = "All switch clicks play SfxSound_DialogButtonClick except sound when unavailable; sound start plays it after enabling."
-source = "Ctrl_settings.cpp:1-259, Gfx_interface.cpp:1970-2081"
+[[preview]]
+name = "default"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
+
+[[preview]]
+name = "hover"
+hover = "shadows-switch"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
