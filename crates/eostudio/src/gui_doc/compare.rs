@@ -121,16 +121,11 @@ fn element_fields(data: &GuiData, element: &Element) -> Vec<(&'static str, Strin
                 .sprite
                 .as_deref()
                 .map(|key| {
-                    data.sprites
-                        .get(key)
-                        .map(|sprite| {
-                            if sprite.name.trim().is_empty() {
-                                pretty_key(&sprite.key)
-                            } else {
-                                sprite.name.clone()
-                            }
-                        })
-                        .unwrap_or_else(|| pretty_key(key))
+                    if data.sprites.contains_key(key) {
+                        crate::display::gui_sprite_name(data, key)
+                    } else {
+                        pretty_key(key)
+                    }
                 })
                 .unwrap_or_else(|| "(none)".to_owned()),
         ),
@@ -415,6 +410,7 @@ fn preview_for(data: &GuiData, key: &str) -> gui::Preview {
     previews.into_iter().next().unwrap_or(gui::Preview {
         name: "Sample".to_owned(),
         hover: None,
+        hovers: Vec::new(),
         pressed: None,
         focused: None,
         open: vec![key.to_owned()],
@@ -612,7 +608,7 @@ pub fn refresh(
     source: Option<&AppBitmapSource>,
 ) {
     let data = project.gui_data();
-    let builtin = gui::builtin();
+    let builtin = gui::builtin_for_preset(&project.manifest.preset);
     let current_screen = data.screens.get(&doc.screen).cloned();
     let default_screen = builtin.screens.get(&doc.screen).cloned();
     let current_image = match (source, current_screen.as_ref()) {
@@ -646,6 +642,7 @@ pub fn refresh(
                 closes: Vec::new(),
                 pages: Vec::new(),
                 when: Vec::new(),
+                follow: None,
                 layouts: Vec::new(),
                 elements: Vec::new(),
                 previews: Vec::new(),

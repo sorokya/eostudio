@@ -246,7 +246,7 @@ fn project_tree_expands_filters_and_opens_record() {
         .iter()
         .position(|key| key == "table:items")
         .unwrap();
-    assert_eq!(root_captions[0], "Interface (6)");
+    assert_eq!(root_captions[0], "Interface (7)");
     assert_eq!(
         root_captions[items_root_index],
         format!("Items ({item_count})")

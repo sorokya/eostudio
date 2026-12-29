@@ -947,6 +947,44 @@ pub fn changed_path_title(project: Option<&Project>, path: &str) -> String {
 /// Title-case a label (`normal` -> `Normal`, `If diff, once` -> `If Diff, Once`),
 /// preserving all-uppercase acronyms such as `HP` and `NPC`, and turning
 /// `Size2x3` into `2 × 3`.
+/// The readable name of a GUI picture sprite: Title Case for every name, and
+/// series numbered from 0 in the client data start at 1 for people.
+pub fn gui_sprite_name(data: &eostudio_core::gui::GuiData, key: &str) -> String {
+    let Some(sprite) = data.sprites.get(key) else {
+        return title_case_label(&key.replace(['-', '_', '.'], " "));
+    };
+    let raw = if sprite.name.trim().is_empty() {
+        humanize_slug(&sprite.key)
+    } else {
+        sprite.name.clone()
+    };
+    let title = title_case_label(&raw);
+    let trimmed = title.trim_end();
+    let digit_start = trimmed
+        .rfind(|ch: char| !ch.is_ascii_digit())
+        .map_or(0, |index| index + 1);
+    if digit_start < trimmed.len()
+        && digit_start > 0
+        && trimmed.as_bytes()[digit_start - 1] == b' '
+        && let Ok(number) = trimmed[digit_start..].parse::<u32>()
+    {
+        let prefix = &trimmed[..digit_start];
+        let zero_name = format!("{prefix}0");
+        let has_zero = data.sprites.values().any(|other| {
+            let raw = if other.name.trim().is_empty() {
+                humanize_slug(&other.key)
+            } else {
+                other.name.clone()
+            };
+            title_case_label(raw.trim()).eq_ignore_ascii_case(&zero_name)
+        });
+        if has_zero {
+            return format!("{prefix}{}", number + 1);
+        }
+    }
+    title
+}
+
 pub fn title_case_label(text: &str) -> String {
     if let Some(size) = size_label(text) {
         return size;

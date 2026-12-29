@@ -176,6 +176,12 @@ pub struct Settings {
     /// Whether Paint shows the see-through character body behind worn art.
     #[serde(default = "default_true")]
     pub paint_show_body: bool,
+    /// Whether the Interface editor collapses its Parts/Properties side pane.
+    #[serde(default)]
+    pub gui_side_collapsed: bool,
+    /// Whether the Interface editor shows windows on the dimmed game screen.
+    #[serde(default = "default_true")]
+    pub gui_show_game_screen: bool,
     /// Body opacity strength in percent (10..=100, default 40).
     #[serde(default = "default_body_strength")]
     pub paint_body_strength: u8,
@@ -270,6 +276,8 @@ impl Default for Settings {
             paint_client_split: None,
             paint_client_projects: BTreeMap::new(),
             paint_show_body: true,
+            gui_side_collapsed: false,
+            gui_show_game_screen: true,
             paint_body_strength: default_body_strength(),
             paint_body_skin: 0,
             paint_body_male: None,

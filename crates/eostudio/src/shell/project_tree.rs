@@ -116,6 +116,7 @@ struct GenericIcons {
     help: usize,
     schemas: usize,
     formulas: usize,
+    interface: usize,
     broken: usize,
     default: usize,
 }
@@ -137,6 +138,7 @@ impl GenericIcons {
             "help" | "help_pages" => self.help,
             "schemas" | "schema" => self.schemas,
             "formulas" | "formula" => self.formulas,
+            "interface" => self.interface,
             _ => self.default,
         }
     }
@@ -164,6 +166,7 @@ fn base_images() -> (ImageList, GenericIcons) {
     let formulas = add("formulas");
     let default = add("");
     drop(add);
+    let interface = images.add(&eostudio::icons::image(eostudio::icons::Icon::Interface));
     let broken = images.add(&eostudio::icons::image(eostudio::icons::Icon::Error));
     (
         images,
@@ -182,6 +185,7 @@ fn base_images() -> (ImageList, GenericIcons) {
             help,
             schemas,
             formulas,
+            interface,
             broken,
             default,
         },
@@ -1880,20 +1884,36 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
         }
         groups[group_index].2.push((screen.key.clone(), row));
     }
-    let mut interface_rows = vec![Row {
-        node_key: "gui-theme".to_owned(),
-        caption: "Colors and Text Styles".to_owned(),
-        lower_name: "colors and text styles theme".to_owned(),
-        lower_key: "gui/theme.toml".to_owned(),
-        id_text: None,
-        detail: if project.gui.theme.is_some() {
-            "Changed".to_owned()
-        } else {
-            String::new()
+    let mut interface_rows = vec![
+        Row {
+            node_key: "gui-theme".to_owned(),
+            caption: "Colors and Text Styles".to_owned(),
+            lower_name: "colors and text styles theme".to_owned(),
+            lower_key: "gui/theme.toml".to_owned(),
+            id_text: None,
+            detail: if project.gui.theme.is_some() {
+                "Changed".to_owned()
+            } else {
+                String::new()
+            },
+            thumb: None,
+            children: Vec::new(),
         },
-        thumb: None,
-        children: Vec::new(),
-    }];
+        Row {
+            node_key: "gui-messages".to_owned(),
+            caption: "Messages".to_owned(),
+            lower_name: "messages status bar".to_owned(),
+            lower_key: "gui/messages.toml".to_owned(),
+            id_text: None,
+            detail: if project.gui.messages.is_some() {
+                "Changed".to_owned()
+            } else {
+                String::new()
+            },
+            thumb: None,
+            children: Vec::new(),
+        },
+    ];
     for (id, title, mut rows) in groups {
         rows.sort_by_key(|row| row.1.caption.to_lowercase());
         let children: Vec<Row> = rows.into_iter().map(|(_, row)| row).collect();
@@ -1911,7 +1931,7 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
     let interface_section = Section {
         id: "interface",
         title: "Interface",
-        icon_table: "graphics",
+        icon_table: "interface",
         rows: interface_rows,
     };
 
@@ -2053,6 +2073,7 @@ fn section_for_node_key(node_key: &str) -> Option<&str> {
     if node_key.starts_with("gui-screen:")
         || node_key.starts_with("gui-group:")
         || node_key == "gui-theme"
+        || node_key == "gui-messages"
     {
         return Some("interface");
     }
@@ -2075,6 +2096,12 @@ fn doc_key_for_node(node_key: &str) -> Option<DocKey> {
         Some(DocKey::Formulas)
     } else if node_key == "client-drawing" {
         Some(DocKey::ClientDrawing)
+    } else if node_key == "gui-theme" {
+        Some(DocKey::GuiTheme)
+    } else if node_key == "gui-messages" {
+        Some(DocKey::GuiMessages)
+    } else if let Some(screen) = node_key.strip_prefix("gui-screen:") {
+        Some(DocKey::GuiScreen(screen.to_owned()))
     } else if let Some(table) = node_key.strip_prefix("schema:") {
         Some(DocKey::Schema(table.to_owned()))
     } else if let Some(rest) = node_key
@@ -2798,6 +2825,7 @@ impl App {
             DocKey::Compare { .. } => None,
             DocKey::GuiScreen(key) => Some(format!("gui-screen:{key}")),
             DocKey::GuiTheme => Some("gui-theme".to_owned()),
+            DocKey::GuiMessages => Some("gui-messages".to_owned()),
             DocKey::GuiCompare { .. } => None,
         };
         let node_key = direct.or_else(|| self.find_model_key_for_doc(doc_key));

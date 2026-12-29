@@ -134,12 +134,18 @@ pub(crate) fn validate_with_source(
             };
             (
                 eostudio_core::gui::check(&gui_data, Some(&sizes)),
-                eostudio_core::gui::check(eostudio_core::gui::builtin(), Some(&sizes)),
+                eostudio_core::gui::check(
+                    eostudio_core::gui::builtin_for_preset(&project.manifest.preset),
+                    Some(&sizes),
+                ),
             )
         } else {
             (
                 eostudio_core::gui::check(&gui_data, None),
-                eostudio_core::gui::check(eostudio_core::gui::builtin(), None),
+                eostudio_core::gui::check(
+                    eostudio_core::gui::builtin_for_preset(&project.manifest.preset),
+                    None,
+                ),
             )
         };
         for finding in findings {
@@ -689,6 +695,7 @@ pub struct App {
     pub(crate) paint_clipboard: Option<crate::gfx_paint_doc::PaintClipboard>,
     /// Open picture picker for the GUI designer, if any.
     pub(crate) gui_picker: Option<crate::gui_doc::picker::GuiPicker>,
+    pub(crate) gui_string_picker: Option<crate::gui_doc::string_picker::StringPicker>,
     /// Parts copied or cut in the GUI designer.
     pub(crate) gui_clipboard: Option<(String, Vec<eostudio_core::gui::Element>)>,
     /// Target of the open color dialog in a GUI document.
@@ -978,6 +985,7 @@ impl Application for App {
             paint_rename: None,
             paint_clipboard: None,
             gui_picker: None,
+            gui_string_picker: None,
             gui_clipboard: None,
             gui_color_target: None,
             coord_picker: None,
@@ -2420,7 +2428,10 @@ impl App {
             crate::quest_doc::revert_document(self, ui, key);
             return;
         }
-        if matches!(key, DocKey::GuiScreen(_) | DocKey::GuiTheme) {
+        if matches!(
+            key,
+            DocKey::GuiScreen(_) | DocKey::GuiTheme | DocKey::GuiMessages
+        ) {
             crate::gui_doc::revert_document(self, ui, key);
             return;
         }
@@ -4951,6 +4962,11 @@ impl App {
             self.mark_document_preview(ui, &key, preview);
             return;
         }
+        if key == DocKey::GuiMessages {
+            crate::gui_doc::messages_doc::open_document(self, ui, &key, preview);
+            self.mark_document_preview(ui, &key, preview);
+            return;
+        }
         if matches!(key, DocKey::GuiCompare { .. }) {
             crate::gui_doc::compare::open_document(self, ui, &key, preview);
             self.mark_document_preview(ui, &key, preview);
@@ -5134,6 +5150,8 @@ impl App {
             ui.focus(gui.surface);
         } else if let Some(theme) = document.gui_theme.as_ref() {
             ui.focus(theme.colors_list);
+        } else if let Some(messages) = document.gui_messages.as_ref() {
+            ui.focus(messages.list);
         } else if let Some(compare) = document.gui_compare.as_ref() {
             ui.focus(compare.list);
         } else if let Some(map) = document.map.as_ref() {
@@ -5319,7 +5337,10 @@ impl App {
             return;
         }
         if let Some(key) = self.active_document_key(ui)
-            && matches!(key, DocKey::GuiScreen(_) | DocKey::GuiTheme)
+            && matches!(
+                key,
+                DocKey::GuiScreen(_) | DocKey::GuiTheme | DocKey::GuiMessages
+            )
         {
             crate::gui_doc::undo_redo(self, ui, &key, undo);
             return;
@@ -12233,7 +12254,10 @@ impl App {
                     }
                 }
                 UndoChoice::Document => {
-                    if matches!(document.key, DocKey::GuiScreen(_) | DocKey::GuiTheme) {
+                    if matches!(
+                        document.key,
+                        DocKey::GuiScreen(_) | DocKey::GuiTheme | DocKey::GuiMessages
+                    ) {
                         let (undo_label, redo_label) =
                             crate::gui_doc::history_labels(self, &doc_key);
                         if undo { undo_label } else { redo_label }
@@ -12398,6 +12422,11 @@ impl App {
         menus::update_build_menu(ui, self.form, has_project, &targets);
         toolbar::set_enabled(ui, self.toolbar, has_project, !targets.is_empty());
         let active_document = self.active_open_document(ui);
+        menus::set_gui_format_commands(
+            ui,
+            self.form,
+            active_document.is_some_and(|document| matches!(document.key, DocKey::GuiScreen(_))),
+        );
         let (undo_label, redo_label) = self.undo_redo_labels(ui);
         menus::set_edit_commands(ui, self.form, undo_label.is_some(), redo_label.is_some());
         menus::set_insert_reference_command(

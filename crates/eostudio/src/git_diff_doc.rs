@@ -83,6 +83,9 @@ pub(crate) fn history_path_for_node(project: &Project, node_key: &str) -> Option
     if node_key == "gui-theme" {
         return Some("gui/theme.toml".to_owned());
     }
+    if node_key == "gui-messages" {
+        return Some("gui/messages.toml".to_owned());
+    }
     None
 }
 
