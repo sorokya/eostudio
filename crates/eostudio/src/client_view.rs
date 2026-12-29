@@ -433,6 +433,7 @@ pub struct OffsetHit {
 
 /// One drag step or lifecycle event from direct offset editing.
 #[derive(Debug, Clone)]
+#[allow(clippy::enum_variant_names)]
 pub enum ClientEditOutcome {
     DragStart(OffsetHit),
     DragMove {
@@ -2312,7 +2313,7 @@ fn subject_sprites_at(
             let count = tables.gold.len();
             let mut sprites = Vec::new();
             for (index, pile) in tables.gold.iter().enumerate() {
-                let dx = (index as i32 - (count as i32 - 1) / 2).saturating_mul(54);
+                let dx = (index as i32 - (count as i32 - 1) / 2).saturating_mul(32);
                 let origin = (anchor.0.saturating_add(dx), anchor.1);
                 sprites.extend(ground_item_sprites(
                     source,
@@ -2554,6 +2555,8 @@ fn pose_layer_entries(
     Some(entries)
 }
 
+type LabelBox = (PlaceId, (i32, i32, i32, i32), String);
+
 fn label_hit_boxes(
     project: &Project,
     tables: &ClientTables,
@@ -2561,7 +2564,7 @@ fn label_hit_boxes(
     actor: LabelActor,
     anchor: (i32, i32),
     source: &AppBitmapSource,
-) -> Vec<(PlaceId, (i32, i32, i32, i32), String)> {
+) -> Vec<LabelBox> {
     let mut boxes = Vec::new();
     let _ = project;
     let view_x = eostudio_render::map::VIEW_ORIGIN_X;
@@ -3264,11 +3267,19 @@ impl crate::app::App {
                 if after != current {
                     let command = eostudio_core::edit::Command::SetClientTables {
                         before: current,
-                        after,
+                        after: after.clone(),
                     };
-                    if let Err(error) = self.execute_command(ui, doc, command, true) {
-                        crate::shell::status::set_message(ui, self.status, error);
+                    let applied = self.edit_project(|project, _refs| {
+                        project.set_client_tables(after);
+                    });
+                    if applied.is_none() {
                         return false;
+                    }
+                    if let Some(document) = self.documents.get_mut(index) {
+                        document.undo.push(command, true);
+                        document.dirty = !document.undo.is_clean_at(document.save_point);
+                        let (panel, dirty) = (document.panel, document.dirty);
+                        ui.set_panel_dirty(panel, dirty);
                     }
                     self.refresh_client_tables_active_doc(ui, doc);
                 }
@@ -3285,6 +3296,8 @@ impl crate::app::App {
                 }
                 if committed {
                     crate::shell::status::set_message(ui, self.status, offset_status(&hit));
+                    self.refresh_commands(ui);
+                    self.sync_caption(ui);
                 }
                 true
             }
@@ -3300,7 +3313,7 @@ impl crate::app::App {
                     }
                 }
                 let _ = hit;
-                crate::shell::status::set_message(ui, self.status, "Offset change cancelled");
+                crate::shell::status::set_message(ui, self.status, "Offset change canceled");
                 true
             }
         }
@@ -3422,9 +3435,29 @@ impl crate::app::App {
         }
         let edit_move = matches!(outcome.edit, Some(ClientEditOutcome::DragMove { .. }));
         if let Some(edit) = outcome.edit.clone() {
+            // Do not hold an Arc clone while the edit mutates the project in place.
+            drop(subject);
+            drop(outcome);
+            drop(project);
+            drop(source);
             self.apply_client_edit_outcome(ui, doc, Some(edit));
-        }
-        if outcome.changed && !edit_move {
+            if !edit_move {
+                let (Some(project), Some(source)) = (
+                    self.open.as_ref().map(|open| open.project.clone()),
+                    self.bitmaps.as_ref().cloned(),
+                ) else {
+                    return true;
+                };
+                let thumbs = self.ref_ui.service();
+                if let Some(gfx) = self
+                    .documents
+                    .get_mut(index)
+                    .and_then(|document| document.gfx.as_mut())
+                {
+                    crate::gfx_doc::refresh_document(ui, gfx, &project, &source, thumbs);
+                }
+            }
+        } else if outcome.changed {
             let thumbs = self.ref_ui.service();
             if let Some(gfx) = self
                 .documents

@@ -840,18 +840,17 @@ impl App {
             return;
         }
         if let GfxMsg::DocClientEvent { doc, event } = &message {
-            match event {
+            let handled = match event {
                 crate::client_view::ClientViewEvent::Mouse(event) => {
-                    if self.handle_gfx_client_mouse(ui, doc, event) {
-                        return;
-                    }
+                    self.handle_gfx_client_mouse(ui, doc, event)
                 }
                 crate::client_view::ClientViewEvent::Key(event) => {
-                    if self.handle_gfx_client_key(ui, doc, event) {
-                        return;
-                    }
+                    self.handle_gfx_client_key(ui, doc, event)
                 }
-                _ => {}
+                _ => false,
+            };
+            if handled {
+                return;
             }
         }
         match message {

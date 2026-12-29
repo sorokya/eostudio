@@ -169,6 +169,7 @@ fn client_drawing_graphics_panels_edit_mark_coalesce_reset_undo_and_preview() {
             .npc
             .iter()
             .find(|row| row.id == npc_id as u16)
+            .copied()
             .unwrap()
             .x,
         edited_x
@@ -203,6 +204,7 @@ fn client_drawing_graphics_panels_edit_mark_coalesce_reset_undo_and_preview() {
         .npc
         .iter()
         .find(|row| row.id == npc_id as u16)
+        .copied()
         .unwrap()
         .y;
     h.send(Msg::ClientDrawing(ClientDrawingMsg::SetField {
@@ -229,6 +231,7 @@ fn client_drawing_graphics_panels_edit_mark_coalesce_reset_undo_and_preview() {
         .npc
         .iter()
         .find(|row| row.id == npc_id as u16)
+        .copied()
         .unwrap()
         .y;
     assert_eq!(y_now, old_y);
@@ -246,6 +249,7 @@ fn client_drawing_graphics_panels_edit_mark_coalesce_reset_undo_and_preview() {
             .npc
             .iter()
             .find(|row| row.id == npc_id as u16)
+            .copied()
             .unwrap()
             .y,
         old_y + 4
@@ -268,6 +272,7 @@ fn client_drawing_graphics_panels_edit_mark_coalesce_reset_undo_and_preview() {
             .npc
             .iter()
             .find(|row| row.id == npc_id as u16)
+            .copied()
             .unwrap()
             .x,
         default_x
@@ -290,6 +295,7 @@ fn client_drawing_graphics_panels_edit_mark_coalesce_reset_undo_and_preview() {
             .npc
             .iter()
             .find(|row| row.id == npc_id as u16)
+            .copied()
             .unwrap()
             .y,
         old_y
@@ -434,6 +440,7 @@ fn client_drawing_record_previews_npc_item_and_spell() {
             .npc
             .iter()
             .find(|row| row.id == graph_id)
+            .copied()
             .unwrap()
             .x;
         h.send(Msg::ClientDrawing(ClientDrawingMsg::SetField {
@@ -459,6 +466,7 @@ fn client_drawing_record_previews_npc_item_and_spell() {
                 .npc
                 .iter()
                 .find(|row| row.id == graph_id)
+                .copied()
                 .unwrap()
                 .x,
             old_x
@@ -896,6 +904,7 @@ fn r7_drag_point1_library_documents_show_live_client_view_and_toolbar() {
         .npc
         .iter()
         .find(|row| row.id == npc_id as u16)
+        .copied()
         .unwrap()
         .x;
     h.send(Msg::ClientDrawing(ClientDrawingMsg::SetField {
@@ -985,13 +994,12 @@ fn find_offset_point(
             &paint.client_state,
             crate::gfx_paint_doc::client_subject(paint, &project),
         )
-    } else if let Some(drawing) = document.client_drawing.as_ref() {
+    } else {
+        let drawing = document.client_drawing.as_ref()?;
         (
             &drawing.client_state,
             crate::client_drawing::client_subject_for(drawing, &project, &source),
         )
-    } else {
-        return None;
     };
     let subject = subject?;
     for y in (4..(rect.height - 4)).step_by(3) {
@@ -1091,10 +1099,10 @@ fn r7_drag_point2_drag_offsets_snap_status_undo_cancel_mirror_effect_and_labels(
         .npc
         .iter()
         .find(|row| row.id == npc_id)
-        .unwrap()
-        .clone();
+        .copied()
+        .unwrap();
     let undo_before = doc_undo_len(&h, &doc);
-    // At 200% a 20x10 screen drag moves 10x5 game pixels.
+    // At 100% a 20x10 screen drag moves 20x10 game pixels.
     drag_steps(&mut h, from, 20, 10, false);
     let row = h
         .app()
@@ -1106,14 +1114,14 @@ fn r7_drag_point2_drag_offsets_snap_status_undo_cancel_mirror_effect_and_labels(
         .npc
         .iter()
         .find(|row| row.id == npc_id)
-        .unwrap()
-        .clone();
-    assert_eq!((row.x, row.y), (old.x + 10, old.y + 5));
+        .copied()
+        .unwrap();
+    assert_eq!((row.x, row.y), (old.x + 20, old.y + 10));
     let status = status_message_text(&mut h);
     assert!(
         status.contains(&label)
-            && status.contains(&format!("X {}", old.x + 10))
-            && status.contains(&format!("Y {}", old.y + 5)),
+            && status.contains(&format!("X {}", old.x + 20))
+            && status.contains(&format!("Y {}", old.y + 10)),
         "status during/after drag: {status:?} (label {label:?})"
     );
     assert_eq!(
@@ -1132,13 +1140,13 @@ fn r7_drag_point2_drag_offsets_snap_status_undo_cancel_mirror_effect_and_labels(
         .unwrap()
         .rows[0]
         .spin;
-    assert_eq!(h.ui()[spin0].get_value(), old.x + 10);
+    assert_eq!(h.ui()[spin0].get_value(), old.x + 20);
     // A click without movement changes nothing.
     h.pointer_move(from);
     h.mouse_button(bevel::MouseButton::Left, true);
     h.mouse_button(bevel::MouseButton::Left, false);
     let _ = h.render();
-    assert_eq!(h.app().documents.len() > 0, true);
+    assert!(!h.app().documents.is_empty());
     assert_eq!(doc_undo_len(&h, &doc), undo_before + 1);
     // Undo restores the original offsets.
     h.send(Msg::Menu(MenuMsg::Undo));
@@ -1153,8 +1161,8 @@ fn r7_drag_point2_drag_offsets_snap_status_undo_cancel_mirror_effect_and_labels(
         .npc
         .iter()
         .find(|row| row.id == npc_id)
-        .unwrap()
-        .clone();
+        .copied()
+        .unwrap();
     assert_eq!((restored.x, restored.y), (old.x, old.y));
 
     // Esc cancels a drag and leaves no undo step.
@@ -1180,12 +1188,12 @@ fn r7_drag_point2_drag_offsets_snap_status_undo_cancel_mirror_effect_and_labels(
         .npc
         .iter()
         .find(|row| row.id == npc_id)
-        .unwrap()
-        .clone();
+        .copied()
+        .unwrap();
     assert_eq!((after_cancel.x, after_cancel.y), (old.x, old.y));
     assert!(
         doc_undo_len(&h, &doc) <= undo_before,
-        "cancelling records no extra undo step"
+        "canceling records no extra undo step"
     );
 
     // Mirrored directions: the figure follows the pointer, stored x flips sign.
@@ -1210,8 +1218,8 @@ fn r7_drag_point2_drag_offsets_snap_status_undo_cancel_mirror_effect_and_labels(
             .npc
             .iter()
             .find(|row| row.id == npc_id)
-            .unwrap()
-            .clone();
+            .copied()
+            .unwrap();
         let point = find_offset_point(&mut h, &doc, preview, |hit| {
             hit.group == ClientGroup::Npc && !hit.label.contains("Name Tag")
         })
@@ -1227,11 +1235,11 @@ fn r7_drag_point2_drag_offsets_snap_status_undo_cancel_mirror_effect_and_labels(
             .npc
             .iter()
             .find(|row| row.id == npc_id)
-            .unwrap()
-            .clone();
+            .copied()
+            .unwrap();
         assert_eq!(
             (after.x - before.x, after.y - before.y),
-            (6 * x_sign, 4),
+            (12 * x_sign, 8),
             "direction {direction:?}"
         );
         h.send(Msg::Menu(MenuMsg::Undo));
@@ -1255,8 +1263,8 @@ fn r7_drag_point2_drag_offsets_snap_status_undo_cancel_mirror_effect_and_labels(
         .npc
         .iter()
         .find(|row| row.id == npc_id)
-        .unwrap()
-        .clone();
+        .copied()
+        .unwrap();
     drag_steps(&mut h, tag_point, 12, -10, false);
     let after = h
         .app()
@@ -1268,10 +1276,10 @@ fn r7_drag_point2_drag_offsets_snap_status_undo_cancel_mirror_effect_and_labels(
         .npc
         .iter()
         .find(|row| row.id == npc_id)
-        .unwrap()
-        .clone();
+        .copied()
+        .unwrap();
     assert_eq!(after.x, before.x);
-    assert_eq!(after.name_height, before.name_height + 5);
+    assert_eq!(after.name_height, before.name_height + 10);
     h.send(Msg::Menu(MenuMsg::Undo));
     let _ = h.render();
 
@@ -1331,11 +1339,11 @@ fn r7_drag_point2_drag_offsets_snap_status_undo_cancel_mirror_effect_and_labels(
         .clone();
     assert_eq!(
         after.character_offsets[0].x,
-        before.character_offsets[0].x + 4
+        before.character_offsets[0].x + 8
     );
     assert_eq!(
         after.character_offsets[0].y,
-        before.character_offsets[0].y + 2
+        before.character_offsets[0].y + 4
     );
     if after.character_offsets.len() > 1 {
         assert_eq!(after.character_offsets[1], before.character_offsets[1]);
@@ -1381,7 +1389,7 @@ fn r7_drag_point2_drag_offsets_snap_status_undo_cancel_mirror_effect_and_labels(
     {
         assert_eq!(
             (new.x - old.x, new.y - old.y),
-            (4, 2),
+            (8, 4),
             "Shift drags all frames: frame {frame}"
         );
     }
@@ -1620,7 +1628,7 @@ fn r7_drag_point3_client_drawing_dressed_pose_layers_labels_gold_and_plain_words
     };
     let lines = h.ui()[preview].renderer().scene().lines.len();
     assert_eq!(selected_layer.as_deref(), Some("armor"));
-    assert_eq!(h.widget_rect(armor_spin).is_some(), true);
+    assert!(h.widget_rect(armor_spin).is_some());
     assert!(h.has_focus(armor_spin), "clicking a layer picks its fields");
     assert!(lines > 0, "the picked layer is outlined");
     // Editing the outlined layer's number keeps it outlined live.
@@ -1940,6 +1948,91 @@ fn r7_drag_point4_swing_effect_and_deterministic_character_flicker() {
 }
 
 #[test]
+#[ignore = "perf: run with cargo xtask perf"]
+fn perf_client_view_drag_step_keeps_map_cached() {
+    let Some((mut h, _temp, _hooks, project)) = open_review_project("r7-drag-perf", 1024, 768)
+    else {
+        eprintln!("skipping perf_client_view_drag_step: test data is missing");
+        return;
+    };
+    let Some((_, npc_graphic)) = find_target_for_table(&project, "npcs", Some("gfx021")) else {
+        eprintln!("skipping perf_client_view_drag_step: no NPC graphic");
+        return;
+    };
+    let npc_id = npc_graphic.parse::<u16>().expect("npc id");
+    let doc = open_gfx_document(&mut h, "gfx021", npc_id as u32);
+    let _ = h.render();
+    let preview = h
+        .app()
+        .documents
+        .iter()
+        .find(|d| d.key == doc)
+        .and_then(|d| d.gfx.as_ref())
+        .unwrap()
+        .preview;
+    let point = find_offset_point(&mut h, &doc, preview, |hit| {
+        hit.group == ClientGroup::Npc && !hit.label.contains("Name Tag")
+    })
+    .expect("figure");
+    let stats = h
+        .app()
+        .documents
+        .iter()
+        .find(|d| d.key == doc)
+        .and_then(|d| d.gfx.as_ref())
+        .unwrap()
+        .client_state
+        .stats();
+    h.pointer_move(point);
+    h.mouse_button(bevel::MouseButton::Left, true);
+    const WARMUP: usize = 3;
+    const MOVES: usize = 20;
+    let mut steps = Vec::with_capacity(MOVES);
+    let mut move_steps = Vec::with_capacity(MOVES);
+    let mut render_steps = Vec::with_capacity(MOVES);
+    for index in 0..(WARMUP + MOVES) {
+        let target = Point::new(point.x + index as i32 + 1, point.y + index as i32 / 2);
+        let started = Instant::now();
+        h.pointer_move(target);
+        let moved = started.elapsed().as_secs_f64() * 1000.0;
+        let started_render = Instant::now();
+        let _ = h.render();
+        let rendered = started_render.elapsed().as_secs_f64() * 1000.0;
+        let elapsed = moved + rendered;
+        if index >= WARMUP {
+            steps.push(elapsed);
+            move_steps.push(moved);
+            render_steps.push(rendered);
+        }
+    }
+    h.mouse_button(bevel::MouseButton::Left, false);
+    let _ = h.render();
+    let avg = steps.iter().sum::<f64>() / steps.len().max(1) as f64;
+    let max = steps.iter().copied().fold(0.0, f64::max);
+    let after = h
+        .app()
+        .documents
+        .iter()
+        .find(|d| d.key == doc)
+        .and_then(|d| d.gfx.as_ref())
+        .unwrap()
+        .client_state
+        .stats();
+    let move_avg = move_steps.iter().sum::<f64>() / move_steps.len().max(1) as f64;
+    let render_avg = render_steps.iter().sum::<f64>() / render_steps.len().max(1) as f64;
+    eprintln!(
+        "perf client view drag step: avg {avg:.3} ms max {max:.3} ms (move {move_avg:.3}, render {render_avg:.3}); map builds {} -> {}",
+        stats.map_builds, after.map_builds
+    );
+    assert_eq!(
+        after.map_builds, stats.map_builds,
+        "a drag step reuses the cached map scene"
+    );
+    assert_eq!(after.scene_builds, stats.scene_builds);
+    perf_budget("client view drag step", avg, 8.0, true);
+}
+
+#[test]
 fn r7_client_drawing_screenshots_both_sizes() {
     for (width, height, size) in [(1024, 768, "1024"), (1920, 1080, "1920")] {
         let Some((mut h, _temp, _hooks, project)) =
@@ -1959,6 +2052,35 @@ fn r7_client_drawing_screenshots_both_sizes() {
         let npc_id = npc_graphic.parse::<u32>().expect("npc id");
         let npc_doc = open_gfx_document(&mut h, "gfx021", npc_id);
         save_app_screenshot(&mut h, &format!("r7-npc-panel-{size}.png"));
+        let preview = h
+            .app()
+            .documents
+            .iter()
+            .find(|d| d.key == npc_doc)
+            .and_then(|d| d.gfx.as_ref())
+            .expect("npc doc")
+            .preview;
+        if let Some(point) = find_offset_point(&mut h, &npc_doc, preview, |hit| {
+            hit.group == ClientGroup::Npc && !hit.label.contains("Name Tag")
+        }) {
+            h.pointer_move(point);
+            let _ = h.render();
+            h.mouse_button(bevel::MouseButton::Left, true);
+            h.pointer_move(Point::new(point.x + 24, point.y + 12));
+            let _ = h.render();
+            save_app_screenshot(&mut h, &format!("r7-drag-npc-dragging-{size}.png"));
+            h.mouse_button(bevel::MouseButton::Left, false);
+            let _ = h.render();
+            h.send(Msg::Menu(MenuMsg::Undo));
+            let _ = h.render();
+        }
+        if let Some(tag) = find_offset_point(&mut h, &npc_doc, preview, |hit| {
+            hit.label.contains("Name Tag")
+        }) {
+            h.pointer_move(tag);
+            let _ = h.render();
+            save_app_screenshot(&mut h, &format!("r7-drag-name-tag-{size}.png"));
+        }
 
         // Change one value so the screenshot shows the changed mark.
         let old_x = h
@@ -1971,10 +2093,11 @@ fn r7_client_drawing_screenshots_both_sizes() {
             .npc
             .iter()
             .find(|row| row.id == npc_id as u16)
+            .copied()
             .unwrap()
             .x;
         h.send(Msg::ClientDrawing(ClientDrawingMsg::SetField {
-            doc: npc_doc,
+            doc: npc_doc.clone(),
             row: 0,
             value: FieldValue::Int(i64::from(old_x + 7)),
         }));
@@ -1993,6 +2116,39 @@ fn r7_client_drawing_screenshots_both_sizes() {
         let _ = h.render();
         let _ = h.render();
         save_app_screenshot(&mut h, &format!("r7-client-drawing-{size}.png"));
+        let name_row = {
+            let drawing = h
+                .app()
+                .documents
+                .iter()
+                .find(|d| d.key == DocKey::ClientDrawing)
+                .and_then(|d| d.client_drawing.as_ref())
+                .unwrap();
+            let rows = drawing.rows.borrow();
+            rows[1]
+                .iter()
+                .position(|row| row.key == eostudio_core::client_tables::PlaceId::NpcName.key())
+                .expect("NPC name row")
+        };
+        h.send(Msg::ClientDrawing(ClientDrawingMsg::Tab {
+            doc: DocKey::ClientDrawing,
+            tab: 1,
+        }));
+        h.send(Msg::ClientDrawing(ClientDrawingMsg::SelectRow {
+            doc: DocKey::ClientDrawing,
+            tab: 1,
+            row: name_row,
+        }));
+        let _ = h.render();
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r7-drag-labels-{size}.png"));
+        h.send(Msg::ClientDrawing(ClientDrawingMsg::Tab {
+            doc: DocKey::ClientDrawing,
+            tab: 2,
+        }));
+        let _ = h.render();
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r7-drag-gold-{size}.png"));
     }
 }
 

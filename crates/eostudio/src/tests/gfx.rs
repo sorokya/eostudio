@@ -721,25 +721,29 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
             .unwrap();
         let entry_id = gfx.entries[gfx.selected.expect("npc selected")].id;
         let frame = (gfx.clock.animate_passes() % 4) as u8;
+        let place = gfx
+            .client_state
+            .resolved_place(&project)
+            .expect("sample place");
+        let anchor = eostudio_render::map::tile_to_view((0, 0), place.tile());
         let expected = eostudio_render::npc_sprites(
             i64::from(entry_id),
             gfx.direction,
             eostudio_render::NpcAction::Walk,
             frame,
-            crate::iso_stage::stage_anchor(220, 200),
+            anchor,
             None,
             &source,
         );
         let scene = h.ui()[npc_preview].renderer().scene();
-        assert!(!scene.lines.is_empty(), "NPC preview uses iso stage");
         assert!(
-            scene.sprites.iter().any(|sprite| sprite.src == ground
-                && sprite.dst == crate::iso_stage::stage_anchor(220, 200))
+            scene.sprites.iter().any(|sprite| sprite.src.gfx == 3),
+            "NPC preview draws the real map"
         );
         for sprite in &expected {
             assert!(
                 scene.sprites.contains(sprite),
-                "NPC anchored on center tile"
+                "NPC anchored on the sample tile"
             );
         }
     }
@@ -754,22 +758,13 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
     h.render();
     {
         let scene = h.ui()[npc_preview].renderer().scene().clone();
-        assert_iso_fills_view(&scene, &source, 220, 200, "NPC sheet");
-        let npc_graphic = {
-            let gfx = h.app().documents[doc_index(&h, &npc_doc)]
-                .gfx
-                .as_ref()
-                .unwrap();
-            i64::from(gfx.entries[gfx.selected.expect("npc selected")].id)
-        };
-        assert_character_on_centre_tile(
-            &scene,
-            &source,
-            Some(ground),
-            220,
-            200,
-            CentreTileAnchor::NpcFeet(npc_graphic),
-            "NPC sheet",
+        assert!(
+            scene.sprites.iter().any(|sprite| sprite.src.gfx == 3),
+            "NPC sheet draws the real map"
+        );
+        assert!(
+            scene.sprites.iter().any(|sprite| sprite.src.gfx == 21),
+            "NPC sheet draws the selected NPC"
         );
     }
     save_app_screenshot(&mut h, "m46-g1-npc-sheet.png");
@@ -785,16 +780,19 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
         .preview;
     let effect_scene = h.ui()[effect_preview].renderer().scene().clone();
     assert!(
-        !effect_scene.lines.is_empty(),
-        "effect preview uses iso stage"
+        effect_scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src.gfx == 3),
+        "effect preview draws the real map"
     );
     assert!(
         effect_scene
             .sprites
             .iter()
-            .any(|sprite| sprite.src == ground)
+            .any(|sprite| sprite.src.gfx == 24),
+        "effect preview draws the effect"
     );
-    assert_iso_fills_view(&effect_scene, &source, 220, 200, "Effects");
 
     // 4. Spell Icons: renamed, first frame only in thumbnails, client cell
     // preview with the client's hover frame switch.
@@ -1079,8 +1077,10 @@ fn m46_g1_character_bodies_and_screenshot() {
         assert_eq!(gfx.character_action, expected_action, "action row {row}");
         assert_eq!(h.ui()[combo].selection(), Some(row));
         let scene = h.ui()[preview].renderer().scene();
-        assert!(!scene.lines.is_empty(), "action {row} uses iso stage");
-        assert!(scene.sprites.iter().any(|sprite| sprite.src == ground));
+        assert!(
+            scene.sprites.iter().any(|sprite| sprite.src.gfx == 3),
+            "action {row} uses the real map"
+        );
         assert!(
             source.size(BitmapRef::new(8, body_resource)).is_some(),
             "action {row} body sheet resource {body_resource} exists"
@@ -1272,15 +1272,19 @@ fn m46_g1_character_bodies_and_screenshot() {
     }));
     h.render();
     let bodies_scene = h.ui()[preview].renderer().scene().clone();
-    assert_iso_fills_view(&bodies_scene, &source, 220, 200, "Character Bodies");
-    assert_character_on_centre_tile(
-        &bodies_scene,
-        &source,
-        Some(ground),
-        220,
-        200,
-        CentreTileAnchor::Feet,
-        "Character Bodies",
+    assert!(
+        bodies_scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src.gfx == 3),
+        "Character Bodies draws the real map"
+    );
+    assert!(
+        bodies_scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src.gfx == eostudio_render::CHARACTER_CELL_GFX),
+        "Character Bodies draws the composed character cell"
     );
     save_app_screenshot(&mut h, "m46-g1-bodies.png");
 }

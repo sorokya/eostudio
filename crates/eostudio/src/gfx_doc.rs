@@ -805,7 +805,7 @@ pub fn build_gfx_document(
     let client_drawing =
         crate::client_drawing::gfx_document_panel_spec(file).map(|(_, max_rows, with_grid)| {
             crate::client_drawing::build_panel(
-                ui, detail, &doc_key, max_rows, with_grid, with_grid, false,
+                ui, detail, &doc_key, max_rows, with_grid, with_grid, true,
             )
         });
 
@@ -862,7 +862,12 @@ pub fn build_gfx_document(
         playing: true,
         looping: true,
         clock: Clock::default(),
-        client_state: ClientView::new(),
+        client_state: {
+            let mut view = ClientView::new();
+            view.zoom = client_view::ZOOM_MIN;
+            view.gesture = bevel::ScrollZoom::new().scroll_zooms(true);
+            view
+        },
         client_toolbar,
         effect_target_label,
         effect_target_combo,
@@ -1749,7 +1754,10 @@ pub fn refresh_document(
     }
 
     let tables = source.client_tables();
-    if let Some(toolbar) = document.client_toolbar.take() {
+    if document.client_toolbar.is_some()
+        && !(document.kind == GfxDocKind::Bodies && document.resources_mode)
+    {
+        let toolbar = document.client_toolbar.take().expect("toolbar");
         // Point 1: the editable graphic libraries show the live Client View
         // with its toolbar and the Client Drawing fields underneath.
         document.client_state.view_size = (
@@ -1786,9 +1794,7 @@ pub fn refresh_document(
             }
             _ => (0, 0),
         };
-        let gender = if gfx_lib::paperdoll_is_male(&document.file) {
-            Gender::Male
-        } else if document.male {
+        let gender = if gfx_lib::paperdoll_is_male(&document.file) || document.male {
             Gender::Male
         } else {
             Gender::Female
@@ -1920,7 +1926,11 @@ fn layout_details(
     let content_w = (width - 20).max(200);
     let editable = document.client_toolbar.is_some();
     let (info_y, panel_top) = if editable {
-        let view_h = (height - 470).clamp(140, 220);
+        let view_h = if document.kind == GfxDocKind::Effect {
+            (height - 370).clamp(96, 340)
+        } else {
+            (height - 270).clamp(140, 380)
+        };
         if let Some(ref toolbar) = document.client_toolbar {
             client_view::layout_toolbar(ui, toolbar, 10, 8, content_w, false);
         }
@@ -1942,13 +1952,12 @@ fn layout_details(
             ui[document.gender_combo].set_bounds(248, controls_y, 88, 21);
             ui[document.resources_button].set_bounds(content_w - 82, controls_y, 82, 21);
         }
-        if show_effect {
-            if let (Some(label), Some(combo)) =
+        if show_effect
+            && let (Some(label), Some(combo)) =
                 (document.effect_target_label, document.effect_target_combo)
-            {
-                ui[label].set_bounds(200, controls_y + 3, 60, 14);
-                ui[combo].set_bounds(264, controls_y, 140, 21);
-            }
+        {
+            ui[label].set_bounds(200, controls_y + 3, 60, 14);
+            ui[combo].set_bounds(264, controls_y, 140, 21);
         }
         let info_y = controls_y + 28;
         ui[document.info].set_bounds(10, info_y, content_w, 14);

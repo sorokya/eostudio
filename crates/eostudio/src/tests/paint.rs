@@ -3930,8 +3930,8 @@ fn r7_drag_point2_paint_edit_offsets_is_off_by_default_and_drags_when_on() {
         .npc
         .iter()
         .find(|row| row.id == entry.id as u16)
-        .unwrap()
-        .clone();
+        .copied()
+        .unwrap();
     h.click_widget(button);
     let _ = h.render();
     assert!(paint_doc(&h, &key).edit_offsets);
@@ -3972,8 +3972,8 @@ fn r7_drag_point2_paint_edit_offsets_is_off_by_default_and_drags_when_on() {
         .npc
         .iter()
         .find(|row| row.id == entry.id as u16)
-        .unwrap()
-        .clone();
+        .copied()
+        .unwrap();
     assert!(
         after.x != table_before.x || after.y != table_before.y,
         "dragging edits the NPC offsets at once"
@@ -4000,13 +4000,69 @@ fn r7_drag_point2_paint_edit_offsets_is_off_by_default_and_drags_when_on() {
         .npc
         .iter()
         .find(|row| row.id == entry.id as u16)
-        .unwrap()
-        .clone();
+        .copied()
+        .unwrap();
     assert_eq!((restored.x, restored.y), (table_before.x, table_before.y));
     h.click_widget(button);
     let _ = h.render();
     assert!(!paint_doc(&h, &key).edit_offsets);
     assert!(!h.ui()[button].is_checked());
+}
+
+#[test]
+fn r7_drag_paint_edit_offsets_screenshots_both_sizes() {
+    for (width, height, size) in [(1024, 768, "1024"), (1920, 1080, "1920")] {
+        let Some((mut h, _temp, _hooks, project)) =
+            open_review_project(&format!("r7-paint-edit-shots-{size}"), width, height)
+        else {
+            eprintln!("skipping r7_drag_paint_edit_offsets_screenshots: test data is missing");
+            return;
+        };
+        let Some(entry) = gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"))
+            .into_iter()
+            .next()
+        else {
+            eprintln!("skipping r7_drag_paint_edit_offsets_screenshots: no NPC graphic");
+            return;
+        };
+        let key = open_paint(&mut h, "gfx021", entry.id);
+        let _ = h.render();
+        let button = h.find::<Button<Msg>>("Edit Offsets").expect("Edit Offsets");
+        h.click_widget(button);
+        let _ = h.render();
+        let view = paint_doc(&h, &key).client_view;
+        let rect = h.widget_rect(view).expect("view");
+        let mut point = None;
+        'scan: for y in (4..(rect.height - 4)).step_by(3) {
+            for x in (4..(rect.width - 4)).step_by(3) {
+                let project = h.app().open.as_ref().unwrap().project.clone();
+                let source = h.app().bitmaps.clone().unwrap();
+                let outfit = source.project_outfit();
+                let paint = paint_doc(&h, &key);
+                let Some(subject) = crate::gfx_paint_doc::client_subject(paint, &project) else {
+                    break 'scan;
+                };
+                if let Some(hit) = paint.client_state.offset_hit(
+                    &project,
+                    &source,
+                    &subject,
+                    &outfit,
+                    (x, y),
+                    false,
+                ) && hit.group == eostudio_core::client_tables::ClientGroup::Npc
+                    && !hit.label.contains("Name Tag")
+                {
+                    point = Some(Point::new(rect.x + x, rect.y + y));
+                    break 'scan;
+                }
+            }
+        }
+        if let Some(point) = point {
+            h.pointer_move(point);
+            let _ = h.render();
+        }
+        save_app_screenshot(&mut h, &format!("r7-drag-paint-edit-offsets-{size}.png"));
+    }
 }
 
 #[test]

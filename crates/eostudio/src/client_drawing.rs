@@ -128,8 +128,8 @@ pub fn fields_for(group: ClientGroup, key: &str) -> Vec<FieldDef> {
                 ("hat", "Hat"),
                 ("hand_shield", "Hand Shield"),
                 ("back_item", "Back Item"),
-                ("kind", "Extra Part (First Step)"),
-                ("kind_late", "Extra Part (Second Step)"),
+                ("kind", "Extra Part 1"),
+                ("kind_late", "Extra Part 2"),
             ] {
                 fields.push(FieldDef::int(
                     &format!("{prefix}_x"),
@@ -399,7 +399,7 @@ pub fn refresh_panel(
         0
     };
     let grid_h = if panel.grid.is_some() && target.group == ClientGroup::Effect {
-        (frames as i32 * 16 + 25).clamp(116, 170)
+        116
     } else {
         0
     };
@@ -634,10 +634,10 @@ pub fn used_by_hint(project: &Project, target: &Target) -> String {
             ("item", "items")
         }
         ClientGroup::Pose => {
-            return "Changes apply to this action, side and gender".to_owned();
+            return "Applies to this side and gender".to_owned();
         }
         ClientGroup::Screen => {
-            return "Changes apply to this action and direction".to_owned();
+            return "Applies to this action and direction".to_owned();
         }
         ClientGroup::Place | ClientGroup::Constant => {
             return "Changes apply everywhere it is used".to_owned();
@@ -1496,6 +1496,7 @@ impl App {
             ui[viewport].set_cursor(cursor);
         }
         let mut focus_field = None;
+        let mut applied_edit = false;
         if let Some(edit) = edit_outcome {
             if let crate::client_view::ClientEditOutcome::DragStart(hit) = &edit
                 && hit.group == ClientGroup::Pose
@@ -1512,9 +1513,13 @@ impl App {
                 }
                 focus_field = pose_layer_row_index(&prefix).map(|layer| layer * 2);
             }
+            drop(subject);
+            drop(project);
+            drop(source);
             self.apply_client_edit_outcome(ui, doc, Some(edit));
+            applied_edit = true;
         }
-        if changed {
+        if changed && !applied_edit {
             self.refresh_client_drawing_doc(ui, doc);
         }
         if let Some(row_index) = focus_field

@@ -3042,16 +3042,25 @@ pub fn layout_paint_document(
     ui[doc.client_divider].set_bounds(tool_w + left_w, 0, CLIENT_DIVIDER_WIDTH, height);
     ui[doc.client_divider].set_visible(doc.client_view_visible);
     layout_client_toolbar(ui, doc, right_w);
-    let edit_label_h = if doc.edit_offsets { 18 } else { 0 };
+    const EDIT_FOOTER_H: i32 = 22;
     ui[doc.client_view].set_bounds(
         0,
         CLIENT_TOOLBAR_HEIGHT,
         right_w,
-        (height - CLIENT_TOOLBAR_HEIGHT - edit_label_h).max(1),
+        (height - CLIENT_TOOLBAR_HEIGHT - EDIT_FOOTER_H).max(1),
     );
-    if doc.edit_offsets {
-        ui[doc.client_edit_label].set_bounds(6, height - 17, (right_w - 12).max(20), 14);
-    }
+    ui[doc.client_toolbar.edit_offsets].set_bounds(
+        4,
+        height - EDIT_FOOTER_H + 1,
+        (right_w - 8).clamp(20, 78),
+        20,
+    );
+    ui[doc.client_edit_label].set_bounds(
+        86,
+        height - EDIT_FOOTER_H + 4,
+        (right_w - 92).max(20),
+        14,
+    );
     draw_client_divider(ui, doc);
 
     let pad = 6;
@@ -3139,12 +3148,10 @@ fn layout_client_toolbar(ui: &mut Ui<Msg>, doc: &GfxPaintDocument, width: i32) {
     ui[bar].set_bounds(0, 0, width, CLIENT_TOOLBAR_HEIGHT);
     let shared = doc.client_layer_available;
     let layer_w = if shared { 16 } else { 0 };
-    let edit_w = 78;
     let icon_count = 11;
-    let available = (width - layer_w - edit_w - 2).max(icon_count * 14 + 22);
-    let icon_w = ((available - 22) / icon_count).clamp(14, 18);
-    let zoom_w = (available - icon_w * icon_count).clamp(22, 40);
-    let total = icon_w * icon_count + zoom_w + layer_w + edit_w;
+    let icon_w = ((width - layer_w - 24) / icon_count).clamp(14, 18);
+    let zoom_w = (width - layer_w - icon_w * icon_count).clamp(24, 40);
+    let total = icon_w * icon_count + zoom_w + layer_w;
     let mut x = ((width - total) / 2).max(0);
     let mut place = |ui: &mut Ui<Msg>, handle: Handle<Button<Msg>>, w: i32| {
         ui[handle].set_bounds(x, 1, w, CLIENT_TOOLBAR_HEIGHT - 2);
@@ -3168,12 +3175,7 @@ fn layout_client_toolbar(ui: &mut Ui<Msg>, doc: &GfxPaintDocument, width: i32) {
     } else {
         ui[layer].set_bounds(0, 1, 0, 0);
     }
-    ui[doc.client_toolbar.edit_offsets].set_bounds(
-        x.saturating_add(2),
-        1,
-        (edit_w - 2).max(20),
-        CLIENT_TOOLBAR_HEIGHT - 2,
-    );
+    let _ = x;
 }
 
 fn draw_client_divider(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
@@ -4090,7 +4092,7 @@ pub fn build_gfx_paint_document(
             .on_click(action_msg(ClientViewAction::NextLayer)),
     );
     let toolbar_edit_offsets = ui.add(
-        client_toolbar_bar,
+        client_panel,
         Button::new("Edit Offsets")
             .toggle(true)
             .checked(false)
@@ -4958,14 +4960,16 @@ impl App {
                     Some(crate::client_view::ClientEditOutcome::DragMove { .. })
                 );
                 if let Some(edit) = edit_outcome {
+                    drop(project);
+                    drop(source);
                     self.apply_client_edit_outcome(ui, &doc, Some(edit));
                     if edit_move {
                         let project_now = self
                             .open
                             .as_ref()
                             .map(|open| open.project.clone())
-                            .unwrap_or(project);
-                        let source_now = self.bitmaps.clone().unwrap_or(source);
+                            .expect("open project");
+                        let source_now = self.bitmaps.clone().expect("bitmaps");
                         if let Some(paint) = paint_doc_mut(&mut self.documents, &doc) {
                             update_paint_edit_label(ui, paint, &project_now);
                             refresh_client_view(ui, paint, &project_now, &source_now);
