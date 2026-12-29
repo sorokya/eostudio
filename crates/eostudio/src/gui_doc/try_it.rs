@@ -1761,7 +1761,7 @@ fn contents_rows(
         PropertyRow::read_only("Message Board", "Sample Posts")
             .id(ID_BOARD)
             .image(table_icon("talk"))
-            .description("Message boards have no project records; sample posts are shown."),
+            .description("Sample posts are shown; message board posts live on the server, not in the project."),
     ];
     let character = vec![
         row(

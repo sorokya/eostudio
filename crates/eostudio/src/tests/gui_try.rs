@@ -834,6 +834,13 @@ fn contents_groups_item_names_help_collapse_and_splitter() {
             .is_some_and(|text| text.contains("armor")),
         "selecting a row shows that row's help"
     );
+    let _ = h.ui()[props].select(bevel::PropertyId::new(5));
+    assert!(
+        h.ui()[props]
+            .selected_description()
+            .is_some_and(|text| text.contains("server")),
+        "the message board help says posts live on the server"
+    );
     // Item rows use the item's own 16x16 picture, not the table's pencil icon.
     let project = h.app().open.as_ref().expect("open").project.clone();
     let source = h.app().bitmaps.clone().expect("bitmaps");
