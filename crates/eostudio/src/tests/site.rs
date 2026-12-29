@@ -1590,6 +1590,26 @@ fn capture_map_paint(out: &Path) {
     open_doc(&mut h, doc.clone());
     w2_settle_thumbs(&mut h);
     close_bottom_docks(&mut h);
+    // Auto-hide (unpin) the Project tree so only its edge tab strip remains
+    // and the map canvas takes the freed width. Using the dock's auto-hide
+    // state keeps its real pin button unpinned without opening a fly-out.
+    let project_panel = h.app().project_panel;
+    let dock_host = h.app().dock;
+    assert!(
+        h.ui().set_panel_auto_hidden(project_panel, true),
+        "Project tree collapses to its auto-hide strip"
+    );
+    let _ = h.render();
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[dock_host].is_panel_pinned("project"),
+        Some(false),
+        "Project tree pin button reads unpinned"
+    );
+    assert!(
+        h.ui()[dock_host].auto_hide_rect("project").is_some(),
+        "Project tab strip sits on the left edge"
+    );
     let schema = project.map_schema().expect("maps schema").clone();
     let map_schema = schema.map.as_ref().expect("map schema");
     let ground = map_schema.graphic_layers[0].key.clone();
@@ -1613,6 +1633,14 @@ fn capture_map_paint(out: &Path) {
     center_map(&mut h, &doc, scene_center);
     wait_for_minimap(&mut h);
     let _ = h.render();
+    let viewport_width = h
+        .widget_rect(map_doc(&h, &doc).viewport)
+        .expect("map viewport")
+        .width;
+    assert!(
+        viewport_width > 480,
+        "auto-hidden Project tree frees canvas width (got {viewport_width})"
+    );
 
     let path_tile = 23;
     let palette_select = palette_point(&mut h, path_tile)
@@ -1699,6 +1727,16 @@ fn capture_map_paint(out: &Path) {
     d.move_to(neutral, Duration::from_millis(320));
     d.wait(Duration::from_millis(420));
     d.hold_end(Duration::from_millis(1500));
+    let host = d.h.app().dock;
+    assert_eq!(
+        d.h.ui()[host].is_panel_pinned("project"),
+        Some(false),
+        "the Project tab stays unpinned through the recording"
+    );
+    assert!(
+        !d.h.ui()[host].is_flyout_open("project"),
+        "no Project fly-out opens during the recording"
+    );
     d.finish_recording();
 }
 
