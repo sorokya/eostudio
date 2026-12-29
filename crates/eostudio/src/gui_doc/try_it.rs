@@ -793,6 +793,28 @@ fn set_value(contents: &mut Contents, key: &str, value: GuiValue) {
     contents.set(key, value);
 }
 
+fn inventory_weight(project: &Project, keys: &[Option<Key>]) -> i64 {
+    keys.iter()
+        .flatten()
+        .filter_map(|key| item_info(project, key))
+        .map(|info| info.weight.max(0))
+        .sum()
+}
+
+fn class_max_weight(project: &Project, class_key: Option<&Key>) -> Option<i64> {
+    let key = class_key?;
+    let character = eostudio_core::combat::Character::from_project(
+        &project.formulas,
+        project,
+        key,
+        1,
+        eostudio_core::combat::Stats::default(),
+        &[],
+    )
+    .ok()?;
+    Some(i64::from(character.max_weight))
+}
+
 fn build_contents(
     project: &Project,
     data: &GuiData,
@@ -895,6 +917,31 @@ fn build_contents(
         "status.gold",
         GuiValue::Number(selection.gold),
     );
+    let carried_weight = inventory_weight(project, &selection.inventory);
+    let sample_max = data
+        .values
+        .get("status.max_weight")
+        .and_then(|def| def.sample.as_ref())
+        .and_then(GuiValue::as_number)
+        .unwrap_or(100);
+    let max_weight = class_max_weight(project, selection.class.as_ref()).unwrap_or(sample_max);
+    set_value(
+        &mut contents,
+        "status.weight",
+        GuiValue::Number(carried_weight),
+    );
+    set_value(
+        &mut contents,
+        "status.max_weight",
+        GuiValue::Number(max_weight),
+    );
+    if project.manifest.preset.starts_with("0.3") && data.values.contains_key("main.clock_text") {
+        set_value(
+            &mut contents,
+            "main.clock_text",
+            GuiValue::Text(format!("{carried_weight} / {max_weight} w")),
+        );
+    }
     set_value(&mut contents, "bank.gold", GuiValue::Number(selection.gold));
     let gold_name = project
         .tables
@@ -2397,17 +2444,22 @@ fn apply_hover_messages(run: &mut GuiRun, x: i32, y: i32) {
     };
     run.set_value("message.item_total", GuiValue::Text(total));
     let carried: i64 = run
-        .value("inventory.items")
-        .and_then(|value| match value {
-            GuiValue::List(rows) => Some(
-                rows.iter()
-                    .filter_map(|row| match row {
-                        GuiValue::Map(map) => map.get("item.weight").and_then(GuiValue::as_number),
-                        _ => None,
-                    })
-                    .sum::<i64>(),
-            ),
-            _ => None,
+        .value("status.weight")
+        .and_then(GuiValue::as_number)
+        .or_else(|| {
+            run.value("inventory.items").and_then(|value| match value {
+                GuiValue::List(rows) => Some(
+                    rows.iter()
+                        .filter_map(|row| match row {
+                            GuiValue::Map(map) => {
+                                map.get("item.weight").and_then(GuiValue::as_number)
+                            }
+                            _ => None,
+                        })
+                        .sum::<i64>(),
+                ),
+                _ => None,
+            })
         })
         .unwrap_or(0);
     let max_weight = run

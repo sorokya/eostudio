@@ -957,6 +957,109 @@ fn small_window_uses_area_averaging_and_starts_with_contents_collapsed() {
     );
 }
 
+fn expected_weight_and_limit(project: &eostudio_core::project::Project) -> (i64, i64) {
+    let sorted = |table: &str| {
+        let mut keys: Vec<Key> = project
+            .tables
+            .get(table)
+            .expect("table")
+            .keys()
+            .cloned()
+            .collect();
+        keys.sort_by(|left, right| {
+            let lock = project.lock.table(table);
+            let lid = lock.as_ref().and_then(|lock| lock.id_of(left));
+            let rid = lock.as_ref().and_then(|lock| lock.id_of(right));
+            lid.cmp(&rid)
+                .then_with(|| left.as_str().cmp(right.as_str()))
+        });
+        keys
+    };
+    let weight: i64 = sorted("items")
+        .into_iter()
+        .take(12)
+        .filter_map(|key| {
+            let record = project.tables.get("items")?.get(&key)?;
+            match record.get("weight") {
+                Some(eostudio_core::record::Value::Int(value)) => Some(*value),
+                _ => None,
+            }
+        })
+        .sum();
+    let class = sorted("classes").into_iter().next().expect("class");
+    let limit = eostudio_core::combat::Character::from_project(
+        &project.formulas,
+        project,
+        &class,
+        1,
+        eostudio_core::combat::Stats::default(),
+        &[],
+    )
+    .expect("character")
+    .max_weight as i64;
+    (weight, limit)
+}
+
+#[test]
+fn weight_and_clock_come_from_inventory_items_and_class() {
+    use eostudio_core::gui::GuiValue;
+    let Some((mut h, _temp, _hooks)) = open_project("gui-try-weight", 1280, 900) else {
+        return;
+    };
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let (weight, limit) = expected_weight_and_limit(&project);
+    let doc = open_try_it(&mut h, "panel-inventory");
+    {
+        let run = &try_it_doc(&h, &doc).state.run;
+        assert_eq!(
+            run.value("status.weight").and_then(GuiValue::as_number),
+            Some(weight),
+            "status weight sums the inventory items"
+        );
+        assert_eq!(
+            run.value("status.max_weight").and_then(GuiValue::as_number),
+            Some(limit),
+            "max weight comes from the class"
+        );
+        assert_ne!(weight, 37, "the test project weight is not the sample 37");
+    }
+    // The 0.3.x clock widget and item status line show the same real weight.
+    let temp = TempDir::new("gui-try-clock");
+    let project_dir = temp.path.join("project");
+    if !import_0329_project(&project_dir) {
+        return;
+    }
+    let Some((mut h, _temp, _hooks)) =
+        open_project_dir("gui-try-clock-open", &project_dir, 1280, 900)
+    else {
+        return;
+    };
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let (weight, limit) = expected_weight_and_limit(&project);
+    let doc = open_try_it(&mut h, "panel-inventory");
+    assert_eq!(
+        try_it_doc(&h, &doc)
+            .state
+            .run
+            .value("main.clock_text")
+            .and_then(GuiValue::as_text),
+        Some(format!("{weight} / {limit} w").as_str()),
+        "the clock widget shows the real weight and limit"
+    );
+    hover_client(&mut h, &doc, 102 + 12 + 13, 330 + 9 + 13);
+    let status = try_it_doc(&h, &doc)
+        .state
+        .run
+        .status_message()
+        .expect("inventory hover status")
+        .clone();
+    let carried = format!("{weight} / {limit} carried.");
+    assert!(
+        status.text.contains(&carried) || status.full.contains(&carried),
+        "the status line uses the real weight and limit: {status:?}"
+    );
+}
+
 #[test]
 fn scroll_drag_window_type_filter_and_restart() {
     let Some((mut h, _temp, _hooks)) = open_project("gui-try-input", 1280, 900) else {
