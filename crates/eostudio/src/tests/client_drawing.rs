@@ -3089,6 +3089,99 @@ fn assert_panel_controls_do_not_overlap(
 }
 
 #[test]
+fn r7_drag3_point3_left_column_fits_without_horizontal_bar_and_fixed_export() {
+    for (width, height, size) in [(1024, 768, "1024"), (1920, 1080, "1920")] {
+        let Some((mut h, _temp, _hooks, _project)) =
+            open_review_project(&format!("r7-drag3-point3-{size}"), width, height)
+        else {
+            eprintln!("skipping r7_drag3_point3: test data is missing");
+            return;
+        };
+        let doc = DocKey::ClientDrawing;
+        h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        let _ = h.render();
+        let _ = h.render();
+        let pages = h
+            .app()
+            .documents
+            .iter()
+            .find(|d| d.key == doc)
+            .and_then(|d| d.client_drawing.as_ref())
+            .unwrap()
+            .pages;
+        let pages_rect = h.widget_rect(pages).expect("pages");
+        let mut export_y = None;
+        for tab in 0..3 {
+            h.send(Msg::ClientDrawing(ClientDrawingMsg::Tab {
+                doc: doc.clone(),
+                tab,
+            }));
+            let _ = h.render();
+            let _ = h.render();
+            let (list, scroll, export) = {
+                let drawing = h
+                    .app()
+                    .documents
+                    .iter()
+                    .find(|d| d.key == doc)
+                    .and_then(|d| d.client_drawing.as_ref())
+                    .unwrap();
+                (
+                    drawing.lists[tab],
+                    drawing.panel_scrolls[tab],
+                    drawing.export_buttons[tab],
+                )
+            };
+            let list_rect = h.widget_rect(list).expect("list visible");
+            let scroll_rect = h.widget_rect(scroll).expect("numbers scroll visible");
+            let export_rect = h.widget_rect(export).expect("export visible");
+            assert!(
+                export_rect.x >= pages_rect.x && export_rect.right() <= pages_rect.right() + 2,
+                "{size} tab {tab}: export stays in the left column: {export_rect:?} / {pages_rect:?}"
+            );
+            assert!(
+                export_rect.width <= 220,
+                "{size} tab {tab}: export is a compact button: {export_rect:?}"
+            );
+            if let Some(y) = export_y {
+                assert_eq!(
+                    export_rect.y, y,
+                    "{size}: Export Client Drawing sits at the same place on all three pages"
+                );
+            } else {
+                export_y = Some(export_rect.y);
+            }
+            assert!(
+                export_rect.y >= list_rect.bottom() - 1,
+                "{size} tab {tab}: export below the list: {export_rect:?} list {list_rect:?}"
+            );
+            assert!(
+                export_rect.y >= scroll_rect.bottom() - 1,
+                "{size} tab {tab}: export below the numbers: {export_rect:?} numbers {scroll_rect:?}"
+            );
+            assert!(
+                (export_rect.y - scroll_rect.bottom()).abs() <= 12,
+                "{size} tab {tab}: free height goes to the numbers above the export row: numbers {scroll_rect:?} export {export_rect:?}"
+            );
+            let bars = h.ui()[scroll].scroll_bars();
+            assert!(
+                !bars.1,
+                "{size} tab {tab}: the numbers have no horizontal scroll bar: {bars:?}, scroll {scroll_rect:?}"
+            );
+            if tab == 0 {
+                assert!(
+                    list_rect.height <= 8 * 13 + 6,
+                    "{size}: the eight pose rows fill the list without spare height: {list_rect:?}"
+                );
+                assert!(
+                    scroll_rect.height >= 240,
+                    "{size}: the numbers take the free height: {scroll_rect:?}"
+                );
+            }
+        }
+    }
+}
+#[test]
 fn r7_drag3_point2_reset_all_has_its_own_row_without_overlaps_everywhere() {
     for (width, height, size) in [(1024, 768, "1024"), (1920, 1080, "1920")] {
         let Some((mut h, _temp, _hooks, project)) =

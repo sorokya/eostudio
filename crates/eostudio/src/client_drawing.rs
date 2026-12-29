@@ -1763,12 +1763,7 @@ pub fn build_document(
             position_pose_label = Some(pose_label);
             position_pose_combo = Some(pose_combo);
         }
-        let panel_scroll = ui.add(
-            sheet,
-            ScrollBox::new()
-                .fill_viewport(true)
-                .bounds(4, 250, 310, 240),
-        );
+        let panel_scroll = ui.add(sheet, ScrollBox::new().bounds(4, 250, 310, 240));
         let panel = build_document_panel(ui, panel_scroll, doc_key, max_rows[tab]);
         lists_vec.push(list);
         panels_vec.push(panel);
@@ -1875,22 +1870,14 @@ pub fn layout_document(ui: &mut Ui<Msg>, doc: &mut ClientDrawingDoc, width: i32,
     let side_x = left_w + 8;
     let side_w = (width - left_w - 12).max(120);
     ui[doc.side].set_bounds(side_x, 4, side_w, pane_h);
-    let list_heights = [150, 230, 105];
-    let mut export_y = 0;
+    let sheet_h = (pane_h - 24).max(120);
+    let export_y = (sheet_h - 8 - 23).max(0);
+    let list_heights = [108, 230, 70];
     for tab in 0..3 {
         ui[doc.lists[tab]].set_bounds(8, 8, content_w, list_heights[tab]);
-        let ey = 8 + list_heights[tab] + 4;
-        ui[doc.export_buttons[tab]].set_bounds(8, ey, content_w.min(190), 23);
-        if tab == 0 {
-            export_y = ey;
-        }
+        ui[doc.export_buttons[tab]].set_bounds(8, export_y, content_w.min(190), 23);
     }
-    let position_pose_y = 8 + list_heights[1] + 4 + 27;
-    if let (Some(label), Some(combo)) = (doc.position_pose_label, doc.position_pose_combo) {
-        ui[label].set_bounds(8, position_pose_y + 3, 60, 14);
-        ui[combo].set_bounds(72, position_pose_y, 150, 21);
-    }
-    let choices_y = export_y + 27;
+    let choices_y = 8 + list_heights[0] + 8;
     if let (Some(label), Some(combo)) = (doc.pose_side_label, doc.pose_side_combo) {
         ui[label].set_bounds(8, choices_y + 3, 60, 14);
         ui[combo].set_bounds(72, choices_y, 120, 21);
@@ -1899,16 +1886,21 @@ pub fn layout_document(ui: &mut Ui<Msg>, doc: &mut ClientDrawingDoc, width: i32,
         ui[label].set_bounds(8, choices_y + 29, 60, 14);
         ui[combo].set_bounds(72, choices_y + 26, 120, 21);
     }
-    let sheet_h = (pane_h - 24).max(120);
+    let position_pose_y = 8 + list_heights[1] + 8;
+    if let (Some(label), Some(combo)) = (doc.position_pose_label, doc.position_pose_combo) {
+        ui[label].set_bounds(8, position_pose_y + 3, 60, 14);
+        ui[combo].set_bounds(72, position_pose_y, 150, 21);
+    }
+    let numbers_bottom = export_y - 4;
     for tab in 0..3 {
         let panel_y = if tab == 0 {
             choices_y + 52
         } else if tab == 1 {
             position_pose_y + 26
         } else {
-            8 + list_heights[tab] + 4 + 27
+            8 + list_heights[2] + 8
         };
-        let scroll_h = (sheet_h - panel_y - 4).max(80);
+        let scroll_h = (numbers_bottom - panel_y).max(80);
         ui[doc.panel_scrolls[tab]].set_bounds(4, panel_y, left_w - 8, scroll_h);
     }
     let preview_w = (side_w - 16).max(120);
@@ -1982,7 +1974,7 @@ pub fn refresh_document(
             ui[combo].select(Some(selected));
         }
     }
-    let panel_w = (left_w - 34).max(200);
+    let panel_w = (left_w - 42).max(200);
     for tab_index in 0..3 {
         let selected = doc.selected[tab_index].get();
         let has_row = doc
