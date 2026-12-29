@@ -26,6 +26,13 @@ metaphors listed below.
 | `art.rs` -> `drop_arrow` | Drop-button arrow on pickers/ref fields | 12×12 polygon primitive | `Icon::DropArrow` from the shared set |
 | `art.rs` -> `app_icon_*` | Application icon sizes for the caption (16), About (64), OS taskbar (256) and website (32/64) | One 32×32 PNG `assets/eostudio.png` | `assets/eostudio-{16,24,32,48,64,128,256}.png` and `eostudio.ico` (16, 24, 32, 48 and 256), drawn by `tools/app-icon.py` (the brush painting the crescent moon) |
 
+The dedicated application icon is separate from the 16×16 toolbar/menu set below. Its Linux
+desktop files are `assets/eostudio.desktop` (installed to
+`share/applications/eostudio.desktop`) and the PNGs under
+`share/icons/hicolor/<N>x<N>/apps/eostudio.png`; the window sets the app id / WM_CLASS
+`eostudio` to match them (see `docs/release.md` for the Wayland icon note and copying them
+to `~/.local/share`).
+
 ## 1. Toolbar and menus
 
 | Icon | Usage | Before | After |

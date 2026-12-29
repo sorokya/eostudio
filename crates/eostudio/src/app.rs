@@ -795,6 +795,10 @@ pub struct App {
 impl Application for App {
     type Message = Msg;
 
+    fn app_id() -> Option<&'static str> {
+        Some("eostudio")
+    }
+
     fn init(ui: &mut Ui<Msg>) -> Self {
         ui.set_font(
             Font::from_bytes(crate::fonts::FALLBACK)

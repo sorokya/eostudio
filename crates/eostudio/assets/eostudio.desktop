@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=EO Studio
+Comment=Source-controlled data studio for Endless Online
+Exec=eostudio
+Icon=eostudio
+Terminal=false
+Categories=Development;Game;
+StartupNotify=true
+StartupWMClass=eostudio

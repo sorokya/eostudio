@@ -329,6 +329,9 @@ fn archive_host(
         fs::copy(&source, folder_dir.join(file))
             .with_context(|| format!("cannot copy {}", source.display()))?;
     }
+    if !archive_target.contains("windows") {
+        copy_linux_desktop(root, &folder_dir)?;
+    }
     if archive_target.contains("windows") {
         let archive = dist_dir.join(format!("eostudio-{VERSION}-{archive_target}.zip"));
         write_zip(&archive, &folder, &folder_dir)?;
@@ -354,6 +357,31 @@ fn archive_host(
         println!("wrote {}", archive.display());
     }
     fs::remove_dir_all(&stage).ok();
+    Ok(())
+}
+
+/// The PNG sizes installed under `share/icons/hicolor/<N>x<N>/apps/eostudio.png`.
+const LINUX_ICON_SIZES: [u32; 7] = [16, 24, 32, 48, 64, 128, 256];
+
+/// Copies the Linux desktop entry and hicolor icon theme files into a staged package.
+fn copy_linux_desktop(root: &Path, folder_dir: &Path) -> Result<()> {
+    let assets = root.join("crates/eostudio/assets");
+    let applications = folder_dir.join("share/applications");
+    fs::create_dir_all(&applications)
+        .with_context(|| format!("cannot create {}", applications.display()))?;
+    let desktop = assets.join("eostudio.desktop");
+    fs::copy(&desktop, applications.join("eostudio.desktop"))
+        .with_context(|| format!("cannot copy {}", desktop.display()))?;
+    for size in LINUX_ICON_SIZES {
+        let name = format!("eostudio-{size}.png");
+        let source = assets.join(&name);
+        let dir = folder_dir
+            .join("share/icons/hicolor")
+            .join(format!("{size}x{size}/apps"));
+        fs::create_dir_all(&dir).with_context(|| format!("cannot create {}", dir.display()))?;
+        fs::copy(&source, dir.join("eostudio.png"))
+            .with_context(|| format!("cannot copy {}", source.display()))?;
+    }
     Ok(())
 }
 
@@ -614,6 +642,34 @@ mod tests {
         assert!(error.to_string().contains("no fixtures"), "{error}");
         let missing = temp.join("missing");
         assert!(verify_fixtures(Some(missing.to_string_lossy().into_owned())).is_err());
+        let _ = fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn linux_package_staging_copies_the_desktop_entry_and_hicolor_icons() {
+        let temp = env::temp_dir().join(format!(
+            "eostudio-xtask-dist-{}-{}",
+            process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |duration| duration.as_nanos())
+        ));
+        let root = workspace_root();
+        copy_linux_desktop(&root, &temp).expect("stage Linux desktop files");
+        let desktop =
+            fs::read_to_string(temp.join("share/applications/eostudio.desktop")).expect("desktop");
+        assert!(desktop.contains("Exec=eostudio"), "{desktop}");
+        assert!(desktop.contains("Icon=eostudio"), "{desktop}");
+        assert!(desktop.contains("StartupWMClass=eostudio"), "{desktop}");
+        for size in LINUX_ICON_SIZES {
+            let copied = fs::read(temp.join(format!(
+                "share/icons/hicolor/{size}x{size}/apps/eostudio.png"
+            )))
+            .expect("copied hicolor icon");
+            let source = fs::read(root.join(format!("crates/eostudio/assets/eostudio-{size}.png")))
+                .expect("source icon");
+            assert_eq!(copied, source, "{size}x{size} icon is copied unchanged");
+        }
         let _ = fs::remove_dir_all(&temp);
     }
 }

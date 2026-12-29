@@ -44,13 +44,39 @@ cargo xtask dist
 This builds the release binaries and writes them to `target/dist/`:
 
 - Linux (host triple, for example `eostudio-0.1.0-x86_64-unknown-linux-gnu.tar.gz`):
-  `eostudio`, `eostudio-cli`, `LICENSE` and `README.md` under one
-  `eostudio-<version>-<target>/` directory.
+  `eostudio`, `eostudio-cli`, `LICENSE`, `README.md`, `share/applications/eostudio.desktop`
+  and `share/icons/hicolor/<N>x<N>/apps/eostudio.png` for N = 16, 24, 32, 48, 64, 128
+  and 256, under one `eostudio-<version>-<target>/` directory.
 - Windows (`eostudio-0.1.0-x86_64-pc-windows-gnu.zip`) is built too when the
   `x86_64-pc-windows-gnu` rustup target and the mingw-w64 linker
   (`x86_64-w64-mingw32-gcc`, or `CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER`)
   are installed. Otherwise `dist` prints a skip message and does not install
   toolchains.
+
+### Linux desktop entry and icons
+
+The Linux archive carries the desktop integration files; it never installs them by itself.
+From the extracted `eostudio-<version>-<target>/` folder, copy them into `~/.local/share`:
+
+```sh
+mkdir -p ~/.local/share/applications ~/.local/share/icons
+cp share/applications/eostudio.desktop ~/.local/share/applications/
+cp -r share/icons/hicolor ~/.local/share/icons/
+```
+
+The desktop entry runs `eostudio` (so the binary must be on `PATH`), names `Icon=eostudio`
+and sets `StartupWMClass=eostudio`, matching the `eostudio` application id the window sets
+itself. On Wayland that id is the `xdg_toplevel` app id; on X11 it is `WM_CLASS`.
+
+Wayland window icons: winit 0.31.0-beta.5 (the pinned version) implements the window icon
+on Wayland through the `xdg_toplevel_icon_manager_v1` protocol
+(`xdg_toplevel_icon`). bevel sets the 256×256 picture with `Window::set_window_icon`; winit
+adds it as one ARGB8888 buffer at scale 1 when the compositor advertises the protocol. If
+the compositor does not offer it, winit logs a warning and no protocol icon is set, so the
+desktop falls back to the `eostudio` app id, the desktop entry above and the installed
+hicolor icons. On X11 the same 256×256 picture goes into `_NET_WM_ICON`, and on Windows it
+becomes the large `ICON_BIG` taskbar/Alt+Tab icon while the executable carries
+`eostudio.ico` as its resource.
 
 The schema presets are compiled into the binaries with `include_str!` in
 `eostudio-core/src/schema/presets.rs`, so no preset/schema files are needed at

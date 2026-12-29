@@ -39,6 +39,24 @@ fn apply_theme(h: &mut Harness<App>, theme: &str, scheme: &str) {
     settle(h);
 }
 
+#[test]
+fn app_id_matches_desktop_entry_and_icon() {
+    assert_eq!(
+        <App as bevel::Application>::app_id(),
+        Some("eostudio"),
+        "the window's desktop id stays eostudio"
+    );
+    let desktop =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/eostudio.desktop"))
+            .expect("the packaged desktop entry is readable");
+    for line in ["Exec=eostudio", "Icon=eostudio", "StartupWMClass=eostudio"] {
+        assert!(
+            desktop.lines().any(|candidate| candidate.trim() == line),
+            "assets/eostudio.desktop has {line}: {desktop}"
+        );
+    }
+}
+
 /// About shows the 64 px picture and keeps every child inside the client area, without
 /// overlaps, in every built-in theme and color scheme.
 #[test]
