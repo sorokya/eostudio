@@ -275,6 +275,152 @@ fn screen_editor_try_it_button_and_tools_menu() {
 }
 
 #[test]
+fn pictures_follow_the_core_graphic_source_for_every_screen() {
+    use eostudio_core::gui::{DrawKind, GraphicSource, GuiValue};
+    let temp = TempDir::new("gui-try-pictures");
+    let project_dir = temp.path.join("project");
+    if !import_0329_project(&project_dir) {
+        eprintln!("skipping pictures_follow_the_core_graphic_source: 0.3.29K test data missing");
+        return;
+    }
+    let Some((mut h, _temp, _hooks)) =
+        open_project_dir("gui-try-pictures-open", &project_dir, 1280, 900)
+    else {
+        return;
+    };
+    let map = |fields: &[(&str, GuiValue)]| {
+        let mut out = BTreeMap::new();
+        for (key, value) in fields {
+            out.insert((*key).to_owned(), value.clone());
+        }
+        GuiValue::Map(out)
+    };
+    enum Expected {
+        All(GraphicSource),
+        PerElement(&'static [(&'static str, GraphicSource)]),
+        None,
+    }
+    for (screen, expected) in [
+        ("shop", Expected::All(GraphicSource::ItemGround)),
+        ("chest", Expected::All(GraphicSource::ItemGround)),
+        ("trade", Expected::All(GraphicSource::ItemGround)),
+        ("locker", Expected::All(GraphicSource::ItemGround)),
+        ("crafter", Expected::All(GraphicSource::ItemGround)),
+        ("paperdoll", Expected::All(GraphicSource::ItemIcon)),
+        ("panel-inventory", Expected::All(GraphicSource::ItemIcon)),
+        ("learn", Expected::All(GraphicSource::SpellIcon)),
+        (
+            "hotkeys",
+            Expected::PerElement(&[
+                ("left-item-picture", GraphicSource::ItemGround),
+                ("left-sub-item", GraphicSource::ItemIcon),
+                ("left-spell-picture", GraphicSource::SpellIcon),
+            ]),
+        ),
+        ("bank", Expected::None),
+        ("quest", Expected::None),
+    ] {
+        let project = h.app().open.as_ref().expect("open").project.clone();
+        let source = h.app().bitmaps.clone().expect("bitmaps");
+        let form = h.app().form;
+        let root = h.ui().add(form, bevel::Panel::new());
+        let key = DocKey::GuiTryIt(screen.to_owned());
+        let mut doc = crate::gui_doc::try_it::build_document(h.ui(), root, &key, screen, &project);
+        match screen {
+            "shop" => doc
+                .state
+                .run
+                .set_value("shop.page", GuiValue::Text("buy".to_owned())),
+            "paperdoll" => {
+                doc.state
+                    .run
+                    .set_value("paperdoll.weapon_graphic", GuiValue::Number(50));
+                doc.state
+                    .run
+                    .set_value("paperdoll.armor_graphic", GuiValue::Number(30));
+            }
+            "learn" => {
+                doc.state
+                    .run
+                    .set_value("learn.page", GuiValue::Text("list".to_owned()));
+                doc.state.run.set_value(
+                    "learn.skill_list",
+                    GuiValue::List(vec![map(&[
+                        ("item.name", GuiValue::Text("Heal".to_owned())),
+                        ("item.icon", GuiValue::Number(1)),
+                        ("item.hovered", GuiValue::Flag(false)),
+                    ])]),
+                );
+            }
+            "hotkeys" => {
+                doc.state.run.set_value(
+                    "hotkeys.left_slots",
+                    GuiValue::List(vec![
+                        map(&[
+                            ("item.kind", GuiValue::Number(1)),
+                            ("item.slot_frame", GuiValue::Flag(true)),
+                            ("item.graphic", GuiValue::Number(50)),
+                            ("item.icon", GuiValue::Number(0)),
+                            ("item.type", GuiValue::Number(2)),
+                            ("item.hovered", GuiValue::Flag(false)),
+                        ]),
+                        map(&[
+                            ("item.kind", GuiValue::Number(1)),
+                            ("item.slot_frame", GuiValue::Flag(false)),
+                            ("item.sub_graphic", GuiValue::Number(35)),
+                            ("item.icon", GuiValue::Number(0)),
+                            ("item.type", GuiValue::Number(4)),
+                            ("item.hovered", GuiValue::Flag(false)),
+                        ]),
+                        map(&[
+                            ("item.kind", GuiValue::Number(2)),
+                            ("item.icon", GuiValue::Number(1)),
+                            ("item.hovered", GuiValue::Flag(false)),
+                        ]),
+                    ]),
+                );
+            }
+            _ => {}
+        }
+        let items = crate::gui_doc::try_it::items_for_test(&mut doc, &project, &source);
+        let graphics: Vec<(String, GraphicSource, i64)> = items
+            .iter()
+            .filter_map(|item| match &item.kind {
+                DrawKind::Graphic(graphic) => Some((
+                    item.element.clone(),
+                    graphic.source,
+                    graphic.value.as_number().unwrap_or(0),
+                )),
+                _ => None,
+            })
+            .collect();
+        match expected {
+            Expected::All(source) => {
+                assert!(!graphics.is_empty(), "{screen} draws its pictures");
+                assert!(
+                    graphics.iter().all(|(_, actual, _)| *actual == source),
+                    "{screen} uses {source:?}: {graphics:?}"
+                );
+            }
+            Expected::PerElement(rows) => {
+                for (element, source) in rows {
+                    let found = graphics
+                        .iter()
+                        .find(|(name, _, _)| name == element)
+                        .unwrap_or_else(|| panic!("{screen} draws {element}: {graphics:?}"));
+                    assert_eq!(found.1, *source, "{screen} {element}");
+                    assert_ne!(found.2, 0, "{screen} {element} has a picture value");
+                }
+            }
+            Expected::None => assert!(
+                graphics.is_empty(),
+                "{screen} draws no graphic pictures: {graphics:?}"
+            ),
+        }
+    }
+}
+
+#[test]
 fn buy_page_shows_real_shop_items_and_logs_buy() {
     let Some((mut h, _temp, _hooks)) = open_project("gui-try-buy", 1280, 900) else {
         return;
@@ -399,6 +545,518 @@ fn inventory_defaults_to_twelve_real_items_and_hover_shows_name() {
             .any(|line| line.starts_with("Status message:") && line.contains(first.as_str())),
         "log shows the status message: {:?}",
         state.log()
+    );
+}
+
+#[test]
+fn inventory_tooltip_and_drag_pictures_stay_above_items() {
+    use eostudio_core::gui::GuiValue;
+    let temp = TempDir::new("gui-try-layers");
+    let project_dir = temp.path.join("project");
+    if !import_0329_project(&project_dir) {
+        eprintln!(
+            "skipping inventory_tooltip_and_drag_pictures_stay_above_items: test data missing"
+        );
+        return;
+    }
+    let Some((mut h, _temp, _hooks)) =
+        open_project_dir("gui-try-layers-open", &project_dir, 1280, 900)
+    else {
+        return;
+    };
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let source = h.app().bitmaps.clone().expect("bitmaps");
+    let form = h.app().form;
+    let root = h.ui().add(form, bevel::Panel::new());
+    let key = DocKey::GuiTryIt("panel-inventory".to_owned());
+    let mut doc =
+        crate::gui_doc::try_it::build_document(h.ui(), root, &key, "panel-inventory", &project);
+    // Hover the first inventory cell: the grid opens the item tooltip.
+    let (grid_x, grid_y) = {
+        let screen = doc
+            .state
+            .run
+            .data()
+            .screens
+            .get("panel-inventory")
+            .expect("screen");
+        let grid = screen
+            .elements
+            .iter()
+            .find(|element| element.id == "grid")
+            .expect("grid");
+        (
+            screen.rect[0] + grid.rect[0] + 13,
+            screen.rect[1] + grid.rect[1] + 13,
+        )
+    };
+    doc.state.run.pointer_move(grid_x, grid_y);
+    assert_eq!(doc.state.run.active_tooltip(), Some("inventory-tooltip"));
+    doc.state
+        .run
+        .set_value("inventory.tooltip_visible", GuiValue::Flag(true));
+    let items = crate::gui_doc::try_it::items_for_test(&mut doc, &project, &source);
+    let last_item_picture = items
+        .iter()
+        .rposition(|item| item.element == "item-picture")
+        .expect("inventory item pictures");
+    let first_tooltip = items
+        .iter()
+        .position(|item| item.element == "frame")
+        .expect("tooltip frame");
+    let tooltip_lines = items
+        .iter()
+        .position(|item| item.element == "line-text")
+        .expect("tooltip lines");
+    assert!(
+        first_tooltip > last_item_picture && tooltip_lines > last_item_picture,
+        "the item tooltip is drawn above every item picture: items={last_item_picture}, frame={first_tooltip}, lines={tooltip_lines}"
+    );
+
+    // A dragged item uses the drag overlay above the panel and tooltip.
+    doc.state
+        .run
+        .set_value("inventory.tooltip_visible", GuiValue::Flag(false));
+    doc.state
+        .run
+        .set_value("inventory.dragging", GuiValue::Flag(true));
+    doc.state
+        .run
+        .set_value("inventory.drag_icon", GuiValue::Number(35));
+    doc.state.run.pointer_move(200, 200);
+    assert!(
+        doc.state.run.is_open("drag"),
+        "the drag overlay screen is open behind the inventory"
+    );
+    let items = crate::gui_doc::try_it::items_for_test(&mut doc, &project, &source);
+    let last_item_picture = items
+        .iter()
+        .rposition(|item| item.element == "item-picture")
+        .expect("inventory item pictures");
+    let drag = items
+        .iter()
+        .position(|item| item.element == "drag-item")
+        .expect("dragged item picture");
+    assert!(
+        drag > last_item_picture,
+        "the dragged item picture is above the inventory items: items={last_item_picture}, drag={drag}"
+    );
+}
+
+#[test]
+fn character_look_drives_characters_map_and_paperdoll() {
+    use eostudio_core::gui::GuiValue;
+    let Some((mut h, _temp, _hooks)) = open_project("gui-try-look", 1280, 900) else {
+        return;
+    };
+    let characters = open_try_it(&mut h, "character-select");
+    let character_maps = |h: &Harness<App>| -> Vec<BTreeMap<String, GuiValue>> {
+        let run = &try_it_doc(h, &characters).state.run;
+        (1..=3)
+            .map(|slot| match run.value(&format!("menu.character_{slot}")) {
+                Some(GuiValue::Map(map)) => map.clone(),
+                other => panic!("character {slot} map: {other:?}"),
+            })
+            .collect()
+    };
+    let maps = character_maps(&h);
+    for field in ["gender", "hair_style", "hair_color", "skin"] {
+        let values: Vec<_> = maps
+            .iter()
+            .map(|map| {
+                map.get(&format!("menu.character_{}.{field}", 1))
+                    .or_else(|| map.iter().find(|(k, _)| k.ends_with(field)).map(|(_, v)| v))
+                    .cloned()
+            })
+            .collect();
+        assert!(
+            values.iter().any(|v| v != &values[0]),
+            "characters differ in {field}: {values:?}"
+        );
+    }
+    for (index, map) in maps.iter().enumerate() {
+        for suffix in ["armor_doll", "boots_doll"] {
+            assert!(
+                map.iter().any(|(key, value)| key.ends_with(suffix)
+                    && matches!(value, GuiValue::Number(number) if *number > 0)),
+                "character {} wears {suffix}: {map:?}",
+                index + 1
+            );
+        }
+    }
+    // The Contents panel lists the Character Look fields.
+    let labels: Vec<String> = {
+        let props = try_it_doc(&h, &characters).props;
+        h.ui()[props]
+            .rows()
+            .iter()
+            .flat_map(|row| {
+                row.children_rows()
+                    .iter()
+                    .map(|child| child.name().to_owned())
+            })
+            .collect()
+    };
+    for label in [
+        "Gender",
+        "Hair Style",
+        "Hair Color",
+        "Skin",
+        "Armor",
+        "Boots",
+        "Hat",
+        "Weapon",
+        "Shield",
+    ] {
+        assert!(
+            labels.iter().any(|name| name == label),
+            "Contents has {label}: {labels:?}"
+        );
+    }
+
+    // Changing the look updates the first character only.
+    h.send(Msg::Gui(GuiMsg::TryIt(TryItMsg::ContentsChange {
+        doc: characters.clone(),
+        id: bevel::PropertyId::new(10),
+        value: PropValue::Integer(7),
+    })));
+    settle(&mut h);
+    let maps = character_maps(&h);
+    assert_eq!(
+        maps[0]
+            .get("menu.character_1.hair_style")
+            .and_then(GuiValue::as_number),
+        Some(7),
+        "first character takes the chosen hair style"
+    );
+    assert_ne!(
+        maps[1]
+            .get("menu.character_2.hair_style")
+            .and_then(GuiValue::as_number),
+        Some(7),
+        "the other characters keep their own sample hair"
+    );
+
+    // The map uses the look too: changing it rebuilds the map scene.
+    let shop = open_try_it(&mut h, "shop");
+    let before = try_it_doc(&h, &shop).state.map_builds;
+    h.send(Msg::Gui(GuiMsg::TryIt(TryItMsg::ContentsChange {
+        doc: shop.clone(),
+        id: bevel::PropertyId::new(10),
+        value: PropValue::Integer(5),
+    })));
+    settle(&mut h);
+    assert!(
+        try_it_doc(&h, &shop).state.map_builds > before,
+        "the map figure rebuilds with the new hair style"
+    );
+
+    // Paperdoll pictures come from the chosen look, and the picker has "(none)".
+    let paperdoll = open_try_it(&mut h, "paperdoll");
+    assert!(
+        try_it_doc(&h, &paperdoll)
+            .state
+            .run
+            .value("paperdoll.armor_graphic")
+            .and_then(GuiValue::as_number)
+            .is_some_and(|graphic| graphic > 0),
+        "paperdoll starts with the project armor"
+    );
+    h.send(Msg::Gui(GuiMsg::TryIt(TryItMsg::ContentsActivate {
+        doc: paperdoll.clone(),
+        id: bevel::PropertyId::new(13),
+    })));
+    settle(&mut h);
+    let picker = try_it_doc(&h, &paperdoll).picker;
+    assert!(h.ui()[picker].len() > 1, "armor picker lists project armor");
+    h.send(Msg::Gui(GuiMsg::TryIt(TryItMsg::Picked {
+        doc: paperdoll.clone(),
+        row: 0,
+    })));
+    settle(&mut h);
+    assert_eq!(
+        try_it_doc(&h, &paperdoll)
+            .state
+            .run
+            .value("paperdoll.armor_graphic")
+            .and_then(GuiValue::as_number),
+        Some(0),
+        "picking (none) clears the paperdoll armor"
+    );
+}
+
+#[test]
+fn contents_groups_item_names_help_collapse_and_splitter() {
+    let Some((mut h, _temp, _hooks)) = open_project("gui-try-contents", 1024, 768) else {
+        return;
+    };
+    let doc = open_try_it(&mut h, "panel-inventory");
+    let props = try_it_doc(&h, &doc).props;
+    let groups: Vec<(String, Vec<String>)> = h.ui()[props]
+        .rows()
+        .iter()
+        .map(|row| {
+            (
+                row.name().to_owned(),
+                row.children_rows()
+                    .iter()
+                    .map(|child| child.name().to_owned())
+                    .collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        groups
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>(),
+        ["Records", "Character", "Inventory", "World"],
+        "Contents groups: {groups:?}"
+    );
+    let inventory = &groups[2].1;
+    assert_eq!(
+        inventory,
+        &(1..=12)
+            .map(|index| format!("Item {index}"))
+            .collect::<Vec<_>>(),
+        "inventory rows use short item names"
+    );
+    assert!(
+        h.ui()[props]
+            .selected_description()
+            .is_some_and(|text| !text.is_empty()),
+        "the selected row shows its help line"
+    );
+    h.ui()[props].select(bevel::PropertyId::new(13));
+    assert!(
+        h.ui()[props]
+            .selected_description()
+            .is_some_and(|text| text.contains("armor")),
+        "selecting a row shows that row's help"
+    );
+    h.ui()[props].select(bevel::PropertyId::new(5));
+    assert!(
+        h.ui()[props]
+            .selected_description()
+            .is_some_and(|text| text.contains("server")),
+        "the message board help says posts live on the server"
+    );
+    // Item rows use the item's own 16x16 picture, not the table's pencil icon.
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let source = h.app().bitmaps.clone().expect("bitmaps");
+    let first_item = project
+        .tables
+        .get("items")
+        .and_then(|items| items.keys().min_by(|a, b| a.as_str().cmp(b.as_str())))
+        .expect("first item");
+    let picture = crate::gui_doc::try_it::record_picture_image(
+        &project,
+        "items",
+        Some(first_item),
+        Some(&source),
+    );
+    assert_ne!(
+        picture.rgba(),
+        eostudio::table_icons::table_icon("items").rgba(),
+        "the item row shows the item's own picture"
+    );
+    assert_eq!((picture.width(), picture.height()), (16, 16));
+
+    // The Contents panel collapses and the choice is remembered.
+    let side = try_it_doc(&h, &doc).side;
+    assert!(h.ui()[side].is_visible());
+    h.send(Msg::Gui(GuiMsg::TryIt(TryItMsg::Action {
+        doc: doc.clone(),
+        action: TryItAction::ToggleSide,
+    })));
+    settle(&mut h);
+    assert!(!h.ui()[side].is_visible(), "the Contents panel collapses");
+
+    // What Happened has a splitter and the height is remembered.
+    let splitter = try_it_doc(&h, &doc).log_splitter;
+    let events = try_it_doc(&h, &doc).events;
+    let bottom_before = h.widget_rect(events).expect("events list").height;
+    let split_rect = h.widget_rect(splitter).expect("splitter shown");
+    h.drag(
+        Point::new(split_rect.x + 40, split_rect.y + 2),
+        Point::new(split_rect.x + 40, split_rect.y - 30),
+    );
+    settle(&mut h);
+    let bottom_after = h.widget_rect(events).expect("events list").height;
+    assert!(
+        bottom_after > bottom_before,
+        "dragging the splitter up grows What Happened: {bottom_before} -> {bottom_after}"
+    );
+    let second = open_try_it(&mut h, "shop");
+    let second_events = try_it_doc(&h, &second).events;
+    let second_height = h
+        .widget_rect(second_events)
+        .expect("second events list")
+        .height;
+    assert!(
+        (second_height - bottom_after).abs() <= 2,
+        "the What Happened height is remembered: {bottom_after} vs {second_height}"
+    );
+    let second_side = try_it_doc(&h, &second).side;
+    assert!(
+        !h.ui()[second_side].is_visible(),
+        "the collapsed Contents panel is remembered"
+    );
+}
+
+#[test]
+fn small_window_uses_area_averaging_and_starts_with_contents_collapsed() {
+    // A 2x2 picture downscaled to 1x1 averages all four pixels (area filter).
+    let source = bevel::Image::from_rgba(
+        2,
+        2,
+        vec![
+            255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
+        ],
+    )
+    .expect("2x2 image");
+    let averaged = crate::gui_doc::try_it::fit_game_image(&source, 1, 1).expect("downscaled image");
+    assert_eq!((averaged.width(), averaged.height()), (1, 1));
+    let pixel = &averaged.rgba()[..4];
+    assert!(
+        pixel[..3]
+            .iter()
+            .all(|channel| (126..=128).contains(channel)),
+        "area averaging mixes all four pixels: {pixel:?}"
+    );
+
+    let Some((mut h, _temp, _hooks)) = open_project("gui-try-fit1024", 1024, 1000) else {
+        return;
+    };
+    let doc = open_try_it(&mut h, "shop");
+    let side = try_it_doc(&h, &doc).side;
+    let visible = h.ui()[side].is_visible();
+    assert!(
+        !visible,
+        "Contents starts collapsed when that allows a 1:1 game"
+    );
+    {
+        let state = &try_it_doc(&h, &doc).state;
+        assert_eq!(state.zoom(), 1);
+        assert!(
+            (state.scale() - 1.0).abs() < 0.001,
+            "the game is shown 1:1 at 1024 wide: scale {}",
+            state.scale()
+        );
+    }
+    // Expanding Contents keeps the game fitted with readable area downscaling.
+    h.send(Msg::Gui(GuiMsg::TryIt(TryItMsg::Action {
+        doc: doc.clone(),
+        action: TryItAction::ToggleSide,
+    })));
+    settle(&mut h);
+    assert!(h.ui()[side].is_visible());
+    assert!(
+        try_it_doc(&h, &doc).state.scale() < 1.0,
+        "expanding Contents fits the game below 1:1"
+    );
+}
+
+fn expected_weight_and_limit(project: &eostudio_core::project::Project) -> (i64, i64) {
+    let sorted = |table: &str| {
+        let mut keys: Vec<Key> = project
+            .tables
+            .get(table)
+            .expect("table")
+            .keys()
+            .cloned()
+            .collect();
+        keys.sort_by(|left, right| {
+            let lock = project.lock.table(table);
+            let lid = lock.as_ref().and_then(|lock| lock.id_of(left));
+            let rid = lock.as_ref().and_then(|lock| lock.id_of(right));
+            lid.cmp(&rid)
+                .then_with(|| left.as_str().cmp(right.as_str()))
+        });
+        keys
+    };
+    let weight: i64 = sorted("items")
+        .into_iter()
+        .take(12)
+        .filter_map(|key| {
+            let record = project.tables.get("items")?.get(&key)?;
+            match record.get("weight") {
+                Some(eostudio_core::record::Value::Int(value)) => Some(*value),
+                _ => None,
+            }
+        })
+        .sum();
+    let class = sorted("classes").into_iter().next().expect("class");
+    let limit = eostudio_core::combat::Character::from_project(
+        &project.formulas,
+        project,
+        &class,
+        1,
+        eostudio_core::combat::Stats::default(),
+        &[],
+    )
+    .expect("character")
+    .max_weight as i64;
+    (weight, limit)
+}
+
+#[test]
+fn weight_and_clock_come_from_inventory_items_and_class() {
+    use eostudio_core::gui::GuiValue;
+    let Some((mut h, _temp, _hooks)) = open_project("gui-try-weight", 1280, 900) else {
+        return;
+    };
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let (weight, limit) = expected_weight_and_limit(&project);
+    let doc = open_try_it(&mut h, "panel-inventory");
+    {
+        let run = &try_it_doc(&h, &doc).state.run;
+        assert_eq!(
+            run.value("status.weight").and_then(GuiValue::as_number),
+            Some(weight),
+            "status weight sums the inventory items"
+        );
+        assert_eq!(
+            run.value("status.max_weight").and_then(GuiValue::as_number),
+            Some(limit),
+            "max weight comes from the class"
+        );
+        assert_ne!(weight, 37, "the test project weight is not the sample 37");
+    }
+    // The 0.3.x clock widget and item status line show the same real weight.
+    let temp = TempDir::new("gui-try-clock");
+    let project_dir = temp.path.join("project");
+    if !import_0329_project(&project_dir) {
+        return;
+    }
+    let Some((mut h, _temp, _hooks)) =
+        open_project_dir("gui-try-clock-open", &project_dir, 1280, 900)
+    else {
+        return;
+    };
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let (weight, limit) = expected_weight_and_limit(&project);
+    let doc = open_try_it(&mut h, "panel-inventory");
+    assert_eq!(
+        try_it_doc(&h, &doc)
+            .state
+            .run
+            .value("main.clock_text")
+            .and_then(GuiValue::as_text),
+        Some(format!("{weight} / {limit} w").as_str()),
+        "the clock widget shows the real weight and limit"
+    );
+    hover_client(&mut h, &doc, 102 + 12 + 13, 330 + 9 + 13);
+    let status = try_it_doc(&h, &doc)
+        .state
+        .run
+        .status_message()
+        .expect("inventory hover status")
+        .clone();
+    let carried = format!("{weight} / {limit} carried.");
+    assert!(
+        status.text.contains(&carried) || status.full.contains(&carried),
+        "the status line uses the real weight and limit: {status:?}"
     );
 }
 
@@ -1000,6 +1658,7 @@ fn gui_try_review_screenshots() {
                 scheme.replace(' ', "")
             ));
             fs::create_dir_all(&config).expect("config dir");
+            let hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
             Settings {
                 theme: theme.to_owned(),
                 color_scheme: scheme.to_owned(),
@@ -1008,7 +1667,6 @@ fn gui_try_review_screenshots() {
             }
             .save()
             .expect("save settings");
-            let hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
             let mut h = Harness::<App>::new(width as u32, height as u32).expect("a GPU adapter");
             let deadline = Instant::now() + Duration::from_secs(60);
             while h.app().open.is_none() {

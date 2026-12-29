@@ -179,6 +179,13 @@ pub struct Settings {
     /// Whether the Interface editor collapses its Parts/Properties side pane.
     #[serde(default)]
     pub gui_side_collapsed: bool,
+    /// Remembered Try It Contents panel state (`None` lets it start expanded or
+    /// collapse when that gives a 1:1 game view).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub try_it_side_collapsed: Option<bool>,
+    /// Remembered What Happened strip height in logical pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub try_it_log_height: Option<i32>,
     /// Whether the Interface editor shows windows on the dimmed game screen.
     #[serde(default = "default_true")]
     pub gui_show_game_screen: bool,
@@ -277,6 +284,8 @@ impl Default for Settings {
             paint_client_projects: BTreeMap::new(),
             paint_show_body: true,
             gui_side_collapsed: false,
+            try_it_side_collapsed: None,
+            try_it_log_height: None,
             gui_show_game_screen: true,
             paint_body_strength: default_body_strength(),
             paint_body_skin: 0,

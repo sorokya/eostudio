@@ -16,9 +16,11 @@ use eostudio_core::gui::{self, GuiData, GuiState, GuiValue, ScreenKind};
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
 use eostudio_core::record::{RefValue, Value};
-use eostudio_render::effects::inventory_icon;
+use eostudio_core::schema::Role;
 use eostudio_render::gui::{GuiFonts, paint};
-use eostudio_render::{BitmapRef, BitmapSource, CharacterAction, Direction, IRect, Rgba8};
+use eostudio_render::{
+    Appearance, BitmapRef, BitmapSource, CharacterAction, Direction, Equipment, Gender, Rgba8,
+};
 
 use crate::app::App;
 use crate::bitmap_source::AppBitmapSource;
@@ -26,6 +28,7 @@ use crate::client_view::{ClientPlace, ClientSubject, ClientView};
 use crate::documents::DocKey;
 use crate::gui_doc::render;
 use crate::msg::{GuiMsg, Msg};
+use crate::outfit::{OutfitSettings, OutfitSlot, resolve_item_doll};
 use crate::shell::status;
 use eostudio::table_icons::table_icon;
 
@@ -34,6 +37,9 @@ const MAP_RESOURCE: u32 = 1;
 const LOG_LIMIT: usize = 100;
 const TOOLBAR_HEIGHT: i32 = 30;
 const BOTTOM_HEIGHT: i32 = 104;
+const MIN_LOG_HEIGHT: i32 = 60;
+const LOG_SPLITTER_HEIGHT: i32 = 4;
+const COLLAPSED_SIDE_WIDTH: i32 = 26;
 const SIDE_WIDTH: i32 = 232;
 const SCREEN_WIDTH: i32 = 640;
 const SCREEN_HEIGHT: i32 = 480;
@@ -45,10 +51,29 @@ const ID_INN: PropertyId = PropertyId::new(3);
 const ID_QUEST: PropertyId = PropertyId::new(4);
 const ID_BOARD: PropertyId = PropertyId::new(5);
 const ID_CLASS: PropertyId = PropertyId::new(6);
-const ID_LOOK: PropertyId = PropertyId::new(7);
+const ID_GENDER: PropertyId = PropertyId::new(7);
 const ID_GOLD: PropertyId = PropertyId::new(8);
 const ID_MAP: PropertyId = PropertyId::new(9);
+const ID_HAIR_STYLE: PropertyId = PropertyId::new(10);
+const ID_HAIR_COLOR: PropertyId = PropertyId::new(11);
+const ID_SKIN: PropertyId = PropertyId::new(12);
+const ID_ARMOR: PropertyId = PropertyId::new(13);
+const ID_BOOTS: PropertyId = PropertyId::new(14);
+const ID_HAT: PropertyId = PropertyId::new(15);
+const ID_WEAPON: PropertyId = PropertyId::new(16);
+const ID_SHIELD: PropertyId = PropertyId::new(17);
 const ID_INVENTORY_BASE: u32 = 100;
+
+fn look_slot_for_id(id: PropertyId) -> Option<OutfitSlot> {
+    match id {
+        ID_ARMOR => Some(OutfitSlot::Armor),
+        ID_BOOTS => Some(OutfitSlot::Boots),
+        ID_HAT => Some(OutfitSlot::Hat),
+        ID_WEAPON => Some(OutfitSlot::Weapon),
+        ID_SHIELD => Some(OutfitSlot::Shield),
+        _ => None,
+    }
+}
 
 fn inventory_id(index: usize) -> PropertyId {
     PropertyId::new(ID_INVENTORY_BASE + index as u32)
@@ -73,6 +98,11 @@ pub enum TryItMsg {
     /// Tab/Shift+Tab while the game view has the keyboard focus.
     KeyFocused {
         event: KeyEvent,
+    },
+    /// Dragging the divider above the What Happened strip.
+    LogSplit {
+        doc: DocKey,
+        event: MouseEvent,
     },
     Action {
         doc: DocKey,
@@ -107,6 +137,7 @@ pub enum TryItAction {
     EditScreen,
     ClearLog,
     ShowAreas(bool),
+    ToggleSide,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -117,7 +148,7 @@ struct Selection {
     quest: Option<Key>,
     class: Option<Key>,
     map: Option<Key>,
-    look_male: bool,
+    look: OutfitSettings,
     gold: i64,
     inventory: Vec<Option<Key>>,
 }
@@ -141,11 +172,18 @@ struct MapCache {
     pixels: Arc<Rgba8>,
 }
 
+struct ScaledCanvas {
+    source: Image,
+    scaled: Image,
+    width: i32,
+    height: i32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct MapCacheKey {
     map: Option<Key>,
     revision: u64,
-    look_male: bool,
+    look: OutfitSettings,
 }
 
 #[derive(Debug, Clone)]
@@ -166,8 +204,10 @@ pub struct TryItDoc {
     pub show_areas: Handle<CheckBox<Msg>>,
     pub edit_screen: Handle<Button<Msg>>,
     pub side: Handle<GroupBox>,
+    pub side_toggle: Handle<Button<Msg>>,
     pub props: Handle<PropertyGrid<Msg>>,
     pub canvas: Handle<Canvas<Msg>>,
+    pub log_splitter: Handle<Canvas<Msg>>,
     pub bottom: Handle<Panel>,
     pub clear: Handle<Button<Msg>>,
     pub events: Handle<ListBox<Msg>>,
@@ -185,6 +225,13 @@ pub struct TryItState {
     last_click: Option<LastClick>,
     shop_lists: ShopLists,
     map_cache: Option<MapCache>,
+    scaled_canvas: Option<ScaledCanvas>,
+    side_collapsed: bool,
+    side_pref: Option<bool>,
+    log_height: i32,
+    log_dragging: bool,
+    log_drag_origin_y: i32,
+    log_height_start: i32,
     zoom: i32,
     scale: f64,
     origin: Point,
@@ -219,6 +266,11 @@ impl TryItState {
     #[cfg(test)]
     pub fn zoom(&self) -> i32 {
         self.zoom
+    }
+
+    #[cfg(test)]
+    pub fn scale(&self) -> f64 {
+        self.scale
     }
 
     /// The screen and part under the last click.
@@ -311,6 +363,86 @@ fn sorted_quest_keys(project: &Project) -> Vec<Key> {
     keys
 }
 
+fn default_look(project: &Project) -> OutfitSettings {
+    fn first_for_slot(project: &Project, slot: OutfitSlot) -> Option<Key> {
+        sorted_keys(project, "items").into_iter().find(|key| {
+            crate::outfit::item_matches_slot(project, slot, key)
+                && resolve_item_doll(project, slot, key).is_some()
+        })
+    }
+    OutfitSettings {
+        armor: first_for_slot(project, OutfitSlot::Armor),
+        boots: first_for_slot(project, OutfitSlot::Boots),
+        male: Some(true),
+        skin: 1,
+        hair_style: 2,
+        hair_color: 1,
+        ..OutfitSettings::default()
+    }
+}
+
+fn occupied_characters(values: &BTreeMap<String, GuiValue>) -> usize {
+    values
+        .iter()
+        .filter(|(key, value)| key.ends_with(".occupied") && matches!(value, GuiValue::Flag(true)))
+        .count()
+}
+
+fn write_character_field(
+    values: &mut BTreeMap<String, GuiValue>,
+    slot: usize,
+    field: &str,
+    value: i64,
+) {
+    let name = format!("menu.character_{slot}");
+    if let Some(GuiValue::Map(map)) = values.get_mut(&name) {
+        map.insert(format!("{name}.{field}"), GuiValue::Number(value));
+    }
+}
+
+fn write_character_appearance(
+    values: &mut BTreeMap<String, GuiValue>,
+    slot: usize,
+    appearance: Appearance,
+) {
+    let gender = if appearance.gender == Gender::Male {
+        1
+    } else {
+        0
+    };
+    write_character_field(values, slot, "gender", gender);
+    write_character_field(values, slot, "hair_style", appearance.hair_style);
+    write_character_field(values, slot, "hair_color", appearance.hair_color);
+    write_character_field(values, slot, "skin", appearance.skin);
+}
+
+fn write_character_equipment(
+    values: &mut BTreeMap<String, GuiValue>,
+    slot: usize,
+    equipment: Equipment,
+) {
+    for (field, doll) in [
+        ("armor_doll", equipment.armor),
+        ("boots_doll", equipment.boots),
+        ("hat_doll", equipment.hat),
+        ("weapon_doll", equipment.weapon),
+        ("shield_doll", equipment.shield),
+    ] {
+        let name = format!("menu.character_{slot}");
+        if let Some(GuiValue::Map(map)) = values.get_mut(&name) {
+            let key = format!("{name}.{field}");
+            match doll {
+                Some(doll) => {
+                    map.insert(key, GuiValue::Number(doll.value));
+                }
+                None => {
+                    map.remove(&key);
+                }
+            }
+        }
+    }
+}
+
 fn default_selection(project: &Project) -> Selection {
     let shops = sorted_keys(project, "shops");
     let npcs = sorted_keys(project, "npcs");
@@ -331,7 +463,7 @@ fn default_selection(project: &Project) -> Selection {
         quest: quests.first().cloned(),
         class: classes.first().cloned(),
         map: maps.first().cloned(),
-        look_male: false,
+        look: default_look(project),
         gold: 1234,
         inventory: items
             .into_iter()
@@ -669,21 +801,51 @@ fn set_value(contents: &mut Contents, key: &str, value: GuiValue) {
     contents.set(key, value);
 }
 
+fn inventory_weight(project: &Project, keys: &[Option<Key>]) -> i64 {
+    keys.iter()
+        .flatten()
+        .filter_map(|key| item_info(project, key))
+        .map(|info| info.weight.max(0))
+        .sum()
+}
+
+fn class_max_weight(project: &Project, class_key: Option<&Key>) -> Option<i64> {
+    let key = class_key?;
+    let character = eostudio_core::combat::Character::from_project(
+        &project.formulas,
+        project,
+        key,
+        1,
+        eostudio_core::combat::Stats::default(),
+        &[],
+    )
+    .ok()?;
+    Some(i64::from(character.max_weight))
+}
+
 fn build_contents(
     project: &Project,
     data: &GuiData,
     selection: &Selection,
+    target: &str,
 ) -> (Contents, ShopLists) {
     let mut state = GuiState::new(data);
     let texts = render::gui_texts(project, data);
     render::fill_samples(&mut state, data, project, false, false, &texts);
-    for def in data.values.values() {
-        if let Some(sample) = &def.sample {
-            state.values.insert(def.key.clone(), sample.clone());
+    if target == "character-select"
+        && let Some(preview) = data.screens.get(target).and_then(|screen| {
+            screen
+                .previews
+                .iter()
+                .max_by_key(|preview| occupied_characters(&preview.values))
+        })
+    {
+        for (key, value) in &preview.values {
+            state.values.insert(key.clone(), value.clone());
         }
     }
     let mut contents = Contents::samples(data);
-    contents.values = state.values;
+    contents.values = state.values.clone();
     contents.texts = texts;
 
     // Shop and shop NPC.
@@ -763,6 +925,31 @@ fn build_contents(
         "status.gold",
         GuiValue::Number(selection.gold),
     );
+    let carried_weight = inventory_weight(project, &selection.inventory);
+    let sample_max = data
+        .values
+        .get("status.max_weight")
+        .and_then(|def| def.sample.as_ref())
+        .and_then(GuiValue::as_number)
+        .unwrap_or(100);
+    let max_weight = class_max_weight(project, selection.class.as_ref()).unwrap_or(sample_max);
+    set_value(
+        &mut contents,
+        "status.weight",
+        GuiValue::Number(carried_weight),
+    );
+    set_value(
+        &mut contents,
+        "status.max_weight",
+        GuiValue::Number(max_weight),
+    );
+    if project.manifest.preset.starts_with("0.3") && data.values.contains_key("main.clock_text") {
+        set_value(
+            &mut contents,
+            "main.clock_text",
+            GuiValue::Text(format!("{carried_weight} / {max_weight} w")),
+        );
+    }
     set_value(&mut contents, "bank.gold", GuiValue::Number(selection.gold));
     let gold_name = project
         .tables
@@ -809,22 +996,49 @@ fn build_contents(
         "book.class_name",
         GuiValue::Text(class_name.clone()),
     );
+    let appearance = selection.look.appearance(Gender::Female);
     set_value(
         &mut contents,
         "menu.preview.gender",
-        GuiValue::Number(i64::from(selection.look_male)),
+        GuiValue::Number(i64::from(appearance.gender == Gender::Male)),
     );
     set_value(
         &mut contents,
         "menu.preview.hair_style",
-        GuiValue::Number(1),
+        GuiValue::Number(appearance.hair_style),
     );
     set_value(
         &mut contents,
         "menu.preview.hair_color",
-        GuiValue::Number(0),
+        GuiValue::Number(appearance.hair_color),
     );
-    set_value(&mut contents, "menu.preview.skin", GuiValue::Number(0));
+    set_value(
+        &mut contents,
+        "menu.preview.skin",
+        GuiValue::Number(appearance.skin),
+    );
+    if target == "character-select" {
+        let outfit = selection.look.equipment(project, None);
+        let plain = default_look(project).equipment(project, None);
+        write_character_appearance(&mut contents.values, 1, appearance);
+        write_character_equipment(&mut contents.values, 1, outfit);
+        write_character_equipment(&mut contents.values, 2, plain);
+        write_character_equipment(&mut contents.values, 3, plain);
+    }
+    for (slot, key_name) in [
+        (OutfitSlot::Armor, "paperdoll.armor_graphic"),
+        (OutfitSlot::Boots, "paperdoll.boots_graphic"),
+        (OutfitSlot::Hat, "paperdoll.head_graphic"),
+        (OutfitSlot::Weapon, "paperdoll.weapon_graphic"),
+        (OutfitSlot::Shield, "paperdoll.shield_graphic"),
+    ] {
+        let graphic = selection
+            .look
+            .key(slot)
+            .and_then(|key| item_info(project, key))
+            .map_or(0, |info| info.graphic.max(0));
+        set_value(&mut contents, key_name, GuiValue::Number(graphic));
+    }
 
     // Quest lines.
     let lines = quest_lines(project, selection.quest.as_ref());
@@ -840,7 +1054,7 @@ fn build_contents(
 
 fn screens_behind(data: &GuiData, target: &str) -> Vec<String> {
     let play = || {
-        ["main", "hud", "bottom-hud", "panel-chat"]
+        ["main", "hud", "bottom-hud", "panel-chat", "drag"]
             .into_iter()
             .filter(|key| data.screens.contains_key(*key))
             .map(str::to_owned)
@@ -860,6 +1074,7 @@ fn screens_behind(data: &GuiData, target: &str) -> Vec<String> {
                 "hud".to_owned(),
                 "bottom-hud".to_owned(),
                 "panel-inventory".to_owned(),
+                "drag".to_owned(),
             ]
         }
         _ => {
@@ -939,7 +1154,7 @@ fn make_run(
     target: &str,
     preserve: Option<&Preserve>,
 ) -> (GuiRun, ShopLists) {
-    let (mut contents, lists) = build_contents(project, data, selection);
+    let (mut contents, lists) = build_contents(project, data, selection, target);
     if let Some(preserve) = preserve {
         if !preserve.open.is_empty() {
             contents.open = preserve.open.clone();
@@ -1239,11 +1454,20 @@ pub(crate) fn build_document(
         root,
         GroupBox::new("Contents").bounds(0, 0, SIDE_WIDTH, 300),
     );
+    let side_toggle = ui.add(
+        root,
+        Button::new("<<")
+            .accessible_name("Collapse Contents")
+            .hint("Collapse or expand the Contents panel")
+            .bounds(0, 0, 20, 20)
+            .on_click(action(TryItAction::ToggleSide)),
+    );
     let change_doc = doc_key.clone();
     let activate_doc = doc_key.clone();
     let props = ui.add(
         side,
         PropertyGrid::new()
+            .sort(bevel::PropertySort::None)
             .description(true)
             .accessible_name("Contents")
             .bounds(6, 18, SIDE_WIDTH - 12, 276)
@@ -1308,6 +1532,21 @@ pub(crate) fn build_document(
                 })))
             }),
     );
+    let split_doc = doc_key.clone();
+    let log_splitter = ui.add(
+        root,
+        Canvas::new()
+            .accessible_name("Resize What Happened")
+            .hint("Drag to change the height of the What Happened list")
+            .focusable(true)
+            .bounds(0, 0, 600, LOG_SPLITTER_HEIGHT)
+            .on_mouse(move |event| {
+                Some(Msg::Gui(GuiMsg::TryIt(TryItMsg::LogSplit {
+                    doc: split_doc.clone(),
+                    event,
+                })))
+            }),
+    );
     let bottom = ui.add(
         root,
         Panel::new()
@@ -1316,7 +1555,7 @@ pub(crate) fn build_document(
     );
     ui.add(
         bottom,
-        Label::new("What happened")
+        Label::new("What Happened")
             .show_accel_char(false)
             .bounds(6, 4, 160, 15),
     );
@@ -1324,14 +1563,14 @@ pub(crate) fn build_document(
         bottom,
         Button::new("Clear")
             .accessible_name("Clear")
-            .hint("Clear the What happened list")
+            .hint("Clear the What Happened list")
             .bounds(0, 2, 54, 22)
             .on_click(action(TryItAction::ClearLog)),
     );
     let events = ui.add(
         bottom,
         ListBox::new()
-            .accessible_name("What happened")
+            .accessible_name("What Happened")
             .bounds(6, 24, 560, 74),
     );
     let selection = default_selection(project);
@@ -1346,6 +1585,13 @@ pub(crate) fn build_document(
         last_click: None,
         shop_lists: lists,
         map_cache: None,
+        scaled_canvas: None,
+        side_collapsed: false,
+        side_pref: None,
+        log_height: BOTTOM_HEIGHT,
+        log_dragging: false,
+        log_drag_origin_y: 0,
+        log_height_start: BOTTOM_HEIGHT,
         zoom: 1,
         scale: 1.0,
         origin: Point::new(0, 0),
@@ -1372,8 +1618,10 @@ pub(crate) fn build_document(
         show_areas,
         edit_screen,
         side,
+        side_toggle,
         props,
         canvas,
+        log_splitter,
         bottom,
         clear,
         events,
@@ -1387,10 +1635,26 @@ pub(crate) fn layout(ui: &mut Ui<Msg>, doc: &mut TryItDoc, width: i32, height: i
     let height = height.max(260);
     doc.width = width;
     doc.height = height;
-    let side_w = SIDE_WIDTH.min((width / 3).max(150));
-    let bottom_h = BOTTOM_HEIGHT.min((height / 3).max(72));
+    let max_log_height = (height - TOOLBAR_HEIGHT - 120).max(MIN_LOG_HEIGHT);
+    let bottom_h = doc.state.log_height.clamp(MIN_LOG_HEIGHT, max_log_height);
+    doc.state.log_height = bottom_h;
+    let bottom_y = height - bottom_h;
+    let expanded_side_w = SIDE_WIDTH.min((width / 3).max(150));
+    let canvas_h = (bottom_y - LOG_SPLITTER_HEIGHT - TOOLBAR_HEIGHT).max(1);
+    if doc.state.side_pref.is_none() {
+        let expanded_fits =
+            (width - expanded_side_w - 8) >= SCREEN_WIDTH && canvas_h >= SCREEN_HEIGHT;
+        let collapsed_fits =
+            (width - COLLAPSED_SIDE_WIDTH - 8) >= SCREEN_WIDTH && canvas_h >= SCREEN_HEIGHT;
+        doc.state.side_collapsed = !expanded_fits && collapsed_fits;
+    }
+    let collapsed = doc.state.side_collapsed;
+    let side_w = if collapsed {
+        COLLAPSED_SIDE_WIDTH
+    } else {
+        expanded_side_w
+    };
     let canvas_w = (width - side_w - 8).max(1);
-    let canvas_h = (height - TOOLBAR_HEIGHT - bottom_h - 8).max(1);
     ui[doc.toolbar].set_bounds(0, 0, width, TOOLBAR_HEIGHT);
     // Keep the toolbar buttons together on the left at any width.
     ui[doc.restart].set_bounds(4, 3, 70, 24);
@@ -1398,12 +1662,35 @@ pub(crate) fn layout(ui: &mut Ui<Msg>, doc: &mut TryItDoc, width: i32, height: i
     ui[doc.show_areas].set_bounds(178, 3, 140, 24);
     ui[doc.edit_screen].set_bounds(322, 3, 122, 24);
 
-    ui[doc.side].set_bounds(width - side_w, TOOLBAR_HEIGHT, side_w, canvas_h);
-    ui[doc.props].set_bounds(6, 18, (side_w - 12).max(20), (canvas_h - 24).max(20));
+    ui[doc.side].set_visible(!collapsed);
+    ui[doc.props].set_visible(!collapsed);
+    if collapsed {
+        ui[doc.side_toggle].set_caption(">>");
+        ui[doc.side_toggle].set_bounds(width - 6 - 20, TOOLBAR_HEIGHT + 3, 20, 20);
+    } else {
+        let side_x = width - side_w;
+        ui[doc.side].set_bounds(side_x, TOOLBAR_HEIGHT, side_w, canvas_h);
+        ui[doc.props].set_bounds(6, 18, (side_w - 12).max(20), (canvas_h - 24).max(20));
+        ui[doc.side_toggle].set_caption("<<");
+        ui[doc.side_toggle].set_bounds(side_x + side_w - 24, TOOLBAR_HEIGHT + 3, 20, 18);
+    }
     ui[doc.canvas].set_bounds(0, TOOLBAR_HEIGHT, canvas_w, canvas_h);
-    ui[doc.bottom].set_bounds(0, height - bottom_h, width, bottom_h);
+    ui[doc.log_splitter].set_bounds(
+        0,
+        bottom_y - LOG_SPLITTER_HEIGHT,
+        width,
+        LOG_SPLITTER_HEIGHT,
+    );
+    ui[doc.bottom].set_bounds(0, bottom_y, width, bottom_h);
     ui[doc.clear].set_bounds(width - 60, 2, 54, 22);
     ui[doc.events].set_bounds(6, 24, (width - 12).max(20), (bottom_h - 28).max(20));
+
+    let face = ui.scheme().button_face;
+    let shadow = ui.scheme().button_shadow;
+    ui[doc.log_splitter].draw(move |d: &mut Drawing| {
+        d.fill_rect(BevelRect::new(0, 0, 10000, LOG_SPLITTER_HEIGHT), face);
+        d.line(Point::new(0, 1), Point::new(10000, 1), shadow);
+    });
 
     doc.state.canvas_w = canvas_w;
     doc.state.canvas_h = canvas_h;
@@ -1428,7 +1715,60 @@ pub(crate) fn layout(ui: &mut Ui<Msg>, doc: &mut TryItDoc, width: i32, height: i
     );
 }
 
-fn contents_rows(ui: &mut Ui<Msg>, project: &Project, selection: &Selection) -> Vec<PropertyRow> {
+pub(crate) fn record_picture_image(
+    project: &Project,
+    table: &str,
+    key: Option<&Key>,
+    source: Option<&AppBitmapSource>,
+) -> Image {
+    let Some(key) = key else {
+        return Image::from_rgba(16, 16, vec![0; 16 * 16 * 4]).expect("16x16 RGBA");
+    };
+    let fallback = table_icon(table);
+    let Some(source) = source else {
+        return fallback;
+    };
+    let Some(record) = record(project, table, key) else {
+        return fallback;
+    };
+    let Some(schema) = project.schema(table) else {
+        return fallback;
+    };
+    for field in &schema.fields {
+        let Some(gfx_file) = field.roles.iter().find_map(|role| match role {
+            Role::Graphic(Some(file)) => Some(file.as_str()),
+            _ => None,
+        }) else {
+            continue;
+        };
+        let Some(Value::Int(raw)) = record.get(&field.name) else {
+            continue;
+        };
+        let Some((bitmap, crop)) = eostudio_render::effects::record_icon_bitmap(gfx_file, *raw)
+        else {
+            continue;
+        };
+        let crop = crop.map(|rect| {
+            (
+                rect.x.max(0) as u32,
+                rect.y.max(0) as u32,
+                rect.width.max(0) as u32,
+                rect.height.max(0) as u32,
+            )
+        });
+        if let Some(image) = crate::gfx_preview::bitmap_thumbnail(source, bitmap, crop, Some(16)) {
+            return image;
+        }
+    }
+    fallback
+}
+
+fn contents_rows(
+    ui: &mut Ui<Msg>,
+    project: &Project,
+    selection: &Selection,
+    source: Option<&AppBitmapSource>,
+) -> Vec<PropertyRow> {
     let name = |table: &str, key: Option<&Key>| -> String {
         key.map(|key| crate::display::record_name(project, table, key))
             .unwrap_or_else(|| "(none)".to_owned())
@@ -1439,7 +1779,13 @@ fn contents_rows(ui: &mut Ui<Msg>, project: &Project, selection: &Selection) -> 
             .image(table_icon(table))
             .description(desc)
     };
-    let mut rows = vec![
+    let item_row = |id: PropertyId, label: &str, key: Option<&Key>, desc: &str| {
+        PropertyRow::ellipsis(label, name("items", key))
+            .id(id)
+            .image(record_picture_image(project, "items", key, source))
+            .description(desc)
+    };
+    let records = vec![
         row(
             ID_SHOP,
             "Shop",
@@ -1471,7 +1817,9 @@ fn contents_rows(ui: &mut Ui<Msg>, project: &Project, selection: &Selection) -> 
         PropertyRow::read_only("Message Board", "Sample Posts")
             .id(ID_BOARD)
             .image(table_icon("talk"))
-            .description("Message boards have no project records; sample posts are shown."),
+            .description("Sample posts are shown; message board posts live on the server, not in the project."),
+    ];
+    let character = vec![
         row(
             ID_CLASS,
             "Character Class",
@@ -1480,13 +1828,65 @@ fn contents_rows(ui: &mut Ui<Msg>, project: &Project, selection: &Selection) -> 
             "The character class shown on the paperdoll and in messages.",
         ),
         PropertyRow::choice(
-            "Character Look",
+            "Gender",
             ["Female", "Male"],
-            usize::from(selection.look_male),
+            usize::from(selection.look.male == Some(true)),
         )
-        .id(ID_LOOK)
+        .id(ID_GENDER)
         .image(table_icon("classes"))
-        .description("The character figure's gender."),
+        .description("The character's gender on the map, paperdoll and first character."),
+        PropertyRow::integer(
+            "Hair Style",
+            selection.look.hair_style.clamp(0, 19) as i32,
+            0,
+            19,
+        )
+        .id(ID_HAIR_STYLE)
+        .image(table_icon("classes"))
+        .description("The character's hair style on the map, paperdoll and first character."),
+        PropertyRow::integer(
+            "Hair Color",
+            selection.look.hair_color.clamp(0, 9) as i32,
+            0,
+            9,
+        )
+        .id(ID_HAIR_COLOR)
+        .image(table_icon("classes"))
+        .description("The character's hair color on the map, paperdoll and first character."),
+        PropertyRow::integer("Skin", selection.look.skin.clamp(0, 11) as i32, 0, 11)
+            .id(ID_SKIN)
+            .image(table_icon("classes"))
+            .description("The character's skin tone on the map, paperdoll and first character."),
+        item_row(
+            ID_ARMOR,
+            "Armor",
+            selection.look.armor.as_ref(),
+            "The armor worn on the map, paperdoll and first character.",
+        ),
+        item_row(
+            ID_BOOTS,
+            "Boots",
+            selection.look.boots.as_ref(),
+            "The boots worn on the map, paperdoll and first character.",
+        ),
+        item_row(
+            ID_HAT,
+            "Hat",
+            selection.look.hat.as_ref(),
+            "The hat worn on the map, paperdoll and first character.",
+        ),
+        item_row(
+            ID_WEAPON,
+            "Weapon",
+            selection.look.weapon.as_ref(),
+            "The weapon held on the map, paperdoll and first character.",
+        ),
+        item_row(
+            ID_SHIELD,
+            "Shield",
+            selection.look.shield.as_ref(),
+            "The shield or back item worn on the map, paperdoll and first character.",
+        ),
         PropertyRow::integer(
             "Gold",
             selection.gold.clamp(0, 99_999_999) as i32,
@@ -1496,34 +1896,51 @@ fn contents_rows(ui: &mut Ui<Msg>, project: &Project, selection: &Selection) -> 
         .id(ID_GOLD)
         .image(table_icon("items"))
         .description("Gold carried, shown on the status and bank screens."),
-        row(
-            ID_MAP,
-            "Map",
-            name("maps", selection.map.as_ref()),
-            "maps",
-            "The real map drawn behind the game screen.",
-        ),
     ];
+    let mut inventory = Vec::new();
     for (index, key) in selection.inventory.iter().enumerate() {
-        let label = format!("Inventory Item {}", index + 1);
-        rows.push(
-            PropertyRow::ellipsis(&label, name("items", key.as_ref()))
-                .id(inventory_id(index))
-                .image(table_icon("items"))
-                .description("An item in the inventory (12 slots)."),
-        );
+        let label = format!("Item {}", index + 1);
+        inventory.push(item_row(
+            inventory_id(index),
+            &label,
+            key.as_ref(),
+            "An item in the inventory (12 slots).",
+        ));
     }
+    let world = vec![row(
+        ID_MAP,
+        "Map",
+        name("maps", selection.map.as_ref()),
+        "maps",
+        "The real map drawn behind the game screen.",
+    )];
     let _ = ui;
     vec![
-        PropertyRow::category("Contents", rows)
-            .id(PropertyId::new(1000))
+        PropertyRow::category("Records", records)
+            .description("Project records whose names and data are shown in the game.")
+            .expanded(true),
+        PropertyRow::category("Character", character)
+            .description(
+                "The character class and look used by the map, paperdoll and first character.",
+            )
+            .expanded(true),
+        PropertyRow::category("Inventory", inventory)
+            .description("The first 12 project items shown in the inventory.")
+            .expanded(true),
+        PropertyRow::category("World", world)
+            .description("The map and surroundings behind the game screen.")
             .expanded(true),
     ]
 }
 
-fn refresh_contents(ui: &mut Ui<Msg>, doc: &TryItDoc, project: &Project) {
-    let rows = contents_rows(ui, project, &doc.state.selection);
-    let selected = ui[doc.props].selected();
+fn refresh_contents(
+    ui: &mut Ui<Msg>,
+    doc: &TryItDoc,
+    project: &Project,
+    source: Option<&AppBitmapSource>,
+) {
+    let rows = contents_rows(ui, project, &doc.state.selection, source);
+    let selected = ui[doc.props].selected().or(Some(ID_SHOP));
     ui[doc.props].set_rows(rows);
     if let Some(selected) = selected {
         ui[doc.props].select(selected);
@@ -1595,7 +2012,7 @@ fn ensure_map_cache(
     let key = MapCacheKey {
         map: state.selection.map.clone(),
         revision: project.revision(),
-        look_male: state.selection.look_male,
+        look: state.selection.look.clone(),
     };
     if let Some(cache) = &state.map_cache
         && cache.key == key
@@ -1628,17 +2045,14 @@ fn ensure_map_cache(
         x: (width / 2).clamp(0, width - 1),
         y: (height / 2).clamp(0, height - 1),
     });
-    let mut outfit = source.project_outfit();
-    if outfit.hair_style <= 0 {
-        outfit.hair_style = 1;
-    }
-    let gender = if state.selection.look_male {
-        eostudio_render::Gender::Male
+    let outfit = state.selection.look.clone();
+    let gender = if outfit.male == Some(true) {
+        Gender::Male
     } else {
-        eostudio_render::Gender::Female
+        Gender::Female
     };
     let subject = ClientSubject::Body {
-        skin: 0,
+        skin: outfit.skin.clamp(0, 11) as u32,
         gender,
         direction: Direction::Down,
         action: CharacterAction::Stand,
@@ -1661,167 +2075,72 @@ fn ensure_map_cache(
     Some((rect, pixels))
 }
 
-fn transform_items(
-    mut items: Vec<gui::DrawItem>,
-    state: &TryItState,
-    project: &Project,
-    source: &AppBitmapSource,
-) -> Vec<gui::DrawItem> {
+fn transform_items(mut items: Vec<gui::DrawItem>, state: &TryItState) -> Vec<gui::DrawItem> {
     let map = state.map_cache.as_ref().map(|cache| cache.pixels.clone());
     let mut out = Vec::with_capacity(items.len());
     for item in items.drain(..) {
-        match item.kind {
-            gui::DrawKind::Special(special) if special.name == "map-view" => {
-                let rect = special.rect;
-                if let Some(map) = &map {
-                    out.push(gui::DrawItem {
-                        element: item.element,
-                        list_entry: item.list_entry,
-                        clip: item.clip,
-                        kind: gui::DrawKind::Sprite(gui::DrawSprite {
-                            file: u32::from(MAP_GFX),
-                            graphic: MAP_RESOURCE,
-                            src: [0, 0, map.width as i32, map.height as i32],
-                            x: rect[0],
-                            y: rect[1],
-                            width: map.width as i32,
-                            height: map.height as i32,
-                            transparent: gui::Transparent::None,
-                            alpha: 255,
-                            sprite_key: "map".to_owned(),
-                            state: None,
-                            frame: 0,
-                        }),
-                    });
-                } else {
-                    out.push(gui::DrawItem {
-                        element: item.element,
-                        list_entry: item.list_entry,
-                        clip: item.clip,
-                        kind: gui::DrawKind::Fill(gui::DrawFill {
-                            rect,
-                            color: [8, 8, 8],
-                            alpha: 255,
-                        }),
-                    });
-                }
-            }
-            gui::DrawKind::Special(_) => {
-                // Specials without a Try It renderer are left dark rather than
-                // showing a placeholder key on screen.
-            }
-            gui::DrawKind::Graphic(graphic) => {
-                let number = graphic.value.as_number();
-                let icon = number.and_then(inventory_icon);
-                if let (Some(number), Some((bitmap, src_rect))) = (number, icon) {
-                    let Some((bw, bh)) = source.size(bitmap) else {
-                        continue;
-                    };
-                    let src = src_rect.unwrap_or(IRect::new(0, 0, bw as i32, bh as i32));
-                    let (x, y) = match graphic.align {
-                        gui::Align::Center => (
-                            graphic.rect[0] + (graphic.rect[2] - src.width) / 2,
-                            graphic.rect[1] + (graphic.rect[3] - src.height) / 2,
-                        ),
-                        _ => (graphic.rect[0], graphic.rect[1]),
-                    };
-                    let _ = number;
-                    out.push(gui::DrawItem {
-                        element: item.element,
-                        list_entry: item.list_entry,
-                        clip: item.clip,
-                        kind: gui::DrawKind::Sprite(gui::DrawSprite {
-                            file: u32::from(bitmap.gfx),
-                            graphic: bitmap.id,
-                            src: [src.x, src.y, src.width, src.height],
-                            x,
-                            y,
-                            width: src.width,
-                            height: src.height,
-                            transparent: gui::Transparent::Black,
-                            alpha: graphic.alpha,
-                            sprite_key: String::new(),
-                            state: None,
-                            frame: 0,
-                        }),
-                    });
-                }
-            }
-            gui::DrawKind::Figure(figure) => {
-                let direction_number = figure.direction.as_number().unwrap_or(0);
-                let direction = Direction::from_u8(direction_number.clamp(0, 3) as u8)
-                    .unwrap_or(Direction::Down);
-                let gender = if state.selection.look_male {
-                    eostudio_render::Gender::Male
-                } else {
-                    eostudio_render::Gender::Female
-                };
-                let mut appearance = eostudio_render::Appearance {
-                    gender,
-                    skin: 0,
-                    hair_style: 1,
-                    hair_color: 0,
-                };
-                appearance.gender = gender;
-                let _ = project;
-                // Place the 68x84 composed cell at the figure rectangle.
-                let offsets = source.client_tables().screen_offset(
-                    eostudio_core::client_tables::ScreenAction::Stand,
-                    direction.as_u8(),
-                );
-                let anchor_place = source
-                    .client_tables()
-                    .place(eostudio_core::client_tables::PlaceId::CharacterAnchor);
-                let anchor = (
-                    figure.rect[0] - (anchor_place.x + offsets.x),
-                    figure.rect[1] - (anchor_place.y + offsets.y),
-                );
-                let sprites = eostudio_render::character_sprites(
-                    appearance,
-                    eostudio_render::Equipment::none(),
-                    direction,
-                    CharacterAction::Stand,
-                    0,
-                    anchor,
-                    source,
-                );
-                for sprite in sprites {
-                    if sprite.flip_x {
-                        continue;
-                    }
-                    let src = sprite.src_rect.unwrap_or(IRect::new(0, 0, 68, 84));
-                    out.push(gui::DrawItem {
-                        element: item.element.clone(),
-                        list_entry: item.list_entry,
-                        clip: item.clip,
-                        kind: gui::DrawKind::Sprite(gui::DrawSprite {
-                            file: u32::from(sprite.src.gfx),
-                            graphic: sprite.src.id,
-                            src: [src.x, src.y, src.width, src.height],
-                            x: sprite.dst.0,
-                            y: sprite.dst.1,
-                            width: src.width,
-                            height: src.height,
-                            transparent: gui::Transparent::Black,
-                            alpha: 255,
-                            sprite_key: String::new(),
-                            state: None,
-                            frame: 0,
-                        }),
-                    });
-                }
-            }
-            other => {
+        if let gui::DrawKind::Special(special) = &item.kind
+            && special.name == "map-view"
+        {
+            let rect = special.rect;
+            if let Some(map) = &map {
                 out.push(gui::DrawItem {
                     element: item.element,
                     list_entry: item.list_entry,
                     clip: item.clip,
-                    kind: other,
+                    kind: gui::DrawKind::Sprite(gui::DrawSprite {
+                        file: u32::from(MAP_GFX),
+                        graphic: MAP_RESOURCE,
+                        src: [0, 0, map.width as i32, map.height as i32],
+                        x: rect[0],
+                        y: rect[1],
+                        width: map.width as i32,
+                        height: map.height as i32,
+                        transparent: gui::Transparent::None,
+                        alpha: 255,
+                        sprite_key: "map".to_owned(),
+                        state: None,
+                        frame: 0,
+                    }),
+                });
+            } else {
+                out.push(gui::DrawItem {
+                    element: item.element,
+                    list_entry: item.list_entry,
+                    clip: item.clip,
+                    kind: gui::DrawKind::Fill(gui::DrawFill {
+                        rect,
+                        color: [8, 8, 8],
+                        alpha: 255,
+                    }),
                 });
             }
+            continue;
         }
+        if matches!(item.kind, gui::DrawKind::Special(_)) {
+            // Specials without a Try It renderer are left dark rather than
+            // showing a placeholder key on screen.
+            continue;
+        }
+        out.push(item);
     }
     out
+}
+
+#[cfg(test)]
+pub(crate) fn items_for_test(
+    doc: &mut TryItDoc,
+    project: &Project,
+    source: &AppBitmapSource,
+) -> Vec<gui::DrawItem> {
+    let rect = if doc.state.run.is_open("main") {
+        map_view_rect(doc.state.run.data())
+    } else {
+        None
+    };
+    let _ = ensure_map_cache(&mut doc.state, project, source, rect);
+    let items = doc.state.run.evaluate();
+    transform_items(items, &doc.state)
 }
 
 fn render_image(doc: &mut TryItDoc, project: &Project, source: &AppBitmapSource) -> Option<Image> {
@@ -1832,7 +2151,7 @@ fn render_image(doc: &mut TryItDoc, project: &Project, source: &AppBitmapSource)
     };
     let _ = ensure_map_cache(&mut doc.state, project, source, rect);
     let items = doc.state.run.evaluate();
-    let items = transform_items(items, &doc.state, project, source);
+    let items = transform_items(items, &doc.state);
     let map = doc
         .state
         .map_cache
@@ -1853,12 +2172,51 @@ fn render_image(doc: &mut TryItDoc, project: &Project, source: &AppBitmapSource)
     Image::from_rgba(SCREEN_WIDTH as u32, SCREEN_HEIGHT as u32, rendered.pixels).ok()
 }
 
-fn draw_canvas(ui: &mut Ui<Msg>, doc: &TryItDoc, image: Option<&Image>, hits: &[gui::HitArea]) {
+pub(crate) fn fit_game_image(image: &Image, dest_w: i32, dest_h: i32) -> Option<Image> {
+    let width = dest_w.max(1) as u32;
+    let height = dest_h.max(1) as u32;
+    if width < SCREEN_WIDTH as u32 || height < SCREEN_HEIGHT as u32 {
+        bevel::area_downscale(image, width, height)
+    } else {
+        Some(image.clone())
+    }
+}
+
+fn draw_canvas(ui: &mut Ui<Msg>, doc: &mut TryItDoc, image: Option<&Image>, hits: &[gui::HitArea]) {
     let scale = doc.state.scale.max(0.001);
     let origin = doc.state.origin;
     let show_areas = doc.state.show_areas;
     let scheme = ui.scheme().clone();
-    let drawn = image.cloned();
+    let dest_w = (f64::from(SCREEN_WIDTH) * scale).round() as i32;
+    let dest_h = (f64::from(SCREEN_HEIGHT) * scale).round() as i32;
+    let drawn = match image {
+        Some(image) if dest_w < SCREEN_WIDTH || dest_h < SCREEN_HEIGHT => {
+            let cached = doc.state.scaled_canvas.as_ref().is_some_and(|cache| {
+                cache.width == dest_w
+                    && cache.height == dest_h
+                    && cache.source.rgba() == image.rgba()
+            });
+            if cached {
+                doc.state
+                    .scaled_canvas
+                    .as_ref()
+                    .map(|cache| cache.scaled.clone())
+            } else {
+                let scaled = fit_game_image(image, dest_w, dest_h);
+                if let Some(scaled) = &scaled {
+                    doc.state.scaled_canvas = Some(ScaledCanvas {
+                        source: image.clone(),
+                        scaled: scaled.clone(),
+                        width: dest_w,
+                        height: dest_h,
+                    });
+                }
+                scaled
+            }
+        }
+        Some(image) => Some(image.clone()),
+        None => None,
+    };
     let hits: Vec<gui::HitArea> = if show_areas {
         hits.to_vec()
     } else {
@@ -1871,8 +2229,8 @@ fn draw_canvas(ui: &mut Ui<Msg>, doc: &TryItDoc, image: Option<&Image>, hits: &[
                 BevelRect::new(
                     origin.x,
                     origin.y,
-                    (f64::from(SCREEN_WIDTH) * scale).round() as i32,
-                    (f64::from(SCREEN_HEIGHT) * scale).round() as i32,
+                    image.width() as i32,
+                    image.height() as i32,
                 ),
                 image,
             );
@@ -2122,17 +2480,22 @@ fn apply_hover_messages(run: &mut GuiRun, x: i32, y: i32) {
     };
     run.set_value("message.item_total", GuiValue::Text(total));
     let carried: i64 = run
-        .value("inventory.items")
-        .and_then(|value| match value {
-            GuiValue::List(rows) => Some(
-                rows.iter()
-                    .filter_map(|row| match row {
-                        GuiValue::Map(map) => map.get("item.weight").and_then(GuiValue::as_number),
-                        _ => None,
-                    })
-                    .sum::<i64>(),
-            ),
-            _ => None,
+        .value("status.weight")
+        .and_then(GuiValue::as_number)
+        .or_else(|| {
+            run.value("inventory.items").and_then(|value| match value {
+                GuiValue::List(rows) => Some(
+                    rows.iter()
+                        .filter_map(|row| match row {
+                            GuiValue::Map(map) => {
+                                map.get("item.weight").and_then(GuiValue::as_number)
+                            }
+                            _ => None,
+                        })
+                        .sum::<i64>(),
+                ),
+                _ => None,
+            })
         })
         .unwrap_or(0);
     let max_weight = run
@@ -2260,7 +2623,7 @@ fn rebuild_doc(
     }
     doc.state.project_revision = project.revision();
     doc.state.gui_generation = project.gui_generation();
-    refresh_contents(ui, doc, project);
+    refresh_contents(ui, doc, project, source);
     rerender(ui, doc, Some(project), source);
 }
 
@@ -2289,10 +2652,17 @@ pub(crate) fn open_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, previ
         root,
     );
     let mut doc = build_document(ui, root, key, &screen_key, &project);
+    doc.state.side_pref = app.settings.try_it_side_collapsed;
+    doc.state.side_collapsed = doc.state.side_pref.unwrap_or(false);
+    doc.state.log_height = app
+        .settings
+        .try_it_log_height
+        .unwrap_or(BOTTOM_HEIGHT)
+        .clamp(MIN_LOG_HEIGHT, 600);
     let width = 760;
     let height = 480;
     layout(ui, &mut doc, width, height);
-    refresh_contents(ui, &doc, &project);
+    refresh_contents(ui, &doc, &project, app.bitmaps.as_ref());
     {
         let source = app.bitmaps.as_ref();
         if let (Some(source), Some(open)) = (source, app.open.as_ref()) {
@@ -2378,7 +2748,7 @@ pub(crate) fn refresh_all(app: &mut App, ui: &mut Ui<Msg>, project: &Project) {
         let Some(doc) = app.documents[index].gui_try_it.as_mut() else {
             continue;
         };
-        refresh_contents(ui, doc, project);
+        refresh_contents(ui, doc, project, source.as_ref());
         rerender(ui, doc, Some(project), source.as_ref());
         let title = format!(
             "Try It: {}",
@@ -2426,6 +2796,17 @@ fn open_picker(
     kind: PickerKind,
 ) -> bool {
     let (rows, entries, screens, names) = match &kind {
+        PickerKind::Row(id) if look_slot_for_id(*id).is_some() => {
+            let slot = look_slot_for_id(*id).expect("outfit slot");
+            let (entries, rows) =
+                crate::editor::ref_field::build_outfit_picker_rows(project, slot, service);
+            let names: Vec<(String, String)> = entries
+                .iter()
+                .map(|entry| (entry.label.clone(), entry.label.clone()))
+                .collect();
+            let entries: Vec<Option<Key>> = entries.into_iter().map(|entry| entry.key).collect();
+            (rows, entries, Vec::new(), names)
+        }
         PickerKind::Row(id) => {
             let table = if *id == ID_SHOP {
                 "shops"
@@ -2435,7 +2816,10 @@ fn open_picker(
                 "inns"
             } else if *id == ID_CLASS {
                 "classes"
-            } else if *id == ID_GOLD || *id == ID_LOOK || *id == ID_BOARD {
+            } else if matches!(
+                *id,
+                ID_GOLD | ID_GENDER | ID_HAIR_STYLE | ID_HAIR_COLOR | ID_SKIN | ID_BOARD
+            ) {
                 return false;
             } else if *id == ID_MAP {
                 "maps"
@@ -2564,7 +2948,11 @@ fn finish_pick(
         PickerKind::Row(id) => {
             let key = doc.state.picker_entries.get(row).cloned().flatten();
             let mut changed = false;
-            if id == ID_QUEST {
+            if let Some(slot) = look_slot_for_id(id) {
+                doc.state.selection.look.set(slot, key);
+                doc.state.map_cache = None;
+                changed = true;
+            } else if id == ID_QUEST {
                 doc.state.selection.quest = key;
                 changed = true;
             } else if let Some(index) = id.get().checked_sub(ID_INVENTORY_BASE) {
@@ -2779,6 +3167,59 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: TryItMsg)
             sync_page_lists(&mut doc.state.run, &doc.state.shop_lists);
             rerender(ui, doc, project.as_deref(), source.as_ref());
         }
+        TryItMsg::LogSplit { doc: key, event } => {
+            let Some(index) = app
+                .documents
+                .iter()
+                .position(|document| document.key == key)
+            else {
+                return;
+            };
+            let project = app.open.as_ref().map(|open| open.project.clone());
+            let source = app.bitmaps.clone();
+            let save_height = {
+                let Some(doc) = app.documents[index].gui_try_it.as_mut() else {
+                    return;
+                };
+                match event.kind {
+                    MouseKind::Down(MouseButton::Left) => {
+                        let origin_y = ui
+                            .widget_rect(doc.log_splitter)
+                            .map(|rect| rect.y + event.position.y)
+                            .unwrap_or(event.position.y);
+                        doc.state.log_dragging = true;
+                        doc.state.log_drag_origin_y = origin_y;
+                        doc.state.log_height_start = doc.state.log_height;
+                        None
+                    }
+                    MouseKind::Move if doc.state.log_dragging => {
+                        let now = ui
+                            .widget_rect(doc.log_splitter)
+                            .map(|rect| rect.y + event.position.y)
+                            .unwrap_or(event.position.y);
+                        let delta = now - doc.state.log_drag_origin_y;
+                        let max_height = (doc.height - TOOLBAR_HEIGHT - 120).max(MIN_LOG_HEIGHT);
+                        let height =
+                            (doc.state.log_height_start - delta).clamp(MIN_LOG_HEIGHT, max_height);
+                        if height != doc.state.log_height {
+                            doc.state.log_height = height;
+                            layout(ui, doc, doc.width, doc.height);
+                            rerender(ui, doc, project.as_deref(), source.as_ref());
+                        }
+                        None
+                    }
+                    MouseKind::Up(_) if doc.state.log_dragging => {
+                        doc.state.log_dragging = false;
+                        Some(doc.state.log_height)
+                    }
+                    _ => None,
+                }
+            };
+            if let Some(height) = save_height {
+                app.settings.try_it_log_height = Some(height);
+                app.save_settings(ui);
+            }
+        }
         TryItMsg::Key { doc: key, event } => {
             let Some(index) = app
                 .documents
@@ -2892,6 +3333,20 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: TryItMsg)
                     };
                     let _ = open_picker(ui, doc, project, None, PickerKind::OpenScreen);
                 }
+                TryItAction::ToggleSide => {
+                    let collapsed = {
+                        let Some(doc) = app.documents[index].gui_try_it.as_mut() else {
+                            return;
+                        };
+                        doc.state.side_collapsed = !doc.state.side_collapsed;
+                        doc.state.side_pref = Some(doc.state.side_collapsed);
+                        layout(ui, doc, doc.width, doc.height);
+                        rerender(ui, doc, project.as_deref(), source.as_ref());
+                        doc.state.side_collapsed
+                    };
+                    app.settings.try_it_side_collapsed = Some(collapsed);
+                    app.save_settings(ui);
+                }
                 TryItAction::EditScreen => {
                     let (screen, part) = {
                         let Some(doc) = app.documents[index].gui_try_it.as_ref() else {
@@ -2920,10 +3375,11 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: TryItMsg)
             let Some(project) = project.as_deref() else {
                 return;
             };
+            let service = app.ref_ui.service();
             let Some(doc) = app.documents[index].gui_try_it.as_mut() else {
                 return;
             };
-            let _ = open_picker(ui, doc, project, None, PickerKind::Row(id));
+            let _ = open_picker(ui, doc, project, service, PickerKind::Row(id));
         }
         TryItMsg::ContentsChange {
             doc: key,
@@ -2950,11 +3406,41 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: TryItMsg)
                         changed = true;
                     }
                 }
-                ID_LOOK => {
+                ID_GENDER => {
                     if let PropValue::Enum(index) = value {
                         let male = index != 0;
-                        if doc.state.selection.look_male != male {
-                            doc.state.selection.look_male = male;
+                        if doc.state.selection.look.male != Some(male) {
+                            doc.state.selection.look.male = Some(male);
+                            doc.state.map_cache = None;
+                            changed = true;
+                        }
+                    }
+                }
+                ID_HAIR_STYLE => {
+                    if let PropValue::Integer(value) = value {
+                        let style = i64::from(value.clamp(0, 19));
+                        if doc.state.selection.look.hair_style != style {
+                            doc.state.selection.look.hair_style = style;
+                            doc.state.map_cache = None;
+                            changed = true;
+                        }
+                    }
+                }
+                ID_HAIR_COLOR => {
+                    if let PropValue::Integer(value) = value {
+                        let color = i64::from(value.clamp(0, 9));
+                        if doc.state.selection.look.hair_color != color {
+                            doc.state.selection.look.hair_color = color;
+                            doc.state.map_cache = None;
+                            changed = true;
+                        }
+                    }
+                }
+                ID_SKIN => {
+                    if let PropValue::Integer(value) = value {
+                        let skin = i64::from(value.clamp(0, 11));
+                        if doc.state.selection.look.skin != skin {
+                            doc.state.selection.look.skin = skin;
                             doc.state.map_cache = None;
                             changed = true;
                         }
