@@ -206,6 +206,75 @@ fn opens_from_tree_and_with_f5_and_draws_real_map_and_shop() {
 }
 
 #[test]
+fn screen_editor_try_it_button_and_tools_menu() {
+    let menu = crate::shell::menus::main_menu(&[], &[]);
+    let captions: Vec<String> = menu
+        .items()
+        .iter()
+        .map(|item| item.caption().replace('&', ""))
+        .collect();
+    assert!(!captions.iter().any(|caption| caption == "Interface"));
+    let tools = menu.items()[crate::shell::menus::bar::TOOLS]
+        .submenu()
+        .expect("Tools submenu");
+    assert_eq!(tools.items()[0].caption().replace('&', ""), "Try It");
+    assert!(tools.items()[1].is_separator(), "separator above Options");
+    assert!(
+        tools.items()[2]
+            .caption()
+            .replace('&', "")
+            .starts_with("Options")
+    );
+    assert!(
+        !tools.items()[0].is_enabled(),
+        "Try It is grey with no screen open"
+    );
+
+    let Some((mut h, _temp, _hooks)) = open_project("gui-try-button", 1024, 768) else {
+        return;
+    };
+    let screen = DocKey::GuiScreen("shop".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(screen.clone())));
+    settle(&mut h);
+    let (button, zoom_in) = {
+        let doc = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == screen)
+            .and_then(|document| document.gui.as_ref())
+            .expect("screen editor document");
+        (doc.try_it, doc.zoom_in)
+    };
+    assert_eq!(
+        h.ui()[button].hint_text(),
+        "Try this screen as in the game (F5)"
+    );
+    let rect = h.widget_rect(button).expect("Try It button shown");
+    let zoom_rect = h.widget_rect(zoom_in).expect("Zoom In button shown");
+    assert!(
+        rect.x >= zoom_rect.x + zoom_rect.width,
+        "Try It sits at the right end after zoom: {rect:?} {zoom_rect:?}"
+    );
+    assert!(
+        rect.x + rect.width <= 1024,
+        "Try It button fits at 1024 wide: {rect:?}"
+    );
+    h.click(Point::new(
+        rect.x + rect.width / 2,
+        rect.y + rect.height / 2,
+    ));
+    settle(&mut h);
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .any(|document| document.key == DocKey::GuiTryIt("shop".to_owned())),
+        "the toolbar button opens Try It for this screen"
+    );
+}
+
+#[test]
 fn buy_page_shows_real_shop_items_and_logs_buy() {
     let Some((mut h, _temp, _hooks)) = open_project("gui-try-buy", 1280, 900) else {
         return;
