@@ -8889,3 +8889,122 @@ file = 2
 graphic = 138
 rect = [2900, 0, 50, 50]
 transparent = "black"
+[[sprite]]
+key = "iface.wide-icon-3"
+name = "Emote Frame 4"
+file = 2
+graphic = 138
+rect = [150, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-7"
+name = "Emote Frame 8"
+file = 2
+graphic = 138
+rect = [350, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-11"
+name = "Emote Frame 12"
+file = 2
+graphic = 138
+rect = [550, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-15"
+name = "Emote Frame 16"
+file = 2
+graphic = 138
+rect = [750, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-19"
+name = "Emote Frame 20"
+file = 2
+graphic = 138
+rect = [950, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-23"
+name = "Emote Frame 24"
+file = 2
+graphic = 138
+rect = [1150, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-27"
+name = "Emote Frame 28"
+file = 2
+graphic = 138
+rect = [1350, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-31"
+name = "Emote Frame 32"
+file = 2
+graphic = 138
+rect = [1550, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-35"
+name = "Emote Frame 36"
+file = 2
+graphic = 138
+rect = [1750, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-39"
+name = "Emote Frame 40"
+file = 2
+graphic = 138
+rect = [1950, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-43"
+name = "Emote Frame 44"
+file = 2
+graphic = 138
+rect = [2150, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-47"
+name = "Emote Frame 48"
+file = 2
+graphic = 138
+rect = [2350, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-51"
+name = "Emote Frame 52"
+file = 2
+graphic = 138
+rect = [2550, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-55"
+name = "Emote Frame 56"
+file = 2
+graphic = 138
+rect = [2750, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-59"
+name = "Emote Frame 60"
+file = 2
+graphic = 138
+rect = [2950, 0, 50, 50]
+transparent = "black"
