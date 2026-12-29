@@ -2095,9 +2095,78 @@ pub(crate) fn record_picture_image(
     fallback
 }
 
+const HAIR_COLOR_NAMES: [&str; 10] = [
+    "brown", "green", "pink", "red", "blond", "blue", "purple", "luna", "white", "black",
+];
+const HAIR_COLOR_RGB: [u32; 10] = [
+    0x8b5a2b, 0x3c8c3c, 0xe88ab4, 0xb83a3a, 0xe6c96a, 0x3a6fbf, 0x7d3fa0, 0x9aa8c8, 0xe8e8e8,
+    0x2a2a2a,
+];
+const SKIN_FALLBACK_RGB: [u32; 12] = [
+    0xf2d3b3, 0xe8c39e, 0xdda97f, 0xd09b6e, 0xc48a5d, 0xb8794d, 0xaa6a42, 0x995c38, 0x884f2f,
+    0x764327, 0x64381f, 0x522d18,
+];
+
+fn hair_color_names(project: &Project, data: &GuiData) -> Vec<String> {
+    let texts = render::gui_texts(project, data);
+    (0..10)
+        .map(|index| {
+            let raw = texts
+                .get(&format!("game.{}", 167 + index))
+                .map(String::as_str)
+                .unwrap_or(HAIR_COLOR_NAMES[index]);
+            crate::display::title_case_label(raw)
+        })
+        .collect()
+}
+
+fn hair_color_swatch(index: i64) -> Image {
+    let rgb = HAIR_COLOR_RGB[index.clamp(0, 9) as usize];
+    crate::gui_doc::theme::swatch_image(Color::rgb(rgb))
+}
+
+fn skin_count(source: Option<&AppBitmapSource>) -> usize {
+    source
+        .map(crate::gfx_preview::body_skins)
+        .unwrap_or(12)
+        .clamp(1, 12) as usize
+}
+
+fn skin_swatch(source: Option<&AppBitmapSource>, skin: i64) -> Image {
+    let skin = skin.clamp(0, 11);
+    let rgb = source
+        .and_then(|source| source.pixels(BitmapRef::new(8, 101)))
+        .and_then(|raw| {
+            let top = 58 * u32::try_from(skin).ok()?;
+            if raw.width < 18 || raw.height < top + 58 {
+                return None;
+            }
+            let mut sums = [0u64; 3];
+            let mut count = 0u64;
+            for y in top..top + 58 {
+                for x in 0..18 {
+                    let [r, g, b, a] = raw.pixel(x, y)?;
+                    if a > 0 && (r, g, b) != (0, 0, 0) {
+                        sums[0] += u64::from(r);
+                        sums[1] += u64::from(g);
+                        sums[2] += u64::from(b);
+                        count += 1;
+                    }
+                }
+            }
+            (count > 0).then(|| {
+                let channel = |sum: u64| (sum / count).min(255) as u32;
+                (channel(sums[0]) << 16) | (channel(sums[1]) << 8) | channel(sums[2])
+            })
+        })
+        .unwrap_or_else(|| SKIN_FALLBACK_RGB[skin as usize]);
+    crate::gui_doc::theme::swatch_image(Color::rgb(rgb))
+}
+
 fn contents_rows(
     ui: &mut Ui<Msg>,
     project: &Project,
+    data: &GuiData,
     selection: &Selection,
     source: Option<&AppBitmapSource>,
 ) -> Vec<PropertyRow> {
@@ -2165,7 +2234,6 @@ fn contents_rows(
             usize::from(selection.look.male == Some(true)),
         )
         .id(ID_GENDER)
-        .image(table_icon("classes"))
         .description("The character's gender on the map, paperdoll and first character."),
         PropertyRow::integer(
             "Hair Style",
@@ -2174,21 +2242,26 @@ fn contents_rows(
             19,
         )
         .id(ID_HAIR_STYLE)
-        .image(table_icon("classes"))
         .description("The character's hair style on the map, paperdoll and first character."),
-        PropertyRow::integer(
+        PropertyRow::choice(
             "Hair Color",
-            selection.look.hair_color.clamp(0, 9) as i32,
-            0,
-            9,
+            hair_color_names(project, data),
+            selection.look.hair_color.clamp(0, 9) as usize,
         )
         .id(ID_HAIR_COLOR)
-        .image(table_icon("classes"))
+        .image(hair_color_swatch(selection.look.hair_color))
         .description("The character's hair color on the map, paperdoll and first character."),
-        PropertyRow::integer("Skin", selection.look.skin.clamp(0, 11) as i32, 0, 11)
-            .id(ID_SKIN)
-            .image(table_icon("classes"))
-            .description("The character's skin tone on the map, paperdoll and first character."),
+        PropertyRow::choice(
+            "Skin",
+            (1..=skin_count(source)).map(|n| format!("Skin {n}")),
+            selection
+                .look
+                .skin
+                .clamp(0, skin_count(source).saturating_sub(1) as i64) as usize,
+        )
+        .id(ID_SKIN)
+        .image(skin_swatch(source, selection.look.skin))
+        .description("The character's skin tone on the map, paperdoll and first character."),
         item_row(
             ID_ARMOR,
             "Armor",
@@ -2226,7 +2299,6 @@ fn contents_rows(
             99_999_999,
         )
         .id(ID_GOLD)
-        .image(table_icon("items"))
         .description("Gold carried, shown on the status and bank screens."),
     ];
     let mut inventory = Vec::new();
@@ -2271,7 +2343,13 @@ fn refresh_contents(
     project: &Project,
     source: Option<&AppBitmapSource>,
 ) {
-    let rows = contents_rows(ui, project, &doc.state.selection, source);
+    let rows = contents_rows(
+        ui,
+        project,
+        doc.state.run.data(),
+        &doc.state.selection,
+        source,
+    );
     let selected = ui[doc.props].selected().or(Some(ID_SHOP));
     ui[doc.props].set_rows(rows);
     if let Some(selected) = selected {
@@ -3800,23 +3878,32 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: TryItMsg)
                     }
                 }
                 ID_HAIR_COLOR => {
-                    if let PropValue::Integer(value) = value {
-                        let color = i64::from(value.clamp(0, 9));
-                        if doc.state.selection.look.hair_color != color {
-                            doc.state.selection.look.hair_color = color;
-                            doc.state.map_cache = None;
-                            changed = true;
-                        }
+                    let index = match value {
+                        PropValue::Enum(index) => Some(index as i64),
+                        PropValue::Integer(value) => Some(i64::from(value)),
+                        _ => None,
+                    };
+                    if let Some(color) = index.map(|value| value.clamp(0, 9))
+                        && doc.state.selection.look.hair_color != color
+                    {
+                        doc.state.selection.look.hair_color = color;
+                        doc.state.map_cache = None;
+                        changed = true;
                     }
                 }
                 ID_SKIN => {
-                    if let PropValue::Integer(value) = value {
-                        let skin = i64::from(value.clamp(0, 11));
-                        if doc.state.selection.look.skin != skin {
-                            doc.state.selection.look.skin = skin;
-                            doc.state.map_cache = None;
-                            changed = true;
-                        }
+                    let index = match value {
+                        PropValue::Enum(index) => Some(index as i64),
+                        PropValue::Integer(value) => Some(i64::from(value)),
+                        _ => None,
+                    };
+                    let max_skin = skin_count(source.as_ref()).saturating_sub(1) as i64;
+                    if let Some(skin) = index.map(|value| value.clamp(0, max_skin))
+                        && doc.state.selection.look.skin != skin
+                    {
+                        doc.state.selection.look.skin = skin;
+                        doc.state.map_cache = None;
+                        changed = true;
                     }
                 }
                 _ => {}

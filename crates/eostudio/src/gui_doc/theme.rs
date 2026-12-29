@@ -501,7 +501,7 @@ pub fn refresh_theme_doc(ui: &mut Ui<Msg>, doc: &mut GuiThemeDoc, project: &Proj
     draw_theme_sample(ui, doc, &data, color_key.as_deref(), style_key.as_deref());
 }
 
-fn swatch_image(color: Color) -> Image {
+pub(crate) fn swatch_image(color: Color) -> Image {
     let size = 14u32;
     let mut rgba = Vec::with_capacity((size * size * 4) as usize);
     for y in 0..size {

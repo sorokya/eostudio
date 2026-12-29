@@ -713,6 +713,49 @@ fn character_look_drives_characters_map_and_paperdoll() {
             "Contents has {label}: {labels:?}"
         );
     }
+    {
+        let props = try_it_doc(&h, &characters).props;
+        let rows = h.ui()[props].rows();
+        let find = |name: &str| {
+            rows.iter()
+                .flat_map(|row| row.children_rows().iter())
+                .find(|row| row.name() == name)
+                .unwrap_or_else(|| panic!("Contents row {name}"))
+        };
+        let hair_color = find("Hair Color");
+        match hair_color.kind() {
+            bevel::PropertyKind::Enum(options) => {
+                assert_eq!(
+                    options,
+                    &[
+                        "Brown", "Green", "Pink", "Red", "Blond", "Blue", "Purple", "Luna",
+                        "White", "Black"
+                    ],
+                    "Hair Color is a named choice of the ten client colors"
+                );
+            }
+            other => panic!("Hair Color kind: {other:?}"),
+        }
+        assert_eq!(hair_color.display_text(), "Green");
+        let skin = find("Skin");
+        match skin.kind() {
+            bevel::PropertyKind::Enum(options) => {
+                assert!(options.first().is_some_and(|first| first == "Skin 1"));
+                assert!(
+                    options.iter().all(|name| name.starts_with("Skin ")),
+                    "Skin choices are named: {options:?}"
+                );
+                assert!(options.len() >= 7, "Skin has the body rows: {options:?}");
+            }
+            other => panic!("Skin kind: {other:?}"),
+        }
+        assert_eq!(skin.display_text(), "Skin 2");
+        assert_eq!(find("Gender").display_text(), "Male");
+        assert!(
+            matches!(find("Gold").kind(), bevel::PropertyKind::Integer { .. }),
+            "Gold stays a number"
+        );
+    }
 
     // Changing the look updates the first character only.
     h.send(Msg::Gui(GuiMsg::TryIt(TryItMsg::ContentsChange {
@@ -749,6 +792,46 @@ fn character_look_drives_characters_map_and_paperdoll() {
     assert!(
         try_it_doc(&h, &shop).state.map_builds > before,
         "the map figure rebuilds with the new hair style"
+    );
+    // Hair Color and Skin choices update the look and rebuild the map too.
+    h.send(Msg::Gui(GuiMsg::TryIt(TryItMsg::ContentsChange {
+        doc: characters.clone(),
+        id: bevel::PropertyId::new(11),
+        value: PropValue::Enum(3),
+    })));
+    settle(&mut h);
+    let maps = character_maps(&h);
+    assert_eq!(
+        maps[0]
+            .get("menu.character_1.hair_color")
+            .and_then(GuiValue::as_number),
+        Some(3),
+        "choosing Red sets hair color 3"
+    );
+    h.send(Msg::Gui(GuiMsg::TryIt(TryItMsg::ContentsChange {
+        doc: characters.clone(),
+        id: bevel::PropertyId::new(12),
+        value: PropValue::Enum(2),
+    })));
+    settle(&mut h);
+    let maps = character_maps(&h);
+    assert_eq!(
+        maps[0]
+            .get("menu.character_1.skin")
+            .and_then(GuiValue::as_number),
+        Some(2),
+        "choosing Skin 3 sets skin 2"
+    );
+    let before = try_it_doc(&h, &shop).state.map_builds;
+    h.send(Msg::Gui(GuiMsg::TryIt(TryItMsg::ContentsChange {
+        doc: shop.clone(),
+        id: bevel::PropertyId::new(11),
+        value: PropValue::Enum(3),
+    })));
+    settle(&mut h);
+    assert!(
+        try_it_doc(&h, &shop).state.map_builds > before,
+        "changing the hair color rebuilds the map figure"
     );
 
     // Paperdoll pictures come from the chosen look, and the picker has "(none)".
