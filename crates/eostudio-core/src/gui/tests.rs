@@ -754,3 +754,60 @@ fn preview_state_bar_offsets_list_rows_and_invalid_frames_are_modelled() {
     let items = evaluate(data, &preview_state("menu-loading", "updating-skills"));
     assert!(!items.iter().any(|item| item.element == "spinner"));
 }
+
+#[test]
+fn only_the_documented_specials_are_allowed() {
+    assert_eq!(
+        super::model::ALLOWED_SPECIALS,
+        &[
+            "credits-scroll",
+            "hair-styles",
+            "map-view",
+            "minimap",
+            "speech-balloon",
+            "damage-number",
+            "captcha-picture",
+            "document-picture",
+        ]
+    );
+    for name in super::model::ALLOWED_SPECIALS {
+        let source = format!(
+            r##"key = "demo"
+name = "Demo"
+kind = "screen"
+rect = [0, 0, 640, 480]
+layer = 1
+
+[[element]]
+id = "special"
+name = "Special"
+kind = "special"
+rect = [0, 0, 10, 10]
+special = "{name}"
+"##
+        );
+        assert!(
+            parse_screen("gui/screens/demo.toml", &source).is_ok(),
+            "{name}"
+        );
+    }
+    let source = r##"key = "demo"
+name = "Demo"
+kind = "screen"
+rect = [0, 0, 640, 480]
+layer = 1
+
+[[element]]
+id = "special"
+name = "Special"
+kind = "special"
+rect = [0, 0, 10, 10]
+special = "graphic-at"
+"##;
+    let error = parse_screen("gui/screens/demo.toml", source).expect_err("old special is rejected");
+    assert!(
+        error.message.contains("unknown special"),
+        "{}",
+        error.message
+    );
+}
