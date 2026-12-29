@@ -2089,6 +2089,71 @@ fn properties_panel_shows_empty_single_and_multiple_selection_states() {
     assert!(!parent_row.is_different(), "same parent stays plain");
     let width_row = leaf(&mut h, props, "Width");
     assert!(!width_row.is_different(), "same width stays plain");
+    let text_row = leaf(&mut h, props, "Text");
+    assert!(
+        text_row.is_different(),
+        "the two labels have different words"
+    );
+    assert_eq!(text_row.display_text(), "(different)");
+    let source_row = leaf(&mut h, props, "Client String");
+    assert!(
+        source_row.is_different(),
+        "the two labels use different strings"
+    );
+    assert_eq!(source_row.display_text(), "(different)");
+}
+
+#[test]
+fn long_part_names_ellipsize_and_keep_the_full_name_in_a_tooltip() {
+    let Some((mut h, _temp, _hooks)) = open_0329_project("gui-parts-ellipsis", 1024, 768) else {
+        return;
+    };
+    let doc = DocKey::GuiScreen("dialog".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    settle(&mut h);
+    let (canvas, rows, width) = {
+        let state = screen_doc(&h, &doc);
+        (
+            state.parts_canvas,
+            state.parts_rows.clone(),
+            state.parts_canvas_w,
+        )
+    };
+    let captions = crate::gui_doc::part_captions(h.ui(), &rows, width);
+    let (index, full_name, depth) = rows
+        .iter()
+        .enumerate()
+        .find_map(|(index, row)| match row {
+            crate::gui_doc::GuiPartRow::Part { name, depth, .. }
+                if captions[index].ends_with('\u{2026}') =>
+            {
+                Some((index, name.clone(), *depth))
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("a long part name is truncated at 1024 px: width {width}, rows {rows:?}, captions {captions:?}"));
+    let text_x = 40 + depth as i32 * 8;
+    assert!(
+        h.ui().text_size(&captions[index], false).width <= width - text_x - 4,
+        "the ellipsized caption fits: {:?}",
+        captions[index]
+    );
+    let rect = h.widget_rect(canvas).expect("parts canvas");
+    let view_h = screen_doc(&h, &doc).parts_view_h;
+    assert!(
+        index as i32 * crate::gui_doc::ROW_HEIGHT < view_h,
+        "the test row is visible"
+    );
+    h.pointer_move(Point::new(
+        rect.x + 80,
+        rect.y + index as i32 * crate::gui_doc::ROW_HEIGHT + 10,
+    ));
+    h.run_timers_after(Duration::from_millis(700));
+    assert_eq!(
+        h.ui().tooltip_text(),
+        Some(full_name.as_str()),
+        "the full part name is the one-line tooltip"
+    );
 }
 
 #[test]

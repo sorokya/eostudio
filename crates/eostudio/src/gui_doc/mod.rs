@@ -34,7 +34,7 @@ use crate::documents::DocKey;
 use crate::msg::{GuiMsg, GuiToolAction, Msg};
 use crate::shell::status;
 
-const ROW_HEIGHT: i32 = 20;
+pub(crate) const ROW_HEIGHT: i32 = 20;
 
 #[derive(Debug, Clone, Default)]
 pub struct GuiFileChange {
@@ -198,6 +198,7 @@ pub struct GuiScreenDoc {
     pub surface_origin_x: i32,
     pub surface_origin_y: i32,
     pub parts_rows: Vec<GuiPartRow>,
+    pub part_tooltips: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
 }
 
 const TOOL_BUTTONS: [(GuiToolAction, eostudio::icons::Icon, &str); 17] = [
@@ -438,6 +439,8 @@ pub fn build_screen_document(ui: &mut Ui<Msg>, root: Handle<Panel>, key: &DocKey
     );
     let mouse_doc = doc_key.clone();
     let key_doc = doc_key.clone();
+    let part_tooltips = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let tooltip_rows = part_tooltips.clone();
     let parts_canvas = ui.add(
         parts_scroll,
         Canvas::new()
@@ -457,6 +460,12 @@ pub fn build_screen_document(ui: &mut Ui<Msg>, root: Handle<Panel>, key: &DocKey
                     doc: key_doc.clone(),
                     event: event.clone(),
                 }))
+            })
+            .on_tooltip(move |point| {
+                let rows = tooltip_rows.lock().ok()?;
+                let index = (point.y.max(0) / ROW_HEIGHT) as usize;
+                let name = rows.get(index)?;
+                (!name.is_empty()).then(|| bevel::Tooltip::new(name.clone()))
             }),
     );
 
@@ -624,6 +633,7 @@ pub fn build_screen_document(ui: &mut Ui<Msg>, root: Handle<Panel>, key: &DocKey
         surface_origin_x: 0,
         surface_origin_y: 0,
         parts_rows: Vec::new(),
+        part_tooltips,
     }
 }
 
@@ -1297,7 +1307,21 @@ fn update_info_label(ui: &mut Ui<Msg>, doc: &GuiScreenDoc) {
     ui[doc.info_label].set_visible(!doc.info_message.is_empty());
 }
 
-fn redraw_parts(ui: &mut Ui<Msg>, doc: &GuiScreenDoc, screen: &Screen, data: &GuiData) {
+fn fit_part_caption(ui: &Ui<Msg>, name: &str, depth: usize, width: i32) -> String {
+    let text_x = 40 + depth as i32 * 8;
+    crate::shell::start::fit_text(ui, name, (width - text_x - 4).max(0))
+}
+
+pub(crate) fn part_captions(ui: &Ui<Msg>, rows: &[GuiPartRow], width: i32) -> Vec<String> {
+    rows.iter()
+        .map(|row| match row {
+            GuiPartRow::Heading(name) => name.clone(),
+            GuiPartRow::Part { name, depth, .. } => fit_part_caption(ui, name, *depth, width),
+        })
+        .collect()
+}
+
+fn redraw_parts(ui: &mut Ui<Msg>, doc: &mut GuiScreenDoc, screen: &Screen, data: &GuiData) {
     let scheme = ui.scheme().clone();
     let dark = scheme.is_dark();
     let eye = eostudio::icons::image_for(eostudio::icons::Icon::Eye, dark);
@@ -1353,6 +1377,23 @@ fn redraw_parts(ui: &mut Ui<Msg>, doc: &GuiScreenDoc, screen: &Screen, data: &Gu
     }
     let _ = data;
     let width = doc.parts_canvas_w.max(1);
+    let tooltips: Vec<String> = rows
+        .iter()
+        .map(|row| row.name.replace(['\r', '\n'], " "))
+        .collect();
+    if let Ok(mut stored) = doc.part_tooltips.lock() {
+        *stored = tooltips;
+    }
+    let captions: Vec<String> = rows
+        .iter()
+        .map(|row| {
+            if row.heading {
+                row.name.clone()
+            } else {
+                fit_part_caption(ui, &row.name, row.depth, width)
+            }
+        })
+        .collect();
     ui[doc.parts_canvas].draw(move |d: &mut Drawing| {
         let height = (rows.len() as i32 * ROW_HEIGHT).max(1);
         d.fill_rect(BevelRect::new(0, 0, width, height), scheme.window);
@@ -1366,7 +1407,11 @@ fn redraw_parts(ui: &mut Ui<Msg>, doc: &GuiScreenDoc, screen: &Screen, data: &Gu
                     Point::new(width, y + ROW_HEIGHT - 1),
                     scheme.button_shadow,
                 );
-                d.bold_text(Point::new(4, y + 3), row.name.clone(), scheme.window_text);
+                d.bold_text(
+                    Point::new(4, y + 3),
+                    captions[index].clone(),
+                    scheme.window_text,
+                );
                 continue;
             }
             if row.selected {
@@ -1416,12 +1461,7 @@ fn redraw_parts(ui: &mut Ui<Msg>, doc: &GuiScreenDoc, screen: &Screen, data: &Gu
                 d.frame_rect(BevelRect::new(lock_x + 1, lock_y + 4, 8, 7), lock_color);
             }
             let text_x = 40 + row.depth as i32 * 8;
-            let caption: String = row
-                .name
-                .chars()
-                .take(((width - text_x - 4).max(0) / 6) as usize)
-                .collect();
-            d.text(Point::new(text_x, y + 3), caption, fg);
+            d.text(Point::new(text_x, y + 3), captions[index].clone(), fg);
             if row.locked && row.hidden {
                 d.text(Point::new(width - 28, y + 3), "off", scheme.gray_text);
             }
