@@ -2,7 +2,7 @@ key = "hud"
 name = "Top Bars And Corner Button"
 kind = "overlay"
 rect = [0, 0, 640, 480]
-layer = 190
+layer = 400
 
 [[element]]
 id = "stats-button"

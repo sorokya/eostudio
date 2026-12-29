@@ -10,6 +10,8 @@ id = "frame"
 name = "Item Tooltip Frame"
 kind = "fill"
 rect = [0, 0, 104, 68]
+width = { value = "item_tooltip.width" }
+height = { value = "item_tooltip.height" }
 shift = [{ value = "item_tooltip.left", from = 145, x = 1 }, { value = "item_tooltip.top", from = 342, y = 1 }]
 alpha = 175
 color = "#0c0c0c"
@@ -83,13 +85,530 @@ shift = [{ value = "item_tooltip.scroll_x", from = 145, x = 1 }, { value = "item
 sprite = "panels.tooltip-scroll-down"
 
 [[preview]]
-name = "hover"
-hover = "grid#0"
-open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps", "panel-inventory", "inventory-tooltip"]
+name = "type-02-currency"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps", "panel-inventory", "inventory-tooltip"]
 [preview.values]
-"chat.input" = "Greetings from the GUI reference!"
-"chat.mode" = 1
-"inventory.highlights" = [{ "item.blocked" = false, "item.column" = 0, "item.row" = 0 }, { "item.blocked" = false, "item.column" = 0, "item.row" = 1 }, { "item.blocked" = false, "item.column" = 0, "item.row" = 2 }]
+"chat.input" = ""
+"chat.mode" = 0
+"inventory-tooltip.scroll" = 0
+"inventory.highlights" = [{ "item.blocked" = false, "item.column" = 1, "item.row" = 1 }, { "item.blocked" = false, "item.column" = 2, "item.row" = 1 }]
 "inventory.hover_status" = "Broadsword x5"
-"inventory.items" = [{ "item.amount" = 1234, "item.column" = 0, "item.columns" = 1, "item.icon" = 35, "item.name" = "Gold", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 1, "item.columns" = 1, "item.icon" = 37, "item.name" = "Item 2", "item.row" = 0, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 2, "item.columns" = 1, "item.icon" = 39, "item.name" = "Item 3", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 3, "item.columns" = 1, "item.icon" = 40, "item.name" = "Item 4", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 4, "item.columns" = 1, "item.icon" = 41, "item.name" = "Item 5", "item.row" = 0, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 5, "item.columns" = 1, "item.icon" = 42, "item.name" = "Item 6", "item.row" = 0, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 6, "item.columns" = 1, "item.icon" = 43, "item.name" = "Item 7", "item.row" = 0, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 7, "item.columns" = 1, "item.icon" = 44, "item.name" = "Item 8", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 8, "item.columns" = 1, "item.icon" = 45, "item.name" = "Item 9", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 9, "item.columns" = 1, "item.icon" = 47, "item.name" = "Item 10", "item.row" = 0, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 10, "item.columns" = 1, "item.icon" = 49, "item.name" = "Item 11", "item.row" = 0, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 11, "item.columns" = 1, "item.icon" = 50, "item.name" = "Item 12", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 12, "item.columns" = 1, "item.icon" = 212, "item.name" = "Item 13", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 13, "item.columns" = 1, "item.icon" = 213, "item.name" = "Item 14", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 14, "item.columns" = 1, "item.icon" = 214, "item.name" = "Item 15", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 15, "item.columns" = 1, "item.icon" = 219, "item.name" = "Item 16", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }]
+"inventory.items" = [{ "item.amount" = 5, "item.column" = 1, "item.columns" = 2, "item.icon" = 35, "item.name" = "Gold", "item.row" = 1, "item.rows" = 1, "item.size" = 4, "item.visible" = true, "item.weight" = 1 }]
 "inventory.tooltip_visible" = true
+"item_tooltip.height" = 38
+"item_tooltip.left" = 197
+"item_tooltip.line_count" = 2
+"item_tooltip.lines" = [{ "item.color" = "#e1e1e1", "item.kind" = "title", "item.text" = "5 Gold" }, { "item.color" = "#c0bcb0", "item.kind" = "type", "item.text" = "currency" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"item_tooltip.scroll_down_visible" = false
+"item_tooltip.scroll_down_y" = 0
+"item_tooltip.scroll_up_y" = 0
+"item_tooltip.scroll_x" = 0
+"item_tooltip.top" = 368
+"item_tooltip.transform_visible" = false
+"item_tooltip.width" = 61
+
+[[preview]]
+name = "type-03-heal"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps", "panel-inventory", "inventory-tooltip"]
+[preview.values]
+"chat.input" = ""
+"chat.mode" = 0
+"inventory-tooltip.scroll" = 0
+"inventory.highlights" = [{ "item.blocked" = false, "item.column" = 1, "item.row" = 1 }, { "item.blocked" = false, "item.column" = 1, "item.row" = 2 }]
+"inventory.hover_status" = "Broadsword x5"
+"inventory.items" = [{ "item.amount" = 1, "item.column" = 1, "item.columns" = 1, "item.icon" = 23, "item.name" = "small Health Potion", "item.row" = 1, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }]
+"inventory.tooltip_visible" = true
+"item_tooltip.height" = 38
+"item_tooltip.left" = 171
+"item_tooltip.line_count" = 2
+"item_tooltip.lines" = [{ "item.color" = "#e1e1e1", "item.kind" = "title", "item.text" = "small Health Potion" }, { "item.color" = "#c0bcb0", "item.kind" = "type", "item.text" = "potion + 20hp" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"item_tooltip.scroll_down_visible" = false
+"item_tooltip.scroll_down_y" = 0
+"item_tooltip.scroll_up_y" = 0
+"item_tooltip.scroll_x" = 0
+"item_tooltip.top" = 368
+"item_tooltip.transform_visible" = false
+"item_tooltip.width" = 110
+
+[[preview]]
+name = "type-04-teleport"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps", "panel-inventory", "inventory-tooltip"]
+[preview.values]
+"chat.input" = ""
+"chat.mode" = 0
+"inventory-tooltip.scroll" = 0
+"inventory.highlights" = [{ "item.blocked" = false, "item.column" = 1, "item.row" = 1 }, { "item.blocked" = false, "item.column" = 1, "item.row" = 2 }]
+"inventory.hover_status" = "Broadsword x5"
+"inventory.items" = [{ "item.amount" = 1, "item.column" = 1, "item.columns" = 1, "item.icon" = 62, "item.name" = "Scroll Of Admin (no value)", "item.row" = 1, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }]
+"inventory.tooltip_visible" = true
+"item_tooltip.height" = 38
+"item_tooltip.left" = 171
+"item_tooltip.line_count" = 2
+"item_tooltip.lines" = [{ "item.color" = "#e1e1e1", "item.kind" = "title", "item.text" = "Scroll Of Admin (no value)" }, { "item.color" = "#c0bcb0", "item.kind" = "type", "item.text" = "teleport" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"item_tooltip.scroll_down_visible" = false
+"item_tooltip.scroll_down_y" = 0
+"item_tooltip.scroll_up_y" = 0
+"item_tooltip.scroll_x" = 0
+"item_tooltip.top" = 368
+"item_tooltip.transform_visible" = false
+"item_tooltip.width" = 142
+
+[[preview]]
+name = "type-09-key"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps", "panel-inventory", "inventory-tooltip"]
+[preview.values]
+"chat.input" = ""
+"chat.mode" = 0
+"inventory-tooltip.scroll" = 0
+"inventory.highlights" = [{ "item.blocked" = false, "item.column" = 1, "item.row" = 1 }, { "item.blocked" = false, "item.column" = 1, "item.row" = 2 }]
+"inventory.hover_status" = "Broadsword x5"
+"inventory.items" = [{ "item.amount" = 1, "item.column" = 1, "item.columns" = 1, "item.icon" = 247, "item.name" = "Normal Key", "item.row" = 1, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }]
+"inventory.tooltip_visible" = true
+"item_tooltip.height" = 38
+"item_tooltip.left" = 171
+"item_tooltip.line_count" = 2
+"item_tooltip.lines" = [{ "item.color" = "#e1e1e1", "item.kind" = "title", "item.text" = "Normal Key" }, { "item.color" = "#c0bcb0", "item.kind" = "type", "item.text" = "key" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"item_tooltip.scroll_down_visible" = false
+"item_tooltip.scroll_down_y" = 0
+"item_tooltip.scroll_up_y" = 0
+"item_tooltip.scroll_x" = 0
+"item_tooltip.top" = 368
+"item_tooltip.transform_visible" = false
+"item_tooltip.width" = 74
+
+[[preview]]
+name = "type-10-weapon"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps", "panel-inventory", "inventory-tooltip"]
+[preview.values]
+"chat.input" = ""
+"chat.mode" = 0
+"inventory-tooltip.scroll" = 0
+"inventory.highlights" = []
+"inventory.hover_status" = "Broadsword x5"
+"inventory.items" = [{ "item.amount" = 1, "item.column" = 1, "item.columns" = 1, "item.icon" = 184, "item.name" = "Lance", "item.row" = 1, "item.rows" = 4, "item.size" = 3, "item.visible" = true, "item.weight" = 1 }]
+"inventory.tooltip_visible" = true
+"item_tooltip.height" = 68
+"item_tooltip.left" = 171
+"item_tooltip.line_count" = 4
+"item_tooltip.lines" = [{ "item.color" = "#e1e1e1", "item.kind" = "title", "item.text" = "Lance" }, { "item.color" = "#c0bcb0", "item.kind" = "type", "item.text" = "wearable weapon" }, { "item.color" = "#bebebe", "item.kind" = "stat", "item.text" = "damage: 1-2" }, { "item.color" = "#bebebe", "item.kind" = "stat", "item.text" = "plus+ 1hit" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"item_tooltip.scroll_down_visible" = false
+"item_tooltip.scroll_down_y" = 0
+"item_tooltip.scroll_up_y" = 0
+"item_tooltip.scroll_x" = 0
+"item_tooltip.top" = 368
+"item_tooltip.transform_visible" = false
+"item_tooltip.width" = 104
+
+[[preview]]
+name = "type-11-shield"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps", "panel-inventory", "inventory-tooltip"]
+[preview.values]
+"chat.input" = ""
+"chat.mode" = 0
+"inventory-tooltip.scroll" = 0
+"inventory.highlights" = [{ "item.blocked" = false, "item.column" = 1, "item.row" = 1 }, { "item.blocked" = false, "item.column" = 1, "item.row" = 2 }, { "item.blocked" = false, "item.column" = 2, "item.row" = 1 }, { "item.blocked" = false, "item.column" = 2, "item.row" = 2 }]
+"inventory.hover_status" = "Broadsword x5"
+"inventory.items" = [{ "item.amount" = 1, "item.column" = 1, "item.columns" = 2, "item.icon" = 69, "item.name" = "Iron Shield", "item.row" = 1, "item.rows" = 2, "item.size" = 5, "item.visible" = true, "item.weight" = 1 }]
+"inventory.tooltip_visible" = true
+"item_tooltip.height" = 38
+"item_tooltip.left" = 197
+"item_tooltip.line_count" = 2
+"item_tooltip.lines" = [{ "item.color" = "#e1e1e1", "item.kind" = "title", "item.text" = "Iron Shield" }, { "item.color" = "#c0bcb0", "item.kind" = "type", "item.text" = "wearable shield" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"item_tooltip.scroll_down_visible" = false
+"item_tooltip.scroll_down_y" = 0
+"item_tooltip.scroll_up_y" = 0
+"item_tooltip.scroll_x" = 0
+"item_tooltip.top" = 368
+"item_tooltip.transform_visible" = false
+"item_tooltip.width" = 93
+
+[[preview]]
+name = "type-12-armor"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps", "panel-inventory", "inventory-tooltip"]
+[preview.values]
+"chat.input" = ""
+"chat.mode" = 0
+"inventory-tooltip.scroll" = 0
+"inventory.highlights" = [{ "item.blocked" = false, "item.column" = 1, "item.row" = 1 }, { "item.blocked" = false, "item.column" = 1, "item.row" = 2 }, { "item.blocked" = false, "item.column" = 1, "item.row" = 3 }, { "item.blocked" = false, "item.column" = 2, "item.row" = 1 }, { "item.blocked" = false, "item.column" = 2, "item.row" = 2 }, { "item.blocked" = false, "item.column" = 2, "item.row" = 3 }]
+"inventory.hover_status" = "Broadsword x5"
+"inventory.items" = [{ "item.amount" = 1, "item.column" = 1, "item.columns" = 2, "item.icon" = 65, "item.name" = "Cleric Custome", "item.row" = 1, "item.rows" = 3, "item.size" = 6, "item.visible" = true, "item.weight" = 1 }]
+"inventory.tooltip_visible" = true
+"item_tooltip.height" = 53
+"item_tooltip.left" = 197
+"item_tooltip.line_count" = 3
+"item_tooltip.lines" = [{ "item.color" = "#e1e1e1", "item.kind" = "title", "item.text" = "Cleric Custome" }, { "item.color" = "#c0bcb0", "item.kind" = "type", "item.text" = "male clothing" }, { "item.color" = "#bebebe", "item.kind" = "stat", "item.text" = "def+ 1eva 1ar" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"item_tooltip.scroll_down_visible" = false
+"item_tooltip.scroll_down_y" = 0
+"item_tooltip.scroll_up_y" = 0
+"item_tooltip.scroll_x" = 0
+"item_tooltip.top" = 368
+"item_tooltip.transform_visible" = false
+"item_tooltip.width" = 90
+
+[[preview]]
+name = "type-13-hat"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps", "panel-inventory", "inventory-tooltip"]
+[preview.values]
+"chat.input" = ""
+"chat.mode" = 0
+"inventory-tooltip.scroll" = 0
+"inventory.highlights" = [{ "item.blocked" = false, "item.column" = 1, "item.row" = 1 }, { "item.blocked" = false, "item.column" = 1, "item.row" = 2 }, { "item.blocked" = false, "item.column" = 2, "item.row" = 1 }, { "item.blocked" = false, "item.column" = 2, "item.row" = 2 }]
+"inventory.hover_status" = "Broadsword x5"
+"inventory.items" = [{ "item.amount" = 1, "item.column" = 1, "item.columns" = 2, "item.icon" = 185, "item.name" = "Blue Magical Hat", "item.row" = 1, "item.rows" = 2, "item.size" = 5, "item.visible" = true, "item.weight" = 1 }]
+"inventory.tooltip_visible" = true
+"item_tooltip.height" = 38
+"item_tooltip.left" = 197
+"item_tooltip.line_count" = 2
+"item_tooltip.lines" = [{ "item.color" = "#e1e1e1", "item.kind" = "title", "item.text" = "Blue Magical Hat" }, { "item.color" = "#c0bcb0", "item.kind" = "type", "item.text" = "wearable hat" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"item_tooltip.scroll_down_visible" = false
+"item_tooltip.scroll_down_y" = 0
+"item_tooltip.scroll_up_y" = 0
+"item_tooltip.scroll_x" = 0
+"item_tooltip.top" = 368
+"item_tooltip.transform_visible" = false
+"item_tooltip.width" = 101
+
+[[preview]]
+name = "type-14-boots"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps", "panel-inventory", "inventory-tooltip"]
+[preview.values]
+"chat.input" = ""
+"chat.mode" = 0
+"inventory-tooltip.scroll" = 0
+"inventory.highlights" = [{ "item.blocked" = false, "item.column" = 1, "item.row" = 1 }, { "item.blocked" = false, "item.column" = 1, "item.row" = 2 }, { "item.blocked" = false, "item.column" = 2, "item.row" = 1 }, { "item.blocked" = false, "item.column" = 2, "item.row" = 2 }]
+"inventory.hover_status" = "Broadsword x5"
+"inventory.items" = [{ "item.amount" = 1, "item.column" = 1, "item.columns" = 2, "item.icon" = 88, "item.name" = "Blue Boots", "item.row" = 1, "item.rows" = 2, "item.size" = 5, "item.visible" = true, "item.weight" = 1 }]
+"inventory.tooltip_visible" = true
+"item_tooltip.height" = 38
+"item_tooltip.left" = 197
+"item_tooltip.line_count" = 2
+"item_tooltip.lines" = [{ "item.color" = "#e1e1e1", "item.kind" = "title", "item.text" = "Blue Boots" }, { "item.color" = "#c0bcb0", "item.kind" = "type", "item.text" = "wearable boots" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"item_tooltip.scroll_down_visible" = false
+"item_tooltip.scroll_down_y" = 0
+"item_tooltip.scroll_up_y" = 0
+"item_tooltip.scroll_x" = 0
+"item_tooltip.top" = 368
+"item_tooltip.transform_visible" = false
+"item_tooltip.width" = 92
+
+[[preview]]
+name = "type-15-gloves"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps", "panel-inventory", "inventory-tooltip"]
+[preview.values]
+"chat.input" = ""
+"chat.mode" = 0
+"inventory-tooltip.scroll" = 0
+"inventory.highlights" = [{ "item.blocked" = false, "item.column" = 1, "item.row" = 1 }, { "item.blocked" = false, "item.column" = 1, "item.row" = 2 }, { "item.blocked" = false, "item.column" = 2, "item.row" = 1 }, { "item.blocked" = false, "item.column" = 2, "item.row" = 2 }]
+"inventory.hover_status" = "Broadsword x5"
+"inventory.items" = [{ "item.amount" = 1, "item.column" = 1, "item.columns" = 2, "item.icon" = 66, "item.name" = "Leather Gloves", "item.row" = 1, "item.rows" = 2, "item.size" = 5, "item.visible" = true, "item.weight" = 1 }]
+"inventory.tooltip_visible" = true
+"item_tooltip.height" = 53
+"item_tooltip.left" = 197
+"item_tooltip.line_count" = 3
+"item_tooltip.lines" = [{ "item.color" = "#e1e1e1", "item.kind" = "title", "item.text" = "Leather Gloves" }, { "item.color" = "#c0bcb0", "item.kind" = "type", "item.text" = "wearable gloves" }, { "item.color" = "#bebebe", "item.kind" = "stat", "item.text" = "def+ 1ar" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"item_tooltip.scroll_down_visible" = false
+"item_tooltip.scroll_down_y" = 0
+"item_tooltip.scroll_up_y" = 0
+"item_tooltip.scroll_x" = 0
+"item_tooltip.top" = 368
+"item_tooltip.transform_visible" = false
+"item_tooltip.width" = 97
+
+[[preview]]
+name = "type-16-accessory"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps", "panel-inventory", "inventory-tooltip"]
+[preview.values]
+"chat.input" = ""
+"chat.mode" = 0
+"inventory-tooltip.scroll" = 0
+"inventory.highlights" = [{ "item.blocked" = false, "item.column" = 1, "item.row" = 1 }, { "item.blocked" = false, "item.column" = 1, "item.row" = 2 }]
+"inventory.hover_status" = "Broadsword x5"
+"inventory.items" = [{ "item.amount" = 1, "item.column" = 1, "item.columns" = 1, "item.icon" = 79, "item.name" = "Water Crystal", "item.row" = 1, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }]
+"inventory.tooltip_visible" = true
+"item_tooltip.height" = 38
+"item_tooltip.left" = 171
+"item_tooltip.line_count" = 2
+"item_tooltip.lines" = [{ "item.color" = "#fac85a", "item.kind" = "title", "item.text" = "Water Crystal" }, { "item.color" = "#c0bcb0", "item.kind" = "type", "item.text" = "wearable accessory" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"item_tooltip.scroll_down_visible" = false
+"item_tooltip.scroll_down_y" = 0
+"item_tooltip.scroll_up_y" = 0
+"item_tooltip.scroll_x" = 0
+"item_tooltip.top" = 368
+"item_tooltip.transform_visible" = false
+"item_tooltip.width" = 114
+
+[[preview]]
+name = "type-17-belt"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps", "panel-inventory", "inventory-tooltip"]
+[preview.values]
+"chat.input" = ""
+"chat.mode" = 0
+"inventory-tooltip.scroll" = 0
+"inventory.highlights" = [{ "item.blocked" = false, "item.column" = 1, "item.row" = 1 }, { "item.blocked" = false, "item.column" = 2, "item.row" = 1 }]
+"inventory.hover_status" = "Broadsword x5"
+"inventory.items" = [{ "item.amount" = 1, "item.column" = 1, "item.columns" = 2, "item.icon" = 60, "item.name" = "Leather Belt", "item.row" = 1, "item.rows" = 1, "item.size" = 4, "item.visible" = true, "item.weight" = 1 }]
+"inventory.tooltip_visible" = true
+"item_tooltip.height" = 98
+"item_tooltip.left" = 197
+"item_tooltip.line_count" = 6
+"item_tooltip.lines" = [{ "item.color" = "#e1e1e1", "item.kind" = "title", "item.text" = "Leather Belt" }, { "item.color" = "#c0bcb0", "item.kind" = "type", "item.text" = "wearable belt" }, { "item.color" = "#bebebe", "item.kind" = "stat", "item.text" = "damage: 100 air" }, { "item.color" = "#bebebe", "item.kind" = "stat", "item.text" = "add+ 10hp" }, { "item.color" = "#bebebe", "item.kind" = "stat", "item.text" = "def+ 1eva" }, { "item.color" = "#bebebe", "item.kind" = "stat", "item.text" = "stat+ 2a 2c" }]
+"item_tooltip.scroll_down_visible" = false
+"item_tooltip.scroll_down_y" = 0
+"item_tooltip.scroll_up_y" = 0
+"item_tooltip.scroll_x" = 0
+"item_tooltip.top" = 338
+"item_tooltip.transform_visible" = false
+"item_tooltip.width" = 96
+
+[[preview]]
+name = "type-18-necklace"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps", "panel-inventory", "inventory-tooltip"]
+[preview.values]
+"chat.input" = ""
+"chat.mode" = 0
+"inventory-tooltip.scroll" = 0
+"inventory.highlights" = [{ "item.blocked" = false, "item.column" = 1, "item.row" = 1 }, { "item.blocked" = false, "item.column" = 2, "item.row" = 1 }]
+"inventory.hover_status" = "Broadsword x5"
+"inventory.items" = [{ "item.amount" = 1, "item.column" = 1, "item.columns" = 2, "item.icon" = 67, "item.name" = "Emerald Necklace", "item.row" = 1, "item.rows" = 1, "item.size" = 4, "item.visible" = true, "item.weight" = 1 }]
+"inventory.tooltip_visible" = true
+"item_tooltip.height" = 68
+"item_tooltip.left" = 197
+"item_tooltip.line_count" = 4
+"item_tooltip.lines" = [{ "item.color" = "#fac85a", "item.kind" = "title", "item.text" = "Emerald Necklace" }, { "item.color" = "#c0bcb0", "item.kind" = "type", "item.text" = "wearable necklace" }, { "item.color" = "#bebebe", "item.kind" = "stat", "item.text" = "add+ 10hp" }, { "item.color" = "#bebebe", "item.kind" = "stat", "item.text" = "stat+ 1s" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"item_tooltip.scroll_down_visible" = false
+"item_tooltip.scroll_down_y" = 0
+"item_tooltip.scroll_up_y" = 0
+"item_tooltip.scroll_x" = 0
+"item_tooltip.top" = 368
+"item_tooltip.transform_visible" = false
+"item_tooltip.width" = 110
+
+[[preview]]
+name = "type-19-ring"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps", "panel-inventory", "inventory-tooltip"]
+[preview.values]
+"chat.input" = ""
+"chat.mode" = 0
+"inventory-tooltip.scroll" = 0
+"inventory.highlights" = [{ "item.blocked" = false, "item.column" = 1, "item.row" = 1 }, { "item.blocked" = false, "item.column" = 1, "item.row" = 2 }]
+"inventory.hover_status" = "Broadsword x5"
+"inventory.items" = [{ "item.amount" = 1, "item.column" = 1, "item.columns" = 1, "item.icon" = 59, "item.name" = "Silver Ring", "item.row" = 1, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }]
+"inventory.tooltip_visible" = true
+"item_tooltip.height" = 53
+"item_tooltip.left" = 171
+"item_tooltip.line_count" = 3
+"item_tooltip.lines" = [{ "item.color" = "#e1e1e1", "item.kind" = "title", "item.text" = "Silver Ring" }, { "item.color" = "#c0bcb0", "item.kind" = "type", "item.text" = "wearable ring" }, { "item.color" = "#bebebe", "item.kind" = "stat", "item.text" = "add+ 15hp" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"item_tooltip.scroll_down_visible" = false
+"item_tooltip.scroll_down_y" = 0
+"item_tooltip.scroll_up_y" = 0
+"item_tooltip.scroll_x" = 0
+"item_tooltip.top" = 368
+"item_tooltip.transform_visible" = false
+"item_tooltip.width" = 83
+
+[[preview]]
+name = "type-20-armlet"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps", "panel-inventory", "inventory-tooltip"]
+[preview.values]
+"chat.input" = ""
+"chat.mode" = 0
+"inventory-tooltip.scroll" = 0
+"inventory.highlights" = [{ "item.blocked" = false, "item.column" = 1, "item.row" = 1 }, { "item.blocked" = false, "item.column" = 1, "item.row" = 2 }]
+"inventory.hover_status" = "Broadsword x5"
+"inventory.items" = [{ "item.amount" = 1, "item.column" = 1, "item.columns" = 1, "item.icon" = 57, "item.name" = "Silver Elf Braclet", "item.row" = 1, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }]
+"inventory.tooltip_visible" = true
+"item_tooltip.height" = 68
+"item_tooltip.left" = 171
+"item_tooltip.line_count" = 4
+"item_tooltip.lines" = [{ "item.color" = "#e1e1e1", "item.kind" = "title", "item.text" = "Silver Elf Braclet" }, { "item.color" = "#c0bcb0", "item.kind" = "type", "item.text" = "wearable bracelet" }, { "item.color" = "#bebebe", "item.kind" = "stat", "item.text" = "add+ 5hp" }, { "item.color" = "#bebebe", "item.kind" = "stat", "item.text" = "def+ 1eva" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"item_tooltip.scroll_down_visible" = false
+"item_tooltip.scroll_down_y" = 0
+"item_tooltip.scroll_up_y" = 0
+"item_tooltip.scroll_x" = 0
+"item_tooltip.top" = 368
+"item_tooltip.transform_visible" = false
+"item_tooltip.width" = 104
+
+[[preview]]
+name = "type-21-bracer"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps", "panel-inventory", "inventory-tooltip"]
+[preview.values]
+"chat.input" = ""
+"chat.mode" = 0
+"inventory-tooltip.scroll" = 0
+"inventory.highlights" = [{ "item.blocked" = false, "item.column" = 1, "item.row" = 1 }, { "item.blocked" = false, "item.column" = 1, "item.row" = 2 }]
+"inventory.hover_status" = "Broadsword x5"
+"inventory.items" = [{ "item.amount" = 1, "item.column" = 1, "item.columns" = 1, "item.icon" = 71, "item.name" = "Leather Bracer", "item.row" = 1, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }]
+"inventory.tooltip_visible" = true
+"item_tooltip.height" = 53
+"item_tooltip.left" = 171
+"item_tooltip.line_count" = 3
+"item_tooltip.lines" = [{ "item.color" = "#e1e1e1", "item.kind" = "title", "item.text" = "Leather Bracer" }, { "item.color" = "#c0bcb0", "item.kind" = "type", "item.text" = "wearable bracer" }, { "item.color" = "#bebebe", "item.kind" = "stat", "item.text" = "def+ 1ar" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"item_tooltip.scroll_down_visible" = false
+"item_tooltip.scroll_down_y" = 0
+"item_tooltip.scroll_up_y" = 0
+"item_tooltip.scroll_x" = 0
+"item_tooltip.top" = 368
+"item_tooltip.transform_visible" = false
+"item_tooltip.width" = 96
+
+[[preview]]
+name = "type-22-alcohol"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps", "panel-inventory", "inventory-tooltip"]
+[preview.values]
+"chat.input" = ""
+"chat.mode" = 0
+"inventory-tooltip.scroll" = 0
+"inventory.highlights" = [{ "item.blocked" = false, "item.column" = 1, "item.row" = 1 }, { "item.blocked" = false, "item.column" = 1, "item.row" = 2 }]
+"inventory.hover_status" = "Broadsword x5"
+"inventory.items" = [{ "item.amount" = 1, "item.column" = 1, "item.columns" = 1, "item.icon" = 221, "item.name" = "Small Fairysoda", "item.row" = 1, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }]
+"inventory.tooltip_visible" = true
+"item_tooltip.height" = 38
+"item_tooltip.left" = 171
+"item_tooltip.line_count" = 2
+"item_tooltip.lines" = [{ "item.color" = "#e1e1e1", "item.kind" = "title", "item.text" = "Small Fairysoda" }, { "item.color" = "#c0bcb0", "item.kind" = "type", "item.text" = "beverage" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"item_tooltip.scroll_down_visible" = false
+"item_tooltip.scroll_down_y" = 0
+"item_tooltip.scroll_up_y" = 0
+"item_tooltip.scroll_x" = 0
+"item_tooltip.top" = 368
+"item_tooltip.transform_visible" = false
+"item_tooltip.width" = 93
+
+[[preview]]
+name = "type-23-effect-potion"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps", "panel-inventory", "inventory-tooltip"]
+[preview.values]
+"chat.input" = ""
+"chat.mode" = 0
+"inventory-tooltip.scroll" = 0
+"inventory.highlights" = [{ "item.blocked" = false, "item.column" = 1, "item.row" = 1 }, { "item.blocked" = false, "item.column" = 1, "item.row" = 2 }]
+"inventory.hover_status" = "Broadsword x5"
+"inventory.items" = [{ "item.amount" = 1, "item.column" = 1, "item.columns" = 1, "item.icon" = 8, "item.name" = "Potion of Flames", "item.row" = 1, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }]
+"inventory.tooltip_visible" = true
+"item_tooltip.height" = 38
+"item_tooltip.left" = 171
+"item_tooltip.line_count" = 2
+"item_tooltip.lines" = [{ "item.color" = "#e1e1e1", "item.kind" = "title", "item.text" = "Potion of Flames" }, { "item.color" = "#c0bcb0", "item.kind" = "type", "item.text" = "effect" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"item_tooltip.scroll_down_visible" = false
+"item_tooltip.scroll_down_y" = 0
+"item_tooltip.scroll_up_y" = 0
+"item_tooltip.scroll_x" = 0
+"item_tooltip.top" = 368
+"item_tooltip.transform_visible" = false
+"item_tooltip.width" = 98
+
+[[preview]]
+name = "type-24-hair-dye"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps", "panel-inventory", "inventory-tooltip"]
+[preview.values]
+"chat.input" = ""
+"chat.mode" = 0
+"inventory-tooltip.scroll" = 0
+"inventory.highlights" = [{ "item.blocked" = false, "item.column" = 1, "item.row" = 1 }, { "item.blocked" = false, "item.column" = 1, "item.row" = 2 }]
+"inventory.hover_status" = "Broadsword x5"
+"inventory.items" = [{ "item.amount" = 1, "item.column" = 1, "item.columns" = 1, "item.icon" = 223, "item.name" = "Brown Hair Dye", "item.row" = 1, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }]
+"inventory.tooltip_visible" = true
+"item_tooltip.height" = 38
+"item_tooltip.left" = 171
+"item_tooltip.line_count" = 2
+"item_tooltip.lines" = [{ "item.color" = "#e1e1e1", "item.kind" = "title", "item.text" = "Brown Hair Dye" }, { "item.color" = "#c0bcb0", "item.kind" = "type", "item.text" = "hairdye" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"item_tooltip.scroll_down_visible" = false
+"item_tooltip.scroll_down_y" = 0
+"item_tooltip.scroll_up_y" = 0
+"item_tooltip.scroll_x" = 0
+"item_tooltip.top" = 368
+"item_tooltip.transform_visible" = false
+"item_tooltip.width" = 94
+
+[[preview]]
+name = "type-25-cure-curse"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps", "panel-inventory", "inventory-tooltip"]
+[preview.values]
+"chat.input" = ""
+"chat.mode" = 0
+"inventory-tooltip.scroll" = 0
+"inventory.highlights" = [{ "item.blocked" = false, "item.column" = 1, "item.row" = 1 }, { "item.blocked" = false, "item.column" = 1, "item.row" = 2 }]
+"inventory.hover_status" = "Broadsword x5"
+"inventory.items" = [{ "item.amount" = 1, "item.column" = 1, "item.columns" = 1, "item.icon" = 7, "item.name" = "Cure Potion", "item.row" = 1, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }]
+"inventory.tooltip_visible" = true
+"item_tooltip.height" = 38
+"item_tooltip.left" = 171
+"item_tooltip.line_count" = 2
+"item_tooltip.lines" = [{ "item.color" = "#e1e1e1", "item.kind" = "title", "item.text" = "Cure Potion" }, { "item.color" = "#c0bcb0", "item.kind" = "type", "item.text" = "medicine" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"item_tooltip.scroll_down_visible" = false
+"item_tooltip.scroll_down_y" = 0
+"item_tooltip.scroll_up_y" = 0
+"item_tooltip.scroll_x" = 0
+"item_tooltip.top" = 368
+"item_tooltip.transform_visible" = false
+"item_tooltip.width" = 75
+
+[[preview]]
+name = "extended-off"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps", "panel-inventory", "inventory-tooltip"]
+[preview.values]
+"chat.input" = ""
+"chat.mode" = 0
+"inventory-tooltip.scroll" = 0
+"inventory.highlights" = [{ "item.blocked" = false, "item.column" = 1, "item.row" = 1 }, { "item.blocked" = false, "item.column" = 1, "item.row" = 2 }]
+"inventory.hover_status" = "Broadsword x5"
+"inventory.items" = [{ "item.amount" = 2, "item.column" = 1, "item.columns" = 1, "item.icon" = 23, "item.name" = "small Health Potion", "item.row" = 1, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }]
+"inventory.tooltip_visible" = true
+"item_tooltip.height" = 23
+"item_tooltip.left" = 171
+"item_tooltip.line_count" = 1
+"item_tooltip.lines" = [{ "item.color" = "#e1e1e1", "item.kind" = "title", "item.text" = "small Health Potion x2" }, { "item.color" = "#bebebe", "item.kind" = "type", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"item_tooltip.scroll_down_visible" = false
+"item_tooltip.scroll_down_y" = 0
+"item_tooltip.scroll_up_y" = 0
+"item_tooltip.scroll_x" = 0
+"item_tooltip.top" = 368
+"item_tooltip.transform_visible" = false
+"item_tooltip.width" = 124
+
+[[preview]]
+name = "flip-edge"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps", "panel-inventory", "inventory-tooltip"]
+[preview.values]
+"chat.input" = ""
+"chat.mode" = 0
+"inventory-tooltip.scroll" = 0
+"inventory.highlights" = []
+"inventory.hover_status" = "Broadsword x5"
+"inventory.items" = [{ "item.amount" = 1, "item.column" = 16, "item.columns" = 1, "item.icon" = 184, "item.name" = "Lance", "item.row" = 1, "item.rows" = 4, "item.size" = 3, "item.visible" = true, "item.weight" = 1 }]
+"inventory.tooltip_visible" = true
+"item_tooltip.height" = 68
+"item_tooltip.left" = 525
+"item_tooltip.line_count" = 4
+"item_tooltip.lines" = [{ "item.color" = "#e1e1e1", "item.kind" = "title", "item.text" = "Lance" }, { "item.color" = "#c0bcb0", "item.kind" = "type", "item.text" = "wearable weapon" }, { "item.color" = "#bebebe", "item.kind" = "stat", "item.text" = "damage: 1-2" }, { "item.color" = "#bebebe", "item.kind" = "stat", "item.text" = "plus+ 1hit" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"item_tooltip.scroll_down_visible" = false
+"item_tooltip.scroll_down_y" = 0
+"item_tooltip.scroll_up_y" = 0
+"item_tooltip.scroll_x" = 0
+"item_tooltip.top" = 368
+"item_tooltip.transform_visible" = false
+"item_tooltip.width" = 104
+
+[[preview]]
+name = "bottom-limit"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps", "panel-inventory", "inventory-tooltip"]
+[preview.values]
+"chat.input" = ""
+"chat.mode" = 0
+"inventory-tooltip.scroll" = 0
+"inventory.highlights" = []
+"inventory.hover_status" = "Broadsword x5"
+"inventory.items" = [{ "item.amount" = 1, "item.column" = 1, "item.columns" = 1, "item.icon" = 23, "item.name" = "small Health Potion", "item.row" = 3, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }]
+"inventory.tooltip_visible" = true
+"item_tooltip.height" = 38
+"item_tooltip.left" = 171
+"item_tooltip.line_count" = 2
+"item_tooltip.lines" = [{ "item.color" = "#e1e1e1", "item.kind" = "title", "item.text" = "small Health Potion" }, { "item.color" = "#c0bcb0", "item.kind" = "type", "item.text" = "potion + 20hp" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"item_tooltip.scroll_down_visible" = false
+"item_tooltip.scroll_down_y" = 0
+"item_tooltip.scroll_up_y" = 0
+"item_tooltip.scroll_x" = 0
+"item_tooltip.top" = 398
+"item_tooltip.transform_visible" = false
+"item_tooltip.width" = 110

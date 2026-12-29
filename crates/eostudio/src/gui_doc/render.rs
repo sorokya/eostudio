@@ -468,14 +468,36 @@ pub fn fill_samples(
         let is_empty = def.sample.as_ref().is_some_and(GuiValue::is_empty);
         let sample = match def.kind {
             ValueType::List => {
-                let count = if empty_lists {
-                    0
-                } else if long_lists {
-                    default_list_count(&def.key).max(9)
+                if empty_lists {
+                    GuiValue::List(Vec::new())
+                } else if let Some(GuiValue::List(rows)) = &def.sample {
+                    // Built-in sample rows carry the right sprite keys, colours and
+                    // positions (chat line icons, status icon places, cleared actor
+                    // overlays). Only extend them for the Long List preview.
+                    let mut rows = rows.clone();
+                    if long_lists && !rows.is_empty() {
+                        let wanted = default_list_count(&def.key).max(rows.len()).max(9);
+                        let original = rows.clone();
+                        while rows.len() < wanted {
+                            let next = original[rows.len() % original.len()].clone();
+                            rows.push(next);
+                        }
+                    } else if long_lists && rows.is_empty() {
+                        let count = default_list_count(&def.key).max(9);
+                        rows = match list_value(data, def, &items, &skills, count) {
+                            GuiValue::List(rows) => rows,
+                            _ => Vec::new(),
+                        };
+                    }
+                    GuiValue::List(rows)
                 } else {
-                    default_list_count(&def.key)
-                };
-                list_value(data, def, &items, &skills, count)
+                    let count = if long_lists {
+                        default_list_count(&def.key).max(9)
+                    } else {
+                        default_list_count(&def.key)
+                    };
+                    list_value(data, def, &items, &skills, count)
+                }
             }
             ValueType::Text => {
                 if let Some(GuiValue::Text(value)) = &def.sample
@@ -720,6 +742,7 @@ fn sample_flag(key: &str) -> bool {
             | "crafter.can_craft"
             | "jukebox.is_playing"
             | "jukebox.requester_shown"
+            | "shop.has_craft_items"
     )
 }
 
@@ -729,7 +752,19 @@ pub fn preview_list(data: &GuiData, screen_key: &str) -> Vec<gui::Preview> {
     let Some(screen) = data.screens.get(screen_key) else {
         return Vec::new();
     };
-    let mut out = screen.previews.clone();
+    let mut out: Vec<gui::Preview> = Vec::new();
+    let push_unique = |out: &mut Vec<gui::Preview>, mut preview: gui::Preview| {
+        preview.name = crate::display::title_case_label(&preview.name.replace(['-', '_'], " "));
+        if !out
+            .iter()
+            .any(|existing| existing.name.eq_ignore_ascii_case(&preview.name))
+        {
+            out.push(preview);
+        }
+    };
+    for preview in &screen.previews {
+        push_unique(&mut out, preview.clone());
+    }
     if out.is_empty() {
         out.push(gui::Preview {
             name: "Sample".to_owned(),
@@ -744,15 +779,18 @@ pub fn preview_list(data: &GuiData, screen_key: &str) -> Vec<gui::Preview> {
     for page in &screen.pages {
         let mut values = BTreeMap::new();
         values.insert(format!("{screen_key}.page"), GuiValue::Text(page.clone()));
-        out.push(gui::Preview {
-            name: crate::display::title_case_label(page),
-            hover: None,
-            hovers: Vec::new(),
-            pressed: None,
-            focused: None,
-            open: vec![screen_key.to_owned()],
-            values,
-        });
+        push_unique(
+            &mut out,
+            gui::Preview {
+                name: crate::display::title_case_label(page),
+                hover: None,
+                hovers: Vec::new(),
+                pressed: None,
+                focused: None,
+                open: vec![screen_key.to_owned()],
+                values,
+            },
+        );
     }
     if let Some(hovered) = first_hover_target(screen) {
         let mut values = BTreeMap::new();
@@ -762,43 +800,51 @@ pub fn preview_list(data: &GuiData, screen_key: &str) -> Vec<gui::Preview> {
                 GuiValue::Text(first_page.clone()),
             );
         }
-        out.push(gui::Preview {
-            name: "Hover".to_owned(),
-            hover: Some(hovered),
-            hovers: Vec::new(),
-            pressed: None,
-            focused: None,
-            open: vec![screen_key.to_owned()],
-            values,
-        });
+        push_unique(
+            &mut out,
+            gui::Preview {
+                name: "Hover".to_owned(),
+                hover: Some(hovered.clone()),
+                hovers: vec![hovered],
+                pressed: None,
+                focused: None,
+                open: vec![screen_key.to_owned()],
+                values,
+            },
+        );
     }
     if screen
         .elements
         .iter()
         .any(|element| element.kind == gui::ElementKind::List)
     {
-        out.push(gui::Preview {
-            name: "Empty".to_owned(),
-            hover: None,
-            hovers: Vec::new(),
-            pressed: None,
-            focused: None,
-            open: vec![screen_key.to_owned()],
-            values: BTreeMap::new(),
-        });
-        out.push(gui::Preview {
-            name: "Long List".to_owned(),
-            hover: None,
-            hovers: Vec::new(),
-            pressed: None,
-            focused: None,
-            open: vec![screen_key.to_owned()],
-            values: BTreeMap::new(),
-        });
+        push_unique(
+            &mut out,
+            gui::Preview {
+                name: "Empty".to_owned(),
+                hover: None,
+                hovers: Vec::new(),
+                pressed: None,
+                focused: None,
+                open: vec![screen_key.to_owned()],
+                values: BTreeMap::new(),
+            },
+        );
+        push_unique(
+            &mut out,
+            gui::Preview {
+                name: "Long List".to_owned(),
+                hover: None,
+                hovers: Vec::new(),
+                pressed: None,
+                focused: None,
+                open: vec![screen_key.to_owned()],
+                values: BTreeMap::new(),
+            },
+        );
     }
     out
 }
-
 fn first_hover_target(screen: &gui::Screen) -> Option<String> {
     fn from_condition(condition: &Condition) -> Option<String> {
         match condition {
@@ -822,6 +868,74 @@ fn first_hover_target(screen: &gui::Screen) -> Option<String> {
         })
 }
 
+/// Builds the sample state for one preview of a screen.
+pub fn preview_state(
+    data: &GuiData,
+    project: &Project,
+    preview: &gui::Preview,
+    screen_key: &str,
+    empty_lists: bool,
+    long_lists: bool,
+) -> GuiState {
+    let mut state = GuiState::new(data);
+    fill_samples(
+        &mut state,
+        data,
+        project,
+        empty_lists,
+        long_lists,
+        &gui_texts(project, data),
+    );
+    for (key, value) in &preview.values {
+        state.values.insert(key.clone(), value.clone());
+    }
+    state.hovered = preview
+        .hover
+        .clone()
+        .or_else(|| preview.hovers.first().cloned());
+    state.hovers = if preview.hovers.is_empty() {
+        preview.hover.iter().cloned().collect()
+    } else {
+        preview.hovers.clone()
+    };
+    state.pressed = preview.pressed.clone();
+    state.focused = preview.focused.clone();
+    state.open_screens = if preview.open.is_empty() {
+        vec![screen_key.to_owned()]
+    } else {
+        let mut open = preview.open.clone();
+        if !open.iter().any(|key| key == screen_key) {
+            open.push(screen_key.to_owned());
+        }
+        open
+    };
+    state
+}
+
+/// Element ids drawn (or clickable) in one screen preview.
+pub fn preview_visible_ids(
+    data: &GuiData,
+    project: &Project,
+    screen_key: &str,
+    preview: &gui::Preview,
+) -> std::collections::BTreeSet<String> {
+    let empty = preview.name == "Empty";
+    let long = preview.name == "Long List";
+    let state = preview_state(data, project, preview, screen_key, empty, long);
+    let evaluation = gui::evaluate_with_hits(data, &state);
+    let mut visible = std::collections::BTreeSet::new();
+    for item in evaluation.items {
+        visible.insert(item.element);
+    }
+    for hit in evaluation.hits {
+        visible.insert(hit.element);
+        if let Some(part) = hit.part {
+            visible.insert(part);
+        }
+    }
+    visible
+}
+
 /// Renders one screen preview into a bevel image at 1× using the shared
 /// client renderer. Layouts and open-screen overlays are resolved for the
 /// preview state.
@@ -840,46 +954,9 @@ pub fn render_screen(
     let local_screen = local.screens.get_mut(screen_key)?;
     local_screen.rect = [0, 0, width, height];
     local_screen.layouts.clear();
-    let mut state = GuiState::new(&local);
-    match preview.name.as_str() {
-        "Empty" => {
-            fill_samples(
-                &mut state,
-                &local,
-                project,
-                true,
-                false,
-                &gui_texts(project, data),
-            );
-        }
-        "Long List" => {
-            fill_samples(
-                &mut state,
-                &local,
-                project,
-                false,
-                true,
-                &gui_texts(project, data),
-            );
-        }
-        _ => {
-            fill_samples(
-                &mut state,
-                &local,
-                project,
-                false,
-                false,
-                &gui_texts(project, data),
-            );
-        }
-    }
-    for (key, value) in &preview.values {
-        state.values.insert(key.clone(), value.clone());
-    }
-    state.hovered = preview.hover.clone();
-    state.pressed = preview.pressed.clone();
-    state.focused = preview.focused.clone();
-    state.open_screens = vec![screen_key.to_owned()];
+    let empty = preview.name == "Empty";
+    let long = preview.name == "Long List";
+    let state = preview_state(&local, project, preview, screen_key, empty, long);
     let items = gui::evaluate_screen(&local, screen_key, &state);
     let rendered = paint(
         &items,
@@ -891,6 +968,66 @@ pub fn render_screen(
     Image::from_rgba(width as u32, height as u32, rendered.pixels).ok()
 }
 
+/// Renders a window or box at its place on a dimmed 640x480 game screen.
+pub fn render_composed(
+    data: &GuiData,
+    project: &Project,
+    source: &AppBitmapSource,
+    screen_key: &str,
+    preview: &gui::Preview,
+    show_game_screen: bool,
+) -> Option<Image> {
+    let screen = data.screens.get(screen_key)?;
+    let compose = show_game_screen
+        && matches!(
+            screen.kind,
+            gui::ScreenKind::Window
+                | gui::ScreenKind::Box
+                | gui::ScreenKind::Popup
+                | gui::ScreenKind::Panel
+        );
+    if !compose {
+        return render_screen(data, project, source, screen_key, preview);
+    }
+    let fonts = fonts()?;
+    let game_key = if data.screens.contains_key("main") {
+        "main"
+    } else {
+        "main-menu"
+    };
+    let mut game_preview = preview_list(data, game_key)
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| gui::Preview {
+            name: "Sample".to_owned(),
+            hover: None,
+            hovers: Vec::new(),
+            pressed: None,
+            focused: None,
+            open: vec![game_key.to_owned()],
+            values: BTreeMap::new(),
+        });
+    // The dimmed backdrop is only the game screen; overlays are painted at full
+    // strength above it only when the selected preview lists them as open.
+    game_preview.open = vec![game_key.to_owned()];
+    let game_image = render_screen(data, project, source, game_key, &game_preview)?;
+    let mut rendered = eostudio_render::Rgba8 {
+        width: game_image.width(),
+        height: game_image.height(),
+        pixels: game_image.rgba().to_vec(),
+    };
+    for pixel in rendered.pixels.as_chunks_mut::<4>().0 {
+        pixel[0] = (u16::from(pixel[0]) * 55 / 100) as u8;
+        pixel[1] = (u16::from(pixel[1]) * 55 / 100) as u8;
+        pixel[2] = (u16::from(pixel[2]) * 55 / 100) as u8;
+    }
+    let empty = preview.name == "Empty";
+    let long = preview.name == "Long List";
+    let state = preview_state(data, project, preview, screen_key, empty, long);
+    let items = gui::evaluate_screen(data, screen_key, &state);
+    eostudio_render::gui::paint_over(&mut rendered, &items, source as &dyn BitmapSource, fonts);
+    Image::from_rgba(rendered.width, rendered.height, rendered.pixels).ok()
+}
 /// Renders a sprite cut-out from the project graphics as a bevel image with
 /// the sprite's black color key applied.
 pub fn sprite_image(

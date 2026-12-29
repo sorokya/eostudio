@@ -27,6 +27,7 @@ pub(crate) fn document_repo_path(project: Option<&Project>, key: &DocKey) -> Opt
         DocKey::Schema(table) => Some(format!("schema/{table}.toml")),
         DocKey::GuiScreen(screen) => Some(format!("gui/screens/{screen}.toml")),
         DocKey::GuiTheme => Some("gui/theme.toml".to_owned()),
+        DocKey::GuiMessages => Some("gui/messages.toml".to_owned()),
         _ => None,
     }
 }

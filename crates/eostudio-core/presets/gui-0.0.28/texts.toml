@@ -15,9 +15,9 @@
 #
 # Every GameText_* and DialogText_* constant defined in Stringunit.h is listed,
 # including the constants the client defines but never reads by name; plus the
-# text ids the client reaches by raw number (amount prompts, the ten hair colour
+# text ids the client reaches by raw number (amount prompts, the ten hair color
 # names, stat labels, keyboard layouts, loading tips) and the twenty song names.
-# 0.0.28 reads the hair colour names at lines 167-176 by raw id (Gfx_game.cpp:2843).
+# 0.0.28 reads the hair color names at lines 167-176 by raw id (Gfx_game.cpp:2843).
 # ---- GameText_* (English UI texts, dat006 / table 6) ----
 
 [[text]]

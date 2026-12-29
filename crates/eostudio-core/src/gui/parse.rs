@@ -354,6 +354,7 @@ pub fn parse_sprites(file: &str, text: &str) -> Result<Vec<SpriteDef>, GuiError>
                 "states",
                 "frames",
                 "slices",
+                "accept",
             ],
         )?;
         let key = req_str(&sp, raw, "key")?;
@@ -452,6 +453,10 @@ pub fn parse_sprites(file: &str, text: &str) -> Result<Vec<SpriteDef>, GuiError>
                 })
             }
         };
+        let accept = match raw.get("accept") {
+            None => Vec::new(),
+            Some(value) => parse_accept(&sp, value)?,
+        };
         out.push(SpriteDef {
             key,
             name,
@@ -462,6 +467,7 @@ pub fn parse_sprites(file: &str, text: &str) -> Result<Vec<SpriteDef>, GuiError>
             states,
             frames,
             slices,
+            accept,
         });
     }
     Ok(out)

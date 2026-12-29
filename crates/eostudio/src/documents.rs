@@ -65,6 +65,8 @@ pub enum DocKey {
     GuiScreen(String),
     /// The theme colours and text styles document (gui/theme.toml).
     GuiTheme,
+    /// The Messages document (gui/messages.toml).
+    GuiMessages,
     /// A screen compared side by side with the client default.
     GuiCompare {
         screen: String,
@@ -102,6 +104,7 @@ impl DocKey {
             }
             Self::GuiScreen(key) => format!("guiscreen:{key}"),
             Self::GuiTheme => "guitheme".to_owned(),
+            Self::GuiMessages => "guimessages".to_owned(),
             Self::GuiCompare { screen } => format!("guicompare:{screen}"),
             Self::GuiTryIt(screen) => format!("guitryit:{screen}"),
         }
@@ -170,6 +173,8 @@ pub struct Document {
     pub gui: Option<crate::gui_doc::GuiScreenDoc>,
     /// The state of the Colors and Text Styles document.
     pub gui_theme: Option<crate::gui_doc::theme::GuiThemeDoc>,
+    /// The state of the Messages document.
+    pub gui_messages: Option<crate::gui_doc::messages_doc::MessagesDoc>,
     /// Undo history for GUI overlay edits.
     pub gui_history: crate::gui_doc::GuiHistory,
     /// Save point of the GUI history.
@@ -220,6 +225,7 @@ impl Document {
             last_text_edit: None,
             gui: None,
             gui_theme: None,
+            gui_messages: None,
             gui_history: crate::gui_doc::GuiHistory::default(),
             gui_save_point: crate::gui_doc::GuiSavePoint::default(),
             gui_compare: None,
@@ -299,6 +305,7 @@ pub fn document_title(project: Option<&Project>, key: &DocKey) -> String {
             })
             .unwrap_or_else(|| crate::display::humanize_slug(key)),
         DocKey::GuiTheme => "Colors and Text Styles".to_owned(),
+        DocKey::GuiMessages => "Messages".to_owned(),
         DocKey::GuiCompare { screen } => {
             let name = project
                 .and_then(|project| {
@@ -391,6 +398,7 @@ pub fn encode_document_key(key: &DocKey) -> String {
         }
         DocKey::GuiScreen(key) => format!("guiscreen\t{key}"),
         DocKey::GuiTheme => "guitheme".to_owned(),
+        DocKey::GuiMessages => "guimessages".to_owned(),
         DocKey::GuiCompare { screen } => format!("guicompare\t{screen}"),
         DocKey::GuiTryIt(screen) => format!("guitryit\t{screen}"),
     }
@@ -436,6 +444,7 @@ pub fn decode_document_key(text: &str) -> Option<DocKey> {
         }),
         "guiscreen" if parts.len() == 2 => Some(DocKey::GuiScreen(parts[1].to_owned())),
         "guitheme" if parts.len() == 1 => Some(DocKey::GuiTheme),
+        "guimessages" if parts.len() == 1 => Some(DocKey::GuiMessages),
         "guicompare" if parts.len() == 2 => Some(DocKey::GuiCompare {
             screen: parts[1].to_owned(),
         }),
@@ -483,7 +492,7 @@ pub fn document_key_available(project: &Project, key: &DocKey) -> bool {
             }
         }
         DocKey::GuiScreen(key) => project.gui_data().screens.contains_key(key),
-        DocKey::GuiTheme => true,
+        DocKey::GuiTheme | DocKey::GuiMessages => true,
         DocKey::GuiCompare { screen } => project.gui_data().screens.contains_key(screen),
         DocKey::GuiTryIt(screen) => project.gui_data().screens.contains_key(screen),
     }
@@ -548,6 +557,7 @@ pub fn placeholder_text(project: Option<&Project>, key: &DocKey, title: &str) ->
         DocKey::Compare { .. } => "Compare".to_owned(),
         DocKey::GuiScreen(key) => format!("gui/screens/{key}.toml"),
         DocKey::GuiTheme => "gui/theme.toml".to_owned(),
+        DocKey::GuiMessages => "gui/messages.toml".to_owned(),
         DocKey::GuiCompare { screen } => format!("gui/screens/{screen}.toml"),
         DocKey::GuiTryIt(screen) => format!("Try It: {screen}"),
     }

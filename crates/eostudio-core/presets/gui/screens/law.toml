@@ -205,6 +205,7 @@ name = "Law scroll bar"
 kind = "scrollbar"
 rect = [252, 44, 16, 200]
 target = "lines"
+position = { value = "law.thumb_offset" }
 up = { rect = [252, 44, 16, 15], hit = [252, 44, 16, 16], sprite = "window.scroll-up" }
 down = { rect = [252, 228, 16, 15], hit = [252, 228, 16, 16], sprite = "window.scroll-down" }
 thumb = { rect = [252, 60, 16, 15], hit = [252, 58, 16, 16], sprite = "window.scroll-thumb" }
@@ -240,34 +241,186 @@ accept = ["overlapping-click-areas"]
 sprite = "game.button-5"
 
 [[preview]]
-name = "Law menu"
+name = "menu"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
+"law.hovered_row" = 0
+"law.npc_name" = "Registrar"
 "law.page" = "menu"
+"law.scroll" = 0
+"law.thumb_offset" = 0
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
 
 [[preview]]
-name = "Law services"
+name = "marriage-menu"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
+"law.hovered_row" = 0
+"law.npc_name" = "Registrar"
 "law.page" = "services"
+"law.scroll" = 0
+"law.thumb_offset" = 0
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
 
 [[preview]]
-name = "Law marriage"
+name = "text-page"
+hover = "lines#2"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
+"law.hovered_row" = -1
+"law.lines" = [{ "item.link" = false, "item.text" = "Marriage ceremony" }, { "item.link" = false, "item.text" = "" }, { "item.link" = false, "item.text" = "Both partners must be present and " }, { "item.link" = false, "item.text" = "unmarried." }, { "item.link" = true, "item.text" = " Request a wedding" }]
+"law.npc_name" = "Registrar"
 "law.page" = "marriage"
+"law.scroll" = 0
+"law.thumb_offset" = 0
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
 
 [[preview]]
-name = "Law divorce"
+name = "long-scrolled-middle"
+hover = "lines#10"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
+"law.hovered_row" = -1
+"law.lines" = [{ "item.link" = false, "item.text" = "Law line 1" }, { "item.link" = false, "item.text" = "Law line 2" }, { "item.link" = false, "item.text" = "Law line 3" }, { "item.link" = false, "item.text" = "Law line 4" }, { "item.link" = false, "item.text" = "Law line 5" }, { "item.link" = false, "item.text" = "Law line 6" }, { "item.link" = false, "item.text" = "Law line 7" }, { "item.link" = false, "item.text" = "Law line 8" }, { "item.link" = false, "item.text" = "Law line 9" }, { "item.link" = false, "item.text" = "Law line 10" }, { "item.link" = false, "item.text" = "Law line 11" }, { "item.link" = false, "item.text" = "Law line 12" }, { "item.link" = false, "item.text" = "Law line 13" }, { "item.link" = false, "item.text" = "Law line 14" }, { "item.link" = false, "item.text" = "Law line 15" }, { "item.link" = false, "item.text" = "Law line 16" }, { "item.link" = false, "item.text" = "Law line 17" }, { "item.link" = false, "item.text" = "Law line 18" }, { "item.link" = false, "item.text" = "Law line 19" }, { "item.link" = false, "item.text" = "Law line 20" }, { "item.link" = false, "item.text" = "Law line 21" }, { "item.link" = false, "item.text" = "Law line 22" }, { "item.link" = false, "item.text" = "Law line 23" }, { "item.link" = false, "item.text" = "Law line 24" }]
+"law.npc_name" = "Registrar"
+"law.page" = "marriage"
+"law.scroll" = 8
+"law.thumb_offset" = 52
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+
+[[preview]]
+name = "back-hover"
+hover = ["back", "close"]
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"law.hovered_row" = 2
+"law.npc_name" = "Registrar"
+"law.page" = "services"
+"law.scroll" = 0
+"law.thumb_offset" = 0
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+
+[[preview]]
+name = "services"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"law.hovered_row" = 0
+"law.npc_name" = "Registrar"
+"law.page" = "services"
+"law.scroll" = 0
+"law.thumb_offset" = 0
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+
+[[preview]]
+name = "marriage"
+hover = "lines#3"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"law.hovered_row" = -1
+"law.lines" = [{ "item.link" = false, "item.text" = "Marriage" }, { "item.link" = false, "item.text" = "You are about to request marriage " }, { "item.link" = false, "item.text" = "approval, you and your partner need both " }, { "item.link" = false, "item.text" = "an approval to start a wedding." }, { "item.link" = false, "item.text" = "The marriage approval cost 500 gold. " }, { "item.link" = false, "item.text" = "Show this approval to the priest to " }, { "item.link" = false, "item.text" = "initialize a formal wedding." }, { "item.link" = true, "item.text" = " *Click here to buy approval" }]
+"law.npc_name" = "Registrar"
+"law.page" = "marriage"
+"law.scroll" = 0
+"law.thumb_offset" = 0
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+
+[[preview]]
+name = "divorce"
+hover = "lines#3"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"law.hovered_row" = -1
+"law.lines" = [{ "item.link" = false, "item.text" = "Divorce" }, { "item.link" = false, "item.text" = "You are about to divorce from your " }, { "item.link" = false, "item.text" = "current partner, and remove his/her name " }, { "item.link" = false, "item.text" = "from your paperdoll." }, { "item.link" = false, "item.text" = "A divorce request cost 10000 gold to " }, { "item.link" = false, "item.text" = "cover the registration fees." }, { "item.link" = true, "item.text" = " *Click here buy divorce" }]
+"law.npc_name" = "Registrar"
 "law.page" = "divorce"
+"law.scroll" = 0
+"law.thumb_offset" = 0
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
 
 [[preview]]
-name = "Law marriage, empty"
+name = "main-close-hover"
+hover = "close"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
-"law.lines" = []
-"law.page" = "marriage"
+"law.hovered_row" = 3
+"law.npc_name" = "Registrar"
+"law.page" = "menu"
+"law.scroll" = 0
+"law.thumb_offset" = 0
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
 
 [[preview]]
-name = "Law marriage, long list"
+name = "back-only-hover"
+hover = "back"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
-"law.lines" = [{ "item.hovered" = false, "item.link" = false, "item.text" = "Line 1" }, { "item.hovered" = false, "item.link" = false, "item.text" = "Line 2" }, { "item.hovered" = false, "item.link" = false, "item.text" = "Line 3" }, { "item.hovered" = false, "item.link" = false, "item.text" = "Line 4" }, { "item.hovered" = false, "item.link" = false, "item.text" = "Line 5" }, { "item.hovered" = false, "item.link" = false, "item.text" = "Line 6" }, { "item.hovered" = false, "item.link" = false, "item.text" = "Line 7" }, { "item.hovered" = false, "item.link" = false, "item.text" = "Line 8" }, { "item.hovered" = false, "item.link" = false, "item.text" = "Line 9" }, { "item.hovered" = false, "item.link" = false, "item.text" = "Line 10" }, { "item.hovered" = false, "item.link" = false, "item.text" = "Line 11" }, { "item.hovered" = false, "item.link" = false, "item.text" = "Line 12" }, { "item.hovered" = false, "item.link" = true, "item.text" = "Line 13" }]
+"law.hovered_row" = 3
+"law.npc_name" = "Registrar"
+"law.page" = "services"
+"law.scroll" = 0
+"law.thumb_offset" = 0
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+
+[[preview]]
+name = "close-only-hover"
+hover = "close"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"law.hovered_row" = 3
+"law.npc_name" = "Registrar"
+"law.page" = "services"
+"law.scroll" = 0
+"law.thumb_offset" = 0
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+
+[[preview]]
+name = "scroll-up-hover"
+hover = ["scrollbar#up", "lines#8"]
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"law.hovered_row" = -1
+"law.lines" = [{ "item.link" = false, "item.text" = "Law line 1" }, { "item.link" = false, "item.text" = "Law line 2" }, { "item.link" = false, "item.text" = "Law line 3" }, { "item.link" = false, "item.text" = "Law line 4" }, { "item.link" = false, "item.text" = "Law line 5" }, { "item.link" = false, "item.text" = "Law line 6" }, { "item.link" = false, "item.text" = "Law line 7" }, { "item.link" = false, "item.text" = "Law line 8" }, { "item.link" = false, "item.text" = "Law line 9" }, { "item.link" = false, "item.text" = "Law line 10" }, { "item.link" = false, "item.text" = "Law line 11" }, { "item.link" = false, "item.text" = "Law line 12" }, { "item.link" = false, "item.text" = "Law line 13" }, { "item.link" = false, "item.text" = "Law line 14" }, { "item.link" = false, "item.text" = "Law line 15" }, { "item.link" = false, "item.text" = "Law line 16" }, { "item.link" = false, "item.text" = "Law line 17" }, { "item.link" = false, "item.text" = "Law line 18" }, { "item.link" = false, "item.text" = "Law line 19" }, { "item.link" = false, "item.text" = "Law line 20" }, { "item.link" = false, "item.text" = "Law line 21" }, { "item.link" = false, "item.text" = "Law line 22" }, { "item.link" = false, "item.text" = "Law line 23" }, { "item.link" = false, "item.text" = "Law line 24" }]
+"law.npc_name" = "Registrar"
 "law.page" = "marriage"
-"law.scroll" = 1
+"law.scroll" = 8
+"law.thumb_offset" = 52
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+
+[[preview]]
+name = "scroll-down-hover"
+hover = ["scrollbar#down", "lines#8"]
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"law.hovered_row" = -1
+"law.lines" = [{ "item.link" = false, "item.text" = "Law line 1" }, { "item.link" = false, "item.text" = "Law line 2" }, { "item.link" = false, "item.text" = "Law line 3" }, { "item.link" = false, "item.text" = "Law line 4" }, { "item.link" = false, "item.text" = "Law line 5" }, { "item.link" = false, "item.text" = "Law line 6" }, { "item.link" = false, "item.text" = "Law line 7" }, { "item.link" = false, "item.text" = "Law line 8" }, { "item.link" = false, "item.text" = "Law line 9" }, { "item.link" = false, "item.text" = "Law line 10" }, { "item.link" = false, "item.text" = "Law line 11" }, { "item.link" = false, "item.text" = "Law line 12" }, { "item.link" = false, "item.text" = "Law line 13" }, { "item.link" = false, "item.text" = "Law line 14" }, { "item.link" = false, "item.text" = "Law line 15" }, { "item.link" = false, "item.text" = "Law line 16" }, { "item.link" = false, "item.text" = "Law line 17" }, { "item.link" = false, "item.text" = "Law line 18" }, { "item.link" = false, "item.text" = "Law line 19" }, { "item.link" = false, "item.text" = "Law line 20" }, { "item.link" = false, "item.text" = "Law line 21" }, { "item.link" = false, "item.text" = "Law line 22" }, { "item.link" = false, "item.text" = "Law line 23" }, { "item.link" = false, "item.text" = "Law line 24" }]
+"law.npc_name" = "Registrar"
+"law.page" = "marriage"
+"law.scroll" = 8
+"law.thumb_offset" = 52
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25

@@ -108,6 +108,17 @@ pub enum GuiMsg {
         doc: DocKey,
         on: bool,
     },
+    ToggleGameScreen {
+        doc: DocKey,
+        on: bool,
+    },
+    SideTab {
+        doc: DocKey,
+        tab: usize,
+    },
+    ToggleSide {
+        doc: DocKey,
+    },
     Zoom {
         doc: DocKey,
         delta: i32,
@@ -134,6 +145,7 @@ pub enum GuiMsg {
         doc: DocKey,
         action: GuiToolAction,
     },
+    ToolActive(GuiToolAction),
     PropertyChange {
         doc: DocKey,
         id: bevel::PropertyId,
@@ -201,6 +213,12 @@ pub enum GuiMsg {
         color: String,
         picked: bevel::Color,
     },
+    StringPickerFilter(String),
+    StringPickerSelect(Option<usize>),
+    StringPickerAccept,
+    StringPickerClosed,
+    Messages(MessagesMsg),
+    ThemeUsageActivate(usize),
     CompareResize {
         doc: DocKey,
         width: i32,
@@ -2090,6 +2108,51 @@ pub struct OpenErrorInfo {
     pub line: Option<u32>,
     pub reason: String,
     pub message: String,
+}
+
+/// Actions in the Messages document.
+#[derive(Debug, Clone)]
+pub enum MessagesMsg {
+    Resize {
+        doc: DocKey,
+        width: i32,
+        height: i32,
+    },
+    Trigger {
+        doc: DocKey,
+        index: usize,
+    },
+    Search {
+        doc: DocKey,
+        text: String,
+    },
+    Select {
+        doc: DocKey,
+        row: Option<usize>,
+    },
+    #[allow(dead_code)]
+    SelectKey {
+        doc: DocKey,
+        key: String,
+    },
+    PropertyChange {
+        doc: DocKey,
+        id: bevel::PropertyId,
+        value: bevel::Value,
+    },
+    MakeString {
+        doc: DocKey,
+    },
+    OpenTable {
+        doc: DocKey,
+    },
+    AddMap {
+        doc: DocKey,
+    },
+    UsageActivate {
+        doc: DocKey,
+        row: usize,
+    },
 }
 
 /// Document tab actions.

@@ -48,6 +48,9 @@ pub fn write_sprites(sprites: &[SpriteDef]) -> String {
         let _ = writeln!(out, "file = {}", sprite.file);
         let _ = writeln!(out, "graphic = {}", sprite.graphic);
         let _ = writeln!(out, "rect = {}", write_rect(sprite.rect));
+        if !sprite.accept.is_empty() {
+            let _ = writeln!(out, "accept = {}", write_string_array(&sprite.accept));
+        }
         if sprite.transparent != Transparent::None {
             let _ = writeln!(
                 out,

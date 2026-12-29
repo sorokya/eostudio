@@ -50,6 +50,11 @@ enum P {
     LineHeight,
     MaxLines,
     TextColor,
+    PickString,
+    OpenString,
+    PickCaption,
+    OpenCaption,
+    OpenHintString,
     // Edit fields
     Value = 90,
     MaxLength,
@@ -113,10 +118,30 @@ enum P {
     Drop,
     // Status bar message
     Hint = 280,
+    // Motion and scroll offsets
+    Follow = 300,
+    Offset,
+    Clip,
 }
 
 fn pid(key: P) -> PropertyId {
     PropertyId::new(key as u32)
+}
+
+fn string_source_label(data: &GuiData, project: &Project, text_key: &str) -> String {
+    data.texts
+        .get(text_key)
+        .map(|text| {
+            format!(
+                "{} \u{00b7} line {}",
+                crate::strings_doc::edf_title_from_schema(
+                    Some(project),
+                    &format!("dat{:03}", text.table)
+                ),
+                text.line
+            )
+        })
+        .unwrap_or_else(|| "Client string".to_owned())
 }
 
 fn hex_color(hex: &str) -> Color {
@@ -332,6 +357,30 @@ fn parse_numeric_ref(text: &str) -> Option<NumericRef> {
     }
 }
 
+fn rect_text(rect: Rect) -> String {
+    format!(
+        "{}, {} to {}, {}",
+        rect[0],
+        rect[1],
+        rect[0] + rect[2],
+        rect[1] + rect[3]
+    )
+}
+
+fn follow_text(follow: &gui::Follow) -> String {
+    let mut text = crate::display::title_case_label(&follow.what.replace(['-', '_'], " "));
+    if let Some([x, y]) = follow.offset {
+        text.push_str(&format!(" at {x}, {y}"));
+    }
+    if let Some(inside) = follow.inside {
+        text.push_str(&format!(" inside {}", rect_text(inside)));
+    }
+    if let Some([x, y]) = follow.flip {
+        text.push_str(&format!(" flipping at {x}, {y}"));
+    }
+    text
+}
+
 fn value_display_name(data: &GuiData, key: &str) -> String {
     data.values
         .get(key)
@@ -441,14 +490,24 @@ fn figure_value_names(data: &GuiData) -> Vec<(String, String)> {
 }
 
 fn sprite_name(data: &GuiData, key: &str) -> String {
-    data.sprites
-        .get(key)
-        .map(|sprite| sprite.name.clone())
-        .unwrap_or_else(|| "(no picture)".to_owned())
+    if data.sprites.contains_key(key) {
+        crate::display::gui_sprite_name(data, key)
+    } else {
+        "(no picture)".to_owned()
+    }
 }
 
-fn screen_rows(_data: &GuiData, screen: &Screen) -> Vec<PropertyRow> {
-    let pages = if screen.pages.is_empty() {
+/// A screen-level property change (the empty-selection Properties view).
+#[derive(Debug, Clone)]
+pub enum ScreenEdit {
+    Rect(Rect),
+    Pages(Vec<String>),
+    Layer(i32),
+    Draggable(Option<Rect>),
+}
+
+fn page_names(screen: &Screen) -> String {
+    if screen.pages.is_empty() {
         "(none)".to_owned()
     } else {
         screen
@@ -457,67 +516,268 @@ fn screen_rows(_data: &GuiData, screen: &Screen) -> Vec<PropertyRow> {
             .map(|page| crate::display::title_case_label(&page.replace(['-', '_'], " ")))
             .collect::<Vec<_>>()
             .join(", ")
-    };
-    let draggable = screen
-        .draggable
-        .map(|rect| {
-            format!(
-                "{}, {} to {}, {}",
-                rect[0],
-                rect[1],
-                rect[0] + rect[2],
-                rect[1] + rect[3]
-            )
-        })
-        .unwrap_or_else(|| "Fixed".to_owned());
-    vec![
-        PropertyRow::category(
-            "Place",
-            [
-                PropertyRow::read_only("Name", screen.name.clone())
-                    .id(pid(P::ScreenName))
-                    .description("The screen's name, shown in the tree and its tab."),
-                PropertyRow::read_only("Kind", screen_kind_name(screen.kind))
-                    .id(pid(P::ScreenKind))
-                    .description("What sort of screen this is."),
-                PropertyRow::read_only("Left", screen.rect[0].to_string())
-                    .id(pid(P::ScreenLeft))
-                    .description("Where the screen opens on the 640 × 480 game screen."),
-                PropertyRow::read_only("Top", screen.rect[1].to_string())
-                    .id(pid(P::ScreenTop))
-                    .description("Where the screen opens on the 640 × 480 game screen."),
-                PropertyRow::read_only("Width", screen.rect[2].to_string())
-                    .id(pid(P::ScreenWidth))
-                    .description("The screen's width in pixels."),
-                PropertyRow::read_only("Height", screen.rect[3].to_string())
-                    .id(pid(P::ScreenHeight))
-                    .description("The screen's height in pixels."),
-                PropertyRow::read_only("Layer", screen.layer.to_string())
-                    .id(pid(P::ScreenLayer))
-                    .description("Drawing order among open screens; larger numbers draw on top."),
-                PropertyRow::read_only("Pages", pages)
-                    .id(pid(P::ScreenPages))
-                    .description("The states the screen can show."),
-                PropertyRow::read_only("Drag Area", draggable)
-                    .id(pid(P::ScreenDraggable))
-                    .description("The part of the window that can be dragged to move it."),
-            ],
+    }
+}
+
+fn parse_pages(text: &str) -> Vec<String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("(none)") {
+        return Vec::new();
+    }
+    trimmed
+        .split(',')
+        .map(|part| part.trim().to_lowercase().replace(' ', "-"))
+        .filter(|part| !part.is_empty() && part != "(none)")
+        .collect()
+}
+
+fn draggable_text(rect: Option<Rect>) -> String {
+    rect.map(|rect| {
+        format!(
+            "{}, {} to {}, {}",
+            rect[0],
+            rect[1],
+            rect[0] + rect[2],
+            rect[1] + rect[3]
         )
-        .expanded(true),
+    })
+    .unwrap_or_else(|| "Fixed".to_owned())
+}
+
+fn parse_draggable(text: &str) -> Option<Option<Rect>> {
+    let trimmed = text.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("fixed")
+        || trimmed.eq_ignore_ascii_case("(none)")
+    {
+        return Some(None);
+    }
+    let numbers: Vec<i32> = trimmed
+        .split(|ch: char| !ch.is_ascii_digit() && ch != '-')
+        .filter(|part| !part.is_empty())
+        .filter_map(|part| part.parse::<i32>().ok())
+        .collect();
+    if numbers.len() != 4 {
+        return None;
+    }
+    let x0 = numbers[0].min(numbers[2]);
+    let y0 = numbers[1].min(numbers[3]);
+    let x1 = numbers[0].max(numbers[2]);
+    let y1 = numbers[1].max(numbers[3]);
+    Some(Some([x0, y0, (x1 - x0).max(1), (y1 - y0).max(1)]))
+}
+
+fn layer_screen_name(screen: &Screen) -> String {
+    match screen.key.as_str() {
+        "hud" => "Top Bars".to_owned(),
+        "notification" => "Notification".to_owned(),
+        "fps" => "Frame Rate".to_owned(),
+        "social" => "Friends".to_owned(),
+        "panel-playerlist" => "Player List".to_owned(),
+        _ => screen.name.clone(),
+    }
+}
+
+fn layer_options(data: &GuiData, screen_key: &str, current_layer: i32) -> (Vec<String>, usize) {
+    let mut others: Vec<&Screen> = data
+        .screens
+        .values()
+        .filter(|screen| screen.key != screen_key)
+        .collect();
+    others.sort_by(|a, b| a.layer.cmp(&b.layer).then_with(|| a.name.cmp(&b.name)));
+    let mut options = vec!["Behind All".to_owned()];
+    let mut selected = 0usize;
+    for (index, other) in others.iter().enumerate() {
+        options.push(format!("In Front Of {}", layer_screen_name(other)));
+        if other.layer < current_layer {
+            selected = index + 1;
+        }
+    }
+    options.push("In Front Of All".to_owned());
+    (options, selected)
+}
+
+fn layer_for_choice(data: &GuiData, screen_key: &str, choice: usize) -> i32 {
+    let mut others: Vec<&Screen> = data
+        .screens
+        .values()
+        .filter(|screen| screen.key != screen_key)
+        .collect();
+    others.sort_by(|a, b| a.layer.cmp(&b.layer).then_with(|| a.name.cmp(&b.name)));
+    if choice == 0 {
+        return others
+            .iter()
+            .map(|screen| screen.layer)
+            .min()
+            .map_or(0, |min| min - 1);
+    }
+    if choice > others.len() {
+        return others
+            .iter()
+            .map(|screen| screen.layer)
+            .max()
+            .map_or(0, |max| max + 1);
+    }
+    let other = others[choice - 1];
+    other.layer + 1
+}
+
+fn screen_rows(
+    data: &GuiData,
+    builtin: &GuiData,
+    project: &Project,
+    screen: &Screen,
+) -> Vec<PropertyRow> {
+    let default = builtin.screens.get(&screen.key);
+    let (layer_options, layer_selected) = layer_options(data, &screen.key, screen.layer);
+    let layer_label = layer_options
+        .get(layer_selected)
+        .cloned()
+        .unwrap_or_else(|| "Behind All".to_owned());
+    let _ = project;
+    let place = vec![
+        PropertyRow::read_only("Name", screen.name.clone())
+            .id(pid(P::ScreenName))
+            .description("The screen's name in the tree and tab."),
+        PropertyRow::read_only("Kind", screen_kind_name(screen.kind))
+            .id(pid(P::ScreenKind))
+            .description("How the client opens and draws the screen."),
+        int_row(
+            "Left",
+            screen.rect[0],
+            -2000,
+            4000,
+            P::ScreenLeft,
+            default.is_some_and(|d| d.rect[0] != screen.rect[0]),
+            "Where the screen opens, measured from the left of the game screen.",
+        ),
+        int_row(
+            "Top",
+            screen.rect[1],
+            -2000,
+            4000,
+            P::ScreenTop,
+            default.is_some_and(|d| d.rect[1] != screen.rect[1]),
+            "Where the screen opens, measured from the top of the game screen.",
+        ),
+        int_row(
+            "Width",
+            screen.rect[2].max(1),
+            1,
+            4000,
+            P::ScreenWidth,
+            default.is_some_and(|d| d.rect[2] != screen.rect[2]),
+            "The screen's width in pixels.",
+        ),
+        int_row(
+            "Height",
+            screen.rect[3].max(1),
+            1,
+            4000,
+            P::ScreenHeight,
+            default.is_some_and(|d| d.rect[3] != screen.rect[3]),
+            "The screen's height in pixels.",
+        ),
+        text_row(
+            "Pages",
+            &page_names(screen),
+            P::ScreenPages,
+            default.is_some_and(|d| d.pages != screen.pages),
+            "The states the screen can show, separated by commas (for example Menu, Buy, Sell).",
+        ),
+        enum_row(
+            "Layer",
+            layer_options,
+            layer_selected,
+            P::ScreenLayer,
+            default.is_some_and(|d| d.layer != screen.layer),
+            "Where the screen draws among the other screens.",
+        ),
+        text_row(
+            "Drag Area",
+            &draggable_text(screen.draggable),
+            P::ScreenDraggable,
+            default.is_some_and(|d| d.draggable != screen.draggable),
+            "The area that drags the window, such as 10, 8 to 356, 19, or Fixed.",
+        ),
+    ];
+    let pages = page_names(screen);
+    let _ = (pages, layer_label);
+    vec![
+        PropertyRow::category("Place", place).expanded(true),
         PropertyRow::category(
             "About",
-            [PropertyRow::read_only("Editing", "Pick a part.")
+            [PropertyRow::read_only("Editing", "Screen properties")
                 .description("Pick a part to see and change its properties.")],
         )
         .expanded(true),
     ]
 }
 
+/// Applies a screen-level property edit from the empty-selection grid.
+pub fn screen_property_edit(
+    key: u32,
+    value: PropValue,
+    data: &GuiData,
+    screen: &Screen,
+) -> Option<ScreenEdit> {
+    let pk = |p: P| pid(p).get() == key;
+    if pk(P::ScreenLeft) || pk(P::ScreenTop) || pk(P::ScreenWidth) || pk(P::ScreenHeight) {
+        let number = value.as_integer()?;
+        let mut rect = screen.rect;
+        match key {
+            k if k == pid(P::ScreenLeft).get() => rect[0] = number,
+            k if k == pid(P::ScreenTop).get() => rect[1] = number,
+            k if k == pid(P::ScreenWidth).get() => rect[2] = number.max(1),
+            _ => rect[3] = number.max(1),
+        }
+        return Some(ScreenEdit::Rect(rect));
+    }
+    if pk(P::ScreenPages) {
+        return Some(ScreenEdit::Pages(parse_pages(value.as_text()?)));
+    }
+    if pk(P::ScreenLayer) {
+        let choice = value.as_index()?;
+        return Some(ScreenEdit::Layer(layer_for_choice(
+            data,
+            &screen.key,
+            choice,
+        )));
+    }
+    if pk(P::ScreenDraggable) {
+        return parse_draggable(value.as_text()?).map(ScreenEdit::Draggable);
+    }
+    None
+}
+
+/// Client-default value for a screen property reset.
+pub fn screen_from_builtin_field(
+    builtin: &GuiData,
+    screen_key: &str,
+    key: u32,
+) -> Option<ScreenEdit> {
+    let screen = builtin.screens.get(screen_key)?;
+    let pk = |p: P| pid(p).get() == key;
+    if pk(P::ScreenLeft) || pk(P::ScreenTop) || pk(P::ScreenWidth) || pk(P::ScreenHeight) {
+        return Some(ScreenEdit::Rect(screen.rect));
+    }
+    if pk(P::ScreenPages) {
+        return Some(ScreenEdit::Pages(screen.pages.clone()));
+    }
+    if pk(P::ScreenLayer) {
+        return Some(ScreenEdit::Layer(screen.layer));
+    }
+    if pk(P::ScreenDraggable) {
+        return Some(ScreenEdit::Draggable(screen.draggable));
+    }
+    None
+}
+
 /// Builds the property rows for the selected part or the whole screen.
 pub fn property_rows(
     data: &GuiData,
     builtin: &GuiData,
-    _project: &Project,
+    project: &Project,
     source: Option<&AppBitmapSource>,
     screen_key: &str,
     selected: Option<&str>,
@@ -526,14 +786,14 @@ pub fn property_rows(
         return Vec::new();
     };
     let Some(selected) = selected else {
-        return screen_rows(data, screen);
+        return screen_rows(data, builtin, project, screen);
     };
     let Some(element) = screen
         .elements
         .iter()
         .find(|element| element.id == selected)
     else {
-        return screen_rows(data, screen);
+        return screen_rows(data, builtin, project, screen);
     };
     let default = default_element(builtin, screen_key, selected);
 
@@ -742,24 +1002,76 @@ pub fn property_rows(
 
     let mut text = Vec::new();
     if element.kind == ElementKind::Label || element.text.is_some() {
+        let template = element.text.clone().unwrap_or_default();
+        let words = if template.is_empty() {
+            String::new()
+        } else {
+            super::content::words_for_template(data, project, &template)
+        };
         text.push(
-            PropertyRow::multiline("Text", element.text.clone().unwrap_or_default())
+            PropertyRow::multiline("Text", words)
                 .lines(2)
                 .id(pid(P::Text))
                 .description(
-                    "The words drawn by the label; values and strings may be inserted with braces.",
+                    "The real words drawn by the label; edit text backed by a client string in place.",
                 )
                 .changed(default.is_some() && element.text != default.and_then(|d| d.text.clone())),
         );
+        if let Some(text_key) = super::content::text_key_of_template(&template) {
+            let source = string_source_label(data, project, &text_key);
+            text.push(
+                PropertyRow::ellipsis("Client String", source)
+                    .id(pid(P::PickString))
+                    .description("Pick a line from the client's string tables by its words."),
+            );
+            text.push(
+                PropertyRow::ellipsis("Open in String Table", "Open")
+                    .id(pid(P::OpenString))
+                    .description("Open the string table at this line."),
+            );
+        } else if element.kind == ElementKind::Label {
+            text.push(
+                PropertyRow::ellipsis("Client String", "Pick a String\u{2026}")
+                    .id(pid(P::PickString))
+                    .description("Choose a line from the client's string tables by its words."),
+            );
+        }
     }
     if element.kind == ElementKind::Button || element.caption.is_some() {
+        let template = element.caption.clone().unwrap_or_default();
+        let words = if template.is_empty() {
+            String::new()
+        } else {
+            super::content::words_for_template(data, project, &template)
+        };
         text.push(text_row(
             "Caption",
-            element.caption.as_deref().unwrap_or(""),
+            &words,
             P::Caption,
             default.is_some() && element.caption != default.and_then(|d| d.caption.clone()),
-            "Words drawn on the button.",
+            "The real words drawn on the button.",
         ));
+        if let Some(text_key) = super::content::text_key_of_template(&template) {
+            text.push(
+                PropertyRow::ellipsis(
+                    "Client String",
+                    string_source_label(data, project, &text_key),
+                )
+                .id(pid(P::PickCaption))
+                .description("Pick a line from the client's string tables by its words."),
+            );
+            text.push(
+                PropertyRow::ellipsis("Open in String Table", "Open")
+                    .id(pid(P::OpenCaption))
+                    .description("Open the string table at this line."),
+            );
+        } else {
+            text.push(
+                PropertyRow::ellipsis("Client String", "Pick a String\u{2026}")
+                    .id(pid(P::PickCaption))
+                    .description("Choose a line from the client's string tables by its words."),
+            );
+        }
     }
     if element.kind == ElementKind::Label || element.kind == ElementKind::Edit {
         if element.style.is_some() || element.kind == ElementKind::Label {
@@ -1305,6 +1617,22 @@ pub fn property_rows(
             .id(pid(P::Drop))
             .description("What may be dropped on the part and what that does."),
     );
+    if let Some(follow) = &element.follow {
+        behavior.push(
+            PropertyRow::read_only("Follows", follow_text(follow))
+                .id(pid(P::Follow))
+                .description(
+                    "What the part moves with, such as the mouse pointer or the map view.",
+                ),
+        );
+    }
+    if let Some(clip) = element.clip {
+        behavior.push(
+            PropertyRow::read_only("Clipped To", rect_text(clip))
+                .id(pid(P::Clip))
+                .description("The rectangle the part is cut off to."),
+        );
+    }
     // Kind-specific fields.
     match element.kind {
         ElementKind::Picture => {
@@ -1513,6 +1841,13 @@ pub fn property_rows(
                 default.is_some() && element.repeat != default.and_then(|d| d.repeat),
                 "Ticks between repeats while an arrow is held.",
             ));
+            if let Some(offset) = element.offset.as_deref() {
+                behavior.push(
+                    PropertyRow::read_only("Thumb Offset", value_display_name(data, offset))
+                        .id(pid(P::Offset))
+                        .description("The value that holds how far the thumb has moved."),
+                );
+            }
         }
         ElementKind::Slider => {
             behavior.push(text_row(
@@ -1674,13 +2009,33 @@ pub fn property_rows(
     }
 
     let hint = element.hint.as_deref().unwrap_or("");
-    let status = vec![text_row(
+    let hint_words = if hint.is_empty() {
+        String::new()
+    } else {
+        let words = super::content::message_words(data, project, hint);
+        if words.is_empty() {
+            hint.to_owned()
+        } else {
+            words
+        }
+    };
+    let mut status = vec![text_row(
         "Message",
-        hint,
+        &hint_words,
         P::Hint,
         default.is_some() && element.hint != default.and_then(|d| d.hint.clone()),
-        "The status bar words shown while the mouse is over this part.",
+        "The real status bar words shown while the mouse is over this part; edits the string or message in place.",
     )];
+    if let Some(text_key) = super::content::message_text_key(data, hint) {
+        status.push(
+            PropertyRow::ellipsis(
+                "Client String",
+                string_source_label(data, project, &text_key),
+            )
+            .id(pid(P::OpenHintString))
+            .description("Open the client string table at the message's line."),
+        );
+    }
 
     let mut rows = Vec::new();
     if !place.is_empty() {
@@ -1705,6 +2060,57 @@ pub fn property_rows(
         rows.push(category("Status Bar Message", status));
     }
     rows
+}
+
+fn collect_property_values(
+    rows: &[PropertyRow],
+    out: &mut std::collections::BTreeMap<u32, String>,
+) {
+    for row in rows {
+        if !row.children_rows().is_empty() {
+            collect_property_values(row.children_rows(), out);
+            continue;
+        }
+        let id = row.property_id().get();
+        if id == 0 {
+            continue;
+        }
+        let comparable = match row.value() {
+            bevel::Value::Picture(_) => format!(
+                "picture:{}",
+                row.description_text().unwrap_or("").to_owned()
+            ),
+            value => format!("{value:?}"),
+        };
+        out.insert(id, comparable);
+    }
+}
+
+/// The leaf property ids whose values differ across the selected parts.
+pub fn differing_fields(
+    data: &GuiData,
+    builtin: &GuiData,
+    project: &Project,
+    source: Option<&AppBitmapSource>,
+    screen_key: &str,
+    primary: &str,
+    selected: &[String],
+) -> Vec<u32> {
+    let base_rows = property_rows(data, builtin, project, source, screen_key, Some(primary));
+    let mut base = std::collections::BTreeMap::new();
+    collect_property_values(&base_rows, &mut base);
+    let mut differing = std::collections::BTreeSet::new();
+    for other in selected.iter().filter(|other| other.as_str() != primary) {
+        let rows = property_rows(data, builtin, project, source, screen_key, Some(other));
+        let mut values = std::collections::BTreeMap::new();
+        collect_property_values(&rows, &mut values);
+        for (id, value) in &base {
+            if values.get(id) != Some(value) {
+                differing.insert(*id);
+            }
+        }
+    }
+    differing.into_iter().collect()
 }
 
 /// Reads the value of one property row for reset-to-default actions.
@@ -2067,12 +2473,52 @@ pub fn is_picture_property(id: PropertyId) -> bool {
     id == pid(P::Picture)
 }
 
+/// Which text property an id edits, if any ("text", "caption" or "hint").
+pub fn text_field_kind(id: PropertyId) -> Option<&'static str> {
+    match id.get() {
+        x if x == pid(P::Text).get() => Some("text"),
+        x if x == pid(P::Caption).get() => Some("caption"),
+        x if x == pid(P::Hint).get() => Some("hint"),
+        _ => None,
+    }
+}
+
+/// Which string picker field opens for this id ("text" or "caption").
+pub fn pick_string_field(id: PropertyId) -> Option<&'static str> {
+    match id.get() {
+        x if x == pid(P::PickString).get() => Some("text"),
+        x if x == pid(P::PickCaption).get() => Some("caption"),
+        _ => None,
+    }
+}
+
+/// Whether activating this id opens a string table line.
+pub fn opens_string_table(id: PropertyId) -> bool {
+    id.get() == pid(P::OpenString).get()
+        || id.get() == pid(P::OpenCaption).get()
+        || id.get() == pid(P::OpenHintString).get()
+}
+
+/// Which field's string table an Open in String Table row belongs to.
+pub fn open_string_field(id: PropertyId) -> Option<&'static str> {
+    match id.get() {
+        x if x == pid(P::OpenString).get() => Some("text"),
+        x if x == pid(P::OpenCaption).get() => Some("caption"),
+        x if x == pid(P::OpenHintString).get() => Some("hint"),
+        _ => None,
+    }
+}
+
 pub fn is_click_area_property(id: PropertyId) -> bool {
     id == pid(P::ClickArea)
 }
 
 pub fn is_hover_area_property(id: PropertyId) -> bool {
     id == pid(P::HoverArea)
+}
+
+pub fn is_hint_property(id: PropertyId) -> bool {
+    id == pid(P::Hint)
 }
 
 pub fn is_color_property(id: PropertyId) -> bool {

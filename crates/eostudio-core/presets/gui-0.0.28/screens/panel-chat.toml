@@ -10,7 +10,7 @@ closes = ["panel-inventory", "panel-spells", "panel-skills", "panel-status", "pa
 # 0.0.28 Ctrl_chat.cpp:1-1115, Gfx_interface.cpp:1552-1910,
 # TMainForm.cpp:2600-2647. The chat panel is the default panel; opening it
 # loads graphic 128. Six tabs: two private talks, local, global, group,
-# system. 0.0.28 line colour codes (Gfx_interface.cpp:1791-1902): 0 #000000,
+# system. 0.0.28 line color codes (Gfx_interface.cpp:1791-1902): 0 #000000,
 # 1 #5a3c00, 2 #e6d2c8, 3 #7d0a0a, 4 #f0f0c8, 5 #c8aa96; active tab label
 # #ffffff, unread #dcc8aa, other #000000. The scroll thumb is dragged on hover
 # only in the y 347..414 band (Ctrl_chat.cpp:996-1042).

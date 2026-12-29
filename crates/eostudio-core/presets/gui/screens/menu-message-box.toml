@@ -58,7 +58,7 @@ name = "Account Progress Fill"
 kind = "bar"
 rect = [16, 93, 256, 8]
 when = [{ value = "menu-message-box.page", is = "progress" }]
-color = "#b4dcdc"
+color = "#dcdcb4"
 value = "menu.account_progress"
 max = 256
 length = 256
@@ -172,18 +172,6 @@ name = "progress"
 open = ["main-menu", "menu-message-box"]
 [preview.values]
 "menu-message-box.page" = "progress"
-"menu.account_progress" = 0
-"menu.message.line_1" = "Please wait while your account is created."
-"menu.message.line_2" = ""
-"menu.message.shows_image" = false
-"menu.message.title" = "Creating account"
-"menu.version_line" = "0.3.29V -h: 127.0.0.1"
-
-[[preview]]
-name = "progress-filled"
-open = ["main-menu", "menu-message-box"]
-[preview.values]
-"menu-message-box.page" = "progress"
 "menu.account_progress" = 142
 "menu.message.line_1" = "Please wait while your account is created."
 "menu.message.line_2" = ""
@@ -225,4 +213,42 @@ open = ["main-menu", "menu-message-box"]
 "menu.message.line_2" = ""
 "menu.message.shows_image" = false
 "menu.message.title" = "Account recover"
+"menu.version_line" = "0.3.29V -h: 127.0.0.1"
+
+[[preview]]
+name = "progress-filled"
+open = ["main-menu", "menu-message-box"]
+[preview.values]
+"menu-message-box.page" = "progress"
+"menu.account_progress" = 142
+"menu.message.line_1" = "Please wait while your account is created."
+"menu.message.line_2" = ""
+"menu.message.shows_image" = false
+"menu.message.title" = "Creating account"
+"menu.version_line" = "0.3.29V -h: 127.0.0.1"
+
+[[preview]]
+name = "confirm-other-hover"
+hover = "close"
+open = ["main-menu", "menu-message-box"]
+[preview.values]
+"menu-message-box.page" = "confirm"
+"menu.account_progress" = 0
+"menu.message.line_1" = "Do you want to continue?"
+"menu.message.line_2" = ""
+"menu.message.shows_image" = false
+"menu.message.title" = "Confirm"
+"menu.version_line" = "0.3.29V -h: 127.0.0.1"
+
+[[preview]]
+name = "progress-cancel-hover"
+hover = "close"
+open = ["main-menu", "menu-message-box"]
+[preview.values]
+"menu-message-box.page" = "progress"
+"menu.account_progress" = 142
+"menu.message.line_1" = "Please wait while your account is created."
+"menu.message.line_2" = ""
+"menu.message.shows_image" = false
+"menu.message.title" = "Creating account"
 "menu.version_line" = "0.3.29V -h: 127.0.0.1"

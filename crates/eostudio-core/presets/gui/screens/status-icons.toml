@@ -11,10 +11,6 @@ name = "Map And Equipment Status Icons"
 kind = "list"
 rect = [0, 0, 640, 480]
 source = "status.icons"
-rows = 1
-columns = 1
-cell = [0, 0]
-flow = "down"
 
 [[element]]
 id = "status-icon"

@@ -2,10 +2,12 @@
 //! sprite out of one of the project's interface graphics with normal, hover
 //! and pressed states.
 
+use std::collections::BTreeMap;
+
 use bevel::{
     BorderStyle, Button, Canvas, CheckBox, Color, ColorRole, ComboBox, Drawing, Edit, FormId,
-    GroupBox, Handle, Image, Label, ListItem, ListView, ListViewStyle, ModalResult, MouseButton,
-    MouseKind, Point, Rect, ScrollBox, Ui,
+    GroupBox, Handle, Image, ImageList, Label, ListItem, ListView, ListViewStyle, ModalResult,
+    MouseButton, MouseKind, Point, Rect, ScrollBox, Ui,
 };
 use eostudio_core::gui::{self, GuiData, GuiEdit, Rect as GuiRect, SpriteDef, Transparent};
 use eostudio_core::project::Project;
@@ -22,9 +24,10 @@ const DIALOG_WIDTH: i32 = 740;
 const DIALOG_HEIGHT: i32 = 548;
 
 #[derive(Debug, Clone)]
-struct SpriteEntry {
-    key: String,
-    name: String,
+pub struct SpriteEntry {
+    pub key: String,
+    pub name: String,
+    pub thumbnail: Option<Image>,
 }
 
 /// One open picture picker dialog.
@@ -33,7 +36,7 @@ pub struct GuiPicker {
     pub doc: DocKey,
     pub part: String,
     filter_edit: Handle<Edit<Msg>>,
-    sprite_list: Handle<ListView<Msg>>,
+    pub sprite_list: Handle<ListView<Msg>>,
     preview_canvas: Handle<Canvas<Msg>>,
     sheet_canvas: Handle<Canvas<Msg>>,
     file_combo: Handle<ComboBox<Msg>>,
@@ -46,8 +49,8 @@ pub struct GuiPicker {
     edit_paint: Handle<Button<Msg>>,
     use_sprite: Handle<Button<Msg>>,
     cut_and_use: Handle<Button<Msg>>,
-    entries: Vec<SpriteEntry>,
-    visible: Vec<usize>,
+    pub entries: Vec<SpriteEntry>,
+    pub visible: Vec<usize>,
     filter: String,
     selected: Option<usize>,
     sheet_files: Vec<String>,
@@ -57,30 +60,106 @@ pub struct GuiPicker {
     sheet_image_index: usize,
     sheet_image_size: (u32, u32),
     sheet_bitmap: Option<Image>,
-    rects: [GuiRect; 3],
+    pub rects: [GuiRect; 3],
     include: [bool; 3],
     active_state: usize,
     drag_start: Option<Point>,
     name: String,
     source: Option<AppBitmapSource>,
     sprite_preview: Option<Image>,
+    current_sprite: Option<String>,
 }
 
-fn sprite_entries(data: &GuiData) -> Vec<SpriteEntry> {
+fn make_thumbnail(
+    bitmap: &eostudio_render::Rgba8,
+    rect: GuiRect,
+    transparent: Transparent,
+) -> Image {
+    const SIZE: u32 = 48;
+    let mut rgba = vec![0u8; (SIZE * SIZE * 4) as usize];
+    let [rx, ry, rw, rh] = rect;
+    if rw <= 0 || rh <= 0 {
+        return Image::from_rgba(SIZE, SIZE, rgba).expect("thumbnail");
+    }
+    let scale = (44.0 / rw as f64).min(44.0 / rh as f64).min(4.0);
+    let dw = ((rw as f64 * scale).round() as u32).clamp(1, SIZE);
+    let dh = ((rh as f64 * scale).round() as u32).clamp(1, SIZE);
+    let ox = (SIZE - dw) / 2;
+    let oy = (SIZE - dh) / 2;
+    for y in 0..dh {
+        for x in 0..dw {
+            let sx = rx + (x as i32 * rw / dw as i32);
+            let sy = ry + (y as i32 * rh / dh as i32);
+            if sx < 0 || sy < 0 || sx as u32 >= bitmap.width || sy as u32 >= bitmap.height {
+                continue;
+            }
+            let src = ((sy as u32 * bitmap.width + sx as u32) * 4) as usize;
+            let Some(pixel) = bitmap.pixels.get(src..src + 4) else {
+                continue;
+            };
+            if transparent == Transparent::Black && pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0
+            {
+                continue;
+            }
+            let dst = (((oy + y) * SIZE + (ox + x)) * 4) as usize;
+            rgba[dst..dst + 4].copy_from_slice(&[pixel[0], pixel[1], pixel[2], 255]);
+        }
+    }
+    Image::from_rgba(SIZE, SIZE, rgba).expect("thumbnail")
+}
+
+fn sprite_entries(data: &GuiData, source: Option<&AppBitmapSource>) -> Vec<SpriteEntry> {
+    let names = crate::display::gui_sprite_names(data);
     let mut entries: Vec<SpriteEntry> = data
         .sprites
         .values()
         .map(|sprite| SpriteEntry {
             key: sprite.key.clone(),
-            name: if sprite.name.trim().is_empty() {
-                crate::display::humanize_slug(&sprite.key)
-            } else {
-                sprite.name.clone()
-            },
+            name: names
+                .get(&sprite.key)
+                .cloned()
+                .unwrap_or_else(|| crate::display::gui_sprite_name(data, &sprite.key)),
+            thumbnail: None,
         })
         .collect();
+    if let Some(source) = source {
+        let mut sheets: BTreeMap<(u16, u32), Option<std::sync::Arc<eostudio_render::Rgba8>>> =
+            BTreeMap::new();
+        for entry in &mut entries {
+            let Some(sprite) = data.sprites.get(&entry.key) else {
+                continue;
+            };
+            let key = (sprite.file.min(u16::MAX as u32) as u16, sprite.graphic);
+            let sheet = sheets
+                .entry(key)
+                .or_insert_with(|| source.pixels(eostudio_render::BitmapRef::new(key.0, key.1)));
+            if let Some(bitmap) = sheet.as_deref() {
+                entry.thumbnail = Some(make_thumbnail(bitmap, sprite.rect, sprite.transparent));
+            }
+        }
+    }
     entries.sort_by_key(|entry| entry.name.to_lowercase());
     entries
+}
+
+fn current_sprite_rects(
+    data: &GuiData,
+    current: Option<&str>,
+    file: &str,
+    resource: u32,
+    size: (u32, u32),
+) -> ([GuiRect; 3], [bool; 3]) {
+    let Some(sprite) = current.and_then(|key| data.sprites.get(key)) else {
+        return (default_rects(size), [true, false, false]);
+    };
+    if format!("gfx{:03}", sprite.file) != file || sprite.graphic != resource {
+        return (default_rects(size), [true, false, false]);
+    }
+    let normal = sprite.rect;
+    let hover = sprite.states.get("hover").copied().unwrap_or(normal);
+    let pressed = sprite.states.get("pressed").copied().unwrap_or(normal);
+    let include = [true, hover != normal, pressed != normal];
+    ([normal, hover, pressed], include)
 }
 
 fn sheet_files(project: &Project) -> Vec<String> {
@@ -150,7 +229,7 @@ pub fn show(
 ) -> Option<GuiPicker> {
     source?;
     let data = project.gui_data();
-    let entries = sprite_entries(&data);
+    let entries = sprite_entries(&data, source);
     let files = sheet_files(project);
     let current_sprite_def = current_sprite.and_then(|key| data.sprites.get(key));
     let preferred_file = current_sprite_def.map(|sprite| format!("gfx{:03}", sprite.file));
@@ -182,11 +261,17 @@ pub fn show(
         .get(default_file_index)
         .and_then(|file| load_sheet_image(project, source, file, initial_resource))
         .map_or((None, (1, 1)), |(image, size)| (Some(image), size));
-    let rects = default_rects(initial_size);
+    let initial_file = files.get(default_file_index).cloned().unwrap_or_default();
+    let (rects, initial_include) = current_sprite_rects(
+        &data,
+        current_sprite,
+        &initial_file,
+        initial_resource,
+        initial_size,
+    );
     let current_name = current_sprite
-        .and_then(|key| data.sprites.get(key))
-        .map(|sprite| sprite.name.clone())
-        .unwrap_or_else(|| "New picture".to_owned());
+        .map(|key| crate::display::gui_sprite_name(&data, key))
+        .unwrap_or_else(|| "New Picture".to_owned());
 
     let window_color = ui.scheme().window;
     let file_names: Vec<String> = files
@@ -222,12 +307,11 @@ pub fn show(
         sprites_group,
         ListView::new()
             .accessible_name("Pictures")
-            .style(ListViewStyle::Report)
-            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
+            .style(ListViewStyle::LargeIcon)
+            .images(ImageList::new(48, 48))
             .row_select(true)
             .hide_selection(false)
             .show_header(false)
-            .column(bevel::Column::new("Picture").width(238))
             .bounds(8, 44, 252, 338)
             .on_change(|row| Msg::Gui(GuiMsg::PickerSelect(row)))
             .on_activate(|_| {
@@ -409,12 +493,13 @@ pub fn show(
         sheet_image_size: initial_size,
         sheet_bitmap: initial_image,
         rects,
-        include: [true, false, false],
+        include: initial_include,
         active_state: 0,
         drag_start: None,
         name: current_name,
         source: source.cloned(),
         sprite_preview: None,
+        current_sprite: current_sprite.map(str::to_owned),
     };
     if let Some(current) = current_sprite
         && let Some(index) = picker.entries.iter().position(|entry| entry.key == current)
@@ -441,11 +526,18 @@ fn refresh(picker: &mut GuiPicker, ui: &mut Ui<Msg>, data: &GuiData) {
         })
         .map(|(index, _)| index)
         .collect();
+    let blank = Image::from_rgba(48, 48, vec![0u8; 48 * 48 * 4]).expect("blank thumbnail");
+    let mut images = ImageList::new(48, 48);
     let items: Vec<ListItem> = picker
         .visible
         .iter()
-        .map(|&index| ListItem::new(picker.entries[index].name.clone()))
+        .map(|&index| {
+            let entry = &picker.entries[index];
+            let image_index = images.push(entry.thumbnail.clone().unwrap_or_else(|| blank.clone()));
+            ListItem::new(entry.name.clone()).image(image_index)
+        })
         .collect();
+    ui[picker.sprite_list].set_images(images);
     ui[picker.sprite_list].set_items(items);
     if picker
         .selected
@@ -522,7 +614,9 @@ fn refresh(picker: &mut GuiPicker, ui: &mut Ui<Msg>, data: &GuiData) {
     }
     ui[picker.include_hover].set_checked(picker.include[1]);
     ui[picker.include_pressed].set_checked(picker.include[2]);
-    ui[picker.name_edit].set_text(picker.name.clone());
+    if ui[picker.name_edit].text() != picker.name {
+        ui[picker.name_edit].set_text(picker.name.clone());
+    }
     let rect = picker.rects[picker.active_state];
     let state_label = match picker.active_state {
         1 => "Hover",
@@ -702,6 +796,7 @@ fn apply_picker_result(app: &mut App, ui: &mut Ui<Msg>, picker: &GuiPicker, mode
                 states,
                 frames: None,
                 slices: None,
+                accept: Vec::new(),
             };
             let result = app.edit_project(|project, _refs| -> Result<Vec<GuiFileChange>, String> {
                 let before_sprites = project.gui.file_toml("sprites.toml");
@@ -713,8 +808,12 @@ fn apply_picker_result(app: &mut App, ui: &mut Ui<Msg>, picker: &GuiPicker, mode
                     element: part.clone(),
                     value: gui::ElementField::Sprite(Some(key_name.clone())),
                 };
-                gui::apply_edit(&mut data, gui::builtin(), edit)
-                    .map_err(|error| error.to_string())?;
+                gui::apply_edit(
+                    &mut data,
+                    gui::builtin_for_preset(&project.manifest.preset),
+                    edit,
+                )
+                .map_err(|error| error.to_string())?;
                 let after_sprites =
                     gui::write::write_sprites(&data.sprites.values().cloned().collect::<Vec<_>>());
                 let after_screen = data
@@ -841,7 +940,15 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: GuiMsg) {
                 if let Some((image, size)) = loaded {
                     picker.sheet_bitmap = Some(image);
                     picker.sheet_image_size = size;
-                    picker.rects = default_rects(size);
+                    let (rects, include) = current_sprite_rects(
+                        &data,
+                        picker.current_sprite.as_deref(),
+                        &file,
+                        resource,
+                        size,
+                    );
+                    picker.rects = rects;
+                    picker.include = include;
                 } else {
                     picker.sheet_bitmap = None;
                     picker.sheet_image_size = (1, 1);
@@ -862,7 +969,15 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: GuiMsg) {
                 if let Some((image, size)) = loaded {
                     picker.sheet_bitmap = Some(image);
                     picker.sheet_image_size = size;
-                    picker.rects = default_rects(size);
+                    let (rects, include) = current_sprite_rects(
+                        &data,
+                        picker.current_sprite.as_deref(),
+                        &file,
+                        resource,
+                        size,
+                    );
+                    picker.rects = rects;
+                    picker.include = include;
                 } else {
                     picker.sheet_bitmap = None;
                     picker.sheet_image_size = (1, 1);

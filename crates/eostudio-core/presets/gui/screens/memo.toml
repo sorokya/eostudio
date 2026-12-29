@@ -26,6 +26,14 @@ text = "{memo.title}"
 style = "dialog"
 
 [[element]]
+id = "preview-background"
+name = "Preview dark background"
+kind = "fill"
+rect = [23, 52, 220, 99]
+when = [{ value = "memo.page", not = "text" }, { value = "memo.scroll", less_than = 6 }]
+color = "#0c0c0c"
+
+[[element]]
 id = "preview"
 name = "Item or npc picture"
 kind = "picture"
@@ -98,6 +106,7 @@ name = "Memo scroll bar"
 kind = "scrollbar"
 rect = [252, 44, 16, 200]
 target = "lines"
+position = { value = "memo.thumb_offset" }
 up = { rect = [252, 44, 16, 15], hit = [252, 44, 16, 16], sprite = "window.scroll-up" }
 down = { rect = [252, 228, 16, 15], hit = [252, 228, 16, 16], sprite = "window.scroll-down" }
 thumb = { rect = [252, 60, 16, 15], hit = [252, 58, 16, 16], sprite = "window.scroll-thumb" }
@@ -116,29 +125,125 @@ sound = "dialog-button-click"
 sprite = "game.button-1"
 
 [[preview]]
-name = "Memo text"
+name = "stats"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"memo.lines" = [{ "item.hovered" = false, "item.name" = "Name", "item.value" = "Aria" }, { "item.hovered" = false, "item.name" = "", "item.value" = "" }, { "item.hovered" = false, "item.name" = "Class", "item.value" = "Warrior" }, { "item.hovered" = false, "item.name" = "Level", "item.value" = "7" }, { "item.hovered" = false, "item.name" = "Health", "item.value" = "86 / 100" }, { "item.hovered" = false, "item.name" = "Mana", "item.value" = "42 / 60" }, { "item.hovered" = false, "item.name" = "Weight", "item.value" = "37 / 100" }, { "item.hovered" = false, "item.name" = "Gold", "item.value" = "1234" }]
+"memo.page" = "text"
+"memo.scroll" = 0
+"memo.thumb_offset" = 0
+"memo.title" = "Character Info"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
 
 [[preview]]
-name = "Memo item"
+name = "row-hover"
+hover = "lines#2"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
+"memo.lines" = [{ "item.hovered" = false, "item.name" = "Stat 1", "item.value" = "7" }, { "item.hovered" = false, "item.name" = "Stat 2", "item.value" = "14" }, { "item.hovered" = false, "item.name" = "Stat 3", "item.value" = "21" }, { "item.hovered" = false, "item.name" = "Stat 4", "item.value" = "28" }, { "item.hovered" = false, "item.name" = "Stat 5", "item.value" = "35" }, { "item.hovered" = false, "item.name" = "Stat 6", "item.value" = "42" }, { "item.hovered" = false, "item.name" = "Stat 7", "item.value" = "49" }, { "item.hovered" = false, "item.name" = "Stat 8", "item.value" = "56" }, { "item.hovered" = false, "item.name" = "Stat 9", "item.value" = "63" }, { "item.hovered" = false, "item.name" = "Stat 10", "item.value" = "70" }, { "item.hovered" = false, "item.name" = "Stat 11", "item.value" = "77" }, { "item.hovered" = false, "item.name" = "Stat 12", "item.value" = "84" }]
+"memo.page" = "text"
+"memo.scroll" = 0
+"memo.thumb_offset" = 0
+"memo.title" = "Character Info"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+
+[[preview]]
+name = "long-scrolled-middle"
+hover = "lines#9"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"memo.lines" = [{ "item.hovered" = false, "item.name" = "Memo entry 1", "item.value" = "3" }, { "item.hovered" = false, "item.name" = "Memo entry 2", "item.value" = "6" }, { "item.hovered" = false, "item.name" = "Memo entry 3", "item.value" = "9" }, { "item.hovered" = false, "item.name" = "Memo entry 4", "item.value" = "12" }, { "item.hovered" = false, "item.name" = "Memo entry 5", "item.value" = "15" }, { "item.hovered" = false, "item.name" = "Memo entry 6", "item.value" = "18" }, { "item.hovered" = false, "item.name" = "Memo entry 7", "item.value" = "21" }, { "item.hovered" = false, "item.name" = "Memo entry 8", "item.value" = "24" }, { "item.hovered" = false, "item.name" = "Memo entry 9", "item.value" = "27" }, { "item.hovered" = false, "item.name" = "Memo entry 10", "item.value" = "30" }, { "item.hovered" = false, "item.name" = "Memo entry 11", "item.value" = "33" }, { "item.hovered" = false, "item.name" = "Memo entry 12", "item.value" = "36" }, { "item.hovered" = false, "item.name" = "Memo entry 13", "item.value" = "39" }, { "item.hovered" = false, "item.name" = "Memo entry 14", "item.value" = "42" }, { "item.hovered" = false, "item.name" = "Memo entry 15", "item.value" = "45" }, { "item.hovered" = false, "item.name" = "Memo entry 16", "item.value" = "48" }, { "item.hovered" = false, "item.name" = "Memo entry 17", "item.value" = "51" }, { "item.hovered" = false, "item.name" = "Memo entry 18", "item.value" = "54" }, { "item.hovered" = false, "item.name" = "Memo entry 19", "item.value" = "57" }, { "item.hovered" = false, "item.name" = "Memo entry 20", "item.value" = "60" }, { "item.hovered" = false, "item.name" = "Memo entry 21", "item.value" = "63" }, { "item.hovered" = false, "item.name" = "Memo entry 22", "item.value" = "66" }, { "item.hovered" = false, "item.name" = "Memo entry 23", "item.value" = "69" }, { "item.hovered" = false, "item.name" = "Memo entry 24", "item.value" = "72" }]
+"memo.page" = "text"
+"memo.scroll" = 7
+"memo.thumb_offset" = 50
+"memo.title" = "Inventory List"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+
+[[preview]]
+name = "item-preview"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"memo.lines" = [{ "item.hovered" = false, "item.name" = "", "item.value" = "" }, { "item.hovered" = false, "item.name" = "", "item.value" = "" }, { "item.hovered" = false, "item.name" = "", "item.value" = "" }, { "item.hovered" = false, "item.name" = "", "item.value" = "" }, { "item.hovered" = false, "item.name" = "", "item.value" = "" }, { "item.hovered" = false, "item.name" = "", "item.value" = "" }, { "item.hovered" = false, "item.name" = "", "item.value" = "" }, { "item.hovered" = false, "item.name" = "Name:", "item.value" = "small Health Potion" }, { "item.hovered" = false, "item.name" = "Type:", "item.value" = "potion + 20hp" }]
 "memo.page" = "item"
-"memo.preview_graphic" = 1
-"memo.title" = "Item : Apple"
+"memo.preview_graphic" = 23
+"memo.scroll" = 0
+"memo.thumb_offset" = 0
+"memo.title" = "Item : small Health Potion"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
 
 [[preview]]
-name = "Memo npc"
+name = "npc-preview"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
+"memo.lines" = [{ "item.hovered" = false, "item.name" = "", "item.value" = "" }, { "item.hovered" = false, "item.name" = "", "item.value" = "" }, { "item.hovered" = false, "item.name" = "", "item.value" = "" }, { "item.hovered" = false, "item.name" = "", "item.value" = "" }, { "item.hovered" = false, "item.name" = "", "item.value" = "" }, { "item.hovered" = false, "item.name" = "", "item.value" = "" }, { "item.hovered" = false, "item.name" = "", "item.value" = "" }, { "item.hovered" = false, "item.name" = "Name:", "item.value" = "Crow" }, { "item.hovered" = false, "item.name" = "Behavior:", "item.value" = "passive" }, { "item.hovered" = false, "item.name" = "Experience", "item.value" = "5 exp" }, { "item.hovered" = false, "item.name" = "", "item.value" = "" }, { "item.hovered" = false, "item.name" = "Hitpoints", "item.value" = "5 hp" }]
 "memo.page" = "npc"
-"memo.preview_graphic" = 2
-"memo.title" = "Npc : Slime - lvl 3"
+"memo.preview_graphic" = 1
+"memo.scroll" = 0
+"memo.thumb_offset" = 0
+"memo.title" = "Npc : Crow - lvl 0"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
 
 [[preview]]
-name = "Memo, empty"
+name = "empty"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "memo.lines" = []
+"memo.page" = "text"
+"memo.scroll" = 0
+"memo.thumb_offset" = 0
+"memo.title" = "Memo"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
 
 [[preview]]
-name = "Memo, long list"
+name = "close-hover"
+hover = ["close", "lines#2"]
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
-"memo.lines" = [{ "item.hovered" = false, "item.name" = "Line 1", "item.value" = "1" }, { "item.hovered" = false, "item.name" = "Line 2", "item.value" = "2" }, { "item.hovered" = false, "item.name" = "Line 3", "item.value" = "3" }, { "item.hovered" = false, "item.name" = "Line 4", "item.value" = "4" }, { "item.hovered" = false, "item.name" = "Line 5", "item.value" = "5" }, { "item.hovered" = false, "item.name" = "Line 6", "item.value" = "6" }, { "item.hovered" = false, "item.name" = "Line 7", "item.value" = "7" }, { "item.hovered" = false, "item.name" = "Line 8", "item.value" = "8" }, { "item.hovered" = false, "item.name" = "Line 9", "item.value" = "9" }, { "item.hovered" = false, "item.name" = "Line 10", "item.value" = "10" }, { "item.hovered" = false, "item.name" = "Line 11", "item.value" = "11" }, { "item.hovered" = false, "item.name" = "Line 12", "item.value" = "12" }, { "item.hovered" = false, "item.name" = "Line 13", "item.value" = "13" }]
-"memo.scroll" = 1
+"memo.lines" = [{ "item.hovered" = false, "item.name" = "Name", "item.value" = "Aria" }, { "item.hovered" = false, "item.name" = "", "item.value" = "" }, { "item.hovered" = false, "item.name" = "Class", "item.value" = "Warrior" }]
+"memo.page" = "text"
+"memo.scroll" = 0
+"memo.thumb_offset" = 0
+"memo.title" = "Character Info"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+
+[[preview]]
+name = "scroll-up-hover"
+hover = ["lines#9", "scrollbar#up"]
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"memo.lines" = [{ "item.hovered" = false, "item.name" = "Memo entry 1", "item.value" = "3" }, { "item.hovered" = false, "item.name" = "Memo entry 2", "item.value" = "6" }, { "item.hovered" = false, "item.name" = "Memo entry 3", "item.value" = "9" }, { "item.hovered" = false, "item.name" = "Memo entry 4", "item.value" = "12" }, { "item.hovered" = false, "item.name" = "Memo entry 5", "item.value" = "15" }, { "item.hovered" = false, "item.name" = "Memo entry 6", "item.value" = "18" }, { "item.hovered" = false, "item.name" = "Memo entry 7", "item.value" = "21" }, { "item.hovered" = false, "item.name" = "Memo entry 8", "item.value" = "24" }, { "item.hovered" = false, "item.name" = "Memo entry 9", "item.value" = "27" }, { "item.hovered" = false, "item.name" = "Memo entry 10", "item.value" = "30" }, { "item.hovered" = false, "item.name" = "Memo entry 11", "item.value" = "33" }, { "item.hovered" = false, "item.name" = "Memo entry 12", "item.value" = "36" }, { "item.hovered" = false, "item.name" = "Memo entry 13", "item.value" = "39" }, { "item.hovered" = false, "item.name" = "Memo entry 14", "item.value" = "42" }, { "item.hovered" = false, "item.name" = "Memo entry 15", "item.value" = "45" }, { "item.hovered" = false, "item.name" = "Memo entry 16", "item.value" = "48" }, { "item.hovered" = false, "item.name" = "Memo entry 17", "item.value" = "51" }, { "item.hovered" = false, "item.name" = "Memo entry 18", "item.value" = "54" }, { "item.hovered" = false, "item.name" = "Memo entry 19", "item.value" = "57" }, { "item.hovered" = false, "item.name" = "Memo entry 20", "item.value" = "60" }, { "item.hovered" = false, "item.name" = "Memo entry 21", "item.value" = "63" }, { "item.hovered" = false, "item.name" = "Memo entry 22", "item.value" = "66" }, { "item.hovered" = false, "item.name" = "Memo entry 23", "item.value" = "69" }, { "item.hovered" = false, "item.name" = "Memo entry 24", "item.value" = "72" }]
+"memo.page" = "text"
+"memo.scroll" = 7
+"memo.thumb_offset" = 50
+"memo.title" = "Inventory List"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+
+[[preview]]
+name = "scroll-down-hover"
+hover = ["lines#9", "scrollbar#down"]
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"memo.lines" = [{ "item.hovered" = false, "item.name" = "Memo entry 1", "item.value" = "3" }, { "item.hovered" = false, "item.name" = "Memo entry 2", "item.value" = "6" }, { "item.hovered" = false, "item.name" = "Memo entry 3", "item.value" = "9" }, { "item.hovered" = false, "item.name" = "Memo entry 4", "item.value" = "12" }, { "item.hovered" = false, "item.name" = "Memo entry 5", "item.value" = "15" }, { "item.hovered" = false, "item.name" = "Memo entry 6", "item.value" = "18" }, { "item.hovered" = false, "item.name" = "Memo entry 7", "item.value" = "21" }, { "item.hovered" = false, "item.name" = "Memo entry 8", "item.value" = "24" }, { "item.hovered" = false, "item.name" = "Memo entry 9", "item.value" = "27" }, { "item.hovered" = false, "item.name" = "Memo entry 10", "item.value" = "30" }, { "item.hovered" = false, "item.name" = "Memo entry 11", "item.value" = "33" }, { "item.hovered" = false, "item.name" = "Memo entry 12", "item.value" = "36" }, { "item.hovered" = false, "item.name" = "Memo entry 13", "item.value" = "39" }, { "item.hovered" = false, "item.name" = "Memo entry 14", "item.value" = "42" }, { "item.hovered" = false, "item.name" = "Memo entry 15", "item.value" = "45" }, { "item.hovered" = false, "item.name" = "Memo entry 16", "item.value" = "48" }, { "item.hovered" = false, "item.name" = "Memo entry 17", "item.value" = "51" }, { "item.hovered" = false, "item.name" = "Memo entry 18", "item.value" = "54" }, { "item.hovered" = false, "item.name" = "Memo entry 19", "item.value" = "57" }, { "item.hovered" = false, "item.name" = "Memo entry 20", "item.value" = "60" }, { "item.hovered" = false, "item.name" = "Memo entry 21", "item.value" = "63" }, { "item.hovered" = false, "item.name" = "Memo entry 22", "item.value" = "66" }, { "item.hovered" = false, "item.name" = "Memo entry 23", "item.value" = "69" }, { "item.hovered" = false, "item.name" = "Memo entry 24", "item.value" = "72" }]
+"memo.page" = "text"
+"memo.scroll" = 7
+"memo.thumb_offset" = 50
+"memo.title" = "Inventory List"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25

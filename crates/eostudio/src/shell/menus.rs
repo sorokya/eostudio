@@ -14,11 +14,12 @@ use crate::shell::commands::{self, CommandId};
 pub mod bar {
     pub const FILE: usize = 0;
     pub const EDIT: usize = 1;
-    pub const VIEW: usize = 2;
-    pub const PROJECT: usize = 3;
-    pub const GIT: usize = 5;
-    pub const BUILD: usize = 4;
-    pub const INTERFACE: usize = 7;
+    pub const FORMAT: usize = 2;
+    pub const VIEW: usize = 3;
+    pub const PROJECT: usize = 4;
+    pub const BUILD: usize = 5;
+    pub const GIT: usize = 6;
+    pub const TOOLS: usize = 7;
     pub const WINDOW: usize = 8;
 }
 
@@ -189,6 +190,160 @@ pub fn window_menu(documents: &[(DocKey, String)]) -> Menu<Msg> {
     menu
 }
 
+fn format_item(
+    caption: &str,
+    shortcut: Option<bevel::Shortcut>,
+    action: crate::msg::GuiToolAction,
+) -> MenuItem<Msg> {
+    let mut item =
+        MenuItem::new(caption).on_click(Msg::Gui(crate::msg::GuiMsg::ToolActive(action)));
+    if let Some(shortcut) = shortcut {
+        item = item.shortcut(shortcut);
+    }
+    item
+}
+
+fn format_shortcut(c: char) -> bevel::Shortcut {
+    bevel::Shortcut::new(
+        bevel::Key::Char(c),
+        bevel::Modifiers {
+            ctrl: true,
+            shift: true,
+            ..bevel::Modifiers::NONE
+        },
+    )
+}
+
+fn set_menu_enabled(menu: &mut Menu<Msg>, enabled: bool) {
+    for item in menu.items_mut() {
+        item.set_enabled(enabled);
+        if let Some(submenu) = item.submenu_mut() {
+            set_menu_enabled(submenu, enabled);
+        }
+    }
+}
+
+fn format_menu(enabled: bool) -> Menu<Msg> {
+    use crate::msg::GuiToolAction as A;
+    let mut menu = Menu::new()
+        .submenu(
+            "&Align",
+            Menu::new()
+                .item(format_item(
+                    "Align &Left",
+                    Some(format_shortcut('l')),
+                    A::AlignLeft,
+                ))
+                .item(format_item(
+                    "Align &Center",
+                    Some(format_shortcut('e')),
+                    A::AlignCenter,
+                ))
+                .item(format_item(
+                    "Align &Right",
+                    Some(format_shortcut('r')),
+                    A::AlignRight,
+                ))
+                .separator()
+                .item(format_item(
+                    "Align &Top",
+                    Some(format_shortcut('t')),
+                    A::AlignTop,
+                ))
+                .item(format_item(
+                    "Align &Middle",
+                    Some(format_shortcut('m')),
+                    A::AlignMiddle,
+                ))
+                .item(format_item(
+                    "Align &Bottom",
+                    Some(format_shortcut('b')),
+                    A::AlignBottom,
+                )),
+        )
+        .submenu(
+            "Make &Same Size",
+            Menu::new()
+                .item(format_item(
+                    "Same &Width",
+                    Some(format_shortcut('w')),
+                    A::SameWidth,
+                ))
+                .item(format_item(
+                    "Same &Height",
+                    Some(format_shortcut('h')),
+                    A::SameHeight,
+                ))
+                .item(format_item(
+                    "Same &Size",
+                    Some(format_shortcut('q')),
+                    A::SameSize,
+                )),
+        )
+        .submenu(
+            "S&pace",
+            Menu::new()
+                .item(format_item(
+                    "Space &Across",
+                    Some(format_shortcut('a')),
+                    A::SpaceAcross,
+                ))
+                .item(format_item(
+                    "Space &Down",
+                    Some(format_shortcut('d')),
+                    A::SpaceDown,
+                )),
+        )
+        .separator()
+        .item(format_item(
+            "Bring to &Front",
+            Some(format_shortcut(']')),
+            A::BringFront,
+        ))
+        .item(format_item(
+            "Send to &Back",
+            Some(format_shortcut('[')),
+            A::SendBack,
+        ))
+        .separator()
+        .item(format_item(
+            "&Duplicate",
+            Some(bevel::Shortcut::ctrl('d')),
+            A::Duplicate,
+        ))
+        .separator()
+        .item(format_item(
+            "Reset &Part to Client Default",
+            None,
+            A::ResetPart,
+        ))
+        .item(format_item(
+            "Reset Screen to Client &Default",
+            None,
+            A::ResetScreen,
+        ));
+    set_menu_enabled(&mut menu, enabled);
+    menu
+}
+
+/// Enables the Format menu's designer actions only while an interface screen is
+/// active, so their shortcuts do not take keys from grids and other editors.
+pub fn set_gui_format_commands(ui: &mut Ui<Msg>, form: FormId, enabled: bool) {
+    let Some(format) = ui
+        .menu_mut(form)
+        .and_then(|menu| menu.items_mut().get_mut(bar::FORMAT))
+    else {
+        return;
+    };
+    let current = format
+        .submenu()
+        .and_then(|submenu| submenu.items().first())
+        .is_some_and(MenuItem::is_enabled);
+    if current != enabled {
+        format.set_submenu(format_menu(enabled));
+    }
+}
+
 /// Builds the main menu bar.
 pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> Menu<Msg> {
     Menu::new()
@@ -229,6 +384,7 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
                 .separator()
                 .item(command(CommandId::InsertReference)),
         )
+        .submenu("F&ormat", format_menu(false))
         .submenu(
             "&View",
             Menu::new()
@@ -286,10 +442,12 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
                 .separator()
                 .item(command(CommandId::GitInitialize)),
         )
-        .submenu("&Tools", Menu::new().item(command(CommandId::Options)))
         .submenu(
-            "&Interface",
-            Menu::new().item(command_with(CommandId::TryIt, false)),
+            "&Tools",
+            Menu::new()
+                .item(command_with(CommandId::TryIt, false))
+                .separator()
+                .item(command(CommandId::Options)),
         )
         .submenu("&Window", window_menu(documents))
         .submenu(
@@ -452,11 +610,11 @@ pub fn set_document_group_commands(
     }
 }
 
-/// Enables or disables Interface > Try It.
+/// Enables or disables Tools > Try It.
 pub fn set_try_it_command(ui: &mut Ui<Msg>, form: FormId, enabled: bool) {
     if let Some(items) = ui
         .menu_mut(form)
-        .and_then(|menu| menu.items_mut().get_mut(bar::INTERFACE))
+        .and_then(|menu| menu.items_mut().get_mut(bar::TOOLS))
         .and_then(MenuItem::submenu_mut)
         && let Some(item) = items.items_mut().first_mut()
     {

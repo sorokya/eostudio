@@ -87,6 +87,7 @@ pub enum SearchAction {
     Formula { row: usize },
     Command(CommandAction),
     Settings(SettingsPage),
+    GuiPart { screen: String, part: String },
 }
 
 /// The visible group heading a search entry belongs to.
@@ -99,6 +100,8 @@ pub enum SearchGroup {
     Quests,
     GraphicsLibraries,
     GraphicsEntries,
+    Interface,
+    InterfaceParts,
     ClientStrings,
     HelpPages,
     Formulas,
@@ -116,6 +119,8 @@ impl SearchGroup {
             Self::Quests => "Quests".to_owned(),
             Self::GraphicsLibraries => "Graphics Libraries".to_owned(),
             Self::GraphicsEntries => "Graphics Entries".to_owned(),
+            Self::Interface => "Interface".to_owned(),
+            Self::InterfaceParts => "Interface Parts".to_owned(),
             Self::ClientStrings => "Client Strings".to_owned(),
             Self::HelpPages => "Help Pages".to_owned(),
             Self::Formulas => "Formulas".to_owned(),
@@ -670,6 +675,76 @@ fn build_base_entries(project: Option<&Project>) -> Vec<SearchEntry> {
         ));
     }
 
+    // Interface screens, parts and their documents.
+    let gui = project.gui_data();
+    let interface_fallback = Some(table_icon("graphics"));
+    for (key, screen) in &gui.screens {
+        let doc = DocKey::GuiScreen(key.clone());
+        entries.push(entry(
+            SearchAction::Open(doc.clone()),
+            Some(doc.clone()),
+            format!("doc:{}", encode_document_key(&doc)),
+            screen.name.clone(),
+            "Interface screen",
+            SearchGroup::Interface,
+            Some(key.clone()),
+            None,
+            interface_fallback.clone(),
+            None,
+            &format!("{key} interface screen gui"),
+        ));
+        for element in &screen.elements {
+            let name = if element.name.trim().is_empty() {
+                crate::display::humanize_slug(&element.id)
+            } else {
+                element.name.clone()
+            };
+            entries.push(entry(
+                SearchAction::GuiPart {
+                    screen: key.clone(),
+                    part: element.id.clone(),
+                },
+                Some(doc.clone()),
+                format!("gui-part:{key}:{}", element.id),
+                name.clone(),
+                "Interface part",
+                SearchGroup::InterfaceParts,
+                Some(format!("{key}:{}", element.id)),
+                None,
+                interface_fallback.clone(),
+                None,
+                &format!("{key} {} {name}", element.id),
+            ));
+        }
+    }
+    let theme_doc = DocKey::GuiTheme;
+    entries.push(entry(
+        SearchAction::Open(theme_doc.clone()),
+        Some(theme_doc.clone()),
+        format!("doc:{}", encode_document_key(&theme_doc)),
+        "Colors and Text Styles".to_owned(),
+        "Interface theme",
+        SearchGroup::Interface,
+        Some("theme".to_owned()),
+        None,
+        interface_fallback.clone(),
+        None,
+        "colors text styles theme interface",
+    ));
+    let messages_doc = DocKey::GuiMessages;
+    entries.push(entry(
+        SearchAction::Open(messages_doc.clone()),
+        Some(messages_doc.clone()),
+        format!("doc:{}", encode_document_key(&messages_doc)),
+        "Messages".to_owned(),
+        "Interface messages",
+        SearchGroup::Interface,
+        Some("messages".to_owned()),
+        None,
+        interface_fallback.clone(),
+        None,
+        "messages status bar interface",
+    ));
     entries.extend(settings_entries());
 
     // Duplicate display names in one group show what differs in words from the
@@ -721,6 +796,8 @@ fn group_order(mode: SearchMode, group: &SearchGroup) -> i32 {
         SearchGroup::Quests => 110,
         SearchGroup::GraphicsLibraries => 120,
         SearchGroup::GraphicsEntries => 130,
+        SearchGroup::Interface => 135,
+        SearchGroup::InterfaceParts => 136,
         SearchGroup::ClientStrings => 140,
         SearchGroup::HelpPages => 150,
         SearchGroup::Formulas => 160,
@@ -1203,6 +1280,11 @@ impl App {
             }
             SearchAction::Command(action) => {
                 self.handle_message(action.message(), ui);
+            }
+            SearchAction::GuiPart { screen, part } => {
+                let doc = DocKey::GuiScreen(screen);
+                self.open_document(doc.clone(), ui);
+                crate::gui_doc::select_part(self, ui, &doc, Some(part));
             }
             SearchAction::Settings(page) => {
                 self.open_settings_dialog(ui);

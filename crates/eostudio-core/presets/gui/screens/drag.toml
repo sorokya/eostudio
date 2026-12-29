@@ -34,3 +34,89 @@ when = [{ value = "skills.dragging", is = true }]
 follow = { what = "pointer", offset = [-16, -16], inside = [0, 0, 640, 480] }
 alpha = 128
 value = "skills.drag_icon"
+
+[[preview]]
+name = "item"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-inventory", "drag", "fps"]
+[preview.values]
+"drag.item_offset_x" = -12
+"drag.item_offset_y" = -48
+"inventory.drag_icon" = 184
+"inventory.dragging" = true
+"inventory.highlights" = [{ "item.blocked" = false, "item.column" = 0, "item.row" = 0 }, { "item.blocked" = false, "item.column" = 0, "item.row" = 1 }, { "item.blocked" = false, "item.column" = 0, "item.row" = 2 }, { "item.blocked" = false, "item.column" = 0, "item.row" = 3 }]
+"inventory.items" = []
+"inventory.tooltip_visible" = false
+"notice.x" = 0
+"pointer.x" = 320
+"pointer.y" = 250
+"skills.dragging" = false
+"skills.slots" = []
+"spells.dragging" = false
+"spells.slots" = []
+
+[[preview]]
+name = "item-wide"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-inventory", "drag", "fps"]
+[preview.values]
+"drag.item_offset_x" = -24
+"drag.item_offset_y" = -12
+"inventory.drag_icon" = 35
+"inventory.dragging" = true
+"inventory.highlights" = [{ "item.blocked" = false, "item.column" = 0, "item.row" = 0 }, { "item.blocked" = false, "item.column" = 1, "item.row" = 0 }]
+"inventory.items" = []
+"inventory.tooltip_visible" = false
+"notice.x" = 0
+"pointer.x" = 330
+"pointer.y" = 245
+"skills.dragging" = false
+"skills.slots" = []
+"spells.dragging" = false
+"spells.slots" = []
+
+[[preview]]
+name = "spell"
+hover = ["grid#0", "scroll#up", "scroll#down"]
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-spells", "drag", "fps"]
+[preview.values]
+"inventory.dragging" = false
+"inventory.highlights" = []
+"inventory.items" = []
+"inventory.tooltip_visible" = false
+"notice.x" = 0
+"panel-spells.scroll" = 0
+"pointer.x" = 320
+"pointer.y" = 250
+"skills.dragging" = false
+"skills.slots" = []
+"spells.drag_icon" = 4
+"spells.dragging" = true
+"spells.raise_lit" = false
+"spells.selected_id" = -1
+"spells.slots" = [{ "item.column" = 0, "item.icon" = 0, "item.level" = 0, "item.name" = "", "item.row" = 0, "item.selected" = false, "item.visible" = true }]
+"spells.thumb_offset" = 0
+"spells.tooltip_visible" = false
+"status.skill_points" = 3
+
+[[preview]]
+name = "skill"
+hover = ["grid#0", "scroll#up", "scroll#down"]
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-skills", "drag", "fps"]
+[preview.values]
+"inventory.dragging" = false
+"inventory.highlights" = []
+"inventory.items" = []
+"inventory.tooltip_visible" = false
+"notice.x" = 0
+"panel-skills.scroll" = 0
+"pointer.x" = 320
+"pointer.y" = 250
+"skills.drag_icon" = 1
+"skills.dragging" = true
+"skills.raise_lit" = false
+"skills.selected_id" = -1
+"skills.slots" = [{ "item.column" = 0, "item.icon" = 0, "item.level" = 0, "item.name" = "", "item.row" = 0, "item.selected" = false, "item.visible" = true }]
+"skills.thumb_offset" = 0
+"skills.tooltip_visible" = false
+"spells.dragging" = false
+"spells.slots" = []
+"status.skill_points" = 3

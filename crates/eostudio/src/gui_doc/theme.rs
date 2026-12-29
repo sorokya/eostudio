@@ -1,9 +1,12 @@
 //! The Colors and Text Styles document: every theme color and text style,
 //! what uses each of them, and editing/resetting the theme overlay.
 
+use std::sync::OnceLock;
+
 use bevel::{
-    Align, Button, Color, Column, GroupBox, Handle, Label, ListItem, ListView, ListViewStyle,
-    Panel, PropertyGrid, PropertyId, PropertyRow, Ui, Value as PropValue,
+    Align, Button, Canvas, Color, Column, Drawing, Font, GroupBox, Handle, Image, ImageList, Label,
+    ListItem, ListView, ListViewStyle, Panel, Point, PropertyGrid, PropertyId, PropertyRow,
+    Rect as BevelRect, Ui, Value as PropValue,
 };
 use eostudio_core::gui::{self, GuiData};
 use eostudio_core::project::Project;
@@ -33,7 +36,9 @@ pub struct GuiThemeDoc {
     pub styles_list: Handle<ListView<Msg>>,
     pub detail_group: Handle<GroupBox>,
     pub props: Handle<PropertyGrid<Msg>>,
+    pub sample_canvas: Handle<Canvas<Msg>>,
     pub usage_list: Handle<ListView<Msg>>,
+    pub usage_targets: Vec<crate::gui_doc::content::Usage>,
     pub selected_color: Option<usize>,
     pub selected_style: Option<usize>,
     pub color_keys: Vec<String>,
@@ -71,11 +76,15 @@ fn color_hex(data: &GuiData, color: &str) -> String {
     }
 }
 
-fn color_usage(data: &GuiData, color: &str) -> Vec<String> {
+fn color_usage_targets(data: &GuiData, color: &str) -> Vec<crate::gui_doc::content::Usage> {
     let mut out = Vec::new();
     for (key, style) in &data.theme.styles {
         if style.color == color {
-            out.push(format!("Text style: {}", prettify(key)));
+            out.push(crate::gui_doc::content::Usage {
+                label: format!("Text style: {}", prettify(key)),
+                doc: DocKey::GuiTheme,
+                part: None,
+            });
         }
     }
     let mut screens: Vec<&gui::Screen> = data.screens.values().collect();
@@ -88,16 +97,20 @@ fn color_usage(data: &GuiData, color: &str) -> Vec<String> {
                 } else {
                     element.name.clone()
                 };
-                out.push(format!("{} - {part}", screen.name));
+                out.push(crate::gui_doc::content::Usage {
+                    label: format!("{} - {part}", screen.name),
+                    doc: DocKey::GuiScreen(screen.key.clone()),
+                    part: Some(element.id.clone()),
+                });
             }
         }
     }
-    out.sort();
-    out.dedup();
+    out.sort_by_key(|usage| usage.label.to_lowercase());
+    out.dedup_by(|a, b| a.label == b.label);
     out
 }
 
-fn style_usage(data: &GuiData, style: &str) -> Vec<String> {
+fn style_usage_targets(data: &GuiData, style: &str) -> Vec<crate::gui_doc::content::Usage> {
     let mut out = Vec::new();
     let mut screens: Vec<&gui::Screen> = data.screens.values().collect();
     screens.sort_by(|a, b| a.name.cmp(&b.name));
@@ -109,19 +122,15 @@ fn style_usage(data: &GuiData, style: &str) -> Vec<String> {
                 } else {
                     element.name.clone()
                 };
-                out.push(format!("{} - {part}", screen.name));
+                out.push(crate::gui_doc::content::Usage {
+                    label: format!("{} - {part}", screen.name),
+                    doc: DocKey::GuiScreen(screen.key.clone()),
+                    part: Some(element.id.clone()),
+                });
             }
         }
     }
     out
-}
-
-fn row_uses(data: &GuiData, key: &str) -> usize {
-    data.screens
-        .values()
-        .flat_map(|screen| screen.elements.iter())
-        .filter(|element| element.style.as_deref() == Some(key))
-        .count()
 }
 
 /// Builds the Colors and Text Styles document body inside `root`.
@@ -176,9 +185,10 @@ pub fn build_theme_document(ui: &mut Ui<Msg>, root: Handle<Panel>, key: &DocKey)
             .row_select(true)
             .hide_selection(false)
             .show_header(true)
+            .images(ImageList::new(14, 14))
             .column(Column::new("Name").width(120))
-            .column(Column::new("Color").width(72))
-            .column(Column::new("Used By").width(90))
+            .column(Column::new("Color").width(86))
+            .column(Column::new("Used By").width(76))
             .bounds(8, 18, 284, 204)
             .on_change(|row| Msg::Gui(GuiMsg::ThemeSelectColor(row.unwrap_or(0)))),
     );
@@ -192,10 +202,11 @@ pub fn build_theme_document(ui: &mut Ui<Msg>, root: Handle<Panel>, key: &DocKey)
             .row_select(true)
             .hide_selection(false)
             .show_header(true)
+            .images(ImageList::new(14, 14))
             .column(Column::new("Style").width(96))
-            .column(Column::new("Face").width(88))
-            .column(Column::new("Size").width(36))
-            .column(Column::new("Color").width(58))
+            .column(Column::new("Face").width(74))
+            .column(Column::new("Size").width(34))
+            .column(Column::new("Color").width(76))
             .bounds(8, 18, 284, 204)
             .on_change(|row| Msg::Gui(GuiMsg::ThemeSelectStyle(row.unwrap_or(0)))),
     );
@@ -221,6 +232,13 @@ pub fn build_theme_document(ui: &mut Ui<Msg>, root: Handle<Panel>, key: &DocKey)
                 })
             }),
     );
+    let sample_canvas = ui.add(
+        detail_group,
+        Canvas::new()
+            .accessible_name("Style sample")
+            .color(ui.scheme().window)
+            .bounds(8, 166, 344, 60),
+    );
     let usage_list = ui.add(
         detail_group,
         ListView::new()
@@ -231,7 +249,8 @@ pub fn build_theme_document(ui: &mut Ui<Msg>, root: Handle<Panel>, key: &DocKey)
             .hide_selection(false)
             .show_header(true)
             .column(Column::new("Used By").width(328))
-            .bounds(8, 176, 344, 280),
+            .bounds(8, 232, 344, 230)
+            .on_activate(|row| Msg::Gui(GuiMsg::ThemeUsageActivate(row))),
     );
     GuiThemeDoc {
         width: 720,
@@ -245,7 +264,9 @@ pub fn build_theme_document(ui: &mut Ui<Msg>, root: Handle<Panel>, key: &DocKey)
         styles_list,
         detail_group,
         props,
+        sample_canvas,
         usage_list,
+        usage_targets: Vec::new(),
         selected_color: None,
         selected_style: None,
         color_keys: Vec::new(),
@@ -277,21 +298,23 @@ pub fn layout_theme_doc(ui: &mut Ui<Msg>, doc: &mut GuiThemeDoc, width: i32, hei
     let right_x = left_x + left_w + 12;
     ui[doc.detail_group].set_bounds(right_x, top, right_w, body_h);
     let inner_w = (right_w - 16).max(120);
-    let props_h = (body_h - 8 - 120).clamp(120, 190);
+    let props_h = 146;
     ui[doc.props].set_bounds(8, 18, inner_w, props_h);
-    let usage_y = 18 + props_h + 8;
+    let sample_y = 18 + props_h + 4;
+    ui[doc.sample_canvas].set_bounds(8, sample_y, inner_w, 60);
+    let usage_y = sample_y + 64;
     ui[doc.usage_list].set_bounds(8, usage_y, inner_w, (body_h - usage_y - 8).max(60));
     let list_w = (left_w - 16).max(80);
     let usable = (list_w - 20).max(80);
-    let color_columns = [usable * 47 / 100, usable * 23 / 100, usable * 30 / 100];
+    let color_columns = [usable * 40 / 100, usable * 34 / 100, usable * 26 / 100];
     for (index, width) in color_columns.into_iter().enumerate() {
         ui[doc.colors_list].set_column_width(index, width.max(36));
     }
     let style_columns = [
-        usable * 30 / 100,
         usable * 28 / 100,
-        usable * 14 / 100,
-        usable * 28 / 100,
+        usable * 24 / 100,
+        usable * 12 / 100,
+        usable * 36 / 100,
     ];
     for (index, width) in style_columns.into_iter().enumerate() {
         ui[doc.styles_list].set_column_width(index, width.max(30));
@@ -326,7 +349,7 @@ fn property_rows(
             .iter()
             .map(|(name, value)| (prettify(name), hex_color(value)))
             .collect();
-        let uses = color_usage(data, key).len();
+        let uses = color_usage_targets(data, key).len();
         return vec![
             PropertyRow::read_only("Name", prettify(key))
                 .description("The theme color's name in the interface data."),
@@ -414,12 +437,14 @@ pub fn refresh_theme_doc(ui: &mut Ui<Msg>, doc: &mut GuiThemeDoc, project: &Proj
     {
         doc.selected_style = (!doc.style_keys.is_empty()).then_some(0);
     }
+    let mut color_images = ImageList::new(14, 14);
     let color_rows: Vec<ListItem> = data
         .theme
         .colors
         .iter()
         .map(|(key, hex)| {
-            let uses = color_usage(&data, key).len();
+            let uses = color_usage_targets(&data, key).len();
+            let index = color_images.push(swatch_image(hex_color(hex)));
             ListItem::new(prettify(key))
                 .subitem(hex.to_uppercase())
                 .subitem(if uses == 1 {
@@ -427,10 +452,13 @@ pub fn refresh_theme_doc(ui: &mut Ui<Msg>, doc: &mut GuiThemeDoc, project: &Proj
                 } else {
                     format!("{uses} places")
                 })
+                .subitem_image(1, index)
         })
         .collect();
+    ui[doc.colors_list].set_images(color_images);
     ui[doc.colors_list].set_items(color_rows);
     ui[doc.colors_list].select(doc.selected_color);
+    let mut style_images = ImageList::new(14, 14);
     let style_rows: Vec<ListItem> = data
         .theme
         .styles
@@ -441,12 +469,15 @@ pub fn refresh_theme_doc(ui: &mut Ui<Msg>, doc: &mut GuiThemeDoc, project: &Proj
             } else {
                 prettify(&style.color)
             };
+            let index = style_images.push(swatch_image(hex_color(&color_hex(&data, &style.color))));
             ListItem::new(prettify(key))
                 .subitem(style.face.clone())
                 .subitem(style.size.to_string())
                 .subitem(color)
+                .subitem_image(3, index)
         })
         .collect();
+    ui[doc.styles_list].set_images(style_images);
     ui[doc.styles_list].set_items(style_rows);
     ui[doc.styles_list].select(doc.selected_style);
     let color_key = selected_color_key(doc);
@@ -454,21 +485,167 @@ pub fn refresh_theme_doc(ui: &mut Ui<Msg>, doc: &mut GuiThemeDoc, project: &Proj
     let rows = property_rows(&data, color_key.as_deref(), style_key.as_deref());
     ui[doc.props].set_rows(rows);
     ui[doc.reset_button].set_enabled(project.gui.theme.is_some());
-    let usages: Vec<ListItem> = if let Some(key) = color_key {
-        color_usage(&data, &key)
-            .into_iter()
-            .map(ListItem::new)
-            .collect()
-    } else if let Some(key) = style_key {
-        style_usage(&data, &key)
-            .into_iter()
-            .map(ListItem::new)
-            .collect()
+    doc.usage_targets = if let Some(key) = color_key.as_deref() {
+        color_usage_targets(&data, key)
+    } else if let Some(key) = style_key.as_deref() {
+        style_usage_targets(&data, key)
     } else {
         Vec::new()
     };
+    let usages: Vec<ListItem> = doc
+        .usage_targets
+        .iter()
+        .map(|usage| ListItem::new(usage.label.clone()))
+        .collect();
     ui[doc.usage_list].set_items(usages);
-    let _ = row_uses(&data, "");
+    draw_theme_sample(ui, doc, &data, color_key.as_deref(), style_key.as_deref());
+}
+
+fn swatch_image(color: Color) -> Image {
+    let size = 14u32;
+    let mut rgba = Vec::with_capacity((size * size * 4) as usize);
+    for y in 0..size {
+        for x in 0..size {
+            let edge = x == 0 || y == 0 || x == size - 1 || y == size - 1;
+            let inner = x == 1 && y == 1;
+            let (r, g, b) = if edge {
+                (48, 48, 48)
+            } else if inner {
+                (255, 255, 255)
+            } else {
+                (color.r, color.g, color.b)
+            };
+            rgba.extend_from_slice(&[r, g, b, 255]);
+        }
+    }
+    Image::from_rgba(size, size, rgba).expect("valid swatch image")
+}
+
+static SAMPLE_FONTS: OnceLock<(Option<Font>, Option<Font>)> = OnceLock::new();
+
+fn sample_fonts() -> &'static (Option<Font>, Option<Font>) {
+    SAMPLE_FONTS.get_or_init(|| {
+        (
+            Font::from_bytes(crate::fonts::FALLBACK).ok(),
+            Font::from_bytes(crate::fonts::UI_SANS).ok(),
+        )
+    })
+}
+
+fn draw_theme_sample(
+    ui: &mut Ui<Msg>,
+    doc: &GuiThemeDoc,
+    data: &GuiData,
+    color_key: Option<&str>,
+    style_key: Option<&str>,
+) {
+    let scheme = ui.scheme().clone();
+    let dark = scheme.is_dark();
+    let style = style_key
+        .and_then(|key| data.theme.styles.get(key))
+        .cloned();
+    let color_value = color_key
+        .and_then(|key| data.theme.colors.get(key))
+        .cloned();
+    let fonts = sample_fonts();
+    let font = if style
+        .as_ref()
+        .is_some_and(|style| style.face.to_lowercase().contains("arial"))
+    {
+        fonts.1.clone()
+    } else {
+        fonts.0.clone()
+    };
+    let canvas = doc.sample_canvas;
+    let width = ui.widget_rect(canvas).map(|rect| rect.width).unwrap_or(340);
+    let height = ui.widget_rect(canvas).map(|rect| rect.height).unwrap_or(60);
+    ui[canvas].draw(move |d: &mut Drawing| {
+        d.fill_rect(BevelRect::new(0, 0, width, height), scheme.window);
+        d.frame_rect(BevelRect::new(0, 0, width, height), scheme.button_shadow);
+        if let Some(style) = &style {
+            let fill = hex_color(&color_hex(data, &style.color));
+            d.fill_rect(BevelRect::new(8, 8, 18, 18), fill);
+            d.frame_rect(
+                BevelRect::new(8, 8, 18, 18),
+                if dark {
+                    Color::rgb(0xc0c0c0)
+                } else {
+                    Color::rgb(0x303030)
+                },
+            );
+            d.text(
+                Point::new(32, 10),
+                format!("{} \u{00b7} {} pt", style.face, style.size),
+                scheme.gray_text,
+            );
+            let sample = "Sample Text 123";
+            if let Some(font) = &font {
+                d.text_with(
+                    Point::new(10, 32),
+                    sample,
+                    fill,
+                    font,
+                    style.size.clamp(5, 48) as u16,
+                    false,
+                );
+                if style.underline {
+                    let width =
+                        (sample.chars().count() as i32 * (style.size * 5 / 10).max(4)).max(20);
+                    d.line(
+                        Point::new(10, 33 + style.size),
+                        Point::new(10 + width, 33 + style.size),
+                        fill,
+                    );
+                }
+            } else {
+                d.text(Point::new(10, 34), sample, fill);
+            }
+        } else if let Some(hex) = color_value {
+            let fill = hex_color(&hex);
+            d.fill_rect(BevelRect::new(10, 14, 46, 30), fill);
+            d.frame_rect(
+                BevelRect::new(10, 14, 46, 30),
+                if dark {
+                    Color::rgb(0xd0d0d0)
+                } else {
+                    Color::rgb(0x303030)
+                },
+            );
+            let label = color_key.map(prettify).unwrap_or_default();
+            d.text(Point::new(68, 16), label, scheme.window_text);
+            d.text(Point::new(68, 32), hex.to_uppercase(), scheme.gray_text);
+        } else {
+            d.text(
+                Point::new(10, 20),
+                "Pick a color or text style.",
+                scheme.gray_text,
+            );
+        }
+    });
+}
+
+/// Opens the chosen Used By place.
+pub(crate) fn activate_usage(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, row: usize) {
+    let Some(usage) = app
+        .documents
+        .iter()
+        .find(|document| &document.key == key)
+        .and_then(|document| document.gui_theme.as_ref())
+        .and_then(|doc| doc.usage_targets.get(row))
+        .cloned()
+    else {
+        return;
+    };
+    if let DocKey::GuiScreen(_) = &usage.doc {
+        let doc = usage.doc.clone();
+        app.open_document(doc.clone(), ui);
+        if let Some(part) = usage.part {
+            crate::gui_doc::select_part(app, ui, &doc, Some(part));
+        }
+    } else if matches!(usage.doc, DocKey::GuiMessages) {
+        let doc = DocKey::GuiMessages;
+        app.open_document(doc, ui);
+    }
 }
 
 /// Opens the Colors and Text Styles document tab.
