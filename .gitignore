@@ -1,1 +1,3 @@
 /target
+# Pictures and recordings of the website: made by `cargo xtask site capture`.
+/site/media
