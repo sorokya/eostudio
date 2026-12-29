@@ -13873,3 +13873,118 @@ fn r7_warps_review_screenshots() {
     let _ = h.render();
     save_app_screenshot(&mut h, "r7-warps-230-point-doorway.png");
 }
+
+#[test]
+fn palette_usage_counts_follow_paint_strokes_undo_and_redo() {
+    let Some((_temp, _hooks, mut h, map_key)) = open_fixture("r12-palette-uses") else {
+        eprintln!("skipping palette usage test: test data missing");
+        return;
+    };
+    let doc = DocKey::Map(map_key);
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema");
+    let ground = schema.map.as_ref().expect("map schema").graphic_layers[0]
+        .key
+        .clone();
+    send_layer(&mut h, &doc, LayerId::Graphic(ground.clone()));
+    let graphics =
+        palette::graphic_palette_graphics(&project, schema.graphic_layer(&ground).expect("ground"));
+    let uses = |h: &Harness<App>, value: i32| {
+        let palette = h.app().palette_dock.as_ref().expect("palette");
+        (
+            palette.uses.get(&value).copied().unwrap_or(0),
+            palette.tile_uses(value),
+        )
+    };
+    let value = graphics
+        .iter()
+        .copied()
+        .find(|value| uses(&h, *value) == (0, 0))
+        .expect("an unused palette tile");
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SelectGraphicTile {
+            layer: ground.clone(),
+            graphic: value,
+        },
+    );
+    send_edit(&mut h, &doc, MapEditMsg::ResetShape);
+    send_tool(&mut h, &doc, Tool::Brush);
+    let start = uses(&h, value).0;
+    let info = h
+        .app()
+        .palette_dock
+        .as_ref()
+        .expect("palette")
+        .selection_info
+        .expect("selection info");
+    let info_rect = h.widget_rect(info).expect("selection info visible");
+    let info_pixels = |h: &mut Harness<App>| {
+        let image = h.render();
+        let mut pixels = Vec::new();
+        for y in info_rect.y.max(0)..info_rect.bottom().min(image.height as i32) {
+            for x in info_rect.x.max(0)..info_rect.right().min(image.width as i32) {
+                let at = ((y as u32 * image.width + x as u32) * 4) as usize;
+                pixels.extend_from_slice(&image.pixels[at..at + 4]);
+            }
+        }
+        pixels
+    };
+    let before_pixels = info_pixels(&mut h);
+    click_tile(&mut h, &doc, (6, 6));
+    let painted = uses(&h, value);
+    assert_eq!(
+        painted,
+        (start + 1, start + 1),
+        "painting one tile updates the palette and its drawn grid state"
+    );
+    let painted_pixels = info_pixels(&mut h);
+    assert_ne!(
+        before_pixels, painted_pixels,
+        "the palette selection strip redraws to show the new use count"
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    let undone = uses(&h, value);
+    assert_eq!(
+        undone,
+        (start, start),
+        "undo removes the painted tile from the palette and grid count"
+    );
+    assert_eq!(
+        info_pixels(&mut h),
+        before_pixels,
+        "the selection strip redraws back to 'not used' after undo"
+    );
+    h.send(Msg::Menu(MenuMsg::Redo));
+    let _ = h.render();
+    let redone = uses(&h, value);
+    assert_eq!(
+        redone,
+        (start + 1, start + 1),
+        "redo restores the painted tile count in the palette grid"
+    );
+    assert_eq!(
+        info_pixels(&mut h),
+        painted_pixels,
+        "the selection strip redraws the count again after redo"
+    );
+
+    // A multi-tile drag with the 2x2 brush also updates the count as one stroke.
+    h.send(Msg::View(crate::msg::ViewMsg::SetBrushShapePreset(2)));
+    let _ = h.render();
+    let a = center_tile(&mut h, &doc, (8, 8)).0;
+    let b = center_tile(&mut h, &doc, (10, 8)).0;
+    h.pointer_move(a);
+    h.pointer_down();
+    h.pointer_move(Point::new((a.x + b.x) / 2, a.y));
+    h.pointer_move(b);
+    h.pointer_up();
+    let _ = h.render();
+    let dragged = uses(&h, value);
+    assert!(
+        dragged.0 > redone.0 && dragged.1 == dragged.0,
+        "a 2x2 drag counts the cells it painted in the palette and its grid: {dragged:?} vs {redone:?}"
+    );
+}

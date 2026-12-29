@@ -116,6 +116,22 @@ impl PaletteUi {
         self.graphic_entries.len().max(self.grid_entries.len())
     }
 
+    /// Usage count currently held by the active grid for `value` (tests).
+    #[cfg(test)]
+    pub fn tile_uses(&self, value: i32) -> usize {
+        self.grid
+            .as_ref()
+            .map(|grid| {
+                grid.lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .uses
+                    .get(&value)
+                    .copied()
+                    .unwrap_or(0)
+            })
+            .unwrap_or(0)
+    }
+
     /// Recently painted values in the active layer's row (tests).
     #[cfg(test)]
     #[allow(dead_code)]
@@ -463,8 +479,11 @@ pub fn refresh(
         if palette.uses_key.as_ref() != Some(&uses_key) {
             palette.uses = layer_uses(project, schema, map_key, &active);
             palette.uses_key = Some(uses_key);
+            // `refresh_dynamic` notices the grid's stale copy of `uses` and
+            // redraws the selection strip. Do not copy it here first, or the
+            // comparison below sees no change and the count on screen stays
+            // old.
         }
-        update_grid_state_usage(palette);
     }
     let scheme_changed = palette.last_scheme.as_ref() != Some(ui.scheme());
     if scheme_changed {
@@ -664,13 +683,6 @@ fn sync_palette_size(ui: &mut Ui<Msg>, palette: &mut PaletteUi) {
     draw_recent_canvas(ui, palette);
     draw_selection_info(ui, palette);
     ensure_selected_visible(ui, palette);
-}
-
-fn update_grid_state_usage(palette: &PaletteUi) {
-    if let Some(grid) = &palette.grid {
-        let mut state = grid.lock().unwrap_or_else(|error| error.into_inner());
-        state.uses = palette.uses.clone();
-    }
 }
 
 /// Counts how many cells use each palette value on the current map.
