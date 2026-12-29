@@ -250,3 +250,85 @@ fn appearance_no_new_menu_item_for_theme() {
     settle(&mut h);
     assert!(h.app().settings_dialog.is_some());
 }
+
+#[test]
+fn appearance_theme_fonts_are_embedded_and_help_lists_licenses() {
+    let (mut h, _temp, _hooks) = seeded_app("appearance-fonts", "Classic", "Windows Standard");
+    let families: Vec<String> = h
+        .ui()
+        .font_families()
+        .into_iter()
+        .map(|family| family.name)
+        .collect();
+    for needed in [
+        "MS Sans Serif",
+        "bevel XP Sans",
+        "bevel Vista UI Sans",
+        "bevel UI Sans",
+        "bevel Caption Sans",
+    ] {
+        assert!(
+            families.iter().any(|name| name == needed),
+            "theme font {needed:?} is embedded: {families:?}"
+        );
+    }
+
+    h.send(Msg::Menu(MenuMsg::Options));
+    settle(&mut h);
+    h.send(Msg::Work(WorkMsg::SettingsTheme(1)));
+    settle(&mut h);
+    assert_eq!(
+        h.ui()
+            .font_for(bevel::TextRole::Menu)
+            .map(|font| font.name().to_owned()),
+        Some("bevel XP Sans".to_owned()),
+        "XP uses the bevel XP Sans strike for menus"
+    );
+    assert_eq!(
+        h.ui()
+            .font_for(bevel::TextRole::Caption)
+            .map(|font| font.name().to_owned()),
+        Some("bevel Caption Sans".to_owned()),
+        "XP uses the bevel Caption Sans strike for captions"
+    );
+    h.send(Msg::Work(WorkMsg::SettingsTheme(2)));
+    settle(&mut h);
+    assert_eq!(
+        h.ui()
+            .font_for(bevel::TextRole::Ui)
+            .map(|font| font.name().to_owned()),
+        Some("bevel Vista UI Sans".to_owned()),
+        "Vista uses the bevel Vista UI Sans strike for UI text"
+    );
+    h.send(Msg::Work(WorkMsg::SettingsResult(ModalResult::Cancel)));
+    settle(&mut h);
+
+    h.send(Msg::Help(crate::msg::HelpMsg::Help));
+    settle(&mut h);
+    let captions: Vec<String> = h
+        .widgets::<Label>()
+        .into_iter()
+        .filter_map(|label| h.ui().get(label).map(|l| l.caption().to_owned()))
+        .collect();
+    assert!(
+        captions
+            .iter()
+            .any(|caption| caption.contains("Font Licenses")),
+        "Help has a Font Licenses section"
+    );
+    let all = captions.join("\n");
+    for expected in [
+        "GNU LESSER GENERAL PUBLIC LICENSE",
+        "Apache License",
+        "SIL OPEN FONT LICENSE",
+        "Droid Sans",
+        "Selawik",
+        "Fira Sans",
+        "Wine",
+    ] {
+        assert!(
+            all.contains(expected),
+            "Help font licenses mention {expected:?}"
+        );
+    }
+}

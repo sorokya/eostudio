@@ -49,8 +49,6 @@ use crate::shell::git_panel::{self, GitPanelState};
 use crate::shell::project_tree::{self, ProjectTreeState};
 use crate::shell::{dock, find, menus, problems, search, start, status, toolbar, welcome};
 
-const FONT: &[u8] = include_bytes!("../../../../bevel/assets/fonts/wine-ms-sans-serif.bvf");
-
 const WINDOW_WIDTH: i32 = 1100;
 const WINDOW_HEIGHT: i32 = 720;
 
@@ -713,10 +711,11 @@ impl Application for App {
 
     fn init(ui: &mut Ui<Msg>) -> Self {
         ui.set_font(
-            Font::from_bytes(FONT)
+            Font::from_bytes(crate::fonts::FALLBACK)
                 .expect("the bundled font is valid")
                 .with_fallback_symbols(),
         );
+        crate::fonts::register(ui);
         let settings = Settings::load();
         let appearance =
             crate::appearance::apply(ui, &settings.theme, &settings.color_scheme, None);
