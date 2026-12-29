@@ -134,7 +134,7 @@ align = "center"
 
 [[element]]
 id = "color-0"
-name = "Hair colour 1"
+name = "Hair color 1"
 kind = "area"
 rect = [47, 122, 18, 22]
 action = "barber.pick-color"
@@ -142,7 +142,7 @@ sound = "select"
 
 [[element]]
 id = "color-1"
-name = "Hair colour 2"
+name = "Hair color 2"
 kind = "area"
 rect = [69, 122, 18, 22]
 action = "barber.pick-color"
@@ -150,7 +150,7 @@ sound = "select"
 
 [[element]]
 id = "color-2"
-name = "Hair colour 3"
+name = "Hair color 3"
 kind = "area"
 rect = [91, 122, 18, 22]
 action = "barber.pick-color"
@@ -158,7 +158,7 @@ sound = "select"
 
 [[element]]
 id = "color-3"
-name = "Hair colour 4"
+name = "Hair color 4"
 kind = "area"
 rect = [113, 122, 18, 22]
 action = "barber.pick-color"
@@ -166,7 +166,7 @@ sound = "select"
 
 [[element]]
 id = "color-4"
-name = "Hair colour 5"
+name = "Hair color 5"
 kind = "area"
 rect = [135, 122, 18, 22]
 action = "barber.pick-color"
@@ -174,7 +174,7 @@ sound = "select"
 
 [[element]]
 id = "color-5"
-name = "Hair colour 6"
+name = "Hair color 6"
 kind = "area"
 rect = [157, 122, 18, 22]
 action = "barber.pick-color"
@@ -182,7 +182,7 @@ sound = "select"
 
 [[element]]
 id = "color-6"
-name = "Hair colour 7"
+name = "Hair color 7"
 kind = "area"
 rect = [179, 122, 18, 22]
 action = "barber.pick-color"
@@ -190,7 +190,7 @@ sound = "select"
 
 [[element]]
 id = "color-7"
-name = "Hair colour 8"
+name = "Hair color 8"
 kind = "area"
 rect = [201, 122, 18, 22]
 action = "barber.pick-color"
@@ -198,7 +198,7 @@ sound = "select"
 
 [[element]]
 id = "color-8"
-name = "Hair colour 9"
+name = "Hair color 9"
 kind = "area"
 rect = [223, 122, 18, 22]
 action = "barber.pick-color"
@@ -206,7 +206,7 @@ sound = "select"
 
 [[element]]
 id = "color-9"
-name = "Hair colour 10"
+name = "Hair color 10"
 kind = "area"
 rect = [245, 122, 18, 22]
 action = "barber.pick-color"

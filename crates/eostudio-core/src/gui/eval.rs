@@ -124,7 +124,7 @@ pub struct DrawText {
     pub size: i32,
     pub color: [u8; 3],
     pub underline: bool,
-    /// X anchor (left, centre or right according to `align`).
+    /// X anchor (left, center or right according to `align`).
     pub x: i32,
     pub y: i32,
     pub width: i32,
@@ -193,7 +193,7 @@ pub struct HitResult {
     pub rect: Rect,
 }
 
-/// Resolves a named palette colour or `#rrggbb` to RGB.
+/// Resolves a named palette color or `#rrggbb` to RGB.
 pub fn resolve_color(data: &GuiData, color: &str) -> [u8; 3] {
     let value = if let Some(hex) = color.strip_prefix('#') {
         hex

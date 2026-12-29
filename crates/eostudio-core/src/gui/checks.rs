@@ -125,7 +125,7 @@ fn check_style_and_color(
             screen,
             element_id,
             "missing-style",
-            format!("Colour `{color}` is not in theme.toml."),
+            format!("Color `{color}` is not in theme.toml."),
         ));
     }
 }
@@ -170,7 +170,7 @@ pub fn check(data: &GuiData, sizes: Option<SizeLookup<'_>>) -> Vec<Finding> {
             findings.push(Finding::sprite(
                 name,
                 "bad-color",
-                format!("Theme colour `{name}` should be a colour like #rrggbb."),
+                format!("Theme color `{name}` should be a color like #rrggbb."),
             ));
         }
     }
@@ -180,7 +180,7 @@ pub fn check(data: &GuiData, sizes: Option<SizeLookup<'_>>) -> Vec<Finding> {
                 name,
                 "missing-style",
                 format!(
-                    "Style `{name}` uses colour `{}` which is not in theme.toml.",
+                    "Style `{name}` uses color `{}` which is not in theme.toml.",
                     style.color
                 ),
             ));
@@ -639,7 +639,7 @@ fn check_screen(
                 }
             }
         }
-        // Style and colour.
+        // Style and color.
         check_style_and_color(
             data,
             screen_key,

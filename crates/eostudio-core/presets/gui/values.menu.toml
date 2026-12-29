@@ -237,7 +237,7 @@ description = "Title of the open menu message box."
 key = "menu.password_grid.account_name"
 name = "Account Name Shown"
 type = "text"
-description = "Capitalised account name drawn at 450, 261 above the soft keypad."
+description = "Capitalized account name drawn at 450, 261 above the soft keypad."
 
 [[value]]
 key = "menu.password_grid.cursor_key"
@@ -309,7 +309,7 @@ description = "0 male, 1 female."
 
 [[value]]
 key = "menu.preview.hair_color"
-name = "Chosen Hair Colour"
+name = "Chosen Hair Color"
 type = "number"
 description = "0 to 9."
 

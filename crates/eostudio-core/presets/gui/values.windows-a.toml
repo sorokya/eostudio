@@ -30,9 +30,9 @@ description = "Lower-case name of the gold item."
 
 [[value]]
 key = "barber.hair_color"
-name = "Preview hair colour"
+name = "Preview hair color"
 type = "number"
-description = "Colour index from zero to nine."
+description = "Color index from zero to nine."
 
 [[value]]
 key = "barber.hair_style"
@@ -43,7 +43,7 @@ type = "number"
 key = "barber.preview"
 name = "Preview figure"
 type = "figure"
-description = "The player figure shown with the preview hair style, colour and facing."
+description = "The player figure shown with the preview hair style, color and facing."
 
 [[value]]
 key = "barber.preview_direction"
@@ -562,7 +562,7 @@ sample = 0
 key = "paperdoll.armor_size"
 name = "Armor item size"
 type = "number"
-description = "Raw item size 0 to 7 used to centre the armor slot picture."
+description = "Raw item size 0 to 7 used to center the armor slot picture."
 
 [[value]]
 key = "paperdoll.belt_graphic"
@@ -633,7 +633,7 @@ sample = 0
 key = "paperdoll.head_size"
 name = "Head item size"
 type = "number"
-description = "Raw item size 0 to 7 used to centre the head slot picture."
+description = "Raw item size 0 to 7 used to center the head slot picture."
 
 [[value]]
 key = "paperdoll.home_name"
@@ -700,7 +700,7 @@ sample = 0
 key = "paperdoll.shield_size"
 name = "Shield item size"
 type = "number"
-description = "Raw item size 0 to 7 used to centre the shield slot picture."
+description = "Raw item size 0 to 7 used to center the shield slot picture."
 
 [[value]]
 key = "paperdoll.title"
@@ -730,7 +730,7 @@ sample = 0
 key = "paperdoll.weapon_size"
 name = "Weapon item size"
 type = "number"
-description = "Raw item size 0 to 7 used to centre the weapon slot picture."
+description = "Raw item size 0 to 7 used to center the weapon slot picture."
 
 [[value]]
 key = "shop.buy_count"

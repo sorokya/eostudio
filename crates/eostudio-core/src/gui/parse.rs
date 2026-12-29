@@ -179,7 +179,7 @@ fn check_color(p: &P<'_>, color: &str, what: &str) -> Result<(), GuiError> {
         Ok(())
     } else {
         Err(p.err(format!(
-            "`{what}` must be a colour like #rrggbb, found `{color}`"
+            "`{what}` must be a color like #rrggbb, found `{color}`"
         )))
     }
 }

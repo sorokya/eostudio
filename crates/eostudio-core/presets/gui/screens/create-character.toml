@@ -263,7 +263,7 @@ name = "Hair Style Samples"
 kind = "special"
 rect = [41, 127, 248, 32]
 special = "hair-styles"
-settings = { column_pitch = 31, columns = 8, female_library = 10, file = 8, graphic = 101, hair_colour_step = 4, hair_extra_female = 0, hair_extra_male = 2, hair_height = 27, hair_resource_base = 101, hair_resource_second = 102, hair_style_step = 40, hair_top = 5, hair_width = 28, hair_x = 6, hair_y_base = 0, hair_y_step = 2, head_gap = 9, head_step = 22, head_x = 12, head_y_base = 7, head_y_step = 2, male_library = 9, page_size = 8, sprites = { cache_key = ["menu.preview.gender", "menu.preview.skin", "menu.preview.hair_page", "menu.preview.hair_color"], head = "figure.head-and-neck", head_rect = "GetHeadAndNeckRect(gender, skin)" }, surface_height = 32, surface_width = 252, target_height = 32, target_width = 248, transparent = "black" }
+settings = { column_pitch = 31, columns = 8, female_library = 10, file = 8, graphic = 101, hair_color_step = 4, hair_extra_female = 0, hair_extra_male = 2, hair_height = 27, hair_resource_base = 101, hair_resource_second = 102, hair_style_step = 40, hair_top = 5, hair_width = 28, hair_x = 6, hair_y_base = 0, hair_y_step = 2, head_gap = 9, head_step = 22, head_x = 12, head_y_base = 7, head_y_step = 2, male_library = 9, page_size = 8, sprites = { cache_key = ["menu.preview.gender", "menu.preview.skin", "menu.preview.hair_page", "menu.preview.hair_color"], head = "figure.head-and-neck", head_rect = "GetHeadAndNeckRect(gender, skin)" }, surface_height = 32, surface_width = 252, target_height = 32, target_width = 248, transparent = "black" }
 
 [[element]]
 id = "hair-style-marker"
@@ -276,7 +276,7 @@ sprite = "menu.marker"
 
 [[element]]
 id = "hair-color-marker"
-name = "Chosen Hair Colour Marker"
+name = "Chosen Hair Color Marker"
 kind = "image"
 rect = [66, 165, 4, 4]
 shift = [{ value = "menu.preview.hair_color", x = 22 }]
@@ -514,7 +514,7 @@ sound = "select"
 
 [[element]]
 id = "hair-color-slot-0"
-name = "Hair Colour 1"
+name = "Hair Color 1"
 kind = "area"
 rect = [56, 164, 22, 24]
 hit = [56, 164, 22, 24]
@@ -523,7 +523,7 @@ sound = "select"
 
 [[element]]
 id = "hair-color-slot-1"
-name = "Hair Colour 2"
+name = "Hair Color 2"
 kind = "area"
 rect = [78, 164, 22, 24]
 hit = [78, 164, 22, 24]
@@ -532,7 +532,7 @@ sound = "select"
 
 [[element]]
 id = "hair-color-slot-2"
-name = "Hair Colour 3"
+name = "Hair Color 3"
 kind = "area"
 rect = [100, 164, 22, 24]
 hit = [100, 164, 22, 24]
@@ -541,7 +541,7 @@ sound = "select"
 
 [[element]]
 id = "hair-color-slot-3"
-name = "Hair Colour 4"
+name = "Hair Color 4"
 kind = "area"
 rect = [122, 164, 22, 24]
 hit = [122, 164, 22, 24]
@@ -550,7 +550,7 @@ sound = "select"
 
 [[element]]
 id = "hair-color-slot-4"
-name = "Hair Colour 5"
+name = "Hair Color 5"
 kind = "area"
 rect = [144, 164, 22, 24]
 hit = [144, 164, 22, 24]
@@ -559,7 +559,7 @@ sound = "select"
 
 [[element]]
 id = "hair-color-slot-5"
-name = "Hair Colour 6"
+name = "Hair Color 6"
 kind = "area"
 rect = [166, 164, 22, 24]
 hit = [166, 164, 22, 24]
@@ -568,7 +568,7 @@ sound = "select"
 
 [[element]]
 id = "hair-color-slot-6"
-name = "Hair Colour 7"
+name = "Hair Color 7"
 kind = "area"
 rect = [188, 164, 22, 24]
 hit = [188, 164, 22, 24]
@@ -577,7 +577,7 @@ sound = "select"
 
 [[element]]
 id = "hair-color-slot-7"
-name = "Hair Colour 8"
+name = "Hair Color 8"
 kind = "area"
 rect = [210, 164, 22, 24]
 hit = [210, 164, 22, 24]
@@ -586,7 +586,7 @@ sound = "select"
 
 [[element]]
 id = "hair-color-slot-8"
-name = "Hair Colour 9"
+name = "Hair Color 9"
 kind = "area"
 rect = [232, 164, 22, 24]
 hit = [232, 164, 22, 24]
@@ -595,7 +595,7 @@ sound = "select"
 
 [[element]]
 id = "hair-color-slot-9"
-name = "Hair Colour 10"
+name = "Hair Color 10"
 kind = "area"
 rect = [254, 164, 22, 24]
 hit = [254, 164, 22, 24]

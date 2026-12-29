@@ -81,7 +81,7 @@ description = "Withdraws one gold at once or opens the amount box when more is b
 [[action]]
 key = "barber.accept"
 name = "Buy the hairstyle"
-description = "Checks the gold and asks to confirm buying the previewed hair style and colour."
+description = "Checks the gold and asks to confirm buying the previewed hair style and color."
 
 [[action]]
 key = "barber.close"
@@ -95,8 +95,8 @@ description = "Shows the next page of up to sixteen hair styles."
 
 [[action]]
 key = "barber.pick-color"
-name = "Pick a hair colour"
-description = "Picks one of ten hair colours for the preview and redraws the style strip."
+name = "Pick a hair color"
+description = "Picks one of ten hair colors for the preview and redraws the style strip."
 
 [[action]]
 key = "barber.pick-style"

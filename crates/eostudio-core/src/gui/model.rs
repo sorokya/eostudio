@@ -63,7 +63,7 @@ impl GuiValue {
     }
 }
 
-/// A theme colour and text style store.
+/// A theme color and text style store.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GuiTheme {
     pub colors: BTreeMap<String, String>,
@@ -79,7 +79,7 @@ pub struct TextStyle {
     pub underline: bool,
 }
 
-/// How a sprite treats its source colour key.
+/// How a sprite treats its source color key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Transparent {
     #[default]
