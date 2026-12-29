@@ -121,6 +121,15 @@ Screens whose size changes have `[[layout]]` with `when`, `rect` and `draggable`
 `tooltip = { screen = "item-tip", at = [76, 50], flip = [630, 63] }`: tips are screens of kind popup, drawn from the same elements, placed at the hovered part.
 Style names may be combined with `underline = true` and `size` on a label.
 
+Values may supply looks: `color`, `style`, `sprite`, `state`, `alpha` and `rect` sizes take `{ value = "item.color" }` (chat lines, tip lines, colored names). A value of type color is a
+theme color name or "#rrggbb"; choices list the ones the client uses.
+`span = { columns = "item.columns", rows = "item.rows" }` on a list with `flow = "inventory"`: an entry covers several cells and `item.column` / `item.row` say where it lies.
+`flow = "down"` with `cell_height = { value = "item.height" }` or `grow = true` on the parent's background covers lists that make their window taller (tips): a sprite with `slices` (top, middle, bottom) is drawn at that size.
+`bar`: `background` sprite, `alpha`, `colors = [{ below = 25, color = "#.." }, ..]` (percent bands, first match).
+`follow = { what = "pointer", offset = [x, y], inside = [x, y, w, h], flip = [x, y] }` on a screen or element: it is placed at the pointer, the hovered part (`"part"`), an entry (`"entry"`), a map object
+(`"player"`, `"npc"`, `"tile"`) instead of its fixed place, and kept inside a rectangle. Drag pictures, tips, balloons, name labels and the tile cursor use it.
+A scroll arrow with a third look (new lines below) is an `image` on top with `when` and `frame`.
+
 More fields: `shift = [{ value = "menu.preview.skin", from = 0, x = 22, y = 0 }]` moves an element by (value - from) times x and y (markers, cursors; whole
 numbers, cut off towards zero). `edit`: `filter` = any, letters, digits, letters-digits, name, password, email, amount; `case` = as-typed, upper, lower, first-upper;
 `spaces` = any, single, none; `min`, `max` for amounts. `hover_hit`: the hover area where it differs from the click area. `hit_shape = [[x, y], ..]`: a click area
@@ -129,7 +138,7 @@ or `none`; `drop`: list of what is accepted, with the action (`{ item = "bank.de
 `sound`: a key of `sounds.toml` (`key`, `name`, `number` = the client's sound file number).
 
 Specials are the last resort. Each has a chapter in the export's guide with its rule and settings, and only these names are allowed: `credits-scroll`, `hair-styles`,
-`map-view`, `minimap`, `chat-text`, `speech-balloon`, `name-label`, `damage-number`, `health-bar`, `drag-picture`, `captcha-picture`, `document-picture`
+`map-view`, `minimap`, `speech-balloon`, `damage-number`, `captcha-picture`
 (more only together with their chapter). Backgrounds and artwork chosen at random are `picture` with a value that has `choices`.
 
 Common to all: `id`, `name`, `kind`, `parent`, `rect`, `hit`, `when`, `action`, `right_action`, `double_action`,
@@ -215,6 +224,8 @@ key = "game.SeeInventory"
 table = 1                    # string table (datNNN) and line, as the client's Stringunit numbers them
 line = 4
 ```
+
+Texts the client addresses by number only (keyboard layouts, loading tips) get a readable key here as well.
 
 The editor shows the real words, never the name: pick a string from a list, edit it in place, or open it in its table;
 the string tables show where a string is used. The export carries the names, the numbers and the words themselves.
