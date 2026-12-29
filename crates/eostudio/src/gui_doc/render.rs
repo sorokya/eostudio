@@ -950,14 +950,28 @@ pub fn render_screen(
     let screen = data.screens.get(screen_key)?;
     let width = screen.rect[2].max(1);
     let height = screen.rect[3].max(1);
-    let mut local = data.clone();
-    let local_screen = local.screens.get_mut(screen_key)?;
-    local_screen.rect = [0, 0, width, height];
-    local_screen.layouts.clear();
+    let local;
+    let local = if screen.rect[0] == 0
+        && screen.rect[1] == 0
+        && screen.rect[2] == width
+        && screen.rect[3] == height
+        && screen.layouts.is_empty()
+    {
+        data
+    } else {
+        local = {
+            let mut copy = data.clone();
+            let local_screen = copy.screens.get_mut(screen_key)?;
+            local_screen.rect = [0, 0, width, height];
+            local_screen.layouts.clear();
+            copy
+        };
+        &local
+    };
     let empty = preview.name == "Empty";
     let long = preview.name == "Long List";
-    let state = preview_state(&local, project, preview, screen_key, empty, long);
-    let items = gui::evaluate_screen(&local, screen_key, &state);
+    let state = preview_state(local, project, preview, screen_key, empty, long);
+    let items = gui::evaluate_screen(local, screen_key, &state);
     let rendered = paint(
         &items,
         width as u32,
@@ -968,28 +982,8 @@ pub fn render_screen(
     Image::from_rgba(width as u32, height as u32, rendered.pixels).ok()
 }
 
-/// Renders a window or box at its place on a dimmed 640x480 game screen.
-pub fn render_composed(
-    data: &GuiData,
-    project: &Project,
-    source: &AppBitmapSource,
-    screen_key: &str,
-    preview: &gui::Preview,
-    show_game_screen: bool,
-) -> Option<Image> {
-    let screen = data.screens.get(screen_key)?;
-    let compose = show_game_screen
-        && matches!(
-            screen.kind,
-            gui::ScreenKind::Window
-                | gui::ScreenKind::Box
-                | gui::ScreenKind::Popup
-                | gui::ScreenKind::Panel
-        );
-    if !compose {
-        return render_screen(data, project, source, screen_key, preview);
-    }
-    let fonts = fonts()?;
+/// Renders the dimmed game screen behind a composed window preview.
+pub fn game_backdrop(data: &GuiData, project: &Project, source: &AppBitmapSource) -> Option<Image> {
     let game_key = if data.screens.contains_key("main") {
         "main"
     } else {
@@ -1021,6 +1015,24 @@ pub fn render_composed(
         pixel[1] = (u16::from(pixel[1]) * 55 / 100) as u8;
         pixel[2] = (u16::from(pixel[2]) * 55 / 100) as u8;
     }
+    Image::from_rgba(rendered.width, rendered.height, rendered.pixels).ok()
+}
+
+/// Paints one window or box preview over an already dimmed game backdrop.
+pub fn compose_preview(
+    backdrop: &Image,
+    data: &GuiData,
+    project: &Project,
+    source: &AppBitmapSource,
+    screen_key: &str,
+    preview: &gui::Preview,
+) -> Option<Image> {
+    let fonts = fonts()?;
+    let mut rendered = eostudio_render::Rgba8 {
+        width: backdrop.width(),
+        height: backdrop.height(),
+        pixels: backdrop.rgba().to_vec(),
+    };
     let empty = preview.name == "Empty";
     let long = preview.name == "Long List";
     let state = preview_state(data, project, preview, screen_key, empty, long);

@@ -37,11 +37,15 @@ pub mod git {
 /// File submenu item indices (separators count).
 pub mod file {
     pub const NEW_PROJECT: usize = 0;
-    pub const RECENT: usize = 2;
-    pub const SAVE: usize = 4;
-    pub const SAVE_ALL: usize = 5;
-    pub const CLOSE_DOCUMENT: usize = 6;
-    pub const CLOSE_PROJECT: usize = 7;
+    #[allow(dead_code)]
+    pub const OPEN_PROJECT: usize = 1;
+    #[allow(dead_code)]
+    pub const NEW_SCREEN: usize = 2;
+    pub const RECENT: usize = 4;
+    pub const SAVE: usize = 6;
+    pub const SAVE_ALL: usize = 7;
+    pub const CLOSE_DOCUMENT: usize = 8;
+    pub const CLOSE_PROJECT: usize = 9;
 }
 
 /// Window submenu item indices.
@@ -351,6 +355,8 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
             Menu::new()
                 .item(command(CommandId::NewProject))
                 .item(command(CommandId::OpenProject))
+                .item(command(CommandId::NewScreen))
+                .separator()
                 .submenu("Recent &Projects", recent_menu(recent_projects))
                 .separator()
                 .item(command(CommandId::Save))

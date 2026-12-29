@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use bevel::{
     BorderStyle, Button, Canvas, CheckBox, Color, ColorRole, ComboBox, Drawing, Edit, FormId,
     GroupBox, Handle, Image, ImageList, Label, ListItem, ListView, ListViewStyle, ModalResult,
-    MouseButton, MouseKind, Point, Rect, ScrollBox, Ui,
+    MouseButton, MouseKind, Point, Rect, ScrollBox, SpinEdit, Ui,
 };
 use eostudio_core::gui::{self, GuiData, GuiEdit, Rect as GuiRect, SpriteDef, Transparent};
 use eostudio_core::project::Project;
@@ -21,7 +21,7 @@ use crate::msg::{GuiMsg, GuiPickerMode, Msg};
 use crate::shell::status;
 
 const DIALOG_WIDTH: i32 = 740;
-const DIALOG_HEIGHT: i32 = 548;
+const DIALOG_HEIGHT: i32 = 584;
 
 #[derive(Debug, Clone)]
 pub struct SpriteEntry {
@@ -46,13 +46,18 @@ pub struct GuiPicker {
     include_pressed: Handle<CheckBox<Msg>>,
     rect_label: Handle<Label>,
     name_edit: Handle<Edit<Msg>>,
+    resize_check: Handle<CheckBox<Msg>>,
+    slice_spins: [Handle<SpinEdit<Msg>>; 4],
+    slice_labels: [Handle<Label>; 4],
+    resize_any: bool,
+    slices: [i32; 4],
     edit_paint: Handle<Button<Msg>>,
     use_sprite: Handle<Button<Msg>>,
     cut_and_use: Handle<Button<Msg>>,
     pub entries: Vec<SpriteEntry>,
     pub visible: Vec<usize>,
     filter: String,
-    selected: Option<usize>,
+    pub(crate) selected: Option<usize>,
     sheet_files: Vec<String>,
     sheet_file_names: Vec<String>,
     sheet_file: usize,
@@ -70,7 +75,7 @@ pub struct GuiPicker {
     current_sprite: Option<String>,
 }
 
-fn make_thumbnail(
+pub(crate) fn make_thumbnail(
     bitmap: &eostudio_render::Rgba8,
     rect: GuiRect,
     transparent: Transparent,
@@ -272,6 +277,16 @@ pub fn show(
     let current_name = current_sprite
         .map(|key| crate::display::gui_sprite_name(&data, key))
         .unwrap_or_else(|| "New Picture".to_owned());
+    let current_slices = current_sprite
+        .and_then(|key| data.sprites.get(key))
+        .and_then(|sprite| sprite.slices);
+    let initial_slices = current_slices.unwrap_or_else(|| {
+        let rect = rects[0];
+        let side = (rect[2] / 4).clamp(1, 8);
+        let vertical = (rect[3] / 4).clamp(1, 8);
+        [side, vertical, side, vertical]
+    });
+    let initial_resize_any = current_slices.is_some();
 
     let window_color = ui.scheme().window;
     let file_names: Vec<String> = files
@@ -294,7 +309,7 @@ pub fn show(
             .bounds(14, 10, DIALOG_WIDTH - 28, 16),
     );
 
-    let sprites_group = form.add(GroupBox::new("Existing Pictures").bounds(12, 32, 268, 466));
+    let sprites_group = form.add(GroupBox::new("Existing Pictures").bounds(12, 32, 268, 506));
     let filter_edit = form.add_to(
         sprites_group,
         Edit::new("")
@@ -312,7 +327,7 @@ pub fn show(
             .row_select(true)
             .hide_selection(false)
             .show_header(false)
-            .bounds(8, 44, 252, 338)
+            .bounds(8, 44, 252, 378)
             .on_change(|row| Msg::Gui(GuiMsg::PickerSelect(row)))
             .on_activate(|_| {
                 Msg::Gui(GuiMsg::PickerAccept {
@@ -325,10 +340,10 @@ pub fn show(
         Canvas::new()
             .accessible_name("Selected picture preview")
             .color(window_color)
-            .bounds(8, 388, 252, 68),
+            .bounds(8, 428, 252, 68),
     );
 
-    let cut_group = form.add(GroupBox::new("Cut from Graphic").bounds(290, 32, 438, 466));
+    let cut_group = form.add(GroupBox::new("Cut from Graphic").bounds(290, 32, 438, 506));
     form.add_to(
         cut_group,
         Label::new("Graphic:")
@@ -415,19 +430,57 @@ pub fn show(
         Label::new("")
             .show_accel_char(false)
             .text_color(ColorRole::GrayText)
-            .bounds(8, 402, 412, 15),
+            .bounds(8, 392, 412, 15),
     );
+    let resize_check = form.add_to(
+        cut_group,
+        CheckBox::new("&Resize to Any Size")
+            .checked(initial_resize_any)
+            .accessible_name("Resize the picture to any size with nine-part slices")
+            .hint("Corners stay fixed; sides and center repeat when the frame is resized")
+            .bounds(8, 408, 300, 18)
+            .on_change(|on| Msg::Gui(GuiMsg::PickerResizeAny(on))),
+    );
+    let slice_names = ["Left:", "Top:", "Right:", "Bottom:"];
+    let slice_positions = [(8, 42), (98, 132), (188, 226), (282, 330)];
+    let mut slice_labels = Vec::new();
+    let mut slice_spins = Vec::new();
+    for index in 0..4 {
+        let (label_x, spin_x) = slice_positions[index];
+        let label = form.add_to(
+            cut_group,
+            Label::new(slice_names[index])
+                .show_accel_char(false)
+                .bounds(label_x, 434, spin_x - label_x - 2, 14),
+        );
+        let spin = form.add_to(
+            cut_group,
+            SpinEdit::new()
+                .range(0, 4096)
+                .value(initial_slices[index])
+                .accessible_name(format!(
+                    "{} slice size",
+                    slice_names[index].trim_end_matches(':')
+                ))
+                .bounds(spin_x, 430, 48, 21)
+                .on_change(move |value| Msg::Gui(GuiMsg::PickerSlice { index, value })),
+        );
+        slice_labels.push(label);
+        slice_spins.push(spin);
+    }
+    let slice_labels: [Handle<Label>; 4] = slice_labels.try_into().expect("four slice labels");
+    let slice_spins: [Handle<SpinEdit<Msg>>; 4] = slice_spins.try_into().expect("four slice spins");
     form.add_to(
         cut_group,
         Label::new("Name:")
             .show_accel_char(false)
-            .bounds(8, 430, 40, 14),
+            .bounds(8, 462, 40, 14),
     );
     let name_edit = form.add_to(
         cut_group,
         Edit::new(&current_name)
             .accessible_name("New picture name")
-            .bounds(50, 426, 372, 21)
+            .bounds(50, 458, 372, 21)
             .on_change(|text| Msg::Gui(GuiMsg::PickerName(text))),
     );
 
@@ -445,6 +498,12 @@ pub fn show(
             .on_click(Msg::Gui(GuiMsg::PickerAccept {
                 mode: GuiPickerMode::Sprites,
             })),
+    );
+    form.add(
+        Button::new("Delete Picture")
+            .accessible_name("Delete the selected picture")
+            .bounds(128, DIALOG_HEIGHT - 36, 112, 23)
+            .on_click(Msg::Gui(GuiMsg::DeleteCurrentSprite)),
     );
     let cut_and_use = form.add(
         Button::new("Cut and Use")
@@ -478,6 +537,11 @@ pub fn show(
         include_pressed,
         rect_label,
         name_edit,
+        resize_check,
+        slice_spins,
+        slice_labels,
+        resize_any: initial_resize_any,
+        slices: initial_slices,
         edit_paint,
         use_sprite,
         cut_and_use,
@@ -616,6 +680,14 @@ fn refresh(picker: &mut GuiPicker, ui: &mut Ui<Msg>, data: &GuiData) {
     ui[picker.include_pressed].set_checked(picker.include[2]);
     if ui[picker.name_edit].text() != picker.name {
         ui[picker.name_edit].set_text(picker.name.clone());
+    }
+    ui[picker.resize_check].set_checked(picker.resize_any);
+    for index in 0..4 {
+        if ui[picker.slice_spins[index]].get_value() != picker.slices[index] {
+            ui[picker.slice_spins[index]].set_value(picker.slices[index]);
+        }
+        ui[picker.slice_spins[index]].set_enabled(picker.resize_any);
+        ui[picker.slice_labels[index]].set_enabled(picker.resize_any);
     }
     let rect = picker.rects[picker.active_state];
     let state_label = match picker.active_state {
@@ -795,7 +867,7 @@ fn apply_picker_result(app: &mut App, ui: &mut Ui<Msg>, picker: &GuiPicker, mode
                 transparent: Transparent::None,
                 states,
                 frames: None,
-                slices: None,
+                slices: picker.resize_any.then_some(picker.slices),
                 accept: Vec::new(),
             };
             let result = app.edit_project(|project, _refs| -> Result<Vec<GuiFileChange>, String> {
@@ -894,6 +966,21 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: GuiMsg) {
     let data = project.gui_data();
     match message {
         GuiMsg::PickerAccept { mode } => {
+            if let Some(picker) = app.gui_picker.as_ref()
+                && mode == GuiPickerMode::Cut
+                && picker.resize_any
+            {
+                let rect = picker.rects[0];
+                let [left, top, right, bottom] = picker.slices;
+                if left + right > rect[2].max(1) || top + bottom > rect[3].max(1) {
+                    status::set_message(
+                        ui,
+                        app.status,
+                        "The nine-part slices must fit inside the cut picture",
+                    );
+                    return;
+                }
+            }
             let Some(picker) = app.gui_picker.take() else {
                 return;
             };
@@ -1009,6 +1096,16 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: GuiMsg) {
         }
         GuiMsg::PickerSheetMouse(event) => {
             handle_sheet_mouse(picker, event);
+            refresh(picker, ui, &data);
+        }
+        GuiMsg::PickerResizeAny(on) => {
+            picker.resize_any = on;
+            refresh(picker, ui, &data);
+        }
+        GuiMsg::PickerSlice { index, value } => {
+            if index < 4 {
+                picker.slices[index] = value.max(0);
+            }
             refresh(picker, ui, &data);
         }
         GuiMsg::PickerName(text) => {

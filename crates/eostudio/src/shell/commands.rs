@@ -95,6 +95,7 @@ fn esc(text: &str) -> String {
 pub enum CommandId {
     NewProject,
     OpenProject,
+    NewScreen,
     Save,
     SaveAll,
     CloseDocument,
@@ -175,6 +176,7 @@ impl CommandId {
     pub const ALL: &'static [CommandId] = &[
         Self::NewProject,
         Self::OpenProject,
+        Self::NewScreen,
         Self::Save,
         Self::SaveAll,
         Self::CloseDocument,
@@ -293,6 +295,13 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
             Some(icon::OPEN),
             None,
             Menu(MenuMsg::OpenProject),
+        ),
+        CommandId::NewScreen => spec(
+            "New &Screen\u{2026}",
+            None,
+            Some(icon::INTERFACE),
+            None,
+            Menu(MenuMsg::NewScreen),
         ),
         CommandId::Save => {
             let mut s = spec(
@@ -1134,7 +1143,8 @@ pub fn command_enabled(id: CommandId, availability: &CommandAvailability) -> boo
         | CommandId::About
         | CommandId::CommandPalette
         | CommandId::ClientView => true,
-        CommandId::Save
+        CommandId::NewScreen
+        | CommandId::Save
         | CommandId::SaveAll
         | CommandId::CloseProject
         | CommandId::Find

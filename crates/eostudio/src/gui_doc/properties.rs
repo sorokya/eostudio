@@ -122,6 +122,11 @@ enum P {
     Follow = 300,
     Offset,
     Clip,
+    // Pickers and choosers
+    ChooseAction = 257,
+    ChooseRightAction = 258,
+    ChooseDoubleAction = 259,
+    ChooseValue = 260,
 }
 
 fn pid(key: P) -> PropertyId {
@@ -328,6 +333,21 @@ fn field_changed<T: PartialEq>(current: &T, default: Option<&T>) -> bool {
     default.is_some_and(|default| default != current)
 }
 
+/// Which action property a chooser row edits: 0 click, 1 right click, 2 double click.
+pub fn choose_action_slot(id: PropertyId) -> Option<u8> {
+    match id.get() {
+        k if k == pid(P::ChooseAction).get() => Some(0),
+        k if k == pid(P::ChooseRightAction).get() => Some(1),
+        k if k == pid(P::ChooseDoubleAction).get() => Some(2),
+        _ => None,
+    }
+}
+
+/// Whether this is the "Choose Value" ellipsis row.
+pub fn is_choose_value_property(id: PropertyId) -> bool {
+    id.get() == pid(P::ChooseValue).get()
+}
+
 pub fn default_element<'a>(builtin: &'a GuiData, screen: &str, id: &str) -> Option<&'a Element> {
     builtin
         .screens
@@ -384,9 +404,17 @@ fn follow_text(follow: &gui::Follow) -> String {
 fn value_display_name(data: &GuiData, key: &str) -> String {
     data.values
         .get(key)
-        .map(|value| value.name.clone())
-        .filter(|name| !name.trim().is_empty())
+        .map(|value| value.name.trim().to_owned())
+        .filter(|name| !name.is_empty())
         .unwrap_or_else(|| crate::display::title_case_label(&key.replace(['.', '_', '-'], " ")))
+}
+
+fn action_display_name(data: &GuiData, key: &str) -> String {
+    data.actions
+        .get(key)
+        .map(|action| action.name.trim().to_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| crate::display::humanize_slug(&key.replace(['.', '_', '-'], " ")))
 }
 
 fn part_display_name(screen: &Screen, id: &str) -> String {
@@ -469,7 +497,7 @@ fn list_value_names(data: &GuiData) -> Vec<(String, String)> {
     data.values
         .values()
         .filter(|value| value.kind == ValueType::List)
-        .map(|value| (value.key.clone(), value.name.clone()))
+        .map(|value| (value.key.clone(), value_display_name(data, &value.key)))
         .collect()
 }
 
@@ -477,7 +505,7 @@ fn graphic_value_names(data: &GuiData) -> Vec<(String, String)> {
     data.values
         .values()
         .filter(|value| value.kind == ValueType::Graphic)
-        .map(|value| (value.key.clone(), value.name.clone()))
+        .map(|value| (value.key.clone(), value_display_name(data, &value.key)))
         .collect()
 }
 
@@ -485,7 +513,7 @@ fn figure_value_names(data: &GuiData) -> Vec<(String, String)> {
     data.values
         .values()
         .filter(|value| value.kind == ValueType::Figure)
-        .map(|value| (value.key.clone(), value.name.clone()))
+        .map(|value| (value.key.clone(), value_display_name(data, &value.key)))
         .collect()
 }
 
@@ -1490,14 +1518,34 @@ pub fn property_rows(
     );
 
     let mut behavior = Vec::new();
-    let mut action_options: Vec<String> = vec!["(none)".to_owned()];
-    for (key, action) in &data.actions {
-        let label = if action.name.trim().is_empty() {
-            key.clone()
-        } else {
-            action.name.clone()
+    if matches!(
+        element.kind,
+        ElementKind::List
+            | ElementKind::Picture
+            | ElementKind::Figure
+            | ElementKind::Edit
+            | ElementKind::Slider
+            | ElementKind::Bar
+            | ElementKind::Toggle
+    ) {
+        let current = match element.kind {
+            ElementKind::List => element.source.as_deref(),
+            _ => element.value.as_deref(),
         };
-        action_options.push(label.to_owned());
+        let label = current
+            .map(|key| value_display_name(data, key))
+            .unwrap_or_else(|| "Pick or Make\u{2026}".to_owned());
+        behavior.push(
+            PropertyRow::ellipsis("Choose Value", label)
+                .id(pid(P::ChooseValue))
+                .description(
+                    "Pick a value by its plain name with search and description, or make your own.",
+                ),
+        );
+    }
+    let mut action_options: Vec<String> = vec!["(none)".to_owned()];
+    for key in data.actions.keys() {
+        action_options.push(action_display_name(data, key));
     }
     let action_keys: Vec<Option<&str>> = std::iter::once(None)
         .chain(data.actions.keys().map(|key| Some(key.as_str())))
@@ -1514,15 +1562,25 @@ pub fn property_rows(
         default.is_some() && element.action != default.and_then(|d| d.action.clone()),
         "What clicking the part asks the client to do.",
     ));
+    let action_pick_label = element
+        .action
+        .as_deref()
+        .map(|key| action_display_name(data, key))
+        .unwrap_or_else(|| "Pick or Make\u{2026}".to_owned());
+    behavior.push(
+        PropertyRow::ellipsis("Choose Action", action_pick_label)
+            .id(pid(P::ChooseAction))
+            .description(
+                "Pick an action by its plain name with search and description, or make your own.",
+            ),
+    );
     let right_keys: Vec<Option<&str>> = action_keys.clone();
     let right_options: Vec<String> = std::iter::once("(none)".to_owned())
-        .chain(data.actions.iter().map(|(key, action)| {
-            if action.name.trim().is_empty() {
-                key.clone()
-            } else {
-                action.name.clone()
-            }
-        }))
+        .chain(
+            data.actions
+                .keys()
+                .map(|key| action_display_name(data, key)),
+        )
         .collect();
     let right_index = right_keys
         .iter()
@@ -1536,14 +1594,22 @@ pub fn property_rows(
         default.is_some() && element.right_action != default.and_then(|d| d.right_action.clone()),
         "What right-clicking the part asks the client to do.",
     ));
+    let right_pick_label = element
+        .right_action
+        .as_deref()
+        .map(|key| action_display_name(data, key))
+        .unwrap_or_else(|| "Pick or Make\u{2026}".to_owned());
+    behavior.push(
+        PropertyRow::ellipsis("Choose Right Click Action", right_pick_label)
+            .id(pid(P::ChooseRightAction))
+            .description("Pick the right-click action by name with search and description."),
+    );
     let double_options: Vec<String> = std::iter::once("(none)".to_owned())
-        .chain(data.actions.iter().map(|(key, action)| {
-            if action.name.trim().is_empty() {
-                key.clone()
-            } else {
-                action.name.clone()
-            }
-        }))
+        .chain(
+            data.actions
+                .keys()
+                .map(|key| action_display_name(data, key)),
+        )
         .collect();
     let double_index = action_keys
         .iter()
@@ -1557,6 +1623,16 @@ pub fn property_rows(
         default.is_some() && element.double_action != default.and_then(|d| d.double_action.clone()),
         "What double-clicking the part asks the client to do.",
     ));
+    let double_pick_label = element
+        .double_action
+        .as_deref()
+        .map(|key| action_display_name(data, key))
+        .unwrap_or_else(|| "Pick or Make\u{2026}".to_owned());
+    behavior.push(
+        PropertyRow::ellipsis("Choose Double Click Action", double_pick_label)
+            .id(pid(P::ChooseDoubleAction))
+            .description("Pick the double-click action by name with search and description."),
+    );
     let sound_keys: Vec<&str> = data.sounds.keys().map(String::as_str).collect();
     let mut sound_options = vec!["(not set)".to_owned()];
     sound_options.extend(data.sounds.values().map(|sound| {

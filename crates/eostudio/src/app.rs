@@ -433,7 +433,7 @@ struct SaveState {
 /// A single-field edit that should refresh only the surfaces that depend on
 /// the changed field instead of every open editor.
 #[derive(Debug, Clone)]
-enum TargetedRefresh {
+pub(crate) enum TargetedRefresh {
     /// More than one distinct targeted edit arrived in one message; the whole
     /// derived-surface refresh must run instead.
     Full,
@@ -449,6 +449,10 @@ enum TargetedRefresh {
         doc: DocKey,
         key: Key,
     },
+    /// A GUI screen, theme or comparison document already refreshed its own
+    /// widgets after an edit; only the lightweight post-revision surfaces
+    /// (search/Find) still need updating.
+    Gui,
 }
 
 impl TargetedRefresh {
@@ -485,6 +489,7 @@ impl TargetedRefresh {
                     key: other_key,
                 },
             ) if doc == other_doc && key == other_key => Self::QuestSource { doc, key },
+            (Self::Gui, Self::Gui) => Self::Gui,
             _ => Self::Full,
         }
     }
@@ -696,6 +701,10 @@ pub struct App {
     /// Open picture picker for the GUI designer, if any.
     pub(crate) gui_picker: Option<crate::gui_doc::picker::GuiPicker>,
     pub(crate) gui_string_picker: Option<crate::gui_doc::string_picker::StringPicker>,
+    pub(crate) gui_screen_dialog: Option<crate::gui_doc::create::GuiScreenDialog>,
+    pub(crate) gui_delete_prompt: Option<crate::gui_doc::create::GuiDeletePrompt>,
+    pub(crate) gui_chooser: Option<crate::gui_doc::chooser::GuiChooser>,
+    pub(crate) gui_part_dialog: Option<crate::gui_doc::create::GuiPartDialog>,
     /// Parts copied or cut in the GUI designer.
     pub(crate) gui_clipboard: Option<(String, Vec<eostudio_core::gui::Element>)>,
     /// Target of the open color dialog in a GUI document.
@@ -986,6 +995,10 @@ impl Application for App {
             paint_clipboard: None,
             gui_picker: None,
             gui_string_picker: None,
+            gui_screen_dialog: None,
+            gui_delete_prompt: None,
+            gui_chooser: None,
+            gui_part_dialog: None,
             gui_clipboard: None,
             gui_color_target: None,
             coord_picker: None,
@@ -1500,7 +1513,7 @@ impl App {
         let refs = Arc::clone(&open.refs);
         let service = self.ref_ui.service();
         match refresh {
-            TargetedRefresh::Full => {}
+            TargetedRefresh::Full | TargetedRefresh::Gui => {}
             TargetedRefresh::RecordField { doc, target, paths } => {
                 if let Some(document) = self.documents.iter_mut().find(|d| d.key == doc)
                     && let Some(editor) = document.editor.as_mut()
@@ -1599,7 +1612,7 @@ impl App {
 
     /// Commits multiple targeted edits from one message, merging compatible
     /// ones and promoting a conflict to a full refresh.
-    fn note_targeted_refresh(&mut self, refresh: TargetedRefresh) {
+    pub(crate) fn note_targeted_refresh(&mut self, refresh: TargetedRefresh) {
         self.pending_targeted_refresh = Some(match self.pending_targeted_refresh.take() {
             Some(existing) => existing.merge(refresh),
             None => refresh,
@@ -1780,6 +1793,10 @@ impl App {
         match message {
             MenuMsg::NewProject => self.open_new_project_dialog(ui),
             MenuMsg::OpenProject => self.show_open_dialog(ui),
+            MenuMsg::NewScreen => {
+                let source = self.bitmaps.clone();
+                crate::gui_doc::create::open_new_screen(self, ui, source.as_ref());
+            }
             MenuMsg::OpenRecent(path) => {
                 self.request_project_switch(ui, PendingSwitch::OpenProject(path))
             }
