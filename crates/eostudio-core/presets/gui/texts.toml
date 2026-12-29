@@ -1,314 +1,2696 @@
+# String names the 0.3.29K client uses, tied to the client's string tables and lines.
+#
+# Table numbers are the client's DataFile numbers (Fileprotection.h:7-19):
+#   4 = dat004 Song Names (line = song_id, Stringunit.cpp:105-123)
+#   5 = dat005 English Dialog Texts (Stringunit.cpp:65-85)
+#   6 = dat006 English UI Texts (Stringunit.cpp:87-104)
+# In crates/eostudio-core/presets/0.3.x/strings.toml:
+#   dat006 is the indexed, one-line-per-row English UI column of the `ui` group,
+#   so UI text id N is line N;
+#   dat005 is the indexed, two-lines-per-row English Dialog column of the `dialog`
+#   group: dialog id N is title at 0-based 2*N-2 / 1-based line 2*N-1 and body
+#   at 0-based 2*N-1 / 1-based line 2*N;
+#   dat004 is an indexed lines table, so song id N is line N.
+# `table` therefore holds the datNNN number as an integer (4, 5 or 6).
+#
+# Every GameText_* and DialogText_* constant defined in Stringunit.h is listed,
+# including the constants the client defines but never reads by name; plus the
+# text ids the client reaches by raw number (amount prompts, stat labels,
+# keyboard layouts, loading tips) and the twenty song names.
+# ---- GameText_* (English UI texts, dat006 / table 6) ----
 [[text]]
-key = "game.107"
+key = "game.ExitGameAndGo"
 table = 6
-line = 107
-
+line = 1
 [[text]]
-key = "game.131"
+key = "game.SeeInventory"
 table = 6
-line = 131
-
+line = 4
 [[text]]
-key = "game.132"
+key = "game.LookAtMap"
 table = 6
-line = 132
-
+line = 5
 [[text]]
-key = "game.133"
+key = "game.ActiveSkills"
 table = 6
-line = 133
-
+line = 6
 [[text]]
-key = "game.134"
+key = "game.PassiveSkills"
 table = 6
-line = 134
-
+line = 7
 [[text]]
-key = "game.177"
+key = "game.TalkWithOtherPeople"
 table = 6
-line = 177
-
+line = 8
 [[text]]
-key = "game.57"
+key = "game.CharacterStatus"
 table = 6
-line = 57
-
+line = 9
 [[text]]
-key = "game.58"
+key = "game.WhoIsOnline"
 table = 6
-line = 58
-
+line = 10
 [[text]]
-key = "game.59"
+key = "game.GroupWithOtherPeople"
 table = 6
-line = 59
-
+line = 11
 [[text]]
-key = "game.ArmletEquipment"
+key = "game.KeyboardMacroAndHotkeys"
 table = 6
-line = 72
-
+line = 12
 [[text]]
-key = "game.ArmorEquipment"
+key = "game.GameSettingsAndOptions"
 table = 6
-line = 67
-
+line = 13
 [[text]]
-key = "game.BeltEquipment"
+key = "game.GameHelp"
 table = 6
-line = 70
-
+line = 14
 [[text]]
-key = "game.BootsEquipment"
+key = "game.YourMindPreventsYou"
 table = 6
-line = 75
-
+line = 15
 [[text]]
-key = "game.BracerEquipment"
+key = "game.InvalidInputTryUse"
 table = 6
-line = 73
-
+line = 16
 [[text]]
-key = "game.BrowseThroughSongs"
+key = "game.ChatPanelIsNow"
 table = 6
-line = 281
-
+line = 17
 [[text]]
-key = "game.BuyHairstyle"
+key = "game.StatusPanelIsNow"
 table = 6
-line = 163
-
+line = 18
 [[text]]
-key = "game.BuyItemS"
+key = "game.OnlinePlayerlistPanelIs"
 table = 6
-line = 123
-
+line = 19
 [[text]]
-key = "game.BuyMoreLockerSpace"
+key = "game.WillBeIgnordedRemove"
 table = 6
-line = 433
-
+line = 20
 [[text]]
-key = "game.CraftItemS"
+key = "game.IsInvitedToParty"
 table = 6
-line = 125
-
+line = 22
 [[text]]
-key = "game.Current"
+key = "game.RequestedToJoinParty"
 table = 6
-line = 164
-
+line = 24
 [[text]]
-key = "game.Deposit"
+key = "game.BookIsNowViewed"
 table = 6
-line = 127
-
+line = 25
 [[text]]
-key = "game.Female"
+key = "game.PaperdollIsNowViewed"
 table = 6
-line = 130
-
+line = 26
 [[text]]
-key = "game.Forget"
+key = "game.MenuBelongsToPlayer"
 table = 6
-line = 337
-
+line = 27
 [[text]]
-key = "game.ForgetAll"
+key = "game.YouRecentlyRequestedAnother"
 table = 6
-line = 348
-
+line = 28
 [[text]]
-key = "game.FromBackAccount"
+key = "game.YouAreNotReady"
 table = 6
-line = 138
-
+line = 29
 [[text]]
-key = "game.GlovesEquipment"
+key = "game.IsAlreadyInYour"
 table = 6
-line = 74
-
+line = 30
 [[text]]
-key = "game.HatEquipment"
+key = "game.CouldNotBeFound"
 table = 6
-line = 65
-
+line = 31
+[[text]]
+key = "game.YouEntered"
+table = 6
+line = 32
+[[text]]
+key = "game.YouJoinedParty"
+table = 6
+line = 34
+[[text]]
+key = "game.JoinedYourParty"
+table = 6
+line = 35
+[[text]]
+key = "game.IsAlreadyInAnother"
+table = 6
+line = 36
+[[text]]
+key = "game.LeftParty"
+table = 6
+line = 37
+[[text]]
+key = "game.Button"
+table = 6
+line = 38
+[[text]]
+key = "game.Action"
+table = 6
+line = 39
+[[text]]
+key = "game.Warning"
+table = 6
+line = 40
+[[text]]
+key = "game.Information"
+table = 6
+line = 41
+[[text]]
+key = "game.GroupIsFull"
+table = 6
+line = 42
+[[text]]
+key = "game.WaitMinuteBeforeTalking"
+table = 6
+line = 43
+[[text]]
+key = "game.Enabled"
+table = 6
+line = 44
+[[text]]
+key = "game.Disabled"
+table = 6
+line = 45
+[[text]]
+key = "game.Normal"
+table = 6
+line = 46
+[[text]]
+key = "game.Exclusive"
+table = 6
+line = 47
+[[text]]
+key = "game.English"
+table = 6
+line = 48
+[[text]]
+key = "game.DragItemToThis"
+table = 6
+line = 52
+[[text]]
+key = "game.DragItemToThisButton"
+table = 6
+line = 53
+[[text]]
+key = "game.ClickOnThisButton"
+table = 6
+line = 54
+[[text]]
+key = "game.Item"
+table = 6
+line = 55
 [[text]]
 key = "game.HowMuch"
 table = 6
 line = 56
-
 [[text]]
-key = "game.Ingredients"
+key = "game.YouDropped"
 table = 6
-line = 158
-
+line = 60
 [[text]]
-key = "game.ItemsAccepted"
+key = "game.YouJunked"
 table = 6
-line = 136
-
+line = 61
 [[text]]
-key = "game.ItemsInStore"
+key = "game.YouPickedUp"
 table = 6
-line = 135
-
+line = 62
 [[text]]
-key = "game.ItemsLearned"
+key = "game.YouHaveNoMore"
 table = 6
-line = 338
-
+line = 63
 [[text]]
-key = "game.ItemsToLearn"
+key = "game.YouCouldNotPick"
 table = 6
-line = 336
-
+line = 64
 [[text]]
-key = "game.JukeboxIsReady"
+key = "game.HatEquipment"
 table = 6
-line = 286
-
-[[text]]
-key = "game.Learn"
-table = 6
-line = 335
-
-[[text]]
-key = "game.LoadingGame"
-table = 6
-line = 367
-
-[[text]]
-key = "game.LockerUpgrade"
-table = 6
-line = 432
-
-[[text]]
-key = "game.Male"
-table = 6
-line = 129
-
-[[text]]
-key = "game.MiscellaneousEquipment"
-table = 6
-line = 76
-
+line = 65
 [[text]]
 key = "game.NecklaceEquipment"
 table = 6
 line = 66
-
 [[text]]
-key = "game.Performance"
+key = "game.ArmorEquipment"
 table = 6
-line = 287
-
-[[text]]
-key = "game.PlaySelectedSong"
-table = 6
-line = 282
-
-[[text]]
-key = "game.PlayingRequest"
-table = 6
-line = 285
-
-[[text]]
-key = "game.Price"
-table = 6
-line = 128
-
-[[text]]
-key = "game.PutIngredientsTogether"
-table = 6
-line = 160
-
-[[text]]
-key = "game.Requirements"
-table = 6
-line = 339
-
-[[text]]
-key = "game.ResetYourCharacter"
-table = 6
-line = 353
-
-[[text]]
-key = "game.RingEquipment"
-table = 6
-line = 71
-
-[[text]]
-key = "game.SellItemsS"
-table = 6
-line = 124
-
-[[text]]
-key = "game.ShieldEquipment"
-table = 6
-line = 69
-
-[[text]]
-key = "game.Take"
-table = 6
-line = 137
-
-[[text]]
-key = "game.ToBankAccount"
-table = 6
-line = 140
-
-[[text]]
-key = "game.Transfer"
-table = 6
-line = 139
-
-[[text]]
-key = "game.UpdatingClasses"
-table = 6
-line = 365
-
-[[text]]
-key = "game.UpdatingGuilds"
-table = 6
-line = 366
-
-[[text]]
-key = "game.UpdatingItems"
-table = 6
-line = 362
-
-[[text]]
-key = "game.UpdatingMap"
-table = 6
-line = 361
-
-[[text]]
-key = "game.UpdatingNpcs"
-table = 6
-line = 363
-
-[[text]]
-key = "game.UpdatingSkills"
-table = 6
-line = 364
-
-[[text]]
-key = "game.Wait"
-table = 6
-line = 368
-
+line = 67
 [[text]]
 key = "game.WeaponEquipment"
 table = 6
 line = 68
-
+[[text]]
+key = "game.ShieldEquipment"
+table = 6
+line = 69
+[[text]]
+key = "game.BeltEquipment"
+table = 6
+line = 70
+[[text]]
+key = "game.RingEquipment"
+table = 6
+line = 71
+[[text]]
+key = "game.ArmletEquipment"
+table = 6
+line = 72
+[[text]]
+key = "game.BracerEquipment"
+table = 6
+line = 73
+[[text]]
+key = "game.GlovesEquipment"
+table = 6
+line = 74
+[[text]]
+key = "game.BootsEquipment"
+table = 6
+line = 75
+[[text]]
+key = "game.MiscellaneousEquipment"
+table = 6
+line = 76
+[[text]]
+key = "game.OutOfDropRange"
+table = 6
+line = 77
+[[text]]
+key = "game.ClickHereToShow"
+table = 6
+line = 78
+[[text]]
+key = "game.YouCannotEquipThis"
+table = 6
+line = 79
+[[text]]
+key = "game.ThisArmorDoesNot"
+table = 6
+line = 80
+[[text]]
+key = "game.YouAlreadyHaveItem"
+table = 6
+line = 81
+[[text]]
+key = "game.CouldNotRemoveItem"
+table = 6
+line = 82
+[[text]]
+key = "game.OpenYourInventoryFirst"
+table = 6
+line = 83
+[[text]]
+key = "game.YouHaveBeenMuted"
+table = 6
+line = 84
+[[text]]
+key = "game.MinutesMuted"
+table = 6
+line = 85
+[[text]]
+key = "game.ItsTooHeavyYou"
+table = 6
+line = 86
+[[text]]
+key = "game.YouGained"
+table = 6
+line = 87
+[[text]]
+key = "game.ThisItemIsProtected"
+table = 6
+line = 88
+[[text]]
+key = "game.ThisItemIsProtectedBy"
+table = 6
+line = 89
+[[text]]
+key = "game.ThereIsNoMap"
+table = 6
+line = 90
+[[text]]
+key = "game.YouFeelDrunk"
+table = 6
+line = 91
+[[text]]
+key = "game.RequestedToTrade"
+table = 6
+line = 97
+[[text]]
+key = "game.YouRecentlyRequestedAnotherTrade"
+table = 6
+line = 98
+[[text]]
+key = "game.YouAreTradingWith"
+table = 6
+line = 99
+[[text]]
+key = "game.OtherPlayerAcceptDeal"
+table = 6
+line = 100
+[[text]]
+key = "game.YouAcceptDeal"
+table = 6
+line = 101
+[[text]]
+key = "game.OtherPlayerCanceledDeal"
+table = 6
+line = 102
+[[text]]
+key = "game.YouCanceledDeal"
+table = 6
+line = 103
+[[text]]
+key = "game.TradeHasBeenAborted"
+table = 6
+line = 104
+[[text]]
+key = "game.Agree"
+table = 6
+line = 105
+[[text]]
+key = "game.Trading"
+table = 6
+line = 106
+[[text]]
+key = "game.YouHaveNotEnough"
+table = 6
+line = 108
+[[text]]
+key = "game.YouCannotCarryEnough"
+table = 6
+line = 109
+[[text]]
+key = "game.OtherPlayerChangedHis"
+table = 6
+line = 110
+[[text]]
+key = "game.YouOpenedChest2"
+table = 6
+line = 111
+[[text]]
+key = "game.ChestSeemsBroken"
+table = 6
+line = 112
+[[text]]
+key = "game.ChestIsLocked2"
+table = 6
+line = 114
+[[text]]
+key = "game.DoorIsLocked2"
+table = 6
+line = 115
+[[text]]
+key = "game.DragAndDropItems"
+table = 6
+line = 116
+[[text]]
+key = "game.ChestIsFullItem"
+table = 6
+line = 117
+[[text]]
+key = "game.Server"
+table = 6
+line = 119
+[[text]]
+key = "game.MapMutationDetectedUpdating"
+table = 6
+line = 120
+[[text]]
+key = "game.NothingHappened"
+table = 6
+line = 121
+[[text]]
+key = "game.YouCannotAttackThis"
+table = 6
+line = 122
+[[text]]
+key = "game.BuyItemS"
+table = 6
+line = 123
+[[text]]
+key = "game.SellItemsS"
+table = 6
+line = 124
+[[text]]
+key = "game.CraftItemS"
+table = 6
+line = 125
 [[text]]
 key = "game.Withdraw"
 table = 6
 line = 126
-
+[[text]]
+key = "game.Deposit"
+table = 6
+line = 127
+[[text]]
+key = "game.Price"
+table = 6
+line = 128
+[[text]]
+key = "game.Male"
+table = 6
+line = 129
+[[text]]
+key = "game.Female"
+table = 6
+line = 130
+[[text]]
+key = "game.ItemsInStore"
+table = 6
+line = 135
+[[text]]
+key = "game.ItemsAccepted"
+table = 6
+line = 136
+[[text]]
+key = "game.Take"
+table = 6
+line = 137
+[[text]]
+key = "game.FromBackAccount"
+table = 6
+line = 138
+[[text]]
+key = "game.Transfer"
+table = 6
+line = 139
+[[text]]
+key = "game.ToBankAccount"
+table = 6
+line = 140
+[[text]]
+key = "game.Buy"
+table = 6
+line = 141
+[[text]]
+key = "game.Sell"
+table = 6
+line = 142
+[[text]]
+key = "game.For"
+table = 6
+line = 143
+[[text]]
+key = "game.YouSold"
+table = 6
+line = 144
+[[text]]
+key = "game.YouBought"
+table = 6
+line = 145
+[[text]]
+key = "game.PrivateLocker"
+table = 6
+line = 146
+[[text]]
+key = "game.YouOpenedYourLocker"
+table = 6
+line = 147
+[[text]]
+key = "game.WaitMinuteBeforeUsing"
+table = 6
+line = 149
+[[text]]
+key = "game.IgnoreList"
+table = 6
+line = 150
+[[text]]
+key = "game.FriendList"
+table = 6
+line = 151
+[[text]]
+key = "game.UseRightMouseClick"
+table = 6
+line = 152
+[[text]]
+key = "game.BeginYourLineWith"
+table = 6
+line = 153
+[[text]]
+key = "game.DoNotCurseHarass"
+table = 6
+line = 154
+[[text]]
+key = "game.WillBeYourFriend"
+table = 6
+line = 155
+[[text]]
+key = "game.WhoDoYouWant"
+table = 6
+line = 156
+[[text]]
+key = "game.WhoDoYouWantTo"
+table = 6
+line = 157
+[[text]]
+key = "game.Ingredients"
+table = 6
+line = 158
 [[text]]
 key = "game.YouDontHaveAll"
 table = 6
 line = 159
+[[text]]
+key = "game.PutIngredientsTogether"
+table = 6
+line = 160
+[[text]]
+key = "game.ChangeModal"
+table = 6
+line = 161
+[[text]]
+key = "game.ChangeColor"
+table = 6
+line = 162
+[[text]]
+key = "game.BuyHairstyle"
+table = 6
+line = 163
+[[text]]
+key = "game.Current"
+table = 6
+line = 164
+[[text]]
+key = "game.DoYouWantTo"
+table = 6
+line = 165
+[[text]]
+key = "game.BothPlayersNeedTo"
+table = 6
+line = 166
+[[text]]
+key = "game.GuildMaster"
+table = 6
+line = 178
+[[text]]
+key = "game.Information2"
+table = 6
+line = 179
+[[text]]
+key = "game.Administration"
+table = 6
+line = 180
+[[text]]
+key = "game.Managment"
+table = 6
+line = 181
+[[text]]
+key = "game.BankAccount"
+table = 6
+line = 182
+[[text]]
+key = "game.LearnMoreAboutGuilds"
+table = 6
+line = 183
+[[text]]
+key = "game.JoinLeaveRegister"
+table = 6
+line = 184
+[[text]]
+key = "game.ModifyRankingDisband"
+table = 6
+line = 185
+[[text]]
+key = "game.DespositToGuildAccount"
+table = 6
+line = 186
+[[text]]
+key = "game.JoinGuild"
+table = 6
+line = 187
+[[text]]
+key = "game.LeaveGuild"
+table = 6
+line = 188
+[[text]]
+key = "game.RegisterGuild"
+table = 6
+line = 189
+[[text]]
+key = "game.JoinExistingGuild"
+table = 6
+line = 190
+[[text]]
+key = "game.LeaveYourCurrentGuild"
+table = 6
+line = 191
+[[text]]
+key = "game.CreateYourOwnGuild"
+table = 6
+line = 192
+[[text]]
+key = "game.ModifyGuild"
+table = 6
+line = 193
+[[text]]
+key = "game.Ranking"
+table = 6
+line = 194
+[[text]]
+key = "game.Disband"
+table = 6
+line = 195
+[[text]]
+key = "game.ChangeYourGuildDetails"
+table = 6
+line = 196
+[[text]]
+key = "game.ManageMemberRankings"
+table = 6
+line = 197
+[[text]]
+key = "game.DisbandYourGuild"
+table = 6
+line = 198
+[[text]]
+key = "game.RemoveMember"
+table = 6
+line = 203
+[[text]]
+key = "game.RemoveMemberFromGuild"
+table = 6
+line = 204
+[[text]]
+key = "game.YouAreAboutTo"
+table = 6
+line = 205
+[[text]]
+key = "game.JoiningGuildIsFree"
+table = 6
+line = 206
+[[text]]
+key = "game.GuildRecruiterMustBe"
+table = 6
+line = 207
+[[text]]
+key = "game.ConsiderCarefullyWhatGuild"
+table = 6
+line = 208
+[[text]]
+key = "game.ClickHereToJoin"
+table = 6
+line = 209
+[[text]]
+key = "game.YouAreAboutToLeave"
+table = 6
+line = 210
+[[text]]
+key = "game.RememberThatAfterYou"
+table = 6
+line = 211
+[[text]]
+key = "game.ClickHereToLeave"
+table = 6
+line = 212
+[[text]]
+key = "game.YouAreAboutToCreate"
+table = 6
+line = 213
+[[text]]
+key = "game.YouNeedToHave"
+table = 6
+line = 214
+[[text]]
+key = "game.GuildMasterWillAsk"
+table = 6
+line = 215
+[[text]]
+key = "game.ClickHereToRegister"
+table = 6
+line = 216
+[[text]]
+key = "game.EnterYourGuildDetails"
+table = 6
+line = 217
+[[text]]
+key = "game.GuildTag"
+table = 6
+line = 218
+[[text]]
+key = "game.GuildName"
+table = 6
+line = 219
+[[text]]
+key = "game.Description"
+table = 6
+line = 220
+[[text]]
+key = "game.WaitForAllMembers"
+table = 6
+line = 223
+[[text]]
+key = "game.DoYouAccept"
+table = 6
+line = 224
+[[text]]
+key = "game.Recruiter"
+table = 6
+line = 225
+[[text]]
+key = "game.YourGuildAccountWill"
+table = 6
+line = 226
+[[text]]
+key = "game.ConsiderCarefullyWhatKind"
+table = 6
+line = 227
+[[text]]
+key = "game.ToViewInformationAbout"
+table = 6
+line = 228
+[[text]]
+key = "game.SignupDate"
+table = 6
+line = 229
+[[text]]
+key = "game.GuildDescription"
+table = 6
+line = 230
+[[text]]
+key = "game.RankingSystem"
+table = 6
+line = 231
+[[text]]
+key = "game.LeaderS"
+table = 6
+line = 232
+[[text]]
+key = "game.RecruiterS"
+table = 6
+line = 233
+[[text]]
+key = "game.AssignRankToMember"
+table = 6
+line = 234
+[[text]]
+key = "game.CurrentDescription"
+table = 6
+line = 235
+[[text]]
+key = "game.ClickHereToChange"
+table = 6
+line = 236
+[[text]]
+key = "game.EnterYourRankings"
+table = 6
+line = 237
+[[text]]
+key = "game.YouAreAboutToDisband"
+table = 6
+line = 238
+[[text]]
+key = "game.DisbandingGuildWillRemove"
+table = 6
+line = 239
+[[text]]
+key = "game.ClickHereToDisband"
+table = 6
+line = 240
+[[text]]
+key = "game.YouAreAboutToRemove"
+table = 6
+line = 241
+[[text]]
+key = "game.UseThisOptionTo"
+table = 6
+line = 242
+[[text]]
+key = "game.ClickHereToRemove"
+table = 6
+line = 243
+[[text]]
+key = "game.WhoDoYouWantToRemove"
+table = 6
+line = 244
+[[text]]
+key = "game.BankStatus"
+table = 6
+line = 245
+[[text]]
+key = "game.AllGuildMembersIncluding"
+table = 6
+line = 246
+[[text]]
+key = "game.BankAccountCanBe"
+table = 6
+line = 247
+[[text]]
+key = "game.ClickHereToDeposit"
+table = 6
+line = 248
+[[text]]
+key = "game.YouAreAboutToAssign"
+table = 6
+line = 249
+[[text]]
+key = "game.RankingsGoFrom1"
+table = 6
+line = 250
+[[text]]
+key = "game.ClickHereToAssign"
+table = 6
+line = 251
+[[text]]
+key = "game.Name"
+table = 6
+line = 252
+[[text]]
+key = "game.Rank"
+table = 6
+line = 253
+[[text]]
+key = "game.GuildLookup"
+table = 6
+line = 268
+[[text]]
+key = "game.ViewGuildDetails"
+table = 6
+line = 269
+[[text]]
+key = "game.Memberlist"
+table = 6
+line = 270
+[[text]]
+key = "game.ViewGuildMembers"
+table = 6
+line = 271
+[[text]]
+key = "game.TownBoard"
+table = 6
+line = 272
+[[text]]
+key = "game.TownBoardIsNow"
+table = 6
+line = 273
+[[text]]
+key = "game.LoadingMessage"
+table = 6
+line = 274
+[[text]]
+key = "game.PostingNewMessage"
+table = 6
+line = 275
+[[text]]
+key = "game.YouCannotDropItems"
+table = 6
+line = 276
+[[text]]
+key = "game.YouCannotTradeIn"
+table = 6
+line = 277
+[[text]]
+key = "game.YouCannotUseGlobal"
+table = 6
+line = 278
+[[text]]
+key = "game.KeepMovingIntoPlayer"
+table = 6
+line = 279
+[[text]]
+key = "game.JukeboxIsNowViewed"
+table = 6
+line = 280
+[[text]]
+key = "game.BrowseThroughSongs"
+table = 6
+line = 281
+[[text]]
+key = "game.PlaySelectedSong"
+table = 6
+line = 282
+[[text]]
+key = "game.RequestSong"
+table = 6
+line = 283
+[[text]]
+key = "game.RequestThisSongFor"
+table = 6
+line = 284
+[[text]]
+key = "game.PlayingRequest"
+table = 6
+line = 285
+[[text]]
+key = "game.JukeboxIsReady"
+table = 6
+line = 286
+[[text]]
+key = "game.Performance"
+table = 6
+line = 287
+[[text]]
+key = "game.YouHaveBeenIdle"
+table = 6
+line = 296
+[[text]]
+key = "game.StartMovingYourCharacter"
+table = 6
+line = 297
+[[text]]
+key = "game.Spell"
+table = 6
+line = 298
+[[text]]
+key = "game.Skill"
+table = 6
+line = 299
+[[text]]
+key = "game.WasSelected"
+table = 6
+line = 300
+[[text]]
+key = "game.NothingWasSelectedNo"
+table = 6
+line = 301
+[[text]]
+key = "game.YouAreExhaustedNo"
+table = 6
+line = 303
+[[text]]
+key = "game.YouAreExhaustedNoMore"
+table = 6
+line = 304
+[[text]]
+key = "game.SelectedItemOnlyWorks"
+table = 6
+line = 305
+[[text]]
+key = "game.NpcDropped"
+table = 6
+line = 306
+[[text]]
+key = "game.ServerSystemIsRebooting"
+table = 6
+line = 308
+[[text]]
+key = "game.RebootSequenceStartedServer"
+table = 6
+line = 309
+[[text]]
+key = "game.NewRoundIsDelayed"
+table = 6
+line = 311
+[[text]]
+key = "game.WonArenaEventServer"
+table = 6
+line = 312
+[[text]]
+key = "game.PlayerSWereLaunched"
+table = 6
+line = 313
+[[text]]
+key = "game.WasEliminatedBy"
+table = 6
+line = 314
+[[text]]
+key = "game.Killed"
+table = 6
+line = 315
+[[text]]
+key = "game.PlayerS"
+table = 6
+line = 316
+[[text]]
+key = "game.DoNotBlockArena"
+table = 6
+line = 317
+[[text]]
+key = "game.MoveAwayFromPlace"
+table = 6
+line = 318
+[[text]]
+key = "game.EnterNameOfYour"
+table = 6
+line = 319
+[[text]]
+key = "game.IsAskingYouTo"
+table = 6
+line = 320
+[[text]]
+key = "game.RegistrationService"
+table = 6
+line = 321
+[[text]]
+key = "game.RequestMarriageOrDivorce"
+table = 6
+line = 322
+[[text]]
+key = "game.Marriage"
+table = 6
+line = 323
+[[text]]
+key = "game.RequestWeddingApproval"
+table = 6
+line = 324
+[[text]]
+key = "game.Divorce"
+table = 6
+line = 325
+[[text]]
+key = "game.BreakUpWithPartner"
+table = 6
+line = 326
+[[text]]
+key = "game.YouAreAboutToRequest"
+table = 6
+line = 327
+[[text]]
+key = "game.MarriageApprovalCost500"
+table = 6
+line = 328
+[[text]]
+key = "game.ClickHereToBuy"
+table = 6
+line = 329
+[[text]]
+key = "game.YouAreAboutToDivorce"
+table = 6
+line = 330
+[[text]]
+key = "game.DivorceRequestCost10000"
+table = 6
+line = 331
+[[text]]
+key = "game.ClickHereBuyDivorce"
+table = 6
+line = 332
+[[text]]
+key = "game.EnterNameOfPerson"
+table = 6
+line = 333
+[[text]]
+key = "game.EnterNameOfPersonYou"
+table = 6
+line = 334
+[[text]]
+key = "game.Learn"
+table = 6
+line = 335
+[[text]]
+key = "game.ItemsToLearn"
+table = 6
+line = 336
+[[text]]
+key = "game.Forget"
+table = 6
+line = 337
+[[text]]
+key = "game.ItemsLearned"
+table = 6
+line = 338
+[[text]]
+key = "game.Requirements"
+table = 6
+line = 339
+[[text]]
+key = "game.Level"
+table = 6
+line = 340
+[[text]]
+key = "game.Strength"
+table = 6
+line = 341
+[[text]]
+key = "game.Intelligence"
+table = 6
+line = 342
+[[text]]
+key = "game.Wisdom"
+table = 6
+line = 343
+[[text]]
+key = "game.Agility"
+table = 6
+line = 344
+[[text]]
+key = "game.Constitution"
+table = 6
+line = 345
+[[text]]
+key = "game.Charisma"
+table = 6
+line = 346
+[[text]]
+key = "game.YouCannotAttackBecause"
+table = 6
+line = 347
+[[text]]
+key = "game.ForgetAll"
+table = 6
+line = 348
+[[text]]
+key = "game.UseThisOptionIf"
+table = 6
+line = 349
+[[text]]
+key = "game.AllYourActiveAnd"
+table = 6
+line = 350
+[[text]]
+key = "game.InOrderToReset"
+table = 6
+line = 351
+[[text]]
+key = "game.ClickHereToForget"
+table = 6
+line = 352
+[[text]]
+key = "game.ResetYourCharacter"
+table = 6
+line = 353
+[[text]]
+key = "game.Location"
+table = 6
+line = 354
+[[text]]
+key = "game.Coordinates"
+table = 6
+line = 355
+[[text]]
+key = "game.Hitpoints"
+table = 6
+line = 356
+[[text]]
+key = "game.Techpoints"
+table = 6
+line = 357
+[[text]]
+key = "game.ItIsVeryImportant"
+table = 6
+line = 358
+[[text]]
+key = "game.LotOfPlayersWho"
+table = 6
+line = 359
+[[text]]
+key = "game.YourInformationWillOnly"
+table = 6
+line = 360
+[[text]]
+key = "game.UpdatingMap"
+table = 6
+line = 361
+[[text]]
+key = "game.UpdatingItems"
+table = 6
+line = 362
+[[text]]
+key = "game.UpdatingNpcs"
+table = 6
+line = 363
+[[text]]
+key = "game.UpdatingSkills"
+table = 6
+line = 364
+[[text]]
+key = "game.UpdatingClasses"
+table = 6
+line = 365
+[[text]]
+key = "game.UpdatingGuilds"
+table = 6
+line = 366
+[[text]]
+key = "game.LoadingGame"
+table = 6
+line = 367
+[[text]]
+key = "game.Wait"
+table = 6
+line = 368
+[[text]]
+key = "game.EndlessHelp"
+table = 6
+line = 376
+[[text]]
+key = "game.ListWithHelpfullTopics"
+table = 6
+line = 377
+[[text]]
+key = "game.YouCanAlwaysAsk"
+table = 6
+line = 378
+[[text]]
+key = "game.IForgotMyPassword"
+table = 6
+line = 379
+[[text]]
+key = "game.IWantToReport"
+table = 6
+line = 380
+[[text]]
+key = "game.IWantToSpeak"
+table = 6
+line = 381
+[[text]]
+key = "game.ItsRecommendedToChange"
+table = 6
+line = 382
+[[text]]
+key = "game.MakeSureNooneIs"
+table = 6
+line = 383
+[[text]]
+key = "game.UseYourArrowkeysAnd"
+table = 6
+line = 384
+[[text]]
+key = "game.RegistrationService2"
+table = 6
+line = 385
+[[text]]
+key = "game.CitizenRegistrationService"
+table = 6
+line = 386
+[[text]]
+key = "game.SignUp"
+table = 6
+line = 387
+[[text]]
+key = "game.BecomeCitizen"
+table = 6
+line = 388
+[[text]]
+key = "game.Unsubscribe"
+table = 6
+line = 389
+[[text]]
+key = "game.GiveUpCitizenship"
+table = 6
+line = 390
+[[text]]
+key = "game.YouAreAboutToRequestTo"
+table = 6
+line = 391
+[[text]]
+key = "game.IfYouAreAble"
+table = 6
+line = 392
+[[text]]
+key = "game.ClickHereToTake"
+table = 6
+line = 393
+[[text]]
+key = "game.YouAreAboutToGive"
+table = 6
+line = 394
+[[text]]
+key = "game.ClickHereToUnsubscribe"
+table = 6
+line = 395
+[[text]]
+key = "game.CongratulationsYouHaveBecome"
+table = 6
+line = 396
+[[text]]
+key = "game.OfYourAnwersWere"
+table = 6
+line = 397
+[[text]]
+key = "game.YouAreNotCitizen"
+table = 6
+line = 398
+[[text]]
+key = "game.YouAreNoLonger"
+table = 6
+line = 399
+[[text]]
+key = "game.Sleep"
+table = 6
+line = 400
+[[text]]
+key = "game.FullHpRecovery"
+table = 6
+line = 401
+[[text]]
+key = "game.GoodNightrestWillCost"
+table = 6
+line = 402
+[[text]]
+key = "game.YouAreAlreadyCitizen"
+table = 6
+line = 404
+[[text]]
+key = "game.ThisItemCanOnly"
+table = 6
+line = 405
+[[text]]
+key = "game.QuestProgress"
+table = 6
+line = 406
+[[text]]
+key = "game.YouDidNotStart"
+table = 6
+line = 407
+[[text]]
+key = "game.QuestHistory"
+table = 6
+line = 408
+[[text]]
+key = "game.QuestCompleted"
+table = 6
+line = 409
+[[text]]
+key = "game.SelectQuest"
+table = 6
+line = 411
+[[text]]
+key = "game.ThisItemRequires"
+table = 6
+line = 412
+[[text]]
+key = "game.Damage"
+table = 6
+line = 413
+[[text]]
+key = "game.Hitrate"
+table = 6
+line = 414
+[[text]]
+key = "game.Armor"
+table = 6
+line = 415
+[[text]]
+key = "game.Dodge"
+table = 6
+line = 416
+[[text]]
+key = "game.Weight"
+table = 6
+line = 417
+[[text]]
+key = "game.LightEle"
+table = 6
+line = 418
+[[text]]
+key = "game.DarkEle"
+table = 6
+line = 419
+[[text]]
+key = "game.FireEle"
+table = 6
+line = 420
+[[text]]
+key = "game.WaterEle"
+table = 6
+line = 421
+[[text]]
+key = "game.EarthEle"
+table = 6
+line = 422
+[[text]]
+key = "game.WindEle"
+table = 6
+line = 423
+[[text]]
+key = "game.UnableToAttackThis"
+table = 6
+line = 424
+[[text]]
+key = "game.YouHaveNoArrows"
+table = 6
+line = 425
+[[text]]
+key = "game.CautionThisIsPlayer"
+table = 6
+line = 426
+[[text]]
+key = "game.YouCannotAttackOther"
+table = 6
+line = 427
+[[text]]
+key = "game.YourCurrentLocationIs"
+table = 6
+line = 428
+[[text]]
+key = "game.IsOnlineSomewhereIn"
+table = 6
+line = 429
+[[text]]
+key = "game.IsOnlineAndOn"
+table = 6
+line = 430
+[[text]]
+key = "game.WasNowhereToBe"
+table = 6
+line = 431
+[[text]]
+key = "game.LockerUpgrade"
+table = 6
+line = 432
+[[text]]
+key = "game.BuyMoreLockerSpace"
+table = 6
+line = 433
+[[text]]
+key = "game.YourLockerCapacityIs"
+table = 6
+line = 434
+# Amount-box questions reached by raw id: 57 test, 58 junk, 59 amount, 107 trade offer, 131 buy, 132 sell, 133 withdraw, 134 deposit, 177 locker transfer.
+[[text]]
+key = "game.57"
+table = 6
+line = 57
+[[text]]
+key = "game.58"
+table = 6
+line = 58
+[[text]]
+key = "game.59"
+table = 6
+line = 59
+[[text]]
+key = "game.107"
+table = 6
+line = 107
+[[text]]
+key = "game.131"
+table = 6
+line = 131
+[[text]]
+key = "game.132"
+table = 6
+line = 132
+[[text]]
+key = "game.133"
+table = 6
+line = 133
+[[text]]
+key = "game.134"
+table = 6
+line = 134
+[[text]]
+key = "game.177"
+table = 6
+line = 177
+# Experience window row labels: GetText(i + 288), i = 0..7 (Gfx_game.cpp:3254).
+[[text]]
+key = "game.StatTotalExp"
+table = 6
+line = 288
+[[text]]
+key = "game.StatNextLevel"
+table = 6
+line = 289
+[[text]]
+key = "game.StatExpNeeded"
+table = 6
+line = 290
+[[text]]
+key = "game.StatTodayExp"
+table = 6
+line = 291
+[[text]]
+key = "game.StatTotalAveragePerHour"
+table = 6
+line = 292
+[[text]]
+key = "game.StatTodayAveragePerHour"
+table = 6
+line = 293
+[[text]]
+key = "game.StatBestKill"
+table = 6
+line = 294
+[[text]]
+key = "game.StatLastKill"
+table = 6
+line = 295
+# Settings keyboard layout names: GetText(GetKeyboardLayout() + 254) (Gfx_interface.cpp:2037); layout enum 0..3, label 3 displays the fourth layout.
+[[text]]
+key = "game.KeyboardLayoutEnglish"
+table = 6
+line = 254
+[[text]]
+key = "game.KeyboardLayoutDutch"
+table = 6
+line = 255
+[[text]]
+key = "game.KeyboardLayoutSwedish"
+table = 6
+line = 256
+[[text]]
+key = "game.KeyboardLayoutFrench"
+table = 6
+line = 257
+# Loading tips: GetText(tip_index + 369), tip_index 0..6 (Packetproces.cpp:241); tips 7 and 8 are GameText_ItsRecommendedToChange and GameText_MakeSureNooneIs.
+[[text]]
+key = "game.LoadingTip1"
+table = 6
+line = 369
+[[text]]
+key = "game.LoadingTip2"
+table = 6
+line = 370
+[[text]]
+key = "game.LoadingTip3"
+table = 6
+line = 371
+[[text]]
+key = "game.LoadingTip4"
+table = 6
+line = 372
+[[text]]
+key = "game.LoadingTip5"
+table = 6
+line = 373
+[[text]]
+key = "game.LoadingTip6"
+table = 6
+line = 374
+[[text]]
+key = "game.LoadingTip7"
+table = 6
+line = 375
+# ---- DialogText_* (English dialog texts, dat005 / table 5) ----
+# GetDialogText(id, false) = title line 2*id-1; GetDialogText(id, true) = body line 2*id (1-based).
+[[text]]
+key = "dialog.ServerBusy.title"
+table = 5
+line = 1
+[[text]]
+key = "dialog.ServerBusy.body"
+table = 5
+line = 2
+[[text]]
+key = "dialog.WrongName.title"
+table = 5
+line = 3
+[[text]]
+key = "dialog.WrongName.body"
+table = 5
+line = 4
+[[text]]
+key = "dialog.WrongPasswordTwo.title"
+table = 5
+line = 5
+[[text]]
+key = "dialog.WrongPasswordTwo.body"
+table = 5
+line = 6
+[[text]]
+key = "dialog.WrongPasswordSafety.title"
+table = 5
+line = 7
+[[text]]
+key = "dialog.WrongPasswordSafety.body"
+table = 5
+line = 8
+[[text]]
+key = "dialog.PasswordTooObvious.title"
+table = 5
+line = 9
+[[text]]
+key = "dialog.PasswordTooObvious.body"
+table = 5
+line = 10
+[[text]]
+key = "dialog.WrongAccount.title"
+table = 5
+line = 11
+[[text]]
+key = "dialog.WrongAccount.body"
+table = 5
+line = 12
+[[text]]
+key = "dialog.AccountToObvious.title"
+table = 5
+line = 13
+[[text]]
+key = "dialog.AccountToObvious.body"
+table = 5
+line = 14
+[[text]]
+key = "dialog.WrongInputValid.title"
+table = 5
+line = 17
+[[text]]
+key = "dialog.WrongInputValid.body"
+table = 5
+line = 18
+[[text]]
+key = "dialog.WrongInputFields.title"
+table = 5
+line = 19
+[[text]]
+key = "dialog.WrongInputFields.body"
+table = 5
+line = 20
+[[text]]
+key = "dialog.ConnectionRefused.title"
+table = 5
+line = 21
+[[text]]
+key = "dialog.ConnectionRefused.body"
+table = 5
+line = 22
+[[text]]
+key = "dialog.AccountIsBlocked.title"
+table = 5
+line = 23
+[[text]]
+key = "dialog.AccountIsBlocked.body"
+table = 5
+line = 24
+[[text]]
+key = "dialog.RequestDeniedServer.title"
+table = 5
+line = 25
+[[text]]
+key = "dialog.RequestDeniedServer.body"
+table = 5
+line = 26
+[[text]]
+key = "dialog.LoginRefusedServer.title"
+table = 5
+line = 27
+[[text]]
+key = "dialog.LoginRefusedServer.body"
+table = 5
+line = 28
+[[text]]
+key = "dialog.LostConnectionLater.title"
+table = 5
+line = 29
+[[text]]
+key = "dialog.LostConnectionLater.body"
+table = 5
+line = 30
+[[text]]
+key = "dialog.ConnectionIsBlockedPermanent.title"
+table = 5
+line = 31
+[[text]]
+key = "dialog.ConnectionIsBlockedPermanent.body"
+table = 5
+line = 32
+[[text]]
+key = "dialog.ConnectionIsBlockedTemporary.title"
+table = 5
+line = 33
+[[text]]
+key = "dialog.ConnectionIsBlockedTemporary.body"
+table = 5
+line = 34
+[[text]]
+key = "dialog.CouldNotFindServer.title"
+table = 5
+line = 35
+[[text]]
+key = "dialog.CouldNotFindServer.body"
+table = 5
+line = 36
+[[text]]
+key = "dialog.ServerBusy19.title"
+table = 5
+line = 37
+[[text]]
+key = "dialog.ServerBusy19.body"
+table = 5
+line = 38
+[[text]]
+key = "dialog.LoginRefusedCharacters.title"
+table = 5
+line = 39
+[[text]]
+key = "dialog.LoginRefusedCharacters.body"
+table = 5
+line = 40
+[[text]]
+key = "dialog.LoginRefusedName.title"
+table = 5
+line = 41
+[[text]]
+key = "dialog.LoginRefusedName.body"
+table = 5
+line = 42
+[[text]]
+key = "dialog.LoginRefusedPassword.title"
+table = 5
+line = 43
+[[text]]
+key = "dialog.LoginRefusedPassword.body"
+table = 5
+line = 44
+[[text]]
+key = "dialog.LoginRefusedAccountLogged.title"
+table = 5
+line = 45
+[[text]]
+key = "dialog.LoginRefusedAccountLogged.body"
+table = 5
+line = 46
+[[text]]
+key = "dialog.AlreadyExistAccount.title"
+table = 5
+line = 47
+[[text]]
+key = "dialog.AlreadyExistAccount.body"
+table = 5
+line = 48
+[[text]]
+key = "dialog.NotApprovedAccount.title"
+table = 5
+line = 49
+[[text]]
+key = "dialog.NotApprovedAccount.body"
+table = 5
+line = 50
+[[text]]
+key = "dialog.Welcome.title"
+table = 5
+line = 51
+[[text]]
+key = "dialog.Welcome.body"
+table = 5
+line = 52
+[[text]]
+key = "dialog.RequestDeniedAccount.title"
+table = 5
+line = 53
+[[text]]
+key = "dialog.RequestDeniedAccount.body"
+table = 5
+line = 54
+[[text]]
+key = "dialog.PasswordChanged.title"
+table = 5
+line = 55
+[[text]]
+key = "dialog.PasswordChanged.body"
+table = 5
+line = 56
+[[text]]
+key = "dialog.AccountAccepted.title"
+table = 5
+line = 57
+[[text]]
+key = "dialog.AccountAccepted.body"
+table = 5
+line = 58
+[[text]]
+key = "dialog.DeleteCharacterSure.title"
+table = 5
+line = 59
+[[text]]
+key = "dialog.DeleteCharacterSure.body"
+table = 5
+line = 60
+[[text]]
+key = "dialog.AlreadyExistCharacter.title"
+table = 5
+line = 61
+[[text]]
+key = "dialog.AlreadyExistCharacter.body"
+table = 5
+line = 62
+[[text]]
+key = "dialog.RequestDeniedOnly.title"
+table = 5
+line = 63
+[[text]]
+key = "dialog.RequestDeniedOnly.body"
+table = 5
+line = 64
+[[text]]
+key = "dialog.NotApprovedCharacter.title"
+table = 5
+line = 65
+[[text]]
+key = "dialog.NotApprovedCharacter.body"
+table = 5
+line = 66
+[[text]]
+key = "dialog.CharacterCreated.title"
+table = 5
+line = 67
+[[text]]
+key = "dialog.CharacterCreated.body"
+table = 5
+line = 68
+[[text]]
+key = "dialog.LostConnectionExit.title"
+table = 5
+line = 69
+[[text]]
+key = "dialog.LostConnectionExit.body"
+table = 5
+line = 70
+[[text]]
+key = "dialog.ExitGame.title"
+table = 5
+line = 71
+[[text]]
+key = "dialog.ExitGame.body"
+table = 5
+line = 72
+[[text]]
+key = "dialog.GroupRequestWants.title"
+table = 5
+line = 73
+[[text]]
+key = "dialog.GroupRequestWants.body"
+table = 5
+line = 74
+[[text]]
+key = "dialog.GroupRequestSend.title"
+table = 5
+line = 75
+[[text]]
+key = "dialog.GroupRequestSend.body"
+table = 5
+line = 76
+[[text]]
+key = "dialog.SoundDisabled.title"
+table = 5
+line = 77
+[[text]]
+key = "dialog.SoundDisabled.body"
+table = 5
+line = 78
+[[text]]
+key = "dialog.MusicDisabled.title"
+table = 5
+line = 79
+[[text]]
+key = "dialog.MusicDisabled.body"
+table = 5
+line = 80
+[[text]]
+key = "dialog.TradeRequest.title"
+table = 5
+line = 81
+[[text]]
+key = "dialog.TradeRequest.body"
+table = 5
+line = 82
+[[text]]
+key = "dialog.TradeComplete.title"
+table = 5
+line = 83
+[[text]]
+key = "dialog.TradeComplete.body"
+table = 5
+line = 84
+[[text]]
+key = "dialog.ChestLocked.title"
+table = 5
+line = 85
+[[text]]
+key = "dialog.ChestLocked.body"
+table = 5
+line = 86
+[[text]]
+key = "dialog.DoorLocked.title"
+table = 5
+line = 87
+[[text]]
+key = "dialog.DoorLocked.body"
+table = 5
+line = 88
+[[text]]
+key = "dialog.ChestBroken.title"
+table = 5
+line = 89
+[[text]]
+key = "dialog.ChestBroken.body"
+table = 5
+line = 90
+[[text]]
+key = "dialog.WarningKeep.title"
+table = 5
+line = 93
+[[text]]
+key = "dialog.WarningKeep.body"
+table = 5
+line = 94
+[[text]]
+key = "dialog.TradeAgree.title"
+table = 5
+line = 95
+[[text]]
+key = "dialog.TradeAgree.body"
+table = 5
+line = 96
+[[text]]
+key = "dialog.TradeAborted.title"
+table = 5
+line = 97
+[[text]]
+key = "dialog.TradeAborted.body"
+table = 5
+line = 98
+[[text]]
+key = "dialog.CouldNotWithdraw.title"
+table = 5
+line = 101
+[[text]]
+key = "dialog.CouldNotWithdraw.body"
+table = 5
+line = 102
+[[text]]
+key = "dialog.CouldNotDeposit.title"
+table = 5
+line = 103
+[[text]]
+key = "dialog.CouldNotDeposit.body"
+table = 5
+line = 104
+[[text]]
+key = "dialog.StoreEmptyThere.title"
+table = 5
+line = 105
+[[text]]
+key = "dialog.StoreEmptyThere.body"
+table = 5
+line = 106
+[[text]]
+key = "dialog.RefusedBuying.title"
+table = 5
+line = 109
+[[text]]
+key = "dialog.RefusedBuying.body"
+table = 5
+line = 110
+[[text]]
+key = "dialog.WarningEnough.title"
+table = 5
+line = 111
+[[text]]
+key = "dialog.WarningEnough.body"
+table = 5
+line = 112
+[[text]]
+key = "dialog.LockerFullStore.title"
+table = 5
+line = 115
+[[text]]
+key = "dialog.LockerFullStore.body"
+table = 5
+line = 116
+[[text]]
+key = "dialog.LockerFullHold.title"
+table = 5
+line = 117
+[[text]]
+key = "dialog.LockerFullHold.body"
+table = 5
+line = 118
+[[text]]
+key = "dialog.RefusedDeposit.title"
+table = 5
+line = 119
+[[text]]
+key = "dialog.RefusedDeposit.body"
+table = 5
+line = 120
+[[text]]
+key = "dialog.SafetyCommentOnceReally.title"
+table = 5
+line = 121
+[[text]]
+key = "dialog.SafetyCommentOnceReally.body"
+table = 5
+line = 122
+[[text]]
+key = "dialog.SafetyCommentOnceAdmins.title"
+table = 5
+line = 123
+[[text]]
+key = "dialog.SafetyCommentOnceAdmins.body"
+table = 5
+line = 124
+[[text]]
+key = "dialog.CannotRemove.title"
+table = 5
+line = 125
+[[text]]
+key = "dialog.CannotRemove.body"
+table = 5
+line = 126
+[[text]]
+key = "dialog.TradeWarning.title"
+table = 5
+line = 127
+[[text]]
+key = "dialog.TradeWarning.body"
+table = 5
+line = 128
+[[text]]
+key = "dialog.WrongInputGuildTag.title"
+table = 5
+line = 129
+[[text]]
+key = "dialog.WrongInputGuildTag.body"
+table = 5
+line = 130
+[[text]]
+key = "dialog.WrongInputGuildNameField.title"
+table = 5
+line = 131
+[[text]]
+key = "dialog.WrongInputGuildNameField.body"
+table = 5
+line = 132
+[[text]]
+key = "dialog.WrongInputTagShort.title"
+table = 5
+line = 133
+[[text]]
+key = "dialog.WrongInputTagShort.body"
+table = 5
+line = 134
+[[text]]
+key = "dialog.WrongInputGuildShort.title"
+table = 5
+line = 135
+[[text]]
+key = "dialog.WrongInputGuildShort.body"
+table = 5
+line = 136
+[[text]]
+key = "dialog.NotApprovedGuild.title"
+table = 5
+line = 137
+[[text]]
+key = "dialog.NotApprovedGuild.body"
+table = 5
+line = 138
+[[text]]
+key = "dialog.NoCandidates.title"
+table = 5
+line = 139
+[[text]]
+key = "dialog.NoCandidates.body"
+table = 5
+line = 140
+[[text]]
+key = "dialog.AlreadyInGuild.title"
+table = 5
+line = 141
+[[text]]
+key = "dialog.AlreadyInGuild.body"
+table = 5
+line = 142
+[[text]]
+key = "dialog.NotInGuild.title"
+table = 5
+line = 143
+[[text]]
+key = "dialog.NotInGuild.body"
+table = 5
+line = 144
+[[text]]
+key = "dialog.RefusedRanking.title"
+table = 5
+line = 145
+[[text]]
+key = "dialog.RefusedRanking.body"
+table = 5
+line = 146
+[[text]]
+key = "dialog.AlreadyExistGuild.title"
+table = 5
+line = 147
+[[text]]
+key = "dialog.AlreadyExistGuild.body"
+table = 5
+line = 148
+[[text]]
+key = "dialog.Confirmation.title"
+table = 5
+line = 149
+[[text]]
+key = "dialog.Confirmation.body"
+table = 5
+line = 150
+[[text]]
+key = "dialog.NpcBusy.title"
+table = 5
+line = 151
+[[text]]
+key = "dialog.NpcBusy.body"
+table = 5
+line = 152
+[[text]]
+key = "dialog.GuildInvitation.title"
+table = 5
+line = 153
+[[text]]
+key = "dialog.GuildInvitation.body"
+table = 5
+line = 154
+[[text]]
+key = "dialog.InvalidTag.title"
+table = 5
+line = 155
+[[text]]
+key = "dialog.InvalidTag.body"
+table = 5
+line = 156
+[[text]]
+key = "dialog.JoinGuild.title"
+table = 5
+line = 157
+[[text]]
+key = "dialog.JoinGuild.body"
+table = 5
+line = 158
+[[text]]
+key = "dialog.LeaveGuild.title"
+table = 5
+line = 159
+[[text]]
+key = "dialog.LeaveGuild.body"
+table = 5
+line = 160
+[[text]]
+key = "dialog.RecruiterNotFoundNowhere.title"
+table = 5
+line = 161
+[[text]]
+key = "dialog.RecruiterNotFoundNowhere.body"
+table = 5
+line = 162
+[[text]]
+key = "dialog.RecruiterNotFoundNeeds.title"
+table = 5
+line = 163
+[[text]]
+key = "dialog.RecruiterNotFoundNeeds.body"
+table = 5
+line = 164
+[[text]]
+key = "dialog.WrongRecruiter.title"
+table = 5
+line = 165
+[[text]]
+key = "dialog.WrongRecruiter.body"
+table = 5
+line = 166
+[[text]]
+key = "dialog.NotRecruiter.title"
+table = 5
+line = 167
+[[text]]
+key = "dialog.NotRecruiter.body"
+table = 5
+line = 168
+[[text]]
+key = "dialog.WrongInputRecruiter.title"
+table = 5
+line = 169
+[[text]]
+key = "dialog.WrongInputRecruiter.body"
+table = 5
+line = 170
+[[text]]
+key = "dialog.JoinRequest.title"
+table = 5
+line = 171
+[[text]]
+key = "dialog.JoinRequest.body"
+table = 5
+line = 172
+[[text]]
+key = "dialog.AccountLow.title"
+table = 5
+line = 173
+[[text]]
+key = "dialog.AccountLow.body"
+table = 5
+line = 174
+[[text]]
+key = "dialog.MemberAccepted.title"
+table = 5
+line = 175
+[[text]]
+key = "dialog.MemberAccepted.body"
+table = 5
+line = 176
+[[text]]
+key = "dialog.NoResult.title"
+table = 5
+line = 177
+[[text]]
+key = "dialog.NoResult.body"
+table = 5
+line = 178
+[[text]]
+key = "dialog.Accepted.title"
+table = 5
+line = 179
+[[text]]
+key = "dialog.Accepted.body"
+table = 5
+line = 180
+[[text]]
+key = "dialog.AcceptedDetails.title"
+table = 5
+line = 181
+[[text]]
+key = "dialog.AcceptedDetails.body"
+table = 5
+line = 182
+[[text]]
+key = "dialog.DisbandGuild.title"
+table = 5
+line = 183
+[[text]]
+key = "dialog.DisbandGuild.body"
+table = 5
+line = 184
+[[text]]
+key = "dialog.CouldNotRemoveMember.title"
+table = 5
+line = 187
+[[text]]
+key = "dialog.CouldNotRemoveMember.body"
+table = 5
+line = 188
+[[text]]
+key = "dialog.CouldNotRemoveLeader.title"
+table = 5
+line = 189
+[[text]]
+key = "dialog.CouldNotRemoveLeader.body"
+table = 5
+line = 190
+[[text]]
+key = "dialog.MemberRemoved.title"
+table = 5
+line = 191
+[[text]]
+key = "dialog.MemberRemoved.body"
+table = 5
+line = 192
+[[text]]
+key = "dialog.DepositMinimum.title"
+table = 5
+line = 193
+[[text]]
+key = "dialog.DepositMinimum.body"
+table = 5
+line = 194
+[[text]]
+key = "dialog.DepositNew.title"
+table = 5
+line = 195
+[[text]]
+key = "dialog.DepositNew.body"
+table = 5
+line = 196
+[[text]]
+key = "dialog.LoreItem.title"
+table = 5
+line = 197
+[[text]]
+key = "dialog.LoreItem.body"
+table = 5
+line = 198
+[[text]]
+key = "dialog.CursedItem.title"
+table = 5
+line = 199
+[[text]]
+key = "dialog.CursedItem.body"
+table = 5
+line = 200
+[[text]]
+key = "dialog.NoSubject.title"
+table = 5
+line = 205
+[[text]]
+key = "dialog.NoSubject.body"
+table = 5
+line = 206
+[[text]]
+key = "dialog.NoMessage.title"
+table = 5
+line = 207
+[[text]]
+key = "dialog.NoMessage.body"
+table = 5
+line = 208
+[[text]]
+key = "dialog.TooManyMessages.title"
+table = 5
+line = 209
+[[text]]
+key = "dialog.TooManyMessages.body"
+table = 5
+line = 210
+[[text]]
+key = "dialog.RemoveCurse.title"
+table = 5
+line = 211
+[[text]]
+key = "dialog.RemoveCurse.body"
+table = 5
+line = 212
+[[text]]
+key = "dialog.JukeboxBusy.title"
+table = 5
+line = 213
+[[text]]
+key = "dialog.JukeboxBusy.body"
+table = 5
+line = 214
+[[text]]
+key = "dialog.DeleteCharacterConfirm.title"
+table = 5
+line = 215
+[[text]]
+key = "dialog.DeleteCharacterConfirm.body"
+table = 5
+line = 216
+[[text]]
+key = "dialog.ServerFull.title"
+table = 5
+line = 217
+[[text]]
+key = "dialog.ServerFull.body"
+table = 5
+line = 218
+[[text]]
+key = "dialog.CeremonyNoticeNeed.title"
+table = 5
+line = 219
+[[text]]
+key = "dialog.CeremonyNoticeNeed.body"
+table = 5
+line = 220
+[[text]]
+key = "dialog.CeremonyNoticeUnexperienced.title"
+table = 5
+line = 221
+[[text]]
+key = "dialog.CeremonyNoticeUnexperienced.body"
+table = 5
+line = 222
+[[text]]
+key = "dialog.WeddingCeremony.title"
+table = 5
+line = 223
+[[text]]
+key = "dialog.WeddingCeremony.body"
+table = 5
+line = 224
+[[text]]
+key = "dialog.CeremonyNoticePartnerProperly.title"
+table = 5
+line = 225
+[[text]]
+key = "dialog.CeremonyNoticePartnerProperly.body"
+table = 5
+line = 226
+[[text]]
+key = "dialog.CeremonyNoticeNeeds.title"
+table = 5
+line = 227
+[[text]]
+key = "dialog.CeremonyNoticeNeeds.body"
+table = 5
+line = 228
+[[text]]
+key = "dialog.CeremonyNoticePriest.title"
+table = 5
+line = 229
+[[text]]
+key = "dialog.CeremonyNoticePriest.body"
+table = 5
+line = 230
+[[text]]
+key = "dialog.CeremonyNoticeAccept.title"
+table = 5
+line = 231
+[[text]]
+key = "dialog.CeremonyNoticeAccept.body"
+table = 5
+line = 232
+[[text]]
+key = "dialog.CeremonyNoticePerson.title"
+table = 5
+line = 233
+[[text]]
+key = "dialog.CeremonyNoticePerson.body"
+table = 5
+line = 234
+[[text]]
+key = "dialog.HelloHax0r.title"
+table = 5
+line = 235
+[[text]]
+key = "dialog.HelloHax0r.body"
+table = 5
+line = 236
+[[text]]
+key = "dialog.AlreadyMarried.title"
+table = 5
+line = 237
+[[text]]
+key = "dialog.AlreadyMarried.body"
+table = 5
+line = 238
+[[text]]
+key = "dialog.NotMarried.title"
+table = 5
+line = 239
+[[text]]
+key = "dialog.NotMarried.body"
+table = 5
+line = 240
+[[text]]
+key = "dialog.RegistrationComplete.title"
+table = 5
+line = 241
+[[text]]
+key = "dialog.RegistrationComplete.body"
+table = 5
+line = 242
+[[text]]
+key = "dialog.PartnerNotMatch.title"
+table = 5
+line = 243
+[[text]]
+key = "dialog.PartnerNotMatch.body"
+table = 5
+line = 244
+[[text]]
+key = "dialog.RegistrationBusy.title"
+table = 5
+line = 245
+[[text]]
+key = "dialog.RegistrationBusy.body"
+table = 5
+line = 246
+[[text]]
+key = "dialog.Divorce.title"
+table = 5
+line = 247
+[[text]]
+key = "dialog.Divorce.body"
+table = 5
+line = 248
+[[text]]
+key = "dialog.NoPermission.title"
+table = 5
+line = 249
+[[text]]
+key = "dialog.NoPermission.body"
+table = 5
+line = 250
+[[text]]
+key = "dialog.NothingToLearn.title"
+table = 5
+line = 251
+[[text]]
+key = "dialog.NothingToLearn.body"
+table = 5
+line = 252
+[[text]]
+key = "dialog.ForgetSkill.title"
+table = 5
+line = 253
+[[text]]
+key = "dialog.ForgetSkill.body"
+table = 5
+line = 254
+[[text]]
+key = "dialog.CouldNotRemoveSkill.title"
+table = 5
+line = 255
+[[text]]
+key = "dialog.CouldNotRemoveSkill.body"
+table = 5
+line = 256
+[[text]]
+key = "dialog.SkillRemoved.title"
+table = 5
+line = 257
+[[text]]
+key = "dialog.SkillRemoved.body"
+table = 5
+line = 258
+[[text]]
+key = "dialog.CannotLearn.title"
+table = 5
+line = 259
+[[text]]
+key = "dialog.CannotLearn.body"
+table = 5
+line = 260
+[[text]]
+key = "dialog.LearnConfirmation.title"
+table = 5
+line = 261
+[[text]]
+key = "dialog.LearnConfirmation.body"
+table = 5
+line = 262
+[[text]]
+key = "dialog.ResetCharacterStats.title"
+table = 5
+line = 263
+[[text]]
+key = "dialog.ResetCharacterStats.body"
+table = 5
+line = 264
+[[text]]
+key = "dialog.ResetCharacterRemove.title"
+table = 5
+line = 265
+[[text]]
+key = "dialog.ResetCharacterRemove.body"
+table = 5
+line = 266
+[[text]]
+key = "dialog.ResetComplete.title"
+table = 5
+line = 267
+[[text]]
+key = "dialog.ResetComplete.body"
+table = 5
+line = 268
+[[text]]
+key = "dialog.ThankYou.title"
+table = 5
+line = 269
+[[text]]
+key = "dialog.ThankYou.body"
+table = 5
+line = 270
+[[text]]
+key = "dialog.WrongClass.title"
+table = 5
+line = 271
+[[text]]
+key = "dialog.WrongClass.body"
+table = 5
+line = 272
+[[text]]
+key = "dialog.LockerUpgradeLike.title"
+table = 5
+line = 273
+[[text]]
+key = "dialog.LockerUpgradeLike.body"
+table = 5
+line = 274
+[[text]]
+key = "dialog.LockerUpgradeImpossible.title"
+table = 5
+line = 275
+[[text]]
+key = "dialog.LockerUpgradeImpossible.body"
+table = 5
+line = 276
+# ---- Song names (dat004 / table 4) ----
+# GetSongName(song_id) = line song_id, song_id 1..20 (Stringunit.cpp:105-123).
+[[text]]
+key = "song.1"
+table = 4
+line = 1
+[[text]]
+key = "song.2"
+table = 4
+line = 2
+[[text]]
+key = "song.3"
+table = 4
+line = 3
+[[text]]
+key = "song.4"
+table = 4
+line = 4
+[[text]]
+key = "song.5"
+table = 4
+line = 5
+[[text]]
+key = "song.6"
+table = 4
+line = 6
+[[text]]
+key = "song.7"
+table = 4
+line = 7
+[[text]]
+key = "song.8"
+table = 4
+line = 8
+[[text]]
+key = "song.9"
+table = 4
+line = 9
+[[text]]
+key = "song.10"
+table = 4
+line = 10
+[[text]]
+key = "song.11"
+table = 4
+line = 11
+[[text]]
+key = "song.12"
+table = 4
+line = 12
+[[text]]
+key = "song.13"
+table = 4
+line = 13
+[[text]]
+key = "song.14"
+table = 4
+line = 14
+[[text]]
+key = "song.15"
+table = 4
+line = 15
+[[text]]
+key = "song.16"
+table = 4
+line = 16
+[[text]]
+key = "song.17"
+table = 4
+line = 17
+[[text]]
+key = "song.18"
+table = 4
+line = 18
+[[text]]
+key = "song.19"
+table = 4
+line = 19
+[[text]]
+key = "song.20"
+table = 4
+line = 20

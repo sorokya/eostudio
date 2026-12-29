@@ -1,0 +1,78 @@
+key = "weakness-popup"
+name = "Weakness Popup"
+kind = "popup"
+rect = [230, 244, 184, 38]
+layer = 50
+when = [{ value = "popup.visible", is = true }]
+
+# Ctrl_popupelement.cpp:1-130. Show(x, y, weakness, text) places the popup at
+# any position; VerityShowWeaknessPopup (adapt/Fixes03.cpp:14-20) uses 230,244
+# and main-screen-weakness-popup records Show(260, 130). Hidden 1500 ms after
+# rendering. The surface is copied once from element_icons graphic 170 rect
+# [0,0,184,38]; title and name are centered at local x 100 (screen x + 100),
+# 8 pixels right of the true center, and the icon at +16, +12 overlaps the
+# name; all are blitted with black color key.
+
+[[element]]
+id = "frame"
+name = "Popup Frame"
+kind = "image"
+rect = [0, 0, 184, 38]
+sprite = "panels.popup-frame"
+shift = [
+  { value = "popup.x", from = 230, x = 1, y = 0 },
+  { value = "popup.y", from = 244, x = 0, y = 1 },
+]
+
+[[element]]
+id = "title-discovered"
+name = "Weakness Discovered Title"
+kind = "label"
+rect = [100, 6, 1, 12]
+align = "center"
+text = "weakness discovered !"
+style = "panels-popup-title"
+when = [{ value = "popup.weakness", more_than = 0 }]
+shift = [
+  { value = "popup.x", from = 230, x = 1, y = 0 },
+  { value = "popup.y", from = 244, x = 0, y = 1 },
+]
+
+[[element]]
+id = "title-none"
+name = "No Weakness Found Title"
+kind = "label"
+rect = [100, 6, 1, 12]
+align = "center"
+text = "no weakness found"
+style = "panels-popup-title"
+when = [{ value = "popup.weakness", less_than = 1 }]
+shift = [
+  { value = "popup.x", from = 230, x = 1, y = 0 },
+  { value = "popup.y", from = 244, x = 0, y = 1 },
+]
+
+[[element]]
+id = "wording"
+name = "Npc Name"
+kind = "label"
+rect = [100, 17, 1, 12]
+align = "center"
+text = "{popup.text}"
+style = "panels-popup-text"
+shift = [
+  { value = "popup.x", from = 230, x = 1, y = 0 },
+  { value = "popup.y", from = 244, x = 0, y = 1 },
+]
+
+[[element]]
+id = "weakness-icon"
+name = "Weakness Element Icon"
+kind = "image"
+rect = [16, 12, 14, 17]
+sprite = "panels.weakness-icon"
+frame = { value = "popup.weakness" }
+shift = [
+  { value = "popup.x", from = 230, x = 1, y = 0 },
+  { value = "popup.y", from = 244, x = 0, y = 1 },
+]

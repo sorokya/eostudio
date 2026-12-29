@@ -1,0 +1,133 @@
+key = "inventory-tooltip"
+name = "Item Tooltip"
+kind = "popup"
+rect = [145, 342, 443, 100]
+layer = 205
+when = [
+  { value = "main.page", is = "play" },
+  { value = "inventory.tooltip_visible", is = true },
+]
+
+# Ctrl_tooltip.cpp:1-847 (item side 87-436, 572-847), Ctrl_inventory.cpp:37-39.
+# Tooltip(145, 342, 2); SetFlipEdge(549, 36); SetBottomLimit(446, 10).
+# The frame is the dark chat_panel_surface cleared to #0c0c0c at alpha 175
+# (69%); the tooltip_background graphic 126 is only the status-line strip.
+# main-screen/panel-inventory-hover records the default item at 145,342,
+# 104x68, with line text at 155,346 and 15 px steps. Frame position, growth and
+# line scrolling rules are declared in the item_tooltip values.
+
+[[element]]
+id = "frame"
+name = "Item Tooltip Frame"
+kind = "fill"
+rect = [0, 0, 104, 68]
+color = "#0c0c0c"
+alpha = 175
+grow = true
+shift = [
+  { value = "item_tooltip.left", from = 145, x = 1, y = 0 },
+  { value = "item_tooltip.top", from = 342, x = 0, y = 1 },
+]
+
+[[element]]
+id = "lines"
+name = "Item Tooltip Lines"
+kind = "list"
+rect = [10, 4, 423, 90]
+source = "item_tooltip.lines"
+rows = 6
+columns = 1
+cell = [423, 15]
+flow = "down"
+shift = [
+  { value = "item_tooltip.left", from = 145, x = 1, y = 0 },
+  { value = "item_tooltip.top", from = 342, x = 0, y = 1 },
+]
+
+[[element]]
+id = "line-text"
+name = "Item Tooltip Line"
+kind = "label"
+parent = "lines"
+rect = [0, 0, 423, 12]
+text = "{item.text}"
+style = "panel"
+color = { value = "item.color" }
+
+[[element]]
+id = "transform-current-head"
+name = "Transformation Current Head"
+kind = "picture"
+rect = [14, 42, 33, 40]
+value = "item_tooltip.current_head"
+when = [{ value = "item_tooltip.transform_visible", is = true }]
+shift = [
+  { value = "item_tooltip.left", from = 145, x = 1, y = 0 },
+  { value = "item_tooltip.top", from = 342, x = 0, y = 1 },
+]
+
+[[element]]
+id = "transform-arrow"
+name = "Transformation Arrow"
+kind = "image"
+rect = [35, 45, 8, 9]
+sprite = "panels.transform-arrow"
+when = [{ value = "item_tooltip.transform_visible", is = true }]
+shift = [
+  { value = "item_tooltip.left", from = 145, x = 1, y = 0 },
+  { value = "item_tooltip.top", from = 342, x = 0, y = 1 },
+]
+
+[[element]]
+id = "transform-new-head"
+name = "Transformation New Head"
+kind = "picture"
+rect = [46, 42, 33, 40]
+value = "item_tooltip.transformed_head"
+when = [{ value = "item_tooltip.transform_visible", is = true }]
+shift = [
+  { value = "item_tooltip.left", from = 145, x = 1, y = 0 },
+  { value = "item_tooltip.top", from = 342, x = 0, y = 1 },
+]
+
+[[element]]
+id = "scroll-up"
+name = "Item Tooltip Scroll Up Arrow"
+kind = "image"
+rect = [0, 0, 6, 4]
+sprite = "panels.tooltip-scroll-up"
+when = [
+  { value = "item_tooltip.line_count", more_than = 6 },
+  { value = "inventory-tooltip.scroll", more_than = 0 },
+]
+shift = [
+  { value = "item_tooltip.scroll_x", from = 145, x = 1, y = 0 },
+  { value = "item_tooltip.scroll_up_y", from = 342, x = 0, y = 1 },
+]
+
+[[element]]
+id = "scroll-down"
+name = "Item Tooltip Scroll Down Arrow"
+kind = "image"
+rect = [0, 0, 6, 4]
+sprite = "panels.tooltip-scroll-down"
+when = [
+  { value = "item_tooltip.line_count", more_than = 6 },
+  { value = "item_tooltip.scroll_down_visible", is = true },
+]
+shift = [
+  { value = "item_tooltip.scroll_x", from = 145, x = 1, y = 0 },
+  { value = "item_tooltip.scroll_down_y", from = 342, x = 0, y = 1 },
+]
+
+[[preview]]
+name = "hover"
+hover = "grid#0"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps", "panel-inventory", "inventory-tooltip"]
+[preview.values]
+"inventory.highlights" = [{ "item.column" = 0, "item.row" = 0, "item.blocked" = false }, { "item.column" = 0, "item.row" = 1, "item.blocked" = false }, { "item.column" = 0, "item.row" = 2, "item.blocked" = false }]
+"inventory.tooltip_visible" = true
+"inventory.hover_status" = "Broadsword x5"
+"inventory.items" = [{ "item.name" = "Gold", "item.icon" = 35, "item.amount" = 1234, "item.size" = 2, "item.column" = 0, "item.row" = 0, "item.columns" = 1, "item.rows" = 3, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 2", "item.icon" = 37, "item.amount" = 1, "item.size" = 1, "item.column" = 1, "item.row" = 0, "item.columns" = 1, "item.rows" = 2, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 3", "item.icon" = 39, "item.amount" = 1, "item.size" = 2, "item.column" = 2, "item.row" = 0, "item.columns" = 1, "item.rows" = 3, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 4", "item.icon" = 40, "item.amount" = 1, "item.size" = 2, "item.column" = 3, "item.row" = 0, "item.columns" = 1, "item.rows" = 3, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 5", "item.icon" = 41, "item.amount" = 1, "item.size" = 1, "item.column" = 4, "item.row" = 0, "item.columns" = 1, "item.rows" = 2, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 6", "item.icon" = 42, "item.amount" = 1, "item.size" = 1, "item.column" = 5, "item.row" = 0, "item.columns" = 1, "item.rows" = 2, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 7", "item.icon" = 43, "item.amount" = 1, "item.size" = 1, "item.column" = 6, "item.row" = 0, "item.columns" = 1, "item.rows" = 2, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 8", "item.icon" = 44, "item.amount" = 1, "item.size" = 2, "item.column" = 7, "item.row" = 0, "item.columns" = 1, "item.rows" = 3, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 9", "item.icon" = 45, "item.amount" = 1, "item.size" = 2, "item.column" = 8, "item.row" = 0, "item.columns" = 1, "item.rows" = 3, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 10", "item.icon" = 47, "item.amount" = 1, "item.size" = 1, "item.column" = 9, "item.row" = 0, "item.columns" = 1, "item.rows" = 2, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 11", "item.icon" = 49, "item.amount" = 1, "item.size" = 1, "item.column" = 10, "item.row" = 0, "item.columns" = 1, "item.rows" = 2, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 12", "item.icon" = 50, "item.amount" = 1, "item.size" = 2, "item.column" = 11, "item.row" = 0, "item.columns" = 1, "item.rows" = 3, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 13", "item.icon" = 212, "item.amount" = 1, "item.size" = 2, "item.column" = 12, "item.row" = 0, "item.columns" = 1, "item.rows" = 3, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 14", "item.icon" = 213, "item.amount" = 1, "item.size" = 2, "item.column" = 13, "item.row" = 0, "item.columns" = 1, "item.rows" = 3, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 15", "item.icon" = 214, "item.amount" = 1, "item.size" = 2, "item.column" = 14, "item.row" = 0, "item.columns" = 1, "item.rows" = 3, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 16", "item.icon" = 219, "item.amount" = 1, "item.size" = 2, "item.column" = 15, "item.row" = 0, "item.columns" = 1, "item.rows" = 3, "item.weight" = 1, "item.visible" = true }]
+"chat.input" = "Greetings from the GUI reference!"
+"chat.mode" = 1

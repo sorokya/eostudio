@@ -1,0 +1,78 @@
+# Text styles used only by the panels survey. Theme-derived styles (panel,
+# panel-list, top-bar, bottom-bar, chat-edit, ...) are the shared styles from
+# theme.toml; the styles below use a client face/size or a fixed color.
+
+[styles.panels-timed-text]
+face = "Arial"
+size = 10
+color = "#ffffff"
+
+[styles.panels-loading-text]
+face = "Arial"
+size = 7
+color = "#ffffff"
+
+[styles.panels-fps]
+face = "Arial"
+size = 7
+color = "#ffffff"
+
+[styles.panels-minimap-coords]
+face = "Arial"
+size = 6
+color = "#c8c8c8"
+
+[styles.panels-popup-title]
+face = "Arial"
+size = 8
+color = "#ffffff"
+
+[styles.panels-popup-text]
+face = "Arial"
+size = 8
+color = "#c4c4bb"
+
+[styles.panels-notification-amount]
+face = "MS Sans Serif"
+size = 8
+color = "#dcdcdc"
+
+[styles.panels-notification-recover]
+face = "MS Sans Serif"
+size = 8
+color = "#d2e0d4"
+
+[styles.panels-notification-status]
+face = "MS Sans Serif"
+size = 8
+color = "#bec8e0"
+
+[styles.panels-status-line]
+face = "Arial"
+size = 7
+color = "bottom-bar"
+
+[styles.panels-clock]
+face = "Arial"
+size = 7
+color = "bottom-bar"
+
+[styles.panels-boss-name]
+face = "MS Sans Serif"
+size = 8
+color = "#ffffff"
+
+[styles.panels-balloon-name]
+face = "MS Sans Serif"
+size = 8
+color = "#101010"
+
+[styles.panels-balloon-text]
+face = "MS Sans Serif"
+size = 8
+color = "#101010"
+
+[styles.panels-actor-name]
+face = "MS Sans Serif"
+size = 8
+color = "#ffffff"

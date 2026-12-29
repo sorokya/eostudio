@@ -1,0 +1,18 @@
+key = "fps"
+name = "Frame Rate Overlay"
+kind = "overlay"
+rect = [2, 2, 60, 12]
+layer = 235
+
+# TMainForm::RenderFpsOverlay (TMainForm.cpp:3822-3843): frame rate in Arial 7
+# white at the top-left, drawn after RenderMainLoop_Game and before RenderDrag.
+# show_frame_rate is set false in the constructor and never turned on in 0.3.29K.
+
+[[element]]
+id = "frame-rate"
+name = "Frame Rate Number"
+kind = "label"
+rect = [0, 0, 60, 12]
+text = "{main.frame_rate}"
+style = "panels-fps"
+when = [{ value = "main.show_frame_rate", is = true }]
