@@ -117,6 +117,7 @@ style = "popup-edits"
 value = "game.amount_text"
 max_length = 8
 filter = "amount"
+look = "plain"
 spaces = "none"
 min = 1
 max = { value = "game.amount_max" }

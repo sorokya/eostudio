@@ -70,13 +70,12 @@ sprite = "menu.main-menu-button-3"
 id = "account-name"
 name = "Account Name"
 kind = "edit"
+look = "rounded"
 rect = [402, 353, 161, 20]
 style = "edits"
 value = "menu.grid_account.account_name"
 max_length = 16
 filter = "letters-digits"
-border = true
-background = true
 spaces = "any"
 
 [[element]]

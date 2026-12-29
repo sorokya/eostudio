@@ -70,27 +70,25 @@ sprite = "menu.main-menu-button-3"
 id = "account-name"
 name = "Account Name"
 kind = "edit"
+look = "rounded"
 rect = [402, 315, 141, 20]
 style = "edits"
 value = "menu.login.account_name"
 max_length = 16
 filter = "letters-digits"
-border = true
-background = true
 spaces = "any"
 
 [[element]]
 id = "password"
 name = "Password"
 kind = "edit"
+look = "rounded"
 rect = [402, 351, 141, 20]
 style = "edits"
 value = "menu.login.password"
 max_length = 12
 filter = "password"
 password = true
-border = true
-background = true
 spaces = "any"
 
 [[element]]

@@ -115,6 +115,7 @@ when = [{ value = "message-board.page", is = "list" }]
 id = "subject-edit"
 name = "Post subject"
 kind = "edit"
+look = "plain"
 rect = [144, 43, 302, 20]
 value = "message-board.subject"
 style = "dialog-edit"
@@ -132,6 +133,7 @@ editable = false
 id = "body-edit"
 name = "Post message"
 kind = "edit"
+look = "plain"
 rect = [14, 74, 431, 170]
 value = "message-board.body"
 style = "dialog-edit-small"

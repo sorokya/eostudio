@@ -113,6 +113,7 @@ text = "{text:game.177}"
 id = "amount-edit"
 name = "Amount to use"
 kind = "edit"
+look = "plain"
 rect = [158, 94, 72, 20]
 accept = ["overlapping-click-areas"]
 when = [{ value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }, { value = "game.social_is_open", is = false }]

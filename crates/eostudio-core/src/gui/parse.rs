@@ -259,7 +259,7 @@ pub fn parse_theme(file: &str, text: &str) -> Result<GuiTheme, GuiError> {
         file,
         context: "theme",
     };
-    check_keys(&p, &document, &["colors", "styles"])?;
+    check_keys(&p, &document, &["colors", "styles", "edit_look"])?;
     let mut theme = GuiTheme::default();
     if let Some(value) = document.get("colors") {
         let colors = table(&p, value, "colors")?;
@@ -304,12 +304,174 @@ pub fn parse_theme(file: &str, text: &str) -> Result<GuiTheme, GuiError> {
             );
         }
     }
+    if let Some(value) = document.get("edit_look") {
+        let looks = table(&p, value, "edit_look")?;
+        for (name, value) in looks {
+            let lp = P {
+                file,
+                context: &format!("edit look `{name}`"),
+            };
+            let look_table = table(&lp, value, name)?;
+            check_keys(
+                &lp,
+                look_table,
+                &["body", "end", "text_offset", "rounded", "strength"],
+            )?;
+            let body = opt_str(&lp, look_table, "body")?;
+            let end = opt_str(&lp, look_table, "end")?;
+            let text_offset = opt_rect_table(&lp, look_table, "text_offset")?;
+            let text_offset = text_offset.unwrap_or([5, 3]);
+            let rounded = match look_table.get("rounded") {
+                None => None,
+                Some(value) => Some(parse_edit_rounded(&lp, value)?),
+            };
+            let strength = match look_table.get("strength") {
+                None => None,
+                Some(value) => Some(parse_edit_strength(&lp, value)?),
+            };
+            theme.edit_looks.insert(
+                name.clone(),
+                EditLook {
+                    body,
+                    end,
+                    text_offset,
+                    rounded,
+                    strength,
+                },
+            );
+        }
+    }
     Ok(theme)
+}
+
+fn parse_edit_rounded(p: &P<'_>, value: &Value) -> Result<EditRounded, GuiError> {
+    let raw = table(p, value, "rounded")?;
+    check_keys(p, raw, &["radius", "fill", "line", "inner_line"])?;
+    let radius = opt_rect_table(p, raw, "radius")?.unwrap_or([4, 4]);
+    let fill = req_str(p, raw, "fill")?.to_owned();
+    if fill.starts_with('#') {
+        check_color(p, &fill, "fill")?;
+    }
+    let line = req_str(p, raw, "line")?.to_owned();
+    if line.starts_with('#') {
+        check_color(p, &line, "line")?;
+    }
+    let inner_line = opt_str(p, raw, "inner_line")?;
+    if let Some(inner) = &inner_line
+        && inner.starts_with('#')
+    {
+        check_color(p, inner, "inner_line")?;
+    }
+    Ok(EditRounded {
+        radius,
+        fill,
+        line,
+        inner_line,
+    })
+}
+
+fn parse_pair(p: &P<'_>, value: &Value, what: &str) -> Result<[i32; 2], GuiError> {
+    let array = value
+        .as_array()
+        .ok_or_else(|| p.err(format!("`{what}` must be a pair of numbers")))?;
+    if array.len() != 2 {
+        return Err(p.err(format!("`{what}` must have two numbers")));
+    }
+    Ok([
+        i64_value(p, &array[0], what)? as i32,
+        i64_value(p, &array[1], what)? as i32,
+    ])
+}
+
+fn parse_edit_strength(p: &P<'_>, value: &Value) -> Result<EditStrength, GuiError> {
+    let raw = table(p, value, "strength")?;
+    check_keys(
+        p,
+        raw,
+        &[
+            "sprite",
+            "back",
+            "fill",
+            "place",
+            "back_place",
+            "fill_place",
+            "alpha",
+            "fill_step",
+            "words_place",
+            "words",
+            "colors",
+        ],
+    )?;
+    let sprite = req_str(p, raw, "sprite")?.to_owned();
+    let back = req_str(p, raw, "back")?.to_owned();
+    let fill = req_str(p, raw, "fill")?.to_owned();
+    let place = match raw.get("place") {
+        None => [-51, 1],
+        Some(value) => parse_pair(p, value, "place")?,
+    };
+    let back_place = match raw.get("back_place") {
+        None => [-46, -3],
+        Some(value) => parse_pair(p, value, "back_place")?,
+    };
+    let fill_place = match raw.get("fill_place") {
+        None => [-46, -3],
+        Some(value) => parse_pair(p, value, "fill_place")?,
+    };
+    let alpha = match raw.get("alpha") {
+        None => 25,
+        Some(value) => {
+            let alpha = i64_value(p, value, "alpha")?;
+            if !(0..=255).contains(&alpha) {
+                return Err(p.err("`alpha` must be between 0 and 255"));
+            }
+            alpha as u8
+        }
+    };
+    let fill_step = match raw.get("fill_step") {
+        None => 4,
+        Some(value) => i64_value(p, value, "fill_step")? as i32,
+    };
+    let words_place = match raw.get("words_place") {
+        None => [-27, 2],
+        Some(value) => parse_pair(p, value, "words_place")?,
+    };
+    let words = match raw.get("words") {
+        None => vec![
+            "weak".to_owned(),
+            "okay".to_owned(),
+            "good".to_owned(),
+            "strong".to_owned(),
+        ],
+        Some(value) => string_list(p, value, "words")?,
+    };
+    let colors = match raw.get("colors") {
+        None => vec!["#000000".to_owned(); words.len()],
+        Some(value) => string_list(p, value, "colors")?,
+    };
+    for color in &colors {
+        if color.starts_with('#') {
+            check_color(p, color, "colors")?;
+        }
+    }
+    Ok(EditStrength {
+        sprite,
+        back,
+        fill,
+        place,
+        back_place,
+        fill_place,
+        alpha,
+        fill_step,
+        words_place,
+        words,
+        colors,
+    })
 }
 
 pub fn merge_theme(into: &mut GuiTheme, other: GuiTheme) {
     into.colors.extend(other.colors);
     into.styles.extend(other.styles);
+    into.edit_looks.extend(other.edit_looks);
 }
 
 // ----- Sprites -----
@@ -982,6 +1144,7 @@ fn allowed_fields(kind: ElementKind) -> &'static [&'static str] {
             "multiline",
             "editable",
             "lines",
+            "look",
             "border",
             "background",
             "strength",
@@ -1261,6 +1424,9 @@ fn parse_case_fields(p: &P<'_>, raw: &Table, kind: ElementKind) -> Result<CaseFi
     }
     if let Some(value) = raw.get("lines") {
         fields.lines = Some(i64_value(p, value, "lines")? as i32);
+    }
+    if let Some(value) = raw.get("look") {
+        fields.look = Some(str_value(p, value, "look")?.to_owned());
     }
     if let Some(value) = raw.get("border") {
         fields.border = Some(bool_value(p, value, "border")?);
@@ -1565,6 +1731,7 @@ fn parse_element(p: &P<'_>, value: &Value) -> Result<Element, GuiError> {
         multiline: opt_bool(&ep, raw, "multiline")?.unwrap_or(false),
         editable: opt_bool(&ep, raw, "editable")?,
         lines: opt_i64(&ep, raw, "lines")?.map(|value| value as i32),
+        look: opt_str(&ep, raw, "look")?,
         border: opt_bool(&ep, raw, "border")?.unwrap_or(false),
         background: if kind == ElementKind::Bar {
             false

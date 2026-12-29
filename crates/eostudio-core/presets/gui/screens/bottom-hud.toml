@@ -226,6 +226,7 @@ style = "chat-edit"
 value = "chat.input"
 max_length = 128
 lines = 1
+look = "plain"
 
 [[preview]]
 name = "default"

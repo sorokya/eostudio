@@ -75,8 +75,6 @@ style = "edits"
 value = "menu.grid_account.account_name"
 max_length = 16
 filter = "letters"
-border = true
-background = true
 spaces = "any"
 
 [[element]]

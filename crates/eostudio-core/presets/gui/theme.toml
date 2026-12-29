@@ -161,3 +161,13 @@ color = "popup-edits"
 face = "MS Sans Serif"
 size = 8
 color = "top-bar"
+
+[edit_look.plain]
+text_offset = [5, 3]
+strength = { alpha = 25, back = "edit.meter-back", back_place = [-46, -3], colors = ["popup-edits", "popup-edits", "popup-edits", "popup-edits"], fill = "edit.meter-fill", fill_place = [-46, -3], fill_step = 4, place = [-51, 1], sprite = "edit.meter", words = ["weak", "okay", "good", "strong"], words_place = [-27, 2] }
+
+[edit_look.standard]
+body = "edit.box"
+end = "edit.end"
+text_offset = [5, 3]
+strength = { alpha = 25, back = "edit.meter-back", back_place = [-46, -3], colors = ["edits", "edits", "edits", "edits"], fill = "edit.meter-fill", fill_place = [-46, -3], fill_step = 4, place = [-51, 1], sprite = "edit.meter", words = ["weak", "okay", "good", "strong"], words_place = [-27, 2] }

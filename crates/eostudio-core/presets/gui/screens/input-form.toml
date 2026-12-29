@@ -147,6 +147,7 @@ when = [{ any = [{ all = [{ value = "game.form_kind", is = 1 }, { value = "game.
 accept = ["overlapping-click-areas"]
 style = "popup-edits"
 value = "game.form_row_text1"
+look = "plain"
 
 [[element.case]]
 when = [{ value = "game.form_kind", is = 1 }, { value = "game.message_visible", is = false }]
@@ -203,6 +204,7 @@ accept = ["overlapping-click-areas"]
 style = "popup-edits"
 value = "game.form_row_text2"
 letter_case = "as-typed"
+look = "plain"
 
 [[element.case]]
 when = [{ value = "game.form_kind", is = 1 }, { value = "game.message_visible", is = false }]
@@ -257,6 +259,7 @@ style = "popup-edits"
 value = "game.form_row_text3"
 filter = "password"
 letter_case = "as-typed"
+look = "plain"
 spaces = "any"
 
 [[element.case]]
@@ -282,6 +285,7 @@ value = "game.form_row_text4"
 max_length = 16
 filter = "password"
 letter_case = "as-typed"
+look = "plain"
 spaces = "any"
 
 [[element.case]]
@@ -298,6 +302,7 @@ value = "game.form_row_text5"
 max_length = 16
 filter = "password"
 letter_case = "as-typed"
+look = "plain"
 spaces = "any"
 
 [[element.case]]

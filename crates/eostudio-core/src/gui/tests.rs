@@ -506,6 +506,107 @@ fn preview_state_sets_hover_and_open_screens() {
 }
 
 #[test]
+fn edit_looks_round_trip_and_select_their_frame_and_meter() {
+    let source = r##"
+[colors]
+edits = "#000000"
+
+[edit_look.demo]
+body = "edit.box"
+end = "edit.end"
+text_offset = [5, 3]
+rounded = { fill = "#a58269", line = "#000000", radius = [4, 4], inner_line = "#7d5521" }
+strength = { sprite = "edit.meter", back = "edit.meter-back", fill = "edit.meter-fill", place = [-51, 1], back_place = [-46, -3], fill_place = [-46, -3], alpha = 25, fill_step = 4, words_place = [-27, 2], words = ["weak", "okay", "good", "strong"], colors = ["edits", "edits", "edits", "edits"] }
+"##;
+    let theme = parse_theme("gui/theme.toml", source).expect("theme parses");
+    let look = theme.edit_looks.get("demo").expect("edit look");
+    assert_eq!(look.body.as_deref(), Some("edit.box"));
+    assert_eq!(look.text_offset, [5, 3]);
+    assert_eq!(
+        look.rounded.as_ref().map(|rounded| rounded.radius),
+        Some([4, 4])
+    );
+    assert_eq!(
+        look.strength.as_ref().map(|strength| strength.words.len()),
+        Some(4)
+    );
+    let text = write_theme(&theme);
+    assert_eq!(parse_theme("gui/theme.toml", &text).unwrap(), theme);
+    assert_eq!(
+        write_theme(&parse_theme("gui/theme.toml", &text).unwrap()),
+        text
+    );
+
+    let data = builtin();
+    let screen = data.screens.get("create-account").expect("create-account");
+    let preview = screen
+        .previews
+        .iter()
+        .find(|preview| preview.name == "filled")
+        .expect("filled preview");
+    let state = GuiState::for_preview(data, "create-account", preview);
+    let items = evaluate(data, &state);
+    let body = items
+        .iter()
+        .find(|item| item.element == "account-name" && matches!(&item.kind, DrawKind::Sprite(_)))
+        .expect("standard framed edit body");
+    assert!(matches!(&body.kind, DrawKind::Sprite(sprite) if sprite.sprite_key == "edit.box"));
+    let word = items
+        .iter()
+        .find(|item| {
+            item.element == "password"
+                && matches!(&item.kind, DrawKind::Text(text) if text.text == "good")
+        })
+        .expect("password strength word");
+    if let DrawKind::Text(text) = &word.kind {
+        assert_eq!(text.color, [0, 0, 0]);
+    }
+
+    let data_028 = builtin_for_preset("0.0.28");
+    let screen = data_028
+        .screens
+        .get("create-account")
+        .expect("0.0.28 create-account");
+    let preview = screen
+        .previews
+        .iter()
+        .find(|preview| preview.name == "empty")
+        .expect("empty preview");
+    let state = GuiState::for_preview(data_028, "create-account", preview);
+    let items = evaluate(data_028, &state);
+    assert!(items.iter().any(|item| {
+        item.element == "account-name"
+            && matches!(&item.kind, DrawKind::Fill(fill) if fill.color == [0xa5, 0x82, 0x69] || fill.color == [0x7d, 0x55, 0x21] || fill.color == [0, 0, 0])
+    }));
+    assert!(items.iter().all(|item| {
+        item.element != "account-name" || !matches!(&item.kind, DrawKind::Sprite(_))
+    }));
+    assert!(data_028.theme.edit_looks.contains_key("plain"));
+    assert!(data_028.theme.edit_looks.contains_key("rounded"));
+    assert_eq!(data_028.theme.edit_looks.len(), 3);
+    let _ = data.theme.edit_looks.get("plain").expect("plain look");
+}
+
+#[test]
+fn checks_report_missing_edit_looks() {
+    let mut data = builtin().clone();
+    let screen = data.screens.get_mut("input-box").expect("input-box");
+    let edit = screen
+        .elements
+        .iter_mut()
+        .find(|element| element.kind == ElementKind::Edit)
+        .expect("edit");
+    edit.look = Some("missing".to_owned());
+    let findings = check(&data, None);
+    assert!(
+        findings
+            .iter()
+            .any(|finding| finding.kind == "missing-edit-look")
+    );
+    assert_eq!(data.theme.edit_looks.len(), 2);
+}
+
+#[test]
 fn label_bold_round_trips() {
     let source = r##"
 key = "demo"

@@ -803,49 +803,74 @@ fn draw_edit(
 ) {
     let width = resolved.rect[2];
     let height = resolved.rect[3];
-    let border = resolved.border;
-    if border {
-        let box_width = width.min(298) - 3;
-        if box_width > 0 {
-            output.push(DrawItem {
-                element: element.id.clone(),
+    let look_name = resolved.look.as_deref().unwrap_or("standard");
+    let look = ctx
+        .data
+        .theme
+        .edit_looks
+        .get(look_name)
+        .or_else(|| ctx.data.theme.edit_looks.get("standard"));
+    const DEFAULT_TEXT_OFFSET: [i32; 2] = [5, 3];
+    let text_offset = look.map_or(DEFAULT_TEXT_OFFSET, |look| look.text_offset);
+    if let Some(look) = look {
+        if let Some(rounded) = &look.rounded {
+            let fill = resolve_color(ctx.data, &rounded.fill);
+            let line = resolve_color(ctx.data, &rounded.line);
+            draw_rounded_frame(
+                element, resolved, ctx, output, x, y, width, height, rounded, fill, line,
                 list_entry,
-                clip: None,
-                kind: DrawKind::Sprite(DrawSprite {
-                    file: 2,
-                    graphic: 173,
-                    src: [0, 0, box_width, 20],
-                    x,
-                    y,
-                    width: box_width,
-                    height: 20,
-                    transparent: Transparent::Black,
-                    alpha: resolved.alpha.unwrap_or(255),
-                    sprite_key: "edit.box".to_owned(),
-                    state: None,
-                    frame: 0,
-                }),
-            });
+            );
+        } else {
+            if let Some(body_key) = &look.body
+                && let Some(sprite) = ctx.data.sprites.get(body_key)
+            {
+                let box_width = width.min(sprite.rect[2] + 3) - 3;
+                if box_width > 0 {
+                    output.push(DrawItem {
+                        element: element.id.clone(),
+                        list_entry,
+                        clip: None,
+                        kind: DrawKind::Sprite(DrawSprite {
+                            file: sprite.file,
+                            graphic: sprite.graphic,
+                            src: [sprite.rect[0], sprite.rect[1], box_width, sprite.rect[3]],
+                            x,
+                            y,
+                            width: box_width,
+                            height: sprite.rect[3],
+                            transparent: sprite.transparent,
+                            alpha: resolved.alpha.unwrap_or(255),
+                            sprite_key: body_key.clone(),
+                            state: None,
+                            frame: 0,
+                        }),
+                    });
+                }
+            }
+            if let Some(end_key) = &look.end
+                && let Some(sprite) = ctx.data.sprites.get(end_key)
+            {
+                output.push(DrawItem {
+                    element: element.id.clone(),
+                    list_entry,
+                    clip: None,
+                    kind: DrawKind::Sprite(DrawSprite {
+                        file: sprite.file,
+                        graphic: sprite.graphic,
+                        src: sprite.rect,
+                        x: x + width - 3,
+                        y,
+                        width: sprite.rect[2],
+                        height: sprite.rect[3],
+                        transparent: sprite.transparent,
+                        alpha: resolved.alpha.unwrap_or(255),
+                        sprite_key: end_key.clone(),
+                        state: None,
+                        frame: 0,
+                    }),
+                });
+            }
         }
-        output.push(DrawItem {
-            element: element.id.clone(),
-            list_entry,
-            clip: None,
-            kind: DrawKind::Sprite(DrawSprite {
-                file: 2,
-                graphic: 173,
-                src: [297, 0, 3, 20],
-                x: x + width - 3,
-                y,
-                width: 3,
-                height: 20,
-                transparent: Transparent::Black,
-                alpha: resolved.alpha.unwrap_or(255),
-                sprite_key: "edit.end".to_owned(),
-                state: None,
-                frame: 0,
-            }),
-        });
     }
     let text_value = resolved
         .value
@@ -857,68 +882,14 @@ fn draw_edit(
     } else {
         text_value.clone()
     };
-    if resolved.strength {
-        output.push(DrawItem {
-            element: element.id.clone(),
-            list_entry,
-            clip: None,
-            kind: DrawKind::Sprite(DrawSprite {
-                file: 2,
-                graphic: 173,
-                src: [313, 0, 49, 19],
-                x: x + width - 51,
-                y: y + 1,
-                width: 49,
-                height: 19,
-                transparent: Transparent::Black,
-                alpha: 25,
-                sprite_key: "edit.meter".to_owned(),
-                state: None,
-                frame: 0,
-            }),
-        });
-        output.push(DrawItem {
-            element: element.id.clone(),
-            list_entry,
-            clip: None,
-            kind: DrawKind::Sprite(DrawSprite {
-                file: 2,
-                graphic: 173,
-                src: [321, 1, 40, 1],
-                x: x + width - 46,
-                y: y + height - 3,
-                width: 40,
-                height: 1,
-                transparent: Transparent::Black,
-                alpha: resolved.alpha.unwrap_or(255),
-                sprite_key: "edit.meter-back".to_owned(),
-                state: None,
-                frame: 0,
-            }),
-        });
-        let level = password_strength(&text_value);
-        let row = (level / 2).min(5);
-        output.push(DrawItem {
-            element: element.id.clone(),
-            list_entry,
-            clip: None,
-            kind: DrawKind::Sprite(DrawSprite {
-                file: 2,
-                graphic: 173,
-                src: [370, 2 * row, 4 * level, 1],
-                x: x + width - 46,
-                y: y + height - 3,
-                width: 4 * level,
-                height: 1,
-                transparent: Transparent::Black,
-                alpha: resolved.alpha.unwrap_or(255),
-                sprite_key: "edit.meter-fill".to_owned(),
-                state: None,
-                frame: 0,
-            }),
-        });
-    }
     let (face, size, color, underline, bold) = style_for_label(ctx.data, resolved);
+    if resolved.strength
+        && let Some(strength) = look.and_then(|look| look.strength.as_ref())
+    {
+        draw_edit_strength(
+            element, resolved, ctx, output, x, y, width, height, strength, list_entry,
+        );
+    }
     output.push(DrawItem {
         element: element.id.clone(),
         list_entry,
@@ -932,40 +903,250 @@ fn draw_edit(
             underline,
             bold,
             content: true,
-            x: x + 5,
-            y: y + 3,
+            x: x + text_offset[0],
+            y: y + text_offset[1],
             width: width - 8,
             height,
             align: Align::Left,
         }),
     });
-    if resolved.strength {
-        let strength_text = match password_strength(&text_value) {
-            0..=4 => "weak",
-            5..=6 => "okay",
-            7..=9 => "good",
-            _ => "strong",
-        };
+    if resolved.strength
+        && let Some(strength) = look.and_then(|look| look.strength.as_ref())
+    {
+        let level = password_strength(&text_value);
+        let index = match level {
+            0..=4 => 0,
+            5..=6 => 1,
+            7..=9 => 2,
+            _ => 3,
+        }
+        .min(strength.words.len().saturating_sub(1));
+        let word = strength
+            .words
+            .get(index)
+            .cloned()
+            .unwrap_or_else(|| "weak".to_owned());
+        let word_color = strength
+            .colors
+            .get(index)
+            .map(|color| resolve_color(ctx.data, color))
+            .unwrap_or(color);
         output.push(DrawItem {
             element: element.id.clone(),
             list_entry,
             clip: None,
             kind: DrawKind::Text(DrawText {
-                text: strength_text.to_owned(),
+                text: word,
                 face,
                 size,
-                color,
+                color: word_color,
                 alpha: resolved.alpha.unwrap_or(255),
                 underline,
                 bold,
                 content: false,
-                x: x + width - 27,
-                y: y + 2,
+                x: x + width + strength.words_place[0],
+                y: y + strength.words_place[1],
                 width: 0,
                 height: 0,
                 align: Align::Center,
             }),
         });
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_rounded_frame(
+    element: &Element,
+    resolved: &Element,
+    ctx: &Context<'_>,
+    output: &mut Vec<DrawItem>,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    rounded: &EditRounded,
+    fill: [u8; 3],
+    line: [u8; 3],
+    list_entry: Option<usize>,
+) {
+    if width <= 0 || height <= 0 {
+        return;
+    }
+    let alpha = resolved.alpha.unwrap_or(255);
+    // GDI RoundRect shape: eo-verity platform/src/gfx/Shapes.cpp:14-91.
+    let mut push_fill = |rect: Rect, color: [u8; 3]| {
+        if rect[2] > 0 && rect[3] > 0 {
+            output.push(DrawItem {
+                element: element.id.clone(),
+                list_entry,
+                clip: None,
+                kind: DrawKind::Fill(DrawFill { rect, color, alpha }),
+            });
+        }
+    };
+    let inset = |row: i32| round_rect_inset(row, rounded.radius[0], rounded.radius[1]);
+    for row in 0..height {
+        let current = inset(row.min(height - 1 - row));
+        let row_width = width - 2 * current;
+        if row_width <= 0 {
+            continue;
+        }
+        push_fill([x + current, y + row, row_width, 1], fill);
+        if row == 0 || row == height - 1 {
+            push_fill([x + current, y + row, row_width, 1], line);
+            continue;
+        }
+        let nearer = inset(if row < height - 1 - row {
+            row - 1
+        } else {
+            row + 1
+        });
+        // The pen runs from the row's inset through nearer - 1 on both sides (Shapes.cpp:84-88).
+        let pen_width = (nearer - 1 - current).max(0) + 1;
+        push_fill([x + current, y + row, pen_width, 1], line);
+        push_fill(
+            [x + width - current - pen_width, y + row, pen_width, 1],
+            line,
+        );
+    }
+    if let Some(inner) = &rounded.inner_line {
+        let color = resolve_color(ctx.data, inner);
+        // LineTo from (x+1, y+1) to (x+width-1, y+1) and (x+1, y+height+1), endpoint excluded.
+        push_fill([x + 1, y + 1, width - 2, 1], color);
+        push_fill([x + 1, y + 1, 1, height], color);
+    }
+}
+
+fn round_rect_inset(row: i32, corner_width: i32, corner_height: i32) -> i32 {
+    const INSETS: [[i32; 9]; 22] = [
+        [0, -1, 0, 0, 0, 0, 0, 0, 0],
+        [0, -1, 0, 0, 0, 0, 0, 0, 0],
+        [1, 0, -1, 0, 0, 0, 0, 0, 0],
+        [1, 0, -1, 0, 0, 0, 0, 0, 0],
+        [1, 0, -1, 0, 0, 0, 0, 0, 0],
+        [2, 1, 0, -1, 0, 0, 0, 0, 0],
+        [2, 1, 0, -1, 0, 0, 0, 0, 0],
+        [3, 1, 1, 0, -1, 0, 0, 0, 0],
+        [3, 1, 1, 0, -1, 0, 0, 0, 0],
+        [4, 2, 1, 1, 0, -1, 0, 0, 0],
+        [4, 2, 1, 1, 0, -1, 0, 0, 0],
+        [5, 2, 1, 1, 1, 0, -1, 0, 0],
+        [4, 3, 2, 1, 1, 0, -1, 0, 0],
+        [4, 3, 2, 1, 0, -1, 0, 0, 0],
+        [5, 3, 2, 1, 1, 0, -1, 0, 0],
+        [5, 4, 2, 2, 1, 0, -1, 0, 0],
+        [6, 4, 3, 2, 1, 1, 0, -1, 0],
+        [6, 4, 3, 2, 1, 1, 0, -1, 0],
+        [7, 5, 3, 2, 2, 1, 1, 0, -1],
+        [7, 5, 4, 3, 2, 1, 1, 0, -1],
+        [8, 5, 4, 3, 2, 1, 1, 1, 0],
+        [8, 6, 4, 3, 2, 2, 1, 1, 0],
+    ];
+    if corner_width == corner_height && (0..22).contains(&corner_width) {
+        let insets = INSETS[corner_width as usize];
+        if !(0..9).contains(&row) || insets[row as usize] < 0 {
+            return 0;
+        }
+        return insets[row as usize];
+    }
+    let radius_x = f64::from(corner_width) / 2.0;
+    let radius_y = f64::from(corner_height) / 2.0;
+    let near_edge = f64::from(row) + 0.5;
+    if near_edge >= radius_y || radius_y <= 0.0 {
+        return 0;
+    }
+    let t = (radius_y - near_edge) / radius_y;
+    (radius_x * (1.0 - (1.0 - t * t).max(0.0).sqrt()) + 0.5) as i32
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_edit_strength(
+    element: &Element,
+    resolved: &Element,
+    ctx: &Context<'_>,
+    output: &mut Vec<DrawItem>,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    strength: &EditStrength,
+    list_entry: Option<usize>,
+) {
+    let alpha = resolved.alpha.unwrap_or(255);
+    let draw_part = |out: &mut Vec<DrawItem>,
+                     key: &str,
+                     part_x: i32,
+                     part_y: i32,
+                     src: Rect,
+                     dest_width: i32,
+                     dest_height: i32,
+                     level: u8| {
+        let Some(sprite) = ctx.data.sprites.get(key) else {
+            return;
+        };
+        out.push(DrawItem {
+            element: element.id.clone(),
+            list_entry,
+            clip: None,
+            kind: DrawKind::Sprite(DrawSprite {
+                file: sprite.file,
+                graphic: sprite.graphic,
+                src,
+                x: part_x,
+                y: part_y,
+                width: dest_width,
+                height: dest_height,
+                transparent: sprite.transparent,
+                alpha: level,
+                sprite_key: key.to_owned(),
+                state: None,
+                frame: 0,
+            }),
+        });
+    };
+    if let Some(sprite) = ctx.data.sprites.get(&strength.sprite) {
+        draw_part(
+            output,
+            &strength.sprite,
+            x + width + strength.place[0],
+            y + strength.place[1],
+            sprite.rect,
+            sprite.rect[2],
+            sprite.rect[3],
+            strength.alpha,
+        );
+    }
+    if let Some(sprite) = ctx.data.sprites.get(&strength.back) {
+        draw_part(
+            output,
+            &strength.back,
+            x + width + strength.back_place[0],
+            y + height + strength.back_place[1],
+            sprite.rect,
+            sprite.rect[2],
+            sprite.rect[3],
+            alpha,
+        );
+    }
+    let text_value = resolved
+        .value
+        .as_deref()
+        .map(|key| ctx.lookup_text(key))
+        .unwrap_or_default();
+    let level = password_strength(&text_value);
+    if let Some(sprite) = ctx.data.sprites.get(&strength.fill) {
+        let row = (level / 2).clamp(0, 5);
+        let fill_width = strength.fill_step * level;
+        draw_part(
+            output,
+            &strength.fill,
+            x + width + strength.fill_place[0],
+            y + height + strength.fill_place[1],
+            [sprite.rect[0], sprite.rect[1] + 2 * row, fill_width, 1],
+            fill_width,
+            1,
+            alpha,
+        );
     }
 }
 

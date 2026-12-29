@@ -148,6 +148,7 @@ style = "popup"
 id = "edit-1"
 name = "Guild tag"
 kind = "edit"
+look = "plain"
 rect = [126, 70, 170, 20]
 accept = ["overlapping-click-areas"]
 when = [{ value = "game.message_visible", is = false }, { any = [{ value = "game.form_kind", is = 1 }, { value = "game.form_kind", is = 2 }, { value = "game.form_kind", is = 3 }, { value = "game.form_kind", is = 4 }, { value = "game.form_kind", is = 5 }] }]
@@ -204,6 +205,7 @@ spaces = "any"
 id = "edit-2"
 name = "Guild name"
 kind = "edit"
+look = "plain"
 rect = [126, 93, 170, 20]
 accept = ["overlapping-click-areas"]
 when = [{ value = "game.message_visible", is = false }, { any = [{ value = "game.form_kind", is = 1 }, { value = "game.form_kind", is = 2 }, { value = "game.form_kind", is = 3 }, { value = "game.form_kind", is = 4 }, { value = "game.form_kind", is = 5 }] }]
@@ -262,6 +264,7 @@ spaces = "any"
 id = "edit-3"
 name = "Guild description"
 kind = "edit"
+look = "plain"
 rect = [126, 116, 170, 20]
 accept = ["overlapping-click-areas"]
 when = [{ value = "game.message_visible", is = false }, { any = [{ value = "game.form_kind", is = 1 }, { value = "game.form_kind", is = 3 }] }]
@@ -291,6 +294,7 @@ spaces = "any"
 id = "edit-4"
 name = "Rank 4 name"
 kind = "edit"
+look = "plain"
 rect = [126, 139, 145, 20]
 when = [{ value = "game.message_visible", is = false }, { any = [{ value = "game.form_kind", is = 3 }] }]
 style = "popup-edits"
@@ -310,6 +314,7 @@ spaces = "any"
 id = "edit-5"
 name = "Rank 5 name"
 kind = "edit"
+look = "plain"
 rect = [126, 162, 145, 20]
 when = [{ value = "game.message_visible", is = false }, { any = [{ value = "game.form_kind", is = 3 }] }]
 style = "popup-edits"

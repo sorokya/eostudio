@@ -36,6 +36,7 @@ style = "popup"
 id = "edit"
 name = "Friend name"
 kind = "edit"
+look = "plain"
 rect = [43, 73, 178, 20]
 when = [{ value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
 style = "popup-edits"

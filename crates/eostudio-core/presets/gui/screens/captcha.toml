@@ -81,6 +81,7 @@ value = "captcha.typed"
 max_length = 5
 filter = "letters"
 letter_case = "upper"
+look = "plain"
 spaces = "none"
 
 [[element]]

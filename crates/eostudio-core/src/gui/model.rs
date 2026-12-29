@@ -64,6 +64,52 @@ impl GuiValue {
 pub struct GuiTheme {
     pub colors: BTreeMap<String, String>,
     pub styles: BTreeMap<String, TextStyle>,
+    /// Text-box looks: frame sprites or a rounded code frame, text offset and strength meter.
+    pub edit_looks: BTreeMap<String, EditLook>,
+}
+
+/// One `[edit_look.<key>]` entry in theme.toml.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditLook {
+    /// Body sprite key (the client's edit sheet body; width capped by the sprite).
+    pub body: Option<String>,
+    /// End-piece sprite key.
+    pub end: Option<String>,
+    /// Text offset from the box origin.
+    pub text_offset: [i32; 2],
+    /// A rounded frame drawn by code instead of body/end sprites.
+    pub rounded: Option<EditRounded>,
+    /// Password strength meter sprites, placement, words and colors.
+    pub strength: Option<EditStrength>,
+}
+
+/// A rounded edit frame drawn by code (0.0.28 RoundRect).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditRounded {
+    pub radius: [i32; 2],
+    pub fill: String,
+    pub line: String,
+    /// Inner highlight line drawn from (x + 1, y + 1) along the top and left.
+    pub inner_line: Option<String>,
+}
+
+/// The password strength meter of an edit look.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditStrength {
+    pub sprite: String,
+    pub back: String,
+    pub fill: String,
+    /// Offsets from the right edge and top of the box.
+    pub place: [i32; 2],
+    /// Offsets from the right edge and bottom of the box.
+    pub back_place: [i32; 2],
+    pub fill_place: [i32; 2],
+    pub alpha: u8,
+    pub fill_step: i32,
+    pub words_place: [i32; 2],
+    pub words: Vec<String>,
+    /// One color per word (theme color name or #rrggbb).
+    pub colors: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -775,6 +821,7 @@ pub struct CaseFields {
     pub multiline: Option<bool>,
     pub editable: Option<bool>,
     pub lines: Option<i32>,
+    pub look: Option<String>,
     pub border: Option<bool>,
     pub background: Option<bool>,
     pub strength: Option<bool>,
@@ -873,6 +920,7 @@ pub struct Element {
     pub multiline: bool,
     pub editable: Option<bool>,
     pub lines: Option<i32>,
+    pub look: Option<String>,
     pub border: bool,
     pub background: bool,
     pub strength: bool,
@@ -963,6 +1011,7 @@ impl Element {
             multiline: Some(self.multiline),
             editable: self.editable,
             lines: self.lines,
+            look: self.look.clone(),
             border: Some(self.border),
             background: Some(self.background),
             strength: Some(self.strength),
@@ -1158,6 +1207,9 @@ impl Element {
         }
         if let Some(value) = patch.lines {
             self.lines = Some(value);
+        }
+        if let Some(value) = &patch.look {
+            self.look = Some(value.clone());
         }
         if let Some(value) = patch.border {
             self.border = value;

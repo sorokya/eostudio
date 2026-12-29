@@ -61,6 +61,7 @@ pub enum ElementField {
     Password(bool),
     Multiline(bool),
     Lines(Option<i32>),
+    Look(Option<String>),
     Border(bool),
     Background(bool),
     Strength(bool),
@@ -189,6 +190,9 @@ impl Element {
             }
             ElementField::Lines(value) => {
                 ElementField::Lines(std::mem::replace(&mut self.lines, value))
+            }
+            ElementField::Look(value) => {
+                ElementField::Look(std::mem::replace(&mut self.look, value))
             }
             ElementField::Border(value) => {
                 ElementField::Border(std::mem::replace(&mut self.border, value))

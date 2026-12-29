@@ -216,6 +216,7 @@ sprite = "iface.chat-mode-icon-7"
 id = "chat-input"
 name = "Chat Input"
 kind = "edit"
+look = "plain"
 rect = [120, 309, 470, 20]
 accept = ["overlapping-click-areas"]
 hit = [120, 309, 471, 21]

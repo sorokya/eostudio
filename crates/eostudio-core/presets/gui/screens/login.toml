@@ -75,8 +75,6 @@ style = "edits"
 value = "menu.login.account_name"
 max_length = 16
 filter = "letters-digits"
-border = true
-background = true
 spaces = "any"
 
 [[element]]
@@ -89,8 +87,6 @@ value = "menu.login.password"
 max_length = 16
 filter = "password"
 password = true
-border = true
-background = true
 spaces = "none"
 
 [[element]]

@@ -44,7 +44,27 @@ dialog = "#c8c8c8"
 face = "MS Sans Serif"       # Fonts.cpp: 0 Arial, 1 MS Sans Serif, 2 Forte
 size = 8
 color = "dialog"             # a color name, or "#rrggbb" where the client has a fixed one
+
+[edit_look.standard]         # text-box look named by elements with `look`; default "standard"
+body = "edit.box"            # sprite key for the body, cut to the box width (max 295)
+end = "edit.end"             # sprite key for the right end piece
+text_offset = [5, 3]         # text origin from the box's top-left
+strength = { sprite = "edit.meter", back = "edit.meter-back", fill = "edit.meter-fill", place = [-51, 1], back_place = [-46, -3], fill_place = [-46, -3], alpha = 25, fill_step = 4, words_place = [-27, 2], words = ["weak", "okay", "good", "strong"], colors = ["edits", "edits", "edits", "edits"] }
+
+[edit_look.plain]            # a look without a frame for boxes that draw none
+text_offset = [5, 3]
+
+[edit_look.rounded]          # 0.0.28 frames drawn by code instead of sprites
+text_offset = [5, 3]
+rounded = { radius = [4, 4], fill = "#a58269", line = "#000000", inner_line = "#7d5521" }
 ```
+
+`edit_look` entries name their sprites by key (`edit.box`, `edit.end`, `edit.meter`, `edit.meter-back`, `edit.meter-fill` are
+cuts of gfx002 graphic 173; `edit_look` fields are in `sprites.toml`). The strength meter places its backdrop, back and fill
+by offsets from the right edge and the box's top/bottom; `words` and `colors` give the four strength labels by score
+(<=4, <=6, <=9, <=10) and their theme colors. `rounded` draws a GDI RoundRect with the measured corners and, when
+`inner_line` is set, the two inner highlight lines of the 0.0.28 edit box. Elements of kind `edit` use `look = "plain"` or
+another key; without `look` they use `standard`.
 
 ## sprites.toml
 
@@ -107,7 +127,7 @@ Element kinds and their own fields
 | `button` | `sprite` with states, `action`, `caption` (text drawn by the client on it) |
 | `area` | click area only: `action`, `hint` |
 | `label` | `text`, `style`, `color` (overrides), `align` (left, center, right: x is then the left, middle or right point), `wrap` width, `line_height`, `max_lines` |
-| `edit` | `value`, `style`, `max_length`, `filter`, `letter_case`, `password`, `multiline`, `editable`, `lines`, `border`, `background`, `strength` |
+| `edit` | `value`, `style`, `max_length`, `filter`, `letter_case`, `password`, `multiline`, `editable`, `lines`, `look` (theme `edit_look` key, default `standard`), `strength` |
 | `list` | `source` (a list value), `rows`, `columns`, `cell = [w, h]`, `flow` (down, right, inventory); its children are one entry, placed relative to the cell; inside, values start with `item.` (`item.index`, `item.row`, `item.column` and `item.hovered` are added for each entry) |
 | `scrollbar` | `target` (list, label or edit id), `up`, `down`, `thumb` (each `{ rect, hit, sprite, action }`), `travel`, `step`, `repeat` (ticks between steps while held), `offset` (value key for the thumb offset in pixels; without it the offset comes from the list scroll) |
 | `slider` | `value`, `min`, `max`, `knob = { rect, hit, sprite }`, `travel`: the amount box |

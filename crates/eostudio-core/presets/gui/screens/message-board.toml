@@ -119,6 +119,7 @@ value = "message-board.subject"
 max_length = 32
 filter = "email"
 editable = true
+look = "plain"
 
 [[element.case]]
 when = [{ value = "message-board.page", is = "read" }]
@@ -135,6 +136,7 @@ value = "message-board.body"
 max_length = 1200
 multiline = true
 editable = true
+look = "plain"
 
 [[element.case]]
 when = [{ value = "message-board.page", is = "read" }]

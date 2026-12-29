@@ -781,6 +781,67 @@ fn check_screen(
     let mut clickable: Vec<(String, Rect, Vec<Condition>, &'static str)> = Vec::new();
     for element in &screen.elements {
         let el = element.id.as_str();
+        // Edit box look.
+        if element.kind == ElementKind::Edit {
+            let look_name = element.look.as_deref().unwrap_or("standard");
+            match data.theme.edit_looks.get(look_name) {
+                None => findings.push(Finding::element(
+                    screen_key,
+                    el,
+                    "missing-edit-look",
+                    format!("Edit look `{look_name}` is not in theme.toml."),
+                )),
+                Some(look) => {
+                    let mut sprite_keys: Vec<&str> = Vec::new();
+                    if let Some(key) = &look.body {
+                        sprite_keys.push(key);
+                    }
+                    if let Some(key) = &look.end {
+                        sprite_keys.push(key);
+                    }
+                    if let Some(strength) = &look.strength {
+                        sprite_keys.push(&strength.sprite);
+                        sprite_keys.push(&strength.back);
+                        sprite_keys.push(&strength.fill);
+                    }
+                    for key in sprite_keys {
+                        if !data.sprites.contains_key(key) {
+                            findings.push(Finding::element(
+                                screen_key,
+                                el,
+                                "missing-sprite",
+                                format!(
+                                    "Edit look `{look_name}` names sprite `{key}` which does not exist."
+                                ),
+                            ));
+                        }
+                    }
+                    let mut colors: Vec<&str> = Vec::new();
+                    if let Some(rounded) = &look.rounded {
+                        colors.push(&rounded.fill);
+                        colors.push(&rounded.line);
+                        if let Some(inner) = &rounded.inner_line {
+                            colors.push(inner);
+                        }
+                    }
+                    if let Some(strength) = &look.strength {
+                        colors.extend(strength.colors.iter().map(String::as_str));
+                    }
+                    for color in colors {
+                        if !color.starts_with('#') && !data.theme.colors.contains_key(color) {
+                            findings.push(Finding::element(
+                                screen_key,
+                                el,
+                                "missing-color",
+                                format!(
+                                    "Edit look `{look_name}` names color `{color}` which is not in theme.toml."
+                                ),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
         // Parent exists?
         if let Some(parent) = &element.parent
             && !screen

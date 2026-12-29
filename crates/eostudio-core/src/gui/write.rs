@@ -31,6 +31,60 @@ pub fn write_theme(theme: &GuiTheme) -> String {
             out.push_str("bold = true\n");
         }
     }
+    for (key, look) in &theme.edit_looks {
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        let _ = writeln!(out, "[edit_look.{}]", toml_key(key));
+        if let Some(body) = &look.body {
+            let _ = writeln!(out, "body = {}", toml_string(body));
+        }
+        if let Some(end) = &look.end {
+            let _ = writeln!(out, "end = {}", toml_string(end));
+        }
+        let _ = writeln!(
+            out,
+            "text_offset = [{}, {}]",
+            look.text_offset[0], look.text_offset[1]
+        );
+        if let Some(rounded) = &look.rounded {
+            let mut parts = vec![
+                format!("fill = {}", toml_string(&rounded.fill)),
+                format!("line = {}", toml_string(&rounded.line)),
+                format!("radius = [{}, {}]", rounded.radius[0], rounded.radius[1]),
+            ];
+            if let Some(inner) = &rounded.inner_line {
+                parts.push(format!("inner_line = {}", toml_string(inner)));
+            }
+            let _ = writeln!(out, "rounded = {{ {} }}", parts.join(", "));
+        }
+        if let Some(strength) = &look.strength {
+            let mut parts = vec![
+                format!("alpha = {}", strength.alpha),
+                format!("back = {}", toml_string(&strength.back)),
+                format!(
+                    "back_place = [{}, {}]",
+                    strength.back_place[0], strength.back_place[1]
+                ),
+                format!("colors = {}", write_string_array(&strength.colors)),
+                format!("fill = {}", toml_string(&strength.fill)),
+                format!(
+                    "fill_place = [{}, {}]",
+                    strength.fill_place[0], strength.fill_place[1]
+                ),
+                format!("fill_step = {}", strength.fill_step),
+                format!("place = [{}, {}]", strength.place[0], strength.place[1]),
+                format!("sprite = {}", toml_string(&strength.sprite)),
+                format!("words = {}", write_string_array(&strength.words)),
+                format!(
+                    "words_place = [{}, {}]",
+                    strength.words_place[0], strength.words_place[1]
+                ),
+            ];
+            parts.sort();
+            let _ = writeln!(out, "strength = {{ {} }}", parts.join(", "));
+        }
+    }
     out
 }
 
@@ -309,6 +363,9 @@ fn write_element(out: &mut String, element: &Element) {
     if let Some(value) = element.lines {
         let _ = writeln!(out, "lines = {value}");
     }
+    if let Some(value) = &element.look {
+        let _ = writeln!(out, "look = {}", toml_string(value));
+    }
     if element.border {
         out.push_str("border = true\n");
     }
@@ -573,6 +630,9 @@ fn write_case_fields(out: &mut String, fields: &CaseFields) {
     }
     if let Some(value) = fields.lines {
         let _ = writeln!(out, "lines = {value}");
+    }
+    if let Some(value) = &fields.look {
+        let _ = writeln!(out, "look = {}", toml_string(value));
     }
     if let Some(value) = fields.border {
         let _ = writeln!(out, "border = {value}");

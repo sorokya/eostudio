@@ -323,6 +323,7 @@ value = "menu.create_character.name"
 max_length = 12
 filter = "letters"
 letter_case = "name"
+look = "plain"
 spaces = "none"
 
 [[element]]

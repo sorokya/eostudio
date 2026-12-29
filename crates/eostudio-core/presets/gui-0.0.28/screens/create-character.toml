@@ -223,6 +223,7 @@ pose = "standing"
 id = "name"
 name = "Character Name"
 kind = "edit"
+look = "plain"
 rect = [83, 56, 132, 20]
 style = "popup-edits"
 value = "menu.create_character.name"
