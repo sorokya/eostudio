@@ -12,17 +12,16 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::gui_doc::try_it::TryItMsg;
 use bevel::testing::Image as FrameImage;
 use bevel::{Cursor, Rect};
-use crate::gui_doc::try_it::TryItMsg;
 use eostudio_core::project::Project;
 use eostudio_render::{Camera, Clock};
 use png::{BitDepth, ColorType, Compression, Encoder, Filter};
 
-use crate::map_edit::{MapEditMsg, layers::LayerId, tools::Tool};
+use crate::map_edit::{MapEditMsg, layers::LayerId};
 use crate::msg::{
-    ClientViewAction, DocumentMsg, EditorMsg, GfxMsg, GitMsg, GuiMsg, MapMsg, MenuMsg, Msg,
-    PaintMsg, PaintTool, QuestMsg, TreeMsg,
+    DocumentMsg, EditorMsg, GfxMsg, GuiMsg, MapMsg, Msg, PaintMsg, PaintTool, QuestMsg,
 };
 
 // ---------------------------------------------------------------------------
@@ -849,11 +848,6 @@ impl Director {
         self.step();
     }
 
-    fn click_at(&mut self, target: Point) {
-        self.move_to(target, Duration::from_millis(1));
-        self.click();
-    }
-
     fn pointer_down(&mut self) {
         self.h.pointer_move(self.pos);
         self.h.pointer_down();
@@ -878,32 +872,6 @@ impl Director {
             self.step_with(|this| {
                 this.pos = Point::new(x, y);
                 this.h.pointer_move(this.pos);
-            });
-        }
-        self.pos = to;
-        self.pointer_up();
-    }
-
-    fn drag_with(
-        &mut self,
-        from: Point,
-        to: Point,
-        duration: Duration,
-        between: impl Fn(&mut Harness<App>, Point),
-    ) {
-        self.move_to(from, Duration::from_millis(120));
-        self.pointer_down();
-        let frames = frames_for(duration.as_millis() as u64).max(1);
-        let start = from;
-        for index in 1..=frames {
-            let t = ease(index as f32 / frames as f32);
-            let x = start.x + ((to.x - start.x) as f32 * t).round() as i32;
-            let y = start.y + ((to.y - start.y) as f32 * t).round() as i32;
-            let point = Point::new(x, y);
-            self.step_with(|this| {
-                this.pos = point;
-                this.h.pointer_move(point);
-                between(&mut this.h, point);
             });
         }
         self.pos = to;
@@ -941,17 +909,6 @@ impl Director {
                 }
                 self.emit();
             }
-        }
-    }
-
-    fn wheel(&mut self, notches: f32, duration: Duration) {
-        let frames = frames_for(duration.as_millis() as u64).max(1);
-        let per = notches / frames as f32;
-        let at = self.pos;
-        for _ in 0..frames {
-            self.step_with(|this| {
-                this.h.wheel_notches(at, per);
-            });
         }
     }
 
@@ -1030,7 +987,7 @@ impl Director {
         }
     }
 
-    fn finish_recording(mut self) {
+    fn finish_recording(self) {
         if let Sink::Recording(sink) = self.sink {
             let seconds = sink.frames as f64 / f64::from(FPS);
             eprintln!(
@@ -1170,14 +1127,6 @@ fn close_bottom_except_git(h: &mut Harness<App>) {
     let _ = h.render();
 }
 
-fn settle_thumbs(h: &mut Harness<App>) {
-    for _ in 0..15 {
-        let _ = h.wait_for_message(Duration::from_millis(15));
-    }
-    let _ = h.render();
-    let _ = h.render();
-}
-
 fn open_doc(h: &mut Harness<App>, doc: DocKey) {
     h.send(Msg::Document(DocumentMsg::Open(doc)));
     let _ = h.render();
@@ -1194,17 +1143,6 @@ fn doc_rect(h: &Harness<App>, doc: &DocKey) -> Rect {
         .unwrap_or_else(|| panic!("document {:?} is open", doc));
     h.widget_rect(panel)
         .unwrap_or_else(|| panic!("document {:?} panel is laid out", doc))
-}
-
-fn widget_rect_named<T: bevel::Widget<Msg>>(h: &Harness<App>, name: &str) -> Rect {
-    let widget = h.find::<T>(name).unwrap_or_else(|| {
-        panic!(
-            "widget {name:?} of type {} was not found",
-            std::any::type_name::<T>()
-        )
-    });
-    h.widget_rect(widget)
-        .unwrap_or_else(|| panic!("widget {name:?} is not visible"))
 }
 
 fn find_record(project: &Project, table: &str, name: &str) -> Key {
@@ -1253,19 +1191,6 @@ fn center_map(h: &mut Harness<App>, doc: &DocKey, tile: (i32, i32)) {
     let _ = h.render();
 }
 
-fn wait_timers_settled(h: &mut Harness<App>, ms: u64) {
-    let mut time = Duration::ZERO;
-    for _ in 0..ms / 30 + 1 {
-        time += Duration::from_millis(30);
-        h.set_elapsed(time);
-        h.fire_due_timers();
-        let _ = h.render();
-    }
-    h.set_elapsed(Duration::ZERO);
-    h.fire_due_timers();
-    let _ = h.render();
-}
-
 // ---------------------------------------------------------------------------
 // First scenes: banner, themes
 // ---------------------------------------------------------------------------
@@ -1286,7 +1211,7 @@ fn capture_banner(out: &Path) {
     let map_schema = schema.map.as_ref().expect("map schema");
     let center = map_doc_default_center(&map_key, &project);
     let (width, height) = (1286u32, 150u32);
-    let mut camera = eostudio_render::map::default_view_center(&schema, &map);
+    let camera = eostudio_render::map::default_view_center(&schema, &map);
     let _ = camera;
     let center = if let Some(option) = banner_center(&project, &map) {
         option
@@ -1356,18 +1281,13 @@ fn capture_theme(out: &Path, name: &str, theme: &str, scheme: &str) {
     center_map(&mut h, &doc, (57, 53));
     wait_for_minimap(&mut h);
     let _ = h.render();
-    let mut d = Director::new(h, name, Some(out), None);
+    let d = Director::new(h, name, Some(out), None);
     d.finish_still(out);
 }
 
 // ---------------------------------------------------------------------------
 // Map, record and graphics scenes
 // ---------------------------------------------------------------------------
-
-fn toast_ok(h: &mut Harness<App>) {
-    let _ = h.render();
-    let _ = h.render();
-}
 
 fn palette_point(h: &mut Harness<App>, value: i32) -> Option<Point> {
     let palette = h.app().palette_dock.as_ref()?;
@@ -1459,12 +1379,7 @@ fn capture_map_paint(out: &Path) {
     let pan_to = Point::new(pan_from.x - 38, pan_from.y - 18);
     // Plants for the finished corner: a tree plus three bushes/flowers in the
     // first page of the Objects palette (all visible without scrolling).
-    let planting = [
-        (1, (59, 56)),
-        (4, (55, 55)),
-        (38, (57, 54)),
-        (39, (61, 54)),
-    ];
+    let planting = [(1, (59, 56)), (4, (55, 55)), (38, (57, 54)), (39, (61, 54))];
 
     let mut d = Director::new(h, "map-paint", Some(out), None);
     d.begin();
@@ -1667,10 +1582,7 @@ fn capture_map_warps(out: &Path) {
     // Pan across the maze to the one warp leading to another map, keeping
     // the drag inside the recorded picture and stopping as soon as the warp
     // sits comfortably inside it.
-    let center = (
-        region.x + region.width / 2,
-        region.y + region.height / 2,
-    );
+    let center = (region.x + region.width / 2, region.y + region.height / 2);
     for _ in 0..24 {
         let target_point = map_tile_point(&d.h, &doc, grocery_warp);
         let margin_x = 200;
@@ -1717,7 +1629,7 @@ fn capture_shop_witch(out: &Path) {
     let _ = h.render();
     let _ = h.render();
     let region = usable_rect(doc_rect(&h, &doc));
-    let mut d = Director::new(h, "shop-witch", Some(out), Some(region));
+    let d = Director::new(h, "shop-witch", Some(out), Some(region));
     d.finish_still(out);
 }
 
@@ -1770,7 +1682,7 @@ fn capture_quest_graph(out: &Path) {
     close_bottom_docks(&mut h);
     let _ = h.render();
     let region = usable_rect(doc_rect(&h, &doc));
-    let mut d = Director::new(h, "quest-graph", Some(out), Some(region));
+    let d = Director::new(h, "quest-graph", Some(out), Some(region));
     d.finish_still(out);
 }
 
@@ -1807,7 +1719,7 @@ fn capture_npc_library(out: &Path) {
     close_bottom_docks(&mut h);
     w2_settle_thumbs(&mut h);
     let region = usable_rect(doc_rect(&h, &doc));
-    let mut d = Director::new(h, "npc-library", Some(out), Some(region));
+    let d = Director::new(h, "npc-library", Some(out), Some(region));
     d.finish_still(out);
 }
 
@@ -2025,7 +1937,7 @@ fn capture_git_map_diff(out: &Path) {
         doc.width,
         git_rect.bottom().max(doc.bottom()) - doc.y,
     ));
-    let mut d = Director::new(h, "git-map-diff", Some(out), Some(region));
+    let d = Director::new(h, "git-map-diff", Some(out), Some(region));
     d.finish_still(out);
     let _hooks = hooks;
 }
@@ -2153,7 +2065,10 @@ state finish
     let previous_line = "action GiveItem(@item:small_health_potion, 2)";
     let rule_line = "rule InputNpc(1) goto lanterns";
     assert!(source_now.contains(rule_line), "custom quest source loaded");
-    assert!(source_now.contains(previous_line), "line before rule exists");
+    assert!(
+        source_now.contains(previous_line),
+        "line before rule exists"
+    );
     let previous_point = memo_point(&mut h, memo, &source_now, previous_line);
     let region = usable_rect(doc_rect(&h, &doc));
     // Park the pointer on the header's right margin while typing so it never
@@ -2322,16 +2237,19 @@ fn capture_paint_hat(out: &Path) {
         pixel[3] > 0 && i32::from(pixel[2]) > i32::from(pixel[0]) + 25 && pixel[2] > 70
     });
     let blue_set: BTreeSet<(u32, u32)> = blue_pixels.iter().copied().collect();
-    let top_y = blue_pixels.iter().map(|(_, y)| *y).min().expect("blue cone");
+    let top_y = blue_pixels
+        .iter()
+        .map(|(_, y)| *y)
+        .min()
+        .expect("blue cone");
     let star_y = top_y + 5;
     let row_xs: Vec<u32> = blue_pixels
         .iter()
         .filter(|(_, y)| *y == star_y)
         .map(|(x, _)| *x)
         .collect();
-    let cone_center_x = (row_xs.iter().min().copied().unwrap_or(0)
-        + row_xs.iter().max().copied().unwrap_or(0))
-        / 2;
+    let cone_center_x =
+        (row_xs.iter().min().copied().unwrap_or(0) + row_xs.iter().max().copied().unwrap_or(0)) / 2;
     let star_x = cone_center_x.saturating_sub(3);
     // 7x7 five-point star pixel list.
     let star_mask: &[(u32, u32)] = &[
@@ -2731,8 +2649,14 @@ fn capture_gui_try(out: &Path) {
             })
             .and_then(|value| value.as_text())
             .unwrap_or("");
-        assert_eq!(lines, "Lance", "the scrolled row under the pointer is the Lance");
-        assert!(status.text.contains("Lance"), "status names the Lance: {status:?}");
+        assert_eq!(
+            lines, "Lance",
+            "the scrolled row under the pointer is the Lance"
+        );
+        assert!(
+            status.text.contains("Lance"),
+            "status names the Lance: {status:?}"
+        );
     }
     d.move_to(back_point, Duration::from_millis(520));
     d.wait(Duration::from_millis(300));

@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail};
@@ -349,9 +349,15 @@ fn inspect_site(root: &Path) -> Result<Report> {
         }
     }
 
+    let mut expected_media: BTreeSet<String> = BTreeSet::new();
     if let Some(css) = &css {
         for url in css_urls(css) {
             if is_local(&url) {
+                if let Some(clean) = clean_relative(&url)
+                    && clean.starts_with("media/")
+                {
+                    expected_media.insert(clean);
+                }
                 local_refs.push(url);
             }
         }
@@ -365,14 +371,13 @@ fn inspect_site(root: &Path) -> Result<Report> {
                 || literal.ends_with(".css")
                 || literal.ends_with(".js")
             {
-                if !literal.contains("${") {
+                if !literal.contains("${") && !literal.ends_with('/') {
                     local_refs.push(literal);
                 }
             }
         }
     }
 
-    let mut expected_media: BTreeSet<String> = BTreeSet::new();
     for video in &videos {
         for ext in ["webm", "mp4", "png"] {
             let relative = format!("media/{video}.{ext}");
