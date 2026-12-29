@@ -1,9 +1,9 @@
 //! Widgets, refresh and layout for the schema editor document.
 
 use bevel::{
-    Button, Canvas, Color, ColorRole, Column, ComboBox, ComboStyle, Edit, Grid, GridColumn, Handle,
-    Image, ImageList, Label, ListBox, ListItem, ListView, ListViewStyle, Memo, PageControl, Panel,
-    Point, Rect, ScrollBars, ScrollBox, TabSheet, TextColor, Ui,
+    Button, Canvas, ColorRole, Column, ComboBox, ComboStyle, Edit, Grid, GridColumn, Handle, Image,
+    ImageList, Label, ListBox, ListItem, ListView, ListViewStyle, Memo, PageControl, Panel, Point,
+    Rect, ScrollBars, ScrollBox, TabSheet, TextColor, Ui,
 };
 use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{ThumbKey, ThumbService, record_icon};

@@ -33,9 +33,9 @@
 //! message and reported in Problems for existing project files.
 
 use bevel::{
-    Align, Alignment, Anchors, Bevel, Button, Canvas, CheckBox, Color, ColorRole, ComboBox,
-    ComboStyle, DockPanel, Edit, Grid, GridColumn, GroupBox, Handle, Label, LinkLabel, Memo, Menu,
-    MenuItem, Panel, Point, ScrollBars, Splitter, Ui,
+    Align, Alignment, Anchors, Bevel, Button, Canvas, CheckBox, ColorRole, ComboBox, ComboStyle,
+    DockPanel, Edit, Grid, GridColumn, GroupBox, Handle, Label, LinkLabel, Memo, Menu, MenuItem,
+    Panel, Point, ScrollBars, Splitter, Ui,
 };
 use eostudio_core::edit::Command;
 use eostudio_core::project::Project;

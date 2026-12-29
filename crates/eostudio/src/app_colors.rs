@@ -8,6 +8,7 @@ use bevel::{Color, Scheme};
 use crate::appearance::is_dark;
 
 /// One contrast check: a foreground color on the background it is drawn on.
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct ColorContrast {
     pub name: String,
@@ -87,6 +88,7 @@ fn rgb(value: u32) -> Color {
 }
 
 /// WCAG relative luminance of a color (alpha ignored).
+#[cfg(test)]
 pub fn relative_luminance(color: Color) -> f32 {
     fn channel(value: u8) -> f32 {
         let value = f32::from(value) / 255.0;
@@ -100,6 +102,7 @@ pub fn relative_luminance(color: Color) -> f32 {
 }
 
 /// WCAG contrast ratio between two colors, from 1 (equal) to 21 (black/white).
+#[cfg(test)]
 pub fn contrast_ratio(a: Color, b: Color) -> f32 {
     let a = relative_luminance(a);
     let b = relative_luminance(b);
@@ -245,6 +248,7 @@ impl AppColors {
     }
 
     /// Every named foreground color with the background it is drawn on.
+    #[cfg(test)]
     pub fn contrast_pairs(&self) -> Vec<ColorContrast> {
         let mut pairs = Vec::new();
         let mut add = |name: String, foreground, background, minimum| {
@@ -393,5 +397,31 @@ impl AppColors {
             4.5,
         );
         pairs
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn contrast_ratio_matches_wcag_extremes() {
+        let black = Color::rgb(0x000000);
+        let white = Color::rgb(0xffffff);
+        assert!((contrast_ratio(black, white) - 21.0).abs() < 0.01);
+        assert!((contrast_ratio(white, white) - 1.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn window_lightness_selects_the_color_variant() {
+        let mut scheme = Scheme::windows_standard();
+        let light = AppColors::from_scheme(&scheme);
+        assert_eq!(light.surface, scheme.window);
+        assert_eq!(light.code_keyword, Color::rgb(0x000080));
+        scheme.window = Color::rgb(0x1e1e1e);
+        let dark = AppColors::from_scheme(&scheme);
+        assert_eq!(dark.surface, scheme.window);
+        assert_eq!(dark.code_keyword, Color::rgb(0x9ecbff));
+        assert_ne!(light.surface, dark.surface);
     }
 }

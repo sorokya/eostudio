@@ -4,7 +4,7 @@ use super::harness::*;
 
 use crate::dialogs::messages::WorkMsg;
 use crate::msg::{MenuMsg, Msg};
-use bevel::{Button, Color, ComboBox, ModalResult, Scheme, Theme};
+use bevel::{Button, Color, ModalResult, Scheme, Theme};
 
 fn settle(h: &mut Harness<App>) {
     let _ = h.render();
@@ -183,7 +183,7 @@ fn appearance_options_live_preview_cancel_ok_and_fit() {
         let column = h.ui()[list].columns()[0].get_width();
         let inner = rect.width - 2 * metrics.field_border.max(0);
         assert!(
-            column <= inner - 1,
+            column < inner,
             "recent projects column fits without a horizontal scroll bar: {column} > {inner}"
         );
     }
@@ -620,9 +620,34 @@ fn appearance_switch_with_project_open_refreshes_and_stays_quick() {
         }
         settle(&mut h);
     }
+    let graph_canvas = h
+        .app()
+        .documents
+        .iter()
+        .find_map(|document| document.quest.as_ref().map(|quest| quest.graph_canvas))
+        .expect("quest graph canvas");
+    let graph_rect = h.widget_rect(graph_canvas).expect("graph canvas visible");
+    let pixel_at = |image: &bevel::testing::Image, x: i32, y: i32| -> [u8; 4] {
+        let at = ((y as u32 * image.width + x as u32) * 4) as usize;
+        [
+            image.pixels[at],
+            image.pixels[at + 1],
+            image.pixels[at + 2],
+            image.pixels[at + 3],
+        ]
+    };
+    let light_image = h.render();
+    let light_pixel = pixel_at(&light_image, graph_rect.x + 4, graph_rect.y + 4);
     let dark = dark_test_scheme();
     h.send(Msg::Work(WorkMsg::TestSetScheme(dark.clone())));
     settle(&mut h);
+    let dark_image = h.render();
+    let dark_pixel = pixel_at(&dark_image, graph_rect.x + 4, graph_rect.y + 4);
+    assert_ne!(
+        light_pixel, dark_pixel,
+        "the open quest graph redraws with the new scheme background"
+    );
+    assert_eq!(dark_pixel, [0x1e, 0x1e, 0x1e, 0xff]);
     assert!(
         eostudio::icons::dark_face(),
         "dark scheme selects dark-face icons"

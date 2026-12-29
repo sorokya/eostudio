@@ -1190,10 +1190,6 @@ fn draw_resize_anchor(ui: &mut Ui<Msg>, anchor: MapResizeAnchor, canvas: Handle<
     });
 }
 
-/// Updates every widget of the dock from the map model. Returns `true` when
-/// the clipped-entities notice row appeared or disappeared, so the caller must
-/// rebuild the panel with the new reserved height before refreshing it again.
-#[allow(clippy::too_many_arguments)]
 /// Redraws scheme-colored controls (the resize anchor) after an appearance change.
 pub(crate) fn refresh_theme(ui: &mut Ui<Msg>, dock: &PropertiesDock) {
     if let Some(size) = &dock.size {
@@ -1201,6 +1197,10 @@ pub(crate) fn refresh_theme(ui: &mut Ui<Msg>, dock: &PropertiesDock) {
     }
 }
 
+/// Updates every widget of the dock from the map model. Returns `true` when
+/// the clipped-entities notice row appeared or disappeared, so the caller must
+/// rebuild the panel with the new reserved height before refreshing it again.
+#[allow(clippy::too_many_arguments)]
 pub fn refresh(
     ui: &mut Ui<Msg>,
     dock: &mut PropertiesDock,

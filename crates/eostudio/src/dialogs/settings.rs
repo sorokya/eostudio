@@ -17,6 +17,7 @@ use crate::shell::status;
 pub struct SettingsDialog {
     #[allow(dead_code)] // kept for tests and future focus handling
     pub form: FormId,
+    #[allow(dead_code)] // kept for tests and appearance focus handling
     pub theme_combo: Handle<ComboBox<Msg>>,
     pub scheme_combo: Handle<ComboBox<Msg>>,
     pub projects_edit: Handle<Edit<Msg>>,

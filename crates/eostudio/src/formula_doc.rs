@@ -4,10 +4,9 @@
 use std::collections::BTreeMap;
 
 use bevel::{
-    Align, Button, Canvas, Color, ColorRole, Column, CompletionContext, CompletionItem,
-    CompletionKind, CompletionStyle, Decoration, DecorationStyle, Grid, GridColumn, GroupBox,
-    Handle, Label, ListBox, ListItem, ListView, ListViewStyle, Memo, ScrollBars, ScrollBox,
-    TextColor, Ui,
+    Align, Button, Canvas, ColorRole, Column, CompletionContext, CompletionItem, CompletionKind,
+    CompletionStyle, Decoration, DecorationStyle, Grid, GridColumn, GroupBox, Handle, Label,
+    ListBox, ListItem, ListView, ListViewStyle, Memo, ScrollBars, ScrollBox, TextColor, Ui,
 };
 use eostudio_core::formula::{BorlandRng, Expr, Value as FormulaValue, Vars};
 use eostudio_core::formulas::{self, FormulaField};

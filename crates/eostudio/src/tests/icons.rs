@@ -768,7 +768,6 @@ fn r7_map_spec_icons_on_grass_stone_and_wood_sheets() {
 fn icons_have_light_edge_variant_for_dark_faces() {
     use eostudio::icons::{Icon, image_for, image_list_for};
     let light_list = image_list_for(false);
-    let dark_list = image_list_for(true);
     assert_ne!(light_list.len(), 0);
     for &icon in Icon::ALL {
         let light = image_for(icon, false);

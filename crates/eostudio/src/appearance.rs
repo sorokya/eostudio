@@ -139,8 +139,6 @@ pub fn switch_theme(ui: &mut Ui<Msg>, theme: &str, previous: &Scheme) -> Appeara
 /// current scheme.
 pub fn select_scheme(ui: &mut Ui<Msg>, name: &str) -> Option<String> {
     let theme = ui.theme().cloned().unwrap_or_else(Theme::classic);
-    if theme.scheme(name).is_none() {
-        return None;
-    }
+    theme.scheme(name)?;
     Some(apply_scheme(ui, &theme, name))
 }

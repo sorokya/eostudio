@@ -7,9 +7,9 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use bevel::{
-    BorderStyle, Button, Canvas, Color, Column, ComboBox, ComboStyle, Edit, FileDialog,
-    FileDialogOptions, FileFilter, FileView, FormId, Handle, Label, ListItem, ListView,
-    ModalResult, Point, ProgressBar, RadioButton, Rect, Ui,
+    BorderStyle, Button, Canvas, Column, ComboBox, ComboStyle, Edit, FileDialog, FileDialogOptions,
+    FileFilter, FileView, FormId, Handle, Label, ListItem, ListView, ModalResult, Point,
+    ProgressBar, RadioButton, Rect, Ui,
 };
 use eostudio_core::project::Project;
 use eostudio_core::schema::presets;

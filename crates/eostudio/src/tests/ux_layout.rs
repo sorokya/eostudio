@@ -1391,33 +1391,6 @@ fn seed_theme(label: &str, theme: &str) {
     let _ = label;
 }
 
-fn open_project_theme(
-    label: &str,
-    width: i32,
-    height: i32,
-    theme: &str,
-) -> Option<(Harness<App>, TempDir, TestHooks)> {
-    let server = eostudio_testdata::server()?;
-    let client_dir = eostudio_testdata::client()?;
-    let temp = TempDir::new(label);
-    let config = temp.path.join("config");
-    let project_dir = temp.path.join("project");
-    fs::create_dir_all(&config).expect("create config");
-    let hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
-    seed_theme(label, theme);
-    import_test_project_with_client(&server, &client_dir, &project_dir);
-    let mut h = Harness::<App>::new(width as u32, height as u32).expect("a GPU adapter");
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while h.app().open.is_none() {
-        assert!(Instant::now() < deadline, "project load timed out");
-        let _ = h.wait_for_message(Duration::from_millis(100));
-    }
-    let form = h.app().form;
-    h.ui().set_form_size(form, width, height);
-    settle(&mut h);
-    Some((h, temp, hooks))
-}
-
 #[test]
 fn ux_layout_theme_screens_have_no_overlap_or_cut_captions() {
     let Some(server) = eostudio_testdata::server() else {
@@ -1485,66 +1458,65 @@ fn ux_layout_theme_screens_have_no_overlap_or_cut_captions() {
                 }
                 out
             };
-            let mut open_and_audit =
-                |h: &mut Harness<App>, label: &str, failures: &mut Vec<String>| {
-                    settle(h);
-                    let forms: Vec<(String, bevel::FormId)> = dialog_buttons(h);
-                    for (button_caption, dialog_form) in forms {
-                        let name = h
-                            .ui()
-                            .form_caption(dialog_form)
-                            .unwrap_or("dialog")
-                            .to_owned();
-                        if let Some(rect) = h.form_rect(dialog_form)
-                            && (rect.width > width || rect.height > height)
-                        {
-                            failures.push(format!(
-                                "{label}: {name} dialog {rect:?} does not fit {width}x{height}"
-                            ));
-                        }
-                        if let Some(client) = h.form_client_rect(dialog_form) {
-                            for (child, rect) in h.ui().form_child_rects(dialog_form) {
-                                if rect.x < 0
-                                    || rect.y < 0
-                                    || rect.right() > client.width
-                                    || rect.bottom() > client.height
-                                {
-                                    failures.push(format!(
+            let open_and_audit = |h: &mut Harness<App>, label: &str, failures: &mut Vec<String>| {
+                settle(h);
+                let forms: Vec<(String, bevel::FormId)> = dialog_buttons(h);
+                for (button_caption, dialog_form) in forms {
+                    let name = h
+                        .ui()
+                        .form_caption(dialog_form)
+                        .unwrap_or("dialog")
+                        .to_owned();
+                    if let Some(rect) = h.form_rect(dialog_form)
+                        && (rect.width > width || rect.height > height)
+                    {
+                        failures.push(format!(
+                            "{label}: {name} dialog {rect:?} does not fit {width}x{height}"
+                        ));
+                    }
+                    if let Some(client) = h.form_client_rect(dialog_form) {
+                        for (child, rect) in h.ui().form_child_rects(dialog_form) {
+                            if rect.x < 0
+                                || rect.y < 0
+                                || rect.right() > client.width
+                                || rect.bottom() > client.height
+                            {
+                                failures.push(format!(
                                         "{label}: {name} child {child:?} outside client {client:?}: {rect:?}"
                                     ));
-                                }
                             }
-                        }
-                        if name == "EO Studio Help" {
-                            let client = h
-                                .form_client_rect(dialog_form)
-                                .expect("Help dialog client rect");
-                            for (child, rect) in h.ui().form_child_rects(dialog_form) {
-                                if rect.x < 0
-                                    || rect.y < 0
-                                    || rect.right() > client.width
-                                    || rect.bottom() > client.height
-                                {
-                                    failures.push(format!(
-                                        "{label}: Help {child:?} outside client: {rect:?}"
-                                    ));
-                                }
-                            }
-                        } else {
-                            audit_form_layout(h, &format!("{label} {name}"), dialog_form, failures);
-                        }
-                        h.press_key(InputKey::Escape, Modifiers::NONE);
-                        settle(h);
-                        if dialog_buttons(h)
-                            .iter()
-                            .any(|(_, form)| *form == dialog_form)
-                        {
-                            failures.push(format!(
-                                "{label}: {name} stayed open after Escape ({button_caption})"
-                            ));
                         }
                     }
-                };
+                    if name == "EO Studio Help" {
+                        let client = h
+                            .form_client_rect(dialog_form)
+                            .expect("Help dialog client rect");
+                        for (child, rect) in h.ui().form_child_rects(dialog_form) {
+                            if rect.x < 0
+                                || rect.y < 0
+                                || rect.right() > client.width
+                                || rect.bottom() > client.height
+                            {
+                                failures.push(format!(
+                                    "{label}: Help {child:?} outside client: {rect:?}"
+                                ));
+                            }
+                        }
+                    } else {
+                        audit_form_layout(h, &format!("{label} {name}"), dialog_form, failures);
+                    }
+                    h.press_key(InputKey::Escape, Modifiers::NONE);
+                    settle(h);
+                    if dialog_buttons(h)
+                        .iter()
+                        .any(|(_, form)| *form == dialog_form)
+                    {
+                        failures.push(format!(
+                            "{label}: {name} stayed open after Escape ({button_caption})"
+                        ));
+                    }
+                }
+            };
             for (name, message) in [
                 ("about", crate::msg::HelpMsg::About),
                 ("help", crate::msg::HelpMsg::Help),

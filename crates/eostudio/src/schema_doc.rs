@@ -13,9 +13,8 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use bevel::{
-    BorderStyle, Button, Color, ColorRole, ComboBox, ComboStyle, Edit, FormId, Grid, Handle,
-    ImageList, Label, LinkLabel, ListBox, ListView, ModalResult, PageControl, Panel, ScrollBox,
-    TabSheet, Ui,
+    BorderStyle, Button, ColorRole, ComboBox, ComboStyle, Edit, FormId, Grid, Handle, ImageList,
+    Label, LinkLabel, ListBox, ListView, ModalResult, PageControl, Panel, ScrollBox, TabSheet, Ui,
 };
 use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{ThumbKey, ThumbService};
