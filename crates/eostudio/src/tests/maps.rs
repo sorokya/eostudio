@@ -3278,9 +3278,17 @@ fn r5_map_status_strip_uses_short_forms_and_main_status_keeps_full_text() {
         )
     };
     let metrics = h.ui().theme_metrics();
-    let specials_width = (status_rect.width - (96 + 136 + 102 + 64) - metrics.status_gap
-        + 2 * metrics.status_text_left)
-        .max(0);
+    let fixed: i32 = [
+        map_doc::PANEL_TILE,
+        map_doc::PANEL_LAYER,
+        map_doc::PANEL_TOOL,
+        map_doc::PANEL_ZOOM,
+    ]
+    .iter()
+    .filter_map(|&panel| h.ui()[status].panel_width(panel))
+    .sum();
+    let specials_width =
+        (status_rect.width - fixed - metrics.status_gap - 2 * metrics.status_text_left).max(0);
     let main = h.app().status;
     let strip = h.ui()[status]
         .text(map_doc::PANEL_SPECIALS)
@@ -3359,4 +3367,281 @@ fn r5_map_status_strip_uses_short_forms_and_main_status_keeps_full_text() {
     h.press_key(InputKey::Escape, Modifiers::NONE);
     let _ = h.render();
     let _ = h.render();
+}
+
+/// Content width left for each visible panel's text, following bevel's
+/// status-bar layout rules (fixed panels include the gap before them; auto
+/// panels add `2 × status_text_left` to the measured text).
+fn r8_status_panel_text_widths(
+    h: &mut Harness<App>,
+    status: bevel::Handle<bevel::StatusBar<Msg>>,
+) -> Vec<(usize, i32)> {
+    let rect = h.widget_rect(status).expect("status bar visible");
+    let ui = h.ui();
+    let metrics = ui.theme_metrics();
+    let bar = &ui[status];
+    let visible: Vec<usize> = (0..bar.panel_count())
+        .filter(|panel| bar.panel_visible(*panel))
+        .collect();
+    let gap = metrics.status_gap;
+    let explicit_spring = visible.iter().any(|panel| {
+        matches!(
+            bar.panel_width_mode(*panel),
+            Some(bevel::PanelWidth::Spring)
+        )
+    });
+    let mut widths: Vec<Option<i32>> = visible
+        .iter()
+        .enumerate()
+        .map(|(visible_index, panel)| {
+            let mode = match bar.panel_width_mode(*panel).expect("panel mode") {
+                bevel::PanelWidth::Fixed(_)
+                    if visible_index + 1 == visible.len() && !explicit_spring =>
+                {
+                    bevel::PanelWidth::Spring
+                }
+                mode => mode,
+            };
+            match mode {
+                bevel::PanelWidth::Fixed(width) => {
+                    Some((width - if visible_index == 0 { 0 } else { gap }).max(0))
+                }
+                bevel::PanelWidth::Auto => {
+                    let text = bar.text(*panel).unwrap_or("");
+                    Some((ui.text_size(text, false).width + 2 * metrics.status_text_left).max(0))
+                }
+                bevel::PanelWidth::Spring => None,
+            }
+        })
+        .collect();
+    let gaps = gap * (visible.len() as i32 - 1).max(0);
+    let content = (rect.width - gaps).max(0);
+    let fixed: i32 = widths.iter().flatten().sum();
+    let springs = widths.iter().filter(|width| width.is_none()).count() as i32;
+    if springs > 0 {
+        let remaining = (content - fixed).max(0);
+        let share = remaining / springs;
+        let extra = remaining % springs;
+        let mut spring = 0;
+        for width in &mut widths {
+            if width.is_none() {
+                *width = Some(share + i32::from(spring < extra));
+                spring += 1;
+            }
+        }
+    }
+    visible
+        .iter()
+        .zip(widths)
+        .map(|(panel, width)| {
+            (
+                *panel,
+                (width.unwrap_or(0) - 2 * metrics.status_text_left).max(0),
+            )
+        })
+        .collect()
+}
+
+fn r8_widest_of(ui: &bevel::Ui<Msg>, candidates: impl IntoIterator<Item = String>) -> String {
+    let mut best = String::new();
+    let mut best_width = -1;
+    for candidate in candidates {
+        let width = ui.text_size(&candidate, false).width;
+        if width > best_width {
+            best = candidate;
+            best_width = width;
+        }
+    }
+    best
+}
+
+/// The widest text each fixed map status panel can show at the largest map
+/// size: tile/center coordinates up to 252, a layer label with its value,
+/// the widest tool and brush shape, and the largest zoom level.
+fn r8_widest_map_status_texts(ui: &bevel::Ui<Msg>, project: &Project) -> [String; 4] {
+    let max = eostudio_core::schema::EO_CHAR_MAX;
+    let tile = r8_widest_of(
+        ui,
+        [
+            format!("Center ({max}, {max})"),
+            format!("Tile ({max}, {max})"),
+        ],
+    );
+    let mut layer_candidates = vec!["Layer".to_owned()];
+    if let Some(map_schema) = project.map_schema().and_then(|schema| schema.map.as_ref()) {
+        for def in &map_schema.graphic_layers {
+            let label = if def.label.trim().is_empty() {
+                def.key.as_str()
+            } else {
+                def.label.as_str()
+            };
+            layer_candidates.push(format!("Layer: {label}"));
+            layer_candidates.push(format!("{label}: 64008"));
+            layer_candidates.push(format!("{label}: empty"));
+        }
+        for def in &map_schema.grid_layers {
+            let label = if def.label.trim().is_empty() {
+                def.key.as_str()
+            } else {
+                def.label.as_str()
+            };
+            layer_candidates.push(format!("Layer: {label}"));
+            layer_candidates.push(format!("{label}: empty"));
+            layer_candidates.push(format!("{label}: spec 64008"));
+            let variants = crate::display::enum_variants(
+                project.map_schema().expect("maps schema"),
+                &def.enum_name,
+            );
+            for variant in crate::display::enum_display_labels(
+                project.map_schema().expect("maps schema"),
+                &def.enum_name,
+                &variants,
+            ) {
+                layer_candidates.push(format!("{label}: {variant}"));
+            }
+        }
+        for def in &map_schema.entity_layers {
+            let label = crate::display::entity_layer_label(def);
+            layer_candidates.push(format!("Layer: {label}"));
+            layer_candidates.push(format!("{label}: 64008"));
+            layer_candidates.push(format!("{label}: none"));
+        }
+    }
+    let layer = r8_widest_of(ui, layer_candidates);
+    let tool = r8_widest_of(
+        ui,
+        Tool::ALL.into_iter().flat_map(|tool| {
+            ["1×1", "2×2", "3×3", "5×5", "Custom"]
+                .into_iter()
+                .map(move |shape| format!("{} {shape}", tool.label()))
+        }),
+    );
+    let zoom = format!(
+        "Zoom {}%",
+        map_doc::ZOOM_LEVELS
+            .last()
+            .copied()
+            .unwrap_or(map_doc::ZOOM_DEFAULT)
+    );
+    [tile, layer, tool, zoom]
+}
+
+#[test]
+fn r8_map_status_panels_fit_widest_texts_in_all_themes() {
+    let Some((mut h, _temp, _hooks, project)) =
+        open_review_project("r8-map-status-widths", 1024, 768)
+    else {
+        eprintln!(
+            "skipping r8_map_status_panels_fit_widest_texts_in_all_themes: test data is missing"
+        );
+        return;
+    };
+    let map_key = find_town_map(&project)
+        .or_else(|| find_map_with_ground(&project))
+        .expect("a town map");
+    let doc = m47_v1_open_map(&mut h, &map_key);
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+    let status = m47_v1_map_doc(&h, &doc).expect("map doc").status;
+    let main = h.app().status;
+    h.send(Msg::Map(MapMsg::Edit {
+        doc: doc.clone(),
+        edit: crate::map_edit::MapEditMsg::SetTool(Tool::Select),
+    }));
+    let _ = h.render();
+    let widest = r8_widest_map_status_texts(h.ui(), &project);
+
+    let mut themes: Vec<(usize, Vec<usize>)> = bevel::builtin_themes()
+        .iter()
+        .enumerate()
+        .map(|(theme_index, builtin)| {
+            let theme = builtin.load().expect("built-in theme loads");
+            (theme_index, (0..theme.schemes().count()).collect())
+        })
+        .collect();
+    // Switch back to Classic after Vista so stale Vista widths are caught too.
+    if let Some(first) = themes.first().cloned() {
+        themes.push(first);
+    }
+    crate::shell::status::set_build_links(h.ui(), main, Some("Show Report"), Some("Open Folder"));
+    let _ = h.render();
+    for (theme_index, scheme_indices) in themes {
+        h.send(Msg::Work(crate::dialogs::messages::WorkMsg::SettingsTheme(
+            theme_index,
+        )));
+        let _ = h.render();
+        for scheme_index in scheme_indices {
+            h.send(Msg::Work(
+                crate::dialogs::messages::WorkMsg::SettingsScheme(Some(scheme_index)),
+            ));
+            let _ = h.render();
+            let theme_name = bevel::builtin_themes()[theme_index].name();
+            let scheme_name = h.ui().scheme().name.clone();
+            let label = format!("{theme_name} {scheme_name}");
+            let metrics = h.ui().theme_metrics();
+            let widths = r8_status_panel_text_widths(&mut h, status);
+            let available: Vec<i32> = widths.iter().map(|(_, width)| *width).collect();
+            assert_eq!(available.len(), 5, "{label}: map status panels");
+            let texts: Vec<String> = (0..5)
+                .map(|panel| h.ui()[status].text(panel).unwrap_or("").to_owned())
+                .collect();
+            for (panel, text) in texts.iter().enumerate() {
+                let measured = h.ui().text_size(text, false).width;
+                assert!(
+                    measured <= available[panel],
+                    "{label}: map status panel {panel} text {text:?} needs {measured} px of {} px",
+                    available[panel]
+                );
+            }
+            let fixed_panels = [
+                (map_doc::PANEL_TILE, 0),
+                (map_doc::PANEL_LAYER, 1),
+                (map_doc::PANEL_TOOL, 2),
+                (map_doc::PANEL_ZOOM, 3),
+            ];
+            for (panel, widest_index) in fixed_panels {
+                let text = &widest[widest_index];
+                let measured = h.ui().text_size(text, false).width;
+                assert!(
+                    measured <= available[panel],
+                    "{label}: map status panel {panel} widest text {text:?} needs {measured} px of {} px",
+                    available[panel]
+                );
+                let gap = if panel == map_doc::PANEL_TILE {
+                    0
+                } else {
+                    metrics.status_gap
+                };
+                let expected = measured + 2 * metrics.status_text_left + gap;
+                let configured = h.ui()[status]
+                    .panel_width(panel)
+                    .expect("fixed widest panel width");
+                assert_eq!(
+                    configured, expected,
+                    "{label}: map status panel {panel} width recomputed for this theme"
+                );
+            }
+
+            // The main status bar's fixed/auto panels size to their content too.
+            let main_widths = r8_status_panel_text_widths(&mut h, main);
+            let main_modes: Vec<Option<bevel::PanelWidth>> = (0..5)
+                .map(|panel| h.ui()[main].panel_width_mode(panel))
+                .collect();
+            let main_texts: Vec<String> = (0..5)
+                .map(|panel| h.ui()[main].text(panel).unwrap_or("").to_owned())
+                .collect();
+            for (panel, width) in main_widths {
+                if matches!(main_modes[panel], Some(bevel::PanelWidth::Spring)) {
+                    continue;
+                }
+                let text = &main_texts[panel];
+                let measured = h.ui().text_size(text, false).width;
+                assert!(
+                    measured <= width,
+                    "{label}: main status panel {panel} text {text:?} needs {measured} px of {width} px"
+                );
+            }
+        }
+    }
+    crate::shell::status::clear_build_links(h.ui(), main);
 }

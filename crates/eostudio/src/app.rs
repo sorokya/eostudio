@@ -1315,7 +1315,7 @@ impl App {
                 crate::formula_doc::refresh_formula_doc(ui, formula, project);
             }
             if let Some(map) = document.map.as_mut() {
-                crate::map_doc::refresh_theme(ui, map);
+                crate::map_doc::refresh_theme(ui, map, project.as_deref());
             }
         }
         if let Some(dock) = self.properties_dock.as_ref() {
