@@ -839,7 +839,7 @@ fn build_contents(
 
 fn screens_behind(data: &GuiData, target: &str) -> Vec<String> {
     let play = || {
-        ["main", "hud", "bottom-hud", "panel-chat"]
+        ["main", "hud", "bottom-hud", "panel-chat", "drag"]
             .into_iter()
             .filter(|key| data.screens.contains_key(*key))
             .map(str::to_owned)
@@ -859,6 +859,7 @@ fn screens_behind(data: &GuiData, target: &str) -> Vec<String> {
                 "hud".to_owned(),
                 "bottom-hud".to_owned(),
                 "panel-inventory".to_owned(),
+                "drag".to_owned(),
             ]
         }
         _ => {

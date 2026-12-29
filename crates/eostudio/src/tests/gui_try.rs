@@ -549,6 +549,101 @@ fn inventory_defaults_to_twelve_real_items_and_hover_shows_name() {
 }
 
 #[test]
+fn inventory_tooltip_and_drag_pictures_stay_above_items() {
+    use eostudio_core::gui::GuiValue;
+    let temp = TempDir::new("gui-try-layers");
+    let project_dir = temp.path.join("project");
+    if !import_0329_project(&project_dir) {
+        eprintln!(
+            "skipping inventory_tooltip_and_drag_pictures_stay_above_items: test data missing"
+        );
+        return;
+    }
+    let Some((mut h, _temp, _hooks)) =
+        open_project_dir("gui-try-layers-open", &project_dir, 1280, 900)
+    else {
+        return;
+    };
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let source = h.app().bitmaps.clone().expect("bitmaps");
+    let form = h.app().form;
+    let root = h.ui().add(form, bevel::Panel::new());
+    let key = DocKey::GuiTryIt("panel-inventory".to_owned());
+    let mut doc =
+        crate::gui_doc::try_it::build_document(h.ui(), root, &key, "panel-inventory", &project);
+    // Hover the first inventory cell: the grid opens the item tooltip.
+    let (grid_x, grid_y) = {
+        let screen = doc
+            .state
+            .run
+            .data()
+            .screens
+            .get("panel-inventory")
+            .expect("screen");
+        let grid = screen
+            .elements
+            .iter()
+            .find(|element| element.id == "grid")
+            .expect("grid");
+        (
+            screen.rect[0] + grid.rect[0] + 13,
+            screen.rect[1] + grid.rect[1] + 13,
+        )
+    };
+    doc.state.run.pointer_move(grid_x, grid_y);
+    assert_eq!(doc.state.run.active_tooltip(), Some("inventory-tooltip"));
+    doc.state
+        .run
+        .set_value("inventory.tooltip_visible", GuiValue::Flag(true));
+    let items = crate::gui_doc::try_it::items_for_test(&mut doc, &project, &source);
+    let last_item_picture = items
+        .iter()
+        .rposition(|item| item.element == "item-picture")
+        .expect("inventory item pictures");
+    let first_tooltip = items
+        .iter()
+        .position(|item| item.element == "frame")
+        .expect("tooltip frame");
+    let tooltip_lines = items
+        .iter()
+        .position(|item| item.element == "line-text")
+        .expect("tooltip lines");
+    assert!(
+        first_tooltip > last_item_picture && tooltip_lines > last_item_picture,
+        "the item tooltip is drawn above every item picture: items={last_item_picture}, frame={first_tooltip}, lines={tooltip_lines}"
+    );
+
+    // A dragged item uses the drag overlay above the panel and tooltip.
+    doc.state
+        .run
+        .set_value("inventory.tooltip_visible", GuiValue::Flag(false));
+    doc.state
+        .run
+        .set_value("inventory.dragging", GuiValue::Flag(true));
+    doc.state
+        .run
+        .set_value("inventory.drag_icon", GuiValue::Number(35));
+    doc.state.run.pointer_move(200, 200);
+    assert!(
+        doc.state.run.is_open("drag"),
+        "the drag overlay screen is open behind the inventory"
+    );
+    let items = crate::gui_doc::try_it::items_for_test(&mut doc, &project, &source);
+    let last_item_picture = items
+        .iter()
+        .rposition(|item| item.element == "item-picture")
+        .expect("inventory item pictures");
+    let drag = items
+        .iter()
+        .position(|item| item.element == "drag-item")
+        .expect("dragged item picture");
+    assert!(
+        drag > last_item_picture,
+        "the dragged item picture is above the inventory items: items={last_item_picture}, drag={drag}"
+    );
+}
+
+#[test]
 fn scroll_drag_window_type_filter_and_restart() {
     let Some((mut h, _temp, _hooks)) = open_project("gui-try-input", 1280, 900) else {
         return;
