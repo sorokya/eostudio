@@ -171,7 +171,7 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars",
 "book.guild_rank_name" = "Scout"
 "book.home_name" = "Evergreen"
 "book.icon_type" = 0
-"book.lines" = [{ "item.hovered" = false, "item.text" = "Biography" }, { "item.hovered" = false, "item.text" = "Aria grew up in the quiet village of Evergreen." }, { "item.hovered" = false, "item.text" = "She enjoys exploring the woods and helping travellers." }]
+"book.lines" = [{ "item.hovered" = false, "item.text" = "Biography" }, { "item.hovered" = false, "item.text" = "Aria grew up in the quiet village of Evergreen." }, { "item.hovered" = false, "item.text" = "She enjoys exploring the woods and helping travelers." }]
 "book.partner_name" = "Bram"
 "book.player_name" = "Aria"
 "book.scroll" = 0
@@ -211,7 +211,7 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars",
 "book.guild_rank_name" = "Scout"
 "book.home_name" = "Evergreen"
 "book.icon_type" = 0
-"book.lines" = [{ "item.hovered" = false, "item.text" = "Biography" }, { "item.hovered" = false, "item.text" = "Aria grew up in the quiet village of Evergreen." }, { "item.hovered" = false, "item.text" = "She enjoys exploring the woods and helping travellers." }]
+"book.lines" = [{ "item.hovered" = false, "item.text" = "Biography" }, { "item.hovered" = false, "item.text" = "Aria grew up in the quiet village of Evergreen." }, { "item.hovered" = false, "item.text" = "She enjoys exploring the woods and helping travelers." }]
 "book.partner_name" = "Bram"
 "book.player_name" = "Aria"
 "book.scroll" = 10

@@ -11,7 +11,8 @@ use crate::msg::Msg;
 pub const FALLBACK: &[u8] = include_bytes!("../../../../bevel/assets/fonts/wine-ms-sans-serif.bvf");
 const XP_SANS: &[u8] = include_bytes!("../../../../bevel/assets/fonts/bevel-xp-sans.bvf");
 const VISTA_SANS: &[u8] = include_bytes!("../../../../bevel/assets/fonts/bevel-vista-sans.bvf");
-const UI_SANS: &[u8] = include_bytes!("../../../../bevel/assets/fonts/bevel-ui-sans.bvf");
+pub(crate) const UI_SANS: &[u8] =
+    include_bytes!("../../../../bevel/assets/fonts/bevel-ui-sans.bvf");
 const CAPTION_SANS: &[u8] = include_bytes!("../../../../bevel/assets/fonts/bevel-caption-sans.bvf");
 const ARIAL_METRIC: &[u8] = include_bytes!("../../../../bevel/assets/fonts/bevel-arial-metric.bvf");
 

@@ -848,7 +848,25 @@ pub fn repo_path_title(project: Option<&Project>, path: &str) -> String {
                 }
             }
             eostudio_git::PathKind::ClientTables => return "Client Drawing".to_owned(),
-            eostudio_git::PathKind::Gui => return "Interface".to_owned(),
+            eostudio_git::PathKind::Gui => {
+                if let Some(key) = mapping.key.as_deref() {
+                    if key == "theme.toml" {
+                        return "Colors and Text Styles".to_owned();
+                    }
+                    if let Some(stem) = key
+                        .strip_prefix("screens/")
+                        .and_then(|rest| rest.strip_suffix(".toml"))
+                    {
+                        return project
+                            .gui_data()
+                            .screens
+                            .get(stem)
+                            .map(|screen| screen.name.clone())
+                            .unwrap_or_else(|| humanize_slug(stem));
+                    }
+                }
+                return "Interface".to_owned();
+            }
             eostudio_git::PathKind::Lock
             | eostudio_git::PathKind::Formulas
             | eostudio_git::PathKind::Other => {}
@@ -921,6 +939,7 @@ pub fn changed_path_title(project: Option<&Project>, path: &str) -> String {
         eostudio_git::PathKind::Lock => "Project IDs".to_owned(),
         eostudio_git::PathKind::Formulas => "Formulas".to_owned(),
         eostudio_git::PathKind::ClientTables => "Client Drawing".to_owned(),
+        eostudio_git::PathKind::Gui => repo_path_title(project, path),
         _ => repo_path_title(project, path),
     }
 }
@@ -928,6 +947,156 @@ pub fn changed_path_title(project: Option<&Project>, path: &str) -> String {
 /// Title-case a label (`normal` -> `Normal`, `If diff, once` -> `If Diff, Once`),
 /// preserving all-uppercase acronyms such as `HP` and `NPC`, and turning
 /// `Size2x3` into `2 × 3`.
+/// The readable name of a GUI picture sprite: Title Case for every name, and
+/// series numbered from 0 in the client data start at 1 for people.
+fn raw_sprite_title(sprite: &eostudio_core::gui::SpriteDef) -> String {
+    let raw = if sprite.name.trim().is_empty() {
+        humanize_slug(&sprite.key)
+    } else {
+        sprite.name.clone()
+    };
+    title_case_label(raw.trim())
+}
+
+fn base_sprite_name(
+    raw_title: &str,
+    has_zero_names: &std::collections::BTreeSet<String>,
+) -> String {
+    let title = raw_title.trim_end();
+    let digit_start = title
+        .rfind(|ch: char| !ch.is_ascii_digit())
+        .map_or(0, |index| index + 1);
+    if digit_start < title.len()
+        && digit_start > 0
+        && title.as_bytes()[digit_start - 1] == b' '
+        && let Ok(number) = title[digit_start..].parse::<u32>()
+    {
+        let prefix = &title[..digit_start];
+        let zero_name = format!("{prefix}0").to_lowercase();
+        if has_zero_names.contains(&zero_name) {
+            return format!("{prefix}{}", number + 1);
+        }
+    }
+    title.to_owned()
+}
+
+/// The readable picture name without duplicate-name disambiguation.
+pub fn gui_sprite_name(data: &eostudio_core::gui::GuiData, key: &str) -> String {
+    let Some(sprite) = data.sprites.get(key) else {
+        return title_case_label(&key.replace(['-', '_', '.'], " "));
+    };
+    let has_zero_names: std::collections::BTreeSet<String> = data
+        .sprites
+        .values()
+        .map(|other| raw_sprite_title(other).to_lowercase())
+        .collect();
+    base_sprite_name(&raw_sprite_title(sprite), &has_zero_names)
+}
+
+fn sprite_key_context(key: &str) -> String {
+    let text = key.replace("--", " minus ").replace(['.', '-', '_'], " ");
+    title_case_label(&text)
+}
+
+fn sprite_context_label(key: &str, duplicates: &[&str], multiple_sections: bool) -> String {
+    let prefix = key.split('.').next().unwrap_or("");
+    if multiple_sections {
+        return title_case_label(&prefix.replace(['_', '-'], " "));
+    }
+    let rest = key.split_once('.').map_or(key, |(_, rest)| rest);
+    let segments: Vec<&str> = rest.split(['-', '_']).collect();
+    let others: Vec<Vec<&str>> = duplicates
+        .iter()
+        .map(|candidate| {
+            candidate
+                .split_once('.')
+                .map_or(*candidate, |(_, rest)| rest)
+                .split(['-', '_'])
+                .collect()
+        })
+        .collect();
+    let mut common = 0usize;
+    while common < segments.len()
+        && others.iter().all(|other| {
+            other
+                .get(common)
+                .is_some_and(|segment| *segment == segments[common])
+        })
+    {
+        common += 1;
+    }
+    let suffix = segments[common..].join(" ");
+    if suffix.trim().is_empty() {
+        title_case_label(&prefix.replace(['_', '-'], " "))
+    } else {
+        title_case_label(&suffix)
+    }
+}
+
+/// All picture names in one pass, adding each duplicate's section or key
+/// words so every choice in the picture picker is distinct.
+pub fn gui_sprite_names(
+    data: &eostudio_core::gui::GuiData,
+) -> std::collections::BTreeMap<String, String> {
+    let raw: Vec<(&String, String)> = data
+        .sprites
+        .iter()
+        .map(|(key, sprite)| {
+            let title = if sprite.name.trim().is_empty() {
+                title_case_label(&humanize_slug(&sprite.key))
+            } else {
+                title_case_label(sprite.name.trim())
+            };
+            (key, title)
+        })
+        .collect();
+    let has_zero_names: std::collections::BTreeSet<String> =
+        raw.iter().map(|(_, title)| title.to_lowercase()).collect();
+    let bases: Vec<(&String, String)> = raw
+        .iter()
+        .map(|(key, title)| (*key, base_sprite_name(title, &has_zero_names)))
+        .collect();
+    let mut groups: std::collections::BTreeMap<String, Vec<&str>> =
+        std::collections::BTreeMap::new();
+    for (key, base) in &bases {
+        groups.entry(base.clone()).or_default().push(key.as_str());
+    }
+    let mut out = std::collections::BTreeMap::new();
+    for (key, base) in bases {
+        let duplicates = &groups[&base];
+        if duplicates.len() <= 1 {
+            out.insert(key.clone(), base);
+            continue;
+        }
+        let prefixes: std::collections::BTreeSet<&str> = duplicates
+            .iter()
+            .filter_map(|candidate| candidate.split('.').next())
+            .collect();
+        let multiple_sections = prefixes.len() > 1;
+        let candidate = format!(
+            "{base} ({})",
+            sprite_context_label(key, duplicates, multiple_sections)
+        );
+        let collisions = duplicates
+            .iter()
+            .filter(|other| {
+                let label = format!(
+                    "{base} ({})",
+                    sprite_context_label(other, duplicates, multiple_sections)
+                );
+                label == candidate
+            })
+            .count();
+        let name = if collisions > 1 {
+            format!("{base} ({})", sprite_key_context(key))
+        } else {
+            candidate
+        };
+        out.insert(key.clone(), name);
+    }
+    out
+}
+
 pub fn title_case_label(text: &str) -> String {
     if let Some(size) = size_label(text) {
         return size;
@@ -2117,6 +2286,22 @@ pub fn problem_category(code: &str) -> String {
         eostudio_core::validate::FORMULA_UNKNOWN_NAME => "Unknown formula name",
         eostudio_core::validate::FORMULA_UNEXPECTED_VARIABLE => "Formula does not receive variable",
         "schema-error" => "Schema error",
+        "missing-sprite" => "Missing picture",
+        "missing-style" => "Missing color or style",
+        "missing-action" => "Missing action",
+        "missing-screen" => "Missing screen",
+        "missing-message" => "Missing message",
+        "missing-text" => "Missing text",
+        "missing-value" => "Missing value",
+        "beyond-parent" | "outside-parent" => "Outside its parent",
+        "outside-screen" => "Outside the screen",
+        "overlapping-click-areas" => "Overlapping click areas",
+        "hit-far-from-picture" => "Click area far from picture",
+        "doubled-id" => "Duplicate part id",
+        "list-does-not-fit" => "List does not fit",
+        "unreachable-page" => "Unreachable page",
+        "cut-out-outside-bitmap" => "Picture outside its graphic",
+        "bad-color" => "Invalid color",
         other => {
             let text = other.replace(['_', '-'], " ");
             return title_case_label(&text);
@@ -2151,6 +2336,41 @@ pub fn problem_location(project: Option<&Project>, problem: &Problem) -> String 
             || eostudio_core::gfx_lib::library_name_or_file(file).to_owned(),
             |project| project.gfx_display_name(file),
         ),
+        Location::Gui { screen, element } => {
+            if screen.is_empty() {
+                "Interface".to_owned()
+            } else if let Some(project) = project {
+                let data = project.gui_data();
+                let screen_name = data
+                    .screens
+                    .get(screen)
+                    .map(|screen| screen.name.clone())
+                    .unwrap_or_else(|| humanize_slug(screen));
+                match element
+                    .as_deref()
+                    .and_then(|id| {
+                        data.screens
+                            .get(screen)?
+                            .elements
+                            .iter()
+                            .find(|element| element.id == id)
+                            .map(|element| {
+                                if element.name.trim().is_empty() {
+                                    humanize_slug(&element.id)
+                                } else {
+                                    element.name.clone()
+                                }
+                            })
+                    })
+                    .filter(|name| !name.is_empty())
+                {
+                    Some(part) => format!("{screen_name} - {part}"),
+                    None => screen_name,
+                }
+            } else {
+                humanize_slug(screen)
+            }
+        }
     }
 }
 
@@ -2208,9 +2428,54 @@ fn file_location_label(project: Option<&Project>, path: &str) -> String {
     }
 }
 
+/// Replaces backticked element, sprite and screen keys in GUI findings with
+/// the readable names people know them by.
+fn localize_gui_problem(project: Option<&Project>, problem: &Problem) -> String {
+    let Location::Gui { screen, element } = &problem.location else {
+        return problem.message.clone();
+    };
+    let Some(project) = project else {
+        return problem.message.clone();
+    };
+    let data = project.gui_data();
+    let mut text = problem.message.clone();
+    let mut replacements: Vec<(String, String)> = Vec::new();
+    if let Some(screen) = data.screens.get(screen) {
+        replacements.push((screen.key.clone(), screen.name.clone()));
+        for item in &screen.elements {
+            let name = if item.name.trim().is_empty() {
+                humanize_slug(&item.id)
+            } else {
+                item.name.clone()
+            };
+            replacements.push((item.id.clone(), name));
+        }
+    }
+    for sprite in data.sprites.values() {
+        let name = if sprite.name.trim().is_empty() {
+            humanize_slug(&sprite.key)
+        } else {
+            sprite.name.clone()
+        };
+        replacements.push((sprite.key.clone(), name));
+    }
+    if let Some(element) = element
+        && let Some((_, name)) = replacements.iter().find(|(key, _)| key == element)
+    {
+        text = text.replace(&format!("`{element}`"), name);
+    }
+    for (key, name) in &replacements {
+        if text.contains(&format!("`{key}`")) {
+            text = text.replace(&format!("`{key}`"), name);
+        }
+    }
+    text
+}
+
 /// Plain-language message for a validation problem.
 pub fn problem_message(project: Option<&Project>, problem: &Problem) -> String {
-    let raw = problem.message.trim();
+    let localised = localize_gui_problem(project, problem);
+    let raw = localised.trim();
     match problem.code {
         STALE_LAYERS => {
             return match &problem.location {
@@ -2367,6 +2632,41 @@ fn problem_subject(project: Option<&Project>, location: &Location) -> String {
             || eostudio_core::gfx_lib::library_name_or_file(file).to_owned(),
             |project| project.gfx_display_name(file),
         ),
+        Location::Gui { screen, element } => {
+            if screen.is_empty() {
+                "Interface".to_owned()
+            } else if let Some(project) = project {
+                let data = project.gui_data();
+                let screen_name = data
+                    .screens
+                    .get(screen)
+                    .map(|screen| screen.name.clone())
+                    .unwrap_or_else(|| humanize_slug(screen));
+                match element
+                    .as_deref()
+                    .and_then(|id| {
+                        data.screens
+                            .get(screen)?
+                            .elements
+                            .iter()
+                            .find(|element| element.id == id)
+                            .map(|element| {
+                                if element.name.trim().is_empty() {
+                                    humanize_slug(&element.id)
+                                } else {
+                                    element.name.clone()
+                                }
+                            })
+                    })
+                    .filter(|name| !name.is_empty())
+                {
+                    Some(part) => format!("{screen_name} - {part}"),
+                    None => screen_name,
+                }
+            } else {
+                humanize_slug(screen)
+            }
+        }
     }
 }
 

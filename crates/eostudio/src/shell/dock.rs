@@ -359,6 +359,15 @@ pub(crate) fn tab_context_menu(app: &mut App, ui: &mut Ui<Msg>, point: Point) ->
             )),
         );
     }
+    if let DocKey::GuiScreen(screen) = &key {
+        menu = menu.item(
+            MenuItem::new("Compare with Client &Default").on_click(Msg::Menu(
+                MenuMsg::OpenDocument(DocKey::GuiCompare {
+                    screen: screen.clone(),
+                }),
+            )),
+        );
+    }
     let pin_label = if pinned { "&Unpin Tab" } else { "&Pin Tab" };
     let menu = menu
         .separator()

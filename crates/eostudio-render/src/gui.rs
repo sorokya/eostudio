@@ -1718,17 +1718,28 @@ pub fn paint(
     text: &dyn TextRenderer,
 ) -> Rgba8 {
     let mut image = Rgba8::filled(width, height, [0, 0, 0, 255]);
+    paint_over(&mut image, items, bitmaps, text);
+    image
+}
+
+/// Paints draw items over an existing picture, keeping what is already there
+/// outside transparent sprites and fills.
+pub fn paint_over(
+    image: &mut Rgba8,
+    items: &[DrawItem],
+    bitmaps: &dyn BitmapSource,
+    text: &dyn TextRenderer,
+) {
     for item in items {
         match &item.kind {
-            DrawKind::Sprite(sprite) => draw_sprite(&mut image, sprite, bitmaps, item.clip),
-            DrawKind::Fill(fill) => draw_fill(&mut image, fill, item.clip),
-            DrawKind::Text(draw_text) => draw_text_item(&mut image, draw_text, text, item.clip),
-            DrawKind::Graphic(graphic) => draw_graphic(&mut image, graphic, bitmaps, item.clip),
-            DrawKind::Figure(figure) => draw_figure(&mut image, figure, bitmaps, item.clip),
-            DrawKind::Special(special) => draw_special(&mut image, special, bitmaps, item.clip),
+            DrawKind::Sprite(sprite) => draw_sprite(image, sprite, bitmaps, item.clip),
+            DrawKind::Fill(fill) => draw_fill(image, fill, item.clip),
+            DrawKind::Text(draw_text) => draw_text_item(image, draw_text, text, item.clip),
+            DrawKind::Graphic(graphic) => draw_graphic(image, graphic, bitmaps, item.clip),
+            DrawKind::Figure(figure) => draw_figure(image, figure, bitmaps, item.clip),
+            DrawKind::Special(special) => draw_special(image, special, bitmaps, item.clip),
         }
     }
-    image
 }
 
 fn draw_text_item(

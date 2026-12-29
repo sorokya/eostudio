@@ -14,10 +14,10 @@ when = [
 # [0, 19, width+20, 18] half blended (alpha level 128) at
 # (26 * hover_col_end + 145, 26 * hover_row_end + 342) or at the left flip
 # x = 26 * hover_col + 87 - hover_text_width. Text is MS Sans Serif 8 at
-# frame x + 10, y + 2, colour index special 0/5 #e1e1e1, 1/2 #f5c89c, 3/4 #fff0a5.
+# frame x + 10, y + 2, color index special 0/5 #e1e1e1, 1/2 #f5c89c, 3/4 #fff0a5.
 # The sample is drawn at its base 145,342 with 104x18; background width is
 # hover_text_width + 20 (the fixed sample cut is [0,19,104,18]).
-# Position, flip and colour rules are in values under item_tooltip.*.
+# Position, flip and color rules are in values under item_tooltip.*.
 
 [[element]]
 id = "background"

@@ -77,6 +77,15 @@ pub(crate) fn history_path_for_node(project: &Project, node_key: &str) -> Option
     if node_key == "formulas" {
         return Some("formulas.toml".to_owned());
     }
+    if let Some(screen) = node_key.strip_prefix("gui-screen:") {
+        return Some(format!("gui/screens/{screen}.toml"));
+    }
+    if node_key == "gui-theme" {
+        return Some("gui/theme.toml".to_owned());
+    }
+    if node_key == "gui-messages" {
+        return Some("gui/messages.toml".to_owned());
+    }
     None
 }
 

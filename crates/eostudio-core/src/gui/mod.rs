@@ -1,5 +1,4 @@
 //! GUI format model, reader, writer, evaluation and checks (docs/gui/format.md).
-
 pub mod builtin;
 pub mod checks;
 pub mod edit;

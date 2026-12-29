@@ -31,6 +31,7 @@ pub fn table_icon_kind(table: &str) -> Icon {
         "help" | "help_pages" => Icon::HelpPages,
         "schemas" | "schema" => Icon::Schemas,
         "formulas" | "formula" => Icon::Formulas,
+        "interface" => Icon::Interface,
         _ => Icon::Default,
     }
 }
@@ -61,6 +62,7 @@ mod tests {
         "help",
         "schemas",
         "formulas",
+        "interface",
     ];
 
     #[test]

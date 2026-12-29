@@ -130,70 +130,70 @@ rect = [23, 38, 22, 18]
 
 [[sprite]]
 key = "menu.hair-color-0"
-name = "Hair Colour Icon 0"
+name = "Hair Color Icon 0"
 file = 1
 graphic = 122
 rect = [0, 0, 22, 19]
 
 [[sprite]]
 key = "menu.hair-color-1"
-name = "Hair Colour Icon 1"
+name = "Hair Color Icon 1"
 file = 1
 graphic = 122
 rect = [23, 0, 22, 19]
 
 [[sprite]]
 key = "menu.hair-color-2"
-name = "Hair Colour Icon 2"
+name = "Hair Color Icon 2"
 file = 1
 graphic = 122
 rect = [46, 0, 22, 19]
 
 [[sprite]]
 key = "menu.hair-color-3"
-name = "Hair Colour Icon 3"
+name = "Hair Color Icon 3"
 file = 1
 graphic = 122
 rect = [69, 0, 22, 19]
 
 [[sprite]]
 key = "menu.hair-color-4"
-name = "Hair Colour Icon 4"
+name = "Hair Color Icon 4"
 file = 1
 graphic = 122
 rect = [92, 0, 22, 19]
 
 [[sprite]]
 key = "menu.hair-color-5"
-name = "Hair Colour Icon 5"
+name = "Hair Color Icon 5"
 file = 1
 graphic = 122
 rect = [115, 0, 22, 19]
 
 [[sprite]]
 key = "menu.hair-color-6"
-name = "Hair Colour Icon 6"
+name = "Hair Color Icon 6"
 file = 1
 graphic = 122
 rect = [138, 0, 22, 19]
 
 [[sprite]]
 key = "menu.hair-color-7"
-name = "Hair Colour Icon 7"
+name = "Hair Color Icon 7"
 file = 1
 graphic = 122
 rect = [161, 0, 22, 19]
 
 [[sprite]]
 key = "menu.hair-color-8"
-name = "Hair Colour Icon 8"
+name = "Hair Color Icon 8"
 file = 1
 graphic = 122
 rect = [184, 0, 22, 19]
 
 [[sprite]]
 key = "menu.hair-color-9"
-name = "Hair Colour Icon 9"
+name = "Hair Color Icon 9"
 file = 1
 graphic = 122
 rect = [207, 0, 22, 19]

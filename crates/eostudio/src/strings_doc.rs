@@ -156,6 +156,8 @@ pub struct StringsDoc {
     pub detail_splitter: Handle<Splitter>,
     pub detail_editor: Handle<Memo<Msg>>,
     pub detail_error: Handle<Label>,
+    pub used_by_label: Handle<Label>,
+    pub used_by_text: String,
     /// Translator view controls (shown for multilingual grouped documents).
     pub source_label: Handle<Label>,
     pub source_combo: Handle<ComboBox<Msg>>,
@@ -731,11 +733,13 @@ fn layout_detail_panel(ui: &mut Ui<Msg>, doc: &StringsDoc) {
     if !grouped {
         let inner_w = (width - margin * 2).max(120);
         let error_y = (height - 22).max(24);
-        if error_visible {
-            ui[doc.detail_editor].set_bounds(margin, 20, inner_w, (error_y - 22).max(24));
+        let used_by_y = if error_visible {
+            (error_y - 19).max(20)
         } else {
-            ui[doc.detail_editor].set_bounds(margin, 20, inner_w, (height - 24).max(24));
-        }
+            error_y
+        };
+        ui[doc.detail_editor].set_bounds(margin, 20, inner_w, (used_by_y - 22).max(24));
+        ui[doc.used_by_label].set_bounds(margin, used_by_y, inner_w, 17);
         ui[doc.detail_error].set_bounds(margin, error_y, inner_w, 18);
         return;
     }
@@ -784,7 +788,9 @@ fn layout_detail_panel(ui: &mut Ui<Msg>, doc: &StringsDoc) {
     if warning_visible {
         bottom = (warning_y - 4).max(60);
     }
-    let bottom = bottom.max(60);
+    let used_by_y = (bottom - 18).max(60);
+    ui[doc.used_by_label].set_bounds(margin, used_by_y, (width - margin * 2).max(80), 17);
+    let bottom = (used_by_y - 2).max(60);
     let paired = is_paired(&doc.mode);
     let half = ((width - margin * 2 - gap) / 2).max(80);
     let right_x = margin + half + gap;
@@ -1491,6 +1497,13 @@ pub fn build_strings_document(
             .bounds(8, 178, 400, 20)
             .visible(false),
     );
+    let used_by_label = ui.add(
+        detail_group,
+        Label::new("")
+            .show_accel_char(false)
+            .auto_size(false)
+            .bounds(8, 170, 400, 17),
+    );
     let source_title_editor = ui.add(
         detail_group,
         Edit::new("")
@@ -1704,6 +1717,8 @@ pub fn build_strings_document(
         detail_splitter,
         detail_editor,
         detail_error,
+        used_by_label,
+        used_by_text: String::new(),
         source_label,
         source_combo,
         target_label,
@@ -2135,7 +2150,69 @@ pub fn refresh_strings_doc(ui: &mut Ui<Msg>, doc: &mut StringsDoc, project: &Pro
     }
     update_strings_hint(ui, doc);
     refresh_detail(ui, doc);
+    refresh_used_by(ui, doc, project);
     sync_strings_buttons(ui, doc);
+}
+
+/// Updates the read-only Used By detail line for the selected string row.
+pub fn refresh_used_by(ui: &mut Ui<Msg>, doc: &mut StringsDoc, project: &Project) {
+    let data = project.gui_data();
+    let mut lines: Vec<u32> = Vec::new();
+    if let Some(selected) = doc.selected {
+        match &doc.mode {
+            StringsMode::Lines => {
+                if let Some(number) = doc
+                    .file
+                    .strip_prefix("strings/dat")
+                    .and_then(|rest| rest.strip_suffix(".toml"))
+                    .and_then(|stem| stem.parse::<u32>().ok())
+                {
+                    lines.push(number << 16 | (selected as u32 + 1));
+                }
+            }
+            StringsMode::Group {
+                layout, columns, ..
+            } => {
+                let parts = layout.lines_per_row();
+                let content = doc.selected_col.saturating_sub(1);
+                let language = content / parts;
+                let part = content % parts;
+                if let Some((_, file_stem)) = columns.get(language)
+                    && let Some(number) = file_stem
+                        .strip_prefix("dat")
+                        .and_then(|rest| rest.parse::<u32>().ok())
+                {
+                    let line = selected as u32 * parts as u32 + part as u32 + 1;
+                    lines.push(number << 16 | line);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut usages = Vec::new();
+    for (key, text) in &data.texts {
+        if lines.contains(&(text.table << 16 | text.line)) {
+            for usage in crate::gui_doc::content::string_usages(&data, key) {
+                if !usages
+                    .iter()
+                    .any(|existing: &String| existing == &usage.label)
+                {
+                    usages.push(usage.label);
+                }
+            }
+        }
+    }
+    let text = if usages.is_empty() {
+        "Used By: not used in the interface".to_owned()
+    } else {
+        format!("Used By: {}", usages.join(", "))
+    };
+    if doc.used_by_text != text {
+        doc.used_by_text = text.clone();
+    }
+    if ui[doc.used_by_label].caption() != text {
+        ui[doc.used_by_label].set_caption(text);
+    }
 }
 
 fn sync_strings_buttons(ui: &mut Ui<Msg>, doc: &StringsDoc) {
@@ -2306,6 +2383,7 @@ pub fn focus_strings_cell(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, line: u
     }
     update_strings_hint(ui, doc);
     refresh_detail(ui, doc);
+    refresh_used_by(ui, doc, &project);
     sync_strings_buttons(ui, doc);
 }
 
@@ -2422,6 +2500,7 @@ impl App {
                     refresh_detail(ui, strings);
                     sync_strings_buttons(ui, strings);
                 }
+                refresh_used_by(ui, strings, &project);
                 self.refresh_commands(ui);
             }
             StringsMsg::DetailChanged { doc, text } => {

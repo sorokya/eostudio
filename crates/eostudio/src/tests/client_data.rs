@@ -5199,7 +5199,7 @@ fn r5_strings_detail_editors_use_the_space_under_the_text() {
         h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
         let _ = h.render();
         let _ = h.render();
-        let (group, editor, source_editor) = {
+        let (group, editor, source_editor, used_by) = {
             let strings = h
                 .app()
                 .documents
@@ -5211,6 +5211,7 @@ fn r5_strings_detail_editors_use_the_space_under_the_text() {
                 strings.detail_group,
                 strings.detail_editor,
                 strings.source_editor,
+                strings.used_by_label,
             )
         };
         let group_rect = h.widget_rect(group).expect("detail group visible");
@@ -5223,10 +5224,16 @@ fn r5_strings_detail_editors_use_the_space_under_the_text() {
             .map(|rect| rect.bottom())
             .max()
             .expect("editor visible");
-        let gap = group_rect.bottom() - lowest;
+        let used_by_rect = h.widget_rect(used_by).expect("Used By label visible");
+        let used_gap = used_by_rect.y - lowest;
         assert!(
-            (0..=12).contains(&gap),
-            "{file} ({grouped}): the edit boxes reach the bottom of the detail group instead of leaving an empty strip: gap {gap}, group {group_rect:?}, editors {editors:?}"
+            (0..=8).contains(&used_gap),
+            "{file} ({grouped}): the edit boxes meet the Used By detail line instead of leaving an empty strip: gap {used_gap}, group {group_rect:?}, editors {editors:?}, used by {used_by_rect:?}"
+        );
+        let bottom_gap = group_rect.bottom() - used_by_rect.bottom();
+        assert!(
+            (0..=12).contains(&bottom_gap),
+            "{file} ({grouped}): the Used By line sits at the bottom of the detail group: gap {bottom_gap}, group {group_rect:?}, used by {used_by_rect:?}"
         );
     }
 }

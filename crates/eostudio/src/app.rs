@@ -123,6 +123,65 @@ pub(crate) fn validate_with_source(
                 )
             },
         ));
+        let gui_data = project.gui_data();
+        let check_sizes = project.manifest.preset != "0.0.28";
+        let (findings, baseline) = if check_sizes {
+            let sizes = |file: u32, id: u32| {
+                eostudio_render::BitmapSource::size(
+                    source,
+                    eostudio_render::BitmapRef::new(u16::try_from(file).ok()?, id),
+                )
+            };
+            (
+                eostudio_core::gui::check(&gui_data, Some(&sizes)),
+                eostudio_core::gui::check(
+                    eostudio_core::gui::builtin_for_preset(&project.manifest.preset),
+                    Some(&sizes),
+                ),
+            )
+        } else {
+            (
+                eostudio_core::gui::check(&gui_data, None),
+                eostudio_core::gui::check(
+                    eostudio_core::gui::builtin_for_preset(&project.manifest.preset),
+                    None,
+                ),
+            )
+        };
+        for finding in findings {
+            // The built-in client screens have a few intentional overlaps and
+            // decorations that overflow their list cells; only report what the
+            // project adds or changes.
+            if baseline.iter().any(|known| {
+                known.screen == finding.screen
+                    && known.element == finding.element
+                    && known.kind == finding.kind
+                    && known.message == finding.message
+            }) {
+                continue;
+            }
+            let severity = match finding.kind {
+                "missing-sprite"
+                | "missing-value"
+                | "missing-screen"
+                | "missing-action"
+                | "missing-text"
+                | "doubled-id"
+                | "outside-screen"
+                | "cut-out-outside-bitmap"
+                | "bad-color" => validate::Severity::Error,
+                _ => validate::Severity::Warning,
+            };
+            problems.push(validate::Problem {
+                severity,
+                code: finding.kind,
+                location: validate::Location::Gui {
+                    screen: finding.screen.unwrap_or_default(),
+                    element: finding.element,
+                },
+                message: finding.message,
+            });
+        }
         validate::sort_problems(&mut problems);
     }
     problems
@@ -351,6 +410,7 @@ struct DocumentSaveSnapshot {
     save_point: eostudio_core::edit::SavePoint,
     save_cursor: usize,
     quest_saved: Option<(String, eostudio_quest::Dialect)>,
+    gui_saved: Option<crate::gui_doc::GuiSavePoint>,
 }
 
 /// Background save state. `again` queues one more save when Save is pressed
@@ -633,6 +693,13 @@ pub struct App {
     pub(crate) paint_rename: Option<crate::gfx_paint_doc::PaintRenameDialog>,
     /// Paint canvas clipboard (own format, shared between frames and documents).
     pub(crate) paint_clipboard: Option<crate::gfx_paint_doc::PaintClipboard>,
+    /// Open picture picker for the GUI designer, if any.
+    pub(crate) gui_picker: Option<crate::gui_doc::picker::GuiPicker>,
+    pub(crate) gui_string_picker: Option<crate::gui_doc::string_picker::StringPicker>,
+    /// Parts copied or cut in the GUI designer.
+    pub(crate) gui_clipboard: Option<(String, Vec<eostudio_core::gui::Element>)>,
+    /// Target of the open color dialog in a GUI document.
+    pub(crate) gui_color_target: Option<(DocKey, String, bevel::PropertyId)>,
     /// Open modal map coordinate picker (D19).
     pub(crate) coord_picker: Option<CoordPicker>,
     pub(crate) rename_gfx_number: Option<u32>,
@@ -917,6 +984,10 @@ impl Application for App {
             paint_color_form: None,
             paint_rename: None,
             paint_clipboard: None,
+            gui_picker: None,
+            gui_string_picker: None,
+            gui_clipboard: None,
+            gui_color_target: None,
             coord_picker: None,
             rename_gfx_number: None,
             rename_gfx_text: String::new(),
@@ -1340,6 +1411,13 @@ impl App {
         if self.open.is_some() {
             self.refresh_map_docks(ui);
         }
+        if self
+            .documents
+            .iter()
+            .any(|document| document.gui.is_some() || document.gui_theme.is_some())
+        {
+            crate::gui_doc::refresh_after_gui_change(self, ui, &DocKey::GuiTheme);
+        }
         self.refresh_commands(ui);
     }
 
@@ -1679,6 +1757,7 @@ impl App {
             Msg::Compare(message) => self.handle_compare_message(ui, message),
             Msg::Recovery(message) => crate::recovery::handle_message(self, ui, message),
             Msg::Start(message) => self.handle_start(ui, message),
+            Msg::Gui(message) => crate::gui_doc::handle_gui_message(self, ui, message),
         }
         self.capture_focused_document(ui);
         let map_panning = self
@@ -2347,6 +2426,13 @@ impl App {
     fn revert_document(&mut self, ui: &mut Ui<Msg>, key: &DocKey) {
         if matches!(key, DocKey::Quest(_)) {
             crate::quest_doc::revert_document(self, ui, key);
+            return;
+        }
+        if matches!(
+            key,
+            DocKey::GuiScreen(_) | DocKey::GuiTheme | DocKey::GuiMessages
+        ) {
+            crate::gui_doc::revert_document(self, ui, key);
             return;
         }
         let Some(index) = self
@@ -4105,6 +4191,8 @@ impl App {
                     .quest
                     .as_ref()
                     .map(|quest| (quest.current.clone(), quest.dialect)),
+                gui_saved: (document.gui.is_some() || document.gui_theme.is_some())
+                    .then(|| document.gui_history.save_point()),
             })
             .collect()
     }
@@ -4119,7 +4207,10 @@ impl App {
             else {
                 continue;
             };
-            if let Some((saved, dialect)) = &snapshot.quest_saved {
+            if let Some(saved_point) = snapshot.gui_saved {
+                document.gui_save_point = saved_point;
+                document.dirty = !document.gui_history.is_clean_at(saved_point);
+            } else if let Some((saved, dialect)) = &snapshot.quest_saved {
                 if let Some(quest) = document.quest.as_mut() {
                     quest.saved = saved.clone();
                     quest.saved_dialect = *dialect;
@@ -4861,6 +4952,27 @@ impl App {
             return;
         }
 
+        if matches!(key, DocKey::GuiScreen(_)) {
+            crate::gui_doc::open_document(self, ui, &key, preview);
+            self.mark_document_preview(ui, &key, preview);
+            return;
+        }
+        if key == DocKey::GuiTheme {
+            crate::gui_doc::theme::open_document(self, ui, &key, preview);
+            self.mark_document_preview(ui, &key, preview);
+            return;
+        }
+        if key == DocKey::GuiMessages {
+            crate::gui_doc::messages_doc::open_document(self, ui, &key, preview);
+            self.mark_document_preview(ui, &key, preview);
+            return;
+        }
+        if matches!(key, DocKey::GuiCompare { .. }) {
+            crate::gui_doc::compare::open_document(self, ui, &key, preview);
+            self.mark_document_preview(ui, &key, preview);
+            return;
+        }
+
         if let DocKey::Text(_) = &key {
             self.open_text_document(ui, &key);
             self.mark_document_preview(ui, &key, preview);
@@ -5034,7 +5146,15 @@ impl App {
             return;
         }
         let document = &self.documents[index];
-        if let Some(map) = document.map.as_ref() {
+        if let Some(gui) = document.gui.as_ref() {
+            ui.focus(gui.surface);
+        } else if let Some(theme) = document.gui_theme.as_ref() {
+            ui.focus(theme.colors_list);
+        } else if let Some(messages) = document.gui_messages.as_ref() {
+            ui.focus(messages.list);
+        } else if let Some(compare) = document.gui_compare.as_ref() {
+            ui.focus(compare.list);
+        } else if let Some(map) = document.map.as_ref() {
             ui.focus(map.viewport);
         } else if let Some(formula) = document.formula.as_ref() {
             ui.focus(formula.expression_edit);
@@ -5214,6 +5334,15 @@ impl App {
                 );
                 self.refresh_commands(ui);
             }
+            return;
+        }
+        if let Some(key) = self.active_document_key(ui)
+            && matches!(
+                key,
+                DocKey::GuiScreen(_) | DocKey::GuiTheme | DocKey::GuiMessages
+            )
+        {
+            crate::gui_doc::undo_redo(self, ui, &key, undo);
             return;
         }
         let active_index = ui[self.dock]
@@ -7713,6 +7842,26 @@ impl App {
             self.refresh_commands(ui);
             return;
         }
+        if let Some(key) = self.active_document_key(ui)
+            && matches!(key, DocKey::GuiScreen(_))
+        {
+            let tool = match action {
+                EditAction::Cut => Some(crate::msg::GuiToolAction::Cut),
+                EditAction::Copy => Some(crate::msg::GuiToolAction::Copy),
+                EditAction::Paste => Some(crate::msg::GuiToolAction::Paste),
+                EditAction::Delete => Some(crate::msg::GuiToolAction::Delete),
+                EditAction::SelectAll => {
+                    crate::gui_doc::select_all_parts(self, ui, &key);
+                    self.refresh_commands(ui);
+                    return;
+                }
+            };
+            if let Some(action) = tool {
+                crate::gui_doc::tool_action(self, ui, &key, action);
+            }
+            self.refresh_commands(ui);
+            return;
+        }
         if let Some(ctx) = self.focused_record_grid(ui) {
             if ui[ctx.grid].editing().is_some() {
                 // Editing keys belong to the open cell editor; never run a
@@ -7818,6 +7967,13 @@ impl App {
     }
 
     fn handle_select_none(&mut self, ui: &mut Ui<Msg>) {
+        if let Some(key) = self.active_document_key(ui)
+            && matches!(key, DocKey::GuiScreen(_))
+        {
+            crate::gui_doc::select_part(self, ui, &key, None);
+            self.refresh_commands(ui);
+            return;
+        }
         if let Some(ctx) = self.focused_record_grid(ui) {
             ui[ctx.grid].select(None);
         } else if let Some(ctx) = self.focused_strings_grid(ui) {
@@ -12098,7 +12254,14 @@ impl App {
                     }
                 }
                 UndoChoice::Document => {
-                    if let Some(quest) = document.quest.as_ref() {
+                    if matches!(
+                        document.key,
+                        DocKey::GuiScreen(_) | DocKey::GuiTheme | DocKey::GuiMessages
+                    ) {
+                        let (undo_label, redo_label) =
+                            crate::gui_doc::history_labels(self, &doc_key);
+                        if undo { undo_label } else { redo_label }
+                    } else if let Some(quest) = document.quest.as_ref() {
                         crate::quest_doc::undo_label(quest, undo).map(str::to_owned)
                     } else if undo {
                         document
@@ -12259,6 +12422,11 @@ impl App {
         menus::update_build_menu(ui, self.form, has_project, &targets);
         toolbar::set_enabled(ui, self.toolbar, has_project, !targets.is_empty());
         let active_document = self.active_open_document(ui);
+        menus::set_gui_format_commands(
+            ui,
+            self.form,
+            active_document.is_some_and(|document| matches!(document.key, DocKey::GuiScreen(_))),
+        );
         let (undo_label, redo_label) = self.undo_redo_labels(ui);
         menus::set_edit_commands(ui, self.form, undo_label.is_some(), redo_label.is_some());
         menus::set_insert_reference_command(

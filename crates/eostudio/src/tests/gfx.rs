@@ -419,7 +419,9 @@ fn f4_graphics_names_picker_documents_previews_and_screenshots() {
     h.ui()[tree].select(Some(first_item));
     h.send(Msg::Tree(TreeMsg::Selected(Some(first_item))));
     if let Some(rect) = h.widget_rect(h.app().project_tree) {
-        h.pointer_move(Point::new(rect.x + 30, rect.y + 30));
+        // Interface is the first root section, so Items' first child sits one
+        // row further down than in the old tree.
+        h.pointer_move(Point::new(rect.x + 30, rect.y + 50));
         h.run_timers_after(Duration::from_millis(700));
     }
     assert!(
