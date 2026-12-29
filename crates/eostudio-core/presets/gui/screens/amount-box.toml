@@ -1,0 +1,301 @@
+key = "amount-box"
+name = "Amount"
+kind = "box"
+rect = [190, 70, 265, 170]
+draggable = [10, 8, 365, 139]
+layer = 290
+
+[[element]]
+id = "background"
+name = "Amount box"
+kind = "image"
+rect = [0, 0, 265, 170]
+sprite = "amount-box.background"
+drag = "window"
+
+[[element]]
+id = "title-junk"
+name = "Junk title strip"
+kind = "image"
+rect = [11, 10, 242, 21]
+sprite = "amount-box.title-junk"
+when = [{ value = "game.amount_box_kind", is = 2 }]
+
+[[element]]
+id = "title-amount"
+name = "Amount title strip"
+kind = "image"
+rect = [11, 10, 242, 21]
+sprite = "amount-box.title-amount"
+when = [{ value = "game.amount_box_kind", is = 3 }]
+
+[[element]]
+id = "title-trade"
+name = "Trade title strip"
+kind = "image"
+rect = [11, 10, 242, 21]
+sprite = "amount-box.title-trade"
+when = [{ value = "game.amount_box_kind", is = 4 }]
+
+[[element]]
+id = "title-bank"
+name = "Bank title strip"
+kind = "image"
+rect = [11, 10, 242, 21]
+sprite = "amount-box.title-bank"
+when = [{ any = [{ value = "game.amount_box_kind", is = 6 }, { value = "game.amount_box_kind", is = 7 }] }]
+
+[[element]]
+id = "title-shop"
+name = "Shop title strip"
+kind = "image"
+rect = [11, 10, 242, 21]
+sprite = "amount-box.title-shop"
+when = [{ any = [{ value = "game.amount_box_kind", is = 8 }, { value = "game.amount_box_kind", is = 9 }, { value = "game.amount_box_kind", is = 10 }] }]
+
+[[element]]
+id = "amount-title"
+name = "How much of the item"
+kind = "label"
+rect = [20, 40, 230, 16]
+text = "{text:game.HowMuch} {game.amount_item_name}"
+style = "popup"
+
+[[element]]
+id = "prompt-drop-or-chest"
+name = "Drop or chest prompt"
+kind = "label"
+rect = [20, 56, 230, 16]
+text = "{text:game.57}"
+style = "popup"
+when = [{ any = [{ value = "game.amount_box_kind", is = 1 }, { value = "game.amount_box_kind", is = 5 }] }]
+
+[[element]]
+id = "prompt-junk"
+name = "Junk prompt"
+kind = "label"
+rect = [20, 56, 230, 16]
+text = "{text:game.58}"
+style = "popup"
+when = [{ value = "game.amount_box_kind", is = 2 }]
+
+[[element]]
+id = "prompt-amount"
+name = "Amount prompt"
+kind = "label"
+rect = [20, 56, 230, 16]
+text = "{text:game.59}"
+style = "popup"
+when = [{ value = "game.amount_box_kind", is = 3 }]
+
+[[element]]
+id = "prompt-trade"
+name = "Trade prompt"
+kind = "label"
+rect = [20, 56, 230, 16]
+text = "{text:game.107}"
+style = "popup"
+when = [{ value = "game.amount_box_kind", is = 4 }]
+
+[[element]]
+id = "prompt-bank-deposit"
+name = "Bank deposit prompt"
+kind = "label"
+rect = [20, 56, 230, 16]
+text = "{text:game.134}"
+style = "popup"
+when = [{ any = [{ value = "game.amount_box_kind", is = 6 }, { value = "game.amount_box_kind", is = 11 }] }]
+
+[[element]]
+id = "prompt-bank-withdraw"
+name = "Bank withdraw prompt"
+kind = "label"
+rect = [20, 56, 230, 16]
+text = "{text:game.133}"
+style = "popup"
+when = [{ value = "game.amount_box_kind", is = 7 }]
+
+[[element]]
+id = "prompt-shop-buy"
+name = "Shop buy prompt"
+kind = "label"
+rect = [20, 56, 230, 16]
+text = "{text:game.131}"
+style = "popup"
+when = [{ value = "game.amount_box_kind", is = 8 }]
+
+[[element]]
+id = "prompt-shop-sell"
+name = "Shop sell prompt"
+kind = "label"
+rect = [20, 56, 230, 16]
+text = "{text:game.132}"
+style = "popup"
+when = [{ value = "game.amount_box_kind", is = 9 }]
+
+[[element]]
+id = "prompt-locker"
+name = "Locker prompt"
+kind = "label"
+rect = [20, 56, 230, 16]
+text = "{text:game.177}"
+style = "popup"
+when = [{ value = "game.amount_box_kind", is = 10 }]
+
+[[element]]
+id = "amount-edit"
+name = "Amount to use"
+kind = "edit"
+rect = [158, 94, 72, 20]
+value = "game.amount_text"
+style = "popup-edits"
+max_length = 8
+filter = "number"
+min = 1
+max = "game.amount_max"
+border = false
+background = false
+when = [{ value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }, { value = "game.social_is_open", is = false }]
+
+[[element]]
+id = "amount-text-over"
+name = "Amount text shown over a box"
+kind = "label"
+rect = [163, 97, 70, 16]
+text = "{game.amount_text}"
+style = "popup-edits"
+when = [{ any = [{ value = "game.message_visible", is = true }, { value = "game.social_is_open", is = true }] }]
+
+[[element]]
+id = "slider-knob"
+name = "Amount slider"
+kind = "image"
+rect = [25, 96, 16, 15]
+sprite = "amount.knob"
+
+[[element]]
+id = "slider-drag"
+name = "Amount slider track"
+kind = "area"
+rect = [25, 97, 16, 15]
+drag = "amount-slider"
+
+[[element]]
+id = "ok-drop"
+name = "OK"
+kind = "button"
+rect = [60, 125, 90, 28]
+hit = [60, 125, 89, 27]
+sprite = "game.button-4"
+action = "amount.confirm-drop-item"
+when = [{ value = "game.amount_box_kind", is = 1 }]
+
+[[element]]
+id = "ok-junk"
+name = "OK"
+kind = "button"
+rect = [60, 125, 90, 28]
+hit = [60, 125, 89, 27]
+sprite = "game.button-4"
+action = "amount.confirm-junk-item"
+when = [{ value = "game.amount_box_kind", is = 2 }]
+
+[[element]]
+id = "ok-amount"
+name = "OK"
+kind = "button"
+rect = [60, 125, 90, 28]
+hit = [60, 125, 89, 27]
+sprite = "game.button-4"
+action = "amount.confirm-amount"
+when = [{ value = "game.amount_box_kind", is = 3 }]
+
+[[element]]
+id = "ok-trade"
+name = "OK"
+kind = "button"
+rect = [60, 125, 90, 28]
+hit = [60, 125, 89, 27]
+sprite = "game.button-4"
+action = "amount.confirm-trade-add"
+when = [{ value = "game.amount_box_kind", is = 4 }]
+
+[[element]]
+id = "ok-chest"
+name = "OK"
+kind = "button"
+rect = [60, 125, 90, 28]
+hit = [60, 125, 89, 27]
+sprite = "game.button-4"
+action = "amount.confirm-chest-add"
+when = [{ value = "game.amount_box_kind", is = 5 }]
+
+[[element]]
+id = "ok-bank-deposit"
+name = "OK"
+kind = "button"
+rect = [60, 125, 90, 28]
+hit = [60, 125, 89, 27]
+sprite = "game.button-4"
+action = "amount.confirm-bank-deposit"
+when = [{ value = "game.amount_box_kind", is = 6 }]
+
+[[element]]
+id = "ok-bank-withdraw"
+name = "OK"
+kind = "button"
+rect = [60, 125, 90, 28]
+hit = [60, 125, 89, 27]
+sprite = "game.button-4"
+action = "amount.confirm-bank-withdraw"
+when = [{ value = "game.amount_box_kind", is = 7 }]
+
+[[element]]
+id = "ok-shop-buy"
+name = "OK"
+kind = "button"
+rect = [60, 125, 90, 28]
+hit = [60, 125, 89, 27]
+sprite = "game.button-4"
+action = "amount.confirm-shop-buy"
+when = [{ value = "game.amount_box_kind", is = 8 }]
+
+[[element]]
+id = "ok-shop-sell"
+name = "OK"
+kind = "button"
+rect = [60, 125, 90, 28]
+hit = [60, 125, 89, 27]
+sprite = "game.button-4"
+action = "amount.confirm-shop-sell"
+when = [{ value = "game.amount_box_kind", is = 9 }]
+
+[[element]]
+id = "ok-locker"
+name = "OK"
+kind = "button"
+rect = [60, 125, 90, 28]
+hit = [60, 125, 89, 27]
+sprite = "game.button-4"
+action = "amount.confirm-locker-add"
+when = [{ value = "game.amount_box_kind", is = 10 }]
+
+[[element]]
+id = "ok-guild"
+name = "OK"
+kind = "button"
+rect = [60, 125, 90, 28]
+hit = [60, 125, 89, 27]
+sprite = "game.button-4"
+action = "amount.confirm-guild-deposit"
+when = [{ value = "game.amount_box_kind", is = 11 }]
+
+[[element]]
+id = "cancel"
+name = "Cancel"
+kind = "button"
+rect = [153, 125, 90, 28]
+hit = [153, 125, 89, 27]
+sprite = "game.button-1"
+action = "amount.cancel"
+sound = "dialog-button-click"

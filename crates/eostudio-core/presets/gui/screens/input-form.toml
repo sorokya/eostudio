@@ -1,0 +1,473 @@
+key = "input-form"
+name = "Input Form"
+kind = "box"
+rect = [155, 32, 330, 240]
+draggable = [10, 8, 300, 69]
+layer = 320
+
+[[element]]
+id = "body-2"
+name = "Form body, two rows"
+kind = "image"
+rect = [0, 0, 330, 171]
+sprite = "form.body-2"
+drag = "window"
+when = [{ value = "game.form_row_count", is = 2 }]
+
+[[element]]
+id = "body-3"
+name = "Form body, three rows"
+kind = "image"
+rect = [0, 0, 330, 194]
+sprite = "form.body-3"
+drag = "window"
+when = [{ value = "game.form_row_count", is = 3 }]
+
+[[element]]
+id = "body-4"
+name = "Form body, four rows"
+kind = "image"
+rect = [0, 0, 330, 217]
+sprite = "form.body-4"
+drag = "window"
+when = [{ value = "game.form_row_count", is = 4 }]
+
+[[element]]
+id = "body-5"
+name = "Form body, five or more rows"
+kind = "image"
+rect = [0, 0, 330, 240]
+sprite = "form.body-5"
+drag = "window"
+when = [{ value = "game.form_row_count", more_than = 4 }]
+
+[[element]]
+id = "scrollbar-background"
+name = "Form scroll bar background"
+kind = "image"
+rect = [275, 0, 55, 240]
+sprite = "form.scrollbar"
+when = [{ value = "game.form_row_count", more_than = 5 }]
+
+[[element]]
+id = "footer-4"
+name = "Form footer, four rows"
+kind = "image"
+rect = [0, 157, 330, 60]
+sprite = "form.footer-2"
+when = [{ value = "game.form_row_count", is = 4 }]
+
+[[element]]
+id = "footer-3"
+name = "Form footer, three rows"
+kind = "image"
+rect = [0, 134, 330, 60]
+sprite = "form.footer-1"
+when = [{ value = "game.form_row_count", is = 3 }]
+
+[[element]]
+id = "footer-2"
+name = "Form footer, two rows"
+kind = "image"
+rect = [0, 111, 330, 60]
+sprite = "form.footer-0"
+when = [{ value = "game.form_row_count", is = 2 }]
+
+[[element]]
+id = "scrollbar"
+name = "Form scroll bar"
+kind = "scrollbar"
+rect = [284, 71, 16, 107]
+target = "rows"
+travel = 60
+up = { rect = [284, 71, 16, 15], sprite = "form.scroll-up" }
+down = { rect = [284, 163, 16, 15], sprite = "form.scroll-down" }
+thumb = { rect = [284, 87, 16, 15], sprite = "form.scroll-thumb" }
+when = [{ value = "game.form_row_count", more_than = 5 }]
+
+[[element]]
+id = "title"
+name = "Form title"
+kind = "label"
+rect = [20, 12, 290, 18]
+text = "{game.form_title}"
+style = "popup-caption"
+
+[[element]]
+id = "caption"
+name = "Form caption"
+kind = "label"
+rect = [20, 40, 290, 16]
+text = "{game.form_caption}"
+style = "popup"
+
+[[element]]
+id = "rows"
+name = "Form rows"
+kind = "list"
+rect = [26, 69, 220, 115]
+source = "form.rows"
+rows = 5
+columns = 1
+cell = [220, 23]
+flow = "down"
+
+[[element]]
+id = "row-label"
+name = "Row label"
+kind = "label"
+parent = "rows"
+rect = [0, 0, 200, 14]
+text = "{item.label}"
+style = "popup"
+when = [{ value = "item.visible", is = true }]
+
+# Row edits left on the screen, per form kind.
+[[element]]
+id = "edit-1-guild-create"
+name = "Guild tag"
+kind = "edit"
+rect = [126, 70, 170, 20]
+value = "game.form_row_text1"
+style = "popup-edits"
+max_length = 3
+filter = "letters"
+case = "upper"
+border = false
+background = false
+when = [{ value = "game.form_kind", is = 1 }, { value = "game.message_visible", is = false }]
+
+[[element]]
+id = "edit-1-guild-join"
+name = "Guild tag"
+kind = "edit"
+rect = [126, 70, 170, 20]
+value = "game.form_row_text1"
+style = "popup-edits"
+max_length = 3
+filter = "letters"
+case = "upper"
+border = false
+background = false
+when = [{ value = "game.form_kind", is = 2 }, { value = "game.message_visible", is = false }]
+
+[[element]]
+id = "edit-1-guild-rank-names"
+name = "Rank 1 name"
+kind = "edit"
+rect = [126, 70, 145, 20]
+value = "game.form_row_text1"
+style = "popup-edits"
+max_length = 16
+filter = "password"
+case = "none"
+border = false
+background = false
+when = [{ value = "game.form_kind", is = 3 }, { value = "game.message_visible", is = false }]
+
+[[element]]
+id = "edit-1-guild-member-rank"
+name = "Member name"
+kind = "edit"
+rect = [126, 70, 170, 20]
+value = "game.form_row_text1"
+style = "popup-edits"
+max_length = 14
+filter = "letters"
+case = "none"
+border = false
+background = false
+when = [{ value = "game.form_kind", is = 4 }, { value = "game.message_visible", is = false }]
+
+[[element]]
+id = "edit-1-report-player"
+name = "Reported player name"
+kind = "edit"
+rect = [126, 70, 170, 20]
+value = "game.form_row_text1"
+style = "popup-edits"
+max_length = 16
+filter = "email"
+case = "none"
+border = false
+background = false
+when = [{ value = "game.form_kind", is = 5 }, { value = "game.message_visible", is = false }]
+
+[[element]]
+id = "edit-2-guild-create"
+name = "Guild name"
+kind = "edit"
+rect = [126, 93, 170, 20]
+value = "game.form_row_text2"
+style = "popup-edits"
+max_length = 24
+filter = "alphanumeric"
+case = "none"
+border = false
+background = false
+when = [{ value = "game.form_kind", is = 1 }, { value = "game.message_visible", is = false }]
+
+[[element]]
+id = "edit-2-guild-join"
+name = "Recruiter"
+kind = "edit"
+rect = [126, 93, 170, 20]
+value = "game.form_row_text2"
+style = "popup-edits"
+max_length = 14
+filter = "letters"
+case = "none"
+border = false
+background = false
+when = [{ value = "game.form_kind", is = 2 }, { value = "game.message_visible", is = false }]
+
+[[element]]
+id = "edit-2-guild-rank-names"
+name = "Rank 2 name"
+kind = "edit"
+rect = [126, 93, 145, 20]
+value = "game.form_row_text2"
+style = "popup-edits"
+max_length = 16
+filter = "password"
+case = "none"
+border = false
+background = false
+when = [{ value = "game.form_kind", is = 3 }, { value = "game.message_visible", is = false }]
+
+[[element]]
+id = "edit-2-guild-member-rank"
+name = "Rank number"
+kind = "edit"
+rect = [126, 93, 170, 20]
+value = "game.form_row_text2"
+style = "popup-edits"
+max_length = 1
+filter = "alphanumeric"
+case = "none"
+min = 1
+max = 9
+border = false
+background = false
+when = [{ value = "game.form_kind", is = 4 }, { value = "game.message_visible", is = false }]
+
+[[element]]
+id = "edit-2-report-player"
+name = "Report reason"
+kind = "edit"
+rect = [126, 93, 170, 20]
+value = "game.form_row_text2"
+style = "popup-edits"
+max_length = 48
+filter = "printable"
+case = "none"
+border = false
+background = false
+when = [{ value = "game.form_kind", is = 5 }, { value = "game.message_visible", is = false }]
+
+[[element]]
+id = "edit-3-guild-create"
+name = "Guild description"
+kind = "edit"
+rect = [126, 116, 170, 20]
+value = "game.form_row_text3"
+style = "popup-edits"
+max_length = 240
+filter = "password"
+case = "none"
+border = false
+background = false
+when = [{ value = "game.form_kind", is = 1 }, { value = "game.message_visible", is = false }]
+
+[[element]]
+id = "edit-3-guild-rank-names"
+name = "Rank 3 name"
+kind = "edit"
+rect = [126, 116, 145, 20]
+value = "game.form_row_text3"
+style = "popup-edits"
+max_length = 16
+filter = "password"
+case = "none"
+border = false
+background = false
+when = [{ value = "game.form_kind", is = 3 }, { value = "game.message_visible", is = false }]
+
+[[element]]
+id = "edit-4-guild-rank-names"
+name = "Rank 4 name"
+kind = "edit"
+rect = [126, 139, 145, 20]
+value = "game.form_row_text4"
+style = "popup-edits"
+max_length = 16
+filter = "password"
+case = "none"
+border = false
+background = false
+when = [{ value = "game.form_kind", is = 3 }, { value = "game.message_visible", is = false }]
+
+[[element]]
+id = "edit-5-guild-rank-names"
+name = "Rank 5 name"
+kind = "edit"
+rect = [126, 162, 145, 20]
+value = "game.form_row_text5"
+style = "popup-edits"
+max_length = 16
+filter = "password"
+case = "none"
+border = false
+background = false
+when = [{ value = "game.form_kind", is = 3 }, { value = "game.message_visible", is = false }]
+
+# While a message box or large message box is open the five edit texts are drawn again in the small font.
+[[element]]
+id = "edit-text-1"
+name = "First row text shown over the box"
+kind = "label"
+rect = [131, 73, 160, 14]
+text = "{game.form_row_text1}"
+style = "popup-edits"
+when = [{ any = [{ value = "game.message_visible", is = true }, { value = "game.large_box_visible", is = true }] }]
+
+[[element]]
+id = "edit-text-2"
+name = "Second row text shown over the box"
+kind = "label"
+rect = [131, 96, 160, 14]
+text = "{game.form_row_text2}"
+style = "popup-edits"
+when = [{ any = [{ value = "game.message_visible", is = true }, { value = "game.large_box_visible", is = true }] }]
+
+[[element]]
+id = "edit-text-3"
+name = "Third row text shown over the box"
+kind = "label"
+rect = [131, 119, 160, 14]
+text = "{game.form_row_text3}"
+style = "popup-edits"
+when = [{ any = [{ value = "game.message_visible", is = true }, { value = "game.large_box_visible", is = true }] }]
+
+[[element]]
+id = "edit-text-4"
+name = "Fourth row text shown over the box"
+kind = "label"
+rect = [131, 142, 160, 14]
+text = "{game.form_row_text4}"
+style = "popup-edits"
+when = [{ any = [{ value = "game.message_visible", is = true }, { value = "game.large_box_visible", is = true }] }]
+
+[[element]]
+id = "edit-text-5"
+name = "Fifth row text shown over the box"
+kind = "label"
+rect = [131, 165, 160, 14]
+text = "{game.form_row_text5}"
+style = "popup-edits"
+when = [{ any = [{ value = "game.message_visible", is = true }, { value = "game.large_box_visible", is = true }] }]
+
+[[element]]
+id = "ok-guild-create"
+name = "OK"
+kind = "button"
+rect = [72, 147, 90, 28]
+hit = [73, 148, 89, 27]
+sprite = "game.button-4"
+action = "input-form.confirm-guild-create"
+when = [{ value = "game.form_kind", is = 1 }]
+
+[[element]]
+id = "cancel-guild-create"
+name = "Cancel"
+kind = "button"
+rect = [165, 147, 90, 28]
+hit = [166, 148, 89, 27]
+sprite = "game.button-1"
+action = "input-form.cancel"
+sound = "dialog-button-click"
+when = [{ value = "game.form_kind", is = 1 }]
+
+[[element]]
+id = "ok-guild-join"
+name = "OK"
+kind = "button"
+rect = [72, 124, 90, 28]
+hit = [73, 125, 89, 27]
+sprite = "game.button-4"
+action = "input-form.confirm-guild-join"
+when = [{ value = "game.form_kind", is = 2 }]
+
+[[element]]
+id = "cancel-guild-join"
+name = "Cancel"
+kind = "button"
+rect = [165, 124, 90, 28]
+hit = [166, 125, 89, 27]
+sprite = "game.button-1"
+action = "input-form.cancel"
+sound = "dialog-button-click"
+when = [{ value = "game.form_kind", is = 2 }]
+
+[[element]]
+id = "ok-guild-rank-names"
+name = "OK"
+kind = "button"
+rect = [72, 193, 90, 28]
+hit = [73, 194, 89, 27]
+sprite = "game.button-4"
+action = "input-form.confirm-guild-rank-names"
+when = [{ value = "game.form_kind", is = 3 }]
+
+[[element]]
+id = "cancel-guild-rank-names"
+name = "Cancel"
+kind = "button"
+rect = [165, 193, 90, 28]
+hit = [166, 194, 89, 27]
+sprite = "game.button-1"
+action = "input-form.cancel"
+sound = "dialog-button-click"
+when = [{ value = "game.form_kind", is = 3 }]
+
+[[element]]
+id = "ok-guild-member-rank"
+name = "OK"
+kind = "button"
+rect = [72, 124, 90, 28]
+hit = [73, 125, 89, 27]
+sprite = "game.button-4"
+action = "input-form.confirm-guild-member-rank"
+when = [{ value = "game.form_kind", is = 4 }]
+
+[[element]]
+id = "cancel-guild-member-rank"
+name = "Cancel"
+kind = "button"
+rect = [165, 124, 90, 28]
+hit = [166, 125, 89, 27]
+sprite = "game.button-1"
+action = "input-form.cancel"
+sound = "dialog-button-click"
+when = [{ value = "game.form_kind", is = 4 }]
+
+[[element]]
+id = "ok-report-player"
+name = "OK"
+kind = "button"
+rect = [72, 124, 90, 28]
+hit = [73, 125, 89, 27]
+sprite = "game.button-4"
+action = "input-form.confirm-report-player"
+when = [{ value = "game.form_kind", is = 5 }]
+
+[[element]]
+id = "cancel-report-player"
+name = "Cancel"
+kind = "button"
+rect = [165, 124, 90, 28]
+hit = [166, 125, 89, 27]
+sprite = "game.button-1"
+action = "input-form.cancel"
+sound = "dialog-button-click"
+when = [{ value = "game.form_kind", is = 5 }]

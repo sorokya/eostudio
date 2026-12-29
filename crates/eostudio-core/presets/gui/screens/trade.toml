@@ -1,0 +1,262 @@
+key = "trade"
+name = "Trade"
+kind = "window"
+rect = [49, 13, 550, 290]
+draggable = [10, 8, 80, 19]
+layer = 280
+
+[[element]]
+id = "background"
+name = "Trade window"
+kind = "image"
+rect = [0, 0, 550, 290]
+sprite = "trade.background"
+drag = "window"
+
+[[element]]
+id = "partner-name"
+name = "Partner name"
+kind = "label"
+rect = [20, 17, 170, 16]
+text = "{trade.partner_name}"
+style = "dialog"
+when = [{ value = "trade.partner_count", less_than = 1 }]
+
+[[element]]
+id = "partner-name-count"
+name = "Partner name and item count"
+kind = "label"
+rect = [20, 17, 170, 16]
+text = "{trade.partner_name} [{trade.partner_count}]"
+style = "dialog"
+when = [{ value = "trade.partner_count", more_than = 0 }]
+
+[[element]]
+id = "partner-status"
+name = "Partner status"
+kind = "label"
+rect = [197, 17, 80, 16]
+text = "{trade.partner_status}"
+style = "dialog"
+
+[[element]]
+id = "own-name"
+name = "Own name"
+kind = "label"
+rect = [287, 17, 170, 16]
+text = "{trade.own_name}"
+style = "dialog"
+when = [{ value = "trade.own_count", less_than = 1 }]
+
+[[element]]
+id = "own-name-count"
+name = "Own name and item count"
+kind = "label"
+rect = [287, 17, 170, 16]
+text = "{trade.own_name} [{trade.own_count}]"
+style = "dialog"
+when = [{ value = "trade.own_count", more_than = 0 }]
+
+[[element]]
+id = "own-status"
+name = "Own status"
+kind = "label"
+rect = [464, 17, 80, 16]
+text = "{trade.own_status}"
+style = "dialog"
+
+[[element]]
+id = "partner-items"
+name = "Partner's offer"
+kind = "list"
+rect = [18, 50, 234, 185]
+source = "trade.partner_items"
+rows = 5
+columns = 1
+cell = [234, 37]
+flow = "down"
+tooltip = "tooltip"
+
+[[element]]
+id = "partner-slot"
+name = "Partner item slot"
+kind = "image"
+parent = "partner-items"
+rect = [0, 0, 64, 32]
+sprite = "trade.item-slot"
+
+[[element]]
+id = "partner-picture"
+name = "Partner item picture"
+kind = "picture"
+parent = "partner-items"
+rect = [-10, -8, 64, 32]
+value = "item.icon"
+align = "center"
+
+[[element]]
+id = "partner-item-name"
+name = "Partner item name"
+kind = "label"
+parent = "partner-items"
+rect = [68, 3, 160, 14]
+text = "{item.name|capitalize}"
+style = "dialog"
+
+[[element]]
+id = "partner-amount"
+name = "Partner item amount"
+kind = "label"
+parent = "partner-items"
+rect = [68, 18, 160, 14]
+text = "x {item.amount}"
+style = "dialog"
+when = [{ value = "item.type", not = 12 }]
+
+[[element]]
+id = "partner-amount-female"
+name = "Partner item amount, female"
+kind = "label"
+parent = "partner-items"
+rect = [68, 18, 160, 14]
+text = "x {item.amount}  ({text:game.Female})"
+style = "dialog"
+when = [{ value = "item.type", is = 12 }, { value = "item.gender", is = false }]
+
+[[element]]
+id = "partner-amount-male"
+name = "Partner item amount, male"
+kind = "label"
+parent = "partner-items"
+rect = [68, 18, 160, 14]
+text = "x {item.amount}  ({text:game.Male})"
+style = "dialog"
+when = [{ value = "item.type", is = 12 }, { value = "item.gender", is = true }]
+
+[[element]]
+id = "own-items"
+name = "Own offer"
+kind = "list"
+rect = [284, 50, 230, 185]
+source = "trade.own_items"
+rows = 5
+columns = 1
+cell = [230, 37]
+flow = "down"
+hit = [281, 44, 234, 199]
+right_action = "trade.remove-item"
+tooltip = "tooltip"
+
+[[element]]
+id = "own-highlight"
+name = "Hovered own row"
+kind = "image"
+parent = "own-items"
+rect = [-2, -3, 232, 36]
+sprite = "control.item-row-highlight"
+opacity = 5
+when = [{ value = "item.hovered", is = true }]
+
+[[element]]
+id = "own-slot"
+name = "Own item slot"
+kind = "image"
+parent = "own-items"
+rect = [0, 0, 64, 32]
+sprite = "trade.item-slot"
+
+[[element]]
+id = "own-picture"
+name = "Own item picture"
+kind = "picture"
+parent = "own-items"
+rect = [-10, -8, 64, 32]
+value = "item.icon"
+align = "center"
+
+[[element]]
+id = "own-item-name"
+name = "Own item name"
+kind = "label"
+parent = "own-items"
+rect = [68, 3, 160, 14]
+text = "{item.name|capitalize}"
+style = "dialog"
+
+[[element]]
+id = "own-amount"
+name = "Own item amount"
+kind = "label"
+parent = "own-items"
+rect = [68, 18, 160, 14]
+text = "x {item.amount}"
+style = "dialog"
+when = [{ value = "item.type", not = 12 }]
+
+[[element]]
+id = "own-amount-female"
+name = "Own item amount, female"
+kind = "label"
+parent = "own-items"
+rect = [68, 18, 160, 14]
+text = "x {item.amount}  ({text:game.Female})"
+style = "dialog"
+when = [{ value = "item.type", is = 12 }, { value = "item.gender", is = false }]
+
+[[element]]
+id = "own-amount-male"
+name = "Own item amount, male"
+kind = "label"
+parent = "own-items"
+rect = [68, 18, 160, 14]
+text = "x {item.amount}  ({text:game.Male})"
+style = "dialog"
+when = [{ value = "item.type", is = 12 }, { value = "item.gender", is = true }]
+
+[[element]]
+id = "own-drop"
+name = "Own offer drop area"
+kind = "area"
+rect = [281, 44, 234, 199]
+drop = "inventory-item"
+
+[[element]]
+id = "partner-scrollbar"
+name = "Partner's scroll bar"
+kind = "scrollbar"
+rect = [252, 44, 16, 200]
+target = "partner-items"
+travel = 152
+up = { rect = [252, 44, 16, 15], sprite = "shop.scroll-up" }
+down = { rect = [252, 228, 16, 15], sprite = "shop.scroll-down" }
+thumb = { rect = [252, 60, 16, 15], sprite = "shop.scroll-thumb" }
+
+[[element]]
+id = "own-scrollbar"
+name = "Own scroll bar"
+kind = "scrollbar"
+rect = [518, 44, 16, 200]
+target = "own-items"
+travel = 152
+up = { rect = [518, 44, 16, 15], sprite = "shop.scroll-up" }
+down = { rect = [518, 228, 16, 15], sprite = "shop.scroll-down" }
+thumb = { rect = [518, 60, 16, 15], sprite = "shop.scroll-thumb" }
+
+[[element]]
+id = "agree"
+name = "Agree"
+kind = "button"
+rect = [356, 252, 90, 28]
+hit = [357, 253, 89, 28]
+sprite = "game.button-4"
+action = "trade.agree"
+
+[[element]]
+id = "cancel"
+name = "Cancel"
+kind = "button"
+rect = [449, 252, 90, 28]
+hit = [450, 253, 89, 28]
+sprite = "game.button-1"
+action = "trade.cancel"
+sound = "dialog-button-click"

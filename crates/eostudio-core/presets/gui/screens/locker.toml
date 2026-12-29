@@ -1,0 +1,132 @@
+key = "locker"
+name = "Locker"
+kind = "window"
+rect = [49, 13, 284, 290]
+draggable = [10, 8, 346, 19]
+layer = 170
+closes = ["crafter", "shop", "guild", "memo", "law", "inn"]
+
+[[element]]
+id = "background"
+name = "Locker window"
+kind = "image"
+rect = [0, 0, 284, 290]
+sprite = "shop.background"
+drag = "window"
+
+[[element]]
+id = "title"
+name = "Locker title"
+kind = "label"
+rect = [22, 17, 230, 16]
+text = "{locker.title} [{locker.count}]"
+style = "dialog"
+
+[[element]]
+id = "items"
+name = "Locker items"
+kind = "list"
+rect = [16, 49, 234, 185]
+source = "locker.items"
+rows = 5
+columns = 4
+cell = [57, 37]
+flow = "inventory"
+right_action = "locker.take-item"
+hint = "{item.name}, {item.amount}"
+tooltip = "tooltip"
+
+[[element]]
+id = "slot-highlight"
+name = "Hovered locker slot"
+kind = "image"
+parent = "items"
+rect = [0, 0, 58, 36]
+sprite = "control.cell-highlight"
+opacity = 5
+when = [{ value = "item.hovered", is = true }]
+
+[[element]]
+id = "slot"
+name = "Locker item slot"
+kind = "image"
+parent = "items"
+rect = [0, 1, 64, 32]
+sprite = "shop.item-slot"
+
+[[element]]
+id = "item-picture"
+name = "Item picture"
+kind = "picture"
+parent = "items"
+rect = [-11, -7, 64, 32]
+value = "item.icon"
+align = "center"
+
+[[element]]
+id = "amount-one-normal"
+name = "Amount"
+kind = "label"
+parent = "items"
+rect = [45, 24, 12, 14]
+text = "{item.shown_amount}"
+style = "locker-item"
+when = [{ value = "item.shown_amount", more_than = 1 }, { value = "item.shown_amount", less_than = 10 }, { value = "item.highlight", is = false }]
+
+[[element]]
+id = "amount-one-highlight"
+name = "Amount, highlighted"
+kind = "label"
+parent = "items"
+rect = [45, 24, 12, 14]
+text = "{item.shown_amount}"
+style = "locker-item-highlight"
+when = [{ value = "item.shown_amount", more_than = 1 }, { value = "item.shown_amount", less_than = 10 }, { value = "item.highlight", is = true }]
+
+[[element]]
+id = "amount-many-normal"
+name = "Amount"
+kind = "label"
+parent = "items"
+rect = [43, 24, 14, 14]
+text = "{item.shown_amount}"
+style = "locker-item"
+when = [{ value = "item.shown_amount", more_than = 9 }, { value = "item.highlight", is = false }]
+
+[[element]]
+id = "amount-many-highlight"
+name = "Amount, highlighted"
+kind = "label"
+parent = "items"
+rect = [43, 24, 14, 14]
+text = "{item.shown_amount}"
+style = "locker-item-highlight"
+when = [{ value = "item.shown_amount", more_than = 9 }, { value = "item.highlight", is = true }]
+
+[[element]]
+id = "drop-area"
+name = "Locker drop area"
+kind = "area"
+rect = [18, 18, 234, 199]
+drop = "inventory-item"
+
+[[element]]
+id = "scrollbar"
+name = "Locker scroll bar"
+kind = "scrollbar"
+rect = [252, 44, 16, 200]
+target = "items"
+travel = 152
+up = { rect = [252, 44, 16, 15], sprite = "shop.scroll-up" }
+down = { rect = [252, 228, 16, 15], sprite = "shop.scroll-down" }
+thumb = { rect = [252, 60, 16, 15], sprite = "shop.scroll-thumb" }
+
+[[element]]
+id = "close"
+name = "Close"
+kind = "button"
+rect = [96, 252, 90, 28]
+hit = [92, 253, 91, 27]
+sprite = "game.button-1"
+action = "locker.close"
+sound = "dialog-button-click"

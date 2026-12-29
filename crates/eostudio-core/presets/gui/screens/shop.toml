@@ -1,0 +1,338 @@
+key = "shop"
+name = "Shop"
+kind = "window"
+rect = [49, 13, 284, 290]
+draggable = [10, 8, 346, 19]
+layer = 180
+closes = ["locker", "guild", "law", "learn", "memo", "inn"]
+pages = ["menu", "buy", "sell", "craft"]
+
+[[element]]
+id = "background"
+name = "Shop window"
+kind = "image"
+rect = [0, 0, 284, 290]
+sprite = "shop.background"
+drag = "window"
+
+[[element]]
+id = "title"
+name = "Shop keeper name"
+kind = "label"
+rect = [22, 17, 230, 16]
+text = "{shop.npc_name}"
+style = "dialog"
+
+[[element]]
+id = "menu-row-0-highlight"
+name = "Hovered buy row"
+kind = "image"
+parent = "background"
+rect = [16, 49, 232, 36]
+sprite = "control.tall-row-highlight"
+opacity = 5
+when = [{ value = "shop.page", is = "menu" }, { value = "shop.hovered_row", is = 0 }]
+
+[[element]]
+id = "menu-row-1-highlight"
+name = "Hovered sell row"
+kind = "image"
+parent = "background"
+rect = [16, 86, 232, 36]
+sprite = "control.tall-row-highlight"
+opacity = 5
+when = [{ value = "shop.page", is = "menu" }, { value = "shop.hovered_row", is = 1 }]
+
+[[element]]
+id = "menu-row-2-highlight"
+name = "Hovered craft row"
+kind = "image"
+parent = "background"
+rect = [16, 123, 232, 36]
+sprite = "control.tall-row-highlight"
+opacity = 5
+when = [{ value = "shop.page", is = "menu" }, { value = "shop.hovered_row", is = 2 }]
+
+[[element]]
+id = "menu-buy-icon"
+name = "Buy list icon"
+kind = "image"
+parent = "background"
+rect = [22, 50, 32, 31]
+sprite = "game.icon-0"
+when = [{ value = "shop.page", is = "menu" }]
+
+[[element]]
+id = "menu-sell-icon"
+name = "Sell list icon"
+kind = "image"
+parent = "background"
+rect = [22, 87, 32, 31]
+sprite = "game.icon-1"
+when = [{ value = "shop.page", is = "menu" }]
+
+[[element]]
+id = "menu-craft-icon"
+name = "Craft list icon"
+kind = "image"
+parent = "background"
+rect = [22, 124, 32, 31]
+sprite = "game.icon-4"
+when = [{ value = "shop.page", is = "menu" }, { value = "shop.has_craft_items", is = true }]
+
+[[element]]
+id = "menu-buy-title"
+name = "Buy list entry"
+kind = "label"
+parent = "background"
+rect = [78, 54, 170, 14]
+text = "{text:game.BuyItemS}"
+style = "dialog"
+when = [{ value = "shop.page", is = "menu" }]
+
+[[element]]
+id = "menu-buy-count"
+name = "Buy list count"
+kind = "label"
+parent = "background"
+rect = [78, 68, 170, 14]
+text = "{shop.buy_count} {text:game.ItemsInStore}"
+style = "dialog"
+when = [{ value = "shop.page", is = "menu" }]
+
+[[element]]
+id = "menu-sell-title"
+name = "Sell list entry"
+kind = "label"
+parent = "background"
+rect = [78, 91, 170, 14]
+text = "{text:game.SellItemsS}"
+style = "dialog"
+when = [{ value = "shop.page", is = "menu" }]
+
+[[element]]
+id = "menu-sell-count"
+name = "Sell list count"
+kind = "label"
+parent = "background"
+rect = [78, 105, 170, 14]
+text = "{shop.sell_count} {text:game.ItemsAccepted}"
+style = "dialog"
+when = [{ value = "shop.page", is = "menu" }]
+
+[[element]]
+id = "menu-craft-title"
+name = "Craft list entry"
+kind = "label"
+parent = "background"
+rect = [78, 128, 170, 14]
+text = "{text:game.CraftItemS}"
+style = "dialog"
+when = [{ value = "shop.page", is = "menu" }, { value = "shop.has_craft_items", is = true }]
+
+[[element]]
+id = "menu-craft-count"
+name = "Craft list count"
+kind = "label"
+parent = "background"
+rect = [78, 142, 170, 14]
+text = "{shop.craft_count} {text:game.ItemsAccepted}"
+style = "dialog"
+when = [{ value = "shop.page", is = "menu" }, { value = "shop.has_craft_items", is = true }]
+
+[[element]]
+id = "menu-buy-row"
+name = "Buy list menu row"
+kind = "area"
+parent = "background"
+rect = [18, 44, 234, 43]
+action = "shop.show-buy"
+when = [{ value = "shop.page", is = "menu" }]
+
+[[element]]
+id = "menu-sell-row"
+name = "Sell list menu row"
+kind = "area"
+parent = "background"
+rect = [18, 87, 234, 37]
+action = "shop.show-sell"
+when = [{ value = "shop.page", is = "menu" }]
+
+[[element]]
+id = "menu-craft-row"
+name = "Craft list menu row"
+kind = "area"
+parent = "background"
+rect = [18, 124, 234, 37]
+action = "shop.show-craft"
+when = [{ value = "shop.page", is = "menu" }]
+
+[[element]]
+id = "items"
+name = "Shop items"
+kind = "list"
+parent = "background"
+rect = [18, 50, 234, 185]
+source = "shop.items"
+rows = 5
+columns = 1
+cell = [234, 37]
+flow = "down"
+action = "shop.pick"
+hint = "{item.name|capitalize}: {item.price}"
+tooltip = "tooltip"
+when = [{ value = "shop.page", not = "menu" }]
+
+[[element]]
+id = "row-highlight"
+name = "Hovered item row"
+kind = "image"
+parent = "items"
+rect = [-2, -1, 232, 36]
+sprite = "control.tall-row-highlight"
+opacity = 5
+when = [{ value = "item.hovered", is = true }]
+
+[[element]]
+id = "slot"
+name = "Item slot"
+kind = "image"
+parent = "items"
+rect = [0, 0, 64, 32]
+sprite = "shop.item-slot"
+
+[[element]]
+id = "item-picture"
+name = "Item picture"
+kind = "picture"
+parent = "items"
+rect = [-10, -8, 64, 32]
+value = "item.icon"
+align = "center"
+
+[[element]]
+id = "item-name"
+name = "Item name"
+kind = "label"
+parent = "items"
+rect = [68, 4, 160, 14]
+text = "{item.name|capitalize}"
+style = "dialog"
+
+[[element]]
+id = "item-price"
+name = "Item price"
+kind = "label"
+parent = "items"
+rect = [68, 18, 160, 14]
+text = "{text:game.Price}: {item.price}"
+style = "dialog"
+when = [{ value = "shop.page", is = "sell" }]
+
+[[element]]
+id = "item-price-buy"
+name = "Item price"
+kind = "label"
+parent = "items"
+rect = [68, 18, 160, 14]
+text = "{text:game.Price}: {item.price}"
+style = "dialog"
+when = [{ value = "shop.page", is = "buy" }, { value = "item.type", not = 12 }]
+
+[[element]]
+id = "item-price-buy-female"
+name = "Item price, female"
+kind = "label"
+parent = "items"
+rect = [68, 18, 160, 14]
+text = "{text:game.Price}: {item.price}  ({text:game.Female})"
+style = "dialog"
+when = [{ value = "shop.page", is = "buy" }, { value = "item.type", is = 12 }, { value = "item.gender", is = false }]
+
+[[element]]
+id = "item-price-buy-male"
+name = "Item price, male"
+kind = "label"
+parent = "items"
+rect = [68, 18, 160, 14]
+text = "{text:game.Price}: {item.price}  ({text:game.Male})"
+style = "dialog"
+when = [{ value = "shop.page", is = "buy" }, { value = "item.type", is = 12 }, { value = "item.gender", is = true }]
+
+[[element]]
+id = "item-price-craft"
+name = "Ingredient count"
+kind = "label"
+parent = "items"
+rect = [68, 18, 160, 14]
+text = "{text:game.Ingredients}: {item.price}"
+style = "dialog"
+when = [{ value = "shop.page", is = "craft" }, { value = "item.type", not = 12 }]
+
+[[element]]
+id = "item-price-craft-female"
+name = "Ingredient count, female"
+kind = "label"
+parent = "items"
+rect = [68, 18, 160, 14]
+text = "{text:game.Ingredients}: {item.price}  ({text:game.Female})"
+style = "dialog"
+when = [{ value = "shop.page", is = "craft" }, { value = "item.type", is = 12 }, { value = "item.gender", is = false }]
+
+[[element]]
+id = "item-price-craft-male"
+name = "Ingredient count, male"
+kind = "label"
+parent = "items"
+rect = [68, 18, 160, 14]
+text = "{text:game.Ingredients}: {item.price}  ({text:game.Male})"
+style = "dialog"
+when = [{ value = "shop.page", is = "craft" }, { value = "item.type", is = 12 }, { value = "item.gender", is = true }]
+
+[[element]]
+id = "scrollbar"
+name = "Shop scroll bar"
+kind = "scrollbar"
+parent = "background"
+rect = [252, 44, 16, 200]
+target = "items"
+travel = 152
+up = { rect = [252, 44, 16, 15], sprite = "shop.scroll-up" }
+down = { rect = [252, 228, 16, 15], sprite = "shop.scroll-down" }
+thumb = { rect = [252, 60, 16, 15], sprite = "shop.scroll-thumb" }
+
+[[element]]
+id = "close-menu"
+name = "Close"
+kind = "button"
+parent = "background"
+rect = [96, 252, 90, 28]
+hit = [92, 253, 91, 27]
+sprite = "game.button-1"
+action = "shop.close"
+sound = "dialog-button-click"
+when = [{ value = "shop.page", is = "menu" }]
+
+[[element]]
+id = "close"
+name = "Close"
+kind = "button"
+parent = "background"
+rect = [144, 252, 90, 28]
+hit = [144, 253, 91, 27]
+sprite = "game.button-1"
+action = "shop.close"
+sound = "dialog-button-click"
+when = [{ value = "shop.page", not = "menu" }]
+
+[[element]]
+id = "back"
+name = "Back"
+kind = "button"
+parent = "background"
+rect = [48, 252, 90, 28]
+hit = [48, 253, 91, 27]
+sprite = "game.button-5"
+action = "shop.back"
+sound = "dialog-button-click"
+when = [{ value = "shop.page", not = "menu" }]

@@ -1,0 +1,542 @@
+# Sprites from the trade and storage windows and the game-screen boxes.
+# Cut-outs from Get...Rect functions of InterfaceGraphics, GameGraphics and MenuGraphics
+# are left to the shared sprite files; keys such as "game.button-1" are listed as OPEN
+# by the checker until the menu survey supplies them.
+# The hover-pair aliases below (shop.scroll-up, form.scroll-up, amount.knob) pair the
+# interface scroll-icon cut-outs whose normal and lit pictures are two separate icons,
+# so that hover pictures are sprite states as the format asks.
+
+[[sprite]]
+key = "shop.background"
+name = "Shop window background"
+file = 2
+graphic = 152
+rect = [0, 0, 284, 290]
+transparent = "none"
+
+[[sprite]]
+key = "shop.item-slot"
+name = "Item slot frame"
+file = 3
+graphic = 100
+rect = [0, 0, 64, 32]
+transparent = "black"
+
+[[sprite]]
+key = "shop.scroll-up"
+name = "Scroll up arrow"
+file = 2
+graphic = 129
+rect = [0, 150, 16, 15]
+transparent = "black"
+[sprite.states]
+hover = [0, 165, 16, 15]
+
+[[sprite]]
+key = "shop.scroll-down"
+name = "Scroll down arrow"
+file = 2
+graphic = 129
+rect = [0, 120, 16, 15]
+transparent = "black"
+[sprite.states]
+hover = [0, 135, 16, 15]
+
+[[sprite]]
+key = "shop.scroll-thumb"
+name = "Scroll thumb"
+file = 2
+graphic = 129
+rect = [0, 105, 16, 15]
+transparent = "black"
+
+[[sprite]]
+key = "chest.background"
+name = "Chest window background"
+file = 2
+graphic = 151
+rect = [0, 0, 272, 270]
+transparent = "none"
+
+[[sprite]]
+key = "chest.item-slot"
+name = "Chest item slot frame"
+file = 3
+graphic = 100
+rect = [0, 0, 64, 32]
+transparent = "black"
+
+[[sprite]]
+key = "trade.background"
+name = "Trade window background"
+file = 2
+graphic = 150
+rect = [0, 0, 550, 290]
+transparent = "none"
+
+[[sprite]]
+key = "trade.item-slot"
+name = "Trade item slot frame"
+file = 3
+graphic = 100
+rect = [0, 0, 64, 32]
+transparent = "black"
+
+[[sprite]]
+key = "bank.background"
+name = "Bank window background"
+file = 2
+graphic = 153
+rect = [0, 0, 272, 235]
+transparent = "none"
+
+[[sprite]]
+key = "barber.background"
+name = "Barber window background"
+file = 2
+graphic = 156
+rect = [0, 0, 425, 193]
+transparent = "none"
+
+[[sprite]]
+key = "barber.arrow-glow"
+name = "Barber page arrow glow"
+file = 2
+graphic = 156
+rect = [426, 0, 15, 91]
+transparent = "black"
+
+[[sprite]]
+key = "barber.previous-arrow"
+name = "Barber previous page arrow"
+file = 2
+graphic = 156
+rect = [426, 96, 5, 5]
+transparent = "black"
+
+[[sprite]]
+key = "barber.next-arrow"
+name = "Barber next page arrow"
+file = 2
+graphic = 156
+rect = [432, 96, 4, 5]
+transparent = "black"
+
+[[sprite]]
+key = "barber.reset-arrow"
+name = "Barber reset hair arrow"
+file = 2
+graphic = 156
+rect = [426, 103, 10, 16]
+transparent = "black"
+[sprite.states]
+hover = [426, 120, 10, 16]
+
+[[sprite]]
+key = "jukebox.background"
+name = "Jukebox window background"
+file = 2
+graphic = 160
+rect = [0, 0, 272, 202]
+transparent = "none"
+
+[[sprite]]
+key = "musician.background"
+name = "Musician window background"
+file = 2
+graphic = 165
+rect = [0, 0, 272, 125]
+transparent = "none"
+
+[[sprite]]
+key = "musician.cell"
+name = "Musician note cell"
+file = 2
+graphic = 166
+rect = [0, 0, 20, 20]
+transparent = "none"
+
+[[sprite]]
+key = "stat.background"
+name = "Experience window background"
+file = 2
+graphic = 161
+rect = [0, 0, 284, 250]
+transparent = "none"
+
+[[sprite]]
+key = "paperdoll.background-0"
+name = "Paperdoll background, first frame"
+file = 2
+graphic = 149
+rect = [0, 0, 405, 290]
+transparent = "none"
+
+[[sprite]]
+key = "paperdoll.background-1"
+name = "Paperdoll background, second frame"
+file = 2
+graphic = 149
+rect = [0, 290, 405, 290]
+transparent = "none"
+
+[[sprite]]
+key = "hotkeys.background"
+name = "Hotkey bar background"
+file = 2
+graphic = 172
+rect = [0, 0, 455, 170]
+transparent = "none"
+
+[[sprite]]
+key = "hotkeys.highlight"
+name = "Hotkey slot highlight"
+file = 2
+graphic = 127
+rect = [105, 410, 48, 42]
+transparent = "black"
+
+[[sprite]]
+key = "control.tall-row-highlight"
+name = "Tall row highlight"
+file = 2
+graphic = 127
+rect = [0, 405, 232, 36]
+transparent = "black"
+
+[[sprite]]
+key = "control.item-row-highlight"
+name = "Item row highlight"
+file = 2
+graphic = 127
+rect = [0, 405, 232, 36]
+transparent = "black"
+
+[[sprite]]
+key = "control.row-highlight"
+name = "Text row highlight"
+file = 2
+graphic = 127
+rect = [0, 405, 232, 16]
+transparent = "black"
+
+[[sprite]]
+key = "control.cell-highlight"
+name = "Inventory slot highlight"
+file = 2
+graphic = 127
+rect = [0, 405, 58, 36]
+transparent = "black"
+
+[[sprite]]
+key = "control.short-highlight"
+name = "Short cell highlight"
+file = 2
+graphic = 127
+rect = [0, 405, 31, 31]
+transparent = "black"
+
+[[sprite]]
+key = "form.scroll-up"
+name = "Form scroll up arrow"
+file = 2
+graphic = 129
+rect = [0, 225, 16, 15]
+transparent = "black"
+[sprite.states]
+hover = [0, 240, 16, 15]
+
+[[sprite]]
+key = "form.scroll-down"
+name = "Form scroll down arrow"
+file = 2
+graphic = 129
+rect = [0, 195, 16, 15]
+transparent = "black"
+[sprite.states]
+hover = [0, 210, 16, 15]
+
+[[sprite]]
+key = "form.scroll-thumb"
+name = "Form scroll thumb"
+file = 2
+graphic = 129
+rect = [0, 180, 16, 15]
+transparent = "black"
+
+[[sprite]]
+key = "form.body-2"
+name = "Input form body with two rows"
+file = 2
+graphic = 157
+rect = [0, 0, 330, 171]
+transparent = "none"
+
+[[sprite]]
+key = "form.body-3"
+name = "Input form body with three rows"
+file = 2
+graphic = 157
+rect = [0, 0, 330, 194]
+transparent = "none"
+
+[[sprite]]
+key = "form.body-4"
+name = "Input form body with four rows"
+file = 2
+graphic = 157
+rect = [0, 0, 330, 217]
+transparent = "none"
+
+[[sprite]]
+key = "form.body-5"
+name = "Input form body with five or more rows"
+file = 2
+graphic = 157
+rect = [0, 0, 330, 240]
+transparent = "none"
+
+[[sprite]]
+key = "form.footer-0"
+name = "Input form footer for two rows"
+file = 2
+graphic = 157
+rect = [0, 240, 330, 60]
+transparent = "none"
+
+[[sprite]]
+key = "form.footer-1"
+name = "Input form footer for three rows"
+file = 2
+graphic = 157
+rect = [0, 300, 330, 60]
+transparent = "none"
+
+[[sprite]]
+key = "form.footer-2"
+name = "Input form footer for four rows"
+file = 2
+graphic = 157
+rect = [0, 360, 330, 60]
+transparent = "none"
+
+[[sprite]]
+key = "form.scrollbar"
+name = "Input form scroll bar background"
+file = 2
+graphic = 157
+rect = [330, 0, 385, 240]
+transparent = "none"
+
+[[sprite]]
+key = "input-box.background"
+name = "Input box background"
+file = 2
+graphic = 154
+rect = [0, 0, 265, 148]
+transparent = "none"
+
+[[sprite]]
+key = "message-box.background"
+name = "Message box background"
+file = 1
+graphic = 123
+rect = [0, 0, 290, 125]
+transparent = "none"
+
+[[sprite]]
+key = "large-message-box.background"
+name = "Large message box background"
+file = 1
+graphic = 125
+rect = [0, 0, 290, 189]
+transparent = "none"
+
+[[sprite]]
+key = "amount-box.background"
+name = "Amount box background"
+file = 2
+graphic = 127
+rect = [38, 0, 265, 170]
+transparent = "none"
+
+[[sprite]]
+key = "amount-box.title-junk"
+name = "Amount box title, junk"
+file = 2
+graphic = 127
+rect = [39, 172, 242, 21]
+transparent = "none"
+
+[[sprite]]
+key = "amount-box.title-amount"
+name = "Amount box title, amount"
+file = 2
+graphic = 127
+rect = [39, 196, 242, 21]
+transparent = "none"
+
+[[sprite]]
+key = "amount-box.title-trade"
+name = "Amount box title, trade"
+file = 2
+graphic = 127
+rect = [39, 220, 242, 21]
+transparent = "none"
+
+[[sprite]]
+key = "amount-box.title-shop"
+name = "Amount box title, shop"
+file = 2
+graphic = 127
+rect = [39, 244, 242, 21]
+transparent = "none"
+
+[[sprite]]
+key = "amount-box.title-bank"
+name = "Amount box title, bank"
+file = 2
+graphic = 127
+rect = [39, 268, 242, 21]
+transparent = "none"
+
+[[sprite]]
+key = "amount.knob"
+name = "Amount slider knob"
+file = 2
+graphic = 129
+rect = [0, 75, 16, 15]
+transparent = "black"
+[sprite.states]
+hover = [0, 90, 16, 15]
+grabbed = [0, 90, 16, 15]
+
+[[sprite]]
+key = "player-menu.background"
+name = "Player menu background"
+file = 2
+graphic = 141
+rect = [0, 0, 96, 137]
+transparent = "black"
+
+[[sprite]]
+key = "player-menu.shadow"
+name = "Player menu shadow"
+file = 2
+graphic = 141
+rect = [192, 0, 88, 129]
+transparent = "black"
+
+[[sprite]]
+key = "crafter.background-upper"
+name = "Crafter window background, upper part"
+file = 2
+graphic = 174
+rect = [0, 0, 290, 190]
+transparent = "none"
+
+[[sprite]]
+key = "crafter.background-full"
+name = "Crafter window background, full"
+file = 2
+graphic = 174
+rect = [0, 0, 290, 260]
+transparent = "none"
+
+[[sprite]]
+key = "crafter.background-lower"
+name = "Crafter window background, lower strip"
+file = 2
+graphic = 174
+rect = [0, 260, 290, 30]
+transparent = "black"
+
+[[sprite]]
+key = "crafter.slot-frame"
+name = "Crafter ingredient slot frame"
+file = 2
+graphic = 174
+rect = [290, 0, 77, 70]
+transparent = "black"
+
+[[sprite]]
+key = "crafter.parts"
+name = "Crafter item picture"
+file = 3
+graphic = 100
+rect = [0, 0, 64, 32]
+transparent = "black"
+
+[[sprite]]
+key = "crafter.slot"
+name = "Crafter slot glow"
+file = 2
+graphic = 174
+rect = [294, 74, 71, 64]
+transparent = "black"
+[sprite.states]
+hover = [294, 144, 71, 64]
+
+[[sprite]]
+key = "crafter.left-link"
+name = "Crafter left link"
+file = 2
+graphic = 174
+rect = [291, 225, 11, 11]
+transparent = "black"
+
+[[sprite]]
+key = "crafter.right-link"
+name = "Crafter right link"
+file = 2
+graphic = 174
+rect = [302, 225, 11, 11]
+transparent = "black"
+
+[[sprite]]
+key = "crafter.center-link"
+name = "Crafter center link"
+file = 2
+graphic = 174
+rect = [291, 214, 52, 11]
+transparent = "black"
+
+[[sprite]]
+key = "crafter.four-glow"
+name = "Crafter four-ingredient glow"
+file = 2
+graphic = 174
+rect = [292, 237, 37, 40]
+transparent = "black"
+
+[[sprite]]
+key = "crafter.left-glow"
+name = "Crafter left glow"
+file = 2
+graphic = 174
+rect = [330, 224, 33, 26]
+transparent = "black"
+
+[[sprite]]
+key = "crafter.right-glow"
+name = "Crafter right glow"
+file = 2
+graphic = 174
+rect = [330, 250, 33, 26]
+transparent = "black"
+
+[[sprite]]
+key = "crafter.lower-glow"
+name = "Crafter lower glow"
+file = 2
+graphic = 174
+rect = [300, 80, 12, 19]
+transparent = "black"
+
+[[sprite]]
+key = "crafter.blocked-mark"
+name = "Crafter blocked mark"
+file = 2
+graphic = 174
+rect = [314, 225, 10, 11]
+transparent = "black"

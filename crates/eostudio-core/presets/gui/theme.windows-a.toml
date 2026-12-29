@@ -1,0 +1,27 @@
+# Text styles used by this survey that are not shared theme color styles.
+[styles.dialog-underline]
+name = "Underlined dialog text"
+face = "MS Sans Serif"
+size = 8
+color = "dialog"
+underline = true
+
+[styles.dialog-large]
+name = "Large dialog text"
+face = "MS Sans Serif"
+size = 10
+color = "dialog"
+
+[styles.dialog-link-underline]
+name = "Underlined dialog link"
+face = "MS Sans Serif"
+size = 8
+color = "dialog-link"
+underline = true
+
+[styles.dialog-link-over-underline]
+name = "Underlined hovered dialog link"
+face = "MS Sans Serif"
+size = 8
+color = "dialog-link-over"
+underline = true

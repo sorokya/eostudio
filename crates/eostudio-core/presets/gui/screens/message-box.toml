@@ -1,0 +1,349 @@
+key = "message-box"
+name = "Message"
+kind = "box"
+rect = [190, 100, 290, 125]
+draggable = [10, 8, 340, 184]
+layer = 350
+
+[[element]]
+id = "background"
+name = "Message box"
+kind = "image"
+rect = [0, 0, 290, 125]
+sprite = "message-box.background"
+drag = "window"
+
+[[element]]
+id = "title"
+name = "Message title"
+kind = "label"
+rect = [20, 12, 250, 18]
+text = "{game.message_title}"
+style = "popup-caption"
+
+[[element]]
+id = "line-1"
+name = "Message first line"
+kind = "label"
+rect = [20, 40, 250, 16]
+text = "{game.message_line1}"
+style = "popup"
+wrap = 250
+max_lines = 2
+
+[[element]]
+id = "line-2"
+name = "Message second line"
+kind = "label"
+rect = [20, 56, 250, 16]
+text = "{game.message_line2}"
+style = "popup"
+wrap = 250
+max_lines = 2
+
+[[element]]
+id = "right-ok-connection-lost"
+name = "OK"
+kind = "button"
+rect = [183, 83, 90, 28]
+hit = [184, 83, 89, 27]
+sprite = "game.button-4"
+action = "message.connection-lost"
+sound = "dialog-button-click"
+when = [{ value = "game.message_buttons", not = 2 }, { value = "game.message_buttons", not = 3 }, { value = "game.message_kind", is = 1 }]
+
+[[element]]
+id = "right-ok"
+name = "OK"
+kind = "button"
+rect = [183, 83, 90, 28]
+hit = [184, 83, 89, 27]
+sprite = "game.button-4"
+action = "message.close"
+sound = "dialog-button-click"
+when = [{ value = "game.message_buttons", not = 2 }, { value = "game.message_buttons", not = 3 }, { value = "game.message_kind", not = 1 }]
+
+[[element]]
+id = "right-cancel"
+name = "Cancel"
+kind = "button"
+rect = [183, 83, 90, 28]
+hit = [184, 83, 89, 27]
+sprite = "game.button-1"
+action = "message.close"
+sound = "dialog-button-click"
+when = [{ any = [{ value = "game.message_buttons", is = 2 }, { value = "game.message_buttons", is = 3 }] }]
+
+[[element]]
+id = "left-ok"
+name = "OK"
+kind = "button"
+rect = [90, 83, 90, 28]
+hit = [90, 83, 89, 27]
+sprite = "game.button-4"
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 0 }]
+
+[[element]]
+id = "ok-logout"
+name = "Logout"
+kind = "button"
+rect = [90, 83, 90, 28]
+hit = [90, 83, 89, 27]
+sprite = "game.button-4"
+action = "message.logout"
+sound = "dialog-button-click"
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 2 }]
+
+[[element]]
+id = "ok-accept-party-join"
+name = "Accept the party join request"
+kind = "button"
+rect = [90, 83, 90, 28]
+hit = [90, 83, 89, 27]
+sprite = "game.button-4"
+action = "message.accept-party-join"
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 3 }]
+
+[[element]]
+id = "ok-accept-party-invite"
+name = "Accept the party invitation"
+kind = "button"
+rect = [90, 83, 90, 28]
+hit = [90, 83, 89, 27]
+sprite = "game.button-4"
+action = "message.accept-party-invite"
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 4 }]
+
+[[element]]
+id = "ok-enable-sound"
+name = "Enable sound"
+kind = "button"
+rect = [90, 83, 90, 28]
+hit = [90, 83, 89, 27]
+sprite = "game.button-4"
+action = "message.enable-sound"
+sound = "dialog-button-click"
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 5 }]
+
+[[element]]
+id = "ok-enable-music"
+name = "Enable music"
+kind = "button"
+rect = [90, 83, 90, 28]
+hit = [90, 83, 89, 27]
+sprite = "game.button-4"
+action = "message.enable-music"
+sound = "dialog-button-click"
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 6 }]
+
+[[element]]
+id = "ok-accept-trade"
+name = "Accept the trade invitation"
+kind = "button"
+rect = [90, 83, 90, 28]
+hit = [90, 83, 89, 27]
+sprite = "game.button-4"
+action = "message.accept-trade"
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 7 }]
+
+[[element]]
+id = "ok-trade-agree"
+name = "Agree to the deal"
+kind = "button"
+rect = [90, 83, 90, 28]
+hit = [90, 83, 89, 27]
+sprite = "game.button-4"
+action = "message.trade-agree"
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 8 }]
+
+[[element]]
+id = "ok-buy-item"
+name = "Confirm buying"
+kind = "button"
+rect = [90, 83, 90, 28]
+hit = [90, 83, 89, 27]
+sprite = "game.button-4"
+action = "message.buy-item"
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 9 }]
+
+[[element]]
+id = "ok-sell-item"
+name = "Confirm selling"
+kind = "button"
+rect = [90, 83, 90, 28]
+hit = [90, 83, 89, 27]
+sprite = "game.button-4"
+action = "message.sell-item"
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 10 }]
+
+[[element]]
+id = "ok-buy-hairstyle"
+name = "Confirm buying the hairstyle"
+kind = "button"
+rect = [90, 83, 90, 28]
+hit = [90, 83, 89, 27]
+sprite = "game.button-4"
+action = "message.buy-hairstyle"
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 11 }]
+
+[[element]]
+id = "ok-leave-guild"
+name = "Leave the guild"
+kind = "button"
+rect = [90, 83, 90, 28]
+hit = [90, 83, 89, 27]
+sprite = "game.button-4"
+action = "message.leave-guild"
+sound = "delete"
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 12 }]
+
+[[element]]
+id = "ok-create-guild"
+name = "Confirm creating the guild"
+kind = "button"
+rect = [90, 83, 90, 28]
+hit = [90, 83, 89, 27]
+sprite = "game.button-4"
+action = "message.create-guild"
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 13 }]
+
+[[element]]
+id = "ok-disband-guild"
+name = "Disband the guild"
+kind = "button"
+rect = [90, 83, 90, 28]
+hit = [90, 83, 89, 27]
+sprite = "game.button-4"
+action = "message.disband-guild"
+sound = "delete"
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 14 }]
+
+[[element]]
+id = "ok-use-item"
+name = "Use the item"
+kind = "button"
+rect = [90, 83, 90, 28]
+hit = [90, 83, 89, 27]
+sprite = "game.button-4"
+action = "message.use-item"
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 15 }]
+
+[[element]]
+id = "ok-jukebox-request"
+name = "Request the song"
+kind = "button"
+rect = [90, 83, 90, 28]
+hit = [90, 83, 89, 27]
+sprite = "game.button-4"
+action = "message.jukebox-request"
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 16 }]
+
+[[element]]
+id = "ok-train-stat"
+name = "Confirm training the stat"
+kind = "button"
+rect = [90, 83, 90, 28]
+hit = [90, 83, 89, 27]
+sprite = "game.button-4"
+action = "message.train-stat"
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 17 }]
+
+[[element]]
+id = "ok-train-spell"
+name = "Confirm training the spell"
+kind = "button"
+rect = [90, 83, 90, 28]
+hit = [90, 83, 89, 27]
+sprite = "game.button-4"
+action = "message.train-spell"
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 18 }]
+
+[[element]]
+id = "ok-train-skill"
+name = "Confirm training the skill"
+kind = "button"
+rect = [90, 83, 90, 28]
+hit = [90, 83, 89, 27]
+sprite = "game.button-4"
+action = "message.train-skill"
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 19 }]
+
+[[element]]
+id = "ok-accept-wedding-request"
+name = "Accept the wedding request"
+kind = "button"
+rect = [90, 83, 90, 28]
+hit = [90, 83, 89, 27]
+sprite = "game.button-4"
+action = "message.accept-wedding-request"
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 20 }]
+
+[[element]]
+id = "ok-confirm-wedding-vow"
+name = "Confirm the wedding vow"
+kind = "button"
+rect = [90, 83, 90, 28]
+hit = [90, 83, 89, 27]
+sprite = "game.button-4"
+action = "message.confirm-wedding-vow"
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 21 }]
+
+[[element]]
+id = "ok-learn-skill"
+name = "Confirm learning the skill"
+kind = "button"
+rect = [90, 83, 90, 28]
+hit = [90, 83, 89, 27]
+sprite = "game.button-4"
+action = "message.learn-skill"
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 22 }]
+
+[[element]]
+id = "ok-skill-reset"
+name = "Confirm the skill reset"
+kind = "button"
+rect = [90, 83, 90, 28]
+hit = [90, 83, 89, 27]
+sprite = "game.button-4"
+action = "message.skill-reset"
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 23 }]
+
+[[element]]
+id = "ok-inn-sleep"
+name = "Confirm sleeping at the inn"
+kind = "button"
+rect = [90, 83, 90, 28]
+hit = [90, 83, 89, 27]
+sprite = "game.button-4"
+action = "message.inn-sleep"
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 24 }]
+
+[[element]]
+id = "ok-buy-locker-upgrade"
+name = "Confirm the locker upgrade"
+kind = "button"
+rect = [90, 83, 90, 28]
+hit = [90, 83, 89, 27]
+sprite = "game.button-4"
+action = "message.buy-locker-upgrade"
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 25 }]
+
+[[element]]
+id = "ok-destroy-item"
+name = "Confirm destroying the item"
+kind = "button"
+rect = [90, 83, 90, 28]
+hit = [90, 83, 89, 27]
+sprite = "game.button-4"
+action = "message.destroy-item"
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 26 }]
+
+[[element]]
+id = "ok-craft-item"
+name = "Confirm crafting"
+kind = "button"
+rect = [90, 83, 90, 28]
+hit = [90, 83, 89, 27]
+sprite = "game.button-4"
+action = "message.craft-item"
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 27 }]
