@@ -671,6 +671,8 @@ pub struct App {
     pub(crate) quest_focused: Arc<AtomicBool>,
     /// Whether keyboard focus is inside the Git panel (Ctrl+Enter commits there only).
     pub(crate) git_focused: Arc<AtomicBool>,
+    /// Whether a Try It game view has keyboard focus (Tab goes to the game).
+    pub(crate) try_it_focused: Arc<AtomicBool>,
     /// Open tree modal dialogs and their live state.
     pub(crate) delete_dialog: Option<dialogs::DeleteDialog>,
     pub(crate) rename_key_dialog: Option<dialogs::RenameKeyDialog>,
@@ -799,8 +801,10 @@ impl Application for App {
         let tree_focused = Arc::new(AtomicBool::new(true));
         let quest_focused = Arc::new(AtomicBool::new(false));
         let git_focused = Arc::new(AtomicBool::new(false));
+        let try_it_focused = Arc::new(AtomicBool::new(false));
         let form_key = project_tree::form_key(tree_focused.clone(), quest_focused.clone());
         let git_key_focus = git_focused.clone();
+        let try_it_key_focus = try_it_focused.clone();
         let mut form = ui
             .form()
             .caption("EO Studio")
@@ -810,6 +814,19 @@ impl Application for App {
             .accelerators_first(true)
             .on_key(form_key)
             .on_key_first(move |event| {
+                if event.pressed
+                    && !event.modifiers.ctrl
+                    && !event.modifiers.alt
+                    && !event.modifiers.logo
+                    && event.key == bevel::Key::Tab
+                    && try_it_key_focus.load(Ordering::Relaxed)
+                {
+                    return Some(Msg::Gui(crate::msg::GuiMsg::TryIt(
+                        crate::gui_doc::try_it::TryItMsg::KeyFocused {
+                            event: event.clone(),
+                        },
+                    )));
+                }
                 (event.pressed
                     && event.modifiers.ctrl
                     && !event.modifiers.alt
@@ -968,6 +985,7 @@ impl Application for App {
             tree_focused,
             quest_focused,
             git_focused,
+            try_it_focused,
             delete_dialog: None,
             rename_key_dialog: None,
             new_map_dialog: None,
@@ -1411,11 +1429,9 @@ impl App {
         if self.open.is_some() {
             self.refresh_map_docks(ui);
         }
-        if self
-            .documents
-            .iter()
-            .any(|document| document.gui.is_some() || document.gui_theme.is_some())
-        {
+        if self.documents.iter().any(|document| {
+            document.gui.is_some() || document.gui_theme.is_some() || document.gui_try_it.is_some()
+        }) {
             crate::gui_doc::refresh_after_gui_change(self, ui, &DocKey::GuiTheme);
         }
         self.refresh_commands(ui);
@@ -1484,6 +1500,9 @@ impl App {
         self.find_project_revision_changed(ui);
         self.refresh_problems_view(ui);
         self.sync_problem_status(ui);
+        if let Some(project) = self.open.as_ref().map(|open| open.project.clone()) {
+            crate::gui_doc::try_it::refresh_all(self, ui, &project);
+        }
         self.refresh_commands(ui);
         self.sync_caption(ui);
     }
@@ -1900,6 +1919,19 @@ impl App {
             }
             MenuMsg::SetTabPinned { key, pinned } => self.set_tab_pinned(ui, &key, pinned),
             MenuMsg::ShowStartPage => self.show_start_page(ui, true),
+            MenuMsg::TryIt => {
+                let screen = match self.active_document_key(ui) {
+                    Some(DocKey::GuiScreen(screen)) | Some(DocKey::GuiTryIt(screen)) => {
+                        Some(screen)
+                    }
+                    _ => None,
+                };
+                if let Some(screen) = screen {
+                    self.open_document(DocKey::GuiTryIt(screen), ui);
+                } else {
+                    status::set_message(ui, self.status, "Open an Interface screen first");
+                }
+            }
         }
     }
 
@@ -2048,6 +2080,9 @@ impl App {
                 let mut document = self.documents.remove(index);
                 if let Some(map) = document.map.as_mut() {
                     map_doc::cancel_timers(ui, map);
+                }
+                if let Some(try_it) = document.gui_try_it.as_mut() {
+                    crate::gui_doc::try_it::cancel_timers(ui, try_it);
                 }
                 ui.remove_panel(document.panel);
                 self.watch.document_closed(&document.key);
@@ -4957,6 +4992,11 @@ impl App {
             self.mark_document_preview(ui, &key, preview);
             return;
         }
+        if matches!(key, DocKey::GuiTryIt(_)) {
+            crate::gui_doc::try_it::open_document(self, ui, &key, preview);
+            self.mark_document_preview(ui, &key, preview);
+            return;
+        }
         if key == DocKey::GuiTheme {
             crate::gui_doc::theme::open_document(self, ui, &key, preview);
             self.mark_document_preview(ui, &key, preview);
@@ -5154,6 +5194,8 @@ impl App {
             ui.focus(messages.list);
         } else if let Some(compare) = document.gui_compare.as_ref() {
             ui.focus(compare.list);
+        } else if let Some(try_it) = document.gui_try_it.as_ref() {
+            crate::gui_doc::try_it::focus_document(ui, try_it);
         } else if let Some(map) = document.map.as_ref() {
             ui.focus(map.viewport);
         } else if let Some(formula) = document.formula.as_ref() {
@@ -9403,6 +9445,15 @@ impl App {
                     })
                 });
                 self.quest_focused.store(quest, Ordering::Relaxed);
+                let try_it = new.is_some_and(|id| {
+                    self.documents.iter().any(|document| {
+                        document
+                            .gui_try_it
+                            .as_ref()
+                            .is_some_and(|state| state.canvas.id() == id)
+                    })
+                });
+                self.try_it_focused.store(try_it, Ordering::Relaxed);
                 self.refresh_help_after_focus(ui, new);
                 git_panel::focus_changed(self, ui, new);
                 self.refresh_commands(ui);
@@ -12294,6 +12345,9 @@ impl App {
         let has_map = active_document
             .and_then(|document| document.map.as_ref())
             .is_some();
+        let active_screen = active_document.is_some_and(|document| {
+            matches!(document.key, DocKey::GuiScreen(_) | DocKey::GuiTryIt(_))
+        });
         let has_selection = active_document
             .and_then(|document| document.map.as_ref())
             .is_some_and(|map| map.edit.selection.is_some());
@@ -12385,6 +12439,7 @@ impl App {
             can_undo: undo.is_some(),
             can_redo: redo.is_some(),
             active_map: has_map,
+            active_screen,
             has_map_selection: has_selection,
             has_map_paste,
             has_clipboard: self.clipboard.is_some(),
@@ -12454,6 +12509,7 @@ impl App {
         menus::set_map_view_checks(ui, self.form, grid, specs, minimap, walkability);
         menus::set_client_view_check(ui, self.form, self.settings.paint_client_view);
         let availability = self.command_availability(ui);
+        menus::set_try_it_command(ui, self.form, availability.active_screen);
         menus::set_edit_selection_commands(
             ui,
             self.form,

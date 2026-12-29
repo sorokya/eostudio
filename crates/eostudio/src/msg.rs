@@ -225,6 +225,8 @@ pub enum GuiMsg {
         height: i32,
     },
     CompareActivate(usize),
+    /// Events from a Try It document.
+    TryIt(crate::gui_doc::try_it::TryItMsg),
 }
 
 /// Events from the shared Client Drawing editor panels.
@@ -2038,6 +2040,8 @@ pub enum MenuMsg {
     BulkEdit(String),
     /// Show (or open) the Start page.
     ShowStartPage,
+    /// Open Try It for the active Interface screen.
+    TryIt,
     /// Open one of the built-in documents (`Formulas`, schemas, graphics, ...).
     OpenDocument(DocKey),
     /// Activate an already open document tab.
@@ -3000,4 +3004,5 @@ pub enum TreeAction {
     History,
     CopyKey,
     Compare,
+    TryIt,
 }

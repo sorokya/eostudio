@@ -14,6 +14,7 @@ pub(crate) fn builtin_for(project: &Project) -> &'static GuiData {
 pub mod properties;
 pub mod render;
 pub mod theme;
+pub mod try_it;
 
 use std::collections::BTreeSet;
 
@@ -153,6 +154,7 @@ pub struct GuiScreenDoc {
     pub zoom_out: Handle<Button<Msg>>,
     pub zoom_label: Handle<Label>,
     pub zoom_in: Handle<Button<Msg>>,
+    pub try_it: Handle<Button<Msg>>,
     pub info_label: Handle<Label>,
     pub tool_buttons: Vec<GuiToolButton>,
     pub toolbar_seps: Vec<Handle<Canvas<Msg>>>,
@@ -397,6 +399,20 @@ pub fn build_screen_document(ui: &mut Ui<Msg>, root: Handle<Panel>, key: &DocKey
                 delta: 1,
             })),
     );
+    let try_it = ui.add(
+        root,
+        Button::new("")
+            .image(eostudio::icons::image_for(
+                eostudio::icons::Icon::Animate,
+                dark,
+            ))
+            .accessible_name("Try It")
+            .hint("Try this screen as in the game (F5)")
+            .bounds(950, 3, 22, 22)
+            .on_click(Msg::Document(crate::msg::DocumentMsg::Open(
+                DocKey::GuiTryIt(screen_key.clone()),
+            ))),
+    );
     let mut tool_buttons = Vec::new();
     for (action, icon, hint) in TOOL_BUTTONS {
         let button = ui.add(
@@ -579,6 +595,7 @@ pub fn build_screen_document(ui: &mut Ui<Msg>, root: Handle<Panel>, key: &DocKey
         zoom_out,
         zoom_label,
         zoom_in,
+        try_it,
         info_label,
         tool_buttons,
         toolbar_seps,
@@ -684,7 +701,9 @@ pub fn layout_screen(ui: &mut Ui<Msg>, doc: &mut GuiScreenDoc, width: i32, heigh
     let game_w = ui.text_size("Game Screen", false).width + 20;
     ui[doc.show_game].set_bounds(x, 6, game_w, 18);
     x += game_w + 6;
-    let zoom_x = width - MARGIN - 82;
+    let try_it_x = width - MARGIN - 22;
+    ui[doc.try_it].set_bounds(try_it_x, 3, 22, 22);
+    let zoom_x = try_it_x - 4 - 82;
     ui[doc.zoom_out].set_bounds(zoom_x, 3, 20, 22);
     ui[doc.zoom_label].set_bounds(zoom_x + 21, 7, 40, 15);
     ui[doc.zoom_in].set_bounds(zoom_x + 62, 3, 20, 22);
@@ -1743,6 +1762,7 @@ pub(crate) fn refresh_after_gui_change(app: &mut App, ui: &mut Ui<Msg>, key: &Do
             compare::refresh(ui, state, &project, source.as_ref());
         }
     }
+    try_it::refresh_all(app, ui, &project);
     let message_keys: Vec<DocKey> = app
         .documents
         .iter()
@@ -3073,6 +3093,7 @@ pub(crate) fn handle_gui_message(app: &mut App, ui: &mut Ui<Msg>, message: GuiMs
                 compare::activate(app, ui, &doc, row);
             }
         }
+        GuiMsg::TryIt(message) => try_it::handle_message(app, ui, message),
         GuiMsg::Messages(message) => messages_doc::handle_message(app, ui, message),
         GuiMsg::ThemeUsageActivate(row) => {
             if let Some(doc) = app.active_document_key(ui) {
