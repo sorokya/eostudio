@@ -1120,15 +1120,12 @@ fn sample_contents_keep_builtin_list_samples_and_the_game_screen_stays_plain() {
         crate::gui_doc::render::preview_state(&local, &project, &preview, "main", false, false);
     let items = eostudio_core::gui::evaluate_screen(&local, "main", &state);
     for item in &items {
-        match &item.kind {
-            DrawKind::Text(text) => {
-                assert!(
-                    !text.text.contains("map-view") && !text.text.contains("damage-number"),
-                    "placeholder text must not be painted: {}",
-                    text.text
-                );
-            }
-            _ => {}
+        if let DrawKind::Text(text) = &item.kind {
+            assert!(
+                !text.text.contains("map-view") && !text.text.contains("damage-number"),
+                "placeholder text must not be painted: {}",
+                text.text
+            );
         }
     }
 }
@@ -1637,7 +1634,7 @@ fn message_placeholders_preview_samples_and_used_by_navigation() {
         "preview uses real samples: {}",
         h.ui()[preview].caption()
     );
-    assert!(h.ui()[list].len() > 0);
+    assert!(!h.ui()[list].is_empty());
 
     // A part used by a message opens its screen and selects the part.
     h.send(Msg::Gui(GuiMsg::Messages(MessagesMsg::SelectKey {

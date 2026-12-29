@@ -1075,7 +1075,7 @@ pub fn gui_sprite_names(
         let multiple_sections = prefixes.len() > 1;
         let candidate = format!(
             "{base} ({})",
-            sprite_context_label(&key, duplicates, multiple_sections)
+            sprite_context_label(key, duplicates, multiple_sections)
         );
         let collisions = duplicates
             .iter()
@@ -1088,7 +1088,7 @@ pub fn gui_sprite_names(
             })
             .count();
         let name = if collisions > 1 {
-            format!("{base} ({})", sprite_key_context(&key))
+            format!("{base} ({})", sprite_key_context(key))
         } else {
             candidate
         };
