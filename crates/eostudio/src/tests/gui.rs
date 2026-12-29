@@ -5052,7 +5052,7 @@ fn r11c2_new_screen_frame_names_use_the_owning_screen() {
         "Picture Document",
     ] {
         assert!(
-            names.iter().any(|name| *name == wanted),
+            names.contains(&wanted),
             "missing readable frame name {wanted}: {names:?}"
         );
     }
@@ -5060,7 +5060,7 @@ fn r11c2_new_screen_frame_names_use_the_owning_screen() {
         "Large", "Change", "Create", "Menu", "Picture", "Message", "Bank", "Trade",
     ] {
         assert!(
-            !names.iter().any(|name| *name == vague),
+            !names.contains(&vague),
             "frame name {vague} says too little: {names:?}"
         );
     }
@@ -5107,7 +5107,12 @@ fn r11c2_palette_uses_a_named_group_drop_down_and_real_pictures() {
         .expect("real button picture");
     assert_eq!((button.width(), button.height()), (18, 18));
     assert!(
-        button.rgba().chunks_exact(4).any(|pixel| pixel[3] > 0),
+        button
+            .rgba()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| pixel[3] > 0),
         "the button picture is drawn from its real sprite"
     );
     assert!(state.palette.thumbnails.contains_key("builtin.wide-button"));
