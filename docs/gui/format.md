@@ -108,6 +108,19 @@ Common to all: `id`, `name`, `kind`, `parent`, `rect`, `hit`, `when`, `action`, 
 (what can be dropped on it), `anchor` (which screen edges it keeps to when a client uses a larger screen; the
 original does not have this, so the built-in data leaves it out).
 
+Previews: a screen file ends with the states worth looking at. They are for people designing the screen, and for the
+comparison with the real client; a client ignores them.
+
+```toml
+[[preview]]
+name = "Buy, long list"
+hover = "close"              # optional: the element the mouse is over ("rows#2" is the third entry of a list)
+pressed = "scroll.up"        # optional
+[preview.values]             # differences from the samples in values.toml
+"shop.page" = "buy"
+"shop.scroll" = 3
+```
+
 Text template: plain text with `{value}` for a value and `{text:Name}` for a line of the client's string tables
 (`GameText_BuyItemS` is `{text:game.BuyItemS}`, `DialogText_X` title and body are `{text:dialog.X.title}` and
 `{text:dialog.X.body}`). Change of case: `{value|capitalize}`, `|lower`, `|upper`. `{{` is a brace.
@@ -120,6 +133,7 @@ key = "shop.items"
 name = "Items shown"
 type = "list"                # text | number | flag | choice | color | graphic | figure | list
 description = "The rows of the open page: items to buy, to sell or to craft."
+sample = [{ "item.name" = "Apple", "item.price" = 5 }]   # invented contents for previews; EO Studio prefers records of the project
 fields = [{ key = "item.name", name = "Item name", type = "text" }, { key = "item.icon", name = "Item picture", type = "graphic" }]
 [[action]]
 key = "shop.pick"
