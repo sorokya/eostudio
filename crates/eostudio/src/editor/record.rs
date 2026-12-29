@@ -5049,6 +5049,11 @@ pub(crate) fn refresh_theme(ui: &mut Ui<Msg>, editor: &mut RecordEditor) {
     if let Some(curve) = editor.stat_curve.as_ref() {
         stat_curve::refresh_theme(ui, curve);
     }
+    for binding in editor.fields.values() {
+        if let FieldBinding::Ref { field } = binding {
+            ref_field::refresh_theme(ui, field);
+        }
+    }
     let width = editor.width.get().max(320);
     layout_editor(ui, editor, width);
 }
@@ -7160,6 +7165,7 @@ fn update_help(ui: &mut Ui<Msg>, editor: &RecordEditor) {
 
     ui[editor.help_background].set_bounds(0, 0, width, height);
     let scheme = ui.scheme().clone();
+    ui[editor.help_background].set_color(Some(scheme.window));
     let background = editor.help_background;
     ui[background].draw(move |d| {
         d.line(Point::new(0, 0), Point::new(width, 0), scheme.button_shadow);

@@ -318,6 +318,14 @@ impl App {
                 self.appearance.scheme = ui.scheme().name.clone();
                 self.refresh_after_appearance(ui);
             }
+            #[cfg(test)]
+            WorkMsg::TestOpenLossReport => {
+                let content = crate::dialogs::messages::LossContent::new(
+                    eostudio_formats::loss::LossReport::new("build", "project", ""),
+                    "Build Report",
+                );
+                crate::loss_doc::open_loss_report(self, ui, content);
+            }
             WorkMsg::SettingsTheme(index) => {
                 let theme_names = appearance::theme_names();
                 let Some(theme_name) = theme_names.get(index).copied() else {

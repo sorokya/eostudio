@@ -2320,6 +2320,13 @@ pub fn build_document(
     doc
 }
 
+/// Rebuilds the Client View toolbar icons after a light/dark icon change.
+pub(crate) fn refresh_theme(ui: &mut Ui<Msg>, doc: &ClientDrawingDoc) {
+    if let Some(ref toolbar) = doc.client_toolbar {
+        client_view::refresh_toolbar_theme(ui, toolbar);
+    }
+}
+
 /// Lays out the Client Drawing document for a host size.
 pub fn layout_document(ui: &mut Ui<Msg>, doc: &mut ClientDrawingDoc, width: i32, height: i32) {
     doc.width.set(width);

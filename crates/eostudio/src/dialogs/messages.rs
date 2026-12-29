@@ -218,6 +218,9 @@ pub enum WorkMsg {
     /// Test hook: apply a constructed color scheme through the normal appearance refresh.
     #[cfg(test)]
     TestSetScheme(bevel::Scheme),
+    /// Test hook: open a synthetic report so every document kind can be open together.
+    #[cfg(test)]
+    TestOpenLossReport,
     SettingsTheme(usize),
     SettingsScheme(Option<usize>),
     SettingsProjectsFolder(String),

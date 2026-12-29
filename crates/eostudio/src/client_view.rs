@@ -3621,6 +3621,29 @@ pub struct ClientToolbar<M: 'static + Send + Clone> {
     pub edit_offsets: Option<Handle<Button<M>>>,
 }
 
+/// Rebuilds a Client View toolbar's icons after a light/dark icon change.
+pub fn refresh_toolbar_theme<M: 'static + Send + Clone>(
+    ui: &mut Ui<M>,
+    toolbar: &ClientToolbar<M>,
+) {
+    use eostudio::icons::{Icon, image};
+    ui[toolbar.zoom_out].set_image(Some(image(Icon::ZoomOut)));
+    ui[toolbar.zoom_in].set_image(Some(image(Icon::ZoomIn)));
+    ui[toolbar.fit].set_image(Some(image(Icon::Fit)));
+    ui[toolbar.grid].set_image(Some(image(Icon::Grid)));
+    ui[toolbar.play].set_image(Some(image(Icon::Animate)));
+    ui[toolbar.place].set_image(Some(image(Icon::Maps)));
+    ui[toolbar.layer].set_image(Some(image(Icon::Overlays)));
+    ui[toolbar.random].set_image(Some(crate::gfx_paint_doc::client_glyph_image(
+        crate::gfx_paint_doc::ClientGlyph::Dice,
+    )));
+    if let Some(edit_offsets) = toolbar.edit_offsets {
+        ui[edit_offsets].set_image(Some(crate::gfx_paint_doc::client_glyph_image(
+            crate::gfx_paint_doc::ClientGlyph::EditOffsets,
+        )));
+    }
+}
+
 /// Height of the one-row Client View toolbar.
 pub const CLIENT_TOOLBAR_HEIGHT: i32 = 24;
 

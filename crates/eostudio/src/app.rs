@@ -1261,9 +1261,7 @@ impl App {
         crate::appearance::sync_icons(ui.scheme());
         let images = art::images();
         ui.set_menu_images(images.clone());
-        let old_toolbar = self.toolbar;
-        ui.remove(old_toolbar);
-        self.toolbar = ui.add(self.form, toolbar::build(images));
+        ui[self.toolbar].set_images(images);
         self.tree.refresh_theme(ui, self.project_tree);
         let project = self.open.as_ref().map(|open| open.project.clone());
         self.find.refresh_theme(ui, project.as_deref());
@@ -1286,6 +1284,12 @@ impl App {
             }
             if let Some(quest) = document.quest.as_mut() {
                 crate::quest_doc::refresh_theme(ui, quest);
+            }
+            if let Some(drawing) = document.client_drawing.as_ref() {
+                crate::client_drawing::refresh_theme(ui, drawing);
+            }
+            if let Some(gfx) = document.gfx.as_ref() {
+                crate::gfx_doc::refresh_theme(ui, gfx);
             }
             if let Some(sheet) = document.sheet.as_mut() {
                 crate::gfx_sheet_doc::refresh_theme(ui, sheet);
@@ -1323,6 +1327,15 @@ impl App {
         if let (Some(map_key), Some(open)) = (self.last_map_key.clone(), self.open.as_ref()) {
             let revision = open.project.revision();
             self.rebuild_properties_dock(ui, &map_key, revision);
+        }
+        let compare_keys: Vec<DocKey> = self
+            .documents
+            .iter()
+            .filter(|document| document.compare.is_some())
+            .map(|document| document.key.clone())
+            .collect();
+        for key in compare_keys {
+            crate::compare_doc::refresh_compare_document(self, ui, &key);
         }
         if self.open.is_some() {
             self.refresh_map_docks(ui);

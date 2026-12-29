@@ -1228,6 +1228,9 @@ pub fn layout_and_apply(
 
 /// Applies the data snapshot to the fixed page widgets.
 pub fn apply_model(ui: &mut Ui<Msg>, page: &StartPage, model: &StartModel, geom: &StartGeometry) {
+    ui[page.git_branch_link].set_image(Some(icons::image(Icon::GitBranch)));
+    ui[page.git_changes_link].set_image(Some(icons::image(Icon::GitCommit)));
+    ui[page.git_init_link].set_image(Some(icons::image(Icon::GitInit)));
     // Recent documents.
     let mut recent_images = icons::image_list();
     let recent_items: Vec<ListItem> = model

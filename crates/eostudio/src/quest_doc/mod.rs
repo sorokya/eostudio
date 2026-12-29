@@ -171,6 +171,9 @@ pub struct QuestDoc {
     pub graph_hbar: Handle<ScrollBar<Msg>>,
     pub graph_vbar: Handle<ScrollBar<Msg>>,
     pub graph_zoom_label: Handle<Label>,
+    pub graph_zoom_out: Handle<Button<Msg>>,
+    pub graph_zoom_in: Handle<Button<Msg>>,
+    pub graph_zoom_fit: Handle<Button<Msg>>,
     pub graph: QuestGraph,
     pub graph_pan: (f32, f32),
     pub graph_zoom: f32,
@@ -445,6 +448,10 @@ fn redraw_graph(ui: &mut Ui<Msg>, doc: &mut QuestDoc) {
 /// Rebuilds the quest editor's scheme-colored highlighter, decorations, chips
 /// and graph after a theme or color scheme change.
 pub(crate) fn refresh_theme(ui: &mut Ui<Msg>, doc: &mut QuestDoc) {
+    use eostudio::icons::{Icon, image};
+    ui[doc.graph_zoom_out].set_image(Some(image(Icon::ZoomOut)));
+    ui[doc.graph_zoom_in].set_image(Some(image(Icon::ZoomIn)));
+    ui[doc.graph_zoom_fit].set_image(Some(image(Icon::ZoomActual)));
     refresh_presentation(ui, doc);
     redraw_graph(ui, doc);
 }
@@ -1116,7 +1123,7 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         graph_sheet,
         Panel::new().align(Align::Top).bounds(0, 0, 640, 28),
     );
-    ui.add(
+    let graph_zoom_out = ui.add(
         graph_toolbar,
         Button::new("")
             .image(eostudio::icons::image(eostudio::icons::Icon::ZoomOut))
@@ -1128,7 +1135,7 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
                 factor: 1.0 / 1.25,
             })),
     );
-    ui.add(
+    let graph_zoom_in = ui.add(
         graph_toolbar,
         Button::new("")
             .image(eostudio::icons::image(eostudio::icons::Icon::ZoomIn))
@@ -1140,7 +1147,7 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
                 factor: 1.25,
             })),
     );
-    ui.add(
+    let graph_zoom_fit = ui.add(
         graph_toolbar,
         Button::new("")
             .image(eostudio::icons::image(eostudio::icons::Icon::ZoomActual))
@@ -1355,6 +1362,9 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         graph_hbar,
         graph_vbar,
         graph_zoom_label,
+        graph_zoom_out,
+        graph_zoom_in,
+        graph_zoom_fit,
         graph,
         graph_pan: (24.0, 24.0),
         graph_zoom: 1.0,

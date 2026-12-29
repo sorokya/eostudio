@@ -4288,7 +4288,27 @@ pub fn build_gfx_paint_document(
 
 /// Redraws the paint document's scheme-colored panels after a theme or color
 /// scheme change (cached textures and pixel content stay untouched).
+fn refresh_paint_icons(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
+    use eostudio::icons::{Icon, image};
+    for (tool, handle) in &doc.buttons.tools {
+        ui[*handle].set_image(Some(icons::image(tool_icon(*tool))));
+    }
+    ui[doc.buttons.zoom_out].set_image(Some(image(Icon::ZoomOut)));
+    ui[doc.buttons.zoom_in].set_image(Some(image(Icon::ZoomIn)));
+    ui[doc.buttons.zoom_fit].set_image(Some(image(Icon::Fit)));
+    ui[doc.buttons.flip_h].set_image(Some(image(Icon::FlipHorizontal)));
+    ui[doc.buttons.flip_v].set_image(Some(image(Icon::FlipVertical)));
+    ui[doc.buttons.layer_add].set_image(Some(image(Icon::LayerAdd)));
+    ui[doc.buttons.layer_duplicate].set_image(Some(image(Icon::Copy)));
+    ui[doc.buttons.layer_delete].set_image(Some(image(Icon::Delete)));
+    ui[doc.buttons.layer_up].set_image(Some(image(Icon::LayerUp)));
+    ui[doc.buttons.layer_down].set_image(Some(image(Icon::LayerDown)));
+    ui[doc.buttons.layer_merge].set_image(Some(image(Icon::LayerMergeDown)));
+    client_view::refresh_toolbar_theme(ui, &doc.client_toolbar);
+}
+
 pub(crate) fn refresh_theme(ui: &mut Ui<Msg>, doc: &mut GfxPaintDocument) {
+    refresh_paint_icons(ui, doc);
     draw_frame_grid(ui, doc);
     draw_checker_and_canvas(ui, doc);
     draw_layers_canvas(ui, doc);

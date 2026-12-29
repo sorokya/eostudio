@@ -623,6 +623,373 @@ fn ux_theme_review_screenshots() {
     }
 }
 
+fn git_with_env(dir: &Path, args: &[&str]) -> std::process::Output {
+    std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "System Author")
+        .env("GIT_AUTHOR_EMAIL", "system-author@example.test")
+        .env("GIT_COMMITTER_NAME", "System Committer")
+        .env("GIT_COMMITTER_EMAIL", "system-committer@example.test")
+        .env("GIT_AUTHOR_DATE", "2026-01-02T03:04:05+0000")
+        .env("GIT_COMMITTER_DATE", "2026-01-02T03:04:05+0000")
+        .output()
+        .expect("run system git")
+}
+
+fn git_ok_here(dir: &Path, args: &[&str]) {
+    let output = git_with_env(dir, args);
+    assert!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn seeded_project_app(
+    config: &Path,
+    project_dir: &Path,
+    theme: &str,
+    scheme: &str,
+) -> (Harness<App>, TestHooks) {
+    fs::create_dir_all(config).expect("create config dir");
+    let hooks = TestHooks::set(Some(config.to_path_buf()), Some(project_dir.to_path_buf()));
+    Settings {
+        theme: theme.to_owned(),
+        color_scheme: scheme.to_owned(),
+        reopen_last_project: false,
+        ..Settings::default()
+    }
+    .save()
+    .expect("seed project app settings");
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    h.ui().set_caret_blink(false);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "project load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+    let form = h.app().form;
+    h.ui().set_form_size(form, 1024, 768);
+    settle_review(&mut h);
+    (h, hooks)
+}
+
+fn open_every_document(h: &mut Harness<App>, docs: &[(String, DocKey)]) {
+    for (_, key) in docs {
+        match key {
+            DocKey::LossReport => h.send(Msg::Work(WorkMsg::TestOpenLossReport)),
+            _ => h.send(Msg::Document(DocumentMsg::Open(key.clone()))),
+        }
+        settle_review(h);
+    }
+    w2_settle_thumbs(h);
+    for (_, key) in docs {
+        h.send(Msg::Document(DocumentMsg::Activate(key.clone())));
+        settle_review(h);
+    }
+}
+
+fn capture_open_documents(
+    h: &mut Harness<App>,
+    docs: &[(String, DocKey)],
+) -> Vec<(String, bevel::testing::Image)> {
+    let mut shots = Vec::new();
+    for (label, key) in docs {
+        h.send(Msg::Document(DocumentMsg::Activate(key.clone())));
+        settle_review(h);
+        if matches!(key, DocKey::Quest(_)) {
+            let (memo, graph_canvas) = h
+                .app()
+                .documents
+                .iter()
+                .find(|document| &document.key == key)
+                .and_then(|document| document.quest.as_ref())
+                .map(|quest| (quest.memo, quest.graph_canvas))
+                .expect("open quest document");
+            h.send(Msg::Quest(crate::msg::QuestMsg::TabSelected {
+                doc: key.clone(),
+                index: 0,
+            }));
+            h.ui().focus(memo);
+            settle_review(h);
+            shots.push((format!("{label} source"), h.render()));
+            h.send(Msg::Quest(crate::msg::QuestMsg::TabSelected {
+                doc: key.clone(),
+                index: 1,
+            }));
+            h.ui().focus(graph_canvas);
+            let deadline = Instant::now() + Duration::from_secs(30);
+            loop {
+                let _ = h.render();
+                let ready = h
+                    .app()
+                    .documents
+                    .iter()
+                    .find(|document| &document.key == key)
+                    .and_then(|document| document.quest.as_ref())
+                    .is_some_and(|quest| quest.graph_fitted && quest.graph_size.0 > 400);
+                if ready || Instant::now() >= deadline {
+                    break;
+                }
+                let _ = h.wait_for_message(Duration::from_millis(20));
+            }
+            settle_review(h);
+            shots.push((format!("{label} graph"), h.render()));
+        } else {
+            shots.push((label.clone(), h.render()));
+        }
+    }
+    shots
+}
+
+fn assert_same_appearance_images(
+    label: &str,
+    expected: &bevel::testing::Image,
+    actual: &bevel::testing::Image,
+) {
+    assert_eq!(
+        (expected.width, expected.height),
+        (actual.width, actual.height),
+        "{label}: image size"
+    );
+    if expected.pixels == actual.pixels {
+        return;
+    }
+    let mut differing = 0usize;
+    let mut first = None;
+    let mut bounds = (u32::MAX, u32::MAX, 0u32, 0u32);
+    let mut samples = Vec::new();
+    for (index, (a, b)) in expected
+        .pixels
+        .chunks_exact(4)
+        .zip(actual.pixels.chunks_exact(4))
+        .enumerate()
+    {
+        if a != b {
+            differing += 1;
+            let x = index as u32 % expected.width;
+            let y = index as u32 / expected.width;
+            bounds.0 = bounds.0.min(x);
+            bounds.1 = bounds.1.min(y);
+            bounds.2 = bounds.2.max(x);
+            bounds.3 = bounds.3.max(y);
+            if first.is_none() {
+                first = Some((x, y, a.to_vec(), b.to_vec()));
+            }
+            if samples.len() < 8 {
+                samples.push((x, y, a.to_vec(), b.to_vec()));
+            }
+        }
+    }
+    let slug: String = label
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    let _ = expected.save_png(&review_dir().join(format!("r2p3-{slug}.png")));
+    let _ = actual.save_png(&review_dir().join(format!("r2p3-{slug}.actual.png")));
+    panic!(
+        "{label}: {differing} pixels differ from a fresh start; first at {:?}; bounds {:?}; samples {:?}",
+        first, bounds, samples
+    );
+}
+
+#[test]
+fn appearance_switch_redraws_every_open_document_like_a_fresh_start() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!(
+            "skipping appearance_switch_redraws_every_open_document_like_a_fresh_start: test data missing"
+        );
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!(
+            "skipping appearance_switch_redraws_every_open_document_like_a_fresh_start: test data missing"
+        );
+        return;
+    };
+    let temp = TempDir::new("appearance-all-docs");
+    let project_dir = temp.path.join("project");
+    let mut project = import_test_project_with_client(&server, &client_dir, &project_dir);
+
+    // A real Git repository so history and semantic diff documents open too.
+    git_ok_here(&project_dir, &["init", "-b", "main"]);
+    git_ok_here(&project_dir, &["config", "core.autocrlf", "false"]);
+    git_ok_here(&project_dir, &["config", "user.name", "Test Author"]);
+    git_ok_here(
+        &project_dir,
+        &["config", "user.email", "test-author@example.test"],
+    );
+    git_ok_here(&project_dir, &["add", "-A"]);
+    git_ok_here(&project_dir, &["commit", "-m", "base project"]);
+
+    let item_keys = m47_v1_sorted_keys(&project, "items");
+    assert!(
+        item_keys.len() >= 2,
+        "test data needs at least two items for compare"
+    );
+    let item_key = item_keys[0].clone();
+    let other_item = item_keys[1].clone();
+    let mut changed = project
+        .tables
+        .get("items")
+        .and_then(|records| records.get(&item_key))
+        .cloned()
+        .expect("first item record");
+    changed.insert("name".into(), Value::Str("Changed Item".into()));
+    project.insert_record("items", item_key.clone(), changed);
+    let root = project_dir.to_string_lossy().into_owned();
+    project
+        .save(&NativeFs, &root)
+        .expect("save working tree change");
+    let item_path = format!("items/{}.toml", item_key.as_str());
+
+    let map_key = find_town_map(&project)
+        .or_else(|| project.map_documents.keys().next().cloned())
+        .expect("a map in test data");
+    let quest_key = find_quest_key(&project, "Ayla's Quest")
+        .or_else(|| project.quests.keys().next().cloned())
+        .expect("a quest in test data");
+    let gfx_file = if project.graphics.files.contains_key("gfx021") {
+        "gfx021".to_owned()
+    } else {
+        project
+            .graphics
+            .files
+            .keys()
+            .next()
+            .cloned()
+            .expect("a graphics file")
+    };
+    let gfx_ids = project.gfx_ids(&gfx_file);
+    let gfx_id = if gfx_ids.contains(&7) {
+        7
+    } else {
+        *gfx_ids.first().expect("a graphics entry")
+    };
+    let strings_key = project
+        .client_files
+        .keys()
+        .find(|key| key.starts_with("strings/") && key.ends_with(".toml"))
+        .cloned()
+        .expect("a client string table");
+    let help_key = project
+        .client_files
+        .keys()
+        .find(|key| key.starts_with("help/") && key.ends_with(".txt"))
+        .cloned()
+        .expect("a client help page");
+
+    let docs: Vec<(String, DocKey)> = vec![
+        (
+            "item editor".to_owned(),
+            DocKey::Record {
+                table: "items".to_owned(),
+                key: item_key.clone(),
+            },
+        ),
+        ("map".to_owned(), DocKey::Map(map_key)),
+        ("quest".to_owned(), DocKey::Quest(quest_key)),
+        ("graphics library".to_owned(), DocKey::Gfx(gfx_file.clone())),
+        (
+            "graphics sheet".to_owned(),
+            DocKey::GfxSheet {
+                file: gfx_file.clone(),
+                id: gfx_id,
+            },
+        ),
+        (
+            "paint".to_owned(),
+            DocKey::GfxPaint {
+                file: gfx_file,
+                id: gfx_id,
+            },
+        ),
+        ("strings".to_owned(), DocKey::Text(strings_key)),
+        ("help page".to_owned(), DocKey::Text(help_key)),
+        ("formulas".to_owned(), DocKey::Formulas),
+        ("client drawing".to_owned(), DocKey::ClientDrawing),
+        ("schema".to_owned(), DocKey::Schema("items".to_owned())),
+        (
+            "git diff".to_owned(),
+            DocKey::GitDiff {
+                path: item_path.clone(),
+                from: Some("HEAD".to_owned()),
+                to: None,
+            },
+        ),
+        (
+            "git history".to_owned(),
+            DocKey::GitHistory {
+                path: Some(item_path),
+            },
+        ),
+        ("loss report".to_owned(), DocKey::LossReport),
+        (
+            "compare".to_owned(),
+            DocKey::Compare {
+                table: "items".to_owned(),
+                left: item_key,
+                right: other_item,
+            },
+        ),
+    ];
+
+    let (mut h, light_hooks) = seeded_project_app(
+        &temp.path.join("config-light"),
+        &project_dir,
+        "Classic",
+        "Windows Standard",
+    );
+    open_every_document(&mut h, &docs);
+    let light_before = capture_open_documents(&mut h, &docs);
+
+    let toolbar = h.app().toolbar;
+    h.send(Msg::Work(WorkMsg::TestSetScheme(Scheme::classic_dark())));
+    settle_review(&mut h);
+    assert_eq!(
+        h.app().toolbar,
+        toolbar,
+        "switching appearance updates the toolbar images in place"
+    );
+    let dark_after = capture_open_documents(&mut h, &docs);
+    assert!(
+        dark_after
+            .iter()
+            .zip(light_before.iter())
+            .any(|((_, dark), (_, light))| dark != light),
+        "switching to dark changes the open documents"
+    );
+
+    h.send(Msg::Work(
+        WorkMsg::TestSetScheme(Scheme::windows_standard()),
+    ));
+    settle_review(&mut h);
+    let light_after = capture_open_documents(&mut h, &docs);
+    for ((label, before), (_, after)) in light_before.iter().zip(light_after.iter()) {
+        assert_same_appearance_images(&format!("{label} after dark->light"), before, after);
+    }
+    drop(h);
+    drop(light_hooks);
+
+    let (mut fresh_dark, dark_hooks) = seeded_project_app(
+        &temp.path.join("config-dark"),
+        &project_dir,
+        "Classic",
+        "Classic Dark",
+    );
+    open_every_document(&mut fresh_dark, &docs);
+    let dark_fresh = capture_open_documents(&mut fresh_dark, &docs);
+    for ((label, after), (_, fresh)) in dark_after.iter().zip(dark_fresh.iter()) {
+        assert_same_appearance_images(&format!("{label} after light->dark"), fresh, after);
+    }
+    drop(fresh_dark);
+    drop(dark_hooks);
+}
+
 #[test]
 fn appearance_switch_with_project_open_refreshes_and_stays_quick() {
     let Some((mut h, _temp, _hooks, project)) = g1_import_project("appearance-switch-speed") else {

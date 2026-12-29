@@ -1622,6 +1622,13 @@ pub(crate) fn client_subject_for(
 }
 
 /// Rebuilds the detail pane preview and labels from the current selection.
+/// Rebuilds the graphics library's Client View toolbar icons after an icon face change.
+pub(crate) fn refresh_theme(ui: &mut Ui<Msg>, document: &GfxDocument) {
+    if let Some(ref toolbar) = document.client_toolbar {
+        client_view::refresh_toolbar_theme(ui, toolbar);
+    }
+}
+
 pub fn refresh_document(
     ui: &mut Ui<Msg>,
     document: &mut GfxDocument,
