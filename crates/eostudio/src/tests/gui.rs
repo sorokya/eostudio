@@ -4619,6 +4619,69 @@ fn r11_deleting_an_own_screen_in_use_lists_the_action_and_asks() {
 }
 
 #[test]
+fn r11c2_properties_have_one_action_and_value_chooser_row() {
+    let Some((mut h, _temp, _hooks)) = open_0329_project("r11c2-prop-choosers", 1280, 900) else {
+        return;
+    };
+    let doc = open_shop(&mut h);
+    fn all_names(rows: &[bevel::PropertyRow], out: &mut Vec<String>) {
+        for row in rows {
+            out.push(row.name().to_owned());
+            all_names(row.children_rows(), out);
+        }
+    }
+    select_part(&mut h, &doc, "close-menu");
+    let props = screen_doc(&h, &doc).props;
+    let rows = h.ui()[props].rows().to_vec();
+    let mut names = Vec::new();
+    all_names(&rows, &mut names);
+    assert_eq!(
+        names
+            .iter()
+            .filter(|name| name.as_str() == "Action")
+            .count(),
+        1,
+        "{names:?}"
+    );
+    assert!(
+        !names.iter().any(|name| name == "Choose Action"
+            || name == "Choose Value"
+            || name == "Choose Right Click Action"
+            || name == "Choose Double Click Action"
+            || name.contains("Pick or Make")),
+        "duplicate chooser rows: {names:?}"
+    );
+    assert!(names.iter().any(|name| name == "Right Click Action"));
+    assert!(names.iter().any(|name| name == "Double Click Action"));
+    assert_eq!(
+        h.ui()[props].value(PropertyId::new(257)),
+        Some(&PropValue::Text("Close shop".to_owned())),
+        "Action row shows the action name"
+    );
+
+    select_part(&mut h, &doc, "items");
+    let props = screen_doc(&h, &doc).props;
+    let rows = h.ui()[props].rows().to_vec();
+    let mut names = Vec::new();
+    all_names(&rows, &mut names);
+    assert_eq!(
+        names.iter().filter(|name| name.as_str() == "Value").count(),
+        1,
+        "{names:?}"
+    );
+    assert!(
+        !names
+            .iter()
+            .any(|name| name == "Choose Value" || name == "Items")
+    );
+    assert_eq!(
+        h.ui()[props].value(PropertyId::new(260)),
+        Some(&PropValue::Text("Items shown".to_owned())),
+        "Value row shows the value name"
+    );
+}
+
+#[test]
 fn r11c2_dialogs_draw_no_literal_mnemonics() {
     use crate::msg::{ChooserMsg, PartDialogMsg, ScreenDialogMsg};
     let Some((mut h, _temp, _hooks)) = open_0329_project("r11c2-mnemonics", 1280, 900) else {
