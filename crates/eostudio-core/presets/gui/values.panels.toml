@@ -195,14 +195,14 @@ fields = [
 key = "status.character_name"
 name = "Character Name"
 type = "text"
-description = "The own character's name, capitalised."
+description = "The own character's name, capitalized."
 sample = "Aria"
 
 [[value]]
 key = "status.guild_name"
 name = "Guild Name"
 type = "text"
-description = "The own guild's name, capitalised."
+description = "The own guild's name, capitalized."
 sample = "Night Watch"
 
 [[value]]
@@ -562,7 +562,7 @@ sample = false
 key = "playerlist.shown"
 name = "Online Players"
 type = "list"
-description = "The shown online players after the filter, sorted by name. Icon is small icon 12 for type 4, 13 for 9, 14 for 5, 15 for 10, 10 for 6, otherwise 9. Filter cycles all, friends (social friends), marked (types 4, 5, 9, 10), guild (only in a guild; own guild tag matching case-insensitively, dropping a trailing space in three-character tags). Names, second text, guild tag and class are capitalised; empty title/guild/class show '-'. Columns are name x 124, second x 261, guild x 405, class x 460; row = top + (y - 347) / 14 for right click."
+description = "The shown online players after the filter, sorted by name. Icon is small icon 12 for type 4, 13 for 9, 14 for 5, 15 for 10, 10 for 6, otherwise 9. Filter cycles all, friends (social friends), marked (types 4, 5, 9, 10), guild (only in a guild; own guild tag matching case-insensitively, dropping a trailing space in three-character tags). Names, second text, guild tag and class are capitalized; empty title/guild/class show '-'. Columns are name x 124, second x 261, guild x 405, class x 460; row = top + (y - 347) / 14 for right click."
 sample = [{ "item.icon" = "iface.small-icon-9", "item.name" = "Aria", "item.title" = "The Brave", "item.guild" = "NW", "item.class" = "Warrior" }, { "item.icon" = "iface.small-icon-12", "item.name" = "Bram", "item.title" = "The Quiet", "item.guild" = "-", "item.class" = "Rogue" }, { "item.icon" = "iface.small-icon-9", "item.name" = "Cora", "item.title" = "The Swift", "item.guild" = "Sun", "item.class" = "Mage" }, { "item.icon" = "iface.small-icon-13", "item.name" = "Dax", "item.title" = "The Kind", "item.guild" = "-", "item.class" = "Priest" }, { "item.icon" = "iface.small-icon-14", "item.name" = "Elowen", "item.title" = "The Bold", "item.guild" = "NW", "item.class" = "Archer" }, { "item.icon" = "iface.small-icon-9", "item.name" = "Finn", "item.title" = "The Wise", "item.guild" = "Moon", "item.class" = "Bard" }, { "item.icon" = "iface.small-icon-15", "item.name" = "Gwen", "item.title" = "The Lost", "item.guild" = "-", "item.class" = "Warrior" }, { "item.icon" = "iface.small-icon-10", "item.name" = "Hale", "item.title" = "The Brave", "item.guild" = "NW", "item.class" = "Rogue" }, { "item.icon" = "iface.small-icon-9", "item.name" = "Iris", "item.title" = "The Quiet", "item.guild" = "-", "item.class" = "Mage" }, { "item.icon" = "iface.small-icon-12", "item.name" = "Jory", "item.title" = "The Swift", "item.guild" = "Sun", "item.class" = "Priest" }, { "item.icon" = "iface.small-icon-9", "item.name" = "Kira", "item.title" = "The Kind", "item.guild" = "-", "item.class" = "Archer" }, { "item.icon" = "iface.small-icon-13", "item.name" = "Lark", "item.title" = "The Bold", "item.guild" = "NW", "item.class" = "Bard" }, { "item.icon" = "iface.small-icon-14", "item.name" = "Mira", "item.title" = "The Wise", "item.guild" = "Moon", "item.class" = "Warrior" }, { "item.icon" = "iface.small-icon-15", "item.name" = "Nora", "item.title" = "The Lost", "item.guild" = "-", "item.class" = "Rogue" }]
 fields = [
   { key = "item.icon", name = "Player Icon", type = "graphic" },
