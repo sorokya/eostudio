@@ -3039,6 +3039,98 @@ fn r7_drag2_point4_positions_page_headings_groups_poses_and_clean_words() {
 }
 
 #[test]
+fn r7_drag3_point1_positions_headings_are_bold_indented_and_skipped() {
+    let Some((mut h, _temp, _hooks, _project)) = open_review_project("r7-drag3-point1", 1024, 768)
+    else {
+        eprintln!("skipping r7_drag3_point1: test data is missing");
+        return;
+    };
+    let doc = DocKey::ClientDrawing;
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::Tab {
+        doc: doc.clone(),
+        tab: 1,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    let (list, selected, first_entry, heading_rows) = {
+        let drawing = h
+            .app()
+            .documents
+            .iter()
+            .find(|d| d.key == doc)
+            .and_then(|d| d.client_drawing.as_ref())
+            .expect("Client Drawing");
+        let rows = drawing.rows.borrow();
+        let heading_rows: Vec<usize> = rows[1]
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.heading)
+            .map(|(index, _)| index)
+            .collect();
+        let first_entry = rows[1]
+            .iter()
+            .position(|row| !row.heading)
+            .expect("first entry");
+        (
+            drawing.lists[1],
+            drawing.selected[1].get(),
+            first_entry,
+            heading_rows,
+        )
+    };
+    assert!(!heading_rows.is_empty());
+    assert!(
+        !heading_rows.contains(&selected),
+        "Positions opens on an entry, not a heading: selected {selected}, headings {heading_rows:?}"
+    );
+    assert_eq!(selected, first_entry);
+    assert!(h.ui()[list].is_heading(heading_rows[0]));
+    assert!(!h.ui()[list].is_heading(first_entry));
+    assert!(
+        h.ui()[list].row_indent(first_entry) > h.ui()[list].row_indent(heading_rows[0]),
+        "entries are indented in from the headings"
+    );
+
+    // Clicking a heading does nothing.
+    let rect = h.widget_rect(list).expect("Positions list");
+    let before = h.ui()[list].selection();
+    let heading_y = rect.y + 2 + heading_rows[0] as i32 * 13 + 6;
+    h.click(Point::new(rect.x + 20, heading_y));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[list].selection(),
+        before,
+        "clicking a heading leaves the selection alone"
+    );
+
+    // Arrow keys skip the heading between the NPC and Character groups.
+    let row_before_heading = heading_rows[1] - 1;
+    let row_after_heading = heading_rows[1] + 1;
+    h.click(Point::new(
+        rect.x + 20,
+        rect.y + 2 + row_before_heading as i32 * 13 + 6,
+    ));
+    let _ = h.render();
+    assert_eq!(h.ui()[list].selection(), Some(row_before_heading));
+    h.press_key(InputKey::Down, Modifiers::NONE);
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[list].selection(),
+        Some(row_after_heading),
+        "Down skips the heading row"
+    );
+    h.press_key(InputKey::Up, Modifiers::NONE);
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[list].selection(),
+        Some(row_before_heading),
+        "Up skips the heading row"
+    );
+}
+
+#[test]
 fn r7_client_drawing_screenshots_both_sizes() {
     for (width, height, size) in [(1024, 768, "1024"), (1920, 1080, "1920")] {
         let Some((mut h, _temp, _hooks, project)) =

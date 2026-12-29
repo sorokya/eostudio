@@ -1642,11 +1642,23 @@ pub fn build_document(
     for (tab, title) in DRAWING_TABS.iter().enumerate() {
         let sheet = ui.add(pages, TabSheet::new(*title));
         let captions: Vec<String> = rows[tab].iter().map(|row| row.label.clone()).collect();
+        let headings: Vec<usize> = rows[tab]
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.heading)
+            .map(|(index, _)| index)
+            .collect();
+        let indents: Vec<i32> = rows[tab]
+            .iter()
+            .map(|row| if row.heading { 0 } else { 12 })
+            .collect();
         let list = ui.add(
             sheet,
             ListBox::new()
                 .accessible_name(format!("{} rows", title))
                 .items(captions)
+                .headings(headings)
+                .row_indents(indents)
                 .selected(0)
                 .bounds(8, 8, 300, 150)
                 .on_change({
@@ -1813,7 +1825,7 @@ pub fn build_document(
         lists: [list0, list1, list2],
         panels: [panel0, panel1, panel2],
         rows: RefCell::new(rows),
-        selected: [Cell::new(0), Cell::new(0), Cell::new(0)],
+        selected: [Cell::new(0), Cell::new(1), Cell::new(0)],
         active_tab: Cell::new(0),
         side,
         preview,
