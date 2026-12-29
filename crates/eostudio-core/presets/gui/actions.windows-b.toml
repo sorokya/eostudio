@@ -1,0 +1,448 @@
+# Actions of the talk, service and reading windows (windows-b).
+
+# ---------- Quest book ----------
+[[action]]
+key = "quest.close"
+name = "Close quest book"
+description = "Hides the quest book and frees the message board graphics; plays the dialog button click sound."
+
+[[action]]
+key = "quest.toggle-history"
+name = "Switch between quests and history"
+description = "Plays the dialog button click sound, asks the server for the quest history once, switches to the history page and back, sets the matching title and resets the scroll to the top."
+
+[[action]]
+key = "quest.scroll-up"
+name = "Scroll quest book up"
+description = "Moves the visible quest or history lines up by one; a held arrow repeats after four timer ticks."
+
+[[action]]
+key = "quest.scroll-down"
+name = "Scroll quest book down"
+description = "Moves the visible quest or history lines down by one; a held arrow repeats after four timer ticks."
+
+# ---------- Quest dialog ----------
+[[action]]
+key = "dialog.previous"
+name = "Previous dialog page"
+description = "Plays the select sound and shows the previous page of the dialog."
+
+[[action]]
+key = "dialog.close"
+name = "Close dialog"
+description = "Plays the dialog button click sound, closes the dialog and frees its background."
+
+[[action]]
+key = "dialog.next"
+name = "Next dialog page"
+description = "Plays the select sound and shows the next page of the dialog."
+
+[[action]]
+key = "dialog.finish"
+name = "Finish dialog"
+description = "Plays the dialog button click sound, sends the quest dialog OK reply and closes the dialog."
+
+[[action]]
+key = "dialog.pick-link"
+name = "Pick a reply link"
+description = "Plays the button click sound, sends the link id for the clicked reply line and closes the dialog."
+
+[[action]]
+key = "dialog.pick-quest"
+name = "Pick a quest in the list"
+description = "When the quest is the one already shown, returns to its dialog without sound; otherwise plays the button click sound and asks the server for that quest's dialog, waiting 16 timer ticks before another request."
+
+[[action]]
+key = "dialog.toggle-quest-list"
+name = "Show or hide the quest list"
+description = "Plays the button click sound, toggles between the dialog and the npc's quest list, and resets the hover and scroll."
+
+[[action]]
+key = "dialog.scroll-up"
+name = "Scroll dialog up"
+description = "Moves the visible dialog or quest-list lines up by one; a held arrow repeats after four timer ticks."
+
+[[action]]
+key = "dialog.scroll-down"
+name = "Scroll dialog down"
+description = "Moves the visible dialog or quest-list lines down by one; a held arrow repeats after four timer ticks."
+
+# ---------- Memo ----------
+[[action]]
+key = "memo.close"
+name = "Close memo"
+description = "Hides the memo, frees the shop graphics and plays the dialog button click sound."
+
+[[action]]
+key = "memo.scroll-up"
+name = "Scroll memo up"
+description = "Moves the memo lines up by one; a held arrow or the mouse wheel repeats."
+
+[[action]]
+key = "memo.scroll-down"
+name = "Scroll memo down"
+description = "Moves the memo lines down by one; a held arrow or the mouse wheel repeats."
+
+# ---------- Help report ----------
+[[action]]
+key = "report.close"
+name = "Close help report"
+description = "Hides the report, frees the shop graphics and plays the dialog button click sound."
+
+[[action]]
+key = "report.open-web"
+name = "Open the password recovery web page"
+description = "Plays the select sound and opens http://www.endless-online.com/pwrecovery.html in the default browser."
+
+[[action]]
+key = "report.report-player"
+name = "Open the report player form"
+description = "Plays the select sound and opens the input form with a Name box (email filter, 16) and a Reason box (printable filter, 48)."
+
+[[action]]
+key = "report.ask-question"
+name = "Ask a help question"
+description = "Plays the select sound and opens the input box asking for the question (printable filter, 48)."
+
+[[action]]
+key = "report.scroll-up"
+name = "Scroll report up"
+description = "Moves the report lines up by one; a held arrow or the mouse wheel repeats."
+
+[[action]]
+key = "report.scroll-down"
+name = "Scroll report down"
+description = "Moves the report lines down by one; a held arrow or the mouse wheel repeats."
+
+# ---------- Guild master ----------
+[[action]]
+key = "guild.close"
+name = "Close guild master"
+description = "Hides the guild window, clears its npc session and frees the shop graphics; plays the dialog button click sound."
+
+[[action]]
+key = "guild.back"
+name = "Back one guild page"
+description = "Plays the dialog button click sound, clears the text and returns to the parent page: join/leave/create to membership, info/member list to lookup, bank to main, description/remove member/disband/rank to manage, menu pages to main."
+
+[[action]]
+key = "guild.show-lookup"
+name = "Show guild lookup menu"
+description = "Switches the main page to the lookup menu."
+
+[[action]]
+key = "guild.show-membership"
+name = "Show membership menu"
+description = "Switches the main page to the membership menu."
+
+[[action]]
+key = "guild.show-manage"
+name = "Show management menu"
+description = "Switches the main page to the management menu."
+
+[[action]]
+key = "guild.open-bank"
+name = "Open the guild bank"
+description = "Asks the server for the guild bank balance when in a guild; otherwise shows the Not In Guild message box."
+
+[[action]]
+key = "guild.show-join"
+name = "Show join guild page"
+description = "Builds the join guild text page."
+
+[[action]]
+key = "guild.show-leave"
+name = "Show leave guild page"
+description = "Builds the leave guild text page."
+
+[[action]]
+key = "guild.show-create"
+name = "Show create guild page"
+description = "Builds the create guild text page when not in a guild; otherwise shows the Already In Guild message box."
+
+[[action]]
+key = "guild.request-description"
+name = "Request guild description"
+description = "When in a guild of rank 1 or better asks the server for the guild description; otherwise shows the Not In Guild or Refused Ranking message box."
+
+[[action]]
+key = "guild.request-ranks"
+name = "Request guild ranks"
+description = "When in a guild of rank 1 or better asks the server for the guild rank names (which open the nine-row ranking form); otherwise shows a refusal message box."
+
+[[action]]
+key = "guild.show-rank"
+name = "Show assign rank page"
+description = "When in a guild of rank 1 or better builds the assign rank text page; otherwise shows a refusal message box."
+
+[[action]]
+key = "guild.show-remove-member"
+name = "Show remove member page"
+description = "When in a guild of rank 1 or better builds the remove member text page; otherwise shows a refusal message box."
+
+[[action]]
+key = "guild.show-disband"
+name = "Show disband guild page"
+description = "When in a guild of rank 1 or better builds the disband guild text page; otherwise shows a refusal message box."
+
+[[action]]
+key = "guild.lookup-info"
+name = "Look up a guild"
+description = "Opens the input box asking for a three-letter guild tag (letters, upper case, no spaces)."
+
+[[action]]
+key = "guild.lookup-members"
+name = "Look up a guild's members"
+description = "Opens the input box asking for a three-letter guild tag (letters, upper case, no spaces)."
+
+[[action]]
+key = "guild.join-link"
+name = "Ask to join a guild"
+description = "Plays the select sound. Not in a guild: opens the join form with Guild Tag (letters, 3, upper case) and Recruiter (letters, 14). Already in a guild: shows the Already In Guild message box."
+
+[[action]]
+key = "guild.leave-link"
+name = "Ask to leave the guild"
+description = "Plays the select sound. In a guild: shows the leave guild confirmation box; otherwise the Not In Guild message box."
+
+[[action]]
+key = "guild.create-link"
+name = "Ask to create a guild"
+description = "Plays the select sound. Not in a guild: opens the create guild form with Guild Tag (3, upper), Guild Name (24) and Description (240); otherwise the Already In Guild message box."
+
+[[action]]
+key = "guild.description-link"
+name = "Change the guild description"
+description = "Plays the select sound and opens the input box for the new guild description (letters, name case, no spaces, 14 characters)."
+
+[[action]]
+key = "guild.remove-member-link"
+name = "Remove a guild member"
+description = "Plays the select sound and opens the input box asking which member to remove (alphanumeric, 14 characters)."
+
+[[action]]
+key = "guild.disband-link"
+name = "Disband the guild"
+description = "Plays the select sound and shows the disband guild confirmation box."
+
+[[action]]
+key = "guild.bank-deposit-link"
+name = "Deposit gold to the guild bank"
+description = "Plays the select sound. With at least 1000 gold carried opens the guild deposit amount box; otherwise shows the minimum deposit message box."
+
+[[action]]
+key = "guild.rank-link"
+name = "Assign a member rank"
+description = "Plays the select sound and opens the two-row form asking for a member name (letters, 14) and rank (1 digit, numeric range 1..9)."
+
+[[action]]
+key = "guild.link-noop"
+name = "Pick an informational link"
+description = "Plays the select sound only; the info and member list pages have no link action."
+
+[[action]]
+key = "guild.scroll-up"
+name = "Scroll guild text up"
+description = "Moves the text page lines up by one; only text pages scroll, and a held arrow or wheel repeats."
+
+[[action]]
+key = "guild.scroll-down"
+name = "Scroll guild text down"
+description = "Moves the text page lines down by one; only text pages scroll, and a held arrow or wheel repeats."
+
+# ---------- Inn ----------
+[[action]]
+key = "inn.close"
+name = "Close inn"
+description = "Hides the inn window, clears the npc session and frees the shop graphics; plays the dialog button click sound."
+
+[[action]]
+key = "inn.back"
+name = "Back one inn page"
+description = "Plays the dialog button click sound, clears the text and returns: citizenship to menu, sign-up and unsubscribe to citizenship."
+
+[[action]]
+key = "inn.show-citizenship"
+name = "Show citizenship services"
+description = "Switches the menu page to the citizenship services page."
+
+[[action]]
+key = "inn.sleep"
+name = "Ask to sleep at the inn"
+description = "When the sleep cooldown has passed (20 timer ticks), starts it again and asks the server for the sleep price; the server reply shows a confirmation box with the price."
+
+[[action]]
+key = "inn.show-sign-up"
+name = "Show sign-up page"
+description = "Builds the citizenship sign-up text page."
+
+[[action]]
+key = "inn.show-unsubscribe"
+name = "Show unsubscribe page"
+description = "Builds the give-up-citizenship text page."
+
+[[action]]
+key = "inn.sign-up-link"
+name = "Take the citizenship test"
+description = "Plays the select sound. A citizen sees the Already A Citizen message box; otherwise opens the input box with question 1 of 3 (email filter, 12 characters). Non-empty answers are stored and the next question is asked; after the third the three answers are sent; an empty answer closes the box silently."
+
+[[action]]
+key = "inn.give-up-link"
+name = "Give up citizenship"
+description = "Plays the select sound, sends the give-up request for the inn npc session and returns to the menu page immediately."
+
+[[action]]
+key = "inn.scroll-up"
+name = "Scroll inn text up"
+description = "Moves the text page lines up by one, when the page is a text page; a held arrow or wheel repeats."
+
+[[action]]
+key = "inn.scroll-down"
+name = "Scroll inn text down"
+description = "Moves the text page lines down by one, when the page is a text page; a held arrow or wheel repeats."
+
+# ---------- Law ----------
+[[action]]
+key = "law.close"
+name = "Close law window"
+description = "Hides the law window, clears the npc session and frees the shop graphics; plays the dialog button click sound."
+
+[[action]]
+key = "law.back"
+name = "Back one law page"
+description = "Plays the dialog button click sound, clears the text and returns: services to menu, marriage and divorce to services."
+
+[[action]]
+key = "law.show-services"
+name = "Show marriage and divorce services"
+description = "Switches the menu page to the services page."
+
+[[action]]
+key = "law.show-marriage"
+name = "Show marriage page"
+description = "Builds the marriage request text page."
+
+[[action]]
+key = "law.show-divorce"
+name = "Show divorce page"
+description = "Builds the divorce request text page (the original does not clear the text list before adding it)."
+
+[[action]]
+key = "law.marriage-link"
+name = "Ask for marriage"
+description = "Plays the select sound and opens the input box asking for the partner's name (alphanumeric, 14 characters)."
+
+[[action]]
+key = "law.divorce-link"
+name = "Ask for divorce"
+description = "Plays the select sound and opens the input box asking for the partner's name (alphanumeric, 14 characters)."
+
+[[action]]
+key = "law.scroll-up"
+name = "Scroll law text up"
+description = "Moves the text page lines up by one, when the page is a text page; a held arrow or wheel repeats."
+
+[[action]]
+key = "law.scroll-down"
+name = "Scroll law text down"
+description = "Moves the text page lines down by one, when the page is a text page; a held arrow or wheel repeats."
+
+# ---------- Book ----------
+[[action]]
+key = "book.close"
+name = "Close book"
+description = "Hides the book window and plays the dialog button click sound; the graphics stay loaded."
+
+[[action]]
+key = "book.scroll-up"
+name = "Scroll book up"
+description = "Moves the book lines up by one when more than 14 lines exist; a held arrow repeats after four timer ticks."
+
+[[action]]
+key = "book.scroll-down"
+name = "Scroll book down"
+description = "Moves the book lines down by one when more than 14 lines exist; a held arrow repeats after four timer ticks."
+
+# ---------- Message board ----------
+[[action]]
+key = "message-board.close"
+name = "Close or leave the message board"
+description = "Plays the dialog button click sound. On a post or writing page returns to the list and removes the two edits; on the list frees the graphics and closes the window (and shows the amount edit again)."
+
+[[action]]
+key = "message-board.read-post"
+name = "Open a post"
+description = "Reads the clicked post into the read-only subject and body edits and switches to the read page; an unseen body is requested from the server."
+
+[[action]]
+key = "message-board.new-post"
+name = "Write a new post"
+description = "When the player has fewer than two posts on the board plays the button click sound, creates the subject and body edits, clears them, focuses the subject and switches to the write page; otherwise shows the Too Many Messages box."
+
+[[action]]
+key = "message-board.delete-post"
+name = "Delete the open post (admin)"
+description = "Only shown for admins on a read page: plays the button click sound, removes the post, sends the delete request, hides the edits and returns to the list."
+
+[[action]]
+key = "message-board.submit-post"
+name = "Submit the new post"
+description = "Plays the button click sound when both boxes are filled; an empty subject or message shows its message box. Sends the post, adds it at the top of the list, hides the edits and returns to the list."
+
+[[action]]
+key = "message-board.scroll-up"
+name = "Scroll message board up"
+description = "On the list moves the post rows up; on a post or write page scrolls the body edit up and moves the thumb to match; the wheel repeats."
+
+[[action]]
+key = "message-board.scroll-down"
+name = "Scroll message board down"
+description = "On the list moves the post rows down; on a post or write page scrolls the body edit down and moves the thumb to match; the wheel repeats."
+
+# ---------- Social ----------
+[[action]]
+key = "social.close"
+name = "Close friend or ignore window"
+description = "Plays the dialog button click sound, shows the amount edit, makes the post edits editable when no message box is open and frees the window graphics."
+
+[[action]]
+key = "social.add"
+name = "Add a friend or ignored name"
+description = "Plays the dialog button click sound and opens the input box asking for a name (alphanumeric, 14 characters): Add Friend on the friends page, Add Ignore on the ignored page."
+
+[[action]]
+key = "social.message-friend"
+name = "Message a friend"
+description = "Left click on a friend name: fills the chat edit with \"!name \" and marks it dirty."
+
+[[action]]
+key = "social.toggle-friend"
+name = "Remove or add a friend"
+description = "Right click on a friend row: removes the name from the ignore list and toggles the friend list, then resets the scroll to the top."
+
+[[action]]
+key = "social.toggle-ignore"
+name = "Ignore or unignore a name"
+description = "Right click on an ignored row: removes the name from the friend list and toggles the ignore list, then resets the scroll to the top."
+
+[[action]]
+key = "social.scroll-up"
+name = "Scroll social list up"
+description = "Moves the names up by one; a held arrow repeats after four timer ticks."
+
+[[action]]
+key = "social.scroll-down"
+name = "Scroll social list down"
+description = "Moves the names down by one; a held arrow repeats after four timer ticks."
+
+# ---------- Captcha ----------
+[[action]]
+key = "captcha.submit"
+name = "Submit captcha answer"
+description = "Checks the five typed letters against the shifted answer: too short plays blocked and shows a warning status; a correct easy captcha with a reward sends the answer, plays accept and closes; a correct hard captcha sends the answer; a wrong answer clears the edit, plays blocked (or failed after the fifth miss, replacing the letters locally or requesting a new captcha) and shows a warning status."
+
+# ---------- Visual document ----------
+[[action]]
+key = "visual-doc.close"
+name = "Close picture document"
+description = "Plays the dialog button click sound, frees the document graphics and hides the window."

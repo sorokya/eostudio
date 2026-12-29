@@ -1,0 +1,53 @@
+key = "visual-doc"
+name = "Picture Document"
+kind = "window"
+rect = [120, 16, 405, 290]
+draggable = [10, 8, 223, 18]
+layer = 260
+
+[[element]]
+id = "background"
+name = "Picture document window"
+kind = "image"
+rect = [0, 0, 405, 290]
+hit = [0, 0, 406, 281]
+sprite = "visual-doc.background"
+drag = "window"
+
+[[element]]
+id = "picture"
+name = "Document picture"
+kind = "special"
+rect = [26, 26, 352, 216]
+special = "document-picture"
+drag = "scroll"
+settings = { library = 26, graphic = "visual-doc.document_id", view_left = 26, view_top = 26, view_width = 352, view_height = 216, image_width = "visual-doc.image_width", image_height = "visual-doc.image_height", scroll_x = "visual-doc.scroll_x", scroll_y = "visual-doc.scroll_y", scrolls_x = "visual-doc.scrolls_x", scrolls_y = "visual-doc.scrolls_y", transparent = "black", arrow_blink_up = "visual-doc.blink_up", arrow_blink_down = "visual-doc.blink_down", arrow_blink_left = "visual-doc.blink_left", arrow_blink_right = "visual-doc.blink_right", arrow_fade_mod = 6, arrow_fade_step = 30, arrow_lit_ticks = 4, arrow_open_ticks = 18 }
+
+[[element]]
+id = "close"
+name = "Close"
+kind = "button"
+rect = [159, 255, 90, 28]
+hit = [159, 255, 91, 28]
+hover_hit = [159, 255, 91, 29]
+sprite = "game.button-4"
+action = "visual-doc.close"
+sound = "dialog-button-click"
+
+[[preview]]
+name = "Document, fits"
+
+[[preview]]
+name = "Document, scrollable"
+[preview.values]
+"visual-doc.document_id" = 1
+"visual-doc.image_width" = 800
+"visual-doc.image_height" = 600
+"visual-doc.scrolls_x" = true
+"visual-doc.scrolls_y" = true
+"visual-doc.scroll_x" = 100
+"visual-doc.scroll_y" = 50
+"visual-doc.blink_up" = 18
+"visual-doc.blink_down" = 18
+"visual-doc.blink_left" = 18
+"visual-doc.blink_right" = 18

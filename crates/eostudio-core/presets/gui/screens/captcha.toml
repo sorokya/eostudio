@@ -1,0 +1,109 @@
+key = "captcha"
+name = "Captcha Reward"
+kind = "window"
+rect = [200, 60, 225, 185]
+draggable = [10, 8, 404, 123]
+layer = 255
+
+[[element]]
+id = "background"
+name = "Captcha window"
+kind = "image"
+rect = [0, 0, 225, 185]
+hit = [0, 0, 226, 186]
+sprite = "captcha.background"
+drag = "window"
+
+[[element]]
+id = "title"
+name = "Captcha title"
+kind = "label"
+rect = [20, 9, 180, 12]
+text = "Captcha Reward"
+style = "popup-caption-small"
+
+[[element]]
+id = "prompt"
+name = "Captcha instruction"
+kind = "label"
+rect = [112, 34, 300, 12]
+text = "Solve the next captcha to earn a reward!"
+style = "popup-small"
+align = "center"
+
+[[element]]
+id = "reward"
+name = "Captcha reward line"
+kind = "label"
+rect = [112, 48, 300, 12]
+text = "Reward: {captcha.reward} exp"
+style = "popup-small"
+align = "center"
+
+[[element]]
+id = "answer-label"
+name = "Answer label"
+kind = "label"
+rect = [22, 119, 80, 12]
+text = "Answer:"
+style = "popup-small"
+
+[[element]]
+id = "picture"
+name = "Captcha letters and noise"
+kind = "special"
+rect = [16, 71, 192, 41]
+special = "captcha-picture"
+settings = { frame = "captcha.frame", answer = "captcha.answer", letter_offsets = "captcha.letter_offsets", noise_x = 16, noise_y = 72, noise_width = 191, noise_height = 37, noise_rows = 160, noise_shift = 30, letter_pitch = 34, letter_width = 33, letter_height = 37, sway_min = 7, sway_max = 14, hidden_count = 2, decoy_alpha = 180, transparent = "black" }
+
+[[element]]
+id = "warning"
+name = "Captcha data warning"
+kind = "label"
+rect = [32, 84, 200, 12]
+text = "security breach : corrupt dat13 file"
+style = "captcha-warning"
+when = [{ value = "captcha.music_paused", is = true }]
+
+[[element]]
+id = "answer-edit"
+name = "Captcha answer"
+kind = "edit"
+rect = [118, 116, 100, 20]
+value = "captcha.typed"
+style = "popup-edits"
+max_length = 5
+filter = "letters"
+case = "upper"
+spaces = "none"
+border = false
+background = false
+
+[[element]]
+id = "ok"
+name = "Submit Captcha"
+kind = "button"
+rect = [116, 144, 90, 28]
+hit = [116, 144, 91, 32]
+sprite = "game.button-4"
+action = "captcha.submit"
+
+[[preview]]
+name = "Captcha reward"
+[preview.values]
+"captcha.reward" = 250
+"captcha.answer" = "QWERT"
+"captcha.frame" = 40
+
+[[preview]]
+name = "Captcha, no reward"
+[preview.values]
+"captcha.reward" = 0
+"captcha.answer" = "NOYES"
+"captcha.frame" = 10
+
+[[preview]]
+name = "Captcha, data missing"
+[preview.values]
+"captcha.reward" = 100
+"captcha.music_paused" = true
