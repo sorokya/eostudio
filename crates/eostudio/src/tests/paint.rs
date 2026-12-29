@@ -6662,6 +6662,252 @@ fn r7_paint_client_toolbar_shows_place_text_and_starts_left() {
 }
 
 #[test]
+fn r7_drag4_point2_paint_toolbar_skips_layout_while_place_width_and_choice_are_unchanged() {
+    let Some((mut h, _temp, _hooks, project)) = open_review_project("r7-drag4-point2", 1024, 768)
+    else {
+        eprintln!("skipping r7_drag4_point2: test data is missing");
+        return;
+    };
+    let entry = gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"))
+        .into_iter()
+        .next()
+        .expect("an NPC entry");
+    let key = open_paint(&mut h, "gfx021", entry.id);
+    let _ = h.render();
+    let _ = h.render();
+    crate::client_view::reset_toolbar_layout_count();
+    let cell = paint_doc(&h, &key)
+        .frame_cell_center(0)
+        .expect("a frame cell");
+    h.send(Msg::Paint(PaintMsg::FrameMouse {
+        doc: key.clone(),
+        event: mouse_with(
+            MouseKind::Down(bevel::MouseButton::Left),
+            cell,
+            bevel::MouseButton::Left,
+            Modifiers::NONE,
+        ),
+    }));
+    h.send(Msg::Paint(PaintMsg::Tool {
+        doc: key.clone(),
+        tool: PaintTool::Brush,
+    }));
+    h.send(Msg::Paint(PaintMsg::BrushSize {
+        doc: key.clone(),
+        size: 2,
+    }));
+    let _ = h.render();
+    let before_steps = crate::client_view::toolbar_layout_count();
+    let start = paint_doc(&h, &key).canvas_point_for_pixel(2, 2);
+    send_mouse(
+        &mut h,
+        &key,
+        MouseKind::Down(bevel::MouseButton::Left),
+        start,
+        bevel::MouseButton::Left,
+    );
+    let _ = h.render();
+    for index in 0..20 {
+        let point = Point::new(start.x + index % 5, start.y + index / 5);
+        send_mouse(
+            &mut h,
+            &key,
+            MouseKind::Move,
+            point,
+            bevel::MouseButton::Left,
+        );
+        let _ = h.render();
+    }
+    send_mouse(
+        &mut h,
+        &key,
+        MouseKind::Up(bevel::MouseButton::Left),
+        start,
+        bevel::MouseButton::Left,
+    );
+    let _ = h.render();
+    assert_eq!(
+        crate::client_view::toolbar_layout_count(),
+        before_steps,
+        "brush steps neither measure nor lay out the toolbar again"
+    );
+
+    // Changing the place lays out once more.
+    crate::client_view::reset_toolbar_layout_count();
+    h.send(Msg::Paint(PaintMsg::ClientAction {
+        doc: key.clone(),
+        action: crate::msg::ClientViewAction::RandomPlace,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    assert!(
+        crate::client_view::toolbar_layout_count() >= 1,
+        "a new place updates the toolbar caption and layout"
+    );
+
+    // Changing the toolbar width lays out once more.
+    crate::client_view::reset_toolbar_layout_count();
+    for (kind, x) in [
+        (MouseKind::Down(bevel::MouseButton::Left), 0),
+        (MouseKind::Move, 24),
+        (MouseKind::Up(bevel::MouseButton::Left), 24),
+    ] {
+        h.send(Msg::Paint(PaintMsg::ClientDivider {
+            doc: key.clone(),
+            event: mouse_with(
+                kind,
+                Point::new(x, 100),
+                bevel::MouseButton::Left,
+                Modifiers::NONE,
+            ),
+        }));
+    }
+    let _ = h.render();
+    let _ = h.render();
+    assert!(
+        crate::client_view::toolbar_layout_count() >= 1,
+        "a new width lays out the toolbar again"
+    );
+}
+#[test]
+fn r7_drag4_point1_default_place_is_cached_during_stroke_drag_and_across_documents() {
+    let Some((mut h, _temp, _hooks, project)) = open_review_project("r7-drag4-point1", 1024, 768)
+    else {
+        eprintln!("skipping r7_drag4_point1: test data is missing");
+        return;
+    };
+    let entries: Vec<_> = gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"))
+        .into_iter()
+        .take(2)
+        .collect();
+    let [first_entry, second_entry] = entries.as_slice() else {
+        eprintln!("skipping r7_drag4_point1: two NPC entries needed");
+        return;
+    };
+    let actual_project = h.app().open.as_ref().expect("open project").project.clone();
+    crate::client_view::reset_default_place_search_count(&actual_project);
+    let first = open_paint(&mut h, "gfx021", first_entry.id);
+    let _ = h.render();
+    let _ = h.render();
+    let after_first = crate::client_view::default_place_search_count(&actual_project);
+    let second = open_paint(&mut h, "gfx021", second_entry.id);
+    let _ = h.render();
+    let _ = h.render();
+    let after_second = crate::client_view::default_place_search_count(&actual_project);
+    assert_eq!(
+        after_first, 1,
+        "the first document searches the default place once"
+    );
+    assert_eq!(
+        after_second, after_first,
+        "a second document of the same project and layer shares the remembered place"
+    );
+    let _ = first;
+
+    crate::client_view::reset_default_place_search_count(&actual_project);
+    // 20 brush steps on the second document must not search the default place.
+    let key = second;
+    let cell = paint_doc(&h, &key)
+        .frame_cell_center(0)
+        .expect("a frame cell");
+    h.send(Msg::Paint(PaintMsg::FrameMouse {
+        doc: key.clone(),
+        event: mouse_with(
+            MouseKind::Down(bevel::MouseButton::Left),
+            cell,
+            bevel::MouseButton::Left,
+            Modifiers::NONE,
+        ),
+    }));
+    h.send(Msg::Paint(PaintMsg::Tool {
+        doc: key.clone(),
+        tool: PaintTool::Brush,
+    }));
+    h.send(Msg::Paint(PaintMsg::BrushSize {
+        doc: key.clone(),
+        size: 2,
+    }));
+    let _ = h.render();
+    let start = paint_doc(&h, &key).canvas_point_for_pixel(2, 2);
+    send_mouse(
+        &mut h,
+        &key,
+        MouseKind::Down(bevel::MouseButton::Left),
+        start,
+        bevel::MouseButton::Left,
+    );
+    let _ = h.render();
+    for index in 0..20 {
+        let point = Point::new(start.x + index % 5, start.y + index / 5);
+        send_mouse(
+            &mut h,
+            &key,
+            MouseKind::Move,
+            point,
+            bevel::MouseButton::Left,
+        );
+        let _ = h.render();
+    }
+    send_mouse(
+        &mut h,
+        &key,
+        MouseKind::Up(bevel::MouseButton::Left),
+        start,
+        bevel::MouseButton::Left,
+    );
+    let _ = h.render();
+    let after_strokes = crate::client_view::default_place_search_count(&actual_project);
+    assert_eq!(
+        after_strokes, 0,
+        "twenty brush steps do not search the default place"
+    );
+
+    // Dragging an offset also never searches the default place.
+    h.send(Msg::Paint(PaintMsg::EditOffsets {
+        doc: key.clone(),
+        checked: true,
+    }));
+    let _ = h.render();
+    let view = paint_doc(&h, &key).client_view;
+    let find_point = |h: &mut Harness<App>| -> Option<Point> {
+        let _ = h.render();
+        let rect = h.widget_rect(view)?;
+        let project = h.app().open.as_ref()?.project.clone();
+        let source = h.app().bitmaps.clone()?;
+        let outfit = source.project_outfit();
+        let paint = paint_doc(h, &key);
+        let subject = crate::gfx_paint_doc::client_subject(paint, &project)?;
+        for y in (4..(rect.height - 4)).step_by(6) {
+            for x in (4..(rect.width - 4)).step_by(6) {
+                if let Some(hit) = paint.client_state.offset_hit(
+                    &project,
+                    &source,
+                    &subject,
+                    &outfit,
+                    (x, y),
+                    false,
+                ) && hit.group == eostudio_core::client_tables::ClientGroup::Npc
+                {
+                    return Some(Point::new(rect.x + x, rect.y + y));
+                }
+            }
+        }
+        None
+    };
+    let point = find_point(&mut h).expect("an NPC offset point in Paint");
+    h.pointer_move(point);
+    h.mouse_button(bevel::MouseButton::Left, true);
+    h.pointer_move(Point::new(point.x + 12, point.y + 6));
+    let _ = h.render();
+    h.mouse_button(bevel::MouseButton::Left, false);
+    let _ = h.render();
+    let after_drag = crate::client_view::default_place_search_count(&actual_project);
+    assert_eq!(
+        after_drag, 0,
+        "dragging an offset does not search the default place"
+    );
+}
+#[test]
 fn r7_drag3_point4_paint_edit_offsets_is_an_icon_and_toolbar_fits_at_1024() {
     let Some((mut h, _temp, _hooks, project)) = open_review_project("r7-drag3-point4", 1024, 768)
     else {
