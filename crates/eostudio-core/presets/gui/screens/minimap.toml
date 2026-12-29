@@ -14,7 +14,7 @@ pages = ["off", "small", "full"]
 id = "small-radar"
 name = "Small Radar"
 kind = "special"
-special = "minimap-radar"
+special = "minimap"
 rect = [0, 0, 640, 480]
 when = [
   { value = "minimap.page", is = "small" },
@@ -22,6 +22,7 @@ when = [
 ]
 [element.settings]
 style = "radar"
+values = { visible = "minimap.page", grid = "minimap.grid", icons = "minimap.icons" }
 radius = 11
 tile_grid = "2 * radius + 1 = 23 by 23 tiles centred on the player"
 tile_sprite_sheet = "iface.minimap-tiles (graphic 145); small tiles use GetStatusIconLowRect (iface.status-icon-low-row-col), 6x4"
@@ -83,7 +84,7 @@ source = "Gfx_interface.cpp:2703-3058, Gfx_interface.cpp:465-545, Configuration.
 id = "full-map"
 name = "Whole Map Overlay"
 kind = "special"
-special = "minimap-full"
+special = "minimap"
 rect = [9, 8, 620, 300]
 when = [
   { value = "minimap.page", is = "full" },
@@ -91,6 +92,7 @@ when = [
 ]
 [element.settings]
 style = "full-map over the view"
+values = { visible = "minimap.page", grid = "minimap.grid", icons = "minimap.icons" }
 tile_diamond = [28, 14]
 tile_sprite_sheet = "iface.minimap-tiles (graphic 145); GetMinimapTileRect and GetListIconInnerRect/MarkRect"
 origin = { x = "-14 * center_x + 14 * center_y - 24", y = "-7 * center_x - 7 * center_y - 8", note = "screen_x = 14 * col - 14 * row + origin_x + 320 + VerityDrawnOverlay(2 * scroll_shift_x, 0); screen_y = 7 * col + 7 * row + origin_y + 148 + VerityDrawnOverlay(2 * scroll_shift_y, 1); mark_x = 14 * col - 14 * row + origin_x + 328, mark_y = 7 * col + 7 * row + origin_y + 142" }
