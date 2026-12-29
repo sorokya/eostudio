@@ -71,9 +71,6 @@ pub const WARP_OFF_MAP: &str = "warp-off-map";
 pub const WARP_TARGET_OFF_MAP: &str = "warp-target-off-map";
 /// The stable code for a warp landing on a blocked (wall/spec) tile.
 pub const WARP_TARGET_BLOCKED: &str = "warp-target-blocked";
-/// The stable code for a warp landing on another warp tile: players warp
-/// again after standing still there.
-pub const WARP_TARGET_IS_WARP: &str = "warp-target-is-warp";
 /// The stable code for an NPC spawn outside its map.
 pub const SPAWN_OFF_MAP: &str = "spawn-off-map";
 /// The stable code for a sign outside its map.
@@ -118,7 +115,6 @@ pub const CODE_NAMES: &[&str] = &[
     WARP_OFF_MAP,
     WARP_TARGET_OFF_MAP,
     WARP_TARGET_BLOCKED,
-    WARP_TARGET_IS_WARP,
     SPAWN_OFF_MAP,
     SIGN_OFF_MAP,
     CHEST_OFF_MAP,
@@ -1799,6 +1795,33 @@ fn requires_noun(layer: &crate::schema::EntityLayerDef, count: usize) -> String 
     }
 }
 
+fn blocked_spec_phrase(label: &str) -> String {
+    let lower = label.trim().to_ascii_lowercase();
+    if lower.starts_with("chair") {
+        return "a chair".to_owned();
+    }
+    let noun = if let Some(rest) = lower.strip_prefix("npc ") {
+        format!("NPC {rest}")
+    } else {
+        lower
+    };
+    let article = if noun.starts_with("NPC ")
+        || matches!(noun.chars().next(), Some('a' | 'e' | 'i' | 'o' | 'u'))
+    {
+        "an"
+    } else {
+        "a"
+    };
+    format!("{article} {noun}")
+}
+
+#[derive(Debug)]
+struct BlockedLanding {
+    count: usize,
+    location: Location,
+    label: Option<String>,
+}
+
 fn validate_map(
     project: &Project,
     schema: &Schema,
@@ -1828,6 +1851,7 @@ fn validate_map(
         Key,
         std::collections::HashSet<(i32, i32)>,
     > = std::collections::HashMap::new();
+    let mut blocked_landings: BTreeMap<(Key, i32, i32), BlockedLanding> = BTreeMap::new();
 
     for layer in &map_schema.entity_layers {
         let records = entity_layer_records(map, &layer.key);
@@ -2050,80 +2074,67 @@ fn validate_map(
                                         ),
                                     );
                                 } else {
-                                    let (blocked, destination_has_warp) = {
-                                        let destination_warps = warp_layer.map(|warp| {
-                                            warp_tiles_by_map
-                                                .entry(destination_key.clone())
-                                                .or_insert_with(|| {
-                                                    entity_layer_records(destination, &warp.key)
-                                                        .iter()
-                                                        .filter_map(|record| {
-                                                            entity_coord(&warp.fields, record)
-                                                        })
-                                                        .collect()
-                                                })
-                                        });
-                                        let has_warp = destination_warps.is_some_and(|tiles| {
-                                            tiles.contains(&(triple.x, triple.y))
-                                        });
-                                        // Client map loading clears blocked and tile-spec
-                                        // on warp source tiles (`Mapprotection.cpp:277-309`);
-                                        // otherwise stored specs 0/18, 1..=16 except open door
-                                        // 10 and passable 12, and 20..=28 block walking
-                                        // (`Mapprotection.cpp:236-275,530-561`).
-                                        let blocked = !has_warp
-                                            && spec_grid.is_some_and(|grid| {
-                                                crate::map_model::grid_cell(
-                                                    destination,
-                                                    &grid.key,
-                                                    triple.x,
-                                                    triple.y,
+                                    let destination_warps = warp_layer.map(|warp| {
+                                        warp_tiles_by_map
+                                            .entry(destination_key.clone())
+                                            .or_insert_with(|| {
+                                                entity_layer_records(destination, &warp.key)
+                                                    .iter()
+                                                    .filter_map(|record| {
+                                                        entity_coord(&warp.fields, record)
+                                                    })
+                                                    .collect()
+                                            })
+                                    });
+                                    let has_warp = destination_warps
+                                        .is_some_and(|tiles| tiles.contains(&(triple.x, triple.y)));
+                                    // Client map loading clears blocked and tile-spec
+                                    // on warp source tiles (`Mapprotection.cpp:277-309`);
+                                    // otherwise stored specs 0/18, 1..=16 except open door
+                                    // 10 and passable 12, and 20..=28 block walking
+                                    // (`Mapprotection.cpp:236-275,530-561`).
+                                    let blocked_label = if has_warp {
+                                        None
+                                    } else {
+                                        spec_grid.and_then(|grid| {
+                                            let value = crate::map_model::grid_cell(
+                                                destination,
+                                                &grid.key,
+                                                triple.x,
+                                                triple.y,
+                                            )?;
+                                            let stored = crate::map_model::enum_value_i32(
+                                                schema,
+                                                &grid.enum_name,
+                                                &value,
+                                            );
+                                            let blocked = stored == 0
+                                                || stored == 18
+                                                || ((1..=16).contains(&stored)
+                                                    && stored != 10
+                                                    && stored != 12)
+                                                || (20..=28).contains(&stored);
+                                            blocked.then(|| {
+                                                crate::map_model::spec_attr_str(
+                                                    schema, stored, "label",
                                                 )
-                                                .is_some_and(|value| {
-                                                    let stored = crate::map_model::enum_value_i32(
-                                                        schema,
-                                                        &grid.enum_name,
-                                                        &value,
-                                                    );
-                                                    stored == 0
-                                                        || stored == 18
-                                                        || ((1..=16).contains(&stored)
-                                                            && stored != 10
-                                                            && stored != 12)
-                                                        || (20..=28).contains(&stored)
+                                                .map(str::to_owned)
+                                                .or_else(|| {
+                                                    crate::map_model::spec_variant(schema, stored)
+                                                        .map(str::to_owned)
                                                 })
-                                            });
-                                        (blocked, has_warp)
+                                            })
+                                        })
                                     };
-                                    if blocked {
-                                        push(
-                                            problems,
-                                            Severity::Warning,
-                                            WARP_TARGET_BLOCKED,
-                                            location.clone(),
-                                            format!(
-                                                "warp landing tile ({},{}) on `{destination_key}` is blocked by a tile spec",
-                                                triple.x, triple.y
-                                            ),
-                                        );
-                                    }
-                                    if destination_has_warp {
-                                        // eo-verity checks the tile a player stands on
-                                        // after standing still for 12 seconds
-                                        // (server/src/game/Packets.cpp:140-154,
-                                        // Packets.cpp:8383-8404); etheos' WarpSuck timer
-                                        // checks the same tile and its neighbours
-                                        // (src/world.cpp:166-216).
-                                        push(
-                                            problems,
-                                            Severity::Info,
-                                            WARP_TARGET_IS_WARP,
-                                            location.clone(),
-                                            format!(
-                                                "warp landing tile ({},{}) on `{destination_key}` is itself a warp; players warp again after standing still",
-                                                triple.x, triple.y
-                                            ),
-                                        );
+                                    if let Some(label) = blocked_label {
+                                        let entry = blocked_landings
+                                            .entry((destination_key.clone(), triple.x, triple.y))
+                                            .or_insert_with(|| BlockedLanding {
+                                                count: 0,
+                                                location: location.clone(),
+                                                label,
+                                            });
+                                        entry.count += 1;
                                     }
                                 }
                             }
@@ -2153,6 +2164,29 @@ fn validate_map(
                 format!("{count} {noun} at ({x},{y}) {verb} no {expected} spec under {pronoun}"),
             );
         }
+    }
+
+    for ((destination_key, x, y), landing) in blocked_landings {
+        let by = landing
+            .label
+            .as_deref()
+            .map(|label| format!(" by {}", blocked_spec_phrase(label)))
+            .unwrap_or_default();
+        let message = if landing.count == 1 {
+            format!("warp lands on `{destination_key}` ({x}, {y}), which is blocked{by}")
+        } else {
+            format!(
+                "{} warps land on `{destination_key}` ({x}, {y}), which is blocked{by}",
+                landing.count
+            )
+        };
+        push(
+            problems,
+            Severity::Warning,
+            WARP_TARGET_BLOCKED,
+            landing.location,
+            message,
+        );
     }
 
     if let Some(grid_def) = crate::map_model::spec_grid_def(schema)
@@ -3022,11 +3056,146 @@ mod tests {
             .find(|p| p.code == WARP_TARGET_BLOCKED)
             .expect("warp-target-blocked problem");
         assert_eq!(problem.severity, Severity::Warning);
-        assert!(problem.message.contains("blocked"), "{}", problem.message);
+        assert_eq!(
+            problem.message,
+            "warp lands on `destination` (3, 2), which is blocked by a wall"
+        );
+        assert_eq!(
+            problem.location,
+            map_location(
+                &key("origin"),
+                Some(1),
+                Some(1),
+                &FieldPath::new("warps[1,1]")
+            )
+        );
     }
 
     #[test]
-    fn warp_target_on_a_warp_tile_is_information() {
+    fn blocked_warp_landings_group_per_source_map_and_landing_tile() {
+        let mut project = project();
+        let mut destination = empty_map(8, 8);
+        destination
+            .grid_layers
+            .get_mut("specs")
+            .expect("specs grid")
+            .rows
+            .push(GridRow {
+                y: 2,
+                tiles: vec![
+                    GridTile {
+                        x: 3,
+                        value: Value::Enum("wall".into()),
+                    },
+                    GridTile {
+                        x: 4,
+                        value: Value::Enum("chair_down".into()),
+                    },
+                ],
+            });
+        project.insert_map_document(key("destination"), destination);
+        let mut source_a = empty_map(10, 10);
+        push_warp(
+            &mut source_a,
+            1,
+            1,
+            RefValue::Key(key("destination")),
+            3,
+            2,
+            0,
+        );
+        push_warp(
+            &mut source_a,
+            2,
+            1,
+            RefValue::Key(key("destination")),
+            3,
+            2,
+            0,
+        );
+        push_warp(
+            &mut source_a,
+            5,
+            5,
+            RefValue::Key(key("destination")),
+            3,
+            2,
+            0,
+        );
+        push_warp(
+            &mut source_a,
+            6,
+            6,
+            RefValue::Key(key("destination")),
+            4,
+            2,
+            0,
+        );
+        project.insert_map_document(key("source_a"), source_a);
+        let mut source_b = empty_map(10, 10);
+        push_warp(
+            &mut source_b,
+            4,
+            4,
+            RefValue::Key(key("destination")),
+            3,
+            2,
+            0,
+        );
+        project.insert_map_document(key("source_b"), source_b);
+        let found = problems(&project);
+        let blocked: Vec<&Problem> = found
+            .iter()
+            .filter(|p| p.code == WARP_TARGET_BLOCKED)
+            .collect();
+        assert_eq!(blocked.len(), 3, "{blocked:#?}");
+        let a_wall = blocked
+            .iter()
+            .find(|p| matches!(&p.location, Location::Map { key: map_key, .. } if map_key == &key("source_a")) && p.message.contains("(3, 2)"))
+            .expect("source_a wall landing");
+        assert_eq!(
+            a_wall.message,
+            "3 warps land on `destination` (3, 2), which is blocked by a wall"
+        );
+        assert_eq!(
+            a_wall.location,
+            map_location(
+                &key("source_a"),
+                Some(1),
+                Some(1),
+                &FieldPath::new("warps[1,1]")
+            ),
+            "grouped warning sits at the first warp"
+        );
+        let a_chair = blocked
+            .iter()
+            .find(|p| matches!(&p.location, Location::Map { key: map_key, .. } if map_key == &key("source_a")) && p.message.contains("(4, 2)"))
+            .expect("source_a chair landing");
+        assert_eq!(
+            a_chair.message,
+            "warp lands on `destination` (4, 2), which is blocked by a chair"
+        );
+        assert_eq!(
+            a_chair.location,
+            map_location(
+                &key("source_a"),
+                Some(6),
+                Some(6),
+                &FieldPath::new("warps[6,6]")
+            )
+        );
+        let b_wall = blocked
+            .iter()
+            .find(|p| matches!(&p.location, Location::Map { key: map_key, .. } if map_key == &key("source_b")))
+            .expect("source_b wall landing");
+        assert_eq!(
+            b_wall.message,
+            "warp lands on `destination` (3, 2), which is blocked by a wall"
+        );
+    }
+
+    #[test]
+    fn warp_landing_on_a_warp_tile_is_not_reported() {
         let mut project = project();
         let mut destination = empty_map(8, 8);
         push_warp(&mut destination, 4, 4, RefValue::None, 0, 0, 0);
@@ -3035,12 +3204,10 @@ mod tests {
         push_warp(&mut map, 1, 1, RefValue::Key(key("destination")), 4, 4, 0);
         project.insert_map_document(key("origin"), map);
         let found = problems(&project);
-        let problem = found
-            .iter()
-            .find(|p| p.code == WARP_TARGET_IS_WARP)
-            .expect("warp-target-is-warp problem");
-        assert_eq!(problem.severity, Severity::Info);
-        assert!(problem.message.contains("warp"), "{}", problem.message);
+        assert!(
+            found.is_empty(),
+            "landing on a warp is intentional everywhere: {found:#?}"
+        );
     }
 
     #[test]
