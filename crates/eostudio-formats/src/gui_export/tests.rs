@@ -679,9 +679,15 @@ fn example_viewer_files_are_generated_and_self_contained() {
     assert!(index.contains("<canvas id=\"screen-canvas\" width=\"640\" height=\"480\">"));
     assert!(index.contains("<script src=\"gui.js\"></script>"));
     assert!(index.contains("<script src=\"viewer.js\"></script>"));
+    assert!(index.contains("<select id=\"zoom-select\">"));
+    assert!(index.contains("<option value=\"1\">1x</option>"));
+    assert!(index.contains("<option value=\"2\">2x</option>"));
+    assert!(index.contains("class=\"stage\""));
+    assert!(viewer.contains("function fitZoom("));
     assert!(!index.contains("http://"));
     assert!(!index.contains("https://"));
     assert!(!viewer.contains("fetch("));
+    assert!(!viewer.contains("fillText(item.name"));
     assert!(gui_js.starts_with("window.GUI_EXPORT = {"));
     assert!(viewer.contains("evaluatePreview"));
     let again = builtin_json_export(true);

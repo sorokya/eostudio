@@ -46,6 +46,10 @@
     return value;
   }
 
+  function fitZoom(availWidth, availHeight) {
+    return availWidth >= 1280 && availHeight >= 960 ? 2 : 1;
+  }
+
   function parseInteger(text) {
     if (typeof text !== "string") return null;
     const trimmed = text.trim();
@@ -2707,6 +2711,7 @@
     hexFromRgb,
     evaluate,
     evaluatePreview,
+    fitZoom,
     evaluateWithHits,
     hitTest,
     hitTestAt,
@@ -2730,11 +2735,13 @@
     const data = JSON.parse(JSON.stringify(baseData));
     const screenList = document.getElementById("screen-list");
     const previewSelect = document.getElementById("preview-select");
+    const zoomSelect = document.getElementById("zoom-select");
     const resetButton = document.getElementById("reset-button");
     const infoLine = document.getElementById("info-line");
     const canvas = document.getElementById("screen-canvas");
     const ctx = canvas.getContext("2d");
-    const mainArea = canvas.parentElement;
+    const stage = canvas.parentElement;
+    const mainArea = stage.parentElement;
     const imageCache = new Map();
     const game = createGame(data);
     game.measureText = (text, face, size, bold) => {
@@ -2920,8 +2927,8 @@
         "px \"" + fallback.face + "\", sans-serif";
       ctx.textBaseline = "top";
       const label = typeof item.value === "string" || typeof item.value === "number"
-        ? String(item.value) : item.key;
-      ctx.fillText(label, item.rect[0] + 2, item.rect[1] + 2);
+        ? String(item.value) : "";
+      if (label) ctx.fillText(label, item.rect[0] + 2, item.rect[1] + 2);
       ctx.restore();
     }
 
@@ -3093,18 +3100,6 @@
               ctx.save();
               ctx.fillStyle = resolveColor(data, fill);
               ctx.fillRect(item.rect[0], item.rect[1], item.rect[2], item.rect[3]);
-              ctx.restore();
-            } else {
-              ctx.save();
-              ctx.strokeStyle = "#b4b4f0";
-              ctx.strokeRect(item.rect[0] + 0.5, item.rect[1] + 0.5,
-                item.rect[2] - 1, item.rect[3] - 1);
-              ctx.fillStyle = "#e6e6fa";
-              const fallback = defaultStyle({ data });
-              ctx.font = ((fallback.bold ? "bold " : "") + fallback.size) +
-                "px \"" + fallback.face + "\", sans-serif";
-              ctx.textBaseline = "top";
-              ctx.fillText(item.name, item.rect[0] + 2, item.rect[1] + 2);
               ctx.restore();
             }
           }
@@ -3434,15 +3429,21 @@
       afterAction(before);
     }
 
+    let zoomTouched = false;
+
     function updateScale() {
       const styles = getComputedStyle(mainArea);
+      const stageStyles = getComputedStyle(stage);
       const padX = parseFloat(styles.paddingLeft || "0") + parseFloat(styles.paddingRight || "0");
       const padY = parseFloat(styles.paddingTop || "0") + parseFloat(styles.paddingBottom || "0");
-      const gap = parseFloat(styles.rowGap || styles.gap || "8") || 8;
+      const gap = parseFloat(stageStyles.rowGap || stageStyles.gap || "4") || 4;
       const infoHeight = infoLine.offsetHeight || 20;
       const availW = Math.max(1, mainArea.clientWidth - padX - 4);
       const availH = Math.max(1, mainArea.clientHeight - padY - infoHeight - gap - 4);
-      const scale = Math.max(1, Math.floor(Math.min(availW / 640, availH / 480)));
+      const fit = fitZoom(availW, availH);
+      if (zoomSelect && !zoomTouched) zoomSelect.value = String(fit);
+      let scale = zoomSelect ? Number(zoomSelect.value) : fit;
+      if (scale !== 1 && scale !== 2) scale = fit;
       document.documentElement.style.setProperty("--scale", String(scale));
     }
 
@@ -3651,6 +3652,12 @@
           }
         }
       });
+      if (zoomSelect) {
+        zoomSelect.addEventListener("change", () => {
+          zoomTouched = true;
+          updateScale();
+        });
+      }
       window.addEventListener("resize", () => {
         updateScale();
       });

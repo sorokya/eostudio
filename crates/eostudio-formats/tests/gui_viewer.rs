@@ -2,7 +2,7 @@
 //! data and compares its draw list with `eostudio_core::gui::evaluate` for
 //! every preview. Skips with a message when Node or the game data is missing.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
@@ -211,6 +211,14 @@ fn preview_key(screen: &str, preview: &str) -> String {
 }
 
 fn compare_viewer_for(data: &GuiData, label: &str) -> usize {
+    compare_viewer_queries(data, label, None)
+}
+
+fn compare_viewer_queries(
+    data: &GuiData,
+    label: &str,
+    selected: Option<&BTreeSet<(String, String)>>,
+) -> usize {
     let options = GuiExportOptions {
         format: GuiExportFormat::Json,
         include_previews: true,
@@ -229,19 +237,49 @@ fn compare_viewer_for(data: &GuiData, label: &str) -> usize {
     for (path, bytes) in &rendered.files {
         write(path, bytes);
     }
+    let mut queries: Vec<(String, String)> = match selected {
+        Some(selected) => selected.iter().cloned().collect(),
+        None => data
+            .screens
+            .iter()
+            .flat_map(|(screen_key, screen)| {
+                screen
+                    .previews
+                    .iter()
+                    .map(move |preview| (screen_key.clone(), preview.name.clone()))
+            })
+            .collect(),
+    };
+    queries.sort();
+    let queries_json: Value = Value::Array(
+        queries
+            .iter()
+            .map(|(screen, preview)| json!({ "screen": screen, "preview": preview }))
+            .collect(),
+    );
+    write(
+        "queries.json",
+        serde_json::to_string(&queries_json)
+            .expect("queries JSON")
+            .as_bytes(),
+    );
     let script = r#"
 const fs = require("fs");
 const viewer = require(process.argv[2]);
 const data = JSON.parse(fs.readFileSync(process.argv[3], "utf8"));
+const queries = JSON.parse(fs.readFileSync(process.argv[4], "utf8"));
 const out = {};
-for (const screenKey of Object.keys(data.screens).sort()) {
-  const screen = data.screens[screenKey];
-  for (const preview of (screen.previews || [])) {
-    const key = screenKey + "\u001f" + preview.name;
-    out[key] = viewer.evaluatePreview(data, screenKey, preview);
+for (const query of queries) {
+  const screen = data.screens[query.screen];
+  const preview = screen && (screen.previews || []).find((item) => item.name === query.preview);
+  if (!preview) {
+    console.error("missing preview " + query.screen + "/" + query.preview);
+    process.exit(1);
   }
+  const key = query.screen + "\u001f" + query.preview;
+  out[key] = viewer.evaluatePreview(data, query.screen, preview);
 }
-fs.writeFileSync(process.argv[4], JSON.stringify(out));
+fs.writeFileSync(process.argv[5], JSON.stringify(out));
 "#;
     let script_path = dir.join("compare.js");
     fs::write(&script_path, script).expect("write node script");
@@ -250,6 +288,7 @@ fs.writeFileSync(process.argv[4], JSON.stringify(out));
         .arg(&script_path)
         .arg(dir.join("example/viewer.js"))
         .arg(dir.join("gui.json"))
+        .arg(dir.join("queries.json"))
         .arg(&output_path)
         .output()
         .expect("run node");
@@ -263,14 +302,21 @@ fs.writeFileSync(process.argv[4], JSON.stringify(out));
         serde_json::from_slice(&fs::read(&output_path).expect("read result")).expect("viewer JSON");
     let mut expected = Map::new();
     let mut previews_checked = 0usize;
-    for (screen_key, screen) in &data.screens {
-        for preview in &screen.previews {
-            let state = GuiState::for_preview(data, screen_key, preview);
-            let items = evaluate(data, &state);
-            let list: Vec<Value> = items.iter().map(draw_item).collect();
-            expected.insert(preview_key(screen_key, &preview.name), Value::Array(list));
-            previews_checked += 1;
-        }
+    for (screen_key, preview_name) in &queries {
+        let screen = data
+            .screens
+            .get(screen_key)
+            .unwrap_or_else(|| panic!("{label}: missing screen {screen_key}"));
+        let preview = screen
+            .previews
+            .iter()
+            .find(|preview| &preview.name == preview_name)
+            .unwrap_or_else(|| panic!("{label}: missing preview {screen_key}/{preview_name}"));
+        let state = GuiState::for_preview(data, screen_key, preview);
+        let items = evaluate(data, &state);
+        let list: Vec<Value> = items.iter().map(draw_item).collect();
+        expected.insert(preview_key(screen_key, &preview.name), Value::Array(list));
+        previews_checked += 1;
     }
     let actual_object = actual.as_object().expect("draw list object");
     assert!(previews_checked > 0, "no previews to compare");
@@ -320,6 +366,103 @@ fs.writeFileSync(process.argv[4], JSON.stringify(out));
     );
     println!("{label}: compared {previews_checked} previews with core evaluation");
     previews_checked
+}
+
+fn reference_screen_for(reference_screen: &str, state: &str) -> Option<&'static str> {
+    match reference_screen {
+        "intro" => Some("intro"),
+        "main menu" => Some("main-menu"),
+        "credits" => Some("credits"),
+        "create account" => Some("create-account"),
+        "login" => {
+            if state.starts_with("account-grid-") {
+                Some("account-name-grid")
+            } else if state.starts_with("password-grid") {
+                Some("password-grid")
+            } else {
+                Some("login")
+            }
+        }
+        "password reset" => Some("password-reset"),
+        "sign-up code" => Some("signup-code"),
+        "character select" => Some("character-select"),
+        "create character" => Some("create-character"),
+        "change password" => Some("change-password"),
+        "menu message box" => Some("menu-message-box"),
+        "menu text window" => Some("menu-text-window"),
+        "loading" => Some("menu-loading"),
+        "main screen" | "status bar" => Some("main"),
+        "panel chat" => Some("panel-chat"),
+        "panel inventory" => Some("panel-inventory"),
+        "panel spells" => Some("panel-spells"),
+        "panel skills" => Some("panel-skills"),
+        "panel status" => Some("panel-status"),
+        "panel players" => Some("panel-playerlist"),
+        "panel group" => Some("panel-group"),
+        "panel settings" => Some("panel-settings"),
+        "panel help" => Some("panel-help"),
+        "panel news" => Some("panel-news"),
+        "window quest" => Some("quest"),
+        "window learn" => Some("learn"),
+        "window stat" => Some("stat"),
+        "window barber" => Some("barber"),
+        "window chest" => Some("chest"),
+        "window memo" => Some("memo"),
+        "window dialog" => Some("dialog"),
+        "window report" => Some("report"),
+        "window guild" => Some("guild"),
+        "window inn" => Some("inn"),
+        "window law" => Some("law"),
+        "window locker" => Some("locker"),
+        "window shop" => Some("shop"),
+        "window crafter" => Some("crafter"),
+        "window jukebox" => Some("jukebox"),
+        "window musician" => Some("musician"),
+        "window bank" => Some("bank"),
+        "window book" => Some("book"),
+        "window paperdoll" => Some("paperdoll"),
+        "window captcha" => Some("captcha"),
+        "window visual document" => Some("visual-doc"),
+        "window hotkeys" => Some("hotkeys"),
+        "window trade" => Some("trade"),
+        "window message board" => Some("message-board"),
+        "window social" => Some("social"),
+        "message box small" => Some("message-box"),
+        "message box large" => Some("large-message-box"),
+        "input box" => Some("input-box"),
+        "input form" => Some("input-form"),
+        "amount box" => Some("amount-box"),
+        "player popup menu" => Some("player-menu"),
+        "item tooltip" => Some("inventory-tooltip"),
+        "spell tooltip" => Some("spell-tooltip"),
+        "drag" => Some("drag"),
+        _ => None,
+    }
+}
+
+fn recording_queries(
+    reference_dir: &std::path::Path,
+    expected: usize,
+) -> BTreeSet<(String, String)> {
+    let index_text = fs::read_to_string(reference_dir.join("index.json"))
+        .unwrap_or_else(|error| panic!("reading {}: {error}", reference_dir.display()));
+    let entries: Value = serde_json::from_str(&index_text).expect("reference index JSON");
+    let entries = entries.as_array().expect("reference index array");
+    assert_eq!(entries.len(), expected, "recording capture count");
+    let mut queries = BTreeSet::new();
+    for entry in entries {
+        let reference_screen = entry["screen"].as_str().expect("reference screen");
+        let state = entry["state"].as_str().expect("reference state");
+        let screen_key = reference_screen_for(reference_screen, state)
+            .unwrap_or_else(|| panic!("unmapped reference screen {reference_screen}/{state}"));
+        let preview = if reference_screen == "main screen" && state == "minimap" {
+            "minimap-full"
+        } else {
+            state
+        };
+        queries.insert((screen_key.to_owned(), preview.to_owned()));
+    }
+    queries
 }
 
 fn check_runtime_for(data: &GuiData, label: &str) -> usize {
@@ -377,6 +520,11 @@ function clickElement(id, options) {
   assert(area, `click missed ${id} at ${x},${y}`);
   return area;
 }
+assert(viewer.fitZoom(1280, 960) === 2, "2x fits at 1280x960");
+assert(viewer.fitZoom(1279, 960) === 1, "2x does not fit at 1279 wide");
+assert(viewer.fitZoom(1280, 959) === 1, "2x does not fit at 959 high");
+assert(viewer.fitZoom(1050, 720) === 1, "1280x800 page starts at 1x");
+assert(viewer.fitZoom(1670, 1000) === 2, "1920x1080 page starts at 2x");
 const keys = Object.keys(data.screens).sort();
 for (const key of keys) {
   game.startGame(key);
@@ -495,6 +643,70 @@ console.log(`${keys.length} screens and click-through ok`);
     rendered.screens
 }
 
+fn check_main_looks_do_not_draw_keys(data: &GuiData, label: &str) -> usize {
+    let options = GuiExportOptions {
+        format: GuiExportFormat::Json,
+        include_previews: true,
+        ..GuiExportOptions::default()
+    };
+    let rendered = render_gui_export(data, &BTreeMap::new(), &SpriteImages::new(), &options)
+        .expect("export built-in data");
+    let dir = temp_dir(&format!("keys-{label}"));
+    fs::write(dir.join("gui.json"), &rendered.files["gui.json"]).expect("write gui.json");
+    let script = r#"
+const fs = require("fs");
+const viewer = require(process.argv[2]);
+const data = JSON.parse(fs.readFileSync(process.argv[3], "utf8"));
+const keys = new Set();
+for (const key of Object.keys(data.screens)) keys.add(key);
+for (const key of Object.keys(data.values)) keys.add(key);
+for (const screen of Object.values(data.screens)) {
+  for (const element of screen.elements || []) {
+    keys.add(element.id);
+    if (element.special) keys.add(element.special);
+    for (const key of Object.keys(element.settings || {})) keys.add(key);
+  }
+}
+const bad = [];
+let looks = 0;
+for (const [screenKey, screen] of Object.entries(data.screens)) {
+  const previews = screen.previews || [];
+  const preview = previews.find((candidate) => candidate.main) || previews[0];
+  if (!preview) continue;
+  looks++;
+  for (const item of viewer.evaluatePreview(data, screenKey, preview)) {
+    // Value text is real content (for example a credit heading that happens
+    // to share a word with an element id); a raw key placeholder is fixed text.
+    if (item.kind === "text" && item.content !== true && keys.has(item.text)) {
+      bad.push(`${screenKey}/${preview.name}: ${item.element} draws ${JSON.stringify(item.text)}`);
+    }
+  }
+}
+console.log(JSON.stringify({ looks, bad }));
+"#;
+    let script_path = dir.join("keys.js");
+    fs::write(&script_path, script).expect("write node script");
+    let output = Command::new("node")
+        .arg(&script_path)
+        .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/gui_export/viewer.js"))
+        .arg(dir.join("gui.json"))
+        .output()
+        .expect("run node");
+    assert!(
+        output.status.success(),
+        "node key check failed for {label}: {}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).expect("key report JSON");
+    let looks = report["looks"].as_u64().expect("looks count") as usize;
+    let bad = report["bad"].as_array().expect("bad list");
+    let _ = fs::remove_dir_all(&dir);
+    assert!(bad.is_empty(), "{label}: main looks draw raw keys: {bad:?}");
+    assert!(looks > 0, "{label}: no main looks checked");
+    looks
+}
+
 #[test]
 fn viewer_jumps_every_screen_and_clicks_through_the_interface() {
     let Some(testdata) = eostudio_testdata::path() else {
@@ -530,4 +742,52 @@ fn viewer_draw_list_matches_core_evaluation_for_every_preview() {
     let older = compare_viewer_for(builtin_for_preset("0.0.28"), "0.0.28");
     assert_eq!(current, 479, "0.3.29K preview count");
     assert_eq!(older, 486, "0.0.28 preview count");
+}
+
+#[test]
+fn viewer_main_looks_do_not_draw_element_screen_value_or_special_keys() {
+    let Some(testdata) = eostudio_testdata::path() else {
+        println!("skipping GUI viewer key test: test data is missing");
+        return;
+    };
+    if !testdata.join("client-0.3.29k").is_dir() || !node_available() {
+        println!("skipping GUI viewer key test: client or node is missing");
+        return;
+    }
+    assert_eq!(check_main_looks_do_not_draw_keys(builtin(), "0.3.29K"), 70);
+    assert_eq!(
+        check_main_looks_do_not_draw_keys(builtin_for_preset("0.0.28"), "0.0.28"),
+        59
+    );
+}
+
+#[test]
+fn viewer_matches_core_for_every_recorded_capture() {
+    let Some(testdata) = eostudio_testdata::path() else {
+        println!("skipping GUI viewer capture comparison: test data is missing");
+        return;
+    };
+    if !testdata.join("client-0.3.29k").is_dir() || !node_available() {
+        println!("skipping GUI viewer capture comparison: client or node is missing");
+        return;
+    }
+    let parent = testdata.parent().expect("testdata has a parent");
+    for (label, data, folder, expected) in [
+        ("0.3.29K", builtin(), parent.join("gui-reference"), 469usize),
+        (
+            "0.0.28",
+            builtin_for_preset("0.0.28"),
+            parent.join("gui-reference-0.0.28"),
+            405usize,
+        ),
+    ] {
+        let queries = recording_queries(&folder, expected);
+        assert_eq!(
+            queries.len(),
+            expected,
+            "{label}: every capture maps to one preview"
+        );
+        let checked = compare_viewer_queries(data, &format!("capture-{label}"), Some(&queries));
+        assert_eq!(checked, expected, "{label}: compared capture count");
+    }
 }

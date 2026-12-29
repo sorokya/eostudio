@@ -186,7 +186,8 @@ impl App {
                 if let Some(dialog) = self.gui_export_dialog.as_mut() {
                     dialog.output = path.clone();
                     ui[dialog.output_edit].set_text(path);
-                    ui[dialog.output_edit].select(0, 0);
+                    let end = ui[dialog.output_edit].text().chars().count();
+                    ui[dialog.output_edit].select(end, end);
                     crate::gui_export_dialog::update_dialog(ui, dialog);
                 }
                 self.remember_gui_export(ui);

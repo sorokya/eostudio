@@ -172,7 +172,8 @@ fn show_dialog(
             .bounds(width - 14 - 78, height - 37, 78, 23),
     );
     form.ui().focus(output_edit);
-    form.ui()[output_edit].select(0, 0);
+    let output_end = form.ui()[output_edit].text().chars().count();
+    form.ui()[output_edit].select(output_end, output_end);
     let dialog = GuiExportDialog {
         form: form.id(),
         format_combo,
@@ -206,7 +207,8 @@ pub(crate) fn update_dialog(ui: &mut Ui<Msg>, dialog: &GuiExportDialog) {
         output_text
     });
     if !ui.has_focus(dialog.output_edit) {
-        ui[dialog.output_edit].select(0, 0);
+        let end = ui[dialog.output_edit].text().chars().count();
+        ui[dialog.output_edit].select(end, end);
     }
     if ui[dialog.format_combo].selection() != Some(dialog.format_index) {
         ui[dialog.format_combo].select(Some(dialog.format_index));
