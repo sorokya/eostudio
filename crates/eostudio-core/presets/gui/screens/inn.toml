@@ -10,7 +10,7 @@ pages = ["menu", "citizenship", "sign-up", "unsubscribe"]
 
 [[element]]
 id = "background"
-name = "Inn window"
+name = "Inn Window"
 kind = "image"
 rect = [0, 0, 284, 290]
 hit = [0, 0, 285, 291]
@@ -20,7 +20,7 @@ sprite = "shop.background"
 
 [[element]]
 id = "title"
-name = "Innkeeper name"
+name = "Innkeeper Name"
 kind = "label"
 rect = [22, 17, 230, 16]
 text = "{inn.npc_name}"
@@ -28,7 +28,7 @@ style = "dialog"
 
 [[element]]
 id = "menu-highlight"
-name = "Hovered inn menu row"
+name = "Hovered Inn Menu Row"
 kind = "image"
 rect = [16, 49, 232, 36]
 when = [{ any = [{ value = "inn.page", is = "menu" }, { value = "inn.page", is = "citizenship" }] }, { value = "inn.hovered_row", more_than = -1 }]
@@ -38,7 +38,7 @@ alpha = 12
 
 [[element]]
 id = "menu-icon-citizenship"
-name = "Citizenship icon"
+name = "Citizenship Icon"
 kind = "image"
 rect = [22, 50, 32, 31]
 when = [{ value = "inn.page", is = "menu" }]
@@ -46,7 +46,7 @@ sprite = "game.icon-9"
 
 [[element]]
 id = "menu-icon-sleep"
-name = "Sleep icon"
+name = "Sleep Icon"
 kind = "image"
 rect = [22, 87, 32, 31]
 when = [{ value = "inn.page", is = "menu" }]
@@ -54,7 +54,7 @@ sprite = "game.icon-22"
 
 [[element]]
 id = "menu-citizenship-title"
-name = "Citizenship service title"
+name = "Citizenship Service Title"
 kind = "label"
 rect = [78, 54, 180, 14]
 when = [{ value = "inn.page", is = "menu" }]
@@ -63,7 +63,7 @@ style = "dialog"
 
 [[element]]
 id = "menu-citizenship-detail"
-name = "Citizenship service detail"
+name = "Citizenship Service Detail"
 kind = "label"
 rect = [78, 68, 180, 14]
 when = [{ value = "inn.page", is = "menu" }]
@@ -72,7 +72,7 @@ style = "dialog"
 
 [[element]]
 id = "menu-sleep-title"
-name = "Sleep title"
+name = "Sleep Title"
 kind = "label"
 rect = [78, 91, 180, 14]
 when = [{ value = "inn.page", is = "menu" }]
@@ -81,7 +81,7 @@ style = "dialog"
 
 [[element]]
 id = "menu-sleep-detail"
-name = "Sleep detail"
+name = "Sleep Detail"
 kind = "label"
 rect = [78, 105, 180, 14]
 when = [{ value = "inn.page", is = "menu" }]
@@ -90,7 +90,7 @@ style = "dialog"
 
 [[element]]
 id = "menu-row-citizenship"
-name = "Citizenship services row"
+name = "Citizenship Services Row"
 kind = "area"
 rect = [18, 44, 234, 43]
 when = [{ value = "inn.page", is = "menu" }]
@@ -98,7 +98,7 @@ action = "inn.show-citizenship"
 
 [[element]]
 id = "menu-row-sleep"
-name = "Sleep row"
+name = "Sleep Row"
 kind = "area"
 rect = [18, 87, 234, 37]
 when = [{ value = "inn.page", is = "menu" }]
@@ -106,7 +106,7 @@ action = "inn.sleep"
 
 [[element]]
 id = "citizenship-icon-sign-up"
-name = "Sign up icon"
+name = "Sign Up Icon"
 kind = "image"
 rect = [22, 50, 32, 31]
 when = [{ value = "inn.page", is = "citizenship" }]
@@ -114,7 +114,7 @@ sprite = "game.icon-23"
 
 [[element]]
 id = "citizenship-icon-unsubscribe"
-name = "Unsubscribe icon"
+name = "Unsubscribe Icon"
 kind = "image"
 rect = [22, 87, 32, 31]
 when = [{ value = "inn.page", is = "citizenship" }]
@@ -122,7 +122,7 @@ sprite = "game.icon-24"
 
 [[element]]
 id = "citizenship-sign-up-title"
-name = "Sign up title"
+name = "Sign Up Title"
 kind = "label"
 rect = [78, 54, 180, 14]
 when = [{ value = "inn.page", is = "citizenship" }]
@@ -131,7 +131,7 @@ style = "dialog"
 
 [[element]]
 id = "citizenship-sign-up-detail"
-name = "Sign up detail"
+name = "Sign Up Detail"
 kind = "label"
 rect = [78, 68, 180, 14]
 when = [{ value = "inn.page", is = "citizenship" }]
@@ -140,7 +140,7 @@ style = "dialog"
 
 [[element]]
 id = "citizenship-unsubscribe-title"
-name = "Unsubscribe title"
+name = "Unsubscribe Title"
 kind = "label"
 rect = [78, 91, 180, 14]
 when = [{ value = "inn.page", is = "citizenship" }]
@@ -149,7 +149,7 @@ style = "dialog"
 
 [[element]]
 id = "citizenship-unsubscribe-detail"
-name = "Unsubscribe detail"
+name = "Unsubscribe Detail"
 kind = "label"
 rect = [78, 105, 180, 14]
 when = [{ value = "inn.page", is = "citizenship" }]
@@ -158,7 +158,7 @@ style = "dialog"
 
 [[element]]
 id = "citizenship-row-sign-up"
-name = "Sign up row"
+name = "Sign Up Row"
 kind = "area"
 rect = [18, 44, 234, 43]
 when = [{ value = "inn.page", is = "citizenship" }]
@@ -166,7 +166,7 @@ action = "inn.show-sign-up"
 
 [[element]]
 id = "citizenship-row-unsubscribe"
-name = "Unsubscribe row"
+name = "Unsubscribe Row"
 kind = "area"
 rect = [18, 87, 234, 37]
 when = [{ value = "inn.page", is = "citizenship" }]
@@ -174,7 +174,7 @@ action = "inn.show-unsubscribe"
 
 [[element]]
 id = "lines"
-name = "Inn text lines"
+name = "Inn Text Lines"
 kind = "list"
 rect = [16, 47, 232, 192]
 hover_hit = [2, -3, 234, 199]
@@ -185,7 +185,7 @@ cell = [232, 16]
 
 [[element]]
 id = "row-highlight"
-name = "Hovered inn text line"
+name = "Hovered Inn Text Line"
 kind = "image"
 parent = "lines"
 rect = [0, 0, 232, 16]
@@ -195,7 +195,7 @@ alpha = 12
 
 [[element]]
 id = "line-text"
-name = "Inn text line"
+name = "Inn Text Line"
 kind = "label"
 parent = "lines"
 rect = [6, 1, 220, 14]
@@ -214,7 +214,7 @@ underline = true
 
 [[element]]
 id = "link-sign-up"
-name = "Citizenship test link"
+name = "Citizenship Test Link"
 kind = "area"
 parent = "lines"
 rect = [2, 0, 234, 16]
@@ -225,7 +225,7 @@ accept = ["outside-parent"]
 
 [[element]]
 id = "link-unsubscribe"
-name = "Give up citizenship link"
+name = "Give Up Citizenship Link"
 kind = "area"
 parent = "lines"
 rect = [2, 0, 234, 16]
@@ -236,7 +236,7 @@ accept = ["outside-parent"]
 
 [[element]]
 id = "scrollbar"
-name = "Inn scroll bar"
+name = "Inn Scroll Bar"
 kind = "scrollbar"
 rect = [252, 44, 16, 200]
 target = "lines"

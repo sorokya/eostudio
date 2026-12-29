@@ -8,7 +8,7 @@ behind = ["main", "hud", "bottom-hud", "panel-chat"]
 
 [[element]]
 id = "background"
-name = "Musician window"
+name = "Musician Window"
 kind = "image"
 rect = [0, 0, 272, 125]
 drag = "window"
@@ -16,7 +16,7 @@ sprite = "musician.background"
 
 [[element]]
 id = "notes"
-name = "Note grid"
+name = "Note Grid"
 kind = "list"
 rect = [15, 15, 240, 60]
 hit = [16, 15, 238, 59]
@@ -29,7 +29,7 @@ flow = "inventory"
 
 [[element]]
 id = "note-hover"
-name = "Hovered note cell"
+name = "Hovered Note Cell"
 kind = "image"
 parent = "notes"
 rect = [0, 0, 20, 20]

@@ -14,27 +14,27 @@ draggable = [10, 8, 338, 49]
 
 [[element]]
 id = "background"
-name = "Crafting window, three or four ingredients"
+name = "Crafting Window, Three Or Four Ingredients"
 kind = "image"
 rect = [0, 0, 290, 260]
 when = [{ any = [{ value = "crafter.ingredient_count", more_than = 2 }, { value = "crafter.ingredient_count", less_than = 3 }] }]
 
 [[element.case]]
 when = [{ value = "crafter.ingredient_count", more_than = 2 }]
-name = "Crafting window, three or four ingredients"
+name = "Crafting Window, Three Or Four Ingredients"
 rect = [0, 0, 290, 260]
 drag = "window"
 sprite = "crafter.background-full"
 
 [[element.case]]
 when = [{ value = "crafter.ingredient_count", less_than = 3 }]
-name = "Crafting window, upper part"
+name = "Crafting Window, Upper Part"
 rect = [0, 0, 290, 190]
 sprite = "crafter.background-upper"
 
 [[element]]
 id = "background-lower"
-name = "Crafting window, lower strip"
+name = "Crafting Window, Lower Strip"
 kind = "image"
 rect = [0, 161, 290, 30]
 when = [{ value = "crafter.ingredient_count", less_than = 3 }]
@@ -42,7 +42,7 @@ sprite = "crafter.background-lower"
 
 [[element]]
 id = "title"
-name = "Craftable title"
+name = "Craftable Title"
 kind = "label"
 rect = [30, 12, 230, 16]
 when = [{ any = [{ value = "crafter.ingredient_count", more_than = 2 }, { value = "crafter.ingredient_count", less_than = 3 }] }]
@@ -59,7 +59,7 @@ rect = [30, 12, 230, 16]
 
 [[element]]
 id = "state"
-name = "Ingredients ready"
+name = "Ingredients Ready"
 kind = "label"
 rect = [30, 36, 230, 16]
 when = [{ any = [{ all = [{ value = "crafter.ingredient_count", more_than = 2 }, { value = "crafter.can_craft", is = true }] }, { all = [{ value = "crafter.ingredient_count", more_than = 2 }, { value = "crafter.can_craft", is = false }] }, { all = [{ value = "crafter.ingredient_count", less_than = 3 }, { value = "crafter.can_craft", is = true }] }, { all = [{ value = "crafter.ingredient_count", less_than = 3 }, { value = "crafter.can_craft", is = false }] }] }]
@@ -68,31 +68,31 @@ size = 10
 
 [[element.case]]
 when = [{ value = "crafter.ingredient_count", more_than = 2 }, { value = "crafter.can_craft", is = true }]
-name = "Ingredients ready"
+name = "Ingredients Ready"
 rect = [30, 36, 230, 16]
 text = "{text:game.PutIngredientsTogether}"
 
 [[element.case]]
 when = [{ value = "crafter.ingredient_count", more_than = 2 }, { value = "crafter.can_craft", is = false }]
-name = "Ingredients missing"
+name = "Ingredients Missing"
 rect = [30, 36, 230, 16]
 text = "{text:game.YouDontHaveAll}"
 
 [[element.case]]
 when = [{ value = "crafter.ingredient_count", less_than = 3 }, { value = "crafter.can_craft", is = true }]
-name = "Ingredients ready"
+name = "Ingredients Ready"
 rect = [30, 36, 230, 16]
 text = "{text:game.PutIngredientsTogether}"
 
 [[element.case]]
 when = [{ value = "crafter.ingredient_count", less_than = 3 }, { value = "crafter.can_craft", is = false }]
-name = "Ingredients missing"
+name = "Ingredients Missing"
 rect = [30, 36, 230, 16]
 text = "{text:game.YouDontHaveAll}"
 
 [[element]]
 id = "ingredients"
-name = "Crafting slots"
+name = "Crafting Slots"
 kind = "list"
 rect = [0, 0, 290, 260]
 tooltip = { screen = "tooltip" }
@@ -105,7 +105,7 @@ places = { 2 = [[30, 60], [183, 60]], 3 = [[18, 60], [106, 60], [195, 60]], 4 = 
 
 [[element]]
 id = "slot-glow"
-name = "Slot glow"
+name = "Slot Glow"
 kind = "image"
 parent = "ingredients"
 rect = [3, 3, 71, 64]
@@ -115,16 +115,16 @@ alpha = 130
 
 [[element.case]]
 when = [{ value = "item.hovered", is = false }]
-name = "Slot glow"
+name = "Slot Glow"
 
 [[element.case]]
 when = [{ value = "item.hovered", is = true }]
-name = "Hovered slot glow"
+name = "Hovered Slot Glow"
 state = "hover"
 
 [[element]]
 id = "slot-frame"
-name = "Ingredient slot frame"
+name = "Ingredient Slot Frame"
 kind = "image"
 parent = "ingredients"
 rect = [0, 0, 77, 70]
@@ -132,7 +132,7 @@ sprite = "crafter.slot-frame"
 
 [[element]]
 id = "slot-parts"
-name = "Ingredient picture backing"
+name = "Ingredient Picture Backing"
 kind = "image"
 parent = "ingredients"
 rect = [9, 12, 64, 32]
@@ -140,7 +140,7 @@ sprite = "crafter.parts"
 
 [[element]]
 id = "slot-picture"
-name = "Ingredient picture"
+name = "Ingredient Picture"
 kind = "picture"
 parent = "ingredients"
 rect = [8, 12, 64, 32]
@@ -151,7 +151,7 @@ picture_kind = "item-ground"
 
 [[element]]
 id = "blocked-mark"
-name = "Blocked mark"
+name = "Blocked Mark"
 kind = "image"
 parent = "ingredients"
 rect = [35, 52, 10, 11]
@@ -160,7 +160,7 @@ sprite = "crafter.blocked-mark"
 
 [[element]]
 id = "ingredient-label"
-name = "Held against needed"
+name = "Held Against Needed"
 kind = "label"
 parent = "ingredients"
 rect = [37, 50, 77, 14]
@@ -176,7 +176,7 @@ color = "#646464"
 
 [[element]]
 id = "result-label"
-name = "Craft count"
+name = "Craft Count"
 kind = "label"
 parent = "ingredients"
 rect = [37, 50, 77, 14]
@@ -192,7 +192,7 @@ color = "#646464"
 
 [[element]]
 id = "result-label-max"
-name = "Craft count, capped"
+name = "Craft Count, Capped"
 kind = "label"
 parent = "ingredients"
 rect = [37, 50, 77, 14]
@@ -208,7 +208,7 @@ color = "#646464"
 
 [[element]]
 id = "result-click"
-name = "Craft the result"
+name = "Craft The Result"
 kind = "area"
 parent = "ingredients"
 rect = [0, 0, 77, 70]
@@ -217,7 +217,7 @@ action = "crafter.pick-result"
 
 [[element]]
 id = "link-center"
-name = "Single ingredient link"
+name = "Single Ingredient Link"
 kind = "image"
 rect = [120, 90, 52, 11]
 when = [{ value = "crafter.ingredient_count", is = 1 }]
@@ -225,7 +225,7 @@ sprite = "crafter.center-link"
 
 [[element]]
 id = "link-left-2"
-name = "Left link"
+name = "Left Link, Two Ingredients"
 kind = "image"
 rect = [96, 90, 11, 11]
 when = [{ value = "crafter.ingredient_count", is = 2 }]
@@ -233,7 +233,7 @@ sprite = "crafter.left-link"
 
 [[element]]
 id = "link-right-2"
-name = "Right link"
+name = "Right Link, Two Ingredients"
 kind = "image"
 rect = [185, 90, 11, 11]
 when = [{ value = "crafter.ingredient_count", is = 2 }]
@@ -241,7 +241,7 @@ sprite = "crafter.right-link"
 
 [[element]]
 id = "glow-left-3"
-name = "Left glow"
+name = "Left Glow"
 kind = "image"
 rect = [36, 110, 33, 26]
 when = [{ value = "crafter.ingredient_count", is = 3 }]
@@ -250,7 +250,7 @@ alpha = 128
 
 [[element]]
 id = "glow-right-3"
-name = "Right glow"
+name = "Right Glow"
 kind = "image"
 rect = [131, 110, 33, 26]
 when = [{ value = "crafter.ingredient_count", is = 3 }]
@@ -259,7 +259,7 @@ alpha = 128
 
 [[element]]
 id = "glow-lower-3"
-name = "Lower glow"
+name = "Lower Glow"
 kind = "image"
 rect = [94, 164, 12, 19]
 when = [{ value = "crafter.ingredient_count", is = 3 }]
@@ -268,7 +268,7 @@ alpha = 128
 
 [[element]]
 id = "link-left-3"
-name = "Left link"
+name = "Left Link, Three Ingredients"
 kind = "image"
 rect = [96, 143, 11, 11]
 when = [{ value = "crafter.ingredient_count", is = 3 }]
@@ -276,7 +276,7 @@ sprite = "crafter.left-link"
 
 [[element]]
 id = "link-right-3"
-name = "Right link"
+name = "Right Link, Three Ingredients"
 kind = "image"
 rect = [185, 164, 11, 11]
 when = [{ value = "crafter.ingredient_count", is = 3 }]
@@ -284,7 +284,7 @@ sprite = "crafter.right-link"
 
 [[element]]
 id = "glow-four-4"
-name = "Four ingredient glow"
+name = "Four Ingredient Glow"
 kind = "image"
 rect = [83, 113, 37, 40]
 when = [{ value = "crafter.ingredient_count", is = 4 }]
@@ -293,7 +293,7 @@ alpha = 128
 
 [[element]]
 id = "link-left-4-top"
-name = "Upper left link"
+name = "Upper Left Link"
 kind = "image"
 rect = [96, 90, 11, 11]
 when = [{ value = "crafter.ingredient_count", is = 4 }]
@@ -301,7 +301,7 @@ sprite = "crafter.left-link"
 
 [[element]]
 id = "link-left-4-bottom"
-name = "Lower left link"
+name = "Lower Left Link"
 kind = "image"
 rect = [96, 162, 11, 11]
 when = [{ value = "crafter.ingredient_count", is = 4 }]
@@ -309,7 +309,7 @@ sprite = "crafter.left-link"
 
 [[element]]
 id = "link-right-4"
-name = "Right link"
+name = "Right Link, Four Ingredients"
 kind = "image"
 rect = [185, 128, 11, 11]
 when = [{ value = "crafter.ingredient_count", is = 4 }]

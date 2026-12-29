@@ -9,7 +9,7 @@ closes = ["shop", "guild", "memo", "law", "inn"]
 
 [[element]]
 id = "background"
-name = "Locker window"
+name = "Locker Window"
 kind = "image"
 rect = [0, 0, 284, 290]
 accept = ["overlapping-click-areas"]
@@ -19,7 +19,7 @@ sprite = "shop.background"
 
 [[element]]
 id = "title"
-name = "Locker title"
+name = "Locker Title"
 kind = "label"
 rect = [22, 17, 230, 16]
 text = "{locker.title} [{locker.count}]"
@@ -28,7 +28,7 @@ size = 7
 
 [[element]]
 id = "items"
-name = "Locker items"
+name = "Locker Items"
 kind = "list"
 rect = [18, 50, 234, 185]
 right_action = "locker.take-item"
@@ -40,7 +40,7 @@ flow = "down"
 
 [[element]]
 id = "row-highlight"
-name = "Hovered locker row"
+name = "Hovered Locker Row"
 kind = "image"
 parent = "items"
 rect = [-2, -1, 232, 36]
@@ -51,7 +51,7 @@ alpha = 12
 
 [[element]]
 id = "slot"
-name = "Locker item slot"
+name = "Locker Item Slot"
 kind = "image"
 parent = "items"
 rect = [0, 0, 64, 32]
@@ -59,7 +59,7 @@ sprite = "shop.item-slot"
 
 [[element]]
 id = "item-picture"
-name = "Item picture"
+name = "Item Picture"
 kind = "picture"
 parent = "items"
 rect = [-1, 0, 64, 32]
@@ -70,7 +70,7 @@ picture_kind = "item-ground"
 
 [[element]]
 id = "item-name"
-name = "Item name"
+name = "Item Name"
 kind = "label"
 parent = "items"
 rect = [68, 4, 160, 14]
@@ -94,24 +94,24 @@ text = "x {item.amount}"
 
 [[element.case]]
 when = [{ value = "item.type", is = 12 }, { value = "item.gender", is = false }]
-name = "Amount, female"
+name = "Amount, Female"
 text = "x {item.amount}  ({text:game.Female})"
 
 [[element.case]]
 when = [{ value = "item.type", is = 12 }, { value = "item.gender", is = true }]
-name = "Amount, male"
+name = "Amount, Male"
 text = "x {item.amount}  ({text:game.Male})"
 
 [[element]]
 id = "drop-area"
-name = "Locker drop area"
+name = "Locker Drop Area"
 kind = "area"
 rect = [18, 18, 234, 199]
 drop = [{ item = "locker.add-item" }]
 
 [[element]]
 id = "scrollbar"
-name = "Locker scroll bar"
+name = "Locker Scroll Bar"
 kind = "scrollbar"
 rect = [252, 44, 16, 200]
 target = "items"

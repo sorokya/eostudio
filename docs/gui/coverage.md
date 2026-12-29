@@ -91,7 +91,7 @@ Recordings are the 0.3.29K reference states (469 total) linked by the screen/sta
 | `report` | Help Report | window | 11 | 6 |
 | `shop` | Shop | window | 28 | 11 |
 | `signup-code` | Signup Code | screen | 21 | 5 |
-| `social` | Friends and Ignore | window | 12 | 8 |
+| `social` | Friends And Ignore | window | 12 | 8 |
 | `spell-tooltip` | Spell Tooltip | popup | 5 | 3 |
 | `stat` | Experience | window | 8 | 2 |
 | `status-icons` | Status Icons | overlay | 2 | `main-screen-base`, `main-screen-bar-texts`, `main-screen-corner-hover` |
@@ -503,7 +503,7 @@ Recordings are the 405 0.0.28 reference states linked by the same recording map;
 | `quest` | Quest Book | window | 23 | 9 |
 | `report` | Help Report | window | 11 | 6 |
 | `shop` | Shop | window | 27 | 11 |
-| `social` | Friends and Ignore | window | 12 | 8 |
+| `social` | Friends And Ignore | window | 12 | 8 |
 | `stat` | Experience | window | 8 | 2 |
 | `status-icons` | Status Icons | overlay | 2 | `main-screen-base`, `main-screen-bar-texts`, `main-screen-corner-hover` |
 | `trade` | Trade | window | 21 | 9 |

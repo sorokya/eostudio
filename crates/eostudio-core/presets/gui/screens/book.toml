@@ -8,7 +8,7 @@ behind = ["main", "hud", "bottom-hud", "panel-chat"]
 
 [[element]]
 id = "background"
-name = "Book window"
+name = "Book Window"
 kind = "image"
 rect = [0, 0, 405, 290]
 hit = [0, 0, 361, 281]
@@ -18,7 +18,7 @@ sprite = "book.background"
 
 [[element]]
 id = "player-name"
-name = "Player name"
+name = "Player Name"
 kind = "label"
 rect = [379, 37, 200, 16]
 text = "{book.player_name}"
@@ -27,7 +27,7 @@ align = "right"
 
 [[element]]
 id = "class-name"
-name = "Class name"
+name = "Class Name"
 kind = "label"
 rect = [379, 83, 200, 16]
 text = "{book.class_name}"
@@ -45,7 +45,7 @@ align = "right"
 
 [[element]]
 id = "partner-name"
-name = "Partner name"
+name = "Partner Name"
 kind = "label"
 rect = [379, 127, 200, 16]
 text = "{book.partner_name}"
@@ -54,7 +54,7 @@ align = "right"
 
 [[element]]
 id = "home-name"
-name = "Home town"
+name = "Home Town"
 kind = "label"
 rect = [379, 172, 200, 16]
 text = "{book.home_name}"
@@ -63,7 +63,7 @@ align = "right"
 
 [[element]]
 id = "guild-name"
-name = "Guild name"
+name = "Guild Name"
 kind = "label"
 rect = [379, 194, 200, 16]
 text = "{book.guild_name}"
@@ -72,7 +72,7 @@ align = "right"
 
 [[element]]
 id = "guild-rank-name"
-name = "Guild rank"
+name = "Guild Rank"
 kind = "label"
 rect = [379, 216, 200, 16]
 text = "{book.guild_rank_name}"
@@ -81,7 +81,7 @@ align = "right"
 
 [[element]]
 id = "status-icon"
-name = "Book icon"
+name = "Book Icon"
 kind = "image"
 rect = [241, 262, 13, 13]
 sprite = "iface.small-icon-9"
@@ -108,7 +108,7 @@ sprite = "iface.small-icon-10"
 
 [[element]]
 id = "lines"
-name = "Book lines"
+name = "Book Lines"
 kind = "list"
 rect = [26, 41, 300, 224]
 source = "book.lines"
@@ -117,7 +117,7 @@ cell = [300, 16]
 
 [[element]]
 id = "line-bullet"
-name = "Line bullet"
+name = "Line Bullet"
 kind = "image"
 parent = "lines"
 rect = [0, 0, 15, 15]
@@ -125,7 +125,7 @@ sprite = "iface.list-icon-0-0"
 
 [[element]]
 id = "line-text"
-name = "Book line"
+name = "Book Line"
 kind = "label"
 parent = "lines"
 rect = [23, 0, 270, 14]
@@ -134,14 +134,14 @@ style = "dialog"
 
 [[element]]
 id = "scrollbar-track"
-name = "Book scroll bar track"
+name = "Book Scroll Bar Track"
 kind = "image"
 rect = [188, 33, 19, 238]
 sprite = "book.scrollbar-track"
 
 [[element]]
 id = "scrollbar"
-name = "Book scroll bar"
+name = "Book Scroll Bar"
 kind = "scrollbar"
 rect = [190, 35, 16, 235]
 target = "lines"

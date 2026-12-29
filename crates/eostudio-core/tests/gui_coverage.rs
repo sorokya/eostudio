@@ -67,6 +67,49 @@ fn check_recordings_cell(cell: &str, key: &str, label: &str) {
     }
 }
 
+fn assert_title_case(name: &str, context: &str) {
+    for word in name.split(|c: char| !c.is_ascii_alphabetic() && c != '\'') {
+        let Some(first) = word.chars().next() else {
+            continue;
+        };
+        assert!(
+            first.is_uppercase(),
+            "{context}: {name:?} is not Title Case (word {word:?})"
+        );
+    }
+}
+
+#[test]
+fn screen_and_part_names_are_title_case_and_unique() {
+    for (label, data) in [
+        ("0.3.29K", builtin()),
+        ("0.0.28", builtin_for_preset("0.0.28")),
+    ] {
+        for (key, screen) in &data.screens {
+            assert_title_case(&screen.name, &format!("{label} screen {key}"));
+            let mut parts: BTreeMap<String, &str> = BTreeMap::new();
+            for element in &screen.elements {
+                let context = format!("{label} {key}.{}", element.id);
+                assert_title_case(&element.name, &context);
+                assert!(
+                    parts
+                        .insert(element.name.to_lowercase(), element.id.as_str())
+                        .is_none(),
+                    "{label} screen {key} has duplicate part name {:?} ({} and {})",
+                    element.name,
+                    parts[&element.name.to_lowercase()],
+                    element.id
+                );
+                for case in &element.cases {
+                    if let Some(name) = &case.fields.name {
+                        assert_title_case(name, &format!("{context} case"));
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn coverage_lists_every_screen_element_source_message_and_special() {
     let data = builtin();

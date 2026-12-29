@@ -10,7 +10,7 @@ pages = ["menu", "services", "marriage", "divorce"]
 
 [[element]]
 id = "background"
-name = "Law window"
+name = "Law Window"
 kind = "image"
 rect = [0, 0, 284, 290]
 hit = [0, 0, 285, 291]
@@ -20,7 +20,7 @@ sprite = "shop.background"
 
 [[element]]
 id = "title"
-name = "Law npc name"
+name = "Law NPC Name"
 kind = "label"
 rect = [22, 17, 230, 16]
 text = "{law.npc_name}"
@@ -28,7 +28,7 @@ style = "dialog"
 
 [[element]]
 id = "menu-highlight"
-name = "Hovered law menu row"
+name = "Hovered Law Menu Row"
 kind = "image"
 rect = [16, 49, 232, 36]
 when = [{ any = [{ value = "law.page", is = "menu" }, { value = "law.page", is = "services" }] }, { value = "law.hovered_row", more_than = -1 }]
@@ -38,7 +38,7 @@ alpha = 12
 
 [[element]]
 id = "menu-icon-services"
-name = "Law services icon"
+name = "Law Services Icon"
 kind = "image"
 rect = [22, 50, 32, 31]
 when = [{ value = "law.page", is = "menu" }]
@@ -46,7 +46,7 @@ sprite = "game.icon-9"
 
 [[element]]
 id = "menu-services-title"
-name = "Registration service title"
+name = "Registration Service Title"
 kind = "label"
 rect = [78, 54, 180, 14]
 when = [{ value = "law.page", is = "menu" }]
@@ -55,7 +55,7 @@ style = "dialog"
 
 [[element]]
 id = "menu-services-detail"
-name = "Registration service detail"
+name = "Registration Service Detail"
 kind = "label"
 rect = [78, 68, 180, 14]
 when = [{ value = "law.page", is = "menu" }]
@@ -64,7 +64,7 @@ style = "dialog"
 
 [[element]]
 id = "menu-row-services"
-name = "Law services row"
+name = "Law Services Row"
 kind = "area"
 rect = [18, 44, 234, 43]
 when = [{ value = "law.page", is = "menu" }]
@@ -72,7 +72,7 @@ action = "law.show-services"
 
 [[element]]
 id = "services-icon-marriage"
-name = "Marriage icon"
+name = "Marriage Icon"
 kind = "image"
 rect = [22, 50, 32, 31]
 when = [{ value = "law.page", is = "services" }]
@@ -80,7 +80,7 @@ sprite = "game.icon-23"
 
 [[element]]
 id = "services-icon-divorce"
-name = "Divorce icon"
+name = "Divorce Icon"
 kind = "image"
 rect = [22, 87, 32, 31]
 when = [{ value = "law.page", is = "services" }]
@@ -88,7 +88,7 @@ sprite = "game.icon-24"
 
 [[element]]
 id = "services-marriage-title"
-name = "Marriage title"
+name = "Marriage Title"
 kind = "label"
 rect = [78, 54, 180, 14]
 when = [{ value = "law.page", is = "services" }]
@@ -97,7 +97,7 @@ style = "dialog"
 
 [[element]]
 id = "services-marriage-detail"
-name = "Marriage detail"
+name = "Marriage Detail"
 kind = "label"
 rect = [78, 68, 180, 14]
 when = [{ value = "law.page", is = "services" }]
@@ -106,7 +106,7 @@ style = "dialog"
 
 [[element]]
 id = "services-divorce-title"
-name = "Divorce title"
+name = "Divorce Title"
 kind = "label"
 rect = [78, 91, 180, 14]
 when = [{ value = "law.page", is = "services" }]
@@ -115,7 +115,7 @@ style = "dialog"
 
 [[element]]
 id = "services-divorce-detail"
-name = "Divorce detail"
+name = "Divorce Detail"
 kind = "label"
 rect = [78, 105, 180, 14]
 when = [{ value = "law.page", is = "services" }]
@@ -124,7 +124,7 @@ style = "dialog"
 
 [[element]]
 id = "services-row-marriage"
-name = "Marriage row"
+name = "Marriage Row"
 kind = "area"
 rect = [18, 44, 234, 43]
 when = [{ value = "law.page", is = "services" }]
@@ -132,7 +132,7 @@ action = "law.show-marriage"
 
 [[element]]
 id = "services-row-divorce"
-name = "Divorce row"
+name = "Divorce Row"
 kind = "area"
 rect = [18, 87, 234, 37]
 when = [{ value = "law.page", is = "services" }]
@@ -140,7 +140,7 @@ action = "law.show-divorce"
 
 [[element]]
 id = "lines"
-name = "Law text lines"
+name = "Law Text Lines"
 kind = "list"
 rect = [16, 47, 232, 192]
 hover_hit = [2, -3, 234, 199]
@@ -151,7 +151,7 @@ cell = [232, 16]
 
 [[element]]
 id = "row-highlight"
-name = "Hovered law text line"
+name = "Hovered Law Text Line"
 kind = "image"
 parent = "lines"
 rect = [0, 0, 232, 16]
@@ -161,7 +161,7 @@ alpha = 12
 
 [[element]]
 id = "line-text"
-name = "Law text line"
+name = "Law Text Line"
 kind = "label"
 parent = "lines"
 rect = [6, 1, 220, 14]
@@ -180,7 +180,7 @@ underline = true
 
 [[element]]
 id = "link-marriage"
-name = "Marriage request link"
+name = "Marriage Request Link"
 kind = "area"
 parent = "lines"
 rect = [2, 0, 234, 16]
@@ -191,7 +191,7 @@ accept = ["outside-parent"]
 
 [[element]]
 id = "link-divorce"
-name = "Divorce request link"
+name = "Divorce Request Link"
 kind = "area"
 parent = "lines"
 rect = [2, 0, 234, 16]
@@ -202,7 +202,7 @@ accept = ["outside-parent"]
 
 [[element]]
 id = "scrollbar"
-name = "Law scroll bar"
+name = "Law Scroll Bar"
 kind = "scrollbar"
 rect = [252, 44, 16, 200]
 target = "lines"

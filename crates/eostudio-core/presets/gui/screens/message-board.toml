@@ -10,7 +10,7 @@ pages = ["list", "read", "write"]
 
 [[element]]
 id = "background"
-name = "Message board window"
+name = "Message Board Window"
 kind = "image"
 rect = [0, 0, 484, 290]
 hit = [0, 0, 485, 291]
@@ -24,7 +24,7 @@ sprite = "msgboard.frame-1"
 
 [[element]]
 id = "list-title"
-name = "Town board title"
+name = "Town Board Title"
 kind = "label"
 rect = [18, 15, 220, 16]
 when = [{ value = "message-board.page", is = "list" }]
@@ -33,7 +33,7 @@ style = "dialog"
 
 [[element]]
 id = "post-author"
-name = "Post author"
+name = "Post Header Author"
 kind = "label"
 rect = [149, 15, 300, 16]
 when = [{ value = "message-board.page", not = "list" }]
@@ -42,7 +42,7 @@ style = "dialog"
 
 [[element]]
 id = "posts"
-name = "Board posts"
+name = "Board Posts"
 kind = "list"
 rect = [16, 47, 430, 192]
 hover_hit = [2, -3, 449, 199]
@@ -53,7 +53,7 @@ cell = [430, 16]
 
 [[element]]
 id = "row-highlight-left"
-name = "Hovered post row, left half"
+name = "Hovered Post Row, Left Half"
 kind = "image"
 parent = "posts"
 rect = [0, 0, 215, 16]
@@ -63,7 +63,7 @@ alpha = 12
 
 [[element]]
 id = "row-highlight-right"
-name = "Hovered post row, right half"
+name = "Hovered Post Row, Right Half"
 kind = "image"
 parent = "posts"
 rect = [215, 0, 215, 16]
@@ -73,7 +73,7 @@ alpha = 12
 
 [[element]]
 id = "post-row-author"
-name = "Post author"
+name = "Post Row Author"
 kind = "label"
 parent = "posts"
 rect = [6, 1, 110, 14]
@@ -82,7 +82,7 @@ style = "dialog"
 
 [[element]]
 id = "post-row-subject"
-name = "Post subject"
+name = "Post Row Subject"
 kind = "label"
 parent = "posts"
 rect = [122, 1, 300, 14]
@@ -91,7 +91,7 @@ style = "dialog"
 
 [[element]]
 id = "post-area"
-name = "Open post row"
+name = "Open Post Row"
 kind = "area"
 parent = "posts"
 rect = [-16, 0, 283, 16]
@@ -101,7 +101,7 @@ accept = ["outside-parent"]
 
 [[element]]
 id = "header-hit"
-name = "Post list header hit area"
+name = "Post List Header Hit Area"
 kind = "area"
 rect = [0, 32, 283, 15]
 when = [{ value = "message-board.page", is = "list" }]
@@ -110,7 +110,7 @@ right_action = "message-board.read-post"
 
 [[element]]
 id = "subject-edit"
-name = "Post subject"
+name = "Post Subject Edit"
 kind = "edit"
 rect = [144, 43, 302, 20]
 when = [{ value = "message-board.page", not = "list" }]
@@ -127,7 +127,7 @@ editable = false
 
 [[element]]
 id = "body-edit"
-name = "Post message"
+name = "Post Message"
 kind = "edit"
 rect = [14, 74, 431, 170]
 when = [{ value = "message-board.page", not = "list" }]
@@ -144,7 +144,7 @@ editable = false
 
 [[element]]
 id = "action-new-post"
-name = "Write a new post"
+name = "Write A New Post"
 kind = "button"
 rect = [284, 252, 90, 28]
 hit = [284, 253, 91, 27]
@@ -155,7 +155,7 @@ sprite = "game.button-6"
 
 [[element]]
 id = "action-delete-post"
-name = "Delete this post"
+name = "Delete This Post"
 kind = "button"
 rect = [284, 252, 90, 28]
 hit = [284, 253, 91, 27]
@@ -167,7 +167,7 @@ sprite = "game.button-3"
 
 [[element]]
 id = "action-submit-post"
-name = "Post this message"
+name = "Post This Message"
 kind = "button"
 rect = [284, 252, 90, 28]
 hit = [284, 253, 91, 27]
@@ -179,7 +179,7 @@ sprite = "game.button-4"
 
 [[element]]
 id = "close"
-name = "Close or back to the list"
+name = "Close Or Back To The List"
 kind = "button"
 rect = [380, 252, 90, 28]
 hit = [380, 253, 91, 27]
@@ -189,7 +189,7 @@ sprite = "game.button-1"
 
 [[element]]
 id = "scrollbar-list"
-name = "Post list scroll bar"
+name = "Post List Scroll Bar"
 kind = "scrollbar"
 rect = [449, 44, 16, 200]
 when = [{ value = "message-board.page", is = "list" }]
@@ -204,7 +204,7 @@ repeat = 4
 
 [[element]]
 id = "scrollbar-post"
-name = "Post body scroll bar"
+name = "Post Body Scroll Bar"
 kind = "scrollbar"
 rect = [449, 74, 16, 170]
 when = [{ value = "message-board.page", not = "list" }]

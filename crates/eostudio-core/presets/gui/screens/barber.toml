@@ -8,7 +8,7 @@ behind = ["main", "hud", "bottom-hud", "panel-chat"]
 
 [[element]]
 id = "background"
-name = "Barber window"
+name = "Barber Window"
 kind = "image"
 rect = [0, 0, 425, 193]
 hit = [0, 0, 425, 270]
@@ -18,7 +18,7 @@ sprite = "barber.background"
 
 [[element]]
 id = "reset-arrow"
-name = "Reset hair arrow"
+name = "Reset Hair Arrow"
 kind = "image"
 rect = [392, 29, 10, 16]
 sprite = "barber.reset-arrow"
@@ -30,7 +30,7 @@ state = "hover"
 
 [[element]]
 id = "previous-glow"
-name = "Previous page glow"
+name = "Previous Page Glow"
 kind = "image"
 rect = [16, 24, 15, 91]
 when = [{ hovered = "previous-page" }]
@@ -39,23 +39,23 @@ alpha = 12
 
 [[element]]
 id = "previous-arrow"
-name = "Previous page arrow"
+name = "Previous Page Arrow"
 kind = "image"
 rect = [20, 65, 5, 5]
 sprite = "barber.previous-arrow"
 
 [[element.case]]
 when = [{ hovered = "previous-page" }]
-name = "Previous page arrow, hovered"
+name = "Previous Page Arrow, Hovered"
 alpha = 120
 
 [[element.case]]
-name = "Previous page arrow"
+name = "Previous Page Arrow"
 alpha = 60
 
 [[element]]
 id = "next-glow"
-name = "Next page glow"
+name = "Next Page Glow"
 kind = "image"
 rect = [278, 24, 15, 91]
 when = [{ hovered = "next-page" }]
@@ -64,18 +64,18 @@ alpha = 12
 
 [[element]]
 id = "next-arrow"
-name = "Next page arrow"
+name = "Next Page Arrow"
 kind = "image"
 rect = [284, 65, 4, 5]
 sprite = "barber.next-arrow"
 
 [[element.case]]
 when = [{ hovered = "next-page" }]
-name = "Next page arrow, hovered"
+name = "Next Page Arrow, Hovered"
 alpha = 120
 
 [[element.case]]
-name = "Next page arrow"
+name = "Next Page Arrow"
 alpha = 60
 
 [[element]]
@@ -92,7 +92,7 @@ flow = "inventory"
 
 [[element]]
 id = "style-highlight"
-name = "Hovered style cell"
+name = "Hovered Style Cell"
 kind = "image"
 parent = "styles"
 rect = [1, 0, 31, 31]
@@ -104,7 +104,7 @@ alpha = 12
 
 [[element]]
 id = "style-preview"
-name = "Hair style preview"
+name = "Hair Style Preview"
 kind = "special"
 parent = "styles"
 rect = [-4, 0, 31, 36]
@@ -114,7 +114,7 @@ settings = { gender = "barber.preview.gender", hair_color = "barber.hair_color",
 
 [[element]]
 id = "preview-figure"
-name = "Preview figure"
+name = "Preview Figure"
 kind = "figure"
 rect = [316, 32, 68, 84]
 value = "barber.preview"
@@ -122,7 +122,7 @@ direction = { value = "barber.preview_direction" }
 
 [[element]]
 id = "preview-click"
-name = "Turn the preview"
+name = "Turn The Preview"
 kind = "area"
 rect = [309, 15, 103, 122]
 action = "barber.turn-preview"
@@ -131,7 +131,7 @@ accept = ["overlapping-click-areas"]
 
 [[element]]
 id = "price"
-name = "Hairstyle price"
+name = "Hairstyle Price"
 kind = "label"
 rect = [117, 157, 220, 14]
 text = "{text:game.BuyHairstyle}: {barber.price} {barber.gold_name}"
@@ -140,7 +140,7 @@ align = "center"
 
 [[element]]
 id = "color-0"
-name = "Hair color 1"
+name = "Hair Color 1"
 kind = "area"
 rect = [47, 122, 18, 22]
 action = "barber.pick-color"
@@ -148,7 +148,7 @@ sound = "select"
 
 [[element]]
 id = "color-1"
-name = "Hair color 2"
+name = "Hair Color 2"
 kind = "area"
 rect = [69, 122, 18, 22]
 action = "barber.pick-color"
@@ -156,7 +156,7 @@ sound = "select"
 
 [[element]]
 id = "color-2"
-name = "Hair color 3"
+name = "Hair Color 3"
 kind = "area"
 rect = [91, 122, 18, 22]
 action = "barber.pick-color"
@@ -164,7 +164,7 @@ sound = "select"
 
 [[element]]
 id = "color-3"
-name = "Hair color 4"
+name = "Hair Color 4"
 kind = "area"
 rect = [113, 122, 18, 22]
 action = "barber.pick-color"
@@ -172,7 +172,7 @@ sound = "select"
 
 [[element]]
 id = "color-4"
-name = "Hair color 5"
+name = "Hair Color 5"
 kind = "area"
 rect = [135, 122, 18, 22]
 action = "barber.pick-color"
@@ -180,7 +180,7 @@ sound = "select"
 
 [[element]]
 id = "color-5"
-name = "Hair color 6"
+name = "Hair Color 6"
 kind = "area"
 rect = [157, 122, 18, 22]
 action = "barber.pick-color"
@@ -188,7 +188,7 @@ sound = "select"
 
 [[element]]
 id = "color-6"
-name = "Hair color 7"
+name = "Hair Color 7"
 kind = "area"
 rect = [179, 122, 18, 22]
 action = "barber.pick-color"
@@ -196,7 +196,7 @@ sound = "select"
 
 [[element]]
 id = "color-7"
-name = "Hair color 8"
+name = "Hair Color 8"
 kind = "area"
 rect = [201, 122, 18, 22]
 action = "barber.pick-color"
@@ -204,7 +204,7 @@ sound = "select"
 
 [[element]]
 id = "color-8"
-name = "Hair color 9"
+name = "Hair Color 9"
 kind = "area"
 rect = [223, 122, 18, 22]
 action = "barber.pick-color"
@@ -212,7 +212,7 @@ sound = "select"
 
 [[element]]
 id = "color-9"
-name = "Hair color 10"
+name = "Hair Color 10"
 kind = "area"
 rect = [245, 122, 18, 22]
 action = "barber.pick-color"
@@ -220,7 +220,7 @@ sound = "select"
 
 [[element]]
 id = "previous-page"
-name = "Previous style page"
+name = "Previous Style Page"
 kind = "area"
 rect = [12, 20, 17, 108]
 action = "barber.previous-page"
@@ -228,7 +228,7 @@ sound = "select"
 
 [[element]]
 id = "next-page"
-name = "Next style page"
+name = "Next Style Page"
 kind = "area"
 rect = [278, 20, 21, 108]
 action = "barber.next-page"
@@ -236,7 +236,7 @@ sound = "select"
 
 [[element]]
 id = "reset-style"
-name = "Reset hair style"
+name = "Reset Hair Style"
 kind = "area"
 rect = [390, 27, 20, 21]
 action = "barber.reset-style"

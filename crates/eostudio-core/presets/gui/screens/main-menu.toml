@@ -64,7 +64,7 @@ sprite = "menu.main-menu-button-3"
 
 [[element]]
 id = "version"
-name = "Version and Host"
+name = "Version And Host"
 kind = "label"
 rect = [28, 456, 580, 14]
 text = "{menu.version_line}"

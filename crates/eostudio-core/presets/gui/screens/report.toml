@@ -9,7 +9,7 @@ closes = ["crafter", "shop", "locker", "law", "learn", "inn"]
 
 [[element]]
 id = "background"
-name = "Help report window"
+name = "Help Report Window"
 kind = "image"
 rect = [0, 0, 284, 290]
 drag = "window"
@@ -17,7 +17,7 @@ sprite = "report.background"
 
 [[element]]
 id = "title"
-name = "Help report title"
+name = "Help Report Title"
 kind = "label"
 rect = [22, 17, 230, 16]
 text = "{report.title}"
@@ -25,7 +25,7 @@ style = "dialog"
 
 [[element]]
 id = "lines"
-name = "Help lines"
+name = "Help Lines"
 kind = "list"
 rect = [16, 47, 232, 192]
 hover_hit = [2, -3, 234, 199]
@@ -35,7 +35,7 @@ cell = [232, 16]
 
 [[element]]
 id = "row-highlight"
-name = "Hovered help line"
+name = "Hovered Help Line"
 kind = "image"
 parent = "lines"
 rect = [0, 0, 232, 16]
@@ -45,7 +45,7 @@ alpha = 12
 
 [[element]]
 id = "line-text"
-name = "Help line"
+name = "Help Line"
 kind = "label"
 parent = "lines"
 rect = [6, 1, 260, 14]
@@ -65,7 +65,7 @@ underline = true
 
 [[element]]
 id = "line-value"
-name = "Help line value"
+name = "Help Line Value"
 kind = "label"
 parent = "lines"
 rect = [226, 1, 200, 14]
@@ -75,7 +75,7 @@ align = "right"
 
 [[element]]
 id = "link-web"
-name = "Password recovery link"
+name = "Password Recovery Link"
 kind = "area"
 parent = "lines"
 rect = [2, 0, 234, 16]
@@ -86,7 +86,7 @@ accept = ["outside-parent"]
 
 [[element]]
 id = "link-report-player"
-name = "Report a player link"
+name = "Report A Player Link"
 kind = "area"
 parent = "lines"
 rect = [2, 0, 234, 16]
@@ -97,7 +97,7 @@ accept = ["outside-parent"]
 
 [[element]]
 id = "link-question"
-name = "Ask a question link"
+name = "Ask A Question Link"
 kind = "area"
 parent = "lines"
 rect = [2, 0, 234, 16]
@@ -108,7 +108,7 @@ accept = ["outside-parent"]
 
 [[element]]
 id = "scrollbar"
-name = "Report scroll bar"
+name = "Report Scroll Bar"
 kind = "scrollbar"
 rect = [252, 44, 16, 200]
 target = "lines"

@@ -38,7 +38,7 @@ align = "center"
 
 [[element]]
 id = "wording"
-name = "Npc Name"
+name = "NPC Name"
 kind = "label"
 rect = [100, 17, 1, 12]
 shift = [{ value = "popup.x", from = 230, x = 1 }, { value = "popup.y", from = 244, y = 1 }]

@@ -8,7 +8,7 @@ behind = ["main", "hud", "bottom-hud", "panel-chat"]
 
 [[element]]
 id = "background"
-name = "Amount box"
+name = "Amount Box"
 kind = "image"
 rect = [0, 0, 265, 170]
 drag = "window"
@@ -16,39 +16,39 @@ sprite = "amount-box.background"
 
 [[element]]
 id = "title"
-name = "Junk title strip"
+name = "Junk Title Strip"
 kind = "image"
 rect = [11, 10, 242, 21]
 when = [{ any = [{ value = "game.amount_box_kind", is = 2 }, { value = "game.amount_box_kind", is = 3 }, { value = "game.amount_box_kind", is = 4 }, { any = [{ value = "game.amount_box_kind", is = 6 }, { value = "game.amount_box_kind", is = 7 }] }, { any = [{ value = "game.amount_box_kind", is = 8 }, { value = "game.amount_box_kind", is = 9 }, { value = "game.amount_box_kind", is = 10 }] }] }]
 
 [[element.case]]
 when = [{ value = "game.amount_box_kind", is = 2 }]
-name = "Junk title strip"
+name = "Junk Title Strip"
 sprite = "amount-box.title-junk"
 
 [[element.case]]
 when = [{ value = "game.amount_box_kind", is = 3 }]
-name = "Amount title strip"
+name = "Amount Title Strip"
 sprite = "amount-box.title-amount"
 
 [[element.case]]
 when = [{ value = "game.amount_box_kind", is = 4 }]
-name = "Trade title strip"
+name = "Trade Title Strip"
 sprite = "amount-box.title-trade"
 
 [[element.case]]
 when = [{ any = [{ value = "game.amount_box_kind", is = 6 }, { value = "game.amount_box_kind", is = 7 }] }]
-name = "Bank title strip"
+name = "Bank Title Strip"
 sprite = "amount-box.title-bank"
 
 [[element.case]]
 when = [{ any = [{ value = "game.amount_box_kind", is = 8 }, { value = "game.amount_box_kind", is = 9 }, { value = "game.amount_box_kind", is = 10 }] }]
-name = "Shop title strip"
+name = "Shop Title Strip"
 sprite = "amount-box.title-shop"
 
 [[element]]
 id = "amount-title"
-name = "How much of the item"
+name = "How Much Of The Item"
 kind = "label"
 rect = [20, 40, 230, 16]
 text = "{text:game.HowMuch} {game.amount_item_name}"
@@ -56,7 +56,7 @@ style = "popup"
 
 [[element]]
 id = "prompt"
-name = "Drop or chest prompt"
+name = "Drop Or Chest Prompt"
 kind = "label"
 rect = [20, 56, 230, 16]
 when = [{ any = [{ any = [{ value = "game.amount_box_kind", is = 1 }, { value = "game.amount_box_kind", is = 5 }] }, { value = "game.amount_box_kind", is = 2 }, { value = "game.amount_box_kind", is = 3 }, { value = "game.amount_box_kind", is = 4 }, { any = [{ value = "game.amount_box_kind", is = 6 }, { value = "game.amount_box_kind", is = 11 }] }, { value = "game.amount_box_kind", is = 7 }, { value = "game.amount_box_kind", is = 8 }, { value = "game.amount_box_kind", is = 9 }, { value = "game.amount_box_kind", is = 10 }] }]
@@ -64,52 +64,52 @@ style = "popup"
 
 [[element.case]]
 when = [{ any = [{ value = "game.amount_box_kind", is = 1 }, { value = "game.amount_box_kind", is = 5 }] }]
-name = "Drop or chest prompt"
+name = "Drop Or Chest Prompt"
 text = "{text:game.57}"
 
 [[element.case]]
 when = [{ value = "game.amount_box_kind", is = 2 }]
-name = "Junk prompt"
+name = "Junk Prompt"
 text = "{text:game.58}"
 
 [[element.case]]
 when = [{ value = "game.amount_box_kind", is = 3 }]
-name = "Amount prompt"
+name = "Amount Prompt"
 text = "{text:game.59}"
 
 [[element.case]]
 when = [{ value = "game.amount_box_kind", is = 4 }]
-name = "Trade prompt"
+name = "Trade Prompt"
 text = "{text:game.107}"
 
 [[element.case]]
 when = [{ any = [{ value = "game.amount_box_kind", is = 6 }, { value = "game.amount_box_kind", is = 11 }] }]
-name = "Bank deposit prompt"
+name = "Bank Deposit Prompt"
 text = "{text:game.134}"
 
 [[element.case]]
 when = [{ value = "game.amount_box_kind", is = 7 }]
-name = "Bank withdraw prompt"
+name = "Bank Withdraw Prompt"
 text = "{text:game.133}"
 
 [[element.case]]
 when = [{ value = "game.amount_box_kind", is = 8 }]
-name = "Shop buy prompt"
+name = "Shop Buy Prompt"
 text = "{text:game.131}"
 
 [[element.case]]
 when = [{ value = "game.amount_box_kind", is = 9 }]
-name = "Shop sell prompt"
+name = "Shop Sell Prompt"
 text = "{text:game.132}"
 
 [[element.case]]
 when = [{ value = "game.amount_box_kind", is = 10 }]
-name = "Locker prompt"
+name = "Locker Prompt"
 text = "{text:game.177}"
 
 [[element]]
 id = "amount-edit"
-name = "Amount to use"
+name = "Amount To Use"
 kind = "edit"
 rect = [158, 94, 72, 20]
 when = [{ value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }, { value = "game.social_is_open", is = false }]
@@ -124,7 +124,7 @@ max = { value = "game.amount_max" }
 
 [[element]]
 id = "amount-text-over"
-name = "Amount text shown over a box"
+name = "Amount Text Shown Over A Box"
 kind = "label"
 rect = [163, 97, 70, 16]
 when = [{ any = [{ value = "game.message_visible", is = true }, { value = "game.social_is_open", is = true }] }]
@@ -133,7 +133,7 @@ style = "popup-edits"
 
 [[element]]
 id = "slider"
-name = "Amount slider"
+name = "Amount Slider"
 kind = "slider"
 rect = [25, 96, 107, 16]
 value = "game.amount_slider_offset"
