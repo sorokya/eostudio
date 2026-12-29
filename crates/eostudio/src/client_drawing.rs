@@ -839,6 +839,44 @@ fn gold_picture_resource(graphic: i32) -> Option<u32> {
     u32::try_from(i64::from(graphic).checked_mul(2)?.checked_add(101)?).ok()
 }
 
+fn gold_amount_label(min_amount: i64) -> String {
+    let amount = usize::try_from(min_amount.max(0)).unwrap_or(0);
+    format!("From {}", crate::display::grouped_number(amount))
+}
+
+fn crop_visible_image(image: bevel::Image) -> Option<bevel::Image> {
+    let width = image.width() as i32;
+    let height = image.height() as i32;
+    let rgba = image.rgba();
+    let mut min_x = width;
+    let mut min_y = height;
+    let mut max_x = -1;
+    let mut max_y = -1;
+    for y in 0..height {
+        for x in 0..width {
+            let at = ((y * width + x) * 4) as usize;
+            if rgba.get(at + 3).copied().unwrap_or(0) != 0 {
+                min_x = min_x.min(x);
+                min_y = min_y.min(y);
+                max_x = max_x.max(x);
+                max_y = max_y.max(y);
+            }
+        }
+    }
+    if max_x < min_x || max_y < min_y {
+        return None;
+    }
+    let crop_w = (max_x - min_x + 1) as u32;
+    let crop_h = (max_y - min_y + 1) as u32;
+    let mut pixels = Vec::with_capacity((crop_w * crop_h * 4) as usize);
+    for y in min_y..=max_y {
+        let start = ((y * width + min_x) * 4) as usize;
+        let end = start + crop_w as usize * 4;
+        pixels.extend_from_slice(rgba.get(start..end)?);
+    }
+    bevel::Image::from_rgba(crop_w, crop_h, pixels).ok()
+}
+
 fn gold_picture_image(
     source: &AppBitmapSource,
     graphic: i32,
@@ -847,7 +885,8 @@ fn gold_picture_image(
     let resource = gold_picture_resource(graphic)?;
     let bitmap = eostudio_render::BitmapRef::new(23, resource);
     let image = crate::gfx_preview::bitmap_thumbnail(source, bitmap, None, None)?;
-    Some(eostudio::thumbs::fit_image_height(image, max_height))
+    let cropped = crop_visible_image(image)?;
+    Some(eostudio::thumbs::fit_image_height(cropped, max_height))
 }
 
 fn graphic_field_image(
@@ -878,13 +917,13 @@ fn refresh_gold_list(
         .client_tables
         .gold
         .iter()
-        .map(|pile| format!("From {}", pile.min_amount))
+        .map(|pile| gold_amount_label(pile.min_amount))
         .collect();
     let images: Vec<Option<bevel::Image>> = project
         .client_tables
         .gold
         .iter()
-        .map(|pile| gold_picture_image(source, pile.graphic, 12))
+        .map(|pile| gold_picture_image(source, pile.graphic, 24))
         .collect();
     ui[doc.lists[2]].set_items(labels.clone());
     ui[doc.lists[2]].set_row_images(images);
@@ -912,10 +951,21 @@ fn refresh_document_panel(
     }
     ui[panel.group].set_visible(true);
     let header_h = 30;
-    let row_h = 22;
     let control_h = 20;
     let visible = defs.len().min(panel.rows.len());
-    let reset_y = header_h + visible as i32 * row_h + 2;
+    let row_heights: Vec<i32> = defs
+        .iter()
+        .take(visible)
+        .map(|def| {
+            if matches!(def.x.kind, FieldKind::Graphic { .. }) {
+                42
+            } else {
+                22
+            }
+        })
+        .collect();
+    let total_rows_h: i32 = row_heights.iter().sum();
+    let reset_y = header_h + total_rows_h + 2;
     let height = reset_y + 20 + 4;
     ui[panel.group].set_bounds(4, 4, width, height);
     panel.height.set(height);
@@ -923,7 +973,9 @@ fn refresh_document_panel(
     ui[panel.reset_all].set_bounds(width - 8 - 72, reset_y, 72, 20);
     let tables = &project.client_tables;
     let mut any_changed = false;
+    let mut ry = header_h;
     for (index, def) in defs.iter().take(visible).enumerate() {
+        let row_h = row_heights.get(index).copied().unwrap_or(22);
         let changed_x = tables.field_changed(def.x.group, &def.x.key, &def.x.field);
         let changed_y = def
             .y
@@ -948,7 +1000,6 @@ fn refresh_document_panel(
         if ui[row.label].is_bold() != (index == selected_row) {
             ui[row.label].set_bold(index == selected_row);
         }
-        let ry = header_h + index as i32 * row_h;
         ui[row.label].set_visible(true);
         ui[row.reset].set_visible(true);
         ui[row.reset].set_enabled(changed);
@@ -1041,18 +1092,24 @@ fn refresh_document_panel(
             let control_w = match def.x.kind {
                 FieldKind::Int { .. } | FieldKind::Bool => 58,
                 FieldKind::Choice(_) => 104,
-                FieldKind::Graphic { .. } => 48,
+                FieldKind::Graphic { .. } => 56,
             };
             let reset_w = 42;
             let label_w = (width - 16 - control_w - reset_w - 10).clamp(60, 180);
-            ui[row.label].set_bounds(8, ry + 3, label_w, 14);
+            let label_y = ry + (row_h - 14) / 2;
+            let control_y = if row_h > control_h {
+                ry + (row_h - control_h) / 2
+            } else {
+                ry
+            };
+            ui[row.label].set_bounds(8, label_y, label_w, 14);
             if let Some(pick) = row.pick {
                 ui[pick].set_visible(true);
-                ui[pick].set_bounds(8, ry + 3, label_w, 14);
+                ui[pick].set_bounds(8, label_y, label_w, 14);
             }
             let control_x = 8 + label_w + 4;
             let reset_x = control_x + control_w + 4;
-            ui[row.reset].set_bounds(reset_x, ry, reset_w, control_h);
+            ui[row.reset].set_bounds(reset_x, control_y, reset_w, control_h);
             let value = tables.field_value(def.x.group, &def.x.key, &def.x.field);
             let spin_name = format!("{} {target_name}", def.label);
             if let Some(graphic) = row.graphic {
@@ -1063,7 +1120,7 @@ fn refresh_document_panel(
                     ui[row.spin].set_visible(true);
                     ui[row.check].set_visible(false);
                     ui[row.combo].set_visible(false);
-                    ui[row.spin].set_bounds(control_x, ry, 58, control_h);
+                    ui[row.spin].set_bounds(control_x, control_y, 58, control_h);
                     if ui[row.spin].min() != *min || ui[row.spin].max() != *max {
                         ui[row.spin].set_range(*min, *max);
                     }
@@ -1083,7 +1140,7 @@ fn refresh_document_panel(
                     ui[row.spin].set_visible(false);
                     ui[row.check].set_visible(true);
                     ui[row.combo].set_visible(false);
-                    ui[row.check].set_bounds(control_x, ry + 1, 17, 17);
+                    ui[row.check].set_bounds(control_x, control_y + 1, 17, 17);
                     let checked = value.and_then(|v| v.as_bool()).unwrap_or(false);
                     if ui[row.check].is_checked() != checked {
                         ui[row.check].set_checked(checked);
@@ -1097,7 +1154,7 @@ fn refresh_document_panel(
                     ui[row.spin].set_visible(false);
                     ui[row.check].set_visible(false);
                     ui[row.combo].set_visible(true);
-                    ui[row.combo].set_bounds(control_x, ry, 104, control_h);
+                    ui[row.combo].set_bounds(control_x, control_y, 104, control_h);
                     if ui[row.combo].len() != labels.len() {
                         ui[row.combo].set_items(labels.iter().copied());
                     }
@@ -1124,7 +1181,7 @@ fn refresh_document_panel(
                     ui[row.combo].set_visible(false);
                     if let Some(graphic) = row.graphic {
                         ui[graphic].set_visible(true);
-                        ui[graphic].set_bounds(control_x, ry + 1, 48, control_h);
+                        ui[graphic].set_bounds(control_x, ry + 1, 56, 40);
                         if ui[graphic].accessible_name_text() != Some(def.label.as_str()) {
                             ui[graphic].set_accessible_name(def.label.clone());
                         }
@@ -1136,12 +1193,13 @@ fn refresh_document_panel(
                             ui[graphic].set_hint(hint);
                         }
                         let stored = value.and_then(|v| v.as_i64()).unwrap_or(0);
-                        let image = graphic_field_image(source, file, stored, *ground, *offset, 16);
+                        let image = graphic_field_image(source, file, stored, *ground, *offset, 40);
                         ui[graphic].set_image(image);
                     }
                 }
             }
         }
+        ry += row_h;
     }
     for row in panel.rows.iter().skip(visible) {
         ui[row.label].set_visible(false);
@@ -1787,7 +1845,7 @@ pub fn build_document(
     }
     for (index, pile) in project.client_tables.gold.iter().enumerate() {
         rows[2].push(DrawingRow {
-            label: format!("From {}", pile.min_amount),
+            label: gold_amount_label(pile.min_amount),
             group: ClientGroup::Gold,
             key: (index + 1).to_string(),
             heading: false,
@@ -1825,6 +1883,8 @@ pub fn build_document(
                 .items(captions)
                 .headings(headings)
                 .row_indents(indents)
+                .row_height(if tab == 2 { 24 } else { 13 })
+                .picture_column(if tab == 2 { 40 } else { 0 })
                 .selected(0)
                 .bounds(8, 8, 300, 150)
                 .on_change({
@@ -2032,7 +2092,7 @@ pub fn layout_document(ui: &mut Ui<Msg>, doc: &mut ClientDrawingDoc, width: i32,
     ui[doc.side].set_bounds(side_x, 4, side_w, pane_h);
     let sheet_h = (pane_h - 24).max(120);
     let export_y = (sheet_h - 8 - 23).max(0);
-    let list_heights = [108, 230, 70];
+    let list_heights = [108, 230, 124];
     for tab in 0..3 {
         ui[doc.lists[tab]].set_bounds(8, 8, content_w, list_heights[tab]);
         ui[doc.export_buttons[tab]].set_bounds(8, export_y, content_w.min(190), 23);

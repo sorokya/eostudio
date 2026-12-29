@@ -3734,6 +3734,91 @@ fn r7_drag3_point6_gold_piles_use_the_graphic_picker_and_show_picture_and_amount
     assert_eq!(default_graphic, old_graphic);
     let _ = project;
 }
+
+#[test]
+fn r7_drag4_point4_gold_pictures_use_a_fixed_column_real_size_and_grouped_amounts() {
+    let Some((mut h, _temp, _hooks, project)) = open_review_project("r7-drag4-point4", 1024, 768)
+    else {
+        eprintln!("skipping r7_drag4_point4: test data is missing");
+        return;
+    };
+    let doc = DocKey::ClientDrawing;
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::Tab {
+        doc: doc.clone(),
+        tab: 2,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    let drawing = h
+        .app()
+        .documents
+        .iter()
+        .find(|d| d.key == doc)
+        .and_then(|d| d.client_drawing.as_ref())
+        .unwrap();
+    let list = drawing.lists[2];
+    for (index, expected) in [
+        "From 0",
+        "From 2",
+        "From 100",
+        "From 10,000",
+        "From 100,000",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(
+            h.ui()[list].text(index),
+            expected,
+            "gold row {index} has grouped amount text"
+        );
+    }
+    for index in 0..5 {
+        assert!(
+            h.ui()[list].row_image(index).is_some(),
+            "gold row {index} has a picture"
+        );
+    }
+    assert_eq!(
+        h.ui()[list]
+            .row_image(0)
+            .map(|image| (image.width(), image.height())),
+        Some((12, 12)),
+        "the smallest pile is cropped to its visible pixels at real size"
+    );
+    assert_eq!(
+        h.ui()[list].row_image(3).map(|image| image.height()),
+        Some(24),
+        "larger piles fit the 24 px picture row without blurring"
+    );
+    assert_eq!(
+        h.ui()[list].fixed_row_height(),
+        Some(24),
+        "gold picture rows are 24 px high"
+    );
+    assert!(
+        h.ui()[list].image_column_width() >= 32,
+        "row pictures share a fixed image column"
+    );
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::SelectRow {
+        doc: doc.clone(),
+        tab: 2,
+        row: 2,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    let button = h
+        .find::<Button<Msg>>("Picture")
+        .expect("Picture graphic button");
+    let button_rect = h.widget_rect(button).expect("Picture button visible");
+    assert!(
+        (50..=64).contains(&button_rect.width) && (36..=46).contains(&button_rect.height),
+        "the Picture button shows the pile at graphic-button size: {button_rect:?}"
+    );
+}
 #[test]
 fn r7_client_drawing_screenshots_both_sizes() {
     for (width, height, size) in [(1024, 768, "1024"), (1920, 1080, "1920")] {
