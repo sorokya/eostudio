@@ -1903,7 +1903,23 @@ fn capture_shop_witch(out: &Path) {
     }));
     let _ = h.render();
     let _ = h.render();
+    let help_height = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.editor.as_ref())
+        .map(|editor| editor.help_height.get())
+        .unwrap_or(0);
     let region = usable_rect(doc_rect(&h, &doc));
+    // Leave out the bottom help strip, whose small toggle button looks like a
+    // cut-off scroll button in a cropped still.
+    let region = Rect::new(
+        region.x,
+        region.y,
+        region.width,
+        (region.height - help_height).max(1) & !1,
+    );
     let d = Director::new(h, "shop-witch", Some(out), Some(region));
     d.finish_still(out);
 }
