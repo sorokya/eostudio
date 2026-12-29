@@ -7,8 +7,8 @@
 //! override for the frame being painted) and a sample place, and it builds the
 //! real map scene with the same renderer as the map editor.
 
-use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex};
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use bevel::{
@@ -16,8 +16,8 @@ use bevel::{
     ScrollZoomAction, Ui, Viewport,
 };
 use eostudio_core::client_tables::{
-    ClientGroup, ClientTables, DIRECTION_KEYS, PlaceId, PoseAction, PoseGender, PoseSide,
-    ScreenAction, defaults_03x_shared, defaults_0028_shared,
+    ClientConstant, ClientGroup, ClientTables, DIRECTION_KEYS, PlaceId, PoseAction, PoseGender,
+    PoseSide, ScreenAction, defaults_03x_shared, defaults_0028_shared,
 };
 use eostudio_core::gfx_lib::{self, SheetKind};
 use eostudio_core::keys::Key;
@@ -28,14 +28,15 @@ use eostudio_render::effects::{
     EffectAnchor, EffectLayer, effect_sprites_with_clock, ground_item_sprites,
 };
 use eostudio_render::effects::{
-    HealthBarPose, HealthBarTarget, health_bar_sprites, npc_balloon_position, npc_name_position,
-    player_balloon_position, player_name_position, player_text_position, swing_effect_sprites,
+    HUD_SHEET, HealthBarPose, HealthBarTarget, health_bar_sprites, npc_balloon_position,
+    npc_name_position, player_balloon_position, player_name_position, player_text_position,
+    swing_effect_sprites,
 };
 use eostudio_render::gpu::SceneViewport;
 use eostudio_render::map::{MapHooks, MapRenderOptions, MapSceneCache};
 use eostudio_render::{
     Appearance, BitmapRef, BitmapSource, Blend, Camera, CharacterAction, Clock, Direction,
-    DollGraphic, EquipSlot, Equipment, Gender, IRect, Line, NpcAction, Scene, Sprite,
+    DollGraphic, EquipSlot, Equipment, Gender, IRect, Line, NpcAction, Rgba8, Scene, Sprite,
     character_sprites, npc_sprites,
 };
 use serde::{Deserialize, Serialize};
@@ -1413,8 +1414,7 @@ impl ClientView {
                     .map(|entry| entry.hit)
             }
             ClientSubject::Labels { actor, focus } => {
-                let mut boxes =
-                    label_hit_boxes(project, &tables, &defaults, *actor, anchor, source);
+                let mut boxes = label_hit_boxes(&tables, *actor, anchor, *focus);
                 if let Some(focus) = focus {
                     boxes.sort_by_key(|(id, _, _)| u8::from(id != focus));
                 }
@@ -1486,27 +1486,7 @@ impl ClientView {
         outfit: &OutfitSettings,
     ) -> Vec<Line> {
         let mut lines = Vec::new();
-        let tables = source.client_tables();
-        let defaults = default_client_tables(&tables.preset);
-        if let ClientSubject::Labels { actor, .. } = subject {
-            let anchor = self.subject_anchor(project);
-            for (id, rect, _) in
-                label_hit_boxes(project, &tables, &defaults, *actor, anchor, source)
-            {
-                let color = match id {
-                    PlaceId::NpcName | PlaceId::PlayerName | PlaceId::PlayerText => [235, 235, 235],
-                    PlaceId::NpcBalloon | PlaceId::PlayerBalloon => [255, 230, 140],
-                    PlaceId::NpcHealth
-                    | PlaceId::NpcHealthFill
-                    | PlaceId::PlayerHealth
-                    | PlaceId::PlayerHealthFloor
-                    | PlaceId::PlayerHealthChair => [90, 220, 110],
-                    _ => [240, 100, 100],
-                };
-                lines.extend(outline_lines(rect, color, 230));
-            }
-        }
-        let _ = outfit;
+        let _ = (project, source, subject, outfit);
         if let Some(hit) = self
             .hovered_offset()
             .cloned()
@@ -2261,28 +2241,19 @@ fn subject_sprites_at(
             }
             sprites
         }
-        ClientSubject::Labels { actor, .. } => {
+        ClientSubject::Labels { actor, focus } => {
             let tables = source.client_tables();
             let mut sprites = Vec::new();
             match actor {
                 LabelActor::Npc => {
                     sprites.extend(npc_sprites(
-                        1,
+                        NPC_LABEL_GRAPHIC,
                         Direction::Down,
                         NpcAction::Stand,
                         0,
                         anchor,
                         None,
                         source,
-                    ));
-                    let head = tables.npc(1).map_or(0, |row| row.name_height);
-                    sprites.extend(health_bar_sprites(
-                        source,
-                        HealthBarTarget::Npc,
-                        HealthBarPose::Normal,
-                        (anchor.0, anchor.1.saturating_sub(head)),
-                        50,
-                        0,
                     ));
                 }
                 LabelActor::Player => {
@@ -2299,20 +2270,11 @@ fn subject_sprites_at(
                             source,
                         ));
                     }
-                    let char_anchor = tables.place(PlaceId::CharacterAnchor);
-                    sprites.extend(health_bar_sprites(
-                        source,
-                        HealthBarTarget::Player,
-                        HealthBarPose::Normal,
-                        (
-                            anchor.0.saturating_add(char_anchor.x),
-                            anchor.1.saturating_add(char_anchor.y),
-                        ),
-                        50,
-                        0,
-                    ));
                 }
             }
+            sprites.extend(label_sprites(
+                project, source, &tables, *actor, anchor, *focus,
+            ));
             sprites
         }
         ClientSubject::GoldPiles { .. } => {
@@ -2641,120 +2603,649 @@ fn pose_layer_entries(
 
 type LabelBox = (PlaceId, (i32, i32, i32, i32), String);
 
-fn label_hit_boxes(
-    project: &Project,
-    tables: &ClientTables,
-    _defaults: &ClientTables,
-    actor: LabelActor,
-    anchor: (i32, i32),
-    source: &AppBitmapSource,
-) -> Vec<LabelBox> {
-    let mut boxes = Vec::new();
-    let _ = project;
-    match actor {
-        LabelActor::Npc => {
-            let graphic = 1i64;
-            let head = tables.npc(graphic).map_or(0, |row| row.name_height);
-            let npc_anchor = tables.place(PlaceId::NpcAnchor);
-            let name_pos = npc_name_position(tables, anchor, head, 54, 12);
-            boxes.push((
-                PlaceId::NpcName,
-                (name_pos.0, name_pos.1, 54, 12),
-                PlaceId::NpcName.label().to_owned(),
-            ));
-            let balloon_pos = npc_balloon_position(tables, anchor, head, 56, 28);
-            boxes.push((
-                PlaceId::NpcBalloon,
-                (balloon_pos.0, balloon_pos.1, 56, 28),
-                PlaceId::NpcBalloon.label().to_owned(),
-            ));
-            let label_origin = (
-                anchor.0.saturating_add(npc_anchor.x),
-                anchor.1.saturating_add(npc_anchor.y).saturating_sub(head),
-            );
-            let bars = health_bar_sprites(
-                source,
-                HealthBarTarget::Npc,
-                HealthBarPose::Normal,
-                label_origin,
-                50,
-                0,
-            );
-            let health_rect = crate::editor::preview::sprite_bounds(&bars, source)
-                .map(|bounds| bounds_rect(&bounds))
-                .unwrap_or_else(|| {
-                    let place = tables.place(PlaceId::NpcHealth);
-                    (label_origin.0 + place.x, label_origin.1 + place.y, 40, 7)
-                });
-            boxes.push((
-                PlaceId::NpcHealth,
-                health_rect,
-                PlaceId::NpcHealth.label().to_owned(),
-            ));
-            for id in [PlaceId::NpcDamageMiss, PlaceId::NpcDamageDigits] {
-                let place = tables.place(id);
-                boxes.push((
-                    id,
-                    (label_origin.0 + place.x, label_origin.1 + place.y, 24, 12),
-                    id.label().to_owned(),
-                ));
-            }
+const NPC_LABEL_GRAPHIC: i64 = 1;
+const NPC_SAMPLE_NAME: &str = "Guard";
+const PLAYER_SAMPLE_NAME: &str = "Hero";
+const PLAYER_SAMPLE_TEXT: &str = "AFK";
+const BALLOON_SAMPLE_TEXT: &str = "Hello!";
+const SAMPLE_DAMAGE_DIGITS: [u8; 2] = [1, 2];
+const CLIENT_LABEL_FONT: &[u8] =
+    include_bytes!("../../../../bevel/assets/fonts/wine-ms-sans-serif.bvf");
+const OUTLINE_GREY: [u8; 4] = [16, 16, 16, 255];
+
+#[derive(Debug, Clone)]
+struct TextMask {
+    width: i32,
+    height: i32,
+    pixels: Vec<bool>,
+}
+
+impl TextMask {
+    fn at(&self, x: i32, y: i32) -> bool {
+        if x < 0 || y < 0 || x >= self.width || y >= self.height {
+            return false;
         }
-        LabelActor::Player => {
-            let gender = 0;
-            let pos = player_name_position(tables, anchor, gender, 54, 12);
-            boxes.push((
-                PlaceId::PlayerName,
-                (pos.0, pos.1, 54, 12),
-                PlaceId::PlayerName.label().to_owned(),
-            ));
-            let pos = player_text_position(tables, anchor, gender, 54, 12);
-            boxes.push((
-                PlaceId::PlayerText,
-                (pos.0, pos.1, 54, 12),
-                PlaceId::PlayerText.label().to_owned(),
-            ));
-            let pos = player_balloon_position(tables, anchor, gender, 56, 28);
-            boxes.push((
-                PlaceId::PlayerBalloon,
-                (pos.0, pos.1, 56, 28),
-                PlaceId::PlayerBalloon.label().to_owned(),
-            ));
-            let char_anchor = tables.place(PlaceId::CharacterAnchor);
-            let health_origin = (
-                anchor.0.saturating_add(char_anchor.x),
-                anchor.1.saturating_add(char_anchor.y),
-            );
-            let bars = health_bar_sprites(
-                source,
-                HealthBarTarget::Player,
-                HealthBarPose::Normal,
-                health_origin,
-                50,
-                0,
-            );
-            let health_rect = crate::editor::preview::sprite_bounds(&bars, source)
-                .map(|bounds| bounds_rect(&bounds))
-                .unwrap_or_else(|| {
-                    let place = tables.place(PlaceId::PlayerHealth);
-                    (health_origin.0 + place.x, health_origin.1 + place.y, 40, 7)
-                });
-            boxes.push((
-                PlaceId::PlayerHealth,
-                health_rect,
-                PlaceId::PlayerHealth.label().to_owned(),
-            ));
-            for id in [PlaceId::PlayerDamageMiss, PlaceId::PlayerDamageDigits] {
-                let place = tables.place(id);
-                boxes.push((
-                    id,
-                    (health_origin.0 + place.x, health_origin.1 + place.y, 24, 12),
-                    id.label().to_owned(),
-                ));
+        self.pixels[y as usize * self.width as usize + x as usize]
+    }
+}
+
+fn client_label_font() -> Option<&'static bevel::Font> {
+    static FONT: OnceLock<Option<bevel::Font>> = OnceLock::new();
+    FONT.get_or_init(|| bevel::Font::from_bytes(CLIENT_LABEL_FONT).ok())
+        .as_ref()
+}
+
+fn render_text_mask(text: &str) -> Option<TextMask> {
+    let font = client_label_font()?;
+    let image = font.render_line(text, 8, false, bevel::Color::rgb(0xffffff));
+    let width = i32::try_from(image.width()).ok()?;
+    let height = i32::try_from(image.height()).ok()?;
+    let pixels = image
+        .rgba()
+        .chunks_exact(4)
+        .map(|pixel| pixel[3] >= 80)
+        .collect();
+    Some(TextMask {
+        width,
+        height,
+        pixels,
+    })
+}
+
+static TEXT_MASKS: LazyLock<HashMap<&'static str, TextMask>> = LazyLock::new(|| {
+    let mut masks = HashMap::new();
+    for text in [
+        NPC_SAMPLE_NAME,
+        PLAYER_SAMPLE_NAME,
+        PLAYER_SAMPLE_TEXT,
+        BALLOON_SAMPLE_TEXT,
+    ] {
+        if let Some(mask) = render_text_mask(text) {
+            masks.insert(text, mask);
+        }
+    }
+    masks
+});
+
+fn sample_text_mask(text: &'static str) -> Option<&'static TextMask> {
+    TEXT_MASKS.get(text)
+}
+
+fn keyed_picture(width: i32, height: i32) -> Rgba8 {
+    Rgba8::filled(
+        u32::try_from(width.max(1)).unwrap_or(1),
+        u32::try_from(height.max(1)).unwrap_or(1),
+        [0, 0, 0, 255],
+    )
+}
+
+/// Text with a one-pixel outline, ready for a keyed client sprite.
+fn outlined_text_picture(mask: &TextMask) -> Rgba8 {
+    let width = mask.width + 2;
+    let height = mask.height + 2;
+    let mut picture = keyed_picture(width, height);
+    let mut body = vec![false; (width * height) as usize];
+    for y in 0..mask.height {
+        for x in 0..mask.width {
+            if mask.at(x, y) {
+                body[((y + 1) * width + (x + 1)) as usize] = true;
             }
         }
     }
-    boxes
+    for y in 0..height {
+        for x in 0..width {
+            if body[(y * width + x) as usize] {
+                picture.set_pixel(x as u32, y as u32, [255, 255, 255, 255]);
+            }
+        }
+    }
+    for y in 0..height {
+        for x in 0..width {
+            if body[(y * width + x) as usize] {
+                continue;
+            }
+            let mut next_to_text = false;
+            for dy in -1..=1i32 {
+                for dx in -1..=1i32 {
+                    if dx == 0 && dy == 0 {
+                        continue;
+                    }
+                    let nx = x + dx;
+                    let ny = y + dy;
+                    if nx >= 0
+                        && ny >= 0
+                        && nx < width
+                        && ny < height
+                        && body[(ny * width + nx) as usize]
+                    {
+                        next_to_text = true;
+                    }
+                }
+            }
+            if next_to_text {
+                picture.set_pixel(x as u32, y as u32, OUTLINE_GREY);
+            }
+        }
+    }
+    picture
+}
+
+fn rounded_rect_pixel(x: i32, y: i32, width: i32, height: i32, radius: i32) -> bool {
+    if x < 0 || y < 0 || x >= width || y >= height {
+        return false;
+    }
+    let rx = radius.min(width / 2);
+    let ry = radius.min(height / 2);
+    if rx <= 0 || ry <= 0 {
+        return true;
+    }
+    let dx = if x < rx {
+        rx - 1 - x
+    } else if x >= width - rx {
+        x - (width - rx)
+    } else {
+        0
+    };
+    let dy = if y < ry {
+        ry - 1 - y
+    } else if y >= height - ry {
+        y - (height - ry)
+    } else {
+        0
+    };
+    dx * dx + dy * dy <= rx * rx
+}
+
+struct BalloonPicture {
+    fill: Rgba8,
+    text: Rgba8,
+    width: i32,
+    height: i32,
+    text_width: i32,
+    text_height: i32,
+}
+
+fn balloon_picture(mask: &TextMask) -> BalloonPicture {
+    let text_width = mask.width;
+    let text_height = mask.height + 1;
+    let width = text_width + 16;
+    let height = text_height + 13;
+    let box_width = text_width + 15;
+    let box_height = text_height + 9;
+    let mut shape = vec![false; (width * height) as usize];
+    for y in 0..height {
+        for x in 0..width {
+            let mut inside = rounded_rect_pixel(x, y, box_width, box_height, 10);
+            if !inside {
+                let cx = (box_width - 1) / 2;
+                let tail_y = y - (text_height + 8);
+                if (0..=4).contains(&tail_y) {
+                    let (left, right) = match tail_y {
+                        0 => (cx - 2, cx + 2),
+                        1 => (cx - 1, cx + 2),
+                        _ => (cx - 1, cx + 1),
+                    };
+                    inside = x >= left && x <= right;
+                }
+            }
+            if inside {
+                shape[(y * width + x) as usize] = true;
+            }
+        }
+    }
+    let mut fill = keyed_picture(width, height);
+    let mut text = keyed_picture(width, height);
+    for y in 0..height {
+        for x in 0..width {
+            if !shape[(y * width + x) as usize] {
+                continue;
+            }
+            fill.set_pixel(x as u32, y as u32, [255, 255, 255, 255]);
+            let edge = x == 0
+                || y == 0
+                || x + 1 >= width
+                || y + 1 >= height
+                || !shape[(y * width + x - 1) as usize]
+                || !shape[(y * width + x + 1) as usize]
+                || !shape[((y - 1) * width + x) as usize]
+                || !shape[((y + 1) * width + x) as usize];
+            if edge {
+                text.set_pixel(x as u32, y as u32, OUTLINE_GREY);
+            }
+        }
+    }
+    for y in 0..mask.height {
+        for x in 0..mask.width {
+            if !mask.at(x, y) {
+                continue;
+            }
+            let px = x + 7;
+            let py = y + 5;
+            if px >= 0 && py >= 0 && px < width && py < height {
+                text.set_pixel(px as u32, py as u32, OUTLINE_GREY);
+            }
+        }
+    }
+    BalloonPicture {
+        fill,
+        text,
+        width,
+        height,
+        text_width,
+        text_height,
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum LabelItemKind {
+    Name {
+        pos: (i32, i32),
+        mask: &'static str,
+    },
+    TextLabel {
+        pos: (i32, i32),
+        mask: &'static str,
+    },
+    Balloon {
+        pos: (i32, i32),
+        mask: &'static str,
+        bubble: (i32, i32),
+    },
+    Health {
+        target: HealthBarTarget,
+        pose: HealthBarPose,
+        origin: (i32, i32),
+    },
+    DamageMiss {
+        origin: (i32, i32),
+        rect: (i32, i32, i32, i32),
+    },
+    DamageDigits {
+        origin: (i32, i32),
+    },
+}
+
+#[derive(Debug, Clone, Copy)]
+struct LabelItem {
+    id: PlaceId,
+    rect: (i32, i32, i32, i32),
+    kind: LabelItemKind,
+}
+
+fn label_layout(
+    tables: &ClientTables,
+    actor: LabelActor,
+    anchor: (i32, i32),
+    focus: Option<PlaceId>,
+) -> Vec<LabelItem> {
+    let mut items = Vec::new();
+    let placeholder = TextMask {
+        width: 1,
+        height: 1,
+        pixels: vec![true],
+    };
+    let name_mask = sample_text_mask(match actor {
+        LabelActor::Npc => NPC_SAMPLE_NAME,
+        LabelActor::Player => PLAYER_SAMPLE_NAME,
+    })
+    .unwrap_or(&placeholder);
+    let balloon_mask = sample_text_mask(BALLOON_SAMPLE_TEXT).unwrap_or(&placeholder);
+    match actor {
+        LabelActor::Npc => {
+            let head = tables
+                .npc(NPC_LABEL_GRAPHIC)
+                .map_or(0, |row| row.name_height);
+            let npc_anchor = tables.place(PlaceId::NpcAnchor);
+            let damage_origin = (
+                anchor.0.saturating_add(npc_anchor.x),
+                anchor.1.saturating_add(npc_anchor.y).saturating_sub(head),
+            );
+            let health_place = tables.place(PlaceId::NpcHealth);
+            let health_rect = (
+                damage_origin.0.saturating_add(health_place.x),
+                damage_origin.1.saturating_add(health_place.y),
+                40,
+                7,
+            );
+            items.push(LabelItem {
+                id: PlaceId::NpcHealth,
+                rect: health_rect,
+                kind: LabelItemKind::Health {
+                    target: HealthBarTarget::Npc,
+                    pose: HealthBarPose::Normal,
+                    origin: damage_origin,
+                },
+            });
+            if matches!(focus, Some(PlaceId::NpcDamageMiss)) {
+                let place = tables.place(PlaceId::NpcDamageMiss);
+                let rect = (
+                    damage_origin.0.saturating_add(place.x),
+                    damage_origin.1.saturating_add(place.y),
+                    29,
+                    10,
+                );
+                items.push(LabelItem {
+                    id: PlaceId::NpcDamageMiss,
+                    rect,
+                    kind: LabelItemKind::DamageMiss {
+                        origin: damage_origin,
+                        rect,
+                    },
+                });
+            } else {
+                let place = tables.place(PlaceId::NpcDamageDigits);
+                let step = tables.constant(ClientConstant::DamageDigitStep).max(1) as i32;
+                let digits = SAMPLE_DAMAGE_DIGITS.len() as i32;
+                let rect = (
+                    damage_origin.0.saturating_add(place.x),
+                    damage_origin.1.saturating_add(place.y),
+                    9 + step * (digits - 1),
+                    10,
+                );
+                items.push(LabelItem {
+                    id: PlaceId::NpcDamageDigits,
+                    rect,
+                    kind: LabelItemKind::DamageDigits {
+                        origin: damage_origin,
+                    },
+                });
+            }
+            let name_pos = npc_name_position(tables, anchor, head, name_mask.width, 20);
+            items.push(LabelItem {
+                id: PlaceId::NpcName,
+                rect: (
+                    name_pos.0,
+                    name_pos.1 - 1,
+                    name_mask.width + 2,
+                    name_mask.height + 2,
+                ),
+                kind: LabelItemKind::Name {
+                    pos: name_pos,
+                    mask: NPC_SAMPLE_NAME,
+                },
+            });
+            let balloon_pos = npc_balloon_position(
+                tables,
+                anchor,
+                head,
+                balloon_mask.width,
+                balloon_mask.height + 1,
+            );
+            items.push(LabelItem {
+                id: PlaceId::NpcBalloon,
+                rect: (
+                    balloon_pos.0,
+                    balloon_pos.1,
+                    balloon_mask.width + 16,
+                    balloon_mask.height + 1 + 13,
+                ),
+                kind: LabelItemKind::Balloon {
+                    pos: balloon_pos,
+                    mask: BALLOON_SAMPLE_TEXT,
+                    bubble: (balloon_mask.width + 16, balloon_mask.height + 1 + 13),
+                },
+            });
+        }
+        LabelActor::Player => {
+            let gender = 0;
+            let char_anchor = tables.place(PlaceId::CharacterAnchor);
+            let damage_origin = (
+                anchor.0.saturating_add(char_anchor.x),
+                anchor.1.saturating_add(char_anchor.y),
+            );
+            let health_place = tables.place(PlaceId::PlayerHealth);
+            let health_rect = (
+                damage_origin.0.saturating_add(health_place.x),
+                damage_origin.1.saturating_add(health_place.y),
+                40,
+                7,
+            );
+            items.push(LabelItem {
+                id: PlaceId::PlayerHealth,
+                rect: health_rect,
+                kind: LabelItemKind::Health {
+                    target: HealthBarTarget::Player,
+                    pose: HealthBarPose::Normal,
+                    origin: damage_origin,
+                },
+            });
+            let miss_selected = matches!(
+                focus,
+                Some(
+                    PlaceId::PlayerDamageMiss
+                        | PlaceId::PlayerDamageFloorMiss
+                        | PlaceId::PlayerDamageChairMiss
+                )
+            );
+            if miss_selected {
+                let place_id = match focus {
+                    Some(PlaceId::PlayerDamageFloorMiss) => PlaceId::PlayerDamageFloorMiss,
+                    Some(PlaceId::PlayerDamageChairMiss) => PlaceId::PlayerDamageChairMiss,
+                    _ => PlaceId::PlayerDamageMiss,
+                };
+                let place = tables.place(place_id);
+                let rect = (
+                    damage_origin.0.saturating_add(place.x),
+                    damage_origin.1.saturating_add(place.y),
+                    29,
+                    10,
+                );
+                items.push(LabelItem {
+                    id: place_id,
+                    rect,
+                    kind: LabelItemKind::DamageMiss {
+                        origin: damage_origin,
+                        rect,
+                    },
+                });
+            } else {
+                let place = tables.place(PlaceId::PlayerDamageDigits);
+                let step = tables.constant(ClientConstant::DamageDigitStep).max(1) as i32;
+                let digits = SAMPLE_DAMAGE_DIGITS.len() as i32;
+                let rect = (
+                    damage_origin.0.saturating_add(place.x),
+                    damage_origin.1.saturating_add(place.y),
+                    9 + step * (digits - 1),
+                    10,
+                );
+                items.push(LabelItem {
+                    id: PlaceId::PlayerDamageDigits,
+                    rect,
+                    kind: LabelItemKind::DamageDigits {
+                        origin: damage_origin,
+                    },
+                });
+            }
+            let name_pos = player_name_position(tables, anchor, gender, name_mask.width, 20);
+            items.push(LabelItem {
+                id: PlaceId::PlayerName,
+                rect: (
+                    name_pos.0,
+                    name_pos.1 - 1,
+                    name_mask.width + 2,
+                    name_mask.height + 2,
+                ),
+                kind: LabelItemKind::Name {
+                    pos: name_pos,
+                    mask: PLAYER_SAMPLE_NAME,
+                },
+            });
+            let text_mask = sample_text_mask(PLAYER_SAMPLE_TEXT).unwrap_or(&placeholder);
+            let text_pos = player_text_position(
+                tables,
+                anchor,
+                gender,
+                text_mask.width + 4,
+                text_mask.height + 1,
+            );
+            items.push(LabelItem {
+                id: PlaceId::PlayerText,
+                rect: (
+                    text_pos.0,
+                    text_pos.1 - 1,
+                    text_mask.width + 2,
+                    text_mask.height + 2,
+                ),
+                kind: LabelItemKind::TextLabel {
+                    pos: (text_pos.0, text_pos.1),
+                    mask: PLAYER_SAMPLE_TEXT,
+                },
+            });
+            let balloon_pos = player_balloon_position(
+                tables,
+                anchor,
+                gender,
+                balloon_mask.width,
+                balloon_mask.height + 1,
+            );
+            items.push(LabelItem {
+                id: PlaceId::PlayerBalloon,
+                rect: (
+                    balloon_pos.0,
+                    balloon_pos.1,
+                    balloon_mask.width + 16,
+                    balloon_mask.height + 1 + 13,
+                ),
+                kind: LabelItemKind::Balloon {
+                    pos: balloon_pos,
+                    mask: BALLOON_SAMPLE_TEXT,
+                    bubble: (balloon_mask.width + 16, balloon_mask.height + 1 + 13),
+                },
+            });
+        }
+    }
+    items
+}
+
+fn label_hit_boxes(
+    tables: &ClientTables,
+    actor: LabelActor,
+    anchor: (i32, i32),
+    focus: Option<PlaceId>,
+) -> Vec<LabelBox> {
+    label_layout(tables, actor, anchor, focus)
+        .into_iter()
+        .map(|item| (item.id, item.rect, item.id.label().to_owned()))
+        .collect()
+}
+
+fn label_sprites(
+    _project: &Project,
+    source: &AppBitmapSource,
+    tables: &ClientTables,
+    actor: LabelActor,
+    anchor: (i32, i32),
+    focus: Option<PlaceId>,
+) -> Vec<Sprite> {
+    let mut sprites = Vec::new();
+    for item in label_layout(tables, actor, anchor, focus) {
+        match item.kind {
+            LabelItemKind::Name { pos, mask } | LabelItemKind::TextLabel { pos, mask } => {
+                let Some(text_mask) = sample_text_mask(mask) else {
+                    continue;
+                };
+                let picture = outlined_text_picture(text_mask);
+                let src = source.register_synthetic_bitmap(&picture);
+                sprites.push(Sprite {
+                    src,
+                    src_rect: None,
+                    dst: (pos.0, pos.1 - 1),
+                    flip_x: false,
+                    blend: Blend::Keyed,
+                });
+            }
+            LabelItemKind::Balloon {
+                pos,
+                mask,
+                bubble: _,
+            } => {
+                let Some(text_mask) = sample_text_mask(mask) else {
+                    continue;
+                };
+                let picture = balloon_picture(text_mask);
+                let fill = source.register_synthetic_bitmap(&picture.fill);
+                let text = source.register_synthetic_bitmap(&picture.text);
+                sprites.push(Sprite {
+                    src: fill,
+                    src_rect: None,
+                    dst: pos,
+                    flip_x: false,
+                    blend: Blend::Alpha(160),
+                });
+                sprites.push(Sprite {
+                    src: text,
+                    src_rect: None,
+                    dst: pos,
+                    flip_x: false,
+                    blend: Blend::Keyed,
+                });
+                let _ = (
+                    picture.width,
+                    picture.height,
+                    picture.text_width,
+                    picture.text_height,
+                );
+            }
+            LabelItemKind::Health {
+                target,
+                pose,
+                origin,
+            } => {
+                sprites.extend(health_bar_sprites(source, target, pose, origin, 50, 0));
+            }
+            LabelItemKind::DamageMiss { origin, rect } => {
+                let _ = rect;
+                let place_id = match item.id {
+                    PlaceId::PlayerDamageFloorMiss => PlaceId::PlayerDamageFloorMiss,
+                    PlaceId::PlayerDamageChairMiss => PlaceId::PlayerDamageChairMiss,
+                    _ => {
+                        if actor == LabelActor::Npc {
+                            PlaceId::NpcDamageMiss
+                        } else {
+                            PlaceId::PlayerDamageMiss
+                        }
+                    }
+                };
+                let place = tables.place(place_id);
+                sprites.push(Sprite {
+                    src: HUD_SHEET,
+                    src_rect: Some(IRect::new(132, 28, 29, 10)),
+                    dst: (
+                        origin.0.saturating_add(place.x),
+                        origin.1.saturating_add(place.y),
+                    ),
+                    flip_x: false,
+                    blend: Blend::Keyed,
+                });
+            }
+            LabelItemKind::DamageDigits { origin } => {
+                let place_id = if actor == LabelActor::Npc {
+                    PlaceId::NpcDamageDigits
+                } else {
+                    PlaceId::PlayerDamageDigits
+                };
+                let place = tables.place(place_id);
+                let step = tables.constant(ClientConstant::DamageDigitStep).max(1) as i32;
+                for (index, digit) in SAMPLE_DAMAGE_DIGITS.iter().enumerate() {
+                    let digit = i32::from(*digit).clamp(0, 9);
+                    sprites.push(Sprite {
+                        src: HUD_SHEET,
+                        src_rect: Some(IRect::new(40 + 9 * digit, 28, 9, 10)),
+                        dst: (
+                            origin
+                                .0
+                                .saturating_add(place.x)
+                                .saturating_add(index as i32 * step),
+                            origin.1.saturating_add(place.y),
+                        ),
+                        flip_x: false,
+                        blend: Blend::Keyed,
+                    });
+                }
+            }
+        }
+    }
+    sprites
 }
 
 struct SubjectHooks<'a> {

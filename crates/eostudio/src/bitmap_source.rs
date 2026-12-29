@@ -41,6 +41,8 @@ pub const MARKER_WARP: u32 = 1;
 pub const MARKER_SIGN: u32 = 2;
 /// Destination-tile highlight ring drawn by the map document (64x32).
 pub const HIGHLIGHT_MARKER: u32 = 99;
+/// Dynamic synthetic pictures start here (Client View labels, never fitted markers).
+pub const CLIENT_OVERLAY_BASE: u32 = 1_000_000;
 
 /// A source of synthetic editor marker bitmaps; no bitmap with `gfx == 0`
 /// exists in a project graphics store.
@@ -738,6 +740,13 @@ struct State {
     generation: u64,
 }
 
+#[derive(Default)]
+struct SyntheticImages {
+    by_pixels: HashMap<(u32, u32, Vec<u8>), u32>,
+    by_id: HashMap<u32, Arc<Rgba8>>,
+    next: u32,
+}
+
 struct Shared {
     state: Mutex<State>,
     work_ready: Condvar,
@@ -761,6 +770,9 @@ struct Shared {
     /// Fitted entity-marker bitmaps: source frames cropped to their visible
     /// pixels and scaled down (never up) for fanned spawn groups.
     fitted: Mutex<FittedMarkers>,
+    /// Bitmaps rendered in code at runtime (Client View labels), deduplicated
+    /// by their pixels.
+    synthetic: Mutex<SyntheticImages>,
     /// CPU-composed sprite cells (player/equipment sheets), cached by their
     /// layer list and current input images.
     composed: Mutex<ComposeCache>,
@@ -943,6 +955,7 @@ impl AppBitmapSource {
             map_schema: Mutex::new(None),
             outfit: Mutex::new(crate::outfit::OutfitSettings::default()),
             fitted: Mutex::new(FittedMarkers::default()),
+            synthetic: Mutex::new(SyntheticImages::default()),
             composed: Mutex::new(ComposeCache::new()),
             client_tables: Mutex::new((eostudio_core::client_tables::defaults_03x_shared(), 0)),
         });
@@ -977,6 +990,9 @@ impl AppBitmapSource {
             );
         }
         if r.gfx == EDITOR_MARKER_GFX {
+            if let Some(image) = lock(&self.inner.shared.synthetic).by_id.get(&r.id).cloned() {
+                return Some(Some(image));
+            }
             let schema = lock(&self.inner.shared.map_schema).clone();
             return Some(synthetic_bitmap_with_schema(r, schema.as_ref()));
         }
@@ -1022,6 +1038,21 @@ impl AppBitmapSource {
         if queued {
             self.inner.shared.work_ready.notify_all();
         }
+    }
+
+    /// Registers a picture rendered in code and returns a stable synthetic
+    /// reference for it. Identical pictures share one reference.
+    pub fn register_synthetic_bitmap(&self, image: &Rgba8) -> BitmapRef {
+        let mut synthetic = lock(&self.inner.shared.synthetic);
+        let key = (image.width, image.height, image.pixels.clone());
+        if let Some(&id) = synthetic.by_pixels.get(&key) {
+            return BitmapRef::new(EDITOR_MARKER_GFX, id);
+        }
+        let id = CLIENT_OVERLAY_BASE.saturating_add(synthetic.next);
+        synthetic.next = synthetic.next.saturating_add(1);
+        synthetic.by_pixels.insert(key, id);
+        synthetic.by_id.insert(id, Arc::new(image.clone()));
+        BitmapRef::new(EDITOR_MARKER_GFX, id)
     }
 
     /// The equipment-preview outfit of the open project.
@@ -1106,6 +1137,9 @@ impl AppBitmapSource {
             return lock(&self.inner.shared.composed).pixels(r);
         }
         if r.gfx == EDITOR_MARKER_GFX {
+            if let Some(image) = lock(&self.inner.shared.synthetic).by_id.get(&r.id).cloned() {
+                return Some(image);
+            }
             if r.id >= FITTED_MARKER_BASE
                 && let Some(image) = lock(&self.inner.shared.fitted).by_id.get(&r.id).cloned()
             {

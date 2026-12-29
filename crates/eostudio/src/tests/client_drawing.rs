@@ -1721,10 +1721,22 @@ fn r7_drag_point3_client_drawing_dressed_pose_layers_labels_gold_and_plain_words
         row: npc_name_row,
     }));
     let _ = h.render();
-    let label_lines = h.ui()[preview].renderer().scene().lines.len();
+    let label_scene = h.ui()[preview].renderer().scene().clone();
+    let label_pictures = label_scene
+        .sprites
+        .iter()
+        .filter(|sprite| {
+            sprite.src.gfx == eostudio_render::map::EDITOR_MARKER_GFX && sprite.src.id >= 1_000_000
+        })
+        .count();
+    let label_hud = label_scene
+        .sprites
+        .iter()
+        .filter(|sprite| sprite.src == eostudio_render::BitmapRef::new(2, 158))
+        .count();
     assert!(
-        label_lines >= 16,
-        "name tag, balloon, health bar and damage number are drawn: {label_lines} lines"
+        label_pictures >= 2 && label_hud >= 4,
+        "name tag, balloon, health bar and damage number are drawn: {label_pictures} pictures, {label_hud} HUD sprites"
     );
     h.send(Msg::ClientDrawing(ClientDrawingMsg::SelectRow {
         doc: doc.clone(),
@@ -2464,6 +2476,214 @@ fn r7_drag2_point2_screen_positions_whole_figure_walk_step_and_shift_drag() {
     assert_eq!(
         after_pos, before_pos,
         "Shift-drag leaves the pose layer alone"
+    );
+}
+
+#[test]
+fn r7_drag2_point3_labels_draw_text_balloon_damage_and_health_at_places() {
+    let Some((mut h, _temp, _hooks, project)) = open_review_project("r7-drag2-point3", 1024, 768)
+    else {
+        eprintln!("skipping r7_drag2_point3: test data is missing");
+        return;
+    };
+    let doc = DocKey::ClientDrawing;
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    let preview = h
+        .app()
+        .documents
+        .iter()
+        .find(|d| d.key == doc)
+        .and_then(|d| d.client_drawing.as_ref())
+        .unwrap()
+        .preview;
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let select = |h: &mut Harness<App>, key: &str| -> usize {
+        let row = {
+            let drawing = h
+                .app()
+                .documents
+                .iter()
+                .find(|d| d.key == doc)
+                .and_then(|d| d.client_drawing.as_ref())
+                .unwrap();
+            let rows = drawing.rows.borrow();
+            rows[1]
+                .iter()
+                .position(|row| row.key == key)
+                .unwrap_or_else(|| panic!("row {key}"))
+        };
+        h.send(Msg::ClientDrawing(ClientDrawingMsg::Tab {
+            doc: doc.clone(),
+            tab: 1,
+        }));
+        h.send(Msg::ClientDrawing(ClientDrawingMsg::SelectRow {
+            doc: doc.clone(),
+            tab: 1,
+            row,
+        }));
+        let _ = h.render();
+        let _ = h.render();
+        row
+    };
+    let is_label_art = |src: eostudio_render::BitmapRef| {
+        src.gfx == eostudio_render::map::EDITOR_MARKER_GFX && src.id >= 1_000_000
+    };
+
+    select(&mut h, PlaceId::NpcName.key());
+    let scene = h.ui()[preview].renderer().scene().clone();
+    let npc_sprite = scene
+        .sprites
+        .iter()
+        .find(|sprite| sprite.src.gfx == 21)
+        .expect("sample NPC");
+    let label_sprites: Vec<_> = scene
+        .sprites
+        .iter()
+        .filter(|sprite| is_label_art(sprite.src))
+        .collect();
+    assert!(
+        label_sprites.len() >= 2,
+        "NPC name and speech balloon are drawn as pictures, not boxes: {label_sprites:?}"
+    );
+    let npc_name = label_sprites
+        .iter()
+        .find(|sprite| sprite.dst.1 < npc_sprite.dst.1 + 20)
+        .expect("name tag near the NPC");
+    let anchor = {
+        let drawing = h
+            .app()
+            .documents
+            .iter()
+            .find(|d| d.key == doc)
+            .and_then(|d| d.client_drawing.as_ref())
+            .unwrap();
+        let place = drawing
+            .client_state
+            .resolved_place(&project)
+            .expect("sample place");
+        eostudio_render::map::tile_to_view((0, 0), place.tile())
+    };
+    assert!(
+        npc_name.dst.1 < anchor.1,
+        "name tag sits above the ground tile: {} vs {}",
+        npc_name.dst.1,
+        anchor.1
+    );
+    let name_pixels = source.pixels(npc_name.src).expect("name pixels");
+    assert!(
+        name_pixels
+            .pixels
+            .chunks(4)
+            .any(|p| p[0] > 240 && p[1] > 240 && p[2] > 240),
+        "the name is white text"
+    );
+    assert!(
+        name_pixels.pixels.chunks(4).any(|p| p[0] > 0
+            && p[0] < 40
+            && p[1] > 0
+            && p[1] < 40
+            && p[2] > 0
+            && p[2] < 40),
+        "the name has a dark outline"
+    );
+    assert!(
+        label_sprites
+            .iter()
+            .any(|sprite| sprite.blend == eostudio_render::Blend::Alpha(160)),
+        "the balloon has a translucent fill"
+    );
+    let hud = eostudio_render::BitmapRef::new(2, 158);
+    assert!(
+        scene.sprites.iter().any(|sprite| {
+            sprite.src == hud && sprite.src_rect == Some(eostudio_render::IRect::new(0, 28, 40, 7))
+        }),
+        "the NPC health bar frame is drawn from the HUD sheet"
+    );
+    assert!(
+        scene.sprites.iter().any(|sprite| {
+            sprite.src == hud
+                && sprite.src_rect.is_some_and(|rect| {
+                    rect.x >= 40 && rect.x <= 121 && rect.y == 28 && rect.width == 9
+                })
+        }),
+        "damage digits are drawn from the HUD sheet"
+    );
+
+    // Picking the miss place shows the HUD miss sprite instead of digits.
+    select(&mut h, PlaceId::NpcDamageMiss.key());
+    let scene = h.ui()[preview].renderer().scene().clone();
+    assert!(
+        scene.sprites.iter().any(|sprite| {
+            sprite.src == hud
+                && sprite.src_rect == Some(eostudio_render::IRect::new(132, 28, 29, 10))
+        }),
+        "the miss label is drawn from the HUD sheet"
+    );
+
+    // The character side: name, text, balloon, health and damage all appear
+    // at their places above the character.
+    select(&mut h, PlaceId::PlayerName.key());
+    let scene = h.ui()[preview].renderer().scene().clone();
+    let player_cell = scene
+        .sprites
+        .iter()
+        .find(|sprite| sprite.src.gfx == eostudio_render::CHARACTER_CELL_GFX)
+        .expect("sample character");
+    let player_label_sprites: Vec<_> = scene
+        .sprites
+        .iter()
+        .filter(|sprite| is_label_art(sprite.src))
+        .collect();
+    assert!(
+        player_label_sprites.len() >= 3,
+        "character name, text label and balloon are drawn: {player_label_sprites:?}"
+    );
+    let player_anchor = {
+        let drawing = h
+            .app()
+            .documents
+            .iter()
+            .find(|d| d.key == doc)
+            .and_then(|d| d.client_drawing.as_ref())
+            .unwrap();
+        let place = drawing
+            .client_state
+            .resolved_place(&project)
+            .expect("sample place");
+        eostudio_render::map::tile_to_view((0, 0), place.tile())
+    };
+    let player_name = player_label_sprites
+        .iter()
+        .find(|sprite| sprite.dst.1 < player_anchor.1)
+        .expect("player name sits above the ground tile");
+    assert!(player_name.dst.1 < player_anchor.1);
+    assert!(
+        player_name.dst.1 < player_cell.dst.1 + 20,
+        "player name is above the character: {} vs {}",
+        player_name.dst.1,
+        player_cell.dst.1
+    );
+    assert!(
+        scene.sprites.iter().any(|sprite| {
+            sprite.src == hud && sprite.src_rect == Some(eostudio_render::IRect::new(0, 28, 40, 7))
+        }),
+        "player health bar frame uses the HUD sheet"
+    );
+    select(&mut h, PlaceId::PlayerDamageMiss.key());
+    let scene = h.ui()[preview].renderer().scene().clone();
+    assert!(
+        scene.sprites.iter().any(|sprite| {
+            sprite.src == hud
+                && sprite.src_rect == Some(eostudio_render::IRect::new(132, 28, 29, 10))
+        }),
+        "player miss label uses the HUD sheet"
+    );
+    assert!(
+        scene.lines.is_empty(),
+        "label boxes are only hit areas, not painted over the labels: {:?}",
+        scene.lines
     );
 }
 
