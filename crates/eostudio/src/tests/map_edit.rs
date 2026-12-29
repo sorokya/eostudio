@@ -13529,20 +13529,19 @@ fn r7_warps_review_screenshots() {
         let (sx, sy) = map.tile_screen_point(tile);
         Point::new(rect.x + sx, rect.y + sy)
     };
-    // Rest maps.
+    // Rest maps: same places as the pointing pictures, with the last two on
+    // their dense warp halls.
     for (id, label, center) in [
-        (136u32, "136", None),
-        (47u32, "47", None),
-        (5u32, "5", Some((31, 17))),
-        (230u32, "230", None),
-        (130u32, "130", None),
-        (31u32, "31", None),
+        (136u32, "136", (13, 105)),
+        (47u32, "47", (101, 55)),
+        (5u32, "5", (31, 17)),
+        (230u32, "230", (14, 5)),
+        (130u32, "130", (17, 16)),
+        (31u32, "31", (13, 7)),
     ] {
         let key = key_for(&h, id);
         let doc = m47_v1_open_map(&mut h, &key);
-        if let Some(tile) = center {
-            center_tile(&mut h, &doc, tile);
-        }
+        let _ = center_tile(&mut h, &doc, center);
         h.pointer_move(Point::new(20, 20));
         let _ = h.render();
         save_app_screenshot(&mut h, &format!("r7-warps-{label}-rest.png"));
@@ -13586,11 +13585,38 @@ fn r7_warps_review_screenshots() {
     h.pointer_move(point);
     let _ = h.render();
     save_app_screenshot(&mut h, "r7-warps-136-point-warp.png");
-    let _ = center_tile(&mut h, &doc136, landing_tile);
+    // Frame the landing tile together with several of its 36 warps at 50 %.
+    h.send(Msg::Map(MapMsg::SetZoom {
+        doc: doc136.clone(),
+        zoom: 50,
+    }));
+    let _ = h.render();
+    let _ = center_tile(&mut h, &doc136, (14, 121));
+    {
+        let map = map_doc_at(&h, &doc136);
+        assert!(
+            crate::map_doc::tile_in_view(map, landing_tile),
+            "the landing tile is visible in its review picture"
+        );
+        let visible_warps = group136
+            .source_tiles
+            .iter()
+            .filter(|&&tile| crate::map_doc::tile_in_view(map, tile))
+            .count();
+        assert!(
+            visible_warps >= 20,
+            "several warps of the landing group are visible: {visible_warps}"
+        );
+    }
     let point = point_for(&h, &doc136, landing_tile);
     h.pointer_move(point);
     let _ = h.render();
     save_app_screenshot(&mut h, "r7-warps-136-point-landing.png");
+    h.send(Msg::Map(MapMsg::SetZoom {
+        doc: doc136.clone(),
+        zoom: 100,
+    }));
+    let _ = h.render();
 
     // Map 136 with a destination in the brush while painting.
     let warp_layer = entity_layer_by_role(&schema, "warp")
