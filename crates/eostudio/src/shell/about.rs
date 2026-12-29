@@ -21,7 +21,7 @@ pub fn show_about_dialog(ui: &mut Ui<Msg>, owner: FormId) {
         .centered()
         .on_result(|_| Msg::Help(HelpMsg::MessageBoxClosed));
     form.add(
-        ImageView::new(art::app_icon())
+        ImageView::new(art::app_icon_32())
             .auto_size(false)
             .bounds(16, 16, 32, 32),
     );

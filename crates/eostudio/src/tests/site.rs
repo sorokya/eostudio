@@ -224,7 +224,7 @@ fn capture_scene(out: &Path, name: &str) {
 }
 
 fn capture_icon(out: &Path) {
-    let source = crate::art::app_icon();
+    let source = crate::art::app_icon_32();
     let mut pixels = vec![0u8; 64 * 64 * 4];
     for y in 0..64u32 {
         for x in 0..64u32 {
