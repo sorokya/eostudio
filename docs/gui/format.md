@@ -32,7 +32,7 @@ Principles
 
 The client's own data is built into EO Studio (`crates/eostudio-core/presets/gui/`, same files). They
 describe the 0.3.29K client. The 0.0.28 client has other sizes in 11 interface graphics, lacks 8 of them and some screens: `presets/gui-0.0.28/` holds the files that differ (same path =
-replaces, `removed.toml` lists what does not exist), and a project gets the set of its preset. A project without a
+replaces, `removed.toml` has `removed = ["screens/<key>.toml", ..]` for what does not exist), and a project gets the set of its preset. A project without a
 file uses the built-in one; the first change writes that file in full; Reset to Client Default removes it.
 
 ## theme.toml
@@ -106,7 +106,7 @@ Element kinds and their own fields
 | `button` | `sprite` with states, `action`, `caption` (text drawn by the client on it) |
 | `area` | click area only: `action`, `hint` |
 | `label` | `text`, `style`, `color` (overrides), `align` (left, center, right: x is then the left, middle or right point), `wrap` width, `line_height`, `max_lines` |
-| `edit` | `value`, `style`, `max_length`, `filter`, `letter_case`, `password`, `multiline`, `lines`, `border`, `background`, `strength` |
+| `edit` | `value`, `style`, `max_length`, `filter`, `letter_case`, `password`, `multiline`, `editable`, `lines`, `border`, `background`, `strength` |
 | `list` | `source` (a list value), `rows`, `columns`, `cell = [w, h]`, `flow` (down, right, inventory); its children are one entry, placed relative to the cell; inside, values start with `item.` (`item.index`, `item.row`, `item.column` and `item.hovered` are added for each entry) |
 | `scrollbar` | `target` (list, label or edit id), `up`, `down`, `thumb` (each `{ rect, hit, sprite, action }`), `travel`, `step`, `repeat` (ticks between steps while held), `offset` (value key for the thumb offset in pixels; without it the offset comes from the list scroll) |
 | `slider` | `value`, `min`, `max`, `knob = { rect, hit, sprite }`, `travel`: the amount box |

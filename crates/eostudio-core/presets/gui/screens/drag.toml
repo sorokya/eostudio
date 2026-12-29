@@ -4,43 +4,33 @@ kind = "overlay"
 rect = [0, 0, 640, 480]
 layer = 240
 
-# Gfx_interface.cpp:2517-2709, TMainForm.cpp:3907-3960. The dragged picture is
-# drawn half blended (alpha level 128) at the mouse after the panel and FPS
-# overlay; the screen under it is saved and put back right after the flip
-# (RenderDragUndo). The client blits the item source surface clipped to the
-# screen; exact offsets are declared in drag.item_offset_x/y and the action
-# descriptions cover the drop targets.
-
 [[element]]
 id = "drag-item"
 name = "Dragged Item Picture"
 kind = "picture"
 rect = [0, 0, 50, 102]
-value = "inventory.drag_icon"
-alpha = 128
 when = [{ value = "inventory.dragging", is = true }]
 follow = { what = "pointer", inside = [0, 0, 640, 480] }
-shift = [
-  { value = "drag.item_offset_x", from = 0, x = 1, y = 0 },
-  { value = "drag.item_offset_y", from = 0, x = 0, y = 1 },
-]
+shift = [{ value = "drag.item_offset_x", x = 1 }, { value = "drag.item_offset_y", y = 1 }]
+alpha = 128
+value = "inventory.drag_icon"
 
 [[element]]
 id = "drag-spell"
 name = "Dragged Spell Picture"
 kind = "picture"
 rect = [0, 0, 34, 32]
-value = "spells.drag_icon"
-alpha = 128
 when = [{ value = "spells.dragging", is = true }]
 follow = { what = "pointer", offset = [-16, -16], inside = [0, 0, 640, 480] }
+alpha = 128
+value = "spells.drag_icon"
 
 [[element]]
 id = "drag-skill"
 name = "Dragged Skill Picture"
 kind = "picture"
 rect = [0, 0, 34, 32]
-value = "skills.drag_icon"
-alpha = 128
 when = [{ value = "skills.dragging", is = true }]
 follow = { what = "pointer", offset = [-16, -16], inside = [0, 0, 640, 480] }
+alpha = 128
+value = "skills.drag_icon"

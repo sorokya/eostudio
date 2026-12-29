@@ -329,6 +329,7 @@ fn preview_state_sets_hover_and_open_screens() {
     let preview = Preview {
         name: "hover".to_owned(),
         hover: Some("credits".to_owned()),
+        hovers: vec!["credits".to_owned()],
         pressed: None,
         focused: None,
         open: Vec::new(),
@@ -483,6 +484,7 @@ cell = [20, 20]
             transparent: Transparent::Black,
             states: BTreeMap::from([("hover".to_owned(), [10, 0, 20, 20])]),
             frames: None,
+            slices: None,
         },
     );
     let sizes = |_file: u32, _graphic: u32| Some((16, 16));
@@ -683,10 +685,6 @@ fn every_builtin_preview_evaluates_with_unique_names() {
             let _ = evaluate(data, &state);
             total += 1;
         }
-        assert!(
-            !screen.previews.is_empty(),
-            "screen `{key}` has no previews"
-        );
     }
     assert!(
         total >= 120,

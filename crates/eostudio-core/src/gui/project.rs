@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use super::builtin::builtin;
+use super::builtin::{builtin, builtin_for_preset};
 use super::model::*;
 use super::parse::*;
 use super::write::*;
@@ -397,6 +397,11 @@ impl GuiProject {
     /// The merged data of the built-in files plus this overlay.
     pub fn data(&self) -> GuiData {
         self.merged(builtin())
+    }
+
+    /// Merges the overlay over the built-in GUI data of a preset.
+    pub fn data_for_preset(&self, preset: &str) -> GuiData {
+        self.merged(builtin_for_preset(preset))
     }
 }
 

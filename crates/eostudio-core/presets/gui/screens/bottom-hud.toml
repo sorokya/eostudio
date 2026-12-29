@@ -3,11 +3,7 @@ name = "Bottom HUD"
 kind = "overlay"
 rect = [0, 0, 640, 480]
 layer = 210
-
 when = [{ value = "main.page", is = "play" }]
-# The parts of RenderGame_BottomPanel drawn after the panel contents:
-# tab buttons, status line, clock widget, chat input line and chat mode icon
-# (TMainForm.cpp:3220-3420). Not drawn while a map is loading.
 
 [[element]]
 id = "tab-minimap"
@@ -15,9 +11,9 @@ name = "Minimap Button"
 kind = "button"
 rect = [62, 330, 35, 18]
 hit = [62, 330, 37, 19]
-sprite = "iface.tab-button-0"
 action = "ui.toggle-minimap"
 hint = "[ {text:game.Button} ] {text:game.LookAtMap}"
+sprite = "iface.tab-button-0"
 
 [[element]]
 id = "tab-inventory"
@@ -25,9 +21,9 @@ name = "Inventory Button"
 kind = "button"
 rect = [62, 350, 35, 18]
 hit = [62, 350, 37, 19]
-sprite = "iface.tab-button-1"
 action = "ui.open-inventory"
 hint = "[ {text:game.Button} ] {text:game.SeeInventory}"
+sprite = "iface.tab-button-1"
 
 [[element]]
 id = "tab-spells"
@@ -35,9 +31,9 @@ name = "Spells Button"
 kind = "button"
 rect = [62, 370, 35, 18]
 hit = [62, 370, 37, 19]
-sprite = "iface.tab-button-2"
 action = "ui.open-spells"
 hint = "[ {text:game.Button} ] {text:game.ActiveSkills}"
+sprite = "iface.tab-button-2"
 
 [[element]]
 id = "tab-skills"
@@ -45,9 +41,9 @@ name = "Skills Button"
 kind = "button"
 rect = [62, 390, 35, 18]
 hit = [62, 390, 37, 19]
-sprite = "iface.tab-button-3"
 action = "ui.open-skills"
 hint = "[ {text:game.Button} ] {text:game.PassiveSkills}"
+sprite = "iface.tab-button-3"
 
 [[element]]
 id = "tab-chat"
@@ -55,9 +51,9 @@ name = "Chat Button"
 kind = "button"
 rect = [62, 410, 35, 18]
 hit = [62, 410, 37, 19]
-sprite = "iface.tab-button-4"
 action = "ui.open-chat"
 hint = "[ {text:game.Button} ] {text:game.TalkWithOtherPeople}"
+sprite = "iface.tab-button-4"
 
 [[element]]
 id = "tab-status"
@@ -65,9 +61,9 @@ name = "Status Button"
 kind = "button"
 rect = [62, 430, 35, 18]
 hit = [62, 430, 37, 19]
-sprite = "iface.tab-button-5"
 action = "ui.open-status"
 hint = "[ {text:game.Button} ] {text:game.CharacterStatus}"
+sprite = "iface.tab-button-5"
 
 [[element]]
 id = "tab-paperdoll"
@@ -75,9 +71,9 @@ name = "Paperdoll Button"
 kind = "button"
 rect = [590, 350, 35, 18]
 hit = [590, 350, 44, 19]
-sprite = "iface.tab-button-6"
 action = "ui.open-paperdoll"
 hint = "[ {text:game.Button} ] {text:game.ClickHereToShow}"
+sprite = "iface.tab-button-6"
 
 [[element]]
 id = "tab-hotkeys"
@@ -85,9 +81,9 @@ name = "Hotkeys Button"
 kind = "button"
 rect = [590, 370, 35, 18]
 hit = [590, 370, 44, 19]
-sprite = "iface.tab-button-7"
 action = "ui.open-hotkeys"
 hint = "[ {text:game.Button} ] {text:game.KeyboardMacroAndHotkeys}"
+sprite = "iface.tab-button-7"
 
 [[element]]
 id = "tab-playerlist"
@@ -95,9 +91,9 @@ name = "Player List Button"
 kind = "button"
 rect = [590, 390, 35, 18]
 hit = [590, 390, 44, 19]
-sprite = "iface.tab-button-8"
 action = "ui.open-playerlist"
 hint = "[ {text:game.Button} ] {text:game.WhoIsOnline}"
+sprite = "iface.tab-button-8"
 
 [[element]]
 id = "tab-group"
@@ -105,9 +101,9 @@ name = "Group Button"
 kind = "button"
 rect = [590, 410, 35, 18]
 hit = [590, 410, 44, 19]
-sprite = "iface.tab-button-9"
 action = "ui.open-group"
 hint = "[ {text:game.Button} ] {text:game.GroupWithOtherPeople}"
+sprite = "iface.tab-button-9"
 
 [[element]]
 id = "tab-settings"
@@ -115,9 +111,9 @@ name = "Settings Button"
 kind = "button"
 rect = [590, 430, 35, 18]
 hit = [590, 430, 44, 19]
-sprite = "iface.tab-button-10"
 action = "ui.open-settings"
 hint = "[ {text:game.Button} ] {text:game.GameSettingsAndOptions}"
+sprite = "iface.tab-button-10"
 
 [[element]]
 id = "friends-button"
@@ -125,9 +121,9 @@ name = "Friends List Button"
 kind = "button"
 rect = [592, 311, 17, 16]
 hit = [598, 311, 18, 20]
-sprite = "iface.small-tab-button-0"
 action = "ui.open-friends"
 hint = "[ {text:game.Button} ] {text:game.FriendList}"
+sprite = "iface.small-tab-button-0"
 
 [[element]]
 id = "ignore-button"
@@ -135,9 +131,9 @@ name = "Ignore List Button"
 kind = "button"
 rect = [609, 311, 17, 16]
 hit = [616, 311, 18, 20]
-sprite = "iface.small-tab-button-1"
 action = "ui.open-ignore"
 hint = "[ {text:game.Button} ] {text:game.IgnoreList}"
+sprite = "iface.small-tab-button-1"
 
 [[element]]
 id = "status-line-background"
@@ -151,9 +147,9 @@ id = "status-line-text"
 name = "Status Line"
 kind = "label"
 rect = [99, 455, 443, 14]
+when = [{ value = "main.status_message_visible", is = true }]
 text = "{main.status_line}"
 style = "panels-status-line"
-when = [{ value = "main.status_message_visible", is = true }]
 
 [[element]]
 id = "clock-background"
@@ -167,9 +163,9 @@ id = "clock-text"
 name = "Clock Widget"
 kind = "label"
 rect = [586, 455, 1, 14]
-align = "center"
 text = "{main.clock_text}"
 style = "panels-clock"
+align = "center"
 
 [[element]]
 id = "chat-input-background"
@@ -184,39 +180,46 @@ name = "Chat Mode Icon"
 kind = "image"
 rect = [16, 309, 83, 21]
 sprite = "iface.chat-mode-icon-0"
+
 [[element.case]]
 when = [{ value = "chat.locked", is = true }]
 sprite = "iface.chat-mode-icon-6"
+
 [[element.case]]
 when = [{ value = "chat.mode", is = 1 }]
 sprite = "iface.chat-mode-icon-1"
+
 [[element.case]]
 when = [{ value = "chat.mode", is = 2 }]
 sprite = "iface.chat-mode-icon-2"
+
 [[element.case]]
 when = [{ value = "chat.mode", is = 3 }]
 sprite = "iface.chat-mode-icon-3"
+
 [[element.case]]
 when = [{ value = "chat.mode", is = 4 }]
 sprite = "iface.chat-mode-icon-4"
+
 [[element.case]]
 when = [{ value = "chat.mode", is = 5 }]
 sprite = "iface.chat-mode-icon-5"
+
 [[element.case]]
 when = [{ value = "chat.mode", is = 7 }]
 sprite = "iface.chat-mode-icon-7"
+
 [[element.case]]
 when = [{ value = "chat.mode", is = 8 }]
 sprite = "iface.chat-mode-icon-8"
+
 [[element]]
 id = "chat-input"
 name = "Chat Input"
 kind = "edit"
 rect = [120, 309, 470, 20]
 hit = [120, 309, 471, 21]
-value = "chat.input"
 style = "chat-edit"
+value = "chat.input"
 max_length = 128
-border = false
-background = false
 lines = 1

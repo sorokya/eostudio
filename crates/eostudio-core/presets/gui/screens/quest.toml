@@ -13,8 +13,8 @@ name = "Quest book window"
 kind = "image"
 rect = [0, 0, 484, 290]
 hit = [0, 0, 485, 291]
-sprite = "msgboard.frame-0"
 drag = "window"
+sprite = "msgboard.frame-0"
 
 [[element]]
 id = "title"
@@ -30,10 +30,10 @@ name = "Quest lines"
 kind = "list"
 rect = [16, 47, 430, 192]
 hover_hit = [-5, -3, 438, 199]
+when = [{ value = "quest.page", is = "progress" }]
 source = "quest.lines"
 rows = 12
 cell = [430, 16]
-when = [{ value = "quest.page", is = "progress" }]
 
 [[element]]
 id = "row-highlight-left"
@@ -41,9 +41,9 @@ name = "Hovered quest line, left half"
 kind = "image"
 parent = "lines"
 rect = [0, 0, 215, 16]
+when = [{ value = "item.hovered", is = true }]
 sprite = "window.narrow-row-highlight"
 alpha = 12
-when = [{ value = "item.hovered", is = true }]
 
 [[element]]
 id = "row-highlight-right"
@@ -51,9 +51,9 @@ name = "Hovered quest line, right half"
 kind = "image"
 parent = "lines"
 rect = [215, 0, 215, 16]
+when = [{ value = "item.hovered", is = true }]
 sprite = "window.narrow-row-highlight"
 alpha = 12
-when = [{ value = "item.hovered", is = true }]
 
 [[element]]
 id = "quest-bullet"
@@ -79,12 +79,15 @@ kind = "image"
 parent = "lines"
 rect = [151, 0, 15, 15]
 sprite = "iface.list-icon-0-1"
+
 [[element.case]]
 when = [{ value = "item.step_icon", is = 1 }]
 sprite = "iface.list-icon-0-2"
+
 [[element.case]]
 when = [{ value = "item.step_icon", is = 2 }]
 sprite = "iface.list-icon-0-3"
+
 [[element.case]]
 when = [{ value = "item.step_icon", is = 3 }]
 sprite = "iface.list-icon-0-4"
@@ -120,9 +123,9 @@ id = "empty-progress"
 name = "No quests started message"
 kind = "label"
 rect = [24, 48, 420, 14]
+when = [{ value = "quest.page", is = "progress" }, { value = "quest.lines", empty = true }]
 text = "{text:game.YouDidNotStart}"
 style = "dialog"
-when = [{ value = "quest.page", is = "progress" }, { value = "quest.lines", empty = true }]
 
 [[element]]
 id = "history-lines"
@@ -130,10 +133,10 @@ name = "Quest history lines"
 kind = "list"
 rect = [16, 47, 430, 192]
 hover_hit = [-5, -3, 438, 199]
+when = [{ value = "quest.page", is = "history" }]
 source = "quest.history_lines"
 rows = 12
 cell = [430, 16]
-when = [{ value = "quest.page", is = "history" }]
 
 [[element]]
 id = "history-highlight-left"
@@ -141,9 +144,9 @@ name = "Hovered history line, left half"
 kind = "image"
 parent = "history-lines"
 rect = [0, 0, 215, 16]
+when = [{ value = "item.hovered", is = true }]
 sprite = "window.narrow-row-highlight"
 alpha = 12
-when = [{ value = "item.hovered", is = true }]
 
 [[element]]
 id = "history-highlight-right"
@@ -151,9 +154,9 @@ name = "Hovered history line, right half"
 kind = "image"
 parent = "history-lines"
 rect = [215, 0, 215, 16]
+when = [{ value = "item.hovered", is = true }]
 sprite = "window.narrow-row-highlight"
 alpha = 12
-when = [{ value = "item.hovered", is = true }]
 
 [[element]]
 id = "history-bullet"
@@ -194,28 +197,28 @@ id = "scrollbar-progress"
 name = "Quest scroll bar"
 kind = "scrollbar"
 rect = [449, 44, 16, 200]
+when = [{ value = "quest.page", is = "progress" }]
 target = "lines"
-travel = 152
-step = 1
-repeat = 4
 up = { rect = [449, 44, 16, 15], hit = [449, 44, 16, 16], sprite = "window.scroll-up" }
 down = { rect = [449, 228, 16, 15], hit = [449, 228, 16, 16], sprite = "window.scroll-down" }
 thumb = { rect = [449, 60, 16, 15], hit = [449, 58, 16, 16], sprite = "window.scroll-thumb" }
-when = [{ value = "quest.page", is = "progress" }]
+travel = 152
+step = 1
+repeat = 4
 
 [[element]]
 id = "scrollbar-history"
 name = "Quest history scroll bar"
 kind = "scrollbar"
 rect = [449, 44, 16, 200]
+when = [{ value = "quest.page", is = "history" }]
 target = "history-lines"
-travel = 152
-step = 1
-repeat = 4
 up = { rect = [449, 44, 16, 15], hit = [449, 44, 16, 16], sprite = "window.scroll-up" }
 down = { rect = [449, 228, 16, 15], hit = [449, 228, 16, 16], sprite = "window.scroll-down" }
 thumb = { rect = [449, 60, 16, 15], hit = [449, 58, 16, 16], sprite = "window.scroll-thumb" }
-when = [{ value = "quest.page", is = "history" }]
+travel = 152
+step = 1
+repeat = 4
 
 [[element]]
 id = "history-button"
@@ -223,9 +226,10 @@ name = "Quest history button"
 kind = "button"
 rect = [288, 252, 90, 28]
 hit = [288, 253, 91, 27]
-sprite = "game.button-8"
 action = "quest.toggle-history"
 sound = "dialog-button-click"
+sprite = "game.button-8"
+
 [[element.case]]
 when = [{ value = "quest.page", is = "history" }]
 sprite = "game.button-9"
@@ -236,9 +240,9 @@ name = "Close"
 kind = "button"
 rect = [380, 252, 90, 28]
 hit = [380, 253, 91, 27]
-sprite = "game.button-4"
 action = "quest.close"
 sound = "dialog-button-click"
+sprite = "game.button-4"
 
 [[preview]]
 name = "Quest progress"
@@ -249,8 +253,8 @@ name = "Quest progress"
 [[preview]]
 name = "Quest progress, empty"
 [preview.values]
-"quest.page" = "progress"
 "quest.lines" = []
+"quest.page" = "progress"
 
 [[preview]]
 name = "Quest history"
@@ -261,47 +265,19 @@ name = "Quest history"
 [[preview]]
 name = "Quest history, long list"
 [preview.values]
+"quest.history_lines" = [{ "item.hovered" = false, "item.text" = "Quest 1" }, { "item.hovered" = false, "item.text" = "Quest 2" }, { "item.hovered" = false, "item.text" = "Quest 3" }, { "item.hovered" = false, "item.text" = "Quest 4" }, { "item.hovered" = false, "item.text" = "Quest 5" }, { "item.hovered" = false, "item.text" = "Quest 6" }, { "item.hovered" = false, "item.text" = "Quest 7" }, { "item.hovered" = false, "item.text" = "Quest 8" }, { "item.hovered" = false, "item.text" = "Quest 9" }, { "item.hovered" = false, "item.text" = "Quest 10" }, { "item.hovered" = false, "item.text" = "Quest 11" }, { "item.hovered" = false, "item.text" = "Quest 12" }, { "item.hovered" = false, "item.text" = "Quest 13" }]
 "quest.page" = "history"
-"quest.history_lines" = [
-  { "item.text" = "Quest 1", "item.hovered" = false },
-  { "item.text" = "Quest 2", "item.hovered" = false },
-  { "item.text" = "Quest 3", "item.hovered" = false },
-  { "item.text" = "Quest 4", "item.hovered" = false },
-  { "item.text" = "Quest 5", "item.hovered" = false },
-  { "item.text" = "Quest 6", "item.hovered" = false },
-  { "item.text" = "Quest 7", "item.hovered" = false },
-  { "item.text" = "Quest 8", "item.hovered" = false },
-  { "item.text" = "Quest 9", "item.hovered" = false },
-  { "item.text" = "Quest 10", "item.hovered" = false },
-  { "item.text" = "Quest 11", "item.hovered" = false },
-  { "item.text" = "Quest 12", "item.hovered" = false },
-  { "item.text" = "Quest 13", "item.hovered" = false },
-]
 "quest.scroll" = 1
 
 [[preview]]
 name = "Quest progress, long list"
 [preview.values]
+"quest.lines" = [{ "item.detail" = "Step 1", "item.hovered" = false, "item.name" = "Quest 1", "item.progress" = "1 / 5", "item.step_icon" = 0 }, { "item.detail" = "Step 2", "item.hovered" = false, "item.name" = "Quest 2", "item.progress" = "2 / 5", "item.step_icon" = 1 }, { "item.detail" = "Step 3", "item.hovered" = false, "item.name" = "Quest 3", "item.progress" = "3 / 5", "item.step_icon" = 2 }, { "item.detail" = "Step 4", "item.hovered" = false, "item.name" = "Quest 4", "item.progress" = "4 / 5", "item.step_icon" = 3 }, { "item.detail" = "Step 5", "item.hovered" = false, "item.name" = "Quest 5", "item.progress" = "n/a", "item.step_icon" = 0 }, { "item.detail" = "Step 6", "item.hovered" = false, "item.name" = "Quest 6", "item.progress" = "n/a", "item.step_icon" = 1 }, { "item.detail" = "Step 7", "item.hovered" = false, "item.name" = "Quest 7", "item.progress" = "n/a", "item.step_icon" = 2 }, { "item.detail" = "Step 8", "item.hovered" = false, "item.name" = "Quest 8", "item.progress" = "n/a", "item.step_icon" = 3 }, { "item.detail" = "Step 9", "item.hovered" = false, "item.name" = "Quest 9", "item.progress" = "n/a", "item.step_icon" = 0 }, { "item.detail" = "Step 10", "item.hovered" = false, "item.name" = "Quest 10", "item.progress" = "n/a", "item.step_icon" = 1 }, { "item.detail" = "Step 11", "item.hovered" = false, "item.name" = "Quest 11", "item.progress" = "n/a", "item.step_icon" = 2 }, { "item.detail" = "Step 12", "item.hovered" = false, "item.name" = "Quest 12", "item.progress" = "n/a", "item.step_icon" = 3 }, { "item.detail" = "Step 13", "item.hovered" = false, "item.name" = "Quest 13", "item.progress" = "n/a", "item.step_icon" = 0 }]
 "quest.page" = "progress"
-"quest.lines" = [
-  { "item.name" = "Quest 1", "item.detail" = "Step 1", "item.progress" = "1 / 5", "item.step_icon" = 0, "item.hovered" = false },
-  { "item.name" = "Quest 2", "item.detail" = "Step 2", "item.progress" = "2 / 5", "item.step_icon" = 1, "item.hovered" = false },
-  { "item.name" = "Quest 3", "item.detail" = "Step 3", "item.progress" = "3 / 5", "item.step_icon" = 2, "item.hovered" = false },
-  { "item.name" = "Quest 4", "item.detail" = "Step 4", "item.progress" = "4 / 5", "item.step_icon" = 3, "item.hovered" = false },
-  { "item.name" = "Quest 5", "item.detail" = "Step 5", "item.progress" = "n/a", "item.step_icon" = 0, "item.hovered" = false },
-  { "item.name" = "Quest 6", "item.detail" = "Step 6", "item.progress" = "n/a", "item.step_icon" = 1, "item.hovered" = false },
-  { "item.name" = "Quest 7", "item.detail" = "Step 7", "item.progress" = "n/a", "item.step_icon" = 2, "item.hovered" = false },
-  { "item.name" = "Quest 8", "item.detail" = "Step 8", "item.progress" = "n/a", "item.step_icon" = 3, "item.hovered" = false },
-  { "item.name" = "Quest 9", "item.detail" = "Step 9", "item.progress" = "n/a", "item.step_icon" = 0, "item.hovered" = false },
-  { "item.name" = "Quest 10", "item.detail" = "Step 10", "item.progress" = "n/a", "item.step_icon" = 1, "item.hovered" = false },
-  { "item.name" = "Quest 11", "item.detail" = "Step 11", "item.progress" = "n/a", "item.step_icon" = 2, "item.hovered" = false },
-  { "item.name" = "Quest 12", "item.detail" = "Step 12", "item.progress" = "n/a", "item.step_icon" = 3, "item.hovered" = false },
-  { "item.name" = "Quest 13", "item.detail" = "Step 13", "item.progress" = "n/a", "item.step_icon" = 0, "item.hovered" = false },
-]
 "quest.scroll" = 1
 
 [[preview]]
 name = "Quest history, empty"
 [preview.values]
-"quest.page" = "history"
 "quest.history_lines" = []
+"quest.page" = "history"

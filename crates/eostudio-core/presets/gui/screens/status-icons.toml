@@ -5,11 +5,6 @@ rect = [0, 0, 640, 480]
 layer = 40
 when = [{ value = "main.page", is = "play" }]
 
-# TMainForm.cpp:2390-2441. The visible icons are computed into status.icons:
-# boss, pvp, drain, then shield and weapon, plus the spell target icon at 602.
-# Each 16x16 icon comes from status icons graphic 146 (GetStatusIconRect(icon,
-# false) = [20 * icon + 2, 2, 16, 16]) and is drawn with AlphaBlt at level 140.
-
 [[element]]
 id = "icons"
 name = "Map And Equipment Status Icons"
@@ -27,9 +22,6 @@ name = "Status Icon"
 kind = "image"
 parent = "icons"
 rect = [0, 0, 16, 16]
+shift = [{ value = "item.x", x = 1 }, { value = "item.y", y = 1 }]
 sprite = { value = "item.icon" }
 alpha = 140
-shift = [
-  { value = "item.x", from = 0, x = 1, y = 0 },
-  { value = "item.y", from = 0, x = 0, y = 1 },
-]

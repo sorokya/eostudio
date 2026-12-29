@@ -1,109 +1,9 @@
-# Sprites for the talk, service and reading windows (windows-b).
-# Rectangles are [x, y, width, height] in the source sheet. File 2 is gfx002.egf.
-# Shared cut-outs of InterfaceGraphics, GameGraphics and MenuGraphics keep the keys of
-# sprites.common.toml (iface.*, game.*, menu.*, control.row-highlight, control.tall-row-highlight).
-
-[[sprite]]
-key = "window.scroll-up"
-name = "Window scroll up arrow"
-file = 2
-graphic = 129
-rect = [0, 150, 16, 15]
-transparent = "black"
-[sprite.states]
-hover = [0, 165, 16, 15]
-
-[[sprite]]
-key = "window.scroll-down"
-name = "Window scroll down arrow"
-file = 2
-graphic = 129
-rect = [0, 120, 16, 15]
-transparent = "black"
-[sprite.states]
-hover = [0, 135, 16, 15]
-
-[[sprite]]
-key = "window.scroll-thumb"
-name = "Window scroll thumb"
-file = 2
-graphic = 129
-rect = [0, 105, 16, 15]
-transparent = "black"
-
-[[sprite]]
-key = "window.narrow-row-highlight"
-name = "Narrow row highlight"
-file = 2
-graphic = 127
-rect = [0, 405, 215, 16]
-transparent = "black"
-
-[[sprite]]
-key = "dialog.background"
-name = "Quest dialog window background"
-file = 2
-graphic = 167
-rect = [0, 0, 284, 190]
-transparent = "none"
-
-[[sprite]]
-key = "dialog.quest-list-mark"
-name = "Quest list close mark"
-file = 2
-graphic = 127
-rect = [303, 242, 16, 15]
-transparent = "none"
-
-[[sprite]]
-key = "report.background"
-name = "Help report window background"
-file = 2
-graphic = 164
-rect = [0, 0, 284, 290]
-transparent = "none"
-
-[[sprite]]
-key = "msgboard.frame-0"
-name = "Message board window, list frame"
-file = 2
-graphic = 159
-rect = [0, 0, 484, 290]
-transparent = "none"
-
-[[sprite]]
-key = "msgboard.frame-1"
-name = "Message board window, post frame"
-file = 2
-graphic = 159
-rect = [0, 290, 484, 290]
-transparent = "none"
-
 [[sprite]]
 key = "book.background"
 name = "Book window background"
 file = 2
 graphic = 169
 rect = [0, 0, 405, 290]
-transparent = "none"
-
-[[sprite]]
-key = "book.scrollbar-track"
-name = "Book scroll bar track"
-file = 2
-graphic = 127
-rect = [303, 0, 19, 238]
-transparent = "none"
-
-[[sprite]]
-key = "book.scroll-up"
-name = "Book scroll up arrow"
-file = 2
-graphic = 129
-rect = [0, 300, 16, 15]
-transparent = "black"
-[sprite.states]
-hover = [0, 315, 16, 15]
 
 [[sprite]]
 key = "book.scroll-down"
@@ -124,12 +24,21 @@ rect = [0, 255, 16, 15]
 transparent = "black"
 
 [[sprite]]
-key = "visual-doc.background"
-name = "Picture document window background"
+key = "book.scroll-up"
+name = "Book scroll up arrow"
 file = 2
-graphic = 176
-rect = [0, 0, 405, 290]
-transparent = "none"
+graphic = 129
+rect = [0, 300, 16, 15]
+transparent = "black"
+[sprite.states]
+hover = [0, 315, 16, 15]
+
+[[sprite]]
+key = "book.scrollbar-track"
+name = "Book scroll bar track"
+file = 2
+graphic = 127
+rect = [303, 0, 19, 238]
 
 [[sprite]]
 key = "captcha.background"
@@ -137,4 +46,81 @@ name = "Captcha window background"
 file = 2
 graphic = 177
 rect = [0, 0, 225, 185]
-transparent = "none"
+
+[[sprite]]
+key = "dialog.background"
+name = "Quest dialog window background"
+file = 2
+graphic = 167
+rect = [0, 0, 284, 190]
+
+[[sprite]]
+key = "dialog.quest-list-mark"
+name = "Quest list close mark"
+file = 2
+graphic = 127
+rect = [303, 242, 16, 15]
+
+[[sprite]]
+key = "msgboard.frame-0"
+name = "Message board window, list frame"
+file = 2
+graphic = 159
+rect = [0, 0, 484, 290]
+
+[[sprite]]
+key = "msgboard.frame-1"
+name = "Message board window, post frame"
+file = 2
+graphic = 159
+rect = [0, 290, 484, 290]
+
+[[sprite]]
+key = "report.background"
+name = "Help report window background"
+file = 2
+graphic = 164
+rect = [0, 0, 284, 290]
+
+[[sprite]]
+key = "visual-doc.background"
+name = "Picture document window background"
+file = 2
+graphic = 176
+rect = [0, 0, 405, 290]
+
+[[sprite]]
+key = "window.narrow-row-highlight"
+name = "Narrow row highlight"
+file = 2
+graphic = 127
+rect = [0, 405, 215, 16]
+transparent = "black"
+
+[[sprite]]
+key = "window.scroll-down"
+name = "Window scroll down arrow"
+file = 2
+graphic = 129
+rect = [0, 120, 16, 15]
+transparent = "black"
+[sprite.states]
+hover = [0, 135, 16, 15]
+
+[[sprite]]
+key = "window.scroll-thumb"
+name = "Window scroll thumb"
+file = 2
+graphic = 129
+rect = [0, 105, 16, 15]
+transparent = "black"
+
+[[sprite]]
+key = "window.scroll-up"
+name = "Window scroll up arrow"
+file = 2
+graphic = 129
+rect = [0, 150, 16, 15]
+transparent = "black"
+[sprite.states]
+hover = [0, 165, 16, 15]

@@ -10,7 +10,10 @@ pub mod project;
 pub mod template;
 pub mod write;
 
-pub use builtin::{builtin, builtin_result};
+pub use builtin::{
+    builtin, builtin_for_preset, builtin_result, builtin_result_for, builtin_sources,
+    builtin_sources_for_preset,
+};
 pub use checks::{Finding, check};
 pub use edit::{EditError, ElementField, GuiEdit, GuiFileKind, RenameKind, apply_edit};
 pub use eval::*;

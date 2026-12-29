@@ -11,8 +11,8 @@ id = "background"
 name = "Help report window"
 kind = "image"
 rect = [0, 0, 284, 290]
-sprite = "report.background"
 drag = "window"
+sprite = "report.background"
 
 [[element]]
 id = "title"
@@ -38,9 +38,9 @@ name = "Hovered help line"
 kind = "image"
 parent = "lines"
 rect = [0, 0, 232, 16]
+when = [{ value = "item.hovered", is = true }]
 sprite = "control.row-highlight"
 alpha = 12
-when = [{ value = "item.hovered", is = true }]
 
 [[element]]
 id = "line-text"
@@ -50,10 +50,12 @@ parent = "lines"
 rect = [6, 1, 260, 14]
 text = "{item.text}"
 style = "dialog"
+
 [[element.case]]
 when = [{ value = "item.link", is = true }, { value = "item.hovered", is = true }]
 style = "dialog-link-over"
 underline = true
+
 [[element.case]]
 when = [{ value = "item.link", is = true }]
 style = "dialog-link"
@@ -75,9 +77,9 @@ name = "Password recovery link"
 kind = "area"
 parent = "lines"
 rect = [2, 0, 234, 16]
+when = [{ value = "item.link", is = true }, { value = "item.link_kind", is = 0 }]
 action = "report.open-web"
 sound = "select"
-when = [{ value = "item.link", is = true }, { value = "item.link_kind", is = 0 }]
 
 [[element]]
 id = "link-report-player"
@@ -85,9 +87,9 @@ name = "Report a player link"
 kind = "area"
 parent = "lines"
 rect = [2, 0, 234, 16]
+when = [{ value = "item.link", is = true }, { value = "item.link_kind", is = 1 }]
 action = "report.report-player"
 sound = "select"
-when = [{ value = "item.link", is = true }, { value = "item.link_kind", is = 1 }]
 
 [[element]]
 id = "link-question"
@@ -95,9 +97,9 @@ name = "Ask a question link"
 kind = "area"
 parent = "lines"
 rect = [2, 0, 234, 16]
+when = [{ value = "item.link", is = true }, { value = "item.link_kind", is = 2 }]
 action = "report.ask-question"
 sound = "select"
-when = [{ value = "item.link", is = true }, { value = "item.link_kind", is = 2 }]
 
 [[element]]
 id = "scrollbar"
@@ -105,12 +107,12 @@ name = "Report scroll bar"
 kind = "scrollbar"
 rect = [252, 44, 16, 200]
 target = "lines"
-travel = 152
-step = 1
-repeat = 4
 up = { rect = [252, 44, 16, 15], hit = [252, 44, 16, 16], sprite = "window.scroll-up" }
 down = { rect = [252, 228, 16, 15], hit = [252, 228, 16, 16], sprite = "window.scroll-down" }
 thumb = { rect = [252, 60, 16, 15], hit = [252, 58, 16, 16], sprite = "window.scroll-thumb" }
+travel = 152
+step = 1
+repeat = 4
 
 [[element]]
 id = "close"
@@ -118,9 +120,9 @@ name = "Close"
 kind = "button"
 rect = [96, 252, 90, 28]
 hit = [92, 253, 91, 27]
-sprite = "game.button-1"
 action = "report.close"
 sound = "dialog-button-click"
+sprite = "game.button-1"
 
 [[preview]]
 name = "Help report"
@@ -133,19 +135,5 @@ name = "Help report, empty"
 [[preview]]
 name = "Help report, long list"
 [preview.values]
-"report.lines" = [
-  { "item.text" = "Help line 1", "item.value" = "", "item.link" = false, "item.link_kind" = -1, "item.hovered" = false },
-  { "item.text" = "Help line 2", "item.value" = "", "item.link" = false, "item.link_kind" = -1, "item.hovered" = false },
-  { "item.text" = "Help line 3", "item.value" = "", "item.link" = false, "item.link_kind" = -1, "item.hovered" = false },
-  { "item.text" = "Help line 4", "item.value" = "", "item.link" = false, "item.link_kind" = -1, "item.hovered" = false },
-  { "item.text" = "Help line 5", "item.value" = "", "item.link" = false, "item.link_kind" = -1, "item.hovered" = false },
-  { "item.text" = "Help line 6", "item.value" = "", "item.link" = false, "item.link_kind" = -1, "item.hovered" = false },
-  { "item.text" = "Help line 7", "item.value" = "", "item.link" = false, "item.link_kind" = -1, "item.hovered" = false },
-  { "item.text" = "Help line 8", "item.value" = "", "item.link" = false, "item.link_kind" = -1, "item.hovered" = false },
-  { "item.text" = "Help line 9", "item.value" = "", "item.link" = false, "item.link_kind" = -1, "item.hovered" = false },
-  { "item.text" = "Help line 10", "item.value" = "", "item.link" = false, "item.link_kind" = -1, "item.hovered" = false },
-  { "item.text" = "Help line 11", "item.value" = "", "item.link" = false, "item.link_kind" = -1, "item.hovered" = false },
-  { "item.text" = "Help line 12", "item.value" = "", "item.link" = false, "item.link_kind" = -1, "item.hovered" = false },
-  { "item.text" = "Help line 13", "item.value" = "", "item.link" = false, "item.link_kind" = -1, "item.hovered" = false },
-]
+"report.lines" = [{ "item.hovered" = false, "item.link" = false, "item.link_kind" = -1, "item.text" = "Help line 1", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = -1, "item.text" = "Help line 2", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = -1, "item.text" = "Help line 3", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = -1, "item.text" = "Help line 4", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = -1, "item.text" = "Help line 5", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = -1, "item.text" = "Help line 6", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = -1, "item.text" = "Help line 7", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = -1, "item.text" = "Help line 8", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = -1, "item.text" = "Help line 9", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = -1, "item.text" = "Help line 10", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = -1, "item.text" = "Help line 11", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = -1, "item.text" = "Help line 12", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = -1, "item.text" = "Help line 13", "item.value" = "" }]
 "report.scroll" = 1

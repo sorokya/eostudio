@@ -1177,7 +1177,7 @@ impl Project {
 
     /// The merged GUI data: built-in files with the project overlay applied.
     pub fn gui_data(&self) -> GuiData {
-        self.gui.data()
+        self.gui.data_for_preset(&self.manifest.preset)
     }
 
     /// Revision of the GUI overlay for preview invalidation.

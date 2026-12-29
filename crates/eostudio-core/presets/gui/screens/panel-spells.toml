@@ -3,11 +3,8 @@ name = "Spells Panel"
 kind = "panel"
 rect = [102, 330, 485, 119]
 layer = 200
-when = [{ value = "main.page", is = "play" }]
 closes = ["panel-chat", "panel-inventory", "panel-skills", "panel-status", "panel-playerlist", "panel-group", "panel-settings", "panel-help", "panel-news"]
-
-# Ctrl_spells.cpp:1-983, Gfx_interface.cpp:2195-2337, Sys_mouse.cpp:5235-5249.
-# Grid: 8 columns by 2 visible rows of 45x52 cells; top row 0 to 2 (4 rows total).
+when = [{ value = "main.page", is = "play" }]
 
 [[element]]
 id = "background"
@@ -22,18 +19,18 @@ name = "Spell Grid"
 kind = "list"
 rect = [101, 9, 360, 104]
 hit = [99, 9, 360, 102]
+action = "spells.grid-click"
+right_action = "spells.use-spell"
+double_action = "spells.use-spell"
+hint = "{spells.hover_status}"
+tooltip = { screen = "spell-tooltip", at = [252, 350], flip = [566, 55] }
+drag = "spell"
+drop = [{ spell = "spells.grid-click" }]
 source = "spells.slots"
 rows = 2
 columns = 8
 cell = [45, 52]
 flow = "right"
-action = "spells.grid-click"
-right_action = "spells.use-spell"
-double_action = "spells.use-spell"
-drag = "spell"
-drop = [{ spell = "spells.grid-click" }]
-hint = "{spells.hover_status}"
-tooltip = { screen = "spell-tooltip", at = [252, 350], flip = [566, 55] }
 
 [[element]]
 id = "slot-frame"
@@ -41,8 +38,8 @@ name = "Hovered Spell Slot Frame"
 kind = "image"
 parent = "grid"
 rect = [0, 0, 42, 36]
-sprite = "iface.spell-slot-frame-1"
 when = [{ value = "item.visible", is = true }, { value = "item.hovered", is = true }]
+sprite = "iface.spell-slot-frame-1"
 
 [[element]]
 id = "slot-icon"
@@ -50,8 +47,8 @@ name = "Spell Icon"
 kind = "picture"
 parent = "grid"
 rect = [4, 2, 34, 32]
-value = "item.icon"
 when = [{ value = "item.visible", is = true }]
+value = "item.icon"
 
 [[element]]
 id = "slot-level"
@@ -59,54 +56,50 @@ name = "Spell Level Bar"
 kind = "bar"
 parent = "grid"
 rect = [3, 40, 36, 6]
+when = [{ value = "item.visible", is = true }]
+sprite = "panels.spell-level-bar"
+alpha = 128
 value = "item.level"
 max = 100
-sprite = "panels.spell-level-bar"
-direction = "right"
-length = 36
 segments = 1
-alpha = 128
-when = [{ value = "item.visible", is = true }]
+length = 36
+direction = { value = "right" }
 
 [[element]]
 id = "selected-icon"
 name = "Selected Spell Icon"
 kind = "picture"
 rect = [32, 14, 34, 32]
-value = "spells.selected_icon"
 when = [{ value = "spells.selected_id", more_than = -1 }]
+value = "spells.selected_icon"
 
 [[element]]
 id = "selected-name"
 name = "Selected Spell Name"
 kind = "label"
 rect = [48, 48, 1, 12]
-align = "center"
+when = [{ value = "spells.selected_id", more_than = -1 }]
 text = "{spells.selected_name}"
 style = "panel"
-when = [{ value = "spells.selected_id", more_than = -1 }]
+align = "center"
 
 [[element]]
 id = "selected-level"
 name = "Selected Spell Level"
 kind = "label"
 rect = [32, 78, 40, 12]
+when = [{ value = "spells.selected_id", more_than = -1 }, { value = "spells.selected_level", more_than = -1 }, { value = "spells.selected_level", less_than = 101 }]
 text = "{spells.selected_level}"
 style = "panel"
-when = [
-  { value = "spells.selected_id", more_than = -1 },
-  { value = "spells.selected_level", more_than = -1 },
-  { value = "spells.selected_level", less_than = 101 },
-]
 
 [[element]]
 id = "level-zero"
 name = "No Spell Level"
 kind = "label"
 rect = [32, 78, 40, 12]
+when = [{ value = "spells.selected_id", less_than = 0 }]
 text = "0"
 style = "panel"
-when = [{ value = "spells.selected_id", less_than = 0 }]
 
 [[element]]
 id = "skill-points"
@@ -115,6 +108,7 @@ kind = "label"
 rect = [32, 96, 40, 12]
 text = "{status.skill_points}"
 style = "panel"
+
 [[element.case]]
 when = [{ value = "spells.tooltip_visible", is = true }]
 color = "#e1e1e1"
@@ -125,12 +119,10 @@ name = "Spell Training Button One"
 kind = "button"
 rect = [71, 77, 19, 15]
 hit = [72, 78, 16, 16]
-sprite = "panels.raise-button"
+when = [{ value = "status.skill_points", more_than = 0 }, { value = "spells.selected_id", more_than = -1 }]
 action = "spells.train"
-when = [
-  { value = "status.skill_points", more_than = 0 },
-  { value = "spells.selected_id", more_than = -1 },
-]
+sprite = "panels.raise-button"
+
 [[element.case]]
 when = [{ value = "spells.raise_lit", is = true }]
 state = "on"
@@ -141,12 +133,10 @@ name = "Spell Training Button Two"
 kind = "button"
 rect = [71, 95, 19, 15]
 hit = [72, 96, 16, 16]
-sprite = "panels.raise-button"
+when = [{ value = "status.skill_points", more_than = 0 }, { value = "spells.selected_id", more_than = -1 }]
 action = "spells.train"
-when = [
-  { value = "status.skill_points", more_than = 0 },
-  { value = "spells.selected_id", more_than = -1 },
-]
+sprite = "panels.raise-button"
+
 [[element.case]]
 when = [{ value = "spells.raise_lit", is = true }]
 state = "on"
@@ -157,60 +147,60 @@ name = "Spells Scroll Bar"
 kind = "scrollbar"
 rect = [467, 2, 17, 116]
 target = "grid"
-travel = 68
-step = 1
-repeat = 4
 up = { rect = [467, 2, 16, 15], hit = [467, 2, 17, 16], sprite = "panels.scroll-up" }
 down = { rect = [467, 102, 16, 15], hit = [467, 102, 17, 16], sprite = "panels.scroll-down" }
 thumb = { rect = [467, 18, 16, 15], hit = [467, 18, 16, 15], sprite = "panels.scroll-thumb" }
+travel = 68
+step = 1
+repeat = 4
 
 [[preview]]
 name = "empty"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
 [preview.values]
-"spells.slots" = []
-"spells.selected_id" = -1
-"spells.tooltip_visible" = false
 "spells.raise_lit" = false
+"spells.selected_id" = -1
+"spells.slots" = []
+"spells.tooltip_visible" = false
 
 [[preview]]
 name = "full"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
 [preview.values]
-"spells.slots" = [{ "item.icon" = 1, "item.name" = "Heal Self", "item.level" = 10, "item.column" = 0, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 2, "item.name" = "Spell 2", "item.level" = 27, "item.column" = 1, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 3, "item.name" = "Spell 3", "item.level" = 44, "item.column" = 2, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 4, "item.name" = "Spell 4", "item.level" = 61, "item.column" = 3, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 5, "item.name" = "Spell 5", "item.level" = 78, "item.column" = 4, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 3, "item.name" = "Spell 6", "item.level" = 15, "item.column" = 5, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 2, "item.name" = "Spell 7", "item.level" = 32, "item.column" = 6, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 2, "item.name" = "Spell 8", "item.level" = 49, "item.column" = 7, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 11, "item.name" = "Spell 9", "item.level" = 66, "item.column" = 0, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 12, "item.name" = "Spell 10", "item.level" = 83, "item.column" = 1, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 7, "item.name" = "Spell 11", "item.level" = 20, "item.column" = 2, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 7, "item.name" = "Spell 12", "item.level" = 37, "item.column" = 3, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 4, "item.name" = "Spell 13", "item.level" = 54, "item.column" = 4, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 13, "item.name" = "Spell 14", "item.level" = 71, "item.column" = 5, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 8, "item.name" = "Spell 15", "item.level" = 88, "item.column" = 6, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 9, "item.name" = "Spell 16", "item.level" = 25, "item.column" = 7, "item.row" = 1, "item.visible" = true, "item.selected" = false }]
-"spells.selected_id" = -1
-"spells.tooltip_visible" = false
 "spells.raise_lit" = false
+"spells.selected_id" = -1
+"spells.slots" = [{ "item.column" = 0, "item.icon" = 1, "item.level" = 10, "item.name" = "Heal Self", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 1, "item.icon" = 2, "item.level" = 27, "item.name" = "Spell 2", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 2, "item.icon" = 3, "item.level" = 44, "item.name" = "Spell 3", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 3, "item.icon" = 4, "item.level" = 61, "item.name" = "Spell 4", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 4, "item.icon" = 5, "item.level" = 78, "item.name" = "Spell 5", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 5, "item.icon" = 3, "item.level" = 15, "item.name" = "Spell 6", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 6, "item.icon" = 2, "item.level" = 32, "item.name" = "Spell 7", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 7, "item.icon" = 2, "item.level" = 49, "item.name" = "Spell 8", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 0, "item.icon" = 11, "item.level" = 66, "item.name" = "Spell 9", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 1, "item.icon" = 12, "item.level" = 83, "item.name" = "Spell 10", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 2, "item.icon" = 7, "item.level" = 20, "item.name" = "Spell 11", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 3, "item.icon" = 7, "item.level" = 37, "item.name" = "Spell 12", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 4, "item.icon" = 4, "item.level" = 54, "item.name" = "Spell 13", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 5, "item.icon" = 13, "item.level" = 71, "item.name" = "Spell 14", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 6, "item.icon" = 8, "item.level" = 88, "item.name" = "Spell 15", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 7, "item.icon" = 9, "item.level" = 25, "item.name" = "Spell 16", "item.row" = 1, "item.selected" = false, "item.visible" = true }]
+"spells.tooltip_visible" = false
 
 [[preview]]
 name = "hover"
 hover = "grid#0"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps", "spell-tooltip"]
 [preview.values]
-"spells.slots" = [{ "item.icon" = 1, "item.name" = "Heal Self", "item.level" = 10, "item.column" = 0, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 2, "item.name" = "Spell 2", "item.level" = 27, "item.column" = 1, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 3, "item.name" = "Spell 3", "item.level" = 44, "item.column" = 2, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 4, "item.name" = "Spell 4", "item.level" = 61, "item.column" = 3, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 5, "item.name" = "Spell 5", "item.level" = 78, "item.column" = 4, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 3, "item.name" = "Spell 6", "item.level" = 15, "item.column" = 5, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 2, "item.name" = "Spell 7", "item.level" = 32, "item.column" = 6, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 2, "item.name" = "Spell 8", "item.level" = 49, "item.column" = 7, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 11, "item.name" = "Spell 9", "item.level" = 66, "item.column" = 0, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 12, "item.name" = "Spell 10", "item.level" = 83, "item.column" = 1, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 7, "item.name" = "Spell 11", "item.level" = 20, "item.column" = 2, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 7, "item.name" = "Spell 12", "item.level" = 37, "item.column" = 3, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 4, "item.name" = "Spell 13", "item.level" = 54, "item.column" = 4, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 13, "item.name" = "Spell 14", "item.level" = 71, "item.column" = 5, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 8, "item.name" = "Spell 15", "item.level" = 88, "item.column" = 6, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 9, "item.name" = "Spell 16", "item.level" = 25, "item.column" = 7, "item.row" = 1, "item.visible" = true, "item.selected" = false }]
-"spells.selected_id" = 1
-"spells.selected_icon" = 1
-"spells.selected_name" = "Heal Self"
-"spells.selected_level" = 10
-"spells.tooltip_visible" = true
 "spells.raise_lit" = false
+"spells.selected_icon" = 1
+"spells.selected_id" = 1
+"spells.selected_level" = 10
+"spells.selected_name" = "Heal Self"
+"spells.slots" = [{ "item.column" = 0, "item.icon" = 1, "item.level" = 10, "item.name" = "Heal Self", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 1, "item.icon" = 2, "item.level" = 27, "item.name" = "Spell 2", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 2, "item.icon" = 3, "item.level" = 44, "item.name" = "Spell 3", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 3, "item.icon" = 4, "item.level" = 61, "item.name" = "Spell 4", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 4, "item.icon" = 5, "item.level" = 78, "item.name" = "Spell 5", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 5, "item.icon" = 3, "item.level" = 15, "item.name" = "Spell 6", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 6, "item.icon" = 2, "item.level" = 32, "item.name" = "Spell 7", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 7, "item.icon" = 2, "item.level" = 49, "item.name" = "Spell 8", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 0, "item.icon" = 11, "item.level" = 66, "item.name" = "Spell 9", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 1, "item.icon" = 12, "item.level" = 83, "item.name" = "Spell 10", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 2, "item.icon" = 7, "item.level" = 20, "item.name" = "Spell 11", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 3, "item.icon" = 7, "item.level" = 37, "item.name" = "Spell 12", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 4, "item.icon" = 4, "item.level" = 54, "item.name" = "Spell 13", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 5, "item.icon" = 13, "item.level" = 71, "item.name" = "Spell 14", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 6, "item.icon" = 8, "item.level" = 88, "item.name" = "Spell 15", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 7, "item.icon" = 9, "item.level" = 25, "item.name" = "Spell 16", "item.row" = 1, "item.selected" = false, "item.visible" = true }]
+"spells.tooltip_visible" = true
 
 [[preview]]
 name = "scrolled-middle"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
 [preview.values]
-"spells.slots" = [{ "item.icon" = 1, "item.name" = "Heal Self", "item.level" = 15, "item.column" = 0, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 2, "item.name" = "Spell 2", "item.level" = 32, "item.column" = 1, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 3, "item.name" = "Spell 3", "item.level" = 49, "item.column" = 2, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 4, "item.name" = "Spell 4", "item.level" = 66, "item.column" = 3, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 5, "item.name" = "Spell 5", "item.level" = 83, "item.column" = 4, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 3, "item.name" = "Spell 6", "item.level" = 20, "item.column" = 5, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 2, "item.name" = "Spell 7", "item.level" = 37, "item.column" = 6, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 2, "item.name" = "Spell 8", "item.level" = 54, "item.column" = 7, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 11, "item.name" = "Spell 9", "item.level" = 71, "item.column" = 0, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 12, "item.name" = "Spell 10", "item.level" = 88, "item.column" = 1, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 7, "item.name" = "Spell 11", "item.level" = 25, "item.column" = 2, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 7, "item.name" = "Spell 12", "item.level" = 42, "item.column" = 3, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 4, "item.name" = "Spell 13", "item.level" = 59, "item.column" = 4, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 13, "item.name" = "Spell 14", "item.level" = 76, "item.column" = 5, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 8, "item.name" = "Spell 15", "item.level" = 13, "item.column" = 6, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 9, "item.name" = "Spell 16", "item.level" = 30, "item.column" = 7, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 6, "item.name" = "Spell 17", "item.level" = 47, "item.column" = 0, "item.row" = 2, "item.visible" = true, "item.selected" = false }, { "item.icon" = 1, "item.name" = "Spell 18", "item.level" = 64, "item.column" = 1, "item.row" = 2, "item.visible" = true, "item.selected" = false }, { "item.icon" = 14, "item.name" = "Spell 19", "item.level" = 81, "item.column" = 2, "item.row" = 2, "item.visible" = true, "item.selected" = false }, { "item.icon" = 1, "item.name" = "Spell 20", "item.level" = 18, "item.column" = 3, "item.row" = 2, "item.visible" = true, "item.selected" = false }, { "item.icon" = 13, "item.name" = "Spell 21", "item.level" = 35, "item.column" = 4, "item.row" = 2, "item.visible" = true, "item.selected" = false }, { "item.icon" = 1, "item.name" = "Spell 22", "item.level" = 52, "item.column" = 5, "item.row" = 2, "item.visible" = true, "item.selected" = false }, { "item.icon" = 10, "item.name" = "Spell 23", "item.level" = 69, "item.column" = 6, "item.row" = 2, "item.visible" = true, "item.selected" = false }, { "item.icon" = 10, "item.name" = "Spell 24", "item.level" = 86, "item.column" = 7, "item.row" = 2, "item.visible" = true, "item.selected" = false }]
-"spells.selected_id" = -1
-"spells.tooltip_visible" = false
-"spells.raise_lit" = false
 "panel-spells.scroll" = 1
+"spells.raise_lit" = false
+"spells.selected_id" = -1
+"spells.slots" = [{ "item.column" = 0, "item.icon" = 1, "item.level" = 15, "item.name" = "Heal Self", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 1, "item.icon" = 2, "item.level" = 32, "item.name" = "Spell 2", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 2, "item.icon" = 3, "item.level" = 49, "item.name" = "Spell 3", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 3, "item.icon" = 4, "item.level" = 66, "item.name" = "Spell 4", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 4, "item.icon" = 5, "item.level" = 83, "item.name" = "Spell 5", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 5, "item.icon" = 3, "item.level" = 20, "item.name" = "Spell 6", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 6, "item.icon" = 2, "item.level" = 37, "item.name" = "Spell 7", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 7, "item.icon" = 2, "item.level" = 54, "item.name" = "Spell 8", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 0, "item.icon" = 11, "item.level" = 71, "item.name" = "Spell 9", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 1, "item.icon" = 12, "item.level" = 88, "item.name" = "Spell 10", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 2, "item.icon" = 7, "item.level" = 25, "item.name" = "Spell 11", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 3, "item.icon" = 7, "item.level" = 42, "item.name" = "Spell 12", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 4, "item.icon" = 4, "item.level" = 59, "item.name" = "Spell 13", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 5, "item.icon" = 13, "item.level" = 76, "item.name" = "Spell 14", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 6, "item.icon" = 8, "item.level" = 13, "item.name" = "Spell 15", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 7, "item.icon" = 9, "item.level" = 30, "item.name" = "Spell 16", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 0, "item.icon" = 6, "item.level" = 47, "item.name" = "Spell 17", "item.row" = 2, "item.selected" = false, "item.visible" = true }, { "item.column" = 1, "item.icon" = 1, "item.level" = 64, "item.name" = "Spell 18", "item.row" = 2, "item.selected" = false, "item.visible" = true }, { "item.column" = 2, "item.icon" = 14, "item.level" = 81, "item.name" = "Spell 19", "item.row" = 2, "item.selected" = false, "item.visible" = true }, { "item.column" = 3, "item.icon" = 1, "item.level" = 18, "item.name" = "Spell 20", "item.row" = 2, "item.selected" = false, "item.visible" = true }, { "item.column" = 4, "item.icon" = 13, "item.level" = 35, "item.name" = "Spell 21", "item.row" = 2, "item.selected" = false, "item.visible" = true }, { "item.column" = 5, "item.icon" = 1, "item.level" = 52, "item.name" = "Spell 22", "item.row" = 2, "item.selected" = false, "item.visible" = true }, { "item.column" = 6, "item.icon" = 10, "item.level" = 69, "item.name" = "Spell 23", "item.row" = 2, "item.selected" = false, "item.visible" = true }, { "item.column" = 7, "item.icon" = 10, "item.level" = 86, "item.name" = "Spell 24", "item.row" = 2, "item.selected" = false, "item.visible" = true }]
+"spells.tooltip_visible" = false
 
 [[preview]]
 name = "scroll-hover"
 hover = "scroll#up"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
 [preview.values]
-"spells.slots" = [{ "item.icon" = 1, "item.name" = "Heal Self", "item.level" = 10, "item.column" = 0, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 2, "item.name" = "Spell 2", "item.level" = 27, "item.column" = 1, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 3, "item.name" = "Spell 3", "item.level" = 44, "item.column" = 2, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 4, "item.name" = "Spell 4", "item.level" = 61, "item.column" = 3, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 5, "item.name" = "Spell 5", "item.level" = 78, "item.column" = 4, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 3, "item.name" = "Spell 6", "item.level" = 15, "item.column" = 5, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 2, "item.name" = "Spell 7", "item.level" = 32, "item.column" = 6, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 2, "item.name" = "Spell 8", "item.level" = 49, "item.column" = 7, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 11, "item.name" = "Spell 9", "item.level" = 66, "item.column" = 0, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 12, "item.name" = "Spell 10", "item.level" = 83, "item.column" = 1, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 7, "item.name" = "Spell 11", "item.level" = 20, "item.column" = 2, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 7, "item.name" = "Spell 12", "item.level" = 37, "item.column" = 3, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 4, "item.name" = "Spell 13", "item.level" = 54, "item.column" = 4, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 13, "item.name" = "Spell 14", "item.level" = 71, "item.column" = 5, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 8, "item.name" = "Spell 15", "item.level" = 88, "item.column" = 6, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 9, "item.name" = "Spell 16", "item.level" = 25, "item.column" = 7, "item.row" = 1, "item.visible" = true, "item.selected" = false }]
-"spells.selected_id" = -1
-"spells.tooltip_visible" = false
 "spells.raise_lit" = false
+"spells.selected_id" = -1
+"spells.slots" = [{ "item.column" = 0, "item.icon" = 1, "item.level" = 10, "item.name" = "Heal Self", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 1, "item.icon" = 2, "item.level" = 27, "item.name" = "Spell 2", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 2, "item.icon" = 3, "item.level" = 44, "item.name" = "Spell 3", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 3, "item.icon" = 4, "item.level" = 61, "item.name" = "Spell 4", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 4, "item.icon" = 5, "item.level" = 78, "item.name" = "Spell 5", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 5, "item.icon" = 3, "item.level" = 15, "item.name" = "Spell 6", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 6, "item.icon" = 2, "item.level" = 32, "item.name" = "Spell 7", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 7, "item.icon" = 2, "item.level" = 49, "item.name" = "Spell 8", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 0, "item.icon" = 11, "item.level" = 66, "item.name" = "Spell 9", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 1, "item.icon" = 12, "item.level" = 83, "item.name" = "Spell 10", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 2, "item.icon" = 7, "item.level" = 20, "item.name" = "Spell 11", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 3, "item.icon" = 7, "item.level" = 37, "item.name" = "Spell 12", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 4, "item.icon" = 4, "item.level" = 54, "item.name" = "Spell 13", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 5, "item.icon" = 13, "item.level" = 71, "item.name" = "Spell 14", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 6, "item.icon" = 8, "item.level" = 88, "item.name" = "Spell 15", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 7, "item.icon" = 9, "item.level" = 25, "item.name" = "Spell 16", "item.row" = 1, "item.selected" = false, "item.visible" = true }]
+"spells.tooltip_visible" = false

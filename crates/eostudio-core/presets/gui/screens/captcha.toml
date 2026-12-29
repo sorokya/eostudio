@@ -11,8 +11,8 @@ name = "Captcha window"
 kind = "image"
 rect = [0, 0, 225, 185]
 hit = [0, 0, 226, 186]
-sprite = "captcha.background"
 drag = "window"
+sprite = "captcha.background"
 
 [[element]]
 id = "title"
@@ -54,30 +54,28 @@ name = "Captcha letters and noise"
 kind = "special"
 rect = [16, 71, 192, 41]
 special = "captcha-picture"
-settings = { frame = "captcha.frame", answer = "captcha.answer", letter_offsets = "captcha.letter_offsets", noise_x = 16, noise_y = 72, noise_width = 191, noise_height = 37, noise_rows = 160, noise_shift = 30, letter_pitch = 34, letter_offset_px = 34, letter_width = 33, letter_height = 37, letter_y_sub = 1, sway_min = 7, sway_max = 14, hidden_count = 2, decoy_alpha = 180, decoy_x_base = 33, decoy_x_pitch = 34, decoy_y_min = 73, decoy_y_max = 74, transparent = "black" }
+settings = { answer = "captcha.answer", decoy_alpha = 180, decoy_x_base = 33, decoy_x_pitch = 34, decoy_y_max = 74, decoy_y_min = 73, frame = "captcha.frame", hidden_count = 2, letter_height = 37, letter_offset_px = 34, letter_offsets = "captcha.letter_offsets", letter_pitch = 34, letter_width = 33, letter_y_sub = 1, noise_height = 37, noise_rows = 160, noise_shift = 30, noise_width = 191, noise_x = 16, noise_y = 72, sway_max = 14, sway_min = 7, transparent = "black" }
 
 [[element]]
 id = "warning"
 name = "Captcha data warning"
 kind = "label"
 rect = [32, 84, 200, 12]
+when = [{ value = "captcha.music_paused", is = true }]
 text = "security breach : corrupt dat13 file"
 style = "captcha-warning"
-when = [{ value = "captcha.music_paused", is = true }]
 
 [[element]]
 id = "answer-edit"
 name = "Captcha answer"
 kind = "edit"
 rect = [118, 116, 100, 20]
-value = "captcha.typed"
 style = "popup-edits"
+value = "captcha.typed"
 max_length = 5
 filter = "letters"
-case = "upper"
+letter_case = "upper"
 spaces = "none"
-border = false
-background = false
 
 [[element]]
 id = "ok"
@@ -85,25 +83,25 @@ name = "Submit Captcha"
 kind = "button"
 rect = [116, 144, 90, 28]
 hit = [116, 144, 91, 32]
-sprite = "game.button-4"
 action = "captcha.submit"
+sprite = "game.button-4"
 
 [[preview]]
 name = "Captcha reward"
 [preview.values]
-"captcha.reward" = 250
 "captcha.answer" = "QWERT"
 "captcha.frame" = 40
+"captcha.reward" = 250
 
 [[preview]]
 name = "Captcha, no reward"
 [preview.values]
-"captcha.reward" = 0
 "captcha.answer" = "NOYES"
 "captcha.frame" = 10
+"captcha.reward" = 0
 
 [[preview]]
 name = "Captcha, data missing"
 [preview.values]
-"captcha.reward" = 100
 "captcha.music_paused" = true
+"captcha.reward" = 100

@@ -31,6 +31,25 @@ pub trait TextRenderer {
         x: i32,
         y: i32,
     );
+
+    /// Draws one line with alpha and an optional screen clip rectangle.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_line_styled(
+        &self,
+        image: &mut Rgba8,
+        text: &str,
+        face: &str,
+        size: i32,
+        color: [u8; 3],
+        underline: bool,
+        x: i32,
+        y: i32,
+        _clip: Option<[i32; 4]>,
+        alpha: u8,
+    ) {
+        let _ = alpha;
+        self.draw_line(image, text, face, size, color, underline, x, y);
+    }
 }
 
 /// Parses one `.bvf` font into its strikes (see `bevel/crates/bevel/src/text/font.rs`).
@@ -317,6 +336,8 @@ fn draw_with_font(
     underline: bool,
     x: i32,
     y: i32,
+    clip: Option<[i32; 4]>,
+    alpha: u8,
 ) {
     let strike = font.strike(size);
     let scale = i32::from(strike.scale.max(1));
@@ -343,7 +364,15 @@ fn draw_with_font(
                 if scale > 1 && (px % scale != 0 || py % scale != 0) {
                     continue;
                 }
-                set_pixel(image, gx + px / scale, gy + py / scale, color, coverage);
+                let dx = gx + px / scale;
+                let dy = gy + py / scale;
+                if let Some([cx, cy, cw, ch]) = clip
+                    && (dx < cx || dy < cy || dx >= cx + cw || dy >= cy + ch)
+                {
+                    continue;
+                }
+                let coverage = ((u16::from(coverage) * u16::from(alpha) + 127) / 255) as u8;
+                set_pixel(image, dx, dy, color, coverage);
             }
         }
         pen += strike.logical_advance(glyph);
@@ -353,7 +382,13 @@ fn draw_with_font(
         let width = measure_with_font(font, text, size).0;
         let line_y = y + strike.logical_ascent() + 1;
         for px in 0..width.max(1) {
-            set_pixel(image, x + px, line_y, color, 255);
+            let dx = x + px;
+            if let Some([cx, cy, cw, ch]) = clip
+                && (dx < cx || line_y < cy || dx >= cx + cw || line_y >= cy + ch)
+            {
+                continue;
+            }
+            set_pixel(image, dx, line_y, color, alpha);
         }
     }
 }
@@ -374,7 +409,23 @@ impl TextRenderer for BvfFont {
         x: i32,
         y: i32,
     ) {
-        draw_with_font(self, image, text, size, color, underline, x, y)
+        draw_with_font(self, image, text, size, color, underline, x, y, None, 255)
+    }
+
+    fn draw_line_styled(
+        &self,
+        image: &mut Rgba8,
+        text: &str,
+        _face: &str,
+        size: i32,
+        color: [u8; 3],
+        underline: bool,
+        x: i32,
+        y: i32,
+        clip: Option<[i32; 4]>,
+        alpha: u8,
+    ) {
+        draw_with_font(self, image, text, size, color, underline, x, y, clip, alpha)
     }
 }
 
@@ -428,6 +479,35 @@ impl TextRenderer for GuiFonts {
             underline,
             x,
             y,
+            None,
+            255,
+        );
+    }
+
+    fn draw_line_styled(
+        &self,
+        image: &mut Rgba8,
+        text: &str,
+        face: &str,
+        size: i32,
+        color: [u8; 3],
+        underline: bool,
+        x: i32,
+        y: i32,
+        clip: Option<[i32; 4]>,
+        alpha: u8,
+    ) {
+        draw_with_font(
+            self.font_for(face),
+            image,
+            text,
+            size,
+            color,
+            underline,
+            x,
+            y,
+            clip,
+            alpha,
         );
     }
 }
@@ -479,7 +559,12 @@ fn blend_pixel(dst: &mut [u8], src: &[u8], alpha: u8) {
     dst[3] = 255;
 }
 
-fn draw_sprite(image: &mut Rgba8, sprite: &DrawSprite, source: &dyn BitmapSource) {
+fn draw_sprite(
+    image: &mut Rgba8,
+    sprite: &DrawSprite,
+    source: &dyn BitmapSource,
+    clip: Option<[i32; 4]>,
+) {
     let Some(bitmap) = source.pixels(BitmapRef::new(sprite.file as u16, sprite.graphic)) else {
         return;
     };
@@ -506,12 +591,19 @@ fn draw_sprite(image: &mut Rgba8, sprite: &DrawSprite, source: &dyn BitmapSource
             &bitmap,
             [x0 as i32, y0 as i32, (x1 - x0) as i32, (y1 - y0) as i32],
             sprite,
+            clip,
         );
     }
-    draw_sprite_rect(image, &bitmap, sprite.src, sprite);
+    draw_sprite_rect(image, &bitmap, sprite.src, sprite, clip);
 }
 
-fn draw_sprite_rect(image: &mut Rgba8, bitmap: &Arc<Rgba8>, src: [i32; 4], sprite: &DrawSprite) {
+fn draw_sprite_rect(
+    image: &mut Rgba8,
+    bitmap: &Arc<Rgba8>,
+    src: [i32; 4],
+    sprite: &DrawSprite,
+    clip: Option<[i32; 4]>,
+) {
     let key = if sprite.transparent == Transparent::Black {
         Some([0u8, 0, 0])
     } else {
@@ -535,6 +627,11 @@ fn draw_sprite_rect(image: &mut Rgba8, bitmap: &Arc<Rgba8>, src: [i32; 4], sprit
         if py < 0 || py >= image.height as i32 {
             continue;
         }
+        if let Some([cx, cy, cw, ch]) = clip
+            && (py < cy || py >= cy + ch)
+        {
+            continue;
+        }
         let src_y = src[1] + dy * src[3] / dst_h;
         if src_y < 0 || src_y >= bitmap.height as i32 {
             continue;
@@ -542,6 +639,11 @@ fn draw_sprite_rect(image: &mut Rgba8, bitmap: &Arc<Rgba8>, src: [i32; 4], sprit
         for dx in 0..dst_w {
             let px = sprite.x + dx;
             if px < 0 || px >= image.width as i32 {
+                continue;
+            }
+            if let Some([cx, _cy, cw, _ch]) = clip
+                && (px < cx || px >= cx + cw)
+            {
                 continue;
             }
             let src_x = src[0] + dx * src[2] / dst_w;
@@ -567,11 +669,17 @@ fn draw_sprite_rect(image: &mut Rgba8, bitmap: &Arc<Rgba8>, src: [i32; 4], sprit
     }
 }
 
-fn draw_fill(image: &mut Rgba8, fill: &DrawFill) {
-    let x0 = fill.rect[0].max(0);
-    let y0 = fill.rect[1].max(0);
-    let x1 = (fill.rect[0] + fill.rect[2]).min(image.width as i32);
-    let y1 = (fill.rect[1] + fill.rect[3]).min(image.height as i32);
+fn draw_fill(image: &mut Rgba8, fill: &DrawFill, clip: Option<[i32; 4]>) {
+    let mut x0 = fill.rect[0].max(0);
+    let mut y0 = fill.rect[1].max(0);
+    let mut x1 = (fill.rect[0] + fill.rect[2]).min(image.width as i32);
+    let mut y1 = (fill.rect[1] + fill.rect[3]).min(image.height as i32);
+    if let Some([cx, cy, cw, ch]) = clip {
+        x0 = x0.max(cx);
+        y0 = y0.max(cy);
+        x1 = x1.min(cx + cw);
+        y1 = y1.min(cy + ch);
+    }
     for y in y0..y1 {
         for x in x0..x1 {
             let at = (y as usize * image.width as usize + x as usize) * 4;
@@ -586,14 +694,19 @@ fn draw_fill(image: &mut Rgba8, fill: &DrawFill) {
     }
 }
 
-fn draw_text(image: &mut Rgba8, text: &DrawText, renderer: &dyn TextRenderer) {
+fn draw_text(
+    image: &mut Rgba8,
+    text: &DrawText,
+    renderer: &dyn TextRenderer,
+    clip: Option<[i32; 4]>,
+) {
     let (width, _height) = renderer.measure(&text.text, &text.face, text.size);
     let left = match text.align {
         Align::Center => text.x - width / 2,
         Align::Right => text.x - width,
         _ => text.x,
     };
-    renderer.draw_line(
+    renderer.draw_line_styled(
         image,
         &text.text,
         &text.face,
@@ -602,14 +715,22 @@ fn draw_text(image: &mut Rgba8, text: &DrawText, renderer: &dyn TextRenderer) {
         text.underline,
         left,
         text.y,
+        clip,
+        text.alpha,
     );
 }
 
-fn outline_box(image: &mut Rgba8, rect: [i32; 4], color: [u8; 3]) {
-    let x0 = rect[0].max(0);
-    let y0 = rect[1].max(0);
-    let x1 = (rect[0] + rect[2] - 1).min(image.width as i32 - 1);
-    let y1 = (rect[1] + rect[3] - 1).min(image.height as i32 - 1);
+fn outline_box(image: &mut Rgba8, rect: [i32; 4], color: [u8; 3], clip: Option<[i32; 4]>) {
+    let mut x0 = rect[0].max(0);
+    let mut y0 = rect[1].max(0);
+    let mut x1 = (rect[0] + rect[2] - 1).min(image.width as i32 - 1);
+    let mut y1 = (rect[1] + rect[3] - 1).min(image.height as i32 - 1);
+    if let Some([cx, cy, cw, ch]) = clip {
+        x0 = x0.max(cx);
+        y0 = y0.max(cy);
+        x1 = x1.min(cx + cw - 1);
+        y1 = y1.min(cy + ch - 1);
+    }
     if x1 < x0 || y1 < y0 {
         return;
     }
@@ -623,15 +744,20 @@ fn outline_box(image: &mut Rgba8, rect: [i32; 4], color: [u8; 3]) {
     }
 }
 
-fn draw_graphic(image: &mut Rgba8, graphic: &DrawGraphic, renderer: &dyn TextRenderer) {
-    outline_box(image, graphic.rect, [160, 160, 160]);
+fn draw_graphic(
+    image: &mut Rgba8,
+    graphic: &DrawGraphic,
+    renderer: &dyn TextRenderer,
+    clip: Option<[i32; 4]>,
+) {
+    outline_box(image, graphic.rect, [160, 160, 160], clip);
     let label = match &graphic.value {
         eostudio_core::gui::GuiValue::Text(text) => text.clone(),
         eostudio_core::gui::GuiValue::Number(number) => number.to_string(),
         eostudio_core::gui::GuiValue::Flag(flag) => flag.to_string(),
         _ => graphic.key.clone(),
     };
-    renderer.draw_line(
+    renderer.draw_line_styled(
         image,
         &label,
         "MS Sans Serif",
@@ -640,6 +766,8 @@ fn draw_graphic(image: &mut Rgba8, graphic: &DrawGraphic, renderer: &dyn TextRen
         false,
         graphic.rect[0] + 2,
         graphic.rect[1] + 2,
+        clip,
+        graphic.alpha,
     );
 }
 
@@ -655,13 +783,13 @@ pub fn paint(
     let mut image = Rgba8::filled(width, height, [0, 0, 0, 255]);
     for item in items {
         match &item.kind {
-            DrawKind::Sprite(sprite) => draw_sprite(&mut image, sprite, bitmaps),
-            DrawKind::Fill(fill) => draw_fill(&mut image, fill),
-            DrawKind::Text(draw_text) => draw_text_item(&mut image, draw_text, text),
-            DrawKind::Graphic(graphic) => draw_graphic(&mut image, graphic, text),
+            DrawKind::Sprite(sprite) => draw_sprite(&mut image, sprite, bitmaps, item.clip),
+            DrawKind::Fill(fill) => draw_fill(&mut image, fill, item.clip),
+            DrawKind::Text(draw_text) => draw_text_item(&mut image, draw_text, text, item.clip),
+            DrawKind::Graphic(graphic) => draw_graphic(&mut image, graphic, text, item.clip),
             DrawKind::Figure(figure) => {
-                outline_box(&mut image, figure.rect, [200, 200, 120]);
-                text.draw_line(
+                outline_box(&mut image, figure.rect, [200, 200, 120], item.clip);
+                text.draw_line_styled(
                     &mut image,
                     "figure",
                     "MS Sans Serif",
@@ -670,11 +798,13 @@ pub fn paint(
                     false,
                     figure.rect[0] + 2,
                     figure.rect[1] + 2,
+                    item.clip,
+                    255,
                 );
             }
             DrawKind::Special(special) => {
-                outline_box(&mut image, special.rect, [180, 180, 240]);
-                text.draw_line(
+                outline_box(&mut image, special.rect, [180, 180, 240], item.clip);
+                text.draw_line_styled(
                     &mut image,
                     &special.name,
                     "MS Sans Serif",
@@ -683,6 +813,8 @@ pub fn paint(
                     false,
                     special.rect[0] + 2,
                     special.rect[1] + 2,
+                    item.clip,
+                    255,
                 );
             }
         }
@@ -690,8 +822,13 @@ pub fn paint(
     image
 }
 
-fn draw_text_item(image: &mut Rgba8, text: &DrawText, renderer: &dyn TextRenderer) {
-    draw_text(image, text, renderer);
+fn draw_text_item(
+    image: &mut Rgba8,
+    text: &DrawText,
+    renderer: &dyn TextRenderer,
+    clip: Option<[i32; 4]>,
+) {
+    draw_text(image, text, renderer, clip);
 }
 
 #[cfg(test)]
@@ -713,6 +850,7 @@ mod tests {
             DrawItem {
                 element: "sprite".to_owned(),
                 list_entry: None,
+                clip: None,
                 kind: DrawKind::Sprite(DrawSprite {
                     file: 1,
                     graphic: 5,
@@ -731,6 +869,7 @@ mod tests {
             DrawItem {
                 element: "fill".to_owned(),
                 list_entry: None,
+                clip: None,
                 kind: DrawKind::Fill(DrawFill {
                     rect: [20, 20, 3, 2],
                     color: [0, 0, 255],
@@ -740,11 +879,13 @@ mod tests {
             DrawItem {
                 element: "text".to_owned(),
                 list_entry: None,
+                clip: None,
                 kind: DrawKind::Text(DrawText {
                     text: "AB".to_owned(),
                     face: "MS Sans Serif".to_owned(),
                     size: 8,
                     color: [255, 255, 255],
+                    alpha: 255,
                     underline: true,
                     x: 30,
                     y: 5,
@@ -756,6 +897,7 @@ mod tests {
             DrawItem {
                 element: "alpha".to_owned(),
                 list_entry: None,
+                clip: None,
                 kind: DrawKind::Sprite(DrawSprite {
                     file: 1,
                     graphic: 5,

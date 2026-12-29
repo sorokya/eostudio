@@ -4,18 +4,14 @@ kind = "overlay"
 rect = [0, 0, 640, 480]
 layer = 190
 
-# The strip at the top of the game screen and the corner exit button, drawn after
-# open boxes and windows in RenderGame_ViewPort_Frame (TMainForm.cpp:2993-3011)
-# and again on map loading (TMainForm.cpp:3414-3446).
-
 [[element]]
 id = "stats-button"
 name = "Character Stats Button"
 kind = "image"
 rect = [55, 0, 22, 14]
 hit = [55, 0, 20, 14]
-sprite = "panels.hud-icon-left"
 action = "ui.stats-button"
+sprite = "panels.hud-icon-left"
 
 [[element]]
 id = "quest-button"
@@ -23,8 +19,8 @@ name = "Quest Progress Button"
 kind = "image"
 rect = [77, 0, 22, 14]
 hit = [75, 0, 20, 14]
-sprite = "panels.hud-icon-right"
 action = "ui.quest-button"
+sprite = "panels.hud-icon-right"
 
 [[element]]
 id = "bars-frame"
@@ -39,13 +35,13 @@ name = "Health Bar"
 kind = "bar"
 rect = [125, 4, 80, 5]
 hit = [99, 0, 115, 11]
+action = "ui.toggle-health-text"
+sprite = "panels.status-bar-fill-0"
 value = "hud.health_segments"
 max = 20
-sprite = "panels.status-bar-fill-0"
-direction = "right"
-length = 80
 segments = 20
-action = "ui.toggle-health-text"
+length = 80
+direction = { value = "right" }
 
 [[element]]
 id = "mana-bar"
@@ -53,13 +49,13 @@ name = "Mana Bar"
 kind = "bar"
 rect = [234, 4, 80, 5]
 hit = [214, 0, 109, 11]
+action = "ui.toggle-mana-text"
+sprite = "panels.status-bar-fill-1"
 value = "hud.mana_segments"
 max = 20
-sprite = "panels.status-bar-fill-1"
-direction = "right"
-length = 80
 segments = 20
-action = "ui.toggle-mana-text"
+length = 80
+direction = { value = "right" }
 
 [[element]]
 id = "stamina-bar"
@@ -67,13 +63,13 @@ name = "Stamina Bar"
 kind = "bar"
 rect = [345, 4, 80, 5]
 hit = [325, 0, 109, 11]
+action = "ui.toggle-stamina-text"
+sprite = "panels.status-bar-fill-2"
 value = "hud.stamina_segments"
 max = 20
-sprite = "panels.status-bar-fill-2"
-direction = "right"
-length = 80
 segments = 20
-action = "ui.toggle-stamina-text"
+length = 80
+direction = { value = "right" }
 
 [[element]]
 id = "experience-bar"
@@ -81,13 +77,13 @@ name = "Experience Bar"
 kind = "bar"
 rect = [454, 4, 80, 5]
 hit = [434, 0, 109, 11]
+action = "ui.toggle-experience-text"
+sprite = "panels.status-bar-fill-3"
 value = "hud.experience_segments"
 max = 20
-sprite = "panels.status-bar-fill-3"
-direction = "right"
-length = 80
 segments = 20
-action = "ui.toggle-experience-text"
+length = 80
+direction = { value = "right" }
 
 [[element]]
 id = "top-bar-edge"
@@ -95,76 +91,76 @@ name = "Inactive Top Bar Edge"
 kind = "area"
 rect = [546, 0, 18, 14]
 hit = [546, 0, 18, 14]
-action = "ui.nothing"
 when = [{ value = "main.page", is = "play" }]
+action = "ui.nothing"
 
 [[element]]
 id = "health-text-box"
 name = "Health Text Box"
 kind = "image"
 rect = [101, 10, 109, 20]
-sprite = "panels.hud-bar-text-box"
 when = [{ value = "hud.show_health_text", is = true }]
+sprite = "panels.hud-bar-text-box"
 
 [[element]]
 id = "mana-text-box"
 name = "Mana Text Box"
 kind = "image"
 rect = [210, 10, 109, 20]
-sprite = "panels.hud-bar-text-box"
 when = [{ value = "hud.show_mana_text", is = true }]
+sprite = "panels.hud-bar-text-box"
 
 [[element]]
 id = "stamina-text-box"
 name = "Stamina Text Box"
 kind = "image"
 rect = [321, 10, 109, 20]
-sprite = "panels.hud-bar-text-box"
 when = [{ value = "hud.show_stamina_text", is = true }]
+sprite = "panels.hud-bar-text-box"
 
 [[element]]
 id = "experience-text-box"
 name = "Experience Text Box"
 kind = "image"
 rect = [430, 10, 109, 20]
-sprite = "panels.hud-bar-text-box"
 when = [{ value = "hud.show_experience_text", is = true }]
+sprite = "panels.hud-bar-text-box"
 
 [[element]]
 id = "health-text"
 name = "Health Numbers"
 kind = "label"
 rect = [104, 14, 109, 12]
+when = [{ value = "hud.show_health_text", is = true }]
 text = "{status.health}/{status.max_health}"
 style = "top-bar"
-when = [{ value = "hud.show_health_text", is = true }]
 
 [[element]]
 id = "mana-text"
 name = "Mana Numbers"
 kind = "label"
 rect = [213, 14, 109, 12]
+when = [{ value = "hud.show_mana_text", is = true }]
 text = "{status.mana}/{status.max_mana}"
 style = "top-bar"
-when = [{ value = "hud.show_mana_text", is = true }]
 
 [[element]]
 id = "stamina-text"
 name = "Stamina Numbers"
 kind = "label"
 rect = [324, 14, 109, 12]
+when = [{ value = "hud.show_stamina_text", is = true }]
 text = "{status.stamina}/{status.max_stamina}"
 style = "top-bar"
-when = [{ value = "hud.show_stamina_text", is = true }]
 
 [[element]]
 id = "experience-text"
 name = "Experience To Next Level"
 kind = "label"
 rect = [433, 14, 109, 12]
+when = [{ value = "hud.show_experience_text", is = true }]
 text = "{status.experience_to_next_level}"
 style = "top-bar"
-when = [{ value = "hud.show_experience_text", is = true }]
 
 [[element]]
 id = "corner-button"
@@ -172,6 +168,6 @@ name = "Exit Game Button"
 kind = "button"
 rect = [590, 328, 39, 22]
 hit = [594, 333, 30, 17]
-sprite = "iface.corner-button"
 action = "ui.corner-exit"
 hint = "[ {text:game.Button} ] {text:game.ExitGameAndGo}"
+sprite = "iface.corner-button"
