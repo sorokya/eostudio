@@ -5324,7 +5324,7 @@ fn r11_create_review_screenshots() {
     if !import_0329_project(&project_dir) {
         return;
     }
-    // Build the showcase and nine-part screens once through the real UI messages, then
+    // Build the showcase and Any Size Window screens once through the real UI messages, then
     // open copies of the saved project in each theme and size.
     {
         let config = temp.path.join("setup-config");
@@ -5338,150 +5338,6 @@ fn r11_create_review_screenshots() {
         }
         let form = h.app().form;
         h.ui().set_form_size(form, 1280, 900);
-        settle(&mut h);
-
-        // Showcase window from a frame with real parts.
-        h.send(Msg::Menu(MenuMsg::NewScreen));
-        settle(&mut h);
-        let frame_index = match h.app().gui_screen_dialog.as_ref() {
-            Some(crate::gui_doc::create::GuiScreenDialog::New(dialog)) => dialog
-                .frames
-                .iter()
-                .position(|frame| frame.sprite == "trade.background")
-                .or_else(|| {
-                    dialog
-                        .frames
-                        .iter()
-                        .enumerate()
-                        .max_by_key(|(_, frame)| (frame.width as i64) * (frame.height as i64))
-                        .map(|(index, _)| index)
-                })
-                .expect("ready frame"),
-            _ => panic!("new screen dialog"),
-        };
-        h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Name(
-            "Showcase Window".to_owned(),
-        ))));
-        h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Kind(0))));
-        h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Start(1))));
-        h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Frame(
-            Some(frame_index),
-        ))));
-        h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Accept)));
-        settle(&mut h);
-        let doc = DocKey::GuiScreen("showcase-window".to_owned());
-        let (origin_x, origin_y) = {
-            let state = screen_doc(&h, &doc);
-            (state.surface_origin_x, state.surface_origin_y)
-        };
-        let place = |h: &mut Harness<App>, group: usize, key: &str, x: i32, y: i32| -> String {
-            h.send(Msg::Gui(GuiMsg::PaletteGroup(group)));
-            settle(h);
-            let row = {
-                let state = screen_doc(h, &doc);
-                state
-                    .palette
-                    .visible
-                    .iter()
-                    .position(|item_index| state.palette.all_items[*item_index].key == key)
-                    .unwrap_or_else(|| panic!("palette item {key}"))
-            };
-            h.send(Msg::Gui(GuiMsg::PaletteActivate(Some(row))));
-            settle(h);
-            let item = {
-                let state = screen_doc(h, &doc);
-                state.palette.current_item().expect("selected part").clone()
-            };
-            h.send(Msg::Gui(GuiMsg::Design {
-                doc: doc.clone(),
-                event: bevel::DesignEvent::Create(bevel::DesignCreate {
-                    rect: bevel::Rect::new(x + origin_x, y + origin_y, item.width, item.height),
-                    clicked: true,
-                }),
-            }));
-            settle(h);
-            screen_doc(h, &doc)
-                .primary
-                .clone()
-                .expect("new part selected")
-        };
-        let title = place(&mut h, 1, "builtin.title", 16, 10);
-        let _list = place(&mut h, 2, "builtin.list", 16, 40);
-        let _text_box = place(&mut h, 1, "builtin.text-box", 286, 40);
-        let _grid = place(&mut h, 2, "builtin.item-grid", 286, 70);
-        let bar = place(&mut h, 3, "builtin.bar", 286, 184);
-        let ok = place(&mut h, 0, "builtin.button", 316, 208);
-        let cancel = place(&mut h, 0, "builtin.cancel-button", 414, 208);
-        let change = |h: &mut Harness<App>, part: &str, id: u32, value: PropValue| {
-            h.send(Msg::Gui(GuiMsg::SelectPart {
-                doc: doc.clone(),
-                part: Some(part.to_owned()),
-            }));
-            settle(h);
-            h.send(Msg::Gui(GuiMsg::PropertyChange {
-                doc: doc.clone(),
-                id: PropertyId::new(id),
-                value,
-            }));
-            settle(h);
-        };
-        change(
-            &mut h,
-            &title,
-            60,
-            PropValue::Text("Parts Showcase".to_owned()),
-        );
-        change(&mut h, &ok, 61, PropValue::Text("OK".to_owned()));
-        change(&mut h, &cancel, 61, PropValue::Text("Cancel".to_owned()));
-        {
-            let data = h.app().open.as_ref().unwrap().project.gui_data();
-            let screen = &data.screens["showcase-window"];
-            let caption = |id: &str| {
-                screen
-                    .elements
-                    .iter()
-                    .find(|element| element.id == id)
-                    .and_then(|element| element.caption.clone())
-            };
-            assert_eq!(caption(&ok).as_deref(), Some("OK"), "ok caption");
-            assert_eq!(
-                caption(&cancel).as_deref(),
-                Some("Cancel"),
-                "cancel caption"
-            );
-        }
-        select_part(&mut h, &doc, &ok);
-        h.send(Msg::Gui(GuiMsg::OpenActionChooser {
-            doc: doc.clone(),
-            field: 0,
-        }));
-        settle(&mut h);
-        h.send(Msg::Gui(GuiMsg::Chooser(ChooserMsg::NewName(
-            "Showcase Action".to_owned(),
-        ))));
-        h.send(Msg::Gui(GuiMsg::Chooser(ChooserMsg::NewDescription(
-            "A sample project action".to_owned(),
-        ))));
-        h.send(Msg::Gui(GuiMsg::Chooser(ChooserMsg::Create)));
-        settle(&mut h);
-        h.send(Msg::Gui(GuiMsg::Chooser(ChooserMsg::Use)));
-        settle(&mut h);
-        select_part(&mut h, &doc, &bar);
-        h.send(Msg::Gui(GuiMsg::OpenValueChooser {
-            doc: doc.clone(),
-            field: 0,
-        }));
-        settle(&mut h);
-        h.send(Msg::Gui(GuiMsg::Chooser(ChooserMsg::NewName(
-            "Showcase Value".to_owned(),
-        ))));
-        h.send(Msg::Gui(GuiMsg::Chooser(ChooserMsg::NewKind(1))));
-        h.send(Msg::Gui(GuiMsg::Chooser(ChooserMsg::NewSample(
-            "7".to_owned(),
-        ))));
-        h.send(Msg::Gui(GuiMsg::Chooser(ChooserMsg::Create)));
-        settle(&mut h);
-        h.send(Msg::Gui(GuiMsg::Chooser(ChooserMsg::Use)));
         settle(&mut h);
 
         // Cut an Any Size Window frame from the clean crafter window picture
@@ -5536,26 +5392,28 @@ fn r11_create_review_screenshots() {
         let any_size_sprite = any_size.key.clone();
         drop(setup_data);
 
-        for (name, key, left, top, width, height) in [
-            ("Any Size 200", "any-size-200", 220, 180, 200, 120),
-            ("Any Size 340", "any-size-340", 150, 130, 340, 220),
-            ("Any Size 560", "any-size-560", 40, 60, 560, 360),
-        ] {
+        let open_any_size_window = |h: &mut Harness<App>,
+                                    name: &str,
+                                    key: &str,
+                                    left: i32,
+                                    top: i32,
+                                    width: i32,
+                                    height: i32| {
             h.send(Msg::Menu(MenuMsg::NewScreen));
-            settle(&mut h);
+            settle(h);
             h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Name(
                 name.to_owned(),
             ))));
             h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Kind(0))));
             h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Start(0))));
             h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Accept)));
-            settle(&mut h);
+            settle(h);
             let frame_doc = DocKey::GuiScreen(key.to_owned());
             h.send(Msg::Gui(GuiMsg::SelectPart {
                 doc: frame_doc.clone(),
                 part: None,
             }));
-            settle(&mut h);
+            settle(h);
             for (id, value) in [(3u32, left), (4, top), (5, width), (6, height)] {
                 h.send(Msg::Gui(GuiMsg::PropertyChange {
                     doc: frame_doc.clone(),
@@ -5563,11 +5421,11 @@ fn r11_create_review_screenshots() {
                     value: PropValue::Integer(value),
                 }));
             }
-            settle(&mut h);
+            settle(h);
             h.send(Msg::Gui(GuiMsg::PaletteGroup(4)));
-            settle(&mut h);
+            settle(h);
             let row = {
-                let state = screen_doc(&h, &frame_doc);
+                let state = screen_doc(h, &frame_doc);
                 state
                     .palette
                     .visible
@@ -5578,7 +5436,7 @@ fn r11_create_review_screenshots() {
                     .expect("image part")
             };
             h.send(Msg::Gui(GuiMsg::PaletteActivate(Some(row))));
-            settle(&mut h);
+            settle(h);
             h.send(Msg::Gui(GuiMsg::Design {
                 doc: frame_doc.clone(),
                 event: bevel::DesignEvent::Create(bevel::DesignCreate {
@@ -5586,8 +5444,8 @@ fn r11_create_review_screenshots() {
                     clicked: true,
                 }),
             }));
-            settle(&mut h);
-            let image_id = screen_doc(&h, &frame_doc)
+            settle(h);
+            let image_id = screen_doc(h, &frame_doc)
                 .primary
                 .clone()
                 .expect("image part added");
@@ -5598,20 +5456,20 @@ fn r11_create_review_screenshots() {
                     value: PropValue::Integer(value),
                 }));
             }
-            settle(&mut h);
+            settle(h);
             h.send(Msg::Gui(GuiMsg::PropertyActivate {
                 doc: frame_doc.clone(),
                 id: PropertyId::new(40),
             }));
-            settle(&mut h);
+            settle(h);
             h.send(Msg::Gui(GuiMsg::PickerFilter("Any Size Window".to_owned())));
-            settle(&mut h);
+            settle(h);
             h.send(Msg::Gui(GuiMsg::PickerSelect(Some(0))));
-            settle(&mut h);
+            settle(h);
             h.send(Msg::Gui(GuiMsg::PickerAccept {
                 mode: GuiPickerMode::Sprites,
             }));
-            settle(&mut h);
+            settle(h);
             let data = h.app().open.as_ref().unwrap().project.gui_data();
             let chosen = data.screens[key]
                 .elements
@@ -5619,6 +5477,141 @@ fn r11_create_review_screenshots() {
                 .find(|element| element.id == image_id)
                 .unwrap();
             assert_eq!(chosen.sprite.as_deref(), Some(any_size_sprite.as_str()));
+        };
+
+        // Showcase window: a clean Any Size Window frame with finished parts,
+        // aligned to margins and never overlapping.
+        open_any_size_window(
+            &mut h,
+            "Showcase Window",
+            "showcase-window",
+            40,
+            60,
+            560,
+            240,
+        );
+        let doc = DocKey::GuiScreen("showcase-window".to_owned());
+        let (origin_x, origin_y) = {
+            let state = screen_doc(&h, &doc);
+            (state.surface_origin_x, state.surface_origin_y)
+        };
+        let place = |h: &mut Harness<App>, group: usize, key: &str, x: i32, y: i32| -> String {
+            h.send(Msg::Gui(GuiMsg::PaletteGroup(group)));
+            settle(h);
+            let row = {
+                let state = screen_doc(h, &doc);
+                state
+                    .palette
+                    .visible
+                    .iter()
+                    .position(|item_index| state.palette.all_items[*item_index].key == key)
+                    .unwrap_or_else(|| panic!("palette item {key}"))
+            };
+            h.send(Msg::Gui(GuiMsg::PaletteActivate(Some(row))));
+            settle(h);
+            let item = {
+                let state = screen_doc(h, &doc);
+                state.palette.current_item().expect("selected part").clone()
+            };
+            h.send(Msg::Gui(GuiMsg::Design {
+                doc: doc.clone(),
+                event: bevel::DesignEvent::Create(bevel::DesignCreate {
+                    rect: bevel::Rect::new(x + origin_x, y + origin_y, item.width, item.height),
+                    clicked: true,
+                }),
+            }));
+            settle(h);
+            screen_doc(h, &doc)
+                .primary
+                .clone()
+                .expect("new part selected")
+        };
+        let title = place(&mut h, 1, "builtin.title", 16, 10);
+        let _list = place(&mut h, 2, "builtin.list", 16, 36);
+        let text_box = place(&mut h, 1, "builtin.text-box", 286, 36);
+        let _grid = place(&mut h, 2, "builtin.item-grid", 286, 62);
+        let bar = place(&mut h, 3, "builtin.bar", 286, 176);
+        let ok = place(&mut h, 0, "builtin.button", 356, 196);
+        let cancel = place(&mut h, 0, "builtin.cancel-button", 454, 196);
+        let change = |h: &mut Harness<App>, part: &str, id: u32, value: PropValue| {
+            h.send(Msg::Gui(GuiMsg::SelectPart {
+                doc: doc.clone(),
+                part: Some(part.to_owned()),
+            }));
+            settle(h);
+            h.send(Msg::Gui(GuiMsg::PropertyChange {
+                doc: doc.clone(),
+                id: PropertyId::new(id),
+                value,
+            }));
+            settle(h);
+        };
+        change(&mut h, &text_box, 23, PropValue::Integer(156));
+        change(
+            &mut h,
+            &title,
+            60,
+            PropValue::Text("Parts Showcase".to_owned()),
+        );
+        change(&mut h, &ok, 61, PropValue::Text("OK".to_owned()));
+        change(&mut h, &cancel, 61, PropValue::Text("Cancel".to_owned()));
+        {
+            let data = h.app().open.as_ref().unwrap().project.gui_data();
+            let screen = &data.screens["showcase-window"];
+            let caption = |id: &str| {
+                screen
+                    .elements
+                    .iter()
+                    .find(|element| element.id == id)
+                    .and_then(|element| element.caption.clone())
+            };
+            assert_eq!(caption(&ok).as_deref(), Some("OK"), "ok caption");
+            assert_eq!(
+                caption(&cancel).as_deref(),
+                Some("Cancel"),
+                "cancel caption"
+            );
+        }
+        select_part(&mut h, &doc, &ok);
+        h.send(Msg::Gui(GuiMsg::OpenActionChooser {
+            doc: doc.clone(),
+            field: 0,
+        }));
+        settle(&mut h);
+        h.send(Msg::Gui(GuiMsg::Chooser(ChooserMsg::NewName(
+            "Showcase Action".to_owned(),
+        ))));
+        h.send(Msg::Gui(GuiMsg::Chooser(ChooserMsg::NewDescription(
+            "A sample project action".to_owned(),
+        ))));
+        h.send(Msg::Gui(GuiMsg::Chooser(ChooserMsg::Create)));
+        settle(&mut h);
+        h.send(Msg::Gui(GuiMsg::Chooser(ChooserMsg::Use)));
+        settle(&mut h);
+        select_part(&mut h, &doc, &bar);
+        h.send(Msg::Gui(GuiMsg::OpenValueChooser {
+            doc: doc.clone(),
+            field: 0,
+        }));
+        settle(&mut h);
+        h.send(Msg::Gui(GuiMsg::Chooser(ChooserMsg::NewName(
+            "Showcase Value".to_owned(),
+        ))));
+        h.send(Msg::Gui(GuiMsg::Chooser(ChooserMsg::NewKind(1))));
+        h.send(Msg::Gui(GuiMsg::Chooser(ChooserMsg::NewSample(
+            "80".to_owned(),
+        ))));
+        h.send(Msg::Gui(GuiMsg::Chooser(ChooserMsg::Create)));
+        settle(&mut h);
+        h.send(Msg::Gui(GuiMsg::Chooser(ChooserMsg::Use)));
+        settle(&mut h);
+
+        for (name, key, left, top, width, height) in [
+            ("Any Size 200", "any-size-200", 220, 180, 200, 120),
+            ("Any Size 340", "any-size-340", 150, 130, 340, 220),
+            ("Any Size 560", "any-size-560", 40, 60, 560, 360),
+        ] {
+            open_any_size_window(&mut h, name, key, left, top, width, height);
         }
         save_and_wait(&mut h);
         {
@@ -5640,13 +5633,14 @@ fn r11_create_review_screenshots() {
     }
 
     let subjects = [
-        "new-window",
+        "showcase-window",
         "any-size-200",
         "any-size-340",
         "any-size-560",
         "palette",
         "new-screen-dialog",
         "value-chooser",
+        "action-chooser",
     ];
     let looks: &[(&str, &str, u32, u32)] = &[
         ("Classic", "Windows Standard", 1024, 768),
@@ -5686,7 +5680,7 @@ fn r11_create_review_screenshots() {
             let form = h.app().form;
             h.ui().set_form_size(form, *width as i32, *height as i32);
             match subject {
-                "new-window" => {
+                "showcase-window" => {
                     let doc = DocKey::GuiScreen("showcase-window".to_owned());
                     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
                     settle(&mut h);
@@ -5752,6 +5746,17 @@ fn r11_create_review_screenshots() {
                     h.send(Msg::Gui(GuiMsg::PropertyActivate {
                         doc: doc.clone(),
                         id: PropertyId::new(260),
+                    }));
+                    settle(&mut h);
+                }
+                "action-chooser" => {
+                    let doc = DocKey::GuiScreen("shop".to_owned());
+                    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+                    settle(&mut h);
+                    select_part(&mut h, &doc, "close-menu");
+                    h.send(Msg::Gui(GuiMsg::PropertyActivate {
+                        doc: doc.clone(),
+                        id: PropertyId::new(257),
                     }));
                     settle(&mut h);
                 }

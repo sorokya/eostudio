@@ -773,8 +773,8 @@ fn palette_height(doc: &GuiScreenDoc, content_h: i32) -> i32 {
         count.div_ceil(2) as i32
     };
     let per_row = 26;
-    let desired = 43 + rows * per_row + 6;
-    desired.clamp(75, (content_h - 170).max(120))
+    let desired = 43 + rows * per_row + 12;
+    desired.clamp(81, (content_h - 170).max(120))
 }
 
 fn layout_palette(

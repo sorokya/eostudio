@@ -370,26 +370,26 @@ fn builtin_items(data: &GuiData) -> Vec<PaletteItem> {
         "progress-background",
         "Progress Background",
         ElementKind::Fill,
-        [0, 0, 100, 6],
+        [0, 0, 100, 8],
     );
     bar_back.color = Some("#1d140d".to_owned());
     let mut bar = base(
         "progress-bar",
         "Progress Bar",
         ElementKind::Bar,
-        [0, 1, 100, 2],
+        [0, 1, 100, 5],
     );
     bar.value = Some("status.health".to_owned());
     bar.max = Some(NumericRef::Value("status.max_health".to_owned()));
     bar.length = Some(100);
     bar.direction = Some(NumericRef::Value("right".to_owned()));
-    bar.sprite = Some("panels.boss-health-fill-0".to_owned());
+    bar.sprite = Some("panels.status-bar-fill-0".to_owned());
     items.push(PaletteItem {
         key: "builtin.bar".to_owned(),
         name: "Progress Bar".to_owned(),
         group: 3,
         width: 100,
-        height: 6,
+        height: 8,
         icon: PaletteIcon::Bar,
         elements: vec![bar_back, bar],
     });
@@ -716,7 +716,7 @@ pub(crate) fn refresh_palette(
     let rows = visible_count.div_ceil(2).max(1) as i32;
     let canvas_h = rows * ITEM_HEIGHT;
     let vertical = canvas_h > palette.view_h.max(1);
-    palette.canvas_w = (palette.view_w - 4 - i32::from(vertical) * 17).max(40);
+    palette.canvas_w = (palette.view_w - 8 - i32::from(vertical) * 17).max(40);
     let selected_key = palette
         .selected
         .and_then(|index| palette.all_items.get(index))
