@@ -58,7 +58,10 @@ fn check_recordings_cell(cell: &str, key: &str, label: &str) {
         return;
     }
     let names: Vec<&str> = cell.split(',').map(str::trim).collect();
-    assert!(!names.is_empty(), "{label} {key} has an empty recordings cell");
+    assert!(
+        !names.is_empty(),
+        "{label} {key} has an empty recordings cell"
+    );
     for name in names {
         assert!(
             name.len() > 2 && name.starts_with('`') && name.ends_with('`'),
@@ -127,8 +130,7 @@ fn coverage_lists_every_screen_element_source_message_and_special() {
         if recordings == "none" {
             assert!(
                 text.lines().any(|line| {
-                    line.contains(&format!("`{key}`"))
-                        && line.contains("checked against the code:")
+                    line.contains(&format!("`{key}`")) && line.contains("checked against the code:")
                 }),
                 "screen {key} has no recording and needs a `checked against the code:` line"
             );

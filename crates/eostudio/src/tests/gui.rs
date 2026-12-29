@@ -961,7 +961,7 @@ fn compare_with_client_default_lists_differences_and_jumps_to_the_part() {
         .iter()
         .position(|row| row.part.as_deref() == Some("title") && row.property == "Place")
         .expect("changed place row");
-    assert_eq!(rows[row].part_name, "Shop keeper name");
+    assert_eq!(rows[row].part_name, "Shop Keeper Name");
     assert_eq!(h.ui()[list].len(), rows.len());
     h.send(Msg::Dock(DockMsg::CloseRequested(doc.panel_id())));
     settle(&mut h);
@@ -982,7 +982,6 @@ fn preview_bar_lists_pages_hover_empty_and_long_list_and_uses_record_samples() {
         (state.preview_names.clone(), state.preview_combo)
     };
     for wanted in [
-        "Sample",
         "Menu",
         "Buy",
         "Sell",
@@ -1895,7 +1894,7 @@ fn search_finds_interface_screens_and_parts_and_opens_them() {
             .search_state
             .entries
             .iter()
-            .any(|entry| entry.kind == "Interface part" && entry.text == "Shop keeper name")
+            .any(|entry| entry.kind == "Interface part" && entry.text == "Shop Keeper Name")
     );
     h.send(Msg::Search(SearchMsg::Filter(
         "shop keeper name".to_owned(),
@@ -1905,7 +1904,7 @@ fn search_finds_interface_screens_and_parts_and_opens_them() {
     assert!(!shown.is_empty());
     let top = &h.app().search_state.entries[shown[0]];
     assert_eq!(top.group, crate::shell::search::SearchGroup::InterfaceParts);
-    assert_eq!(top.text, "Shop keeper name");
+    assert_eq!(top.text, "Shop Keeper Name");
     let entry_row = h
         .app()
         .search_state
@@ -2058,7 +2057,7 @@ fn properties_panel_shows_empty_single_and_multiple_selection_states() {
     select_part(&mut h, &doc, "menu-buy-title");
     let props = screen_doc(&h, &doc).props;
     let name_row = leaf(&mut h, props, "Name");
-    assert_eq!(name_row.display_text(), "Buy list entry");
+    assert_eq!(name_row.display_text(), "Buy List Entry");
     assert!(!name_row.is_different());
 
     // Two parts: differing values show "(different)", matching values stay plain.
@@ -2460,7 +2459,7 @@ fn every_screen_opens_in_both_presets_without_gui_problems() {
         (
             "gui-all-03x",
             "0.3.x",
-            69usize,
+            70usize,
             (|label: &str, w: i32, h: i32| open_0329_project(label, w, h))
                 as fn(&str, i32, i32) -> Option<(Harness<App>, TempDir, TestHooks)>,
         ),
