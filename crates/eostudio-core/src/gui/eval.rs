@@ -100,6 +100,22 @@ impl GuiState {
     }
 }
 
+/// Real text metrics supplied by the caller (the renderer's strikes or a table).
+pub trait TextMetrics {
+    /// Returns `(width, line_height)` in pixels for one line of text.
+    fn measure(&self, text: &str, face: &str, size: i32, bold: bool) -> (i32, i32);
+}
+
+/// No metrics: used only by callers that do not draw or wrap text (widths are zero).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoTextMetrics;
+
+impl TextMetrics for NoTextMetrics {
+    fn measure(&self, _text: &str, _face: &str, _size: i32, _bold: bool) -> (i32, i32) {
+        (0, 0)
+    }
+}
+
 fn default_value(value: &ValueDef) -> GuiValue {
     match value.kind {
         ValueType::Text | ValueType::Choice | ValueType::Color => GuiValue::Text(String::new()),
@@ -273,6 +289,7 @@ struct Context<'a> {
     state: &'a GuiState,
     screen: &'a Screen,
     item: Option<&'a BTreeMap<String, GuiValue>>,
+    metrics: &'a dyn TextMetrics,
 }
 
 impl<'a> Context<'a> {
@@ -282,6 +299,7 @@ impl<'a> Context<'a> {
             state: self.state,
             screen: self.screen,
             item: Some(item),
+            metrics: self.metrics,
         }
     }
 
@@ -576,36 +594,21 @@ fn choose_sprite(
     Some((sprite, rect))
 }
 
-// MS Sans Serif 10 pt advances for ASCII 32..126 (from wine-ms-sans-serif.bvf).
-// Other sizes scale this table; the values reproduce the client's wrapping.
-const MS_SANS_10_WIDTHS: [u8; 95] = [
-    3, 3, 5, 7, 7, 12, 9, 3, 4, 4, 5, 7, 3, 4, 3, 4, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 3, 3, 7, 7, 7,
-    7, 14, 9, 9, 9, 10, 9, 8, 10, 10, 3, 7, 8, 7, 11, 10, 10, 9, 10, 10, 9, 9, 10, 9, 13, 8, 9, 8,
-    4, 4, 4, 7, 7, 4, 8, 8, 7, 8, 8, 3, 8, 7, 3, 3, 7, 3, 11, 7, 8, 8, 8, 4, 7, 3, 7, 7, 9, 6, 7,
-    6, 5, 3, 5, 9,
-];
-
-fn approx_text_width(text: &str, size: i32) -> i32 {
-    let mut units = 0i64;
-    for ch in text.chars() {
-        let code = ch as u32;
-        let width = if (32..127).contains(&code) {
-            i64::from(MS_SANS_10_WIDTHS[(code - 32) as usize])
-        } else {
-            7
-        };
-        units += width;
-    }
-    let size = i64::from(size.max(1));
-    ((units * size + 5) / 10) as i32
-}
-
-fn wrap_paragraph(paragraph: &str, wrap_width: i32, size: i32, lines: &mut Vec<String>) {
+#[allow(clippy::too_many_arguments)]
+fn wrap_paragraph(
+    paragraph: &str,
+    wrap_width: i32,
+    face: &str,
+    size: i32,
+    bold: bool,
+    metrics: &dyn TextMetrics,
+    lines: &mut Vec<String>,
+) {
     if paragraph.is_empty() {
         lines.push(String::new());
         return;
     }
-    if approx_text_width(paragraph, size) <= wrap_width {
+    if metrics.measure(paragraph, face, size, bold).0 <= wrap_width {
         lines.push(paragraph.to_owned());
         return;
     }
@@ -617,7 +620,7 @@ fn wrap_paragraph(paragraph: &str, wrap_width: i32, size: i32, lines: &mut Vec<S
         while end < chars.len() {
             let mut one = String::new();
             one.push(chars[end]);
-            width += approx_text_width(&one, size);
+            width += metrics.measure(&one, face, size, bold).0;
             end += 1;
             if width >= wrap_width {
                 break;
@@ -689,7 +692,15 @@ fn draw_text_lines(
     if let Some(wrap_width) = resolved.wrap {
         if wrap_width > 0 {
             for paragraph in text.split('\n') {
-                wrap_paragraph(paragraph, wrap_width, size, &mut lines);
+                wrap_paragraph(
+                    paragraph,
+                    wrap_width,
+                    &face,
+                    size,
+                    bold,
+                    ctx.metrics,
+                    &mut lines,
+                );
             }
         } else {
             lines = text.split('\n').map(str::to_owned).collect();
@@ -2416,10 +2427,12 @@ fn follow_position(
     Some([x, y])
 }
 
+#[allow(clippy::too_many_arguments)]
 fn evaluate_screen_inner(
     data: &GuiData,
     state: &GuiState,
     screen_key: &str,
+    metrics: &dyn TextMetrics,
     output: &mut Vec<DrawItem>,
     hits: &mut Vec<HitArea>,
     front_items: &mut Vec<DrawItem>,
@@ -2433,6 +2446,7 @@ fn evaluate_screen_inner(
         state,
         screen,
         item: None,
+        metrics,
     };
     if !eval_conditions(&screen.when, &root_ctx) {
         return;
@@ -2670,20 +2684,48 @@ fn origin_marker() {}
 
 /// Evaluates the open screens of `state` in drawing order.
 pub fn evaluate(data: &GuiData, state: &GuiState) -> Vec<DrawItem> {
-    evaluate_with_hits(data, state).items
+    evaluate_with_metrics(data, state, &NoTextMetrics)
+}
+
+/// Evaluates open screens with the caller's real text metrics (wrapping, widths).
+pub fn evaluate_with_metrics(
+    data: &GuiData,
+    state: &GuiState,
+    metrics: &dyn TextMetrics,
+) -> Vec<DrawItem> {
+    evaluate_with_hits_metrics(data, state, metrics).items
 }
 
 /// Evaluates one screen as if only it is open (with preview values from `state`).
 pub fn evaluate_screen(data: &GuiData, screen_key: &str, state: &GuiState) -> Vec<DrawItem> {
+    evaluate_screen_with_metrics(data, screen_key, state, &NoTextMetrics)
+}
+
+/// Evaluates one screen with the caller's real text metrics.
+pub fn evaluate_screen_with_metrics(
+    data: &GuiData,
+    screen_key: &str,
+    state: &GuiState,
+    metrics: &dyn TextMetrics,
+) -> Vec<DrawItem> {
     let mut state = state.clone();
     if state.open_screens.is_empty() {
         state.open_screens.push(screen_key.to_owned());
     }
-    evaluate(data, &state)
+    evaluate_with_metrics(data, &state, metrics)
 }
 
 /// Evaluates open screens and returns both draw items and click areas.
 pub fn evaluate_with_hits(data: &GuiData, state: &GuiState) -> Evaluation {
+    evaluate_with_hits_metrics(data, state, &NoTextMetrics)
+}
+
+/// Evaluates open screens with real text metrics and returns draw items and hit areas.
+pub fn evaluate_with_hits_metrics(
+    data: &GuiData,
+    state: &GuiState,
+    metrics: &dyn TextMetrics,
+) -> Evaluation {
     let mut screens: Vec<&str> = state.open_screens.iter().map(String::as_str).collect();
     screens.sort_by_key(|key| {
         data.screens
@@ -2700,6 +2742,7 @@ pub fn evaluate_with_hits(data: &GuiData, state: &GuiState) -> Evaluation {
             data,
             state,
             key,
+            metrics,
             &mut output,
             &mut hits,
             &mut front_items,

@@ -300,7 +300,7 @@ line = 4
 
 Texts the client addresses by number only (keyboard layouts, loading tips) get a readable key here as well.
 
-Text drawing uses the strikes in `../bevel/assets/fonts`: `wine-ms-sans-serif.bvf` stands in for MS Sans Serif (8, 10 and 12 pt). Arial uses the closest available strike, `bevel-ui-sans.bvf` (Selawik 9 pt), for its 7 and 10 pt labels and credits.
+Text drawing uses the strikes in `../bevel/assets/fonts`: `wine-ms-sans-serif.bvf` is the exact MS Sans Serif (7, 8, 10 and 12 pt); `bevel-arial-metric.bvf` (bevel Metric Sans, Liberation Sans) is metric-compatible with Windows Arial at its 6 to 20 pt sizes and has the same advances on every recorded text line. The Arial line top is shifted to the Windows cell's ascent. Wrapping measures with the caller's `TextMetrics` (the renderer's strikes), not a table of its own.
 
 The editor shows the real words, never the name: pick a string from a list, edit it in place, or open it in its table;
 the string tables show where a string is used. The export carries the names, the numbers and the words themselves.

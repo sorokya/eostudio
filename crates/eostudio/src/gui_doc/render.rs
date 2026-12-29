@@ -927,7 +927,10 @@ pub fn preview_visible_ids(
     let empty = preview.name == "Empty";
     let long = preview.name == "Long List";
     let state = preview_state(data, project, preview, screen_key, empty, long);
-    let evaluation = gui::evaluate_with_hits(data, &state);
+    let evaluation = match fonts() {
+        Some(fonts) => gui::evaluate_with_hits_metrics(data, &state, fonts),
+        None => gui::evaluate_with_hits(data, &state),
+    };
     let mut visible = std::collections::BTreeSet::new();
     for item in evaluation.items {
         visible.insert(item.element);
@@ -962,7 +965,7 @@ pub fn render_screen(
     let empty = preview.name == "Empty";
     let long = preview.name == "Long List";
     let state = preview_state(&local, project, preview, screen_key, empty, long);
-    let items = gui::evaluate_screen(&local, screen_key, &state);
+    let items = gui::evaluate_screen_with_metrics(&local, screen_key, &state, fonts);
     let rendered = paint(
         &items,
         width as u32,
@@ -1016,7 +1019,7 @@ pub fn render_composed(
     let state = preview_state(data, project, preview, screen_key, empty, long);
     let mut backdrop_state = state.clone();
     backdrop_state.open_screens = backdrop;
-    let backdrop_items = gui::evaluate(data, &backdrop_state);
+    let backdrop_items = gui::evaluate_with_metrics(data, &backdrop_state, fonts);
     let mut rendered = eostudio_render::gui::paint(
         &backdrop_items,
         640,
@@ -1029,7 +1032,7 @@ pub fn render_composed(
         pixel[1] = (u16::from(pixel[1]) * 55 / 100) as u8;
         pixel[2] = (u16::from(pixel[2]) * 55 / 100) as u8;
     }
-    let items = gui::evaluate_screen(data, screen_key, &state);
+    let items = gui::evaluate_screen_with_metrics(data, screen_key, &state, fonts);
     eostudio_render::gui::paint_over(&mut rendered, &items, source as &dyn BitmapSource, fonts);
     Image::from_rgba(rendered.width, rendered.height, rendered.pixels).ok()
 }

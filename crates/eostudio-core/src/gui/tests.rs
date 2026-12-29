@@ -773,6 +773,36 @@ text = "@"
 }
 
 #[test]
+fn removed_toml_loader_reads_the_0_0_28_overlay_and_removes_its_keys() {
+    let text = include_str!("../../presets/gui-0.0.28/removed.toml");
+    let removed = parse_removed("gui-0.0.28/removed.toml", text).expect("removed.toml parses");
+    assert!(removed.screens.contains(&"tooltip".to_owned()));
+    assert!(removed.screens.contains(&"spell-tooltip".to_owned()));
+    assert!(!removed.sprites.is_empty());
+    assert!(!removed.values.is_empty());
+    let data = builtin_for_preset("0.0.28");
+    for key in &removed.screens {
+        assert!(
+            !data.screens.contains_key(key),
+            "screen {key} was not removed"
+        );
+    }
+    for key in &removed.sprites {
+        assert!(
+            !data.sprites.contains_key(key),
+            "sprite {key} was not removed"
+        );
+    }
+    for key in &removed.values {
+        assert!(
+            !data.values.contains_key(key),
+            "value {key} was not removed"
+        );
+    }
+    assert_eq!(removed.screens.len(), 11);
+}
+
+#[test]
 fn checks_report_missing_picture_kinds() {
     let mut data = builtin().clone();
     let screen = data.screens.get_mut("memo").expect("memo");

@@ -11,8 +11,8 @@ use std::collections::BTreeMap;
 use super::builtin::{builtin, builtin_effect_sources_for_preset, builtin_for_preset};
 use super::checks::effect_value_exists;
 use super::eval::{
-    DrawItem, GuiState, HitResult, evaluate as evaluate_draw, evaluate_with_hits,
-    scrollbar_thumb_offset,
+    DrawItem, GuiState, HitResult, NoTextMetrics, TextMetrics, evaluate_with_hits_metrics,
+    evaluate_with_metrics, scrollbar_thumb_offset,
 };
 use super::model::*;
 use super::parse::parse_effects as parse_effects_file;
@@ -230,6 +230,7 @@ pub struct GuiRun {
     active_tooltip: Option<String>,
     tick: u64,
     password: String,
+    metrics: Option<Box<dyn TextMetrics>>,
 }
 
 impl GuiRun {
@@ -282,6 +283,7 @@ impl GuiRun {
             active_tooltip: None,
             tick: 0,
             password: String::new(),
+            metrics: None,
         };
         run.default_rects = run
             .data
@@ -427,6 +429,16 @@ impl GuiRun {
         self.state.hovered.as_deref()
     }
 
+    /// Supplies the real text metrics used for wrapping and text widths.
+    pub fn with_text_metrics(mut self, metrics: Box<dyn TextMetrics>) -> Self {
+        self.metrics = Some(metrics);
+        self
+    }
+
+    fn text_metrics(&self) -> &dyn TextMetrics {
+        self.metrics.as_deref().unwrap_or(&NoTextMetrics)
+    }
+
     pub fn status_message(&self) -> Option<&StatusMessage> {
         self.status.as_ref()
     }
@@ -457,7 +469,7 @@ impl GuiRun {
             self.state.open_screens.push(tip.clone());
             pushed.push(tip.clone());
         }
-        let items = evaluate_draw(&self.data, &self.state);
+        let items = evaluate_with_metrics(&self.data, &self.state, self.text_metrics());
         for key in pushed {
             self.state.open_screens.retain(|screen| screen != &key);
         }
@@ -665,7 +677,8 @@ impl GuiRun {
                 continue;
             }
             let saved = std::mem::replace(&mut self.state.open_screens, vec![screen_key.clone()]);
-            let evaluation = evaluate_with_hits(&self.data, &self.state);
+            let evaluation =
+                evaluate_with_hits_metrics(&self.data, &self.state, self.text_metrics());
             self.state.open_screens = saved;
             for area in evaluation.hits.iter().rev() {
                 let rect = self.hit_rect_for(&screen_key, area, for_hover);
@@ -1304,7 +1317,8 @@ impl GuiRun {
                 continue;
             }
             let saved = std::mem::replace(&mut self.state.open_screens, vec![screen_key.clone()]);
-            let evaluation = evaluate_with_hits(&self.data, &self.state);
+            let evaluation =
+                evaluate_with_hits_metrics(&self.data, &self.state, self.text_metrics());
             self.state.open_screens = saved;
             for area in &evaluation.hits {
                 let matches = area.action.as_deref() == Some(name) || area.element == name;

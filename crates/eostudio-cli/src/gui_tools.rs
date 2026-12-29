@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use eostudio_core::gui::checks::check;
-use eostudio_core::gui::eval::{DrawItem, DrawKind, DrawText, GuiState, evaluate};
+use eostudio_core::gui::eval::{DrawItem, DrawKind, DrawText, GuiState, evaluate_with_metrics};
 use eostudio_core::gui::model::*;
 use eostudio_core::gui::parse::GuiError;
 use eostudio_core::gui::project::{GUI_DIR, GuiProject, TOP_FILES};
@@ -1815,23 +1815,28 @@ fn pixel_comparison(
             mark_rect(&mut map_mask, width, height, rect);
         }
     }
+    let mut content_texts: Vec<(DrawText, i32, i32)> = Vec::new();
     for item in items {
         match &item.kind {
             DrawKind::Special(_) => {}
             DrawKind::Text(text) => {
                 let left = left_position(text, fonts);
-                let (text_width, text_height) = fonts.measure(&text.text, &text.face, text.size);
-                mark_rect(
-                    &mut text_mask,
-                    width,
-                    height,
-                    (
-                        left,
-                        text.y,
-                        text_width.max(text.width).max(1),
-                        text_height.max(text.height),
-                    ),
-                );
+                let (text_width, text_height) =
+                    fonts.measure_weight(&text.text, &text.face, text.size, text.bold);
+                if text.content {
+                    content_texts.push((text.clone(), left, text_width));
+                    mark_rect(
+                        &mut text_mask,
+                        width,
+                        height,
+                        (
+                            left,
+                            text.y,
+                            text_width.max(text.width).max(1),
+                            text_height.max(text.height),
+                        ),
+                    );
+                }
             }
             DrawKind::Sprite(sprite)
                 if sprite.alpha == 255 && sprite.transparent == Transparent::None =>
@@ -1854,13 +1859,42 @@ fn pixel_comparison(
         }
     }
     for record in records {
-        if record.get("kind").and_then(Value::as_str) == Some("text")
-            && record
-                .get("text")
-                .and_then(Value::as_str)
-                .is_some_and(|text| !text.is_empty())
-            && let Some(rect) = record_bounds(record)
-        {
+        if record.get("kind").and_then(Value::as_str) != Some("text") {
+            continue;
+        }
+        let Some(text) = record.get("text").and_then(Value::as_str) else {
+            continue;
+        };
+        if text.is_empty() {
+            continue;
+        }
+        let Some(rect) = record_bounds(record) else {
+            continue;
+        };
+        // Only value words ("content") stay out of the pixel comparison; fixed
+        // words whose text operations matched are compared pixel for pixel.
+        let content = content_texts.iter().any(|(model, left, model_width)| {
+            let (ref_x, ref_y, ref_w, _) = rect;
+            ref_y == model.y
+                && record.get("face").and_then(Value::as_str) == Some(model.face.as_str())
+                && record.get("size").and_then(Value::as_i64) == Some(i64::from(model.size))
+                && record
+                    .get("underline")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+                    == model.underline
+                && record
+                    .get("color")
+                    .and_then(Value::as_str)
+                    .and_then(parse_hex_color)
+                    .is_some_and(|color| color == model.color)
+                && match model.align {
+                    Align::Center => ((left + model_width / 2) - (ref_x + ref_w / 2)).abs() <= 1,
+                    Align::Right => ((left + model_width) - (ref_x + ref_w)).abs() <= 1,
+                    _ => ref_x == *left,
+                }
+        });
+        if content {
             let h = rect.3.max(12);
             mark_rect(&mut text_mask, width, height, (rect.0, rect.1, rect.2, h));
         }
@@ -1977,7 +2011,7 @@ pub fn gui_compare(args: &[String]) -> Result<()> {
         };
         let mut state = GuiState::for_preview(&data, screen_key, preview);
         state.texts = texts.clone();
-        let items = evaluate(&data, &state);
+        let items = evaluate_with_metrics(&data, &state, &fonts);
         let model = model_ops(screen_key, &items, &fonts);
         let capture_path = reference_dir.join(&entry.file);
         let Ok(capture_text) = fs::read_to_string(&capture_path) else {

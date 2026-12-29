@@ -581,6 +581,34 @@ impl GuiFonts {
             &self.sans
         }
     }
+
+    /// The Windows Arial cell has a slightly different ascent than the
+    /// metric-compatible strike; align the ink top with the recorded baseline.
+    fn baseline_offset(&self, face: &str, size: i32, bold: bool) -> i32 {
+        let is_arial =
+            face.eq_ignore_ascii_case("Arial") || face.to_ascii_lowercase().contains("arial");
+        if !is_arial {
+            return 0;
+        }
+        let (strike, _) = self.arial.strike(size, bold);
+        let windows_ascent = match strike.point_size {
+            6 => 8,
+            7 => 9,
+            8 => 11,
+            9 => 12,
+            10 => 13,
+            16 => 19,
+            20 => 26,
+            _ => return 0,
+        };
+        windows_ascent - strike.logical_ascent()
+    }
+}
+
+impl eostudio_core::gui::TextMetrics for GuiFonts {
+    fn measure(&self, text: &str, face: &str, size: i32, bold: bool) -> (i32, i32) {
+        measure_with_font(self.font_for(face), text, size, bold)
+    }
 }
 
 impl TextRenderer for GuiFonts {
@@ -603,6 +631,7 @@ impl TextRenderer for GuiFonts {
         x: i32,
         y: i32,
     ) {
+        let y = y + self.baseline_offset(face, size, false);
         draw_with_font(
             self.font_for(face),
             image,
@@ -630,6 +659,7 @@ impl TextRenderer for GuiFonts {
         x: i32,
         y: i32,
     ) {
+        let y = y + self.baseline_offset(face, size, bold);
         draw_with_font(
             self.font_for(face),
             image,
@@ -658,6 +688,7 @@ impl TextRenderer for GuiFonts {
         clip: Option<[i32; 4]>,
         alpha: u8,
     ) {
+        let y = y + self.baseline_offset(face, size, false);
         draw_with_font(
             self.font_for(face),
             image,
@@ -687,6 +718,7 @@ impl TextRenderer for GuiFonts {
         clip: Option<[i32; 4]>,
         alpha: u8,
     ) {
+        let y = y + self.baseline_offset(face, size, bold);
         draw_with_font(
             self.font_for(face),
             image,
