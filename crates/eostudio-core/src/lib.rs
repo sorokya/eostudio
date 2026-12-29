@@ -9,6 +9,7 @@ pub mod edit;
 pub mod eoserv_formulas;
 pub mod formula;
 pub mod formulas;
+pub mod gui;
 pub mod gfx_ids;
 pub mod gfx_layers;
 pub mod gfx_lib;

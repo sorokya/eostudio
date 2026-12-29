@@ -103,7 +103,7 @@ Element kinds and their own fields
 | `button` | `sprite` with states, `action`, `caption` (text drawn by the client on it) |
 | `area` | click area only: `action`, `hint` |
 | `label` | `text`, `style`, `color` (overrides), `align` (left, center, right: x is then the left, middle or right point), `wrap` width, `line_height`, `max_lines` |
-| `edit` | `value`, `style`, `max_length`, `filter`, `case`, `password`, `multiline`, `lines`, `border`, `background`, `strength` |
+| `edit` | `value`, `style`, `max_length`, `filter`, `letter_case`, `password`, `multiline`, `lines`, `border`, `background`, `strength` |
 | `list` | `source` (a list value), `rows`, `columns`, `cell = [w, h]`, `flow` (down, right, inventory); its children are one entry, placed relative to the cell; inside, values start with `item.` |
 | `scrollbar` | `target` (list or label id), `up`, `down`, `thumb` (each `{ rect, hit, sprite }`), `travel`, `step`, `repeat` (ticks between steps while held) |
 | `slider` | `value`, `min`, `max`, `knob = { rect, hit, sprite }`, `travel`: the amount box |
@@ -122,7 +122,7 @@ Screens whose size changes have `[[layout]]` with `when`, `rect` and `draggable`
 Style names may be combined with `underline = true` and `size` on a label.
 
 More fields: `shift = [{ value = "menu.preview.skin", from = 0, x = 22, y = 0 }]` moves an element by (value - from) times x and y (markers, cursors; whole
-numbers, cut off towards zero). `edit`: `filter` = any, letters, digits, letters-digits, name, password, email, amount; `case` = as-typed, upper, lower, first-upper;
+numbers, cut off towards zero). `edit`: `filter` = any, letters, digits, letters-digits, name, password, email, amount; `letter_case` = as-typed, upper, lower, first-upper (named `letter_case` because `case` is the element variant list);
 `spaces` = any, single, none; `min`, `max` for amounts. `hover_hit`: the hover area where it differs from the click area. `hit_shape = [[x, y], ..]`: a click area
 that is no rectangle. `bar`: drawn length = whole part of `length * value / max`; `segments` rounds it to steps. `drag`: window, item, spell, skill, scroll,
 or `none`; `drop`: list of what is accepted, with the action (`{ item = "bank.deposit-item" }`).
