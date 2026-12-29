@@ -9,11 +9,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use eostudio_core::gui::{
-    Align, DrawFill, DrawFigure, DrawGraphic, DrawItem, DrawKind, DrawSpecial, DrawSprite,
+    Align, DrawFigure, DrawFill, DrawGraphic, DrawItem, DrawKind, DrawSpecial, DrawSprite,
     DrawText, GraphicSource, GuiValue, Transparent,
 };
 
-use crate::types::{BitmapRef, BitmapSource, Rgba8};
+use crate::types::{BitmapRef, BitmapSource, CaptchaSheets, Rgba8};
 
 /// The text part of GUI painting: measuring and drawing one line of text.
 pub trait TextRenderer {
@@ -549,6 +549,12 @@ fn blend_pixel(dst: &mut [u8], src: &[u8], alpha: u8) {
         dst[0] = src[0];
         dst[1] = src[1];
         dst[2] = src[2];
+    } else if alpha == 128 {
+        // ExtBlts::HalfBlendBlt averages the even bits of both pixels:
+        // ((dst & 0xFEFEFE) >> 1) + ((src & 0xFEFEFE) >> 1).
+        for channel in 0..3 {
+            dst[channel] = ((dst[channel] & 0xfe) >> 1) + ((src[channel] & 0xfe) >> 1);
+        }
     } else {
         let alpha = i32::from(alpha);
         for channel in 0..3 {
@@ -721,30 +727,6 @@ fn draw_text(
     );
 }
 
-fn outline_box(image: &mut Rgba8, rect: [i32; 4], color: [u8; 3], clip: Option<[i32; 4]>) {
-    let mut x0 = rect[0].max(0);
-    let mut y0 = rect[1].max(0);
-    let mut x1 = (rect[0] + rect[2] - 1).min(image.width as i32 - 1);
-    let mut y1 = (rect[1] + rect[3] - 1).min(image.height as i32 - 1);
-    if let Some([cx, cy, cw, ch]) = clip {
-        x0 = x0.max(cx);
-        y0 = y0.max(cy);
-        x1 = x1.min(cx + cw - 1);
-        y1 = y1.min(cy + ch - 1);
-    }
-    if x1 < x0 || y1 < y0 {
-        return;
-    }
-    for x in x0..=x1 {
-        set_pixel(image, x, y0, color, 255);
-        set_pixel(image, x, y1, color, 255);
-    }
-    for y in y0..=y1 {
-        set_pixel(image, x0, y, color, 255);
-        set_pixel(image, x1, y, color, 255);
-    }
-}
-
 fn graphic_number(value: &GuiValue) -> Option<i64> {
     match value {
         GuiValue::Number(number) => Some(*number),
@@ -832,21 +814,96 @@ fn draw_graphic(
     if src_w <= 0 || src_h <= 0 {
         return;
     }
-    let (dst_x, dst_y) = match graphic.align {
-        Align::Center => (
-            graphic.rect[0] + (graphic.rect[2] - src_w) / 2,
-            graphic.rect[1] + (graphic.rect[3] - src_h) / 2,
-        ),
-        _ => (graphic.rect[0], graphic.rect[1]),
+    let (mut draw_src, draw_w, draw_h, dst_x, dst_y) = if graphic.key == "memo.preview_graphic" {
+        let mut draw_src = src;
+        let mut draw_w = src_w;
+        let mut draw_h = src_h;
+        let mut dst_x;
+        let mut dst_y;
+        if graphic.source == GraphicSource::NpcFrame {
+            let frame_w = src_w;
+            let frame_h = src_h;
+            dst_x = graphic.rect[0] + 108 - frame_w / 2;
+            dst_y = graphic.rect[1] + 55 - frame_h / 2;
+            if dst_y < graphic.rect[1] {
+                dst_y = graphic.rect[1];
+            }
+            if frame_h > 88 {
+                let excess = frame_h - 88;
+                let mut top = 0;
+                if excess > 50 {
+                    top += 20;
+                }
+                if excess > 100 {
+                    top += 20;
+                }
+                if excess > 150 {
+                    top += 20;
+                }
+                draw_src[1] += top;
+                draw_h = 88;
+            }
+            if frame_w > 200 {
+                let trim = (frame_w - 200) / 2;
+                draw_src[0] += trim;
+                draw_w = 200;
+                dst_x = graphic.rect[0];
+            }
+        } else {
+            dst_x = graphic.rect[0] + 108 - src_w / 2;
+            dst_y = graphic.rect[1] + 50 - src_h / 2;
+        }
+        // Keep the preview inside the 220x99 memo picture area.
+        let clip_left = graphic.rect[0];
+        let clip_top = graphic.rect[1];
+        let clip_right = clip_left + 220;
+        let clip_bottom = clip_top + 99;
+        let mut cut_left = 0;
+        if dst_x < clip_left {
+            cut_left = clip_left - dst_x;
+        }
+        let mut cut_top = 0;
+        if dst_y < clip_top {
+            cut_top = clip_top - dst_y;
+        }
+        let over_right = (dst_x + draw_w - clip_right).max(0);
+        let over_bottom = (dst_y + draw_h - clip_bottom).max(0);
+        if cut_left > 0 {
+            draw_src[0] += cut_left;
+            draw_w -= cut_left;
+            dst_x = clip_left;
+        }
+        if cut_top > 0 {
+            draw_src[1] += cut_top;
+            draw_h -= cut_top;
+            dst_y = clip_top;
+        }
+        draw_w -= over_right;
+        draw_h -= over_bottom;
+        (draw_src, draw_w.max(0), draw_h.max(0), dst_x, dst_y)
+    } else {
+        let (dst_x, dst_y) = match graphic.align {
+            Align::Center => (
+                graphic.rect[0] + graphic.rect[2] / 2 - src_w / 2,
+                graphic.rect[1] + graphic.rect[3] / 2 - src_h / 2,
+            ),
+            _ => (graphic.rect[0], graphic.rect[1]),
+        };
+        (src, src_w, src_h, dst_x, dst_y)
     };
+    if draw_w <= 0 || draw_h <= 0 {
+        return;
+    }
+    draw_src[2] = draw_w;
+    draw_src[3] = draw_h;
     let sprite = DrawSprite {
         file: u32::from(file),
         graphic: resource,
-        src,
+        src: draw_src,
         x: dst_x,
         y: dst_y,
-        width: src_w,
-        height: src_h,
+        width: draw_w,
+        height: draw_h,
         transparent: Transparent::Black,
         alpha: graphic.alpha,
         sprite_key: graphic.key.clone(),
@@ -858,7 +915,18 @@ fn draw_graphic(
 
 fn figure_number(map: &std::collections::BTreeMap<String, GuiValue>, keys: &[&str]) -> i64 {
     for key in keys {
-        if let Some(value) = map.get(*key).or_else(|| map.get(&format!("item.{key}"))) {
+        let direct = map.get(*key).or_else(|| map.get(&format!("item.{key}")));
+        let value = direct.or_else(|| {
+            map.iter()
+                .find(|(name, _)| {
+                    name.as_str() == *key
+                        || name
+                            .strip_suffix(key)
+                            .is_some_and(|prefix| prefix.ends_with('.'))
+                })
+                .map(|(_, value)| value)
+        });
+        if let Some(value) = value {
             if let Some(number) = graphic_number(value) {
                 return number;
             }
@@ -984,6 +1052,7 @@ fn setting_number(settings: &eostudio_core::gui::SettingMap, key: &str) -> i64 {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_hair_layer(
     image: &mut Rgba8,
     bitmaps: &dyn BitmapSource,
@@ -1019,7 +1088,7 @@ fn draw_hair_layer(
         }
         for px in x0..x1 {
             let sx = px - dst_x;
-            if sx < 0 || sx >= 28 {
+            if !(0..28).contains(&sx) {
                 continue;
             }
             let at = ((sy as u32 * bitmap.width + sx as u32) * 4) as usize;
@@ -1180,7 +1249,7 @@ fn draw_document(
         return;
     }
     let reference = BitmapRef::new(library, graphic as u32);
-    if bitmaps.pixels(reference).is_none() {
+    let Some(size) = bitmaps.size(reference) else {
         draw_fill(
             image,
             &DrawFill {
@@ -1191,15 +1260,54 @@ fn draw_document(
             clip,
         );
         return;
+    };
+    let view_left = setting_number(&special.settings, "view_left").max(0) as i32;
+    let view_top = setting_number(&special.settings, "view_top").max(0) as i32;
+    let view_width = setting_number(&special.settings, "view_width").max(0) as i32;
+    let view_height = setting_number(&special.settings, "view_height").max(0) as i32;
+    let mut image_width = setting_number(&special.settings, "image_width") as i32;
+    let mut image_height = setting_number(&special.settings, "image_height") as i32;
+    if image_width <= 0 {
+        image_width = size.0 as i32;
+    }
+    if image_height <= 0 {
+        image_height = size.1 as i32;
+    }
+    let scroll_x = setting_number(&special.settings, "scroll_x") as i32;
+    let scroll_y = setting_number(&special.settings, "scroll_y") as i32;
+    let scrolls_x = setting_number(&special.settings, "scrolls_x") != 0;
+    let scrolls_y = setting_number(&special.settings, "scrolls_y") != 0;
+    let window_x = special.rect[0] - view_left;
+    let window_y = special.rect[1] - view_top;
+    let (dst_x, src_x, width) = if !scrolls_x {
+        (view_left + window_x + scroll_x, 0, image_width)
+    } else {
+        (
+            view_left + window_x,
+            scroll_x,
+            view_width.min(special.rect[2]),
+        )
+    };
+    let (dst_y, src_y, height) = if !scrolls_y {
+        (view_top + window_y + scroll_y, 0, image_height)
+    } else {
+        (
+            view_top + window_y,
+            scroll_y,
+            view_height.min(special.rect[3]),
+        )
+    };
+    if width <= 0 || height <= 0 {
+        return;
     }
     let sprite = DrawSprite {
         file: u32::from(library),
         graphic: graphic as u32,
-        src: [0, 0, special.rect[2], special.rect[3]],
-        x: special.rect[0],
-        y: special.rect[1],
-        width: special.rect[2],
-        height: special.rect[3],
+        src: [src_x, src_y, width, height],
+        x: dst_x,
+        y: dst_y,
+        width,
+        height,
         transparent: Transparent::Black,
         alpha: 255,
         sprite_key: "document".to_owned(),
@@ -1207,6 +1315,181 @@ fn draw_document(
         frame: 0,
     };
     draw_sprite(image, &sprite, bitmaps, clip);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_gray_source(
+    image: &mut Rgba8,
+    source: &[u8],
+    source_width: i32,
+    source_height: i32,
+    src_x: i32,
+    src_y: i32,
+    width: i32,
+    height: i32,
+    dst_x: i32,
+    dst_y: i32,
+    alpha: u8,
+    clip: Option<[i32; 4]>,
+) {
+    if width <= 0 || height <= 0 {
+        return;
+    }
+    let mut x0 = dst_x.max(0);
+    let mut y0 = dst_y.max(0);
+    let mut x1 = (dst_x + width).min(image.width as i32);
+    let mut y1 = (dst_y + height).min(image.height as i32);
+    if let Some([cx, cy, cw, ch]) = clip {
+        x0 = x0.max(cx);
+        y0 = y0.max(cy);
+        x1 = x1.min(cx + cw);
+        y1 = y1.min(cy + ch);
+    }
+    for py in y0..y1 {
+        let sy = src_y + (py - dst_y);
+        if sy < 0 || sy >= source_height {
+            continue;
+        }
+        for px in x0..x1 {
+            let sx = src_x + (px - dst_x);
+            if sx < 0 || sx >= source_width {
+                continue;
+            }
+            let shade = source[(sy * source_width + sx) as usize];
+            if shade == 0 {
+                continue;
+            }
+            let at = ((py as u32 * image.width + px as u32) * 4) as usize;
+            if let Some(pixel) = image.pixels.get_mut(at..at + 4) {
+                blend_pixel(pixel, &[shade, shade, shade, 255], alpha);
+            }
+        }
+    }
+}
+
+fn captcha_letter_index(ch: char) -> i32 {
+    if ch.is_ascii_uppercase() {
+        i32::from(ch as u8 - b'A')
+    } else {
+        0
+    }
+}
+
+fn draw_captcha_picture(
+    image: &mut Rgba8,
+    special: &DrawSpecial,
+    bitmaps: &dyn BitmapSource,
+    clip: Option<[i32; 4]>,
+) {
+    let Some(sheets) = bitmaps.captcha_sheets() else {
+        return;
+    };
+    draw_captcha_with_sheets(image, special, &sheets, clip);
+}
+
+fn draw_captcha_with_sheets(
+    image: &mut Rgba8,
+    special: &DrawSpecial,
+    sheets: &CaptchaSheets,
+    clip: Option<[i32; 4]>,
+) {
+    let noise_x = setting_number(&special.settings, "noise_x");
+    let noise_y = setting_number(&special.settings, "noise_y");
+    let window_x = special.rect[0] - noise_x as i32;
+    let window_y = special.rect[1] - noise_y as i32;
+    let noise_width = setting_number(&special.settings, "noise_width") as i32;
+    let noise_height = setting_number(&special.settings, "noise_height") as i32;
+    let noise_row = setting_number(&special.settings, "noise_row") as i32;
+    let noise_shift = setting_number(&special.settings, "noise_offset") as i32;
+    let frame = setting_number(&special.settings, "frame");
+    let mut sway = frame / 10;
+    if sway > 6 {
+        sway = 12 - sway;
+    }
+    sway += 8;
+    // Background strip: a 191x37 piece of the 220x201 noise sheet.
+    draw_gray_source(
+        image,
+        &sheets.background,
+        220,
+        201,
+        noise_shift,
+        noise_row,
+        noise_width,
+        noise_height,
+        window_x + noise_x as i32,
+        window_y + noise_y as i32,
+        255,
+        clip,
+    );
+    let answer = match special.settings.get("answer") {
+        Some(eostudio_core::gui::SettingValue::Text(text)) => text.clone(),
+        _ => String::new(),
+    };
+    let hidden = setting_number(&special.settings, "hidden_letter");
+    let second_hidden = setting_number(&special.settings, "second_hidden_letter");
+    let letter_x = noise_x as i32;
+    let letter_y = noise_y as i32;
+    let pitch = setting_number(&special.settings, "letter_pitch") as i32;
+    let y_sub = setting_number(&special.settings, "letter_y_sub") as i32;
+    let letter_width = setting_number(&special.settings, "letter_width") as i32;
+    let letter_height = setting_number(&special.settings, "letter_height") as i32;
+    let offsets: Vec<i64> = match special.settings.get("letter_offsets") {
+        Some(eostudio_core::gui::SettingValue::List(items)) => items
+            .iter()
+            .map(|entry| match entry {
+                eostudio_core::gui::SettingValue::Number(number) => *number,
+                _ => 0,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    for (position, ch) in answer.chars().take(5).enumerate() {
+        let i = position as i64 + 1;
+        if i == hidden || i == second_hidden {
+            continue;
+        }
+        let offset = offsets.get(position + 1).copied().unwrap_or(0);
+        draw_gray_source(
+            image,
+            &sheets.letters,
+            883,
+            37,
+            captcha_letter_index(ch) * 34,
+            0,
+            letter_width,
+            letter_height,
+            window_x + letter_x + sway as i32 + pitch * (position as i32),
+            window_y + letter_y + offset as i32 - y_sub,
+            255,
+            clip,
+        );
+    }
+    if let Some(eostudio_core::gui::SettingValue::Text(decoy)) =
+        special.settings.get("decoy_letter")
+        && let Some(ch) = decoy.chars().next()
+    {
+        let decoy_slot = setting_number(&special.settings, "decoy_slot") as i32;
+        let decoy_y = setting_number(&special.settings, "decoy_y") as i32;
+        let decoy_alpha = setting_number(&special.settings, "decoy_alpha") as u8;
+        let letter = captcha_letter_index(ch.to_ascii_uppercase());
+        draw_gray_source(
+            image,
+            &sheets.letters,
+            883,
+            37,
+            letter * 34,
+            0,
+            letter_width,
+            letter_height,
+            window_x
+                + setting_number(&special.settings, "decoy_x_base") as i32
+                + setting_number(&special.settings, "decoy_x_pitch") as i32 * decoy_slot,
+            window_y + letter_y + decoy_y,
+            decoy_alpha,
+            clip,
+        );
+    }
 }
 
 fn draw_special(
@@ -1227,6 +1510,7 @@ fn draw_special(
         ),
         "hair-styles" => draw_hair_styles(image, special, bitmaps, clip),
         "document-picture" => draw_document(image, special, bitmaps, clip),
+        "captcha-picture" => draw_captcha_picture(image, special, bitmaps, clip),
         // Map-only overlays (minimap, balloons, damage) are painted by the map
         // scene, which the pixel comparison excludes.
         _ => {}

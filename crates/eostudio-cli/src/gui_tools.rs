@@ -18,7 +18,7 @@ use eostudio_egf::png::{decode_png, encode_png};
 use eostudio_egf::read_egf;
 use eostudio_formats::edf::decode_file;
 use eostudio_render::gui::{GuiFonts, TextRenderer, paint};
-use eostudio_render::types::{BitmapRef, BitmapSource, Rgba8};
+use eostudio_render::types::{BitmapRef, BitmapSource, CaptchaSheets, Rgba8};
 use serde_json::Value;
 
 const SANS_FONT: &[u8] = include_bytes!("../../../../bevel/assets/fonts/wine-ms-sans-serif.bvf");
@@ -691,8 +691,7 @@ fn model_ops(screen: &str, items: &[DrawItem], fonts: &GuiFonts) -> ModelEvaluat
     let mut dynamic = 0usize;
     let mut used_sources = BTreeSet::new();
     for item in items {
-        let baked = is_baked_background_element(screen, &item.element)
-            || (item.element == "cursor" && matches!(item.kind, DrawKind::Sprite(_)));
+        let baked = is_baked_background_element(screen, &item.element);
         match &item.kind {
             DrawKind::Sprite(sprite) => {
                 bounds.include(sprite.x, sprite.y, sprite.width, sprite.height);
@@ -926,12 +925,112 @@ fn ref_surface(record: &Value) -> Option<&str> {
     record.get("source")?.get("surface").and_then(Value::as_str)
 }
 
+/// Parses one `gfxNNN.egf#resource` surface part.
+fn parse_part(text: &str) -> Option<(u16, u32)> {
+    let (file, resource) = text.split_once('#')?;
+    Some((parse_file_number(file)?, resource.parse().ok()?))
+}
 
-/// Picks the source resource of a recorded call. A composed surface lists its
-/// layers; prefer the last layer the model actually paints, so a surface that
-/// kept an extra layer in the reference recorder still matches the model's
-/// single sprite.
-fn ref_source_matching(record: &Value, used_sources: &BTreeSet<(u16, u32)>) -> Option<(u16, u32)> {
+/// Picks which bitmap a composed reference surface is currently showing by
+/// matching its parts against the recorded PNG inside the blit rectangle. The
+/// recorder's `parts` list is the load history of the shared surface, so the
+/// last part is not always the picture on screen (a reload of the first
+/// resource is not appended again).
+fn composed_part_from_image(
+    record: &Value,
+    image: &Rgba8Image,
+    bitmaps: &RefBitmapSource,
+) -> Option<(u16, u32)> {
+    let source = record.get("source")?;
+    let parts = source.get("parts")?.as_array()?;
+    let x = record.get("x")?.as_i64()? as i32;
+    let y = record.get("y")?.as_i64()? as i32;
+    let w = record.get("w")?.as_i64()? as i32;
+    let h = record.get("h")?.as_i64()? as i32;
+    if w <= 0 || h <= 0 {
+        return None;
+    }
+    let src = record.get("src")?.as_array()?;
+    let src_x = src.first()?.as_i64()? as i32;
+    let src_y = src.get(1)?.as_i64()? as i32;
+    let mut candidates: Vec<((u16, u32), usize)> = Vec::new();
+    for (position, part) in parts.iter().enumerate() {
+        if let Some(id) = part.as_str().and_then(parse_part) {
+            if let Some(existing) = candidates
+                .iter_mut()
+                .find(|(candidate, _)| *candidate == id)
+            {
+                existing.1 = position;
+            } else {
+                candidates.push((id, position));
+            }
+        }
+    }
+    if candidates.len() == 1 {
+        return Some(candidates[0].0);
+    }
+    let image_w = image.width as i32;
+    let image_h = image.height as i32;
+    let mut best: Option<((usize, usize), (u16, u32))> = None;
+    for ((file, resource), position) in candidates {
+        let Some(size) = bitmaps.size(BitmapRef::new(file, resource)) else {
+            continue;
+        };
+        let Some(pixels) = bitmaps.pixels(BitmapRef::new(file, resource)) else {
+            continue;
+        };
+        let bitmap_w = size.0 as i32;
+        let bitmap_h = size.1 as i32;
+        let mut matches = 0usize;
+        let mut sampled = 0usize;
+        for py in (y..y + h).step_by(2) {
+            if py < 0 || py >= image_h {
+                continue;
+            }
+            for px in (x..x + w).step_by(2) {
+                if px < 0 || px >= image_w {
+                    continue;
+                }
+                let bx = src_x + (px - x);
+                let by = src_y + (py - y);
+                if bx < 0 || by < 0 || bx >= bitmap_w || by >= bitmap_h {
+                    continue;
+                }
+                sampled += 1;
+                let ref_at = ((py as usize) * image.width as usize + px as usize) * 4;
+                let bmp_at = ((by as usize) * pixels.width as usize + bx as usize) * 4;
+                let (Some(r), Some(b)) = (
+                    image.pixels.get(ref_at..ref_at + 3),
+                    pixels.pixels.get(bmp_at..bmp_at + 3),
+                ) else {
+                    continue;
+                };
+                if r == b {
+                    matches += 1;
+                }
+            }
+        }
+        if sampled == 0 {
+            continue;
+        }
+        let score = (matches, position);
+        if best.as_ref().is_none_or(|(old, _)| score > *old) {
+            best = Some((score, (file, resource)));
+        }
+    }
+    best.map(|(_, id)| id)
+}
+
+/// Picks the source resource of a recorded call. Direct sources compare their
+/// own file and resource. Composed surfaces are resolved to the picture
+/// actually painted in the recording, so a wrong background picture cannot
+/// match merely because its resource appears somewhere in the surface history.
+fn ref_source_matching(
+    record: &Value,
+    used_sources: &BTreeSet<(u16, u32)>,
+    image: &Rgba8Image,
+    bitmaps: &RefBitmapSource,
+) -> Option<(u16, u32)> {
     let source = record.get("source")?;
     if let Some(file) = source.get("file").and_then(Value::as_str)
         && let Some(resource) = source.get("resource").and_then(Value::as_u64)
@@ -943,33 +1042,32 @@ fn ref_source_matching(record: &Value, used_sources: &BTreeSet<(u16, u32)>) -> O
     if surface == Some("menu.checkbox_sheet") {
         return Some((1, 103));
     }
+    if let Some(resolved) = composed_part_from_image(record, image, bitmaps) {
+        return Some(resolved);
+    }
     if let Some(parts) = source.get("parts").and_then(Value::as_array) {
-        let mut parts_iter = parts.iter().rev();
-        while let Some(part) = parts_iter.next() {
-            if let Some(text) = part.as_str()
-                && let Some((file, resource)) = text.split_once('#')
-                && let Some(number) = parse_file_number(file)
-                && let Ok(id) = resource.parse::<u32>()
+        for part in parts.iter().rev() {
+            if let Some(id) = part.as_str().and_then(parse_part)
+                && used_sources.contains(&id)
             {
-                if used_sources.contains(&(number, id)) {
-                    return Some((number, id));
-                }
+                return Some(id);
             }
         }
         for part in parts.iter().rev() {
-            if let Some(text) = part.as_str()
-                && let Some((file, resource)) = text.split_once('#')
-                && let Some(number) = parse_file_number(file)
-                && let Ok(id) = resource.parse::<u32>()
-            {
-                return Some((number, id));
+            if let Some(id) = part.as_str().and_then(parse_part) {
+                return Some(id);
             }
         }
     }
     None
 }
 
-fn parse_ref_op(record: &Value, used_sources: &BTreeSet<(u16, u32)>) -> Option<(Op, bool)> {
+fn parse_ref_op(
+    record: &Value,
+    used_sources: &BTreeSet<(u16, u32)>,
+    image: &Rgba8Image,
+    bitmaps: &RefBitmapSource,
+) -> Option<(Op, bool)> {
     let kind = record.get("kind").and_then(Value::as_str)?;
     let map_scene = parse_bool(record.get("map_scene"));
     if map_scene {
@@ -988,7 +1086,7 @@ fn parse_ref_op(record: &Value, used_sources: &BTreeSet<(u16, u32)>) -> Option<(
     match kind {
         "blit" | "alpha" => {
             let surface = ref_surface(record).unwrap_or("");
-            let source = ref_source_matching(record, used_sources)?;
+            let source = ref_source_matching(record, used_sources, image, bitmaps)?;
             if surface.starts_with("interface.") && !used_sources.contains(&source) {
                 return Some((
                     Op::Fill {
@@ -1140,7 +1238,12 @@ fn record_bounds(record: &Value) -> Option<(i32, i32, i32, i32)> {
 type RefBounds = (i32, i32, i32, i32, u8);
 type RefOps = (Vec<RefOp>, (i32, i32), usize, Vec<RefBounds>);
 
-fn ref_ops_for(records: &[Value], model: &ModelEvaluation) -> RefOps {
+fn ref_ops_for(
+    records: &[Value],
+    model: &ModelEvaluation,
+    image: &Rgba8Image,
+    bitmaps: &RefBitmapSource,
+) -> RefOps {
     let mut delta = (0, 0);
     if let Some((file, graphic, bx, by, bw, bh)) = model.background {
         for record in records {
@@ -1229,7 +1332,7 @@ fn ref_ops_for(records: &[Value], model: &ModelEvaluation) -> RefOps {
             dynamic += 1;
             continue;
         }
-        match parse_ref_op(record, &model.used_sources) {
+        match parse_ref_op(record, &model.used_sources, image, bitmaps) {
             Some((_, true)) => dynamic += 1,
             Some((op, false)) => {
                 // Dirty-flag redraws can emit the very same call twice in one
@@ -1312,15 +1415,50 @@ impl BitmapSource for BitmapStore {
 struct RefBitmapSource {
     inner: RefCell<BitmapStore>,
     composed: RefCell<eostudio_render::types::ComposeCache>,
+    captcha_path: Option<PathBuf>,
+    captcha: RefCell<Option<Option<CaptchaSheets>>>,
 }
 
 impl RefBitmapSource {
     fn new(dir: PathBuf) -> Self {
+        let captcha_path = dir.parent().map(|parent| parent.join("data/dat013.edf"));
         Self {
             inner: RefCell::new(BitmapStore::new(dir)),
             composed: RefCell::new(eostudio_render::types::ComposeCache::new()),
+            captcha_path,
+            captcha: RefCell::new(None),
         }
     }
+}
+
+fn load_captcha_sheets(path: &Path) -> Option<CaptchaSheets> {
+    let mut data = fs::read(path).ok()?;
+    if data.len() != 0x1597b {
+        return None;
+    }
+    for index in 4..=data.len() {
+        let byte = &mut data[index - 1];
+        *byte = byte.wrapping_sub((index % 70) as u8).wrapping_sub(20);
+    }
+    if data[43439] != 26 {
+        return None;
+    }
+    let mut background = Vec::with_capacity(220 * 201);
+    let mut pos = 4usize;
+    for _ in 0..(220 * 201) {
+        background.push(data[pos - 1].wrapping_sub(2));
+        pos += 2;
+    }
+    let mut letters = Vec::with_capacity(883 * 37);
+    let mut pos = 65345isize;
+    for _ in 0..(883 * 37) {
+        letters.push(data[(pos - 1) as usize].wrapping_sub(2));
+        pos -= 2;
+    }
+    Some(CaptchaSheets {
+        background: Arc::new(background),
+        letters: Arc::new(letters),
+    })
 }
 
 impl BitmapSource for RefBitmapSource {
@@ -1341,16 +1479,21 @@ impl BitmapSource for RefBitmapSource {
         store.load(r.gfx, r.id)
     }
 
+    fn captcha_sheets(&self) -> Option<CaptchaSheets> {
+        if self.captcha.borrow().is_none() {
+            let loaded = self.captcha_path.as_deref().and_then(load_captcha_sheets);
+            *self.captcha.borrow_mut() = Some(loaded);
+        }
+        self.captcha.borrow().as_ref().and_then(Clone::clone)
+    }
+
     fn compose_cell(
         &self,
         width: u32,
         height: u32,
         layers: &[eostudio_render::types::ComposeLayer],
     ) -> Option<BitmapRef> {
-        let inputs: Vec<_> = layers
-            .iter()
-            .map(|layer| self.pixels(layer.src))
-            .collect();
+        let inputs: Vec<_> = layers.iter().map(|layer| self.pixels(layer.src)).collect();
         self.composed
             .borrow_mut()
             .resolve(width, height, layers, &inputs)
@@ -1409,12 +1552,7 @@ fn text_matches(model: &Op, recorded: &Op) -> Option<bool> {
     else {
         return None;
     };
-    if y != ry
-        || face != rface
-        || size != rsize
-        || color != rcolor
-        || underline != runderline
-    {
+    if y != ry || face != rface || size != rsize || color != rcolor || underline != runderline {
         return None;
     }
     if !*content && text != rtext {
@@ -1594,6 +1732,23 @@ fn shape_bounds(records: &[Value]) -> Vec<(i32, i32, i32, i32)> {
     rects
 }
 
+fn clear_rect(mask: &mut [bool], width: i32, height: i32, rect: [i32; 4]) {
+    let x0 = rect[0].max(0);
+    let y0 = rect[1].max(0);
+    let x1 = rect[0].saturating_add(rect[2]).min(width);
+    let y1 = rect[1].saturating_add(rect[3]).min(height);
+    if x1 <= x0 || y1 <= y0 {
+        return;
+    }
+    for y in y0..y1 {
+        for x in x0..x1 {
+            if let Some(slot) = mask.get_mut((y as usize) * (width as usize) + x as usize) {
+                *slot = false;
+            }
+        }
+    }
+}
+
 fn pixel_comparison(
     reference: &Rgba8Image,
     ours: &Rgba8,
@@ -1603,39 +1758,66 @@ fn pixel_comparison(
 ) -> (usize, usize) {
     let width = 640i32;
     let height = 480i32;
-    let mut mask = vec![false; (width * height) as usize];
-    // The map scene is drawn by the client; its view rectangle is compared
-    // separately or not at all here.
+    let mut text_mask = vec![false; (width * height) as usize];
+    // The map view is drawn by the client and not painted by the model. Mask
+    // only the map pixels the model does not cover with its own elements, so
+    // windows floating over the map still have their pixels compared.
+    let mut map_mask = vec![false; (width * height) as usize];
+    for record in records {
+        if parse_bool(record.get("map_scene"))
+            && let Some(rect) = record_bounds(record)
+        {
+            mark_rect(&mut map_mask, width, height, rect);
+        }
+    }
     for item in items {
         match &item.kind {
-            DrawKind::Special(special) if special.name == "map-view" => {
-                mark_rect(&mut mask, width, height, (special.rect[0], special.rect[1], special.rect[2], special.rect[3]));
-            }
+            DrawKind::Special(_) => {}
             DrawKind::Text(text) => {
                 let left = left_position(text, fonts);
                 let (text_width, text_height) = fonts.measure(&text.text, &text.face, text.size);
                 mark_rect(
-                    &mut mask,
+                    &mut text_mask,
                     width,
                     height,
-                    (left, text.y, text_width.max(1), text_height.max(text.height)),
+                    (
+                        left,
+                        text.y,
+                        text_width.max(text.width).max(1),
+                        text_height.max(text.height),
+                    ),
                 );
+            }
+            DrawKind::Sprite(sprite)
+                if sprite.alpha == 255 && sprite.transparent == Transparent::None =>
+            {
+                // Opaque floating windows hide the map completely; compare
+                // their pixels. Translucent HUD pieces still blend with the
+                // recorded map behind them and stay masked with it.
+                let rect = [sprite.x, sprite.y, sprite.width, sprite.height];
+                if !(rect[2] >= 640 && rect[3] >= 480) {
+                    clear_rect(&mut map_mask, width, height, rect);
+                }
+            }
+            DrawKind::Fill(fill) if fill.alpha == 255 => {
+                let rect = fill.rect;
+                if !(rect[2] >= 640 && rect[3] >= 480) {
+                    clear_rect(&mut map_mask, width, height, rect);
+                }
             }
             _ => {}
         }
     }
     for record in records {
-        if parse_bool(record.get("map_scene"))
-            && let Some(rect) = record_bounds(record)
-        {
-            mark_rect(&mut mask, width, height, rect);
-        }
         if record.get("kind").and_then(Value::as_str) == Some("text")
-            && record.get("text").and_then(Value::as_str).is_some_and(|text| !text.is_empty())
+            && record
+                .get("text")
+                .and_then(Value::as_str)
+                .is_some_and(|text| !text.is_empty())
             && let Some(rect) = record_bounds(record)
         {
             let h = rect.3.max(12);
-            mark_rect(&mut mask, width, height, (rect.0, rect.1, rect.2, h));
+            mark_rect(&mut text_mask, width, height, (rect.0, rect.1, rect.2, h));
         }
     }
     let mut equal = 0usize;
@@ -1643,7 +1825,9 @@ fn pixel_comparison(
     for y in 0..height.min(reference.height as i32).min(ours.height as i32) {
         for x in 0..width.min(reference.width as i32).min(ours.width as i32) {
             let index = (y as usize) * (width as usize) + x as usize;
-            if mask.get(index).copied().unwrap_or(false) {
+            if text_mask.get(index).copied().unwrap_or(false)
+                || map_mask.get(index).copied().unwrap_or(false)
+            {
                 continue;
             }
             total += 1;
@@ -1759,7 +1943,23 @@ pub fn gui_compare(args: &[String]) -> Result<()> {
         let records = records
             .as_array()
             .with_context(|| format!("{} is not an array", capture_path.display()))?;
-        let (ref_ops, delta, mut ref_dynamic, dynamic_rects) = ref_ops_for(records, &model);
+        let image_path = reference_dir.join(&entry.image);
+        let Ok(reference_png) = fs::read(&image_path) else {
+            eprintln!(
+                "skipping {}: image cannot be read while the reference is updating",
+                entry.image
+            );
+            continue;
+        };
+        let Ok(reference_image) = decode_png(&reference_png) else {
+            eprintln!(
+                "skipping {}: image is incomplete while the reference is updating",
+                entry.image
+            );
+            continue;
+        };
+        let (ref_ops, delta, mut ref_dynamic, dynamic_rects) =
+            ref_ops_for(records, &model, &reference_image, &bitmap_source);
         let model_ops_only: Vec<Op> = model
             .ops
             .iter()
@@ -1806,7 +2006,9 @@ pub fn gui_compare(args: &[String]) -> Result<()> {
         model_only_idx.retain(|index| {
             let op = &model_ops_only[*index];
             match op {
-                Op::Fill { x, y, w, h, alpha, .. } => {
+                Op::Fill {
+                    x, y, w, h, alpha, ..
+                } => {
                     if let Op::Fill {
                         x: mx,
                         y: my,
@@ -1817,10 +2019,10 @@ pub fn gui_compare(args: &[String]) -> Result<()> {
                     } = op
                     {
                         let matches = dynamic_rects.iter().any(|(dx, dy, dw, dh, level)| {
-                            *dx == *mx
-                                && *dy == *my
-                                && *dw == *mw
-                                && *dh == *mh
+                            *mx >= *dx
+                                && *my >= *dy
+                                && *mx + *mw <= *dx + *dw
+                                && *my + *mh <= *dy + *dh
                                 && (*level == 255 || *level == *ma)
                         });
                         if matches {
@@ -1830,11 +2032,9 @@ pub fn gui_compare(args: &[String]) -> Result<()> {
                     let _ = (x, y, w, h, alpha);
                     true
                 }
-                Op::Blit { x, y, w, h, .. } | Op::Alpha { x, y, w, h, .. } => {
-                    !dynamic_rects
-                        .iter()
-                        .any(|(dx, dy, dw, dh, _)| dx == x && dy == y && dw == w && dh == h)
-                }
+                Op::Blit { x, y, w, h, .. } | Op::Alpha { x, y, w, h, .. } => !dynamic_rects
+                    .iter()
+                    .any(|(dx, dy, dw, dh, _)| dx == x && dy == y && dw == w && dh == h),
                 Op::Text { x, y, .. } => !surfaces_with_text.iter().any(|(dx, dy, dw, dh, _)| {
                     *x >= *dx && *y >= *dy && *x < *dx + *dw && *y < *dy + *dh
                 }),
@@ -1878,21 +2078,6 @@ pub fn gui_compare(args: &[String]) -> Result<()> {
             .collect();
 
         // Side-by-side image: reference on the left, our painting on the right.
-        let image_path = reference_dir.join(&entry.image);
-        let Ok(reference_png) = fs::read(&image_path) else {
-            eprintln!(
-                "skipping {}: image cannot be read while the reference is updating",
-                entry.image
-            );
-            continue;
-        };
-        let Ok(reference_image) = decode_png(&reference_png) else {
-            eprintln!(
-                "skipping {}: image is incomplete while the reference is updating",
-                entry.image
-            );
-            continue;
-        };
         let painted = paint(&items, 640, 480, &bitmap_source, &fonts);
         let (equal_pixels, compared_pixels) =
             pixel_comparison(&reference_image, &painted, &items, records, &fonts);
@@ -1952,7 +2137,8 @@ pub fn gui_compare(args: &[String]) -> Result<()> {
         skipped,
         data.screens.len()
     ));
-    let mut per_screen: BTreeMap<&str, (usize, usize, usize, usize, usize, usize, usize)> = BTreeMap::new();
+    type ScreenTotals = (usize, usize, usize, usize, usize, usize, usize);
+    let mut per_screen: BTreeMap<&str, ScreenTotals> = BTreeMap::new();
     for summary in &summaries {
         let totals = per_screen.entry(&summary.screen).or_default();
         totals.0 += 1;
@@ -1963,7 +2149,9 @@ pub fn gui_compare(args: &[String]) -> Result<()> {
         totals.5 += summary.equal_pixels;
         totals.6 += summary.compared_pixels;
     }
-    report.push_str("\nPer screen (states, matched, reference-only, model-only, content, pixel share):\n");
+    report.push_str(
+        "\nPer screen (states, matched, reference-only, model-only, content, pixel share):\n",
+    );
     for (screen, (states, matched, ref_only, model_only, content, equal, compared)) in &per_screen {
         let share = if *compared > 0 {
             *equal as f64 * 100.0 / *compared as f64
@@ -2069,4 +2257,3 @@ pub fn gui_compare(args: &[String]) -> Result<()> {
     }
     Ok(())
 }
-

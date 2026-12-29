@@ -26,6 +26,14 @@ text = "{memo.title}"
 style = "dialog"
 
 [[element]]
+id = "preview-background"
+name = "Preview dark background"
+kind = "fill"
+rect = [23, 52, 220, 99]
+when = [{ value = "memo.page", not = "text" }, { value = "memo.scroll", less_than = 6 }]
+color = "#0c0c0c"
+
+[[element]]
 id = "preview"
 name = "Item or npc picture"
 kind = "picture"
@@ -177,7 +185,7 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars",
 [preview.values]
 "memo.lines" = [{ "item.hovered" = false, "item.name" = "", "item.value" = "" }, { "item.hovered" = false, "item.name" = "", "item.value" = "" }, { "item.hovered" = false, "item.name" = "", "item.value" = "" }, { "item.hovered" = false, "item.name" = "", "item.value" = "" }, { "item.hovered" = false, "item.name" = "", "item.value" = "" }, { "item.hovered" = false, "item.name" = "", "item.value" = "" }, { "item.hovered" = false, "item.name" = "", "item.value" = "" }, { "item.hovered" = false, "item.name" = "Name:", "item.value" = "Crow" }, { "item.hovered" = false, "item.name" = "Behaviour:", "item.value" = "passive" }, { "item.hovered" = false, "item.name" = "Experience", "item.value" = "5 exp" }, { "item.hovered" = false, "item.name" = "", "item.value" = "" }, { "item.hovered" = false, "item.name" = "Hitpoints", "item.value" = "5 hp" }]
 "memo.page" = "npc"
-"memo.preview_graphic" = 0
+"memo.preview_graphic" = 1
 "memo.scroll" = 0
 "memo.thumb_offset" = 0
 "memo.title" = "Npc : Crow - lvl 0"

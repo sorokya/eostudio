@@ -45,6 +45,9 @@ pub fn write_sprites(sprites: &[SpriteDef]) -> String {
         let _ = writeln!(out, "file = {}", sprite.file);
         let _ = writeln!(out, "graphic = {}", sprite.graphic);
         let _ = writeln!(out, "rect = {}", write_rect(sprite.rect));
+        if !sprite.accept.is_empty() {
+            let _ = writeln!(out, "accept = {}", write_string_array(&sprite.accept));
+        }
         if sprite.transparent != Transparent::None {
             let _ = writeln!(
                 out,
@@ -628,10 +631,10 @@ fn write_case_fields(out: &mut String, fields: &CaseFields) {
     if let Some(value) = &fields.knob {
         let _ = writeln!(out, "knob = {}", write_slider_knob(value));
     }
-    if let Some(value) = &fields.bar_colors {
-        if !value.is_empty() {
-            let _ = writeln!(out, "colors = {}", write_bar_colors(value));
-        }
+    if let Some(value) = &fields.bar_colors
+        && !value.is_empty()
+    {
+        let _ = writeln!(out, "colors = {}", write_bar_colors(value));
     }
     if let Some(value) = fields.segments {
         let _ = writeln!(out, "segments = {value}");

@@ -55,9 +55,9 @@ style = "popup-small"
 id = "picture"
 name = "Captcha letters and noise"
 kind = "special"
-rect = [16, 71, 192, 41]
+rect = [16, 72, 192, 41]
 special = "captcha-picture"
-settings = { answer = "captcha.answer", decoy_alpha = 180, decoy_x_base = 33, decoy_x_pitch = 34, decoy_y_max = 74, decoy_y_min = 73, frame = "captcha.frame", hidden_count = 2, letter_height = 37, letter_offset_px = 34, letter_offsets = "captcha.letter_offsets", letter_pitch = 34, letter_width = 33, letter_y_sub = 1, noise_height = 37, noise_rows = 160, noise_shift = 30, noise_width = 191, noise_x = 16, noise_y = 72, sway_max = 14, sway_min = 7, transparent = "black" }
+settings = { answer = "captcha.answer", decoy_alpha = 180, decoy_letter = "captcha.decoy_letter", decoy_slot = "captcha.decoy_slot", decoy_x_base = 33, decoy_x_pitch = 34, decoy_y = "captcha.decoy_y", decoy_y_max = 74, decoy_y_min = 73, frame = "captcha.frame", hidden_count = 2, hidden_letter = "captcha.hidden_letter", letter_height = 37, letter_offset_px = 34, letter_offsets = "captcha.letter_offsets", letter_pitch = 34, letter_width = 33, letter_y_sub = 1, noise_height = 37, noise_offset = "captcha.noise_shift", noise_row = "captcha.noise_row", noise_rows = 160, noise_shift = 30, noise_width = 191, noise_x = 16, noise_y = 72, second_hidden_letter = "captcha.second_hidden_letter", sway_max = 14, sway_min = 7, transparent = "black" }
 
 [[element]]
 id = "warning"
@@ -95,9 +95,17 @@ sprite = "game.button-4"
 name = "default"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
-"captcha.answer" = "QWERT"
-"captcha.frame" = 40
+"captcha.answer" = "ABCDE"
+"captcha.decoy_letter" = ""
+"captcha.decoy_slot" = 0
+"captcha.decoy_y" = 1
+"captcha.frame" = 10
+"captcha.hidden_letter" = 2
+"captcha.letter_offsets" = [{ "item.offset" = 0 }, { "item.offset" = 1 }, { "item.offset" = 2 }, { "item.offset" = 0 }, { "item.offset" = 1 }, { "item.offset" = 2 }, { "item.offset" = 0 }]
+"captcha.noise_row" = 141
+"captcha.noise_shift" = 27
 "captcha.reward" = 250
+"captcha.second_hidden_letter" = 4
 "news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
 "news.scroll_hint_on" = true
 "news.thumb_offset" = 0
@@ -107,9 +115,17 @@ name = "ok-hover"
 hover = "ok"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
-"captcha.answer" = "QWERT"
-"captcha.frame" = 40
+"captcha.answer" = "ABCDE"
+"captcha.decoy_letter" = "M"
+"captcha.decoy_slot" = 3
+"captcha.decoy_y" = 1
+"captcha.frame" = 20
+"captcha.hidden_letter" = 1
+"captcha.letter_offsets" = [{ "item.offset" = 0 }, { "item.offset" = 1 }, { "item.offset" = 2 }, { "item.offset" = 3 }, { "item.offset" = 0 }, { "item.offset" = 1 }, { "item.offset" = 2 }]
+"captcha.noise_row" = 141
+"captcha.noise_shift" = 27
 "captcha.reward" = 250
+"captcha.second_hidden_letter" = 5
 "news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
 "news.scroll_hint_on" = true
 "news.thumb_offset" = 0

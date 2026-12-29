@@ -510,10 +510,10 @@ fn resolve_element(element: &Element, ctx: &Context<'_>) -> Option<Element> {
         let value = ctx.lookup_text(key);
         resolved.style = if value.is_empty() { None } else { Some(value) };
     }
-    if let Some(key) = &resolved.alpha_value {
-        if let Some(value) = ctx.lookup_number(key) {
-            resolved.alpha = Some(value.clamp(0, 255) as u8);
-        }
+    if let Some(key) = &resolved.alpha_value
+        && let Some(value) = ctx.lookup_number(key)
+    {
+        resolved.alpha = Some(value.clamp(0, 255) as u8);
     }
     if let Some(width) = &resolved.width
         && let Some(value) = numeric_ref_value(width, ctx)
@@ -1045,7 +1045,13 @@ fn picture_graphic_source(ctx: &Context<'_>, key: &str, element_id: &str) -> Gra
             GraphicSource::ItemIcon
         };
     }
-    if matches!(screen, "panel-spells" | "panel-skills" | "learn") {
+    if matches!(screen, "panel-spells" | "panel-skills") {
+        if key == "item.icon" && matches!(ctx.lookup("item.hovered"), Some(GuiValue::Flag(true))) {
+            return GraphicSource::SpellIconHighlight;
+        }
+        return GraphicSource::SpellIcon;
+    }
+    if screen == "learn" {
         return GraphicSource::SpellIcon;
     }
     if screen == "hotkeys" {
@@ -1064,6 +1070,9 @@ fn picture_graphic_source(ctx: &Context<'_>, key: &str, element_id: &str) -> Gra
     }
     if matches!(screen, "chest" | "locker" | "crafter" | "shop" | "trade") {
         return GraphicSource::ItemGround;
+    }
+    if matches!(screen, "paperdoll" | "main") {
+        return GraphicSource::ItemIcon;
     }
     if key.contains("head") {
         return GraphicSource::Head;
@@ -1118,7 +1127,11 @@ fn draw_special(
                 fill("skin", "menu.preview.skin", &mut settings);
                 fill("hair_color", "menu.preview.hair_color", &mut settings);
                 fill("hair_page", "menu.preview.hair_page", &mut settings);
-                fill("style_count", "menu.preview.hair_style_count", &mut settings);
+                fill(
+                    "style_count",
+                    "menu.preview.hair_style_count",
+                    &mut settings,
+                );
             }
             "barber" => {
                 fill("gender", "barber.preview.gender", &mut settings);
@@ -1136,12 +1149,69 @@ fn draw_special(
             "scroll_y",
             "image_width",
             "image_height",
+            "scrolls_x",
+            "scrolls_y",
+            "view_left",
+            "view_top",
+            "view_width",
+            "view_height",
+            "arrow_blink_down",
+            "arrow_blink_left",
+            "arrow_blink_right",
+            "arrow_blink_up",
+            "arrow_dimmed_offset",
+            "arrow_fade_mod",
+            "arrow_lit_ticks",
+            "arrow_open_ticks",
         ] {
             if let Some(SettingValue::Text(value)) = settings.get(key).cloned()
                 && let Some(number) = ctx.lookup_number(&value)
             {
                 settings.insert(key.to_owned(), SettingValue::Number(number));
             }
+        }
+    }
+    if name == "captcha-picture" {
+        for key in [
+            "frame",
+            "hidden_letter",
+            "second_hidden_letter",
+            "noise_row",
+            "noise_offset",
+            "decoy_letter",
+            "decoy_slot",
+            "decoy_y",
+        ] {
+            if let Some(SettingValue::Text(value)) = settings.get(key).cloned()
+                && let Some(number) = ctx.lookup_number(&value)
+            {
+                settings.insert(key.to_owned(), SettingValue::Number(number));
+            }
+        }
+        for key in ["answer", "decoy_letter"] {
+            if let Some(SettingValue::Text(value)) = settings.get(key).cloned() {
+                settings.insert(key.to_owned(), SettingValue::Text(ctx.lookup_text(&value)));
+            }
+        }
+        if let Some(SettingValue::Text(value)) = settings.get("letter_offsets").cloned() {
+            let offsets = match ctx.lookup(&value) {
+                Some(GuiValue::List(items)) => items
+                    .iter()
+                    .map(|item| {
+                        let number = match item {
+                            GuiValue::Map(map) => map
+                                .get("item.offset")
+                                .or_else(|| map.get("offset"))
+                                .and_then(GuiValue::as_number)
+                                .unwrap_or(0),
+                            other => other.as_number().unwrap_or(0),
+                        };
+                        SettingValue::Number(number)
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            };
+            settings.insert("letter_offsets".to_owned(), SettingValue::List(offsets));
         }
     }
     output.push(DrawItem {
@@ -1449,8 +1519,8 @@ fn draw_normal_element(
                     if drawable {
                         let (px, py) = match align {
                             Align::Center => (
-                                x + (resolved.rect[2] - rect[2]) / 2,
-                                y + (resolved.rect[3] - rect[3]) / 2,
+                                x + resolved.rect[2] / 2 - rect[2] / 2,
+                                y + resolved.rect[3] / 2 - rect[3] / 2,
                             ),
                             _ => (x, y),
                         };
@@ -1534,7 +1604,7 @@ fn draw_normal_element(
                         width: resolved.rect[2],
                         height: resolved.rect[3],
                         transparent: sprite.transparent,
-                        alpha: alpha,
+                        alpha,
                         sprite_key: background.clone(),
                         state: None,
                         frame: 0,
@@ -1574,14 +1644,7 @@ fn draw_normal_element(
                     let height = drawn.min(rect[3]);
                     let horizontal = matches!(direction.as_str(), "left" | "right");
                     let (sx, sy, dw, dh, px, py) = match direction.as_str() {
-                        "left" => (
-                            rect[0],
-                            rect[1],
-                            width,
-                            rect[3],
-                            x + length - width,
-                            y,
-                        ),
+                        "left" => (rect[0], rect[1], width, rect[3], x + length - width, y),
                         "up" => (
                             rect[0],
                             rect[1] + rect[3] - height,
@@ -1783,11 +1846,7 @@ fn visible_entries(list: &Element, ctx: &Context<'_>) -> VisibleEntries {
             if index >= count {
                 break;
             }
-            let col = if visible_rows > 0 {
-                slot / visible_rows
-            } else {
-                slot % cols
-            };
+            let col = slot.checked_div(visible_rows).unwrap_or(slot % cols);
             if col >= column_y.len() {
                 column_y.resize(col + 1, 0);
             }

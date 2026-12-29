@@ -51,6 +51,13 @@ type = "text"
 description = "Capitalized name of the player whose book is shown."
 
 [[value]]
+key = "book.thumb_offset"
+name = "Book Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the book scroll bar."
+sample = 0
+
+[[value]]
 key = "book.title"
 name = "Book title"
 type = "text"
@@ -63,6 +70,24 @@ type = "text"
 description = "The five hidden letters drawn as distorted pictures; random A..X when the server sent fewer than five."
 
 [[value]]
+key = "captcha.decoy_letter"
+name = "Faded decoy letter"
+type = "text"
+description = "One letter A to X drawn with the 180 alpha blend in the captcha picture, or empty when no decoy is shown."
+
+[[value]]
+key = "captcha.decoy_slot"
+name = "Decoy letter slot"
+type = "number"
+description = "Slot 0 to 3 the faded decoy letter occupies across the captcha picture."
+
+[[value]]
+key = "captcha.decoy_y"
+name = "Decoy letter vertical offset"
+type = "number"
+description = "Vertical offset 1 or 2 below the captcha noise strip origin."
+
+[[value]]
 key = "captcha.difficulty"
 name = "Captcha difficulty"
 type = "number"
@@ -73,6 +98,12 @@ key = "captcha.frame"
 name = "Captcha animation frame"
 type = "number"
 description = "Counter 0..139 advanced every 20 fast ticks; letter heights change every 40 frames and the sway follows frame / 10."
+
+[[value]]
+key = "captcha.hidden_letter"
+name = "First hidden letter"
+type = "number"
+description = "Index 1 to 5 of the first letter left out of the five drawn captcha letters."
 
 [[value]]
 key = "captcha.letter_offsets"
@@ -97,10 +128,28 @@ type = "flag"
 description = "True when dat13 could not be loaded; the drawing then also shows the dark line \"security breach : corrupt dat13 file\"."
 
 [[value]]
+key = "captcha.noise_row"
+name = "Captcha noise row"
+type = "number"
+description = "Source row 0 to 159 of the 191 by 37 noise strip taken from the 220 by 201 captcha background sheet."
+
+[[value]]
+key = "captcha.noise_shift"
+name = "Captcha noise shift"
+type = "number"
+description = "Source column 0 to 29 of the 191 by 37 noise strip taken from the 220 by 201 captcha background sheet."
+
+[[value]]
 key = "captcha.reward"
 name = "Captcha reward"
 type = "number"
 description = "Experience reward shown in the window; zero for captchas started from the chat command."
+
+[[value]]
+key = "captcha.second_hidden_letter"
+name = "Second hidden letter"
+type = "number"
+description = "Index 1 to 5 of the second letter left out of the five drawn captcha letters; may equal the first."
 
 [[value]]
 key = "captcha.typed"
@@ -175,6 +224,13 @@ fields = [
 ]
 
 [[value]]
+key = "dialog.thumb_offset"
+name = "Dialog Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the dialog scroll bar."
+sample = 0
+
+[[value]]
 key = "guild.hovered_row"
 name = "Hovered guild row"
 type = "number"
@@ -199,6 +255,13 @@ key = "guild.page"
 name = "Guild window page"
 type = "choice"
 description = "Main, membership, manage, lookup, join, leave, create, info, description, remove member, disband, bank, rank or member list."
+
+[[value]]
+key = "guild.thumb_offset"
+name = "Guild Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the guild scroll bar."
+sample = 0
 
 [[value]]
 key = "guild.title"
@@ -254,6 +317,13 @@ fields = [
 ]
 
 [[value]]
+key = "inn.thumb_offset"
+name = "Inn Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the inn scroll bar."
+sample = 0
+
+[[value]]
 key = "law.hovered_row"
 name = "Hovered law row"
 type = "number"
@@ -285,6 +355,13 @@ type = "choice"
 description = "Menu, services, marriage text or divorce text. Pages 2..5 exist in the controller but no action opens them."
 
 [[value]]
+key = "law.thumb_offset"
+name = "Law Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the law scroll bar."
+sample = 0
+
+[[value]]
 key = "memo.lines"
 name = "Memo lines"
 type = "list"
@@ -307,6 +384,13 @@ key = "memo.preview_graphic"
 name = "Memo picture"
 type = "graphic"
 description = "Item picture centered at (108 - width/2, 50 - height/2) in the 220x99 preview area, or an npc's first frame cut to 200x88 with its vertical excess trimmed (20 px steps up to 150 px excess) and horizontally centered."
+
+[[value]]
+key = "memo.thumb_offset"
+name = "Memo Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the memo scroll bar."
+sample = 0
 
 [[value]]
 key = "memo.title"
@@ -357,6 +441,13 @@ type = "text"
 description = "Contents of the subject edit box: read-only for an opened post, editable while writing; maximum 32 characters, Email filter."
 
 [[value]]
+key = "message-board.thumb_offset"
+name = "Message Board Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the message board scroll bar."
+sample = 0
+
+[[value]]
 key = "quest.history_lines"
 name = "Quest history lines"
 type = "list"
@@ -388,6 +479,13 @@ type = "choice"
 description = "Current quest progress page or the character's quest history."
 
 [[value]]
+key = "quest.thumb_offset"
+name = "Quest Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the quest scroll bar."
+sample = 0
+
+[[value]]
 key = "quest.title"
 name = "Quest book title"
 type = "text"
@@ -406,6 +504,13 @@ fields = [
   { key = "item.link_kind", name = "Link action", type = "number" },
   { key = "item.hovered", name = "Row is hovered", type = "flag" },
 ]
+
+[[value]]
+key = "report.thumb_offset"
+name = "Report Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the report scroll bar."
+sample = 0
 
 [[value]]
 key = "report.title"
@@ -447,6 +552,13 @@ key = "social.page"
 name = "Social list kind"
 type = "choice"
 description = "Friends list or ignored players list."
+
+[[value]]
+key = "social.thumb_offset"
+name = "Social Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the social scroll bar."
+sample = 0
 
 [[value]]
 key = "social.title"
@@ -519,73 +631,3 @@ key = "visual-doc.scrolls_y"
 name = "Document scrolls vertically"
 type = "flag"
 description = "True when the picture is taller than 216 pixels."
-
-[[value]]
-key = "book.thumb_offset"
-name = "Book Scroll Thumb Offset"
-type = "number"
-description = "Preview thumb offset in pixels for the book scroll bar."
-sample = 0
-
-[[value]]
-key = "dialog.thumb_offset"
-name = "Dialog Scroll Thumb Offset"
-type = "number"
-description = "Preview thumb offset in pixels for the dialog scroll bar."
-sample = 0
-
-[[value]]
-key = "guild.thumb_offset"
-name = "Guild Scroll Thumb Offset"
-type = "number"
-description = "Preview thumb offset in pixels for the guild scroll bar."
-sample = 0
-
-[[value]]
-key = "inn.thumb_offset"
-name = "Inn Scroll Thumb Offset"
-type = "number"
-description = "Preview thumb offset in pixels for the inn scroll bar."
-sample = 0
-
-[[value]]
-key = "law.thumb_offset"
-name = "Law Scroll Thumb Offset"
-type = "number"
-description = "Preview thumb offset in pixels for the law scroll bar."
-sample = 0
-
-[[value]]
-key = "memo.thumb_offset"
-name = "Memo Scroll Thumb Offset"
-type = "number"
-description = "Preview thumb offset in pixels for the memo scroll bar."
-sample = 0
-
-[[value]]
-key = "message-board.thumb_offset"
-name = "Message Board Scroll Thumb Offset"
-type = "number"
-description = "Preview thumb offset in pixels for the message board scroll bar."
-sample = 0
-
-[[value]]
-key = "quest.thumb_offset"
-name = "Quest Scroll Thumb Offset"
-type = "number"
-description = "Preview thumb offset in pixels for the quest scroll bar."
-sample = 0
-
-[[value]]
-key = "report.thumb_offset"
-name = "Report Scroll Thumb Offset"
-type = "number"
-description = "Preview thumb offset in pixels for the report scroll bar."
-sample = 0
-
-[[value]]
-key = "social.thumb_offset"
-name = "Social Scroll Thumb Offset"
-type = "number"
-description = "Preview thumb offset in pixels for the social scroll bar."
-sample = 0

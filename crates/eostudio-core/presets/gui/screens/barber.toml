@@ -105,8 +105,9 @@ name = "Hair style preview"
 kind = "special"
 parent = "styles"
 rect = [-4, 0, 31, 36]
+accept = ["outside-parent"]
 special = "hair-styles"
-settings = { style = "item.style" }
+settings = { gender = "barber.preview.gender", hair_color = "barber.hair_color", skin = "barber.preview.skin", style = "item.style" }
 
 [[element]]
 id = "preview-figure"
@@ -263,14 +264,14 @@ hover = "styles#10"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "barber.gold_name" = "gold"
-"barber.hair_color" = 2
+"barber.hair_color" = 1
 "barber.hair_style" = 3
-"barber.preview" = {  }
+"barber.preview" = { "barber.preview.gender" = 0, "barber.preview.hair_color" = 1, "barber.preview.hair_style" = 2, "barber.preview.skin" = 0 }
 "barber.preview_direction" = 0
 "barber.price" = 60
 "barber.style_count" = 40
 "barber.style_page" = 0
-"barber.styles" = [{ "item.hovered" = false, "item.style" = 1 }, { "item.hovered" = false, "item.style" = 2 }, { "item.hovered" = false, "item.style" = 3 }, { "item.hovered" = false, "item.style" = 4 }, { "item.hovered" = false, "item.style" = 5 }, { "item.hovered" = false, "item.style" = 6 }, { "item.hovered" = false, "item.style" = 7 }, { "item.hovered" = false, "item.style" = 8 }, { "item.hovered" = false, "item.style" = 9 }, { "item.hovered" = false, "item.style" = 10 }, { "item.hovered" = true, "item.style" = 11 }, { "item.hovered" = false, "item.style" = 12 }, { "item.hovered" = false, "item.style" = 13 }, { "item.hovered" = false, "item.style" = 14 }, { "item.hovered" = false, "item.style" = 15 }, { "item.hovered" = false, "item.style" = 16 }]
+"barber.styles" = [{ "item.hovered" = false, "item.style" = 0 }, { "item.hovered" = false, "item.style" = 1 }, { "item.hovered" = false, "item.style" = 2 }, { "item.hovered" = false, "item.style" = 3 }, { "item.hovered" = false, "item.style" = 4 }, { "item.hovered" = false, "item.style" = 5 }, { "item.hovered" = false, "item.style" = 6 }, { "item.hovered" = false, "item.style" = 7 }, { "item.hovered" = false, "item.style" = 8 }, { "item.hovered" = false, "item.style" = 9 }, { "item.hovered" = true, "item.style" = 10 }, { "item.hovered" = false, "item.style" = 11 }, { "item.hovered" = false, "item.style" = 12 }, { "item.hovered" = false, "item.style" = 13 }, { "item.hovered" = false, "item.style" = 14 }, { "item.hovered" = false, "item.style" = 15 }]
 "news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
 "news.scroll_hint_on" = true
 "news.thumb_offset" = 0
@@ -281,14 +282,14 @@ hover = "accept"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "barber.gold_name" = "gold"
-"barber.hair_color" = 2
+"barber.hair_color" = 1
 "barber.hair_style" = 3
-"barber.preview" = {  }
+"barber.preview" = { "barber.preview.gender" = 0, "barber.preview.hair_color" = 1, "barber.preview.hair_style" = 2, "barber.preview.skin" = 0 }
 "barber.preview_direction" = 0
 "barber.price" = 60
 "barber.style_count" = 40
 "barber.style_page" = 0
-"barber.styles" = [{ "item.hovered" = false, "item.style" = 1 }, { "item.hovered" = false, "item.style" = 2 }, { "item.hovered" = false, "item.style" = 3 }, { "item.hovered" = false, "item.style" = 4 }, { "item.hovered" = false, "item.style" = 5 }, { "item.hovered" = false, "item.style" = 6 }, { "item.hovered" = false, "item.style" = 7 }, { "item.hovered" = false, "item.style" = 8 }, { "item.hovered" = false, "item.style" = 9 }, { "item.hovered" = false, "item.style" = 10 }, { "item.hovered" = true, "item.style" = 11 }, { "item.hovered" = false, "item.style" = 12 }, { "item.hovered" = false, "item.style" = 13 }, { "item.hovered" = false, "item.style" = 14 }, { "item.hovered" = false, "item.style" = 15 }, { "item.hovered" = false, "item.style" = 16 }]
+"barber.styles" = [{ "item.hovered" = false, "item.style" = 0 }, { "item.hovered" = false, "item.style" = 1 }, { "item.hovered" = false, "item.style" = 2 }, { "item.hovered" = false, "item.style" = 3 }, { "item.hovered" = false, "item.style" = 4 }, { "item.hovered" = false, "item.style" = 5 }, { "item.hovered" = false, "item.style" = 6 }, { "item.hovered" = false, "item.style" = 7 }, { "item.hovered" = false, "item.style" = 8 }, { "item.hovered" = false, "item.style" = 9 }, { "item.hovered" = true, "item.style" = 10 }, { "item.hovered" = false, "item.style" = 11 }, { "item.hovered" = false, "item.style" = 12 }, { "item.hovered" = false, "item.style" = 13 }, { "item.hovered" = false, "item.style" = 14 }, { "item.hovered" = false, "item.style" = 15 }]
 "news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
 "news.scroll_hint_on" = true
 "news.thumb_offset" = 0
@@ -299,14 +300,14 @@ hover = ["previous-page", "next-page", "reset-style"]
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "barber.gold_name" = "gold"
-"barber.hair_color" = 2
+"barber.hair_color" = 1
 "barber.hair_style" = 3
-"barber.preview" = {  }
+"barber.preview" = { "barber.preview.gender" = 0, "barber.preview.hair_color" = 1, "barber.preview.hair_style" = 2, "barber.preview.skin" = 0 }
 "barber.preview_direction" = 0
 "barber.price" = 60
 "barber.style_count" = 40
 "barber.style_page" = 0
-"barber.styles" = [{ "item.hovered" = false, "item.style" = 1 }, { "item.hovered" = false, "item.style" = 2 }, { "item.hovered" = false, "item.style" = 3 }, { "item.hovered" = false, "item.style" = 4 }, { "item.hovered" = false, "item.style" = 5 }, { "item.hovered" = false, "item.style" = 6 }, { "item.hovered" = false, "item.style" = 7 }, { "item.hovered" = false, "item.style" = 8 }, { "item.hovered" = false, "item.style" = 9 }, { "item.hovered" = false, "item.style" = 10 }, { "item.hovered" = true, "item.style" = 11 }, { "item.hovered" = false, "item.style" = 12 }, { "item.hovered" = false, "item.style" = 13 }, { "item.hovered" = false, "item.style" = 14 }, { "item.hovered" = false, "item.style" = 15 }, { "item.hovered" = false, "item.style" = 16 }]
+"barber.styles" = [{ "item.hovered" = false, "item.style" = 0 }, { "item.hovered" = false, "item.style" = 1 }, { "item.hovered" = false, "item.style" = 2 }, { "item.hovered" = false, "item.style" = 3 }, { "item.hovered" = false, "item.style" = 4 }, { "item.hovered" = false, "item.style" = 5 }, { "item.hovered" = false, "item.style" = 6 }, { "item.hovered" = false, "item.style" = 7 }, { "item.hovered" = false, "item.style" = 8 }, { "item.hovered" = false, "item.style" = 9 }, { "item.hovered" = true, "item.style" = 10 }, { "item.hovered" = false, "item.style" = 11 }, { "item.hovered" = false, "item.style" = 12 }, { "item.hovered" = false, "item.style" = 13 }, { "item.hovered" = false, "item.style" = 14 }, { "item.hovered" = false, "item.style" = 15 }]
 "news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
 "news.scroll_hint_on" = true
 "news.thumb_offset" = 0
@@ -317,14 +318,14 @@ hover = "close"
 open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "barber.gold_name" = "gold"
-"barber.hair_color" = 2
+"barber.hair_color" = 1
 "barber.hair_style" = 3
-"barber.preview" = {  }
+"barber.preview" = { "barber.preview.gender" = 0, "barber.preview.hair_color" = 1, "barber.preview.hair_style" = 2, "barber.preview.skin" = 0 }
 "barber.preview_direction" = 0
 "barber.price" = 60
 "barber.style_count" = 40
 "barber.style_page" = 0
-"barber.styles" = [{ "item.hovered" = false, "item.style" = 1 }, { "item.hovered" = false, "item.style" = 2 }, { "item.hovered" = false, "item.style" = 3 }, { "item.hovered" = false, "item.style" = 4 }, { "item.hovered" = false, "item.style" = 5 }, { "item.hovered" = false, "item.style" = 6 }, { "item.hovered" = false, "item.style" = 7 }, { "item.hovered" = false, "item.style" = 8 }, { "item.hovered" = false, "item.style" = 9 }, { "item.hovered" = false, "item.style" = 10 }, { "item.hovered" = true, "item.style" = 11 }, { "item.hovered" = false, "item.style" = 12 }, { "item.hovered" = false, "item.style" = 13 }, { "item.hovered" = false, "item.style" = 14 }, { "item.hovered" = false, "item.style" = 15 }, { "item.hovered" = false, "item.style" = 16 }]
+"barber.styles" = [{ "item.hovered" = false, "item.style" = 0 }, { "item.hovered" = false, "item.style" = 1 }, { "item.hovered" = false, "item.style" = 2 }, { "item.hovered" = false, "item.style" = 3 }, { "item.hovered" = false, "item.style" = 4 }, { "item.hovered" = false, "item.style" = 5 }, { "item.hovered" = false, "item.style" = 6 }, { "item.hovered" = false, "item.style" = 7 }, { "item.hovered" = false, "item.style" = 8 }, { "item.hovered" = false, "item.style" = 9 }, { "item.hovered" = true, "item.style" = 10 }, { "item.hovered" = false, "item.style" = 11 }, { "item.hovered" = false, "item.style" = 12 }, { "item.hovered" = false, "item.style" = 13 }, { "item.hovered" = false, "item.style" = 14 }, { "item.hovered" = false, "item.style" = 15 }]
 "news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
 "news.scroll_hint_on" = true
 "news.thumb_offset" = 25

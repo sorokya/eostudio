@@ -58,7 +58,7 @@ rect = [0, 0, 485, 119]
 key = "panels.background-status"
 name = "Status Panel Background"
 file = 2
-graphic = 162
+graphic = 134
 rect = [0, 0, 485, 119]
 
 [[sprite]]

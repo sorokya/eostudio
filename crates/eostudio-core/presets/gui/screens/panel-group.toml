@@ -135,6 +135,38 @@ rect = [343, 3, 1, 6]
 color = "#000000"
 
 [[element]]
+id = "health-outline-corner-tl"
+name = "Member Health Outline Top Left Corner"
+kind = "fill"
+parent = "list"
+rect = [243, 2, 1, 1]
+color = "#000000"
+
+[[element]]
+id = "health-outline-corner-tr"
+name = "Member Health Outline Top Right Corner"
+kind = "fill"
+parent = "list"
+rect = [342, 2, 1, 1]
+color = "#000000"
+
+[[element]]
+id = "health-outline-corner-bl"
+name = "Member Health Outline Bottom Left Corner"
+kind = "fill"
+parent = "list"
+rect = [243, 9, 1, 1]
+color = "#000000"
+
+[[element]]
+id = "health-outline-corner-br"
+name = "Member Health Outline Bottom Right Corner"
+kind = "fill"
+parent = "list"
+rect = [342, 9, 1, 1]
+color = "#000000"
+
+[[element]]
 id = "scroll"
 name = "Group Scroll Bar"
 kind = "scrollbar"

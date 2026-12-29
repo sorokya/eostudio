@@ -47,6 +47,7 @@ pub struct GuiProjectLoad {
 }
 
 /// One parsed project file.
+#[allow(clippy::large_enum_variant)]
 enum Fragment {
     Theme(GuiTheme),
     Sprites(Vec<SpriteDef>),

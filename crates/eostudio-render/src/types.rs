@@ -532,9 +532,23 @@ pub fn source_pixel_key(image: &Rgba8) -> [u8; 3] {
 ///
 /// `size` is called for anchors and source clipping; `pixels` returns the
 /// decoded RGBA8 pixels, cached by the source as an [`Arc`].
+/// The two grey captcha sheets decoded from the client's `dat013.edf` captcha data.
+#[derive(Debug, Clone)]
+pub struct CaptchaSheets {
+    /// 220x201 noise picture used for the background strip (`row` 0..159, `shift` 0..29).
+    pub background: Arc<Vec<u8>>,
+    /// 883x37 letter strip; each capital letter is a 33x37 cell at 34 * index.
+    pub letters: Arc<Vec<u8>>,
+}
+
 pub trait BitmapSource {
     fn size(&self, r: BitmapRef) -> Option<(u32, u32)>;
     fn pixels(&self, r: BitmapRef) -> Option<Arc<Rgba8>>;
+
+    /// The decoded `dat013.edf` captcha sheets, when the source has the client data folder.
+    fn captcha_sheets(&self) -> Option<CaptchaSheets> {
+        None
+    }
 
     /// The editable client drawing tables used by scene builders. The default
     /// is the 0.3.x client's table set; sources tied to a project return the

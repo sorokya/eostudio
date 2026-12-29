@@ -2,7 +2,7 @@ key = "bottom-hud"
 name = "Bottom HUD"
 kind = "overlay"
 rect = [0, 0, 640, 480]
-layer = 210
+layer = 410
 when = [{ value = "main.page", is = "play" }]
 
 [[element]]

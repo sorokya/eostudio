@@ -314,6 +314,7 @@ pub enum RenameKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant)]
 pub enum FileSnapshot {
     Theme(GuiTheme),
     Sprites(BTreeMap<String, SpriteDef>),
