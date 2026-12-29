@@ -266,6 +266,46 @@ rect = [290, 0, 77, 70]
 transparent = "black"
 
 [[sprite]]
+key = "edit.box"
+name = "Edit box body"
+file = 2
+graphic = 173
+rect = [0, 0, 295, 20]
+transparent = "black"
+
+[[sprite]]
+key = "edit.end"
+name = "Edit box end piece"
+file = 2
+graphic = 173
+rect = [297, 0, 3, 20]
+transparent = "black"
+
+[[sprite]]
+key = "edit.meter"
+name = "Password strength meter backdrop"
+file = 2
+graphic = 173
+rect = [313, 0, 49, 19]
+transparent = "black"
+
+[[sprite]]
+key = "edit.meter-back"
+name = "Password strength meter back"
+file = 2
+graphic = 173
+rect = [321, 1, 40, 1]
+transparent = "black"
+
+[[sprite]]
+key = "edit.meter-fill"
+name = "Password strength meter fill"
+file = 2
+graphic = 173
+rect = [370, 0, 40, 11]
+transparent = "black"
+
+[[sprite]]
 key = "form.body-2"
 name = "Input form body with two rows"
 file = 2

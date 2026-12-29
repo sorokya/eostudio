@@ -3,6 +3,7 @@ name = "Item Tooltip"
 kind = "popup"
 rect = [145, 342, 104, 18]
 layer = 205
+behind = ["main", "hud", "bottom-hud", "panel-inventory"]
 when = [
   { value = "main.page", is = "play" },
   { value = "inventory.tooltip_visible", is = true },
@@ -50,6 +51,7 @@ shift = [
 
 [[preview]]
 name = "hover"
+main = true
 hover = "grid#0"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "drag", "fps", "panel-inventory", "inventory-tooltip"]
 [preview.values]

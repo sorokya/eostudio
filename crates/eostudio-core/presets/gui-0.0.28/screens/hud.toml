@@ -3,6 +3,7 @@ name = "Top Bars And Corner Button"
 kind = "overlay"
 rect = [0, 0, 640, 480]
 layer = 360
+behind = ["main"]
 
 # The 0.0.28 strip at the top with the top-right corner exit button, drawn after
 # world windows and panels (TMainForm.cpp:2870, Gfx_interface.cpp:200-233;
@@ -171,3 +172,11 @@ hover_hit = [594, 12, 31, 19]
 sprite = "panels.corner-button"
 action = "ui.corner-exit"
 hint = "hud.exit-hover"
+
+[[preview]]
+name = "default"
+main = true
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"main.page" = "play"
+"panel-chat.page" = "local"

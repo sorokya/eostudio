@@ -3,6 +3,7 @@ name = "Bottom HUD"
 kind = "overlay"
 rect = [0, 0, 640, 480]
 layer = 410
+behind = ["main"]
 when = [{ value = "main.page", is = "play" }]
 
 [[element]]
@@ -225,3 +226,12 @@ style = "chat-edit"
 value = "chat.input"
 max_length = 128
 lines = 1
+look = "plain"
+
+[[preview]]
+name = "default"
+main = true
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"main.page" = "play"
+"panel-chat.page" = "local"

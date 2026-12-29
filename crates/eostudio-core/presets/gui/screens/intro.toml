@@ -3,6 +3,7 @@ name = "Intro"
 kind = "screen"
 rect = [0, 0, 640, 480]
 layer = 50
+wheel = false
 pages = ["clear", "logo"]
 
 [[element]]
@@ -23,5 +24,6 @@ sprite = "intro.logo"
 
 [[preview]]
 name = "logo"
+main = true
 [preview.values]
 "intro.page" = "logo"

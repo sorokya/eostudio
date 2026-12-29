@@ -31,6 +31,96 @@ pub fn write_theme(theme: &GuiTheme) -> String {
             out.push_str("bold = true\n");
         }
     }
+    for (key, look) in &theme.edit_looks {
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        let _ = writeln!(out, "[edit_look.{}]", toml_key(key));
+        if let Some(body) = &look.body {
+            let _ = writeln!(out, "body = {}", toml_string(body));
+        }
+        if let Some(end) = &look.end {
+            let _ = writeln!(out, "end = {}", toml_string(end));
+        }
+        let _ = writeln!(
+            out,
+            "text_offset = [{}, {}]",
+            look.text_offset[0], look.text_offset[1]
+        );
+        if let Some(rounded) = &look.rounded {
+            let mut parts = vec![
+                format!("fill = {}", toml_string(&rounded.fill)),
+                format!("line = {}", toml_string(&rounded.line)),
+                format!("radius = [{}, {}]", rounded.radius[0], rounded.radius[1]),
+            ];
+            if let Some(inner) = &rounded.inner_line {
+                parts.push(format!("inner_line = {}", toml_string(inner)));
+            }
+            let _ = writeln!(out, "rounded = {{ {} }}", parts.join(", "));
+        }
+        if let Some(strength) = &look.strength {
+            let mut parts = vec![
+                format!("alpha = {}", strength.alpha),
+                format!("back = {}", toml_string(&strength.back)),
+                format!(
+                    "back_place = [{}, {}]",
+                    strength.back_place[0], strength.back_place[1]
+                ),
+                format!("colors = {}", write_string_array(&strength.colors)),
+                format!("fill = {}", toml_string(&strength.fill)),
+                format!(
+                    "fill_place = [{}, {}]",
+                    strength.fill_place[0], strength.fill_place[1]
+                ),
+                format!("fill_step = {}", strength.fill_step),
+                format!("place = [{}, {}]", strength.place[0], strength.place[1]),
+                format!("sprite = {}", toml_string(&strength.sprite)),
+                format!("words = {}", write_string_array(&strength.words)),
+                format!(
+                    "words_place = [{}, {}]",
+                    strength.words_place[0], strength.words_place[1]
+                ),
+            ];
+            parts.sort();
+            let _ = writeln!(out, "strength = {{ {} }}", parts.join(", "));
+        }
+    }
+    for (key, kind) in &theme.picture_kinds {
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        let _ = writeln!(out, "[picture_kind.{}]", toml_key(key));
+        let _ = writeln!(out, "graphic = {}", kind.graphic);
+        let _ = writeln!(out, "multiply = {}", kind.multiply);
+        let _ = writeln!(out, "add = {}", kind.add);
+        if kind.frames != 1 {
+            let _ = writeln!(out, "frames = {}", kind.frames);
+        }
+        if let Some(width) = kind.frame_width {
+            let _ = writeln!(out, "frame_width = {width}");
+        }
+        if let Some(crop) = kind.crop {
+            let _ = writeln!(out, "crop = {}", write_rect(crop));
+        }
+        if let Some(anchor) = kind.anchor {
+            let _ = writeln!(out, "anchor = [{}, {}]", anchor[0], anchor[1]);
+        }
+        if let Some(view) = kind.view {
+            let _ = writeln!(out, "view = [{}, {}]", view[0], view[1]);
+        }
+        if let Some(fit) = kind.fit {
+            let _ = writeln!(out, "fit = [{}, {}]", fit[0], fit[1]);
+        }
+        if kind.trim_step != 20 {
+            let _ = writeln!(out, "trim_step = {}", kind.trim_step);
+        }
+        if kind.trim_every != 50 {
+            let _ = writeln!(out, "trim_every = {}", kind.trim_every);
+        }
+        if kind.trim_steps != 3 {
+            let _ = writeln!(out, "trim_steps = {}", kind.trim_steps);
+        }
+    }
     out
 }
 
@@ -91,6 +181,12 @@ pub fn write_screen(screen: &Screen) -> String {
         let _ = writeln!(out, "draggable = {}", write_rect(draggable));
     }
     let _ = writeln!(out, "layer = {}", screen.layer);
+    if !screen.wheel {
+        out.push_str("wheel = false\n");
+    }
+    if !screen.behind.is_empty() {
+        let _ = writeln!(out, "behind = {}", write_string_array(&screen.behind));
+    }
     if !screen.closes.is_empty() {
         let _ = writeln!(out, "closes = {}", write_string_array(&screen.closes));
     }
@@ -120,6 +216,9 @@ pub fn write_screen(screen: &Screen) -> String {
         out.push('\n');
         out.push_str("[[preview]]\n");
         let _ = writeln!(out, "name = {}", toml_string(&preview.name));
+        if preview.main {
+            out.push_str("main = true\n");
+        }
         if preview.hovers.len() > 1 {
             let _ = writeln!(out, "hover = {}", write_string_array(&preview.hovers));
         } else if let Some(hover) = preview.hover.as_ref().or_else(|| preview.hovers.first()) {
@@ -167,6 +266,9 @@ fn write_element(out: &mut String, element: &Element) {
     }
     if element.hidden {
         out.push_str("hidden = true\n");
+    }
+    if element.in_front {
+        out.push_str("in_front = true\n");
     }
     if let Some(follow) = &element.follow {
         let _ = writeln!(out, "follow = {}", write_follow(follow));
@@ -279,6 +381,9 @@ fn write_element(out: &mut String, element: &Element) {
     if let Some(value) = &element.value {
         let _ = writeln!(out, "value = {}", toml_string(value));
     }
+    if let Some(value) = &element.picture_kind {
+        let _ = writeln!(out, "picture_kind = {}", toml_string(value));
+    }
     if let Some(value) = element.max_length {
         let _ = writeln!(out, "max_length = {value}");
     }
@@ -299,6 +404,9 @@ fn write_element(out: &mut String, element: &Element) {
     }
     if let Some(value) = element.lines {
         let _ = writeln!(out, "lines = {value}");
+    }
+    if let Some(value) = &element.look {
+        let _ = writeln!(out, "look = {}", toml_string(value));
     }
     if element.border {
         out.push_str("border = true\n");
@@ -415,6 +523,9 @@ fn write_case_fields(out: &mut String, fields: &CaseFields) {
     }
     if let Some(value) = fields.hidden {
         let _ = writeln!(out, "hidden = {value}");
+    }
+    if let Some(value) = fields.in_front {
+        let _ = writeln!(out, "in_front = {value}");
     }
     if let Some(value) = &fields.parent {
         match value {
@@ -541,6 +652,9 @@ fn write_case_fields(out: &mut String, fields: &CaseFields) {
     if let Some(value) = &fields.value {
         let _ = writeln!(out, "value = {}", toml_string(value));
     }
+    if let Some(value) = &fields.picture_kind {
+        let _ = writeln!(out, "picture_kind = {}", toml_string(value));
+    }
     if let Some(value) = fields.max_length {
         let _ = writeln!(out, "max_length = {value}");
     }
@@ -561,6 +675,9 @@ fn write_case_fields(out: &mut String, fields: &CaseFields) {
     }
     if let Some(value) = fields.lines {
         let _ = writeln!(out, "lines = {value}");
+    }
+    if let Some(value) = &fields.look {
+        let _ = writeln!(out, "look = {}", toml_string(value));
     }
     if let Some(value) = fields.border {
         let _ = writeln!(out, "border = {value}");
@@ -772,10 +889,39 @@ pub fn write_effects(effects: &[(String, Effect)]) -> String {
                 let _ = writeln!(out, "screen = {}", toml_string(screen));
                 let _ = writeln!(out, "page = {}", toml_string(page));
             }
-            EffectKind::Set { value, literal } => {
+            EffectKind::Set {
+                value,
+                literal,
+                value_from,
+                multiply,
+                add,
+                base,
+                base_multiply,
+                max_from,
+            } => {
                 out.push_str("effect = \"set\"\n");
                 let _ = writeln!(out, "value = {}", toml_string(value));
-                let _ = writeln!(out, "literal = {}", write_gui_value(literal));
+                if let Some(literal) = literal {
+                    let _ = writeln!(out, "literal = {}", write_gui_value(literal));
+                }
+                if let Some(value_from) = value_from {
+                    let _ = writeln!(out, "value_from = {}", toml_string(value_from));
+                }
+                if *multiply != 1 {
+                    let _ = writeln!(out, "multiply = {multiply}");
+                }
+                if *add != 0 {
+                    let _ = writeln!(out, "add = {add}");
+                }
+                if let Some(base) = base {
+                    let _ = writeln!(out, "base = {}", toml_string(base));
+                }
+                if *base_multiply != 0 {
+                    let _ = writeln!(out, "base_multiply = {base_multiply}");
+                }
+                if let Some(max_from) = max_from {
+                    let _ = writeln!(out, "max_from = {}", toml_string(max_from));
+                }
             }
             EffectKind::Toggle { value } => {
                 out.push_str("effect = \"toggle\"\n");
@@ -820,6 +966,31 @@ pub fn write_effects(effects: &[(String, Effect)]) -> String {
             EffectKind::Select { list } => {
                 out.push_str("effect = \"select\"\n");
                 let _ = writeln!(out, "list = {}", toml_string(list));
+            }
+            EffectKind::Keypad {
+                operation,
+                value,
+                column,
+                row,
+                max_length,
+            } => {
+                out.push_str("effect = \"keypad\"\n");
+                let _ = writeln!(out, "operation = {}", toml_string(operation));
+                let _ = writeln!(out, "value = {}", toml_string(value));
+                if let Some(column) = column {
+                    let _ = writeln!(out, "column = {}", toml_string(column));
+                }
+                if let Some(row) = row {
+                    let _ = writeln!(out, "row = {}", toml_string(row));
+                }
+                if let Some(max_length) = max_length {
+                    let _ = writeln!(out, "max_length = {max_length}");
+                }
+            }
+            EffectKind::Type { element, text } => {
+                out.push_str("effect = \"type\"\n");
+                let _ = writeln!(out, "element = {}", toml_string(element));
+                let _ = writeln!(out, "text = {}", toml_string(text));
             }
         }
     }
@@ -987,6 +1158,14 @@ fn write_slider_knob(knob: &SliderKnob) -> String {
 
 fn write_follow(follow: &Follow) -> String {
     let mut parts = vec![format!("what = {}", toml_string(&follow.what))];
+    if !follow.keys.is_empty() {
+        let pairs: Vec<String> = follow
+            .keys
+            .iter()
+            .map(|pair| format!("[{}, {}]", toml_string(&pair[0]), toml_string(&pair[1])))
+            .collect();
+        parts.push(format!("keys = [{}]", pairs.join(", ")));
+    }
     if let Some(offset) = follow.offset {
         parts.push(format!("offset = [{}, {}]", offset[0], offset[1]));
     }

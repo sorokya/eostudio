@@ -3,6 +3,7 @@ name = "Chat Panel"
 kind = "panel"
 rect = [102, 330, 485, 119]
 layer = 200
+behind = ["main", "hud", "bottom-hud"]
 pages = ["private1", "private2", "local", "global", "group", "system"]
 closes = ["panel-inventory", "panel-spells", "panel-skills", "panel-status", "panel-playerlist", "panel-group", "panel-settings", "panel-help", "panel-news"]
 
@@ -39,6 +40,7 @@ kind = "picture"
 parent = "lines"
 rect = [0, 0, 13, 13]
 value = "item.icon"
+picture_kind = "item-icon"
 when = [{ value = "item.icon", not = "" }]
 
 [[element]]
@@ -337,6 +339,7 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud"
 
 [[preview]]
 name = "local"
+main = true
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "drag", "fps"]
 [preview.values]
 "chat.scrollbar_position" = 25

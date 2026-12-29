@@ -44,7 +44,61 @@ dialog = "#c8c8c8"
 face = "MS Sans Serif"       # Fonts.cpp: 0 Arial, 1 MS Sans Serif, 2 Forte
 size = 8
 color = "dialog"             # a color name, or "#rrggbb" where the client has a fixed one
+
+[edit_look.standard]         # text-box look named by elements with `look`; default "standard"
+body = "edit.box"            # sprite key for the body, cut to the box width (max 295)
+end = "edit.end"             # sprite key for the right end piece
+text_offset = [5, 3]         # text origin from the box's top-left
+strength = { sprite = "edit.meter", back = "edit.meter-back", fill = "edit.meter-fill", place = [-51, 1], back_place = [-46, -3], fill_place = [-46, -3], alpha = 25, fill_step = 4, words_place = [-27, 2], words = ["weak", "okay", "good", "strong"], colors = ["edits", "edits", "edits", "edits"] }
+
+[edit_look.plain]            # a look without a frame for boxes that draw none
+text_offset = [5, 3]
+
+[edit_look.rounded]          # 0.0.28 frames drawn by code instead of sprites
+text_offset = [5, 3]
+rounded = { radius = [4, 4], fill = "#a58269", line = "#000000", inner_line = "#7d5521" }
+
+[picture_kind.item-icon]     # numeric picture values: graphic file and resource formula
+graphic = 23                 # gfx023
+multiply = 2
+add = 100                    # resource = value * multiply + add
+
+[picture_kind.spell-icon]
+graphic = 25
+multiply = 1
+add = 100
+frames = 2                   # frames in the sheet; an element's `frame` selects one
+frame_width = 34             # frame step in pixels
+crop = [0, 0, 34, 32]        # source crop of frame 0
+
+[picture_kind.memo-item]     # a document preview centred in its element rect
+graphic = 23
+multiply = 2
+add = 100
+anchor = [108, 50]           # center point relative to the element's top-left
+view = [220, 99]             # clip area for an anchored preview
+
+[picture_kind.memo-npc]
+graphic = 21
+multiply = 40
+add = 61
+anchor = [108, 55]
+view = [220, 99]
+fit = [200, 88]              # keep the frame inside this size, trimming from the center
 ```
+
+`picture_kind` entries describe every numeric picture value: the graphic file, the resource number as
+`value * multiply + add`, the frame count and `frame_width` (the element's `frame` picks a frame), an optional source
+`crop`, and an optional `anchor`/`view` for centered document previews (`fit` trims taller/wider frames from the
+center). Elements of kind `picture` name their rule with `picture_kind`; sprite-key graphic choices are drawn from
+`sprites.toml` first and fall back to their kind.
+
+`edit_look` entries name their sprites by key (`edit.box`, `edit.end`, `edit.meter`, `edit.meter-back`, `edit.meter-fill` are
+cuts of gfx002 graphic 173; `edit_look` fields are in `sprites.toml`). The strength meter places its backdrop, back and fill
+by offsets from the right edge and the box's top/bottom; `words` and `colors` give the four strength labels by score
+(<=4, <=6, <=9, <=10) and their theme colors. `rounded` draws a GDI RoundRect with the measured corners and, when
+`inner_line` is set, the two inner highlight lines of the 0.0.28 edit box. Elements of kind `edit` use `look = "plain"` or
+another key; without `look` they use `standard`.
 
 ## sprites.toml
 
@@ -73,6 +127,8 @@ kind = "window"              # screen | panel | window | box | popup | overlay
 rect = [49, 13, 284, 290]    # its place when it opens
 draggable = [10, 8, 346, 19] # smallest x, y and largest x, y of the window; absent = fixed
 layer = 180                  # drawing order among everything on screen (client's order in RenderMainLoop)
+wheel = false                # optional: the wheel ignores this screen (menu screens, trade)
+behind = ["main", "hud", "bottom-hud", "panel-chat"]  # surroundings: screens beneath this one
 closes = ["locker", "guild"] # screens that opening this one closes
 pages = ["menu", "buy", "sell", "craft"]   # states of its own; the current one is the value "<key>.page"
 
@@ -106,12 +162,12 @@ Element kinds and their own fields
 | `button` | `sprite` with states, `action`, `caption` (text drawn by the client on it) |
 | `area` | click area only: `action`, `hint` |
 | `label` | `text`, `style`, `color` (overrides), `align` (left, center, right: x is then the left, middle or right point), `wrap` width, `line_height`, `max_lines` |
-| `edit` | `value`, `style`, `max_length`, `filter`, `letter_case`, `password`, `multiline`, `editable`, `lines`, `border`, `background`, `strength` |
+| `edit` | `value`, `style`, `max_length`, `filter`, `letter_case`, `password`, `multiline`, `editable`, `lines`, `look` (theme `edit_look` key, default `standard`), `strength` |
 | `list` | `source` (a list value), `rows`, `columns`, `cell = [w, h]`, `flow` (down, right, inventory); its children are one entry, placed relative to the cell; inside, values start with `item.` (`item.index`, `item.row`, `item.column` and `item.hovered` are added for each entry) |
 | `scrollbar` | `target` (list, label or edit id), `up`, `down`, `thumb` (each `{ rect, hit, sprite, action }`), `travel`, `step`, `repeat` (ticks between steps while held), `offset` (value key for the thumb offset in pixels; without it the offset comes from the list scroll) |
 | `slider` | `value`, `min`, `max`, `knob = { rect, hit, sprite }`, `travel`: the amount box |
 | `bar` | `value`, `max`, `sprite` or `color`, `direction`, `length`, `segments` |
-| `picture` | a graphic that depends on a value: `value` (item icon, spell icon, npc, face, background; the value is a graphic or the key of a sprite, see `choices`), `align` (top-left, or center = rect is the box it is centered in), `alpha` |
+| `picture` | a graphic that depends on a value: `value` (the value is a graphic number or the key of a sprite, see `choices`), `picture_kind` (theme `picture_kind` key), `align` (top-left, or center = rect is the box it is centered in), `state`, `frame`, `alpha` |
 | `toggle` | `value`, `sprite` with states `on`/`off`, `action` |
 | `figure` | a character or npc drawn live: `value`, `direction`, `pose` |
 | `group` | only a parent, for a shared `when` or place |
@@ -129,8 +185,8 @@ theme color name or "#rrggbb"; choices list the ones the client uses.
 `span = { columns = "item.columns", rows = "item.rows" }` on a list with `flow = "inventory"`: an entry covers several cells and `item.column` / `item.row` say where it lies.
 `flow = "down"` with `cell_height = { value = "item.height" }` or `grow = true` on the parent's background covers lists that make their window taller (tips): a sprite with `slices` (top, middle, bottom) is drawn at that size.
 `bar`: `background` sprite, `alpha`, `colors = [{ below = 25, color = "#.." }, ..]` (percent bands, first match).
-`follow = { what = "pointer", offset = [x, y], inside = [x, y, w, h], flip = [x, y] }` on a screen or element: it is placed at the pointer, the hovered part (`"part"`), an entry (`"entry"`), a map object
-(`"player"`, `"npc"`, `"tile"`) instead of its fixed place, and kept inside a rectangle. Drag pictures, tips, balloons, name labels and the tile cursor use it.
+`follow = { what = "pointer", keys = [["pointer.x", "pointer.y"], ..], offset = [x, y], inside = [x, y, w, h], flip = [x, y] }` on a screen or element: it is placed at the pointer, the hovered part (`"part"`), an entry (`"entry"`), a map object
+(`"player"`, `"npc"`, `"tile"`) instead of its fixed place, and kept inside a rectangle. `keys` are the value pairs tried in order for a preview when the runtime has no pointer/tile/part origin. Drag pictures, tips, balloons, name labels and the tile cursor use it.
 `width` and `height` take a value where the client computes a size (tip frames). `follow` is applied first, then `shift`. `picture` has `state` and `frame` like `image`; `label` and `edit` have `alpha`.
 A scroll bar may name `position = { value = ".." }`, the thumb's own place in pixels, where the client keeps it apart from the first row. In previews `hover = "scroll#up"`, `#down`, `#thumb` name its parts.
 A scroll arrow with a third look (new lines below) is an `image` on top with `when` and `frame`.
@@ -146,7 +202,8 @@ Specials are the last resort. Each has a chapter in the export's guide with its 
 `map-view`, `minimap`, `speech-balloon`, `damage-number`, `captcha-picture`
 (more only together with their chapter). Backgrounds and artwork chosen at random are `picture` with a value that has `choices`.
 
-Common to all: `id`, `name`, `kind`, `parent`, `rect`, `hit`, `when`, `action`, `right_action`, `double_action`,
+Common to all: `id`, `name`, `kind`, `parent`, `hidden`, `in_front` (draw above every normal element, even later
+screens, as the client's inventory buttons do over the item tooltip), `rect`, `hit`, `when`, `action`, `right_action`, `double_action`,
 `hint` (key of the status bar message shown while the mouse is over it), `tooltip` (id of a tooltip screen), `sound`, `drag` (what can be dragged from it), `drop`
 (what can be dropped on it), `anchor` (which screen edges it keeps to when a client uses a larger screen; the
 original does not have this, so the built-in data leaves it out). `accept = ["overlapping-click-areas"]` records
@@ -154,15 +211,22 @@ that a check finding of that kind is an original quirk (for example two click ar
 the check reports it only for changed data. Sprite entries accept the same field for bitmap quirks, e.g.
 `accept = ["cut-out-outside-bitmap"]` on the client's zero-size generated bar cut-outs and `small-icon--1`.
 
+`behind` names the surroundings of a screen: windows, boxes, panels and tips list the game screen and its HUD/panel,
+menu boxes the menu screen, tooltips their owner screen. Previews without `open`, the editor's Show Game Screen
+backdrop, Try It (`Contents::open_with_behind`, `GuiState::open_with_behind`) and the example page use it.
+This is the layout the screen sits in; it does not change which screens an action opens or closes.
+
 Previews: a screen file ends with the states worth looking at. They are for people designing the screen, and for the
-comparison with the real client; a client ignores them.
+comparison with the real client; a client ignores them. A preview's `open` replaces `behind` when the state records a
+different set of surrounding screens.
 
 ```toml
 [[preview]]
 name = "Buy, long list"
+main = true                  # optional: the preview that best shows the screen (tree/example/editor first look)
 hover = "close"              # optional: the element the mouse is over ("rows#2" is the third entry of a list)
 pressed = "scroll.up"        # optional
-open = ["main-menu"]        # optional: screens beneath an overlay preview
+open = ["main-menu"]        # optional: screens beneath an overlay preview; absent uses the screen's `behind`
 [preview.values]             # differences from the samples in values.toml
 "shop.page" = "buy"
 "shop.scroll" = 3
@@ -236,7 +300,7 @@ line = 4
 
 Texts the client addresses by number only (keyboard layouts, loading tips) get a readable key here as well.
 
-Text drawing uses the strikes in `../bevel/assets/fonts`: `wine-ms-sans-serif.bvf` stands in for MS Sans Serif (8, 10 and 12 pt). Arial uses the closest available strike, `bevel-ui-sans.bvf` (Selawik 9 pt), for its 7 and 10 pt labels and credits.
+Text drawing uses the strikes in `../bevel/assets/fonts`: `wine-ms-sans-serif.bvf` is the exact MS Sans Serif (7, 8, 10 and 12 pt); `bevel-arial-metric.bvf` (bevel Metric Sans, Liberation Sans) is metric-compatible with Windows Arial at its 6 to 20 pt sizes and has the same advances on every recorded text line. The Arial line top is shifted to the Windows cell's ascent. Wrapping measures with the caller's `TextMetrics` (the renderer's strikes), not a table of its own.
 
 The editor shows the real words, never the name: pick a string from a list, edit it in place, or open it in its table;
 the string tables show where a string is used. The export carries the names, the numbers and the words themselves.
@@ -293,13 +357,15 @@ clicked list entry are available to conditions and to the `select` effect.
 | `open` | `screen`, optional `page` | opens a screen without duplicates, closes every screen in its `closes` list, gives a new screen its first page and zero scroll, and sets `page` when given |
 | `close` | optional `screen` | closes that screen; without `screen`, the screen that triggered the action |
 | `page` | `screen`, `page` | sets `<screen>.page` (the screen's `when` and `case` forms then follow it) |
-| `set` | `value`, `literal` | writes a literal text, number, flag, list or table to a value key |
+| `set` | `value`, `literal` or `value_from` | writes a literal or the value named by `value_from` (`item.index`, `element.index`/`element.suffix`, or a value key) to a value key; numeric sources take optional `multiply`, `add`, `base`, `base_multiply` (adds `base * base_multiply`) and `max_from` (skips when the result is above that value) |
 | `toggle` | `value` | flips a flag (or 0/1); a missing value becomes true |
 | `step` | `value`, optional `by` (default 1), `min`, `max`, `wrap` (default false) | adds `by` to a number, then clamps to `min`/`max`, or wraps inside `min..=max` when `wrap = true` |
 | `focus` | optional `element` | focuses that edit element; omitted clears focus |
 | `message` | `message` | shows the named status bar message with its category |
 | `sound` | `sound` | plays the named client sound (key from `sounds.toml`) |
 | `select` | `list` (list element id or source value key) | marks the clicked list entry selected and clears the other rows' `item.selected` |
+| `keypad` | `operation` (`select`, `space`, `delete`), `value`, optional `column`, `row`, `max_length` | applies a password-grid keypad choice to the masked password value |
+| `type` | `element`, `text` | appends `text` to the named edit element using its filter, spaces and length rules |
 
 All conditions of one action are checked against the state **before** its
 effects run, so two `when` branches of the same switch cannot fire after each
@@ -328,8 +394,8 @@ element kind or of the input system, shared by every screen:
   over 0..`travel`; the first row is
   `floor((rows - visible) * offset / travel)` and the scrollbar's `offset`
   value (or `position` value) follows the thumb. Wheel scrolls the topmost
-  list under the pointer, except on menu screens and in trade where the client
-  ignores the wheel. A screen's `<screen>.scroll` is clamped to
+  list under the pointer, skipping screens with `wheel = false` (the menu
+  screens and trade). A screen's `<screen>.scroll` is clamped to
   `rows - visible` after every change.
 - **Sliders**: dragging the knob maps the pointer over the track to the
   slider's value using `min`, `max` and `travel`. The amount box also keeps
@@ -355,11 +421,11 @@ element kind or of the input system, shared by every screen:
   entry. The `at`/`flip` values describe the client's base place and flip edge
   for the data and the editor; a tooltip screen draws from its value-driven
   `shift` and `follow` rules.
-- **Password grid**: the six-by-six keypad is a client input widget rather than
-  an edit element; its arrows step `menu.password_grid.grid_column`/`grid_row`,
-  select/space append the cell's character to the masked password (16
-  characters maximum), delete removes the last one, and typing one of the
-  client's info keys opens the information picture box.
+- **Password grid**: the six-by-six keypad layout is the client's input widget;
+  the screen's actions use the `keypad` effect (select/space/delete, configured
+  with the column/row value keys and maximum length), while its arrows step
+  `menu.password_grid.grid_column`/`grid_row` and typing one of the client's
+  info keys opens the information picture box.
 
 ### Events for a log
 

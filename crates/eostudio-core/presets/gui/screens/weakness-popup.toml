@@ -3,6 +3,7 @@ name = "Weakness Popup"
 kind = "popup"
 rect = [230, 244, 184, 38]
 layer = 50
+behind = ["main", "hud", "bottom-hud", "panel-chat"]
 when = [{ value = "popup.visible", is = true }]
 
 [[element]]
@@ -53,3 +54,15 @@ rect = [16, 12, 14, 17]
 shift = [{ value = "popup.x", from = 230, x = 1 }, { value = "popup.y", from = 244, y = 1 }]
 sprite = "panels.weakness-icon"
 frame = { value = "popup.weakness" }
+
+[[preview]]
+name = "weakness"
+main = true
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"panel-chat.page" = "local"
+"popup.text" = "Fire"
+"popup.visible" = true
+"popup.weakness" = 2
+"popup.x" = 260
+"popup.y" = 130

@@ -4,6 +4,8 @@ kind = "window"
 rect = [140, 110, 360, 240]
 draggable = [0, 0, 280, 240]
 layer = 140
+wheel = false
+behind = ["main-menu"]
 
 [[element]]
 id = "background"
@@ -67,6 +69,7 @@ open = ["main-menu", "menu-text-window"]
 
 [[preview]]
 name = "short"
+main = true
 open = ["main-menu", "menu-text-window"]
 [preview.values]
 "menu-text-window.scroll" = 0

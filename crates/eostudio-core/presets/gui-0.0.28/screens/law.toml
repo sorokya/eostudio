@@ -4,6 +4,7 @@ kind = "window"
 rect = [49, 15, 284, 290]
 draggable = [10, 8, 346, 19]
 layer = 160
+behind = ["main", "hud", "bottom-hud", "panel-chat"]
 closes = ["shop", "locker", "learn", "guild", "memo"]
 pages = ["menu", "services", "marriage", "divorce"]
 
@@ -297,6 +298,7 @@ name = "Law marriage, long list"
 
 [[preview]]
 name = "menu"
+main = true
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "law.hovered_row" = 0

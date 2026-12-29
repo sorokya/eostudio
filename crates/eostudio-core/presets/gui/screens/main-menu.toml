@@ -3,6 +3,7 @@ name = "Main Menu"
 kind = "screen"
 rect = [0, 0, 640, 480]
 layer = 100
+wheel = false
 
 [[element]]
 id = "background"
@@ -10,6 +11,7 @@ name = "Menu Backdrop"
 kind = "picture"
 rect = [0, 0, 640, 480]
 value = "menu.background"
+picture_kind = "sprite"
 
 [[element]]
 id = "artwork"
@@ -17,6 +19,7 @@ name = "Main Artwork"
 kind = "picture"
 rect = [229, 70, 400, 400]
 value = "menu.artwork"
+picture_kind = "sprite"
 
 [[element]]
 id = "create-account"
@@ -69,6 +72,7 @@ style = "menu-version"
 
 [[preview]]
 name = "normal"
+main = true
 [preview.values]
 "menu.version_line" = "0.3.29V -h: 127.0.0.1"
 

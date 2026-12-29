@@ -3,6 +3,7 @@ name = "Skills Panel"
 kind = "panel"
 rect = [102, 330, 485, 119]
 layer = 200
+behind = ["main", "hud", "bottom-hud"]
 closes = ["panel-chat", "panel-inventory", "panel-spells", "panel-status", "panel-playerlist", "panel-group", "panel-settings", "panel-help", "panel-news"]
 when = [{ value = "main.page", is = "play" }]
 
@@ -47,6 +48,11 @@ parent = "grid"
 rect = [4, 2, 34, 32]
 when = [{ value = "item.visible", is = true }]
 value = "item.icon"
+picture_kind = "spell-icon"
+
+[[element.case]]
+when = [{ value = "item.hovered", is = true }]
+frame = 1
 
 [[element]]
 id = "slot-level"
@@ -69,6 +75,7 @@ kind = "picture"
 rect = [32, 14, 34, 32]
 when = [{ value = "skills.selected_id", more_than = -1 }]
 value = "skills.selected_icon"
+picture_kind = "spell-icon"
 
 [[element]]
 id = "selected-name"
@@ -159,6 +166,7 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars",
 
 [[preview]]
 name = "full"
+main = true
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
 [preview.values]
 "skills.raise_lit" = false

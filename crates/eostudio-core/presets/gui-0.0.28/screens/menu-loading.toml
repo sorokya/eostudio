@@ -3,6 +3,8 @@ name = "Loading World"
 kind = "overlay"
 rect = [0, 0, 640, 480]
 layer = 110
+wheel = false
+behind = ["character-select"]
 
 [[element]]
 id = "spinner"
@@ -187,6 +189,7 @@ open = ["character-select", "menu-loading"]
 
 [[preview]]
 name = "loading-game"
+main = true
 open = ["character-select", "menu-loading"]
 [preview.values]
 "menu.character_1" = { "menu.character_1.badge" = 0, "menu.character_1.direction" = 0, "menu.character_1.gender" = 1, "menu.character_1.hair_color" = 1, "menu.character_1.hair_style" = 2, "menu.character_1.name" = "Aria", "menu.character_1.number" = 2, "menu.character_1.occupied" = true, "menu.character_1.skin" = 1 }

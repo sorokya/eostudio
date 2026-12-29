@@ -4,6 +4,7 @@ kind = "window"
 rect = [77, 16, 484, 290]
 draggable = [10, 8, 146, 19]
 layer = 295
+behind = ["main", "hud", "bottom-hud", "panel-chat"]
 closes = ["quest"]
 pages = ["list", "read", "write"]
 
@@ -114,6 +115,7 @@ when = [{ value = "message-board.page", is = "list" }]
 id = "subject-edit"
 name = "Post subject"
 kind = "edit"
+look = "plain"
 rect = [144, 43, 302, 20]
 value = "message-board.subject"
 style = "dialog-edit"
@@ -131,6 +133,7 @@ editable = false
 id = "body-edit"
 name = "Post message"
 kind = "edit"
+look = "plain"
 rect = [14, 74, 431, 170]
 value = "message-board.body"
 style = "dialog-edit-small"
@@ -274,6 +277,7 @@ name = "Write a new post"
 
 [[preview]]
 name = "list"
+main = true
 hover = "posts#1"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]

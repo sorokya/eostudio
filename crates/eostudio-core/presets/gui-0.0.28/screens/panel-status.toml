@@ -3,6 +3,7 @@ name = "Status Panel"
 kind = "panel"
 rect = [102, 330, 485, 119]
 layer = 200
+behind = ["main", "hud", "bottom-hud"]
 when = [{ value = "main.page", is = "play" }]
 closes = ["panel-chat", "panel-inventory", "panel-spells", "panel-skills", "panel-playerlist", "panel-group", "panel-settings", "panel-help", "panel-news"]
 
@@ -296,6 +297,7 @@ state = "on"
 
 [[preview]]
 name = "values"
+main = true
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "drag", "fps"]
 [preview.values]
 "status.stat_points" = 5

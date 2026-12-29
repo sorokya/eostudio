@@ -3,7 +3,8 @@ name = "Player Menu"
 kind = "popup"
 rect = [100, 100, 96, 137]
 layer = 100
-follow = { what = "pointer" }
+behind = ["main", "hud", "bottom-hud", "panel-chat"]
+follow = { what = "pointer", keys = [["pointer.x", "pointer.y"], ["drag.x", "drag.y"], ["mouse.x", "mouse.y"]] }
 
 [[element]]
 id = "shadow"
@@ -150,6 +151,7 @@ sound = "dialog-button-click"
 
 [[preview]]
 name = "default"
+main = true
 hover = "option-1"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]

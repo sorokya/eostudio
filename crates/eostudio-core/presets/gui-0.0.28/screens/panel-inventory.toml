@@ -3,6 +3,7 @@ name = "Inventory Panel"
 kind = "panel"
 rect = [102, 330, 485, 119]
 layer = 200
+behind = ["main", "hud", "bottom-hud"]
 when = [{ value = "main.page", is = "play" }]
 closes = ["panel-chat", "panel-spells", "panel-skills", "panel-status", "panel-playerlist", "panel-group", "panel-settings", "panel-help", "panel-news"]
 
@@ -67,6 +68,7 @@ kind = "picture"
 parent = "grid"
 rect = [0, 0, 26, 26]
 value = "item.icon"
+picture_kind = "item-icon"
 when = [{ value = "item.visible", is = true }]
 
 [[element]]
@@ -92,6 +94,7 @@ hint = "inventory.paperdoll-hover"
 id = "drop-button"
 name = "Drop Item Button"
 kind = "button"
+in_front = true
 rect = [389, 68, 38, 37]
 hit = [390, 68, 39, 39]
 hover_hit = [389, 68, 39, 41]
@@ -104,6 +107,7 @@ hint = "inventory.drop-button-hover"
 id = "junk-button"
 name = "Junk Item Button"
 kind = "button"
+in_front = true
 rect = [431, 68, 38, 37]
 hit = [431, 68, 39, 39]
 hover_hit = [431, 68, 39, 41]
@@ -124,6 +128,7 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud"
 
 [[preview]]
 name = "full"
+main = true
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "drag", "fps"]
 [preview.values]
 "chat.input" = "Greetings from the GUI reference!"

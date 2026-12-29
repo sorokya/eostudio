@@ -4,6 +4,7 @@ kind = "window"
 rect = [49, 15, 284, 290]
 draggable = [10, 8, 346, 19]
 layer = 135
+behind = ["main", "hud", "bottom-hud", "panel-chat"]
 closes = ["crafter", "shop", "locker", "law", "learn", "inn"]
 pages = ["text", "item", "npc"]
 
@@ -35,11 +36,41 @@ color = "#0c0c0c"
 
 [[element]]
 id = "preview"
-name = "Item or npc picture"
+name = "Item picture"
 kind = "picture"
 rect = [23, 52, 223, 104]
-when = [{ value = "memo.page", not = "text" }, { value = "memo.scroll", less_than = 6 }]
+when = [{ value = "memo.page", is = "item" }, { value = "memo.scroll", less_than = 6 }]
 value = "memo.preview_graphic"
+picture_kind = "memo-item"
+
+[[element.case]]
+when = [{ value = "memo.scroll", is = 1 }]
+rect = [23, 52, 223, 88]
+
+[[element.case]]
+when = [{ value = "memo.scroll", is = 2 }]
+rect = [23, 52, 223, 72]
+
+[[element.case]]
+when = [{ value = "memo.scroll", is = 3 }]
+rect = [23, 52, 223, 56]
+
+[[element.case]]
+when = [{ value = "memo.scroll", is = 4 }]
+rect = [23, 52, 223, 40]
+
+[[element.case]]
+when = [{ value = "memo.scroll", is = 5 }]
+rect = [23, 52, 223, 24]
+
+[[element]]
+id = "npc-preview"
+name = "Npc picture"
+kind = "picture"
+rect = [23, 52, 223, 104]
+when = [{ value = "memo.page", is = "npc" }, { value = "memo.scroll", less_than = 6 }]
+value = "memo.preview_graphic"
+picture_kind = "memo-npc"
 
 [[element.case]]
 when = [{ value = "memo.scroll", is = 1 }]
@@ -167,6 +198,7 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars",
 
 [[preview]]
 name = "item-preview"
+main = true
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "memo.lines" = [{ "item.hovered" = false, "item.name" = "", "item.value" = "" }, { "item.hovered" = false, "item.name" = "", "item.value" = "" }, { "item.hovered" = false, "item.name" = "", "item.value" = "" }, { "item.hovered" = false, "item.name" = "", "item.value" = "" }, { "item.hovered" = false, "item.name" = "", "item.value" = "" }, { "item.hovered" = false, "item.name" = "", "item.value" = "" }, { "item.hovered" = false, "item.name" = "", "item.value" = "" }, { "item.hovered" = false, "item.name" = "Name:", "item.value" = "small Health Potion" }, { "item.hovered" = false, "item.name" = "Type:", "item.value" = "potion + 20hp" }]

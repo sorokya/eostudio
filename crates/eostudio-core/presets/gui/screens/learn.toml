@@ -4,6 +4,7 @@ kind = "window"
 rect = [49, 13, 284, 290]
 draggable = [10, 8, 346, 19]
 layer = 200
+behind = ["main", "hud", "bottom-hud", "panel-chat"]
 closes = ["crafter", "shop", "locker", "law", "guild", "memo", "inn"]
 pages = ["menu", "list", "info", "reset", "unknown"]
 
@@ -188,6 +189,7 @@ tooltip = { screen = "tooltip" }
 accept = ["outside-parent", "overlapping-click-areas"]
 align = "center"
 value = "item.icon"
+picture_kind = "spell-icon"
 
 [[element]]
 id = "skill-name"
@@ -359,6 +361,7 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars",
 
 [[preview]]
 name = "skill-list"
+main = true
 hover = "skills#0"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]

@@ -276,7 +276,12 @@ fn screen_editor_try_it_button_and_tools_menu() {
 
 #[test]
 fn pictures_follow_the_core_graphic_source_for_every_screen() {
-    use eostudio_core::gui::{DrawKind, GraphicSource, GuiValue};
+    use eostudio_core::gui::{DrawKind, GuiValue};
+    // Graphic file, multiply, add: the client's resource number rules.
+    type Rule = (u32, i32, i32);
+    const ITEM_ICON: Rule = (23, 2, 100);
+    const ITEM_GROUND: Rule = (23, 2, 99);
+    const SPELL_ICON: Rule = (25, 1, 100);
     let temp = TempDir::new("gui-try-pictures");
     let project_dir = temp.path.join("project");
     if !import_0329_project(&project_dir) {
@@ -296,25 +301,25 @@ fn pictures_follow_the_core_graphic_source_for_every_screen() {
         GuiValue::Map(out)
     };
     enum Expected {
-        All(GraphicSource),
-        PerElement(&'static [(&'static str, GraphicSource)]),
+        All(Rule),
+        PerElement(&'static [(&'static str, Rule)]),
         None,
     }
     for (screen, expected) in [
-        ("shop", Expected::All(GraphicSource::ItemGround)),
-        ("chest", Expected::All(GraphicSource::ItemGround)),
-        ("trade", Expected::All(GraphicSource::ItemGround)),
-        ("locker", Expected::All(GraphicSource::ItemGround)),
-        ("crafter", Expected::All(GraphicSource::ItemGround)),
-        ("paperdoll", Expected::All(GraphicSource::ItemIcon)),
-        ("panel-inventory", Expected::All(GraphicSource::ItemIcon)),
-        ("learn", Expected::All(GraphicSource::SpellIcon)),
+        ("shop", Expected::All(ITEM_GROUND)),
+        ("chest", Expected::All(ITEM_GROUND)),
+        ("trade", Expected::All(ITEM_GROUND)),
+        ("locker", Expected::All(ITEM_GROUND)),
+        ("crafter", Expected::All(ITEM_GROUND)),
+        ("paperdoll", Expected::All(ITEM_ICON)),
+        ("panel-inventory", Expected::All(ITEM_ICON)),
+        ("learn", Expected::All(SPELL_ICON)),
         (
             "hotkeys",
             Expected::PerElement(&[
-                ("left-item-picture", GraphicSource::ItemGround),
-                ("left-sub-item", GraphicSource::ItemIcon),
-                ("left-spell-picture", GraphicSource::SpellIcon),
+                ("left-item-picture", ITEM_GROUND),
+                ("left-sub-item", ITEM_ICON),
+                ("left-spell-picture", SPELL_ICON),
             ]),
         ),
         ("bank", Expected::None),
@@ -383,12 +388,16 @@ fn pictures_follow_the_core_graphic_source_for_every_screen() {
             _ => {}
         }
         let items = crate::gui_doc::try_it::items_for_test(&mut doc, &project, &source);
-        let graphics: Vec<(String, GraphicSource, i64)> = items
+        let graphics: Vec<(String, Rule, i64)> = items
             .iter()
             .filter_map(|item| match &item.kind {
                 DrawKind::Graphic(graphic) => Some((
                     item.element.clone(),
-                    graphic.source,
+                    (
+                        graphic.picture.graphic,
+                        graphic.picture.multiply,
+                        graphic.picture.add,
+                    ),
                     graphic.value.as_number().unwrap_or(0),
                 )),
                 _ => None,

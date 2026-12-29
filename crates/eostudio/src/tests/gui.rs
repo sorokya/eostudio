@@ -2459,7 +2459,7 @@ fn every_screen_opens_in_both_presets_without_gui_problems() {
         (
             "gui-all-03x",
             "0.3.x",
-            69usize,
+            70usize,
             (|label: &str, w: i32, h: i32| open_0329_project(label, w, h))
                 as fn(&str, i32, i32) -> Option<(Harness<App>, TempDir, TestHooks)>,
         ),

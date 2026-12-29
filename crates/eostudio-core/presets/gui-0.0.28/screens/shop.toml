@@ -4,6 +4,7 @@ kind = "window"
 rect = [49, 13, 284, 290]
 draggable = [10, 8, 346, 19]
 layer = 180
+behind = ["main", "hud", "bottom-hud", "panel-chat"]
 closes = ["locker", "guild", "law", "learn", "memo", "inn"]
 pages = ["menu", "buy", "sell", "craft"]
 
@@ -230,6 +231,7 @@ rect = [-1, 0, 64, 32]
 accept = ["outside-parent"]
 align = "center"
 value = "item.icon"
+picture_kind = "item-ground"
 
 [[element]]
 id = "item-name"
@@ -357,6 +359,7 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud"
 
 [[preview]]
 name = "buy"
+main = true
 hover = "items#1"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]

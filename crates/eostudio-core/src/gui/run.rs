@@ -11,8 +11,8 @@ use std::collections::BTreeMap;
 use super::builtin::{builtin, builtin_effect_sources_for_preset, builtin_for_preset};
 use super::checks::effect_value_exists;
 use super::eval::{
-    DrawItem, GuiState, HitResult, evaluate as evaluate_draw, evaluate_with_hits,
-    scrollbar_thumb_offset,
+    DrawItem, GuiState, HitResult, NoTextMetrics, TextMetrics, evaluate_with_hits_metrics,
+    evaluate_with_metrics, scrollbar_thumb_offset,
 };
 use super::model::*;
 use super::parse::parse_effects as parse_effects_file;
@@ -47,6 +47,16 @@ impl Contents {
 
     pub fn open(&mut self, screen: impl Into<String>) -> &mut Self {
         self.open.push(screen.into());
+        self
+    }
+
+    /// Opens `screen` with its `behind` surroundings for a Try It or example view.
+    pub fn open_with_behind(&mut self, data: &GuiData, screen: &str) -> &mut Self {
+        for key in data.screen_with_behind(screen) {
+            if !self.open.contains(&key) {
+                self.open.push(key);
+            }
+        }
         self
     }
 
@@ -220,6 +230,7 @@ pub struct GuiRun {
     active_tooltip: Option<String>,
     tick: u64,
     password: String,
+    metrics: Option<Box<dyn TextMetrics>>,
 }
 
 impl GuiRun {
@@ -272,6 +283,7 @@ impl GuiRun {
             active_tooltip: None,
             tick: 0,
             password: String::new(),
+            metrics: None,
         };
         run.default_rects = run
             .data
@@ -417,6 +429,16 @@ impl GuiRun {
         self.state.hovered.as_deref()
     }
 
+    /// Supplies the real text metrics used for wrapping and text widths.
+    pub fn with_text_metrics(mut self, metrics: Box<dyn TextMetrics>) -> Self {
+        self.metrics = Some(metrics);
+        self
+    }
+
+    fn text_metrics(&self) -> &dyn TextMetrics {
+        self.metrics.as_deref().unwrap_or(&NoTextMetrics)
+    }
+
     pub fn status_message(&self) -> Option<&StatusMessage> {
         self.status.as_ref()
     }
@@ -447,7 +469,7 @@ impl GuiRun {
             self.state.open_screens.push(tip.clone());
             pushed.push(tip.clone());
         }
-        let items = evaluate_draw(&self.data, &self.state);
+        let items = evaluate_with_metrics(&self.data, &self.state, self.text_metrics());
         for key in pushed {
             self.state.open_screens.retain(|screen| screen != &key);
         }
@@ -655,7 +677,8 @@ impl GuiRun {
                 continue;
             }
             let saved = std::mem::replace(&mut self.state.open_screens, vec![screen_key.clone()]);
-            let evaluation = evaluate_with_hits(&self.data, &self.state);
+            let evaluation =
+                evaluate_with_hits_metrics(&self.data, &self.state, self.text_metrics());
             self.state.open_screens = saved;
             for area in evaluation.hits.iter().rev() {
                 let rect = self.hit_rect_for(&screen_key, area, for_hover);
@@ -986,13 +1009,12 @@ impl GuiRun {
         }
         candidates.extend(self.sorted_screens().into_iter().rev());
         for screen_key in candidates {
-            if is_no_wheel_screen(&screen_key) && Some(&screen_key) != self.active_tooltip.as_ref()
-            {
-                continue;
-            }
             let Some(screen) = self.data.screens.get(&screen_key) else {
                 continue;
             };
+            if !screen.wheel && Some(&screen_key) != self.active_tooltip.as_ref() {
+                continue;
+            }
             if !conditions_hold(&screen.when, &self.state, None) {
                 continue;
             }
@@ -1295,7 +1317,8 @@ impl GuiRun {
                 continue;
             }
             let saved = std::mem::replace(&mut self.state.open_screens, vec![screen_key.clone()]);
-            let evaluation = evaluate_with_hits(&self.data, &self.state);
+            let evaluation =
+                evaluate_with_hits_metrics(&self.data, &self.state, self.text_metrics());
             self.state.open_screens = saved;
             for area in &evaluation.hits {
                 let matches = area.action.as_deref() == Some(name) || area.element == name;
@@ -1338,10 +1361,6 @@ impl GuiRun {
             },
             entry,
         });
-        if source_screen == "password-grid" {
-            self.password_grid_action(action, events);
-        }
-        self.menu_choice_action(action, element, events);
         let effects = self.effects.get(action).cloned().unwrap_or_default();
         // All conditions of one action test the state before any of its
         // effects run, so mutually exclusive branches cannot fire together.
@@ -1366,9 +1385,99 @@ impl GuiRun {
                         key: format!("{screen}.page"),
                     });
                 }
-                EffectKind::Set { value, literal } => {
-                    self.state.values.insert(value.clone(), literal);
-                    events.push(RunEvent::Changed { key: value });
+                EffectKind::Set {
+                    value,
+                    literal,
+                    value_from,
+                    multiply,
+                    add,
+                    base,
+                    base_multiply,
+                    max_from,
+                } => {
+                    let mut next = if let Some(source) = value_from {
+                        let looked_up = match source.as_str() {
+                            "item.index" => entry.map(|index| GuiValue::Number(index as i64)),
+                            "element.index" | "element.suffix" => {
+                                element_suffix(element).map(GuiValue::Number)
+                            }
+                            other => {
+                                let key = other.strip_prefix("value:").unwrap_or(other);
+                                self.lookup_value(key)
+                            }
+                        };
+                        looked_up.map(|mut value| {
+                            if let GuiValue::Number(number) = &mut value {
+                                let base_value = base
+                                    .as_deref()
+                                    .and_then(|key| self.lookup_number(key))
+                                    .unwrap_or(0);
+                                *number = number
+                                    .saturating_mul(multiply)
+                                    .saturating_add(add)
+                                    .saturating_add(base_value.saturating_mul(base_multiply));
+                            }
+                            value
+                        })
+                    } else {
+                        literal
+                    };
+                    if let (Some(GuiValue::Number(number)), Some(max_key)) =
+                        (&next, max_from.as_deref())
+                        && let Some(max) = self.lookup_number(max_key)
+                        && *number > max
+                    {
+                        next = None;
+                    }
+                    if let Some(next) = next {
+                        self.state.values.insert(value.clone(), next);
+                        events.push(RunEvent::Changed { key: value });
+                    }
+                }
+                EffectKind::Keypad {
+                    operation,
+                    value,
+                    column,
+                    row,
+                    max_length,
+                } => {
+                    let max_length = max_length.unwrap_or(16).max(0) as usize;
+                    match operation.as_str() {
+                        "select" => {
+                            let col = column
+                                .as_deref()
+                                .and_then(|key| self.lookup_number(key))
+                                .unwrap_or(0)
+                                .clamp(0, 5) as usize;
+                            let row = row
+                                .as_deref()
+                                .and_then(|key| self.lookup_number(key))
+                                .unwrap_or(0)
+                                .clamp(0, 5) as usize;
+                            if let Some(ch) = grid_key(col, row)
+                                && self.password.chars().count() < max_length
+                            {
+                                self.password.push(ch);
+                                self.update_password_masked(&value, events);
+                            }
+                        }
+                        "space" => {
+                            if self.password.chars().count() < max_length {
+                                self.password.push(' ');
+                                self.update_password_masked(&value, events);
+                            }
+                        }
+                        "delete" => {
+                            self.password.pop();
+                            self.update_password_masked(&value, events);
+                        }
+                        _ => {}
+                    }
+                }
+                EffectKind::Type { element, text } => {
+                    if let Some(target) = self.find_edit(&element) {
+                        self.append_text_to_edit(&target, &text, events);
+                    }
                 }
                 EffectKind::Toggle { value } => {
                     let next = match self.lookup_value(&value) {
@@ -2209,149 +2318,15 @@ impl GuiRun {
         self.sync_scrollbar_offsets(screen_key);
     }
 
-    // ----- Password grid keypad (Ctrl_menu.cpp:612-714) -----
-
-    fn password_grid_action(&mut self, action: &str, events: &mut Vec<RunEvent>) {
-        match action {
-            "menu.password-select" => {
-                let col = self
-                    .lookup_number("menu.password_grid.grid_column")
-                    .unwrap_or(0)
-                    .clamp(0, 5) as usize;
-                let row = self
-                    .lookup_number("menu.password_grid.grid_row")
-                    .unwrap_or(0)
-                    .clamp(0, 5) as usize;
-                if let Some(ch) = grid_key(col, row)
-                    && self.password.chars().count() < 16
-                {
-                    self.password.push(ch);
-                    self.update_password_masked(events);
-                }
-            }
-            "menu.password-space" => {
-                if self.password.chars().count() < 16 {
-                    self.password.push(' ');
-                    self.update_password_masked(events);
-                }
-            }
-            "menu.password-delete" => {
-                self.password.pop();
-                self.update_password_masked(events);
-            }
-            _ => {}
-        }
-    }
-
-    fn update_password_masked(&mut self, events: &mut Vec<RunEvent>) {
+    fn update_password_masked(&mut self, value: &str, events: &mut Vec<RunEvent>) {
         let len = self.password.chars().count();
         let masked = "*".repeat(len);
-        self.state.values.insert(
-            "menu.password_grid.password_masked".to_owned(),
-            GuiValue::Text(masked),
-        );
+        self.state
+            .values
+            .insert(value.to_owned(), GuiValue::Text(masked));
         events.push(RunEvent::Changed {
-            key: "menu.password_grid.password_masked".to_owned(),
+            key: value.to_owned(),
         });
-    }
-
-    fn menu_choice_action(&mut self, action: &str, element: &str, events: &mut Vec<RunEvent>) {
-        let suffix = |prefix: &str| {
-            element
-                .strip_prefix(prefix)
-                .and_then(|rest| rest.parse::<i64>().ok())
-        };
-        match action {
-            "menu.pick-skin" => {
-                if let Some(slot) = suffix("skin-slot-") {
-                    self.state
-                        .values
-                        .insert("menu.preview.skin".to_owned(), GuiValue::Number(slot));
-                    events.push(RunEvent::Changed {
-                        key: "menu.preview.skin".to_owned(),
-                    });
-                }
-            }
-            "menu.pick-hair-color" => {
-                if let Some(slot) = suffix("hair-color-slot-") {
-                    self.state
-                        .values
-                        .insert("menu.preview.hair_color".to_owned(), GuiValue::Number(slot));
-                    events.push(RunEvent::Changed {
-                        key: "menu.preview.hair_color".to_owned(),
-                    });
-                }
-            }
-            "menu.pick-hair-style" => {
-                if let Some(slot) = suffix("hair-slot-") {
-                    let page = self.lookup_number("menu.preview.hair_page").unwrap_or(0);
-                    let count = self
-                        .lookup_number("menu.preview.hair_style_count")
-                        .unwrap_or(20);
-                    let style = page * 8 + slot + 1;
-                    if style <= count {
-                        self.state.values.insert(
-                            "menu.preview.hair_style".to_owned(),
-                            GuiValue::Number(style),
-                        );
-                        self.state.values.insert(
-                            "menu.preview.hair_style_column".to_owned(),
-                            GuiValue::Number(slot + 1),
-                        );
-                        self.state.values.insert(
-                            "menu.preview.hair_style_visible".to_owned(),
-                            GuiValue::Flag(true),
-                        );
-                        events.push(RunEvent::Changed {
-                            key: "menu.preview.hair_style".to_owned(),
-                        });
-                    }
-                }
-            }
-            "barber.pick-style" => {
-                if let Some(slot) = suffix("style-") {
-                    let page = self.lookup_number("barber.style_page").unwrap_or(0);
-                    let count = self.lookup_number("barber.style_count").unwrap_or(20);
-                    let style = page * 16 + slot + 1;
-                    if style <= count {
-                        self.state
-                            .values
-                            .insert("barber.hair_style".to_owned(), GuiValue::Number(style));
-                        events.push(RunEvent::Changed {
-                            key: "barber.hair_style".to_owned(),
-                        });
-                    }
-                }
-            }
-            "barber.pick-color" => {
-                if let Some(slot) = suffix("color-") {
-                    self.state
-                        .values
-                        .insert("barber.hair_color".to_owned(), GuiValue::Number(slot));
-                    events.push(RunEvent::Changed {
-                        key: "barber.hair_color".to_owned(),
-                    });
-                }
-            }
-            "menu.at-sign" => {
-                // Focuses the Email box and types `@` (Sys_mouse.cpp:4035).
-                if let Some(element) = self.find_edit("email") {
-                    self.append_text_to_edit(&element, "@", events);
-                }
-            }
-            "menu.account-next" => {
-                // Copies the entered account name into the password grid.
-                let name = self.lookup_text("menu.grid_account.account_name");
-                self.state.values.insert(
-                    "menu.password_grid.account_name".to_owned(),
-                    GuiValue::Text(name),
-                );
-                events.push(RunEvent::Changed {
-                    key: "menu.password_grid.account_name".to_owned(),
-                });
-            }
-            _ => {}
-        }
     }
 
     fn find_edit(&self, element_id: &str) -> Option<Element> {
@@ -2590,30 +2565,6 @@ fn condition_test_holds(
     }
 }
 
-/// Menu screens ignore the mouse wheel (Sys_mouse.cpp:4613) and trade has no
-/// wheel scroll handler either (docs/gui/client/windows-a.md).
-fn is_no_wheel_screen(key: &str) -> bool {
-    matches!(
-        key,
-        "intro"
-            | "main-menu"
-            | "credits"
-            | "create-account"
-            | "login"
-            | "account-name-grid"
-            | "password-grid"
-            | "password-reset"
-            | "signup-code"
-            | "character-select"
-            | "create-character"
-            | "change-password"
-            | "menu-loading"
-            | "menu-message-box"
-            | "menu-text-window"
-            | "trade"
-    )
-}
-
 fn char_allowed(ch: char, filter: EditFilter) -> bool {
     let alphanumeric = ch.is_ascii_alphanumeric();
     let password_symbol = matches!(
@@ -2670,9 +2621,33 @@ fn effect_fits_data(data: &GuiData, effect: &Effect) -> bool {
             .screens
             .get(screen)
             .is_some_and(|target| target.pages.contains(page)),
-        EffectKind::Set { value, .. }
-        | EffectKind::Toggle { value }
-        | EffectKind::Step { value, .. } => effect_value_exists(data, value),
+        EffectKind::Set {
+            value,
+            value_from,
+            base,
+            max_from,
+            ..
+        } => {
+            effect_value_exists(data, value)
+                && value_from.as_ref().is_none_or(|source| {
+                    matches!(
+                        source.as_str(),
+                        "item.index" | "element.index" | "element.suffix"
+                    ) || {
+                        let key = source.strip_prefix("value:").unwrap_or(source);
+                        effect_value_exists(data, key)
+                    }
+                })
+                && base
+                    .as_ref()
+                    .is_none_or(|key| effect_value_exists(data, key))
+                && max_from
+                    .as_ref()
+                    .is_none_or(|key| effect_value_exists(data, key))
+        }
+        EffectKind::Toggle { value } | EffectKind::Step { value, .. } => {
+            effect_value_exists(data, value)
+        }
         EffectKind::Focus { .. } => true,
         EffectKind::Message { message } => data.messages.messages.contains_key(message),
         EffectKind::Sound { sound } => data.sounds.contains_key(sound),
@@ -2683,7 +2658,17 @@ fn effect_fits_data(data: &GuiData, effect: &Effect) -> bool {
                     .values()
                     .any(|screen| screen.elements.iter().any(|element| element.id == *list))
         }
+        EffectKind::Keypad { value, .. } => effect_value_exists(data, value),
+        EffectKind::Type { element, .. } => data
+            .screens
+            .values()
+            .any(|screen| screen.elements.iter().any(|item| item.id == *element)),
     }
+}
+
+fn element_suffix(element: &str) -> Option<i64> {
+    let (_, suffix) = element.rsplit_once('-')?;
+    suffix.parse().ok()
 }
 
 fn builtin_effects_for(preset: &str, data: &GuiData) -> BTreeMap<String, Vec<Effect>> {
@@ -3193,6 +3178,31 @@ mod tests {
             items.iter().any(|item| item.element == "frame"),
             "tooltip frame drawn"
         );
+    }
+
+    #[test]
+    fn shared_tooltip_screen_opens_for_window_tooltips() {
+        let mut contents = contents_with(&["main", "hud", "hotkeys"]);
+        contents.set(
+            "hotkeys.left_slots",
+            GuiValue::List(
+                (0..8)
+                    .map(|_| {
+                        map(&[
+                            ("item.kind", number(0)),
+                            ("item.name", GuiValue::Text(String::new())),
+                        ])
+                    })
+                    .collect(),
+            ),
+        );
+        let mut run = GuiRun::from_builtin(contents);
+        // The first left hotkey slot in the window's default place.
+        run.pointer_move(97 + 18 + 25, 135 + 25 + 23);
+        assert_eq!(run.active_tooltip(), Some("tooltip"));
+        let items = run.evaluate();
+        assert!(items.iter().any(|item| item.element == "frame"));
+        assert!(items.iter().any(|item| item.element == "line-text"));
     }
 
     #[test]

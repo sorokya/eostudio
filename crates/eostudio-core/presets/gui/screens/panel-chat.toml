@@ -3,6 +3,7 @@ name = "Chat Panel"
 kind = "panel"
 rect = [102, 330, 485, 119]
 layer = 200
+behind = ["main", "hud", "bottom-hud"]
 closes = ["panel-inventory", "panel-spells", "panel-skills", "panel-status", "panel-playerlist", "panel-group", "panel-settings", "panel-help", "panel-news"]
 pages = ["private1", "private2", "local", "global", "group", "system"]
 when = [{ value = "main.page", is = "play" }]
@@ -33,6 +34,7 @@ parent = "lines"
 rect = [0, 0, 13, 13]
 when = [{ value = "item.icon", not = "" }]
 value = "item.icon"
+picture_kind = "item-icon"
 
 [[element]]
 id = "line-text"
@@ -346,6 +348,7 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars",
 
 [[preview]]
 name = "local"
+main = true
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
 [preview.values]
 "chat.auto_scroll" = true

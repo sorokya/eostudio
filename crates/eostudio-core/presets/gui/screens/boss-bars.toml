@@ -3,6 +3,7 @@ name = "Boss Bars"
 kind = "overlay"
 rect = [410, 30, 206, 75]
 layer = 60
+behind = ["main"]
 when = [{ value = "boss.any_visible", is = true }]
 
 [[element]]
@@ -86,3 +87,13 @@ sprite = "panels.boss-health-fill-0"
 [[element.case]]
 when = [{ value = "item.health", more_than = 13 }]
 sprite = "panels.boss-health-fill-1"
+
+[[preview]]
+name = "boss-bars"
+main = true
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"boss.any_visible" = true
+"boss.bars" = [{ "item.blink_frame" = 0, "item.blinking" = false, "item.has_health" = true, "item.health" = 64, "item.name" = "Croy", "item.name_x" = 155, "item.rank_count" = 0, "item.rank_x" = 149 }]
+"panel-chat.page" = "local"
+"status.icons" = [{ "item.icon" = "iface.status-icon-4", "item.x" = 18, "item.y" = 282 }, { "item.icon" = "iface.status-icon-1", "item.x" = 46, "item.y" = 282 }, { "item.icon" = "iface.status-icon-0", "item.x" = 63, "item.y" = 282 }]

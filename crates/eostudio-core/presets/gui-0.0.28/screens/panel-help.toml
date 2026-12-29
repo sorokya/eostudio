@@ -3,6 +3,7 @@ name = "Help Panel"
 kind = "panel"
 rect = [102, 330, 485, 119]
 layer = 200
+behind = ["main", "hud", "bottom-hud"]
 when = [{ value = "main.page", is = "play" }]
 closes = ["panel-chat", "panel-inventory", "panel-spells", "panel-skills", "panel-status", "panel-playerlist", "panel-group", "panel-settings", "panel-news"]
 
@@ -42,6 +43,7 @@ kind = "picture"
 parent = "list"
 rect = [0, 0, 13, 13]
 value = "item.icon"
+picture_kind = "item-icon"
 when = [{ value = "item.has_icon", is = true }]
 
 [[element]]
@@ -75,6 +77,7 @@ thumb = { rect = [467, 36, 16, 15], hit = [467, 36, 16, 15], sprite = "panels.sc
 
 [[preview]]
 name = "index"
+main = true
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "drag", "fps"]
 
 [[preview]]

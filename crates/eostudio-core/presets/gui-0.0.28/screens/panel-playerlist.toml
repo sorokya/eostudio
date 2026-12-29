@@ -3,6 +3,7 @@ name = "Player List Panel"
 kind = "panel"
 rect = [102, 330, 485, 119]
 layer = 200
+behind = ["main", "hud", "bottom-hud"]
 when = [{ value = "main.page", is = "play" }]
 closes = ["panel-chat", "panel-inventory", "panel-spells", "panel-skills", "panel-status", "panel-group", "panel-settings", "panel-help", "panel-news"]
 
@@ -66,6 +67,7 @@ kind = "picture"
 parent = "list"
 rect = [0, 0, 13, 13]
 value = "item.icon"
+picture_kind = "item-icon"
 
 [[element]]
 id = "row-name"
@@ -127,6 +129,7 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud"
 
 [[preview]]
 name = "full"
+main = true
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "drag", "fps"]
 [preview.values]
 "playerlist.shown" = [{ "item.icon" = "iface.small-icon-9", "item.name" = "Aria", "item.title" = "The Brave", "item.guild" = "NW", "item.class" = "Warrior" }, { "item.icon" = "iface.small-icon-12", "item.name" = "Bram", "item.title" = "The Quiet", "item.guild" = "-", "item.class" = "Rogue" }, { "item.icon" = "iface.small-icon-9", "item.name" = "Cora", "item.title" = "The Swift", "item.guild" = "Sun", "item.class" = "Mage" }, { "item.icon" = "iface.small-icon-13", "item.name" = "Dax", "item.title" = "The Kind", "item.guild" = "-", "item.class" = "Priest" }, { "item.icon" = "iface.small-icon-14", "item.name" = "Elowen", "item.title" = "The Bold", "item.guild" = "NW", "item.class" = "Archer" }, { "item.icon" = "iface.small-icon-9", "item.name" = "Finn", "item.title" = "The Wise", "item.guild" = "Moon", "item.class" = "Bard" }, { "item.icon" = "iface.small-icon-15", "item.name" = "Gwen", "item.title" = "The Lost", "item.guild" = "-", "item.class" = "Warrior" }, { "item.icon" = "iface.small-icon-10", "item.name" = "Hale", "item.title" = "The Brave", "item.guild" = "NW", "item.class" = "Rogue" }, { "item.icon" = "iface.small-icon-9", "item.name" = "Iris", "item.title" = "The Quiet", "item.guild" = "-", "item.class" = "Mage" }, { "item.icon" = "iface.small-icon-12", "item.name" = "Jory", "item.title" = "The Swift", "item.guild" = "Sun", "item.class" = "Priest" }, { "item.icon" = "iface.small-icon-9", "item.name" = "Kira", "item.title" = "The Kind", "item.guild" = "-", "item.class" = "Archer" }, { "item.icon" = "iface.small-icon-13", "item.name" = "Lark", "item.title" = "The Bold", "item.guild" = "NW", "item.class" = "Bard" }, { "item.icon" = "iface.small-icon-14", "item.name" = "Mira", "item.title" = "The Wise", "item.guild" = "Moon", "item.class" = "Warrior" }, { "item.icon" = "iface.small-icon-15", "item.name" = "Nora", "item.title" = "The Lost", "item.guild" = "-", "item.class" = "Rogue" }]

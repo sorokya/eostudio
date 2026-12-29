@@ -3,6 +3,7 @@ name = "Create Account"
 kind = "screen"
 rect = [0, 0, 640, 480]
 layer = 100
+wheel = false
 
 [[element]]
 id = "background"
@@ -10,6 +11,7 @@ name = "Menu Backdrop"
 kind = "picture"
 rect = [0, 0, 640, 480]
 value = "menu.background"
+picture_kind = "sprite"
 
 [[element]]
 id = "label-account-name"
@@ -59,6 +61,7 @@ name = "Side Artwork"
 kind = "picture"
 rect = [42, 140, 254, 330]
 value = "menu.side_artwork"
+picture_kind = "sprite"
 
 [[element]]
 id = "at-sign"
@@ -74,80 +77,74 @@ sprite = "menu.label-at-sign"
 id = "account-name"
 name = "Account Name"
 kind = "edit"
+look = "rounded"
 rect = [358, 69, 242, 20]
 style = "edits"
 value = "menu.account_form.account_name"
 max_length = 16
 filter = "letters-digits"
-border = true
-background = true
 spaces = "any"
 
 [[element]]
 id = "password"
 name = "Password"
 kind = "edit"
+look = "rounded"
 rect = [358, 120, 242, 20]
 style = "edits"
 value = "menu.account_form.password"
 max_length = 12
 filter = "letters-digits"
 password = true
-border = true
-background = true
 spaces = "any"
 
 [[element]]
 id = "confirm-password"
 name = "Confirm Password"
 kind = "edit"
+look = "rounded"
 rect = [358, 171, 242, 20]
 style = "edits"
 value = "menu.account_form.confirm_password"
 max_length = 12
 filter = "letters-digits"
 password = true
-border = true
-background = true
 spaces = "any"
 
 [[element]]
 id = "detail-a"
 name = "First Detail"
 kind = "edit"
+look = "rounded"
 rect = [358, 260, 242, 20]
 style = "edits"
 value = "menu.account_form.detail_a"
 max_length = 64
 filter = "letters"
-border = true
-background = true
 spaces = "any"
 
 [[element]]
 id = "detail-b"
 name = "Second Detail"
 kind = "edit"
+look = "rounded"
 rect = [358, 311, 242, 20]
 style = "edits"
 value = "menu.account_form.detail_b"
 max_length = 64
 filter = "letters"
-border = true
-background = true
 spaces = "any"
 
 [[element]]
 id = "email"
 name = "Email"
 kind = "edit"
+look = "rounded"
 rect = [358, 362, 221, 20]
 style = "edits"
 value = "menu.account_form.email"
 max_length = 64
 filter = "email"
-border = true
-background = true
 spaces = "any"
 
 [[element]]
@@ -196,6 +193,7 @@ open = ["create-account", "menu-text-window"]
 
 [[preview]]
 name = "filled"
+main = true
 open = ["create-account", "menu-text-window"]
 [preview.values]
 "menu-text-window.scroll" = 0

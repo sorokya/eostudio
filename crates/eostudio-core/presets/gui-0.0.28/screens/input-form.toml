@@ -4,6 +4,7 @@ kind = "box"
 rect = [155, 32, 330, 240]
 draggable = [10, 8, 300, 69]
 layer = 320
+behind = ["main", "hud", "bottom-hud", "panel-chat"]
 
 [[layout]]
 when = [{ value = "game.form_row_count", is = 2 }]
@@ -147,6 +148,7 @@ style = "popup"
 id = "edit-1"
 name = "Guild tag"
 kind = "edit"
+look = "plain"
 rect = [126, 70, 170, 20]
 accept = ["overlapping-click-areas"]
 when = [{ value = "game.message_visible", is = false }, { any = [{ value = "game.form_kind", is = 1 }, { value = "game.form_kind", is = 2 }, { value = "game.form_kind", is = 3 }, { value = "game.form_kind", is = 4 }, { value = "game.form_kind", is = 5 }] }]
@@ -203,6 +205,7 @@ spaces = "any"
 id = "edit-2"
 name = "Guild name"
 kind = "edit"
+look = "plain"
 rect = [126, 93, 170, 20]
 accept = ["overlapping-click-areas"]
 when = [{ value = "game.message_visible", is = false }, { any = [{ value = "game.form_kind", is = 1 }, { value = "game.form_kind", is = 2 }, { value = "game.form_kind", is = 3 }, { value = "game.form_kind", is = 4 }, { value = "game.form_kind", is = 5 }] }]
@@ -261,6 +264,7 @@ spaces = "any"
 id = "edit-3"
 name = "Guild description"
 kind = "edit"
+look = "plain"
 rect = [126, 116, 170, 20]
 accept = ["overlapping-click-areas"]
 when = [{ value = "game.message_visible", is = false }, { any = [{ value = "game.form_kind", is = 1 }, { value = "game.form_kind", is = 3 }] }]
@@ -290,6 +294,7 @@ spaces = "any"
 id = "edit-4"
 name = "Rank 4 name"
 kind = "edit"
+look = "plain"
 rect = [126, 139, 145, 20]
 when = [{ value = "game.message_visible", is = false }, { any = [{ value = "game.form_kind", is = 3 }] }]
 style = "popup-edits"
@@ -309,6 +314,7 @@ spaces = "any"
 id = "edit-5"
 name = "Rank 5 name"
 kind = "edit"
+look = "plain"
 rect = [126, 162, 145, 20]
 when = [{ value = "game.message_visible", is = false }, { any = [{ value = "game.form_kind", is = 3 }] }]
 style = "popup-edits"
@@ -443,6 +449,7 @@ hit = [166, 125, 89, 27]
 
 [[preview]]
 name = "three-rows"
+main = true
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "form.rows" = [{ "item.case" = 0, "item.filter" = 0, "item.label" = "Guild name", "item.max_length" = 16, "item.password" = false, "item.text" = "Night Watch", "item.visible" = true }, { "item.case" = 0, "item.filter" = 0, "item.label" = "Guild tag", "item.max_length" = 16, "item.password" = false, "item.text" = "NW", "item.visible" = true }, { "item.case" = 0, "item.filter" = 0, "item.label" = "Description", "item.max_length" = 16, "item.password" = false, "item.text" = "Guardians of the night.", "item.visible" = true }]

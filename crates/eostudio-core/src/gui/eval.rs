@@ -45,6 +45,16 @@ impl GuiState {
         self
     }
 
+    /// Opens `screen_key` together with its `behind` surroundings, keeping their order.
+    pub fn open_with_behind(&mut self, data: &GuiData, screen_key: &str) -> &mut Self {
+        for key in data.screen_with_behind(screen_key) {
+            if !self.open_screens.contains(&key) {
+                self.open_screens.push(key);
+            }
+        }
+        self
+    }
+
     /// Whether the element id (or part/list entry) is hovered.
     pub fn is_hovered(&self, id: &str) -> bool {
         self.hovered.as_deref() == Some(id)
@@ -79,7 +89,7 @@ impl GuiState {
         state.pressed = preview.pressed.clone();
         state.focused = preview.focused.clone();
         if preview.open.is_empty() {
-            state.open_screens.push(screen_key.to_owned());
+            state.open_with_behind(data, screen_key);
         } else {
             state.open_screens = preview.open.clone();
             if !state.open_screens.iter().any(|key| key == screen_key) {
@@ -87,6 +97,22 @@ impl GuiState {
             }
         }
         state
+    }
+}
+
+/// Real text metrics supplied by the caller (the renderer's strikes or a table).
+pub trait TextMetrics {
+    /// Returns `(width, line_height)` in pixels for one line of text.
+    fn measure(&self, text: &str, face: &str, size: i32, bold: bool) -> (i32, i32);
+}
+
+/// No metrics: used only by callers that do not draw or wrap text (widths are zero).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoTextMetrics;
+
+impl TextMetrics for NoTextMetrics {
+    fn measure(&self, _text: &str, _face: &str, _size: i32, _bold: bool) -> (i32, i32) {
+        (0, 0)
     }
 }
 
@@ -167,23 +193,7 @@ pub struct DrawText {
     pub align: Align,
 }
 
-/// The client graphics library and resource rule for a numeric picture value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GraphicSource {
-    /// `gfx023`, inventory/sub-item resource `2 * graphic + 100`.
-    ItemIcon,
-    /// `gfx023`, map/ground item resource `2 * graphic + 99`.
-    ItemGround,
-    /// `gfx025`, spell/skill icon `graphic + 100`, normal frame.
-    SpellIcon,
-    /// `gfx025`, spell/skill icon frame 1 (highlighted).
-    SpellIconHighlight,
-    /// `gfx021`, NPC standing frame `40 * graphic + 61`.
-    NpcFrame,
-    /// `gfx008`, head and neck crop from the character stand sheet.
-    Head,
-}
-
+/// A numeric picture drawn from its `[picture_kind.<key>]` rule.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DrawGraphic {
     pub key: String,
@@ -191,7 +201,8 @@ pub struct DrawGraphic {
     pub rect: Rect,
     pub align: Align,
     pub alpha: u8,
-    pub source: GraphicSource,
+    pub picture: PictureKind,
+    pub frame: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -278,6 +289,7 @@ struct Context<'a> {
     state: &'a GuiState,
     screen: &'a Screen,
     item: Option<&'a BTreeMap<String, GuiValue>>,
+    metrics: &'a dyn TextMetrics,
 }
 
 impl<'a> Context<'a> {
@@ -287,6 +299,7 @@ impl<'a> Context<'a> {
             state: self.state,
             screen: self.screen,
             item: Some(item),
+            metrics: self.metrics,
         }
     }
 
@@ -581,36 +594,21 @@ fn choose_sprite(
     Some((sprite, rect))
 }
 
-// MS Sans Serif 10 pt advances for ASCII 32..126 (from wine-ms-sans-serif.bvf).
-// Other sizes scale this table; the values reproduce the client's wrapping.
-const MS_SANS_10_WIDTHS: [u8; 95] = [
-    3, 3, 5, 7, 7, 12, 9, 3, 4, 4, 5, 7, 3, 4, 3, 4, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 3, 3, 7, 7, 7,
-    7, 14, 9, 9, 9, 10, 9, 8, 10, 10, 3, 7, 8, 7, 11, 10, 10, 9, 10, 10, 9, 9, 10, 9, 13, 8, 9, 8,
-    4, 4, 4, 7, 7, 4, 8, 8, 7, 8, 8, 3, 8, 7, 3, 3, 7, 3, 11, 7, 8, 8, 8, 4, 7, 3, 7, 7, 9, 6, 7,
-    6, 5, 3, 5, 9,
-];
-
-fn approx_text_width(text: &str, size: i32) -> i32 {
-    let mut units = 0i64;
-    for ch in text.chars() {
-        let code = ch as u32;
-        let width = if (32..127).contains(&code) {
-            i64::from(MS_SANS_10_WIDTHS[(code - 32) as usize])
-        } else {
-            7
-        };
-        units += width;
-    }
-    let size = i64::from(size.max(1));
-    ((units * size + 5) / 10) as i32
-}
-
-fn wrap_paragraph(paragraph: &str, wrap_width: i32, size: i32, lines: &mut Vec<String>) {
+#[allow(clippy::too_many_arguments)]
+fn wrap_paragraph(
+    paragraph: &str,
+    wrap_width: i32,
+    face: &str,
+    size: i32,
+    bold: bool,
+    metrics: &dyn TextMetrics,
+    lines: &mut Vec<String>,
+) {
     if paragraph.is_empty() {
         lines.push(String::new());
         return;
     }
-    if approx_text_width(paragraph, size) <= wrap_width {
+    if metrics.measure(paragraph, face, size, bold).0 <= wrap_width {
         lines.push(paragraph.to_owned());
         return;
     }
@@ -622,7 +620,7 @@ fn wrap_paragraph(paragraph: &str, wrap_width: i32, size: i32, lines: &mut Vec<S
         while end < chars.len() {
             let mut one = String::new();
             one.push(chars[end]);
-            width += approx_text_width(&one, size);
+            width += metrics.measure(&one, face, size, bold).0;
             end += 1;
             if width >= wrap_width {
                 break;
@@ -694,7 +692,15 @@ fn draw_text_lines(
     if let Some(wrap_width) = resolved.wrap {
         if wrap_width > 0 {
             for paragraph in text.split('\n') {
-                wrap_paragraph(paragraph, wrap_width, size, &mut lines);
+                wrap_paragraph(
+                    paragraph,
+                    wrap_width,
+                    &face,
+                    size,
+                    bold,
+                    ctx.metrics,
+                    &mut lines,
+                );
             }
         } else {
             lines = text.split('\n').map(str::to_owned).collect();
@@ -793,49 +799,74 @@ fn draw_edit(
 ) {
     let width = resolved.rect[2];
     let height = resolved.rect[3];
-    let border = resolved.border;
-    if border {
-        let box_width = width.min(298) - 3;
-        if box_width > 0 {
-            output.push(DrawItem {
-                element: element.id.clone(),
+    let look_name = resolved.look.as_deref().unwrap_or("standard");
+    let look = ctx
+        .data
+        .theme
+        .edit_looks
+        .get(look_name)
+        .or_else(|| ctx.data.theme.edit_looks.get("standard"));
+    const DEFAULT_TEXT_OFFSET: [i32; 2] = [5, 3];
+    let text_offset = look.map_or(DEFAULT_TEXT_OFFSET, |look| look.text_offset);
+    if let Some(look) = look {
+        if let Some(rounded) = &look.rounded {
+            let fill = resolve_color(ctx.data, &rounded.fill);
+            let line = resolve_color(ctx.data, &rounded.line);
+            draw_rounded_frame(
+                element, resolved, ctx, output, x, y, width, height, rounded, fill, line,
                 list_entry,
-                clip: None,
-                kind: DrawKind::Sprite(DrawSprite {
-                    file: 2,
-                    graphic: 173,
-                    src: [0, 0, box_width, 20],
-                    x,
-                    y,
-                    width: box_width,
-                    height: 20,
-                    transparent: Transparent::Black,
-                    alpha: resolved.alpha.unwrap_or(255),
-                    sprite_key: "edit.box".to_owned(),
-                    state: None,
-                    frame: 0,
-                }),
-            });
+            );
+        } else {
+            if let Some(body_key) = &look.body
+                && let Some(sprite) = ctx.data.sprites.get(body_key)
+            {
+                let box_width = width.min(sprite.rect[2] + 3) - 3;
+                if box_width > 0 {
+                    output.push(DrawItem {
+                        element: element.id.clone(),
+                        list_entry,
+                        clip: None,
+                        kind: DrawKind::Sprite(DrawSprite {
+                            file: sprite.file,
+                            graphic: sprite.graphic,
+                            src: [sprite.rect[0], sprite.rect[1], box_width, sprite.rect[3]],
+                            x,
+                            y,
+                            width: box_width,
+                            height: sprite.rect[3],
+                            transparent: sprite.transparent,
+                            alpha: resolved.alpha.unwrap_or(255),
+                            sprite_key: body_key.clone(),
+                            state: None,
+                            frame: 0,
+                        }),
+                    });
+                }
+            }
+            if let Some(end_key) = &look.end
+                && let Some(sprite) = ctx.data.sprites.get(end_key)
+            {
+                output.push(DrawItem {
+                    element: element.id.clone(),
+                    list_entry,
+                    clip: None,
+                    kind: DrawKind::Sprite(DrawSprite {
+                        file: sprite.file,
+                        graphic: sprite.graphic,
+                        src: sprite.rect,
+                        x: x + width - 3,
+                        y,
+                        width: sprite.rect[2],
+                        height: sprite.rect[3],
+                        transparent: sprite.transparent,
+                        alpha: resolved.alpha.unwrap_or(255),
+                        sprite_key: end_key.clone(),
+                        state: None,
+                        frame: 0,
+                    }),
+                });
+            }
         }
-        output.push(DrawItem {
-            element: element.id.clone(),
-            list_entry,
-            clip: None,
-            kind: DrawKind::Sprite(DrawSprite {
-                file: 2,
-                graphic: 173,
-                src: [297, 0, 3, 20],
-                x: x + width - 3,
-                y,
-                width: 3,
-                height: 20,
-                transparent: Transparent::Black,
-                alpha: resolved.alpha.unwrap_or(255),
-                sprite_key: "edit.end".to_owned(),
-                state: None,
-                frame: 0,
-            }),
-        });
     }
     let text_value = resolved
         .value
@@ -847,68 +878,14 @@ fn draw_edit(
     } else {
         text_value.clone()
     };
-    if resolved.strength {
-        output.push(DrawItem {
-            element: element.id.clone(),
-            list_entry,
-            clip: None,
-            kind: DrawKind::Sprite(DrawSprite {
-                file: 2,
-                graphic: 173,
-                src: [313, 0, 49, 19],
-                x: x + width - 51,
-                y: y + 1,
-                width: 49,
-                height: 19,
-                transparent: Transparent::Black,
-                alpha: 25,
-                sprite_key: "edit.meter".to_owned(),
-                state: None,
-                frame: 0,
-            }),
-        });
-        output.push(DrawItem {
-            element: element.id.clone(),
-            list_entry,
-            clip: None,
-            kind: DrawKind::Sprite(DrawSprite {
-                file: 2,
-                graphic: 173,
-                src: [321, 1, 40, 1],
-                x: x + width - 46,
-                y: y + height - 3,
-                width: 40,
-                height: 1,
-                transparent: Transparent::Black,
-                alpha: resolved.alpha.unwrap_or(255),
-                sprite_key: "edit.meter-back".to_owned(),
-                state: None,
-                frame: 0,
-            }),
-        });
-        let level = password_strength(&text_value);
-        let row = (level / 2).min(5);
-        output.push(DrawItem {
-            element: element.id.clone(),
-            list_entry,
-            clip: None,
-            kind: DrawKind::Sprite(DrawSprite {
-                file: 2,
-                graphic: 173,
-                src: [370, 2 * row, 4 * level, 1],
-                x: x + width - 46,
-                y: y + height - 3,
-                width: 4 * level,
-                height: 1,
-                transparent: Transparent::Black,
-                alpha: resolved.alpha.unwrap_or(255),
-                sprite_key: "edit.meter-fill".to_owned(),
-                state: None,
-                frame: 0,
-            }),
-        });
-    }
     let (face, size, color, underline, bold) = style_for_label(ctx.data, resolved);
+    if resolved.strength
+        && let Some(strength) = look.and_then(|look| look.strength.as_ref())
+    {
+        draw_edit_strength(
+            element, resolved, ctx, output, x, y, width, height, strength, list_entry,
+        );
+    }
     output.push(DrawItem {
         element: element.id.clone(),
         list_entry,
@@ -922,40 +899,250 @@ fn draw_edit(
             underline,
             bold,
             content: true,
-            x: x + 5,
-            y: y + 3,
+            x: x + text_offset[0],
+            y: y + text_offset[1],
             width: width - 8,
             height,
             align: Align::Left,
         }),
     });
-    if resolved.strength {
-        let strength_text = match password_strength(&text_value) {
-            0..=4 => "weak",
-            5..=6 => "okay",
-            7..=9 => "good",
-            _ => "strong",
-        };
+    if resolved.strength
+        && let Some(strength) = look.and_then(|look| look.strength.as_ref())
+    {
+        let level = password_strength(&text_value);
+        let index = match level {
+            0..=4 => 0,
+            5..=6 => 1,
+            7..=9 => 2,
+            _ => 3,
+        }
+        .min(strength.words.len().saturating_sub(1));
+        let word = strength
+            .words
+            .get(index)
+            .cloned()
+            .unwrap_or_else(|| "weak".to_owned());
+        let word_color = strength
+            .colors
+            .get(index)
+            .map(|color| resolve_color(ctx.data, color))
+            .unwrap_or(color);
         output.push(DrawItem {
             element: element.id.clone(),
             list_entry,
             clip: None,
             kind: DrawKind::Text(DrawText {
-                text: strength_text.to_owned(),
+                text: word,
                 face,
                 size,
-                color,
+                color: word_color,
                 alpha: resolved.alpha.unwrap_or(255),
                 underline,
                 bold,
                 content: false,
-                x: x + width - 27,
-                y: y + 2,
+                x: x + width + strength.words_place[0],
+                y: y + strength.words_place[1],
                 width: 0,
                 height: 0,
                 align: Align::Center,
             }),
         });
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_rounded_frame(
+    element: &Element,
+    resolved: &Element,
+    ctx: &Context<'_>,
+    output: &mut Vec<DrawItem>,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    rounded: &EditRounded,
+    fill: [u8; 3],
+    line: [u8; 3],
+    list_entry: Option<usize>,
+) {
+    if width <= 0 || height <= 0 {
+        return;
+    }
+    let alpha = resolved.alpha.unwrap_or(255);
+    // GDI RoundRect shape: eo-verity platform/src/gfx/Shapes.cpp:14-91.
+    let mut push_fill = |rect: Rect, color: [u8; 3]| {
+        if rect[2] > 0 && rect[3] > 0 {
+            output.push(DrawItem {
+                element: element.id.clone(),
+                list_entry,
+                clip: None,
+                kind: DrawKind::Fill(DrawFill { rect, color, alpha }),
+            });
+        }
+    };
+    let inset = |row: i32| round_rect_inset(row, rounded.radius[0], rounded.radius[1]);
+    for row in 0..height {
+        let current = inset(row.min(height - 1 - row));
+        let row_width = width - 2 * current;
+        if row_width <= 0 {
+            continue;
+        }
+        push_fill([x + current, y + row, row_width, 1], fill);
+        if row == 0 || row == height - 1 {
+            push_fill([x + current, y + row, row_width, 1], line);
+            continue;
+        }
+        let nearer = inset(if row < height - 1 - row {
+            row - 1
+        } else {
+            row + 1
+        });
+        // The pen runs from the row's inset through nearer - 1 on both sides (Shapes.cpp:84-88).
+        let pen_width = (nearer - 1 - current).max(0) + 1;
+        push_fill([x + current, y + row, pen_width, 1], line);
+        push_fill(
+            [x + width - current - pen_width, y + row, pen_width, 1],
+            line,
+        );
+    }
+    if let Some(inner) = &rounded.inner_line {
+        let color = resolve_color(ctx.data, inner);
+        // LineTo from (x+1, y+1) to (x+width-1, y+1) and (x+1, y+height+1), endpoint excluded.
+        push_fill([x + 1, y + 1, width - 2, 1], color);
+        push_fill([x + 1, y + 1, 1, height], color);
+    }
+}
+
+fn round_rect_inset(row: i32, corner_width: i32, corner_height: i32) -> i32 {
+    const INSETS: [[i32; 9]; 22] = [
+        [0, -1, 0, 0, 0, 0, 0, 0, 0],
+        [0, -1, 0, 0, 0, 0, 0, 0, 0],
+        [1, 0, -1, 0, 0, 0, 0, 0, 0],
+        [1, 0, -1, 0, 0, 0, 0, 0, 0],
+        [1, 0, -1, 0, 0, 0, 0, 0, 0],
+        [2, 1, 0, -1, 0, 0, 0, 0, 0],
+        [2, 1, 0, -1, 0, 0, 0, 0, 0],
+        [3, 1, 1, 0, -1, 0, 0, 0, 0],
+        [3, 1, 1, 0, -1, 0, 0, 0, 0],
+        [4, 2, 1, 1, 0, -1, 0, 0, 0],
+        [4, 2, 1, 1, 0, -1, 0, 0, 0],
+        [5, 2, 1, 1, 1, 0, -1, 0, 0],
+        [4, 3, 2, 1, 1, 0, -1, 0, 0],
+        [4, 3, 2, 1, 0, -1, 0, 0, 0],
+        [5, 3, 2, 1, 1, 0, -1, 0, 0],
+        [5, 4, 2, 2, 1, 0, -1, 0, 0],
+        [6, 4, 3, 2, 1, 1, 0, -1, 0],
+        [6, 4, 3, 2, 1, 1, 0, -1, 0],
+        [7, 5, 3, 2, 2, 1, 1, 0, -1],
+        [7, 5, 4, 3, 2, 1, 1, 0, -1],
+        [8, 5, 4, 3, 2, 1, 1, 1, 0],
+        [8, 6, 4, 3, 2, 2, 1, 1, 0],
+    ];
+    if corner_width == corner_height && (0..22).contains(&corner_width) {
+        let insets = INSETS[corner_width as usize];
+        if !(0..9).contains(&row) || insets[row as usize] < 0 {
+            return 0;
+        }
+        return insets[row as usize];
+    }
+    let radius_x = f64::from(corner_width) / 2.0;
+    let radius_y = f64::from(corner_height) / 2.0;
+    let near_edge = f64::from(row) + 0.5;
+    if near_edge >= radius_y || radius_y <= 0.0 {
+        return 0;
+    }
+    let t = (radius_y - near_edge) / radius_y;
+    (radius_x * (1.0 - (1.0 - t * t).max(0.0).sqrt()) + 0.5) as i32
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_edit_strength(
+    element: &Element,
+    resolved: &Element,
+    ctx: &Context<'_>,
+    output: &mut Vec<DrawItem>,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    strength: &EditStrength,
+    list_entry: Option<usize>,
+) {
+    let alpha = resolved.alpha.unwrap_or(255);
+    let draw_part = |out: &mut Vec<DrawItem>,
+                     key: &str,
+                     part_x: i32,
+                     part_y: i32,
+                     src: Rect,
+                     dest_width: i32,
+                     dest_height: i32,
+                     level: u8| {
+        let Some(sprite) = ctx.data.sprites.get(key) else {
+            return;
+        };
+        out.push(DrawItem {
+            element: element.id.clone(),
+            list_entry,
+            clip: None,
+            kind: DrawKind::Sprite(DrawSprite {
+                file: sprite.file,
+                graphic: sprite.graphic,
+                src,
+                x: part_x,
+                y: part_y,
+                width: dest_width,
+                height: dest_height,
+                transparent: sprite.transparent,
+                alpha: level,
+                sprite_key: key.to_owned(),
+                state: None,
+                frame: 0,
+            }),
+        });
+    };
+    if let Some(sprite) = ctx.data.sprites.get(&strength.sprite) {
+        draw_part(
+            output,
+            &strength.sprite,
+            x + width + strength.place[0],
+            y + strength.place[1],
+            sprite.rect,
+            sprite.rect[2],
+            sprite.rect[3],
+            strength.alpha,
+        );
+    }
+    if let Some(sprite) = ctx.data.sprites.get(&strength.back) {
+        draw_part(
+            output,
+            &strength.back,
+            x + width + strength.back_place[0],
+            y + height + strength.back_place[1],
+            sprite.rect,
+            sprite.rect[2],
+            sprite.rect[3],
+            alpha,
+        );
+    }
+    let text_value = resolved
+        .value
+        .as_deref()
+        .map(|key| ctx.lookup_text(key))
+        .unwrap_or_default();
+    let level = password_strength(&text_value);
+    if let Some(sprite) = ctx.data.sprites.get(&strength.fill) {
+        let row = (level / 2).clamp(0, 5);
+        let fill_width = strength.fill_step * level;
+        draw_part(
+            output,
+            &strength.fill,
+            x + width + strength.fill_place[0],
+            y + height + strength.fill_place[1],
+            [sprite.rect[0], sprite.rect[1] + 2 * row, fill_width, 1],
+            fill_width,
+            1,
+            alpha,
+        );
     }
 }
 
@@ -1065,56 +1252,6 @@ fn draw_credits_special(
             });
         }
     }
-}
-
-fn picture_graphic_source(ctx: &Context<'_>, key: &str, element_id: &str) -> GraphicSource {
-    let screen = ctx.screen.key.as_str();
-    if key.contains("spell") || key.contains("skill") {
-        if key.ends_with("drag_icon") {
-            return GraphicSource::SpellIconHighlight;
-        }
-        return GraphicSource::SpellIcon;
-    }
-    if screen == "notification" {
-        return if element_id == "spell-icon" {
-            GraphicSource::SpellIcon
-        } else {
-            GraphicSource::ItemIcon
-        };
-    }
-    if matches!(screen, "panel-spells" | "panel-skills") {
-        if key == "item.icon" && matches!(ctx.lookup("item.hovered"), Some(GuiValue::Flag(true))) {
-            return GraphicSource::SpellIconHighlight;
-        }
-        return GraphicSource::SpellIcon;
-    }
-    if screen == "learn" {
-        return GraphicSource::SpellIcon;
-    }
-    if screen == "hotkeys" {
-        return match key {
-            "item.icon" => GraphicSource::SpellIcon,
-            "item.graphic" => GraphicSource::ItemGround,
-            _ => GraphicSource::ItemIcon,
-        };
-    }
-    if screen == "memo" {
-        return if ctx.lookup_text("memo.page") == "npc" {
-            GraphicSource::NpcFrame
-        } else {
-            GraphicSource::ItemIcon
-        };
-    }
-    if matches!(screen, "chest" | "locker" | "crafter" | "shop" | "trade") {
-        return GraphicSource::ItemGround;
-    }
-    if matches!(screen, "paperdoll" | "main") {
-        return GraphicSource::ItemIcon;
-    }
-    if key.contains("head") {
-        return GraphicSource::Head;
-    }
-    GraphicSource::ItemIcon
 }
 
 fn draw_special(
@@ -1597,20 +1734,35 @@ fn draw_normal_element(
                 }
             }
             if !drawn {
-                let source = picture_graphic_source(ctx, &key, &element.id);
-                output.push(DrawItem {
-                    element: element.id.clone(),
-                    list_entry,
-                    clip: None,
-                    kind: DrawKind::Graphic(DrawGraphic {
-                        key,
-                        value,
-                        rect: [x, y, resolved.rect[2], resolved.rect[3]],
-                        align,
-                        alpha: resolved.alpha.unwrap_or(255),
-                        source,
-                    }),
-                });
+                let kind_name = resolved.picture_kind.as_deref().unwrap_or("item-icon");
+                let picture = ctx
+                    .data
+                    .theme
+                    .picture_kinds
+                    .get(kind_name)
+                    .cloned()
+                    .unwrap_or_default();
+                let frame = resolved
+                    .frame
+                    .as_ref()
+                    .map(|frame| numeric_ref_value(frame, ctx).unwrap_or(0))
+                    .unwrap_or(0);
+                if picture.frames > 0 && (0..i64::from(picture.frames)).contains(&frame) {
+                    output.push(DrawItem {
+                        element: element.id.clone(),
+                        list_entry,
+                        clip: None,
+                        kind: DrawKind::Graphic(DrawGraphic {
+                            key,
+                            value,
+                            rect: [x, y, resolved.rect[2], resolved.rect[3]],
+                            align,
+                            alpha: resolved.alpha.unwrap_or(255),
+                            picture,
+                            frame: frame as u32,
+                        }),
+                    });
+                }
             }
         }
         ElementKind::Bar => {
@@ -2204,8 +2356,8 @@ fn merge_clip(a: Option<Rect>, b: Option<Rect>) -> Option<Rect> {
     }
 }
 
-fn first_value_position(ctx: &Context<'_>, keys: &[(&str, &str)]) -> Option<[i32; 2]> {
-    for (x_key, y_key) in keys {
+fn first_value_position(ctx: &Context<'_>, keys: &[[String; 2]]) -> Option<[i32; 2]> {
+    for [x_key, y_key] in keys {
         if let (Some(x), Some(y)) = (ctx.lookup_number(x_key), ctx.lookup_number(y_key)) {
             return Some([x as i32, y as i32]);
         }
@@ -2221,26 +2373,14 @@ fn follow_position(
     origins: &HashMap<String, (i32, i32)>,
 ) -> Option<[i32; 2]> {
     let base = match follow.what.as_str() {
-        "pointer" => ctx.state.pointer.or_else(|| {
-            first_value_position(
-                ctx,
-                &[
-                    ("pointer.x", "pointer.y"),
-                    ("drag.x", "drag.y"),
-                    ("mouse.x", "mouse.y"),
-                ],
-            )
-        }),
-        "tile" => ctx.state.tile.or_else(|| {
-            first_value_position(
-                ctx,
-                &[
-                    ("tile.screen_x", "tile.screen_y"),
-                    ("main.tile_cursor_x", "main.tile_cursor_y"),
-                    ("tile.x", "tile.y"),
-                ],
-            )
-        }),
+        "pointer" => ctx
+            .state
+            .pointer
+            .or_else(|| first_value_position(ctx, &follow.keys)),
+        "tile" => ctx
+            .state
+            .tile
+            .or_else(|| first_value_position(ctx, &follow.keys)),
         "part" | "entry" => {
             let mut found: Option<[i32; 2]> = None;
             let hovered = ctx
@@ -2262,13 +2402,10 @@ fn follow_position(
                     break;
                 }
             }
-            found.or_else(|| {
-                first_value_position(ctx, &[("entry.x", "entry.y"), ("part.x", "part.y")])
-            })
+            found.or_else(|| first_value_position(ctx, &follow.keys))
         }
-        "player" => first_value_position(ctx, &[("player.x", "player.y")]),
-        "npc" => first_value_position(ctx, &[("npc.x", "npc.y")]),
-        _ => None,
+        "player" | "npc" => first_value_position(ctx, &follow.keys),
+        _ => first_value_position(ctx, &follow.keys),
     }?;
     let offset = follow.offset.unwrap_or([0, 0]);
     let mut x = base[0] + offset[0];
@@ -2290,12 +2427,16 @@ fn follow_position(
     Some([x, y])
 }
 
+#[allow(clippy::too_many_arguments)]
 fn evaluate_screen_inner(
     data: &GuiData,
     state: &GuiState,
     screen_key: &str,
+    metrics: &dyn TextMetrics,
     output: &mut Vec<DrawItem>,
     hits: &mut Vec<HitArea>,
+    front_items: &mut Vec<DrawItem>,
+    front_hits: &mut Vec<HitArea>,
 ) {
     let Some(screen) = data.screens.get(screen_key) else {
         return;
@@ -2305,6 +2446,7 @@ fn evaluate_screen_inner(
         state,
         screen,
         item: None,
+        metrics,
     };
     if !eval_conditions(&screen.when, &root_ctx) {
         return;
@@ -2333,6 +2475,7 @@ fn evaluate_screen_inner(
     let mut visible: HashMap<String, bool> = HashMap::new();
     let mut clips: HashMap<String, Option<Rect>> = HashMap::new();
     let mut parent_abs: HashMap<String, (i32, i32)> = HashMap::new();
+    let mut front_ids: HashSet<String> = HashSet::new();
 
     for element in &screen.elements {
         if let Some(parent) = &element.parent
@@ -2383,11 +2526,20 @@ fn evaluate_screen_inner(
             ]
         });
         let element_clip = merge_clip(inherited_clip, own_clip);
+        let in_front = resolved.in_front
+            || element
+                .parent
+                .as_ref()
+                .is_some_and(|parent| front_ids.contains(parent));
+        if in_front {
+            front_ids.insert(element.id.clone());
+        }
         visible.insert(element.id.clone(), true);
         origins.insert(element.id.clone(), (abs_x, abs_y));
         parent_abs.insert(element.id.clone(), parent_origin);
         clips.insert(element.id.clone(), element_clip);
         let output_start = output.len();
+        let hit_start = hits.len();
 
         match resolved.kind {
             ElementKind::List => {
@@ -2521,6 +2673,10 @@ fn evaluate_screen_inner(
         for item in &mut output[output_start..] {
             item.clip = merge_clip(item.clip, element_clip);
         }
+        if in_front {
+            front_items.extend(output.drain(output_start..));
+            front_hits.extend(hits.drain(hit_start..));
+        }
     }
 }
 
@@ -2528,20 +2684,48 @@ fn origin_marker() {}
 
 /// Evaluates the open screens of `state` in drawing order.
 pub fn evaluate(data: &GuiData, state: &GuiState) -> Vec<DrawItem> {
-    evaluate_with_hits(data, state).items
+    evaluate_with_metrics(data, state, &NoTextMetrics)
+}
+
+/// Evaluates open screens with the caller's real text metrics (wrapping, widths).
+pub fn evaluate_with_metrics(
+    data: &GuiData,
+    state: &GuiState,
+    metrics: &dyn TextMetrics,
+) -> Vec<DrawItem> {
+    evaluate_with_hits_metrics(data, state, metrics).items
 }
 
 /// Evaluates one screen as if only it is open (with preview values from `state`).
 pub fn evaluate_screen(data: &GuiData, screen_key: &str, state: &GuiState) -> Vec<DrawItem> {
+    evaluate_screen_with_metrics(data, screen_key, state, &NoTextMetrics)
+}
+
+/// Evaluates one screen with the caller's real text metrics.
+pub fn evaluate_screen_with_metrics(
+    data: &GuiData,
+    screen_key: &str,
+    state: &GuiState,
+    metrics: &dyn TextMetrics,
+) -> Vec<DrawItem> {
     let mut state = state.clone();
     if state.open_screens.is_empty() {
         state.open_screens.push(screen_key.to_owned());
     }
-    evaluate(data, &state)
+    evaluate_with_metrics(data, &state, metrics)
 }
 
 /// Evaluates open screens and returns both draw items and click areas.
 pub fn evaluate_with_hits(data: &GuiData, state: &GuiState) -> Evaluation {
+    evaluate_with_hits_metrics(data, state, &NoTextMetrics)
+}
+
+/// Evaluates open screens with real text metrics and returns draw items and hit areas.
+pub fn evaluate_with_hits_metrics(
+    data: &GuiData,
+    state: &GuiState,
+    metrics: &dyn TextMetrics,
+) -> Evaluation {
     let mut screens: Vec<&str> = state.open_screens.iter().map(String::as_str).collect();
     screens.sort_by_key(|key| {
         data.screens
@@ -2551,9 +2735,22 @@ pub fn evaluate_with_hits(data: &GuiData, state: &GuiState) -> Evaluation {
     });
     let mut output = Vec::new();
     let mut hits = Vec::new();
+    let mut front_items = Vec::new();
+    let mut front_hits = Vec::new();
     for key in screens {
-        evaluate_screen_inner(data, state, key, &mut output, &mut hits);
+        evaluate_screen_inner(
+            data,
+            state,
+            key,
+            metrics,
+            &mut output,
+            &mut hits,
+            &mut front_items,
+            &mut front_hits,
+        );
     }
+    output.extend(front_items);
+    hits.extend(front_hits);
     Evaluation {
         items: output,
         hits,

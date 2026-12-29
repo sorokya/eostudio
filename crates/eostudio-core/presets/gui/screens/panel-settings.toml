@@ -3,6 +3,7 @@ name = "Settings Panel"
 kind = "panel"
 rect = [102, 330, 485, 119]
 layer = 200
+behind = ["main", "hud", "bottom-hud"]
 closes = ["panel-chat", "panel-inventory", "panel-spells", "panel-skills", "panel-status", "panel-playerlist", "panel-group", "panel-help", "panel-news"]
 when = [{ value = "main.page", is = "play" }]
 
@@ -195,6 +196,7 @@ style = "panel"
 
 [[preview]]
 name = "default"
+main = true
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
 
 [[preview]]

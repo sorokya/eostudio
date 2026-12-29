@@ -3,6 +3,7 @@ name = "Character Select"
 kind = "screen"
 rect = [0, 0, 640, 480]
 layer = 100
+wheel = false
 
 [[element]]
 id = "background"
@@ -10,6 +11,7 @@ name = "Menu Backdrop"
 kind = "picture"
 rect = [0, 0, 640, 480]
 value = "menu.background"
+picture_kind = "sprite"
 
 [[element]]
 id = "slot-frame-1"
@@ -38,6 +40,7 @@ name = "Side Artwork"
 kind = "picture"
 rect = [42, 140, 254, 330]
 value = "menu.side_artwork"
+picture_kind = "sprite"
 
 [[element]]
 id = "corner-close"
@@ -316,6 +319,7 @@ name = "2-characters"
 
 [[preview]]
 name = "3-characters"
+main = true
 [preview.values]
 "menu.character_1" = { "menu.character_1.badge" = 0, "menu.character_1.direction" = 0, "menu.character_1.gender" = 1, "menu.character_1.hair_color" = 1, "menu.character_1.hair_style" = 2, "menu.character_1.name" = "Aria", "menu.character_1.number" = 2, "menu.character_1.occupied" = true, "menu.character_1.skin" = 1 }
 "menu.character_2" = { "menu.character_2.badge" = 1, "menu.character_2.direction" = 0, "menu.character_2.gender" = 0, "menu.character_2.hair_color" = 2, "menu.character_2.hair_style" = 4, "menu.character_2.name" = "Bram", "menu.character_2.number" = 3, "menu.character_2.occupied" = true, "menu.character_2.skin" = 2 }

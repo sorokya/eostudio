@@ -4,6 +4,8 @@ kind = "window"
 rect = [140, 120, 360, 240]
 draggable = [0, 0, 280, 240]
 layer = 120
+wheel = false
+behind = ["character-select"]
 
 [[element]]
 id = "background"
@@ -222,6 +224,7 @@ pose = "standing"
 id = "name"
 name = "Character Name"
 kind = "edit"
+look = "plain"
 rect = [83, 56, 132, 20]
 style = "popup-edits"
 value = "menu.create_character.name"
@@ -262,6 +265,7 @@ sound = "select"
 
 [[preview]]
 name = "default"
+main = true
 open = ["character-select", "create-character"]
 [preview.values]
 "menu.character_1" = { "menu.character_1.badge" = 0, "menu.character_1.direction" = 0, "menu.character_1.gender" = 1, "menu.character_1.hair_color" = 1, "menu.character_1.hair_style" = 2, "menu.character_1.name" = "Aria", "menu.character_1.number" = 2, "menu.character_1.occupied" = true, "menu.character_1.skin" = 1 }

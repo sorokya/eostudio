@@ -4,6 +4,7 @@ kind = "box"
 rect = [155, 32, 330, 240]
 draggable = [10, 8, 300, 69]
 layer = 320
+behind = ["main", "hud", "bottom-hud", "panel-chat"]
 
 [[layout]]
 when = [{ value = "game.form_row_count", is = 2 }]
@@ -146,6 +147,7 @@ when = [{ any = [{ all = [{ value = "game.form_kind", is = 1 }, { value = "game.
 accept = ["overlapping-click-areas"]
 style = "popup-edits"
 value = "game.form_row_text1"
+look = "plain"
 
 [[element.case]]
 when = [{ value = "game.form_kind", is = 1 }, { value = "game.message_visible", is = false }]
@@ -202,6 +204,7 @@ accept = ["overlapping-click-areas"]
 style = "popup-edits"
 value = "game.form_row_text2"
 letter_case = "as-typed"
+look = "plain"
 
 [[element.case]]
 when = [{ value = "game.form_kind", is = 1 }, { value = "game.message_visible", is = false }]
@@ -256,6 +259,7 @@ style = "popup-edits"
 value = "game.form_row_text3"
 filter = "password"
 letter_case = "as-typed"
+look = "plain"
 spaces = "any"
 
 [[element.case]]
@@ -281,6 +285,7 @@ value = "game.form_row_text4"
 max_length = 16
 filter = "password"
 letter_case = "as-typed"
+look = "plain"
 spaces = "any"
 
 [[element.case]]
@@ -297,6 +302,7 @@ value = "game.form_row_text5"
 max_length = 16
 filter = "password"
 letter_case = "as-typed"
+look = "plain"
 spaces = "any"
 
 [[element.case]]
@@ -422,6 +428,7 @@ hit = [166, 125, 89, 27]
 
 [[preview]]
 name = "three-rows"
+main = true
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "form.rows" = [{ "item.case" = 0, "item.filter" = 0, "item.label" = "Guild name", "item.max_length" = 16, "item.password" = false, "item.text" = "Night Watch", "item.visible" = true }, { "item.case" = 0, "item.filter" = 0, "item.label" = "Guild tag", "item.max_length" = 16, "item.password" = false, "item.text" = "NW", "item.visible" = true }, { "item.case" = 0, "item.filter" = 0, "item.label" = "Description", "item.max_length" = 16, "item.password" = false, "item.text" = "Guardians of the night.", "item.visible" = true }]

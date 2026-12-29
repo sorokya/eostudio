@@ -4,6 +4,7 @@ kind = "window"
 rect = [133, 13, 380, 290]
 draggable = [10, 8, 250, 19]
 layer = 240
+behind = ["main", "hud", "bottom-hud", "panel-chat"]
 
 [[element]]
 id = "background"
@@ -196,6 +197,7 @@ name = "Book, long list"
 
 [[preview]]
 name = "info"
+main = true
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "book.class_name" = "Warrior"

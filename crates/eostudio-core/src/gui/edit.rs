@@ -42,6 +42,7 @@ pub enum ElementField {
     Frame(Option<NumericRef>),
     Alpha(Option<u8>),
     Tile(bool),
+    InFront(bool),
     Color(Option<String>),
     Caption(Option<String>),
     Text(Option<String>),
@@ -60,6 +61,8 @@ pub enum ElementField {
     Password(bool),
     Multiline(bool),
     Lines(Option<i32>),
+    Look(Option<String>),
+    PictureKind(Option<String>),
     Border(bool),
     Background(bool),
     Strength(bool),
@@ -132,6 +135,9 @@ impl Element {
             ElementField::Tile(value) => {
                 ElementField::Tile(std::mem::replace(&mut self.tile, value))
             }
+            ElementField::InFront(value) => {
+                ElementField::InFront(std::mem::replace(&mut self.in_front, value))
+            }
             ElementField::Color(value) => {
                 ElementField::Color(std::mem::replace(&mut self.color, value))
             }
@@ -185,6 +191,12 @@ impl Element {
             }
             ElementField::Lines(value) => {
                 ElementField::Lines(std::mem::replace(&mut self.lines, value))
+            }
+            ElementField::Look(value) => {
+                ElementField::Look(std::mem::replace(&mut self.look, value))
+            }
+            ElementField::PictureKind(value) => {
+                ElementField::PictureKind(std::mem::replace(&mut self.picture_kind, value))
             }
             ElementField::Border(value) => {
                 ElementField::Border(std::mem::replace(&mut self.border, value))
@@ -941,6 +953,11 @@ fn rename_key(
                 }
             }
             for screen in data.screens.values_mut() {
+                for behind in &mut screen.behind {
+                    if behind == old {
+                        *behind = new.to_owned();
+                    }
+                }
                 for close in &mut screen.closes {
                     if close == old {
                         *close = new.to_owned();
