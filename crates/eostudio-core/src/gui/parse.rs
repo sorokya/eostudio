@@ -929,6 +929,7 @@ const COMMON_FIELDS: &[&str] = &[
     "kind",
     "parent",
     "hidden",
+    "in_front",
     "rect",
     "hit",
     "hover_hit",
@@ -1094,6 +1095,9 @@ fn parse_case_fields(p: &P<'_>, raw: &Table, kind: ElementKind) -> Result<CaseFi
     }
     if let Some(value) = raw.get("hidden") {
         fields.hidden = Some(bool_value(p, value, "hidden")?);
+    }
+    if let Some(value) = raw.get("in_front") {
+        fields.in_front = Some(bool_value(p, value, "in_front")?);
     }
     if let Some(value) = raw.get("parent") {
         fields.parent = Some(match value {
@@ -1402,6 +1406,7 @@ fn parse_element(p: &P<'_>, value: &Value) -> Result<Element, GuiError> {
     check_common_and_kind(&ep, raw, Some(kind), false)?;
     let name = opt_str(&ep, raw, "name")?.unwrap_or_default();
     let hidden = opt_bool(&ep, raw, "hidden")?.unwrap_or(false);
+    let in_front = opt_bool(&ep, raw, "in_front")?.unwrap_or(false);
     let parent = opt_str(&ep, raw, "parent")?;
     let accept = match raw.get("accept") {
         None => Vec::new(),
@@ -1487,6 +1492,7 @@ fn parse_element(p: &P<'_>, value: &Value) -> Result<Element, GuiError> {
         kind,
         parent,
         hidden,
+        in_front,
         rect,
         hit,
         hover_hit,

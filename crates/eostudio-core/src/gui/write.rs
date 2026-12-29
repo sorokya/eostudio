@@ -171,6 +171,9 @@ fn write_element(out: &mut String, element: &Element) {
     if element.hidden {
         out.push_str("hidden = true\n");
     }
+    if element.in_front {
+        out.push_str("in_front = true\n");
+    }
     if let Some(follow) = &element.follow {
         let _ = writeln!(out, "follow = {}", write_follow(follow));
     }
@@ -418,6 +421,9 @@ fn write_case_fields(out: &mut String, fields: &CaseFields) {
     }
     if let Some(value) = fields.hidden {
         let _ = writeln!(out, "hidden = {value}");
+    }
+    if let Some(value) = fields.in_front {
+        let _ = writeln!(out, "in_front = {value}");
     }
     if let Some(value) = &fields.parent {
         match value {

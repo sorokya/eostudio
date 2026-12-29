@@ -2296,6 +2296,8 @@ fn evaluate_screen_inner(
     screen_key: &str,
     output: &mut Vec<DrawItem>,
     hits: &mut Vec<HitArea>,
+    front_items: &mut Vec<DrawItem>,
+    front_hits: &mut Vec<HitArea>,
 ) {
     let Some(screen) = data.screens.get(screen_key) else {
         return;
@@ -2333,6 +2335,7 @@ fn evaluate_screen_inner(
     let mut visible: HashMap<String, bool> = HashMap::new();
     let mut clips: HashMap<String, Option<Rect>> = HashMap::new();
     let mut parent_abs: HashMap<String, (i32, i32)> = HashMap::new();
+    let mut front_ids: HashSet<String> = HashSet::new();
 
     for element in &screen.elements {
         if let Some(parent) = &element.parent
@@ -2383,11 +2386,20 @@ fn evaluate_screen_inner(
             ]
         });
         let element_clip = merge_clip(inherited_clip, own_clip);
+        let in_front = resolved.in_front
+            || element
+                .parent
+                .as_ref()
+                .is_some_and(|parent| front_ids.contains(parent));
+        if in_front {
+            front_ids.insert(element.id.clone());
+        }
         visible.insert(element.id.clone(), true);
         origins.insert(element.id.clone(), (abs_x, abs_y));
         parent_abs.insert(element.id.clone(), parent_origin);
         clips.insert(element.id.clone(), element_clip);
         let output_start = output.len();
+        let hit_start = hits.len();
 
         match resolved.kind {
             ElementKind::List => {
@@ -2521,6 +2533,10 @@ fn evaluate_screen_inner(
         for item in &mut output[output_start..] {
             item.clip = merge_clip(item.clip, element_clip);
         }
+        if in_front {
+            front_items.extend(output.drain(output_start..));
+            front_hits.extend(hits.drain(hit_start..));
+        }
     }
 }
 
@@ -2551,9 +2567,21 @@ pub fn evaluate_with_hits(data: &GuiData, state: &GuiState) -> Evaluation {
     });
     let mut output = Vec::new();
     let mut hits = Vec::new();
+    let mut front_items = Vec::new();
+    let mut front_hits = Vec::new();
     for key in screens {
-        evaluate_screen_inner(data, state, key, &mut output, &mut hits);
+        evaluate_screen_inner(
+            data,
+            state,
+            key,
+            &mut output,
+            &mut hits,
+            &mut front_items,
+            &mut front_hits,
+        );
     }
+    output.extend(front_items);
+    hits.extend(front_hits);
     Evaluation {
         items: output,
         hits,

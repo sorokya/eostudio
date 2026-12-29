@@ -727,6 +727,7 @@ pub type Places = BTreeMap<u32, Vec<[i32; 2]>>;
 pub struct CaseFields {
     pub name: Option<String>,
     pub hidden: Option<bool>,
+    pub in_front: Option<bool>,
     pub rect: Option<Rect>,
     pub hit: Option<Option<Rect>>,
     pub hover_hit: Option<Option<Rect>>,
@@ -823,6 +824,7 @@ pub struct Element {
     pub kind: ElementKind,
     pub parent: Option<String>,
     pub hidden: bool,
+    pub in_front: bool,
     pub rect: Rect,
     pub hit: Option<Rect>,
     pub hover_hit: Option<Rect>,
@@ -913,6 +915,7 @@ impl Element {
         CaseFields {
             name: Some(self.name.clone()),
             hidden: Some(self.hidden),
+            in_front: Some(self.in_front),
             rect: Some(self.rect),
             hit: Some(self.hit),
             hover_hit: Some(self.hover_hit),
@@ -1003,6 +1006,9 @@ impl Element {
         }
         if let Some(value) = patch.hidden {
             self.hidden = value;
+        }
+        if let Some(value) = patch.in_front {
+            self.in_front = value;
         }
         if let Some(value) = patch.rect {
             self.rect = value;

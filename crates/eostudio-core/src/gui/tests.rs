@@ -107,6 +107,35 @@ fn builtin_data_parses() {
 }
 
 #[test]
+fn in_front_elements_draw_above_later_screens() {
+    let data = builtin();
+    let screen = data
+        .screens
+        .get("inventory-tooltip")
+        .expect("tooltip screen");
+    let preview = screen
+        .previews
+        .iter()
+        .find(|preview| preview.name == "flip-edge")
+        .expect("flip-edge preview");
+    let state = GuiState::for_preview(data, "inventory-tooltip", preview);
+    let items = evaluate(data, &state);
+    let frame = items
+        .iter()
+        .position(|item| item.element == "frame")
+        .expect("tooltip frame");
+    let drop = items
+        .iter()
+        .position(|item| item.element == "drop-button")
+        .expect("drop button");
+    let junk = items
+        .iter()
+        .position(|item| item.element == "junk-button")
+        .expect("junk button");
+    assert!(drop > frame && junk > frame);
+}
+
+#[test]
 fn every_builtin_file_round_trips() {
     for (path, text) in super::builtin::builtin_sources() {
         let file = format!("gui/{path}");

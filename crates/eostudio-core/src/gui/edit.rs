@@ -42,6 +42,7 @@ pub enum ElementField {
     Frame(Option<NumericRef>),
     Alpha(Option<u8>),
     Tile(bool),
+    InFront(bool),
     Color(Option<String>),
     Caption(Option<String>),
     Text(Option<String>),
@@ -131,6 +132,9 @@ impl Element {
             }
             ElementField::Tile(value) => {
                 ElementField::Tile(std::mem::replace(&mut self.tile, value))
+            }
+            ElementField::InFront(value) => {
+                ElementField::InFront(std::mem::replace(&mut self.in_front, value))
             }
             ElementField::Color(value) => {
                 ElementField::Color(std::mem::replace(&mut self.color, value))
