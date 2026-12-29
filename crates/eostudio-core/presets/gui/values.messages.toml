@@ -1,0 +1,170 @@
+# Values used by messages.toml. They name the dynamic pieces the client
+# concatenates before ShowStatusMessage; every rule cites its construction.
+
+[[value]]
+key = "message.carried_weight"
+name = "Carried Weight Text"
+type = "text"
+description = "StatusController::GetWeightText: current weight + ' / ' + max weight + ' carried.' (Ctrl_status.cpp:313-320)."
+
+[[value]]
+key = "message.item_name"
+name = "Item Name"
+type = "text"
+description = "ItemValue::name of the item in the message."
+
+[[value]]
+key = "message.item_title"
+name = "Capitalized Item Name"
+type = "text"
+description = "Item name capitalized by NetClient::Capitalize, as the shop row hover does (Ctrl_shop.cpp:476)."
+
+[[value]]
+key = "message.item_amount"
+name = "Item Amount"
+type = "number"
+description = "The number of items picked up, dropped, junked, bought or sold."
+
+[[value]]
+key = "message.item_weight"
+name = "Item Weight"
+type = "number"
+description = "ItemValue::weight of one item."
+
+[[value]]
+key = "message.item_total"
+name = "Item Stack Total Text"
+type = "text"
+description = "'amount * item weight' + ' total, ' when item weight > 0 and amount > 1, otherwise empty (Ctrl_inventory.cpp:875-877, Ctrl_locker.cpp:369-370)."
+
+[[value]]
+key = "message.key_name"
+name = "Key Item Name"
+type = "text"
+description = "ItemValues::GetKeyName of the key needed by a locked door or chest."
+
+[[value]]
+key = "message.player_name"
+name = "Player Name"
+type = "text"
+description = "Capitalized player name shown with social, party, trade and player-menu messages."
+
+[[value]]
+key = "message.class_name"
+name = "Class Name"
+type = "text"
+description = "ClassValue::name of the class a skill or item requires."
+
+[[value]]
+key = "message.item_level"
+name = "Item Required Level"
+type = "number"
+description = "ItemValue::required_level of the item being used."
+
+[[value]]
+key = "message.skill_name"
+name = "Skill Name"
+type = "text"
+description = "SkillValue::name of a skill in the skill master list or the skill panel."
+
+[[value]]
+key = "message.skill_level"
+name = "Skill Master Required Level"
+type = "number"
+description = "required_level of the offered skill in the skill master list."
+
+[[value]]
+key = "message.spell_name"
+name = "Spell Name"
+type = "text"
+description = "SkillValue::name of the hovered, used or selected spell or skill."
+
+[[value]]
+key = "message.npc_name"
+name = "NPC Name"
+type = "text"
+description = "NpcValue::name of the clicked NPC."
+
+[[value]]
+key = "message.warp_level"
+name = "Warp Required Level"
+type = "number"
+description = "MapController::GetWarpLevel of the warp tile being entered."
+
+[[value]]
+key = "message.gold_name"
+name = "Gold Item Name"
+type = "text"
+description = "ItemValues::GetName(ItemId_Gold), uncapitalized."
+
+[[value]]
+key = "message.price"
+name = "Price"
+type = "number"
+description = "Price of the hovered shop row or offered skill."
+
+[[value]]
+key = "message.required_stats"
+name = "Item Stat Requirements"
+type = "text"
+description = "For each required stat above zero in STR, INT, WIS, AGI, CON, CHA order: 'value' + ' ' + stat name + ' ' (trailing space), as built in Ctrl_inventory.cpp:345-357; empty when all are zero."
+
+[[value]]
+key = "message.learn_requirements"
+name = "Skill Master Stat Requirements"
+type = "text"
+description = "For each required stat above zero in STR, INT, WIS, AGI, CON, CHA order: 'value' + ' ' + stat name + ', ' (trailing comma and space), as built in Ctrl_learn.cpp:447-459; empty when all are zero."
+
+[[value]]
+key = "message.experience_gained"
+name = "Experience Gained"
+type = "number"
+description = "Experience difference added by an item, spell kill, NPC kill or shared party experience."
+
+[[value]]
+key = "message.captcha_reward"
+name = "Captcha Reward"
+type = "number"
+description = "CaptchaController::reward sent with the captcha answer."
+
+[[value]]
+key = "message.notice_text"
+name = "Server Notice Text"
+type = "text"
+description = "The text field of the server OP_SYSTEM AC_OPEN packet."
+
+[[value]]
+key = "message.shop_price_part"
+name = "Shop Price Part"
+type = "text"
+description = "On the buy page: ', ' + price + ' ' + gold item name; empty on the sell and craft pages (Ctrl_shop.cpp:482-489)."
+
+[[value]]
+key = "message.shop_class_part"
+name = "Shop Class Part"
+type = "text"
+description = "', ' + required class name when the item's class requirement is above zero, otherwise empty (Ctrl_shop.cpp:491-495)."
+
+[[value]]
+key = "message.shop_weight_part"
+name = "Shop Weight Part"
+type = "text"
+description = "', ' + item weight + ' weight' when the item weight is above zero, otherwise empty (Ctrl_shop.cpp:496-501)."
+
+[[value]]
+key = "message.shop_carried_part"
+name = "Shop Carried Weight Part"
+type = "text"
+description = "On the buy page with item weight above zero: ', ' + carried weight text; otherwise empty (Ctrl_shop.cpp:503-505)."
+
+[[value]]
+key = "message.paperdoll_item_part"
+name = "Paperdoll Worn Item Part"
+type = "text"
+description = "When the hovered equipment slot holds an item: ', ' + item name + ', ' + item weight + ' weight, ' + carried weight text; empty for an empty slot (Ctrl_paperdoll.cpp:930-940)."
+
+[[value]]
+key = "message.locker_full_text"
+name = "Locker Full Text"
+type = "text"
+description = "DialogText_LockerFullHold body with the literal '25' replaced by 5 * locker upgrade level + 25 (Packetproces.cpp:3999-4004)."
