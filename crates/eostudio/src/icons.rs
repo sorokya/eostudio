@@ -4,9 +4,13 @@
 //! Every icon is a 16-row character grid drawn in code from one shared
 //! palette ([`palette`]): dark navy outlines (not pure black), a top-left
 //! highlight and bottom-right shadow pixels, and a few fixed accent colours.
-//! Nothing is copied from another product. Disabled images are generated from
-//! the same art the Win2000 way: the art is reduced to three greys that keep
-//! outlines and inner lines, with a white highlight copy one pixel down and right.
+//! Nothing is copied from another product. On a dark face only the outer dark
+//! outline becomes a light gray-blue (or, for pure line icons, the whole line
+//! does); the interior colours stay as drawn, and status signs and the small
+//! category pictures stay untouched. Disabled images are generated from the
+//! same art the Win2000 way: on a light face the art is reduced to three greys
+//! with a white highlight copy one pixel down and right; on a dark face it is
+//! one flat, weak grey.
 
 use std::cell::Cell;
 use std::sync::OnceLock;
@@ -1932,44 +1936,104 @@ const ART: [&[&str; 16]; 77] = [
     &ICON_WALKABILITY,
 ];
 
-/// Lifts a light-face icon pixel so dark outlines stay visible on a dark face.
-/// The same 16×16 drawing is reused; only the palette is adjusted.
-fn lift_for_dark_face(pixel: [u8; 4]) -> [u8; 4] {
-    if pixel[3] == 0 {
-        return pixel;
+/// Light gray-blue outline for icons on a dark face; at least 5:1 against
+/// the darkest themes' faces.
+const DARK_OUTLINE: [u8; 4] = [176, 196, 220, 255];
+/// Flat, clearly weaker grey for disabled icons on a dark face.
+const DARK_DISABLED: [u8; 4] = [112, 116, 122, 255];
+/// Palette luminance below which a pixel counts as a dark outline pixel.
+const DARK_OUTLINE_LUMA: u32 = 115;
+
+fn pixel_luma(pixel: [u8; 4]) -> u32 {
+    (299 * u32::from(pixel[0]) + 587 * u32::from(pixel[1]) + 114 * u32::from(pixel[2])) / 1000
+}
+
+/// Status signs and the small category pictures are kept exactly as drawn on
+/// a dark face.
+fn kept_on_dark(icon: Icon) -> bool {
+    matches!(
+        icon,
+        Icon::Error
+            | Icon::Warning
+            | Icon::Info
+            | Icon::Items
+            | Icon::Npcs
+            | Icon::Spells
+            | Icon::Classes
+            | Icon::Shops
+            | Icon::Inns
+            | Icon::SkillMasters
+            | Icon::Drops
+            | Icon::Talk
+            | Icon::Maps
+            | Icon::Quests
+            | Icon::Graphics
+            | Icon::Strings
+            | Icon::HelpPages
+            | Icon::Schemas
+            | Icon::Formulas
+            | Icon::Default
+    )
+}
+
+fn is_pure_line_icon(rows: &[&str; 16]) -> bool {
+    let mut opaque = 0;
+    for row in rows {
+        for ch in row.bytes() {
+            let pixel = palette(ch);
+            if pixel[3] == 0 {
+                continue;
+            }
+            opaque += 1;
+            if pixel_luma(pixel) >= DARK_OUTLINE_LUMA {
+                return false;
+            }
+        }
     }
-    let luma =
-        (299 * u32::from(pixel[0]) + 587 * u32::from(pixel[1]) + 114 * u32::from(pixel[2])) / 1000;
-    let amount = if luma < 70 {
-        0.84
-    } else if luma < 120 {
-        0.62
-    } else if luma < 165 {
-        0.34
-    } else {
-        0.0
-    };
-    if amount <= 0.0 {
-        return pixel;
+    opaque > 0
+}
+
+fn touches_outside(rows: &[&str; 16], x: usize, y: usize) -> bool {
+    for dy in -1i32..=1 {
+        for dx in -1i32..=1 {
+            if dx == 0 && dy == 0 {
+                continue;
+            }
+            let nx = x as i32 + dx;
+            let ny = y as i32 + dy;
+            if nx < 0 || ny < 0 || nx >= 16 || ny >= 16 {
+                return true;
+            }
+            if rows[ny as usize].as_bytes()[nx as usize] == b'.' {
+                return true;
+            }
+        }
     }
-    let lift = |channel: u8| -> u8 {
-        (f32::from(channel) + (255.0 - f32::from(channel)) * amount).round() as u8
-    };
-    [lift(pixel[0]), lift(pixel[1]), lift(pixel[2]), pixel[3]]
+    false
 }
 
 fn render(icon: Icon, dark_face: bool) -> Image {
     let rows = ART[icon.index()];
+    let pure_lines = dark_face && !kept_on_dark(icon) && is_pure_line_icon(rows);
+    let recolor_outline = dark_face && !kept_on_dark(icon) && !pure_lines;
     let mut rgba = Vec::with_capacity(16 * 16 * 4);
-    for row in rows {
+    for (y, row) in rows.iter().enumerate() {
         debug_assert_eq!(row.len(), 16);
-        for ch in row.bytes() {
+        for (x, ch) in row.bytes().enumerate() {
             let pixel = palette(ch);
-            rgba.extend_from_slice(&if dark_face {
-                lift_for_dark_face(pixel)
+            let output = if pixel[3] == 0 {
+                pixel
+            } else if pure_lines {
+                DARK_OUTLINE
+            } else if recolor_outline
+                && pixel_luma(pixel) < DARK_OUTLINE_LUMA
+                && touches_outside(rows, x, y)
+            {
+                DARK_OUTLINE
             } else {
                 pixel
-            });
+            };
+            rgba.extend_from_slice(&output);
         }
     }
     Image::from_rgba(16, 16, rgba).expect("static 16×16 icon grid is valid")
@@ -1977,32 +2041,32 @@ fn render(icon: Icon, dark_face: bool) -> Image {
 
 fn render_disabled(icon: Icon, dark_face: bool) -> Image {
     let rows = ART[icon.index()];
+    if dark_face {
+        let mut rgba = Vec::with_capacity(16 * 16 * 4);
+        for row in rows {
+            for ch in row.bytes() {
+                let pixel = palette(ch);
+                rgba.extend_from_slice(if pixel[3] == 0 {
+                    &pixel
+                } else {
+                    &DARK_DISABLED
+                });
+            }
+        }
+        return Image::from_rgba(16, 16, rgba).expect("static 16×16 disabled icon grid is valid");
+    }
     let mut mask = [[false; 16]; 16];
     let mut pixels = vec![[0u8; 4]; 16 * 16];
-    let dark = if dark_face {
-        [170, 170, 180, 255]
-    } else {
-        [112, 112, 120, 255]
-    };
-    let mid = if dark_face {
-        [196, 196, 204, 255]
-    } else {
-        [158, 158, 164, 255]
-    };
-    let light = if dark_face {
-        [222, 222, 220, 255]
-    } else {
-        [196, 196, 192, 255]
-    };
+    let dark = [112, 112, 120, 255];
+    let mid = [158, 158, 164, 255];
+    let light = [196, 196, 192, 255];
     for (y, row) in rows.iter().enumerate() {
         for (x, ch) in row.bytes().enumerate() {
             let pixel = palette(ch);
             if pixel[3] < 0x80 {
                 continue;
             }
-            let luma =
-                (299 * u32::from(pixel[0]) + 587 * u32::from(pixel[1]) + 114 * u32::from(pixel[2]))
-                    / 1000;
+            let luma = pixel_luma(pixel);
             // Pure white drops out like the Win2000 button background; every
             // other pixel keeps its tone in three greys so outlines and inner
             // lines stay readable in the embossed disabled icon.
@@ -2019,11 +2083,7 @@ fn render_disabled(icon: Icon, dark_face: bool) -> Image {
             };
         }
     }
-    let highlight = if dark_face {
-        [250, 250, 250, 255]
-    } else {
-        [0xff, 0xff, 0xff, 0xff]
-    };
+    let highlight = [0xff, 0xff, 0xff, 0xff];
     // bevel paints the highlight copy first, then the grey pixels on top.
     for y in 0..16 {
         for x in 0..16 {
