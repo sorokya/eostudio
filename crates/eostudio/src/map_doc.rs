@@ -559,6 +559,12 @@ impl MapDocument {
         self.warp_picture_last_rect
     }
 
+    /// The overlay canvas that draws the destination picture (tests).
+    #[cfg(test)]
+    pub fn warp_picture_canvas(&self) -> Option<Handle<Canvas<Msg>>> {
+        self.warp_picture_canvas
+    }
+
     /// The one-line status-bar hint for the pointer over this map view.
     pub fn pointer_hint(&self) -> Option<String> {
         self.last_pointer?;
@@ -2347,7 +2353,6 @@ fn draw_warp_picture(ui: &mut Ui<Msg>, doc: &mut MapDocument) {
         rect.y + rect.height - WARP_PICTURE_CAPTION_HEIGHT + 5,
     );
     let image = shown.image.clone();
-    ui[canvas].set_bounds(0, 0, doc.viewport_size.0.max(1), doc.viewport_size.1.max(1));
     ui[canvas].set_visible(true);
     ui[canvas].set_accessible_description(format!("Destination preview: {caption}"));
     ui[canvas].draw(move |d| {
@@ -2434,18 +2439,175 @@ fn rects_overlap(a: Rect, b: Rect) -> bool {
     a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
 }
 
-fn warp_picture_rect_for(doc: &MapDocument, request: &WarpPictureRequest) -> Option<Rect> {
-    let vw = doc.viewport_size.0.max(1);
-    let vh = doc.viewport_size.1.max(1);
-    let margin = 4;
+fn rect_overlap_area(a: Rect, b: Rect) -> i64 {
+    let width = i64::from(a.right().min(b.right()) - a.x.max(b.x));
+    let height = i64::from(a.bottom().min(b.bottom()) - a.y.max(b.y));
+    if width > 0 && height > 0 {
+        width * height
+    } else {
+        0
+    }
+}
+
+fn rect_distance_sq(a: Rect, b: Rect) -> i64 {
+    let dx = if a.right() <= b.x {
+        i64::from(b.x - a.right())
+    } else if b.right() <= a.x {
+        i64::from(a.x - b.right())
+    } else {
+        0
+    };
+    let dy = if a.bottom() <= b.y {
+        i64::from(b.y - a.bottom())
+    } else if b.bottom() <= a.y {
+        i64::from(a.y - b.bottom())
+    } else {
+        0
+    };
+    dx * dx + dy * dy
+}
+
+const WARP_PICTURE_VIEW_MARGIN: i32 = 4;
+const WARP_PICTURE_TILE_PADDING: i32 = 8;
+const WARP_PICTURE_MAX_GAP: i32 = 16;
+const WARP_PICTURE_MIN_WIDTH: i32 = 120;
+const WARP_PICTURE_MIN_HEIGHT: i32 = 90;
+
+fn try_warp_picture_rect(
+    view: (i32, i32),
+    pointed: Rect,
+    avoid: &[Rect],
+    width: i32,
+    height: i32,
+) -> Option<Rect> {
+    let (vw, vh) = view;
+    let margin = WARP_PICTURE_VIEW_MARGIN;
+    let max_x = vw - margin - width;
+    let max_y = vh - margin - height;
+    if max_x < margin || max_y < margin {
+        return None;
+    }
+    let forbidden = Rect::new(
+        pointed.x - WARP_PICTURE_TILE_PADDING,
+        pointed.y - WARP_PICTURE_TILE_PADDING,
+        pointed.width + WARP_PICTURE_TILE_PADDING * 2,
+        pointed.height + WARP_PICTURE_TILE_PADDING * 2,
+    );
+    let mut xs = Vec::new();
+    let mut push_x = |x: i32| {
+        let x = x.clamp(margin, max_x);
+        if !xs.contains(&x) {
+            xs.push(x);
+        }
+    };
+    push_x(margin);
+    push_x(max_x);
+    push_x(forbidden.right());
+    push_x(forbidden.x - width);
+    push_x(pointed.x + pointed.width / 2 - width / 2);
+    let mut ys = Vec::new();
+    let mut push_y = |y: i32| {
+        let y = y.clamp(margin, max_y);
+        if !ys.contains(&y) {
+            ys.push(y);
+        }
+    };
+    push_y(margin);
+    push_y(max_y);
+    push_y(forbidden.bottom());
+    push_y(forbidden.y - height);
+    push_y(pointed.y + pointed.height / 2 - height / 2);
+
+    let mut candidates = Vec::new();
+    for &x in &xs {
+        for &y in &ys {
+            let rect = Rect::new(x, y, width, height);
+            if rects_overlap(rect, forbidden) {
+                continue;
+            }
+            let avoid_overlap: i64 = avoid
+                .iter()
+                .map(|other| rect_overlap_area(rect, *other))
+                .sum();
+            candidates.push((rect, avoid_overlap, rect_distance_sq(rect, pointed), 0usize));
+        }
+    }
+    let max_gap_sq = i64::from(WARP_PICTURE_MAX_GAP) * i64::from(WARP_PICTURE_MAX_GAP);
+    let comfortable: Vec<_> = candidates
+        .iter()
+        .copied()
+        .filter(|(_, _, distance, _)| *distance <= max_gap_sq)
+        .collect();
+    let pool: &[_] = if comfortable.is_empty() {
+        &candidates
+    } else {
+        &comfortable
+    };
+    // Prefer a clear side over one that covers another group tile, then the
+    // side closest to the pointed tile; keep creation order as the tie-break.
+    let mut best: Option<(i64, i64, Rect)> = None;
+    for (rect, avoid_overlap, distance, _) in pool.iter().copied() {
+        let candidate = (avoid_overlap, distance, rect);
+        if best
+            .as_ref()
+            .is_none_or(|current| (candidate.0, candidate.1) < (current.0, current.1))
+        {
+            best = Some(candidate);
+        }
+    }
+    best.map(|(_, _, rect)| rect)
+}
+
+/// Places the destination picture frame inside `view`, keeping the pointed
+/// tile and 8 px around it clear. Another group tile only overlaps when no
+/// comfortable side is free of it. When the full frame cannot sit beside the
+/// pointed tile in a small view, the frame shrinks to the available strip.
+pub(crate) fn place_warp_picture_rect(
+    view: (i32, i32),
+    pointed: Rect,
+    avoid: &[Rect],
+) -> Option<Rect> {
+    let (vw, vh) = view;
+    let margin = WARP_PICTURE_VIEW_MARGIN;
     let max_w = vw - margin * 2;
     let max_h = vh - margin * 2;
-    if max_w < 120 || max_h < 90 {
+    if max_w < WARP_PICTURE_MIN_WIDTH || max_h < WARP_PICTURE_MIN_HEIGHT {
         return None;
     }
     let width = WARP_PICTURE_WIDTH.min(max_w);
     let height = WARP_PICTURE_HEIGHT.min(max_h);
-    let (cx, cy) = doc.tile_screen_point(request.pointed_tile);
+    if let Some(rect) = try_warp_picture_rect(view, pointed, avoid, width, height) {
+        return Some(rect);
+    }
+    let forbidden = Rect::new(
+        pointed.x - WARP_PICTURE_TILE_PADDING,
+        pointed.y - WARP_PICTURE_TILE_PADDING,
+        pointed.width + WARP_PICTURE_TILE_PADDING * 2,
+        pointed.height + WARP_PICTURE_TILE_PADDING * 2,
+    );
+    let horizontal = (forbidden.x - margin)
+        .max(vw - margin - forbidden.right())
+        .max(0);
+    let vertical = (forbidden.y - margin)
+        .max(vh - margin - forbidden.bottom())
+        .max(0);
+    let mut sizes = Vec::new();
+    if horizontal >= WARP_PICTURE_MIN_WIDTH {
+        sizes.push((width.min(horizontal), height));
+    }
+    if vertical >= WARP_PICTURE_MIN_HEIGHT {
+        sizes.push((width, height.min(vertical)));
+    }
+    sizes.sort_by_key(|&(w, h)| std::cmp::Reverse(i64::from(w) * i64::from(h)));
+    for (w, h) in sizes {
+        if let Some(rect) = try_warp_picture_rect(view, pointed, avoid, w, h) {
+            return Some(rect);
+        }
+    }
+    None
+}
+
+fn warp_picture_rect_for(doc: &MapDocument, request: &WarpPictureRequest) -> Option<Rect> {
     let scale = f64::from(doc.zoom.max(1)) / 100.0;
     let half_w = (32.0 * scale).ceil() as i32;
     let half_h = (16.0 * scale).ceil() as i32;
@@ -2459,37 +2621,7 @@ fn warp_picture_rect_for(doc: &MapDocument, request: &WarpPictureRequest) -> Opt
         .iter()
         .map(|&tile| tile_rect(tile))
         .collect();
-    let gap = 10;
-    let candidates = [
-        (cx + half_w + gap, cy - height / 2),
-        (cx - half_w - gap - width, cy - height / 2),
-        (cx - width / 2, cy + half_h + gap),
-        (cx - width / 2, cy - half_h - gap - height),
-    ];
-    let clamp = |(x, y): (i32, i32)| {
-        let max_x = (vw - width - margin).max(margin);
-        let max_y = (vh - height - margin).max(margin);
-        Rect::new(
-            x.clamp(margin, max_x),
-            y.clamp(margin, max_y),
-            width,
-            height,
-        )
-    };
-    let mut fallback_pointed_free = None;
-    for candidate in candidates {
-        let rect = clamp(candidate);
-        if rects_overlap(rect, pointed_rect) {
-            continue;
-        }
-        if fallback_pointed_free.is_none() {
-            fallback_pointed_free = Some(rect);
-        }
-        if avoid.iter().all(|other| !rects_overlap(rect, *other)) {
-            return Some(rect);
-        }
-    }
-    fallback_pointed_free.or_else(|| Some(clamp(candidates[0])))
+    place_warp_picture_rect(doc.viewport_size, pointed_rect, &avoid)
 }
 
 #[derive(Default)]
@@ -3718,6 +3850,7 @@ pub(crate) fn build_map_view_inner(
         ui.add(
             content,
             Canvas::new()
+                .align(Align::Client)
                 .bounds(0, 0, 1, 1)
                 .mouse_transparent(true)
                 .visible(false)

@@ -11018,6 +11018,48 @@ fn r7_warps_destination_picture_rests_caches_and_stays_inside_view() {
         !(tx >= frame.x && tx < frame.right() && ty >= frame.y && ty < frame.bottom()),
         "picture never covers the pointed tile: tile {tx},{ty} frame {frame:?}"
     );
+    // Compare the actual on-screen rectangles: the overlay canvas must sit on
+    // the map viewport (including the Layers panel offset), and the drawn
+    // frame must keep the pointed tile and its 8 px margin clear.
+    let viewport_handle = map_doc_at(&h, &doc).viewport;
+    let viewport_rect = h.widget_rect(viewport_handle).expect("viewport rect");
+    let canvas = map_doc_at(&h, &doc)
+        .warp_picture_canvas()
+        .expect("picture canvas handle");
+    let canvas_rect = h.widget_rect(canvas).expect("picture canvas rect");
+    assert_eq!(
+        canvas_rect, viewport_rect,
+        "the picture canvas is laid over the map viewport, not the content corner"
+    );
+    let frame_screen = bevel::Rect::new(
+        canvas_rect.x + frame.x,
+        canvas_rect.y + frame.y,
+        frame.width,
+        frame.height,
+    );
+    let zoom = f64::from(map_doc_at(&h, &doc).zoom.max(1)) / 100.0;
+    let half_w = (32.0 * zoom).ceil() as i32;
+    let half_h = (16.0 * zoom).ceil() as i32;
+    let tile_screen = bevel::Rect::new(
+        viewport_rect.x + tx - half_w,
+        viewport_rect.y + ty - half_h,
+        half_w * 2,
+        half_h * 2,
+    );
+    let tile_margin = bevel::Rect::new(
+        tile_screen.x - 8,
+        tile_screen.y - 8,
+        tile_screen.width + 16,
+        tile_screen.height + 16,
+    );
+    let touches = frame_screen.x < tile_margin.right()
+        && tile_margin.x < frame_screen.right()
+        && frame_screen.y < tile_margin.bottom()
+        && tile_margin.y < frame_screen.bottom();
+    assert!(
+        !touches,
+        "picture frame {frame_screen:?} keeps the pointed tile {tile_screen:?} and 8 px clear"
+    );
     // The picture is rendered in the background; wait for it, then a second
     // visit reuses the cached image immediately.
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -11060,6 +11102,92 @@ fn r7_warps_destination_picture_rests_caches_and_stays_inside_view() {
         map_doc_at(&h, &doc).warp_picture_image_ready(),
         "the cached destination picture shows immediately after the rest"
     );
+}
+
+#[test]
+fn r7_warps_destination_picture_never_covers_the_pointed_tile_anywhere_in_view() {
+    // Every tile that intersects the view at the two review view sizes, at
+    // three zooms, with and without the Layers panel column taking its width.
+    let rect_distance = |a: bevel::Rect, b: bevel::Rect| -> i32 {
+        let dx = if a.right() <= b.x {
+            b.x - a.right()
+        } else if b.right() <= a.x {
+            a.x - b.right()
+        } else {
+            0
+        };
+        let dy = if a.bottom() <= b.y {
+            b.y - a.bottom()
+        } else if b.bottom() <= a.y {
+            a.y - b.bottom()
+        } else {
+            0
+        };
+        dx * dx + dy * dy
+    };
+    let mut checked = 0usize;
+    for (window_w, window_h) in [(1200i32, 900i32), (640, 400)] {
+        for with_layers in [false, true] {
+            let view_w = window_w
+                - if with_layers {
+                    crate::map_edit::layers::LAYERS_WIDTH
+                } else {
+                    0
+                };
+            let view = (view_w, window_h);
+            for zoom in [50u16, 100, 200] {
+                let camera = crate::map_doc::camera_for_center(view, (50, 50), zoom);
+                let scale = f64::from(zoom) / 100.0;
+                let half_w = (32.0 * scale).ceil() as i32;
+                let half_h = (16.0 * scale).ceil() as i32;
+                for x in 0..100 {
+                    for y in 0..100 {
+                        let (ox, oy) = eostudio_render::map::tile_to_view((0, 0), (x, y));
+                        let sx = ((f64::from(ox + 32) - camera.0) * scale).round() as i32;
+                        let sy = ((f64::from(oy + 16) - camera.1) * scale).round() as i32;
+                        let pointed =
+                            bevel::Rect::new(sx - half_w, sy - half_h, half_w * 2, half_h * 2);
+                        if pointed.right() <= 0
+                            || pointed.x >= view_w
+                            || pointed.bottom() <= 0
+                            || pointed.y >= window_h
+                        {
+                            continue;
+                        }
+                        let frame = crate::map_doc::place_warp_picture_rect(view, pointed, &[])
+                            .expect("a frame fits for every tile in the view");
+                        assert!(
+                            frame.x >= 0
+                                && frame.y >= 0
+                                && frame.right() <= view_w
+                                && frame.bottom() <= window_h,
+                            "{view:?} at {zoom}% layers={with_layers}: frame {frame:?} for tile {x},{y} leaves the view"
+                        );
+                        let padded = bevel::Rect::new(
+                            pointed.x - 8,
+                            pointed.y - 8,
+                            pointed.width + 16,
+                            pointed.height + 16,
+                        );
+                        let touches = frame.x < padded.right()
+                            && padded.x < frame.right()
+                            && frame.y < padded.bottom()
+                            && padded.y < frame.bottom();
+                        assert!(
+                            !touches,
+                            "{view:?} at {zoom}% layers={with_layers}: frame {frame:?} covers pointed tile {pointed:?} at {x},{y}"
+                        );
+                        assert!(
+                            rect_distance(frame, pointed) <= 16 * 16,
+                            "{view:?} at {zoom}% layers={with_layers}: frame {frame:?} leaves a large gap to tile {pointed:?} at {x},{y}"
+                        );
+                        checked += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(checked > 10_000, "checked many tile positions: {checked}");
 }
 
 #[test]
