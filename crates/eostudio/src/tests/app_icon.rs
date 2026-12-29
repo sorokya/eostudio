@@ -182,3 +182,115 @@ fn app_icon_review_screenshots() {
         save_app_screenshot(&mut h, &format!("app-icon-about-{name}-1024x768.png"));
     }
 }
+
+fn le16(bytes: &[u8], at: usize) -> u16 {
+    u16::from_le_bytes([bytes[at], bytes[at + 1]])
+}
+
+fn le32(bytes: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+}
+
+#[test]
+fn ico_holds_16_24_32_48_256_and_matches_the_pngs() {
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+    let ico = fs::read(assets.join("eostudio.ico")).expect("read eostudio.ico");
+    assert!(ico.len() >= 6, "ICO directory header");
+    assert_eq!(le16(&ico, 0), 0, "ICO reserved field");
+    assert_eq!(le16(&ico, 2), 1, "ICO type is icon");
+    assert_eq!(le16(&ico, 4), 5, "ICO holds five pictures");
+
+    let expected = [16u32, 24, 32, 48, 256];
+    for (index, size) in expected.into_iter().enumerate() {
+        let entry = 6 + index * 16;
+        let width = if ico[entry] == 0 {
+            256
+        } else {
+            u32::from(ico[entry])
+        };
+        let height = if ico[entry + 1] == 0 {
+            256
+        } else {
+            u32::from(ico[entry + 1])
+        };
+        assert_eq!(
+            (width, height),
+            (size, size),
+            "ICO entry {index} is {size}px"
+        );
+        assert_eq!(ico[entry + 2], 0, "{size}px colour count");
+        assert_eq!(ico[entry + 3], 0, "{size}px reserved byte");
+        assert_eq!(le16(&ico, entry + 4), 1, "{size}px planes");
+        assert_eq!(le16(&ico, entry + 6), 32, "{size}px is 32 bpp");
+        let length = le32(&ico, entry + 8) as usize;
+        let image_at = le32(&ico, entry + 12) as usize;
+        assert!(
+            image_at
+                .checked_add(length)
+                .is_some_and(|end| end <= ico.len()),
+            "{size}px picture lies inside the ICO"
+        );
+        let embedded = &ico[image_at..image_at + length];
+        let png = fs::read(assets.join(format!("eostudio-{size}.png")))
+            .unwrap_or_else(|error| panic!("read eostudio-{size}.png: {error}"));
+        let image = bevel::Image::from_png(&png)
+            .unwrap_or_else(|error| panic!("decode eostudio-{size}.png: {error}"));
+        assert_eq!(
+            (image.width(), image.height()),
+            (size, size),
+            "eostudio-{size}.png has the {size}px size"
+        );
+
+        if size == 256 {
+            assert!(
+                embedded.starts_with(b"\x89PNG\r\n\x1a\n"),
+                "the 256px ICO entry is a PNG"
+            );
+            assert_eq!(embedded, png.as_slice(), "the 256px ICO entry is the PNG");
+            continue;
+        }
+
+        assert!(length >= 40, "{size}px BMP header");
+        assert_eq!(le32(embedded, 0), 40, "{size}px BITMAPINFOHEADER size");
+        assert_eq!(le32(embedded, 4), size, "{size}px BMP width");
+        assert_eq!(le32(embedded, 8), size * 2, "{size}px BMP height (XOR+AND)");
+        assert_eq!(le16(embedded, 12), 1, "{size}px BMP planes");
+        assert_eq!(le16(embedded, 14), 32, "{size}px BMP bit count");
+        assert_eq!(le32(embedded, 16), 0, "{size}px BMP compression is BI_RGB");
+
+        let stride = size.div_ceil(32) * 4;
+        let pixels_at = 40usize;
+        let mask_at = pixels_at + (size * size * 4) as usize;
+        assert_eq!(
+            length,
+            mask_at + (stride * size) as usize,
+            "{size}px BMP has colour and AND-mask rows"
+        );
+        let rgba = image.rgba();
+        for y in 0..size {
+            let row = size - 1 - y;
+            for x in 0..size {
+                let pixel = (y * size + x) as usize * 4;
+                let at = pixels_at + ((row * size + x) as usize) * 4;
+                let bmp = [
+                    embedded[at + 2],
+                    embedded[at + 1],
+                    embedded[at],
+                    embedded[at + 3],
+                ];
+                assert_eq!(
+                    bmp,
+                    rgba[pixel..pixel + 4],
+                    "{size}px pixel ({x}, {y}) matches the PNG"
+                );
+                let mask_byte = mask_at + (row * stride + x / 8) as usize;
+                let transparent = (embedded[mask_byte] >> (7 - (x % 8))) & 1;
+                assert_eq!(
+                    transparent == 1,
+                    rgba[pixel + 3] == 0,
+                    "{size}px AND-mask pixel ({x}, {y}) follows transparency"
+                );
+            }
+        }
+    }
+}
