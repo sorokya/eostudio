@@ -1,12 +1,71 @@
 //! Export Interface dialog regression tests.
 
+use std::collections::{BTreeMap, BTreeSet};
+
+use eostudio_core::project::Project;
+use eostudio_core::record::Value;
+use eostudio_core::schema::Role;
+
 use super::harness::*;
 use crate::msg::{GuiExportMsg, MenuMsg, Msg};
 use crate::settings::Settings;
 
+/// Expected record picture file names, built independently from the project
+/// records: unique graphic numbers per library, expanded through the theme's
+/// picture-kind rules (a graphic number used by two records appears once).
+fn expected_record_picture_files(project: &Project) -> BTreeSet<String> {
+    let mut numbers: BTreeMap<u32, BTreeSet<i64>> = BTreeMap::new();
+    for (table, records) in &project.tables {
+        let Some(schema) = project.schema(table) else {
+            continue;
+        };
+        for record in records.values() {
+            for field in &schema.fields {
+                let Some(Value::Int(value)) = record.get(&field.name) else {
+                    continue;
+                };
+                if *value <= 0 {
+                    continue;
+                }
+                for role in field.roles_for(record) {
+                    let Role::Graphic(Some(file)) = role else {
+                        continue;
+                    };
+                    if !matches!(file.as_str(), "gfx021" | "gfx023" | "gfx025") {
+                        continue;
+                    }
+                    let Some(library) = file
+                        .strip_prefix("gfx")
+                        .and_then(|rest| rest.parse::<u32>().ok())
+                    else {
+                        continue;
+                    };
+                    numbers.entry(library).or_default().insert(*value);
+                }
+            }
+        }
+    }
+    assert_eq!(numbers.get(&23).map(BTreeSet::len), Some(453));
+    assert_eq!(numbers.get(&21).map(BTreeSet::len), Some(171));
+    assert_eq!(numbers.get(&25).map(BTreeSet::len), Some(14));
+    let data = project.gui_data();
+    let mut files = BTreeSet::new();
+    for (library, values) in &numbers {
+        for (kind, rule) in &data.theme.picture_kinds {
+            if rule.graphic == 0 || rule.graphic != *library {
+                continue;
+            }
+            for number in values {
+                files.insert(format!("{kind}-{number}.png"));
+            }
+        }
+    }
+    files
+}
+
 #[test]
 fn gui_export_dialog_writes_json_xml_and_remembers_choices() {
-    let Some((mut h, temp, _hooks, _project)) =
+    let Some((mut h, temp, _hooks, project)) =
         open_review_project("r11-gui-export-dialog", 1024, 768)
     else {
         eprintln!("skipping gui_export_dialog: test data is missing");
@@ -58,11 +117,18 @@ fn gui_export_dialog_writes_json_xml_and_remembers_choices() {
     assert!(h.ui()[example_check].is_checked());
     assert!(!h.ui()[previews_check].is_checked());
     assert!(!h.ui()[include_pictures_check].is_checked());
+    let expected_pictures = expected_record_picture_files(&project);
+    assert_eq!(
+        expected_pictures.len(),
+        1715,
+        "all item, spell and NPC picture files for the real records"
+    );
     let picture_caption = h.ui()[include_pictures_check].caption().to_owned();
     assert!(
         picture_caption.contains("Include item, spell and NPC pictures")
-            && picture_caption.contains("files"),
-        "picture option shows its file count: {picture_caption}"
+            && picture_caption.contains(&format!("({} files,", expected_pictures.len())),
+        "picture option shows all {} record picture files: {picture_caption}",
+        expected_pictures.len()
     );
     assert!(h.ui()[export_button].is_enabled());
     save_app_screenshot(&mut h, "r11-gui-export-dialog-1024.png");
@@ -105,6 +171,27 @@ fn gui_export_dialog_writes_json_xml_and_remembers_choices() {
     }
     let json = fs::read_to_string(output_dir.join("gui.json")).expect("read gui.json");
     assert!(json.contains("\"previews\""));
+    let exported_pictures: BTreeSet<String> = fs::read_dir(output_dir.join("pictures"))
+        .expect("pictures folder")
+        .map(|entry| {
+            entry
+                .expect("picture entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    let missing: Vec<&String> = expected_pictures
+        .iter()
+        .filter(|name| !exported_pictures.contains(*name))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "the real-record export is missing {} of {} picture files: {:?}",
+        missing.len(),
+        expected_pictures.len(),
+        &missing[..missing.len().min(10)]
+    );
     let output_handle = h.app().output;
     let output_log = h.ui()[output_handle].text().to_owned();
     assert!(
