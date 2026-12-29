@@ -2920,8 +2920,8 @@
         "px \"" + fallback.face + "\", sans-serif";
       ctx.textBaseline = "top";
       const label = typeof item.value === "string" || typeof item.value === "number"
-        ? String(item.value) : item.key;
-      ctx.fillText(label, item.rect[0] + 2, item.rect[1] + 2);
+        ? String(item.value) : "";
+      if (label) ctx.fillText(label, item.rect[0] + 2, item.rect[1] + 2);
       ctx.restore();
     }
 
@@ -3093,18 +3093,6 @@
               ctx.save();
               ctx.fillStyle = resolveColor(data, fill);
               ctx.fillRect(item.rect[0], item.rect[1], item.rect[2], item.rect[3]);
-              ctx.restore();
-            } else {
-              ctx.save();
-              ctx.strokeStyle = "#b4b4f0";
-              ctx.strokeRect(item.rect[0] + 0.5, item.rect[1] + 0.5,
-                item.rect[2] - 1, item.rect[3] - 1);
-              ctx.fillStyle = "#e6e6fa";
-              const fallback = defaultStyle({ data });
-              ctx.font = ((fallback.bold ? "bold " : "") + fallback.size) +
-                "px \"" + fallback.face + "\", sans-serif";
-              ctx.textBaseline = "top";
-              ctx.fillText(item.name, item.rect[0] + 2, item.rect[1] + 2);
               ctx.restore();
             }
           }

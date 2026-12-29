@@ -495,6 +495,70 @@ console.log(`${keys.length} screens and click-through ok`);
     rendered.screens
 }
 
+fn check_main_looks_do_not_draw_keys(data: &GuiData, label: &str) -> usize {
+    let options = GuiExportOptions {
+        format: GuiExportFormat::Json,
+        include_previews: true,
+        ..GuiExportOptions::default()
+    };
+    let rendered = render_gui_export(data, &BTreeMap::new(), &SpriteImages::new(), &options)
+        .expect("export built-in data");
+    let dir = temp_dir(&format!("keys-{label}"));
+    fs::write(dir.join("gui.json"), &rendered.files["gui.json"]).expect("write gui.json");
+    let script = r#"
+const fs = require("fs");
+const viewer = require(process.argv[2]);
+const data = JSON.parse(fs.readFileSync(process.argv[3], "utf8"));
+const keys = new Set();
+for (const key of Object.keys(data.screens)) keys.add(key);
+for (const key of Object.keys(data.values)) keys.add(key);
+for (const screen of Object.values(data.screens)) {
+  for (const element of screen.elements || []) {
+    keys.add(element.id);
+    if (element.special) keys.add(element.special);
+    for (const key of Object.keys(element.settings || {})) keys.add(key);
+  }
+}
+const bad = [];
+let looks = 0;
+for (const [screenKey, screen] of Object.entries(data.screens)) {
+  const previews = screen.previews || [];
+  const preview = previews.find((candidate) => candidate.main) || previews[0];
+  if (!preview) continue;
+  looks++;
+  for (const item of viewer.evaluatePreview(data, screenKey, preview)) {
+    // Value text is real content (for example a credit heading that happens
+    // to share a word with an element id); a raw key placeholder is fixed text.
+    if (item.kind === "text" && item.content !== true && keys.has(item.text)) {
+      bad.push(`${screenKey}/${preview.name}: ${item.element} draws ${JSON.stringify(item.text)}`);
+    }
+  }
+}
+console.log(JSON.stringify({ looks, bad }));
+"#;
+    let script_path = dir.join("keys.js");
+    fs::write(&script_path, script).expect("write node script");
+    let output = Command::new("node")
+        .arg(&script_path)
+        .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/gui_export/viewer.js"))
+        .arg(dir.join("gui.json"))
+        .output()
+        .expect("run node");
+    assert!(
+        output.status.success(),
+        "node key check failed for {label}: {}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).expect("key report JSON");
+    let looks = report["looks"].as_u64().expect("looks count") as usize;
+    let bad = report["bad"].as_array().expect("bad list");
+    let _ = fs::remove_dir_all(&dir);
+    assert!(bad.is_empty(), "{label}: main looks draw raw keys: {bad:?}");
+    assert!(looks > 0, "{label}: no main looks checked");
+    looks
+}
+
 #[test]
 fn viewer_jumps_every_screen_and_clicks_through_the_interface() {
     let Some(testdata) = eostudio_testdata::path() else {
@@ -530,4 +594,21 @@ fn viewer_draw_list_matches_core_evaluation_for_every_preview() {
     let older = compare_viewer_for(builtin_for_preset("0.0.28"), "0.0.28");
     assert_eq!(current, 479, "0.3.29K preview count");
     assert_eq!(older, 486, "0.0.28 preview count");
+}
+
+#[test]
+fn viewer_main_looks_do_not_draw_element_screen_value_or_special_keys() {
+    let Some(testdata) = eostudio_testdata::path() else {
+        println!("skipping GUI viewer key test: test data is missing");
+        return;
+    };
+    if !testdata.join("client-0.3.29k").is_dir() || !node_available() {
+        println!("skipping GUI viewer key test: client or node is missing");
+        return;
+    }
+    assert_eq!(check_main_looks_do_not_draw_keys(builtin(), "0.3.29K"), 70);
+    assert_eq!(
+        check_main_looks_do_not_draw_keys(builtin_for_preset("0.0.28"), "0.0.28"),
+        59
+    );
 }

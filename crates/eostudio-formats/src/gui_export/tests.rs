@@ -682,6 +682,7 @@ fn example_viewer_files_are_generated_and_self_contained() {
     assert!(!index.contains("http://"));
     assert!(!index.contains("https://"));
     assert!(!viewer.contains("fetch("));
+    assert!(!viewer.contains("fillText(item.name"));
     assert!(gui_js.starts_with("window.GUI_EXPORT = {"));
     assert!(viewer.contains("evaluatePreview"));
     let again = builtin_json_export(true);
