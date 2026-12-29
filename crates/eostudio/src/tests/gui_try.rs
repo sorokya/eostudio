@@ -1241,6 +1241,7 @@ fn gui_try_review_screenshots() {
                 scheme.replace(' ', "")
             ));
             fs::create_dir_all(&config).expect("config dir");
+            let hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
             Settings {
                 theme: theme.to_owned(),
                 color_scheme: scheme.to_owned(),
@@ -1249,7 +1250,6 @@ fn gui_try_review_screenshots() {
             }
             .save()
             .expect("save settings");
-            let hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
             let mut h = Harness::<App>::new(width as u32, height as u32).expect("a GPU adapter");
             let deadline = Instant::now() + Duration::from_secs(60);
             while h.app().open.is_none() {
