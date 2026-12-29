@@ -129,7 +129,7 @@ sprite = "menu.preview-arrow"
 
 [[element]]
 id = "hair-color"
-name = "Hair Colour Icon"
+name = "Hair Color Icon"
 kind = "image"
 rect = [170, 138, 22, 19]
 sprite = "menu.hair-color-0"
@@ -172,7 +172,7 @@ sprite = "menu.hair-color-9"
 
 [[element]]
 id = "hair-color-arrow"
-name = "Next Hair Colour"
+name = "Next Hair Color"
 kind = "button"
 rect = [194, 138, 20, 18]
 hit = [162, 138, 56, 23]
@@ -182,7 +182,7 @@ sprite = "menu.preview-arrow"
 
 [[element]]
 id = "skin"
-name = "Skin Colour Icon"
+name = "Skin Color Icon"
 kind = "image"
 rect = [170, 165, 22, 18]
 sprite = "menu.skin-0"
@@ -201,7 +201,7 @@ sprite = "menu.skin-3"
 
 [[element]]
 id = "skin-arrow"
-name = "Next Skin Colour"
+name = "Next Skin Color"
 kind = "button"
 rect = [194, 165, 20, 18]
 hit = [162, 165, 56, 23]
