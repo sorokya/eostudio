@@ -298,23 +298,6 @@ pub struct PaintButtons {
     pub layer_merge: Handle<Button<Msg>>,
 }
 
-/// Toolbar widgets in one row above the live Client View viewport.
-#[derive(Debug)]
-pub struct PaintClientToolbar {
-    pub bar: Handle<Panel>,
-    pub zoom_out: Handle<Button<Msg>>,
-    pub zoom: Handle<Button<Msg>>,
-    pub zoom_in: Handle<Button<Msg>>,
-    pub fit: Handle<Button<Msg>>,
-    pub grid: Handle<Button<Msg>>,
-    pub play: Handle<Button<Msg>>,
-    pub directions: [Handle<Button<Msg>>; 4],
-    pub place: Handle<Button<Msg>>,
-    pub random: Handle<Button<Msg>>,
-    pub layer: Handle<Button<Msg>>,
-    pub edit_offsets: Handle<Button<Msg>>,
-}
-
 /// Initial Client View state handed to a new Paint document from the user's
 /// settings.
 #[derive(Debug)]
@@ -404,7 +387,7 @@ pub struct GfxPaintDocument {
     pub current_swatch: Handle<Canvas<Msg>>,
     pub hex_edit: Handle<Edit<Msg>>,
     pub more_button: Handle<Button<Msg>>,
-    pub client_toolbar: PaintClientToolbar,
+    pub client_toolbar: client_view::ClientToolbar<Msg>,
     pub client_layer_available: bool,
     /// Reference body settings (only worn paperdoll graphics show it).
     pub body_show: bool,
@@ -2359,23 +2342,8 @@ fn client_painted_bitmap(doc: &GfxPaintDocument) -> Option<BitmapRef> {
 }
 
 fn sync_client_toolbar(ui: &mut Ui<Msg>, doc: &GfxPaintDocument, project: &Project) {
-    let toolbar = &doc.client_toolbar;
-    let zoom_text = format!("{}%", doc.client_state.zoom);
-    if ui[toolbar.zoom].caption() != zoom_text {
-        ui[toolbar.zoom].set_caption(zoom_text);
-    }
-    if ui[toolbar.grid].is_checked() != doc.client_state.grid {
-        ui[toolbar.grid].set_checked(doc.client_state.grid);
-    }
-    if ui[toolbar.play].is_checked() != doc.client_state.playing {
-        ui[toolbar.play].set_checked(doc.client_state.playing);
-    }
-    for (index, direction) in Direction::ALL.iter().enumerate() {
-        let checked = doc.client_state.direction == *direction;
-        if ui[toolbar.directions[index]].is_checked() != checked {
-            ui[toolbar.directions[index]].set_checked(checked);
-        }
-    }
+    ui[doc.client_toolbar.place].set_caption(client_place_caption(doc));
+    client_view::sync_toolbar(ui, &doc.client_toolbar, &doc.client_state);
     if doc.client_layer_available
         && let Some((_, layer)) =
             client_view::resolved_layer(project, &doc.file, doc.client_state.layer.as_deref())
@@ -2384,13 +2352,20 @@ fn sync_client_toolbar(ui: &mut Ui<Msg>, doc: &GfxPaintDocument, project: &Proje
         if hint.len() > 80 {
             hint.truncate(80);
         }
-        if ui[toolbar.layer].hint_text() != hint {
-            ui[toolbar.layer].set_hint(hint);
+        if ui[doc.client_toolbar.layer].hint_text() != hint {
+            ui[doc.client_toolbar.layer].set_hint(hint);
         }
     }
     let width = doc.client_size.0;
     if width > 0 {
-        layout_client_toolbar(ui, doc, width);
+        client_view::layout_toolbar(
+            ui,
+            &doc.client_toolbar,
+            0,
+            0,
+            width,
+            doc.client_layer_available,
+        );
     }
 }
 
@@ -2564,8 +2539,10 @@ fn update_paint_buttons(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
     if ui[doc.buttons.client_view].is_checked() != doc.client_view_visible {
         ui[doc.buttons.client_view].set_checked(doc.client_view_visible);
     }
-    if ui[doc.client_toolbar.edit_offsets].is_checked() != doc.edit_offsets {
-        ui[doc.client_toolbar.edit_offsets].set_checked(doc.edit_offsets);
+    if let Some(edit_offsets) = doc.client_toolbar.edit_offsets
+        && ui[edit_offsets].is_checked() != doc.edit_offsets
+    {
+        ui[edit_offsets].set_checked(doc.edit_offsets);
     }
     let body = &doc.body_controls;
     if ui[body.show].is_visible() != doc.body_worn {
@@ -3242,19 +3219,21 @@ pub fn layout_paint_document(
     ui[doc.client_panel].set_visible(doc.client_view_visible);
     ui[doc.client_divider].set_bounds(tool_w + left_w, 0, CLIENT_DIVIDER_WIDTH, height);
     ui[doc.client_divider].set_visible(doc.client_view_visible);
-    layout_client_toolbar(ui, doc, right_w);
+    ui[doc.client_toolbar.place].set_caption(client_place_caption(doc));
+    client_view::layout_toolbar(
+        ui,
+        &doc.client_toolbar,
+        0,
+        0,
+        right_w,
+        doc.client_layer_available,
+    );
     const EDIT_FOOTER_H: i32 = 22;
     ui[doc.client_view].set_bounds(
         0,
         CLIENT_TOOLBAR_HEIGHT,
         right_w,
         (height - CLIENT_TOOLBAR_HEIGHT - EDIT_FOOTER_H).max(1),
-    );
-    ui[doc.client_toolbar.edit_offsets].set_bounds(
-        4,
-        height - EDIT_FOOTER_H + 1,
-        (right_w - 8).clamp(20, 78),
-        20,
     );
     ui[doc.client_edit_label].set_bounds(
         86,
@@ -3341,94 +3320,6 @@ pub fn layout_paint_document(
     }
     update_paint_labels(ui, doc);
     update_paint_buttons(ui, doc);
-}
-
-fn layout_client_toolbar(ui: &mut Ui<Msg>, doc: &GfxPaintDocument, width: i32) {
-    let width = width.max(1);
-    let bar = doc.client_toolbar.bar;
-    ui[bar].set_bounds(0, 0, width, CLIENT_TOOLBAR_HEIGHT);
-    let shared = doc.client_layer_available;
-    let layer_w = if shared { 16 } else { 0 };
-    let icon_count = 11;
-    let default_icon_w = ((width - layer_w - 24) / icon_count).clamp(14, 18);
-    let default_zoom_w = (width - layer_w - default_icon_w * icon_count).clamp(24, 40);
-    // The map button names the map and coordinates when there is room; in a
-    // narrow view it keeps only the map icon. Try the normal size first, then
-    // tighten icon spacing and finally the zoom field to keep the text.
-    let caption = client_place_caption(doc);
-    let gap = 4;
-    let padding = 4;
-    let icon = 16;
-    let text_w = if caption.is_empty() {
-        0
-    } else {
-        ui.text_size(&caption, false).width
-    };
-    let mut icon_w = default_icon_w;
-    let mut zoom_w = default_zoom_w;
-    let mut place_w = default_icon_w;
-    let mut shown = String::new();
-    if text_w > 0 {
-        let mut fitted = false;
-        for candidate_icon in [
-            default_icon_w,
-            16.clamp(default_icon_w.min(14), default_icon_w),
-            14,
-        ] {
-            if candidate_icon > default_icon_w || candidate_icon < 14 {
-                continue;
-            }
-            let candidate_place = (icon + gap + text_w + padding).max(candidate_icon);
-            let spare = width - layer_w - candidate_icon * icon_count - zoom_w;
-            if candidate_place - candidate_icon <= spare {
-                icon_w = candidate_icon;
-                place_w = candidate_place;
-                shown = caption.clone();
-                fitted = true;
-                break;
-            }
-            let min_zoom = 24;
-            let spare = width - layer_w - candidate_icon * icon_count - min_zoom;
-            if candidate_place - candidate_icon <= spare {
-                icon_w = candidate_icon;
-                zoom_w = min_zoom;
-                place_w = candidate_place;
-                shown = caption.clone();
-                fitted = true;
-                break;
-            }
-        }
-        let _ = fitted;
-    }
-    // The toolbar starts at the left, above the picture.
-    let mut x = 0;
-    let mut place = |ui: &mut Ui<Msg>, handle: Handle<Button<Msg>>, w: i32| {
-        ui[handle].set_bounds(x, 1, w, CLIENT_TOOLBAR_HEIGHT - 2);
-        x += w;
-    };
-    place(ui, doc.client_toolbar.zoom_out, icon_w);
-    place(ui, doc.client_toolbar.zoom, zoom_w);
-    place(ui, doc.client_toolbar.zoom_in, icon_w);
-    place(ui, doc.client_toolbar.fit, icon_w);
-    place(ui, doc.client_toolbar.grid, icon_w);
-    place(ui, doc.client_toolbar.play, icon_w);
-    for handle in doc.client_toolbar.directions {
-        place(ui, handle, icon_w);
-    }
-    let map_button = doc.client_toolbar.place;
-    if ui[map_button].caption() != shown {
-        ui[map_button].set_caption(shown);
-    }
-    place(ui, map_button, place_w);
-    place(ui, doc.client_toolbar.random, icon_w);
-    let layer = doc.client_toolbar.layer;
-    ui[layer].set_visible(shared);
-    if shared {
-        place(ui, layer, layer_w);
-    } else {
-        ui[layer].set_bounds(0, 1, 0, 0);
-    }
-    let _ = x;
 }
 
 fn draw_client_divider(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
@@ -4198,184 +4089,26 @@ pub fn build_gfx_paint_document(
             .bounds(384, 0, 320, 400),
     );
     let client_layer_available = client_view::layer_choices(project, file).len() > 1;
-    let init_grid = client_init.view.grid;
-    let init_playing = client_init.view.playing;
-    let init_direction = client_init.view.direction;
-    let client_toolbar_bar = ui.add(
+    let action_doc = doc_key.clone();
+    let client_toolbar = client_view::build_toolbar(
+        ui,
         client_panel,
-        Panel::new()
-            .bevel_outer(Bevel::None)
-            .bounds(0, 0, 320, CLIENT_TOOLBAR_HEIGHT),
+        Arc::new(move |action| {
+            Msg::Paint(PaintMsg::ClientAction {
+                doc: action_doc.clone(),
+                action,
+            })
+        }),
+        Some({
+            let edit_doc = doc_key.clone();
+            Arc::new(move |checked| {
+                Msg::Paint(PaintMsg::EditOffsets {
+                    doc: edit_doc.clone(),
+                    checked,
+                })
+            })
+        }),
     );
-    let action_msg = |action: ClientViewAction| {
-        Msg::Paint(PaintMsg::ClientAction {
-            doc: doc_key.clone(),
-            action,
-        })
-    };
-    let toolbar_zoom_out = ui.add(
-        client_toolbar_bar,
-        Button::new("")
-            .image(icons::image(Icon::ZoomOut))
-            .accessible_name("Client Zoom Out")
-            .hint("Zoom out")
-            .bounds(0, 1, 18, 22)
-            .on_click(action_msg(ClientViewAction::ZoomOut)),
-    );
-    let toolbar_zoom = ui.add(
-        client_toolbar_bar,
-        Button::new("200%")
-            .accessible_name("Client View Zoom")
-            .hint("Reset the Client View zoom to 100%")
-            .bounds(0, 1, 30, 22)
-            .on_click(action_msg(ClientViewAction::ResetZoom)),
-    );
-    let toolbar_zoom_in = ui.add(
-        client_toolbar_bar,
-        Button::new("")
-            .image(icons::image(Icon::ZoomIn))
-            .accessible_name("Client Zoom In")
-            .hint("Zoom in")
-            .bounds(0, 1, 18, 22)
-            .on_click(action_msg(ClientViewAction::ZoomIn)),
-    );
-    let toolbar_fit = ui.add(
-        client_toolbar_bar,
-        Button::new("")
-            .image(icons::image(Icon::Fit))
-            .accessible_name("Client Fit")
-            .hint("Fit the sample in the Client View")
-            .bounds(0, 1, 18, 22)
-            .on_click(action_msg(ClientViewAction::Fit)),
-    );
-    let toolbar_grid = ui.add(
-        client_toolbar_bar,
-        Button::new("")
-            .image(icons::image(Icon::Grid))
-            .toggle(true)
-            .checked(init_grid)
-            .accessible_name("Client Grid")
-            .hint("Show or hide the tile grid")
-            .bounds(0, 1, 18, 22)
-            .on_toggle({
-                let doc = doc_key.clone();
-                move |checked| {
-                    Msg::Paint(PaintMsg::ClientAction {
-                        doc: doc.clone(),
-                        action: ClientViewAction::Grid(checked),
-                    })
-                }
-            }),
-    );
-    let toolbar_play = ui.add(
-        client_toolbar_bar,
-        Button::new("")
-            .image(icons::image(Icon::Animate))
-            .toggle(true)
-            .checked(init_playing)
-            .accessible_name("Client Play")
-            .hint("Play or pause animations")
-            .bounds(0, 1, 18, 22)
-            .on_toggle({
-                let doc = doc_key.clone();
-                move |checked| {
-                    Msg::Paint(PaintMsg::ClientAction {
-                        doc: doc.clone(),
-                        action: ClientViewAction::Play(checked),
-                    })
-                }
-            }),
-    );
-    let mut direction_handles = Vec::with_capacity(4);
-    for direction in Direction::ALL {
-        let (name, glyph, hint) = match direction {
-            Direction::Down => ("Down", ClientGlyph::Down, "Face down"),
-            Direction::Left => ("Left", ClientGlyph::Left, "Face left"),
-            Direction::Up => ("Up", ClientGlyph::Up, "Face up"),
-            Direction::Right => ("Right", ClientGlyph::Right, "Face right"),
-        };
-        let doc = doc_key.clone();
-        let handle = ui.add(
-            client_toolbar_bar,
-            Button::new("")
-                .image(client_glyph_image(glyph))
-                .toggle(true)
-                .checked(init_direction == direction)
-                .accessible_name(format!("Client Direction {name}"))
-                .hint(hint)
-                .bounds(0, 1, 18, 22)
-                .on_toggle(move |_| {
-                    Msg::Paint(PaintMsg::ClientAction {
-                        doc: doc.clone(),
-                        action: ClientViewAction::Direction(direction),
-                    })
-                }),
-        );
-        direction_handles.push(handle);
-    }
-    let toolbar_directions: [Handle<Button<Msg>>; 4] = direction_handles
-        .try_into()
-        .unwrap_or_else(|_| unreachable!("four Client View direction buttons"));
-    let toolbar_place = ui.add(
-        client_toolbar_bar,
-        Button::new("")
-            .image(icons::image(Icon::Maps))
-            .accessible_name("Map and Coordinates")
-            .hint("Choose the sample map and tile")
-            .bounds(0, 1, 18, 22)
-            .on_click(action_msg(ClientViewAction::PickPlace)),
-    );
-    let toolbar_random = ui.add(
-        client_toolbar_bar,
-        Button::new("")
-            .image(client_glyph_image(ClientGlyph::Dice))
-            .accessible_name("Random Place")
-            .hint("Move the sample to a random map tile")
-            .bounds(0, 1, 18, 22)
-            .on_click(action_msg(ClientViewAction::RandomPlace)),
-    );
-    let toolbar_layer = ui.add(
-        client_toolbar_bar,
-        Button::new("")
-            .image(icons::image(Icon::Overlays))
-            .visible(client_layer_available)
-            .accessible_name("Map Layer")
-            .hint("Map layer: Ground")
-            .bounds(0, 1, 18, 22)
-            .on_click(action_msg(ClientViewAction::NextLayer)),
-    );
-    let toolbar_edit_offsets = ui.add(
-        client_panel,
-        Button::new("Edit Offsets")
-            .toggle(true)
-            .checked(false)
-            .accessible_name("Edit Offsets")
-            .hint("Drag drawing offsets in the view")
-            .bounds(0, 1, 76, 22)
-            .on_toggle({
-                let doc = doc_key.clone();
-                move |checked| {
-                    Msg::Paint(PaintMsg::EditOffsets {
-                        doc: doc.clone(),
-                        checked,
-                    })
-                }
-            }),
-    );
-    let client_toolbar = PaintClientToolbar {
-        bar: client_toolbar_bar,
-        zoom_out: toolbar_zoom_out,
-        zoom: toolbar_zoom,
-        zoom_in: toolbar_zoom_in,
-        fit: toolbar_fit,
-        grid: toolbar_grid,
-        play: toolbar_play,
-        directions: toolbar_directions,
-        place: toolbar_place,
-        random: toolbar_random,
-        layer: toolbar_layer,
-        edit_offsets: toolbar_edit_offsets,
-    };
     let client_callback_key = doc_key.clone();
     let client_view = client_view::build_viewport(
         ui,

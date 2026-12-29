@@ -3683,7 +3683,9 @@ pub fn build_toolbar<M: 'static + Send + Clone>(
     }
 }
 
-/// Lays out the toolbar controls in one row of `width` pixels at `(x, y)`.
+/// Lays out the toolbar controls in one row starting at the left of `(x, y)`.
+/// An optional place caption on the map button widens it when there is room;
+/// otherwise only the map icon remains.
 pub fn layout_toolbar<M: 'static + Send + Clone>(
     ui: &mut Ui<M>,
     toolbar: &ClientToolbar<M>,
@@ -3696,15 +3698,52 @@ pub fn layout_toolbar<M: 'static + Send + Clone>(
     ui[toolbar.bar].set_bounds(x, y, width, CLIENT_TOOLBAR_HEIGHT);
     let edit_w = toolbar.edit_offsets.map_or(0, |_| 80);
     let layer_w = if layer_available { 16 } else { 0 };
-    let icons = 11;
-    let available = (width - layer_w - edit_w - 4).max(icons * 14 + 24);
-    let icon_w = ((available - 24) / icons).clamp(14, 18);
-    let zoom_w = (available - icon_w * icons).clamp(22, 40);
-    let total = icon_w * icons + zoom_w + layer_w + edit_w;
-    let mut x = ((width - total) / 2).max(0);
+    let icon_count = 11;
+    let available = (width - layer_w - edit_w).max(1);
+    let default_icon_w = ((available - 24) / icon_count).clamp(14, 18);
+    let default_zoom_w = (available - default_icon_w * icon_count).clamp(24, 40);
+    let caption = ui[toolbar.place].caption().to_owned();
+    let text_w = if caption.is_empty() {
+        0
+    } else {
+        ui.text_size(&caption, false).width
+    };
+    let mut icon_w = default_icon_w;
+    let mut zoom_w = default_zoom_w;
+    let mut place_w = default_icon_w;
+    let mut shown = String::new();
+    if text_w > 0 {
+        let candidates = [default_icon_w, 16.clamp(14, default_icon_w), 14];
+        for candidate_icon in candidates {
+            if candidate_icon > default_icon_w || candidate_icon < 14 {
+                continue;
+            }
+            let candidate_place = (16 + 4 + text_w + 4).max(candidate_icon);
+            let spare = width - layer_w - edit_w - candidate_icon * icon_count - zoom_w;
+            if candidate_place - candidate_icon <= spare {
+                icon_w = candidate_icon;
+                place_w = candidate_place;
+                shown = caption.clone();
+                break;
+            }
+            let min_zoom = 24;
+            let spare = width - layer_w - edit_w - candidate_icon * icon_count - min_zoom;
+            if candidate_place - candidate_icon <= spare {
+                icon_w = candidate_icon;
+                zoom_w = min_zoom;
+                place_w = candidate_place;
+                shown = caption.clone();
+                break;
+            }
+        }
+    }
+    if ui[toolbar.place].caption() != shown {
+        ui[toolbar.place].set_caption(shown);
+    }
+    let mut cursor = 0;
     let mut place = |ui: &mut Ui<M>, handle: Handle<Button<M>>, w: i32| {
-        ui[handle].set_bounds(x, 1, w, CLIENT_TOOLBAR_HEIGHT - 2);
-        x += w;
+        ui[handle].set_bounds(cursor, 1, w, CLIENT_TOOLBAR_HEIGHT - 2);
+        cursor += w;
     };
     place(ui, toolbar.zoom_out, icon_w);
     place(ui, toolbar.zoom, zoom_w);
@@ -3715,7 +3754,7 @@ pub fn layout_toolbar<M: 'static + Send + Clone>(
     for handle in toolbar.directions {
         place(ui, handle, icon_w);
     }
-    place(ui, toolbar.place, icon_w);
+    place(ui, toolbar.place, place_w);
     place(ui, toolbar.random, icon_w);
     ui[toolbar.layer].set_visible(layer_available);
     if layer_available {
@@ -3724,7 +3763,7 @@ pub fn layout_toolbar<M: 'static + Send + Clone>(
         ui[toolbar.layer].set_bounds(0, 1, 0, 0);
     }
     if let Some(edit) = toolbar.edit_offsets {
-        ui[edit].set_bounds(x + 4, 1, 76, CLIENT_TOOLBAR_HEIGHT - 2);
+        ui[edit].set_bounds(cursor + 4, 1, 76, CLIENT_TOOLBAR_HEIGHT - 2);
         ui[edit].set_visible(true);
     }
 }

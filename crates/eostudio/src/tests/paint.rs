@@ -6500,6 +6500,130 @@ fn r7_paint_client_toolbar_shows_place_text_and_starts_left() {
 }
 
 #[test]
+fn r7_drag2_point5_shared_toolbar_starts_left_one_row_in_paint_library_and_client_drawing() {
+    let Some((mut h, _temp, _hooks, project)) = open_review_project("r7-drag2-point5", 1920, 1080)
+    else {
+        eprintln!("skipping r7_drag2_point5: test data is missing");
+        return;
+    };
+    let entry = gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"))
+        .into_iter()
+        .next()
+        .expect("an NPC entry");
+    let toolbar_rects =
+        |h: &Harness<App>, toolbar: &crate::client_view::ClientToolbar<Msg>| -> Vec<bevel::Rect> {
+            let mut handles = vec![
+                toolbar.zoom_out,
+                toolbar.zoom,
+                toolbar.zoom_in,
+                toolbar.fit,
+                toolbar.grid,
+                toolbar.play,
+                toolbar.place,
+                toolbar.random,
+            ];
+            handles.extend(toolbar.directions);
+            if let Some(edit) = toolbar.edit_offsets {
+                handles.push(edit);
+            }
+            handles
+                .into_iter()
+                .filter_map(|handle| h.widget_rect(handle))
+                .collect()
+        };
+    let assert_left_row =
+        |rects: &[bevel::Rect], label: &str, preview: bevel::Rect, expect_edit: bool| {
+            assert!(!rects.is_empty(), "{label} toolbar visible");
+            if expect_edit {
+                assert!(
+                    rects.len() >= 13,
+                    "{label} includes Edit Offsets in the row: {rects:?}"
+                );
+            }
+            let first_y = rects[0].y;
+            assert!(
+                rects.iter().all(|rect| (rect.y - first_y).abs() <= 1),
+                "{label} toolbar is one row: {rects:?}"
+            );
+            let min_x = rects.iter().map(|rect| rect.x).min().unwrap();
+            assert!(
+                min_x - preview.x <= 2,
+                "{label} toolbar starts at the left: {min_x} vs preview {}",
+                preview.x
+            );
+        };
+
+    // Paint: one row starting at the left over the picture, including Edit
+    // Offsets in the same row.
+    let key = open_paint(&mut h, "gfx021", entry.id);
+    let _ = h.render();
+    let _ = h.render();
+    let (paint_panel, paint_view) = {
+        let doc = paint_doc(&h, &key);
+        (
+            h.widget_rect(doc.client_panel)
+                .expect("Paint Client View panel"),
+            h.widget_rect(doc.client_view).expect("Paint Client View"),
+        )
+    };
+    let rects = toolbar_rects(&h, &paint_doc(&h, &key).client_toolbar);
+    assert_left_row(&rects, "Paint", paint_panel, true);
+    assert!(paint_view.x >= paint_panel.x);
+
+    // Library document: refreshed by the merge to use the same layout.
+    let lib = DocKey::Gfx("gfx021".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(lib.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    let library_row = h
+        .app()
+        .documents
+        .iter()
+        .find(|d| d.key == lib)
+        .and_then(|d| d.gfx.as_ref())
+        .and_then(|gfx| {
+            gfx.visible
+                .iter()
+                .position(|&index| gfx.entries[index].id == entry.id)
+        });
+    if let Some(row) = library_row {
+        h.send(Msg::Gfx(GfxMsg::DocSelect {
+            doc: lib.clone(),
+            row,
+        }));
+        let _ = h.render();
+        let _ = h.render();
+    }
+    let gfx = h
+        .app()
+        .documents
+        .iter()
+        .find(|d| d.key == lib)
+        .and_then(|d| d.gfx.as_ref())
+        .expect("library document");
+    let library_preview = h.widget_rect(gfx.preview).expect("library preview");
+    let library_toolbar = gfx.client_toolbar.as_ref().expect("library toolbar");
+    let rects = toolbar_rects(&h, library_toolbar);
+    assert_left_row(&rects, "Library", library_preview, false);
+
+    // Client Drawing document: same shared left-starting row.
+    h.send(Msg::Document(DocumentMsg::Open(DocKey::ClientDrawing)));
+    let _ = h.render();
+    let _ = h.render();
+    let drawing = h
+        .app()
+        .documents
+        .iter()
+        .find(|d| d.key == DocKey::ClientDrawing)
+        .and_then(|d| d.client_drawing.as_ref())
+        .expect("Client Drawing");
+    let drawing_preview = h.widget_rect(drawing.preview).expect("drawing preview");
+    let drawing_toolbar = drawing.client_toolbar.as_ref().expect("drawing toolbar");
+    let rects = toolbar_rects(&h, drawing_toolbar);
+    assert_left_row(&rects, "Client Drawing", drawing_preview, false);
+}
+
+#[test]
 fn r7_paint_client_view_uses_project_client_tables_for_npc_and_effect() {
     let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-paint-project-tables") else {
         eprintln!(
