@@ -155,6 +155,30 @@ impl PaletteUi {
         Some((image.width(), image.height()))
     }
 
+    /// Centre of one tile/spec cell in the palette grid, relative to the grid canvas.
+    /// `None` when the active palette has no such value.
+    #[allow(dead_code)]
+    pub fn cell_center(&self, value: i32) -> Option<Point> {
+        let grid_arc = self.grid.as_ref()?;
+        let grid = grid_arc.lock().unwrap_or_else(|error| error.into_inner());
+        let columns = grid.columns.max(1);
+        let index = if grid.labels.is_empty() {
+            self.graphic_entries
+                .iter()
+                .position(|(graphic, _)| *graphic == value)?
+        } else {
+            self.grid_entries
+                .iter()
+                .position(|(entry_value, _)| *entry_value == value)?
+        };
+        let col = (index % columns) as i32;
+        let row = (index / columns) as i32;
+        Some(Point::new(
+            GRID_PAD + col * TILE_CELL + TILE_CELL / 2,
+            GRID_PAD + row * TILE_CELL + TILE_CELL / 2,
+        ))
+    }
+
     /// Grid thumbnail for one palette value (tests).
     #[cfg(test)]
     pub fn thumbnail_image(&self, value: i32) -> Option<Image> {

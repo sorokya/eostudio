@@ -209,6 +209,44 @@ fn opens_from_tree_and_with_f5_and_draws_real_map_and_shop() {
 }
 
 #[test]
+fn try_it_hint_lives_in_the_status_bar_not_a_canvas_tooltip() {
+    let Some((mut h, _temp, _hooks)) = open_project("gui-try-hint", 1024, 768) else {
+        return;
+    };
+    let doc = open_try_it(&mut h, "shop");
+    let canvas = try_it_doc(&h, &doc).canvas;
+    assert!(
+        h.ui()[canvas].hint_text().is_empty(),
+        "the game view has no hover tooltip: {:?}",
+        h.ui()[canvas].hint_text()
+    );
+    assert!(h.ui()[canvas].tooltip_content().is_none());
+
+    let point = point_for(&h, &doc, 320, 240);
+    h.pointer_move(point);
+    settle(&mut h);
+    h.run_timers_after(Duration::from_millis(800));
+    let _ = h.render();
+    assert!(
+        !h.ui().has_tooltip(),
+        "resting on the game view opens no tooltip: {:?}",
+        h.ui().tooltip_text()
+    );
+    assert_eq!(
+        status_message_text(&mut h),
+        "Click and type in the game; Esc closes the top window"
+    );
+
+    h.pointer_leave();
+    settle(&mut h);
+    assert!(h.app().status_hint.is_none());
+    assert_ne!(
+        status_message_text(&mut h),
+        "Click and type in the game; Esc closes the top window"
+    );
+}
+
+#[test]
 fn screen_editor_try_it_button_and_tools_menu() {
     let menu = crate::shell::menus::main_menu(&[], &[]);
     let captions: Vec<String> = menu
@@ -590,6 +628,428 @@ fn inventory_defaults_to_twelve_real_items_and_hover_shows_name() {
         "log shows the status message: {:?}",
         state.log()
     );
+}
+
+#[test]
+fn item_tooltips_follow_scrolled_rows_and_positions() {
+    use eostudio_core::gui::GuiValue;
+    let temp = TempDir::new("gui-try-tooltip-rows");
+    let project_dir = temp.path.join("project");
+    if !import_0329_project(&project_dir) {
+        eprintln!(
+            "skipping item_tooltips_follow_scrolled_rows_and_positions: 0.3.29K data missing"
+        );
+        return;
+    }
+    let Some((mut h, _open_temp, _hooks)) =
+        open_project_dir("gui-try-tooltip-rows-open", &project_dir, 1280, 900)
+    else {
+        return;
+    };
+    let project = h.app().open.as_ref().expect("open project").project.clone();
+    let data = project.gui_data();
+
+    let row_map = |value: &GuiValue| -> BTreeMap<String, GuiValue> {
+        match value {
+            GuiValue::Map(map) => map.clone(),
+            other => panic!("expected row map, got {other:?}"),
+        }
+    };
+    let row_name = |row: &BTreeMap<String, GuiValue>| -> String {
+        match row.get("item.name") {
+            Some(GuiValue::Text(name)) => name.clone(),
+            other => panic!("item.name: {other:?}"),
+        }
+    };
+    let title_for = |row: &BTreeMap<String, GuiValue>, count: i64| -> String {
+        let name = row_name(row);
+        let ty = row
+            .get("item.type")
+            .and_then(GuiValue::as_number)
+            .unwrap_or(0);
+        if ty == 2 {
+            format!("{count} {name}")
+        } else if count > 1 {
+            format!("{name} x{count}")
+        } else {
+            name
+        }
+    };
+    let first_line = |run: &eostudio_core::gui::run::GuiRun, key: &str| -> String {
+        let Some(GuiValue::List(lines)) = run.value(key) else {
+            panic!("{key} is a tooltip line list: {:?}", run.value(key));
+        };
+        let Some(GuiValue::Map(line)) = lines.first() else {
+            panic!("{key} has a first line");
+        };
+        match line.get("item.text") {
+            Some(GuiValue::Text(text)) => text.clone(),
+            other => panic!("{key} first line text: {other:?}"),
+        }
+    };
+    let set_amount = |row: &mut GuiValue, amount: i64| {
+        if let GuiValue::Map(map) = row {
+            map.insert("item.amount".to_owned(), GuiValue::Number(amount));
+        }
+    };
+    let list_rows = |run: &eostudio_core::gui::run::GuiRun, key: &str| -> Vec<GuiValue> {
+        match run.value(key).cloned() {
+            Some(GuiValue::List(rows)) => rows,
+            other => panic!("{key}: {other:?}"),
+        }
+    };
+
+    // ---- Shop: scrolled Buy list, icon tip over Lance-like row ----
+    let doc = open_try_it(&mut h, "shop");
+    let shop = data.screens.get("shop").expect("shop screen").clone();
+    let buy_row = shop
+        .elements
+        .iter()
+        .find(|element| element.id == "menu-buy-row")
+        .expect("buy row");
+    let [sx, sy, _, _] = shop.rect;
+    click_client(
+        &mut h,
+        &doc,
+        sx + buy_row.rect[0] + buy_row.rect[2] / 2,
+        sy + buy_row.rect[1] + buy_row.rect[3] / 2,
+    );
+    let shop_items = list_rows(&try_it_doc(&h, &doc).state.run, "shop.items");
+    assert!(
+        shop_items.len() > 5,
+        "the 0.3.29 shop has enough buy rows to scroll: {}",
+        shop_items.len()
+    );
+    let clicks = 2_i64.min(shop_items.len() as i64 - 5);
+    for _ in 0..clicks {
+        click_client(&mut h, &doc, sx + 252 + 8, sy + 228 + 8);
+    }
+    let scroll = try_it_doc(&h, &doc)
+        .state
+        .run
+        .value("shop.scroll")
+        .and_then(GuiValue::as_number)
+        .unwrap_or(0);
+    assert_eq!(scroll, clicks, "Down clicks scroll the shop list");
+    let visible_row = 1_i64;
+    let expected_row = row_map(&shop_items[(scroll + visible_row) as usize]);
+    let expected_title = title_for(&expected_row, 1);
+    let icon_x = sx + 18 + 32;
+    let icon_y = sy + 50 + visible_row as i32 * 37 + 16;
+    hover_client(&mut h, &doc, icon_x, icon_y);
+    {
+        let state = &try_it_doc(&h, &doc).state;
+        let run = &state.run;
+        assert_eq!(run.active_tooltip(), Some("tooltip"));
+        assert_eq!(
+            first_line(run, "tooltip.lines"),
+            expected_title,
+            "the tip names the scrolled row under the pointer, not row 0/defaults"
+        );
+        let status = run.status_message().expect("shop row status");
+        assert_eq!(status.key.as_deref(), Some("shop.row-hover"));
+        assert!(
+            status.text.contains(&row_name(&expected_row)),
+            "status names the hovered row: {status:?}"
+        );
+        let line_count = run
+            .value("tooltip.line_count")
+            .and_then(GuiValue::as_number)
+            .unwrap_or(0);
+        assert!(line_count >= 2, "extended tooltip has type/stat lines");
+        let width = run
+            .value("tooltip.width")
+            .and_then(GuiValue::as_number)
+            .unwrap_or(0);
+        let place = run.screen_place("shop").unwrap_or([sx, sy]);
+        let base_left = 76 + i64::from(place[0]);
+        let mut expected_left = base_left;
+        if 630 < base_left + width {
+            expected_left = base_left - width - 63;
+        }
+        let expected_top = 50 + 37 * visible_row + i64::from(place[1]);
+        assert_eq!(
+            run.value("tooltip.left").and_then(GuiValue::as_number),
+            Some(expected_left),
+            "shop tooltip left follows the icon column and flip rule"
+        );
+        assert_eq!(
+            run.value("tooltip.top").and_then(GuiValue::as_number),
+            Some(expected_top),
+            "shop tooltip top follows the visible row, not the absolute list index"
+        );
+    }
+    // The row's text (outside the icon tip area) shows status but closes the tip.
+    hover_client(&mut h, &doc, sx + 18 + 120, icon_y);
+    {
+        let state = &try_it_doc(&h, &doc).state;
+        assert_eq!(
+            state.run.active_tooltip(),
+            None,
+            "leaving the icon closes the old tip instead of leaving it stale"
+        );
+        let status = state.run.status_message().expect("row status");
+        assert!(status.text.contains(&row_name(&expected_row)));
+    }
+
+    // Local Try It documents for the other item lists, with mutated contents
+    // so scrolled rows and stack amounts can be checked directly.
+    let make_doc = |h: &mut Harness<App>, screen: &str| -> TryItDoc {
+        let form = h.app().form;
+        let root = h.ui().add(form, bevel::Panel::new());
+        let key = DocKey::GuiTryIt(screen.to_owned());
+        crate::gui_doc::try_it::build_document(h.ui(), root, &key, screen, &project)
+    };
+    let hover_doc = |doc: &mut TryItDoc, x: i32, y: i32| {
+        crate::gui_doc::try_it::apply_hover_messages(&mut doc.state.run, Some(&project), x, y);
+        doc.state.run.pointer_move(x, y);
+    };
+
+    // ---- Locker: 4-column grid, scrolled one row, 12 items, amount 4 ----
+    let mut locker = make_doc(&mut h, "locker");
+    let mut rows = list_rows(&locker.state.run, "locker.items");
+    let template = rows.clone();
+    while rows.len() < 12 {
+        rows.push(template[rows.len() % template.len()].clone());
+    }
+    for row in rows.iter_mut().take(12) {
+        set_amount(row, 4);
+    }
+    locker
+        .state
+        .run
+        .set_value("locker.items", GuiValue::List(rows));
+    locker
+        .state
+        .run
+        .set_value("locker.scroll", GuiValue::Number(1));
+    let locker_rows = list_rows(&locker.state.run, "locker.items");
+    let locker_row = row_map(&locker_rows[9]);
+    let locker_screen = data.screens.get("locker").expect("locker").rect;
+    let locker_x = locker_screen[0] + 16 + 57 + 20;
+    let locker_y = locker_screen[1] + 49 + 37 + 16;
+    hover_doc(&mut locker, locker_x, locker_y);
+    {
+        let run = &locker.state.run;
+        assert_eq!(run.active_tooltip(), Some("tooltip"));
+        assert_eq!(
+            first_line(run, "tooltip.lines"),
+            title_for(&locker_row, 4),
+            "locker tip uses the scrolled slot and its amount"
+        );
+        let status = run.status_message().expect("locker hover status");
+        assert_eq!(status.key.as_deref(), Some("locker.item-hover"));
+        assert!(
+            status.text.contains(&row_name(&locker_row)),
+            "locker status names the slot: {status:?}"
+        );
+        let width = run
+            .value("tooltip.width")
+            .and_then(GuiValue::as_number)
+            .unwrap_or(0);
+        let place = run
+            .screen_place("locker")
+            .unwrap_or([locker_screen[0], locker_screen[1]]);
+        let base_left = 76 + 57 + i64::from(place[0]);
+        let expected_left = if 630 < base_left + width {
+            base_left - width - 63
+        } else {
+            base_left
+        };
+        assert_eq!(
+            run.value("tooltip.left").and_then(GuiValue::as_number),
+            Some(expected_left)
+        );
+        assert_eq!(
+            run.value("tooltip.top").and_then(GuiValue::as_number),
+            Some(50 + 37 + i64::from(place[1]))
+        );
+    }
+
+    // ---- Trade: scrolled partner offer, amount 3 ----
+    let mut trade = make_doc(&mut h, "trade");
+    let mut rows = list_rows(&trade.state.run, "trade.partner_items");
+    let template = rows.clone();
+    while rows.len() < 8 {
+        rows.push(template[rows.len() % template.len()].clone());
+    }
+    for row in rows.iter_mut() {
+        set_amount(row, 3);
+    }
+    trade
+        .state
+        .run
+        .set_value("trade.partner_items", GuiValue::List(rows));
+    trade
+        .state
+        .run
+        .set_value("trade.scroll", GuiValue::Number(1));
+    let trade_rows = list_rows(&trade.state.run, "trade.partner_items");
+    let trade_row = row_map(&trade_rows[2]);
+    let trade_screen = data.screens.get("trade").expect("trade").rect;
+    let trade_x = trade_screen[0] + 18 + 32;
+    let trade_y = trade_screen[1] + 50 + 37 + 16;
+    hover_doc(&mut trade, trade_x, trade_y);
+    {
+        let run = &trade.state.run;
+        assert_eq!(run.active_tooltip(), Some("tooltip"));
+        assert_eq!(first_line(run, "tooltip.lines"), title_for(&trade_row, 3));
+        let width = run
+            .value("tooltip.width")
+            .and_then(GuiValue::as_number)
+            .unwrap_or(0);
+        let place = run
+            .screen_place("trade")
+            .unwrap_or([trade_screen[0], trade_screen[1]]);
+        let base_left = 76 + i64::from(place[0]);
+        let expected_left = if 630 < base_left + width {
+            base_left - width - 63
+        } else {
+            base_left
+        };
+        assert_eq!(
+            run.value("tooltip.left").and_then(GuiValue::as_number),
+            Some(expected_left)
+        );
+        assert_eq!(
+            run.value("tooltip.top").and_then(GuiValue::as_number),
+            Some(49 + 37 + i64::from(place[1]))
+        );
+    }
+    // Moving to the own offer (no item tip there) closes the partner tip.
+    let own_x = trade_screen[0] + 284 + 50;
+    let own_y = trade_y;
+    hover_doc(&mut trade, own_x, own_y);
+    assert_eq!(trade.state.run.active_tooltip(), None);
+
+    // ---- Crafter: ingredient tip anchored at the slot and centered ----
+    let mut crafter = make_doc(&mut h, "crafter");
+    let mut rows = list_rows(&crafter.state.run, "crafter.ingredients");
+    set_amount(&mut rows[0], 5);
+    let crafter_row = row_map(&rows[0]);
+    crafter
+        .state
+        .run
+        .set_value("crafter.ingredients", GuiValue::List(rows));
+    let crafter_screen = data.screens.get("crafter").expect("crafter");
+    let ingredient_count = crafter
+        .state
+        .run
+        .value("crafter.ingredient_count")
+        .and_then(GuiValue::as_number)
+        .unwrap_or(0);
+    let crafter_y = if ingredient_count > 2 {
+        crafter_screen
+            .layouts
+            .first()
+            .map(|layout| layout.rect[1])
+            .unwrap_or(crafter_screen.rect[1])
+    } else {
+        crafter_screen.rect[1]
+    };
+    let slot_x = crafter_screen.rect[0] + 60;
+    let slot_y = crafter_y + 60;
+    hover_doc(&mut crafter, slot_x + 20, slot_y + 20);
+    {
+        let run = &crafter.state.run;
+        assert_eq!(run.active_tooltip(), Some("tooltip"));
+        assert_eq!(first_line(run, "tooltip.lines"), title_for(&crafter_row, 5));
+        let width = run
+            .value("tooltip.width")
+            .and_then(GuiValue::as_number)
+            .unwrap_or(0);
+        let height = run
+            .value("tooltip.height")
+            .and_then(GuiValue::as_number)
+            .unwrap_or(0);
+        let base_left = 80 + i64::from(slot_x);
+        let expected_left = if 630 < base_left + width {
+            base_left - width - 83
+        } else {
+            base_left
+        };
+        assert_eq!(
+            run.value("tooltip.left").and_then(GuiValue::as_number),
+            Some(expected_left)
+        );
+        assert_eq!(
+            run.value("tooltip.top").and_then(GuiValue::as_number),
+            Some(36 + i64::from(slot_y) - height / 2),
+            "crafter tip centers vertically on the slot"
+        );
+    }
+
+    // ---- Inventory: grid tooltip anchors on the item's cell span ----
+    let mut inventory = make_doc(&mut h, "panel-inventory");
+    let mut rows = list_rows(&inventory.state.run, "inventory.items");
+    set_amount(&mut rows[0], 5);
+    let inv_row = row_map(&rows[0]);
+    inventory
+        .state
+        .run
+        .set_value("inventory.items", GuiValue::List(rows));
+    let inv_screen = data.screens.get("panel-inventory").expect("inventory");
+    let grid = inv_screen
+        .elements
+        .iter()
+        .find(|element| element.id == "grid")
+        .expect("inventory grid");
+    let column = inv_row
+        .get("item.column")
+        .and_then(GuiValue::as_number)
+        .unwrap_or(0);
+    let row = inv_row
+        .get("item.row")
+        .and_then(GuiValue::as_number)
+        .unwrap_or(0);
+    let inv_x = inv_screen.rect[0] + grid.rect[0] + column as i32 * 26 + 13;
+    let inv_y = inv_screen.rect[1] + grid.rect[1] + row as i32 * 26 + 13;
+    hover_doc(&mut inventory, inv_x, inv_y);
+    {
+        let run = &inventory.state.run;
+        assert_eq!(run.active_tooltip(), Some("inventory-tooltip"));
+        assert_eq!(
+            first_line(run, "item_tooltip.lines"),
+            title_for(&inv_row, 5)
+        );
+        let size = inv_row
+            .get("item.size")
+            .and_then(GuiValue::as_number)
+            .unwrap_or(0);
+        let wide = size > 3;
+        let width = run
+            .value("item_tooltip.width")
+            .and_then(GuiValue::as_number)
+            .unwrap_or(0);
+        let height = run
+            .value("item_tooltip.height")
+            .and_then(GuiValue::as_number)
+            .unwrap_or(0);
+        let base_left = 145 + 26 * (column + i64::from(wide));
+        let expected_left = if 549 < base_left + width {
+            base_left - width - 36 - if wide { 26 } else { 0 }
+        } else {
+            base_left
+        };
+        assert_eq!(
+            run.value("item_tooltip.left").and_then(GuiValue::as_number),
+            Some(expected_left)
+        );
+        let base_top = 342 + 26 * row;
+        let expected_top = if base_top + height > 446 {
+            446 - 10 - height
+        } else {
+            base_top
+        };
+        assert_eq!(
+            run.value("item_tooltip.top").and_then(GuiValue::as_number),
+            Some(expected_top)
+        );
+        assert_eq!(
+            run.value("inventory.tooltip_visible"),
+            Some(&GuiValue::Flag(true))
+        );
+    }
 }
 
 #[test]

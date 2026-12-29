@@ -472,6 +472,18 @@ impl GfxPaintDocument {
         )
     }
 
+    /// Centre of a palette swatch of `color` in the palette canvas, for scripted taps.
+    #[allow(dead_code)]
+    pub fn palette_swatch_point(&self, color: [u8; 3]) -> Option<Point> {
+        let index = PALETTE.iter().position(|swatch| *swatch == color)?;
+        let col = (index % PALETTE_COLS) as i32;
+        let row = (index / PALETTE_COLS) as i32;
+        Some(Point::new(
+            PALETTE_X + col * SWATCH_STEP_X + SWATCH / 2,
+            PALETTE_Y + row * SWATCH_STEP_Y + SWATCH / 2,
+        ))
+    }
+
     /// Row labels of the frame grid (directions for actor sheets).
     #[allow(dead_code)]
     pub fn frame_grid_rows(&self) -> &[String] {
