@@ -1,0 +1,219 @@
+key = "panel-settings"
+name = "Settings Panel"
+kind = "panel"
+rect = [102, 330, 485, 119]
+layer = 200
+when = [{ value = "main.page", is = "play" }]
+closes = ["panel-chat", "panel-inventory", "panel-spells", "panel-skills", "panel-status", "panel-playerlist", "panel-group", "panel-help", "panel-news"]
+
+# 0.0.28 Ctrl_settings.cpp:1-259, Gfx_interface.cpp:2110-2238,
+# Ctrl_interface.cpp:200-365. Ten switches in two columns (left screen x
+# 317..336, right 557..576; rows y 355..370, 373..388, 391..406, 409..424,
+# 427..443). Text is MS Sans Serif 7 theme color_panel. There is no help
+# button in the panel; help is the bottom-right tab at y 430.
+
+[[element]]
+id = "background"
+name = "Settings Panel Background"
+kind = "image"
+rect = [0, 0, 485, 119]
+sprite = "panels.background-settings"
+
+[[element]]
+id = "sound-switch"
+name = "Sound Switch"
+kind = "button"
+rect = [215, 25, 19, 15]
+hit = [215, 25, 20, 16]
+sprite = "panels.setting-marker"
+action = "settings.toggle-sound"
+hint = "settings.sound-hover"
+
+[[element]]
+id = "music-switch"
+name = "Music Switch"
+kind = "button"
+rect = [215, 43, 19, 15]
+hit = [215, 43, 20, 16]
+sprite = "panels.setting-marker"
+action = "settings.toggle-music"
+hint = "settings.music-hover"
+
+[[element]]
+id = "keyboard-switch"
+name = "Keyboard Layout Switch"
+kind = "button"
+rect = [215, 61, 19, 15]
+hit = [215, 61, 20, 16]
+sprite = "panels.setting-marker"
+action = "settings.next-keyboard"
+hint = "settings.keyboard-hover"
+
+[[element]]
+id = "language-switch"
+name = "Language Switch"
+kind = "button"
+rect = [215, 79, 19, 15]
+hit = [215, 79, 20, 16]
+sprite = "panels.setting-marker"
+action = "settings.next-language"
+hint = "settings.language-hover"
+
+[[element]]
+id = "private-switch"
+name = "Private Messages Switch"
+kind = "button"
+rect = [215, 97, 19, 15]
+hit = [215, 97, 20, 17]
+sprite = "panels.setting-marker"
+action = "settings.toggle-private-messages"
+hint = "settings.private-messages-hover"
+
+[[element]]
+id = "balloons-switch"
+name = "Speech Balloons Switch"
+kind = "button"
+rect = [455, 25, 19, 15]
+hit = [455, 25, 20, 16]
+sprite = "panels.setting-marker"
+action = "settings.toggle-balloons"
+hint = "settings.balloons-hover"
+
+[[element]]
+id = "shadows-switch"
+name = "Shadows Switch"
+kind = "button"
+rect = [455, 43, 19, 15]
+hit = [455, 43, 20, 16]
+sprite = "panels.setting-marker"
+action = "settings.toggle-shadows"
+hint = "settings.shadows-hover"
+
+[[element]]
+id = "filter-switch"
+name = "Word Filter Switch"
+kind = "button"
+rect = [455, 61, 19, 15]
+hit = [455, 61, 20, 16]
+sprite = "panels.setting-marker"
+action = "settings.cycle-filter"
+hint = "settings.filter-hover"
+
+[[element]]
+id = "log-switch"
+name = "Chat Log Switch"
+kind = "button"
+rect = [455, 79, 19, 15]
+hit = [455, 79, 20, 16]
+sprite = "panels.setting-marker"
+action = "settings.toggle-log"
+hint = "settings.log-chat-hover"
+
+[[element]]
+id = "requests-switch"
+name = "Player Requests Switch"
+kind = "button"
+rect = [455, 97, 19, 15]
+hit = [455, 97, 20, 17]
+sprite = "panels.setting-marker"
+action = "settings.toggle-requests"
+hint = "settings.requests-hover"
+
+[[element]]
+id = "sound-text"
+name = "Sound Setting"
+kind = "label"
+rect = [120, 26, 80, 12]
+text = "{settings.sound_text}"
+style = "panel"
+size = 7
+
+[[element]]
+id = "music-text"
+name = "Music Setting"
+kind = "label"
+rect = [120, 44, 80, 12]
+text = "{settings.music_text}"
+style = "panel"
+size = 7
+
+[[element]]
+id = "keyboard-text"
+name = "Keyboard Layout Setting"
+kind = "label"
+rect = [120, 62, 80, 12]
+text = "{settings.keyboard_text}"
+style = "panel"
+size = 7
+
+[[element]]
+id = "language-text"
+name = "Language Setting"
+kind = "label"
+rect = [120, 80, 80, 12]
+text = "{settings.language_text}"
+style = "panel"
+size = 7
+
+[[element]]
+id = "private-text"
+name = "Private Messages Setting"
+kind = "label"
+rect = [120, 98, 80, 12]
+text = "{settings.private_text}"
+style = "panel"
+size = 7
+
+[[element]]
+id = "balloons-text"
+name = "Speech Balloons Setting"
+kind = "label"
+rect = [360, 26, 80, 12]
+text = "{settings.balloons_text}"
+style = "panel"
+size = 7
+
+[[element]]
+id = "shadows-text"
+name = "Shadows Setting"
+kind = "label"
+rect = [360, 44, 80, 12]
+text = "{settings.shadows_text}"
+style = "panel"
+size = 7
+
+[[element]]
+id = "filter-text"
+name = "Word Filter Setting"
+kind = "label"
+rect = [360, 62, 80, 12]
+text = "{settings.filter_text}"
+style = "panel"
+size = 7
+
+[[element]]
+id = "log-text"
+name = "Chat Log Setting"
+kind = "label"
+rect = [360, 80, 80, 12]
+text = "{settings.log_text}"
+style = "panel"
+size = 7
+
+[[element]]
+id = "requests-text"
+name = "Player Requests Setting"
+kind = "label"
+rect = [360, 98, 80, 12]
+text = "{settings.requests_text}"
+style = "panel"
+size = 7
+
+[[preview]]
+name = "default"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "drag", "fps"]
+
+[[preview]]
+name = "hover"
+hover = "shadows-switch"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "drag", "fps"]

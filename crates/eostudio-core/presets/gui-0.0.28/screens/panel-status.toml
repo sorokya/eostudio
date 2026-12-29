@@ -1,0 +1,307 @@
+key = "panel-status"
+name = "Status Panel"
+kind = "panel"
+rect = [102, 330, 485, 119]
+layer = 200
+when = [{ value = "main.page", is = "play" }]
+closes = ["panel-chat", "panel-inventory", "panel-spells", "panel-skills", "panel-playerlist", "panel-group", "panel-settings", "panel-help", "panel-news"]
+
+# 0.0.28 Ctrl_status.cpp:1-385, Gfx_interface.cpp:1909-1970,
+# TMainForm.cpp:2560-2600. Text is MS Sans Serif 7 in theme color_panel
+# (#c8c8c8). Screen columns are 156, 264, 385, 485 and 557 (local x = 54, 162,
+# 283, 383 and 455); health and mana show only the current value.
+
+[[element]]
+id = "background"
+name = "Status Panel Background"
+kind = "image"
+rect = [0, 0, 485, 119]
+sprite = "panels.background-status"
+
+[[element]]
+id = "strength"
+name = "Strength"
+kind = "label"
+rect = [54, 8, 50, 12]
+text = "{status.stat_str}"
+style = "panel"
+size = 7
+
+[[element]]
+id = "intelligence"
+name = "Intelligence"
+kind = "label"
+rect = [54, 26, 50, 12]
+text = "{status.stat_int}"
+style = "panel"
+size = 7
+
+[[element]]
+id = "wisdom"
+name = "Wisdom"
+kind = "label"
+rect = [54, 44, 50, 12]
+text = "{status.stat_wis}"
+style = "panel"
+size = 7
+
+[[element]]
+id = "agility"
+name = "Agility"
+kind = "label"
+rect = [54, 62, 50, 12]
+text = "{status.stat_agi}"
+style = "panel"
+size = 7
+
+[[element]]
+id = "constitution"
+name = "Constitution"
+kind = "label"
+rect = [54, 80, 50, 12]
+text = "{status.stat_con}"
+style = "panel"
+size = 7
+
+[[element]]
+id = "charisma"
+name = "Charisma"
+kind = "label"
+rect = [54, 98, 50, 12]
+text = "{status.stat_cha}"
+style = "panel"
+size = 7
+
+[[element]]
+id = "health"
+name = "Health"
+kind = "label"
+rect = [162, 8, 110, 12]
+text = "{status.health}"
+style = "panel"
+size = 7
+
+[[element]]
+id = "mana"
+name = "Mana"
+kind = "label"
+rect = [162, 26, 110, 12]
+text = "{status.mana}"
+style = "panel"
+size = 7
+
+[[element]]
+id = "damage"
+name = "Damage Range"
+kind = "label"
+rect = [162, 44, 110, 12]
+text = "{status.damage_min}-{status.damage_max}"
+style = "panel"
+size = 7
+
+[[element]]
+id = "hitrate"
+name = "Hit Rate"
+kind = "label"
+rect = [162, 62, 110, 12]
+text = "{status.hitrate}"
+style = "panel"
+size = 7
+
+[[element]]
+id = "armor"
+name = "Armor"
+kind = "label"
+rect = [162, 80, 110, 12]
+text = "{status.armor}"
+style = "panel"
+size = 7
+
+[[element]]
+id = "dodge"
+name = "Dodge"
+kind = "label"
+rect = [162, 98, 110, 12]
+text = "{status.dodge}"
+style = "panel"
+size = 7
+
+[[element]]
+id = "character-name"
+name = "Character Name"
+kind = "label"
+rect = [283, 8, 90, 12]
+text = "{status.character_name}"
+style = "panel"
+size = 7
+
+[[element]]
+id = "guild-name"
+name = "Guild Name"
+kind = "label"
+rect = [283, 26, 90, 12]
+text = "{status.guild_name}"
+style = "panel"
+size = 7
+
+[[element]]
+id = "weight"
+name = "Weight"
+kind = "label"
+rect = [283, 44, 90, 12]
+text = "{status.weight} / {status.max_weight}"
+style = "panel"
+size = 7
+
+[[element]]
+id = "stat-points"
+name = "Stat Points"
+kind = "label"
+rect = [283, 62, 90, 12]
+text = "{status.stat_points}"
+style = "panel"
+size = 7
+
+[[element]]
+id = "skill-points"
+name = "Skill Points"
+kind = "label"
+rect = [283, 80, 90, 12]
+text = "{status.skill_points}"
+style = "panel"
+size = 7
+
+[[element]]
+id = "gold"
+name = "Gold"
+kind = "label"
+rect = [383, 44, 60, 12]
+text = "{status.gold}"
+style = "panel"
+size = 7
+
+[[element]]
+id = "experience"
+name = "Experience"
+kind = "label"
+rect = [383, 62, 60, 12]
+text = "{status.experience}"
+style = "panel"
+size = 7
+
+[[element]]
+id = "experience-next"
+name = "Experience To Next Level"
+kind = "label"
+rect = [383, 80, 60, 12]
+text = "{status.experience_to_next_level}"
+style = "panel"
+size = 7
+
+[[element]]
+id = "karma"
+name = "Karma"
+kind = "label"
+rect = [383, 98, 60, 12]
+text = "{status.alignment_word}"
+style = "panel"
+size = 7
+
+[[element]]
+id = "level"
+name = "Level"
+kind = "label"
+rect = [455, 8, 30, 12]
+text = "{status.level}"
+style = "panel"
+size = 7
+
+[[element]]
+id = "raise-str"
+name = "Train Strength"
+kind = "button"
+rect = [106, 7, 19, 15]
+hit = [107, 8, 18, 16]
+sprite = "panels.raise-button"
+action = "status.train-str"
+when = [{ value = "status.stat_points", more_than = 0 }]
+[[element.case]]
+when = [{ value = "status.raise_lit", is = true }]
+state = "on"
+
+[[element]]
+id = "raise-int"
+name = "Train Intelligence"
+kind = "button"
+rect = [106, 25, 19, 15]
+hit = [107, 26, 18, 16]
+sprite = "panels.raise-button"
+action = "status.train-int"
+when = [{ value = "status.stat_points", more_than = 0 }]
+[[element.case]]
+when = [{ value = "status.raise_lit", is = true }]
+state = "on"
+
+[[element]]
+id = "raise-wis"
+name = "Train Wisdom"
+kind = "button"
+rect = [106, 43, 19, 15]
+hit = [107, 44, 18, 16]
+sprite = "panels.raise-button"
+action = "status.train-wis"
+when = [{ value = "status.stat_points", more_than = 0 }]
+[[element.case]]
+when = [{ value = "status.raise_lit", is = true }]
+state = "on"
+
+[[element]]
+id = "raise-agi"
+name = "Train Agility"
+kind = "button"
+rect = [106, 61, 19, 15]
+hit = [107, 62, 18, 16]
+sprite = "panels.raise-button"
+action = "status.train-agi"
+when = [{ value = "status.stat_points", more_than = 0 }]
+[[element.case]]
+when = [{ value = "status.raise_lit", is = true }]
+state = "on"
+
+[[element]]
+id = "raise-con"
+name = "Train Constitution"
+kind = "button"
+rect = [106, 79, 19, 15]
+hit = [107, 80, 18, 16]
+sprite = "panels.raise-button"
+action = "status.train-con"
+when = [{ value = "status.stat_points", more_than = 0 }]
+[[element.case]]
+when = [{ value = "status.raise_lit", is = true }]
+state = "on"
+
+[[element]]
+id = "raise-cha"
+name = "Train Charisma"
+kind = "button"
+rect = [106, 97, 19, 15]
+hit = [107, 98, 18, 16]
+sprite = "panels.raise-button"
+action = "status.train-cha"
+when = [{ value = "status.stat_points", more_than = 0 }]
+[[element.case]]
+when = [{ value = "status.raise_lit", is = true }]
+state = "on"
+
+[[preview]]
+name = "values"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "drag", "fps"]
+[preview.values]
+"status.stat_points" = 5
+
+[[preview]]
+name = "no-points"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "drag", "fps"]
+[preview.values]
+"status.stat_points" = 0

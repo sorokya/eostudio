@@ -1,0 +1,404 @@
+key = "panel-spells"
+name = "Spells Panel"
+kind = "panel"
+rect = [102, 330, 485, 119]
+layer = 200
+when = [{ value = "main.page", is = "play" }]
+closes = ["panel-chat", "panel-inventory", "panel-skills", "panel-status", "panel-playerlist", "panel-group", "panel-settings", "panel-help", "panel-news"]
+
+# 0.0.28 Ctrl_spells.cpp:1-983, Gfx_interface.cpp:2356-2526,
+# Sys_mouse.cpp:3485-3500, Gfx_interface.cpp:504-512 (slot number labels).
+# Grid: 8 columns by 2 visible rows of 45x52 cells at screen (201,339);
+# top row 0 to 2. A first left click immediately picks up and selects a spell;
+# while dragging a click places/swaps it, a quick second click uses it, right
+# click cancels. No spell tooltip in 0.0.28. Slot labels come from HUD sheet
+# graphic 158 rect [18*slot + 148, 51, 18, 13].
+
+[[element]]
+id = "background"
+name = "Spells Panel Background"
+kind = "image"
+rect = [0, 0, 485, 119]
+sprite = "panels.background-skills"
+
+[[element]]
+id = "grid"
+name = "Spell Grid"
+kind = "list"
+rect = [101, 9, 360, 104]
+hit = [99, 9, 360, 102]
+source = "spells.slots"
+rows = 2
+columns = 8
+cell = [45, 52]
+flow = "right"
+action = "spells.grid-click"
+right_action = "spells.cancel-drag"
+double_action = "spells.use-spell"
+drag = "spell"
+drop = [{ spell = "spells.grid-click" }]
+hint = "{spells.hover_status}"
+
+[[element]]
+id = "slot-frame"
+name = "Hovered Spell Slot Frame"
+kind = "image"
+parent = "grid"
+rect = [0, 0, 42, 36]
+sprite = "iface.spell-slot-frame-1"
+when = [{ value = "item.visible", is = true }, { value = "item.hovered", is = true }]
+
+[[element]]
+id = "slot-icon"
+name = "Spell Icon"
+kind = "picture"
+parent = "grid"
+rect = [4, 2, 34, 32]
+value = "item.icon"
+when = [{ value = "item.visible", is = true }]
+
+[[element]]
+id = "slot-level"
+name = "Spell Level Bar"
+kind = "bar"
+parent = "grid"
+rect = [3, 40, 36, 6]
+value = "item.level"
+max = 100
+sprite = "panels.spell-level-bar"
+direction = "right"
+length = 36
+segments = 1
+alpha = 128
+when = [{ value = "item.visible", is = true }]
+
+[[element]]
+id = "selected-icon"
+name = "Selected Spell Icon"
+kind = "picture"
+rect = [32, 14, 34, 32]
+value = "spells.selected_icon"
+when = [{ value = "spells.selected_id", more_than = -1 }]
+
+[[element]]
+id = "selected-name"
+name = "Selected Spell Name"
+kind = "label"
+rect = [48, 48, 1, 12]
+align = "center"
+text = "{spells.selected_name}"
+style = "panel"
+when = [{ value = "spells.selected_id", more_than = -1 }]
+
+[[element]]
+id = "selected-level"
+name = "Selected Spell Level"
+kind = "label"
+rect = [32, 78, 40, 12]
+text = "{spells.selected_level}"
+style = "panel"
+when = [
+  { value = "spells.selected_id", more_than = -1 },
+  { value = "spells.selected_level", more_than = -1 },
+  { value = "spells.selected_level", less_than = 101 },
+]
+
+[[element]]
+id = "level-zero"
+name = "No Spell Level"
+kind = "label"
+rect = [32, 78, 40, 12]
+text = "0"
+style = "panel"
+when = [{ value = "spells.selected_id", less_than = 0 }]
+
+[[element]]
+id = "skill-points"
+name = "Skill Points Left"
+kind = "label"
+rect = [32, 96, 40, 12]
+text = "{status.skill_points}"
+style = "panel"
+
+[[element]]
+id = "raise-button-one"
+name = "Spell Training Button One"
+kind = "button"
+rect = [71, 77, 19, 15]
+hit = [72, 78, 16, 16]
+sprite = "panels.raise-button"
+action = "spells.train"
+when = [
+  { value = "status.skill_points", more_than = 0 },
+  { value = "spells.selected_id", more_than = -1 },
+]
+[[element.case]]
+when = [{ value = "spells.raise_lit", is = true }]
+state = "on"
+
+[[element]]
+id = "raise-button-two"
+name = "Spell Training Button Two"
+kind = "button"
+rect = [71, 95, 19, 15]
+hit = [72, 96, 16, 16]
+sprite = "panels.raise-button"
+action = "spells.train"
+when = [
+  { value = "status.skill_points", more_than = 0 },
+  { value = "spells.selected_id", more_than = -1 },
+]
+[[element.case]]
+when = [{ value = "spells.raise_lit", is = true }]
+state = "on"
+
+[[element]]
+id = "slot-label-0"
+name = "Spell Slot Label 1"
+kind = "image"
+rect = [100, 8, 18, 13]
+sprite = "panels.spell-slot-label-0"
+when = [{ value = "panel-spells.scroll", is = 0 }]
+
+[[element]]
+id = "slot-label-1"
+name = "Spell Slot Label 2"
+kind = "image"
+rect = [145, 8, 18, 13]
+sprite = "panels.spell-slot-label-1"
+when = [{ value = "panel-spells.scroll", is = 0 }]
+
+[[element]]
+id = "slot-label-2"
+name = "Spell Slot Label 3"
+kind = "image"
+rect = [190, 8, 18, 13]
+sprite = "panels.spell-slot-label-2"
+when = [{ value = "panel-spells.scroll", is = 0 }]
+
+[[element]]
+id = "slot-label-3"
+name = "Spell Slot Label 4"
+kind = "image"
+rect = [235, 8, 18, 13]
+sprite = "panels.spell-slot-label-3"
+when = [{ value = "panel-spells.scroll", is = 0 }]
+
+[[element]]
+id = "slot-label-4"
+name = "Spell Slot Label 5"
+kind = "image"
+rect = [280, 8, 18, 13]
+sprite = "panels.spell-slot-label-4"
+when = [{ value = "panel-spells.scroll", is = 0 }]
+
+[[element]]
+id = "slot-label-5"
+name = "Spell Slot Label 6"
+kind = "image"
+rect = [325, 8, 18, 13]
+sprite = "panels.spell-slot-label-5"
+when = [{ value = "panel-spells.scroll", is = 0 }]
+
+[[element]]
+id = "slot-label-6"
+name = "Spell Slot Label 7"
+kind = "image"
+rect = [370, 8, 18, 13]
+sprite = "panels.spell-slot-label-6"
+when = [{ value = "panel-spells.scroll", is = 0 }]
+
+[[element]]
+id = "slot-label-7"
+name = "Spell Slot Label 8"
+kind = "image"
+rect = [415, 8, 18, 13]
+sprite = "panels.spell-slot-label-7"
+when = [{ value = "panel-spells.scroll", is = 0 }]
+
+[[element]]
+id = "slot-label-8"
+name = "Spell Slot Label 9"
+kind = "image"
+rect = [100, 60, 18, 13]
+sprite = "panels.spell-slot-label-8"
+when = [{ value = "panel-spells.scroll", is = 0 }]
+
+[[element]]
+id = "slot-label-9"
+name = "Spell Slot Label 10"
+kind = "image"
+rect = [145, 60, 18, 13]
+sprite = "panels.spell-slot-label-9"
+when = [{ value = "panel-spells.scroll", is = 0 }]
+
+[[element]]
+id = "slot-label-10"
+name = "Spell Slot Label 11"
+kind = "image"
+rect = [190, 60, 18, 13]
+sprite = "panels.spell-slot-label-10"
+when = [{ value = "panel-spells.scroll", is = 0 }]
+
+[[element]]
+id = "slot-label-11"
+name = "Spell Slot Label 12"
+kind = "image"
+rect = [235, 60, 18, 13]
+sprite = "panels.spell-slot-label-11"
+when = [{ value = "panel-spells.scroll", is = 0 }]
+
+[[element]]
+id = "slot-label-12"
+name = "Spell Slot Label 13"
+kind = "image"
+rect = [280, 60, 18, 13]
+sprite = "panels.spell-slot-label-12"
+when = [{ value = "panel-spells.scroll", is = 0 }]
+
+[[element]]
+id = "slot-label-13"
+name = "Spell Slot Label 14"
+kind = "image"
+rect = [325, 60, 18, 13]
+sprite = "panels.spell-slot-label-13"
+when = [{ value = "panel-spells.scroll", is = 0 }]
+
+[[element]]
+id = "slot-label-14"
+name = "Spell Slot Label 15"
+kind = "image"
+rect = [370, 60, 18, 13]
+sprite = "panels.spell-slot-label-14"
+when = [{ value = "panel-spells.scroll", is = 0 }]
+
+[[element]]
+id = "slot-label-15"
+name = "Spell Slot Label 16"
+kind = "image"
+rect = [415, 60, 18, 13]
+sprite = "panels.spell-slot-label-15"
+when = [{ value = "panel-spells.scroll", is = 0 }]
+
+[[element]]
+id = "slot-label-8-top"
+name = "Spell Slot Label 9 Top Row"
+kind = "image"
+rect = [100, 8, 18, 13]
+sprite = "panels.spell-slot-label-8"
+when = [{ value = "panel-spells.scroll", is = 1 }]
+
+[[element]]
+id = "slot-label-9-top"
+name = "Spell Slot Label 10 Top Row"
+kind = "image"
+rect = [145, 8, 18, 13]
+sprite = "panels.spell-slot-label-9"
+when = [{ value = "panel-spells.scroll", is = 1 }]
+
+[[element]]
+id = "slot-label-10-top"
+name = "Spell Slot Label 11 Top Row"
+kind = "image"
+rect = [190, 8, 18, 13]
+sprite = "panels.spell-slot-label-10"
+when = [{ value = "panel-spells.scroll", is = 1 }]
+
+[[element]]
+id = "slot-label-11-top"
+name = "Spell Slot Label 12 Top Row"
+kind = "image"
+rect = [235, 8, 18, 13]
+sprite = "panels.spell-slot-label-11"
+when = [{ value = "panel-spells.scroll", is = 1 }]
+
+[[element]]
+id = "slot-label-12-top"
+name = "Spell Slot Label 13 Top Row"
+kind = "image"
+rect = [280, 8, 18, 13]
+sprite = "panels.spell-slot-label-12"
+when = [{ value = "panel-spells.scroll", is = 1 }]
+
+[[element]]
+id = "slot-label-13-top"
+name = "Spell Slot Label 14 Top Row"
+kind = "image"
+rect = [325, 8, 18, 13]
+sprite = "panels.spell-slot-label-13"
+when = [{ value = "panel-spells.scroll", is = 1 }]
+
+[[element]]
+id = "slot-label-14-top"
+name = "Spell Slot Label 15 Top Row"
+kind = "image"
+rect = [370, 8, 18, 13]
+sprite = "panels.spell-slot-label-14"
+when = [{ value = "panel-spells.scroll", is = 1 }]
+
+[[element]]
+id = "slot-label-15-top"
+name = "Spell Slot Label 16 Top Row"
+kind = "image"
+rect = [415, 8, 18, 13]
+sprite = "panels.spell-slot-label-15"
+when = [{ value = "panel-spells.scroll", is = 1 }]
+
+[[element]]
+id = "scroll"
+name = "Spells Scroll Bar"
+kind = "scrollbar"
+rect = [467, 2, 17, 116]
+target = "grid"
+travel = 68
+step = 1
+repeat = 4
+up = { rect = [467, 2, 16, 15], hit = [467, 2, 17, 16], sprite = "panels.scroll-up" }
+down = { rect = [467, 102, 16, 15], hit = [467, 102, 17, 16], sprite = "panels.scroll-down" }
+thumb = { rect = [467, 18, 16, 15], hit = [467, 18, 16, 15], sprite = "panels.scroll-thumb" }
+
+[[preview]]
+name = "empty"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "drag", "fps"]
+[preview.values]
+"spells.slots" = []
+"spells.selected_id" = -1
+"spells.raise_lit" = false
+
+[[preview]]
+name = "full"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "drag", "fps"]
+[preview.values]
+"spells.slots" = [{ "item.icon" = 1, "item.name" = "Heal Self", "item.level" = 10, "item.column" = 0, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 2, "item.name" = "Spell 2", "item.level" = 27, "item.column" = 1, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 3, "item.name" = "Spell 3", "item.level" = 44, "item.column" = 2, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 4, "item.name" = "Spell 4", "item.level" = 61, "item.column" = 3, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 5, "item.name" = "Spell 5", "item.level" = 78, "item.column" = 4, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 3, "item.name" = "Spell 6", "item.level" = 15, "item.column" = 5, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 2, "item.name" = "Spell 7", "item.level" = 32, "item.column" = 6, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 2, "item.name" = "Spell 8", "item.level" = 49, "item.column" = 7, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 11, "item.name" = "Spell 9", "item.level" = 66, "item.column" = 0, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 12, "item.name" = "Spell 10", "item.level" = 83, "item.column" = 1, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 7, "item.name" = "Spell 11", "item.level" = 20, "item.column" = 2, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 7, "item.name" = "Spell 12", "item.level" = 37, "item.column" = 3, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 4, "item.name" = "Spell 13", "item.level" = 54, "item.column" = 4, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 13, "item.name" = "Spell 14", "item.level" = 71, "item.column" = 5, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 8, "item.name" = "Spell 15", "item.level" = 88, "item.column" = 6, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 9, "item.name" = "Spell 16", "item.level" = 25, "item.column" = 7, "item.row" = 1, "item.visible" = true, "item.selected" = false }]
+"spells.selected_id" = -1
+"spells.raise_lit" = false
+
+[[preview]]
+name = "hover"
+hover = "grid#0"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "drag", "fps"]
+[preview.values]
+"spells.slots" = [{ "item.icon" = 1, "item.name" = "Heal Self", "item.level" = 10, "item.column" = 0, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 2, "item.name" = "Spell 2", "item.level" = 27, "item.column" = 1, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 3, "item.name" = "Spell 3", "item.level" = 44, "item.column" = 2, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 4, "item.name" = "Spell 4", "item.level" = 61, "item.column" = 3, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 5, "item.name" = "Spell 5", "item.level" = 78, "item.column" = 4, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 3, "item.name" = "Spell 6", "item.level" = 15, "item.column" = 5, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 2, "item.name" = "Spell 7", "item.level" = 32, "item.column" = 6, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 2, "item.name" = "Spell 8", "item.level" = 49, "item.column" = 7, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 11, "item.name" = "Spell 9", "item.level" = 66, "item.column" = 0, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 12, "item.name" = "Spell 10", "item.level" = 83, "item.column" = 1, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 7, "item.name" = "Spell 11", "item.level" = 20, "item.column" = 2, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 7, "item.name" = "Spell 12", "item.level" = 37, "item.column" = 3, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 4, "item.name" = "Spell 13", "item.level" = 54, "item.column" = 4, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 13, "item.name" = "Spell 14", "item.level" = 71, "item.column" = 5, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 8, "item.name" = "Spell 15", "item.level" = 88, "item.column" = 6, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 9, "item.name" = "Spell 16", "item.level" = 25, "item.column" = 7, "item.row" = 1, "item.visible" = true, "item.selected" = false }]
+"spells.selected_id" = 1
+"spells.selected_icon" = 1
+"spells.selected_name" = "Heal Self"
+"spells.selected_level" = 10
+"spells.raise_lit" = false
+
+[[preview]]
+name = "scrolled-middle"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "drag", "fps"]
+[preview.values]
+"spells.slots" = [{ "item.icon" = 1, "item.name" = "Heal Self", "item.level" = 15, "item.column" = 0, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 2, "item.name" = "Spell 2", "item.level" = 32, "item.column" = 1, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 3, "item.name" = "Spell 3", "item.level" = 49, "item.column" = 2, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 4, "item.name" = "Spell 4", "item.level" = 66, "item.column" = 3, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 5, "item.name" = "Spell 5", "item.level" = 83, "item.column" = 4, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 3, "item.name" = "Spell 6", "item.level" = 20, "item.column" = 5, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 2, "item.name" = "Spell 7", "item.level" = 37, "item.column" = 6, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 2, "item.name" = "Spell 8", "item.level" = 54, "item.column" = 7, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 11, "item.name" = "Spell 9", "item.level" = 71, "item.column" = 0, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 12, "item.name" = "Spell 10", "item.level" = 88, "item.column" = 1, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 7, "item.name" = "Spell 11", "item.level" = 25, "item.column" = 2, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 7, "item.name" = "Spell 12", "item.level" = 42, "item.column" = 3, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 4, "item.name" = "Spell 13", "item.level" = 59, "item.column" = 4, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 13, "item.name" = "Spell 14", "item.level" = 76, "item.column" = 5, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 8, "item.name" = "Spell 15", "item.level" = 13, "item.column" = 6, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 9, "item.name" = "Spell 16", "item.level" = 30, "item.column" = 7, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 6, "item.name" = "Spell 17", "item.level" = 47, "item.column" = 0, "item.row" = 2, "item.visible" = true, "item.selected" = false }, { "item.icon" = 1, "item.name" = "Spell 18", "item.level" = 64, "item.column" = 1, "item.row" = 2, "item.visible" = true, "item.selected" = false }, { "item.icon" = 14, "item.name" = "Spell 19", "item.level" = 81, "item.column" = 2, "item.row" = 2, "item.visible" = true, "item.selected" = false }, { "item.icon" = 1, "item.name" = "Spell 20", "item.level" = 18, "item.column" = 3, "item.row" = 2, "item.visible" = true, "item.selected" = false }, { "item.icon" = 13, "item.name" = "Spell 21", "item.level" = 35, "item.column" = 4, "item.row" = 2, "item.visible" = true, "item.selected" = false }, { "item.icon" = 1, "item.name" = "Spell 22", "item.level" = 52, "item.column" = 5, "item.row" = 2, "item.visible" = true, "item.selected" = false }, { "item.icon" = 10, "item.name" = "Spell 23", "item.level" = 69, "item.column" = 6, "item.row" = 2, "item.visible" = true, "item.selected" = false }, { "item.icon" = 10, "item.name" = "Spell 24", "item.level" = 86, "item.column" = 7, "item.row" = 2, "item.visible" = true, "item.selected" = false }]
+"spells.selected_id" = -1
+"spells.raise_lit" = false
+"panel-spells.scroll" = 1
+
+[[preview]]
+name = "scroll-hover"
+hover = "scroll#up"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "drag", "fps"]
+[preview.values]
+"spells.slots" = [{ "item.icon" = 1, "item.name" = "Heal Self", "item.level" = 10, "item.column" = 0, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 2, "item.name" = "Spell 2", "item.level" = 27, "item.column" = 1, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 3, "item.name" = "Spell 3", "item.level" = 44, "item.column" = 2, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 4, "item.name" = "Spell 4", "item.level" = 61, "item.column" = 3, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 5, "item.name" = "Spell 5", "item.level" = 78, "item.column" = 4, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 3, "item.name" = "Spell 6", "item.level" = 15, "item.column" = 5, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 2, "item.name" = "Spell 7", "item.level" = 32, "item.column" = 6, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 2, "item.name" = "Spell 8", "item.level" = 49, "item.column" = 7, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 11, "item.name" = "Spell 9", "item.level" = 66, "item.column" = 0, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 12, "item.name" = "Spell 10", "item.level" = 83, "item.column" = 1, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 7, "item.name" = "Spell 11", "item.level" = 20, "item.column" = 2, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 7, "item.name" = "Spell 12", "item.level" = 37, "item.column" = 3, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 4, "item.name" = "Spell 13", "item.level" = 54, "item.column" = 4, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 13, "item.name" = "Spell 14", "item.level" = 71, "item.column" = 5, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 8, "item.name" = "Spell 15", "item.level" = 88, "item.column" = 6, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 9, "item.name" = "Spell 16", "item.level" = 25, "item.column" = 7, "item.row" = 1, "item.visible" = true, "item.selected" = false }]
+"spells.selected_id" = -1
+"spells.raise_lit" = false
