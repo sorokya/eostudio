@@ -27,7 +27,6 @@ enum Ty {
     Dyn,
     Rect,
     Pair,
-    Triple,
     Places,
 }
 
@@ -891,12 +890,6 @@ fn json_type_for(ty: &Ty) -> Value {
             "minItems": 2,
             "maxItems": 2,
         }),
-        Ty::Triple => serde_json::json!({
-            "type": "array",
-            "items": {"type": "integer"},
-            "minItems": 3,
-            "maxItems": 3,
-        }),
         Ty::Places => serde_json::json!({
             "type": "object",
             "additionalProperties": {
@@ -1008,7 +1001,7 @@ fn xsd_tag_attrs(ty: &Ty) -> Vec<&'static str> {
         Ty::Str | Ty::Enum(_) => vec!["s"],
         Ty::Int | Ty::UInt => vec!["n"],
         Ty::Bool => vec!["b"],
-        Ty::Array(_) | Ty::Rect | Ty::Pair | Ty::Triple | Ty::Places => vec!["a"],
+        Ty::Array(_) | Ty::Rect | Ty::Pair | Ty::Places => vec!["a"],
         Ty::Map(_) => vec!["o"],
         Ty::Ref(name) => match *name {
             "DynValue" => vec!["s", "n", "b", "a", "o", "z"],
@@ -1050,11 +1043,10 @@ fn xsd_inline_type(ty: &Ty, defs: &BTreeMap<&'static str, &StructDef>) -> String
         Ty::Enum(_) => "StringValue".to_owned(),
         Ty::Ref(name) => (*name).to_owned(),
         Ty::Dyn => "DynValue".to_owned(),
-        Ty::Rect | Ty::Pair | Ty::Triple => {
+        Ty::Rect | Ty::Pair => {
             let count = match ty {
                 Ty::Rect => 4,
-                Ty::Pair => 2,
-                _ => 3,
+                _ => 2,
             };
             format!(
                 "<xs:complexType><xs:sequence><xs:element name=\"item\" type=\"IntegerValue\" minOccurs=\"{count}\" maxOccurs=\"{count}\"/></xs:sequence>{}</xs:complexType>",

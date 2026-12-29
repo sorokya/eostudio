@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use super::model::{ExportElement, ExportTheme, ExportValue, GuiExport};
+use super::model::{ExportElement, ExportValue, GuiExport};
 
 pub const LICENSE_NOTE: &str = "The pictures in sprites/ and pictures/ are cut or composed from the user's own Endless Online game files. \
 The exported pictures carry whatever rights the original game artwork has. The data tables describe the interface \

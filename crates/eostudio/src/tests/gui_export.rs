@@ -193,3 +193,54 @@ fn gui_export_dialog_fits_a_large_window() {
     assert!(rect.width <= 1920 && rect.height <= 1080);
     save_app_screenshot(&mut h, "r11-gui-export-dialog-1920.png");
 }
+
+#[test]
+#[ignore = "Export Interface review screenshots (run with --ignored)"]
+fn gui_export_dialog_theme_review_screenshots() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping gui_export_dialog review screenshots: server test data missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping gui_export_dialog review screenshots: client test data missing");
+        return;
+    };
+    for (label, theme_name, scheme_name) in [
+        ("classic", "Classic", "Windows Standard"),
+        ("lunadark", "XP", "Luna Dark"),
+    ] {
+        for (width, height) in [(1024i32, 768i32), (1280, 800), (1920, 1080)] {
+            let temp = TempDir::new(&format!("r11-export-dialog-{label}-{width}"));
+            let config = temp.path.join("config");
+            let project_dir = temp.path.join("project");
+            fs::create_dir_all(&config).expect("config dir");
+            import_test_project_with_client(&server, &client_dir, &project_dir);
+            let hooks = TestHooks::set(Some(config), Some(project_dir));
+            Settings {
+                theme: theme_name.to_owned(),
+                color_scheme: scheme_name.to_owned(),
+                reopen_last_project: true,
+                ..Settings::default()
+            }
+            .save()
+            .expect("seed review settings");
+            let mut h = Harness::<App>::new(width as u32, height as u32).expect("a GPU adapter");
+            let deadline = Instant::now() + Duration::from_secs(60);
+            while h.app().open.is_none() {
+                assert!(Instant::now() < deadline, "project load timed out");
+                let _ = h.wait_for_message(Duration::from_millis(100));
+            }
+            maximize_main_form(&mut h);
+            let _ = h.render();
+            let _ = h.render();
+            h.send(Msg::Menu(MenuMsg::ExportGui));
+            let _ = h.render();
+            let _ = h.render();
+            save_app_screenshot(
+                &mut h,
+                &format!("r11-export-dialog-{label}-{width}x{height}.png"),
+            );
+            drop(hooks);
+        }
+    }
+}
