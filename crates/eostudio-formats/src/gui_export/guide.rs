@@ -900,7 +900,7 @@ numbers truncating toward zero unless `f64` is named; final offsets are whole pi
   at scroll 1 an item with `item.row = 2` appears at y `(2 - 1) * 26 = 26`.
 - A list may name `sprite` for a background picture. Without `tile`, draw the sprite cut once
   at the list origin (its resolved top-left after shift and follow) at the cut's size. With
-  `tile: true`, draw it centred in every grid cell before drawing any entries: `rows` cells down
+  `tile: true`, draw it centered in every grid cell before drawing any entries: `rows` cells down
   (default 0), `columns` cells across (default 1), `cell = [cell_w, cell_h]` (default the list
   rect size); each copy's top-left is `list_x + column * cell_w + floor((cell_w - sprite_w) /
   2)` and `list_y + row * cell_h + floor((cell_h - sprite_h) / 2)`, row by row. Copies use the
@@ -975,7 +975,7 @@ keeps it inside `inside`.
 | `area` | A click area only: `action` and `hint`; draws nothing. |
 | `label` | Draws `text` template in `style` with overrides `color`, `size`, `underline`, `bold` and `alpha`. `align` is `left`, `center` or `right`; `wrap`, `line_height` and `max_lines` control line layout. |
 | `edit` | A text box: `value`, `style`, `max_length`, `filter`, `letter_case`, `password`, `multiline`, `editable`, `lines`, `look`, `border`, `background`, `strength`, `spaces`, `min`, `max`, `alpha`. Drawing follows `theme.edit_look`; typing follows the input rules. |
-| `list` | Repeats its child elements for each entry of `source`. `rows`, `columns`, `cell = [width, height]`, `flow` (`down`, `right`, `inventory`), `places`, `cell_height`, `span` and `grow` control placement. `sprite` with `tile = true` draws a background picture centred in every grid cell before the entries; without `tile` it draws once at the list origin. Inside, values start with `item.`. |
+| `list` | Repeats its child elements for each entry of `source`. `rows`, `columns`, `cell = [width, height]`, `flow` (`down`, `right`, `inventory`), `places`, `cell_height`, `span` and `grow` control placement. `sprite` with `tile = true` draws a background picture centered in every grid cell before the entries; without `tile` it draws once at the list origin. Inside, values start with `item.`. |
 | `scrollbar` | Draws/tests `up`, `down`, `thumb` parts (`rect`, optional `hit`, `sprite`, `action`) over `travel` pixels; scrolls `target` (list, label or edit); `step` and `repeat` control held repeats; `position` is the thumb offset number or value reference. |
 | `slider` | Draws a `knob` (`rect`, optional `hit`, `sprite`) traveling `travel` pixels between `min` and `max` for `value`. |
 | `bar` | Value bar: `value`, `max` (default 100), `length` (default rect width), `direction` (`right`, `left`, `up`, `down`), optional `sprite` or `color`, `bar_background`, `alpha`, `bar_colors` bands, `segments`. |

@@ -72,7 +72,7 @@ frames = 2                   # frames in the sheet; an element's `frame` selects
 frame_width = 34             # frame step in pixels
 crop = [0, 0, 34, 32]        # source crop of frame 0
 
-[picture_kind.memo-item]     # a document preview centred in its element rect
+[picture_kind.memo-item]     # a document preview centered in its element rect
 graphic = 23
 multiply = 2
 add = 100
@@ -171,7 +171,7 @@ Element kinds and their own fields
 | `area` | click area only: `action`, `hint` |
 | `label` | `text`, `style`, `color` (overrides), `align` (left, center, right: x is then the left, middle or right point), `wrap` width, `line_height`, `max_lines` |
 | `edit` | `value`, `style`, `max_length`, `filter`, `letter_case`, `password`, `multiline`, `editable`, `lines`, `look` (theme `edit_look` key, default `standard`), `strength` |
-| `list` | `source` (a list value), `rows`, `columns`, `cell = [w, h]`, `flow` (down, right, inventory), `sprite` with `tile = true` draws a picture centred in every grid cell (for slot backgrounds); its children are one entry, placed relative to the cell; inside, values start with `item.` (`item.index`, `item.row`, `item.column` and `item.hovered` are added for each entry) |
+| `list` | `source` (a list value), `rows`, `columns`, `cell = [w, h]`, `flow` (down, right, inventory), `sprite` with `tile = true` draws a picture centered in every grid cell (for slot backgrounds); its children are one entry, placed relative to the cell; inside, values start with `item.` (`item.index`, `item.row`, `item.column` and `item.hovered` are added for each entry) |
 | `scrollbar` | `target` (list, label or edit id), `up`, `down`, `thumb` (each `{ rect, hit, sprite, action }`), `travel`, `step`, `repeat` (ticks between steps while held), `offset` (value key for the thumb offset in pixels; without it the offset comes from the list scroll) |
 | `slider` | `value`, `min`, `max`, `knob = { rect, hit, sprite }`, `travel`: the amount box |
 | `bar` | `value`, `max`, `sprite` or `color`, `direction`, `length`, `segments` |

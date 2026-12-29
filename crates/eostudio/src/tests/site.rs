@@ -2195,7 +2195,7 @@ fn capture_git_map_diff(out: &Path) {
                 best = Some((dist, index));
             }
         }
-        let (_, index) = best.expect("a spawn near the map centre");
+        let (_, index) = best.expect("a spawn near the map center");
         let spawn = &mut spawns[index];
         let (x, y) = map_model::entity_coord(&spawn_fields, spawn).expect("spawn coords");
         let x_name = spawn_fields

@@ -1416,7 +1416,8 @@ fn perf_evaluates_all_builtin_previews() {
         states.len(),
         total_items
     );
-    let budget = 20.0;
+    // 4 µs per draw item: the number of previews grows with the recordings.
+    let budget = total_items as f64 * 0.004;
     if !cfg!(debug_assertions) && best > budget {
         if std::env::var_os("EOSTUDIO_PERF_WARN_ONLY").is_some() {
             eprintln!("warning: GUI evaluation perf over budget: {best:.3} ms > {budget:.3} ms");
