@@ -518,12 +518,12 @@ fn buy_page_shows_real_shop_items_and_logs_buy() {
             state.log()
         );
         assert!(
-            state.log().iter().any(|line| line == "Opened the buy list"),
+            state.log().iter().any(|line| line == "Opened The Buy List"),
             "the buy page action is logged in past tense: {:?}",
             state.log()
         );
         assert!(
-            !state.log().iter().any(|line| line == "Open the buy list"),
+            !state.log().iter().any(|line| line == "Open The Buy List"),
             "the imperative preset name is not logged directly"
         );
     }
@@ -534,7 +534,7 @@ fn buy_page_shows_real_shop_items_and_logs_buy() {
             .state
             .log()
             .iter()
-            .any(|line| line == "Went back to shop menu"),
+            .any(|line| line == "Went back To Shop Menu"),
         "Back to shop menu is past tense: {:?}",
         try_it_doc(&h, &doc).state.log
     );
@@ -548,7 +548,7 @@ fn buy_page_shows_real_shop_items_and_logs_buy() {
             1,
             "closing the shop logs once: {log:?}"
         );
-        assert!(!log.iter().any(|line| line == "Close shop"));
+        assert!(!log.iter().any(|line| line == "Close Shop"));
     }
 }
 
