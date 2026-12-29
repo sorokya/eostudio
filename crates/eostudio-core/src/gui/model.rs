@@ -103,8 +103,9 @@ pub struct SpriteDef {
     pub transparent: Transparent,
     pub states: BTreeMap<String, Rect>,
     pub frames: Option<SpriteFrames>,
-    /// Top, middle and bottom slice heights for a vertically resizeable sprite.
-    pub slices: Option<[i32; 3]>,
+    /// Nine-part slices `[left, top, right, bottom]` in pixels: the corners stay at
+    /// their native size, while the sides and centre repeat to fill a larger frame.
+    pub slices: Option<[i32; 4]>,
     /// Check finding kinds accepted as original quirks.
     pub accept: Vec<String>,
 }
@@ -1240,6 +1241,17 @@ pub struct Screen {
     pub previews: Vec<Preview>,
 }
 
+/// A reusable group of parts saved in the project (`gui/parts.toml`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedPart {
+    pub key: String,
+    pub name: String,
+    pub group: String,
+    pub width: i32,
+    pub height: i32,
+    pub elements: Vec<Element>,
+}
+
 /// Every GUI data collection merged (built-in or built-in plus a project overlay).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GuiData {
@@ -1251,4 +1263,5 @@ pub struct GuiData {
     pub messages: MessagesFile,
     pub texts: BTreeMap<String, TextDef>,
     pub sounds: BTreeMap<String, SoundDef>,
+    pub parts: BTreeMap<String, SavedPart>,
 }

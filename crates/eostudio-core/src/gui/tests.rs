@@ -5,6 +5,34 @@ use std::collections::BTreeMap;
 use super::*;
 
 #[test]
+fn sprite_nine_part_slices_parse_and_round_trip() {
+    let source = r##"
+[[sprite]]
+key = "demo.frame"
+name = "Demo frame"
+file = 2
+graphic = 127
+rect = [0, 0, 24, 20]
+slices = [6, 5, 4, 3]
+"##;
+    let parsed = parse_sprites("gui/sprites.toml", source).expect("nine-part sprite parses");
+    assert_eq!(parsed[0].slices, Some([6, 5, 4, 3]));
+    let written = write_sprites(&parsed);
+    assert!(written.contains("slices = [6, 5, 4, 3]"), "{written}");
+    assert_eq!(parse_sprites("gui/sprites.toml", &written).unwrap(), parsed);
+    let table = source.replace(
+        "slices = [6, 5, 4, 3]",
+        "slices = { left = 6, top = 5, right = 4, bottom = 3 }",
+    );
+    assert_eq!(
+        parse_sprites("gui/sprites.toml", &table).unwrap()[0].slices,
+        Some([6, 5, 4, 3])
+    );
+    let old = source.replace("slices = [6, 5, 4, 3]", "slices = [6, 5, 4]");
+    assert!(parse_sprites("gui/sprites.toml", &old).is_err());
+}
+
+#[test]
 fn theme_round_trips_canonically() {
     let source = r##"
 [colors]

@@ -393,28 +393,40 @@ pub fn parse_sprites(file: &str, text: &str) -> Result<Vec<SpriteDef>, GuiError>
         let slices = match raw.get("slices") {
             None => None,
             Some(Value::Array(values)) => {
-                if values.len() != 3 {
-                    return Err(sp.err("`slices` must have three numbers (top, middle, bottom)"));
+                if values.len() != 4 {
+                    return Err(
+                        sp.err("`slices` must have four numbers (left, top, right, bottom)")
+                    );
                 }
-                Some([
-                    i64_value(&sp, &values[0], "slices")? as i32,
-                    i64_value(&sp, &values[1], "slices")? as i32,
-                    i64_value(&sp, &values[2], "slices")? as i32,
-                ])
+                let mut numbers = [0i32; 4];
+                for (index, value) in values.iter().enumerate() {
+                    let number = i64_value(&sp, value, "slices")?;
+                    if number < 0 || number > i64::from(i32::MAX) {
+                        return Err(sp.err("`slices` numbers must be between 0 and 2147483647"));
+                    }
+                    numbers[index] = number as i32;
+                }
+                Some(numbers)
             }
             Some(Value::Table(table)) => {
                 let slp = P {
                     file,
                     context: &format!("{key_for_context} slices"),
                 };
-                check_keys(&slp, table, &["top", "middle", "bottom"])?;
-                Some([
-                    req_i64(&slp, table, "top")? as i32,
-                    req_i64(&slp, table, "middle")? as i32,
-                    req_i64(&slp, table, "bottom")? as i32,
-                ])
+                check_keys(&slp, table, &["left", "top", "right", "bottom"])?;
+                let mut numbers = [0i32; 4];
+                for (index, key) in ["left", "top", "right", "bottom"].iter().enumerate() {
+                    let number = req_i64(&slp, table, key)?;
+                    if number < 0 || number > i64::from(i32::MAX) {
+                        return Err(slp.err("`slices` numbers must be between 0 and 2147483647"));
+                    }
+                    numbers[index] = number as i32;
+                }
+                Some(numbers)
             }
-            Some(_) => return Err(sp.err("`slices` must be [top, middle, bottom]")),
+            Some(_) => {
+                return Err(sp.err("`slices` must be [left, top, right, bottom]"));
+            }
         };
         let frames = match raw.get("frames") {
             None => None,
@@ -1747,6 +1759,65 @@ fn parse_preview(p: &P<'_>, value: &Value) -> Result<Preview, GuiError> {
         open,
         values,
     })
+}
+
+/// Parses a project parts file (`gui/parts.toml`): reusable groups of elements.
+pub fn parse_parts(file: &str, text: &str) -> Result<Vec<SavedPart>, GuiError> {
+    let document = parse_table(file, text)?;
+    let p = P {
+        file,
+        context: "parts",
+    };
+    check_keys(&p, &document, &["part"])?;
+    let mut out = Vec::new();
+    let Some(Value::Array(items)) = document.get("part") else {
+        if document.get("part").is_some() {
+            return Err(p.err("`part` must be an array of tables (`[[part]]`)"));
+        }
+        return Ok(out);
+    };
+    for item in items {
+        let raw = item
+            .as_table()
+            .ok_or_else(|| p.err("part must be a table"))?;
+        let key = raw
+            .get("key")
+            .and_then(Value::as_str)
+            .ok_or_else(|| p.err("part is missing `key`"))?
+            .to_owned();
+        let pp = P {
+            file,
+            context: &format!("part `{key}`"),
+        };
+        check_keys(
+            &pp,
+            raw,
+            &["key", "name", "group", "width", "height", "element"],
+        )?;
+        let width = req_i64(&pp, raw, "width")? as i32;
+        let height = req_i64(&pp, raw, "height")? as i32;
+        if width <= 0 || height <= 0 {
+            return Err(pp.err("`width` and `height` must be positive"));
+        }
+        let mut elements = Vec::new();
+        if let Some(value) = raw.get("element") {
+            let array = value.as_array().ok_or_else(|| {
+                pp.err("`element` must be an array of tables (`[[part.element]]`)")
+            })?;
+            for element in array {
+                elements.push(parse_element(&pp, element)?);
+            }
+        }
+        out.push(SavedPart {
+            key,
+            name: opt_str(&pp, raw, "name")?.unwrap_or_default(),
+            group: opt_str(&pp, raw, "group")?.unwrap_or_else(|| "Project Parts".to_owned()),
+            width,
+            height,
+            elements,
+        });
+    }
+    Ok(out)
 }
 
 pub fn parse_screen(file: &str, text: &str) -> Result<Screen, GuiError> {
