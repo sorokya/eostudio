@@ -3,11 +3,8 @@ name = "Status Panel"
 kind = "panel"
 rect = [102, 330, 485, 119]
 layer = 200
-when = [{ value = "main.page", is = "play" }]
 closes = ["panel-chat", "panel-inventory", "panel-spells", "panel-skills", "panel-playerlist", "panel-group", "panel-settings", "panel-help", "panel-news"]
-
-# Ctrl_status.cpp:1-385, Gfx_interface.cpp:1737-1844, TMainForm.cpp:3021-3065.
-# Text is MS Sans Serif 8 in theme color_panel (#c8c8c8).
+when = [{ value = "main.page", is = "play" }]
 
 [[element]]
 id = "background"
@@ -198,9 +195,10 @@ name = "Train Strength"
 kind = "button"
 rect = [106, 7, 19, 15]
 hit = [107, 8, 18, 16]
-sprite = "panels.raise-button"
-action = "status.train-str"
 when = [{ value = "status.stat_points", more_than = 0 }]
+action = "status.train-str"
+sprite = "panels.raise-button"
+
 [[element.case]]
 when = [{ value = "status.raise_lit", is = true }]
 state = "on"
@@ -211,9 +209,10 @@ name = "Train Intelligence"
 kind = "button"
 rect = [106, 25, 19, 15]
 hit = [107, 26, 18, 16]
-sprite = "panels.raise-button"
-action = "status.train-int"
 when = [{ value = "status.stat_points", more_than = 0 }]
+action = "status.train-int"
+sprite = "panels.raise-button"
+
 [[element.case]]
 when = [{ value = "status.raise_lit", is = true }]
 state = "on"
@@ -224,9 +223,10 @@ name = "Train Wisdom"
 kind = "button"
 rect = [106, 43, 19, 15]
 hit = [107, 44, 18, 16]
-sprite = "panels.raise-button"
-action = "status.train-wis"
 when = [{ value = "status.stat_points", more_than = 0 }]
+action = "status.train-wis"
+sprite = "panels.raise-button"
+
 [[element.case]]
 when = [{ value = "status.raise_lit", is = true }]
 state = "on"
@@ -237,9 +237,10 @@ name = "Train Agility"
 kind = "button"
 rect = [106, 61, 19, 15]
 hit = [107, 62, 18, 16]
-sprite = "panels.raise-button"
-action = "status.train-agi"
 when = [{ value = "status.stat_points", more_than = 0 }]
+action = "status.train-agi"
+sprite = "panels.raise-button"
+
 [[element.case]]
 when = [{ value = "status.raise_lit", is = true }]
 state = "on"
@@ -250,9 +251,10 @@ name = "Train Constitution"
 kind = "button"
 rect = [106, 79, 19, 15]
 hit = [107, 80, 18, 16]
-sprite = "panels.raise-button"
-action = "status.train-con"
 when = [{ value = "status.stat_points", more_than = 0 }]
+action = "status.train-con"
+sprite = "panels.raise-button"
+
 [[element.case]]
 when = [{ value = "status.raise_lit", is = true }]
 state = "on"
@@ -263,9 +265,10 @@ name = "Train Charisma"
 kind = "button"
 rect = [106, 97, 19, 15]
 hit = [107, 98, 18, 16]
-sprite = "panels.raise-button"
-action = "status.train-cha"
 when = [{ value = "status.stat_points", more_than = 0 }]
+action = "status.train-cha"
+sprite = "panels.raise-button"
+
 [[element.case]]
 when = [{ value = "status.raise_lit", is = true }]
 state = "on"

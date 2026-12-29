@@ -5,106 +5,86 @@ rect = [29, 28, 50, 50]
 layer = 70
 when = [{ value = "notification.visible", is = true }]
 
-# Ctrl_notification.cpp:1-289, Animationprotector.cpp:117 (Notification(20, 20)).
-# The frame is BlitClippedAlpha, which adds the map view clip offset (9, 8),
-# so the recorded single frame sits at 29,28. Item and spell icon draws are
-# direct BltFast at the offsets recorded in values.panels.toml. Shows for six
-# ticks; when one is shown already the next waits two ticks.
+[[layout]]
+when = [{ value = "notification.second_amount", empty = false }]
+rect = [29, 28, 50, 61]
 
 [[element]]
 id = "frame-single"
 name = "Notification Frame"
 kind = "image"
 rect = [0, 0, 50, 50]
+when = [{ value = "notification.second_amount", empty = true }]
 sprite = "panels.notification-frame"
 alpha = 70
-when = [{ value = "notification.second_amount", empty = true }]
 
 [[element]]
 id = "frame-top"
 name = "Notification Top Frame"
 kind = "image"
 rect = [0, 0, 50, 45]
+when = [{ value = "notification.second_amount", empty = false }]
 sprite = "panels.notification-frame-top"
 alpha = 70
-when = [{ value = "notification.second_amount", empty = false }]
 
 [[element]]
 id = "frame-bottom"
 name = "Notification Bottom Frame"
 kind = "image"
 rect = [0, 45, 50, 16]
+when = [{ value = "notification.second_amount", empty = false }]
 sprite = "panels.notification-frame-bottom"
 alpha = 70
-when = [{ value = "notification.second_amount", empty = false }]
 
 [[element]]
 id = "frame-divider"
 name = "Notification Divider"
 kind = "image"
 rect = [16, 45, 16, 1]
-sprite = "panels.notification-divider"
 when = [{ value = "notification.second_amount", empty = false }]
+sprite = "panels.notification-divider"
 
 [[element]]
 id = "item-icon"
 name = "Notification Item Picture"
 kind = "picture"
 rect = [0, 0, 50, 50]
-value = "notification.icon"
 when = [{ value = "notification.kind", is = "item" }]
-shift = [
-  { value = "notification.item_icon_x", from = 29, x = 1, y = 0 },
-  { value = "notification.item_icon_y", from = 28, x = 0, y = 1 },
-]
+shift = [{ value = "notification.item_icon_x", from = 29, x = 1 }, { value = "notification.item_icon_y", from = 28, y = 1 }]
+value = "notification.icon"
 
 [[element]]
 id = "spell-icon"
 name = "Notification Spell Icon"
 kind = "picture"
 rect = [0, 0, 34, 32]
-value = "notification.icon"
 when = [{ value = "notification.kind", is = "spell" }]
-shift = [
-  { value = "notification.spell_icon_x", from = 29, x = 1, y = 0 },
-  { value = "notification.spell_icon_y", from = 28, x = 0, y = 1 },
-]
+shift = [{ value = "notification.spell_icon_x", from = 29, x = 1 }, { value = "notification.spell_icon_y", from = 28, y = 1 }]
+value = "notification.icon"
 
 [[element]]
 id = "item-mark-back"
 name = "Item Notification Mark Backing"
 kind = "image"
 rect = [0, 0, 16, 11]
+when = [{ value = "notification.kind", is = "item" }, { value = "notification.status", more_than = 0 }, { value = "notification.status", less_than = 4 }]
+shift = [{ value = "notification.item_mark_x", from = 29, x = 1 }, { value = "notification.item_mark_y", from = 28, y = 1 }]
 sprite = "iface.inventory-wide-button-0"
 alpha = 150
-when = [
-  { value = "notification.kind", is = "item" },
-  { value = "notification.status", more_than = 0 },
-  { value = "notification.status", less_than = 4 },
-]
-shift = [
-  { value = "notification.item_mark_x", from = 29, x = 1, y = 0 },
-  { value = "notification.item_mark_y", from = 28, x = 0, y = 1 },
-]
 
 [[element]]
 id = "item-mark"
 name = "Item Notification Status Mark"
 kind = "image"
 rect = [0, 0, 16, 11]
+when = [{ value = "notification.kind", is = "item" }, { value = "notification.status", more_than = 0 }, { value = "notification.status", less_than = 4 }]
+shift = [{ value = "notification.item_mark_x", from = 29, x = 1 }, { value = "notification.item_mark_y", from = 28, y = 1 }]
 sprite = "iface.inventory-wide-button-1"
-when = [
-  { value = "notification.kind", is = "item" },
-  { value = "notification.status", more_than = 0 },
-  { value = "notification.status", less_than = 4 },
-]
-shift = [
-  { value = "notification.item_mark_x", from = 29, x = 1, y = 0 },
-  { value = "notification.item_mark_y", from = 28, x = 0, y = 1 },
-]
+
 [[element.case]]
 when = [{ value = "notification.status", is = 2 }]
 sprite = "iface.inventory-wide-button-2"
+
 [[element.case]]
 when = [{ value = "notification.status", is = 3 }]
 sprite = "iface.inventory-wide-button-3"
@@ -114,36 +94,24 @@ id = "spell-mark-back"
 name = "Spell Notification Mark Backing"
 kind = "image"
 rect = [0, 0, 16, 11]
+when = [{ value = "notification.kind", is = "spell" }, { value = "notification.status", more_than = 0 }, { value = "notification.status", less_than = 4 }]
+shift = [{ value = "notification.spell_mark_x", from = 29, x = 1 }, { value = "notification.spell_mark_y", from = 28, y = 1 }]
 sprite = "iface.inventory-wide-button-0"
 alpha = 150
-when = [
-  { value = "notification.kind", is = "spell" },
-  { value = "notification.status", more_than = 0 },
-  { value = "notification.status", less_than = 4 },
-]
-shift = [
-  { value = "notification.spell_mark_x", from = 29, x = 1, y = 0 },
-  { value = "notification.spell_mark_y", from = 28, x = 0, y = 1 },
-]
 
 [[element]]
 id = "spell-mark"
 name = "Spell Notification Status Mark"
 kind = "image"
 rect = [0, 0, 16, 11]
+when = [{ value = "notification.kind", is = "spell" }, { value = "notification.status", more_than = 0 }, { value = "notification.status", less_than = 4 }]
+shift = [{ value = "notification.spell_mark_x", from = 29, x = 1 }, { value = "notification.spell_mark_y", from = 28, y = 1 }]
 sprite = "iface.inventory-wide-button-1"
-when = [
-  { value = "notification.kind", is = "spell" },
-  { value = "notification.status", more_than = 0 },
-  { value = "notification.status", less_than = 4 },
-]
-shift = [
-  { value = "notification.spell_mark_x", from = 29, x = 1, y = 0 },
-  { value = "notification.spell_mark_y", from = 28, x = 0, y = 1 },
-]
+
 [[element.case]]
 when = [{ value = "notification.status", is = 2 }]
 sprite = "iface.inventory-wide-button-2"
+
 [[element.case]]
 when = [{ value = "notification.status", is = 3 }]
 sprite = "iface.inventory-wide-button-3"
@@ -153,13 +121,15 @@ id = "amount"
 name = "Notification Amount"
 kind = "label"
 rect = [23, 33, 1, 12]
-align = "center"
+when = [{ value = "notification.amount", not = "" }]
 text = "{notification.amount}"
 style = "panels-notification-amount"
-when = [{ value = "notification.amount", not = "" }]
+align = "center"
+
 [[element.case]]
 when = [{ value = "notification.amount_kind", is = 1 }]
 color = "#d2e0d4"
+
 [[element.case]]
 when = [{ value = "notification.amount_kind", is = 2 }]
 color = "#bec8e0"
@@ -169,7 +139,7 @@ id = "second-amount"
 name = "Notification Second Amount"
 kind = "label"
 rect = [23, 45, 1, 12]
-align = "center"
+when = [{ value = "notification.second_amount", not = "" }]
 text = "{notification.second_amount}"
 style = "panels-notification-status"
-when = [{ value = "notification.second_amount", not = "" }]
+align = "center"

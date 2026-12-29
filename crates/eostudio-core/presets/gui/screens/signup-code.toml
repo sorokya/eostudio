@@ -183,3 +183,20 @@ letter_case = "upper"
 border = true
 background = true
 spaces = "none"
+
+[[preview]]
+name = "wait"
+[preview.values]
+"menu.signup_code.account_name" = "Newplayer"
+"menu.signup_code.cursor_x" = 0
+"menu.signup_code.email" = "alex@example.com"
+"signup-code.page" = "waiting"
+
+[[preview]]
+name = "entry"
+[preview.values]
+"menu.signup_code.account_name" = "Newplayer"
+"menu.signup_code.code" = "ABC1234"
+"menu.signup_code.cursor_x" = 0
+"menu.signup_code.email" = "alex@example.com"
+"signup-code.page" = "enter-code"

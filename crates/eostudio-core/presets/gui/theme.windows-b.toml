@@ -1,4 +1,8 @@
-# Text styles used by the windows-b survey whose size or colour is not a shared style.
+[styles.captcha-warning]
+name = "Darkened captcha warning"
+face = "MS Sans Serif"
+size = 8
+color = "#6e6e64"
 
 [styles.popup-caption-small]
 name = "Small popup caption"
@@ -11,9 +15,3 @@ name = "Small popup text"
 face = "MS Sans Serif"
 size = 8
 color = "popup"
-
-[styles.captcha-warning]
-name = "Darkened captcha warning"
-face = "MS Sans Serif"
-size = 8
-color = "#6e6e64"

@@ -91,6 +91,7 @@ name = "Partner item picture"
 kind = "picture"
 parent = "partner-items"
 rect = [-10, -8, 64, 32]
+accept = ["outside-parent"]
 align = "center"
 value = "item.icon"
 
@@ -148,6 +149,7 @@ kind = "image"
 parent = "own-items"
 rect = [-2, -3, 232, 36]
 when = [{ value = "item.hovered", is = true }]
+accept = ["outside-parent"]
 sprite = "control.item-row-highlight"
 alpha = 12
 
@@ -165,6 +167,7 @@ name = "Own item picture"
 kind = "picture"
 parent = "own-items"
 rect = [-10, -8, 64, 32]
+accept = ["outside-parent"]
 align = "center"
 value = "item.icon"
 
@@ -220,6 +223,7 @@ thumb = { rect = [252, 60, 16, 15], hit = [252, 58, 16, 16], sprite = "shop.scro
 travel = 152
 step = 1
 repeat = 4
+offset = "trade.partner_thumb_offset"
 
 [[element]]
 id = "own-scrollbar"
@@ -233,6 +237,7 @@ thumb = { rect = [518, 60, 16, 15], hit = [518, 58, 16, 16], sprite = "shop.scro
 travel = 152
 step = 1
 repeat = 4
+offset = "trade.own_thumb_offset"
 
 [[element]]
 id = "agree"
@@ -252,3 +257,69 @@ hit = [450, 253, 89, 28]
 action = "trade.cancel"
 sound = "dialog-button-click"
 sprite = "game.button-1"
+
+[[preview]]
+name = "full"
+hover = "own-items#1"
+[preview.values]
+"trade.own_count" = 4
+"trade.own_items" = [{ "item.amount" = 1, "item.gender" = false, "item.hovered" = false, "item.name" = "Own Item 1", "item.type" = 1 }, { "item.amount" = 2, "item.gender" = false, "item.hovered" = false, "item.name" = "Own Item 2", "item.type" = 1 }, { "item.amount" = 3, "item.gender" = false, "item.hovered" = false, "item.name" = "Own Item 3", "item.type" = 1 }, { "item.amount" = 4, "item.gender" = false, "item.hovered" = false, "item.name" = "Own Item 4", "item.type" = 1 }]
+"trade.own_name" = "Aria"
+"trade.own_status" = "Agreed"
+"trade.partner_count" = 4
+"trade.partner_items" = [{ "item.amount" = 1, "item.gender" = false, "item.hovered" = false, "item.name" = "Partner Item 1", "item.type" = 1 }, { "item.amount" = 3, "item.gender" = false, "item.hovered" = false, "item.name" = "Partner Item 2", "item.type" = 1 }, { "item.amount" = 5, "item.gender" = false, "item.hovered" = false, "item.name" = "Partner Item 3", "item.type" = 1 }, { "item.amount" = 7, "item.gender" = false, "item.hovered" = false, "item.name" = "Partner Item 4", "item.type" = 1 }]
+"trade.partner_name" = "Bram"
+"trade.partner_status" = "Trading"
+
+[[preview]]
+name = "empty"
+[preview.values]
+"trade.own_count" = 0
+"trade.own_items" = []
+"trade.own_name" = "Aria"
+"trade.own_status" = "Agreed"
+"trade.partner_count" = 0
+"trade.partner_items" = []
+"trade.partner_name" = "Bram"
+"trade.partner_status" = "Trading"
+
+[[preview]]
+name = "scrolled-middle"
+[preview.values]
+"trade.own_count" = 8
+"trade.own_items" = [{ "item.amount" = 1, "item.gender" = false, "item.hovered" = false, "item.name" = "Own Item 1", "item.type" = 1 }, { "item.amount" = 2, "item.gender" = false, "item.hovered" = false, "item.name" = "Own Item 2", "item.type" = 1 }, { "item.amount" = 3, "item.gender" = false, "item.hovered" = false, "item.name" = "Own Item 3", "item.type" = 1 }, { "item.amount" = 4, "item.gender" = false, "item.hovered" = false, "item.name" = "Own Item 4", "item.type" = 1 }, { "item.amount" = 5, "item.gender" = false, "item.hovered" = false, "item.name" = "Own Item 5", "item.type" = 1 }, { "item.amount" = 6, "item.gender" = false, "item.hovered" = false, "item.name" = "Own Item 6", "item.type" = 1 }, { "item.amount" = 7, "item.gender" = false, "item.hovered" = false, "item.name" = "Own Item 7", "item.type" = 1 }, { "item.amount" = 8, "item.gender" = false, "item.hovered" = false, "item.name" = "Own Item 8", "item.type" = 1 }]
+"trade.own_name" = "Aria"
+"trade.own_status" = "Agreed"
+"trade.own_thumb_offset" = 25
+"trade.partner_count" = 8
+"trade.partner_items" = [{ "item.amount" = 1, "item.gender" = false, "item.hovered" = false, "item.name" = "Partner Item 1", "item.type" = 1 }, { "item.amount" = 3, "item.gender" = false, "item.hovered" = false, "item.name" = "Partner Item 2", "item.type" = 1 }, { "item.amount" = 5, "item.gender" = false, "item.hovered" = false, "item.name" = "Partner Item 3", "item.type" = 1 }, { "item.amount" = 7, "item.gender" = false, "item.hovered" = false, "item.name" = "Partner Item 4", "item.type" = 1 }, { "item.amount" = 9, "item.gender" = false, "item.hovered" = false, "item.name" = "Partner Item 5", "item.type" = 1 }, { "item.amount" = 11, "item.gender" = false, "item.hovered" = false, "item.name" = "Partner Item 6", "item.type" = 1 }, { "item.amount" = 13, "item.gender" = false, "item.hovered" = false, "item.name" = "Partner Item 7", "item.type" = 1 }, { "item.amount" = 15, "item.gender" = false, "item.hovered" = false, "item.name" = "Partner Item 8", "item.type" = 1 }]
+"trade.partner_name" = "Bram"
+"trade.partner_status" = "Trading"
+"trade.partner_thumb_offset" = 25
+"trade.scroll" = 2
+
+[[preview]]
+name = "agree-hover"
+hover = "agree"
+[preview.values]
+"trade.own_count" = 2
+"trade.own_items" = [{ "item.amount" = 1, "item.gender" = false, "item.hovered" = false, "item.name" = "Own Item 1", "item.type" = 1 }, { "item.amount" = 2, "item.gender" = false, "item.hovered" = false, "item.name" = "Own Item 2", "item.type" = 1 }]
+"trade.own_name" = "Aria"
+"trade.own_status" = "Agreed"
+"trade.partner_count" = 2
+"trade.partner_items" = [{ "item.amount" = 1, "item.gender" = false, "item.hovered" = false, "item.name" = "Partner Item 1", "item.type" = 1 }, { "item.amount" = 3, "item.gender" = false, "item.hovered" = false, "item.name" = "Partner Item 2", "item.type" = 1 }]
+"trade.partner_name" = "Bram"
+"trade.partner_status" = "Trading"
+
+[[preview]]
+name = "cancel-hover"
+hover = "cancel"
+[preview.values]
+"trade.own_count" = 2
+"trade.own_items" = [{ "item.amount" = 1, "item.gender" = false, "item.hovered" = false, "item.name" = "Own Item 1", "item.type" = 1 }, { "item.amount" = 2, "item.gender" = false, "item.hovered" = false, "item.name" = "Own Item 2", "item.type" = 1 }]
+"trade.own_name" = "Aria"
+"trade.own_status" = "Agreed"
+"trade.partner_count" = 2
+"trade.partner_items" = [{ "item.amount" = 1, "item.gender" = false, "item.hovered" = false, "item.name" = "Partner Item 1", "item.type" = 1 }, { "item.amount" = 3, "item.gender" = false, "item.hovered" = false, "item.name" = "Partner Item 2", "item.type" = 1 }]
+"trade.partner_name" = "Bram"
+"trade.partner_status" = "Trading"

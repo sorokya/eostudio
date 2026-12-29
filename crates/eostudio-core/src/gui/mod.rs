@@ -7,16 +7,20 @@ pub mod eval;
 pub mod model;
 pub mod parse;
 pub mod project;
+pub mod run;
 pub mod template;
 pub mod write;
 
-pub use builtin::{builtin, builtin_result};
-pub use checks::{check, Finding};
-pub use edit::{apply_edit, EditError, ElementField, GuiEdit, GuiFileKind, RenameKind};
+pub use builtin::{
+    builtin, builtin_for_preset, builtin_result, builtin_result_for, builtin_sources,
+    builtin_sources_for_preset,
+};
+pub use checks::{Finding, check};
+pub use edit::{EditError, ElementField, GuiEdit, GuiFileKind, RenameKind, apply_edit};
 pub use eval::*;
 pub use model::*;
-pub use project::{GuiProject, GUI_DIR};
 pub use parse::GuiError;
+pub use project::{GUI_DIR, GuiProject};
 
 #[cfg(test)]
 mod tests;

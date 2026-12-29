@@ -3,11 +3,8 @@ name = "News Panel"
 kind = "panel"
 rect = [102, 330, 485, 119]
 layer = 200
-when = [{ value = "main.page", is = "play" }]
 closes = ["panel-chat", "panel-inventory", "panel-spells", "panel-skills", "panel-status", "panel-playerlist", "panel-group", "panel-settings", "panel-help"]
-
-# Ctrl_news.cpp:1-352, Gfx_interface.cpp:2137-2188, Packetproces.cpp:270-295.
-# Seven visible lines, 14 pixels apart; text MS Sans Serif 8 theme color_panel_list.
+when = [{ value = "main.page", is = "play" }]
 
 [[element]]
 id = "background"
@@ -33,8 +30,8 @@ name = "News Bullet"
 kind = "picture"
 parent = "list"
 rect = [0, 0, 13, 13]
-value = "item.icon"
 when = [{ value = "item.has_icon", is = true }]
+value = "item.icon"
 
 [[element]]
 id = "line-text"
@@ -51,21 +48,21 @@ name = "News Scroll Bar"
 kind = "scrollbar"
 rect = [467, 20, 17, 98]
 target = "list"
-travel = 50
-step = 1
-repeat = 4
 up = { rect = [467, 20, 16, 15], hit = [467, 20, 17, 16], sprite = "panels.scroll-up" }
 down = { rect = [467, 102, 16, 15], hit = [467, 102, 17, 16], sprite = "panels.scroll-down" }
 thumb = { rect = [467, 36, 16, 15], hit = [467, 36, 16, 15], sprite = "panels.scroll-thumb" }
+travel = 50
+step = 1
+repeat = 4
 
 [[element]]
 id = "scroll-hint"
 name = "News New Lines Hint"
 kind = "image"
 rect = [467, 102, 16, 15]
+when = [{ value = "news.scroll_hint_on", is = true }]
 sprite = "panels.scroll-down"
 state = "hover"
-when = [{ value = "news.scroll_hint_on", is = true }]
 
 [[preview]]
 name = "empty"
@@ -78,14 +75,14 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars",
 name = "full"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
 [preview.values]
-"news.lines" = [{ "item.icon" = "iface.small-icon-1", "item.has_icon" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false, "item.marked" = true }, { "item.icon" = "", "item.has_icon" = false, "item.text" = "", "item.underlined" = false, "item.marked" = false }, { "item.icon" = "iface.small-icon-1", "item.has_icon" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false, "item.marked" = true }, { "item.icon" = "", "item.has_icon" = false, "item.text" = "", "item.underlined" = false, "item.marked" = false }, { "item.icon" = "iface.small-icon-1", "item.has_icon" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false, "item.marked" = true }, { "item.icon" = "", "item.has_icon" = false, "item.text" = "", "item.underlined" = false, "item.marked" = false }, { "item.icon" = "iface.small-icon-1", "item.has_icon" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false, "item.marked" = true }]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
 "news.scroll_hint_on" = false
 
 [[preview]]
 name = "scrolled-middle"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
 [preview.values]
-"news.lines" = [{ "item.icon" = "iface.small-icon-1", "item.has_icon" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false, "item.marked" = true }, { "item.icon" = "", "item.has_icon" = false, "item.text" = "", "item.underlined" = false, "item.marked" = false }, { "item.icon" = "iface.small-icon-1", "item.has_icon" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false, "item.marked" = true }, { "item.icon" = "", "item.has_icon" = false, "item.text" = "", "item.underlined" = false, "item.marked" = false }, { "item.icon" = "iface.small-icon-1", "item.has_icon" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false, "item.marked" = true }, { "item.icon" = "", "item.has_icon" = false, "item.text" = "", "item.underlined" = false, "item.marked" = false }, { "item.icon" = "", "item.has_icon" = false, "item.text" = "", "item.underlined" = false, "item.marked" = false }]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }]
 "news.scroll_hint_on" = false
 
 [[preview]]
@@ -93,5 +90,5 @@ name = "scroll-hover"
 hover = "scroll#down"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
 [preview.values]
-"news.lines" = [{ "item.icon" = "iface.small-icon-1", "item.has_icon" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false, "item.marked" = true }, { "item.icon" = "", "item.has_icon" = false, "item.text" = "", "item.underlined" = false, "item.marked" = false }, { "item.icon" = "iface.small-icon-1", "item.has_icon" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false, "item.marked" = true }, { "item.icon" = "", "item.has_icon" = false, "item.text" = "", "item.underlined" = false, "item.marked" = false }, { "item.icon" = "iface.small-icon-1", "item.has_icon" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false, "item.marked" = true }, { "item.icon" = "", "item.has_icon" = false, "item.text" = "", "item.underlined" = false, "item.marked" = false }, { "item.icon" = "iface.small-icon-1", "item.has_icon" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false, "item.marked" = true }]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
 "news.scroll_hint_on" = false

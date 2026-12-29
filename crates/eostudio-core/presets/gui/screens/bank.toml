@@ -149,3 +149,17 @@ hit = [93, 192, 89, 27]
 action = "bank.close"
 sound = "dialog-button-click"
 sprite = "game.button-1"
+
+[[preview]]
+name = "balance"
+hover = "withdraw-row"
+[preview.values]
+"bank.gold" = 12345
+"bank.gold_name" = "gold"
+
+[[preview]]
+name = "close-hover"
+hover = "close"
+[preview.values]
+"bank.gold" = 500
+"bank.gold_name" = "gold"

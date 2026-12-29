@@ -222,12 +222,6 @@ type = "text"
 description = "First message line; wrapped at spaces into the two lines when wider than the wrap width."
 
 [[value]]
-key = "menu.message.line_2"
-name = "Second Message Line"
-type = "text"
-description = "Second message line; long first lines are split into it."
-
-[[value]]
 key = "menu.message.shows_image"
 name = "Shows Information Picture"
 type = "flag"
@@ -243,7 +237,7 @@ description = "Title of the open menu message box."
 key = "menu.password_grid.account_name"
 name = "Account Name Shown"
 type = "text"
-description = "Capitalised account name drawn at 450, 261 above the soft keypad."
+description = "Capitalized account name drawn at 450, 261 above the soft keypad."
 
 [[value]]
 key = "menu.password_grid.cursor_key"
@@ -315,7 +309,7 @@ description = "0 male, 1 female."
 
 [[value]]
 key = "menu.preview.hair_color"
-name = "Chosen Hair Colour"
+name = "Chosen Hair Color"
 type = "number"
 description = "0 to 9."
 

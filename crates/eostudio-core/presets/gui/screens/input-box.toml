@@ -222,3 +222,24 @@ hit = [134, 103, 89, 27]
 action = "input-box.cancel"
 sound = "dialog-button-click"
 sprite = "game.button-1"
+
+[[preview]]
+name = "default"
+[preview.values]
+"game.input_box_kind" = 0
+"game.input_prompt1" = "Enter the name of the player to add:"
+"game.input_prompt2" = ""
+"game.input_text" = "Bram"
+"game.large_box_visible" = false
+"game.message_visible" = false
+
+[[preview]]
+name = "ok-hover"
+hover = "ok"
+[preview.values]
+"game.input_box_kind" = 2
+"game.input_prompt1" = "Enter a short guild message:"
+"game.input_prompt2" = ""
+"game.input_text" = "Welcome!"
+"game.large_box_visible" = false
+"game.message_visible" = false

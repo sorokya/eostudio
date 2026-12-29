@@ -76,3 +76,14 @@ hit = [92, 213, 91, 27]
 action = "stat.close"
 sound = "dialog-button-click"
 sprite = "game.button-4"
+
+[[preview]]
+name = "performance"
+[preview.values]
+"stat.metrics" = [{ "item.label" = "Metric 1", "item.second" = true, "item.value" = 1250 }, { "item.label" = "Metric 2", "item.second" = true, "item.value" = 0 }, { "item.label" = "Metric 3", "item.second" = true, "item.value" = 300 }, { "item.label" = "Metric 4", "item.second" = false, "item.value" = 3600 }, { "item.label" = "Metric 5", "item.second" = false, "item.value" = 0 }, { "item.label" = "Metric 6", "item.second" = false, "item.value" = 0 }, { "item.label" = "Metric 7", "item.second" = false, "item.value" = 450 }, { "item.label" = "Metric 8", "item.second" = false, "item.value" = 120 }]
+
+[[preview]]
+name = "close-hover"
+hover = "close"
+[preview.values]
+"stat.metrics" = [{ "item.label" = "Metric 1", "item.second" = true, "item.value" = 1250 }, { "item.label" = "Metric 2", "item.second" = true, "item.value" = 0 }, { "item.label" = "Metric 3", "item.second" = true, "item.value" = 300 }, { "item.label" = "Metric 4", "item.second" = false, "item.value" = 3600 }, { "item.label" = "Metric 5", "item.second" = false, "item.value" = 0 }, { "item.label" = "Metric 6", "item.second" = false, "item.value" = 0 }, { "item.label" = "Metric 7", "item.second" = false, "item.value" = 450 }, { "item.label" = "Metric 8", "item.second" = false, "item.value" = 120 }]

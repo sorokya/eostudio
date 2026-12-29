@@ -123,3 +123,38 @@ hit = [93, 155, 89, 27]
 action = "jukebox.close"
 sound = "dialog-button-click"
 sprite = "game.button-1"
+
+[[preview]]
+name = "playing"
+hover = "row-play"
+[preview.values]
+"jukebox.gold_name" = "gold"
+"jukebox.is_playing" = true
+"jukebox.requester_name" = "Aria"
+"jukebox.requester_shown" = true
+"jukebox.selected_song" = 3
+"jukebox.song_name" = "Sample Song"
+"jukebox.status_text" = ""
+
+[[preview]]
+name = "ready"
+[preview.values]
+"jukebox.gold_name" = "gold"
+"jukebox.is_playing" = false
+"jukebox.requester_name" = "Aria"
+"jukebox.requester_shown" = false
+"jukebox.selected_song" = 7
+"jukebox.song_name" = "Sample Song"
+"jukebox.status_text" = ""
+
+[[preview]]
+name = "close-hover"
+hover = "close"
+[preview.values]
+"jukebox.gold_name" = "gold"
+"jukebox.is_playing" = false
+"jukebox.requester_name" = "Aria"
+"jukebox.requester_shown" = false
+"jukebox.selected_song" = 7
+"jukebox.song_name" = "Sample Song"
+"jukebox.status_text" = ""

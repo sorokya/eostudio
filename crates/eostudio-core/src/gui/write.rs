@@ -46,7 +46,11 @@ pub fn write_sprites(sprites: &[SpriteDef]) -> String {
         let _ = writeln!(out, "graphic = {}", sprite.graphic);
         let _ = writeln!(out, "rect = {}", write_rect(sprite.rect));
         if sprite.transparent != Transparent::None {
-            let _ = writeln!(out, "transparent = {}", toml_string(sprite.transparent.as_str()));
+            let _ = writeln!(
+                out,
+                "transparent = {}",
+                toml_string(sprite.transparent.as_str())
+            );
         }
         if !sprite.states.is_empty() {
             out.push_str("[sprite.states]\n");
@@ -59,6 +63,13 @@ pub fn write_sprites(sprites: &[SpriteDef]) -> String {
             let _ = writeln!(out, "count = {}", frames.count);
             let _ = writeln!(out, "step = [{}, {}]", frames.step[0], frames.step[1]);
             let _ = writeln!(out, "ticks = {}", frames.ticks);
+        }
+        if let Some(slices) = sprite.slices {
+            let _ = writeln!(
+                out,
+                "slices = [{}, {}, {}]",
+                slices[0], slices[1], slices[2]
+            );
         }
     }
     out
@@ -83,6 +94,9 @@ pub fn write_screen(screen: &Screen) -> String {
     if !screen.when.is_empty() {
         let _ = writeln!(out, "when = {}", write_conditions(&screen.when));
     }
+    if let Some(follow) = &screen.follow {
+        let _ = writeln!(out, "follow = {}", write_follow(follow));
+    }
     for layout in &screen.layouts {
         out.push('\n');
         out.push_str("[[layout]]\n");
@@ -100,7 +114,9 @@ pub fn write_screen(screen: &Screen) -> String {
         out.push('\n');
         out.push_str("[[preview]]\n");
         let _ = writeln!(out, "name = {}", toml_string(&preview.name));
-        if let Some(hover) = &preview.hover {
+        if preview.hovers.len() > 1 {
+            let _ = writeln!(out, "hover = {}", write_string_array(&preview.hovers));
+        } else if let Some(hover) = preview.hover.as_ref().or_else(|| preview.hovers.first()) {
             let _ = writeln!(out, "hover = {}", toml_string(hover));
         }
         if let Some(pressed) = &preview.pressed {
@@ -143,6 +159,21 @@ fn write_element(out: &mut String, element: &Element) {
     if !element.when.is_empty() {
         let _ = writeln!(out, "when = {}", write_conditions(&element.when));
     }
+    if element.hidden {
+        out.push_str("hidden = true\n");
+    }
+    if let Some(follow) = &element.follow {
+        let _ = writeln!(out, "follow = {}", write_follow(follow));
+    }
+    if let Some(clip) = element.clip {
+        let _ = writeln!(out, "clip = {}", write_rect(clip));
+    }
+    if let Some(width) = &element.width {
+        let _ = writeln!(out, "width = {}", write_numeric_ref(width));
+    }
+    if let Some(height) = &element.height {
+        let _ = writeln!(out, "height = {}", write_numeric_ref(height));
+    }
     if !element.shift.is_empty() {
         let _ = writeln!(out, "shift = {}", write_shifts(&element.shift));
     }
@@ -170,6 +201,9 @@ fn write_element(out: &mut String, element: &Element) {
     if !element.drop.is_empty() {
         let _ = writeln!(out, "drop = {}", write_drop(&element.drop));
     }
+    if !element.accept.is_empty() {
+        let _ = writeln!(out, "accept = {}", write_string_array(&element.accept));
+    }
     if let Some(anchor) = &element.anchor {
         let _ = writeln!(out, "anchor = {}", write_string_array(anchor));
     }
@@ -177,22 +211,31 @@ fn write_element(out: &mut String, element: &Element) {
     if let Some(value) = &element.sprite {
         let _ = writeln!(out, "sprite = {}", toml_string(value));
     }
+    if let Some(value) = &element.sprite_value {
+        let _ = writeln!(out, "sprite = {{ value = {} }}", toml_string(value));
+    }
     if let Some(value) = &element.state {
         let _ = writeln!(out, "state = {}", write_state_ref(value));
     }
     if let Some(value) = &element.frame {
         let _ = writeln!(out, "frame = {}", write_numeric_ref(value));
     }
-    if let Some(value) = element.alpha {
-        if value != 255 {
-            let _ = writeln!(out, "alpha = {value}");
-        }
+    if let Some(value) = element.alpha
+        && value != 255
+    {
+        let _ = writeln!(out, "alpha = {value}");
+    }
+    if let Some(value) = &element.alpha_value {
+        let _ = writeln!(out, "alpha = {{ value = {} }}", toml_string(value));
     }
     if element.tile {
         out.push_str("tile = true\n");
     }
     if let Some(value) = &element.color {
         let _ = writeln!(out, "color = {}", toml_string(value));
+    }
+    if let Some(value) = &element.color_value {
+        let _ = writeln!(out, "color = {{ value = {} }}", toml_string(value));
     }
     if let Some(value) = &element.caption {
         let _ = writeln!(out, "caption = {}", toml_string(value));
@@ -202,6 +245,9 @@ fn write_element(out: &mut String, element: &Element) {
     }
     if let Some(value) = &element.style {
         let _ = writeln!(out, "style = {}", toml_string(value));
+    }
+    if let Some(value) = &element.style_value {
+        let _ = writeln!(out, "style = {{ value = {} }}", toml_string(value));
     }
     if let Some(value) = element.underline {
         let _ = writeln!(out, "underline = {value}");
@@ -239,6 +285,9 @@ fn write_element(out: &mut String, element: &Element) {
     if element.multiline {
         out.push_str("multiline = true\n");
     }
+    if let Some(value) = element.editable {
+        let _ = writeln!(out, "editable = {value}");
+    }
     if let Some(value) = element.lines {
         let _ = writeln!(out, "lines = {value}");
     }
@@ -247,6 +296,9 @@ fn write_element(out: &mut String, element: &Element) {
     }
     if element.background {
         out.push_str("background = true\n");
+    }
+    if let Some(value) = &element.bar_background {
+        let _ = writeln!(out, "background = {}", toml_string(value));
     }
     if element.strength {
         out.push_str("strength = true\n");
@@ -275,11 +327,23 @@ fn write_element(out: &mut String, element: &Element) {
     if let Some(value) = element.flow {
         let _ = writeln!(out, "flow = {}", toml_string(value.as_str()));
     }
+    if let Some(value) = &element.span {
+        let _ = writeln!(out, "span = {}", write_span(value));
+    }
+    if let Some(value) = &element.cell_height {
+        let _ = writeln!(out, "cell_height = {}", write_numeric_ref(value));
+    }
+    if element.grow {
+        out.push_str("grow = true\n");
+    }
     if let Some(value) = &element.places {
         let _ = writeln!(out, "places = {}", write_places(value));
     }
     if let Some(value) = &element.target {
         let _ = writeln!(out, "target = {}", toml_string(value));
+    }
+    if let Some(value) = &element.position {
+        let _ = writeln!(out, "position = {}", write_numeric_ref(value));
     }
     if let Some(value) = &element.up {
         let _ = writeln!(out, "up = {}", write_scroll_part(value));
@@ -299,8 +363,14 @@ fn write_element(out: &mut String, element: &Element) {
     if let Some(value) = element.repeat {
         let _ = writeln!(out, "repeat = {value}");
     }
+    if let Some(value) = &element.offset {
+        let _ = writeln!(out, "offset = {}", toml_string(value));
+    }
     if let Some(value) = &element.knob {
         let _ = writeln!(out, "knob = {}", write_slider_knob(value));
+    }
+    if !element.bar_colors.is_empty() {
+        let _ = writeln!(out, "colors = {}", write_bar_colors(&element.bar_colors));
     }
     if let Some(value) = element.segments {
         let _ = writeln!(out, "segments = {value}");
@@ -334,6 +404,9 @@ fn write_case_fields(out: &mut String, fields: &CaseFields) {
     if let Some(value) = &fields.name {
         let _ = writeln!(out, "name = {}", toml_string(value));
     }
+    if let Some(value) = fields.hidden {
+        let _ = writeln!(out, "hidden = {value}");
+    }
     if let Some(value) = &fields.parent {
         match value {
             Some(parent) => {
@@ -342,53 +415,41 @@ fn write_case_fields(out: &mut String, fields: &CaseFields) {
             None => out.push_str("parent = \"\"\n"),
         }
     }
+    if let Some(Some(value)) = &fields.clip {
+        let _ = writeln!(out, "clip = {}", write_rect(*value));
+    }
+    if let Some(value) = &fields.follow {
+        let _ = writeln!(out, "follow = {}", write_follow(value));
+    }
     if let Some(value) = fields.rect {
         let _ = writeln!(out, "rect = {}", write_rect(value));
     }
-    if let Some(value) = &fields.hit {
-        if let Some(hit) = value {
-            let _ = writeln!(out, "hit = {}", write_rect(*hit));
-        }
+    if let Some(Some(hit)) = &fields.hit {
+        let _ = writeln!(out, "hit = {}", write_rect(*hit));
     }
-    if let Some(value) = &fields.hover_hit {
-        if let Some(hit) = value {
-            let _ = writeln!(out, "hover_hit = {}", write_rect(*hit));
-        }
+    if let Some(Some(hit)) = &fields.hover_hit {
+        let _ = writeln!(out, "hover_hit = {}", write_rect(*hit));
     }
-    if let Some(value) = &fields.hit_shape {
-        if let Some(shape) = value {
-            let _ = writeln!(out, "hit_shape = {}", write_point_list(shape));
-        }
+    if let Some(Some(shape)) = &fields.hit_shape {
+        let _ = writeln!(out, "hit_shape = {}", write_point_list(shape));
     }
-    if let Some(value) = &fields.action {
-        if let Some(action) = value {
-            let _ = writeln!(out, "action = {}", toml_string(action));
-        }
+    if let Some(Some(action)) = &fields.action {
+        let _ = writeln!(out, "action = {}", toml_string(action));
     }
-    if let Some(value) = &fields.right_action {
-        if let Some(action) = value {
-            let _ = writeln!(out, "right_action = {}", toml_string(action));
-        }
+    if let Some(Some(action)) = &fields.right_action {
+        let _ = writeln!(out, "right_action = {}", toml_string(action));
     }
-    if let Some(value) = &fields.double_action {
-        if let Some(action) = value {
-            let _ = writeln!(out, "double_action = {}", toml_string(action));
-        }
+    if let Some(Some(action)) = &fields.double_action {
+        let _ = writeln!(out, "double_action = {}", toml_string(action));
     }
-    if let Some(value) = &fields.hint {
-        if let Some(hint) = value {
-            let _ = writeln!(out, "hint = {}", toml_string(hint));
-        }
+    if let Some(Some(hint)) = &fields.hint {
+        let _ = writeln!(out, "hint = {}", toml_string(hint));
     }
-    if let Some(value) = &fields.tooltip {
-        if let Some(tooltip) = value {
-            let _ = writeln!(out, "tooltip = {}", write_tooltip(tooltip));
-        }
+    if let Some(Some(tooltip)) = &fields.tooltip {
+        let _ = writeln!(out, "tooltip = {}", write_tooltip(tooltip));
     }
-    if let Some(value) = &fields.sound {
-        if let Some(sound) = value {
-            let _ = writeln!(out, "sound = {}", toml_string(sound));
-        }
+    if let Some(Some(sound)) = &fields.sound {
+        let _ = writeln!(out, "sound = {}", toml_string(sound));
     }
     if let Some(Some(value)) = fields.drag {
         let _ = writeln!(out, "drag = {}", toml_string(value.as_str()));
@@ -396,11 +457,17 @@ fn write_case_fields(out: &mut String, fields: &CaseFields) {
     if let Some(value) = &fields.drop {
         let _ = writeln!(out, "drop = {}", write_drop(value));
     }
+    if let Some(value) = &fields.accept {
+        let _ = writeln!(out, "accept = {}", write_string_array(value));
+    }
     if let Some(value) = &fields.shift {
         let _ = writeln!(out, "shift = {}", write_shifts(value));
     }
     if let Some(value) = &fields.sprite {
         let _ = writeln!(out, "sprite = {}", toml_string(value));
+    }
+    if let Some(value) = &fields.sprite_value {
+        let _ = writeln!(out, "sprite = {{ value = {} }}", toml_string(value));
     }
     if let Some(value) = &fields.state {
         let _ = writeln!(out, "state = {}", write_state_ref(value));
@@ -411,11 +478,17 @@ fn write_case_fields(out: &mut String, fields: &CaseFields) {
     if let Some(value) = fields.alpha {
         let _ = writeln!(out, "alpha = {value}");
     }
+    if let Some(value) = &fields.alpha_value {
+        let _ = writeln!(out, "alpha = {{ value = {} }}", toml_string(value));
+    }
     if let Some(value) = fields.tile {
         let _ = writeln!(out, "tile = {value}");
     }
     if let Some(value) = &fields.color {
         let _ = writeln!(out, "color = {}", toml_string(value));
+    }
+    if let Some(value) = &fields.color_value {
+        let _ = writeln!(out, "color = {{ value = {} }}", toml_string(value));
     }
     if let Some(value) = &fields.caption {
         let _ = writeln!(out, "caption = {}", toml_string(value));
@@ -425,6 +498,15 @@ fn write_case_fields(out: &mut String, fields: &CaseFields) {
     }
     if let Some(value) = &fields.style {
         let _ = writeln!(out, "style = {}", toml_string(value));
+    }
+    if let Some(value) = &fields.style_value {
+        let _ = writeln!(out, "style = {{ value = {} }}", toml_string(value));
+    }
+    if let Some(value) = &fields.width {
+        let _ = writeln!(out, "width = {}", write_numeric_ref(value));
+    }
+    if let Some(value) = &fields.height {
+        let _ = writeln!(out, "height = {}", write_numeric_ref(value));
     }
     if let Some(value) = fields.underline {
         let _ = writeln!(out, "underline = {value}");
@@ -462,6 +544,9 @@ fn write_case_fields(out: &mut String, fields: &CaseFields) {
     if let Some(value) = fields.multiline {
         let _ = writeln!(out, "multiline = {value}");
     }
+    if let Some(value) = fields.editable {
+        let _ = writeln!(out, "editable = {value}");
+    }
     if let Some(value) = fields.lines {
         let _ = writeln!(out, "lines = {value}");
     }
@@ -470,6 +555,9 @@ fn write_case_fields(out: &mut String, fields: &CaseFields) {
     }
     if let Some(value) = fields.background {
         let _ = writeln!(out, "background = {value}");
+    }
+    if let Some(value) = &fields.bar_background {
+        let _ = writeln!(out, "background = {}", toml_string(value));
     }
     if let Some(value) = fields.strength {
         let _ = writeln!(out, "strength = {value}");
@@ -498,11 +586,23 @@ fn write_case_fields(out: &mut String, fields: &CaseFields) {
     if let Some(value) = fields.flow {
         let _ = writeln!(out, "flow = {}", toml_string(value.as_str()));
     }
+    if let Some(value) = &fields.span {
+        let _ = writeln!(out, "span = {}", write_span(value));
+    }
+    if let Some(value) = &fields.cell_height {
+        let _ = writeln!(out, "cell_height = {}", write_numeric_ref(value));
+    }
+    if let Some(value) = fields.grow {
+        let _ = writeln!(out, "grow = {value}");
+    }
     if let Some(value) = &fields.places {
         let _ = writeln!(out, "places = {}", write_places(value));
     }
     if let Some(value) = &fields.target {
         let _ = writeln!(out, "target = {}", toml_string(value));
+    }
+    if let Some(value) = &fields.position {
+        let _ = writeln!(out, "position = {}", write_numeric_ref(value));
     }
     if let Some(value) = &fields.up {
         let _ = writeln!(out, "up = {}", write_scroll_part(value));
@@ -522,8 +622,16 @@ fn write_case_fields(out: &mut String, fields: &CaseFields) {
     if let Some(value) = fields.repeat {
         let _ = writeln!(out, "repeat = {value}");
     }
+    if let Some(value) = &fields.offset {
+        let _ = writeln!(out, "offset = {}", toml_string(value));
+    }
     if let Some(value) = &fields.knob {
         let _ = writeln!(out, "knob = {}", write_slider_knob(value));
+    }
+    if let Some(value) = &fields.bar_colors {
+        if !value.is_empty() {
+            let _ = writeln!(out, "colors = {}", write_bar_colors(value));
+        }
     }
     if let Some(value) = fields.segments {
         let _ = writeln!(out, "segments = {value}");
@@ -781,6 +889,42 @@ fn write_slider_knob(knob: &SliderKnob) -> String {
     format!("{{ {} }}", parts.join(", "))
 }
 
+fn write_follow(follow: &Follow) -> String {
+    let mut parts = vec![format!("what = {}", toml_string(&follow.what))];
+    if let Some(offset) = follow.offset {
+        parts.push(format!("offset = [{}, {}]", offset[0], offset[1]));
+    }
+    if let Some(inside) = follow.inside {
+        parts.push(format!("inside = {}", write_rect(inside)));
+    }
+    if let Some(flip) = follow.flip {
+        parts.push(format!("flip = [{}, {}]", flip[0], flip[1]));
+    }
+    format!("{{ {} }}", parts.join(", "))
+}
+
+fn write_span(span: &ListSpan) -> String {
+    format!(
+        "{{ columns = {}, rows = {} }}",
+        toml_string(&span.columns),
+        toml_string(&span.rows)
+    )
+}
+
+fn write_bar_colors(colors: &[BarColor]) -> String {
+    let items: Vec<String> = colors
+        .iter()
+        .map(|band| {
+            format!(
+                "{{ below = {}, color = {} }}",
+                band.below,
+                toml_string(&band.color)
+            )
+        })
+        .collect();
+    format!("[{}]", items.join(", "))
+}
+
 fn write_tooltip(tooltip: &TooltipRef) -> String {
     let mut parts = vec![format!("screen = {}", toml_string(&tooltip.screen))];
     if let Some(at) = tooltip.at {
@@ -795,7 +939,13 @@ fn write_tooltip(tooltip: &TooltipRef) -> String {
 fn write_drop(rules: &[DropRule]) -> String {
     let items: Vec<String> = rules
         .iter()
-        .map(|rule| format!("{{ {} = {} }}", toml_key(&rule.kind), toml_string(&rule.action)))
+        .map(|rule| {
+            format!(
+                "{{ {} = {} }}",
+                toml_key(&rule.kind),
+                toml_string(&rule.action)
+            )
+        })
         .collect();
     format!("[{}]", items.join(", "))
 }

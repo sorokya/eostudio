@@ -1,0 +1,825 @@
+# Visible effects for the talk, service and reading windows.
+
+[[effect]]
+action = "quest.close"
+effect = "close"
+screen = "quest"
+
+[[effect]]
+action = "quest.toggle-history"
+when = [{ value = "quest.page", is = "progress" }]
+effect = "page"
+screen = "quest"
+page = "history"
+
+[[effect]]
+action = "quest.toggle-history"
+when = [{ value = "quest.page", is = "progress" }]
+effect = "set"
+value = "quest.scroll"
+literal = 0
+
+[[effect]]
+action = "quest.toggle-history"
+when = [{ value = "quest.page", is = "history" }]
+effect = "page"
+screen = "quest"
+page = "progress"
+
+[[effect]]
+action = "quest.toggle-history"
+when = [{ value = "quest.page", is = "history" }]
+effect = "set"
+value = "quest.scroll"
+literal = 0
+
+[[effect]]
+action = "quest.scroll-down"
+effect = "step"
+value = "quest.scroll"
+by = 1
+min = 0
+
+[[effect]]
+action = "quest.scroll-up"
+effect = "step"
+value = "quest.scroll"
+by = -1
+min = 0
+
+[[effect]]
+action = "dialog.close"
+effect = "close"
+screen = "dialog"
+
+[[effect]]
+action = "dialog.finish"
+effect = "close"
+screen = "dialog"
+
+[[effect]]
+action = "dialog.previous"
+effect = "step"
+value = "dialog.page_index"
+by = -1
+min = 0
+
+[[effect]]
+action = "dialog.next"
+effect = "step"
+value = "dialog.page_index"
+by = 1
+min = 0
+
+[[effect]]
+action = "dialog.pick-link"
+effect = "close"
+screen = "dialog"
+
+[[effect]]
+action = "dialog.toggle-quest-list"
+when = [{ value = "dialog.page", is = "talk" }]
+effect = "page"
+screen = "dialog"
+page = "quest-list"
+
+[[effect]]
+action = "dialog.toggle-quest-list"
+when = [{ value = "dialog.page", is = "talk" }]
+effect = "set"
+value = "dialog.scroll"
+literal = 0
+
+[[effect]]
+action = "dialog.toggle-quest-list"
+when = [{ value = "dialog.page", is = "quest-list" }]
+effect = "page"
+screen = "dialog"
+page = "talk"
+
+[[effect]]
+action = "dialog.toggle-quest-list"
+when = [{ value = "dialog.page", is = "quest-list" }]
+effect = "set"
+value = "dialog.scroll"
+literal = 0
+
+[[effect]]
+action = "dialog.scroll-down"
+effect = "step"
+value = "dialog.scroll"
+by = 1
+min = 0
+
+[[effect]]
+action = "dialog.scroll-up"
+effect = "step"
+value = "dialog.scroll"
+by = -1
+min = 0
+
+[[effect]]
+action = "memo.close"
+effect = "close"
+screen = "memo"
+
+[[effect]]
+action = "memo.scroll-down"
+effect = "step"
+value = "memo.scroll"
+by = 1
+min = 0
+
+[[effect]]
+action = "memo.scroll-up"
+effect = "step"
+value = "memo.scroll"
+by = -1
+min = 0
+
+[[effect]]
+action = "report.close"
+effect = "close"
+screen = "report"
+
+[[effect]]
+action = "report.report-player"
+effect = "open"
+screen = "input-form"
+
+[[effect]]
+action = "report.ask-question"
+effect = "open"
+screen = "input-box"
+
+[[effect]]
+action = "report.scroll-down"
+effect = "step"
+value = "report.scroll"
+by = 1
+min = 0
+
+[[effect]]
+action = "report.scroll-up"
+effect = "step"
+value = "report.scroll"
+by = -1
+min = 0
+
+[[effect]]
+action = "guild.back"
+when = [{ value = "guild.page", is = "membership" }]
+effect = "page"
+screen = "guild"
+page = "main"
+
+[[effect]]
+action = "guild.back"
+when = [{ value = "guild.page", is = "membership" }]
+effect = "set"
+value = "guild.scroll"
+literal = 0
+
+[[effect]]
+action = "guild.back"
+when = [{ value = "guild.page", is = "lookup" }]
+effect = "page"
+screen = "guild"
+page = "main"
+
+[[effect]]
+action = "guild.back"
+when = [{ value = "guild.page", is = "lookup" }]
+effect = "set"
+value = "guild.scroll"
+literal = 0
+
+[[effect]]
+action = "guild.back"
+when = [{ value = "guild.page", is = "manage" }]
+effect = "page"
+screen = "guild"
+page = "main"
+
+[[effect]]
+action = "guild.back"
+when = [{ value = "guild.page", is = "manage" }]
+effect = "set"
+value = "guild.scroll"
+literal = 0
+
+[[effect]]
+action = "guild.close"
+effect = "close"
+screen = "guild"
+
+[[effect]]
+action = "guild.back"
+when = [{ value = "guild.page", is = "join" }]
+effect = "page"
+screen = "guild"
+page = "membership"
+
+[[effect]]
+action = "guild.back"
+when = [{ value = "guild.page", is = "join" }]
+effect = "set"
+value = "guild.scroll"
+literal = 0
+
+[[effect]]
+action = "guild.back"
+when = [{ value = "guild.page", is = "leave" }]
+effect = "page"
+screen = "guild"
+page = "membership"
+
+[[effect]]
+action = "guild.back"
+when = [{ value = "guild.page", is = "leave" }]
+effect = "set"
+value = "guild.scroll"
+literal = 0
+
+[[effect]]
+action = "guild.back"
+when = [{ value = "guild.page", is = "create" }]
+effect = "page"
+screen = "guild"
+page = "membership"
+
+[[effect]]
+action = "guild.back"
+when = [{ value = "guild.page", is = "create" }]
+effect = "set"
+value = "guild.scroll"
+literal = 0
+
+[[effect]]
+action = "guild.back"
+when = [{ value = "guild.page", is = "info" }]
+effect = "page"
+screen = "guild"
+page = "lookup"
+
+[[effect]]
+action = "guild.back"
+when = [{ value = "guild.page", is = "info" }]
+effect = "set"
+value = "guild.scroll"
+literal = 0
+
+[[effect]]
+action = "guild.back"
+when = [{ value = "guild.page", is = "member-list" }]
+effect = "page"
+screen = "guild"
+page = "lookup"
+
+[[effect]]
+action = "guild.back"
+when = [{ value = "guild.page", is = "member-list" }]
+effect = "set"
+value = "guild.scroll"
+literal = 0
+
+[[effect]]
+action = "guild.back"
+when = [{ value = "guild.page", is = "bank" }]
+effect = "page"
+screen = "guild"
+page = "main"
+
+[[effect]]
+action = "guild.back"
+when = [{ value = "guild.page", is = "bank" }]
+effect = "set"
+value = "guild.scroll"
+literal = 0
+
+[[effect]]
+action = "guild.back"
+when = [{ value = "guild.page", is = "description" }]
+effect = "page"
+screen = "guild"
+page = "manage"
+
+[[effect]]
+action = "guild.back"
+when = [{ value = "guild.page", is = "description" }]
+effect = "set"
+value = "guild.scroll"
+literal = 0
+
+[[effect]]
+action = "guild.back"
+when = [{ value = "guild.page", is = "remove-member" }]
+effect = "page"
+screen = "guild"
+page = "manage"
+
+[[effect]]
+action = "guild.back"
+when = [{ value = "guild.page", is = "remove-member" }]
+effect = "set"
+value = "guild.scroll"
+literal = 0
+
+[[effect]]
+action = "guild.back"
+when = [{ value = "guild.page", is = "disband" }]
+effect = "page"
+screen = "guild"
+page = "manage"
+
+[[effect]]
+action = "guild.back"
+when = [{ value = "guild.page", is = "disband" }]
+effect = "set"
+value = "guild.scroll"
+literal = 0
+
+[[effect]]
+action = "guild.back"
+when = [{ value = "guild.page", is = "rank" }]
+effect = "page"
+screen = "guild"
+page = "manage"
+
+[[effect]]
+action = "guild.back"
+when = [{ value = "guild.page", is = "rank" }]
+effect = "set"
+value = "guild.scroll"
+literal = 0
+
+[[effect]]
+action = "guild.show-lookup"
+effect = "page"
+screen = "guild"
+page = "lookup"
+
+[[effect]]
+action = "guild.show-lookup"
+effect = "set"
+value = "guild.scroll"
+literal = 0
+
+[[effect]]
+action = "guild.show-membership"
+effect = "page"
+screen = "guild"
+page = "membership"
+
+[[effect]]
+action = "guild.show-membership"
+effect = "set"
+value = "guild.scroll"
+literal = 0
+
+[[effect]]
+action = "guild.show-manage"
+effect = "page"
+screen = "guild"
+page = "manage"
+
+[[effect]]
+action = "guild.show-manage"
+effect = "set"
+value = "guild.scroll"
+literal = 0
+
+[[effect]]
+action = "guild.show-join"
+effect = "page"
+screen = "guild"
+page = "join"
+
+[[effect]]
+action = "guild.show-join"
+effect = "set"
+value = "guild.scroll"
+literal = 0
+
+[[effect]]
+action = "guild.show-leave"
+effect = "page"
+screen = "guild"
+page = "leave"
+
+[[effect]]
+action = "guild.show-leave"
+effect = "set"
+value = "guild.scroll"
+literal = 0
+
+[[effect]]
+action = "guild.show-create"
+effect = "page"
+screen = "guild"
+page = "create"
+
+[[effect]]
+action = "guild.show-create"
+effect = "set"
+value = "guild.scroll"
+literal = 0
+
+[[effect]]
+action = "guild.show-disband"
+effect = "page"
+screen = "guild"
+page = "disband"
+
+[[effect]]
+action = "guild.show-disband"
+effect = "set"
+value = "guild.scroll"
+literal = 0
+
+[[effect]]
+action = "guild.show-rank"
+effect = "page"
+screen = "guild"
+page = "rank"
+
+[[effect]]
+action = "guild.show-rank"
+effect = "set"
+value = "guild.scroll"
+literal = 0
+
+[[effect]]
+action = "guild.show-remove-member"
+effect = "page"
+screen = "guild"
+page = "remove-member"
+
+[[effect]]
+action = "guild.show-remove-member"
+effect = "set"
+value = "guild.scroll"
+literal = 0
+
+[[effect]]
+action = "guild.lookup-info"
+effect = "open"
+screen = "input-box"
+
+[[effect]]
+action = "guild.lookup-members"
+effect = "open"
+screen = "input-box"
+
+[[effect]]
+action = "guild.description-link"
+effect = "open"
+screen = "input-box"
+
+[[effect]]
+action = "guild.remove-member-link"
+effect = "open"
+screen = "input-box"
+
+[[effect]]
+action = "guild.join-link"
+effect = "open"
+screen = "input-form"
+
+[[effect]]
+action = "guild.create-link"
+effect = "open"
+screen = "input-form"
+
+[[effect]]
+action = "guild.rank-link"
+effect = "open"
+screen = "input-form"
+
+[[effect]]
+action = "guild.scroll-down"
+effect = "step"
+value = "guild.scroll"
+by = 1
+min = 0
+
+[[effect]]
+action = "guild.scroll-up"
+effect = "step"
+value = "guild.scroll"
+by = -1
+min = 0
+
+[[effect]]
+action = "inn.close"
+effect = "close"
+screen = "inn"
+
+[[effect]]
+action = "inn.back"
+when = [{ value = "inn.page", is = "citizenship" }]
+effect = "page"
+screen = "inn"
+page = "menu"
+
+[[effect]]
+action = "inn.back"
+when = [{ value = "inn.page", is = "citizenship" }]
+effect = "set"
+value = "inn.scroll"
+literal = 0
+
+[[effect]]
+action = "inn.back"
+when = [{ value = "inn.page", is = "sign-up" }]
+effect = "page"
+screen = "inn"
+page = "citizenship"
+
+[[effect]]
+action = "inn.back"
+when = [{ value = "inn.page", is = "sign-up" }]
+effect = "set"
+value = "inn.scroll"
+literal = 0
+
+[[effect]]
+action = "inn.back"
+when = [{ value = "inn.page", is = "unsubscribe" }]
+effect = "page"
+screen = "inn"
+page = "citizenship"
+
+[[effect]]
+action = "inn.back"
+when = [{ value = "inn.page", is = "unsubscribe" }]
+effect = "set"
+value = "inn.scroll"
+literal = 0
+
+[[effect]]
+action = "inn.show-citizenship"
+effect = "page"
+screen = "inn"
+page = "citizenship"
+
+[[effect]]
+action = "inn.show-citizenship"
+effect = "set"
+value = "inn.scroll"
+literal = 0
+
+[[effect]]
+action = "inn.show-sign-up"
+effect = "page"
+screen = "inn"
+page = "sign-up"
+
+[[effect]]
+action = "inn.show-sign-up"
+effect = "set"
+value = "inn.scroll"
+literal = 0
+
+[[effect]]
+action = "inn.show-unsubscribe"
+effect = "page"
+screen = "inn"
+page = "unsubscribe"
+
+[[effect]]
+action = "inn.show-unsubscribe"
+effect = "set"
+value = "inn.scroll"
+literal = 0
+
+[[effect]]
+action = "inn.sign-up-link"
+effect = "open"
+screen = "input-box"
+
+[[effect]]
+action = "inn.give-up-link"
+effect = "page"
+screen = "inn"
+page = "menu"
+
+[[effect]]
+action = "inn.scroll-down"
+effect = "step"
+value = "inn.scroll"
+by = 1
+min = 0
+
+[[effect]]
+action = "inn.scroll-up"
+effect = "step"
+value = "inn.scroll"
+by = -1
+min = 0
+
+[[effect]]
+action = "law.close"
+effect = "close"
+screen = "law"
+
+[[effect]]
+action = "law.back"
+when = [{ value = "law.page", is = "services" }]
+effect = "page"
+screen = "law"
+page = "menu"
+
+[[effect]]
+action = "law.back"
+when = [{ value = "law.page", is = "services" }]
+effect = "set"
+value = "law.scroll"
+literal = 0
+
+[[effect]]
+action = "law.back"
+when = [{ value = "law.page", is = "marriage" }]
+effect = "page"
+screen = "law"
+page = "services"
+
+[[effect]]
+action = "law.back"
+when = [{ value = "law.page", is = "marriage" }]
+effect = "set"
+value = "law.scroll"
+literal = 0
+
+[[effect]]
+action = "law.back"
+when = [{ value = "law.page", is = "divorce" }]
+effect = "page"
+screen = "law"
+page = "services"
+
+[[effect]]
+action = "law.back"
+when = [{ value = "law.page", is = "divorce" }]
+effect = "set"
+value = "law.scroll"
+literal = 0
+
+[[effect]]
+action = "law.show-services"
+effect = "page"
+screen = "law"
+page = "services"
+
+[[effect]]
+action = "law.show-services"
+effect = "set"
+value = "law.scroll"
+literal = 0
+
+[[effect]]
+action = "law.show-marriage"
+effect = "page"
+screen = "law"
+page = "marriage"
+
+[[effect]]
+action = "law.show-marriage"
+effect = "set"
+value = "law.scroll"
+literal = 0
+
+[[effect]]
+action = "law.show-divorce"
+effect = "page"
+screen = "law"
+page = "divorce"
+
+[[effect]]
+action = "law.show-divorce"
+effect = "set"
+value = "law.scroll"
+literal = 0
+
+[[effect]]
+action = "law.marriage-link"
+effect = "open"
+screen = "input-box"
+
+[[effect]]
+action = "law.divorce-link"
+effect = "open"
+screen = "input-box"
+
+[[effect]]
+action = "law.scroll-down"
+effect = "step"
+value = "law.scroll"
+by = 1
+min = 0
+
+[[effect]]
+action = "law.scroll-up"
+effect = "step"
+value = "law.scroll"
+by = -1
+min = 0
+
+[[effect]]
+action = "book.close"
+effect = "close"
+screen = "book"
+
+[[effect]]
+action = "book.scroll-down"
+effect = "step"
+value = "book.scroll"
+by = 1
+min = 0
+
+[[effect]]
+action = "book.scroll-up"
+effect = "step"
+value = "book.scroll"
+by = -1
+min = 0
+
+[[effect]]
+action = "message-board.close"
+when = [{ value = "message-board.page", is = "list" }]
+effect = "close"
+screen = "message-board"
+
+[[effect]]
+action = "message-board.close"
+when = [{ value = "message-board.page", not = "list" }]
+effect = "page"
+screen = "message-board"
+page = "list"
+
+[[effect]]
+action = "message-board.new-post"
+effect = "page"
+screen = "message-board"
+page = "write"
+
+[[effect]]
+action = "message-board.read-post"
+effect = "page"
+screen = "message-board"
+page = "read"
+
+[[effect]]
+action = "message-board.delete-post"
+effect = "page"
+screen = "message-board"
+page = "list"
+
+[[effect]]
+action = "message-board.submit-post"
+effect = "page"
+screen = "message-board"
+page = "list"
+
+[[effect]]
+action = "message-board.scroll-down"
+effect = "step"
+value = "message-board.scroll"
+by = 1
+min = 0
+
+[[effect]]
+action = "message-board.scroll-up"
+effect = "step"
+value = "message-board.scroll"
+by = -1
+min = 0
+
+[[effect]]
+action = "social.close"
+effect = "close"
+screen = "social"
+
+[[effect]]
+action = "social.add"
+effect = "open"
+screen = "input-box"
+
+[[effect]]
+action = "social.scroll-down"
+effect = "step"
+value = "social.scroll"
+by = 1
+min = 0
+
+[[effect]]
+action = "social.scroll-up"
+effect = "step"
+value = "social.scroll"
+by = -1
+min = 0
+
+[[effect]]
+action = "visual-doc.close"
+effect = "close"
+screen = "visual-doc"

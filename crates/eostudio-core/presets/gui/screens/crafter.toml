@@ -28,14 +28,14 @@ sprite = "crafter.background-full"
 [[element.case]]
 when = [{ value = "crafter.ingredient_count", less_than = 3 }]
 name = "Crafting window, upper part"
-rect = [0, 30, 290, 190]
+rect = [0, 0, 290, 190]
 sprite = "crafter.background-upper"
 
 [[element]]
 id = "background-lower"
 name = "Crafting window, lower strip"
 kind = "image"
-rect = [0, 191, 290, 30]
+rect = [0, 161, 290, 30]
 when = [{ value = "crafter.ingredient_count", less_than = 3 }]
 sprite = "crafter.background-lower"
 
@@ -54,7 +54,7 @@ rect = [30, 12, 230, 16]
 
 [[element.case]]
 when = [{ value = "crafter.ingredient_count", less_than = 3 }]
-rect = [30, 42, 230, 16]
+rect = [30, 12, 230, 16]
 
 [[element]]
 id = "state"
@@ -80,13 +80,13 @@ text = "{text:game.YouDontHaveAll}"
 [[element.case]]
 when = [{ value = "crafter.ingredient_count", less_than = 3 }, { value = "crafter.can_craft", is = true }]
 name = "Ingredients ready"
-rect = [30, 66, 230, 16]
+rect = [30, 36, 230, 16]
 text = "{text:game.PutIngredientsTogether}"
 
 [[element.case]]
 when = [{ value = "crafter.ingredient_count", less_than = 3 }, { value = "crafter.can_craft", is = false }]
 name = "Ingredients missing"
-rect = [30, 66, 230, 16]
+rect = [30, 36, 230, 16]
 text = "{text:game.YouDontHaveAll}"
 
 [[element]]
@@ -107,7 +107,7 @@ id = "slot-glow"
 name = "Slot glow"
 kind = "image"
 parent = "ingredients"
-rect = [-6, -5, 71, 64]
+rect = [3, 3, 71, 64]
 when = [{ any = [{ value = "item.hovered", is = false }, { value = "item.hovered", is = true }] }]
 sprite = "crafter.slot"
 alpha = 130
@@ -143,6 +143,7 @@ name = "Ingredient picture"
 kind = "picture"
 parent = "ingredients"
 rect = [-1, 4, 64, 32]
+accept = ["outside-parent"]
 align = "center"
 value = "item.icon"
 
@@ -160,33 +161,48 @@ id = "ingredient-label"
 name = "Held against needed"
 kind = "label"
 parent = "ingredients"
-rect = [0, 50, 77, 14]
+rect = [37, 50, 77, 14]
 when = [{ value = "item.is_result", is = false }]
+accept = ["outside-parent"]
 text = "{item.owned}/{item.amount}"
 style = "dialog"
 align = "center"
+
+[[element.case]]
+when = [{ any = [{ hovered = "ingredients#0" }, { hovered = "ingredients#1" }, { hovered = "ingredients#2" }, { hovered = "ingredients#3" }, { hovered = "ingredients#4" }] }]
+color = "#646464"
 
 [[element]]
 id = "result-label"
 name = "Craft count"
 kind = "label"
 parent = "ingredients"
-rect = [0, 50, 77, 14]
+rect = [37, 50, 77, 14]
 when = [{ value = "item.is_result", is = true }, { value = "crafter.can_craft", is = true }, { value = "crafter.max_crafts", less_than = 99 }]
+accept = ["outside-parent"]
 text = "1x ({crafter.max_crafts})"
 style = "dialog"
 align = "center"
+
+[[element.case]]
+when = [{ any = [{ hovered = "ingredients#0" }, { hovered = "ingredients#1" }, { hovered = "ingredients#2" }, { hovered = "ingredients#3" }, { hovered = "ingredients#4" }] }]
+color = "#646464"
 
 [[element]]
 id = "result-label-max"
 name = "Craft count, capped"
 kind = "label"
 parent = "ingredients"
-rect = [0, 50, 77, 14]
+rect = [37, 50, 77, 14]
 when = [{ value = "item.is_result", is = true }, { value = "crafter.can_craft", is = true }, { value = "crafter.max_crafts", more_than = 98 }]
+accept = ["outside-parent"]
 text = "1x ({crafter.max_crafts}+)"
 style = "dialog"
 align = "center"
+
+[[element.case]]
+when = [{ any = [{ hovered = "ingredients#0" }, { hovered = "ingredients#1" }, { hovered = "ingredients#2" }, { hovered = "ingredients#3" }, { hovered = "ingredients#4" }] }]
+color = "#646464"
 
 [[element]]
 id = "result-click"
@@ -201,7 +217,7 @@ action = "crafter.pick-result"
 id = "link-center"
 name = "Single ingredient link"
 kind = "image"
-rect = [120, 120, 52, 11]
+rect = [120, 90, 52, 11]
 when = [{ value = "crafter.ingredient_count", is = 1 }]
 sprite = "crafter.center-link"
 
@@ -209,7 +225,7 @@ sprite = "crafter.center-link"
 id = "link-left-2"
 name = "Left link"
 kind = "image"
-rect = [96, 120, 11, 11]
+rect = [96, 90, 11, 11]
 when = [{ value = "crafter.ingredient_count", is = 2 }]
 sprite = "crafter.left-link"
 
@@ -217,7 +233,7 @@ sprite = "crafter.left-link"
 id = "link-right-2"
 name = "Right link"
 kind = "image"
-rect = [185, 120, 11, 11]
+rect = [185, 90, 11, 11]
 when = [{ value = "crafter.ingredient_count", is = 2 }]
 sprite = "crafter.right-link"
 
@@ -225,7 +241,7 @@ sprite = "crafter.right-link"
 id = "glow-left-3"
 name = "Left glow"
 kind = "image"
-rect = [27, 102, 33, 26]
+rect = [36, 110, 33, 26]
 when = [{ value = "crafter.ingredient_count", is = 3 }]
 sprite = "crafter.left-glow"
 alpha = 128
@@ -234,7 +250,7 @@ alpha = 128
 id = "glow-right-3"
 name = "Right glow"
 kind = "image"
-rect = [122, 102, 33, 26]
+rect = [131, 110, 33, 26]
 when = [{ value = "crafter.ingredient_count", is = 3 }]
 sprite = "crafter.right-glow"
 alpha = 128
@@ -243,7 +259,7 @@ alpha = 128
 id = "glow-lower-3"
 name = "Lower glow"
 kind = "image"
-rect = [85, 156, 12, 19]
+rect = [94, 164, 12, 19]
 when = [{ value = "crafter.ingredient_count", is = 3 }]
 sprite = "crafter.lower-glow"
 alpha = 128
@@ -268,7 +284,7 @@ sprite = "crafter.right-link"
 id = "glow-four-4"
 name = "Four ingredient glow"
 kind = "image"
-rect = [74, 105, 37, 40]
+rect = [83, 113, 37, 40]
 when = [{ value = "crafter.ingredient_count", is = 4 }]
 sprite = "crafter.four-glow"
 alpha = 128
@@ -308,8 +324,8 @@ sprite = "game.button-1"
 
 [[element.case]]
 when = [{ value = "crafter.can_craft", is = true }, { value = "crafter.ingredient_count", less_than = 3 }]
-rect = [48, 176, 90, 28]
-hit = [48, 176, 93, 29]
+rect = [48, 146, 90, 28]
+hit = [48, 146, 93, 29]
 
 [[element.case]]
 when = [{ value = "crafter.can_craft", is = true }, { value = "crafter.ingredient_count", more_than = 2 }]
@@ -318,12 +334,12 @@ hit = [48, 216, 93, 29]
 
 [[element.case]]
 when = [{ value = "crafter.can_craft", is = false }, { value = "crafter.ingredient_count", less_than = 3 }]
-rect = [96, 176, 90, 28]
-hit = [96, 176, 93, 29]
+rect = [98, 146, 90, 28]
+hit = [96, 146, 93, 29]
 
 [[element.case]]
 when = [{ value = "crafter.can_craft", is = false }, { value = "crafter.ingredient_count", more_than = 2 }]
-rect = [96, 216, 90, 28]
+rect = [98, 216, 90, 28]
 hit = [96, 216, 93, 29]
 
 [[element]]
@@ -337,10 +353,71 @@ sprite = "game.button-4"
 
 [[element.case]]
 when = [{ value = "crafter.can_craft", is = true }, { value = "crafter.ingredient_count", less_than = 3 }]
-rect = [144, 176, 90, 28]
-hit = [144, 176, 93, 29]
+rect = [144, 146, 90, 28]
+hit = [144, 146, 93, 29]
 
 [[element.case]]
 when = [{ value = "crafter.can_craft", is = true }, { value = "crafter.ingredient_count", more_than = 2 }]
 rect = [144, 216, 90, 28]
 hit = [144, 216, 93, 29]
+
+[[preview]]
+name = "1-ingredients"
+[preview.values]
+"crafter.blink_counter" = 0
+"crafter.can_craft" = true
+"crafter.ingredient_count" = 1
+"crafter.ingredients" = [{ "item.amount" = 2, "item.blocked" = false, "item.hovered" = true, "item.is_result" = false, "item.name" = "Sample Ingredient 1", "item.owned" = 0 }, { "item.amount" = 1, "item.blocked" = false, "item.hovered" = false, "item.is_result" = true, "item.name" = "Sample Result", "item.owned" = 0 }]
+"crafter.max_crafts" = 8
+"crafter.result_name" = "Sample Result"
+
+[[preview]]
+name = "2-ingredients"
+[preview.values]
+"crafter.blink_counter" = 0
+"crafter.can_craft" = true
+"crafter.ingredient_count" = 2
+"crafter.ingredients" = [{ "item.amount" = 2, "item.blocked" = false, "item.hovered" = true, "item.is_result" = false, "item.name" = "Sample Ingredient 1", "item.owned" = 0 }, { "item.amount" = 3, "item.blocked" = false, "item.hovered" = false, "item.is_result" = false, "item.name" = "Sample Ingredient 2", "item.owned" = 0 }, { "item.amount" = 1, "item.blocked" = false, "item.hovered" = false, "item.is_result" = true, "item.name" = "Sample Result", "item.owned" = 0 }]
+"crafter.max_crafts" = 8
+"crafter.result_name" = "Sample Result"
+
+[[preview]]
+name = "3-ingredients"
+[preview.values]
+"crafter.blink_counter" = 0
+"crafter.can_craft" = true
+"crafter.ingredient_count" = 3
+"crafter.ingredients" = [{ "item.amount" = 2, "item.blocked" = false, "item.hovered" = true, "item.is_result" = false, "item.name" = "Sample Ingredient 1", "item.owned" = 0 }, { "item.amount" = 3, "item.blocked" = false, "item.hovered" = false, "item.is_result" = false, "item.name" = "Sample Ingredient 2", "item.owned" = 0 }, { "item.amount" = 4, "item.blocked" = false, "item.hovered" = false, "item.is_result" = false, "item.name" = "Sample Ingredient 3", "item.owned" = 0 }, { "item.amount" = 1, "item.blocked" = false, "item.hovered" = false, "item.is_result" = true, "item.name" = "Sample Result", "item.owned" = 0 }]
+"crafter.max_crafts" = 8
+"crafter.result_name" = "Sample Result"
+
+[[preview]]
+name = "4-ingredients"
+[preview.values]
+"crafter.blink_counter" = 0
+"crafter.can_craft" = true
+"crafter.ingredient_count" = 4
+"crafter.ingredients" = [{ "item.amount" = 2, "item.blocked" = false, "item.hovered" = true, "item.is_result" = false, "item.name" = "Sample Ingredient 1", "item.owned" = 0 }, { "item.amount" = 3, "item.blocked" = false, "item.hovered" = false, "item.is_result" = false, "item.name" = "Sample Ingredient 2", "item.owned" = 0 }, { "item.amount" = 4, "item.blocked" = false, "item.hovered" = false, "item.is_result" = false, "item.name" = "Sample Ingredient 3", "item.owned" = 0 }, { "item.amount" = 5, "item.blocked" = false, "item.hovered" = false, "item.is_result" = false, "item.name" = "Sample Ingredient 4", "item.owned" = 0 }, { "item.amount" = 1, "item.blocked" = false, "item.hovered" = false, "item.is_result" = true, "item.name" = "Sample Result", "item.owned" = 0 }]
+"crafter.max_crafts" = 8
+"crafter.result_name" = "Sample Result"
+
+[[preview]]
+name = "missing-ingredients"
+[preview.values]
+"crafter.blink_counter" = 0
+"crafter.can_craft" = false
+"crafter.ingredient_count" = 3
+"crafter.ingredients" = [{ "item.amount" = 2, "item.blocked" = false, "item.hovered" = false, "item.is_result" = false, "item.name" = "Sample Ingredient 1", "item.owned" = 1 }, { "item.amount" = 3, "item.blocked" = false, "item.hovered" = false, "item.is_result" = false, "item.name" = "Sample Ingredient 2", "item.owned" = 0 }, { "item.amount" = 4, "item.blocked" = false, "item.hovered" = false, "item.is_result" = false, "item.name" = "Sample Ingredient 3", "item.owned" = 0 }, { "item.amount" = 1, "item.blocked" = true, "item.hovered" = false, "item.is_result" = true, "item.name" = "Sample Result", "item.owned" = 0 }]
+"crafter.max_crafts" = 0
+"crafter.result_name" = "Sample Result"
+
+[[preview]]
+name = "craft-hover"
+hover = "ingredients#0"
+[preview.values]
+"crafter.blink_counter" = 0
+"crafter.can_craft" = true
+"crafter.ingredient_count" = 3
+"crafter.ingredients" = [{ "item.amount" = 2, "item.blocked" = false, "item.hovered" = true, "item.is_result" = false, "item.name" = "Sample Ingredient 1", "item.owned" = 0 }, { "item.amount" = 3, "item.blocked" = false, "item.hovered" = false, "item.is_result" = false, "item.name" = "Sample Ingredient 2", "item.owned" = 0 }, { "item.amount" = 4, "item.blocked" = false, "item.hovered" = false, "item.is_result" = false, "item.name" = "Sample Ingredient 3", "item.owned" = 0 }, { "item.amount" = 1, "item.blocked" = false, "item.hovered" = false, "item.is_result" = true, "item.name" = "Sample Result", "item.owned" = 0 }]
+"crafter.max_crafts" = 8
+"crafter.result_name" = "Sample Result"

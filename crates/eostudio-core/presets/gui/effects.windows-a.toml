@@ -1,0 +1,657 @@
+# Visible effects for the windows-a actions: windows closing, pages, scrolls,
+# the amount box and simple value switches.
+
+[[effect]]
+action = "amount.cancel"
+effect = "close"
+screen = "amount-box"
+
+[[effect]]
+action = "amount.confirm-amount"
+effect = "close"
+screen = "amount-box"
+
+[[effect]]
+action = "amount.confirm-bank-deposit"
+effect = "close"
+screen = "amount-box"
+
+[[effect]]
+action = "amount.confirm-bank-withdraw"
+effect = "close"
+screen = "amount-box"
+
+[[effect]]
+action = "amount.confirm-chest-add"
+effect = "close"
+screen = "amount-box"
+
+[[effect]]
+action = "amount.confirm-drop-item"
+effect = "close"
+screen = "amount-box"
+
+[[effect]]
+action = "amount.confirm-guild-deposit"
+effect = "close"
+screen = "amount-box"
+
+[[effect]]
+action = "amount.confirm-junk-item"
+effect = "close"
+screen = "amount-box"
+
+[[effect]]
+action = "amount.confirm-locker-add"
+effect = "close"
+screen = "amount-box"
+
+[[effect]]
+action = "amount.confirm-shop-buy"
+effect = "close"
+screen = "amount-box"
+
+[[effect]]
+action = "amount.confirm-shop-sell"
+effect = "close"
+screen = "amount-box"
+
+[[effect]]
+action = "amount.confirm-trade-add"
+effect = "close"
+screen = "amount-box"
+
+[[effect]]
+action = "bank.close"
+effect = "close"
+screen = "bank"
+
+[[effect]]
+action = "barber.close"
+effect = "close"
+screen = "barber"
+
+[[effect]]
+action = "chest.close"
+effect = "close"
+screen = "chest"
+
+[[effect]]
+action = "crafter.close"
+effect = "close"
+screen = "crafter"
+
+[[effect]]
+action = "hotkeys.close"
+effect = "close"
+screen = "hotkeys"
+
+[[effect]]
+action = "jukebox.close"
+effect = "close"
+screen = "jukebox"
+
+[[effect]]
+action = "learn.close"
+effect = "close"
+screen = "learn"
+
+[[effect]]
+action = "locker.close"
+effect = "close"
+screen = "locker"
+
+[[effect]]
+action = "musician.close"
+effect = "close"
+screen = "musician"
+
+[[effect]]
+action = "paperdoll.close"
+effect = "close"
+screen = "paperdoll"
+
+[[effect]]
+action = "stat.close"
+effect = "close"
+screen = "stat"
+
+[[effect]]
+action = "barber.next-page"
+effect = "step"
+value = "barber.style_page"
+by = 1
+min = 0
+max = 1
+
+[[effect]]
+action = "barber.previous-page"
+effect = "step"
+value = "barber.style_page"
+by = -1
+min = 0
+max = 1
+
+[[effect]]
+action = "barber.reset-style"
+effect = "set"
+value = "barber.hair_style"
+literal = 0
+
+[[effect]]
+action = "barber.turn-preview"
+effect = "step"
+value = "barber.preview_direction"
+by = 1
+min = 0
+max = 3
+wrap = true
+
+[[effect]]
+action = "form.scroll-down"
+effect = "step"
+value = "input-form.scroll"
+by = 1
+min = 0
+
+[[effect]]
+action = "form.scroll-up"
+effect = "step"
+value = "input-form.scroll"
+by = -1
+min = 0
+
+[[effect]]
+action = "input-box.cancel"
+effect = "close"
+screen = "input-box"
+
+[[effect]]
+action = "input-box.confirm-add-friend"
+effect = "close"
+screen = "input-box"
+
+[[effect]]
+action = "input-box.confirm-add-ignore"
+effect = "close"
+screen = "input-box"
+
+[[effect]]
+action = "input-box.confirm-choose-title"
+effect = "close"
+screen = "input-box"
+
+[[effect]]
+action = "input-box.confirm-find-skill"
+effect = "close"
+screen = "input-box"
+
+[[effect]]
+action = "input-box.confirm-guild-description"
+effect = "close"
+screen = "input-box"
+
+[[effect]]
+action = "input-box.confirm-guild-info"
+effect = "close"
+screen = "input-box"
+
+[[effect]]
+action = "input-box.confirm-guild-member-list"
+effect = "close"
+screen = "input-box"
+
+[[effect]]
+action = "input-box.confirm-help-question"
+effect = "close"
+screen = "input-box"
+
+[[effect]]
+action = "input-box.confirm-inn-answer"
+effect = "close"
+screen = "input-box"
+
+[[effect]]
+action = "input-box.confirm-law-option-1"
+effect = "close"
+screen = "input-box"
+
+[[effect]]
+action = "input-box.confirm-law-option-2"
+effect = "close"
+screen = "input-box"
+
+[[effect]]
+action = "input-box.confirm-remove-guild-member"
+effect = "close"
+screen = "input-box"
+
+[[effect]]
+action = "input-box.confirm-wedding-partner"
+effect = "close"
+screen = "input-box"
+
+[[effect]]
+action = "input-form.cancel"
+effect = "close"
+screen = "input-form"
+
+[[effect]]
+action = "input-form.confirm-guild-join"
+effect = "close"
+screen = "input-form"
+
+[[effect]]
+action = "input-form.confirm-guild-member-rank"
+effect = "close"
+screen = "input-form"
+
+[[effect]]
+action = "input-form.confirm-report-player"
+effect = "close"
+screen = "input-form"
+
+[[effect]]
+action = "jukebox.next-song"
+effect = "step"
+value = "jukebox.selected_song"
+by = 1
+min = 0
+max = 19
+wrap = true
+
+[[effect]]
+action = "large-message-box.accept-guild-invite"
+effect = "close"
+screen = "large-message-box"
+
+[[effect]]
+action = "large-message-box.accept-guild-join-request"
+effect = "close"
+screen = "large-message-box"
+
+[[effect]]
+action = "large-message-box.cancel"
+effect = "close"
+screen = "large-message-box"
+
+[[effect]]
+action = "large-message-box.wedding-request"
+effect = "close"
+screen = "large-message-box"
+
+[[effect]]
+action = "large-message-box.wedding-request"
+effect = "open"
+screen = "input-box"
+
+[[effect]]
+action = "learn.back"
+effect = "page"
+screen = "learn"
+page = "menu"
+
+[[effect]]
+action = "learn.back"
+effect = "set"
+value = "learn.scroll"
+literal = 0
+
+[[effect]]
+action = "learn.forget"
+effect = "open"
+screen = "input-box"
+
+[[effect]]
+action = "learn.reset-page"
+effect = "page"
+screen = "learn"
+page = "reset"
+
+[[effect]]
+action = "learn.reset-page"
+effect = "set"
+value = "learn.scroll"
+literal = 0
+
+[[effect]]
+action = "learn.show-list"
+effect = "page"
+screen = "learn"
+page = "list"
+
+[[effect]]
+action = "learn.show-list"
+effect = "set"
+value = "learn.scroll"
+literal = 0
+
+[[effect]]
+action = "learn.show-skill-info"
+effect = "page"
+screen = "learn"
+page = "info"
+
+[[effect]]
+action = "learn.show-skill-info"
+effect = "set"
+value = "learn.scroll"
+literal = 0
+
+[[effect]]
+action = "learn.scroll-down"
+effect = "step"
+value = "learn.scroll"
+by = 1
+min = 0
+
+[[effect]]
+action = "learn.scroll-up"
+effect = "step"
+value = "learn.scroll"
+by = -1
+min = 0
+
+[[effect]]
+action = "locker.scroll-down"
+effect = "step"
+value = "locker.scroll"
+by = 1
+min = 0
+
+[[effect]]
+action = "locker.scroll-up"
+effect = "step"
+value = "locker.scroll"
+by = -1
+min = 0
+
+[[effect]]
+action = "message.accept-party-invite"
+effect = "close"
+screen = "message-box"
+
+[[effect]]
+action = "message.accept-party-join"
+effect = "close"
+screen = "message-box"
+
+[[effect]]
+action = "message.accept-trade"
+effect = "close"
+screen = "message-box"
+
+[[effect]]
+action = "message.accept-wedding-request"
+effect = "close"
+screen = "message-box"
+
+[[effect]]
+action = "message.buy-hairstyle"
+effect = "close"
+screen = "message-box"
+
+[[effect]]
+action = "message.buy-item"
+effect = "close"
+screen = "message-box"
+
+[[effect]]
+action = "message.buy-locker-upgrade"
+effect = "close"
+screen = "message-box"
+
+[[effect]]
+action = "message.close"
+effect = "close"
+screen = "message-box"
+
+[[effect]]
+action = "message.confirm-wedding-vow"
+effect = "close"
+screen = "message-box"
+
+[[effect]]
+action = "message.connection-lost"
+effect = "close"
+screen = "message-box"
+
+[[effect]]
+action = "message.craft-item"
+effect = "close"
+screen = "message-box"
+
+[[effect]]
+action = "message.create-guild"
+effect = "close"
+screen = "message-box"
+
+[[effect]]
+action = "message.destroy-item"
+effect = "close"
+screen = "message-box"
+
+[[effect]]
+action = "message.disband-guild"
+effect = "close"
+screen = "message-box"
+
+[[effect]]
+action = "message.enable-music"
+effect = "close"
+screen = "message-box"
+
+[[effect]]
+action = "message.enable-sound"
+effect = "close"
+screen = "message-box"
+
+[[effect]]
+action = "message.inn-sleep"
+effect = "close"
+screen = "message-box"
+
+[[effect]]
+action = "message.jukebox-request"
+effect = "close"
+screen = "message-box"
+
+[[effect]]
+action = "message.learn-skill"
+effect = "close"
+screen = "message-box"
+
+[[effect]]
+action = "message.leave-guild"
+effect = "close"
+screen = "message-box"
+
+[[effect]]
+action = "message.logout"
+effect = "close"
+screen = "message-box"
+
+[[effect]]
+action = "message.sell-item"
+effect = "close"
+screen = "message-box"
+
+[[effect]]
+action = "message.skill-reset"
+effect = "close"
+screen = "message-box"
+
+[[effect]]
+action = "message.trade-agree"
+effect = "close"
+screen = "message-box"
+
+[[effect]]
+action = "message.train-skill"
+effect = "close"
+screen = "message-box"
+
+[[effect]]
+action = "message.train-spell"
+effect = "close"
+screen = "message-box"
+
+[[effect]]
+action = "message.train-stat"
+effect = "close"
+screen = "message-box"
+
+[[effect]]
+action = "message.use-item"
+effect = "close"
+screen = "message-box"
+
+[[effect]]
+action = "player-menu.book"
+effect = "close"
+screen = "player-menu"
+
+[[effect]]
+action = "player-menu.close"
+effect = "close"
+screen = "player-menu"
+
+[[effect]]
+action = "player-menu.friend"
+effect = "close"
+screen = "player-menu"
+
+[[effect]]
+action = "player-menu.ignore"
+effect = "close"
+screen = "player-menu"
+
+[[effect]]
+action = "player-menu.paperdoll"
+effect = "close"
+screen = "player-menu"
+
+[[effect]]
+action = "player-menu.party-invite"
+effect = "close"
+screen = "player-menu"
+
+[[effect]]
+action = "player-menu.party-join"
+effect = "close"
+screen = "player-menu"
+
+[[effect]]
+action = "player-menu.private-message"
+effect = "close"
+screen = "player-menu"
+
+[[effect]]
+action = "player-menu.trade"
+effect = "close"
+screen = "player-menu"
+
+[[effect]]
+action = "player-menu.paperdoll"
+effect = "open"
+screen = "paperdoll"
+
+[[effect]]
+action = "shop.back"
+effect = "page"
+screen = "shop"
+page = "menu"
+
+[[effect]]
+action = "shop.back"
+effect = "set"
+value = "shop.scroll"
+literal = 0
+
+[[effect]]
+action = "shop.close"
+effect = "close"
+screen = "shop"
+
+[[effect]]
+action = "shop.scroll-down"
+effect = "step"
+value = "shop.scroll"
+by = 1
+min = 0
+
+[[effect]]
+action = "shop.scroll-up"
+effect = "step"
+value = "shop.scroll"
+by = -1
+min = 0
+
+[[effect]]
+action = "shop.show-buy"
+effect = "page"
+screen = "shop"
+page = "buy"
+
+[[effect]]
+action = "shop.show-buy"
+effect = "set"
+value = "shop.scroll"
+literal = 0
+
+[[effect]]
+action = "shop.show-sell"
+effect = "page"
+screen = "shop"
+page = "sell"
+
+[[effect]]
+action = "shop.show-sell"
+effect = "set"
+value = "shop.scroll"
+literal = 0
+
+[[effect]]
+action = "shop.show-craft"
+effect = "page"
+screen = "shop"
+page = "craft"
+
+[[effect]]
+action = "shop.show-craft"
+effect = "set"
+value = "shop.scroll"
+literal = 0
+
+[[effect]]
+action = "trade.own-down"
+effect = "step"
+value = "trade.scroll"
+by = 1
+min = 0
+
+[[effect]]
+action = "trade.own-up"
+effect = "step"
+value = "trade.scroll"
+by = -1
+min = 0
+
+[[effect]]
+action = "trade.partner-down"
+effect = "step"
+value = "trade.scroll"
+by = 1
+min = 0
+
+[[effect]]
+action = "trade.partner-up"
+effect = "step"
+value = "trade.scroll"
+by = -1
+min = 0
+
+[[effect]]
+action = "trade.cancel"
+effect = "close"
+screen = "trade"

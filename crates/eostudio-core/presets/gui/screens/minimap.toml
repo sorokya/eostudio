@@ -5,116 +5,20 @@ rect = [0, 0, 640, 480]
 layer = 20
 pages = ["off", "small", "full"]
 
-# Gfx_interface.cpp:2703-2709, 3022-3044 and 3068-3354, called from TMainForm.cpp:2385-2388.
-# minimap_visible: 0 off, 1 whole map over the view, 2 radar in a corner.
-# ToggleMinimap (Sys_mouse.cpp:5185-5210) reaches these states from the Minimap setting
-# (Config::MinimapMode: 0 toggled, 1 overlay, 2 radar) and the map's minimap_disabled flag.
-
 [[element]]
 id = "small-radar"
 name = "Small Radar"
 kind = "special"
-special = "minimap"
 rect = [0, 0, 640, 480]
-when = [
-  { value = "minimap.page", is = "small" },
-  { value = "main.page", is = "play" },
-]
-[element.settings]
-style = "radar"
-values = { visible = "minimap.page", grid = "minimap.grid", icons = "minimap.icons" }
-radius = 11
-tile_grid = "2 * radius + 1 = 23 by 23 tiles centered on the player"
-tile_sprite_sheet = "iface.minimap-tiles (graphic 145); small tiles use GetStatusIconLowRect (iface.status-icon-low-row-col), 6x4"
-origins = { bottom_left = [104, 192], bottom_right = [508, 192], top_left = [104, 10], top_right = [508, 10], note = "Config::RadarPosition 0 bottom left, 1 bottom right, 2 top left, 3 top right; position 3 uses top left while a boss bar is visible (Ctrl_bossbars.cpp:30-89)." }
-tile_placement = { screen_x = "4 * col - 4 * row + origin_x + slide_x", screen_y = "2 * col + 2 * row + origin_y + slide_y", dot_x = "screen_x + 1", dot_y = "screen_y + 1", frame_edge = "last row/column keeps the radar frame: GetStatusIconLowRect(1, 0) and (1, 1) half blended", slide = "VerityRadarSlide (0 outside Modern draw)" }
-[element.settings.tiles]
-off_map = { condition = "x < 0 or y < 0 or x > width or y > height or spec == 18", sprite = "iface.status-icon-low-3-0", alpha_level = 60, opacity_percent = 24 }
-player = { condition = "other visible non-hidden player at tile", sprite = "iface.status-icon-low-0-5", blend = "half", note = "each player is searched once in step with the tile walk" }
-edge_bottom = { condition = "edge_bottom[x][y]", sprite = "iface.status-icon-low-1-0", blend = "half" }
-edge_top = { condition = "edge_top[x][y]", sprite = "iface.status-icon-low-0-0", blend = "half" }
-edge_left = { condition = "edge_left[x][y]", sprite = "iface.status-icon-low-0-1", blend = "half" }
-edge_right = { condition = "edge_right[x][y]", sprite = "iface.status-icon-low-1-1", blend = "half" }
-blocked_spec = { condition = "blocked and spec > 19 and spec < 29", sprite = "iface.status-icon-low-0-8", blend = "half", position = "dot" }
-blocked = { condition = "blocked and spec != 18", sprite = "iface.status-icon-low-0-3", blend = "half" }
-fake_wall = { condition = "not blocked and spec == 19", sprite = "iface.status-icon-low-0-3", blend = "half" }
-water = { condition = "spec == 30", sprite = "iface.status-icon-low-1-10", blend = "half", position = "dot" }
-ambient = { condition = "spec > 33 and spec < 36", sprite = "iface.status-icon-low-1-9", blend = "half", position = "dot" }
-has_tile_spec = { condition = "has_tile_spec[x][y]", sprite = "iface.status-icon-low-0-3", blend = "half" }
-minimap_mask = { condition = "minimap_mask 1 or 2 on map edge", sprite = "iface.status-icon-low-1-(mask+1)", blend = "half", position = "dot" }
-npc_aggressive_child = { condition = "npc_type > friendly and < shop and child", sprite = "iface.status-icon-low-0-6", alpha_level = 160, opacity_percent = 63 }
-npc_aggressive_boss2 = { condition = "same and boss >= 2", sprite = "iface.status-icon-low-0-10", alpha_level = 160, opacity_percent = 63 }
-npc_aggressive_boss1 = { condition = "same and boss == 1", sprite = "iface.status-icon-low-0-6", alpha_level = 160, opacity_percent = 63 }
-npc_untargetable = { condition = "npc_type == untargetable", sprite = "iface.status-icon-low-0-8", alpha_level = 160, opacity_percent = 63 }
-npc_other_aggressive = { condition = "fallen through", sprite = "iface.status-icon-low-0-6", alpha_level = 160, opacity_percent = 63 }
-npc_shop = { condition = "npc_type == shop", sprite = "iface.status-icon-low-0-9", alpha_level = 160, opacity_percent = 63 }
-npc_bank = { condition = "npc_type == bank", sprite = "iface.status-icon-low-0-5", alpha_level = 160, opacity_percent = 63 }
-npc_quest = { condition = "npc_type == quest", sprite = "iface.status-icon-low-0-4", alpha_level = 160, opacity_percent = 63 }
-npc_other = { condition = "other npc_type", sprite = "iface.status-icon-low-0-7", alpha_level = 160, opacity_percent = 63 }
-self_marker = { sprite = "iface.marker-2-direction", blend = "half", place = "origin_x - 1, 4 * radius + origin_y - 2 (origin_x - 1, 44 + origin_y - 2)" }
-
-[element.settings.icons_layer]
-enabled_by = "Config::MinimapIcons (default true); off leaves only tiles and the self marker"
-player = { normal = "iface.minimap-mark-2-4", badge = "iface.minimap-mark-2-10", alpha_level = 150, opacity_percent = 59 }
-[element.settings.icons_layer.spec]
-zero = "iface.minimap-mark-1-5 (level 220, 86%)"
-one_or_two = "iface.minimap-mark-1-6 (level 220, 86%)"
-two_or_three = "iface.minimap-mark-1-7 (level 220, 86%)"
-five_or_seven = "iface.minimap-mark-1-6 (level 220, 86%)"
-six = "iface.minimap-mark-1-7 (level 220, 86%)"
-nine = "iface.minimap-mark-1-4 (level 220, 86%)"
-bank_vault_16 = "iface.minimap-mark-1-8 (level 220, 86%)"
-jukebox_28 = "iface.minimap-mark-2-0 (level 220, 86%)"
-between_20_and_28 = "iface.minimap-mark-2-2 (level 220, 86%)"
-arena_32_without_tile_spec = "iface.minimap-mark-2-1 (level 220, 86%)"
-minimap_mask_3 = "iface.minimap-mark-2-3 (level 220, 86%)"
-[element.settings.icons_layer.npc]
-aggressive_child = "iface.minimap-mark-2-7 (level 150, 59%)"
-aggressive_boss2 = "iface.minimap-mark-2-9 (level 150, 59%)"
-aggressive_boss1 = "iface.minimap-mark-2-8 (level 150, 59%)"
-untargetable = "iface.minimap-mark-3-8 (level 150, 59%)"
-other_aggressive = "iface.minimap-mark-2-5 (level 150, 59%)"
-other = "iface.minimap-mark-2-6 (level 150, 59%)"
-center_corner = "iface.minimap-mark-3-1 (level 210, 82%) at the bottom-right corner, x - slide_x, mark_y - slide_y"
-
-coordinates = { enabled_by = "Config::RadarCoords (default false)", text = "x,y", x = "origin_x + 42", y = "origin_y + 86", face = "Arial", size = 6, color = "#c8c8c8" }
-source = "Gfx_interface.cpp:2703-3058, Gfx_interface.cpp:465-545, Configuration.cpp:55-63, Sys_mouse.cpp:5185-5210"
+when = [{ value = "minimap.page", is = "small" }, { value = "main.page", is = "play" }]
+special = "minimap"
+settings = { icons_layer = { enabled_by = "Config::MinimapIcons (default true); off leaves only tiles and the self marker", npc = { aggressive_boss1 = "iface.minimap-mark-2-8 (level 150, 59%)", aggressive_boss2 = "iface.minimap-mark-2-9 (level 150, 59%)", aggressive_child = "iface.minimap-mark-2-7 (level 150, 59%)", center_corner = "iface.minimap-mark-3-1 (level 210, 82%) at the bottom-right corner, x - slide_x, mark_y - slide_y", coordinates = { color = "#c8c8c8", enabled_by = "Config::RadarCoords (default false)", face = "Arial", size = 6, text = "x,y", x = "origin_x + 42", y = "origin_y + 86" }, other = "iface.minimap-mark-2-6 (level 150, 59%)", other_aggressive = "iface.minimap-mark-2-5 (level 150, 59%)", source = "Gfx_interface.cpp:2703-3058, Gfx_interface.cpp:465-545, Configuration.cpp:55-63, Sys_mouse.cpp:5185-5210", untargetable = "iface.minimap-mark-3-8 (level 150, 59%)" }, player = { alpha_level = 150, badge = "iface.minimap-mark-2-10", normal = "iface.minimap-mark-2-4", opacity_percent = 59 }, spec = { arena_32_without_tile_spec = "iface.minimap-mark-2-1 (level 220, 86%)", bank_vault_16 = "iface.minimap-mark-1-8 (level 220, 86%)", between_20_and_28 = "iface.minimap-mark-2-2 (level 220, 86%)", five_or_seven = "iface.minimap-mark-1-6 (level 220, 86%)", jukebox_28 = "iface.minimap-mark-2-0 (level 220, 86%)", minimap_mask_3 = "iface.minimap-mark-2-3 (level 220, 86%)", nine = "iface.minimap-mark-1-4 (level 220, 86%)", one_or_two = "iface.minimap-mark-1-6 (level 220, 86%)", six = "iface.minimap-mark-1-7 (level 220, 86%)", two_or_three = "iface.minimap-mark-1-7 (level 220, 86%)", zero = "iface.minimap-mark-1-5 (level 220, 86%)" } }, origins = { bottom_left = [104, 192], bottom_right = [508, 192], note = "Config::RadarPosition 0 bottom left, 1 bottom right, 2 top left, 3 top right; position 3 uses top left while a boss bar is visible (Ctrl_bossbars.cpp:30-89).", top_left = [104, 10], top_right = [508, 10] }, radius = 11, style = "radar", tile_grid = "2 * radius + 1 = 23 by 23 tiles centered on the player", tile_placement = { dot_x = "screen_x + 1", dot_y = "screen_y + 1", frame_edge = "last row/column keeps the radar frame: GetStatusIconLowRect(1, 0) and (1, 1) half blended", screen_x = "4 * col - 4 * row + origin_x + slide_x", screen_y = "2 * col + 2 * row + origin_y + slide_y", slide = "VerityRadarSlide (0 outside Modern draw)" }, tile_sprite_sheet = "iface.minimap-tiles (graphic 145); small tiles use GetStatusIconLowRect (iface.status-icon-low-row-col), 6x4", tiles = { ambient = { blend = "half", condition = "spec > 33 and spec < 36", position = "dot", sprite = "iface.status-icon-low-1-9" }, blocked = { blend = "half", condition = "blocked and spec != 18", sprite = "iface.status-icon-low-0-3" }, blocked_spec = { blend = "half", condition = "blocked and spec > 19 and spec < 29", position = "dot", sprite = "iface.status-icon-low-0-8" }, edge_bottom = { blend = "half", condition = "edge_bottom[x][y]", sprite = "iface.status-icon-low-1-0" }, edge_left = { blend = "half", condition = "edge_left[x][y]", sprite = "iface.status-icon-low-0-1" }, edge_right = { blend = "half", condition = "edge_right[x][y]", sprite = "iface.status-icon-low-1-1" }, edge_top = { blend = "half", condition = "edge_top[x][y]", sprite = "iface.status-icon-low-0-0" }, fake_wall = { blend = "half", condition = "not blocked and spec == 19", sprite = "iface.status-icon-low-0-3" }, has_tile_spec = { blend = "half", condition = "has_tile_spec[x][y]", sprite = "iface.status-icon-low-0-3" }, minimap_mask = { blend = "half", condition = "minimap_mask 1 or 2 on map edge", position = "dot", sprite = "iface.status-icon-low-1-(mask+1)" }, npc_aggressive_boss1 = { alpha_level = 160, condition = "same and boss == 1", opacity_percent = 63, sprite = "iface.status-icon-low-0-6" }, npc_aggressive_boss2 = { alpha_level = 160, condition = "same and boss >= 2", opacity_percent = 63, sprite = "iface.status-icon-low-0-10" }, npc_aggressive_child = { alpha_level = 160, condition = "npc_type > friendly and < shop and child", opacity_percent = 63, sprite = "iface.status-icon-low-0-6" }, npc_bank = { alpha_level = 160, condition = "npc_type == bank", opacity_percent = 63, sprite = "iface.status-icon-low-0-5" }, npc_other = { alpha_level = 160, condition = "other npc_type", opacity_percent = 63, sprite = "iface.status-icon-low-0-7" }, npc_other_aggressive = { alpha_level = 160, condition = "fallen through", opacity_percent = 63, sprite = "iface.status-icon-low-0-6" }, npc_quest = { alpha_level = 160, condition = "npc_type == quest", opacity_percent = 63, sprite = "iface.status-icon-low-0-4" }, npc_shop = { alpha_level = 160, condition = "npc_type == shop", opacity_percent = 63, sprite = "iface.status-icon-low-0-9" }, npc_untargetable = { alpha_level = 160, condition = "npc_type == untargetable", opacity_percent = 63, sprite = "iface.status-icon-low-0-8" }, off_map = { alpha_level = 60, condition = "x < 0 or y < 0 or x > width or y > height or spec == 18", opacity_percent = 24, sprite = "iface.status-icon-low-3-0" }, player = { blend = "half", condition = "other visible non-hidden player at tile", note = "each player is searched once in step with the tile walk", sprite = "iface.status-icon-low-0-5" }, self_marker = { blend = "half", place = "origin_x - 1, 4 * radius + origin_y - 2 (origin_x - 1, 44 + origin_y - 2)", sprite = "iface.marker-2-direction" }, water = { blend = "half", condition = "spec == 30", position = "dot", sprite = "iface.status-icon-low-1-10" } }, values = { grid = "minimap.grid", icons = "minimap.icons", visible = "minimap.page" } }
 
 [[element]]
 id = "full-map"
 name = "Whole Map Overlay"
 kind = "special"
-special = "minimap"
 rect = [9, 8, 620, 300]
-when = [
-  { value = "minimap.page", is = "full" },
-  { value = "main.page", is = "play" },
-]
-[element.settings]
-style = "full-map over the view"
-values = { visible = "minimap.page", grid = "minimap.grid", icons = "minimap.icons" }
-tile_diamond = [28, 14]
-tile_sprite_sheet = "iface.minimap-tiles (graphic 145); GetMinimapTileRect and GetListIconInnerRect/MarkRect"
-origin = { x = "-14 * center_x + 14 * center_y - 24", y = "-7 * center_x - 7 * center_y - 8", note = "screen_x = 14 * col - 14 * row + origin_x + 320 + VerityDrawnOverlay(2 * scroll_shift_x, 0); screen_y = 7 * col + 7 * row + origin_y + 148 + VerityDrawnOverlay(2 * scroll_shift_y, 1); mark_x = 14 * col - 14 * row + origin_x + 328, mark_y = 7 * col + 7 * row + origin_y + 142" }
-grid_mode = "Config::MinimapGrid (default false): when on draws one cell picture per tile: if edge_top GetMinimapTileRect(0,1), else if edge_left (0,0), else (0,2); when off draws four edge strips with GetMinimapTileRect(0,0),(1,0),(0,1),(1,1)"
-[element.settings.tiles]
-off_map_or_edge = "spec == 18"
-blocked_spec = "blocked and spec > 19 and spec < 29: GetListIconInnerRect(0,8) at dot"
-blocked = "blocked: GetMinimapTileRect(0,3)"
-fake_wall = "spec == 19: GetMinimapTileRect(0,3)"
-water = "spec == 30: GetListIconInnerRect(1,10) at dot"
-ambient = "spec > 33 and spec < 36: GetListIconInnerRect(1,9) at dot"
-has_tile_spec = "has_tile_spec[col][row]: GetMinimapTileRect(0,3)"
-minimap_mask = "mask 1 or 2 on map edge: GetListIconInnerRect(1, mask+1) at dot"
-self = "own player: GetListIconInnerRect(3, direction) at screen or +2,+1 when grid mode; half blended"
-other_players = "other non-hidden player: GetListIconInnerRect(3, direction + 4), half blended"
-npcs = "npc by type: GetListIconInnerRect(4, direction) / (4, direction+4) for boss >=2 / (0,8) untargetable / (0,9) shop / (0,5) bank / (0,4) quest / (0,7) other; half blended"
-
-[element.settings.marks_layer]
-enabled_by = "Config::MinimapIcons (default true); off stops before the marks layer"
-player = { normal = "iface.list-icon-mark-2-4", badge = "iface.list-icon-mark-2-10", alpha_level = 150, opacity_percent = 59, at = "mark_x = 14 * col - 14 * row + origin_x + 328; mark_y = 7 * col + 7 * row + origin_y + 142" }
-spec = "iface.list-icon-mark-1-5/6/7/4/8, 2-0/2-1/2-2 at alpha 220 (86%), same mappings as radar"
-minimap_mask_3 = "iface.list-icon-mark-2-3 at alpha 220 (86%)"
-npc = "iface.list-icon-mark-2-7/2-9/2-8/3-8/2-5/2-6 at alpha 150 (59%)"
-
-source = "Gfx_interface.cpp:3068-3354, TMainForm.cpp:2385-2386"
+when = [{ value = "minimap.page", is = "full" }, { value = "main.page", is = "play" }]
+special = "minimap"
+settings = { grid_mode = "Config::MinimapGrid (default false): when on draws one cell picture per tile: if edge_top GetMinimapTileRect(0,1), else if edge_left (0,0), else (0,2); when off draws four edge strips with GetMinimapTileRect(0,0),(1,0),(0,1),(1,1)", marks_layer = { enabled_by = "Config::MinimapIcons (default true); off stops before the marks layer", minimap_mask_3 = "iface.list-icon-mark-2-3 at alpha 220 (86%)", npc = "iface.list-icon-mark-2-7/2-9/2-8/3-8/2-5/2-6 at alpha 150 (59%)", player = { alpha_level = 150, at = "mark_x = 14 * col - 14 * row + origin_x + 328; mark_y = 7 * col + 7 * row + origin_y + 142", badge = "iface.list-icon-mark-2-10", normal = "iface.list-icon-mark-2-4", opacity_percent = 59 }, source = "Gfx_interface.cpp:3068-3354, TMainForm.cpp:2385-2386", spec = "iface.list-icon-mark-1-5/6/7/4/8, 2-0/2-1/2-2 at alpha 220 (86%), same mappings as radar" }, origin = { note = "screen_x = 14 * col - 14 * row + origin_x + 320 + VerityDrawnOverlay(2 * scroll_shift_x, 0); screen_y = 7 * col + 7 * row + origin_y + 148 + VerityDrawnOverlay(2 * scroll_shift_y, 1); mark_x = 14 * col - 14 * row + origin_x + 328, mark_y = 7 * col + 7 * row + origin_y + 142", x = "-14 * center_x + 14 * center_y - 24", y = "-7 * center_x - 7 * center_y - 8" }, style = "full-map over the view", tile_diamond = [28, 14], tile_sprite_sheet = "iface.minimap-tiles (graphic 145); GetMinimapTileRect and GetListIconInnerRect/MarkRect", tiles = { ambient = "spec > 33 and spec < 36: GetListIconInnerRect(1,9) at dot", blocked = "blocked: GetMinimapTileRect(0,3)", blocked_spec = "blocked and spec > 19 and spec < 29: GetListIconInnerRect(0,8) at dot", fake_wall = "spec == 19: GetMinimapTileRect(0,3)", has_tile_spec = "has_tile_spec[col][row]: GetMinimapTileRect(0,3)", minimap_mask = "mask 1 or 2 on map edge: GetListIconInnerRect(1, mask+1) at dot", npcs = "npc by type: GetListIconInnerRect(4, direction) / (4, direction+4) for boss >=2 / (0,8) untargetable / (0,9) shop / (0,5) bank / (0,4) quest / (0,7) other; half blended", off_map_or_edge = "spec == 18", other_players = "other non-hidden player: GetListIconInnerRect(3, direction + 4), half blended", self = "own player: GetListIconInnerRect(3, direction) at screen or +2,+1 when grid mode; half blended", water = "spec == 30: GetListIconInnerRect(1,10) at dot" }, values = { grid = "minimap.grid", icons = "minimap.icons", visible = "minimap.page" } }

@@ -215,3 +215,24 @@ action = "message.destroy-item"
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 27 }]
 name = "Confirm crafting"
 action = "message.craft-item"
+
+[[preview]]
+name = "ok"
+[preview.values]
+"game.message_buttons" = 1
+"game.message_kind" = 0
+"game.message_line1" = "You cannot carry any more items."
+"game.message_line2" = ""
+"game.message_title" = "Information"
+"game.message_visible" = true
+
+[[preview]]
+name = "ok-cancel-hover"
+hover = "right"
+[preview.values]
+"game.message_buttons" = 3
+"game.message_kind" = 0
+"game.message_line1" = "Do you want to drop this item?"
+"game.message_line2" = ""
+"game.message_title" = "Confirm"
+"game.message_visible" = true

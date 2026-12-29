@@ -94,6 +94,8 @@ kind = "image"
 parent = "styles"
 rect = [1, 0, 31, 31]
 when = [{ value = "item.hovered", is = true }]
+shift = [{ value = "item.row", y = 2 }]
+accept = ["outside-parent"]
 sprite = "control.short-highlight"
 alpha = 12
 
@@ -121,6 +123,7 @@ kind = "area"
 rect = [309, 15, 103, 122]
 action = "barber.turn-preview"
 sound = "select"
+accept = ["overlapping-click-areas"]
 
 [[element]]
 id = "price"
@@ -133,7 +136,7 @@ align = "center"
 
 [[element]]
 id = "color-0"
-name = "Hair colour 1"
+name = "Hair color 1"
 kind = "area"
 rect = [47, 122, 18, 22]
 action = "barber.pick-color"
@@ -141,7 +144,7 @@ sound = "select"
 
 [[element]]
 id = "color-1"
-name = "Hair colour 2"
+name = "Hair color 2"
 kind = "area"
 rect = [69, 122, 18, 22]
 action = "barber.pick-color"
@@ -149,7 +152,7 @@ sound = "select"
 
 [[element]]
 id = "color-2"
-name = "Hair colour 3"
+name = "Hair color 3"
 kind = "area"
 rect = [91, 122, 18, 22]
 action = "barber.pick-color"
@@ -157,7 +160,7 @@ sound = "select"
 
 [[element]]
 id = "color-3"
-name = "Hair colour 4"
+name = "Hair color 4"
 kind = "area"
 rect = [113, 122, 18, 22]
 action = "barber.pick-color"
@@ -165,7 +168,7 @@ sound = "select"
 
 [[element]]
 id = "color-4"
-name = "Hair colour 5"
+name = "Hair color 5"
 kind = "area"
 rect = [135, 122, 18, 22]
 action = "barber.pick-color"
@@ -173,7 +176,7 @@ sound = "select"
 
 [[element]]
 id = "color-5"
-name = "Hair colour 6"
+name = "Hair color 6"
 kind = "area"
 rect = [157, 122, 18, 22]
 action = "barber.pick-color"
@@ -181,7 +184,7 @@ sound = "select"
 
 [[element]]
 id = "color-6"
-name = "Hair colour 7"
+name = "Hair color 7"
 kind = "area"
 rect = [179, 122, 18, 22]
 action = "barber.pick-color"
@@ -189,7 +192,7 @@ sound = "select"
 
 [[element]]
 id = "color-7"
-name = "Hair colour 8"
+name = "Hair color 8"
 kind = "area"
 rect = [201, 122, 18, 22]
 action = "barber.pick-color"
@@ -197,7 +200,7 @@ sound = "select"
 
 [[element]]
 id = "color-8"
-name = "Hair colour 9"
+name = "Hair color 9"
 kind = "area"
 rect = [223, 122, 18, 22]
 action = "barber.pick-color"
@@ -205,7 +208,7 @@ sound = "select"
 
 [[element]]
 id = "color-9"
-name = "Hair colour 10"
+name = "Hair color 10"
 kind = "area"
 rect = [245, 122, 18, 22]
 action = "barber.pick-color"
@@ -253,3 +256,45 @@ hit = [308, 151, 91, 28]
 action = "barber.close"
 sound = "dialog-button-click"
 sprite = "game.button-1"
+
+[[preview]]
+name = "default"
+hover = "styles#10"
+[preview.values]
+"barber.gold_name" = "gold"
+"barber.hair_color" = 2
+"barber.hair_style" = 3
+"barber.preview" = {  }
+"barber.preview_direction" = 0
+"barber.price" = 60
+"barber.style_count" = 40
+"barber.style_page" = 0
+"barber.styles" = [{ "item.hovered" = false, "item.style" = 1 }, { "item.hovered" = false, "item.style" = 2 }, { "item.hovered" = false, "item.style" = 3 }, { "item.hovered" = false, "item.style" = 4 }, { "item.hovered" = false, "item.style" = 5 }, { "item.hovered" = false, "item.style" = 6 }, { "item.hovered" = false, "item.style" = 7 }, { "item.hovered" = false, "item.style" = 8 }, { "item.hovered" = false, "item.style" = 9 }, { "item.hovered" = false, "item.style" = 10 }, { "item.hovered" = true, "item.style" = 11 }, { "item.hovered" = false, "item.style" = 12 }, { "item.hovered" = false, "item.style" = 13 }, { "item.hovered" = false, "item.style" = 14 }, { "item.hovered" = false, "item.style" = 15 }, { "item.hovered" = false, "item.style" = 16 }]
+
+[[preview]]
+name = "accept-hover"
+hover = "accept"
+[preview.values]
+"barber.gold_name" = "gold"
+"barber.hair_color" = 2
+"barber.hair_style" = 3
+"barber.preview" = {  }
+"barber.preview_direction" = 0
+"barber.price" = 60
+"barber.style_count" = 40
+"barber.style_page" = 0
+"barber.styles" = [{ "item.hovered" = false, "item.style" = 1 }, { "item.hovered" = false, "item.style" = 2 }, { "item.hovered" = false, "item.style" = 3 }, { "item.hovered" = false, "item.style" = 4 }, { "item.hovered" = false, "item.style" = 5 }, { "item.hovered" = false, "item.style" = 6 }, { "item.hovered" = false, "item.style" = 7 }, { "item.hovered" = false, "item.style" = 8 }, { "item.hovered" = false, "item.style" = 9 }, { "item.hovered" = false, "item.style" = 10 }, { "item.hovered" = true, "item.style" = 11 }, { "item.hovered" = false, "item.style" = 12 }, { "item.hovered" = false, "item.style" = 13 }, { "item.hovered" = false, "item.style" = 14 }, { "item.hovered" = false, "item.style" = 15 }, { "item.hovered" = false, "item.style" = 16 }]
+
+[[preview]]
+name = "arrows-hover"
+hover = "previous-page"
+[preview.values]
+"barber.gold_name" = "gold"
+"barber.hair_color" = 2
+"barber.hair_style" = 3
+"barber.preview" = {  }
+"barber.preview_direction" = 0
+"barber.price" = 60
+"barber.style_count" = 40
+"barber.style_page" = 0
+"barber.styles" = [{ "item.hovered" = false, "item.style" = 1 }, { "item.hovered" = false, "item.style" = 2 }, { "item.hovered" = false, "item.style" = 3 }, { "item.hovered" = false, "item.style" = 4 }, { "item.hovered" = false, "item.style" = 5 }, { "item.hovered" = false, "item.style" = 6 }, { "item.hovered" = false, "item.style" = 7 }, { "item.hovered" = false, "item.style" = 8 }, { "item.hovered" = false, "item.style" = 9 }, { "item.hovered" = false, "item.style" = 10 }, { "item.hovered" = true, "item.style" = 11 }, { "item.hovered" = false, "item.style" = 12 }, { "item.hovered" = false, "item.style" = 13 }, { "item.hovered" = false, "item.style" = 14 }, { "item.hovered" = false, "item.style" = 15 }, { "item.hovered" = false, "item.style" = 16 }]

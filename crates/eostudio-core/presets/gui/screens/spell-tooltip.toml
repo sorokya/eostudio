@@ -3,45 +3,30 @@ name = "Spell Tooltip"
 kind = "popup"
 rect = [252, 350, 443, 100]
 layer = 205
-when = [
-  { value = "main.page", is = "play" },
-  { value = "spells.tooltip_visible", is = true },
-]
-
-# Ctrl_tooltip.cpp:1-847 (spell side 438-570, 572-847), Ctrl_spells.cpp:42-46.
-# Tooltip(252, 350, 2); SetFlipEdge(566, 55); SetBottomLimit(446, 10);
-# SetRaise(-1). Frame is chat_panel_surface #0c0c0c alpha 175 (69%).
-# panel-spells-hover records the extended tooltip frame at 252,351, 103x53,
-# with line text at 262,355 and 15 px steps. No wheel handler reaches a spell
-# tooltip, so lines past six are never scrolled into view.
+when = [{ value = "main.page", is = "play" }, { value = "spells.tooltip_visible", is = true }]
 
 [[element]]
 id = "frame"
 name = "Spell Tooltip Frame"
 kind = "fill"
 rect = [0, 1, 103, 53]
-color = "#0c0c0c"
+shift = [{ value = "spell_tooltip.left", from = 252, x = 1 }, { value = "spell_tooltip.top", from = 351, y = 1 }]
 alpha = 175
+color = "#0c0c0c"
 grow = true
-shift = [
-  { value = "spell_tooltip.left", from = 252, x = 1, y = 0 },
-  { value = "spell_tooltip.top", from = 351, x = 0, y = 1 },
-]
 
 [[element]]
 id = "lines"
 name = "Spell Tooltip Lines"
 kind = "list"
 rect = [10, 5, 423, 90]
+shift = [{ value = "spell_tooltip.left", from = 252, x = 1 }, { value = "spell_tooltip.top", from = 351, y = 1 }]
+accept = ["outside-screen"]
 source = "spell_tooltip.lines"
 rows = 6
 columns = 1
 cell = [423, 15]
 flow = "down"
-shift = [
-  { value = "spell_tooltip.left", from = 252, x = 1, y = 0 },
-  { value = "spell_tooltip.top", from = 351, x = 0, y = 1 },
-]
 
 [[element]]
 id = "line-text"
@@ -49,43 +34,38 @@ name = "Spell Tooltip Line"
 kind = "label"
 parent = "lines"
 rect = [0, 0, 423, 12]
+accept = ["outside-screen"]
+color = { value = "item.color" }
 text = "{item.text}"
 style = "panel"
-color = { value = "item.color" }
 
 [[element]]
 id = "scroll-up"
 name = "Spell Tooltip Scroll Up Arrow"
 kind = "image"
 rect = [0, 0, 6, 4]
-sprite = "panels.tooltip-scroll-up"
 when = [{ value = "spell_tooltip.line_count", more_than = 6 }]
-shift = [
-  { value = "spell_tooltip.scroll_x", from = 252, x = 1, y = 0 },
-  { value = "spell_tooltip.scroll_up_y", from = 350, x = 0, y = 1 },
-]
+shift = [{ value = "spell_tooltip.scroll_x", from = 252, x = 1 }, { value = "spell_tooltip.scroll_up_y", from = 350, y = 1 }]
+sprite = "panels.tooltip-scroll-up"
 
 [[element]]
 id = "scroll-down"
 name = "Spell Tooltip Scroll Down Arrow"
 kind = "image"
 rect = [0, 0, 6, 4]
-sprite = "panels.tooltip-scroll-down"
 when = [{ value = "spell_tooltip.line_count", more_than = 6 }]
-shift = [
-  { value = "spell_tooltip.scroll_x", from = 252, x = 1, y = 0 },
-  { value = "spell_tooltip.scroll_down_y", from = 350, x = 0, y = 1 },
-]
+shift = [{ value = "spell_tooltip.scroll_x", from = 252, x = 1 }, { value = "spell_tooltip.scroll_down_y", from = 350, y = 1 }]
+sprite = "panels.tooltip-scroll-down"
 
 [[preview]]
 name = "hover"
 hover = "grid#0"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps", "panel-spells", "spell-tooltip"]
 [preview.values]
-"spells.slots" = [{ "item.icon" = 1, "item.name" = "Heal Self", "item.level" = 10, "item.column" = 0, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 2, "item.name" = "Spell 2", "item.level" = 27, "item.column" = 1, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 3, "item.name" = "Spell 3", "item.level" = 44, "item.column" = 2, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 4, "item.name" = "Spell 4", "item.level" = 61, "item.column" = 3, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 5, "item.name" = "Spell 5", "item.level" = 78, "item.column" = 4, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 3, "item.name" = "Spell 6", "item.level" = 15, "item.column" = 5, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 2, "item.name" = "Spell 7", "item.level" = 32, "item.column" = 6, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 2, "item.name" = "Spell 8", "item.level" = 49, "item.column" = 7, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 11, "item.name" = "Spell 9", "item.level" = 66, "item.column" = 0, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 12, "item.name" = "Spell 10", "item.level" = 83, "item.column" = 1, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 7, "item.name" = "Spell 11", "item.level" = 20, "item.column" = 2, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 7, "item.name" = "Spell 12", "item.level" = 37, "item.column" = 3, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 4, "item.name" = "Spell 13", "item.level" = 54, "item.column" = 4, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 13, "item.name" = "Spell 14", "item.level" = 71, "item.column" = 5, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 8, "item.name" = "Spell 15", "item.level" = 88, "item.column" = 6, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 9, "item.name" = "Spell 16", "item.level" = 25, "item.column" = 7, "item.row" = 1, "item.visible" = true, "item.selected" = false }]
-"spells.selected_id" = 1
-"spells.selected_icon" = 1
-"spells.selected_name" = "Heal Self"
-"spells.selected_level" = 10
-"spells.tooltip_visible" = true
 "spells.raise_lit" = false
+"spells.selected_icon" = 1
+"spells.selected_id" = 1
+"spells.selected_level" = 10
+"spells.selected_name" = "Heal Self"
+"spells.slots" = [{ "item.column" = 0, "item.icon" = 1, "item.level" = 10, "item.name" = "Heal Self", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 1, "item.icon" = 2, "item.level" = 27, "item.name" = "Spell 2", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 2, "item.icon" = 3, "item.level" = 44, "item.name" = "Spell 3", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 3, "item.icon" = 4, "item.level" = 61, "item.name" = "Spell 4", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 4, "item.icon" = 5, "item.level" = 78, "item.name" = "Spell 5", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 5, "item.icon" = 3, "item.level" = 15, "item.name" = "Spell 6", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 6, "item.icon" = 2, "item.level" = 32, "item.name" = "Spell 7", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 7, "item.icon" = 2, "item.level" = 49, "item.name" = "Spell 8", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 0, "item.icon" = 11, "item.level" = 66, "item.name" = "Spell 9", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 1, "item.icon" = 12, "item.level" = 83, "item.name" = "Spell 10", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 2, "item.icon" = 7, "item.level" = 20, "item.name" = "Spell 11", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 3, "item.icon" = 7, "item.level" = 37, "item.name" = "Spell 12", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 4, "item.icon" = 4, "item.level" = 54, "item.name" = "Spell 13", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 5, "item.icon" = 13, "item.level" = 71, "item.name" = "Spell 14", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 6, "item.icon" = 8, "item.level" = 88, "item.name" = "Spell 15", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 7, "item.icon" = 9, "item.level" = 25, "item.name" = "Spell 16", "item.row" = 1, "item.selected" = false, "item.visible" = true }]
+"spells.tooltip_visible" = true

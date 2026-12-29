@@ -13,8 +13,9 @@ name = "Memo window"
 kind = "image"
 rect = [0, 0, 284, 290]
 hit = [0, 0, 285, 291]
-sprite = "shop.background"
 drag = "window"
+accept = ["overlapping-click-areas"]
+sprite = "shop.background"
 
 [[element]]
 id = "title"
@@ -29,20 +30,25 @@ id = "preview"
 name = "Item or npc picture"
 kind = "picture"
 rect = [23, 52, 223, 104]
-value = "memo.preview_graphic"
 when = [{ value = "memo.page", not = "text" }, { value = "memo.scroll", less_than = 6 }]
+value = "memo.preview_graphic"
+
 [[element.case]]
 when = [{ value = "memo.scroll", is = 1 }]
 rect = [23, 52, 223, 88]
+
 [[element.case]]
 when = [{ value = "memo.scroll", is = 2 }]
 rect = [23, 52, 223, 72]
+
 [[element.case]]
 when = [{ value = "memo.scroll", is = 3 }]
 rect = [23, 52, 223, 56]
+
 [[element.case]]
 when = [{ value = "memo.scroll", is = 4 }]
 rect = [23, 52, 223, 40]
+
 [[element.case]]
 when = [{ value = "memo.scroll", is = 5 }]
 rect = [23, 52, 223, 24]
@@ -63,9 +69,9 @@ name = "Hovered memo line"
 kind = "image"
 parent = "lines"
 rect = [0, 0, 232, 16]
+when = [{ value = "item.hovered", is = true }]
 sprite = "control.row-highlight"
 alpha = 12
-when = [{ value = "item.hovered", is = true }]
 
 [[element]]
 id = "line-name"
@@ -92,12 +98,12 @@ name = "Memo scroll bar"
 kind = "scrollbar"
 rect = [252, 44, 16, 200]
 target = "lines"
-travel = 152
-step = 1
-repeat = 4
 up = { rect = [252, 44, 16, 15], hit = [252, 44, 16, 16], sprite = "window.scroll-up" }
 down = { rect = [252, 228, 16, 15], hit = [252, 228, 16, 16], sprite = "window.scroll-down" }
 thumb = { rect = [252, 60, 16, 15], hit = [252, 58, 16, 16], sprite = "window.scroll-thumb" }
+travel = 152
+step = 1
+repeat = 4
 
 [[element]]
 id = "close"
@@ -105,9 +111,9 @@ name = "Close"
 kind = "button"
 rect = [96, 252, 90, 28]
 hit = [92, 253, 91, 27]
-sprite = "game.button-1"
 action = "memo.close"
 sound = "dialog-button-click"
+sprite = "game.button-1"
 
 [[preview]]
 name = "Memo text"
@@ -116,15 +122,15 @@ name = "Memo text"
 name = "Memo item"
 [preview.values]
 "memo.page" = "item"
-"memo.title" = "Item : Apple"
 "memo.preview_graphic" = 1
+"memo.title" = "Item : Apple"
 
 [[preview]]
 name = "Memo npc"
 [preview.values]
 "memo.page" = "npc"
-"memo.title" = "Npc : Slime - lvl 3"
 "memo.preview_graphic" = 2
+"memo.title" = "Npc : Slime - lvl 3"
 
 [[preview]]
 name = "Memo, empty"
@@ -134,19 +140,5 @@ name = "Memo, empty"
 [[preview]]
 name = "Memo, long list"
 [preview.values]
-"memo.lines" = [
-  { "item.name" = "Line 1", "item.value" = "1", "item.hovered" = false },
-  { "item.name" = "Line 2", "item.value" = "2", "item.hovered" = false },
-  { "item.name" = "Line 3", "item.value" = "3", "item.hovered" = false },
-  { "item.name" = "Line 4", "item.value" = "4", "item.hovered" = false },
-  { "item.name" = "Line 5", "item.value" = "5", "item.hovered" = false },
-  { "item.name" = "Line 6", "item.value" = "6", "item.hovered" = false },
-  { "item.name" = "Line 7", "item.value" = "7", "item.hovered" = false },
-  { "item.name" = "Line 8", "item.value" = "8", "item.hovered" = false },
-  { "item.name" = "Line 9", "item.value" = "9", "item.hovered" = false },
-  { "item.name" = "Line 10", "item.value" = "10", "item.hovered" = false },
-  { "item.name" = "Line 11", "item.value" = "11", "item.hovered" = false },
-  { "item.name" = "Line 12", "item.value" = "12", "item.hovered" = false },
-  { "item.name" = "Line 13", "item.value" = "13", "item.hovered" = false },
-]
+"memo.lines" = [{ "item.hovered" = false, "item.name" = "Line 1", "item.value" = "1" }, { "item.hovered" = false, "item.name" = "Line 2", "item.value" = "2" }, { "item.hovered" = false, "item.name" = "Line 3", "item.value" = "3" }, { "item.hovered" = false, "item.name" = "Line 4", "item.value" = "4" }, { "item.hovered" = false, "item.name" = "Line 5", "item.value" = "5" }, { "item.hovered" = false, "item.name" = "Line 6", "item.value" = "6" }, { "item.hovered" = false, "item.name" = "Line 7", "item.value" = "7" }, { "item.hovered" = false, "item.name" = "Line 8", "item.value" = "8" }, { "item.hovered" = false, "item.name" = "Line 9", "item.value" = "9" }, { "item.hovered" = false, "item.name" = "Line 10", "item.value" = "10" }, { "item.hovered" = false, "item.name" = "Line 11", "item.value" = "11" }, { "item.hovered" = false, "item.name" = "Line 12", "item.value" = "12" }, { "item.hovered" = false, "item.name" = "Line 13", "item.value" = "13" }]
 "memo.scroll" = 1

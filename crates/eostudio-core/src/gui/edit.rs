@@ -100,84 +100,190 @@ pub enum ElementField {
 impl Element {
     fn set_field(&mut self, field: ElementField) -> ElementField {
         match field {
-            ElementField::Name(value) => ElementField::Name(std::mem::replace(&mut self.name, value)),
-            ElementField::Parent(value) => ElementField::Parent(std::mem::replace(&mut self.parent, value)),
-            ElementField::Rect(value) => ElementField::Rect(std::mem::replace(&mut self.rect, value)),
+            ElementField::Name(value) => {
+                ElementField::Name(std::mem::replace(&mut self.name, value))
+            }
+            ElementField::Parent(value) => {
+                ElementField::Parent(std::mem::replace(&mut self.parent, value))
+            }
+            ElementField::Rect(value) => {
+                ElementField::Rect(std::mem::replace(&mut self.rect, value))
+            }
             ElementField::Hit(value) => ElementField::Hit(std::mem::replace(&mut self.hit, value)),
-            ElementField::HoverHit(value) => ElementField::HoverHit(std::mem::replace(&mut self.hover_hit, value)),
+            ElementField::HoverHit(value) => {
+                ElementField::HoverHit(std::mem::replace(&mut self.hover_hit, value))
+            }
             ElementField::HitShape(value) => {
                 ElementField::HitShape(std::mem::replace(&mut self.hit_shape, value))
             }
-            ElementField::Sprite(value) => ElementField::Sprite(std::mem::replace(&mut self.sprite, value)),
-            ElementField::State(value) => ElementField::State(std::mem::replace(&mut self.state, value)),
-            ElementField::Frame(value) => ElementField::Frame(std::mem::replace(&mut self.frame, value)),
-            ElementField::Alpha(value) => ElementField::Alpha(std::mem::replace(&mut self.alpha, value)),
-            ElementField::Tile(value) => ElementField::Tile(std::mem::replace(&mut self.tile, value)),
-            ElementField::Color(value) => ElementField::Color(std::mem::replace(&mut self.color, value)),
-            ElementField::Caption(value) => ElementField::Caption(std::mem::replace(&mut self.caption, value)),
-            ElementField::Text(value) => ElementField::Text(std::mem::replace(&mut self.text, value)),
-            ElementField::Style(value) => ElementField::Style(std::mem::replace(&mut self.style, value)),
-            ElementField::Underline(value) => ElementField::Underline(std::mem::replace(&mut self.underline, value)),
-            ElementField::Size(value) => ElementField::Size(std::mem::replace(&mut self.size, value)),
-            ElementField::Align(value) => ElementField::Align(std::mem::replace(&mut self.align, value)),
-            ElementField::Wrap(value) => ElementField::Wrap(std::mem::replace(&mut self.wrap, value)),
+            ElementField::Sprite(value) => {
+                ElementField::Sprite(std::mem::replace(&mut self.sprite, value))
+            }
+            ElementField::State(value) => {
+                ElementField::State(std::mem::replace(&mut self.state, value))
+            }
+            ElementField::Frame(value) => {
+                ElementField::Frame(std::mem::replace(&mut self.frame, value))
+            }
+            ElementField::Alpha(value) => {
+                ElementField::Alpha(std::mem::replace(&mut self.alpha, value))
+            }
+            ElementField::Tile(value) => {
+                ElementField::Tile(std::mem::replace(&mut self.tile, value))
+            }
+            ElementField::Color(value) => {
+                ElementField::Color(std::mem::replace(&mut self.color, value))
+            }
+            ElementField::Caption(value) => {
+                ElementField::Caption(std::mem::replace(&mut self.caption, value))
+            }
+            ElementField::Text(value) => {
+                ElementField::Text(std::mem::replace(&mut self.text, value))
+            }
+            ElementField::Style(value) => {
+                ElementField::Style(std::mem::replace(&mut self.style, value))
+            }
+            ElementField::Underline(value) => {
+                ElementField::Underline(std::mem::replace(&mut self.underline, value))
+            }
+            ElementField::Size(value) => {
+                ElementField::Size(std::mem::replace(&mut self.size, value))
+            }
+            ElementField::Align(value) => {
+                ElementField::Align(std::mem::replace(&mut self.align, value))
+            }
+            ElementField::Wrap(value) => {
+                ElementField::Wrap(std::mem::replace(&mut self.wrap, value))
+            }
             ElementField::LineHeight(value) => {
                 ElementField::LineHeight(std::mem::replace(&mut self.line_height, value))
             }
-            ElementField::MaxLines(value) => ElementField::MaxLines(std::mem::replace(&mut self.max_lines, value)),
-            ElementField::Value(value) => ElementField::Value(std::mem::replace(&mut self.value, value)),
+            ElementField::MaxLines(value) => {
+                ElementField::MaxLines(std::mem::replace(&mut self.max_lines, value))
+            }
+            ElementField::Value(value) => {
+                ElementField::Value(std::mem::replace(&mut self.value, value))
+            }
             ElementField::MaxLength(value) => {
                 ElementField::MaxLength(std::mem::replace(&mut self.max_length, value))
             }
-            ElementField::Filter(value) => ElementField::Filter(std::mem::replace(&mut self.filter, value)),
+            ElementField::Filter(value) => {
+                ElementField::Filter(std::mem::replace(&mut self.filter, value))
+            }
             ElementField::LetterCase(value) => {
                 ElementField::LetterCase(std::mem::replace(&mut self.letter_case, value))
             }
-            ElementField::Password(value) => ElementField::Password(std::mem::replace(&mut self.password, value)),
-            ElementField::Multiline(value) => ElementField::Multiline(std::mem::replace(&mut self.multiline, value)),
-            ElementField::Lines(value) => ElementField::Lines(std::mem::replace(&mut self.lines, value)),
-            ElementField::Border(value) => ElementField::Border(std::mem::replace(&mut self.border, value)),
+            ElementField::Password(value) => {
+                ElementField::Password(std::mem::replace(&mut self.password, value))
+            }
+            ElementField::Multiline(value) => {
+                ElementField::Multiline(std::mem::replace(&mut self.multiline, value))
+            }
+            ElementField::Lines(value) => {
+                ElementField::Lines(std::mem::replace(&mut self.lines, value))
+            }
+            ElementField::Border(value) => {
+                ElementField::Border(std::mem::replace(&mut self.border, value))
+            }
             ElementField::Background(value) => {
                 ElementField::Background(std::mem::replace(&mut self.background, value))
             }
-            ElementField::Strength(value) => ElementField::Strength(std::mem::replace(&mut self.strength, value)),
-            ElementField::Spaces(value) => ElementField::Spaces(std::mem::replace(&mut self.spaces, value)),
+            ElementField::Strength(value) => {
+                ElementField::Strength(std::mem::replace(&mut self.strength, value))
+            }
+            ElementField::Spaces(value) => {
+                ElementField::Spaces(std::mem::replace(&mut self.spaces, value))
+            }
             ElementField::Min(value) => ElementField::Min(std::mem::replace(&mut self.min, value)),
             ElementField::Max(value) => ElementField::Max(std::mem::replace(&mut self.max, value)),
-            ElementField::Source(value) => ElementField::Source(std::mem::replace(&mut self.source, value)),
-            ElementField::Rows(value) => ElementField::Rows(std::mem::replace(&mut self.rows, value)),
-            ElementField::Columns(value) => ElementField::Columns(std::mem::replace(&mut self.columns, value)),
-            ElementField::Cell(value) => ElementField::Cell(std::mem::replace(&mut self.cell, value)),
-            ElementField::Flow(value) => ElementField::Flow(std::mem::replace(&mut self.flow, value)),
-            ElementField::Places(value) => ElementField::Places(std::mem::replace(&mut self.places, value)),
-            ElementField::Target(value) => ElementField::Target(std::mem::replace(&mut self.target, value)),
+            ElementField::Source(value) => {
+                ElementField::Source(std::mem::replace(&mut self.source, value))
+            }
+            ElementField::Rows(value) => {
+                ElementField::Rows(std::mem::replace(&mut self.rows, value))
+            }
+            ElementField::Columns(value) => {
+                ElementField::Columns(std::mem::replace(&mut self.columns, value))
+            }
+            ElementField::Cell(value) => {
+                ElementField::Cell(std::mem::replace(&mut self.cell, value))
+            }
+            ElementField::Flow(value) => {
+                ElementField::Flow(std::mem::replace(&mut self.flow, value))
+            }
+            ElementField::Places(value) => {
+                ElementField::Places(std::mem::replace(&mut self.places, value))
+            }
+            ElementField::Target(value) => {
+                ElementField::Target(std::mem::replace(&mut self.target, value))
+            }
             ElementField::Up(value) => ElementField::Up(std::mem::replace(&mut self.up, value)),
-            ElementField::Down(value) => ElementField::Down(std::mem::replace(&mut self.down, value)),
-            ElementField::Thumb(value) => ElementField::Thumb(std::mem::replace(&mut self.thumb, value)),
-            ElementField::Travel(value) => ElementField::Travel(std::mem::replace(&mut self.travel, value)),
-            ElementField::Step(value) => ElementField::Step(std::mem::replace(&mut self.step, value)),
-            ElementField::Repeat(value) => ElementField::Repeat(std::mem::replace(&mut self.repeat, value)),
-            ElementField::Knob(value) => ElementField::Knob(std::mem::replace(&mut self.knob, value)),
-            ElementField::Segments(value) => ElementField::Segments(std::mem::replace(&mut self.segments, value)),
-            ElementField::Length(value) => ElementField::Length(std::mem::replace(&mut self.length, value)),
-            ElementField::Direction(value) => ElementField::Direction(std::mem::replace(&mut self.direction, value)),
-            ElementField::Pose(value) => ElementField::Pose(std::mem::replace(&mut self.pose, value)),
-            ElementField::Special(value) => ElementField::Special(std::mem::replace(&mut self.special, value)),
-            ElementField::Settings(value) => ElementField::Settings(std::mem::replace(&mut self.settings, value)),
-            ElementField::Action(value) => ElementField::Action(std::mem::replace(&mut self.action, value)),
+            ElementField::Down(value) => {
+                ElementField::Down(std::mem::replace(&mut self.down, value))
+            }
+            ElementField::Thumb(value) => {
+                ElementField::Thumb(std::mem::replace(&mut self.thumb, value))
+            }
+            ElementField::Travel(value) => {
+                ElementField::Travel(std::mem::replace(&mut self.travel, value))
+            }
+            ElementField::Step(value) => {
+                ElementField::Step(std::mem::replace(&mut self.step, value))
+            }
+            ElementField::Repeat(value) => {
+                ElementField::Repeat(std::mem::replace(&mut self.repeat, value))
+            }
+            ElementField::Knob(value) => {
+                ElementField::Knob(std::mem::replace(&mut self.knob, value))
+            }
+            ElementField::Segments(value) => {
+                ElementField::Segments(std::mem::replace(&mut self.segments, value))
+            }
+            ElementField::Length(value) => {
+                ElementField::Length(std::mem::replace(&mut self.length, value))
+            }
+            ElementField::Direction(value) => {
+                ElementField::Direction(std::mem::replace(&mut self.direction, value))
+            }
+            ElementField::Pose(value) => {
+                ElementField::Pose(std::mem::replace(&mut self.pose, value))
+            }
+            ElementField::Special(value) => {
+                ElementField::Special(std::mem::replace(&mut self.special, value))
+            }
+            ElementField::Settings(value) => {
+                ElementField::Settings(std::mem::replace(&mut self.settings, value))
+            }
+            ElementField::Action(value) => {
+                ElementField::Action(std::mem::replace(&mut self.action, value))
+            }
             ElementField::RightAction(value) => {
                 ElementField::RightAction(std::mem::replace(&mut self.right_action, value))
             }
             ElementField::DoubleAction(value) => {
                 ElementField::DoubleAction(std::mem::replace(&mut self.double_action, value))
             }
-            ElementField::Hint(value) => ElementField::Hint(std::mem::replace(&mut self.hint, value)),
-            ElementField::Tooltip(value) => ElementField::Tooltip(std::mem::replace(&mut self.tooltip, value)),
-            ElementField::Sound(value) => ElementField::Sound(std::mem::replace(&mut self.sound, value)),
-            ElementField::Drag(value) => ElementField::Drag(std::mem::replace(&mut self.drag, value)),
-            ElementField::Drop(value) => ElementField::Drop(std::mem::replace(&mut self.drop, value)),
-            ElementField::Shift(value) => ElementField::Shift(std::mem::replace(&mut self.shift, value)),
-            ElementField::When(value) => ElementField::When(std::mem::replace(&mut self.when, value)),
+            ElementField::Hint(value) => {
+                ElementField::Hint(std::mem::replace(&mut self.hint, value))
+            }
+            ElementField::Tooltip(value) => {
+                ElementField::Tooltip(std::mem::replace(&mut self.tooltip, value))
+            }
+            ElementField::Sound(value) => {
+                ElementField::Sound(std::mem::replace(&mut self.sound, value))
+            }
+            ElementField::Drag(value) => {
+                ElementField::Drag(std::mem::replace(&mut self.drag, value))
+            }
+            ElementField::Drop(value) => {
+                ElementField::Drop(std::mem::replace(&mut self.drop, value))
+            }
+            ElementField::Shift(value) => {
+                ElementField::Shift(std::mem::replace(&mut self.shift, value))
+            }
+            ElementField::When(value) => {
+                ElementField::When(std::mem::replace(&mut self.when, value))
+            }
         }
     }
 }
@@ -306,7 +412,11 @@ fn valid_new_key(kind: &RenameKind, key: &str) -> bool {
 }
 
 /// Applies one edit and returns the inverse edit to undo it.
-pub fn apply_edit(data: &mut GuiData, builtin: &GuiData, edit: GuiEdit) -> Result<GuiEdit, EditError> {
+pub fn apply_edit(
+    data: &mut GuiData,
+    builtin: &GuiData,
+    edit: GuiEdit,
+) -> Result<GuiEdit, EditError> {
     match edit {
         GuiEdit::ChangeField {
             screen,
@@ -400,7 +510,11 @@ pub fn apply_edit(data: &mut GuiData, builtin: &GuiData, edit: GuiEdit) -> Resul
                 .screens
                 .get_mut(&screen)
                 .ok_or_else(|| EditError::MissingScreen(screen.clone()))?;
-            if screen_ref.elements.iter().any(|candidate| candidate.id == element.id) {
+            if screen_ref
+                .elements
+                .iter()
+                .any(|candidate| candidate.id == element.id)
+            {
                 return Err(EditError::DuplicateElement {
                     screen,
                     element: element.id,
@@ -419,10 +533,11 @@ pub fn apply_edit(data: &mut GuiData, builtin: &GuiData, edit: GuiEdit) -> Resul
                 .screens
                 .get_mut(&screen)
                 .ok_or_else(|| EditError::MissingScreen(screen.clone()))?;
-            let index = element_index(screen_ref, &element).ok_or_else(|| EditError::MissingElement {
-                screen: screen.clone(),
-                element: element.clone(),
-            })?;
+            let index =
+                element_index(screen_ref, &element).ok_or_else(|| EditError::MissingElement {
+                    screen: screen.clone(),
+                    element: element.clone(),
+                })?;
             let removed = screen_ref.elements.remove(index);
             Ok(GuiEdit::AddElement {
                 screen,
@@ -439,16 +554,21 @@ pub fn apply_edit(data: &mut GuiData, builtin: &GuiData, edit: GuiEdit) -> Resul
                 .screens
                 .get_mut(&screen)
                 .ok_or_else(|| EditError::MissingScreen(screen.clone()))?;
-            if screen_ref.elements.iter().any(|candidate| candidate.id == new_id) {
+            if screen_ref
+                .elements
+                .iter()
+                .any(|candidate| candidate.id == new_id)
+            {
                 return Err(EditError::DuplicateElement {
                     screen,
                     element: new_id,
                 });
             }
-            let index = element_index(screen_ref, &element).ok_or_else(|| EditError::MissingElement {
-                screen: screen.clone(),
-                element: element.clone(),
-            })?;
+            let index =
+                element_index(screen_ref, &element).ok_or_else(|| EditError::MissingElement {
+                    screen: screen.clone(),
+                    element: element.clone(),
+                })?;
             let mut copy = screen_ref.elements[index].clone();
             copy.id = new_id.clone();
             screen_ref.elements.insert(index + 1, copy);
@@ -466,10 +586,11 @@ pub fn apply_edit(data: &mut GuiData, builtin: &GuiData, edit: GuiEdit) -> Resul
                 .screens
                 .get_mut(&screen)
                 .ok_or_else(|| EditError::MissingScreen(screen.clone()))?;
-            let old_index = element_index(screen_ref, &element).ok_or_else(|| EditError::MissingElement {
-                screen: screen.clone(),
-                element: element.clone(),
-            })?;
+            let old_index =
+                element_index(screen_ref, &element).ok_or_else(|| EditError::MissingElement {
+                    screen: screen.clone(),
+                    element: element.clone(),
+                })?;
             let item = screen_ref.elements.remove(old_index);
             let target = to_index.min(screen_ref.elements.len());
             screen_ref.elements.insert(target, item);
@@ -488,10 +609,11 @@ pub fn apply_edit(data: &mut GuiData, builtin: &GuiData, edit: GuiEdit) -> Resul
                 .screens
                 .get_mut(&screen)
                 .ok_or_else(|| EditError::MissingScreen(screen.clone()))?;
-            let index = element_index(screen_ref, &element).ok_or_else(|| EditError::MissingElement {
-                screen: screen.clone(),
-                element: element.clone(),
-            })?;
+            let index =
+                element_index(screen_ref, &element).ok_or_else(|| EditError::MissingElement {
+                    screen: screen.clone(),
+                    element: element.clone(),
+                })?;
             if parent.as_deref() == Some(element.as_str()) {
                 return Err(EditError::SelfParent { element });
             }
@@ -528,14 +650,20 @@ pub fn apply_edit(data: &mut GuiData, builtin: &GuiData, edit: GuiEdit) -> Resul
                 .screens
                 .get_mut(&screen)
                 .ok_or_else(|| EditError::MissingScreen(screen.clone()))?;
-            let index = element_index(screen_ref, &element).ok_or_else(|| EditError::MissingElement {
-                screen: screen.clone(),
-                element: element.clone(),
-            })?;
+            let index =
+                element_index(screen_ref, &element).ok_or_else(|| EditError::MissingElement {
+                    screen: screen.clone(),
+                    element: element.clone(),
+                })?;
             let default = builtin
                 .screens
                 .get(&screen)
-                .and_then(|builtin_screen| builtin_screen.elements.iter().find(|item| item.id == element))
+                .and_then(|builtin_screen| {
+                    builtin_screen
+                        .elements
+                        .iter()
+                        .find(|item| item.id == element)
+                })
                 .cloned()
                 .ok_or_else(|| EditError::NoDefault(format!("{screen}.{element}")))?;
             let old = std::mem::replace(&mut screen_ref.elements[index], default);
@@ -594,7 +722,10 @@ pub fn apply_edit(data: &mut GuiData, builtin: &GuiData, edit: GuiEdit) -> Resul
                 // Adding at the end when undoing a delete.
                 let id = element.id.clone();
                 screen_ref.elements.insert(index, element);
-                return Ok(GuiEdit::DeleteElement { screen, element: id });
+                return Ok(GuiEdit::DeleteElement {
+                    screen,
+                    element: id,
+                });
             } else {
                 std::mem::replace(&mut screen_ref.elements[index], element)
             };
@@ -677,12 +808,19 @@ fn rename_in_map<T>(map: &mut BTreeMap<String, T>, old: &str, new: &str) -> Resu
     if map.contains_key(new) {
         return Err(EditError::DuplicateKey(new.to_owned()));
     }
-    let value = map.remove(old).ok_or_else(|| EditError::MissingKey(old.to_owned()))?;
+    let value = map
+        .remove(old)
+        .ok_or_else(|| EditError::MissingKey(old.to_owned()))?;
     map.insert(new.to_owned(), value);
     Ok(())
 }
 
-fn rename_key(data: &mut GuiData, kind: &RenameKind, old: &str, new: &str) -> Result<(), EditError> {
+fn rename_key(
+    data: &mut GuiData,
+    kind: &RenameKind,
+    old: &str,
+    new: &str,
+) -> Result<(), EditError> {
     match kind {
         RenameKind::Style => {
             rename_in_map(&mut data.theme.styles, old, new)?;
@@ -700,10 +838,10 @@ fn rename_key(data: &mut GuiData, kind: &RenameKind, old: &str, new: &str) -> Re
                         element.sound = Some(new.to_owned());
                     }
                     for case in &mut element.cases {
-                        if let Some(Some(sound)) = &mut case.fields.sound {
-                            if sound == old {
-                                *sound = new.to_owned();
-                            }
+                        if let Some(Some(sound)) = &mut case.fields.sound
+                            && sound == old
+                        {
+                            *sound = new.to_owned();
                         }
                     }
                 }
@@ -840,10 +978,10 @@ fn rename_key(data: &mut GuiData, kind: &RenameKind, old: &str, new: &str) -> Re
 fn rewrite_value_key(data: &mut GuiData, old: &str, new: &str) {
     // Value map itself is already renamed by the caller; rewrite references.
     for value in data.values.values_mut() {
-        if let Some(GuiValue::Map(map)) = &mut value.sample {
-            if let Some(item) = map.remove(old) {
-                map.insert(new.to_owned(), item);
-            }
+        if let Some(GuiValue::Map(map)) = &mut value.sample
+            && let Some(item) = map.remove(old)
+        {
+            map.insert(new.to_owned(), item);
         }
     }
     for screen in data.screens.values_mut() {
@@ -881,19 +1019,18 @@ fn rewrite_all_templates(data: &mut GuiData, old: &str, new: &str, text: bool) {
     }
     for screen in data.screens.values_mut() {
         for element in &mut screen.elements {
-            for slot in [&mut element.text, &mut element.hint, &mut element.caption] {
-                if let Some(template) = slot {
-                    *template = replace_template_key(template, old, new, text);
-                }
+            for template in [&mut element.text, &mut element.hint, &mut element.caption]
+                .into_iter()
+                .flatten()
+            {
+                *template = replace_template_key(template, old, new, text);
             }
             for case in &mut element.cases {
                 if let Some(template) = &mut case.fields.text {
                     *template = replace_template_key(template, old, new, text);
                 }
-                if let Some(template) = &mut case.fields.hint {
-                    if let Some(template) = template {
-                        *template = replace_template_key(template, old, new, text);
-                    }
+                if let Some(Some(template)) = &mut case.fields.hint {
+                    *template = replace_template_key(template, old, new, text);
                 }
                 if let Some(template) = &mut case.fields.caption {
                     *template = replace_template_key(template, old, new, text);
@@ -1010,17 +1147,11 @@ fn rewrite_numeric_ref(value: &mut Option<NumericRef>, old: &str, new: &str) {
 }
 
 fn rewrite_element_values(element: &mut Element, old: &str, new: &str) {
-    if let Some(GuiValue::Map(map)) = None::<&mut GuiValue> {
-        let _ = map;
-    }
-    for slot in [
-        &mut element.text,
-        &mut element.hint,
-        &mut element.caption,
-    ] {
-        if let Some(template) = slot {
-            *template = replace_template_key(template, old, new, false);
-        }
+    for template in [&mut element.text, &mut element.hint, &mut element.caption]
+        .into_iter()
+        .flatten()
+    {
+        *template = replace_template_key(template, old, new, false);
     }
     for condition in &mut element.when {
         rewrite_condition_values(condition, old, new);
@@ -1103,9 +1234,6 @@ fn rewrite_element_style(element: &mut Element, old: &str, new: &str) {
         && style == old
     {
         *style = new.to_owned();
-    }
-    if let Some(style) = &mut element.knob.as_mut().and_then(|_| None::<&mut String>) {
-        let _ = style;
     }
     for case in &mut element.cases {
         if let Some(style) = &mut case.fields.style

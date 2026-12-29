@@ -30,7 +30,7 @@ when = [{ any = [{ value = "menu.message.shows_image", is = false }, { value = "
 text = "{menu.message.line_1}"
 style = "popup"
 line_height = 16
-max_lines = 1
+max_lines = 2
 
 [[element.case]]
 when = [{ value = "menu.message.shows_image", is = false }]
@@ -42,29 +42,6 @@ wrap = 250
 when = [{ value = "menu.message.shows_image", is = true }]
 name = "First Message Line Beside Picture"
 rect = [100, 61, 170, 15]
-wrap = 170
-
-[[element]]
-id = "line-2"
-name = "Second Message Line"
-kind = "label"
-rect = [20, 77, 250, 15]
-when = [{ any = [{ value = "menu.message.shows_image", is = false }, { value = "menu.message.shows_image", is = true }] }]
-text = "{menu.message.line_2}"
-style = "popup"
-line_height = 16
-max_lines = 1
-
-[[element.case]]
-when = [{ value = "menu.message.shows_image", is = false }]
-name = "Second Message Line"
-rect = [20, 77, 250, 15]
-wrap = 250
-
-[[element.case]]
-when = [{ value = "menu.message.shows_image", is = true }]
-name = "Second Message Line Beside Picture"
-rect = [100, 77, 170, 15]
 wrap = 170
 
 [[element]]
@@ -139,3 +116,113 @@ hit = [89, 114, 89, 27]
 when = [{ value = "menu-message-box.page", is = "confirm" }]
 action = "menu.message-confirm"
 sprite = "menu.small-button-4"
+
+[[preview]]
+name = "plain"
+open = ["main-menu", "menu-message-box"]
+[preview.values]
+"menu-message-box.page" = "plain"
+"menu.account_progress" = 0
+"menu.message.line_1" = "Please check the fields and try again."
+"menu.message.line_2" = ""
+"menu.message.shows_image" = false
+"menu.message.title" = "Information"
+"menu.version_line" = "0.3.29V -h: 127.0.0.1"
+
+[[preview]]
+name = "plain-hover"
+hover = "close"
+open = ["main-menu", "menu-message-box"]
+[preview.values]
+"menu-message-box.page" = "plain"
+"menu.account_progress" = 0
+"menu.message.line_1" = "Please check the fields and try again."
+"menu.message.line_2" = ""
+"menu.message.shows_image" = false
+"menu.message.title" = "Information"
+"menu.version_line" = "0.3.29V -h: 127.0.0.1"
+
+[[preview]]
+name = "confirm"
+open = ["main-menu", "menu-message-box"]
+[preview.values]
+"menu-message-box.page" = "confirm"
+"menu.account_progress" = 0
+"menu.message.line_1" = "Do you want to continue?"
+"menu.message.line_2" = ""
+"menu.message.shows_image" = false
+"menu.message.title" = "Confirm"
+"menu.version_line" = "0.3.29V -h: 127.0.0.1"
+
+[[preview]]
+name = "confirm-hover"
+hover = "confirm"
+open = ["main-menu", "menu-message-box"]
+[preview.values]
+"menu-message-box.page" = "confirm"
+"menu.account_progress" = 0
+"menu.message.line_1" = "Do you want to continue?"
+"menu.message.line_2" = ""
+"menu.message.shows_image" = false
+"menu.message.title" = "Confirm"
+"menu.version_line" = "0.3.29V -h: 127.0.0.1"
+
+[[preview]]
+name = "progress"
+open = ["main-menu", "menu-message-box"]
+[preview.values]
+"menu-message-box.page" = "progress"
+"menu.account_progress" = 0
+"menu.message.line_1" = "Please wait while your account is created."
+"menu.message.line_2" = ""
+"menu.message.shows_image" = false
+"menu.message.title" = "Creating account"
+"menu.version_line" = "0.3.29V -h: 127.0.0.1"
+
+[[preview]]
+name = "progress-filled"
+open = ["main-menu", "menu-message-box"]
+[preview.values]
+"menu-message-box.page" = "progress"
+"menu.account_progress" = 142
+"menu.message.line_1" = "Please wait while your account is created."
+"menu.message.line_2" = ""
+"menu.message.shows_image" = false
+"menu.message.title" = "Creating account"
+"menu.version_line" = "0.3.29V -h: 127.0.0.1"
+
+[[preview]]
+name = "image"
+open = ["main-menu", "menu-message-box"]
+[preview.values]
+"menu-message-box.page" = "plain"
+"menu.account_progress" = 0
+"menu.message.line_1" = "Use the arrow keys to choose a letter."
+"menu.message.line_2" = ""
+"menu.message.shows_image" = true
+"menu.message.title" = "Information"
+"menu.version_line" = "0.3.29V -h: 127.0.0.1"
+
+[[preview]]
+name = "recover-notice"
+open = ["main-menu", "menu-message-box"]
+[preview.values]
+"menu-message-box.page" = "recover-notice"
+"menu.account_progress" = 0
+"menu.message.line_1" = "The account recover feature is not supported on this server."
+"menu.message.line_2" = ""
+"menu.message.shows_image" = false
+"menu.message.title" = "Account recover"
+"menu.version_line" = "0.3.29V -h: 127.0.0.1"
+
+[[preview]]
+name = "recover-accepted"
+open = ["main-menu", "menu-message-box"]
+[preview.values]
+"menu-message-box.page" = "recover-accepted"
+"menu.account_progress" = 0
+"menu.message.line_1" = "Recover request accepted. Check your email."
+"menu.message.line_2" = ""
+"menu.message.shows_image" = false
+"menu.message.title" = "Account recover"
+"menu.version_line" = "0.3.29V -h: 127.0.0.1"
