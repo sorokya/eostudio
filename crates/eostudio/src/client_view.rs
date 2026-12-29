@@ -1234,11 +1234,7 @@ impl ClientView {
                 let default_row = defaults.npc(*graphic)?;
                 let name = first_record_name_for_graphic(project, "npcs", "gfx021", *graphic)
                     .unwrap_or_else(|| "NPC".to_owned());
-                let place_origin = (
-                    anchor.0.saturating_sub(eostudio_render::map::VIEW_ORIGIN_X),
-                    anchor.1.saturating_sub(eostudio_render::map::VIEW_ORIGIN_Y),
-                );
-                let tag = npc_name_position(&tables, place_origin, row.name_height, 54, 12);
+                let tag = npc_name_position(&tables, anchor, row.name_height, 54, 12);
                 let tag_rect = (tag.0, tag.1, 54, 12);
                 if in_rect(tag_rect) {
                     return Some(OffsetHit {
@@ -2554,24 +2550,18 @@ fn label_hit_boxes(
 ) -> Vec<LabelBox> {
     let mut boxes = Vec::new();
     let _ = project;
-    let view_x = eostudio_render::map::VIEW_ORIGIN_X;
-    let view_y = eostudio_render::map::VIEW_ORIGIN_Y;
     match actor {
         LabelActor::Npc => {
             let graphic = 1i64;
             let head = tables.npc(graphic).map_or(0, |row| row.name_height);
             let npc_anchor = tables.place(PlaceId::NpcAnchor);
-            let place_origin = (
-                anchor.0.saturating_sub(view_x),
-                anchor.1.saturating_sub(view_y),
-            );
-            let name_pos = npc_name_position(tables, place_origin, head, 54, 12);
+            let name_pos = npc_name_position(tables, anchor, head, 54, 12);
             boxes.push((
                 PlaceId::NpcName,
                 (name_pos.0, name_pos.1, 54, 12),
                 PlaceId::NpcName.label().to_owned(),
             ));
-            let balloon_pos = npc_balloon_position(tables, place_origin, head, 56, 28);
+            let balloon_pos = npc_balloon_position(tables, anchor, head, 56, 28);
             boxes.push((
                 PlaceId::NpcBalloon,
                 (balloon_pos.0, balloon_pos.1, 56, 28),
@@ -2611,23 +2601,19 @@ fn label_hit_boxes(
         }
         LabelActor::Player => {
             let gender = 0;
-            let place_origin = (
-                anchor.0.saturating_sub(view_x),
-                anchor.1.saturating_sub(view_y),
-            );
-            let pos = player_name_position(tables, place_origin, gender, 54, 12);
+            let pos = player_name_position(tables, anchor, gender, 54, 12);
             boxes.push((
                 PlaceId::PlayerName,
                 (pos.0, pos.1, 54, 12),
                 PlaceId::PlayerName.label().to_owned(),
             ));
-            let pos = player_text_position(tables, place_origin, gender, 54, 12);
+            let pos = player_text_position(tables, anchor, gender, 54, 12);
             boxes.push((
                 PlaceId::PlayerText,
                 (pos.0, pos.1, 54, 12),
                 PlaceId::PlayerText.label().to_owned(),
             ));
-            let pos = player_balloon_position(tables, place_origin, gender, 56, 28);
+            let pos = player_balloon_position(tables, anchor, gender, 56, 28);
             boxes.push((
                 PlaceId::PlayerBalloon,
                 (pos.0, pos.1, 56, 28),
