@@ -3364,9 +3364,10 @@ fn r7_drag3_point2_reset_all_has_its_own_row_without_overlaps_everywhere() {
                     .collect();
                 assert!(!rows.is_empty());
                 let last_bottom = rows.iter().map(|r| r.bottom()).max().unwrap();
+                let first_top = rows.iter().map(|r| r.y).min().unwrap();
                 assert!(
-                    reset_all.y >= last_bottom - 2,
-                    "{label}: Reset All sits on its own line below the rows: {reset_all:?} row bottom {last_bottom}"
+                    reset_all.y >= last_bottom - 2 || reset_all.bottom() <= first_top + 2,
+                    "{label}: Reset All sits on its own line: {reset_all:?} rows {first_top}..{last_bottom}"
                 );
                 tested += 1;
             }
@@ -3412,9 +3413,10 @@ fn r7_drag3_point2_reset_all_has_its_own_row_without_overlaps_everywhere() {
                     .filter_map(|r| h.widget_rect(r.label))
                     .collect();
                 let last_bottom = rows.iter().map(|r| r.bottom()).max().unwrap_or(reset_all.y);
+                let first_top = rows.iter().map(|r| r.y).min().unwrap_or(reset_all.bottom());
                 assert!(
-                    reset_all.y >= last_bottom - 2,
-                    "{size} {file}: Reset All below rows: {reset_all:?} row bottom {last_bottom}"
+                    reset_all.y >= last_bottom - 2 || reset_all.bottom() <= first_top + 2,
+                    "{size} {file}: Reset All on its own line: {reset_all:?} rows {first_top}..{last_bottom}"
                 );
             }
         }

@@ -1217,12 +1217,10 @@ pub fn refresh_panel(
     } else {
         0
     };
-    let reset_y =
-        header_h + table_rows as i32 * row_h + if grid_h > 0 { grid_h + 4 } else { 0 } + 2;
-    let height = reset_y + 21 + 4;
+    let height = header_h + table_rows as i32 * row_h + if grid_h > 0 { grid_h + 4 } else { 0 } + 4;
     ui[panel.group].set_bounds(x, y, width, height);
     ui[panel.hint].set_bounds(8, 17, (content_w - 86).max(40), 14);
-    ui[panel.reset_all].set_bounds(width - 8 - 78, reset_y, 78, 21);
+    ui[panel.reset_all].set_bounds(width - 8 - 78, 2, 78, 20);
     for (index, row) in panel.rows.iter().enumerate() {
         if index >= visible_rows {
             ui[row.label].set_visible(false);
