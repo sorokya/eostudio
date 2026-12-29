@@ -159,9 +159,10 @@ format is chosen).\n\
 - `sprites/*.png` — sprite pictures cut from the game's interface graphics, with real \
 transparency (the black color key is alpha 0). In the sheet mode there is one PNG per source \
 graphic and the data holds the rectangles into it.\n\
-- `pictures/*.png` — sample item, spell/skill, NPC and figure pictures used by the sample \
-values and previews, with real transparency. `gui.json` lists each one under `pictures` with \
-its graphics library, resource formula and frame rectangle.\n\
+- `pictures/*.png` — exported sample pictures used by the example values and previews, with \
+real transparency; `gui.json` lists each one under `pictures` with its picture kind, graphics \
+library and frame rectangle. Item, spell and NPC pictures are optional; figures are always \
+rendered from the character graphics.\n\
 - `gui.schema.json` — a JSON Schema (draft 2020-12) that describes `gui.json`.\n\
 - `gui.xsd` — an XML Schema that describes the files under `gui/`.\n\
 - `GUIDE.md` — this guide.\n\
@@ -335,34 +336,86 @@ source coordinates. A frame number outside `0..count` draws nothing. Only sprite
 screen are exported unless all sprites were asked for.\n\n\
 ### Pictures from the game libraries\n\n\
 A `picture` value is either a sprite key (one of `sprites`) or a number naming a game \
-graphic. The exported sample pictures are in `pictures` (`gui.json` key `pictures`, XML \
-`pictures` entries) and in `pictures/*.png`. Each entry has `key`, `kind`, `number`, `name`, \
-`value` (the figure value key for figures, null otherwise), `file` (gfx library number), \
-`resource` (base resource id), `image`, `rect` (first frame in `image`), `frame_step` (offset \
-to the next frame in `image`), `frame_count`, `transparent` and `figure` (sample appearance \
-for figures). `image` is null when the source game graphic was not available at export time. \
-The picture output path is `pictures/<kind>-<number>.png` for game pictures.\n\n\
-| kind | source | frame rule |\n|---|---|---|\n\
-| `item` | `gfx023` resource `2 * n + 100` | one frame, the whole bitmap (window, inventory and sub-item picture: `item.icon`, `item.sub_graphic`, `inventory.drag_icon`, paperdoll slots, memo item preview, notification item); for example `n = 36` gives resource 172 |\n\
-| `item-map` | `gfx023` resource `2 * n + 99` | one frame, the whole bitmap (map/ground item picture, used by a hotkey slot with an item frame, `item.graphic`); for example `n = 1` gives resource 101 |\n\
-| `spell` | `gfx025` resource `n + 100` | two 34x32 frames side by side: frame 0 normal at `rect` `[0, 0, 34, 32]`, frame 1 highlighted at `+34` pixels (`frame_step` `[34, 0]`); the PNG is a 68x32 strip; for example `n = 1` gives resource 101 |\n\
-| `npc` | `gfx021` resource `40 * n + 61` | one frame, the first standing NPC frame (`1 <= n <= 240`); for example `n = 2` gives resource 141 |\n\
-| `figure` | rendered from the character graphics (not one gfx resource) | one 68x84 transparent frame; `value` names the figure value and `figure` gives the sample appearance: `gender` 0 male or 1 female, `skin`, `hair_style`, `hair_color` and `direction` 0 down, 1 left, 2 up, 3 right |\n\n\
-All game pictures are black color keyed (pure black becomes alpha 0). Which kind a numeric \
-picture value uses depends on its value key and context: `item.graphic` is `item-map`; \
-`item.sub_graphic`, `inventory.drag_icon`, `paperdoll.*_graphic`, `item.icon` in item lists \
-and `memo.preview_graphic` on the item memo page are `item`; `item.icon` in the spell and \
-skill grids, `skills.*_icon`, `spells.*_icon` and `notification.icon` on the spell \
-notification are `spell`; `memo.preview_graphic` on the npc memo page is `npc`. Spell icons \
-draw frame 0 normally, frame 1 for drag pictures, a hovered spell or skill grid cell and a \
-notification whose `notification.status` is 0.\n\n\
-The memo preview draws an item picture centered at `(108 - width / 2, 50 - height / 2)` in \
-the 220x99 preview area. On the npc page the first frame is placed at \
-`(108 - width / 2, max(0, 55 - height / 2))`; when taller than 88 pixels only an 88-pixel \
-band is shown starting 20 pixels lower once for each of `excess > 50`, `excess > 100` and \
-`excess > 150`, and when wider than 200 pixels it is cut equally on both sides to 200 and \
-drawn at x 0. The preview is clipped to the element rect and scrolls up by `16 * memo.scroll` \
-pixels (up to 5 lines). `align` chooses top-left or centered in `rect` for other pictures.\n\n",
+graphic. A numeric picture is resolved through the element's `picture_kind`, a rule in \
+`theme.picture_kind` (the default key when an element has none is `item-icon`). Each rule gives \
+`graphic` (the game library `gfxNNN`), the resource formula `resource = value * multiply + add`, \
+`frames` and optional `frame_width`, optional source `crop = [x, y, width, height]`, and optional \
+`anchor`, `view`, `fit`, `trim_step`, `trim_every` and `trim_steps` for anchored previews. \
+To draw a numeric picture value not among the exported samples: find its rule, load `gfxNNN` \
+resource `value * multiply + add` from the game's graphics files, take frame `frame` (the \
+element's `frame`, default 0; a frame outside `0..frames` draws nothing) from the rule's crop at \
+x `crop.x + frame * frame_width` (default frame width is the crop width or bitmap width), and \
+apply pure black as transparent. Then place it by `align` (top-left, or center inside `rect`) or, \
+when the rule has `anchor`, by the anchor point relative to the element rect's top-left: center \
+the frame at `anchor`; with `fit = [max_width, max_height]`, clamp the top at 0, crop a taller \
+frame to `max_height` starting `trim_step` lower for each full `trim_every` pixels of excess up \
+to `trim_steps`, and crop a wider frame equally on both sides to `max_width`. Finally, when the \
+rule has `view = [width, height]`, clip the anchored frame to that view area from the element \
+rect's top-left.\n\n",
+    );
+
+    if !model.theme.picture_kind.is_empty() {
+        out.push_str("Rules in this export:\n\n");
+        let pair = |value: Option<[i32; 2]>| {
+            value.map_or_else(String::new, |[a, b]| format!("[{a}, {b}]"))
+        };
+        let rect = |value: Option<[i32; 4]>| {
+            value.map_or_else(String::new, |[a, b, c, d]| format!("[{a}, {b}, {c}, {d}]"))
+        };
+        let rows: Vec<Vec<String>> = model
+            .theme
+            .picture_kind
+            .iter()
+            .map(|(key, rule)| {
+                vec![
+                    key.clone(),
+                    format!("gfx{:03}", rule.graphic),
+                    format!("value * {} + {}", rule.multiply, rule.add),
+                    rule.frames.to_string(),
+                    rule.frame_width
+                        .map_or_else(String::new, |value| value.to_string()),
+                    rect(rule.crop),
+                    pair(rule.anchor),
+                    pair(rule.view),
+                    pair(rule.fit),
+                    format!(
+                        "{}, {}, {}",
+                        rule.trim_step, rule.trim_every, rule.trim_steps
+                    ),
+                ]
+            })
+            .collect();
+        table(
+            &mut out,
+            &[
+                "picture kind",
+                "graphic",
+                "resource formula",
+                "frames",
+                "frame width",
+                "crop",
+                "anchor",
+                "view",
+                "fit",
+                "trim step/every/steps",
+            ],
+            &rows,
+        );
+        out.push('\n');
+    }
+    out.push_str(
+        "Figures are not a `picture_kind` rule: a figure picture value is rendered from the \
+character graphics (the client's doll and head sprites) as one 68x84 transparent frame at the \
+element's rect. A sample figure entry has `value` naming the figure value and `figure` giving \
+the sample appearance: `gender` 0 male or 1 female, `skin`, `hair_style`, `hair_color` and \
+`direction` 0 down, 1 left, 2 up, 3 right.\n\n\
+Sample pictures used by the example data may be included in `pictures` (`gui.json` key \
+`pictures`, XML `pictures` entries) and `pictures/*.png`. Each entry has `key`, `kind` (the \
+`picture_kind` rule key, or `figure`), `number`, `name`, `value` (the figure value key or null), \
+`file`, `resource`, `image`, `rect` (first frame in `image`), `frame_step` (offset to the next \
+frame in `image`), `frame_count`, `transparent` and `figure`. `image` is null when the source \
+graphic was unavailable at export time. These sample files are only a convenience for the \
+example data; use the rule to resolve any other picture number the same way.\n\n",
     );
 
     if !model.pictures.is_empty() {
@@ -379,7 +432,7 @@ pixels (up to 5 lines). `align` chooses top-left or centered in `rect` for other
             };
             rows.push(vec![
                 picture.key.clone(),
-                format!("{:?}", picture.kind).to_ascii_lowercase(),
+                picture.kind.clone(),
                 picture.number.to_string(),
                 source,
                 picture.image.clone().unwrap_or_default(),

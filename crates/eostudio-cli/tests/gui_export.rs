@@ -61,6 +61,16 @@ fn gui_export_builtin_json_writes_the_export_folder() {
         fs::read(out.join("gui.json")).expect("first"),
         fs::read(out2.join("gui.json")).expect("second")
     );
+    let value: serde_json::Value =
+        serde_json::from_slice(&fs::read(out.join("gui.json")).expect("read gui.json"))
+            .expect("parse gui.json");
+    for picture in value["pictures"].as_object().expect("pictures").values() {
+        assert_eq!(
+            picture["kind"].as_str(),
+            Some("figure"),
+            "item, spell and NPC pictures are off by default"
+        );
+    }
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -80,7 +90,14 @@ fn gui_export_builtin_xml_and_pictures_with_real_client_data() {
     let status = Command::new(env!("CARGO_BIN_EXE_eostudio-cli"))
         .args(["gui-export", "--builtin"])
         .arg(&out)
-        .args(["--format", "xml", "--pictures", "parts", "--client"])
+        .args([
+            "--format",
+            "xml",
+            "--pictures",
+            "parts",
+            "--include-pictures",
+            "--client",
+        ])
         .arg(&client)
         .output()
         .expect("run cli");
@@ -96,6 +113,15 @@ fn gui_export_builtin_xml_and_pictures_with_real_client_data() {
         .expect("sprites folder")
         .count();
     assert!(sprite_count > 10, "expected real sprite PNGs");
+    let picture_count = fs::read_dir(out.join("pictures"))
+        .expect("pictures folder")
+        .count();
+    assert!(picture_count > 0, "expected real sample picture PNGs");
+    let stdout = String::from_utf8_lossy(&status.stdout);
+    assert!(
+        stdout.contains("picture files ("),
+        "picture file count and size are shown: {stdout}"
+    );
     // Real text words came from dat006.edf.
     let shared = fs::read_to_string(out.join("gui/shared.xml")).expect("shared XML");
     assert!(

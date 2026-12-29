@@ -744,14 +744,14 @@ fn sample_game_and_figure_pictures_export_with_resource_formulas() {
 
     let data = builtin();
     let defs = picture_defs(data);
-    assert_eq!(defs["item-36"].file, Some(23));
-    assert_eq!(defs["item-36"].resource, Some(172));
-    assert_eq!(defs["item-map-29"].resource, Some(157));
-    assert_eq!(defs["spell-1"].file, Some(25));
-    assert_eq!(defs["spell-1"].resource, Some(101));
-    assert_eq!(defs["spell-1"].frame_count, 2);
-    assert_eq!(defs["npc-1"].file, Some(21));
-    assert_eq!(defs["npc-1"].resource, Some(101));
+    assert_eq!(defs["item-icon-36"].file, Some(23));
+    assert_eq!(defs["item-icon-36"].resource, Some(172));
+    assert_eq!(defs["item-ground-29"].resource, Some(157));
+    assert_eq!(defs["spell-icon-1"].file, Some(25));
+    assert_eq!(defs["spell-icon-1"].resource, Some(101));
+    assert_eq!(defs["spell-icon-1"].frame_count, 2);
+    assert_eq!(defs["memo-npc-1"].file, Some(21));
+    assert_eq!(defs["memo-npc-1"].resource, Some(101));
     assert!(defs.contains_key("figure-barber.preview"));
     assert_eq!(
         defs["figure-barber.preview"].value.as_deref(),
@@ -800,21 +800,22 @@ fn sample_game_and_figure_pictures_export_with_resource_formulas() {
     let options = GuiExportOptions {
         format: GuiExportFormat::Json,
         include_previews: true,
+        include_pictures: true,
         ..GuiExportOptions::default()
     };
     let rendered =
         render_gui_export_with_figures(data, &BTreeMap::new(), &images, &figures, &options)
             .expect("export with pictures");
-    let item = &rendered.model.pictures["item-36"];
-    assert_eq!(item.image.as_deref(), Some("pictures/item-36.png"));
+    let item = &rendered.model.pictures["item-icon-36"];
+    assert_eq!(item.image.as_deref(), Some("pictures/item-icon-36.png"));
     assert_eq!(item.rect, [0, 0, 2, 2]);
-    let item_png = decode_png(&rendered.files["pictures/item-36.png"]).expect("PNG decodes");
+    let item_png = decode_png(&rendered.files["pictures/item-icon-36.png"]).expect("PNG decodes");
     assert_eq!(&item_png.pixels[4..8], &[0, 0, 0, 0]);
-    let spell = &rendered.model.pictures["spell-1"];
-    assert_eq!(spell.image.as_deref(), Some("pictures/spell-1.png"));
+    let spell = &rendered.model.pictures["spell-icon-1"];
+    assert_eq!(spell.image.as_deref(), Some("pictures/spell-icon-1.png"));
     assert_eq!(spell.rect, [0, 0, 34, 32]);
     assert_eq!(spell.frame_step, [34, 0]);
-    let spell_png = decode_png(&rendered.files["pictures/spell-1.png"]).expect("PNG decodes");
+    let spell_png = decode_png(&rendered.files["pictures/spell-icon-1.png"]).expect("PNG decodes");
     assert_eq!(&spell_png.pixels[0..4], &[200, 40, 20, 255]);
     assert_eq!(&spell_png.pixels[34 * 4..34 * 4 + 4], &[20, 40, 200, 255]);
     let figure = &rendered.model.pictures["figure-barber.preview"];
@@ -828,6 +829,75 @@ fn sample_game_and_figure_pictures_export_with_resource_formulas() {
             .files
             .contains_key("pictures/figure-barber.preview.png")
     );
+
+    let stats = sample_picture_stats(data, &images, &figures).expect("picture stats");
+    assert!(stats.files > 1, "sample picture stats count files");
+    assert!(stats.bytes > 0, "sample picture stats count bytes");
+
+    let default_options = GuiExportOptions {
+        format: GuiExportFormat::Json,
+        include_previews: true,
+        ..GuiExportOptions::default()
+    };
+    let default_rendered =
+        render_gui_export_with_figures(data, &BTreeMap::new(), &images, &figures, &default_options)
+            .expect("default export");
+    assert!(
+        !default_rendered.model.pictures.contains_key("item-icon-36"),
+        "item pictures are off by default"
+    );
+    assert!(
+        !default_rendered
+            .files
+            .contains_key("pictures/item-icon-36.png"),
+        "item picture files are off by default"
+    );
+    assert!(
+        default_rendered
+            .model
+            .pictures
+            .contains_key("figure-barber.preview"),
+        "figures stay in the default export"
+    );
+    assert!(
+        default_rendered
+            .files
+            .contains_key("pictures/figure-barber.preview.png"),
+        "figure files stay in the default export"
+    );
+}
+
+#[test]
+fn picture_defs_follow_custom_picture_kind_rules() {
+    let mut data = builtin().clone();
+    data.theme.picture_kinds.insert(
+        "custom-item".to_owned(),
+        eostudio_core::gui::PictureKind {
+            graphic: 25,
+            multiply: 3,
+            add: 7,
+            frames: 1,
+            ..Default::default()
+        },
+    );
+    for element in &mut data
+        .screens
+        .get_mut("panel-inventory")
+        .expect("inventory")
+        .elements
+    {
+        if element.kind == eostudio_core::gui::ElementKind::Picture
+            && element.value.as_deref() == Some("item.icon")
+        {
+            element.picture_kind = Some("custom-item".to_owned());
+        }
+    }
+    let defs = picture_defs(&data);
+    let picture = defs.get("custom-item-36").expect("custom picture");
+    assert_eq!(picture.kind, "custom-item");
+    assert_eq!(picture.file, Some(25));
+    assert_eq!(picture.resource, Some(36 * 3 + 7));
+    assert!(picture_sources(&data).contains(&(25, 115)));
 }
 
 #[test]

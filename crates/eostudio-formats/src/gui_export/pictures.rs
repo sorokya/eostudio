@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use eostudio_egf::bitmap::Rgba8Image;
 use eostudio_egf::png::encode_png;
 
-use super::model::{ExportPicture, ExportPictureKind, GuiExport};
+use super::model::{ExportPicture, ExportTheme, GuiExport};
 use super::{GuiExportError, SpriteImages};
 
 /// Pre-rendered sample figure pictures keyed by the figure value key.
@@ -69,13 +69,27 @@ pub fn build_picture_files(
     figures: &FigureImages,
     missing_pictures: &mut usize,
 ) -> Result<BTreeMap<String, Vec<u8>>, GuiExportError> {
+    let GuiExport {
+        theme, pictures, ..
+    } = model;
+    build_picture_files_for(theme, pictures, images, figures, missing_pictures)
+}
+
+/// Writes the PNG files for `pictures` using `theme.picture_kind` rules.
+pub fn build_picture_files_for(
+    theme: &ExportTheme,
+    pictures: &mut BTreeMap<String, ExportPicture>,
+    images: &SpriteImages,
+    figures: &FigureImages,
+    missing_pictures: &mut usize,
+) -> Result<BTreeMap<String, Vec<u8>>, GuiExportError> {
     let mut files = BTreeMap::new();
-    let keys: Vec<String> = model.pictures.keys().cloned().collect();
+    let keys: Vec<String> = pictures.keys().cloned().collect();
     for key in keys {
-        let Some(picture) = model.pictures.get(&key) else {
+        let Some(picture) = pictures.get(&key) else {
             continue;
         };
-        let source = if picture.kind == ExportPictureKind::Figure {
+        let source = if picture.kind == "figure" {
             picture
                 .value
                 .as_deref()
@@ -100,11 +114,11 @@ pub fn build_picture_files(
             *missing_pictures += 1;
             continue;
         }
-        if picture.kind == ExportPictureKind::Figure {
+        if picture.kind == "figure" {
             let path = format!("pictures/{}.png", safe_name(&picture.key));
             let bytes = encode(&source, picture)?;
             files.insert(path.clone(), bytes);
-            if let Some(picture) = model.pictures.get_mut(&key) {
+            if let Some(picture) = pictures.get_mut(&key) {
                 picture.image = Some(path);
                 picture.rect = [0, 0, source.width as i32, source.height as i32];
                 picture.frame_step = [0, 0];
@@ -112,25 +126,51 @@ pub fn build_picture_files(
             }
             continue;
         }
-        let frames = picture.frame_count.max(1);
-        let frame_width = if frames > 1 && source.width % frames == 0 {
-            source.width / frames
-        } else {
-            source.width
-        };
-        let rect = [0, 0, frame_width as i32, source.height as i32];
-        let frame_step = if frames > 1 {
-            [frame_width as i32, 0]
-        } else {
-            [0, 0]
+        let rule = theme.picture_kind.get(&picture.kind).cloned();
+        let (rect, frame_step, frame_count) = match rule {
+            Some(rule) => {
+                let base = rule
+                    .crop
+                    .unwrap_or([0, 0, source.width as i32, source.height as i32]);
+                let frames = rule.frames.max(1);
+                let frame_step = if frames > 1 {
+                    let width = rule
+                        .frame_width
+                        .or_else(|| rule.crop.map(|crop| crop[2]))
+                        .unwrap_or(base[2]);
+                    [width, 0]
+                } else {
+                    [0, 0]
+                };
+                (base, frame_step, frames)
+            }
+            None => {
+                let frames = picture.frame_count.max(1);
+                let frame_width = if frames > 1 && source.width % frames == 0 {
+                    source.width / frames
+                } else {
+                    source.width
+                };
+                let frame_step = if frames > 1 {
+                    [frame_width as i32, 0]
+                } else {
+                    [0, 0]
+                };
+                (
+                    [0, 0, frame_width as i32, source.height as i32],
+                    frame_step,
+                    frames,
+                )
+            }
         };
         let path = format!("pictures/{}.png", safe_name(&picture.key));
         let bytes = encode(&source, picture)?;
         files.insert(path.clone(), bytes);
-        if let Some(picture) = model.pictures.get_mut(&key) {
+        if let Some(picture) = pictures.get_mut(&key) {
             picture.image = Some(path);
             picture.rect = rect;
             picture.frame_step = frame_step;
+            picture.frame_count = frame_count;
         }
     }
     Ok(files)

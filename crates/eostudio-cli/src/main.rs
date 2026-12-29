@@ -77,9 +77,10 @@ commands:
   gui-compare <reference_dir> [--screen KEY] [--out DIR] [--gfx DIR] [--strict]
                                     compare GUI previews with client captures
   gui-export <project_dir> <out_dir> [--format json|xml]
-             [--pictures parts|sheet] [--all-sprites] [--previews]
-             [--no-guide] [--no-example] [--client DIR]
+             [--pictures parts|sheet] [--all-sprites] [--include-pictures]
+             [--previews] [--no-previews] [--no-guide] [--no-example] [--client DIR]
                                     export resolved GUI data, sprites, schemas, guide and example
+                                    (--include-pictures adds sample item, spell and NPC pictures)
   gui-export --builtin <out_dir> [options] [--client DIR]
                                     export the built-in GUI data without a project
   merge-ids <base> <ours> <theirs> [<marker-size> <path>]

@@ -17,9 +17,9 @@ use thiserror::Error;
 pub use model::{
     EXPORT_FORMAT, EXPORT_VERSION, ExportAlign, ExportCaseFields, ExportCondition, ExportEditLook,
     ExportEditRounded, ExportEditStrength, ExportElement, ExportElementKind,
-    ExportFigureAppearance, ExportMessages, ExportOperand, ExportPicture, ExportPictureKind,
-    ExportPictureKindRule, ExportPreview, ExportScreen, ExportScreenSample, ExportTheme,
-    ExportValue, GuiExport, build_export, picture_defs, picture_sources,
+    ExportFigureAppearance, ExportMessages, ExportOperand, ExportPicture, ExportPictureKindRule,
+    ExportPreview, ExportScreen, ExportScreenSample, ExportTheme, ExportValue, GuiExport,
+    build_export, picture_defs, picture_sources,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,6 +96,9 @@ pub struct GuiExportOptions {
     pub include_guide: bool,
     pub include_previews: bool,
     pub all_sprites: bool,
+    /// Include the sample item, spell, NPC and other `picture_kind` pictures
+    /// used by the example data (off by default; figures are always exported).
+    pub include_pictures: bool,
     /// The GUI preset the data belongs to (`0.3.x` or `0.0.28`); used to pick
     /// the matching effect files. When absent the export detects it from data.
     pub preset: Option<String>,
@@ -110,6 +113,7 @@ impl Default for GuiExportOptions {
             include_guide: true,
             include_previews: false,
             all_sprites: false,
+            include_pictures: false,
             preset: None,
         }
     }
@@ -117,6 +121,47 @@ impl Default for GuiExportOptions {
 
 /// Decoded game graphics keyed by `(gfx file number, resource id)`.
 pub type SpriteImages = BTreeMap<(u32, u32), Rgba8Image>;
+
+/// Number of files and bytes the sample item, spell and NPC pictures would use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PictureFileStats {
+    pub files: usize,
+    pub bytes: usize,
+}
+
+/// Size label for a byte count (`0 bytes`, `12.3 KB`, `1.4 MB`).
+pub fn file_size_label(bytes: usize) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = 1024.0 * 1024.0;
+    if bytes as f64 >= MB {
+        format!("{:.1} MB", bytes as f64 / MB)
+    } else if bytes as f64 >= KB {
+        format!("{:.1} KB", bytes as f64 / KB)
+    } else {
+        format!("{bytes} bytes")
+    }
+}
+
+/// Encodes the sample item, spell and NPC pictures without writing a full
+/// export; used to tell the user how many files and bytes the option adds.
+pub fn sample_picture_stats(
+    data: &GuiData,
+    images: &SpriteImages,
+    figures: &crate::gui_export::pictures::FigureImages,
+) -> Result<PictureFileStats, GuiExportError> {
+    let theme = model::export_theme(&data.theme);
+    let mut defs: BTreeMap<String, ExportPicture> = picture_defs(data)
+        .into_iter()
+        .filter(|(_, picture)| picture.figure.is_none())
+        .collect();
+    let mut missing = 0usize;
+    let files =
+        pictures::build_picture_files_for(&theme, &mut defs, images, figures, &mut missing)?;
+    Ok(PictureFileStats {
+        files: files.len(),
+        bytes: files.values().map(Vec::len).sum(),
+    })
+}
 
 #[derive(Debug, Clone)]
 pub struct RenderedGuiExport {
@@ -230,6 +275,9 @@ pub fn render_gui_export_with_figures(
         options.include_previews,
         options.preset.as_deref(),
     )?;
+    if !options.include_pictures {
+        model.pictures.retain(|_, picture| picture.figure.is_some());
+    }
     let mut files = BTreeMap::new();
     let mut missing_pictures = 0usize;
     let sprite_files = crate::gui_export::sprites::build_sprite_cuts(

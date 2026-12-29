@@ -10,13 +10,14 @@ use bevel::{
     BorderStyle, Button, CheckBox, ColorRole, ComboBox, ComboStyle, Edit, FormId, GroupBox, Handle,
     Label, ModalResult, TextColor, Ui,
 };
-use eostudio_core::project::NativeFs;
+use eostudio_core::gui::GuiData;
+use eostudio_core::project::{NativeFs, Project};
 use eostudio_egf::bitmap::Rgba8Image;
-use eostudio_formats::gui_export::model::{ExportPicture, ExportPictureKind, used_sprites};
+use eostudio_formats::gui_export::model::{ExportPicture, used_sprites};
 use eostudio_formats::gui_export::pictures::FigureImages;
 use eostudio_formats::gui_export::{
-    GuiExportFormat, GuiExportOptions, GuiPictures, SpriteImages, picture_defs, picture_sources,
-    project_texts, render_gui_export_with_figures,
+    GuiExportFormat, GuiExportOptions, GuiPictures, SpriteImages, file_size_label, picture_defs,
+    picture_sources, project_texts, render_gui_export_with_figures, sample_picture_stats,
 };
 use eostudio_render::types::BitmapSource;
 use eostudio_render::{
@@ -43,6 +44,8 @@ pub struct GuiExportDialog {
     pub example_check: Handle<CheckBox<Msg>>,
     #[allow(dead_code)]
     pub previews_check: Handle<CheckBox<Msg>>,
+    #[allow(dead_code)]
+    pub include_pictures_check: Handle<CheckBox<Msg>>,
     pub status_label: Handle<Label>,
     pub export_button: Handle<Button<Msg>>,
     pub cancel_button: Handle<Button<Msg>>,
@@ -50,6 +53,8 @@ pub struct GuiExportDialog {
     pub pictures_index: usize,
     pub include_example: bool,
     pub include_previews: bool,
+    pub include_pictures: bool,
+    pub picture_summary: String,
     pub output: String,
     pub last_error: String,
 }
@@ -61,10 +66,12 @@ fn show_dialog(
     pictures_index: usize,
     include_example: bool,
     include_previews: bool,
+    include_pictures: bool,
+    picture_summary: &str,
     output: &str,
 ) -> GuiExportDialog {
     let width = 620;
-    let height = 292;
+    let height = 326;
     let format_index = format_index.min(GuiExportFormat::ALL.len() - 1);
     let pictures_index = pictures_index.min(GuiPictures::ALL.len() - 1);
     let mut form = ui
@@ -115,7 +122,7 @@ fn show_dialog(
             .bounds(width - 14 - 92, 105, 92, 23)
             .on_click(Msg::GuiExport(GuiExportMsg::Browse)),
     );
-    let group = form.add(GroupBox::new("Page and Preview Options").bounds(14, 134, width - 28, 64));
+    let group = form.add(GroupBox::new("Page and Preview Options").bounds(14, 134, width - 28, 94));
     let example_check = form.ui().add(
         group,
         CheckBox::new("Include example page and guide")
@@ -132,11 +139,23 @@ fn show_dialog(
             .bounds(14, 39, width - 60, 17)
             .on_change(|checked| Msg::GuiExport(GuiExportMsg::Previews(checked))),
     );
+    let include_pictures_check = form.ui().add(
+        group,
+        CheckBox::new(if picture_summary.is_empty() {
+            "Include item, spell and NPC pictures".to_owned()
+        } else {
+            format!("Include item, spell and NPC pictures ({picture_summary})")
+        })
+        .checked(include_pictures)
+        .hint("Write the sample item, spell, NPC and other picture_kind pictures used by the example data")
+        .bounds(14, 58, width - 60, 17)
+        .on_change(|checked| Msg::GuiExport(GuiExportMsg::IncludePictures(checked))),
+    );
     let status_label = form.add(
         Label::new("")
             .show_accel_char(false)
             .word_wrap(true)
-            .bounds(14, 206, width - 28, 34),
+            .bounds(14, 238, width - 28, 40),
     );
     let export_button = form.add(
         Button::new("&Export")
@@ -159,6 +178,7 @@ fn show_dialog(
         output_edit,
         example_check,
         previews_check,
+        include_pictures_check,
         status_label,
         export_button,
         cancel_button,
@@ -166,6 +186,8 @@ fn show_dialog(
         pictures_index,
         include_example,
         include_previews,
+        include_pictures,
+        picture_summary: picture_summary.to_owned(),
         output: output.trim().to_owned(),
         last_error: String::new(),
     };
@@ -196,6 +218,20 @@ pub(crate) fn update_dialog(ui: &mut Ui<Msg>, dialog: &GuiExportDialog) {
     if ui[dialog.previews_check].is_checked() != dialog.include_previews {
         ui[dialog.previews_check].set_checked(dialog.include_previews);
     }
+    if ui[dialog.include_pictures_check].is_checked() != dialog.include_pictures {
+        ui[dialog.include_pictures_check].set_checked(dialog.include_pictures);
+    }
+    let picture_caption = if dialog.picture_summary.is_empty() {
+        "Include item, spell and NPC pictures".to_owned()
+    } else {
+        format!(
+            "Include item, spell and NPC pictures ({})",
+            dialog.picture_summary
+        )
+    };
+    if ui[dialog.include_pictures_check].caption() != picture_caption {
+        ui[dialog.include_pictures_check].set_caption(picture_caption);
+    }
     ui[dialog.export_button].set_enabled(has_output);
     ui[dialog.cancel_button].set_enabled(true);
     let format = GuiExportFormat::from_index(dialog.format_index);
@@ -220,8 +256,13 @@ pub(crate) fn update_dialog(ui: &mut Ui<Msg>, dialog: &GuiExportDialog) {
     } else {
         "without previews"
     };
+    let pictures_extra = if dialog.include_pictures {
+        " and the sample item, spell and NPC pictures"
+    } else {
+        ""
+    };
     ui[dialog.status_label].set_caption(format!(
-        "Writes {file_text} ({}){extras}, {previews}.",
+        "Writes {file_text} ({}){extras}, {previews}{pictures_extra}.",
         pictures.label().to_ascii_lowercase()
     ));
 }
@@ -254,6 +295,9 @@ impl App {
             self.export_dialog_dir()
                 .unwrap_or_else(|| open.path.join("build").to_string_lossy().into_owned())
         };
+        let data = open.project.gui_data();
+        let root = open.path.to_string_lossy().into_owned();
+        let picture_summary = picture_option_summary(&open.project, &root, &data);
         let dialog = show_dialog(
             ui,
             self.form,
@@ -261,6 +305,8 @@ impl App {
             saved.pictures,
             saved.include_example,
             saved.include_previews,
+            saved.include_pictures,
+            &picture_summary,
             &output,
         );
         self.gui_export_dialog = Some(dialog);
@@ -297,6 +343,13 @@ impl App {
             GuiExportMsg::Previews(checked) => {
                 if let Some(dialog) = self.gui_export_dialog.as_mut() {
                     dialog.include_previews = checked;
+                    dialog.last_error.clear();
+                    update_dialog(ui, dialog);
+                }
+            }
+            GuiExportMsg::IncludePictures(checked) => {
+                if let Some(dialog) = self.gui_export_dialog.as_mut() {
+                    dialog.include_pictures = checked;
                     dialog.last_error.clear();
                     update_dialog(ui, dialog);
                 }
@@ -340,6 +393,7 @@ impl App {
             include_guide: dialog.include_example,
             include_previews: dialog.include_previews,
             all_sprites: false,
+            include_pictures: dialog.include_pictures,
             preset: self
                 .open
                 .as_ref()
@@ -377,7 +431,9 @@ impl App {
                 .filter_map(|key| data.sprites.get(&key))
                 .map(|sprite| (sprite.file, sprite.graphic))
                 .collect();
-            needed.extend(picture_sources(&data));
+            if options.include_pictures {
+                needed.extend(picture_sources(&data));
+            }
             for (file, graphic) in needed {
                 let name = format!("gfx{file:03}");
                 if let Ok(image) = open
@@ -427,12 +483,29 @@ impl App {
             return;
         }
         self.remember_gui_export(ui);
+        let picture_files: Vec<&Vec<u8>> = rendered
+            .files
+            .iter()
+            .filter(|(path, _)| path.starts_with("pictures/"))
+            .map(|(_, bytes)| bytes)
+            .collect();
+        let picture_bytes: usize = picture_files.iter().map(|bytes| bytes.len()).sum();
+        let picture_text = if picture_files.is_empty() {
+            String::new()
+        } else {
+            format!(
+                ", {} picture files ({})",
+                picture_files.len(),
+                file_size_label(picture_bytes)
+            )
+        };
         let message = format!(
-            "Exported Interface to {} ({} screens, {} pictures, {} files{})",
+            "Exported Interface to {} ({} screens, {} pictures, {} files{}{})",
             folder.display(),
             rendered.screens,
             rendered.sprites + rendered.model.pictures.len(),
             rendered.files.len(),
+            picture_text,
             if rendered.missing_pictures > 0 {
                 format!(", {} sprite(s) without pictures", rendered.missing_pictures)
             } else {
@@ -462,6 +535,7 @@ impl App {
             pictures: dialog.pictures_index,
             include_example: dialog.include_example,
             include_previews: dialog.include_previews,
+            include_pictures: dialog.include_pictures,
             output: dialog.output.clone(),
         };
         if self.settings.gui_export_for(&key) != settings {
@@ -471,10 +545,27 @@ impl App {
     }
 }
 
+fn picture_option_summary(project: &Project, root: &str, data: &GuiData) -> String {
+    let mut images = SpriteImages::new();
+    for (file, graphic) in picture_sources(data) {
+        let name = format!("gfx{file:03}");
+        if let Ok(image) = project.gfx_load_image(&NativeFs, root, &name, graphic) {
+            images.insert((file, graphic), image);
+        }
+    }
+    match sample_picture_stats(data, &images, &FigureImages::new()) {
+        Ok(stats) if stats.files > 0 => {
+            format!("{} files, {}", stats.files, file_size_label(stats.bytes))
+        }
+        Ok(_) => "no picture files".to_owned(),
+        Err(error) => format!("unavailable: {error}"),
+    }
+}
+
 fn render_figures(data: &eostudio_core::gui::GuiData, source: &dyn BitmapSource) -> FigureImages {
     let mut out = FigureImages::new();
     for picture in picture_defs(data).values() {
-        if picture.kind != ExportPictureKind::Figure {
+        if picture.figure.is_none() {
             continue;
         }
         let Some(value) = picture.value.as_deref() else {

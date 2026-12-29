@@ -85,7 +85,6 @@ struct StructDef {
 }
 
 const TRANSPARENT: &[&str] = &["none", "black"];
-const PICTURE_KINDS: &[&str] = &["item", "item-map", "spell", "npc", "figure"];
 const VALUE_TYPES: &[&str] = &[
     "text", "number", "flag", "choice", "color", "graphic", "figure", "list",
 ];
@@ -315,7 +314,7 @@ fn model_defs() -> Vec<StructDef> {
             name: "Picture",
             fields: vec![
                 field("key", Ty::string()),
-                field("kind", Ty::Enum(PICTURE_KINDS)),
+                field("kind", Ty::string()),
                 field("number", Ty::integer()),
                 field("name", Ty::string()),
                 field("value", Ty::nullable(Ty::string())),

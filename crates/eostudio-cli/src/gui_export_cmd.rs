@@ -14,11 +14,11 @@ use eostudio_core::project::{NativeFs, Project};
 use eostudio_egf::bitmap::{Rgba8Image, decode_dib};
 use eostudio_egf::read_egf;
 use eostudio_formats::edf::decode_file;
-use eostudio_formats::gui_export::model::{ExportPicture, ExportPictureKind, used_sprites};
+use eostudio_formats::gui_export::model::{ExportPicture, used_sprites};
 use eostudio_formats::gui_export::pictures::FigureImages;
 use eostudio_formats::gui_export::{
-    GuiExportFormat, GuiExportOptions, GuiPictures, SpriteImages, picture_defs, picture_sources,
-    project_texts, render_gui_export_with_figures, texts_from_tables,
+    GuiExportFormat, GuiExportOptions, GuiPictures, SpriteImages, file_size_label, picture_defs,
+    picture_sources, project_texts, render_gui_export_with_figures, texts_from_tables,
 };
 use eostudio_render::types::{BitmapRef, BitmapSource, ComposeCache, ComposeLayer, Rgba8};
 use eostudio_render::{
@@ -46,6 +46,11 @@ pub fn gui_export(args: &[String]) -> Result<()> {
                     .with_context(|| format!("unknown pictures mode `{value}`"))?;
             }
             "--all-sprites" => options.all_sprites = true,
+            "--include-pictures"
+            | "--include-item-pictures"
+            | "--item-pictures"
+            | "--game-pictures" => options.include_pictures = true,
+            "--no-include-pictures" => options.include_pictures = false,
             "--previews" => options.include_previews = true,
             "--no-previews" => options.include_previews = false,
             "--no-guide" => options.include_guide = false,
@@ -97,7 +102,9 @@ pub fn gui_export(args: &[String]) -> Result<()> {
         let data = project.gui_data();
         let words = project_texts(&project, &data)?;
         let mut needed = sprite_sources(&data, options.all_sprites);
-        needed.extend(picture_sources(&data));
+        if options.include_pictures {
+            needed.extend(picture_sources(&data));
+        }
         let mut images = SpriteImages::new();
         let mut client_cache = BTreeMap::new();
         for (file, graphic) in &needed {
@@ -127,7 +134,9 @@ pub fn gui_export(args: &[String]) -> Result<()> {
         };
         let words = texts_from_tables(&data, &tables);
         let mut needed = sprite_sources(&data, options.all_sprites);
-        needed.extend(picture_sources(&data));
+        if options.include_pictures {
+            needed.extend(picture_sources(&data));
+        }
         let mut images = SpriteImages::new();
         let mut figures = FigureImages::new();
         if let Some(gfx_dir) = &client_gfx {
@@ -161,11 +170,28 @@ pub fn gui_export(args: &[String]) -> Result<()> {
         }
         fs::write(&path, bytes).with_context(|| format!("writing {}", path.display()))?;
     }
+    let picture_files: Vec<&Vec<u8>> = rendered
+        .files
+        .iter()
+        .filter(|(path, _)| path.starts_with("pictures/"))
+        .map(|(_, bytes)| bytes)
+        .collect();
+    let picture_bytes: usize = picture_files.iter().map(|bytes| bytes.len()).sum();
+    let picture_text = if picture_files.is_empty() {
+        String::new()
+    } else {
+        format!(
+            ", {} picture files ({})",
+            picture_files.len(),
+            file_size_label(picture_bytes)
+        )
+    };
     println!(
-        "exported {} screens, {} pictures and {} files to {}{}",
+        "exported {} screens, {} pictures and {} files{} to {}{}",
         rendered.screens,
         rendered.sprites + rendered.model.pictures.len(),
         rendered.files.len(),
+        picture_text,
         out_dir.display(),
         if rendered.missing_pictures > 0 {
             format!(" ({} picture(s) without images)", rendered.missing_pictures)
@@ -218,7 +244,7 @@ fn load_client_image(
 fn render_figures(data: &GuiData, source: &dyn BitmapSource) -> FigureImages {
     let mut out = FigureImages::new();
     for picture in picture_defs(data).values() {
-        if picture.kind != ExportPictureKind::Figure {
+        if picture.figure.is_none() {
             continue;
         }
         let Some(value) = picture.value.as_deref() else {

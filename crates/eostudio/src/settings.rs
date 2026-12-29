@@ -123,6 +123,9 @@ pub struct GuiExportSettings {
     /// Whether previews are written with the screens.
     #[serde(default)]
     pub include_previews: bool,
+    /// Whether sample item, spell and NPC pictures are written.
+    #[serde(default)]
+    pub include_pictures: bool,
     /// Last output folder chosen for this project.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub output: String,
@@ -135,6 +138,7 @@ impl Default for GuiExportSettings {
             pictures: 0,
             include_example: true,
             include_previews: false,
+            include_pictures: false,
             output: String::new(),
         }
     }

@@ -9,13 +9,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use eostudio_core::gui::run::builtin_effect_files_for_preset;
 use eostudio_core::gui::{
-    ActionDef, Align, BarColor, CaseFields, Condition, ConditionOp, DragKind, EditFilter, EditLook,
-    EditRounded, EditStrength, Effect, EffectKind, Element, ElementCase, ElementKind, Follow,
-    GuiData, GuiTheme, GuiValue, ListFlow, ListSpan, MessageCategory, MessageDef, MessageTrigger,
-    MessagesFile, NumericRef, Operand, OperandValue, PictureKind, Preview, Screen, ScreenKind,
-    ScreenLayout, SettingValue, ShiftRule, SoundDef, Spaces, SpriteDef, SpriteFrames, StateRef,
-    Subject, TextCase, TextDef, TextStyle, TooltipRef, Transparent, ValueDef, ValueField,
-    ValueType,
+    ActionDef, Align, BarColor, CaseFields, Condition, ConditionOp, DragKind, DrawKind, EditFilter,
+    EditLook, EditRounded, EditStrength, Effect, EffectKind, Element, ElementCase, ElementKind,
+    Follow, GuiData, GuiState, GuiTheme, GuiValue, ListFlow, ListSpan, MessageCategory, MessageDef,
+    MessageTrigger, MessagesFile, NumericRef, Operand, OperandValue, PictureKind, Preview, Screen,
+    ScreenKind, ScreenLayout, SettingValue, ShiftRule, SoundDef, Spaces, SpriteDef, SpriteFrames,
+    StateRef, Subject, TextCase, TextDef, TextStyle, TooltipRef, Transparent, ValueDef, ValueField,
+    ValueType, evaluate,
 };
 use serde::{Deserialize, Serialize};
 
@@ -978,7 +978,7 @@ fn resolve_color_hex(theme: &GuiTheme, color: &str) -> Option<String> {
         .map(|value| value.to_ascii_lowercase())
 }
 
-fn export_theme(theme: &GuiTheme) -> ExportTheme {
+pub(crate) fn export_theme(theme: &GuiTheme) -> ExportTheme {
     let GuiTheme {
         colors,
         styles,
@@ -2349,28 +2349,6 @@ fn export_screen(data: &GuiData, screen: &Screen, include_previews: bool) -> Exp
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ExportPictureKind {
-    Item,
-    ItemMap,
-    Spell,
-    Npc,
-    Figure,
-}
-
-impl ExportPictureKind {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Item => "item",
-            Self::ItemMap => "item-map",
-            Self::Spell => "spell",
-            Self::Npc => "npc",
-            Self::Figure => "figure",
-        }
-    }
-}
-
 /// Appearance values used to render a sample figure picture.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -2383,33 +2361,32 @@ pub struct ExportFigureAppearance {
     pub direction: i64,
 }
 
-/// One exported game picture from the client's item, spell or NPC graphics,
-/// or a rendered sample figure.
+/// One exported sample picture from a `theme.picture_kind` rule, or a
+/// rendered sample figure.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExportPicture {
     pub key: String,
-    pub kind: ExportPictureKind,
-    /// Graphic number (zero-based item graphic for item pictures, spell/skill
-    /// icon number, NPC graphic number); 0 for figures.
+    /// Picture kind rule key from `theme.picture_kind`, or `figure`.
+    pub kind: String,
+    /// Numeric picture value; 0 for figures.
     pub number: i64,
     pub name: String,
-    /// Value key for a sample figure picture; null for game pictures.
+    /// Value key for a sample figure picture; null for rule pictures.
     pub value: Option<String>,
-    /// Graphics library number (`23` items, `25` spell icons, `21` NPCs) or
-    /// null for figures.
+    /// Graphics library number from the picture kind rule, or null for figures.
     pub file: Option<u32>,
-    /// Base resource id in that library or null for figures.
+    /// Base resource id `value * multiply + add`, or null for figures.
     pub resource: Option<u32>,
     pub image: Option<String>,
-    /// First frame rectangle inside `image` (or the expected size before an
+    /// First frame rectangle inside `image` (or the rule's crop before an
     /// image was available).
     pub rect: Rect,
     /// Offset to the next frame inside `image`.
     pub frame_step: Pair,
     pub frame_count: u32,
     pub transparent: ExportTransparent,
-    /// Sample appearance for a figure picture; null for game pictures.
+    /// Sample appearance for a figure picture; null for rule pictures.
     pub figure: Option<ExportFigureAppearance>,
 }
 
@@ -2635,183 +2612,12 @@ pub fn used_sprites(data: &GuiData, all: bool) -> BTreeSet<String> {
     used
 }
 
-fn graphic_number(value: &GuiValue) -> Option<i64> {
+fn picture_number(value: &GuiValue) -> Option<i64> {
     match value {
-        GuiValue::Number(number) if *number > 0 => Some(*number),
+        GuiValue::Number(number) => Some(*number),
+        GuiValue::Text(text) => text.trim().parse::<i64>().ok(),
+        GuiValue::Flag(flag) => Some(i64::from(*flag)),
         _ => None,
-    }
-}
-
-fn value_text_lookup<'a>(
-    values: Option<&'a BTreeMap<String, GuiValue>>,
-    data: &'a GuiData,
-    key: &str,
-) -> Option<&'a str> {
-    values
-        .and_then(|map| map.get(key))
-        .and_then(GuiValue::as_text)
-        .or_else(|| {
-            data.values
-                .get(key)
-                .and_then(|def| def.sample.as_ref())
-                .and_then(GuiValue::as_text)
-        })
-}
-
-fn add_picture(out: &mut BTreeMap<String, ExportPicture>, kind: ExportPictureKind, number: i64) {
-    let key = format!("{}-{number}", kind.as_str());
-    if out.contains_key(&key) || number <= 0 {
-        return;
-    }
-    let Ok(number_u32) = u32::try_from(number) else {
-        return;
-    };
-    let (name, file, resource, frames, rect, frame_step) = match kind {
-        ExportPictureKind::Item => {
-            let Some(resource) = number_u32.checked_mul(2).and_then(|v| v.checked_add(100)) else {
-                return;
-            };
-            (
-                format!("Item picture {number} (gfx023 resource {resource})"),
-                23,
-                resource,
-                1,
-                [0, 0, 0, 0],
-                [0, 0],
-            )
-        }
-        ExportPictureKind::ItemMap => {
-            let Some(resource) = number_u32.checked_mul(2).and_then(|v| v.checked_add(99)) else {
-                return;
-            };
-            (
-                format!("Item map picture {number} (gfx023 resource {resource})"),
-                23,
-                resource,
-                1,
-                [0, 0, 0, 0],
-                [0, 0],
-            )
-        }
-        ExportPictureKind::Spell => {
-            let Some(resource) = number_u32.checked_add(100) else {
-                return;
-            };
-            (
-                format!("Spell icon {number} (gfx025 resource {resource})"),
-                25,
-                resource,
-                2,
-                [0, 0, 34, 32],
-                [34, 0],
-            )
-        }
-        ExportPictureKind::Npc => {
-            let Some(resource) = number_u32.checked_mul(40).and_then(|v| v.checked_add(61)) else {
-                return;
-            };
-            (
-                format!("NPC first frame {number} (gfx021 resource {resource})"),
-                21,
-                resource,
-                1,
-                [0, 0, 0, 0],
-                [0, 0],
-            )
-        }
-        ExportPictureKind::Figure => (format!("Figure {number}"), 0, 0, 1, [0, 0, 68, 84], [0, 0]),
-    };
-    out.insert(
-        key.clone(),
-        ExportPicture {
-            key,
-            kind,
-            number,
-            name,
-            value: None,
-            file: (kind != ExportPictureKind::Figure).then_some(file),
-            resource: (kind != ExportPictureKind::Figure).then_some(resource),
-            image: None,
-            rect,
-            frame_step,
-            frame_count: frames,
-            transparent: ExportTransparent::Black,
-            figure: None,
-        },
-    );
-}
-
-fn is_graphic_key(key: &str) -> bool {
-    key.ends_with(".icon")
-        || key.ends_with("_icon")
-        || key.ends_with(".graphic")
-        || key.ends_with("_graphic")
-}
-
-fn scan_graphic_value(
-    out: &mut BTreeMap<String, ExportPicture>,
-    data: &GuiData,
-    key: &str,
-    number: i64,
-    preview_values: Option<&BTreeMap<String, GuiValue>>,
-) {
-    if number <= 0 {
-        return;
-    }
-    if key.starts_with("paperdoll.") || key == "inventory.drag_icon" {
-        add_picture(out, ExportPictureKind::Item, number);
-    } else if key.starts_with("skills.") || key.starts_with("spells.") {
-        add_picture(out, ExportPictureKind::Spell, number);
-    } else if key == "notification.icon" {
-        let kind = value_text_lookup(preview_values, data, "notification.kind").unwrap_or("item");
-        if kind == "spell" {
-            add_picture(out, ExportPictureKind::Spell, number);
-        } else {
-            add_picture(out, ExportPictureKind::Item, number);
-        }
-    } else if key == "memo.preview_graphic" {
-        let page = value_text_lookup(preview_values, data, "memo.page").unwrap_or("text");
-        if page == "npc" {
-            add_picture(out, ExportPictureKind::Npc, number);
-        } else if page == "item" {
-            add_picture(out, ExportPictureKind::Item, number);
-        }
-    }
-}
-
-fn scan_list_sample(
-    out: &mut BTreeMap<String, ExportPicture>,
-    data: &GuiData,
-    key: &str,
-    items: &[GuiValue],
-    preview_values: Option<&BTreeMap<String, GuiValue>>,
-) {
-    let _ = (preview_values, data);
-    for item in items {
-        let GuiValue::Map(row) = item else {
-            continue;
-        };
-        let hotkey_spell = key.starts_with("hotkeys.")
-            && matches!(row.get("item.kind"), Some(GuiValue::Number(2)));
-        let spell_list = key.starts_with("skills.") || key.starts_with("spells.") || hotkey_spell;
-        for (field, value) in row {
-            let Some(number) = graphic_number(value) else {
-                continue;
-            };
-            match field.as_str() {
-                "item.icon" => {
-                    let kind = if spell_list {
-                        ExportPictureKind::Spell
-                    } else {
-                        ExportPictureKind::Item
-                    };
-                    add_picture(out, kind, number);
-                }
-                "item.graphic" => add_picture(out, ExportPictureKind::ItemMap, number),
-                "item.sub_graphic" => add_picture(out, ExportPictureKind::Item, number),
-                _ => {}
-            }
-        }
     }
 }
 
@@ -2896,73 +2702,119 @@ fn figure_appearance(data: &GuiData, key: &str) -> ExportFigureAppearance {
     }
 }
 
-/// Collects the sample game pictures and figure pictures named by the GUI
-/// values and previews.
+/// Collects the sample pictures used by the example values and previews from
+/// their `theme.picture_kind` rules, plus the rendered sample figures.
 pub fn picture_defs(data: &GuiData) -> BTreeMap<String, ExportPicture> {
     let mut out = BTreeMap::new();
-    for value in data.values.values() {
-        match value.kind {
-            ValueType::Graphic => {
-                if let Some(sample) = &value.sample
-                    && let Some(number) = graphic_number(sample)
-                {
-                    scan_graphic_value(&mut out, data, &value.key, number, None);
-                }
-            }
-            ValueType::List => {
-                if let Some(GuiValue::List(items)) = &value.sample {
-                    scan_list_sample(&mut out, data, &value.key, items, None);
-                }
-            }
-            ValueType::Figure => {
-                let key = format!("figure-{}", value.key);
-                if !out.contains_key(&key) {
-                    out.insert(
-                        key.clone(),
-                        ExportPicture {
-                            key,
-                            kind: ExportPictureKind::Figure,
-                            number: 0,
-                            name: value.name.clone(),
-                            value: Some(value.key.clone()),
-                            file: None,
-                            resource: None,
-                            image: None,
-                            rect: [0, 0, 68, 84],
-                            frame_step: [0, 0],
-                            frame_count: 1,
-                            transparent: ExportTransparent::Black,
-                            figure: Some(figure_appearance(data, &value.key)),
-                        },
-                    );
-                }
-            }
-            _ => {}
-        }
-    }
     for screen in data.screens.values() {
-        for preview in &screen.previews {
+        let mut states = Vec::new();
+        let main = screen.previews.iter().find(|preview| preview.main);
+        if let Some(preview) = main {
+            let mut state = GuiState::new(data);
             for (key, value) in &preview.values {
-                match value {
-                    GuiValue::Number(number) if is_graphic_key(key) => {
-                        scan_graphic_value(&mut out, data, key, *number, Some(&preview.values))
-                    }
-                    GuiValue::List(items) => {
-                        scan_list_sample(&mut out, data, key, items, Some(&preview.values))
-                    }
-                    _ => {}
+                state.values.insert(key.clone(), value.clone());
+            }
+            state.open_screens = vec![screen.key.clone()];
+            states.push(state);
+        }
+        for preview in &screen.previews {
+            let mut state = GuiState::for_preview(data, &screen.key, preview);
+            state.open_screens = vec![screen.key.clone()];
+            states.push(state);
+        }
+        if states.is_empty() {
+            let mut state = GuiState::new(data);
+            state.open_screens = vec![screen.key.clone()];
+            states.push(state);
+        }
+        for state in states {
+            for item in evaluate(data, &state) {
+                let DrawKind::Graphic(graphic) = item.kind else {
+                    continue;
+                };
+                let Some(number) = picture_number(&graphic.value) else {
+                    continue;
+                };
+                if number <= 0 {
+                    continue;
                 }
+                let Some((kind_name, rule)) = data
+                    .theme
+                    .picture_kinds
+                    .iter()
+                    .find(|(_, rule)| *rule == &graphic.picture)
+                else {
+                    continue;
+                };
+                if rule.graphic == 0 {
+                    continue;
+                }
+                let resource = number
+                    .checked_mul(i64::from(rule.multiply))
+                    .and_then(|value| value.checked_add(i64::from(rule.add)));
+                let Some(resource) = resource.and_then(|value| u32::try_from(value).ok()) else {
+                    continue;
+                };
+                let key = format!("{kind_name}-{number}");
+                let frames = rule.frames.max(1);
+                let frame_step = if frames > 1 {
+                    let width = rule
+                        .frame_width
+                        .or_else(|| rule.crop.map(|crop| crop[2]))
+                        .unwrap_or(0);
+                    [width, 0]
+                } else {
+                    [0, 0]
+                };
+                out.entry(key.clone()).or_insert_with(|| ExportPicture {
+                    key,
+                    kind: kind_name.clone(),
+                    number,
+                    name: format!("{kind_name} picture {number}"),
+                    value: None,
+                    file: Some(rule.graphic),
+                    resource: Some(resource),
+                    image: None,
+                    rect: rule.crop.unwrap_or([0, 0, 0, 0]),
+                    frame_step,
+                    frame_count: frames,
+                    transparent: ExportTransparent::Black,
+                    figure: None,
+                });
             }
         }
     }
-    if !data.screens.is_empty() && !out.keys().any(|key| key.starts_with("npc-")) {
-        // Keep one sample NPC picture even when the previews use NPC graphic 0.
-        add_picture(&mut out, ExportPictureKind::Npc, 2);
+    for value in data.values.values() {
+        if value.kind != ValueType::Figure {
+            continue;
+        }
+        let key = format!("figure-{}", value.key);
+        if out.contains_key(&key) {
+            continue;
+        }
+        out.insert(
+            key.clone(),
+            ExportPicture {
+                key,
+                kind: "figure".to_owned(),
+                number: 0,
+                name: value.name.clone(),
+                value: Some(value.key.clone()),
+                file: None,
+                resource: None,
+                image: None,
+                rect: [0, 0, 68, 84],
+                frame_step: [0, 0],
+                frame_count: 1,
+                transparent: ExportTransparent::Black,
+                figure: Some(figure_appearance(data, &value.key)),
+            },
+        );
     }
     out
 }
 
-/// Graphics resources needed to render the exported game pictures.
+/// Graphics resources needed to render the exported sample pictures.
 pub fn picture_sources(data: &GuiData) -> BTreeSet<(u32, u32)> {
     picture_defs(data)
         .values()

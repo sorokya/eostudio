@@ -337,6 +337,8 @@ pub enum GuiExportMsg {
     Example(bool),
     /// "Include previews" changed.
     Previews(bool),
+    /// "Include item, spell and NPC pictures" changed.
+    IncludePictures(bool),
     /// The output folder changed.
     Output(String),
     /// Browse for the output folder.

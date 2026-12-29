@@ -28,6 +28,7 @@ fn gui_export_dialog_writes_json_xml_and_remembers_choices() {
         pictures_combo,
         example_check,
         previews_check,
+        include_pictures_check,
         output_edit,
         status_label,
     ) = {
@@ -39,6 +40,7 @@ fn gui_export_dialog_writes_json_xml_and_remembers_choices() {
             dialog.pictures_combo,
             dialog.example_check,
             dialog.previews_check,
+            dialog.include_pictures_check,
             dialog.output_edit,
             dialog.status_label,
         )
@@ -55,15 +57,24 @@ fn gui_export_dialog_writes_json_xml_and_remembers_choices() {
     assert_eq!(h.ui()[pictures_combo].selection(), Some(0));
     assert!(h.ui()[example_check].is_checked());
     assert!(!h.ui()[previews_check].is_checked());
+    assert!(!h.ui()[include_pictures_check].is_checked());
+    let picture_caption = h.ui()[include_pictures_check].caption().to_owned();
+    assert!(
+        picture_caption.contains("Include item, spell and NPC pictures")
+            && picture_caption.contains("files"),
+        "picture option shows its file count: {picture_caption}"
+    );
     assert!(h.ui()[export_button].is_enabled());
     save_app_screenshot(&mut h, "r11-gui-export-dialog-1024.png");
 
     h.send(Msg::GuiExport(GuiExportMsg::Output(output_text.clone())));
     h.send(Msg::GuiExport(GuiExportMsg::Pictures(1)));
     h.send(Msg::GuiExport(GuiExportMsg::Previews(true)));
+    h.send(Msg::GuiExport(GuiExportMsg::IncludePictures(true)));
     let _ = h.render();
     assert_eq!(h.ui()[pictures_combo].selection(), Some(1));
     assert!(h.ui()[previews_check].is_checked());
+    assert!(h.ui()[include_pictures_check].is_checked());
     let button = h
         .app()
         .gui_export_dialog
@@ -108,18 +119,27 @@ fn gui_export_dialog_writes_json_xml_and_remembers_choices() {
     assert_eq!(saved.pictures, 1);
     assert!(saved.include_example);
     assert!(saved.include_previews);
+    assert!(saved.include_pictures);
     assert_eq!(saved.output, output_text);
 
     // Reopen: choices remembered; export XML with the example page left out.
     h.send(Msg::Menu(MenuMsg::ExportGui));
     let _ = h.render();
-    let (format_combo, pictures_combo, example_check, previews_check, output_edit) = {
+    let (
+        format_combo,
+        pictures_combo,
+        example_check,
+        previews_check,
+        include_pictures_check,
+        output_edit,
+    ) = {
         let dialog = h.app().gui_export_dialog.as_ref().expect("dialog");
         (
             dialog.format_combo,
             dialog.pictures_combo,
             dialog.example_check,
             dialog.previews_check,
+            dialog.include_pictures_check,
             dialog.output_edit,
         )
     };
@@ -127,6 +147,7 @@ fn gui_export_dialog_writes_json_xml_and_remembers_choices() {
     assert_eq!(h.ui()[pictures_combo].selection(), Some(1));
     assert!(h.ui()[example_check].is_checked());
     assert!(h.ui()[previews_check].is_checked());
+    assert!(h.ui()[include_pictures_check].is_checked());
     assert_eq!(h.ui()[output_edit].text(), output_text);
     h.send(Msg::GuiExport(GuiExportMsg::Format(1)));
     h.send(Msg::GuiExport(GuiExportMsg::Example(false)));
