@@ -5,8 +5,10 @@ captures, and the screens and states covered. The captures themselves contain ga
 `target/gui-reference/` (git-ignored); the changes to a copy of eo-verity that produce them are in
 [reference.patch](reference.patch).
 
-The reference run produced **255 pictures and 255 drawing-call records** (`index.json` lists them all). Two runs of
-the same binary produce byte-identical PNG, JSON and index files (checked with `diff -rq`).
+The reference run produced **469 pictures and 469 drawing-call records** (`index.json` lists them all). Two runs of
+the same binary produce byte-identical PNG, JSON and index files (checked with `diff -rq` and SHA-256 hashes).
+The first 255 captures are unchanged from the earlier run: every one of those PNG and JSON files is byte-identical
+to the baseline copy, and the first 255 entries of `index.json` are unchanged; the new 214 captures are appended.
 
 ## How the reference is made
 
@@ -93,7 +95,7 @@ addresses are never written.
 
 ## Screens and states captured
 
-`index.json` is authoritative; the names are `<screen>-<state>` in the output folder. The 255 captures cover:
+`index.json` is authoritative; the names are `<screen>-<state>` in the output folder. The 469 captures cover:
 
 - **Intro and menu:** intro logo; main menu with each of its four buttons hovered; credits scrolling; create
   account empty/filled and each button hovered; login plain (empty, filled, confirm/login/cancel hover), account
@@ -134,6 +136,32 @@ addresses are never written.
   hover), player popup menu with a hovered row; item and spell tips are the `panel-inventory-hover` and
   `panel-spells-hover` captures (owned tooltips shown over their panel).
 
+- **Extended 0.3.29K button, page and tip coverage (214 captures appended):**
+  - **Menu:** create-character hair previous/next arrow and preview-toggle hovers; character-select corner
+    close, second/third slot login and delete hovers; change-password cancel hover; password-reset confirm, cancel
+    and corner-close hovers; sign-up code confirm, cancel and close hovers; confirm box other-button hover and
+    progress box cancel hover.
+  - **Main screen and panels:** third right HUD button hover; `status-<what>` captures for every hover that puts
+    a message on the status line (`status-minimap`, `inventory`, `spells`, `skills`, `chat`, `status`, `paperdoll`,
+    `hotkeys`, `playerlist`, `group`, `settings`, `friends`, `ignore`, `corner`, the two inventory drop/junk
+    buttons, item, spell, skill, shop item row, locker item slot, skill-master offered skill, settings help, and
+    all fifteen paperdoll equipment slots); each has the text drawn at (99, 455). The hover names follow the
+    bottom-HUD buttons (the old `main-screen-tab-hover-*` names are kept unchanged). Extra scroll-down/scroll-up
+    arrow hovers for chat-adjacent panels, players, group, settings, help, news, spells and skills; players
+    friends/guild filters; hover highlight for every one of the settings switches.
+  - **Windows:** hover states for the remaining close/back/scroll arrows and action buttons of quest, learn,
+    barber, memo, dialog, report, guild, inn, law, locker, shop, crafter, musician, bank, book, paperdoll, captcha,
+    visual document, hotkeys, trade, message board and social; guild pages join, leave, create, info,
+    description, remove-member, disband, bank, rank and member-list; inn sign-up and unsubscribe pages; law
+    services, marriage and divorce pages; the shop/msgboard/social/back/close/action buttons individually.
+  - **Boxes, inputs and forms:** small and large message boxes in both OK-only and OK/Cancel button sets with each
+    button hovered; all 13 `InputBoxKind` values with their prompts, plus input-box cancel hover; all 5
+    `FormKind` values with their rows, plus form OK/Cancel/scroll-arrow hovers; amount-box Cancel and slider
+    hovers; all eight player popup-menu row hovers.
+  - **Tips and drags:** `tip-item-*` captures for every item type present in the 0.3.29K item data (types 2, 3, 4,
+    9 and 10-25), plus extended-tooltip-off, flip-edge and bottom-limit variants; `tip-spell` (attack) and
+    `tip-spell-heal`/`-bard`; `drag-item`, `drag-item-wide`, `drag-spell` and `drag-skill` overlays.
+
 ## Known limits and deviations
 
 - **Data source.** `target/testdata/client` is a 0.0.28 client data folder: it has no `data/dat013.edf`, no
@@ -145,15 +173,21 @@ addresses are never written.
 - No server or network was used; `setup.ini` points to a closed loopback port and the driver sets controller state
   directly, so network-arrival side effects (server announcements, account/character server replies, map updates)
   are represented by fixed invented values.
-- **Hover coverage:** every main-screen tab, main-menu button, message-box button, account/character button,
-  scroll arrow and the principal button(s) of windows were captured. Not every button of every window has a
-  separate hovered capture (for example some individual close/back/cancel combinations and every row hover were
-  sampled rather than exhausted).
+- **Hover coverage:** the original captures plus the appended extension cover every visible button/hover flag of
+  the menu windows, game panels, window buttons and scroll arrows, both message-box button sets, amount box
+  buttons and player popup rows. Menu controls whose hover booleans are not drawn by the client (gender/skin/hair
+  colour arrow fields and the at-sign label) have no separate picture. Drop/junk toolbar slots can only be
+  hovered while an item is dragged in normal play; their hover pictures and status messages are recorded directly.
 - **Pages:** all game shop pages, skill-master pages, quest list/history, dialog pages/quest list and message-board
-  list/read/compose modes were captured; "every page" of server-driven text windows (guild, inn, law, etc.) covers
-  the menu pages plus representative text/question pages and a long scrolled page, not every numeric page the server
-  could send. Visual documents cover resource 101; paperdoll/book show frame 0; jukebox rows show a fixed song
-  choice. `window-visualdoc-close-hover` is present even if a document failed to load.
+  list/read/compose modes were captured; the guild (14 enum pages), inn (menu, citizenship, sign-up, unsubscribe)
+  and law (menu, services, marriage, divorce) windows now cover every page the code can set. Server-driven text
+  length/content beyond the representative pages remains invented. Visual documents cover resource 101;
+  paperdoll/book show frame 0; jukebox rows show a fixed song choice. `window-visualdoc-close-hover` is present
+  even if a document failed to load.
+- **Item tooltips:** the 0.3.29K test item file has no items of types 1, 5-8 or 26-29, so no `tip-item-*` capture
+  exists for those types, and no captured item generates more than six tooltip lines, so the scrolled tooltip
+  variant is not produced. The skill hover status capture shows the client's `[ Spell ] Heal Self` prefix because
+  the skill's category value is 0.
 - Some text drawn onto an intermediate surface (captcha letters, speech-balloon text, weakness-popup text, window
   name tags) is not a `text` record on the offscreen surface; it appears in the picture and its blitted surface is
   recorded by source/name. The same applies to text rendered into menu/window background surfaces before they are
