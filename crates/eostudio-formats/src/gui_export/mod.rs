@@ -15,10 +15,11 @@ use eostudio_egf::bitmap::Rgba8Image;
 use thiserror::Error;
 
 pub use model::{
-    EXPORT_FORMAT, EXPORT_VERSION, ExportAlign, ExportCaseFields, ExportCondition, ExportElement,
-    ExportElementKind, ExportFigureAppearance, ExportMessages, ExportOperand, ExportPicture,
-    ExportPictureKind, ExportPreview, ExportScreen, ExportScreenSample, ExportTheme, ExportValue,
-    GuiExport, build_export, picture_defs, picture_sources,
+    EXPORT_FORMAT, EXPORT_VERSION, ExportAlign, ExportCaseFields, ExportCondition, ExportEditLook,
+    ExportEditRounded, ExportEditStrength, ExportElement, ExportElementKind,
+    ExportFigureAppearance, ExportMessages, ExportOperand, ExportPicture, ExportPictureKind,
+    ExportPictureKindRule, ExportPreview, ExportScreen, ExportScreenSample, ExportTheme,
+    ExportValue, GuiExport, build_export, picture_defs, picture_sources,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,6 +96,9 @@ pub struct GuiExportOptions {
     pub include_guide: bool,
     pub include_previews: bool,
     pub all_sprites: bool,
+    /// The GUI preset the data belongs to (`0.3.x` or `0.0.28`); used to pick
+    /// the matching effect files. When absent the export detects it from data.
+    pub preset: Option<String>,
 }
 
 impl Default for GuiExportOptions {
@@ -106,6 +110,7 @@ impl Default for GuiExportOptions {
             include_guide: true,
             include_previews: false,
             all_sprites: false,
+            preset: None,
         }
     }
 }
@@ -218,7 +223,13 @@ pub fn render_gui_export_with_figures(
     figures: &crate::gui_export::pictures::FigureImages,
     options: &GuiExportOptions,
 ) -> Result<RenderedGuiExport, GuiExportError> {
-    let mut model = build_export(data, words, options.all_sprites, options.include_previews)?;
+    let mut model = build_export(
+        data,
+        words,
+        options.all_sprites,
+        options.include_previews,
+        options.preset.as_deref(),
+    )?;
     let mut files = BTreeMap::new();
     let mut missing_pictures = 0usize;
     let sprite_files = crate::gui_export::sprites::build_sprite_cuts(

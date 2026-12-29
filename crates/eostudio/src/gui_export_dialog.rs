@@ -340,6 +340,10 @@ impl App {
             include_guide: dialog.include_example,
             include_previews: dialog.include_previews,
             all_sprites: false,
+            preset: self
+                .open
+                .as_ref()
+                .map(|open| open.project.manifest.preset.clone()),
         };
         let output = dialog.output.trim().to_owned();
         if output.is_empty() {

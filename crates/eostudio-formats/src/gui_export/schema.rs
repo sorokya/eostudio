@@ -101,7 +101,7 @@ const EDIT_FILTER: &[&str] = &[
     "email",
     "amount",
 ];
-const TEXT_CASE: &[&str] = &["as-typed", "upper", "lower", "first-upper"];
+const TEXT_CASE: &[&str] = &["as-typed", "upper", "lower", "first-upper", "name"];
 const SPACES: &[&str] = &["any", "single", "none"];
 const FLOW: &[&str] = &["down", "right", "inventory"];
 const DRAG: &[&str] = &["window", "item", "spell", "skill", "scroll", "none"];
@@ -251,6 +251,7 @@ fn model_defs() -> Vec<StructDef> {
             name: "Follow",
             fields: vec![
                 field("what", Ty::string()),
+                field("keys", Ty::array(Ty::array(Ty::string()))),
                 field("offset", Ty::nullable(pair())),
                 field("inside", Ty::nullable(rect())),
                 field("flip", Ty::nullable(pair())),
@@ -296,7 +297,7 @@ fn model_defs() -> Vec<StructDef> {
                 field("rect", rect()),
                 field("states", Ty::map(rect())),
                 field("frames", Ty::nullable(ref_str("SpriteFrames"))),
-                field("slices", Ty::nullable(Ty::Triple)),
+                field("slices", Ty::nullable(rect())),
                 field("cuts", Ty::map(ref_str("SpriteCut"))),
             ],
         },
@@ -337,6 +338,59 @@ fn model_defs() -> Vec<StructDef> {
                 field("color", Ty::string()),
                 field("color_hex", Ty::nullable(Ty::string())),
                 field("underline", Ty::boolean()),
+                field("bold", Ty::boolean()),
+            ],
+        },
+        StructDef {
+            name: "EditRounded",
+            fields: vec![
+                field("radius", pair()),
+                field("fill", Ty::string()),
+                field("line", Ty::string()),
+                field("inner_line", Ty::nullable(Ty::string())),
+            ],
+        },
+        StructDef {
+            name: "EditStrength",
+            fields: vec![
+                field("sprite", Ty::string()),
+                field("back", Ty::string()),
+                field("fill", Ty::string()),
+                field("place", pair()),
+                field("back_place", pair()),
+                field("fill_place", pair()),
+                field("alpha", Ty::integer()),
+                field("fill_step", Ty::integer()),
+                field("words_place", pair()),
+                field("words", Ty::array(Ty::string())),
+                field("colors", Ty::array(Ty::string())),
+            ],
+        },
+        StructDef {
+            name: "EditLook",
+            fields: vec![
+                field("body", Ty::nullable(Ty::string())),
+                field("end", Ty::nullable(Ty::string())),
+                field("text_offset", pair()),
+                field("rounded", Ty::nullable(ref_str("EditRounded"))),
+                field("strength", Ty::nullable(ref_str("EditStrength"))),
+            ],
+        },
+        StructDef {
+            name: "PictureKindRule",
+            fields: vec![
+                field("graphic", Ty::UInt),
+                field("multiply", Ty::integer()),
+                field("add", Ty::integer()),
+                field("frames", Ty::UInt),
+                field("frame_width", Ty::nullable(Ty::integer())),
+                field("crop", Ty::nullable(rect())),
+                field("anchor", Ty::nullable(pair())),
+                field("view", Ty::nullable(pair())),
+                field("fit", Ty::nullable(pair())),
+                field("trim_step", Ty::integer()),
+                field("trim_every", Ty::integer()),
+                field("trim_steps", Ty::integer()),
             ],
         },
         StructDef {
@@ -344,6 +398,8 @@ fn model_defs() -> Vec<StructDef> {
             fields: vec![
                 field("colors", Ty::map(Ty::string())),
                 field("styles", Ty::map(ref_str("Style"))),
+                field("edit_look", Ty::map(ref_str("EditLook"))),
+                field("picture_kind", Ty::map(ref_str("PictureKindRule"))),
             ],
         },
         StructDef {
@@ -411,7 +467,13 @@ fn model_defs() -> Vec<StructDef> {
                 field("when", Ty::array(condition())),
                 field("effect", Ty::Enum(&["set"])),
                 field("value", Ty::string()),
-                field("literal", Ty::Dyn),
+                field("literal", Ty::nullable(Ty::Dyn)),
+                field("value_from", Ty::nullable(Ty::string())),
+                field("multiply", Ty::integer()),
+                field("add", Ty::integer()),
+                field("base", Ty::nullable(Ty::string())),
+                field("base_multiply", Ty::integer()),
+                field("max_from", Ty::nullable(Ty::string())),
             ],
         },
         StructDef {
@@ -467,6 +529,27 @@ fn model_defs() -> Vec<StructDef> {
             ],
         },
         StructDef {
+            name: "EffectKeypad",
+            fields: vec![
+                field("when", Ty::array(condition())),
+                field("effect", Ty::Enum(&["keypad"])),
+                field("operation", Ty::string()),
+                field("value", Ty::string()),
+                field("column", Ty::nullable(Ty::string())),
+                field("row", Ty::nullable(Ty::string())),
+                field("max_length", Ty::nullable(Ty::integer())),
+            ],
+        },
+        StructDef {
+            name: "EffectType",
+            fields: vec![
+                field("when", Ty::array(condition())),
+                field("effect", Ty::Enum(&["type"])),
+                field("element", Ty::string()),
+                field("text", Ty::string()),
+            ],
+        },
+        StructDef {
             name: "MessageCategory",
             fields: vec![
                 field("key", Ty::string()),
@@ -518,12 +601,12 @@ fn model_defs() -> Vec<StructDef> {
             fields: vec![
                 case_field("name", Ty::string()),
                 case_field("hidden", Ty::boolean()),
+                case_field("in_front", Ty::boolean()),
                 case_field("rect", rect()),
                 case_field("hit", Ty::nullable(rect())),
                 case_field("hover_hit", Ty::nullable(rect())),
                 case_field("hit_shape", Ty::nullable(Ty::array(pair()))),
                 case_field("parent", Ty::nullable(Ty::string())),
-                case_field("accept", Ty::array(Ty::string())),
                 case_field("clip", Ty::nullable(rect())),
                 case_field("follow", ref_str("Follow")),
                 case_field("action", Ty::nullable(Ty::string())),
@@ -547,8 +630,10 @@ fn model_defs() -> Vec<StructDef> {
                 case_field("width", number_ref()),
                 case_field("height", number_ref()),
                 case_field("underline", Ty::boolean()),
+                case_field("bold", Ty::boolean()),
                 case_field("size", Ty::integer()),
                 case_field("align", Ty::Enum(ALIGN)),
+                case_field("picture_kind", Ty::string()),
                 case_field("wrap", Ty::integer()),
                 case_field("line_height", Ty::integer()),
                 case_field("max_lines", Ty::integer()),
@@ -560,6 +645,7 @@ fn model_defs() -> Vec<StructDef> {
                 case_field("multiline", Ty::boolean()),
                 case_field("editable", Ty::boolean()),
                 case_field("lines", Ty::integer()),
+                case_field("look", Ty::string()),
                 case_field("border", Ty::boolean()),
                 case_field("background", Ty::boolean()),
                 case_field("strength", Ty::boolean()),
@@ -609,6 +695,7 @@ fn model_defs() -> Vec<StructDef> {
                 field("kind", Ty::Enum(ELEMENT_KINDS)),
                 field("parent", Ty::nullable(Ty::string())),
                 field("hidden", Ty::boolean()),
+                field("in_front", Ty::boolean()),
                 field("rect", rect()),
                 field("hit", Ty::nullable(rect())),
                 field("hover_hit", Ty::nullable(rect())),
@@ -623,7 +710,6 @@ fn model_defs() -> Vec<StructDef> {
                 field("sound", Ty::nullable(Ty::string())),
                 field("drag", Ty::nullable(Ty::Enum(DRAG))),
                 field("drop", Ty::array(ref_str("DropRule"))),
-                field("accept", Ty::array(Ty::string())),
                 field("anchor", Ty::nullable(Ty::array(Ty::string()))),
                 field("clip", Ty::nullable(rect())),
                 field("follow", Ty::nullable(ref_str("Follow"))),
@@ -639,8 +725,10 @@ fn model_defs() -> Vec<StructDef> {
                 optional("text", Ty::string()),
                 optional("style", text_or_value()),
                 optional("underline", Ty::boolean()),
+                optional("bold", Ty::boolean()),
                 optional("size", Ty::integer()),
                 optional("align", Ty::Enum(ALIGN)),
+                optional("picture_kind", Ty::string()),
                 optional("wrap", Ty::integer()),
                 optional("line_height", Ty::integer()),
                 optional("max_lines", Ty::integer()),
@@ -652,6 +740,7 @@ fn model_defs() -> Vec<StructDef> {
                 field("multiline", Ty::boolean()),
                 optional("editable", Ty::boolean()),
                 optional("lines", Ty::integer()),
+                optional("look", Ty::string()),
                 field("border", Ty::boolean()),
                 field("background", Ty::boolean()),
                 field("strength", Ty::boolean()),
@@ -699,6 +788,7 @@ fn model_defs() -> Vec<StructDef> {
             name: "Preview",
             fields: vec![
                 field("name", Ty::string()),
+                field("main", Ty::boolean()),
                 field("hover", Ty::nullable(Ty::string())),
                 field("hovers", Ty::array(Ty::string())),
                 field("pressed", Ty::nullable(Ty::string())),
@@ -724,6 +814,8 @@ fn model_defs() -> Vec<StructDef> {
                 field("rect", rect()),
                 field("draggable", Ty::nullable(rect())),
                 field("layer", Ty::integer()),
+                field("wheel", Ty::boolean()),
+                field("behind", Ty::array(Ty::string())),
                 field("closes", Ty::array(Ty::string())),
                 field("pages", Ty::array(Ty::string())),
                 field("when", Ty::array(condition())),
@@ -870,7 +962,9 @@ pub fn json_schema() -> Result<String, GuiExportError> {
                 {"$ref": "#/$defs/EffectFocus"},
                 {"$ref": "#/$defs/EffectMessage"},
                 {"$ref": "#/$defs/EffectSound"},
-                {"$ref": "#/$defs/EffectSelect"}
+                {"$ref": "#/$defs/EffectSelect"},
+                {"$ref": "#/$defs/EffectKeypad"},
+                {"$ref": "#/$defs/EffectType"}
             ]
         }),
     );
@@ -1101,6 +1195,8 @@ pub fn xsd() -> Result<String, GuiExportError> {
         ref_str("EffectMessage"),
         ref_str("EffectSound"),
         ref_str("EffectSelect"),
+        ref_str("EffectKeypad"),
+        ref_str("EffectType"),
     ]);
     let effect_xml = xsd_inline_type(&effect_type, &by_name);
     out.push_str(&effect_xml.replacen(

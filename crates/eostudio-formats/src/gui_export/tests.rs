@@ -148,7 +148,7 @@ fn screen_sample_is_exported_with_and_without_previews() {
                 .values
                 .get("paperdoll.armor_graphic")
                 .and_then(ExportValue::number),
-            Some(1)
+            Some(65)
         );
         let main_menu = &model.screens["main-menu"];
         assert!(main_menu.sample.open.is_empty());
@@ -175,14 +175,17 @@ fn screen_sample_is_exported_with_and_without_previews() {
     )
     .expect("0.0.28 export");
     let shop = &older.model.screens["shop"];
-    assert!(shop.previews.is_empty());
-    assert!(shop.sample.values.is_empty());
+    assert_eq!(shop.sample.preview.as_deref(), Some("menu"));
+    assert!(!shop.sample.values.is_empty());
     assert!(
         shop.sample.open.iter().any(|screen| screen == "main"),
-        "a window without its own preview borrows the main game preview's open list"
+        "the 0.0.28 shop sample uses its first preview's open list"
     );
     let old_paperdoll = &older.model.screens["paperdoll"];
-    assert!(old_paperdoll.previews.is_empty());
+    assert_eq!(
+        old_paperdoll.sample.preview.as_deref(),
+        Some("own-character")
+    );
     assert!(
         old_paperdoll
             .sample
@@ -190,6 +193,87 @@ fn screen_sample_is_exported_with_and_without_previews() {
             .iter()
             .any(|screen| screen == "main")
     );
+}
+
+#[test]
+fn export_carries_the_new_format_fields() {
+    let rendered = builtin_json_export(true);
+    let model = &rendered.model;
+    assert_eq!(
+        model.theme.edit_look["standard"].body.as_deref(),
+        Some("edit.box")
+    );
+    assert!(model.theme.edit_look["plain"].strength.is_some());
+    assert_eq!(model.theme.picture_kind["item-icon"].graphic, 23);
+    assert_eq!(model.theme.picture_kind["spell-icon"].frames, 2);
+    assert_eq!(model.theme.picture_kind["memo-npc"].fit, Some([200, 88]));
+    assert!(model.theme.styles.values().all(|style| !style.bold));
+    let main_menu = &model.screens["main-menu"];
+    assert!(!main_menu.wheel);
+    assert!(!main_menu.behind.is_empty() == false || main_menu.behind.is_empty());
+    assert!(main_menu.previews.iter().any(|preview| preview.main));
+    let shop = &model.screens["shop"];
+    assert!(shop.behind.iter().any(|key| key == "main"));
+    assert_eq!(shop.sample.preview.as_deref(), Some("menu"));
+    let inventory = &model.screens["panel-inventory"];
+    assert!(
+        inventory
+            .elements
+            .iter()
+            .filter(|element| element.in_front)
+            .count()
+            == 2
+    );
+    let chest = &model.screens["chest"];
+    assert!(
+        chest
+            .elements
+            .iter()
+            .any(|element| element.picture_kind.as_deref() == Some("item-ground"))
+    );
+    let create_character = &model.screens["create-character"];
+    assert!(
+        create_character
+            .elements
+            .iter()
+            .any(|element| element.letter_case == Some(model::ExportTextCase::Name))
+    );
+    let amount = &model.screens["amount-box"];
+    assert!(
+        amount
+            .elements
+            .iter()
+            .any(|element| element.look.as_deref() == Some("plain"))
+    );
+    let select = model.actions["menu.password-select"]
+        .effects
+        .iter()
+        .find(|effect| matches!(effect.kind, model::ExportEffectKind::Keypad { .. }))
+        .expect("keypad effect");
+    assert!(matches!(
+        &select.kind,
+        model::ExportEffectKind::Keypad { operation, .. } if operation == "select"
+    ));
+    assert!(model.actions["menu.at-sign"].effects.iter().any(|effect| {
+        matches!(&effect.kind, model::ExportEffectKind::Type { element, text } if element == "email" && text == "@")
+    }));
+    let hair = model.actions["menu.pick-hair-style"]
+        .effects
+        .iter()
+        .find(|effect| matches!(effect.kind, model::ExportEffectKind::Set { .. }))
+        .expect("set effect");
+    assert!(matches!(
+        &hair.kind,
+        model::ExportEffectKind::Set { base, base_multiply: 8, add: 1, .. } if base.as_deref() == Some("menu.preview.hair_page")
+    ));
+    let json_text = String::from_utf8(rendered.files["gui.json"].clone()).expect("UTF-8");
+    assert!(json_text.contains("\"edit_look\""));
+    assert!(json_text.contains("\"picture_kind\""));
+    assert!(json_text.contains("\"in_front\""));
+    assert!(json_text.contains("\"behind\""));
+    assert!(json_text.contains("\"main\":"));
+    let schema_text = String::from_utf8(rendered.files["gui.schema.json"].clone()).expect("UTF-8");
+    assert!(!schema_text.contains("\"accept\""));
 }
 
 #[test]
@@ -239,6 +323,7 @@ fn test_sprite_data() -> eostudio_core::gui::GuiData {
             states: BTreeMap::from([("hover".to_owned(), [2, 0, 2, 2])]),
             frames: None,
             slices: None,
+            accept: Vec::new(),
         },
     );
     sprites.insert(
@@ -257,6 +342,7 @@ fn test_sprite_data() -> eostudio_core::gui::GuiData {
                 ticks: 3,
             }),
             slices: None,
+            accept: Vec::new(),
         },
     );
     data.sprites = sprites;
@@ -544,12 +630,12 @@ fn sample_game_and_figure_pictures_export_with_resource_formulas() {
     let defs = picture_defs(data);
     assert_eq!(defs["item-36"].file, Some(23));
     assert_eq!(defs["item-36"].resource, Some(172));
-    assert_eq!(defs["item-map-1"].resource, Some(101));
+    assert_eq!(defs["item-map-29"].resource, Some(157));
     assert_eq!(defs["spell-1"].file, Some(25));
     assert_eq!(defs["spell-1"].resource, Some(101));
     assert_eq!(defs["spell-1"].frame_count, 2);
-    assert_eq!(defs["npc-2"].file, Some(21));
-    assert_eq!(defs["npc-2"].resource, Some(141));
+    assert_eq!(defs["npc-1"].file, Some(21));
+    assert_eq!(defs["npc-1"].resource, Some(101));
     assert!(defs.contains_key("figure-barber.preview"));
     assert_eq!(
         defs["figure-barber.preview"].value.as_deref(),
@@ -731,6 +817,6 @@ fn both_presets_export_deterministically_round_trip_and_validate() {
         let guide = String::from_utf8(first.files["GUIDE.md"].clone()).expect("UTF-8");
         assert!(guide.contains("## Appendix: a small Python reader"));
     }
-    assert_eq!(builtin().screens.len(), 69);
+    assert_eq!(builtin().screens.len(), 70);
     assert_eq!(builtin_for_preset("0.0.28").screens.len(), 59);
 }

@@ -24,7 +24,37 @@ fn effect_summary(effect: &super::model::ExportEffect) -> String {
             None => "close this screen".to_owned(),
         },
         K::Page { screen, page } => format!("page {screen}={page}"),
-        K::Set { value, literal } => format!("set {value}={}", value_text(literal)),
+        K::Set {
+            value,
+            literal,
+            value_from,
+            multiply,
+            add,
+            base,
+            base_multiply,
+            max_from,
+        } => {
+            let source = match (literal, value_from) {
+                (Some(literal), _) => value_text(literal),
+                (None, Some(from)) => format!("from {from}"),
+                (None, None) => "nothing".to_owned(),
+            };
+            let mut text = format!("set {value}={source}");
+            if *multiply != 1
+                || *add != 0
+                || base.is_some()
+                || *base_multiply != 0
+                || max_from.is_some()
+            {
+                let _ = write!(
+                    text,
+                    " (multiply={multiply}, add={add}, base={}, base_multiply={base_multiply}, max_from={})",
+                    base.as_deref().unwrap_or("-"),
+                    max_from.as_deref().unwrap_or("-")
+                );
+            }
+            text
+        }
         K::Toggle { value } => format!("toggle {value}"),
         K::Step {
             value,
@@ -44,6 +74,19 @@ fn effect_summary(effect: &super::model::ExportEffect) -> String {
         K::Message { message } => format!("message {message}"),
         K::Sound { sound } => format!("sound {sound}"),
         K::Select { list } => format!("select {list}"),
+        K::Keypad {
+            operation,
+            value,
+            column,
+            row,
+            max_length,
+        } => format!(
+            "keypad {operation} {value} column={} row={} max={}",
+            column.as_deref().unwrap_or("-"),
+            row.as_deref().unwrap_or("-"),
+            max_length.map_or_else(|| "-".to_owned(), |value| value.to_string())
+        ),
+        K::Type { element, text } => format!("type {element} {text:?}"),
     }
 }
 
@@ -280,8 +323,7 @@ theme style's color resolves through `theme.colors`.\n\n",
 (resource id), `transparent` (`black` means the black color key is transparent, `none` means \
 every pixel is opaque), `states` (named alternative rectangles such as `hover`, `pressed`, \
 `on`, `off`) and optional `frames` (`count`, `step`, `ticks`: an animation strip with the \
-source step between frames) and `slices` (`[top, middle, bottom]` heights of a vertically \
-resizable sprite).\n\n\
+source step between frames) and `slices` (`[left, top, right, bottom]` nine-part slices: the corners stay, the sides and centre repeat).\n\n\
 `cuts` holds one cut-out entry for `normal` and for every state. Each cut has `image` (path \
 relative to this folder), `rect` (the rectangle of its first frame inside that image), \
 `source_rect` (the rectangle in the original game graphic), `frame_step` (offset to the next \
@@ -394,9 +436,7 @@ min(x1 + w1, x2 + w2) - x)`, and height likewise; a zero width or height clips e
 List children use the list clip and their entry origin; a hidden parent hides its children.\n\
 - If a look sets `width` or `height`, the resolved rect width or height changes before drawing \
 and before follow/clip placement. `grow: true` uses the rect height for a sliced image or tooltip \
-background, and draws a `slices: [top, middle, bottom]` sprite in three pieces: top rows at y, the \
-middle rect stretched to `dst_height - top - bottom` rows (at least 0), and the bottom piece at \
-`y + dst_height - bottom`. A frame number outside `0..frame_count` draws nothing.\n\n\
+background, and draws a `slices: [left, top, right, bottom]` sprite as nine parts: corners stay, top/bottom sides repeat across, left/right sides repeat down, and the centre fills the rest. A frame number outside `0..frame_count` draws nothing.\n\n\
 ### Lists, places, spans and cell heights\n\n\
 - A list reads its rows from `source` (a list value). `rows` defaults to the row count and \
 `columns` to 1; `cell = [width, height]` (default `[0, 0]` for placement; when omitted entries \
@@ -556,8 +596,8 @@ key and sets `item.selected = true` on the clicked index and false on the others
 `right_action`, `double_action`, `sound`, `drag`, `drop`, `accept`, `anchor`, `clip`, \
 `follow`, `width`, `height`, `alpha`, `tile`, `cases`. `hint` names a status bar message; \
 `tooltip` names a popup screen (`{ screen, at, flip }`). `drop` lists accepted drags as \
-`{ kind, action }`. `accept` lists finding kinds a drop target accepts. `anchor` says which \
-screen edges the element keeps to on a larger screen. `sound` names an entry of `sounds`. \
+`{ kind, action }`. `anchor` says which screen edges the element keeps to on a larger screen. \
+The editor-only `accept` quirk list is not exported. `sound` names an entry of `sounds`. \
 `follow` (`what`, `offset`, `inside`, `flip`) places an element at the pointer, a hovered part \
 `part`, a list entry `entry`, or a map object `player`, `npc` or `tile` and keeps it inside \
 `inside`.\n\n",
@@ -1103,8 +1143,10 @@ fn collect_element_fields(
     record(element.text.is_some(), "text");
     record(element.style.is_some(), "style");
     record(element.underline.is_some(), "underline");
+    record(element.bold.is_some(), "bold");
     record(element.size.is_some(), "size");
     record(element.align.is_some(), "align");
+    record(element.picture_kind.is_some(), "picture_kind");
     record(element.wrap.is_some(), "wrap");
     record(element.line_height.is_some(), "line_height");
     record(element.max_lines.is_some(), "max_lines");
@@ -1114,6 +1156,7 @@ fn collect_element_fields(
     record(element.letter_case.is_some(), "letter_case");
     record(element.editable.is_some(), "editable");
     record(element.lines.is_some(), "lines");
+    record(element.look.is_some(), "look");
     record(element.spaces.is_some(), "spaces");
     record(element.min.is_some(), "min");
     record(element.max.is_some(), "max");
@@ -1144,6 +1187,7 @@ fn collect_element_fields(
     record(element.special.is_some(), "special");
     record(element.settings.is_some(), "settings");
     record(element.grow, "grow");
+    record(element.in_front, "in_front");
 }
 
 fn element_kind_name(kind: &super::model::ExportElementKind) -> &'static str {

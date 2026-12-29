@@ -7,14 +7,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use eostudio_core::gui::run::{Effect, EffectKind, builtin_effect_files};
+use eostudio_core::gui::run::builtin_effect_files_for_preset;
 use eostudio_core::gui::{
-    ActionDef, Align, BarColor, CaseFields, Condition, ConditionOp, DragKind, EditFilter, Element,
-    ElementCase, ElementKind, Follow, GuiData, GuiTheme, GuiValue, ListFlow, ListSpan,
-    MessageCategory, MessageDef, MessageTrigger, MessagesFile, NumericRef, Operand, OperandValue,
-    Preview, Screen, ScreenKind, ScreenLayout, SettingValue, ShiftRule, SoundDef, Spaces,
-    SpriteDef, SpriteFrames, StateRef, Subject, TextCase, TextDef, TextStyle, TooltipRef,
-    Transparent, ValueDef, ValueField, ValueType,
+    ActionDef, Align, BarColor, CaseFields, Condition, ConditionOp, DragKind, EditFilter, EditLook,
+    EditRounded, EditStrength, Effect, EffectKind, Element, ElementCase, ElementKind, Follow,
+    GuiData, GuiTheme, GuiValue, ListFlow, ListSpan, MessageCategory, MessageDef, MessageTrigger,
+    MessagesFile, NumericRef, Operand, OperandValue, PictureKind, Preview, Screen, ScreenKind,
+    ScreenLayout, SettingValue, ShiftRule, SoundDef, Spaces, SpriteDef, SpriteFrames, StateRef,
+    Subject, TextCase, TextDef, TextStyle, TooltipRef, Transparent, ValueDef, ValueField,
+    ValueType,
 };
 use serde::{Deserialize, Serialize};
 
@@ -259,6 +260,7 @@ pub enum ExportTextCase {
     Upper,
     Lower,
     FirstUpper,
+    Name,
 }
 
 impl From<TextCase> for ExportTextCase {
@@ -268,6 +270,7 @@ impl From<TextCase> for ExportTextCase {
             TextCase::Upper => Self::Upper,
             TextCase::Lower => Self::Lower,
             TextCase::FirstUpper => Self::FirstUpper,
+            TextCase::Name => Self::Name,
         }
     }
 }
@@ -598,6 +601,8 @@ impl From<&eostudio_core::gui::SliderKnob> for ExportSliderKnob {
 pub struct ExportFollow {
     pub what: String,
     #[serde(default)]
+    pub keys: Vec<[String; 2]>,
+    #[serde(default)]
     pub offset: Option<Pair>,
     #[serde(default)]
     pub inside: Option<Rect>,
@@ -609,6 +614,7 @@ impl From<&Follow> for ExportFollow {
     fn from(value: &Follow) -> Self {
         Self {
             what: value.what.clone(),
+            keys: value.keys.clone(),
             offset: value.offset,
             inside: value.inside,
             flip: value.flip,
@@ -666,7 +672,17 @@ pub enum ExportEffectKind {
     },
     Set {
         value: String,
-        literal: ExportValue,
+        #[serde(default)]
+        literal: Option<ExportValue>,
+        #[serde(default)]
+        value_from: Option<String>,
+        multiply: i64,
+        add: i64,
+        #[serde(default)]
+        base: Option<String>,
+        base_multiply: i64,
+        #[serde(default)]
+        max_from: Option<String>,
     },
     Toggle {
         value: String,
@@ -693,6 +709,20 @@ pub enum ExportEffectKind {
     Select {
         list: String,
     },
+    Keypad {
+        operation: String,
+        value: String,
+        #[serde(default)]
+        column: Option<String>,
+        #[serde(default)]
+        row: Option<String>,
+        #[serde(default)]
+        max_length: Option<i32>,
+    },
+    Type {
+        element: String,
+        text: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -716,9 +746,24 @@ fn export_effect(effect: &Effect) -> ExportEffect {
             screen: screen.clone(),
             page: page.clone(),
         },
-        EffectKind::Set { value, literal } => ExportEffectKind::Set {
+        EffectKind::Set {
+            value,
+            literal,
+            value_from,
+            multiply,
+            add,
+            base,
+            base_multiply,
+            max_from,
+        } => ExportEffectKind::Set {
             value: value.clone(),
-            literal: export_value(literal),
+            literal: literal.as_ref().map(export_value),
+            value_from: value_from.clone(),
+            multiply: *multiply,
+            add: *add,
+            base: base.clone(),
+            base_multiply: *base_multiply,
+            max_from: max_from.clone(),
         },
         EffectKind::Toggle { value } => ExportEffectKind::Toggle {
             value: value.clone(),
@@ -746,6 +791,23 @@ fn export_effect(effect: &Effect) -> ExportEffect {
             sound: sound.clone(),
         },
         EffectKind::Select { list } => ExportEffectKind::Select { list: list.clone() },
+        EffectKind::Keypad {
+            operation,
+            value,
+            column,
+            row,
+            max_length,
+        } => ExportEffectKind::Keypad {
+            operation: operation.clone(),
+            value: value.clone(),
+            column: column.clone(),
+            row: row.clone(),
+            max_length: *max_length,
+        },
+        EffectKind::Type { element, text } => ExportEffectKind::Type {
+            element: element.clone(),
+            text: text.clone(),
+        },
     };
     ExportEffect {
         when: when.iter().map(export_condition).collect(),
@@ -756,8 +818,21 @@ fn export_effect(effect: &Effect) -> ExportEffect {
 /// Effects attached to the actions present in this data set, in file order.
 pub fn effects_by_action(
     data: &GuiData,
+    preset: Option<&str>,
 ) -> Result<BTreeMap<String, Vec<ExportEffect>>, GuiExportError> {
-    let entries = builtin_effect_files().map_err(GuiExportError::Effects)?;
+    let preset = preset.unwrap_or_else(|| {
+        if data
+            .theme
+            .edit_looks
+            .values()
+            .any(|look| look.rounded.is_some())
+        {
+            "0.0.28"
+        } else {
+            "0.3.x"
+        }
+    });
+    let entries = builtin_effect_files_for_preset(preset).map_err(GuiExportError::Effects)?;
     let mut out: BTreeMap<String, Vec<ExportEffect>> = BTreeMap::new();
     for (action, effect) in entries {
         if data.actions.contains_key(&action) {
@@ -812,7 +887,7 @@ pub struct ExportSprite {
     pub rect: Rect,
     pub states: BTreeMap<String, Rect>,
     pub frames: Option<ExportSpriteFrames>,
-    pub slices: Option<[i32; 3]>,
+    pub slices: Option<[i32; 4]>,
     /// Cut-outs by state name; `"normal"` is always present.
     pub cuts: BTreeMap<String, ExportSpriteCut>,
 }
@@ -827,6 +902,59 @@ pub struct ExportStyle {
     pub color: String,
     pub color_hex: Option<String>,
     pub underline: bool,
+    pub bold: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExportEditRounded {
+    pub radius: Pair,
+    pub fill: String,
+    pub line: String,
+    pub inner_line: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExportEditStrength {
+    pub sprite: String,
+    pub back: String,
+    pub fill: String,
+    pub place: Pair,
+    pub back_place: Pair,
+    pub fill_place: Pair,
+    pub alpha: u8,
+    pub fill_step: i32,
+    pub words_place: Pair,
+    pub words: Vec<String>,
+    pub colors: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExportEditLook {
+    pub body: Option<String>,
+    pub end: Option<String>,
+    pub text_offset: Pair,
+    pub rounded: Option<ExportEditRounded>,
+    pub strength: Option<ExportEditStrength>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExportPictureKindRule {
+    pub graphic: u32,
+    pub multiply: i32,
+    pub add: i32,
+    pub frames: u32,
+    pub frame_width: Option<i32>,
+    pub crop: Option<Rect>,
+    pub anchor: Option<Pair>,
+    pub view: Option<Pair>,
+    pub fit: Option<Pair>,
+    pub trim_step: i32,
+    pub trim_every: i32,
+    pub trim_steps: i32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -834,6 +962,8 @@ pub struct ExportStyle {
 pub struct ExportTheme {
     pub colors: BTreeMap<String, String>,
     pub styles: BTreeMap<String, ExportStyle>,
+    pub edit_look: BTreeMap<String, ExportEditLook>,
+    pub picture_kind: BTreeMap<String, ExportPictureKindRule>,
 }
 
 fn resolve_color_hex(theme: &GuiTheme, color: &str) -> Option<String> {
@@ -847,7 +977,12 @@ fn resolve_color_hex(theme: &GuiTheme, color: &str) -> Option<String> {
 }
 
 fn export_theme(theme: &GuiTheme) -> ExportTheme {
-    let GuiTheme { colors, styles } = theme;
+    let GuiTheme {
+        colors,
+        styles,
+        edit_looks,
+        picture_kinds,
+    } = theme;
     let colors_out = colors
         .iter()
         .map(|(name, value)| (name.clone(), value.clone()))
@@ -861,6 +996,7 @@ fn export_theme(theme: &GuiTheme) -> ExportTheme {
                 size,
                 color,
                 underline,
+                bold,
             } = style;
             (
                 key.clone(),
@@ -871,6 +1007,105 @@ fn export_theme(theme: &GuiTheme) -> ExportTheme {
                     color: color.clone(),
                     color_hex: resolve_color_hex(theme, color),
                     underline: *underline,
+                    bold: *bold,
+                },
+            )
+        })
+        .collect();
+    let edit_look = edit_looks
+        .iter()
+        .map(|(key, look)| {
+            let EditLook {
+                body,
+                end,
+                text_offset,
+                rounded,
+                strength,
+            } = look;
+            (
+                key.clone(),
+                ExportEditLook {
+                    body: body.clone(),
+                    end: end.clone(),
+                    text_offset: *text_offset,
+                    rounded: rounded.as_ref().map(|rounded| {
+                        let EditRounded {
+                            radius,
+                            fill,
+                            line,
+                            inner_line,
+                        } = rounded;
+                        ExportEditRounded {
+                            radius: *radius,
+                            fill: fill.clone(),
+                            line: line.clone(),
+                            inner_line: inner_line.clone(),
+                        }
+                    }),
+                    strength: strength.as_ref().map(|strength| {
+                        let EditStrength {
+                            sprite,
+                            back,
+                            fill,
+                            place,
+                            back_place,
+                            fill_place,
+                            alpha,
+                            fill_step,
+                            words_place,
+                            words,
+                            colors,
+                        } = strength;
+                        ExportEditStrength {
+                            sprite: sprite.clone(),
+                            back: back.clone(),
+                            fill: fill.clone(),
+                            place: *place,
+                            back_place: *back_place,
+                            fill_place: *fill_place,
+                            alpha: *alpha,
+                            fill_step: *fill_step,
+                            words_place: *words_place,
+                            words: words.clone(),
+                            colors: colors.clone(),
+                        }
+                    }),
+                },
+            )
+        })
+        .collect();
+    let picture_kind = picture_kinds
+        .iter()
+        .map(|(key, kind)| {
+            let PictureKind {
+                graphic,
+                multiply,
+                add,
+                frames,
+                frame_width,
+                crop,
+                anchor,
+                view,
+                fit,
+                trim_step,
+                trim_every,
+                trim_steps,
+            } = kind;
+            (
+                key.clone(),
+                ExportPictureKindRule {
+                    graphic: *graphic,
+                    multiply: *multiply,
+                    add: *add,
+                    frames: *frames,
+                    frame_width: *frame_width,
+                    crop: *crop,
+                    anchor: *anchor,
+                    view: *view,
+                    fit: *fit,
+                    trim_step: *trim_step,
+                    trim_every: *trim_every,
+                    trim_steps: *trim_steps,
                 },
             )
         })
@@ -878,6 +1113,8 @@ fn export_theme(theme: &GuiTheme) -> ExportTheme {
     ExportTheme {
         colors: colors_out,
         styles: styles_out,
+        edit_look,
+        picture_kind,
     }
 }
 
@@ -1134,6 +1371,8 @@ pub struct ExportCaseFields {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hidden: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_front: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rect: Option<Rect>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hit: Option<Option<Rect>>,
@@ -1143,8 +1382,6 @@ pub struct ExportCaseFields {
     pub hit_shape: Option<Option<Vec<Pair>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<Option<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub accept: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clip: Option<Option<Rect>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1192,9 +1429,13 @@ pub struct ExportCaseFields {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub underline: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bold: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub align: Option<ExportAlign>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture_kind: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wrap: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1217,6 +1458,8 @@ pub struct ExportCaseFields {
     pub editable: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lines: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub border: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1298,6 +1541,7 @@ pub struct ExportElement {
     pub kind: ExportElementKind,
     pub parent: Option<String>,
     pub hidden: bool,
+    pub in_front: bool,
     pub rect: Rect,
     pub hit: Option<Rect>,
     pub hover_hit: Option<Rect>,
@@ -1312,7 +1556,6 @@ pub struct ExportElement {
     pub sound: Option<String>,
     pub drag: Option<ExportDragKind>,
     pub drop: Vec<ExportDropRule>,
-    pub accept: Vec<String>,
     pub anchor: Option<Vec<String>>,
     pub clip: Option<Rect>,
     pub follow: Option<ExportFollow>,
@@ -1337,9 +1580,13 @@ pub struct ExportElement {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub underline: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bold: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub align: Option<ExportAlign>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture_kind: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wrap: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1360,6 +1607,8 @@ pub struct ExportElement {
     pub editable: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lines: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<String>,
     pub border: bool,
     pub background: bool,
     pub strength: bool,
@@ -1484,12 +1733,13 @@ fn export_case_fields(fields: &CaseFields) -> ExportCaseFields {
     let CaseFields {
         name,
         hidden,
+        in_front,
         rect,
         hit,
         hover_hit,
         hit_shape,
         parent,
-        accept,
+        accept: _,
         clip,
         follow,
         action,
@@ -1517,8 +1767,10 @@ fn export_case_fields(fields: &CaseFields) -> ExportCaseFields {
         width,
         height,
         underline,
+        bold,
         size,
         align,
+        picture_kind,
         wrap,
         line_height,
         max_lines,
@@ -1530,6 +1782,7 @@ fn export_case_fields(fields: &CaseFields) -> ExportCaseFields {
         multiline,
         editable,
         lines,
+        look,
         border,
         background,
         strength,
@@ -1567,12 +1820,12 @@ fn export_case_fields(fields: &CaseFields) -> ExportCaseFields {
     ExportCaseFields {
         name: name.clone(),
         hidden: *hidden,
+        in_front: *in_front,
         rect: *rect,
         hit: *hit,
         hover_hit: *hover_hit,
         hit_shape: hit_shape.clone(),
         parent: parent.clone(),
-        accept: accept.clone(),
         clip: *clip,
         follow: follow.as_ref().map(ExportFollow::from),
         action: action.clone(),
@@ -1608,8 +1861,10 @@ fn export_case_fields(fields: &CaseFields) -> ExportCaseFields {
         width: width.as_ref().map(ExportNumberRef::from_numeric),
         height: height.as_ref().map(ExportNumberRef::from_numeric),
         underline: *underline,
+        bold: *bold,
         size: *size,
         align: align.map(ExportAlign::from),
+        picture_kind: picture_kind.clone(),
         wrap: *wrap,
         line_height: *line_height,
         max_lines: *max_lines,
@@ -1621,6 +1876,7 @@ fn export_case_fields(fields: &CaseFields) -> ExportCaseFields {
         multiline: *multiline,
         editable: *editable,
         lines: *lines,
+        look: look.clone(),
         border: *border,
         background: *background,
         strength: *strength,
@@ -1670,6 +1926,7 @@ fn export_element(element: &Element) -> ExportElement {
         kind,
         parent,
         hidden,
+        in_front,
         rect,
         hit,
         hover_hit,
@@ -1684,7 +1941,7 @@ fn export_element(element: &Element) -> ExportElement {
         sound,
         drag,
         drop,
-        accept,
+        accept: _,
         anchor,
         clip,
         follow,
@@ -1704,8 +1961,10 @@ fn export_element(element: &Element) -> ExportElement {
         width,
         height,
         underline,
+        bold,
         size,
         align,
+        picture_kind,
         wrap,
         line_height,
         max_lines,
@@ -1717,6 +1976,7 @@ fn export_element(element: &Element) -> ExportElement {
         multiline,
         editable,
         lines,
+        look,
         border,
         background,
         strength,
@@ -1799,6 +2059,7 @@ fn export_element(element: &Element) -> ExportElement {
         kind: ExportElementKind::from(*kind),
         parent: parent.clone(),
         hidden: *hidden,
+        in_front: *in_front,
         rect: *rect,
         hit: *hit,
         hover_hit: *hover_hit,
@@ -1819,7 +2080,6 @@ fn export_element(element: &Element) -> ExportElement {
                 action: rule.action.clone(),
             })
             .collect(),
-        accept: accept.clone(),
         anchor: anchor.clone(),
         clip: *clip,
         follow: follow.as_ref().map(ExportFollow::from),
@@ -1835,8 +2095,10 @@ fn export_element(element: &Element) -> ExportElement {
         text: text.clone(),
         style: text_look(style, style_value),
         underline: resolved_underline,
+        bold: *bold,
         size: *size,
         align: resolved_align,
+        picture_kind: picture_kind.clone(),
         wrap: *wrap,
         line_height: resolved_line_height,
         max_lines: *max_lines,
@@ -1848,6 +2110,7 @@ fn export_element(element: &Element) -> ExportElement {
         multiline: *multiline,
         editable: *editable,
         lines: *lines,
+        look: look.clone(),
         border: *border,
         background: *background,
         strength: *strength,
@@ -1910,6 +2173,7 @@ pub struct ExportScreenLayout {
 #[serde(deny_unknown_fields)]
 pub struct ExportPreview {
     pub name: String,
+    pub main: bool,
     pub hover: Option<String>,
     pub hovers: Vec<String>,
     pub pressed: Option<String>,
@@ -1921,6 +2185,7 @@ pub struct ExportPreview {
 fn export_preview(preview: &Preview) -> ExportPreview {
     let Preview {
         name,
+        main,
         hover,
         hovers,
         pressed,
@@ -1930,6 +2195,7 @@ fn export_preview(preview: &Preview) -> ExportPreview {
     } = preview;
     ExportPreview {
         name: name.clone(),
+        main: *main,
         hover: hover.clone(),
         hovers: hovers.clone(),
         pressed: pressed.clone(),
@@ -2004,6 +2270,8 @@ pub struct ExportScreen {
     pub rect: Rect,
     pub draggable: Option<Rect>,
     pub layer: i32,
+    pub wheel: bool,
+    pub behind: Vec<String>,
     pub closes: Vec<String>,
     pub pages: Vec<String>,
     pub when: Vec<ExportCondition>,
@@ -2023,6 +2291,8 @@ fn export_screen(data: &GuiData, screen: &Screen, include_previews: bool) -> Exp
         rect,
         draggable,
         layer,
+        wheel,
+        behind,
         closes,
         pages,
         when,
@@ -2038,6 +2308,8 @@ fn export_screen(data: &GuiData, screen: &Screen, include_previews: bool) -> Exp
         rect: *rect,
         draggable: *draggable,
         layer: *layer,
+        wheel: *wheel,
+        behind: behind.clone(),
         closes: closes.clone(),
         pages: pages.clone(),
         when: when.iter().map(export_condition).collect(),
@@ -2156,6 +2428,12 @@ pub struct GuiExport {
     pub screens: BTreeMap<String, ExportScreen>,
 }
 
+fn export_slices(slices: &Option<[i32; 3]>) -> Option<[i32; 4]> {
+    // The core model still carries the vertical [top, middle, bottom] slices;
+    // the export format uses the nine-part [left, top, right, bottom] tuple.
+    slices.map(|[top, _middle, bottom]| [0, top, 0, bottom])
+}
+
 fn export_sprite_base(sprite: &SpriteDef) -> ExportSprite {
     let SpriteDef {
         key,
@@ -2167,6 +2445,7 @@ fn export_sprite_base(sprite: &SpriteDef) -> ExportSprite {
         states,
         frames,
         slices,
+        accept: _,
     } = sprite;
     let cuts = std::iter::once(("normal".to_owned(), *rect))
         .chain(states.iter().map(|(state, rect)| (state.clone(), *rect)))
@@ -2192,7 +2471,7 @@ fn export_sprite_base(sprite: &SpriteDef) -> ExportSprite {
         rect: *rect,
         states: states.clone(),
         frames: frames.as_ref().map(ExportSpriteFrames::from),
-        slices: *slices,
+        slices: export_slices(slices),
         cuts,
     }
 }
@@ -2328,6 +2607,19 @@ pub fn used_sprites(data: &GuiData, all: bool) -> BTreeSet<String> {
         }
         for choice in &value.choices {
             add(choice);
+        }
+    }
+    for look in data.theme.edit_looks.values() {
+        if let Some(body) = &look.body {
+            add(body);
+        }
+        if let Some(end) = &look.end {
+            add(end);
+        }
+        if let Some(strength) = &look.strength {
+            add(&strength.sprite);
+            add(&strength.back);
+            add(&strength.fill);
         }
     }
     used
@@ -2674,6 +2966,7 @@ pub fn build_export(
     words: &BTreeMap<String, String>,
     all_sprites: bool,
     include_previews: bool,
+    preset: Option<&str>,
 ) -> Result<GuiExport, GuiExportError> {
     let GuiData {
         theme,
@@ -2691,7 +2984,7 @@ pub fn build_export(
         .filter(|(key, _)| include_keys.contains(*key))
         .map(|(key, sprite)| (key.clone(), export_sprite_base(sprite)))
         .collect();
-    let effects = effects_by_action(data)?;
+    let effects = effects_by_action(data, preset)?;
     let pictures = picture_defs(data);
     Ok(GuiExport {
         format: EXPORT_FORMAT.to_owned(),

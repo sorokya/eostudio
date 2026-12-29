@@ -112,6 +112,7 @@ pub fn gui_export(args: &[String]) -> Result<()> {
         }
         let figure_source = ProjectGfxSource::new(&project, &root, &project.client_tables);
         let figures = render_figures(&data, &figure_source);
+        options.preset = Some(project.manifest.preset.clone());
         (data, words, images, figures)
     } else {
         let data = if preset == "0.0.28" {
@@ -144,6 +145,7 @@ pub fn gui_export(args: &[String]) -> Result<()> {
             let source = ClientGfxSource::new(gfx_dir.clone(), tables);
             figures = render_figures(&data, &source);
         }
+        options.preset = Some(preset.clone());
         (data, words, images, figures)
     };
 
