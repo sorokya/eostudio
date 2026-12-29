@@ -1,6 +1,6 @@
 # Text styles used only by the panels survey. Theme-derived styles (panel,
 # panel-list, top-bar, bottom-bar, chat-edit, ...) are the shared styles from
-# theme.toml; the styles below use a client face/size or a fixed colour.
+# theme.toml; the styles below use a client face/size or a fixed color.
 
 [styles.panels-timed-text]
 face = "Arial"

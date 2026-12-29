@@ -204,7 +204,7 @@ description = "Right click on the grid: cancels a drag; with the locker open add
 [[action]]
 key = "inventory.drop-button"
 name = "Drop Item Button"
-description = "Left button at (558, 391) or drop of a dragged item on it: drops the dragged item onto the map (asking an amount for a stack), or shows the drag hint when nothing is dragged. Drop at map centre (-1, -1); a bound item or restricted map shows a message box; empty button shows the drag hint box. Hover status is DragItemToThis."
+description = "Left button at (558, 391) or drop of a dragged item on it: drops the dragged item onto the map (asking an amount for a stack), or shows the drag hint when nothing is dragged. Drop at map center (-1, -1); a bound item or restricted map shows a message box; empty button shows the drag hint box. Hover status is DragItemToThis."
 
 [[action]]
 key = "inventory.junk-button"

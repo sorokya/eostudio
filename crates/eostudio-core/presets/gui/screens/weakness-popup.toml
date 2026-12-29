@@ -9,9 +9,9 @@ when = [{ value = "popup.visible", is = true }]
 # any position; VerityShowWeaknessPopup (adapt/Fixes03.cpp:14-20) uses 230,244
 # and main-screen-weakness-popup records Show(260, 130). Hidden 1500 ms after
 # rendering. The surface is copied once from element_icons graphic 170 rect
-# [0,0,184,38]; title and name are centred at local x 100 (screen x + 100),
-# 8 pixels right of the true centre, and the icon at +16, +12 overlaps the
-# name; all are blitted with black colour key.
+# [0,0,184,38]; title and name are centered at local x 100 (screen x + 100),
+# 8 pixels right of the true center, and the icon at +16, +12 overlaps the
+# name; all are blitted with black color key.
 
 [[element]]
 id = "frame"

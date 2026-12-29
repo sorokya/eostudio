@@ -24,7 +24,7 @@ when = [
 style = "radar"
 values = { visible = "minimap.page", grid = "minimap.grid", icons = "minimap.icons" }
 radius = 11
-tile_grid = "2 * radius + 1 = 23 by 23 tiles centred on the player"
+tile_grid = "2 * radius + 1 = 23 by 23 tiles centered on the player"
 tile_sprite_sheet = "iface.minimap-tiles (graphic 145); small tiles use GetStatusIconLowRect (iface.status-icon-low-row-col), 6x4"
 origins = { bottom_left = [104, 192], bottom_right = [508, 192], top_left = [104, 10], top_right = [508, 10], note = "Config::RadarPosition 0 bottom left, 1 bottom right, 2 top left, 3 top right; position 3 uses top left while a boss bar is visible (Ctrl_bossbars.cpp:30-89)." }
 tile_placement = { screen_x = "4 * col - 4 * row + origin_x + slide_x", screen_y = "2 * col + 2 * row + origin_y + slide_y", dot_x = "screen_x + 1", dot_y = "screen_y + 1", frame_edge = "last row/column keeps the radar frame: GetStatusIconLowRect(1, 0) and (1, 1) half blended", slide = "VerityRadarSlide (0 outside Modern draw)" }

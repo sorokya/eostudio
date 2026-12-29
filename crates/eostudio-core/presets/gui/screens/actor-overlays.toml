@@ -128,14 +128,14 @@ summary = "A rounded speech balloon with a small tail and up to six wrapped line
 values = { visible = "actor.balloon_visible", text = "actor.balloon_text", sender = "actor.balloon_sender", style = "actor.balloon_style", x = "actor.balloon_x", y = "actor.balloon_y", width = "actor.balloon_width", height = "actor.balloon_height" }
 wrap = { max_width = 150, max_lines = 6, space_break_at = "max_width - 50", hyphen_past = 150, trim_lines = true, font = { face = 1, size = 8 }, measured_color = "#080808" }
 sender_name = { shown_when = "Config::ShowBalloonName and sender nonempty", width_counted = true, height_extra = "text height + 1", y = 5, next_line_y = 18 }
-styles = { 0 = "#614521", 1 = "#961010", 2 = "#109610", 3 = "#101096", 4 = "#780faa", 5 = "#1e7e78", 6 = "#fff046", note = "Sender name colour by style. Style 255 (passed as -1) matches none and keeps the black #101010 initial colour, so the name is invisible on the black keyed surface; the client's literal bug." }
+styles = { 0 = "#614521", 1 = "#961010", 2 = "#109610", 3 = "#101096", 4 = "#780faa", 5 = "#1e7e78", 6 = "#fff046", note = "Sender name color by style. Style 255 (passed as -1) matches none and keeps the black #101010 initial color, so the name is invisible on the black keyed surface; the client's literal bug." }
 body_text_color = "#101010"
-fill = { white = true, surface = "text_width + 16 by text_height + 13, black colour key", rounded_rect = [0, 0, "text_width + 15", "text_height + 9", 10, 10], tail = "three 1-pixel lines around (text_width + 15) / 2, y text_height + 8..12", alpha_level = 160, opacity_percent = 63 }
-text_surface = { outline_outer = "#101010", outline_tail = "black edge then #101010", text_x = 7, text_start_y = 5, line_step = 13, sender_line_step = 13, lines_loop = "for i = 0..6 (the array has 7 entries, WrapText clears only 0..5 - lines[6] is not initialised by WrapText)", opaque_with_black_colour_key = true }
+fill = { white = true, surface = "text_width + 16 by text_height + 13, black color key", rounded_rect = [0, 0, "text_width + 15", "text_height + 9", 10, 10], tail = "three 1-pixel lines around (text_width + 15) / 2, y text_height + 8..12", alpha_level = 160, opacity_percent = 63 }
+text_surface = { outline_outer = "#101010", outline_tail = "black edge then #101010", text_x = 7, text_start_y = 5, line_step = 13, sender_line_step = 13, lines_loop = "for i = 0..6 (the array has 7 entries, WrapText clears only 0..5 - lines[6] is not initialised by WrapText)", opaque_with_black_color_key = true }
 player_position = "x = 32*x - 32*y + scroll_x + 302 - text_width / 2; y = 16*x + 16*y + scroll_y + 76 - text_height - 2 * gender; shake adds to x; BlitClipped adds view offset (9, 8); clipped"
 npc_position = "x = 32*x - 32*y + scroll_x + 302 - text_width / 2; y = 16*x + 16*y + scroll_y + 112 - text_height - head_heights[graphic - 1]; shake adds to x; BlitClipped adds view offset (9, 8); clipped"
 lifetime = "timer = text.Length() / 3 + 24 ticks; players replace the old balloon; npcs queue up to 6 more while one shows"
-recording = "main-screen-speech-balloon: text 'Hello, traveller!' over Aria draws the fill alpha level 160 and the text surface at 276,56 in an 86x41 rect; BlitClippedAlpha and BlitClipped add (9, 8) to the view position."
+recording = "main-screen-speech-balloon: text 'Hello, traveler!' over Aria draws the fill alpha level 160 and the text surface at 276,56 in an 86x41 rect; BlitClippedAlpha and BlitClipped add (9, 8) to the view position."
 source = "Gfx_balloon.cpp:10-225, Sys_player.cpp:295-326, Sys_npc.cpp:150-208, docs/rendering/actors.md section 3.4"
 
 [[element]]

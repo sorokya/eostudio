@@ -19,7 +19,7 @@ Data written:
   `hud`, `bottom-hud`, `fps`, `drag`, `panel-chat`, `panel-inventory`,
   `panel-spells`, `panel-skills`, `panel-status`, `panel-playerlist`,
   `panel-group`, `panel-settings`, `panel-help`, `panel-news`, `inventory-tooltip`,
-  `spell-tooltip` — 255 elements).
+  `spell-tooltip` — 1061 elements after conversion to the expanded format).
 
 Shared keys used without defining them here (the `menu` task describes the shared
 `Get…Rect` cut-outs and shared `theme.toml` styles): sprites
@@ -872,6 +872,9 @@ Coordinates and numbers are kept as the client has them.
 ---
 
 ## 4. Format gaps
+
+The original survey listed these gaps; the expanded format resolved most of them. What
+remains after the conversion and recording checks is listed in section 6.
 
 1. **Screen open/visibility and initial screen.** `format.md` has `pages` and
    `closes` on a screen and `opens` on an action, but no screen-level `when` or

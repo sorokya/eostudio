@@ -324,7 +324,7 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars",
 [preview.values]
 "panel-chat.page" = "local"
 "actor.balloon_visible" = true
-"actor.balloon_text" = "Hello, traveller!"
+"actor.balloon_text" = "Hello, traveler!"
 "actor.balloon_sender" = ""
 "actor.balloon_style" = 0
 "actor.balloon_x" = 276

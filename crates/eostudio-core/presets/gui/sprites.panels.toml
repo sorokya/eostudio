@@ -149,7 +149,7 @@ rect = [0, 0, 485, 119]
 transparent = "none"
 
 # Scroll strip pictures (GetScrollIconRect): thumb icon 0, down icon 1 and 2,
-# up icon 3 and 4. The strip is loaded without a colour key (Gfx_interface.cpp:1001).
+# up icon 3 and 4. The strip is loaded without a color key (Gfx_interface.cpp:1001).
 [[sprite]]
 key = "panels.scroll-thumb"
 name = "Scroll Thumb"
@@ -178,7 +178,7 @@ transparent = "none"
 [sprite.states]
 hover = [0, 30, 16, 15]
 
-# GetSettingMarkerRect(0..1): the plain and lit row marker (control sheet, no colour key).
+# GetSettingMarkerRect(0..1): the plain and lit row marker (control sheet, no color key).
 [[sprite]]
 key = "panels.setting-marker"
 name = "Settings Row Marker"
