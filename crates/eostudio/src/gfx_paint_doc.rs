@@ -4297,8 +4297,7 @@ pub fn build_gfx_paint_document(
     (panel, document)
 }
 
-/// Redraws the paint document's scheme-colored panels after a theme or color
-/// scheme change (cached textures and pixel content stay untouched).
+/// Replaces the paint document's toolbar and tool icons after an icon face change.
 fn refresh_paint_icons(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
     use eostudio::icons::{Icon, image};
     for (tool, handle) in &doc.buttons.tools {
@@ -4318,6 +4317,8 @@ fn refresh_paint_icons(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
     client_view::refresh_toolbar_theme(ui, &doc.client_toolbar);
 }
 
+/// Redraws the paint document's scheme-colored panels after a theme or color
+/// scheme change (cached textures and pixel content stay untouched).
 pub(crate) fn refresh_theme(ui: &mut Ui<Msg>, doc: &mut GfxPaintDocument) {
     refresh_paint_icons(ui, doc);
     draw_frame_grid(ui, doc);
