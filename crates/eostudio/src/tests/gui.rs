@@ -5239,6 +5239,101 @@ fn r11c3_item_slot_grid_is_few_parts_with_tiled_cells_that_follow_its_grid() {
 }
 
 #[test]
+fn r11c3_slot_grid_sample_items_are_placed_by_size_without_overlap() {
+    use crate::msg::ScreenDialogMsg;
+    let Some((mut h, _temp, _hooks)) = open_0329_project("r11c3-slot-sample", 1280, 900) else {
+        return;
+    };
+    h.send(Msg::Menu(MenuMsg::NewScreen));
+    settle(&mut h);
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Name(
+        "Slot Sample".to_owned(),
+    ))));
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Kind(4))));
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Accept)));
+    settle(&mut h);
+    let doc = DocKey::GuiScreen("slot-sample".to_owned());
+    let (origin_x, origin_y) = {
+        let state = screen_doc(&h, &doc);
+        (state.surface_origin_x, state.surface_origin_y)
+    };
+    h.send(Msg::Gui(GuiMsg::PaletteGroup(2)));
+    settle(&mut h);
+    let row = {
+        let state = screen_doc(&h, &doc);
+        state
+            .palette
+            .visible
+            .iter()
+            .position(|index| state.palette.all_items[*index].key == "builtin.item-grid")
+            .expect("slot grid part")
+    };
+    h.send(Msg::Gui(GuiMsg::PaletteActivate(Some(row))));
+    settle(&mut h);
+    h.send(Msg::Gui(GuiMsg::Design {
+        doc: doc.clone(),
+        event: bevel::DesignEvent::Create(bevel::DesignCreate {
+            rect: bevel::Rect::new(20 + origin_x, 20 + origin_y, 156, 104),
+            clicked: true,
+        }),
+    }));
+    settle(&mut h);
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let data = project.gui_data();
+    let preview = gui::Preview {
+        name: "Sample".to_owned(),
+        main: false,
+        hover: None,
+        hovers: Vec::new(),
+        pressed: None,
+        focused: None,
+        open: vec!["slot-sample".to_owned()],
+        values: BTreeMap::new(),
+    };
+    let state = crate::gui_doc::render::preview_state(
+        &data,
+        &project,
+        &preview,
+        "slot-sample",
+        false,
+        false,
+    );
+    let Some(gui::GuiValue::List(entries)) = state.values.get("inventory.items") else {
+        panic!("inventory sample");
+    };
+    assert!(!entries.is_empty(), "the grid has sample items");
+    let mut placed: Vec<(i32, i32, i32, i32)> = Vec::new();
+    for entry in entries {
+        let gui::GuiValue::Map(map) = entry else {
+            continue;
+        };
+        let value = |key: &str| map.get(key).and_then(gui::GuiValue::as_number).unwrap_or(0) as i32;
+        let rect = (
+            value("item.column"),
+            value("item.row"),
+            value("item.columns").max(1),
+            value("item.rows").max(1),
+        );
+        assert!(
+            rect.0 >= 0 && rect.1 >= 0 && rect.0 + rect.2 <= 6 && rect.1 + rect.3 <= 4,
+            "item lies inside the 6x4 grid: {rect:?}"
+        );
+        for other in &placed {
+            let overlaps = rect.0 < other.0 + other.2
+                && other.0 < rect.0 + rect.2
+                && rect.1 < other.1 + other.3
+                && other.1 < rect.1 + rect.3;
+            assert!(!overlaps, "items {rect:?} and {other:?} overlap");
+        }
+        placed.push(rect);
+    }
+    assert!(
+        placed.iter().any(|rect| rect.3 > 1),
+        "tall items keep their multi-cell size: {placed:?}"
+    );
+}
+
+#[test]
 fn r11c2_palette_uses_a_named_group_drop_down_and_real_pictures() {
     let Some((mut h, _temp, _hooks)) = open_0329_project("r11c2-palette-ui", 1024, 768) else {
         return;

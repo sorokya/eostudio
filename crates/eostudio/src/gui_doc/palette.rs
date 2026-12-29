@@ -323,7 +323,11 @@ fn builtin_items(data: &GuiData) -> Vec<PaletteItem> {
     grid.rows = Some(4);
     grid.columns = Some(6);
     grid.cell = Some([26, 26]);
-    grid.flow = Some(ListFlow::Down);
+    grid.flow = Some(ListFlow::Inventory);
+    grid.span = Some(gui::ListSpan {
+        columns: "item.columns".to_owned(),
+        rows: "item.rows".to_owned(),
+    });
     grid.sprite = Some("iface.slot-highlight-1".to_owned());
     grid.tile = true;
     let mut slot_icon = base(
