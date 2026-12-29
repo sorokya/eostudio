@@ -30,6 +30,7 @@ mod outfit;
 mod preview_view;
 mod quest_doc;
 mod recovery;
+mod sample_place;
 mod schema_doc;
 mod settings;
 mod shell;

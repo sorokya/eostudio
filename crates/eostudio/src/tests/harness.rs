@@ -1607,6 +1607,13 @@ pub(super) fn assert_character_on_centre_tile(
     let mid_y = (min_y + max_y) as f32 / 2.0;
     match anchor_kind {
         CentreTileAnchor::Feet => {
+            let tables = source.client_tables();
+            let character_anchor =
+                tables.place(eostudio_core::client_tables::PlaceId::CharacterAnchor);
+            // The original anchor was (+32, -32) from the tile origin; a preset
+            // with a different anchor shifts the same art by that difference.
+            let expected_x = centre.0 + character_anchor.x - 32;
+            let expected_y = centre.1 + character_anchor.y + 32;
             let lowest: Vec<u32> = pixels
                 .iter()
                 .filter(|(_, y)| *y == max_y)
@@ -1616,8 +1623,8 @@ pub(super) fn assert_character_on_centre_tile(
             let feet_max = *lowest.iter().max().unwrap();
             let feet_mid = (feet_min + feet_max) as f32 / 2.0;
             assert!(
-                (feet_mid - centre.0 as f32).abs() <= 4.0,
-                "{label}: character feet x {feet_min}..={feet_max} centered at {feet_mid},          center tile diamond at {centre:?}"
+                (feet_mid - expected_x as f32).abs() <= 4.0,
+                "{label}: character feet x {feet_min}..={feet_max} centered at {feet_mid},          preset character anchor at {expected_x}"
             );
             for x in &lowest {
                 let dx = (*x as i32 - centre.0).abs();
@@ -1628,8 +1635,8 @@ pub(super) fn assert_character_on_centre_tile(
                 );
             }
             assert!(
-                abs_diff_i32(max_y as i32, centre.1) <= 16,
-                "{label}: lowest row {max_y} lies inside the center diamond vertically"
+                abs_diff_i32(max_y as i32, expected_y) <= 16,
+                "{label}: lowest row {max_y} lies inside the preset center diamond vertically (expected {expected_y})"
             );
         }
         CentreTileAnchor::NpcFeet(_graphic) => {

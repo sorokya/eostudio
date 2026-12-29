@@ -16,6 +16,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 
 use bevel::{Image, Sender};
+use eostudio_core::client_tables::ClientTables;
 use eostudio_core::gfx_ids;
 use eostudio_core::gfx_lib::{self, GfxEntry, LibraryLayout, SheetKind};
 use eostudio_core::project::{Fs, GFX_DIR, Project, SeenContentTracker};
@@ -23,9 +24,9 @@ use eostudio_core::record::{Record, Value};
 use eostudio_core::schema::Role;
 use eostudio_egf::bitmap::Rgba8Image;
 use eostudio_egf::png::decode_png;
-use eostudio_render::effect_timing;
+use eostudio_render::effect_timing_with;
 use eostudio_render::effects::{
-    EffectLayer, effect_flags, record_icon_bitmap, record_icon_source_rect,
+    EffectLayer, effect_flags_with, record_icon_bitmap, record_icon_source_rect,
 };
 use thiserror::Error;
 
@@ -187,6 +188,12 @@ pub enum ThumbError {
 /// A source of PNG bytes for a graphics resource, usable from worker threads.
 pub trait ThumbSource: Send + Sync {
     fn png_bytes(&self, gfx_file: &str, resource_id: u32) -> Result<Vec<u8>, ThumbError>;
+
+    /// The project's client drawing tables used while choosing NPC/effect
+    /// representative frames. The default is the built-in 0.3.x preset.
+    fn client_tables(&self) -> Arc<ClientTables> {
+        eostudio_core::client_tables::defaults_03x_shared()
+    }
 }
 
 impl<F> ThumbSource for F
@@ -203,6 +210,7 @@ pub struct GfxFsSource {
     fs: Arc<dyn Fs>,
     root: String,
     content_tracker: Option<SeenContentTracker>,
+    client_tables: Arc<ClientTables>,
 }
 
 impl GfxFsSource {
@@ -214,6 +222,7 @@ impl GfxFsSource {
             fs,
             root,
             content_tracker: None,
+            client_tables: eostudio_core::client_tables::defaults_03x_shared(),
         }
     }
 
@@ -221,6 +230,12 @@ impl GfxFsSource {
     /// ignore metadata-only events for content the app already has.
     pub fn with_content_tracker(mut self, tracker: SeenContentTracker) -> Self {
         self.content_tracker = Some(tracker);
+        self
+    }
+
+    /// Uses the project's client drawing tables for NPC and effect thumbnails.
+    pub fn with_client_tables(mut self, tables: Arc<ClientTables>) -> Self {
+        self.client_tables = tables;
         self
     }
 
@@ -236,6 +251,10 @@ impl GfxFsSource {
 }
 
 impl ThumbSource for GfxFsSource {
+    fn client_tables(&self) -> Arc<ClientTables> {
+        self.client_tables.clone()
+    }
+
     fn png_bytes(&self, gfx_file: &str, resource_id: u32) -> Result<Vec<u8>, ThumbError> {
         let relative = format!("{GFX_DIR}/{gfx_file}/{resource_id}.png");
         let path = self.png_path(gfx_file, resource_id);
@@ -341,7 +360,14 @@ fn rgba8_image_has_visible_pixels(image: &Rgba8Image) -> bool {
 /// `R+8..R+11`), then the attack frames (`R+12`/`R+14`, `R+13`/`R+15`) and
 /// the alternate attack frame (`R+16`/`R+17`).
 pub fn npc_icon_frame_candidates(graphic: i64) -> Option<Vec<u32>> {
-    eostudio_render::npc_graphic_info(graphic)?;
+    let tables = eostudio_core::client_tables::defaults_03x_shared();
+    npc_icon_frame_candidates_with(&tables, graphic)
+}
+
+/// Like [`npc_icon_frame_candidates`], checking the graphic against the
+/// project's client drawing tables.
+pub fn npc_icon_frame_candidates_with(tables: &ClientTables, graphic: i64) -> Option<Vec<u32>> {
+    eostudio_render::npc_graphic_info_with(tables, graphic)?;
     let base = gfx_ids::npc_standing_frame(graphic)?;
     let mut ids = Vec::with_capacity(15);
     ids.push(base);
@@ -367,11 +393,23 @@ pub fn npc_icon_frame_candidates(graphic: i64) -> Option<Vec<u32>> {
 /// (the bitmap source LRU and [`ThumbService`] cache).
 pub fn npc_representative_frame<T>(
     graphic: i64,
+    frame: impl FnMut(u32) -> Option<T>,
+    visible: impl Fn(&T) -> bool,
+) -> Option<(u32, T)> {
+    let tables = eostudio_core::client_tables::defaults_03x_shared();
+    npc_representative_frame_with(&tables, graphic, frame, visible)
+}
+
+/// Like [`npc_representative_frame`], checking the graphic against the
+/// project's client drawing tables.
+pub fn npc_representative_frame_with<T>(
+    tables: &ClientTables,
+    graphic: i64,
     mut frame: impl FnMut(u32) -> Option<T>,
     visible: impl Fn(&T) -> bool,
 ) -> Option<(u32, T)> {
     let mut first = None;
-    for resource_id in npc_icon_frame_candidates(graphic)? {
+    for resource_id in npc_icon_frame_candidates_with(tables, graphic)? {
         let Some(loaded) = frame(resource_id) else {
             continue;
         };
@@ -590,6 +628,12 @@ impl LruCache {
         }
     }
 
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.order.clear();
+        self.total_pixels = 0;
+    }
+
     fn remove_matching(&mut self, gfx_file: &str, resource_id: u32) {
         let keys: Vec<ThumbKey> = self
             .entries
@@ -626,6 +670,8 @@ struct Shared {
     overrides: Mutex<GfxOverrideMap>,
     /// The stored resources of graphics-library entries being thumbnailed.
     entry_resources: Mutex<HashMap<(String, u32), Vec<u32>>>,
+    /// Project client drawing tables for NPC and effect frame choices.
+    client_tables: Mutex<Arc<ClientTables>>,
 }
 
 /// Whether a thumbnail key can be affected by changing one graphics resource.
@@ -660,6 +706,7 @@ fn decode_key(shared: &Shared, key: &ThumbKey) -> Result<(Image, usize), ThumbEr
     if key.is_entry() {
         return decode_entry_key(shared, key);
     }
+    let tables = lock(&shared.client_tables).clone();
     let rect = record_icon_source_rect(&key.gfx_file).map(|rect| gfx_ids::SourceRect {
         x: rect.x as u32,
         y: rect.y as u32,
@@ -701,7 +748,8 @@ fn decode_key(shared: &Shared, key: &ThumbKey) -> Result<(Image, usize), ThumbEr
         // Normal NPCs stop after decoding their standing frame; the finished
         // thumbnail is cached under the original key by the LRU cache.
         let mut first_error: Option<ThumbError> = None;
-        let resolved = npc_representative_frame(
+        let resolved = npc_representative_frame_with(
+            &tables,
             graphic,
             |resource_id| match decode_frame(resource_id) {
                 Ok(image) => Some(image),
@@ -843,6 +891,7 @@ fn decode_entry_key(shared: &Shared, key: &ThumbKey) -> Result<(Image, usize), T
             resource_id: entry_id,
             message: "unknown graphics library".to_owned(),
         })?;
+    let tables = lock(&shared.client_tables).clone();
     let resources = lock(&shared.entry_resources)
         .get(&(file.to_owned(), entry_id))
         .cloned()
@@ -865,8 +914,8 @@ fn decode_entry_key(shared: &Shared, key: &ThumbKey) -> Result<(Image, usize), T
         LibraryLayout::Sheets(SheetKind::Effect) => {
             let graphic = i64::from(entry_id);
             let effect_id = u8::try_from(graphic.saturating_sub(1)).ok();
-            let timing = effect_id.and_then(effect_timing);
-            let flags = effect_id.and_then(effect_flags);
+            let timing = effect_id.and_then(|id| effect_timing_with(&tables, id));
+            let flags = effect_id.and_then(|id| effect_flags_with(&tables, id));
             let layers = gfx_ids::spell_effect_layers(graphic);
             match (timing, flags, layers) {
                 (Some(timing), Some(flags), Some(ids)) => {
@@ -954,7 +1003,8 @@ fn decode_entry_key(shared: &Shared, key: &ThumbKey) -> Result<(Image, usize), T
             }
             chosen.or(first)
         }
-        LibraryLayout::Sheets(SheetKind::Npc) => npc_representative_frame(
+        LibraryLayout::Sheets(SheetKind::Npc) => npc_representative_frame_with(
+            &tables,
             i64::from(entry_id),
             |resource| {
                 let mut image = load_raw(resource)?;
@@ -1101,6 +1151,7 @@ impl ThumbService {
     where
         F: Fn(ThumbReady) + Send + 'static,
     {
+        let client_tables = source.client_tables();
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
                 cache: LruCache::new(config.cache_budget_pixels),
@@ -1114,6 +1165,7 @@ impl ThumbService {
             deliver: Mutex::new(Box::new(delivery)),
             overrides: Mutex::new(HashMap::new()),
             entry_resources: Mutex::new(HashMap::new()),
+            client_tables: Mutex::new(client_tables),
         });
         let worker_count = config.worker_threads.max(1);
         let mut workers = Vec::with_capacity(worker_count);
@@ -1138,6 +1190,16 @@ impl ThumbService {
             }
         }
         Ok(Self { shared, workers })
+    }
+
+    /// Uses the project's client drawing tables for future decodes and drops
+    /// cached thumbnails that may have been chosen by the old tables.
+    pub fn set_client_tables(&self, tables: Arc<ClientTables>) {
+        *lock(&self.shared.client_tables) = tables;
+        let mut state = lock(&self.shared.state);
+        state.cache.clear();
+        state.pending.clear();
+        state.queue.clear();
     }
 
     /// Returns the cached image and marks it recently used, or schedules a
@@ -2211,6 +2273,56 @@ mod tests {
         assert_eq!(resource, base);
         assert!(npc_representative_frame(0, Some, |_| true).is_none());
         assert!(npc_representative_frame(241, Some, |_| true).is_none());
+    }
+
+    struct TablesSource {
+        png: Vec<u8>,
+        tables: Arc<ClientTables>,
+    }
+
+    impl ThumbSource for TablesSource {
+        fn png_bytes(&self, _gfx_file: &str, _resource_id: u32) -> Result<Vec<u8>, ThumbError> {
+            Ok(self.png.clone())
+        }
+
+        fn client_tables(&self) -> Arc<ClientTables> {
+            self.tables.clone()
+        }
+    }
+
+    #[test]
+    fn thumbnails_use_project_client_tables() {
+        let png = tiny_png();
+        let (tx, rx) = mpsc::channel();
+        let mut tables = ClientTables::defaults_03x();
+        tables.effects[0].behind = false;
+        tables.effects[0].blend = false;
+        tables.effects[0].front = false;
+        let source: Arc<dyn ThumbSource> = Arc::new(TablesSource {
+            png: png.clone(),
+            tables: Arc::new(tables),
+        });
+        let service = ThumbService::with_delivery(
+            source,
+            move |ready| {
+                let _ = tx.send(ready);
+            },
+            ThumbConfig::default(),
+        )
+        .expect("service");
+        let key = ThumbKey::entry("gfx024", 1, ThumbSize::Native);
+        assert!(service.request(key.clone()).is_none());
+        assert!(
+            rx.recv_timeout(Duration::from_millis(500)).is_err(),
+            "an effect with every layer disabled in the project tables has no thumbnail"
+        );
+        // Switching back to tables with the front layer enabled decodes it.
+        service.set_client_tables(eostudio_core::client_tables::defaults_03x_shared());
+        assert!(service.request(key.clone()).is_none());
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(30)).expect("ready"),
+            ThumbReady(key)
+        );
     }
 
     #[test]

@@ -6,9 +6,10 @@
 //!
 //! - tile top-left: `(32*x - 32*y + 278, 16*x + 16*y + 134)`
 //!   (`TMainForm.cpp:1589-1594`, `docs/rendering/map.md` §2.2);
-//! - NPCs: tile origin `+(31, 40)` (`TMainForm.cpp:2084-2085`,
+//! - NPCs: tile origin `+(31, 40)` in 0.3.x, `+(32, 40)` in 0.0.28
+//!   (`TMainForm.cpp:2084-2085`, `V/Gfx_npcs.cpp:66-67`,
 //!   `docs/rendering/actors.md` §1.2);
-//! - players: tile origin `+(32, -32)` (`Gfx_global_sprites.cpp:464-465`,
+//! - players: tile origin `+(23, -40)` (`Gfx_global_sprites.cpp:464-465`,
 //!   `docs/rendering/actors.md` §2.4);
 //! - actor effects: tile origin `+(31, -14)` (`TMainForm.cpp:1768-1773`,
 //!   `docs/rendering/effects.md` §3.4).

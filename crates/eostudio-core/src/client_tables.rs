@@ -725,8 +725,10 @@ impl ClientTables {
 
     /// Defaults for the 0.0.28 preset. Drawing tables are identical to 0.3.x
     /// except where 0.0.28 differs (docs/rendering/actors.md §5): NPC graphic
-    /// 11 frame offset, NPC anchor and health/damage places, floor-sit back
-    /// shield offset, ranged back shield offsets, and no kind-skin layers.
+    /// 11 frame offset, the straight-blitted NPC anchor `(32, 40)` and its
+    /// BlitClipped health/damage places `(-17,-52)`, `(-12,-79)`, `(-4,-79)`,
+    /// floor-sit back shield offset, ranged back shield offsets, and no
+    /// kind-skin layers.
     pub fn defaults_0028() -> Self {
         let mut tables = Self::defaults_03x();
         tables.preset = "0.0.28".to_owned();
@@ -1259,17 +1261,26 @@ fn default_screen() -> Vec<CharacterScreenRow> {
 }
 
 fn default_places(v28: bool) -> Vec<PlaceEntry> {
+    // Every place is relative to the ground tile's top-left formula
+    // `(32x - 32y + scroll_x + 278, 16x + 16y + scroll_y + 134)`. The original
+    // clients draw the ground and other clipped pictures through `BlitClipped`,
+    // which adds the game view corner `(9, 8)` (`K/Gfx_game.cpp:132-133,410-424`);
+    // actors are blitted straight to the offscreen surface. Their relative
+    // offsets therefore subtract that corner, while clipped overlays keep the
+    // formula value. Player-relative overlays are relative to the character
+    // anchor after the same correction. See docs/rendering/actors.md §3.6.
     let mut places = Vec::with_capacity(PlaceId::ALL.len());
     for id in PlaceId::ALL {
         let (x, y) = match id {
             PlaceId::NpcAnchor => {
-                if v28 {
-                    (41, 48)
-                } else {
-                    (31, 40)
-                }
+                // K: TMainForm.cpp:2084-2085 +309,+174, both NPC and ground
+                // clipped -> (31,40). V: Gfx_npcs.cpp:66-67 +319,+182 straight,
+                // minus the ground's clip corner -> (319-9-278,182-8-134).
+                if v28 { (32, 40) } else { (31, 40) }
             }
-            PlaceId::CharacterAnchor => (32, -32),
+            // Player screen formula +310,+102 straight (Gfx_global_sprites.cpp:464-465)
+            // minus the ground clip corner (278+9, 134+8).
+            PlaceId::CharacterAnchor => (23, -40),
             PlaceId::EffectAnchor => (31, -14),
             PlaceId::ItemAnchor => (32, 16),
             PlaceId::SwingAnchor => (-11, -34),
@@ -1278,44 +1289,45 @@ fn default_places(v28: bool) -> Vec<PlaceEntry> {
             PlaceId::SwingUp => (32, -15),
             PlaceId::SwingRight => (28, 0),
             PlaceId::EmoteAnchor => (6, -92),
-            PlaceId::NpcName => (306, 135),
-            PlaceId::ItemName => (306, 135),
-            PlaceId::PlayerName => (306, 90),
-            PlaceId::PlayerText => (308, 84),
-            PlaceId::NpcBalloon => (302, 112),
-            PlaceId::PlayerBalloon => (302, 76),
-            PlaceId::NpcHealth => {
-                if v28 {
-                    (-26, -60)
-                } else {
-                    (-17, -52)
-                }
-            }
+            // Labels are drawn with BlitClipped, so their formula constants are
+            // relative to the ground formula (subtract 278,134).
+            PlaceId::NpcName => (28, 1),
+            PlaceId::ItemName => (28, 1),
+            PlaceId::PlayerName => (28, -44),
+            PlaceId::PlayerText => (30, -50),
+            PlaceId::NpcBalloon => (24, -22),
+            PlaceId::PlayerBalloon => (24, -58),
+            // Relative to the NPC label point (anchor minus head height). V
+            // adds the view clip to the bar but not the NPC, so the old
+            // -26,-60 moves by (9,8) to the same place as 0.3.x.
+            PlaceId::NpcHealth => (-17, -52),
             PlaceId::NpcHealthFill => (2, 2),
-            PlaceId::PlayerHealth => (-18, -25),
-            PlaceId::PlayerHealthFloor => (-18, -7),
-            PlaceId::PlayerHealthChair => (-18, -12),
+            // Player bars and damage use BlitClipped from screen_x/screen_y,
+            // while the character sprite is straight: add the clip corner.
+            PlaceId::PlayerHealth => (-9, -17),
+            PlaceId::PlayerHealthFloor => (-9, 1),
+            PlaceId::PlayerHealthChair => (-9, -4),
             PlaceId::PlayerHealthFill => (2, 2),
             PlaceId::NpcDamageMiss => {
                 if v28 {
-                    (-21, -87)
+                    (-12, -79)
                 } else {
                     (-13, -81)
                 }
             }
             PlaceId::NpcDamageDigits => {
                 if v28 {
-                    (-13, -87)
+                    (-4, -79)
                 } else {
                     (-4, -82)
                 }
             }
-            PlaceId::PlayerDamageMiss => (-13, -52),
-            PlaceId::PlayerDamageDigits => (-5, -52),
-            PlaceId::PlayerDamageFloorMiss => (-13, -35),
-            PlaceId::PlayerDamageFloorDigits => (-5, -35),
-            PlaceId::PlayerDamageChairMiss => (-13, -39),
-            PlaceId::PlayerDamageChairDigits => (-5, -39),
+            PlaceId::PlayerDamageMiss => (-4, -44),
+            PlaceId::PlayerDamageDigits => (4, -44),
+            PlaceId::PlayerDamageFloorMiss => (-4, -27),
+            PlaceId::PlayerDamageFloorDigits => (4, -27),
+            PlaceId::PlayerDamageChairMiss => (-4, -31),
+            PlaceId::PlayerDamageChairDigits => (4, -31),
         };
         places.push(PlaceEntry { id, x, y });
     }

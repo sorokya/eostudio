@@ -165,9 +165,33 @@ struct BodyCacheKey {
 }
 
 #[derive(Debug, Clone)]
-struct BodyReference {
-    image: Image,
-    behind_art: bool,
+pub(crate) struct BodyReference {
+    pub(crate) image: Image,
+    pub(crate) behind_art: bool,
+    /// Position of the art frame's top-left pixel inside the 68x84 character
+    /// cell, after the layer offset and crop the client uses. The cell is
+    /// drawn at `frame_rect` minus this times the zoom.
+    pub(crate) frame_in_cell: (i32, i32),
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) pose: (Direction, CharacterAction, u8),
+    /// Whether the painted frame itself is drawn by the client in `pose`;
+    /// unused frames fall back to the nearest pose or picture of the kind.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) piece_drawn: bool,
+}
+
+/// Everything a reference body depends on, detached from the document so the
+/// same composition can be checked against the renderer in tests.
+pub(crate) struct BodyFrameSpec<'a> {
+    pub(crate) file: &'a str,
+    pub(crate) entry_id: u32,
+    pub(crate) resource: u32,
+    pub(crate) rect: SheetRect,
+    pub(crate) kind: SheetKind,
+    pub(crate) offset: u32,
+    pub(crate) gender: Gender,
+    pub(crate) skin: i64,
+    pub(crate) strength: u8,
 }
 
 #[derive(Debug, Clone)]
@@ -868,65 +892,188 @@ fn ensure_body_reference(doc: &mut GfxPaintDocument) -> Option<BodyReference> {
     {
         return reference.clone();
     }
-    let mut appearance = Appearance::new(gender);
-    appearance.skin = skin;
-    let mut equipment = Equipment::none();
-    if kind == SheetKind::Hair {
-        let base = gfx_lib::entry_resources(&doc.file, doc.entry_id)
-            .into_iter()
-            .next()
-            .unwrap_or(frame.resource);
-        let colour = frame.resource.saturating_sub(base) / 4;
-        appearance.hair_style = i64::from(doc.entry_id);
-        appearance.hair_color = i64::from(colour.min(9));
-    } else if let Some(slot) = body_equip_slot(kind) {
-        let doll = DollGraphic::with_slot(i64::from(doc.entry_id), slot);
-        match slot {
-            EquipSlot::Armor => equipment.armor = Some(doll),
-            EquipSlot::Boots => equipment.boots = Some(doll),
-            EquipSlot::Hat => equipment.hat = Some(doll),
-            EquipSlot::Weapon => equipment.weapon = Some(doll),
-            EquipSlot::Shield => equipment.shield = Some(doll),
+    let reference = compose_body_reference(
+        &doc.bitmap_source,
+        &BodyFrameSpec {
+            file: &doc.file,
+            entry_id: doc.entry_id,
+            resource: frame.resource,
+            rect: frame.rect,
+            kind,
+            offset,
+            gender,
+            skin,
+            strength,
+        },
+    );
+    doc.body_cache = Some((key, reference.clone()));
+    reference
+}
+
+/// Every paperdoll pose worth trying, in the order the frame itself, then the
+/// other side, then nearby actions and steps are preferred.
+fn pose_candidates(kind: SheetKind, offset: u32) -> Vec<(Direction, CharacterAction, u8)> {
+    use CharacterAction::{Attack, Cast, Ranged, SitChair, SitFloor, Stand, Walk};
+    let desired = paperdoll_pose(kind, offset);
+    let actions = [
+        (Stand, 0u8),
+        (Walk, 0),
+        (Walk, 1),
+        (Walk, 2),
+        (Walk, 3),
+        (Attack, 0),
+        (Attack, 1),
+        (Cast, 0),
+        (Ranged, 1),
+        (SitChair, 0),
+        (SitFloor, 0),
+    ];
+    let mut all = Vec::new();
+    for direction in [Direction::Down, Direction::Left] {
+        for (action, step) in actions {
+            all.push((direction, action, step));
         }
     }
-    let plan = eostudio_render::character_layer_plan(
-        &doc.bitmap_source.client_tables(),
-        appearance,
-        equipment,
-        direction,
-        action,
-        step,
+    let rank = |pose: &(Direction, CharacterAction, u8)| -> i32 {
+        let (direction, action, step) = *pose;
+        let wanted = desired;
+        let dir_cost = i32::from(direction != wanted.0) * 100;
+        if (direction, action, step) == wanted {
+            return 0;
+        }
+        let action_index = |a: CharacterAction| -> i32 {
+            match a {
+                Stand => 0,
+                Walk => 1,
+                Attack => 2,
+                Cast => 3,
+                Ranged => 4,
+                SitChair => 5,
+                SitFloor => 6,
+            }
+        };
+        let d_action = (action_index(action) - action_index(wanted.1)).abs() * 10;
+        let d_step = (i32::from(step) - i32::from(wanted.2)).abs();
+        dir_cost + d_action + d_step
+    };
+    all.sort_by_key(|pose| rank(pose));
+    all
+}
+
+pub(crate) fn compose_body_reference(
+    source: &AppBitmapSource,
+    spec: &BodyFrameSpec<'_>,
+) -> Option<BodyReference> {
+    type ChosenPlan = (
+        (Direction, CharacterAction, u8),
+        Vec<eostudio_render::CharacterLayer>,
+        usize,
+        bool,
     );
-    let gfx = u16::try_from(gfx_lib::library_number(&doc.file).unwrap_or(0)).ok();
-    let piece_index = gfx.and_then(|gfx| {
-        plan.iter()
-            .position(|layer| layer.gfx == gfx && layer.resource == frame.resource)
-            .or_else(|| plan.iter().position(|layer| layer.gfx == gfx))
-    });
-    let body_indices: Vec<usize> = plan
+    let kind = spec.kind;
+    let tables = source.client_tables();
+    let build_parts = |gender: Gender| -> (Appearance, Equipment) {
+        let mut appearance = Appearance::new(gender);
+        appearance.skin = spec.skin;
+        let mut equipment = Equipment::none();
+        if kind == SheetKind::Hair {
+            let base = gfx_lib::entry_resources(spec.file, spec.entry_id)
+                .into_iter()
+                .next()
+                .unwrap_or(spec.resource);
+            let colour = spec.resource.saturating_sub(base) / 4;
+            appearance.hair_style = i64::from(spec.entry_id);
+            appearance.hair_color = i64::from(colour.min(9));
+        } else if let Some(slot) = body_equip_slot(kind) {
+            let doll = DollGraphic::with_slot(i64::from(spec.entry_id), slot);
+            match slot {
+                EquipSlot::Armor => equipment.armor = Some(doll),
+                EquipSlot::Boots => equipment.boots = Some(doll),
+                EquipSlot::Hat => equipment.hat = Some(doll),
+                EquipSlot::Weapon => equipment.weapon = Some(doll),
+                EquipSlot::Shield => equipment.shield = Some(doll),
+            }
+        }
+        (appearance, equipment)
+    };
+    let file_gender = if gfx_lib::paperdoll_is_male(spec.file) {
+        Gender::Male
+    } else {
+        Gender::Female
+    };
+    let (placement_appearance, placement_equipment) = build_parts(file_gender);
+    let gfx = u16::try_from(gfx_lib::library_number(spec.file).unwrap_or(0)).ok()?;
+    let mut chosen: Option<ChosenPlan> = None;
+    // First a pose that draws this exact frame (nearest first); if the client
+    // never draws it, the nearest pose that draws another picture of the same
+    // kind, so the body still sits at the kind's real layer offset.
+    for pose in pose_candidates(kind, spec.offset) {
+        let plan = eostudio_render::character_layer_plan(
+            &tables,
+            placement_appearance,
+            placement_equipment,
+            pose.0,
+            pose.1,
+            pose.2,
+        );
+        if let Some(index) = plan
+            .iter()
+            .position(|layer| layer.gfx == gfx && layer.resource == spec.resource)
+        {
+            chosen = Some((pose, plan, index, true));
+            break;
+        }
+        if chosen.is_none()
+            && let Some(index) = plan.iter().position(|layer| layer.gfx == gfx)
+        {
+            chosen = Some((pose, plan, index, false));
+        }
+    }
+    let (pose, placement_plan, piece_index, piece_drawn) = chosen?;
+    let body_plan = if spec.gender == file_gender {
+        placement_plan.clone()
+    } else {
+        let (appearance, equipment) = build_parts(spec.gender);
+        eostudio_render::character_layer_plan(
+            &tables, appearance, equipment, pose.0, pose.1, pose.2,
+        )
+    };
+    let body_indices: Vec<usize> = body_plan
         .iter()
         .enumerate()
         .filter(|(_, layer)| layer.is_body())
         .map(|(index, _)| index)
         .collect();
     if body_indices.is_empty() {
-        doc.body_cache = Some((key, None));
         return None;
     }
-    let behind_art =
-        piece_index.is_none_or(|piece| body_indices.iter().any(|index| *index < piece));
-    let compose: Vec<ComposeLayer> = plan
+    let placement_body_indices: Vec<usize> = placement_plan
+        .iter()
+        .enumerate()
+        .filter(|(_, layer)| layer.is_body())
+        .map(|(index, _)| index)
+        .collect();
+    let behind_art = placement_body_indices
+        .iter()
+        .any(|index| *index < piece_index);
+    let piece = &placement_plan[piece_index];
+    let crop_origin = piece.crop.map_or((0, 0), |crop| (crop.x, crop.y));
+    let frame_in_cell = (
+        piece.offset.0 + i32::try_from(spec.rect.x).unwrap_or(0) - crop_origin.0,
+        piece.offset.1 + i32::try_from(spec.rect.y).unwrap_or(0) - crop_origin.1,
+    );
+    let compose: Vec<ComposeLayer> = body_plan
         .iter()
         .filter(|layer| layer.is_body())
         .map(|layer| layer.compose())
         .collect();
-    let cell = doc.bitmap_source.compose_cell(
+    let cell = source.compose_cell(
         eostudio_render::PLAYER_FRAME_WIDTH as u32,
         eostudio_render::PLAYER_FRAME_HEIGHT as u32,
         &compose,
     )?;
-    let pixels = doc.bitmap_source.pixels(cell)?;
-    let alpha = (u16::from(strength) * 255 / 100) as u8;
+    let pixels = source.pixels(cell)?;
+    let alpha = (u16::from(spec.strength) * 255 / 100) as u8;
     let mut rgba = pixels.pixels.clone();
     for pixel in rgba.as_chunks_mut::<4>().0 {
         if pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0 {
@@ -936,9 +1083,13 @@ fn ensure_body_reference(doc: &mut GfxPaintDocument) -> Option<BodyReference> {
         }
     }
     let image = Image::from_rgba(pixels.width, pixels.height, rgba).ok()?;
-    let reference = BodyReference { image, behind_art };
-    doc.body_cache = Some((key, Some(reference.clone())));
-    Some(reference)
+    Some(BodyReference {
+        image,
+        behind_art,
+        frame_in_cell,
+        pose,
+        piece_drawn,
+    })
 }
 
 fn to_egf_image(image: &eostudio_render::Rgba8) -> Rgba8Image {
@@ -1643,10 +1794,18 @@ fn draw_checker_and_canvas(ui: &mut Ui<Msg>, doc: &mut GfxPaintDocument) {
             if let Some(image) = onion.as_ref() {
                 d.image_stretched(frame_rect, image);
             }
-            if let Some(body) = body.as_ref()
+            let body_rect = body.as_ref().map(|body| {
+                Rect::new(
+                    origin_x - body.frame_in_cell.0.saturating_mul(zoom),
+                    origin_y - body.frame_in_cell.1.saturating_mul(zoom),
+                    eostudio_render::PLAYER_FRAME_WIDTH.saturating_mul(zoom),
+                    eostudio_render::PLAYER_FRAME_HEIGHT.saturating_mul(zoom),
+                )
+            });
+            if let (Some(body), Some(rect)) = (body.as_ref(), body_rect)
                 && body.behind_art
             {
-                d.image_stretched(frame_rect, &body.image);
+                d.image_stretched(rect, &body.image);
             }
             if let Some(image) = checker.as_ref() {
                 d.image_stretched(frame_rect, image);
@@ -1654,10 +1813,10 @@ fn draw_checker_and_canvas(ui: &mut Ui<Msg>, doc: &mut GfxPaintDocument) {
             if let Some(image) = cutout.as_ref() {
                 d.image_stretched(frame_rect, image);
             }
-            if let Some(body) = body.as_ref()
+            if let (Some(body), Some(rect)) = (body.as_ref(), body_rect)
                 && !body.behind_art
             {
-                d.image_stretched(frame_rect, &body.image);
+                d.image_stretched(rect, &body.image);
             }
             if zoom >= PIXEL_GRID_ZOOM as i32 {
                 let grid_color = Color::new(60, 70, 80, 90);
@@ -1933,7 +2092,10 @@ fn paperdoll_pose(kind: SheetKind, offset: u32) -> (Direction, CharacterAction, 
     use CharacterAction::{Attack, Cast, Ranged, SitChair, SitFloor, Stand, Walk};
     use Direction::{Down, Left};
     match kind {
-        SheetKind::Hair => (Down, Stand, 0),
+        SheetKind::Hair => match offset % 4 {
+            2 | 3 => (Left, Stand, 0),
+            _ => (Down, Stand, 0),
+        },
         SheetKind::Hat => match offset {
             2 => (Left, Stand, 0),
             _ => (Down, Stand, 0),
@@ -2044,7 +2206,8 @@ pub(crate) fn client_subject(doc: &GfxPaintDocument, project: &Project) -> Optio
             if playing {
                 step = match action {
                     NpcAction::Stand => {
-                        let idle = eostudio_render::npc_graphic_info(graphic)
+                        let tables = doc.bitmap_source.client_tables();
+                        let idle = eostudio_render::npc_graphic_info_with(&tables, graphic)
                             .is_some_and(|info| info.idle_animation);
                         clock.npc_idle_frame(idle)
                     }
@@ -2134,7 +2297,10 @@ pub(crate) fn client_subject(doc: &GfxPaintDocument, project: &Project) -> Optio
             let graphic = i64::from(doc.entry_id);
             if playing
                 && let Ok(effect_id) = u8::try_from(graphic.saturating_sub(1))
-                && let Some(timing) = eostudio_render::effect_timing(effect_id)
+                && let Some(timing) = eostudio_render::effect_timing_with(
+                    &doc.bitmap_source.client_tables(),
+                    effect_id,
+                )
                 && timing.frames > 0
             {
                 effect_frame = (clock.animate_passes() % u64::from(timing.frames)) as u32;
@@ -2222,6 +2388,30 @@ fn sync_client_toolbar(ui: &mut Ui<Msg>, doc: &GfxPaintDocument, project: &Proje
             ui[toolbar.layer].set_hint(hint);
         }
     }
+    let width = doc.client_size.0;
+    if width > 0 {
+        layout_client_toolbar(ui, doc, width);
+    }
+}
+
+fn client_place_caption(doc: &GfxPaintDocument) -> String {
+    let project = &doc.project_arc;
+    let Some(place) = doc.client_state.resolved_place(project) else {
+        return String::new();
+    };
+    let Some(schema) = project.map_schema() else {
+        return String::new();
+    };
+    let name = project
+        .map_documents
+        .get(&place.map)
+        .map(|map| eostudio_core::map_model::map_display_name(&place.map, map, schema))
+        .unwrap_or_default();
+    if name.is_empty() {
+        format!("({}, {})", place.x, place.y)
+    } else {
+        format!("{name} ({}, {})", place.x, place.y)
+    }
 }
 
 fn apply_client_update(
@@ -2252,13 +2442,24 @@ fn apply_client_update(
 
 fn refresh_client_view(
     ui: &mut Ui<Msg>,
-    doc: &GfxPaintDocument,
+    doc: &mut GfxPaintDocument,
     project: &Project,
     source: &AppBitmapSource,
 ) {
     let outfit = source.project_outfit();
     let viewport = doc.client_view;
-    if let Some(subject) = client_subject(doc, project) {
+    let subject = client_subject(doc, project);
+    let subject_layer = match &subject {
+        Some(ClientSubject::MapGraphic { file, .. }) => {
+            client_view::resolved_layer(project, file, doc.client_state.layer.as_deref())
+                .map(|(_, layer)| layer.key.clone())
+        }
+        _ => None,
+    };
+    if doc.client_state.subject_layer != subject_layer {
+        doc.client_state.subject_layer = subject_layer;
+    }
+    if let Some(subject) = subject {
         let painted = client_painted_bitmap(doc);
         if let Some(job) = doc
             .client_state
@@ -2296,7 +2497,7 @@ fn refresh_client_view(
 /// Refreshes the live Client View (outfit changes, frame switches and edits).
 pub(crate) fn refresh_paint_preview(
     ui: &mut Ui<Msg>,
-    doc: &GfxPaintDocument,
+    doc: &mut GfxPaintDocument,
     project: &Project,
     source: &AppBitmapSource,
 ) {
@@ -3149,10 +3350,58 @@ fn layout_client_toolbar(ui: &mut Ui<Msg>, doc: &GfxPaintDocument, width: i32) {
     let shared = doc.client_layer_available;
     let layer_w = if shared { 16 } else { 0 };
     let icon_count = 11;
-    let icon_w = ((width - layer_w - 24) / icon_count).clamp(14, 18);
-    let zoom_w = (width - layer_w - icon_w * icon_count).clamp(24, 40);
-    let total = icon_w * icon_count + zoom_w + layer_w;
-    let mut x = ((width - total) / 2).max(0);
+    let default_icon_w = ((width - layer_w - 24) / icon_count).clamp(14, 18);
+    let default_zoom_w = (width - layer_w - default_icon_w * icon_count).clamp(24, 40);
+    // The map button names the map and coordinates when there is room; in a
+    // narrow view it keeps only the map icon. Try the normal size first, then
+    // tighten icon spacing and finally the zoom field to keep the text.
+    let caption = client_place_caption(doc);
+    let gap = 4;
+    let padding = 4;
+    let icon = 16;
+    let text_w = if caption.is_empty() {
+        0
+    } else {
+        ui.text_size(&caption, false).width
+    };
+    let mut icon_w = default_icon_w;
+    let mut zoom_w = default_zoom_w;
+    let mut place_w = default_icon_w;
+    let mut shown = String::new();
+    if text_w > 0 {
+        let mut fitted = false;
+        for candidate_icon in [
+            default_icon_w,
+            16.clamp(default_icon_w.min(14), default_icon_w),
+            14,
+        ] {
+            if candidate_icon > default_icon_w || candidate_icon < 14 {
+                continue;
+            }
+            let candidate_place = (icon + gap + text_w + padding).max(candidate_icon);
+            let spare = width - layer_w - candidate_icon * icon_count - zoom_w;
+            if candidate_place - candidate_icon <= spare {
+                icon_w = candidate_icon;
+                place_w = candidate_place;
+                shown = caption.clone();
+                fitted = true;
+                break;
+            }
+            let min_zoom = 24;
+            let spare = width - layer_w - candidate_icon * icon_count - min_zoom;
+            if candidate_place - candidate_icon <= spare {
+                icon_w = candidate_icon;
+                zoom_w = min_zoom;
+                place_w = candidate_place;
+                shown = caption.clone();
+                fitted = true;
+                break;
+            }
+        }
+        let _ = fitted;
+    }
+    // The toolbar starts at the left, above the picture.
+    let mut x = 0;
     let mut place = |ui: &mut Ui<Msg>, handle: Handle<Button<Msg>>, w: i32| {
         ui[handle].set_bounds(x, 1, w, CLIENT_TOOLBAR_HEIGHT - 2);
         x += w;
@@ -3166,7 +3415,11 @@ fn layout_client_toolbar(ui: &mut Ui<Msg>, doc: &GfxPaintDocument, width: i32) {
     for handle in doc.client_toolbar.directions {
         place(ui, handle, icon_w);
     }
-    place(ui, doc.client_toolbar.place, icon_w);
+    let map_button = doc.client_toolbar.place;
+    if ui[map_button].caption() != shown {
+        ui[map_button].set_caption(shown);
+    }
+    place(ui, map_button, place_w);
     place(ui, doc.client_toolbar.random, icon_w);
     let layer = doc.client_toolbar.layer;
     ui[layer].set_visible(shared);

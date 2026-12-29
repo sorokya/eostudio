@@ -505,6 +505,9 @@ pub struct ClientView {
     pub direction_override: Option<Direction>,
     pub place: Option<ClientPlace>,
     pub layer: Option<String>,
+    /// Schema graphic layer key of the current map-graphic subject, when the
+    /// Client View is showing one. Used only to pick a fitting sample place.
+    pub subject_layer: Option<String>,
     pub gesture: ScrollZoom,
     pub clock: Clock,
     pub random_seed: u64,
@@ -528,6 +531,7 @@ impl Default for ClientView {
             direction_override: None,
             place: None,
             layer: None,
+            subject_layer: None,
             // Touchpad two-finger scroll pans; Ctrl+scroll, wheel and pinch zoom.
             gesture: ScrollZoom::new(),
             clock: Clock::default(),
@@ -594,6 +598,7 @@ impl ClientView {
             direction_override: self.direction_override,
             place: self.place.clone(),
             layer: self.layer.clone(),
+            subject_layer: self.subject_layer.clone(),
             gesture: self.gesture.clone(),
             clock: self.clock,
             random_seed: self.random_seed,
@@ -720,7 +725,7 @@ impl ClientView {
                 });
             }
         }
-        default_place(project)
+        default_place_for(project, self.subject_layer.as_deref())
     }
 
     /// Facing direction for a subject whose frame has `base` direction.
@@ -871,7 +876,12 @@ impl ClientView {
             .wrapping_mul(6364136223846793005)
             .wrapping_add(1);
         let current = self.resolved_place(project);
-        let place = random_place(project, current.as_ref(), self.random_seed)?;
+        let place = crate::sample_place::random_place_for(
+            project,
+            current.as_ref(),
+            self.random_seed,
+            self.subject_layer.as_deref(),
+        )?;
         self.place = Some(place.clone());
         self.camera = None;
         Some(place)
@@ -1736,15 +1746,26 @@ impl ClientView {
         let Some(map) = project.map_documents.get(&place.map) else {
             return self.plain_grass_scene(project, source, subject, outfit, zoom);
         };
-        let _ = schema;
+        let hidden_entity_layers: Vec<String> = schema
+            .map
+            .as_ref()
+            .map(|map_schema| {
+                map_schema
+                    .entity_layers
+                    .iter()
+                    .map(|layer| layer.key.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
         let options = MapRenderOptions {
             center: Some((0, 0)),
             animate: self.playing,
             show_editor_overlays: false,
             show_specs: false,
             show_iso_grid: self.grid,
-            show_npcs: true,
-            show_items: true,
+            show_npcs: false,
+            show_items: false,
+            hidden_entity_layers,
             ..MapRenderOptions::default()
         };
         let camera = self
@@ -1766,8 +1787,8 @@ impl ClientView {
             &options,
             &self.clock,
             self.playing,
-            options.show_npcs,
-            options.show_items,
+            false,
+            false,
             None,
             self.view_size,
             camera,
@@ -1869,59 +1890,25 @@ impl SplitMix64 {
     }
 }
 
-/// Deterministic seeded random sample place. Chooses a valid tile on any
-/// project map, rerolling instead of repeating `current` when another place
-/// exists.
+/// Deterministic seeded random sample place. Chooses a good tile from a
+/// random map (see `sample_place`), rerolling instead of repeating `current`
+/// when another place exists.
 pub fn random_place(
     project: &Project,
     current: Option<&ClientPlace>,
     seed: u64,
 ) -> Option<ClientPlace> {
-    let schema = project.map_schema()?;
-    let maps: Vec<(&Key, (i32, i32))> = project
-        .map_documents
-        .iter()
-        .filter_map(|(key, map)| {
-            let (width, height) = map_tile_size(map, schema);
-            (width > 0 && height > 0).then_some((key, (width, height)))
-        })
-        .collect();
-    if maps.is_empty() {
-        return None;
-    }
-    let mut rng = SplitMix64(seed ^ 0xa076_1d64_78bd_642f);
-    let mut candidate = None;
-    for _ in 0..32 {
-        let (key, (width, height)) = maps[(rng.next() % maps.len() as u64) as usize];
-        let x = (rng.next() % u64::from(width as u32)) as i32;
-        let y = (rng.next() % u64::from(height as u32)) as i32;
-        let place = ClientPlace {
-            map: key.clone(),
-            x,
-            y,
-        };
-        let repeats = current.is_some_and(|old| old == &place);
-        candidate = Some(place);
-        if !repeats {
-            break;
-        }
-    }
-    candidate
+    crate::sample_place::random_place_for(project, current, seed, None)
 }
 
-/// Default sample place: the middle of the first real map in the project.
+/// Default sample place: a good tile on the map with the most warp
+/// connections, nearest to that map's middle.
 pub fn default_place(project: &Project) -> Option<ClientPlace> {
-    let schema = project.map_schema()?;
-    let (key, map) = project.map_documents.iter().next()?;
-    let (width, height) = map_tile_size(map, schema);
-    if width <= 0 || height <= 0 {
-        return None;
-    }
-    Some(ClientPlace {
-        map: key.clone(),
-        x: width / 2,
-        y: height / 2,
-    })
+    default_place_for(project, None)
+}
+
+fn default_place_for(project: &Project, layer_key: Option<&str>) -> Option<ClientPlace> {
+    crate::sample_place::default_place_for(project, layer_key)
 }
 
 /// Map graphic layers that draw from `file`, in schema order.
