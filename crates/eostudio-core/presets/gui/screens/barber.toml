@@ -1,0 +1,266 @@
+key = "barber"
+name = "Barber"
+kind = "window"
+rect = [107, 53, 425, 193]
+draggable = [10, 8, 204, 116]
+layer = 120
+
+[[element]]
+id = "background"
+name = "Barber window"
+kind = "image"
+rect = [0, 0, 425, 193]
+sprite = "barber.background"
+drag = "window"
+
+[[element]]
+id = "reset-glow-arrow"
+name = "Reset hair arrow"
+kind = "image"
+rect = [392, 29, 10, 16]
+sprite = "barber.reset-arrow"
+opacity = 71
+state = "hover"
+when = [{ value = "barber.reset_hovered", is = true }]
+
+[[element]]
+id = "reset-arrow"
+name = "Reset hair arrow"
+kind = "image"
+rect = [392, 29, 10, 16]
+sprite = "barber.reset-arrow"
+opacity = 71
+when = [{ value = "barber.reset_hovered", is = false }]
+
+[[element]]
+id = "previous-glow"
+name = "Previous page glow"
+kind = "image"
+rect = [16, 24, 15, 91]
+sprite = "barber.arrow-glow"
+opacity = 5
+when = [{ value = "barber.previous_hovered", is = true }]
+
+[[element]]
+id = "previous-arrow"
+name = "Previous page arrow"
+kind = "image"
+rect = [20, 65, 5, 5]
+sprite = "barber.previous-arrow"
+opacity = 24
+when = [{ value = "barber.previous_hovered", is = false }]
+
+[[element]]
+id = "previous-arrow-hover"
+name = "Previous page arrow, hovered"
+kind = "image"
+rect = [20, 65, 5, 5]
+sprite = "barber.previous-arrow"
+opacity = 47
+when = [{ value = "barber.previous_hovered", is = true }]
+
+[[element]]
+id = "next-glow"
+name = "Next page glow"
+kind = "image"
+rect = [278, 24, 15, 91]
+sprite = "barber.arrow-glow"
+opacity = 5
+when = [{ value = "barber.next_hovered", is = true }]
+
+[[element]]
+id = "next-arrow"
+name = "Next page arrow"
+kind = "image"
+rect = [284, 65, 4, 5]
+sprite = "barber.next-arrow"
+opacity = 24
+when = [{ value = "barber.next_hovered", is = false }]
+
+[[element]]
+id = "next-arrow-hover"
+name = "Next page arrow, hovered"
+kind = "image"
+rect = [284, 65, 4, 5]
+sprite = "barber.next-arrow"
+opacity = 47
+when = [{ value = "barber.next_hovered", is = true }]
+
+[[element]]
+id = "styles"
+name = "Hairstyles"
+kind = "list"
+rect = [30, 32, 248, 72]
+source = "barber.styles"
+rows = 2
+columns = 8
+cell = [31, 36]
+flow = "inventory"
+action = "barber.pick-style"
+
+[[element]]
+id = "style-highlight"
+name = "Hovered style cell"
+kind = "image"
+parent = "styles"
+rect = [1, 0, 31, 31]
+sprite = "control.short-highlight"
+opacity = 5
+when = [{ value = "item.hovered", is = true }]
+
+[[element]]
+id = "style-preview"
+name = "Hair style preview"
+kind = "special"
+parent = "styles"
+rect = [0, 0, 31, 36]
+special = "hair-style-preview"
+settings = { style = "item.style" }
+
+[[element]]
+id = "preview-figure"
+name = "Preview figure"
+kind = "figure"
+rect = [350, 50, 68, 84]
+value = "barber.preview"
+direction = "barber.preview_direction"
+
+[[element]]
+id = "preview-click"
+name = "Turn the preview"
+kind = "area"
+rect = [309, 15, 103, 122]
+action = "barber.turn-preview"
+sound = "select"
+
+[[element]]
+id = "price"
+name = "Hairstyle price"
+kind = "label"
+rect = [117, 157, 220, 14]
+text = "{text:game.BuyHairstyle}: {barber.price} {barber.gold_name}"
+style = "dialog"
+align = "center"
+
+[[element]]
+id = "color-0"
+name = "Hair colour 1"
+kind = "area"
+rect = [47, 122, 18, 22]
+action = "barber.pick-color"
+sound = "select"
+
+[[element]]
+id = "color-1"
+name = "Hair colour 2"
+kind = "area"
+rect = [69, 122, 18, 22]
+action = "barber.pick-color"
+sound = "select"
+
+[[element]]
+id = "color-2"
+name = "Hair colour 3"
+kind = "area"
+rect = [91, 122, 18, 22]
+action = "barber.pick-color"
+sound = "select"
+
+[[element]]
+id = "color-3"
+name = "Hair colour 4"
+kind = "area"
+rect = [113, 122, 18, 22]
+action = "barber.pick-color"
+sound = "select"
+
+[[element]]
+id = "color-4"
+name = "Hair colour 5"
+kind = "area"
+rect = [135, 122, 18, 22]
+action = "barber.pick-color"
+sound = "select"
+
+[[element]]
+id = "color-5"
+name = "Hair colour 6"
+kind = "area"
+rect = [157, 122, 18, 22]
+action = "barber.pick-color"
+sound = "select"
+
+[[element]]
+id = "color-6"
+name = "Hair colour 7"
+kind = "area"
+rect = [179, 122, 18, 22]
+action = "barber.pick-color"
+sound = "select"
+
+[[element]]
+id = "color-7"
+name = "Hair colour 8"
+kind = "area"
+rect = [201, 122, 18, 22]
+action = "barber.pick-color"
+sound = "select"
+
+[[element]]
+id = "color-8"
+name = "Hair colour 9"
+kind = "area"
+rect = [223, 122, 18, 22]
+action = "barber.pick-color"
+sound = "select"
+
+[[element]]
+id = "color-9"
+name = "Hair colour 10"
+kind = "area"
+rect = [245, 122, 18, 22]
+action = "barber.pick-color"
+sound = "select"
+
+[[element]]
+id = "previous-page"
+name = "Previous style page"
+kind = "area"
+rect = [12, 20, 17, 108]
+action = "barber.previous-page"
+sound = "select"
+
+[[element]]
+id = "next-page"
+name = "Next style page"
+kind = "area"
+rect = [278, 20, 21, 108]
+action = "barber.next-page"
+sound = "select"
+
+[[element]]
+id = "reset-style"
+name = "Reset hair style"
+kind = "area"
+rect = [390, 27, 20, 21]
+action = "barber.reset-style"
+sound = "arrow-button"
+
+[[element]]
+id = "accept"
+name = "Accept"
+kind = "button"
+rect = [215, 151, 90, 28]
+hit = [215, 151, 90, 28]
+sprite = "game.button-4"
+action = "barber.accept"
+
+[[element]]
+id = "close"
+name = "Close"
+kind = "button"
+rect = [308, 151, 90, 28]
+hit = [308, 151, 91, 28]
+sprite = "game.button-1"
+action = "barber.close"
+sound = "dialog-button-click"

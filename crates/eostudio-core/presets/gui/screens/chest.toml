@@ -1,0 +1,109 @@
+key = "chest"
+name = "Chest"
+kind = "window"
+rect = [35, 23, 272, 270]
+draggable = [10, 8, 358, 39]
+layer = 130
+
+[[element]]
+id = "background"
+name = "Chest window"
+kind = "image"
+rect = [0, 0, 272, 270]
+sprite = "chest.background"
+drag = "window"
+
+[[element]]
+id = "items"
+name = "Chest items"
+kind = "list"
+rect = [18, 23, 234, 185]
+source = "chest.items"
+rows = 5
+columns = 1
+cell = [234, 37]
+flow = "down"
+right_action = "chest.take-item"
+
+[[element]]
+id = "row-highlight"
+name = "Hovered chest row"
+kind = "image"
+parent = "items"
+rect = [0, 0, 232, 36]
+sprite = "control.item-row-highlight"
+opacity = 5
+when = [{ value = "item.hovered", is = true }]
+
+[[element]]
+id = "slot"
+name = "Chest item slot"
+kind = "image"
+parent = "items"
+rect = [0, 4, 64, 32]
+sprite = "chest.item-slot"
+
+[[element]]
+id = "item-picture"
+name = "Item picture"
+kind = "picture"
+parent = "items"
+rect = [-10, -4, 64, 32]
+value = "item.icon"
+align = "center"
+
+[[element]]
+id = "item-name"
+name = "Item name"
+kind = "label"
+parent = "items"
+rect = [58, 7, 160, 14]
+text = "{item.name|capitalize}"
+style = "dialog"
+
+[[element]]
+id = "item-amount"
+name = "Amount"
+kind = "label"
+parent = "items"
+rect = [58, 22, 160, 14]
+text = "x {item.amount}"
+style = "dialog"
+when = [{ value = "item.type", not = 12 }]
+
+[[element]]
+id = "item-amount-female"
+name = "Amount, female"
+kind = "label"
+parent = "items"
+rect = [58, 22, 160, 14]
+text = "x {item.amount}  ({text:game.Female})"
+style = "dialog"
+when = [{ value = "item.type", is = 12 }, { value = "item.gender", is = false }]
+
+[[element]]
+id = "item-amount-male"
+name = "Amount, male"
+kind = "label"
+parent = "items"
+rect = [58, 22, 160, 14]
+text = "x {item.amount}  ({text:game.Male})"
+style = "dialog"
+when = [{ value = "item.type", is = 12 }, { value = "item.gender", is = true }]
+
+[[element]]
+id = "drop-area"
+name = "Chest drop area"
+kind = "area"
+rect = [18, 18, 234, 199]
+drop = "inventory-item"
+
+[[element]]
+id = "close"
+name = "Close"
+kind = "button"
+rect = [92, 227, 90, 28]
+hit = [92, 231, 91, 24]
+sprite = "game.button-1"
+action = "chest.close"
+sound = "dialog-button-click"

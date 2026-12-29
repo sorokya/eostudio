@@ -1,0 +1,264 @@
+key = "hotkeys"
+name = "Hotkeys"
+kind = "window"
+rect = [97, 135, 455, 170]
+draggable = [10, 8, 174, 139]
+layer = 270
+
+[[element]]
+id = "background"
+name = "Hotkey bar"
+kind = "image"
+rect = [0, 0, 455, 170]
+sprite = "hotkeys.background"
+drag = "window"
+
+[[element]]
+id = "left-slots"
+name = "Left hotkey grid"
+kind = "list"
+rect = [18, 25, 204, 92]
+hit = [18, 25, 204, 92]
+source = "hotkeys.left_slots"
+rows = 2
+columns = 4
+cell = [51, 46]
+flow = "inventory"
+action = "hotkeys.slot-click"
+right_action = "hotkeys.clear-slot"
+drop = "inventory-or-spell"
+tooltip = "tooltip"
+
+[[element]]
+id = "left-highlight"
+name = "Hovered left slot"
+kind = "image"
+parent = "left-slots"
+rect = [-6, -7, 48, 42]
+sprite = "hotkeys.highlight"
+opacity = 10
+when = [{ value = "item.last_hovered", is = true }]
+
+[[element]]
+id = "left-slot-frame"
+name = "Left item slot frame"
+kind = "image"
+parent = "left-slots"
+rect = [-3, 7, 64, 32]
+sprite = "shop.item-slot"
+when = [{ value = "item.kind", is = 1 }, { value = "item.slot_frame", is = true }]
+
+[[element]]
+id = "left-item-picture"
+name = "Left item picture"
+kind = "picture"
+parent = "left-slots"
+rect = [-4, 7, 64, 32]
+value = "item.graphic"
+align = "center"
+when = [{ value = "item.kind", is = 1 }, { value = "item.slot_frame", is = true }]
+
+[[element]]
+id = "left-sub-item"
+name = "Left item picture"
+kind = "special"
+parent = "left-slots"
+rect = [16, 9, 0, 0]
+special = "hotkeys-sub-item"
+settings = { graphic = "item.sub_graphic", type = "item.type", base_x = 16, base_y = 9 }
+when = [{ value = "item.kind", is = 1 }, { value = "item.slot_frame", is = false }]
+
+[[element]]
+id = "left-spell-picture"
+name = "Left spell picture"
+kind = "picture"
+parent = "left-slots"
+rect = [10, 6, 34, 32]
+value = "item.icon"
+when = [{ value = "item.kind", is = 2 }]
+
+[[element]]
+id = "right-slots"
+name = "Right hotkey grid"
+kind = "list"
+rect = [230, 25, 204, 92]
+hit = [232, 25, 204, 92]
+source = "hotkeys.right_slots"
+rows = 2
+columns = 4
+cell = [51, 46]
+flow = "inventory"
+action = "hotkeys.slot-click"
+right_action = "hotkeys.clear-slot"
+drop = "inventory-or-spell"
+tooltip = "tooltip"
+
+[[element]]
+id = "right-highlight"
+name = "Hovered right slot"
+kind = "image"
+parent = "right-slots"
+rect = [-6, -7, 48, 42]
+sprite = "hotkeys.highlight"
+opacity = 10
+when = [{ value = "item.last_hovered", is = true }]
+
+[[element]]
+id = "right-slot-frame"
+name = "Right item slot frame"
+kind = "image"
+parent = "right-slots"
+rect = [-3, 7, 64, 32]
+sprite = "shop.item-slot"
+when = [{ value = "item.kind", is = 1 }, { value = "item.slot_frame", is = true }]
+
+[[element]]
+id = "right-item-picture"
+name = "Right item picture"
+kind = "picture"
+parent = "right-slots"
+rect = [-4, 7, 64, 32]
+value = "item.graphic"
+align = "center"
+when = [{ value = "item.kind", is = 1 }, { value = "item.slot_frame", is = true }]
+
+[[element]]
+id = "right-sub-item"
+name = "Right item picture"
+kind = "special"
+parent = "right-slots"
+rect = [16, 9, 0, 0]
+special = "hotkeys-sub-item"
+settings = { graphic = "item.sub_graphic", type = "item.type", base_x = 16, base_y = 9 }
+when = [{ value = "item.kind", is = 1 }, { value = "item.slot_frame", is = false }]
+
+[[element]]
+id = "right-spell-picture"
+name = "Right spell picture"
+kind = "picture"
+parent = "right-slots"
+rect = [10, 6, 34, 32]
+value = "item.icon"
+when = [{ value = "item.kind", is = 2 }]
+
+[[element]]
+id = "label-0"
+name = "Hotkey label 1"
+kind = "image"
+rect = [21, 25, 18, 13]
+sprite = "iface.spell-slot-label-0"
+
+[[element]]
+id = "label-1"
+name = "Hotkey label 2"
+kind = "image"
+rect = [72, 25, 18, 13]
+sprite = "iface.spell-slot-label-1"
+
+[[element]]
+id = "label-2"
+name = "Hotkey label 3"
+kind = "image"
+rect = [123, 25, 18, 13]
+sprite = "iface.spell-slot-label-2"
+
+[[element]]
+id = "label-3"
+name = "Hotkey label 4"
+kind = "image"
+rect = [174, 25, 18, 13]
+sprite = "iface.spell-slot-label-3"
+
+[[element]]
+id = "label-4"
+name = "Hotkey label 5"
+kind = "image"
+rect = [233, 25, 18, 13]
+sprite = "iface.spell-slot-label-4"
+
+[[element]]
+id = "label-5"
+name = "Hotkey label 6"
+kind = "image"
+rect = [284, 25, 18, 13]
+sprite = "iface.spell-slot-label-5"
+
+[[element]]
+id = "label-6"
+name = "Hotkey label 7"
+kind = "image"
+rect = [335, 25, 18, 13]
+sprite = "iface.spell-slot-label-6"
+
+[[element]]
+id = "label-7"
+name = "Hotkey label 8"
+kind = "image"
+rect = [386, 25, 18, 13]
+sprite = "iface.spell-slot-label-7"
+
+[[element]]
+id = "label-8"
+name = "Hotkey label 9"
+kind = "image"
+rect = [21, 71, 18, 13]
+sprite = "iface.spell-slot-label-8"
+
+[[element]]
+id = "label-9"
+name = "Hotkey label 10"
+kind = "image"
+rect = [72, 71, 18, 13]
+sprite = "iface.spell-slot-label-9"
+
+[[element]]
+id = "label-10"
+name = "Hotkey label 11"
+kind = "image"
+rect = [123, 71, 18, 13]
+sprite = "iface.spell-slot-label-10"
+
+[[element]]
+id = "label-11"
+name = "Hotkey label 12"
+kind = "image"
+rect = [174, 71, 18, 13]
+sprite = "iface.spell-slot-label-11"
+
+[[element]]
+id = "label-12"
+name = "Hotkey label 13"
+kind = "image"
+rect = [233, 71, 18, 13]
+sprite = "iface.spell-slot-label-12"
+
+[[element]]
+id = "label-13"
+name = "Hotkey label 14"
+kind = "image"
+rect = [284, 71, 18, 13]
+sprite = "iface.spell-slot-label-13"
+
+[[element]]
+id = "label-14"
+name = "Hotkey label 15"
+kind = "image"
+rect = [335, 71, 18, 13]
+sprite = "iface.spell-slot-label-14"
+
+[[element]]
+id = "label-15"
+name = "Hotkey label 16"
+kind = "image"
+rect = [386, 71, 18, 13]
+sprite = "iface.spell-slot-label-15"
+
+[[element]]
+id = "close"
+name = "Close"
+kind = "button"
+rect = [182, 132, 90, 28]
+hit = [182, 132, 91, 34]
+sprite = "game.button-4"
+action = "hotkeys.close"
+sound = "dialog-button-click"

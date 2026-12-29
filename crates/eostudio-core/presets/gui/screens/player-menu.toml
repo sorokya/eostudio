@@ -1,0 +1,140 @@
+key = "player-menu"
+name = "Player Menu"
+kind = "popup"
+rect = [100, 100, 96, 137]
+layer = 100
+
+[[element]]
+id = "shadow"
+name = "Menu shadow"
+kind = "image"
+rect = [4, 4, 88, 129]
+sprite = "player-menu.shadow"
+opacity = 50
+
+[[element]]
+id = "background"
+name = "Player menu"
+kind = "image"
+rect = [0, 0, 96, 137]
+sprite = "player-menu.background"
+
+[[element]]
+id = "highlight-0"
+name = "Hovered paperdoll option"
+kind = "image"
+rect = [13, 9, 60, 15]
+sprite = "game.popup-item-0"
+when = [{ value = "game.player_menu_hovered_option", is = 0 }]
+
+[[element]]
+id = "highlight-1"
+name = "Hovered book option"
+kind = "image"
+rect = [13, 24, 60, 15]
+sprite = "game.popup-item-1"
+when = [{ value = "game.player_menu_hovered_option", is = 1 }]
+
+[[element]]
+id = "highlight-2"
+name = "Hovered party join option"
+kind = "image"
+rect = [13, 39, 60, 15]
+sprite = "game.popup-item-2"
+when = [{ value = "game.player_menu_hovered_option", is = 2 }]
+
+[[element]]
+id = "highlight-3"
+name = "Hovered party invite option"
+kind = "image"
+rect = [13, 54, 60, 15]
+sprite = "game.popup-item-3"
+when = [{ value = "game.player_menu_hovered_option", is = 3 }]
+
+[[element]]
+id = "highlight-4"
+name = "Hovered trade option"
+kind = "image"
+rect = [13, 69, 60, 15]
+sprite = "game.popup-item-4"
+when = [{ value = "game.player_menu_hovered_option", is = 4 }]
+
+[[element]]
+id = "highlight-5"
+name = "Hovered private message option"
+kind = "image"
+rect = [13, 84, 60, 15]
+sprite = "game.popup-item-5"
+when = [{ value = "game.player_menu_hovered_option", is = 5 }]
+
+[[element]]
+id = "highlight-6"
+name = "Hovered friend option"
+kind = "image"
+rect = [13, 99, 60, 15]
+sprite = "game.popup-item-6"
+when = [{ value = "game.player_menu_hovered_option", is = 6 }]
+
+[[element]]
+id = "highlight-7"
+name = "Hovered ignore option"
+kind = "image"
+rect = [13, 114, 60, 15]
+sprite = "game.popup-item-7"
+when = [{ value = "game.player_menu_hovered_option", is = 7 }]
+
+[[element]]
+id = "option-0"
+name = "View paperdoll"
+kind = "area"
+rect = [13, 14, 79, 18]
+action = "player-menu.paperdoll"
+
+[[element]]
+id = "option-1"
+name = "View character book"
+kind = "area"
+rect = [13, 32, 79, 15]
+action = "player-menu.book"
+
+[[element]]
+id = "option-2"
+name = "Ask to join party"
+kind = "area"
+rect = [13, 47, 79, 15]
+action = "player-menu.party-join"
+
+[[element]]
+id = "option-3"
+name = "Invite to party"
+kind = "area"
+rect = [13, 62, 79, 15]
+action = "player-menu.party-invite"
+
+[[element]]
+id = "option-4"
+name = "Trade"
+kind = "area"
+rect = [13, 77, 79, 15]
+action = "player-menu.trade"
+
+[[element]]
+id = "option-5"
+name = "Private message"
+kind = "area"
+rect = [13, 92, 79, 15]
+action = "player-menu.private-message"
+
+[[element]]
+id = "option-6"
+name = "Friend"
+kind = "area"
+rect = [13, 107, 79, 15]
+action = "player-menu.friend"
+
+[[element]]
+id = "option-7"
+name = "Ignore"
+kind = "area"
+rect = [13, 122, 79, 9]
+action = "player-menu.ignore"
