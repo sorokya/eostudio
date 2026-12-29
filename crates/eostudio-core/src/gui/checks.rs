@@ -58,9 +58,15 @@ fn collect_value_names(data: &GuiData) -> BTreeSet<String> {
         }
     }
     names.extend(
-        ["item.index", "item.hovered", "item.selected"]
-            .into_iter()
-            .map(str::to_owned),
+        [
+            "item.index",
+            "item.row",
+            "item.column",
+            "item.hovered",
+            "item.selected",
+        ]
+        .into_iter()
+        .map(str::to_owned),
     );
     names
 }
@@ -226,13 +232,15 @@ pub fn check(data: &GuiData, sizes: Option<SizeLookup<'_>>) -> Vec<Finding> {
                 ));
             }
         }
-        for choice in &value.choices {
-            if !data.sprites.contains_key(choice) {
-                findings.push(Finding::sprite(
-                    &value.key,
-                    "missing-sprite",
-                    format!("Choice sprite `{choice}` is not in sprites.toml."),
-                ));
+        if value.kind == ValueType::Graphic {
+            for choice in &value.choices {
+                if !data.sprites.contains_key(choice) {
+                    findings.push(Finding::sprite(
+                        &value.key,
+                        "missing-sprite",
+                        format!("Choice sprite `{choice}` is not in sprites.toml."),
+                    ));
+                }
             }
         }
     }
@@ -308,6 +316,27 @@ pub fn check(data: &GuiData, sizes: Option<SizeLookup<'_>>) -> Vec<Finding> {
     for screen in data.screens.values() {
         check_screen(data, screen, &value_names, &known_actions, &mut findings);
     }
+    let mut accepted: std::collections::BTreeMap<(String, String), Vec<String>> =
+        std::collections::BTreeMap::new();
+    for screen in data.screens.values() {
+        for element in &screen.elements {
+            if !element.accept.is_empty() {
+                accepted.insert(
+                    (screen.key.clone(), element.id.clone()),
+                    element.accept.clone(),
+                );
+            }
+        }
+    }
+    findings.retain(|finding| {
+        if let (Some(screen), Some(element)) = (&finding.screen, &finding.element)
+            && let Some(kinds) = accepted.get(&(screen.clone(), element.clone()))
+            && kinds.iter().any(|kind| kind == finding.kind)
+        {
+            return false;
+        }
+        true
+    });
     findings
 }
 
@@ -324,7 +353,7 @@ fn effective_rect(element: &Element, rect: Rect) -> Rect {
 }
 
 fn absolute_relative_origin(screen: &Screen, element: &Element) -> [i32; 2] {
-    let mut origin = [0, 0];
+    let mut origin = [screen.rect[0], screen.rect[1]];
     let mut cursor = element.parent.as_deref();
     let mut guard = 0;
     while let Some(parent_id) = cursor {
@@ -551,7 +580,14 @@ fn check_screen(
         }
     }
 
-    let screen_rect = [0, 0, screen.rect[2], screen.rect[3]];
+    let screen_rect = [0, 0, 640, 480];
+    let mut max_width = screen.rect[2];
+    let mut max_height = screen.rect[3];
+    for layout in &screen.layouts {
+        max_width = max_width.max(layout.rect[2]);
+        max_height = max_height.max(layout.rect[3]);
+    }
+    let root_rect = [0, 0, max_width, max_height];
     let mut clickable: Vec<(String, Rect, Vec<Condition>, &'static str)> = Vec::new();
     for element in &screen.elements {
         let el = element.id.as_str();
@@ -587,12 +623,22 @@ fn check_screen(
                     )
                 }
             } else {
-                (screen_rect, "screen".to_owned())
+                (root_rect, "screen".to_owned())
             }
         } else {
-            (screen_rect, "screen".to_owned())
+            (root_rect, "screen".to_owned())
         };
-        if !contains_rect(parent_rect, rel_rect) {
+        let zero_list_cell = element.parent.as_deref().is_some_and(|parent_id| {
+            screen
+                .elements
+                .iter()
+                .find(|candidate| candidate.id == parent_id)
+                .is_some_and(|parent| {
+                    parent.kind == ElementKind::List
+                        && parent.cell.is_some_and(|cell| cell[0] <= 0 || cell[1] <= 0)
+                })
+        });
+        if !zero_list_cell && !contains_rect(parent_rect, rel_rect) {
             findings.push(Finding::element(
                 screen_key,
                 el,
@@ -711,6 +757,11 @@ fn check_screen(
             .is_some_and(|parent| parent.kind == ElementKind::List);
         for value_key in [
             element.source.as_deref(),
+            element.sprite_value.as_deref(),
+            element.color_value.as_deref(),
+            element.style_value.as_deref(),
+            element.alpha_value.as_deref(),
+            element.offset.as_deref(),
             element.value.as_deref(),
             element.min.as_ref().and_then(|v| match v {
                 NumericRef::Value(k) => Some(k.as_str()),
@@ -726,17 +777,76 @@ fn check_screen(
         {
             refs.push(value_key.to_owned());
         }
+        for numeric in [
+            &element.frame,
+            &element.width,
+            &element.height,
+            &element.cell_height,
+            &element.position,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if let NumericRef::Value(key) = numeric {
+                refs.push(key.clone());
+            }
+        }
+        if let Some(NumericRef::Value(key)) = &element.direction
+            && !matches!(key.as_str(), "left" | "right" | "up" | "down")
+        {
+            refs.push(key.clone());
+        }
+        if let Some(StateRef::Value(key)) = &element.state {
+            refs.push(key.clone());
+        }
+        if let Some(span) = &element.span {
+            refs.push(span.columns.clone());
+            refs.push(span.rows.clone());
+        }
         for case in &element.cases {
-            for value_key in [case.fields.source.as_deref(), case.fields.value.as_deref()]
-                .into_iter()
-                .flatten()
+            for value_key in [
+                case.fields.source.as_deref(),
+                case.fields.sprite_value.as_deref(),
+                case.fields.color_value.as_deref(),
+                case.fields.style_value.as_deref(),
+                case.fields.alpha_value.as_deref(),
+                case.fields.offset.as_deref(),
+                case.fields.value.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
             {
                 refs.push(value_key.to_owned());
             }
+            for numeric in [
+                &case.fields.frame,
+                &case.fields.width,
+                &case.fields.height,
+                &case.fields.cell_height,
+                &case.fields.position,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                if let NumericRef::Value(key) = numeric {
+                    refs.push(key.clone());
+                }
+            }
+            if let Some(NumericRef::Value(key)) = &case.fields.direction
+                && !matches!(key.as_str(), "left" | "right" | "up" | "down")
+            {
+                refs.push(key.clone());
+            }
+            if let Some(StateRef::Value(key)) = &case.fields.state {
+                refs.push(key.clone());
+            }
         }
+        let literal_sprite_ok =
+            |key: &str| element.kind == ElementKind::Picture && data.sprites.contains_key(key);
         if !in_list {
             for key in &refs {
                 if !value_names.contains(key)
+                    && !literal_sprite_ok(key)
                     && *key != format!("{screen_key}.page")
                     && *key != format!("{screen_key}.scroll")
                 {
@@ -750,7 +860,10 @@ fn check_screen(
             }
         } else {
             for key in &refs {
-                if !value_names.contains(key) && !key.starts_with("item.") {
+                if !value_names.contains(key)
+                    && !literal_sprite_ok(key)
+                    && !key.starts_with("item.")
+                {
                     findings.push(Finding::element(
                         screen_key,
                         el,
@@ -977,6 +1090,11 @@ fn check_screen(
         }
         for condition in &screen.when {
             visit(condition);
+        }
+        for preview in &screen.previews {
+            if let Some(GuiValue::Text(page)) = preview.values.get(&page_key) {
+                mentioned.insert(page.clone());
+            }
         }
         for (index, page) in screen.pages.iter().enumerate() {
             let reachable = index == 0 || mentioned.contains(page);

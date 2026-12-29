@@ -149,7 +149,9 @@ Specials are the last resort. Each has a chapter in the export's guide with its 
 Common to all: `id`, `name`, `kind`, `parent`, `rect`, `hit`, `when`, `action`, `right_action`, `double_action`,
 `hint` (key of the status bar message shown while the mouse is over it), `tooltip` (id of a tooltip screen), `sound`, `drag` (what can be dragged from it), `drop`
 (what can be dropped on it), `anchor` (which screen edges it keeps to when a client uses a larger screen; the
-original does not have this, so the built-in data leaves it out).
+original does not have this, so the built-in data leaves it out). `accept = ["overlapping-click-areas"]` records
+that a check finding of that kind is an original quirk (for example two click areas that overlap in the client);
+the check reports it only for changed data.
 
 Previews: a screen file ends with the states worth looking at. They are for people designing the screen, and for the
 comparison with the real client; a client ignores them.

@@ -143,6 +143,7 @@ name = "Guild tag"
 kind = "edit"
 rect = [126, 70, 170, 20]
 when = [{ any = [{ all = [{ value = "game.form_kind", is = 1 }, { value = "game.message_visible", is = false }] }, { all = [{ value = "game.form_kind", is = 2 }, { value = "game.message_visible", is = false }] }, { all = [{ value = "game.form_kind", is = 3 }, { value = "game.message_visible", is = false }] }, { all = [{ value = "game.form_kind", is = 4 }, { value = "game.message_visible", is = false }] }, { all = [{ value = "game.form_kind", is = 5 }, { value = "game.message_visible", is = false }] }] }]
+accept = ["overlapping-click-areas"]
 style = "popup-edits"
 value = "game.form_row_text1"
 
@@ -197,6 +198,7 @@ name = "Guild name"
 kind = "edit"
 rect = [126, 93, 170, 20]
 when = [{ any = [{ all = [{ value = "game.form_kind", is = 1 }, { value = "game.message_visible", is = false }] }, { all = [{ value = "game.form_kind", is = 2 }, { value = "game.message_visible", is = false }] }, { all = [{ value = "game.form_kind", is = 3 }, { value = "game.message_visible", is = false }] }, { all = [{ value = "game.form_kind", is = 4 }, { value = "game.message_visible", is = false }] }, { all = [{ value = "game.form_kind", is = 5 }, { value = "game.message_visible", is = false }] }] }]
+accept = ["overlapping-click-areas"]
 style = "popup-edits"
 value = "game.form_row_text2"
 letter_case = "as-typed"
@@ -249,6 +251,7 @@ name = "Guild description"
 kind = "edit"
 rect = [126, 116, 170, 20]
 when = [{ any = [{ all = [{ value = "game.form_kind", is = 1 }, { value = "game.message_visible", is = false }] }, { all = [{ value = "game.form_kind", is = 3 }, { value = "game.message_visible", is = false }] }] }]
+accept = ["overlapping-click-areas"]
 style = "popup-edits"
 value = "game.form_row_text3"
 filter = "password"

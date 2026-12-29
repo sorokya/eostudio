@@ -95,6 +95,7 @@ parent = "styles"
 rect = [1, 0, 31, 31]
 when = [{ value = "item.hovered", is = true }]
 shift = [{ value = "item.row", y = 2 }]
+accept = ["outside-parent"]
 sprite = "control.short-highlight"
 alpha = 12
 
@@ -122,6 +123,7 @@ kind = "area"
 rect = [309, 15, 103, 122]
 action = "barber.turn-preview"
 sound = "select"
+accept = ["overlapping-click-areas"]
 
 [[element]]
 id = "price"

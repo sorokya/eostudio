@@ -12,6 +12,7 @@ kind = "image"
 rect = [0, 0, 405, 290]
 hit = [0, 0, 361, 281]
 drag = "window"
+accept = ["overlapping-click-areas"]
 sprite = "book.background"
 
 [[element]]

@@ -41,6 +41,7 @@ kind = "label"
 parent = "lines"
 rect = [16, 0, 450, 12]
 shift = [{ value = "item.indent", x = 1 }]
+accept = ["outside-parent"]
 color = { value = "item.color" }
 text = "{item.text}"
 style = "panel-list"
@@ -234,6 +235,7 @@ kind = "area"
 rect = [37, 105, 118, 17]
 when = [{ value = "chat.first_private_name", not = "" }]
 action = "chat.show-private-1"
+accept = ["outside-parent"]
 
 [[element]]
 id = "private1-close"
@@ -242,6 +244,7 @@ kind = "area"
 rect = [23, 105, 14, 17]
 when = [{ value = "chat.first_private_name", not = "" }]
 action = "chat.close-private-1"
+accept = ["outside-parent"]
 
 [[element]]
 id = "private2-click"
@@ -250,6 +253,7 @@ kind = "area"
 rect = [170, 105, 118, 17]
 when = [{ value = "chat.second_private_name", not = "" }]
 action = "chat.show-private-2"
+accept = ["outside-parent"]
 
 [[element]]
 id = "private2-close"
@@ -258,6 +262,7 @@ kind = "area"
 rect = [156, 105, 14, 17]
 when = [{ value = "chat.second_private_name", not = "" }]
 action = "chat.close-private-2"
+accept = ["outside-parent"]
 
 [[element]]
 id = "local-click"
@@ -265,6 +270,7 @@ name = "Local Tab Click Area"
 kind = "area"
 rect = [289, 105, 43, 17]
 action = "chat.show-local"
+accept = ["outside-parent"]
 
 [[element]]
 id = "global-click"
@@ -272,6 +278,7 @@ name = "Global Tab Click Area"
 kind = "area"
 rect = [333, 105, 42, 17]
 action = "chat.show-global"
+accept = ["outside-parent"]
 
 [[element]]
 id = "group-click"
@@ -279,6 +286,7 @@ name = "Group Tab Click Area"
 kind = "area"
 rect = [377, 105, 43, 17]
 action = "chat.show-group"
+accept = ["outside-parent"]
 
 [[element]]
 id = "system-click"
@@ -286,6 +294,7 @@ name = "System Tab Click Area"
 kind = "area"
 rect = [421, 105, 43, 17]
 action = "chat.show-system"
+accept = ["outside-parent"]
 
 [[element]]
 id = "auto-scroll-click"
@@ -293,6 +302,7 @@ name = "Auto Scroll Toggle"
 kind = "area"
 rect = [471, 105, 15, 17]
 action = "chat.toggle-auto-scroll"
+accept = ["outside-parent", "overlapping-click-areas"]
 
 [[element]]
 id = "message-sender-link"

@@ -13,6 +13,7 @@ kind = "image"
 rect = [0, 0, 284, 290]
 hit = [0, 0, 285, 291]
 drag = "window"
+accept = ["overlapping-click-areas"]
 sprite = "shop.background"
 
 [[element]]
@@ -126,6 +127,7 @@ rect = [48, 252, 90, 28]
 hit = [48, 253, 91, 27]
 action = "social.add"
 sound = "dialog-button-click"
+accept = ["overlapping-click-areas"]
 sprite = "game.button-6"
 
 [[element]]

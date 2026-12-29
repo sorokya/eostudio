@@ -5,6 +5,10 @@ rect = [29, 28, 50, 50]
 layer = 70
 when = [{ value = "notification.visible", is = true }]
 
+[[layout]]
+when = [{ value = "notification.second_amount", empty = false }]
+rect = [29, 28, 50, 61]
+
 [[element]]
 id = "frame-single"
 name = "Notification Frame"

@@ -49,6 +49,7 @@ name = "Item picture"
 kind = "picture"
 parent = "items"
 rect = [-10, -4, 64, 32]
+accept = ["outside-parent"]
 align = "center"
 value = "item.icon"
 

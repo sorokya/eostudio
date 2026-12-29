@@ -88,6 +88,7 @@ parent = "list"
 rect = [352, 0, 61, 14]
 when = [{ value = "item.removable", is = true }]
 action = "group.remove-member"
+accept = ["outside-parent"]
 
 [[element]]
 id = "member-health"

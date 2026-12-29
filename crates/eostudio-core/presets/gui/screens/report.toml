@@ -48,6 +48,7 @@ name = "Help line"
 kind = "label"
 parent = "lines"
 rect = [6, 1, 260, 14]
+accept = ["outside-parent"]
 text = "{item.text}"
 style = "dialog"
 
@@ -80,6 +81,7 @@ rect = [2, 0, 234, 16]
 when = [{ value = "item.link", is = true }, { value = "item.link_kind", is = 0 }]
 action = "report.open-web"
 sound = "select"
+accept = ["outside-parent"]
 
 [[element]]
 id = "link-report-player"
@@ -90,6 +92,7 @@ rect = [2, 0, 234, 16]
 when = [{ value = "item.link", is = true }, { value = "item.link_kind", is = 1 }]
 action = "report.report-player"
 sound = "select"
+accept = ["outside-parent"]
 
 [[element]]
 id = "link-question"
@@ -100,6 +103,7 @@ rect = [2, 0, 234, 16]
 when = [{ value = "item.link", is = true }, { value = "item.link_kind", is = 2 }]
 action = "report.ask-question"
 sound = "select"
+accept = ["outside-parent"]
 
 [[element]]
 id = "scrollbar"

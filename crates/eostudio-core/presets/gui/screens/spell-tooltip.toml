@@ -21,6 +21,7 @@ name = "Spell Tooltip Lines"
 kind = "list"
 rect = [10, 5, 423, 90]
 shift = [{ value = "spell_tooltip.left", from = 252, x = 1 }, { value = "spell_tooltip.top", from = 351, y = 1 }]
+accept = ["outside-screen"]
 source = "spell_tooltip.lines"
 rows = 6
 columns = 1
@@ -33,6 +34,7 @@ name = "Spell Tooltip Line"
 kind = "label"
 parent = "lines"
 rect = [0, 0, 423, 12]
+accept = ["outside-screen"]
 color = { value = "item.color" }
 text = "{item.text}"
 style = "panel"

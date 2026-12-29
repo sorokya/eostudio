@@ -33,6 +33,7 @@ rect = [25, 280, 179, 39]
 hit = [30, 280, 181, 41]
 action = "menu.create-account"
 sound = "button-click"
+accept = ["overlapping-click-areas"]
 sprite = "menu.main-menu-button-0"
 
 [[element]]
@@ -53,6 +54,7 @@ rect = [25, 360, 179, 39]
 hit = [30, 360, 181, 41]
 action = "menu.credits"
 sound = "button-click"
+accept = ["overlapping-click-areas"]
 sprite = "menu.main-menu-button-2"
 
 [[element]]

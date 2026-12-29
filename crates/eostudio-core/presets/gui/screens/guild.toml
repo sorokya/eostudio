@@ -14,6 +14,7 @@ kind = "image"
 rect = [0, 0, 284, 290]
 hit = [0, 0, 285, 291]
 drag = "window"
+accept = ["overlapping-click-areas"]
 sprite = "shop.background"
 
 [[element]]
@@ -569,6 +570,7 @@ rect = [2, 0, 234, 16]
 when = [{ value = "guild.page", is = "join" }, { value = "item.link", is = true }]
 action = "guild.join-link"
 sound = "select"
+accept = ["outside-parent"]
 
 [[element]]
 id = "link-leave"
@@ -579,6 +581,7 @@ rect = [2, 0, 234, 16]
 when = [{ value = "guild.page", is = "leave" }, { value = "item.link", is = true }]
 action = "guild.leave-link"
 sound = "select"
+accept = ["outside-parent"]
 
 [[element]]
 id = "link-create"
@@ -589,6 +592,7 @@ rect = [2, 0, 234, 16]
 when = [{ value = "guild.page", is = "create" }, { value = "item.link", is = true }]
 action = "guild.create-link"
 sound = "select"
+accept = ["outside-parent"]
 
 [[element]]
 id = "link-description"
@@ -599,6 +603,7 @@ rect = [2, 0, 234, 16]
 when = [{ value = "guild.page", is = "description" }, { value = "item.link", is = true }]
 action = "guild.description-link"
 sound = "select"
+accept = ["outside-parent"]
 
 [[element]]
 id = "link-remove-member"
@@ -609,6 +614,7 @@ rect = [2, 0, 234, 16]
 when = [{ value = "guild.page", is = "remove-member" }, { value = "item.link", is = true }]
 action = "guild.remove-member-link"
 sound = "select"
+accept = ["outside-parent"]
 
 [[element]]
 id = "link-disband"
@@ -619,6 +625,7 @@ rect = [2, 0, 234, 16]
 when = [{ value = "guild.page", is = "disband" }, { value = "item.link", is = true }]
 action = "guild.disband-link"
 sound = "select"
+accept = ["outside-parent"]
 
 [[element]]
 id = "link-bank"
@@ -629,6 +636,7 @@ rect = [2, 0, 234, 16]
 when = [{ value = "guild.page", is = "bank" }, { value = "item.link", is = true }]
 action = "guild.bank-deposit-link"
 sound = "select"
+accept = ["outside-parent"]
 
 [[element]]
 id = "link-rank"
@@ -639,6 +647,7 @@ rect = [2, 0, 234, 16]
 when = [{ value = "guild.page", is = "rank" }, { value = "item.link", is = true }]
 action = "guild.rank-link"
 sound = "select"
+accept = ["outside-parent"]
 
 [[element]]
 id = "link-info-noop"
@@ -649,6 +658,7 @@ rect = [2, 0, 234, 16]
 when = [{ value = "guild.page", is = "info" }, { value = "item.index", is = 0 }]
 action = "guild.link-noop"
 sound = "select"
+accept = ["outside-parent"]
 
 [[element]]
 id = "link-members-noop"
@@ -659,6 +669,7 @@ rect = [2, 0, 234, 16]
 when = [{ value = "guild.page", is = "member-list" }, { value = "item.index", is = 0 }]
 action = "guild.link-noop"
 sound = "select"
+accept = ["outside-parent"]
 
 [[element]]
 id = "scrollbar"
@@ -697,6 +708,7 @@ hit = [48, 253, 91, 27]
 when = [{ value = "guild.page", not = "main" }]
 action = "guild.back"
 sound = "dialog-button-click"
+accept = ["overlapping-click-areas"]
 sprite = "game.button-5"
 
 [[preview]]

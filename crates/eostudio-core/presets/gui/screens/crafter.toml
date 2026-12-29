@@ -143,6 +143,7 @@ name = "Ingredient picture"
 kind = "picture"
 parent = "ingredients"
 rect = [-1, 4, 64, 32]
+accept = ["outside-parent"]
 align = "center"
 value = "item.icon"
 
@@ -162,6 +163,7 @@ kind = "label"
 parent = "ingredients"
 rect = [37, 50, 77, 14]
 when = [{ value = "item.is_result", is = false }]
+accept = ["outside-parent"]
 text = "{item.owned}/{item.amount}"
 style = "dialog"
 align = "center"
@@ -177,6 +179,7 @@ kind = "label"
 parent = "ingredients"
 rect = [37, 50, 77, 14]
 when = [{ value = "item.is_result", is = true }, { value = "crafter.can_craft", is = true }, { value = "crafter.max_crafts", less_than = 99 }]
+accept = ["outside-parent"]
 text = "1x ({crafter.max_crafts})"
 style = "dialog"
 align = "center"
@@ -192,6 +195,7 @@ kind = "label"
 parent = "ingredients"
 rect = [37, 50, 77, 14]
 when = [{ value = "item.is_result", is = true }, { value = "crafter.can_craft", is = true }, { value = "crafter.max_crafts", more_than = 98 }]
+accept = ["outside-parent"]
 text = "1x ({crafter.max_crafts}+)"
 style = "dialog"
 align = "center"

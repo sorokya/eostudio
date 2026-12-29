@@ -190,6 +190,7 @@ kind = "image"
 parent = "items"
 rect = [-2, -1, 232, 36]
 when = [{ value = "item.hovered", is = true }]
+accept = ["outside-parent"]
 sprite = "control.tall-row-highlight"
 alpha = 12
 
@@ -207,6 +208,7 @@ name = "Item picture"
 kind = "picture"
 parent = "items"
 rect = [-10, -8, 64, 32]
+accept = ["outside-parent"]
 align = "center"
 value = "item.icon"
 

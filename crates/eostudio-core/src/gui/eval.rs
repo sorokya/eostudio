@@ -1279,7 +1279,13 @@ fn draw_normal_element(
         }
         ElementKind::Picture => {
             let key = resolved.value.clone().unwrap_or_default();
-            let value = ctx.lookup(&key).unwrap_or(GuiValue::Text(String::new()));
+            let value = ctx.lookup(&key).unwrap_or_else(|| {
+                if ctx.data.sprites.contains_key(&key) {
+                    GuiValue::Text(key.clone())
+                } else {
+                    GuiValue::Text(String::new())
+                }
+            });
             let align = resolved.align.unwrap_or(Align::TopLeft);
             let state_name = match &resolved.state {
                 Some(StateRef::Name(name)) => Some(name.clone()),

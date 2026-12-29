@@ -14,6 +14,7 @@ kind = "image"
 rect = [0, 0, 484, 290]
 hit = [0, 0, 485, 291]
 drag = "window"
+accept = ["overlapping-click-areas"]
 sprite = "msgboard.frame-0"
 
 [[element.case]]
@@ -95,6 +96,7 @@ parent = "posts"
 rect = [-16, 0, 283, 16]
 action = "message-board.read-post"
 right_action = "message-board.read-post"
+accept = ["outside-parent"]
 
 [[element]]
 id = "header-hit"
@@ -157,6 +159,7 @@ hit = [284, 253, 91, 27]
 when = [{ value = "message-board.page", is = "read" }, { value = "message-board.is_admin", is = true }]
 action = "message-board.delete-post"
 sound = "click"
+accept = ["overlapping-click-areas"]
 sprite = "game.button-3"
 
 [[element]]
@@ -168,6 +171,7 @@ hit = [284, 253, 91, 27]
 when = [{ value = "message-board.page", is = "write" }]
 action = "message-board.submit-post"
 sound = "click"
+accept = ["overlapping-click-areas"]
 sprite = "game.button-4"
 
 [[element]]

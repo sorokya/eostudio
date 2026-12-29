@@ -451,7 +451,7 @@ description = "All panel/tab clicks wait while the 5-tick player list cooldown r
 key = "ui.quest-button"
 name = "Request Quest Progress"
 description = "Top strip button at (75, 0) or Alt+Q: plays the HUD bar click and asks the server for quest progress at most every 20 ticks. Click accepts y 0..13."
-opens = ["quests"]
+opens = ["quest"]
 
 [[action]]
 key = "ui.screenshot-print-screen"
@@ -472,7 +472,7 @@ description = "Alt+E shows the health, mana, stamina and experience bar text box
 key = "ui.stats-button"
 name = "Open Character Stats"
 description = "Top strip button at (55, 0): plays the HUD bar click and opens the character stats window. The whole top edge 55..563, y <= 13 is taken by these top-bar clicks before the interface below. Click accepts y 0..13."
-opens = ["stats"]
+opens = ["stat"]
 
 [[action]]
 key = "ui.toggle-experience-text"

@@ -13,6 +13,7 @@ kind = "image"
 rect = [0, 0, 284, 190]
 hit = [0, 0, 285, 191]
 drag = "window"
+accept = ["overlapping-click-areas"]
 sprite = "dialog.background"
 
 [[element]]
@@ -60,6 +61,7 @@ name = "Dialog line"
 kind = "label"
 parent = "lines"
 rect = [6, 1, 260, 14]
+accept = ["outside-parent"]
 text = "{item.text}"
 style = "dialog"
 
@@ -87,6 +89,7 @@ rect = [2, 0, 234, 16]
 when = [{ value = "item.link", is = true }]
 action = "dialog.pick-link"
 sound = "click"
+accept = ["outside-parent"]
 
 [[element]]
 id = "quest-names"
@@ -125,6 +128,7 @@ kind = "area"
 parent = "quest-names"
 rect = [2, 0, 234, 16]
 action = "dialog.pick-quest"
+accept = ["outside-parent"]
 
 [[element]]
 id = "quest-list-mark"
@@ -183,6 +187,7 @@ hit = [89, 153, 81, 27]
 when = [{ value = "dialog.page", is = "talk" }]
 action = "dialog.previous"
 sound = "select"
+accept = ["overlapping-click-areas"]
 sprite = "game.button-5"
 
 [[element.case]]

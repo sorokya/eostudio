@@ -97,6 +97,7 @@ kind = "picture"
 rect = [91, -2, 0, 0]
 when = [{ value = "paperdoll.head_graphic", more_than = 0 }]
 shift = [{ value = "paperdoll.head_offset_y", y = 1 }]
+accept = ["outside-parent"]
 align = "top-left"
 value = "paperdoll.head_graphic"
 

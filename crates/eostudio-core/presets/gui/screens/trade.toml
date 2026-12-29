@@ -91,6 +91,7 @@ name = "Partner item picture"
 kind = "picture"
 parent = "partner-items"
 rect = [-10, -8, 64, 32]
+accept = ["outside-parent"]
 align = "center"
 value = "item.icon"
 
@@ -148,6 +149,7 @@ kind = "image"
 parent = "own-items"
 rect = [-2, -3, 232, 36]
 when = [{ value = "item.hovered", is = true }]
+accept = ["outside-parent"]
 sprite = "control.item-row-highlight"
 alpha = 12
 
@@ -165,6 +167,7 @@ name = "Own item picture"
 kind = "picture"
 parent = "own-items"
 rect = [-10, -8, 64, 32]
+accept = ["outside-parent"]
 align = "center"
 value = "item.icon"
 

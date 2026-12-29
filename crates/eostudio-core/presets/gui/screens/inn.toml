@@ -14,6 +14,7 @@ kind = "image"
 rect = [0, 0, 284, 290]
 hit = [0, 0, 285, 291]
 drag = "window"
+accept = ["overlapping-click-areas"]
 sprite = "shop.background"
 
 [[element]]
@@ -219,6 +220,7 @@ rect = [2, 0, 234, 16]
 when = [{ value = "inn.page", is = "sign-up" }, { value = "item.link", is = true }]
 action = "inn.sign-up-link"
 sound = "select"
+accept = ["outside-parent"]
 
 [[element]]
 id = "link-unsubscribe"
@@ -229,6 +231,7 @@ rect = [2, 0, 234, 16]
 when = [{ value = "inn.page", is = "unsubscribe" }, { value = "item.link", is = true }]
 action = "inn.give-up-link"
 sound = "select"
+accept = ["outside-parent"]
 
 [[element]]
 id = "scrollbar"
@@ -267,6 +270,7 @@ hit = [48, 253, 91, 27]
 when = [{ value = "inn.page", not = "menu" }]
 action = "inn.back"
 sound = "dialog-button-click"
+accept = ["overlapping-click-areas"]
 sprite = "game.button-5"
 
 [[preview]]

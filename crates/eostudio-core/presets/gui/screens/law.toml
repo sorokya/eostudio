@@ -14,6 +14,7 @@ kind = "image"
 rect = [0, 0, 284, 290]
 hit = [0, 0, 285, 291]
 drag = "window"
+accept = ["overlapping-click-areas"]
 sprite = "shop.background"
 
 [[element]]
@@ -185,6 +186,7 @@ rect = [2, 0, 234, 16]
 when = [{ value = "law.page", is = "marriage" }, { value = "item.link", is = true }]
 action = "law.marriage-link"
 sound = "select"
+accept = ["outside-parent"]
 
 [[element]]
 id = "link-divorce"
@@ -195,6 +197,7 @@ rect = [2, 0, 234, 16]
 when = [{ value = "law.page", is = "divorce" }, { value = "item.link", is = true }]
 action = "law.divorce-link"
 sound = "select"
+accept = ["outside-parent"]
 
 [[element]]
 id = "scrollbar"
@@ -233,6 +236,7 @@ hit = [48, 253, 91, 27]
 when = [{ value = "law.page", not = "menu" }]
 action = "law.back"
 sound = "dialog-button-click"
+accept = ["overlapping-click-areas"]
 sprite = "game.button-5"
 
 [[preview]]

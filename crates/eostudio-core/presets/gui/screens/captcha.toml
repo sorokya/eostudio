@@ -12,6 +12,7 @@ kind = "image"
 rect = [0, 0, 225, 185]
 hit = [0, 0, 226, 186]
 drag = "window"
+accept = ["overlapping-click-areas"]
 sprite = "captcha.background"
 
 [[element]]
@@ -27,6 +28,7 @@ id = "prompt"
 name = "Captcha instruction"
 kind = "label"
 rect = [112, 34, 300, 12]
+accept = ["outside-parent"]
 text = "Solve the next captcha to earn a reward!"
 style = "popup-small"
 align = "center"
@@ -36,6 +38,7 @@ id = "reward"
 name = "Captcha reward line"
 kind = "label"
 rect = [112, 48, 300, 12]
+accept = ["outside-parent"]
 text = "Reward: {captcha.reward} exp"
 style = "popup-small"
 align = "center"
@@ -62,6 +65,7 @@ name = "Captcha data warning"
 kind = "label"
 rect = [32, 84, 200, 12]
 when = [{ value = "captcha.music_paused", is = true }]
+accept = ["outside-parent"]
 text = "security breach : corrupt dat13 file"
 style = "captcha-warning"
 
@@ -70,6 +74,7 @@ id = "answer-edit"
 name = "Captcha answer"
 kind = "edit"
 rect = [118, 116, 100, 20]
+accept = ["overlapping-click-areas"]
 style = "popup-edits"
 value = "captcha.typed"
 max_length = 5

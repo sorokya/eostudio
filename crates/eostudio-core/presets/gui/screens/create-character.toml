@@ -255,6 +255,7 @@ hit = [292, 125, 22, 37]
 when = [{ value = "menu.preview.next_hair_page", is = true }]
 action = "menu.hair-page-next"
 sound = "select"
+accept = ["overlapping-click-areas"]
 sprite = "menu.hair-arrow-right"
 
 [[element]]
@@ -448,6 +449,7 @@ rect = [45, 127, 32, 34]
 hit = [45, 127, 32, 34]
 action = "menu.pick-hair-style"
 sound = "select"
+accept = ["overlapping-click-areas"]
 
 [[element]]
 id = "hair-slot-1"
@@ -457,6 +459,7 @@ rect = [76, 127, 32, 34]
 hit = [76, 127, 32, 34]
 action = "menu.pick-hair-style"
 sound = "select"
+accept = ["overlapping-click-areas"]
 
 [[element]]
 id = "hair-slot-2"
@@ -466,6 +469,7 @@ rect = [107, 127, 32, 34]
 hit = [107, 127, 32, 34]
 action = "menu.pick-hair-style"
 sound = "select"
+accept = ["overlapping-click-areas"]
 
 [[element]]
 id = "hair-slot-3"
@@ -475,6 +479,7 @@ rect = [138, 127, 32, 34]
 hit = [138, 127, 32, 34]
 action = "menu.pick-hair-style"
 sound = "select"
+accept = ["overlapping-click-areas"]
 
 [[element]]
 id = "hair-slot-4"
@@ -484,6 +489,7 @@ rect = [169, 127, 32, 34]
 hit = [169, 127, 32, 34]
 action = "menu.pick-hair-style"
 sound = "select"
+accept = ["overlapping-click-areas"]
 
 [[element]]
 id = "hair-slot-5"
@@ -493,6 +499,7 @@ rect = [200, 127, 32, 34]
 hit = [200, 127, 32, 34]
 action = "menu.pick-hair-style"
 sound = "select"
+accept = ["overlapping-click-areas"]
 
 [[element]]
 id = "hair-slot-6"
@@ -502,6 +509,7 @@ rect = [231, 127, 32, 34]
 hit = [231, 127, 32, 34]
 action = "menu.pick-hair-style"
 sound = "select"
+accept = ["overlapping-click-areas"]
 
 [[element]]
 id = "hair-slot-7"
@@ -610,6 +618,7 @@ rect = [335, 38, 114, 165]
 hit = [335, 38, 114, 165]
 action = "menu.rotate-preview"
 sound = "select"
+accept = ["overlapping-click-areas"]
 
 [[preview]]
 name = "default"

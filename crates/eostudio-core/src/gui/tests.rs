@@ -825,3 +825,9 @@ special = "graphic-at"
         error.message
     );
 }
+
+#[test]
+fn builtin_gui_data_has_no_unaccepted_findings() {
+    let findings = check(builtin(), None);
+    assert!(findings.is_empty(), "{findings:#?}");
+}
