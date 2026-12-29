@@ -597,6 +597,65 @@ fn guide_is_generated_from_the_data_and_is_deterministic() {
 }
 
 #[test]
+fn guide_is_written_for_a_csharp_client_without_internal_references() {
+    let rendered = builtin_json_export(false);
+    let guide = String::from_utf8(rendered.files["GUIDE.md"].clone()).expect("UTF-8");
+    for banned in [
+        "EO Studio",
+        "eo-verity",
+        "EOSERV",
+        "etheos",
+        "reoserv",
+        ".cpp",
+        "Gfx_",
+        "TMainForm",
+        "bevel",
+        "evaluator",
+        "recorder",
+        "preset",
+        "built-in",
+        "Try It",
+        "docs/",
+        "crates/",
+        "Ctrl_",
+        "Sys_",
+        "Config::",
+        "Packetproces",
+        "NetClient",
+        "StatusController",
+        "DialogText_",
+        "Tooltip::",
+        "::",
+    ] {
+        assert!(
+            !guide.contains(banned),
+            "guide contains internal term {banned:?}"
+        );
+    }
+    for wanted in [
+        "## Quick start for a C# client",
+        "## Coordinates and rectangles",
+        "## Drawing order and visibility",
+        "## Conditions, cases and conditional visibility",
+        "## Values, templates, looks and strings",
+        "## Theme, text drawing, fonts and colors",
+        "## Element kinds",
+        "## Client behaviors and input rules",
+        "## Server responsibilities",
+        "## Messages, texts, sounds and status bar",
+        "## Actions and effects",
+        "MS Sans Serif",
+        "Arial",
+        "cell height",
+        "transparent",
+        "color key",
+        "to the server",
+    ] {
+        assert!(guide.contains(wanted), "guide lacks {wanted:?}");
+    }
+}
+
+#[test]
 fn guide_can_be_left_out() {
     let options = GuiExportOptions {
         include_guide: false,

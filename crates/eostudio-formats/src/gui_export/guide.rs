@@ -5,11 +5,10 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use super::model::{ExportElement, ExportValue, GuiExport};
+use super::model::{ExportElement, ExportTheme, ExportValue, GuiExport};
 
 pub const LICENSE_NOTE: &str = "The pictures in sprites/ and pictures/ are cut or composed from the user's own Endless Online game files. \
-EO Studio does not include or redistribute game graphics; the exported pictures carry \
-whatever rights the original game artwork has. The data tables describe the interface \
+The exported pictures carry whatever rights the original game artwork has. The data tables describe the interface \
 layout and behavior and are provided so another client can draw and use it.";
 
 fn effect_summary(effect: &super::model::ExportEffect) -> String {
@@ -115,6 +114,108 @@ fn table(out: &mut String, headers: &[&str], rows: &[Vec<String>]) {
     let _ = writeln!(out);
 }
 
+fn strip_source_parentheses(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::new();
+    let mut index = 0;
+    while index < chars.len() {
+        if chars[index] == '(' {
+            let mut depth = 1;
+            let mut end = index + 1;
+            while end < chars.len() && depth > 0 {
+                if chars[end] == '(' {
+                    depth += 1;
+                } else if chars[end] == ')' {
+                    depth -= 1;
+                }
+                end += 1;
+            }
+            let inner: String = chars[index + 1..end.saturating_sub(1)].iter().collect();
+            let source = [
+                ".cpp",
+                ".h",
+                "::",
+                "Ctrl_",
+                "Sys_",
+                "Gfx_",
+                "TMainForm",
+                "docs/",
+                "Packetproces",
+                "Config::",
+            ]
+            .iter()
+            .any(|needle| inner.contains(needle));
+            if !source {
+                out.push(chars[index]);
+                out.push_str(&inner);
+                if end <= chars.len() {
+                    out.push(')');
+                }
+            }
+            index = end;
+        } else {
+            out.push(chars[index]);
+            index += 1;
+        }
+    }
+    out
+}
+
+fn plain_description(text: &str) -> String {
+    let mut text = strip_source_parentheses(text)
+        .replace("built-in", "default")
+        .replace("from Ctrl_credits.cpp: ", "from the default credit list: ")
+        .replace("NetClient::Capitalize", "the client")
+        .replace("DialogText_LockerFullHold", "the locker-full message")
+        .replace(" as built in Ctrl_learn.cpp:447-459", "")
+        .replace(" as built in Ctrl_inventory.cpp:345-357", "")
+        .replace("shared Ctrl_tooltip.cpp tip", "shared tooltip")
+        .replace("Each controller sets", "Each screen sets")
+        .replace("the same class as", "the same style as")
+        .replace("CaptchaController::reward", "captcha reward")
+        .replace("ClassValue::name", "class name")
+        .replace(
+            "ItemValues::GetName(ItemId_Gold), uncapitalized.",
+            "the gold item name, uncapitalized.",
+        )
+        .replace("ItemValue::required_level", "item required level")
+        .replace("ItemValue::name", "item name")
+        .replace("ItemValue::weight", "item weight")
+        .replace("ItemValues::GetKeyName", "key item name")
+        .replace("NpcValue::name", "NPC name")
+        .replace("SkillValue::name", "skill or spell name")
+        .replace("MapController::GetWarpLevel", "warp level")
+        .replace("PopupElement::Show", "popup placement")
+        .replace("VerityShowWeaknessPopup", "the weakness popup")
+        .replace("players->GetName", "the player's name")
+        .replace("Show(260, 130)", "placement (260, 130)")
+        .replace(
+            "Tooltip::ShowItemCount or Tooltip::ShowSpell",
+            "the tooltip builder",
+        )
+        .replace("Tooltip::ShowItemCount", "the item-count tooltip builder")
+        .replace("Tooltip::ShowSpell", "the spell tooltip builder")
+        .replace("Tooltip::Measure", "the tooltip measure rule");
+    if let Some(colon) = text.find(": ")
+        && text[..colon].contains("::")
+    {
+        text = text[colon + 2..].trim_start().to_owned();
+    }
+    while text.contains(" .") {
+        text = text.replace(" .", ".");
+    }
+    while text.contains(" ,") {
+        text = text.replace(" ,", ",");
+    }
+    while text.contains(", ;") {
+        text = text.replace(", ;", ";");
+    }
+    while text.contains("  ") {
+        text = text.replace("  ", " ");
+    }
+    text
+}
+
 fn value_text(value: &ExportValue) -> String {
     match value {
         ExportValue::Flag(flag) => flag.to_string(),
@@ -134,42 +235,101 @@ fn value_text(value: &ExportValue) -> String {
     }
 }
 
+fn opt_pair(value: Option<[i32; 2]>) -> String {
+    value.map_or_else(String::new, |[a, b]| format!("[{a}, {b}]"))
+}
+
+fn opt_rect(value: Option<[i32; 4]>) -> String {
+    value.map_or_else(String::new, |[a, b, c, d]| format!("[{a}, {b}, {c}, {d}]"))
+}
+
 /// Generates the full GUIDE.md text for one resolved export.
 pub fn guide(model: &GuiExport) -> String {
     let mut out = String::new();
-    out.push_str("# EO Studio GUI export guide\n\n");
     out.push_str(
-        "This folder describes every screen of the Endless Online interface as plain data. \
-A client reads `gui.json` (one file) or the files under `gui/` (XML: `shared.xml` and one file \
-per screen) and draws the screens from it. You do not need EO Studio or its source code to \
-read it: every default is written out, every style and color has its definition, every \
-message, value and action is in the same file, and the actual words of the project's \
-string tables are included.\n\n",
+        r###"# Endless Online interface export guide
+
+This folder is a complete, resolved description of the Endless Online interface. A C# client
+(BepuInEx, MonoGame, WPF, WinForms or any other UI stack) can read `gui.json` or the XML files
+under `gui/` and draw the screens, handle clicks and edits, show status messages and play
+sounds without reading any other source code. Every style, color, sprite cut, value default,
+message, action, effect and string is in the export.
+
+## Quick start for a C# client
+
+1. **Read the model.** `gui.json` is UTF-8 JSON; `gui/shared.xml` plus one `gui/<screen>.xml`
+   per screen is the same model as XML. `gui.schema.json` and `gui.xsd` describe the fields.
+   Use `System.Text.Json` (or `System.Xml.Linq`); all field names are the exact snake_case
+   names written here. Numbers are whole numbers, rectangles are `[x, y, width, height]` and
+   colors are `#rrggbb`.
+2. **Load the pictures.** For every sprite in `sprites`, load each `cuts[state].image` (a path
+   relative to this folder), and remember whether the cut is black-keyed. Load sample pictures
+   from `pictures` the same way. If an `image` is null, the source game graphic was not
+   available when this folder was written; load `file` and `resource` from the player's own
+   `gfxNNN.egf` game libraries or draw a placeholder.
+3. **Build the screen state.** Start with every value in `values`: use its `sample` when
+   present, otherwise the type default (empty text, 0, false, first graphic choice or 0, empty
+   map for a figure, empty list for a list). Apply runtime/server values on top. A screen's
+   `<key>.page` defaults to the first of its `pages`, and `<key>.scroll` defaults to 0.
+4. **Open screens.** Open the screens the application needs plus their `behind` surroundings;
+   a screen's `sample` gives the main preview's values and `open` list for a quick first look.
+   Sort open screens by `layer` ascending (ties keep their open order).
+5. **Draw in order.** For each open screen whose `when` holds, draw its elements in array
+   order. Resolve conditions and the first matching case, place elements with their parent,
+   list cell, `follow`, `shift`, `width`/`height` and `clip`, and draw the element kind. Items
+   with `in_front` draw after all normal items of all screens.
+6. **Handle input locally and talk to the server.** Hit-test click and hover areas, update
+   focus/hover/pressed/scroll values, run the action's data `effects`, show `messages`, and
+   emit an event for actions that the game or server must answer. Draw the screens and text
+   the server's reply requires. The "Server responsibilities" section lists what comes from
+   the server rather than from this data.
+
+A minimal C# start looks like this:
+
+```csharp
+using System.Text.Json;
+
+using var stream = File.OpenRead("gui.json");
+using var export = JsonDocument.Parse(stream);
+var root = export.RootElement;
+// Read screens, values, theme, sprites and pictures into your own classes,
+// then follow the drawing and input rules below.
+```
+
+## Files in this folder
+
+- `gui.json` — the complete resolved model as one JSON file (when the JSON format was chosen).
+- `gui/shared.xml` and `gui/<screen>.xml` — the same model as XML: one shared file for theme,
+  sprites, values, actions, messages, texts and sounds, and one file per screen.
+- `sprites/*.png` — sprite pictures cut from the interface graphics with real transparency.
+  In the one-file-per-part mode each state is its own PNG and a sprite with frames is a strip;
+  in the one-sheet-per-graphic mode there is one PNG per source graphic and the data holds the
+  crop rectangles.
+- `pictures/*.png` — sample item, spell, NPC and figure pictures used by the sample values and
+  previews. Figures are always included; the other sample pictures are optional. `pictures`
+  in the model lists each one with its picture kind, graphics library and frame rectangle.
+  You can resolve any other picture number with `theme.picture_kind` as described below.
+- `gui.schema.json` — JSON Schema (draft 2020-12) for `gui.json`.
+- `gui.xsd` — XML Schema for `gui/shared.xml` and `gui/<screen>.xml`.
+- `GUIDE.md` — this guide.
+- `read_export.py` — a small standard-library Python example that prints parts and click areas.
+- `example/index.html`, `example/viewer.js`, `example/gui.js` — a dependency-free browser
+  viewer that reads only the export and opens straight from disk.
+
+### XML encoding
+
+XML uses the same field names as JSON. A value element carries `t`: `s` for text, `n` for a
+whole number, `b` for true/false, `z` for null, `o` for an object and `a` for a list. Object
+children are named after their fields; map keys that are not valid XML names use
+`<entry name="...">`. `gui/shared.xml` has the root `<gui-shared>`; each screen file has the
+root `<screen>` and repeats the screen's `key`. Arrays contain `<item>` children.
+
+### License
+
+"###,
     );
-    out.push_str("## License\n\n");
     out.push_str(LICENSE_NOTE);
     out.push_str("\n\n");
-
-    out.push_str("## Files in this folder\n\n");
-    out.push_str(
-        "- `gui.json` — the complete resolved model as JSON (when the JSON format is chosen).\n\
-- `gui/shared.xml` and `gui/<screen>.xml` — the same model as XML, one file per screen and one \
-shared file for the theme, sprites, values, actions, messages, texts and sounds (when the XML \
-format is chosen).\n\
-- `sprites/*.png` — sprite pictures cut from the game's interface graphics, with real \
-transparency (the black color key is alpha 0). In the sheet mode there is one PNG per source \
-graphic and the data holds the rectangles into it.\n\
-- `pictures/*.png` — exported sample pictures used by the example values and previews, with \
-real transparency; `gui.json` lists each one under `pictures` with its picture kind, graphics \
-library and frame rectangle. Item, spell and NPC pictures are optional; figures are always \
-rendered from the character graphics.\n\
-- `gui.schema.json` — a JSON Schema (draft 2020-12) that describes `gui.json`.\n\
-- `gui.xsd` — an XML Schema that describes the files under `gui/`.\n\
-- `GUIDE.md` — this guide.\n\
-- `read_export.py` — the small standard-library Python reader from the appendix.\n\
-- `example/index.html`, `example/viewer.js`, `example/gui.js` — a small dependency-free \
-viewer that reads only the export and can be opened straight from disk.\n\n",
-    );
     let _ = writeln!(
         out,
         "This export has {} screen(s), {} sprite(s), {} value(s), {} action(s), {} message(s), \
@@ -185,183 +345,354 @@ viewer that reads only the export and can be opened straight from disk.\n\n",
         model.screen.height
     );
 
-    out.push_str("## Coordinates and rectangles\n\n");
     out.push_str(
-        "The screen is 640x480 pixels by default (`screen.width` and `screen.height` give the \
-size). X grows to the right, Y grows down, and every coordinate is a whole number. A rectangle \
-is `[x, y, width, height]`; `x` and `y` are its top-left corner. Rectangles on an element are \
-relative to its parent element's top-left corner (or to the screen when it has no parent). A \
-click area uses the same parent origin. `hit` is the click area when it differs from `rect`; \
-`hover_hit` is the hover area where that differs from the click area; `hit_shape` is a polygon \
-listed as `[[x, y], ...]` and a point on an edge counts as inside. The picture and the click \
-area are separate on purpose: the original client often paints a smaller or larger area than \
-it tests.\n\n",
+        r###"## Coordinates and rectangles
+
+The screen is `screen.width` by `screen.height` pixels (640x480 for the original client). X grows
+to the right, Y grows down, and every coordinate is a whole number. A rectangle is
+`[x, y, width, height]` with `x, y` at its top-left corner. Rectangles on an element are relative
+to the parent element's top-left corner, or to the screen origin when the element has no parent.
+All divisions in this guide are whole-number divisions truncating toward zero unless `f64` is
+named; for example `whole(50 * 3 / 15) = 10`.
+
+`hit` is the click area when it differs from `rect`; `hover_hit` is the hover area when that
+differs from the click area; `hit_shape` is a polygon given as `[[x, y], ...]`, and a point on an
+edge counts inside. The picture and the click area are deliberately separate: the interface
+often paints a larger or smaller area than it tests. `in_front` moves an element to the front
+draw pass, and `clip` cuts off an element and its children to a rectangle in parent coordinates.
+
+## Drawing order and visibility
+
+1. A screen draws only while it is open and its `when` conditions hold. Test its `layouts` in
+   order; the first matching layout replaces the screen `rect` and `draggable` rectangle.
+2. Open screens are sorted by `layer` ascending: lower layers draw first, higher layers cover
+   them. Ties keep the order in which the screens were opened.
+3. Inside a screen, `elements` are processed in array order. A child element (whose `parent`
+   names another element) is drawn at that place relative to its parent. Children of a `list`
+   are not drawn once for the list element: they are drawn once for each visible entry, relative
+   to that entry's cell.
+4. An element draws only when its `when` conditions hold and `hidden` is false. The first
+   matching `case` replaces the fields it lists. Then resolve `sprite_value`, `color_value`,
+   `style_value`, `alpha_value` and `width`/`height` looks, place the element (`follow`, then
+   `shift`), clip it, and draw its kind. A hidden parent hides its children.
+5. Normal items go into the current screen's draw list in element order. Any element with
+   `in_front: true` (and its children) is drawn after every normal item of every open screen,
+   in the same relative order; click/hover testing checks front items first because they are on
+   top. This is how inventory buttons draw over an item tooltip.
+6. `alpha` is the blend level: 0 is invisible and 255 is solid. `transparent: "black"` skips
+   pure black `(0, 0, 0)` source pixels; `"none"` draws every pixel. For other alpha values blend
+   per RGB channel as `destination + ((source - destination) * alpha >> 8)`; when `alpha == 128`
+   use the exact half blend `((dst & 0xFE) >> 1) + ((src & 0xFE) >> 1)` per channel; `alpha == 255`
+   copies the source. Fills blend the same way; text multiplies its glyph coverage by alpha.
+
+## Conditions, cases and conditional visibility
+
+A condition list such as `when` holds when **all** entries hold. A condition is one of:
+
+- `{ "all": [ ... ] }` — every condition holds.
+- `{ "any": [ ... ] }` — at least one condition holds.
+- `{ "value": "shop.page", "is": "buy" }` — value test with `is`, `not`, `more_than`, `less_than`
+  or `empty`. Literals are text, whole numbers or true/false; an operand `{ "value": "other" }`
+  compares two values.
+- `{ "hovered": "buy-row" }`, `{ "pressed": "ok" }`, `{ "focused": "name" }` — pointer hover,
+  pressed element or focused edit test. List entries are `list#index` (first is `list#0`);
+  scrollbar parts are `bar#up`, `bar#down`, `bar#thumb`; slider knobs are `slider#knob`.
+
+Comparison rules are exact: `is`/`not` compare numbers with numbers, flags with flags, and text
+with text; a number and text compare when the text parses as a whole number after trimming. A
+missing value equals empty text, so `is: ""` is true for a missing value; flags never equal a
+number or text. `more_than`/`less_than` parse either side as a whole number (flag 0 or 1) and are
+false when either side is not a number. `empty: true` matches a missing value, empty text, empty
+list or empty map, and is false for numbers and flags. A bare `{"hovered": "x"}` means true;
+`is: false` or `not: true` tests false. `hovered` also matches list entries or parts under the
+named element (`bar#0` matches `bar`); `pressed` and `focused` need the exact id. An empty `when`
+list is true.
+
+An element may carry `cases` (`[[element.case]]`). Each case has a `when` list and only the fields
+it changes. The first case that holds replaces those fields in order; a field written `null`
+clears an optional field. A case `hidden: true` hides the element and its children. `layouts` use
+the same condition syntax.
+
+## Values, templates, looks and strings
+
+`values` maps each value key to its `name`, `type`, `description`, optional `sample`, `fields`
+and `choices`. Types are `text`, `number`, `flag`, `choice`, `color`, `graphic`, `figure` and
+`list`. A color value is a theme color name or `#rrggbb`. A list value holds objects; inside a
+list element each entry also has `item.index`, `item.hovered`, `item.selected`, `item.row` and
+`item.column`. Every screen has `<screen>.page` (default first page) and `<screen>.scroll`
+(default 0). Defaults when a sample is absent are empty text, 0, false, first graphic choice or
+0, an empty map for a figure and an empty list for a list.
+
+Text fields are templates:
+
+- `{value}` inserts a value; missing values become empty text; numbers and flags use their usual
+  text (`true`/`false`); lists and maps become empty text.
+- `{text:Name}` inserts the words of the `texts` entry named `Name` (already included in the
+  export's `texts` table); an unknown name becomes empty text.
+- `{value|capitalize}` folds the first character to upper case and keeps the rest;
+  `{value|lower}` and `{value|upper}` change the whole text. `{{` is one literal brace; a single
+  `}` is also a literal brace.
+- A malformed template (unclosed `{`, empty placeholder or unknown filter) is drawn as its own
+  literal text. Whitespace around the value name is trimmed.
+
+Value lookup inside a list entry tries the full `item.*` key first and then the key without the
+`item.` prefix; `item.hovered` and `item.selected` default to false. A dotted key also searches
+maps stored under its prefixes (so `menu.character_1.occupied` finds the field inside the
+`menu.character_1` map). If still missing, use the value definition's `sample`, then the type
+default. A numeric lookup accepts a number, a flag (0/1), or trimmed text that parses as a whole
+number; anything else is missing. A text lookup turns numbers/flags into text and gives empty
+text for lists, maps and missing values.
+
+Some fields accept a look from a value instead of a fixed value: `color`, `style`, `sprite`,
+`state`, `alpha`, `width`, `height`, `frame`, `min`, `max`, `direction`, `cell_height` and
+`position` may be a literal or `{ "value": "item.color" }`. A missing number reference leaves the
+field at its default (0 for min, 100 for max and bar max, rect width for bar length, 16 for the
+list cell-height fallback). Colors are `#rrggbb` or a `theme.colors` name; an unknown or malformed
+color draws black `#000000`.
+
+### Strings and string tables
+
+`texts` is the full string table needed by this interface. Each entry gives its `key`, the
+client `table` number (the datNNN string table), the `line` in that table and the actual `text`
+words when the table was available. `messages` entries carry `text` (the template, possibly with
+`{text:...}` and value placeholders) and `text_resolved` (with `{text:...}` already replaced by
+the words; value placeholders still need the client to fill them from current values). Category
+labels also have `label` and `label_resolved`. If a `text`/`text_resolved` or `text` in `texts`
+is null or empty, fall back to the key or an empty string. C# clients can keep the exported words
+directly and need not parse the game's EDF string files.
+
+### Table of values in this export
+
+### Values
+
+"###,
     );
 
-    out.push_str("## Drawing order\n\n");
-    out.push_str(
-        "1. A screen is drawn only while it is open and its `when` conditions hold. A screen's \
-`layouts` are tested in order and the first matching entry replaces its `rect` and \
-`draggable`.\n\
-2. Open screens are sorted by `layer` ascending (lower layers are drawn first, higher layers \
-cover them).\n\
-3. Inside a screen, `elements` are drawn in array order. A child element (one whose `parent` \
-names another element) is drawn in its place in the array, relative to its parent. Children of \
-a `list` are not drawn once for the list: they are drawn once per visible entry, relative to \
-that entry's cell.\n\
-4. An element's `when` conditions decide whether it is drawn; `hidden: true` also hides it. \
-The first matching `case` replaces the fields it names. Then `follow` places it, then `shift` \
-moves it by `(value - from) * (x, y)` (whole numbers, truncated toward zero). `clip` cuts off \
-the element and its children to the rectangle given in parent coordinates.\n\
-5. `alpha` is the blend level: 0 is invisible, 255 is solid. A color-keyed sprite is \
-transparent where the source pixel is pure black. A translucent item blends as \
-`destination + ((source - destination) * alpha >> 8)` per color channel; 255 copies the \
-source directly.\n\n",
-    );
-
-    out.push_str("## Conditions and cases\n\n");
-    out.push_str(
-        "A condition list (for example `when`) holds when **all** its entries hold. The entries are:\n\n\
-- `{ \"all\": [ ... ] }` — every condition in the list holds.\n\
-- `{ \"any\": [ ... ] }` — at least one condition in the list holds.\n\
-- `{ \"value\": \"shop.page\", \"is\": \"buy\" }` — a value equals a literal or another value. \
-`is`, `not`, `more_than`, `less_than` and `empty` are the tests. Literals are text, whole \
-numbers or `true`/`false`; `{ \"value\": \"other.key\" }` as an operand compares two values. A \
-missing value equals empty text.\n\
-- `{ \"hovered\": \"buy-row\" }`, `{ \"pressed\": \"ok\" }`, `{ \"focused\": \"name\" }` — the \
-pointer is over, pressing or typing in that element. A list entry is named `list#index` (the \
-first entry is `list#0`); a scroll bar part is named `bar#up`, `bar#down` or `bar#thumb`. \
-`is: false` or `not: true` tests the opposite.\n\n\
-`empty` checks empty text or an empty list. `more_than` and `less_than` compare whole numbers. \
-There is no arithmetic: where the original client computes a value, the value is named and its \
-rule is written in its description.\n\n\
-An element may have `cases` (one or more `[[element.case]]`). Each case has a `when` and only \
-the fields it changes. The first case that holds replaces those fields; fields not listed stay \
-as they are. A case can clear an optional field by writing `null` (for example `hit: null`). \
-`hidden: true` in a case hides the element. A screen layout uses the same condition lists.\n\n",
+    let mut rows = Vec::new();
+    for value in model.values.values() {
+        let sample = value.sample.as_ref().map(value_text).unwrap_or_default();
+        let mut detail = plain_description(&value.description);
+        if !value.fields.is_empty() {
+            let fields: Vec<String> = value
+                .fields
+                .iter()
+                .map(|field| format!("{}: {}", field.key, field.name))
+                .collect();
+            let _ = write!(detail, " Fields: {}.", fields.join(", "));
+        }
+        if !value.choices.is_empty() {
+            let _ = write!(detail, " Choices: {}.", value.choices.join(", "));
+        }
+        rows.push(vec![
+            value.key.clone(),
+            value.name.clone(),
+            format!("{:?}", value.kind).to_ascii_lowercase(),
+            detail,
+            sample,
+        ]);
+    }
+    table(
+        &mut out,
+        &["value", "name", "type", "description", "sample"],
+        &rows,
     );
 
     out.push_str(
-        "Condition details: `is` and `not` compare numbers with numbers, flags with flags, and \
-text with text; a number and a text compare after trimming the text and parsing a whole number. \
-A missing value equals empty text, so `is` with `\"\"` is true for a missing value. Flags never \
-equal numbers or text. `more_than` and `less_than` read either side as a whole number (trimmed \
-text, a flag as 0 or 1); when either side is not a number the test is false. `empty: true` is true \
-for a missing value, empty text, an empty list and an empty map, and false for any number or flag; \
-`empty: false` is the opposite. For `hovered`, `pressed` and `focused`, a value list without an \
-operator is the same as `is: true`; `is: false` or `not: true` tests that it is not hovered, pressed \
-or focused. `hovered` also matches a part or entry below the named element (`bar#0` matches \
-`bar`, and `list#up` matches `list`), while `pressed` and `focused` need the exact id. \
-A `when` list is all-of; an empty `when` list is true. Cases are tested in array order; the \
-first match wins and its listed fields overwrite the base element (a field written `null` clears \
-that optional field). `hidden: true` after the case hides the whole element and its children.\n\n\
-After the case and `hidden` check, look fields resolve in this order: `sprite_value` replaces \
-`sprite` (empty text clears it), `color_value` replaces `color`, `style_value` replaces `style`, \
-`alpha_value` replaces `alpha` clamped to 0..255, then `width` and `height` replace the `rect` \
-width and height when their look resolves to a number.\n\n",
+        r###"## Theme, text drawing, fonts and colors
+
+`theme.colors` defines every named color as `#rrggbb`. `theme.styles` defines named text styles:
+`face`, point `size`, `color` (theme name or `#rrggbb`), `underline`, `bold`, and the resolved
+`color_hex`. A label or edit may override `color`, `size`, `underline` and `bold`; when neither a
+style nor an override supplies a field, use `theme.default_style` (MS Sans Serif, 8 point, black
+`#000000`, not underlined, not bold). A style's color name resolves through `theme.colors`.
+`size` is a Windows point size.
+
+The interface uses two font faces: `MS Sans Serif` and `Arial`. They are not copied into this
+folder; use the same Windows faces in C# (GDI `System.Drawing`, WPF/DirectWrite, or a
+metric-compatible substitute). The original client's MS Sans Serif strikes are 8, 10 and 12 point
+(cell height/ascent in pixels at 96 DPI: 8 pt 13/11, 10 pt 16/13, 12 pt 20/16); if a style asks
+for 7 pt, use the system 7 pt face or the closest strike. Arial uses metric-compatible sizes:
+6 pt 9/8, 7 pt 11/9, 8 pt 13/10, 9 pt 14/11, 10 pt 15/12, 16 pt 24/20, 20 pt 31/25. Align the
+top of the text line at the item's `y`, draw the baseline at `y + ascent`, and adjust Arial's
+cell ascent to the Windows values above (the ink top stays at `y`). Underline at
+`y + ascent + 1` with the measured line width. Arial bold uses its real bold face; MS Sans Serif
+has no separate bold strike, so GDI synthetic bold adds one pixel per character advance and one
+extra pixel at the end of the string.
+
+Measure text with the actual font's advances and kerning, not a fixed width table. Label
+`align` is `left`, `center` or `right`; x is then the left point, middle or right point, and
+alignment uses the measured line width. Labels split on newlines; `line_height` (default 16)
+sets the y step between lines, `max_lines` truncates, and `wrap > 0` wraps at that pixel width:
+add characters until the width reaches `wrap`, break after the last space in that range (keeping
+the trailing space) and skip leading spaces on the next line; a paragraph that fits stays one
+line, and an empty paragraph is one empty line. `wrap = 0` only splits on newlines. An empty
+label draws nothing. Within a list, a label text starting with `*` when `item.link` is true
+drops that marker.
+
+A sprite with `transparent: "black"` skips pure black source pixels; `transparent: "none"` draws
+every pixel. Alpha blending and the exact half-blend at 128 are described under "Drawing order
+and visibility". Text coverage multiplies the text `alpha` (`coverage * alpha / 255`).
+
+### Edit looks
+
+An edit element's `look` names a rule in `theme.edit_look` (default `standard`). `body` is the
+sprite key for the box body cut to `min(width, body_sprite_width + 3) - 3` at `(x, y)`, `end` is
+the sprite key for the right end piece at `(x + width - 3, y)`, and `text_offset` (default
+`[5, 3]`) places the text inside the box. `rounded` draws a code-drawn GDI RoundRect instead of
+the body/end sprites, using `radius = [radius_x, radius_y]`, `fill`, `line` and optional
+`inner_line` (two 1-pixel inner lines along the top and left); rows are inset by the RoundRect
+corner rule, with the line pen on the first and last rows and both sides. `strength` draws the
+password strength meter with the named sprites and pixel offsets: `place` from the right edge
+and top, `back_place`/`fill_place` from the right edge and bottom, `alpha` (default 25),
+`fill_step` per score point and a 1-pixel-high fill at row `whole(level / 2)` clamped to 0..5;
+`words` gives the four labels by score bands `0..=4`, `5..=6`, `7..=9`, `10`, placed by
+`words_place`, and `colors` gives their theme colors.
+
+Password strength score: start `max(0, length - 6)`; add 1 for an upper-case character, 1 for
+any character at or after `a` (the client's test has no upper bound), 1 for at least one digit,
+and 1 for at least one symbol in `! _ + - * ^ @ &`. `kinds` counts digit, upper, lower and
+symbol kinds. If `kinds <= 1` and score > 5 cap at 5; if `kinds <= 2` cap at 6 (7 when length >=
+16); if `kinds >= 4` add 1; finally cap at 10.
+
+### Theme tables
+
+"###,
     );
 
-    out.push_str("## Values, templates and looks\n\n");
-    out.push_str(
-        "`values` maps each value key to its name, type, description, optional preview sample, \
-fields and choices. Types are `text`, `number`, `flag`, `choice`, `color`, `graphic`, `figure` \
-or `list`. A color is a theme color name or `#rrggbb`. A list value's entries are objects; \
-inside a list element each entry also gets `item.index`, `item.hovered`, `item.selected`, \
-`item.row` and `item.column`. Every screen has `<screen>.page` (defaults to the first of \
-`pages`) and `<screen>.scroll` (defaults to 0).\n\n\
-Text fields are templates. `{value}` inserts a value, `{text:Name}` inserts the actual words \
-from `texts` (each text entry carries its `table`, `line` and `text`), `{{` is one literal \
-brace, and the filters `{value|capitalize}`, `{value|lower}` and `{value|upper}` change case. \
-Missing values become empty text. Numbers and flags are written as text.\n\n\
-Some fields accept a look from a value instead of a fixed value: `color`, `style`, `sprite`, \
-`state`, `alpha`, `width`, `height`, `frame`, `min`, `max`, `direction`, `cell_height` and \
-`position` may be a literal or `{ \"value\": \"item.color\" }`. The standard defaults for \
-previews are empty text, 0, false, the first choice for a graphic (or 0), an empty map for a \
-figure and an empty list for a list.\n\n\
-Detailed text and value rules:\n\n\
-- Template placeholders are `{value}`, `{text:Name}` and `{{` for one literal brace. A single \
-`}` is also one literal `}`. Whitespace around a value name is trimmed. A template with an \
-unclosed `{`, an empty placeholder, an empty text name or an unknown filter is used as its own \
-literal text. An unknown `{text:Name}` becomes empty. `{value}` inserts empty text for a missing \
-value, a list or a map; numbers and flags use their usual text (`true`/`false`). Filters are \
-`capitalize` (first character folded to upper case, the rest unchanged), `lower` and `upper`; \
-`{value|capitalize}` turns `warrior` into `Warrior`.\n\
-- Inside a list entry, lookup tries the full `item.*` key first, then the same key without the \
-`item.` prefix; `item.hovered` and `item.selected` default to false when absent. A figure or \
-record map value resolves fields by trying each dotted prefix of the key and matching the full \
-key, the field after the dot, or `item.` plus that field (`menu.character_1.occupied` finds the \
-field inside the `menu.character_1` map). A missing key then falls back to the value \
-definition's sample, or the type default.\n\
-- A numeric lookup accepts a number, a flag as 0 or 1, or trimmed text that parses as a whole \
-number; anything else counts as missing. A text lookup turns a number or flag into text and \
-returns empty for a list, map or missing value.\n\
-- Number references used as widths, heights, min, max, frame, cell height or position use the \
-same numeric lookup; a missing reference leaves the field at its default (0 for min, 100 for max \
-and bar max, rect width for bar length, 16 for list cell height fallback).\n\
-- Colors are `#rrggbb` or a theme color name resolved through `theme.colors`; an unknown or \
-malformed color draws black `#000000`.\n\n",
+    let mut rows = Vec::new();
+    for (name, value) in &model.theme.colors {
+        rows.push(vec![name.clone(), value.clone()]);
+    }
+    table(&mut out, &["color", "value"], &rows);
+    let mut rows = Vec::new();
+    for (name, style) in &model.theme.styles {
+        rows.push(vec![
+            name.clone(),
+            style.face.clone(),
+            style.size.to_string(),
+            style.color.clone(),
+            style.color_hex.clone().unwrap_or_default(),
+            style.underline.to_string(),
+            style.bold.to_string(),
+        ]);
+    }
+    table(
+        &mut out,
+        &[
+            "style",
+            "face",
+            "size",
+            "color",
+            "color hex",
+            "underline",
+            "bold",
+        ],
+        &rows,
+    );
+    let mut rows = Vec::new();
+    for (name, look) in &model.theme.edit_look {
+        rows.push(vec![
+            name.clone(),
+            look.body.clone().unwrap_or_default(),
+            look.end.clone().unwrap_or_default(),
+            format!("[{}, {}]", look.text_offset[0], look.text_offset[1]),
+            look.rounded
+                .as_ref()
+                .map(|rounded| {
+                    format!(
+                        "radius [{}, {}] fill {} line {} inner {}",
+                        rounded.radius[0],
+                        rounded.radius[1],
+                        rounded.fill,
+                        rounded.line,
+                        rounded.inner_line.as_deref().unwrap_or("-")
+                    )
+                })
+                .unwrap_or_default(),
+            look.strength
+                .as_ref()
+                .map(|strength| {
+                    format!(
+                        "{} / {} / {} place [{}, {}] back [{}, {}] fill [{}, {}] alpha {} step {} words [{}, {}] colors {}",
+                        strength.sprite,
+                        strength.back,
+                        strength.fill,
+                        strength.place[0],
+                        strength.place[1],
+                        strength.back_place[0],
+                        strength.back_place[1],
+                        strength.fill_place[0],
+                        strength.fill_place[1],
+                        strength.alpha,
+                        strength.fill_step,
+                        strength.words_place[0],
+                        strength.words_place[1],
+                        strength.colors.join(",")
+                    )
+                })
+                .unwrap_or_default(),
+        ]);
+    }
+    table(
+        &mut out,
+        &[
+            "edit look",
+            "body",
+            "end",
+            "text offset",
+            "rounded",
+            "strength",
+        ],
+        &rows,
     );
 
-    out.push_str("## Theme, styles and fonts\n\n");
     out.push_str(
-        "`theme.colors` defines every named color as `#rrggbb`. `theme.styles` defines every \
-named text style: `face`, point `size`, `color` (a color name or fixed `#rrggbb`), `underline` \
-and `bold`; `color_hex` is the resolved color. A label or edit may override `color`, `size`, \
-`underline` and `bold` on top of its style; `theme.default_style` carries the fallback used \
-when neither style nor override sets a field (MS Sans Serif, 8 point, black, not underlined, \
-not bold). Style names are used by name and their definitions are always in the export.\n\n\
-Text drawing uses the strikes shipped in bevel's fonts: `wine-ms-sans-serif.bvf` stands in for \
-MS Sans Serif (8, 10 and 12 point) and Arial uses the closest available strike, \
-`bevel-ui-sans.bvf` (Selawik 9 point), for its 7 and 10 point labels and credits. A client \
-without those fonts can use its closest match. The evaluator's label fallback is MS Sans Serif \
-face, size 8, color #000000, not underlined when neither style nor override sets a field; a \
-theme style's color resolves through `theme.colors`.\n\n",
-    );
+        r###"## Sprites, pictures and figures
 
-    out.push_str("## Sprites and pictures\n\n");
-    out.push_str(
-        "Every sprite in `sprites` has its source `file` (the gfx library number), `graphic` \
-(resource id), `transparent` (`black` means the black color key is transparent, `none` means \
-every pixel is opaque), `states` (named alternative rectangles such as `hover`, `pressed`, \
-`on`, `off`) and optional `frames` (`count`, `step`, `ticks`: an animation strip with the \
-source step between frames) and `slices` (`[left, top, right, bottom]` nine-part slices: the corners stay, the sides and centre repeat).\n\n\
-`cuts` holds one cut-out entry for `normal` and for every state. Each cut has `image` (path \
-relative to this folder), `rect` (the rectangle of its first frame inside that image), \
-`source_rect` (the rectangle in the original game graphic), `frame_step` (offset to the next \
-frame inside `image`) and `source_frame_step` (offset in the original graphic). In the \
-one-file-per-part mode each state is its own PNG whose first frame starts at `[0, 0, w, h]`; a \
-sprite with frames is one horizontal strip of frames and `frame_step` is `[w, 0]`. In the \
-one-sheet-per-graphic mode the PNG is the whole source graphic and `rect`/`frame_step` keep the \
-source coordinates. A frame number outside `0..count` draws nothing. Only sprites used by a \
-screen are exported unless all sprites were asked for.\n\n\
-### Pictures from the game libraries\n\n\
-A `picture` value is either a sprite key (one of `sprites`) or a number naming a game \
-graphic. A numeric picture is resolved through the element's `picture_kind`, a rule in \
-`theme.picture_kind` (the default key when an element has none is `item-icon`). Each rule gives \
-`graphic` (the game library `gfxNNN`), the resource formula `resource = value * multiply + add`, \
-`frames` and optional `frame_width`, optional source `crop = [x, y, width, height]`, and optional \
-`anchor`, `view`, `fit`, `trim_step`, `trim_every` and `trim_steps` for anchored previews. \
-To draw a numeric picture value not among the exported samples: find its rule, load `gfxNNN` \
-resource `value * multiply + add` from the game's graphics files, take frame `frame` (the \
-element's `frame`, default 0; a frame outside `0..frames` draws nothing) from the rule's crop at \
-x `crop.x + frame * frame_width` (default frame width is the crop width or bitmap width), and \
-apply pure black as transparent. Then place it by `align` (top-left, or center inside `rect`) or, \
-when the rule has `anchor`, by the anchor point relative to the element rect's top-left: center \
-the frame at `anchor`; with `fit = [max_width, max_height]`, clamp the top at 0, crop a taller \
-frame to `max_height` starting `trim_step` lower for each full `trim_every` pixels of excess up \
-to `trim_steps`, and crop a wider frame equally on both sides to `max_width`. Finally, when the \
-rule has `view = [width, height]`, clip the anchored frame to that view area from the element \
-rect's top-left.\n\n",
+Every `sprites` entry has its source `file` (gfx library number), `graphic` (resource id),
+`transparent` (`black` or `none`), `states` (named cut rectangles such as `hover`, `pressed`,
+`on`, `off`), optional `frames` (`count`, `step`, `ticks`: animation strip, source step per
+frame) and optional `slices = [left, top, right, bottom]` for nine-part resizing. `cuts` holds
+one cut per state (`normal` plus every state name): `image` (path relative to this folder),
+`rect` (first frame rectangle inside `image`), `source_rect` (first frame rectangle in the
+original game graphic), `frame_step` (offset to the next frame inside `image`) and
+`source_frame_step` (offset in the original graphic). In one-file-per-part mode the first
+frame starts at `[0, 0, width, height]`; a sprite with frames is a horizontal strip and
+`frame_step` is `[width, 0]`. In one-sheet-per-graphic mode the PNG is the whole source
+graphic and `rect`/`frame_step` keep source coordinates. A frame outside `0..count` draws
+nothing. When a sprite is drawn with `width`/`height` different from its cut (or `grow: true`
+on a list background), a `slices` sprite is drawn as nine parts: corners keep their source
+size, sides and centre repeat across/down to fill the target rectangle. A `tile` image repeats
+its sprite across the rect.
+
+### Numeric pictures
+
+A `picture` value is either a sprite key (draw that sprite, using `state` and `frame` if it has
+frames) or a number naming a game graphic. A numeric picture resolves through the element's
+`picture_kind`, a rule in `theme.picture_kind` (default key `item-icon` when absent). Each rule
+gives `graphic` (game library `gfxNNN`), the resource formula
+`resource = value * multiply + add`, `frames` and optional `frame_width`, optional source
+`crop = [x, y, width, height]`, and optional `anchor`, `view`, `fit`, `trim_step`, `trim_every`
+and `trim_steps` for anchored previews.
+
+To draw a numeric picture number not included in `pictures`: find its rule, load `gfxNNN`
+resource `value * multiply + add` from the player's game graphics, skip pure black as
+transparent, and take frame `frame` (element `frame`, default 0; out of `0..frames` draws
+nothing) from the rule's source crop at x `crop.x + frame * frame_width` (default frame width is
+the crop width or bitmap width). Place it with `align` (`top-left`, or `center` inside `rect`).
+If the rule has `anchor`, place the frame centered at `anchor` relative to the element rect's
+top-left; with `fit = [max_width, max_height]`, clamp the top at 0, crop a taller frame to
+`max_height` starting `trim_step` lower for each full `trim_every` pixels of excess up to
+`trim_steps`, and crop a wider frame equally on both sides to `max_width`. If the rule has
+`view = [width, height]`, clip the anchored frame to that view rectangle from the element rect's
+top-left.
+
+Rules in this export:
+
+"###,
     );
 
     if !model.theme.picture_kind.is_empty() {
-        out.push_str("Rules in this export:\n\n");
-        let pair = |value: Option<[i32; 2]>| {
-            value.map_or_else(String::new, |[a, b]| format!("[{a}, {b}]"))
-        };
-        let rect = |value: Option<[i32; 4]>| {
-            value.map_or_else(String::new, |[a, b, c, d]| format!("[{a}, {b}, {c}, {d}]"))
-        };
         let rows: Vec<Vec<String>> = model
             .theme
             .picture_kind
@@ -374,10 +705,10 @@ rect's top-left.\n\n",
                     rule.frames.to_string(),
                     rule.frame_width
                         .map_or_else(String::new, |value| value.to_string()),
-                    rect(rule.crop),
-                    pair(rule.anchor),
-                    pair(rule.view),
-                    pair(rule.fit),
+                    opt_rect(rule.crop),
+                    opt_pair(rule.anchor),
+                    opt_pair(rule.view),
+                    opt_pair(rule.fit),
                     format!(
                         "{}, {}, {}",
                         rule.trim_step, rule.trim_every, rule.trim_steps
@@ -401,23 +732,21 @@ rect's top-left.\n\n",
             ],
             &rows,
         );
-        out.push('\n');
     }
     out.push_str(
-        "Figures are not a `picture_kind` rule: a figure picture value is rendered from the \
-character graphics (the client's doll and head sprites) as one 68x84 transparent frame at the \
-element's rect. A sample figure entry has `value` naming the figure value and `figure` giving \
-the sample appearance: `gender` 0 male or 1 female, `skin`, `hair_style`, `hair_color` and \
-`direction` 0 down, 1 left, 2 up, 3 right.\n\n\
+        "Figures are not a `picture_kind` rule. A `figure` value is rendered from the character \
+graphics (the client's doll and head sprites) as one 68x84 transparent frame at the element \
+rect, using `direction` (number or value) and `pose`. A sample figure entry in `pictures` has \
+`value` naming the figure value and `figure` giving the sample appearance: `gender` 0 male or 1 \
+female, `skin`, `hair_style`, `hair_color` and `direction` 0 down, 1 left, 2 up, 3 right.\n\n\
 Sample pictures used by the example data may be included in `pictures` (`gui.json` key \
 `pictures`, XML `pictures` entries) and `pictures/*.png`. Each entry has `key`, `kind` (the \
-`picture_kind` rule key, or `figure`), `number`, `name`, `value` (the figure value key or null), \
-`file`, `resource`, `image`, `rect` (first frame in `image`), `frame_step` (offset to the next \
-frame in `image`), `frame_count`, `transparent` and `figure`. `image` is null when the source \
-graphic was unavailable at export time. These sample files are only a convenience for the \
-example data; use the rule to resolve any other picture number the same way.\n\n",
+`picture_kind` rule key, or `figure`), `number`, `name`, `value` (figure value key or null), \
+`file`, `resource`, `image`, `rect` (first frame in `image`), `frame_step` (next frame offset in \
+`image`), `frame_count`, `transparent` and `figure`. `image` is null when the source graphic was \
+unavailable. These sample files are a convenience for the example data; resolve any other \
+picture number with the rule above.\n\n",
     );
-
     if !model.pictures.is_empty() {
         out.push_str("Exported sample pictures in this folder:\n\n");
         let mut rows = Vec::new();
@@ -460,419 +789,165 @@ example data; use the rule to resolve any other picture number the same way.\n\n
         );
     }
 
-    out.push_str("## Exact drawing, layout and input rules\n\n");
-    out.push_str(
-        "These rules resolve the details that are easy to get wrong by one pixel. All divisions \
-below are integer division truncating toward zero unless f64 is named, and all final offsets are \
-whole pixels.\n\n\
-### Position, shift, follow and clipping\n\n\
-- An element starts at its parent origin plus `rect.xy` plus its shift offset. A root element \
-uses the screen origin: first matching layout rect, or the screen rect, or the screen `follow` \
-position when present. Shift adds `(value - from) * x` and `(value - from) * y` for every shift \
-rule, using the numeric lookup of `value` and `from` when the value is missing; the sum is applied \
-as a whole i32 offset. For example a rule `{ value = \"drag.item_offset_x\", from = 0, x = 1, y = 0 }` \
-with value -12 moves the element 12 pixels left.\n\
-- Follow replaces the base position for `pointer`, `tile`, `part`, `entry`, `player` or `npc`. \
-`pointer`, `tile`, `player` and `npc` read the state pointer/tile when supplied, otherwise the \
-first present value pair `pointer.x`/`pointer.y`, `drag.x`/`drag.y`, `mouse.x`/`mouse.y`, \
-`tile.screen_x`/`tile.screen_y`, `main.tile_cursor_x`/`main.tile_cursor_y`, `tile.x`/`tile.y`, \
-`player.x`/`player.y` or `npc.x`/`npc.y`. `part` and `entry` use the origin of the hovered \
-element, part or list entry (or `entry.x`/`entry.y`, `part.x`/`part.y`). Add `offset` (default 0,0). \
-If `flip = [fx, fy]` is present and `x + width > fx`, set `x = fx - width`; likewise for y. If \
-`inside = [ix, iy, iw, ih]` is present, clamp `x` to `ix..max(ix, ix + iw - width)` and `y` to \
-`iy..max(iy, iy + ih - height)`. For example a 34x32 tooltip with `flip = [630, 83]` at x 620 \
-moves to x 596 (630 - 34); a 50x102 picture inside `[0, 0, 640, 480]` at x 620 clamps to x 590. Shift \
-is still added after follow placement.\n\
-- An element's own `clip = [x, y, w, h]` is relative to its parent origin. Children inherit their \
-parent's clip. A clip intersection has `x = max(x1, x2)`, `y = max(y1, y2)`, `width = max(0, \
-min(x1 + w1, x2 + w2) - x)`, and height likewise; a zero width or height clips everything away. \
-List children use the list clip and their entry origin; a hidden parent hides its children.\n\
-- If a look sets `width` or `height`, the resolved rect width or height changes before drawing \
-and before follow/clip placement. `grow: true` uses the rect height for a sliced image or tooltip \
-background, and draws a `slices: [left, top, right, bottom]` sprite as nine parts: corners stay, top/bottom sides repeat across, left/right sides repeat down, and the centre fills the rest. A frame number outside `0..frame_count` draws nothing.\n\n\
-### Lists, places, spans and cell heights\n\n\
-- A list reads its rows from `source` (a list value). `rows` defaults to the row count and \
-`columns` to 1; `cell = [width, height]` (default `[0, 0]` for placement; when omitted entries \
-pile at the list origin). `places` is checked only when it has an entry for the exact row count \
-(string key such as `\"3\"`): entries are placed at those `[x, y]` positions up to \
-`max(places.length, rows * columns)` entries, ignoring scroll. Otherwise the visible window is \
-`visible_count = rows * columns` entries starting at `scroll * columns`, with \
-`scroll = max(0, <screen>.scroll)`.\n\
-- `flow: down` (the default) fills column by column when `cell_height` is present: entry `slot` \
-goes to column `slot / visible_rows` (or `slot % columns` when visible rows is 0) at x \
-`column * cell_width`, and each column has its own running y starting at 0, advancing by that \
-entry's cell height. The entry height comes from `cell_height`: a fixed number, or a value \
-reference looked up first as a field of the row (`item.height` or `height`) and then as a global \
-value; missing falls back to `cell[1]`. Without `cell_height`, entries fill column by column with \
-y = `(slot % visible_rows) * cell_height`.\n\
-- `flow: right` fills rows left to right: `column = slot % columns`, `row = slot / columns`, \
-position `(column * cell_width, row * cell_height)`. `flow: down` without `cell_height` fills \
-columns top to bottom: `column = slot / visible_rows`, `row = slot % visible_rows`.\n\
-- `flow: inventory` places entries by `item.column` and `item.row` when both are numbers \
-(otherwise by slot index from the top row); rows outside `scroll .. scroll + visible_rows` are \
-skipped, and position is `(column * cell_width, (row - scroll) * cell_height)`. With `span = \
-{ columns = \"item.columns\", rows = \"item.rows\" }` the click area of the entry is multiplied by \
-those row values (fields read from the row, default 1, at least 1); the row data also supplies \
-`item.column` and `item.row` when absent, and each row gets `item.index`, `item.hovered` (the \
-hovered id is `list#index`) and `item.selected` (default false). For example 16 inventory items \
-in a 16-column, 4-row grid with cell 26x26 at scroll 0 place item 5 at (4*26, 0) = (104, 0); \
-with scroll 1 an item at `item.row = 2` appears at y `(2 - 1) * 26 = 26`.\n\
-- A list with `item.link = true` and label text starting with `*` draws the text without the \
-leading `*`. An empty label draws nothing; empty text after a newline is skipped when there is no \
-wrap except that the first nonempty line is drawn, while lines produced by wrapping keep their \
-line step. `line_height` defaults to 16 and line `i` is drawn at `y + i * line_height`. `max_lines` \
-truncates after that many lines (0 draws no lines).\n\
-- Label alignment uses the measured line width: `left` starts at x, `center` draws at x - width/2, \
-`right` at x - width. Wrapping uses the MS Sans Serif 10-point advance table for ASCII 32..126 \
-(each other character counted as 7 units): measured width = `(sum_units * size + 5) / 10` with \
-integer division. For example `ABC` at size 8 has 27 units and width `(27*8 + 5) / 10 = 22` \
-pixels. With `wrap > 0`, each newline paragraph is split when wider than the wrap width: characters \
-are added until the width reaches the wrap width, then the line breaks after the last space in \
-that range (keeping the trailing space), and leading spaces on the next line are skipped; a \
-paragraph that fits stays one line, and an empty paragraph is one empty line. With `wrap = 0` \
-only newlines split lines.\n\n\
-### Scrollbars, sliders, bars and edits\n\n\
-- Scrollbar thumb offset when no `position` look is given is `whole(travel * top / (count - \
-visible))`, computed as `f64` and truncated toward zero, with `top` clamped to `0..max(0, count - \
-visible)` first; it is 0 when `count <= visible`, `visible = 0` or `travel <= 0`. Example: travel 50, \
-20 entries, 5 visible, scroll 3 -> `whole(50 * 3 / 15) = 10`. The offset is also returned as 0 when \
-the target does not exist. A `position` look (a number or `{ \"value\": \"...\" }`) overrides the \
-formula. Dragging the thumb sets the offset to `clamp(pointer_y - grab_offset - parent_y - \
-thumb.rect[1], 0, travel)` and sets `<screen>.scroll = whole(offset * max_top / travel)` (0 when \
-travel or max_top is 0), writing the same offset back to the `position` value when it is a value \
-reference. The up and down parts draw with state `hover` when the part id `bar#up`/`bar#down` is \
-hovered; the thumb id is `bar#thumb`. Scrollbar parts draw in order up, down, thumb; each \
-part's `hit` rectangle defaults to its `rect`; the thumb hit area follows the thumb offset. \
-An arrow press starts a held arrow with delay `repeat`: each tick lowers the delay while it is \
-above 0, then fires the arrow's action on every following tick until release (for example \
-`repeat = 4` fires after 4 delay ticks, then each tick).\n\
-- Slider knob offset = `whole((value - min) / (max - min) * travel)`, computed as `f64` then \
-truncated toward zero, or 0 when `max <= min`. Example: min 0, max 107, value 30, travel 107 -> \
-30; min 1, max 100, value 26, travel 107 -> `whole(25 / 99 * 107) = 27`. The knob hit area follows \
-the offset; dragging clamps `pointer_x - grab_offset - parent_x - knob.rect[0]` to `0..travel` and \
-sets value `min + whole(offset * (max - min) / travel)` (min when max <= min or travel <= 0). The \
-amount slider also sets `game.amount_text` to `whole(offset * (max_amount - 1) / travel) + 1` \
-(string text), clamped to at least 1; typing an amount syncs `game.amount_slider_offset` to \
-`clamp((amount - 1) * 107 / (max - 1), 0, 107)` (the 107-pixel track is fixed in the client).\n\
-- A bar background sprite draws first at the element rect with the element alpha (and no bands). \
-`max` defaults to 100 and `length` to the rect width. Drawn length is `whole(length * value / max)` \
-clamped to `0..length` (0 when max <= 0). With `segments > 0`, `step = max(length / segments \
-(as f64), 1.0)` and drawn length becomes `floor(drawn / step) * step` as a whole number. Example: \
-length 107, value 50, max 100 -> 53; with 20 segments `step = 5.35`, `floor(53 / 5.35) = 9`, so 45 \
-pixels draw. `bar_colors` bands use `percent = whole(value * 100 / max)` (0 when max <= 0) and the \
-first band with `percent < below` wins; example percent 20 with bands `below: 21` and `below: 51` \
-uses the first band. Direction geometry: right draws from x with width drawn; left from `x + \
-length - drawn`; up from `y + length - drawn` with height drawn; down from y; sprite bars clip the \
-source rect to the drawn width/height in the same direction.\n\
-- Edit border uses `gfx002` resource 173 (`Gfx_edits.cpp`): left/body rect `[0, 0, \
-min(width, 298) - 3, 20]` at `(x, y)` and end cap `[297, 0, 3, 20]` at `(x + width - 3, y)` (the \
-body part is omitted when the width is 3 or less). Password strength adds a meter at \
-`(x + width - 51, y + 1)` from `[313, 0, 49, 19]` at alpha 25, a background line at \
-`(x + width - 46, y + height - 3)` from `[321, 1, 40, 1]` with the element alpha, and a fill at the \
-same point from `[370, 2 * min(whole(level / 2), 5), 4 * level, 1]` with width `4 * level` and \
-height 1. Edit text is drawn at `(x + 5, y + 3)`; the strength word is centered at \
-`(x + width - 27, y + 2)`. These gfx2#173 rectangles and positions are hard-coded in the current \
-evaluator and should become data fields.\n\
-- Password strength score: start with `max(0, length - 6)`; add 1 for an upper-case character, 1 \
-for any character with code at or after `a` (the client tests only `>= 'a'`, so punctuation at or \
-after `a` counts too), 1 for a digit (at least one), and 1 for a symbol in `! _ + - * ^ @ &` (at \
-least one). `kinds` counts each present kind: digit, upper, lower, symbol. Then: if `kinds <= 1` \
-and score > 5, cap at 5; if `kinds <= 2`, cap at 6, or 7 when length >= 16; if `kinds >= 4`, add \
-1; finally cap at 10. The word is `weak` for 0..=4, `okay` for 5..=6, `good` for 7..=9 and \
-`strong` for 10. Examples: `abcdefgh` (length 8) = 2 + 1 lower = 3 (weak); `Abcdefg1!` (length 9) \
-= 3 + 1 upper + 1 lower + 1 digit + 1 symbol = 7, kinds 4 adds 1 -> 8 (good); \
-`aaaaaaaaaaaaaaaa` (length 16) = 10 + 1 lower = 11, kinds 1 caps at 5 (weak).\n\
-- Edit typing: `max_length` defaults to 64; `multiline` allows newlines; `spaces` is `any`, \
-`single` (no leading/double spaces) or `none`; filters are `any` (any non-control character), \
-`letters` and `name` (ASCII letters), `digits` (digits), `letters-digits` (ASCII alphanumeric), \
-`password` (ASCII alphanumeric plus `# $ % & ! _ + - * ^ @`), `email` (that set plus `.`) and \
-`amount` (digits). Amount and digit edits clamp the parsed whole number to `max` after each \
-typed character. `letter_case` applies to the whole text after typing (`first-upper` folds only \
-the first character). `password: true` draws one `*` per character (Unicode count). Tab/Shift+Tab \
-cycles visible edits in screen/layer order; Backspace removes the last character; Enter adds a \
-newline in a multiline edit. Escape clears a focused nonempty edit first (amount edits reset to \
-min, or 1 when min is absent), otherwise closes the topmost window.\n\n\
-### Hover, clicks, wheel, drag and status messages\n\n\
-- Hit testing walks open screens in reverse draw order (highest layer first, later open screen \
-first on ties) and each screen's click areas in reverse array order; the first area containing \
-the point wins. A polygon `hit_shape` includes its edges. Hover uses `hover_hit` when present \
-(except for list entries and scrollbar/slider parts); clicks use `hit`, otherwise `rect`; shift is \
-included in the hit rectangle. Hover ids are `element` for a normal part, `list#index` for a list \
-entry, `bar#up`/`bar#down`/`bar#thumb` for scrollbar parts and `slider#knob` for a slider knob. \
-Element sprite state uses exact hover (`hover` state when the sprite has one) and `pressed` state \
-when `pressed` equals the element id; scrollbar parts use their part hover.\n\
-- Moving the pointer clears pressed, updates hover and only on a hover change updates the status \
-message and the active tooltip (if `tooltip.screen` exists); moving off everything clears the \
-tooltip. A status message is shown as `[ Category ] Text` when its category label is nonempty, \
-otherwise just `Text`; it lasts 10 ticks, sets `main.status_line` and \
-`main.status_message_visible = true`, and clears both when the 10 ticks expire. `hold: true` sets a \
-2-tick guard during which later status messages are ignored. A hint with a message whose `when` is \
-false shows an empty message. Tooltips are temporary screens drawn in layer order and removed \
-when hover leaves; `at` and `flip` are client anchors recorded for data, while the screen's own \
-`follow`/`shift` values place it.\n\
-- A left click sets pressed to the hit's hover id, then: on an edit focuses it; on a scrollbar \
-thumb starts thumb dragging and fires the part action when present; on a slider knob starts knob \
-dragging; on a scrollbar arrow fires its action immediately and starts held repeat; otherwise \
-fires the sound, starts a window drag when `drag = \"window\"`, starts an item/spell/skill drag \
-when `drag` is one of those, and fires `action` (passing the clicked list entry for `select`). \
-Right click on an edit is ignored; elsewhere it runs `right_action` or else `action` (or starts an \
-item/spell/skill drag) with the sound. Double click runs `double_action` or else `action`. On a \
-drag release, an item drag matches drop rules `item` or `gold`, a spell drag `spell`, and a skill \
-drag `skill`; the first matching rule's action fires.\n\
-- Window drag clamps the new top-left to the first matching layout's `draggable`, or the screen's \
-`draggable`, a rectangle `[min_x, min_y, max_x, max_y]`; when `max_x < min_x` it clamps to `min_x` \
-(or `min_y`). Example: `draggable = [10, 8, 346, 19]` keeps x in 10..=346 and y in 8..=19. Layout \
-rects move with the window by the same offset.\n\
-- The mouse wheel uses `delta` sign, one row per event: the active tooltip is tried first, then \
-open screens from highest layer to lowest; screens `intro`, `main-menu`, `credits`, \
-`create-account`, `login`, `account-name-grid`, `password-grid`, `password-reset`, `signup-code`, \
-`character-select`, `create-character`, `change-password`, `menu-loading`, `menu-message-box`, \
-`menu-text-window` and `trade` ignore the wheel unless they are the active tooltip. A candidate \
-must be visible, contain the pointer in its layout/screen rect, and have a scrollbar target (or \
-first list); scrolling clamps `<screen>.scroll` to `0..max(0, rows - visible)` and updates \
-scrollbar offsets.\n\
-- Effects on an action all test their `when` against the state before any effect of that action \
-runs, then run in file order. `open` closes every screen in the opened screen's `closes` list, \
-adds the screen if not already open, sets its first page and scroll 0 when newly opened, and sets \
-the given `page` even when already open. `close` removes the named screen (or the triggering \
-screen when null) and clears focus when the focused element is no longer visible. `step` clamps \
-to min/max, or with `wrap: true` and both bounds computes `min + ((next - min) mod (max - min + 1))` \
-with a non-negative remainder; for example min 0, max 2, value 2, by 1, wrap -> 0. `toggle` flips \
-a flag or 0/1 and makes a missing value true. `select` finds a list by element id or source value \
-key and sets `item.selected = true` on the clicked index and false on the others.\n\n",
-    );
+    out.push_str(r###"## Exact layout and drawing rules
 
-    out.push_str("## Element kinds\n\n");
-    out.push_str(
-        "Fields common to all elements: `id` (unique in the screen), `name` (plain description), \
-`kind`, `parent`, `hidden`, `rect`, `hit`, `hover_hit`, `hit_shape`, `when`, `shift`, `action`, \
-`right_action`, `double_action`, `sound`, `drag`, `drop`, `accept`, `anchor`, `clip`, \
-`follow`, `width`, `height`, `alpha`, `tile`, `cases`. `hint` names a status bar message; \
-`tooltip` names a popup screen (`{ screen, at, flip }`). `drop` lists accepted drags as \
-`{ kind, action }`. `anchor` says which screen edges the element keeps to on a larger screen. \
-The editor-only `accept` quirk list is not exported. `sound` names an entry of `sounds`. \
-`follow` (`what`, `offset`, `inside`, `flip`) places an element at the pointer, a hovered part \
-`part`, a list entry `entry`, or a map object `player`, `npc` or `tile` and keeps it inside \
-`inside`.\n\n",
-    );
-    let kinds = [
-        (
-            "image",
-            "Draws `sprite` in `state` (a state name or a value) and `frame` (a number or a value); \
-`alpha` is the blend level; `tile` repeats the sprite; `grow: true` lets a background grow \
-with a list that changes the window size. When `state` is absent, a hovered element uses the \
-sprite's `hover` state and a pressed one uses `pressed` when those states exist.",
-        ),
-        (
-            "fill",
-            "Fills `rect` with `color` and `alpha`. `grow: true` lets a tooltip frame grow with \
-its list.",
-        ),
-        (
-            "button",
-            "A clickable image: `sprite` with states, `action`, and `caption` text drawn on it. \
-It responds to hover and pressed states like an image.",
-        ),
-        (
-            "area",
-            "A click area only: `action` and `hint`; it draws nothing.",
-        ),
-        (
-            "label",
-            "Draws `text` in `style` (overrides `color`, `size`, `underline`), with `alpha`. \
-`align` is `left`, `center` or `right`; for those x is the left point, middle or right point. \
-Lines split on a newline. `wrap` wraps at that pixel width (breaking at a space when one is \
-available, keeping the trailing space; a width of 0 only splits on newlines). `line_height` \
-defaults to 16. `max_lines` limits the number of lines. Within a list, a line starting with \
-`*` is a link and the marker is hidden.",
-        ),
-        (
-            "edit",
-            "A text box: `value`, `style`, `max_length`, `filter` (any, letters, digits, \
-letters-digits, name, password, email, amount), `letter_case` (as-typed, upper, lower, \
-first-upper), `password` (draws `*` per character), `multiline`, `editable`, `lines`, \
-`border`, `background`, `strength` (draws the password strength meter and word), `spaces` \
-(any, single, none) and `min`/`max` for amounts. The strength score is the client's own rule: \
-each character past 6 adds one, upper case adds one, any character at or after `a` adds one, a \
-digit adds one and one of `! _ + - * ^ @ &` adds one; few character kinds cap the score and four \
-or more kinds add one; the word is weak (0-4), okay (5-6), good (7-9) or strong (10).",
-        ),
-        (
-            "list",
-            "Repeats its child elements for each entry of the `source` list. `rows` and `columns` \
-give the visible cells, `cell` is `[width, height]`, and `flow` is `down` (fill a column then \
-next column), `right` (fill rows left to right) or `inventory`. `places` maps an entry count to \
-exact entry positions `{ \"1\": [[x, y]], ... }`. `scroll` on the screen is the first visible \
-row, clamped to the entry count minus `rows`. With `flow: down`, `cell_height` (often a value) \
-gives each row its own height; `grow: true` on the owning background makes the window grow. \
-With `flow: inventory` and `span` (`columns`, `rows` values) an entry covers several cells; \
-`item.column` and `item.row` give its place. Inside the list values start with `item.`.",
-        ),
-        (
-            "scrollbar",
-            "Draws and tests `up`, `down` and `thumb` parts (`rect`, optional `hit`, `sprite`, \
-optional `action`) and keeps them inside `travel` pixels. It scrolls the element named \
-`target` (a list, label or edit). `step` is one scroll step and `repeat` is the ticks between \
-steps while held. A scrollbar has one thumb-place field, `position`: a number or a value reference giving the thumb offset in pixels. When `position` is absent the thumb offset is `whole part of travel * top / (count - visible)` clamped to `0..travel`, where `top` is `<screen>.scroll`, `count` is the list's entry count and `visible` is its `rows`. For example with `travel = 50`, 20 entries, 5 visible rows and `scroll = 3`, `count - visible = 15`, so the thumb offset is `whole(50 * 3 / 15) = 10` pixels. A hovered part is named `bar#up`, `bar#down` or `bar#thumb`.",
-        ),
-        (
-            "slider",
-            "Draws a `knob` (`rect`, optional `hit`, `sprite`) that travels `travel` pixels along \
-`travel` between `min` and `max` for `value`: offset = `whole part of (value - min) / (max - \
-min) * travel`, or 0 when max is not above min. The amount box uses it.",
-        ),
-        (
-            "bar",
-            "A value bar: `value`, `max` (default 100), `length` (default the rect width), \
-`direction` (`right`, left, up or down), optional `sprite` (clipped to the drawn length) or \
-`color`, optional `bar_background` sprite, `alpha` and `bar_colors` bands. Drawn length = whole part of `length * value / max` (integer division truncating toward zero), clamped to 0..length; `segments` rounds it down to `whole(step)` segments where `step = max(length / segments, 1)`. `bar_colors` is a list of `{ below, color }` percent bands; `percent = value * 100 / max` is whole-number division, and the first band whose `below` is greater than `percent` wins (so `below: 21` is the first fifth).",
-        ),
-        (
-            "picture",
-            "A graphic chosen by `value`: a sprite key, or a game graphic from the client's own \
-data. `state` and `frame` work for sprites; `align` is `top-left` or `center` (rect is then \
-the box the picture is centered in); `alpha` is the blend level.",
-        ),
-        (
-            "toggle",
-            "A two-state sprite: `value` selects the `on` or `off` state of `sprite`; `action` \
-runs on click.",
-        ),
-        (
-            "figure",
-            "A live character or NPC drawing: `value` (a figure value), `direction` (number or \
-value) and `pose` (standing, walking, attacking and so on). The reader composites the game's \
-character graphics.",
-        ),
-        (
-            "group",
-            "A parent only, for a shared `when` or place; it draws nothing itself.",
-        ),
-        (
-            "special",
-            "Something with its own drawing rule. `special` names the rule and `settings` holds \
-its numbers and keys; each special has its chapter below.",
-        ),
-    ];
-    out.push_str("| kind | fields and rule |\n|---|---|\n");
-    for (kind, rule) in kinds {
-        let _ = writeln!(out, "| `{kind}` | {} |", escape_cell(rule));
-    }
-    out.push('\n');
+These rules resolve details that are easy to get wrong by one pixel. All divisions are whole
+numbers truncating toward zero unless `f64` is named; final offsets are whole pixels.
 
-    out.push_str("## Specials\n\n");
-    out.push_str(
-        "Specials are the last resort for drawing the original client does in code. Their \
-`settings` map is plain data; the settings names and values in the export describe the rule \
-for that element. A reader that does not draw a special can draw a placeholder rectangle.\n\n",
-    );
-    let specials = [
-        (
-            "credits-scroll",
-            "Scrolls the credits. `settings.source` names a list value whose entries have \
-`item.text`, `item.style` and `item.y`; `settings.styles` maps each style letter (`h`, `n`, \
-`n_dark`, `s`, `t`) to a theme style; `settings.name_indent` indents name lines; the remaining \
-settings (`start_y`, `top_y`, `step`, `line_height`, delays) time and place the scroll. Each \
-row is drawn as a text line at the element x (plus the indent) and its y.",
-        ),
-        (
-            "hair-styles",
-            "Draws the hair style chooser grid of character heads. `settings` describes the \
-columns and pitch, the face/head sheet (`file`, `graphic`), the male and female hair libraries \
-and the hair style/color ranges; the reader composites each head from the game's graphics.",
-        ),
-        (
-            "map-view",
-            "Leaves a hole for the live map scene behind the interface. `settings.clip`/`view` \
-give the view rectangle, `settings.fill` the near-black clear color, and the other settings \
-describe the tile cursor, path marker and their formulas. The map scene is drawn in this \
-rectangle, clipped to it, before the interface elements that follow.",
-        ),
-        (
-            "minimap",
-            "Draws the small radar or the full map overlay. `settings.style` picks the mode, \
-`settings.values` names the visibility/grid/icon values, `settings.radius` gives the radar \
-radius in tiles, `settings.origins` the corner positions, `settings.tile_sprite_sheet` the \
-sheet and `settings.grid_mode` the grid drawing rule. Icons are the named low-status sprites.",
-        ),
-        (
-            "speech-balloon",
-            "A rounded balloon with a small tail and up to six wrapped lines over a player or \
-npc. `settings.values` names the visible/text/sender/style/position values, `settings.wrap` \
-the wrapping rule, `settings.styles` the sender name colors, `settings.sender_name` and \
-`settings.body_text_color` the text placement and color.",
-        ),
-        (
-            "damage-number",
-            "Damage digits and misses rising over players and NPCs for the damage timer. \
-`settings.sheet` names the HUD sheet, `settings.digit` and `settings.miss` the source \
-rectangles and `settings.player`/`settings.npc` the positions.",
-        ),
-        (
-            "captcha-picture",
-            "Draws the captcha letters over noise. `settings` names the frame/answer/letter \
-offset values, the noise square and rows, the sway and decoy rules, the transparent key and \
-the sizes and pitches of the letters.",
-        ),
-        (
-            "document-picture",
-            "Draws a visual document (a picture in library 26) inside a rect with scroll arrows. \
-`settings` names the graphic and image size, the scroll position values, the arrow rectangles \
-and blink timings, the frame offsets and the transparent key.",
-        ),
-    ];
-    out.push_str("| special | rule |\n|---|---|\n");
-    for (name, rule) in specials {
-        let _ = writeln!(out, "| `{name}` | {} |", escape_cell(rule));
-    }
-    out.push('\n');
+### Position, shift, follow and clipping
 
-    out.push_str(
-        "Special detail rules and rounding:\n\n\
-- `credits-scroll`: rows come from the list value named by `settings.source`, each row reading \
-`item.text` (or `text`), `item.style` (or `style`, default `n`) and `item.y` (or `y`). The style \
-letter is mapped through `settings.styles` to a theme style (default `dialog`); rows with `n` or \
-`s` are indented by `settings.name_indent`, others by 0. Text draws at x = element `rect[0]` + \
-indent and y = row y, using the theme style face, size, color and underline, with the element \
-alpha.\n\
-- `hair-styles`: each cell `column`/`row` uses pitch 31 x 32 starting at `(6, 2 * gender)` \
-within the surface; the hair libraries are gfx010 female and gfx009 male; back resource = \
-`40 * style + 4 * hair_color + 101` and front resource = `40 * style + 4 * hair_color + 102`; \
-the back bitmap draws at `(31 * column + 6, 2 * gender + row_y)`, then the head+neck crop from \
-gfx008 stand sheet at `(column * 22 + 12 + column * 9, (2 * gender + 7) + row_y)` with bottom \
-+6 for gender 0 and +4 for gender 1, then the front resource at the hair position. Cells draw \
-while `style < style_count` and `shown < page_size`; `column = shown % columns`, `row_y = 32 * \
-(shown / columns)` (columns 8, pitch 31). All numbers are in the element `settings`.\n\
-- `map-view`: fills the view rectangle with `settings.fill` (near-black clear color) and leaves \
-a hole clipped to the view for the live map scene; the tile cursor and path marker use the frame \
-rects and values named in `settings`, with positions computed from tile coordinates as whole \
-pixels.\n\
-- `minimap`: radar tile positions are `screen_x = 4 * col - 4 * row + origin_x`, `screen_y = 2 * \
-col + 2 * row + origin_y`, with dot frames at `screen + 1`; full-map positions use `14 * col - 14 \
-* row + origin_x + 320` and `7 * col + 7 * row + origin_y + 148` with 28x14 tile diamonds; alpha \
-levels are 60, 100, 150, 160, 210, 220 as named in `settings`, and the low/status icon frames \
-use the `iface` sprites in `settings`.\n\
-- `speech-balloon`: rectangle width is `text_width + 15`, height is `text_height + 9`, tail \
-lines near `(text_width + 15) / 2`, fill alpha 160 (63%); wrap max width 150, space break at \
-`max_width - 50`, hyphen past 150, up to 6 lines with 13-pixel line step; sender line is at y 5 \
-when shown and adds its width when counting; style colors are the `settings.styles` table.\n\
-- `damage-number`: digits come from the HUD sheet `settings.sheet` rects `settings.digit` and \
-`settings.miss`; player damage uses `screen_y - 52 - 2 * gender` (miss) and digit x = `screen_x - \
-5 - 8 * digits / 2 + 8 * i`; floor/chair variants add 19/14; NPC miss is `(-13, -81)` for \
-0.3.29K, digits `(-4, -82)`. All arithmetic is whole pixels.\n\
-- `captcha-picture`: noise is `noise_rows` rows in a `noise_width` x `noise_height` square at \
-`(noise_x, noise_y)`; each letter is 33x37 at x = `16 + 34 * index + letter_offset_px + \
-(sway - sway_min)` with `letter_offset_px` from the per-letter list and `y = 72 - \
-letter_y_sub`, black transparent; `hidden_count` decoys use alpha 180 and random offsets; frame \
-is chosen from `captcha.frame` (0..40).\n\
-- `document-picture`: picture from library 26 with `image_width`/`image_height`, drawn in the \
-view rect with source top moved by `16 * scroll` and clipped; arrow rectangles and blink \
-timings come from `settings`, using `whole` pixel positions and step 16.\n\n",
-    );
-    out.push_str(
-        "The `settings` map of every special in this export lists its exact keys and formulas; a \
-reader should follow those numbers instead of guessing.\n\n",
-    );
+- An element starts at its parent origin plus `rect.xy` plus its shift offset. A root element
+  uses the screen origin: first matching layout rect, or `screen.rect`, or the screen `follow`
+  position when present. `shift` adds `(value - from) * x` and `(value - from) * y` for every
+  rule, using number lookup (falling back to `from`). Example: `{ value = "drag.item_offset_x",
+  from = 0, x = 1, y = 0 }` with value -12 moves the element 12 pixels left.
+- `follow` replaces the base position for `what = "pointer"`, `"tile"`, `"part"`, `"entry"`,
+  `"player"` or `"npc"`. `pointer`, `tile`, `player` and `npc` read the runtime pointer/tile
+  when supplied; otherwise try the `keys` pairs in order (for example `pointer.x`/`pointer.y`,
+  `drag.x`/`drag.y`, `mouse.x`/`mouse.y`; `tile.screen_x`/`tile.screen_y`,
+  `main.tile_cursor_x`/`main.tile_cursor_y`, `tile.x`/`tile.y`; `player.x`/`player.y`;
+  `npc.x`/`npc.y`). `part` and `entry` use the origin of the hovered element, part or list
+  entry, or the `keys` fallback. Add `offset` (default `[0, 0]`). If `flip = [fx, fy]` and
+  `x + width > fx`, set `x = fx - width`; likewise y. If `inside = [ix, iy, iw, ih]`, clamp x to
+  `ix..max(ix, ix + iw - width)` and y to `iy..max(iy, iy + ih - height)`. Shift is still added
+  after follow. Example: a 34x32 tooltip with `flip = [630, 83]` at x 620 moves to x 596; a
+  50x102 picture inside `[0, 0, 640, 480]` at x 620 clamps to x 590.
+- An element's `clip = [x, y, w, h]` is relative to its parent origin; children inherit it.
+  Intersect clips with `x = max(x1, x2)`, `y = max(y1, y2)`, `width = max(0,
+  min(x1 + w1, x2 + w2) - x)` and height likewise. A zero width or height clips everything;
+  list children use the list clip and their entry origin.
+- If a look sets `width` or `height`, the resolved rect changes before drawing and before
+  follow/clip placement. `grow: true` uses the rect height for a sliced background. A frame
+  outside `0..frame_count` draws nothing.
+
+### Lists, places, spans and cell heights
+
+- A list reads rows from `source` (a list value). `rows` defaults to the row count and `columns`
+  to 1; `cell = [width, height]` defaults to `[0, 0]`. `places` is used only when it has an entry
+  for the exact row count (string key such as `"3"`): entries are placed at those `[x, y]`
+  positions up to `max(places.length, rows * columns)` entries, ignoring scroll. Otherwise the
+  visible window is `rows * columns` entries starting at `scroll * columns`, with
+  `scroll = max(0, <screen>.scroll)` and scroll clamped to `0..max(0, count - rows)`.
+- `flow: down` (default) fills columns top to bottom; with `cell_height` present, each column
+  has its own running y starting at 0 and advancing by that entry's height (fixed number, or a
+  value looked up first in the row as `item.height`/`height`, then globally, falling back to
+  `cell[1]`). Without `cell_height`, entry `slot` goes to column `slot / visible_rows` (or `slot
+  % columns` when visible rows is 0) and row `slot % visible_rows`. `flow: right` fills rows left
+  to right: `column = slot % columns`, `row = slot / columns`, at
+  `(column * cell_width, row * cell_height)`.
+- `flow: inventory` places entries by `item.column` and `item.row` when both are numbers
+  (otherwise by slot index from the top row); rows outside `scroll .. scroll + visible_rows` are
+  skipped; position is `(column * cell_width, (row - scroll) * cell_height)`. With `span =
+  { columns = "item.columns", rows = "item.rows" }`, an entry's click area is multiplied by
+  those values (at least 1); `item.column` and `item.row` supply missing fields, and every row
+  gets `item.index`, `item.hovered` (`list#index`) and `item.selected` (default false). Example:
+  16 items in a 16-column, 4-row grid with cell 26x26 place item 5 at `(4 * 26, 0) = (104, 0)`;
+  at scroll 1 an item with `item.row = 2` appears at y `(2 - 1) * 26 = 26`.
+- A list with `item.link = true` and label text starting with `*` hides the marker. An empty
+  label draws nothing; empty lines after newlines are skipped when there is no wrap; wrapped
+  empty lines keep their step.
+
+### Bars, scrollbars, sliders and edits
+
+- A bar background sprite draws first at the element rect with element alpha. `max` defaults
+  to 100, `length` to rect width. Drawn length is `whole(length * value / max)` clamped to
+  `0..length` (0 when max <= 0). With `segments > 0`, `step = max(length / segments, 1.0)` and
+  drawn length becomes `floor(drawn / step) * step`. Example: length 107, value 50, max 100 ->
+  53; with 20 segments `step = 5.35`, `floor(53 / 5.35) = 9`, so 45 pixels draw. `bar_colors`
+  uses `percent = whole(value * 100 / max)` (0 when max <= 0) and the first band with
+  `percent < below` wins. Direction geometry: right from x with drawn width, left from
+  `x + length - drawn`, up from `y + length - drawn` with drawn height, down from y; sprite
+  bars clip the source rect to the drawn size.
+- Scrollbar thumb offset when no `position` look is given is `whole(travel * top / (count -
+  visible))` as `f64` truncated toward zero, with `top` clamped to `0..max(0, count - visible)`;
+  it is 0 when `count <= visible`, `visible = 0` or `travel <= 0`. Example: travel 50, 20
+  entries, 5 visible, scroll 3 -> `whole(50 * 3 / 15) = 10`. A `position` look overrides the
+  formula. Dragging sets offset to `clamp(pointer_y - grab_offset - parent_y - thumb.rect[1],
+  0, travel)` and sets `<screen>.scroll = whole(offset * max_top / travel)` (0 when travel or
+  max_top is 0), writing the same offset to a `position` value. Parts draw in order up, down,
+  thumb; part ids are `bar#up`, `bar#down`, `bar#thumb`; each part's `hit` defaults to `rect`
+  and the thumb hit follows the offset. An arrow press repeats after `repeat` delay ticks and
+  then every tick while held.
+- Slider knob offset = `whole((value - min) / (max - min) * travel)` as `f64` truncated toward
+  zero, or 0 when `max <= min`. Example: min 0, max 107, value 30, travel 107 -> 30; min 1, max
+  100, value 26, travel 107 -> `whole(25 / 99 * 107) = 27`. Dragging clamps
+  `pointer_x - grab_offset - parent_x - knob.rect[0]` to `0..travel` and sets value
+  `min + whole(offset * (max - min) / travel)`. The amount slider also sets `game.amount_text` to
+  `whole(offset * (max_amount - 1) / travel) + 1` (clamped to at least 1); typing an amount sets
+  `game.amount_slider_offset` to `clamp((amount - 1) * 107 / (max - 1), 0, 107)` (the track is
+  107 pixels).
+- Edit frames and strength meters follow `theme.edit_look` as described above; no sprite
+  rectangles are hardcoded in the format. Edit text draws at `text_offset` from the box origin
+  with width `rect.width - 8`. Strength word is centered at `width + words_place[0],
+  words_place[1]`; strength sprites use the look's offsets, alpha and `fill_step`.
+- Edit typing: `max_length` defaults to 64; `multiline` allows newlines; `spaces` is `any`,
+  `single` (no leading/double spaces) or `none`; `filter` is `any` (any non-control character),
+  `letters`/`name` (ASCII letters), `digits` (digits), `letters-digits` (alphanumeric),
+  `password` (alphanumeric plus `# $ % & ! _ + - * ^ @`), `email` (that set plus `.`) or
+  `amount` (digits). Amount/digit edits clamp the parsed whole number to `max` after each
+  character. `letter_case` applies to the whole text after typing (`first-upper` folds only the
+  first character; `name` uppercases the first letter and keeps at most two capitals in a row
+  and after a space). Escape resets a focused amount edit to its `min` (or 1 when absent) and
+  clears other edits; when already empty it closes the topmost window. Tab/Shift+Tab cycles
+  visible edits in screen/layer order; Backspace removes the last character; Enter inserts a
+  newline in multiline edits and closes a message box otherwise.
+
+## Element kinds
+
+Common fields on every element: `id` (unique in its screen), `name`, `kind`, `parent`,
+`hidden`, `in_front`, `rect`, `hit`, `hover_hit`, `hit_shape`, `when`, `shift`, `action`,
+`right_action`, `double_action`, `hint`, `tooltip` (`{ screen, at, flip }`), `sound`, `drag`,
+`drop` (`[{ kind, action }]`), `anchor`, `clip`, `follow`, `width`, `height`, `alpha`, `tile`,
+`cases`, and the kind's own fields. `hint` names a message shown in the status bar; `sound`
+names an entry of `sounds`; `drop` lists accepted drags. `follow` (`what`, `keys`, `offset`,
+`inside`, `flip`) places an element at the pointer, hovered part, list entry or map object and
+keeps it inside `inside`.
+
+| kind | fields and rule |
+|---|---|
+| `image` | Draws `sprite` in `state` (a state name or a value) and `frame` (number or value). `alpha` is the blend level; `tile` repeats the sprite; `grow: true` lets a background grow with a list. Without `state`, a hovered element uses the sprite's `hover` state, and a pressed element uses `pressed` when those states exist. |
+| `fill` | Fills `rect` with `color` and `alpha`. |
+| `button` | A clickable image: `sprite` with states, `action`, `caption` text. Hover/pressed states work like `image`. |
+| `area` | A click area only: `action` and `hint`; draws nothing. |
+| `label` | Draws `text` template in `style` with overrides `color`, `size`, `underline`, `bold` and `alpha`. `align` is `left`, `center` or `right`; `wrap`, `line_height` and `max_lines` control line layout. |
+| `edit` | A text box: `value`, `style`, `max_length`, `filter`, `letter_case`, `password`, `multiline`, `editable`, `lines`, `look`, `border`, `background`, `strength`, `spaces`, `min`, `max`, `alpha`. Drawing follows `theme.edit_look`; typing follows the input rules. |
+| `list` | Repeats its child elements for each entry of `source`. `rows`, `columns`, `cell = [width, height]`, `flow` (`down`, `right`, `inventory`), `places`, `cell_height`, `span` and `grow` control placement. Inside, values start with `item.`. |
+| `scrollbar` | Draws/tests `up`, `down`, `thumb` parts (`rect`, optional `hit`, `sprite`, `action`) over `travel` pixels; scrolls `target` (list, label or edit); `step` and `repeat` control held repeats; `position` is the thumb offset number or value reference. |
+| `slider` | Draws a `knob` (`rect`, optional `hit`, `sprite`) travelling `travel` pixels between `min` and `max` for `value`. |
+| `bar` | Value bar: `value`, `max` (default 100), `length` (default rect width), `direction` (`right`, `left`, `up`, `down`), optional `sprite` or `color`, `bar_background`, `alpha`, `bar_colors` bands, `segments`. |
+| `picture` | A graphic chosen by `value`: a sprite key or a numeric `picture_kind` picture. For sprites `state`/`frame` apply; `align` is `top-left` or `center`; `alpha` is the blend level. |
+| `toggle` | Two-state sprite: `value` selects the `on` or `off` state of `sprite`; `action` runs on click. |
+| `figure` | Live character/NPC drawing: `value` (figure value), `direction` (number or value) and `pose` (standing, walking, attacking, ...). |
+| `group` | Parent only for a shared `when` or place; draws nothing. |
+| `special` | A named drawing rule with its own chapter and `settings` map; see Specials below. |
+
+## Specials
+
+Specials are the last resort for drawing the interface does in code. Their `settings` map holds
+the exact numbers and keys for that rule; a reader that does not implement a special can draw a
+placeholder rectangle. Allowed special names are `credits-scroll`, `hair-styles`, `map-view`,
+`minimap`, `speech-balloon`, `damage-number`, `captcha-picture` and `document-picture`.
+
+| special | rule |
+|---|---|
+| `credits-scroll` | Scrolls credit rows from `settings.source` (each row has `item.text`, `item.style`, `item.y`) using `settings.styles`, `name_indent`, `start_y`, `top_y`, `step`, `line_height` and delays. |
+| `hair-styles` | Character hair chooser grid: `settings` gives columns/pitch, face/head sheet (`file`, `graphic`), male/female hair libraries, style/color ranges and surfaces. |
+| `map-view` | A hole for the live map scene behind the interface: `settings.clip`/`view`, `settings.fill`, tile cursor and path marker formulas. |
+| `minimap` | Radar or full-map overlay: `settings.style`, `settings.values`, `radius`, `origins`, `tile_sprite_sheet`, icon sheets and grid rules. |
+| `speech-balloon` | Rounded balloon with a tail and up to six wrapped lines over a player or NPC: `settings.values`, `wrap`, `styles`, `sender_name`, `body_text_color`. |
+| `damage-number` | Damage digits and misses rising over players/NPCs: `settings.sheet`, `digit`, `miss`, `player`, `npc`. |
+| `captcha-picture` | Captcha letters over noise: `settings` gives frame/answer/letter-offset values, noise rows, sway and decoy rules, transparent key, sizes and pitches. |
+| `document-picture` | Visual document picture (library 26) in a rect with scroll arrows: `settings` gives graphic, image size, scroll values, arrow rects/timings, frame offsets and transparent key. |
+
+The exact keys and formulas for every special used in this export are in the table below; follow
+those numbers rather than guessing. `credits-scroll` rows with style `n` or `s` are indented by
+`name_indent`; `credits-scroll` default style when unmapped is `dialog`. `map-view` fills its
+view with `settings.fill`; `hair-styles` cells are `31 x 32` with head+neck from the figure head
+sheet; `damage-number` digits use whole-pixel offsets from the named positions; `captcha-picture`
+draws `noise_rows` rows in `noise_width x noise_height`, letters `33 x 37` at the pitched
+offsets, and `document-picture` scrolls by 16-pixel steps in the named view rect.
+
+"###);
 
     let mut used_specials: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (screen_key, screen) in &model.screens {
@@ -913,54 +988,39 @@ reader should follow those numbers instead of guessing.\n\n",
         out.push('\n');
     }
 
-    out.push_str("## Messages, texts and sounds\n\n");
-    out.push_str(
-        "A status bar message is shown at the bottom of the screen (drawn at `(99, 455)` with the \
-`bottom-bar` style when present). An element's `hint` names a message, and actions list the \
-messages they show. A message has a `trigger` (hover, click, key, map, server or time), an \
-optional `on` map object, optional `when` conditions, a `category` and a `text` template. When \
-a category exists the text is shown as `[ Category Label ] Text`; the category's `label` and \
-`label_resolved` are in `messages.categories`. `text` is the template and `text_resolved` has \
-the `{text:...}` names already replaced by the project's words (value placeholders remain for \
-the reading client to fill). `hold` keeps later messages away for a moment; `fixed` marks \
-words fixed in the client's code. The bottom bar style is `bottom-bar` when the theme defines \
-it.\n\n",
-    );
-    out.push_str("## Actions and effects\n\n");
-    out.push_str(
-        "Each action in `actions` carries its `effects` list in file order. An effect has an `effect` name, its fields, and an optional `when` condition list evaluated against the state **before any** effect of the action runs, so two branches of the same switch cannot fire after each other. Effects then run in order; an action without effects only emits an event for the application.\n\n| effect | fields | result |\n|---|---|---|\n| `open` | `screen`, `page` (null or a page) | opens a screen without duplicates, closes every screen in its `closes` list, gives a newly opened screen its first page and scroll 0, and sets `page` when given. |\n| `close` | `screen` (null or a screen) | closes that screen; with `screen` null, closes the screen that triggered the action. |\n| `page` | `screen`, `page` | sets `<screen>.page`. |\n| `set` | `value`, `literal` | writes a literal text, number, flag, list or table. |\n| `toggle` | `value` | flips a flag or 0/1; a missing value becomes true. |\n| `step` | `value`, `by` (default 1), `min`, `max`, `wrap` (default false) | adds `by`, then clamps to `min`/`max`, or wraps inside `min..=max` when `wrap` is true. |\n| `focus` | `element` (null or an element id) | focuses that edit; null clears focus. |\n| `message` | `message` | shows the named status message with its category prefix. |\n| `sound` | `sound` | plays the named client sound. |\n| `select` | `list` (list element id or source value key) | marks the clicked entry `item.selected = true` and clears `item.selected` on the other entries. |\n\n",
-    );
-    out.push_str("### Values\n\n");
-    let mut rows = Vec::new();
-    for value in model.values.values() {
-        let sample = value.sample.as_ref().map(value_text).unwrap_or_default();
-        let mut detail = value.description.clone();
-        if !value.fields.is_empty() {
-            let fields: Vec<String> = value
-                .fields
-                .iter()
-                .map(|field| format!("{}: {}", field.key, field.name))
-                .collect();
-            let _ = write!(detail, " Fields: {}.", fields.join(", "));
-        }
-        if !value.choices.is_empty() {
-            let _ = write!(detail, " Choices: {}.", value.choices.join(", "));
-        }
-        rows.push(vec![
-            value.key.clone(),
-            value.name.clone(),
-            format!("{:?}", value.kind).to_ascii_lowercase(),
-            detail,
-            sample,
-        ]);
-    }
-    table(
-        &mut out,
-        &["value", "name", "type", "description", "sample"],
-        &rows,
-    );
+    out.push_str(r###"## Actions and effects
 
-    out.push_str("### Actions\n\n");
+Each action in `actions` has `key`, `name`, `description`, `opens`, `closes`, `messages` and an
+`effects` list in file order. An action without effects only emits an event (`action` key,
+source `screen`, `element` and clicked list `entry`) for the application or server connection to
+handle. The `description` explains the intended game/server meaning; the `effects` are the
+visible local state changes. Every effect optionally has a `when` condition list tested against
+the state **before any** effect of that action runs, so two branches of one switch cannot fire
+after each other; then effects run in order.
+
+| effect | fields | result |
+|---|---|---|
+| `open` | `screen`, optional `page` | Opens a screen without duplicates, closes every screen in its `closes` list, gives newly opened screens their first page and scroll 0, and sets `page` when given. |
+| `close` | optional `screen` | Closes that screen; without `screen` closes the triggering screen. |
+| `page` | `screen`, `page` | Sets `<screen>.page`. |
+| `set` | `value`, `literal` or `value_from`, numeric `multiply`/`add`, optional `base`/`base_multiply`/`max_from` | Writes a literal or the named source value. `value_from` can be `item.index`, `element.index`, `element.suffix` (the number after the last `-` in the element id) or a value key; numbers are `source * multiply + add + lookup(base) * base_multiply`; `max_from` skips when the result exceeds that value. |
+| `toggle` | `value` | Flips a flag or 0/1; a missing value becomes true. |
+| `step` | `value`, `by` (default 1), `min`, `max`, `wrap` (default false) | Adds `by`, clamps to min/max, or wraps inside `min..=max` with a non-negative remainder when `wrap` is true. Example: min 0, max 2, value 2, by 1, wrap -> 0. |
+| `focus` | optional `element` | Focuses that edit; null clears focus. |
+| `message` | `message` | Shows the named status message with its category prefix. |
+| `sound` | `sound` | Plays the named client sound. |
+| `select` | `list` | Marks the clicked entry `item.selected = true` and clears the other entries, finding a list by element id or source value key. |
+| `keypad` | `operation` (`select`, `space`, `delete`), `value`, optional `column`, `row`, `max_length` | Applies the six-by-six password-grid keypad to the masked password value. `select` appends the key at `(column, row)` from `abcdefghijklmnopqrstuvwxyz0123456789` (row 0-5, column 0-5, clamped), `space` appends a space, `delete` removes the last character; `max_length` defaults to 16; the value becomes `*` repeated for each character. |
+| `type` | `element`, `text` | Appends `text` to the named edit element using its filter, spaces, maximum length, amount clamp and letter-case rules. |
+
+Effects never contain code, expressions, random numbers or network logic: those stay in the
+application or the server. `set`, `page`, `step`, `toggle` and `select` emit `changed`;
+open/close emit `opened`/`closed`; focus, message and sound emit their own events.
+
+### Actions
+
+"###);
+
     let mut rows = Vec::new();
     for action in model.actions.values() {
         let effects: Vec<String> = action.effects.iter().map(effect_summary).collect();
@@ -988,7 +1048,33 @@ it.\n\n",
         &rows,
     );
 
-    out.push_str("### Messages\n\n");
+    out.push_str(
+        r###"## Messages, texts, sounds and status bar
+
+A status bar message is shown at the bottom of the screen at `(99, 455)` using the `bottom-bar`
+theme style when defined. An element's `hint` names a message, and actions list the messages
+they show. Every message in `messages` has a `key`, `name`, `trigger` (`hover`, `click`, `key`,
+`map`, `server` or `time`), optional `on` map object (`door`, `chest`, `npc`, `item`, `player`,
+`warp`, `board`, `chair`, `tile`), optional `when` conditions, optional `category`, `text`
+template, `text_resolved` words, `hold` and `fixed`. A message with a `when` list whose
+conditions are false displays nothing. When a category exists its label is shown in front as
+`[ Category Label ] Text`; `message.text_resolved` already has `{text:...}` names replaced by
+the project's words while value placeholders remain for the client to fill. `hold: true` keeps
+later messages away for two ticks; a shown message stays for ten ticks, sets
+`main.status_line` and `main.status_message_visible = true`, and clears both when it expires.
+`fixed: true` marks words fixed in the client's code. Hovering a new `hint` shows its message;
+hovering nothing clears the status bar.
+
+All interface words are in `texts`: each `text` entry has `key`, `table` (the string table
+number), `line` (the line in that table) and `text` (the words). Message and category templates
+use `{text:Name}` to point into this table. The tables below list every message, category, sound
+and text in this export.
+
+### Messages
+
+"###,
+    );
+
     let mut rows = Vec::new();
     for message in model.messages.messages.values() {
         rows.push(vec![
@@ -1005,6 +1091,7 @@ it.\n\n",
         &["message", "name", "trigger", "on", "category", "words"],
         &rows,
     );
+
     out.push_str("### Message categories\n\n");
     let mut rows = Vec::new();
     for category in model.messages.categories.values() {
@@ -1039,30 +1126,101 @@ it.\n\n",
     }
     table(&mut out, &["text", "table", "line", "words"], &rows);
 
-    out.push_str("## Theme tables\n\n");
-    let mut rows = Vec::new();
-    for (name, value) in &model.theme.colors {
-        rows.push(vec![name.clone(), value.clone()]);
-    }
-    table(&mut out, &["color", "value"], &rows);
-    let mut rows = Vec::new();
-    for (name, style) in &model.theme.styles {
-        rows.push(vec![
-            name.clone(),
-            style.face.clone(),
-            style.size.to_string(),
-            style.color.clone(),
-            style.color_hex.clone().unwrap_or_default(),
-            style.underline.to_string(),
-        ]);
-    }
-    table(
-        &mut out,
-        &["style", "face", "size", "color", "color hex", "underline"],
-        &rows,
+    out.push_str(
+        r###"## Client behaviors and input rules
+
+The data describes the interface; the client supplies the input loop and timing. These are the
+shared behaviors every screen expects:
+
+- **Hit testing.** Walk open screens in reverse draw order (highest layer first, later open
+  screen first on ties), and within a screen test click areas in reverse array order, including
+  `in_front` items first. The first area containing the pointer wins. Polygon `hit_shape` includes
+  its edges. Hover uses `hover_hit` when present (except list entries and scrollbar/slider
+  parts); clicks use `hit`, otherwise `rect`. Hover ids are `element` for a normal part,
+  `list#index` for list entries, `bar#up`/`bar#down`/`bar#thumb` for scrollbar parts and
+  `slider#knob` for a slider knob. A hovered element uses its sprite `hover` state when present;
+  a pressed element uses `pressed`.
+- **Pointer move.** Clear pressed, update hover, and only when hover changes update the active
+  tooltip (`tooltip = { screen, at, flip }`) and status message; moving off everything clears
+  them. Tooltip screens are popups drawn in layer order while hovered; `follow` and `shift`
+  place them.
+- **Clicks.** Left press sets pressed and starts the matching gesture: click an edit to focus
+  it; scrollbar thumb starts thumb drag; slider knob starts knob drag; scrollbar arrow fires its
+  action immediately and repeats after `repeat` ticks then every tick while held; otherwise fire
+  `sound`, start window drag for `drag = "window"`, start item/spell/skill drag for those drag
+  kinds, and fire `action` (passing the clicked list entry to `select`). Right click on an edit
+  is ignored; elsewhere it runs `right_action` (or `action`) and starts an item/spell/skill drag
+  when applicable. Double click runs `double_action` (or `action`). Dropping an item drag onto a
+  `drop` rule with kind `item` or `gold`, spell onto `spell`, or skill onto `skill` runs that
+  rule's action with the target `entry`.
+- **Window drag.** Dragging a `drag = "window"` element moves its screen; clamp the new top-left
+  to the first matching layout's `draggable` or the screen's `draggable` rectangle
+  `[min_x, min_y, max_x, max_y]` (when `max_x < min_x` clamp to `min_x`, likewise y). Layout
+  rects move by the same offset. Example: `[10, 8, 346, 19]` keeps x in 10..=346, y 8..=19.
+- **Wheel.** Scrolling uses the wheel sign, one row per event: try the active tooltip first,
+  then open screens from highest layer to lowest; skip screens with `wheel: false` unless they
+  are the active tooltip. A candidate must be visible, contain the pointer in its layout/screen
+  rect, and have a scrollbar target (or first list); clamp `<screen>.scroll` to
+  `0..max(0, rows - visible)` and update scrollbar offsets.
+- **Keys and focus.** Edits accept typing with `filter`, `spaces`, `letter_case`, `max_length`,
+  `password` masking and amount `min`/`max`; see the edit rules above. Tab/Shift+Tab moves focus
+  through visible edits; Backspace removes the last character; Enter inserts a newline in a
+  multiline edit and closes a message box otherwise; Escape clears the focused edit first
+  (amount reset to min/1) and otherwise closes the topmost window/box/popup. Clicking an edit
+  focuses it. An edit's `password` draws `*` per character; `strength` shows the score word.
+- **Ticks.** Scrollbar arrow repeats, status-message expiry/hold, tooltip lifetime and special
+  animations use a tick supplied by the client's timer; the data itself has no clock. `select`
+  marks the clicked list row; `focus`, `message` and `sound` update their own state; `open`,
+  `close`, `page`, `set`, `step`, `toggle` update values/screens as documented.
+- **Previews and samples.** `screen.previews` are example states for designers and tools; a
+  client ignores them when it has real game state. `screen.sample` is the main preview's values
+  and open list for a quick first look. A `preview` without `open` uses the screen's `behind`
+  surroundings; `sample.open` is the main preview's open list or the screen's `behind`.
+
+## Server responsibilities
+
+This export is the interface layout and behavior, not the game protocol. The server (or the
+application's network/game layer) is responsible for:
+
+- account login/creation/reset and password recovery answers; the server decides when to open
+  `character-select`, `main`, or a message box;
+- character slots and names, entering the map, player position/movement, NPCs, items on the
+  ground and in containers, chat and player lists;
+- item, spell, skill, class, shop, locker, bank, chest, trade, crafting, guild, quest, dialog,
+  board and news contents, prices, counts, levels and result messages;
+- validating actions such as login, character create/delete, shop buy/sell/craft, item use,
+  skill/spell use, trade, guild, quest and chat requests, and sending the resulting state and
+  `messages`/`server` status text back to the client;
+- persistence, permissions, anti-cheat, timers that depend on wall-clock time, random choices
+  (for example random menu artwork or captcha letters) and sound playback from the player's own
+  audio files (the export only lists `sounds` keys and numbers).
+
+Actions with no `effects` are requests or application events: emit an `action` event carrying
+the action key, source screen, element and list entry when clicked, then let the game/server
+layer send the packet or perform the operation. Actions with `effects` have only local visible
+effects (opening/closing screens, paging, setting values, focus, status message, sound);
+everything else is described in `values` descriptions and the action `description` as a guide
+to the server data. String tables, message words, categories and labels are already included
+for rendering; server-provided dynamic text (player names, item names, chat lines, list rows)
+comes in the runtime values and lists.
+
+## Screen sample and previews
+
+Every screen has a `sample` with `preview` (its `main` preview name, or the first preview when
+none is marked main; null when the screen has no previews), `open` (the screens drawn beneath
+it when opened alone: the main preview's `open` list, or the screen's `behind` surroundings
+when that list is empty) and `values` (the main preview's values). To open a screen for a quick
+first look, start from shared value samples, overlay `screen.sample.values`, and open
+`screen.sample.open` plus the screen itself sorted by layer. `previews` are example states (with
+optional `hover`/`hovers`, `pressed`, `focused`, `open` and `values`) used for design and
+comparison; each screen may mark one preview `main`. Previews are omitted when the export was
+created without them.
+
+## Screens in this export
+
+"###,
     );
 
-    out.push_str("## Screens in this export\n\n");
     let mut rows = Vec::new();
     for screen in model.screens.values() {
         rows.push(vec![
@@ -1089,75 +1247,60 @@ it.\n\n",
         &rows,
     );
 
-    out.push_str("## Screen sample and previews\n\n");
     out.push_str(
-        "Every screen has a `sample` with `preview` (the name of its `main` preview, or the first \
-preview when none is marked main; null when the screen has no previews), `open` (the screens \
-drawn beneath it when it opens on its own: the main preview's `open` list, or the screen's \
-`behind` surroundings when that list is empty) and `values` (the values and lists of that main \
-preview). The sample is always exported, even when `previews` is left out. To open a screen on \
-its own, start from the shared value samples (`values[*].sample`, or the type default), overlay \
-`screen.sample.values`, and open `screen.sample.open` plus the screen itself, sorted by layer. \
-For a window, box, panel, tip or overlay the `open` list is the game screen or menu screen it \
-belongs to; for a menu screen with empty `behind` it is empty. The `values` override the shared \
-samples, so lists and fields from the preview replace the shared sample contents; hover, \
-pressed and focused states are not part of the sample.\n\n\
-A screen's `previews` are example states for people designing the screen and for \
-comparison with the real client; a client ignores them when it has its own state. Each preview \
-has `values` (differences from the samples), optional `hover`/`hovers` (element ids, `list#index` \
-entries or `scroll#up`/`#down`/`#thumb` parts), `pressed`, `focused` and `open` (the screens \
-beneath it, drawn in layer order with the previewed screen). Previews are left out unless the \
-export was asked to include them.\n\n",
-    );
+        r###"## A small pseudo-code reader
 
-    out.push_str("## A small pseudo-code reader\n\n");
-    out.push_str(
-        "```\n\
-read export (gui.json, or gui/shared.xml plus each gui/*.xml)\n\
-state = sample values from values, then preview values (or screen.sample.values)\n\
-open = preview open screens (or screen.sample.open + the screen)\n\
-draw = []\n\
-for screen in open sorted by layer:\n\
-  if not holds(screen.when, state): continue\n\
-  rect = first layout whose when holds, else screen.rect\n\
-  for element in screen.elements:\n\
-    if element has no parent and not in a list:\n\
-      draw_element(element, rect.xy, state)\n\
-for item in draw: paint(item)\n\
-\n\
-draw_element(element, origin, state):\n\
-  if not holds(element.when, state) or element.hidden: return\n\
-  resolved = element; first case whose when holds overwrites its fields\n\
-  pos = origin + resolved.rect.xy\n\
-  if resolved.follow: place at pointer/part/entry/object, keep inside inside\n\
-  apply shift rules to pos\n\
-  draw the kind (sprite, fill, text, edit, list, scrollbar, slider, bar, ...)\n\
-  if kind == list: for each visible entry (top = screen.scroll, flow/cell/places):\n\
-      with item.* values: for each child element: draw_element(child, entry_xy, state)\n\
-  clip drawing to resolved.clip when present\n\
-  record hit areas: rect/hit/shape with action, hint, tooltip, sound, drag, drop\n\
-```\n\n",
-    );
+```
+read export (gui.json, or gui/shared.xml plus each gui/*.xml)
+state = sample values from values, then preview values (or screen.sample.values)
+open = preview open screens (or screen.sample.open + the screen)
+draw = []
+for screen in open sorted by layer:
+  if not holds(screen.when, state): continue
+  rect = first layout whose when holds, else screen.rect
+  for element in screen.elements:
+    if element has no parent and not in a list:
+      draw_element(element, rect.xy, state)
+for item in draw: paint(item)
 
-    out.push_str("## Element fields reference\n\n");
-    out.push_str(
-        "All common fields are written on every element. Optional kind fields are present when \
-they apply; defaults (alpha 255, left/top-left alignment, line height 16, down flow, bar max \
-100 and length = rect width, direction right) are written into the export. The JSON field \
-`bar_background` is the bar's background sprite; `background` on an edit is its background \
-flag; `bar_colors` is the bar's color bands. A scrollbar's thumb place is named `position` (a \
-number or a value reference). `x`, `y`, `width`, `height` sizes and look fields that hold \
-`{\"value\": \"...\"}` are read from the named value at draw time.\n\n",
+draw_element(element, origin, state):
+  if not holds(element.when, state) or element.hidden: return
+  resolved = element; first case whose when holds overwrites its fields
+  resolve width/height and look fields
+  pos = origin + resolved.rect.xy
+  if resolved.follow: place at pointer/part/entry/object, keep inside inside
+  apply shift rules to pos
+  draw the kind (sprite, fill, text, edit, list, scrollbar, slider, bar, picture, ...)
+  if kind == list: for each visible entry (top = screen.scroll, flow/cell/places):
+      with item.* values: for each child element: draw_element(child, entry_xy, state)
+  clip drawing to resolved.clip when present
+  record hit areas: rect/hit/shape with action, hint, tooltip, sound, drag, drop
+```
+
+## Element fields reference
+
+All common fields are written on every element. Optional kind fields appear when they apply;
+defaults (alpha 255, left/top-left alignment, line height 16, down flow, bar max 100 and length
+= rect width, direction right, editor-only `accept` omitted) are written into the export. The
+JSON field `bar_background` is the bar's background sprite; `background` on an edit is its
+background flag; `bar_colors` is the bar's color bands; a scrollbar's thumb place is `position`.
+Fields that hold `{"value": "..."}` are resolved from the named value at draw time.
+
+"###,
     );
 
     element_reference(&mut out, model);
 
-    out.push_str("## Appendix: a small Python reader\n\n");
     out.push_str(
-        "Save this 65-line script as `read_export.py` (it only uses the Python standard library) \
-and run `python3 read_export.py gui.json` to list the screens, or `python3 read_export.py \
-gui.json main-menu` to print every part and click area of one screen with absolute rectangles and \
-actions. It also ships beside this guide as `read_export.py`.\n\n```python\n",
+        r###"## Appendix: a small Python reader
+
+Save this 65-line script as `read_export.py` (it only uses the Python standard library) and run
+`python3 read_export.py gui.json` to list the screens, or `python3 read_export.py gui.json
+main-menu` to print every part and click area of one screen with absolute rectangles and
+actions. It also ships beside this guide as `read_export.py`.
+
+```python
+"###,
     );
     out.push_str(include_str!("read_export.py"));
     out.push_str("```\n");

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Print the parts and click areas of one screen in an EO Studio gui.json."""
+"""Print the parts and click areas of one screen in an interface export (gui.json)."""
 import json
 import sys
 
