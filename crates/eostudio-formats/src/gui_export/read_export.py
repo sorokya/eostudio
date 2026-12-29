@@ -27,6 +27,7 @@ def main():
     origin0 = screen.get("rect", [0, 0, 0, 0])[:2]
     print(f"screen {key}: {screen.get('name', '')} at {screen.get('rect')}")
     origins = {}
+    sprites = data.get("sprites", {})
     for element in screen.get("elements", []):
         origin = origins.get(element.get("parent"), origin0)
         rect = element.get("rect", [0, 0, 0, 0])
@@ -37,6 +38,9 @@ def main():
             for field in ("text", "value", "sprite", "color", "special")
             if element.get(field) not in (None, "")
         )
+        sprite = sprites.get(element.get("sprite"))
+        if sprite and sprite.get("slices") is not None:
+            detail = (detail + f" slices={sprite['slices']}").strip()
         print(f"part  {element.get('id', ''):22s} {element.get('kind', ''):9s} "
               f"rect={absolute} {element.get('name', '')} {detail}".rstrip())
         clickable = element.get("kind") in CLICKABLE_KINDS or any(

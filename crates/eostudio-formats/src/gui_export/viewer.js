@@ -825,6 +825,7 @@
         sprite_key: key,
         state: null,
         frame: 0,
+        slices: null,
       });
     };
     const sprite = ctx.data.sprites[strength.sprite];
@@ -886,6 +887,7 @@
                 sprite_key: look.body,
                 state: null,
                 frame: 0,
+                slices: null,
               });
             }
           }
@@ -910,6 +912,7 @@
               sprite_key: look.end,
               state: null,
               frame: 0,
+              slices: null,
             });
           }
         }
@@ -1173,7 +1176,8 @@
   }
 
   function drawNormalElement(element, resolved, ctx, output, hits, x, y, parentOrigin, listEntry) {
-    const pushSprite = (spriteKey, sprite, source, px, py, width, height, stateName, frame, alpha) => {
+    const pushSprite = (spriteKey, sprite, source, px, py, width, height, stateName, frame,
+      alpha, slices = null) => {
       if (width <= 0 || height <= 0 || source[2] <= 0 || source[3] <= 0) return;
       output.push({
         kind: "sprite",
@@ -1192,6 +1196,7 @@
         sprite_key: spriteKey,
         state: stateName,
         frame,
+        slices: slices ? slices.slice() : null,
       });
     };
     if (resolved.kind === "fill") {
@@ -1242,49 +1247,28 @@
           }
         }
         if (drawable) {
-          const dstWidth = resolved.width !== undefined && resolved.width !== null
+          const ninePart = Array.isArray(sprite.slices);
+          const dstWidth = (resolved.width !== undefined && resolved.width !== null) || ninePart
             ? resolved.rect[2]
             : rect[2];
-          const dstHeight = (resolved.height !== undefined && resolved.height !== null) || resolved.grow
+          const dstHeight = (resolved.height !== undefined && resolved.height !== null) ||
+            resolved.grow || ninePart
             ? resolved.rect[3]
             : rect[3];
           const alpha = alphaValue(ctx, resolved);
-          if (Array.isArray(sprite.slices) &&
-              (dstWidth !== rect[2] || dstHeight !== rect[3])) {
-            const left = Math.max(0, sprite.slices[0]);
-            const top = Math.max(0, sprite.slices[1]);
-            const right = Math.max(0, sprite.slices[2]);
-            const bottom = Math.max(0, sprite.slices[3]);
-            const midSrcW = Math.max(0, source[2] - left - right);
-            const midSrcH = Math.max(0, source[3] - top - bottom);
-            const midDstW = Math.max(0, dstWidth - left - right);
-            const midDstH = Math.max(0, dstHeight - top - bottom);
-            const columns = [
-              { src: source[0], srcW: left, dstX: x, dstW: left },
-              { src: source[0] + left, srcW: midSrcW, dstX: x + left, dstW: midDstW },
-              { src: source[0] + source[2] - right, srcW: right, dstX: x + dstWidth - right, dstW: right },
-            ];
-            const rows = [
-              { src: source[1], srcH: top, dstY: y, dstH: top },
-              { src: source[1] + top, srcH: midSrcH, dstY: y + top, dstH: midDstH },
-              { src: source[1] + source[3] - bottom, srcH: bottom, dstY: y + dstHeight - bottom, dstH: bottom },
-            ];
-            for (const row of rows) {
-              for (const column of columns) {
-                pushSprite(spriteKey, sprite,
-                  [column.src, row.src, column.srcW, row.srcH],
-                  column.dstX, row.dstY, column.dstW, row.dstH, stateName, frame, alpha);
-              }
-            }
-          } else {
+          if (!ninePart) {
             if (resolved.width !== undefined && resolved.width !== null) {
               source[2] = Math.min(source[2], resolved.rect[2]);
             }
             if (resolved.height !== undefined && resolved.height !== null) {
               source[3] = Math.min(source[3], resolved.rect[3]);
             }
-            pushSprite(spriteKey, sprite, source, x, y, dstWidth, dstHeight, stateName, frame, alpha);
           }
+          const slices = ninePart && (dstWidth !== source[2] || dstHeight !== source[3])
+            ? sprite.slices
+            : null;
+          pushSprite(spriteKey, sprite, source, x, y, dstWidth, dstHeight,
+            stateName, frame, alpha, slices);
         }
       }
     } else if (resolved.kind === "label") {
@@ -1344,6 +1328,7 @@
                 sprite_key: value,
                 state: stateName,
                 frame,
+                slices: null,
               });
             }
             drawn = true;
@@ -1408,6 +1393,7 @@
             sprite_key: resolved.bar_background,
             state: null,
             frame: 0,
+            slices: null,
           });
         }
       }
@@ -1485,6 +1471,7 @@
             sprite_key: spriteKey,
             state: null,
             frame: 0,
+            slices: null,
           });
         }
       } else if (drawn > 0) {
@@ -1731,6 +1718,7 @@
           sprite_key: part.sprite,
           state: stateName,
           frame: 0,
+          slices: null,
         });
       }
       const hit = part.hit || part.rect;
@@ -1799,6 +1787,7 @@
           sprite_key: knob.sprite,
           state: stateName,
           frame: 0,
+          slices: null,
         });
       }
       const hit = knob.hit || knob.rect;
@@ -2857,14 +2846,95 @@
       const image = imageFor(cut.image);
       if (!image) return;
       const frame = op.frame || 0;
-      const sourceX = cut.rect[0] + frame * cut.frame_step[0] +
-        (op.src[0] - (cut.source_rect[0] + frame * cut.source_frame_step[0]));
-      const sourceY = cut.rect[1] + frame * cut.frame_step[1] +
-        (op.src[1] - (cut.source_rect[1] + frame * cut.source_frame_step[1]));
+      const imageX = (sourceX) => cut.rect[0] + frame * cut.frame_step[0] +
+        (sourceX - (cut.source_rect[0] + frame * cut.source_frame_step[0]));
+      const imageY = (sourceY) => cut.rect[1] + frame * cut.frame_step[1] +
+        (sourceY - (cut.source_rect[1] + frame * cut.source_frame_step[1]));
       ctx.save();
       ctx.globalAlpha = (op.alpha === undefined ? 255 : op.alpha) / 255;
-      ctx.drawImage(image, sourceX, sourceY, op.src[2], op.src[3],
-        op.x, op.y, op.width, op.height);
+      if (Array.isArray(op.slices)) {
+        const [sx, sy, sw, sh] = op.src;
+        const dw = op.width > 0 ? op.width : sw;
+        const dh = op.height > 0 ? op.height : sh;
+        if (sw > 0 && sh > 0 && dw > 0 && dh > 0) {
+          const left = Math.min(Math.max(0, Math.trunc(op.slices[0])), sw, dw);
+          const right = Math.min(Math.max(0, Math.trunc(op.slices[2])), sw - left, dw - left);
+          const top = Math.min(Math.max(0, Math.trunc(op.slices[1])), sh, dh);
+          const bottom = Math.min(Math.max(0, Math.trunc(op.slices[3])), sh - top, dh - top);
+          const middleW = sw - left - right;
+          const middleH = sh - top - bottom;
+          const destMiddleW = dw - left - right;
+          const destMiddleH = dh - top - bottom;
+          const x = op.x;
+          const y = op.y;
+          const drawPart = (src, dx, dy, w, h) => {
+            if (src[2] <= 0 || src[3] <= 0 || w <= 0 || h <= 0) return;
+            ctx.drawImage(image, imageX(src[0]), imageY(src[1]), src[2], src[3],
+              dx, dy, w, h);
+          };
+          if (left > 0 && top > 0) drawPart([sx, sy, left, top], x, y, left, top);
+          if (right > 0 && top > 0) {
+            drawPart([sx + sw - right, sy, right, top], x + dw - right, y, right, top);
+          }
+          if (left > 0 && bottom > 0) {
+            drawPart([sx, sy + sh - bottom, left, bottom], x, y + dh - bottom, left, bottom);
+          }
+          if (right > 0 && bottom > 0) {
+            drawPart([sx + sw - right, sy + sh - bottom, right, bottom],
+              x + dw - right, y + dh - bottom, right, bottom);
+          }
+          if (top > 0 && middleW > 0 && destMiddleW > 0) {
+            let dx = left;
+            while (dx < left + destMiddleW) {
+              const w = Math.min(middleW, left + destMiddleW - dx);
+              drawPart([sx + left, sy, w, top], x + dx, y, w, top);
+              dx += w;
+            }
+          }
+          if (bottom > 0 && middleW > 0 && destMiddleW > 0) {
+            let dx = left;
+            while (dx < left + destMiddleW) {
+              const w = Math.min(middleW, left + destMiddleW - dx);
+              drawPart([sx + left, sy + sh - bottom, w, bottom],
+                x + dx, y + dh - bottom, w, bottom);
+              dx += w;
+            }
+          }
+          if (left > 0 && middleH > 0 && destMiddleH > 0) {
+            let dy = top;
+            while (dy < top + destMiddleH) {
+              const h = Math.min(middleH, top + destMiddleH - dy);
+              drawPart([sx, sy + top, left, h], x, y + dy, left, h);
+              dy += h;
+            }
+          }
+          if (right > 0 && middleH > 0 && destMiddleH > 0) {
+            let dy = top;
+            while (dy < top + destMiddleH) {
+              const h = Math.min(middleH, top + destMiddleH - dy);
+              drawPart([sx + sw - right, sy + top, right, h],
+                x + dw - right, y + dy, right, h);
+              dy += h;
+            }
+          }
+          if (middleW > 0 && middleH > 0 && destMiddleW > 0 && destMiddleH > 0) {
+            let dy = top;
+            while (dy < top + destMiddleH) {
+              const h = Math.min(middleH, top + destMiddleH - dy);
+              let dx = left;
+              while (dx < left + destMiddleW) {
+                const w = Math.min(middleW, left + destMiddleW - dx);
+                drawPart([sx + left, sy + top, w, h], x + dx, y + dy, w, h);
+                dx += w;
+              }
+              dy += h;
+            }
+          }
+        }
+      } else {
+        ctx.drawImage(image, imageX(op.src[0]), imageY(op.src[1]), op.src[2], op.src[3],
+          op.x, op.y, op.width, op.height);
+      }
       ctx.restore();
     }
 

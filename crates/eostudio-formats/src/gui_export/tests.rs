@@ -526,6 +526,76 @@ fn missing_game_graphics_leave_metadata_without_panicking() {
 }
 
 #[test]
+fn nine_part_slices_export_to_json_xml_schemas_and_guide() {
+    use eostudio_core::gui::{SpriteDef, Transparent};
+    let mut data = builtin().clone();
+    data.sprites.insert(
+        "any-size-window".to_owned(),
+        SpriteDef {
+            key: "any-size-window".to_owned(),
+            name: "Any Size Window".to_owned(),
+            file: 2,
+            graphic: 127,
+            rect: [0, 0, 30, 20],
+            transparent: Transparent::Black,
+            states: BTreeMap::new(),
+            frames: None,
+            slices: Some([8, 5, 7, 4]),
+            accept: Vec::new(),
+        },
+    );
+    let json_options = GuiExportOptions {
+        format: GuiExportFormat::Json,
+        include_previews: true,
+        all_sprites: true,
+        ..GuiExportOptions::default()
+    };
+    let rendered = render_gui_export(&data, &BTreeMap::new(), &SpriteImages::new(), &json_options)
+        .expect("JSON export");
+    let sprite = &rendered.model.sprites["any-size-window"];
+    assert_eq!(sprite.slices, Some([8, 5, 7, 4]));
+    let json_text = String::from_utf8(rendered.files["gui.json"].clone()).expect("UTF-8");
+    assert!(json_text.contains("\"slices\": [\n"));
+    let parsed = json::read_json(&rendered.files["gui.json"]).expect("JSON parses");
+    assert_eq!(parsed, rendered.model);
+    schema::validate_json_document(&json_text, &schema::json_schema().expect("JSON Schema"))
+        .expect("JSON with slices validates");
+
+    let xml_options = GuiExportOptions {
+        format: GuiExportFormat::Xml,
+        include_previews: true,
+        all_sprites: true,
+        ..GuiExportOptions::default()
+    };
+    let xml = render_gui_export(&data, &BTreeMap::new(), &SpriteImages::new(), &xml_options)
+        .expect("XML export");
+    let xml_files: BTreeMap<String, Vec<u8>> = xml
+        .files
+        .iter()
+        .filter(|(path, _)| path.ends_with(".xml"))
+        .map(|(path, bytes)| (path.clone(), bytes.clone()))
+        .collect();
+    let shared = String::from_utf8(xml_files["gui/shared.xml"].clone()).expect("UTF-8");
+    assert!(shared.contains("<slices t=\"a\">"));
+    let parsed_xml = xml::read_xml(&xml_files).expect("XML parses");
+    assert_eq!(
+        parsed_xml.sprites["any-size-window"].slices,
+        Some([8, 5, 7, 4])
+    );
+    assert_eq!(parsed_xml, xml.model);
+    schema::validate_xml_documents(&xml.files, &schema::xsd().expect("XSD"))
+        .expect("XML with slices validates");
+
+    let guide = String::from_utf8(rendered.files["GUIDE.md"].clone()).expect("UTF-8");
+    assert!(guide.contains("### Nine-part sprites (`slices`)"));
+    assert!(guide.contains("Small picture-free example"));
+    assert!(guide.contains("dest_middle_w"));
+    assert!(guide.contains("slices = [left, top, right, bottom]"));
+    let schema_text = String::from_utf8(rendered.files["gui.schema.json"].clone()).expect("UTF-8");
+    assert!(schema_text.contains("\"slices\""));
+}
+
+#[test]
 fn generated_schemas_validate_json_and_xml_exports() {
     let json_schema = schema::json_schema().expect("JSON Schema generated");
     assert!(json_schema.contains("https://json-schema.org/draft/2020-12/schema"));

@@ -2418,12 +2418,6 @@ pub struct GuiExport {
     pub screens: BTreeMap<String, ExportScreen>,
 }
 
-fn export_slices(slices: &Option<[i32; 3]>) -> Option<[i32; 4]> {
-    // The core model still carries the vertical [top, middle, bottom] slices;
-    // the export format uses the nine-part [left, top, right, bottom] tuple.
-    slices.map(|[top, _middle, bottom]| [0, top, 0, bottom])
-}
-
 fn export_sprite_base(sprite: &SpriteDef) -> ExportSprite {
     let SpriteDef {
         key,
@@ -2461,7 +2455,7 @@ fn export_sprite_base(sprite: &SpriteDef) -> ExportSprite {
         rect: *rect,
         states: states.clone(),
         frames: frames.as_ref().map(ExportSpriteFrames::from),
-        slices: export_slices(slices),
+        slices: *slices,
         cuts,
     }
 }
@@ -2935,6 +2929,7 @@ pub fn build_export(
         messages,
         texts,
         sounds,
+        parts: _,
     } = data;
     let include_keys = used_sprites(data, all_sprites);
     let sprites_out = sprites
