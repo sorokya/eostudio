@@ -160,12 +160,14 @@ impl RecordClientDrawing {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn refresh(
         &self,
         ui: &mut Ui<Msg>,
         table: &str,
         key: &Key,
         project: &Project,
+        source: &AppBitmapSource,
         base_top: i32,
         group_width: i32,
     ) {
@@ -174,6 +176,7 @@ impl RecordClientDrawing {
             ui,
             &self.panel,
             project,
+            source,
             target.as_ref(),
             GROUP_X,
             base_top,
@@ -1385,6 +1388,7 @@ fn refresh_npc(ui: &mut Ui<Msg>, preview: &NpcPreview, table: &str, key: &Key, p
         table,
         key,
         project,
+        &preview.source,
         NPC_PREVIEW_GROUP_HEIGHT + 4,
         NPC_PREVIEW_GROUP_WIDTH,
     );
@@ -1729,6 +1733,7 @@ fn refresh_item(
         table,
         key,
         project,
+        &preview.source,
         base_height,
         (host_width - 2 * GROUP_X).max(120),
     );
@@ -1902,6 +1907,7 @@ fn refresh_spell(
         table,
         key,
         project,
+        &preview.source,
         SPELL_PREVIEW_GROUP_HEIGHT + 4,
         SPELL_PREVIEW_GROUP_WIDTH,
     );

@@ -3583,9 +3583,10 @@ fn r7_drag3_point6_gold_piles_use_the_graphic_picker_and_show_picture_and_amount
     let button_rect = h
         .widget_rect(picture_button)
         .expect("Picture button visible");
+    let reset_rect = h.widget_rect(reset_button).expect("Reset button visible");
     assert!(
-        (button_rect.y - h.widget_rect(reset_button).unwrap().y).abs() <= 2,
-        "Picture button replaces the spinner on its row"
+        button_rect.y <= reset_rect.y && button_rect.bottom() >= reset_rect.bottom(),
+        "Picture button replaces the spinner on its row: {button_rect:?} vs {reset_rect:?}"
     );
 
     let preview = h
@@ -3737,7 +3738,7 @@ fn r7_drag3_point6_gold_piles_use_the_graphic_picker_and_show_picture_and_amount
 
 #[test]
 fn r7_drag4_point4_gold_pictures_use_a_fixed_column_real_size_and_grouped_amounts() {
-    let Some((mut h, _temp, _hooks, project)) = open_review_project("r7-drag4-point4", 1024, 768)
+    let Some((mut h, _temp, _hooks, _project)) = open_review_project("r7-drag4-point4", 1024, 768)
     else {
         eprintln!("skipping r7_drag4_point4: test data is missing");
         return;
@@ -3819,6 +3820,184 @@ fn r7_drag4_point4_gold_pictures_use_a_fixed_column_real_size_and_grouped_amount
         "the Picture button shows the pile at graphic-button size: {button_rect:?}"
     );
 }
+
+#[test]
+fn r7_drag4_point5_swing_effect_is_a_picture_choice_with_one_undo_and_reset() {
+    let Some((mut h, _temp, _hooks, project)) = open_review_project("r7-drag4-point5", 1024, 768)
+    else {
+        eprintln!("skipping r7_drag4_point5: test data is missing");
+        return;
+    };
+    if !project.graphics.files.contains_key("gfx017") {
+        eprintln!("skipping r7_drag4_point5: gfx017 is missing");
+        return;
+    }
+    let entries = gfx_lib::group_entries("gfx017", &project.gfx_ids("gfx017"));
+    let entry = entries
+        .iter()
+        .find(|entry| entry.id == 24)
+        .or_else(|| {
+            entries.iter().find(|entry| {
+                project
+                    .client_tables
+                    .weapon(i64::from(entry.id))
+                    .is_some_and(|row| row.swing_effect != 6)
+            })
+        })
+        .expect("a gfx017 weapon");
+    let entry_id = entry.id;
+    let default_swing = project
+        .client_tables
+        .weapon(i64::from(entry_id))
+        .expect("weapon table row")
+        .swing_effect;
+    let target_swing = if default_swing == 6 { 7 } else { 6 };
+    let doc = open_gfx_document(&mut h, "gfx017", entry_id);
+    let _ = h.render();
+    let _ = h.render();
+    let panel = h
+        .app()
+        .documents
+        .iter()
+        .find(|d| d.key == doc)
+        .and_then(|d| d.gfx.as_ref())
+        .and_then(|gfx| gfx.client_drawing.clone())
+        .expect("weapon panel");
+    let row = panel.rows[0].clone();
+    assert_eq!(h.ui()[row.label].caption(), "Swing Effect");
+    assert!(
+        !h.ui()[row.spin].is_visible(),
+        "Swing Effect is a picture choice, not a spinner"
+    );
+    let button = row
+        .picture_choice
+        .expect("Swing Effect has a picture choice button");
+    let pick = row.picture_pick.expect("Swing Effect has a picture list");
+    assert!(
+        h.ui()[button].is_visible(),
+        "the picture choice button replaces the spinner"
+    );
+    assert!(
+        h.ui()[button].caption().is_empty(),
+        "the picture choice shows a picture instead of a number"
+    );
+    assert!(
+        h.ui()[button].hint_text().contains("Swing Effect"),
+        "the button hint names the swing effect: {:?}",
+        h.ui()[button].hint_text()
+    );
+
+    // Real click path: open the picture choices from the panel button, then
+    // click the last picture row. The client draws row 0 too, so all 9 rows are
+    // pictures (there is no None option).
+    let undo_before = doc_undo_len(&h, &doc);
+    h.click_widget(button);
+    let _ = h.render();
+    assert!(
+        h.ui()[pick].is_open(),
+        "clicking the picture opens the choices"
+    );
+    assert_eq!(
+        h.ui()[pick].len(),
+        9,
+        "all nine gfx002 swing effect rows are picture choices"
+    );
+    let origin = h
+        .form_client_rect(h.app().form)
+        .expect("main form")
+        .origin();
+    let popup = h.ui().popup_rect(0).expect("picture choice popup");
+    assert!(
+        popup.height > 220,
+        "the choices use picture rows: {popup:?}"
+    );
+    h.click(Point::new(
+        origin.x + popup.x + 30,
+        origin.y + popup.bottom() - 4,
+    ));
+    let _ = h.render();
+    let _ = h.render();
+    assert!(!h.ui()[pick].is_open(), "picking a picture closes the list");
+    let tables = &h.app().open.as_ref().unwrap().project.client_tables;
+    assert_eq!(
+        tables.weapon(i64::from(entry_id)).unwrap().swing_effect as usize,
+        target_swing,
+        "clicking the picture sets the weapon's Swing Effect"
+    );
+    assert_eq!(
+        doc_undo_len(&h, &doc),
+        undo_before + 1,
+        "one picture pick is one undo step"
+    );
+    assert!(
+        h.ui()[button]
+            .hint_text()
+            .contains(&format!("Swing Effect {target_swing}")),
+        "the button shows the picked picture: {:?}",
+        h.ui()[button].hint_text()
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    let _ = h.render();
+    assert_eq!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .client_tables
+            .weapon(i64::from(entry_id))
+            .unwrap()
+            .swing_effect,
+        default_swing,
+        "Undo restores the old swing effect"
+    );
+    assert_eq!(
+        doc_undo_len(&h, &doc),
+        undo_before + 1,
+        "the picture pick is one undo step on the stack"
+    );
+
+    // Pick again, then Reset through the visible Reset button.
+    h.click_widget(button);
+    let _ = h.render();
+    let popup = h.ui().popup_rect(0).expect("picture choice popup");
+    h.click(Point::new(
+        origin.x + popup.x + 30,
+        origin.y + popup.bottom() - 4,
+    ));
+    let _ = h.render();
+    let _ = h.render();
+    assert_eq!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .client_tables
+            .weapon(i64::from(entry_id))
+            .unwrap()
+            .swing_effect as usize,
+        target_swing
+    );
+    h.click_widget(row.reset);
+    let _ = h.render();
+    let _ = h.render();
+    assert_eq!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .client_tables
+            .weapon(i64::from(entry_id))
+            .unwrap()
+            .swing_effect,
+        default_swing,
+        "Reset brings the client's swing effect picture back"
+    );
+}
+
 #[test]
 fn r7_client_drawing_screenshots_both_sizes() {
     for (width, height, size) in [(1024, 768, "1024"), (1920, 1080, "1920")] {
@@ -3965,6 +4144,38 @@ fn r7_client_drawing_screenshots_both_sizes() {
         let _ = h.render();
         let _ = h.render();
         save_app_screenshot(&mut h, &format!("r7-drag-gold-{size}.png"));
+
+        // Weapon panel with its Swing Effect picture choice open.
+        if project.graphics.files.contains_key("gfx017") {
+            let entries = gfx_lib::group_entries("gfx017", &project.gfx_ids("gfx017"));
+            if let Some(entry) = entries
+                .iter()
+                .find(|entry| entry.id == 24)
+                .or_else(|| entries.first())
+            {
+                let weapon_doc = open_gfx_document(&mut h, "gfx017", entry.id);
+                let panel = h
+                    .app()
+                    .documents
+                    .iter()
+                    .find(|d| d.key == weapon_doc)
+                    .and_then(|d| d.gfx.as_ref())
+                    .and_then(|gfx| gfx.client_drawing.clone())
+                    .expect("weapon panel");
+                let row = panel.rows[0].clone();
+                let button = row
+                    .picture_choice
+                    .expect("Swing Effect picture choice button");
+                let pick = row.picture_pick.expect("Swing Effect picture list");
+                h.click_widget(button);
+                let _ = h.render();
+                let _ = h.render();
+                assert!(h.ui()[pick].is_open(), "swing picture choice is open");
+                save_app_screenshot(&mut h, &format!("r7-drag4-swing-choice-{size}.png"));
+                h.press_key(InputKey::Escape, Modifiers::NONE);
+                let _ = h.render();
+            }
+        }
     }
 }
 

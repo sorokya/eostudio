@@ -822,7 +822,7 @@ pub fn build_gfx_document(
     let client_drawing =
         crate::client_drawing::gfx_document_panel_spec(file).map(|(_, max_rows, with_grid)| {
             crate::client_drawing::build_panel(
-                ui, detail, &doc_key, max_rows, with_grid, with_grid, true,
+                ui, detail, &doc_key, max_rows, with_grid, with_grid, false,
             )
         });
 
@@ -1631,7 +1631,7 @@ pub fn refresh_document(
 ) {
     sync_controls(ui, document);
     let (detail_w, detail_h) = document.detail_size;
-    layout_details(ui, document, project, detail_w, detail_h);
+    layout_details(ui, document, project, source, detail_w, detail_h);
     let bodies = document.kind == GfxDocKind::Bodies;
     if ui[document.used_by].is_visible() == bodies {
         ui[document.used_by].set_visible(!bodies);
@@ -1727,7 +1727,7 @@ pub fn refresh_document(
     };
     ui[document.info].set_caption(format!("{subject} \u{00b7} {summary}"));
     if !bodies {
-        sync_usage_links(ui, document, project, entry_index, thumbs);
+        sync_usage_links(ui, document, project, source, entry_index, thumbs);
     }
 
     // Interface artwork and other non-sprite resources (for example the
@@ -1937,6 +1937,7 @@ fn layout_details(
     ui: &mut Ui<Msg>,
     document: &mut GfxDocument,
     project: &Project,
+    source: &AppBitmapSource,
     width: i32,
     height: i32,
 ) {
@@ -1992,6 +1993,7 @@ fn layout_details(
             ui,
             panel,
             project,
+            source,
             target.as_ref(),
             10,
             panel_top,
@@ -2033,7 +2035,7 @@ pub fn handle_message(
     match message {
         GfxMsg::DocResize { width, height, .. } => {
             document.detail_size = (*width, *height);
-            layout_details(ui, document, project, *width, *height);
+            layout_details(ui, document, project, source, *width, *height);
         }
         GfxMsg::DocBodyResize { width, .. } => {
             document.body_width = *width;
@@ -2607,6 +2609,7 @@ fn sync_usage_links(
     ui: &mut Ui<Msg>,
     document: &mut GfxDocument,
     project: &Project,
+    source: &AppBitmapSource,
     entry_index: usize,
     thumbs: Option<&ThumbService>,
 ) {
@@ -2636,7 +2639,7 @@ fn sync_usage_links(
     }
     document.usage_links_for = Some(entry_index);
     let (detail_w, detail_h) = document.detail_size;
-    layout_details(ui, document, project, detail_w, detail_h);
+    layout_details(ui, document, project, source, detail_w, detail_h);
 }
 
 /// Link widgets created for one used-by list; icons still awaiting their

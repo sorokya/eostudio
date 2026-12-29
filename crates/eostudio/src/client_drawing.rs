@@ -6,12 +6,12 @@ use std::sync::Arc;
 
 use bevel::{
     Align, Button, Canvas, CheckBox, ColorRole, ComboBox, ComboStyle, Grid, GridColumn, GroupBox,
-    Handle, Label, LinkLabel, ListBox, PageControl, Panel, ScrollBox, SpinEdit, TabSheet,
-    TextColor, Ui, Viewport,
+    Handle, Label, LinkLabel, ListBox, PageControl, Panel, PickList, PickRow, ScrollBox, SpinEdit,
+    TabSheet, TextColor, Ui, Viewport,
 };
 use eostudio_core::client_tables::{
-    ClientGroup, DIRECTION_KEYS, FieldValue, PlaceId, PoseAction, PoseGender, PoseSide,
-    ScreenAction,
+    ClientConstant, ClientGroup, DIRECTION_KEYS, FieldValue, PlaceId, PoseAction, PoseGender,
+    PoseSide, ScreenAction,
 };
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
@@ -61,6 +61,14 @@ pub enum FieldKind {
         ground: bool,
         offset: i64,
     },
+    /// A style number whose choices are shown as pictures.
+    PictureChoice(PictureChoiceKind),
+}
+
+/// Which picture choice a panel field uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PictureChoiceKind {
+    SwingEffect,
 }
 
 /// One scalar field shown in a panel row.
@@ -107,6 +115,14 @@ impl FieldDef {
             },
         }
     }
+
+    fn picture_choice(field: &str, label: &str, kind: PictureChoiceKind) -> Self {
+        Self {
+            field: field.to_owned(),
+            label: label.to_owned(),
+            kind: FieldKind::PictureChoice(kind),
+        }
+    }
 }
 
 /// The fields edited for one table entry, in panel-row order.
@@ -131,7 +147,11 @@ pub fn fields_for(group: ClientGroup, key: &str) -> Vec<FieldDef> {
             FieldDef::bool("flicker", "Player Flicker"),
         ],
         ClientGroup::Weapon => vec![
-            FieldDef::int("swing_effect", "Swing Effect", 0, 8),
+            FieldDef::picture_choice(
+                "swing_effect",
+                "Swing Effect",
+                PictureChoiceKind::SwingEffect,
+            ),
             FieldDef::bool("ranged", "Ranged Weapon"),
             FieldDef::bool("instrument", "Played as Instrument"),
         ],
@@ -214,6 +234,9 @@ pub struct PanelRow {
     pub pick: Option<Handle<LinkLabel<Msg>>>,
     /// Picture button for a graphics-library entry field.
     pub graphic: Option<Handle<Button<Msg>>>,
+    /// Picture-choice button and its popup list.
+    pub picture_choice: Option<Handle<Button<Msg>>>,
+    pub picture_pick: Option<Handle<PickList<Msg>>>,
 }
 
 /// The Client Drawing panel widgets.
@@ -338,6 +361,35 @@ pub fn build_panel<P: bevel::Container>(
                     row: row_index,
                 })),
         );
+        let picture_choice = ui.add(
+            group,
+            Button::new("")
+                .hint("Choose a picture")
+                .bounds(0, 0, 56, 20)
+                .visible(false)
+                .on_click(Msg::ClientDrawing(ClientDrawingMsg::OpenPictureChoice {
+                    doc: doc.clone(),
+                    row: row_index,
+                })),
+        );
+        let picture_pick = ui.add(
+            group,
+            PickList::new()
+                .image_size(32)
+                .visible_rows(7)
+                .width(200)
+                .placeholder("Filter pictures")
+                .on_pick({
+                    let doc = doc.clone();
+                    move |choice| {
+                        Msg::ClientDrawing(ClientDrawingMsg::PickPictureChoice {
+                            doc: doc.clone(),
+                            row: row_index,
+                            choice,
+                        })
+                    }
+                }),
+        );
         ui[spin].set_visible(false);
         ui[reset].set_visible(false);
         rows.push(PanelRow {
@@ -352,6 +404,8 @@ pub fn build_panel<P: bevel::Container>(
             axis_y: None,
             pick: None,
             graphic: Some(graphic),
+            picture_choice: Some(picture_choice),
+            picture_pick: Some(picture_pick),
         });
     }
     let grid = with_grid.then(|| {
@@ -558,6 +612,35 @@ pub fn build_document_panel<P: bevel::Container>(
                     row: row_index,
                 })),
         );
+        let picture_choice = ui.add(
+            group,
+            Button::new("")
+                .hint("Choose a picture")
+                .bounds(0, 0, 56, 20)
+                .visible(false)
+                .on_click(Msg::ClientDrawing(ClientDrawingMsg::OpenPictureChoice {
+                    doc: doc.clone(),
+                    row: row_index,
+                })),
+        );
+        let picture_pick = ui.add(
+            group,
+            PickList::new()
+                .image_size(32)
+                .visible_rows(7)
+                .width(200)
+                .placeholder("Filter pictures")
+                .on_pick({
+                    let doc = doc.clone();
+                    move |choice| {
+                        Msg::ClientDrawing(ClientDrawingMsg::PickPictureChoice {
+                            doc: doc.clone(),
+                            row: row_index,
+                            choice,
+                        })
+                    }
+                }),
+        );
         for handle in [spin, spin_y] {
             ui[handle].set_visible(false);
         }
@@ -576,6 +659,8 @@ pub fn build_document_panel<P: bevel::Container>(
             axis_y: Some(axis_y),
             pick: Some(pick),
             graphic: Some(graphic),
+            picture_choice: Some(picture_choice),
+            picture_pick: Some(picture_pick),
         });
     }
     ClientDrawingPanel {
@@ -889,6 +974,61 @@ fn gold_picture_image(
     Some(eostudio::thumbs::fit_image_height(cropped, max_height))
 }
 
+fn picture_choice_count(kind: PictureChoiceKind) -> usize {
+    match kind {
+        PictureChoiceKind::SwingEffect => 9,
+    }
+}
+
+fn picture_choice_value(kind: PictureChoiceKind, value: Option<FieldValue>) -> usize {
+    value
+        .and_then(FieldValue::as_i64)
+        .unwrap_or(0)
+        .clamp(0, picture_choice_count(kind).saturating_sub(1) as i64) as usize
+}
+
+fn picture_choice_label(kind: PictureChoiceKind, choice: usize) -> String {
+    match kind {
+        PictureChoiceKind::SwingEffect => format!("Swing {choice}"),
+    }
+}
+
+fn picture_choice_hint(kind: PictureChoiceKind, choice: usize) -> String {
+    match kind {
+        PictureChoiceKind::SwingEffect => {
+            format!("Swing Effect {choice} - click to choose a picture")
+        }
+    }
+}
+
+/// The picture for one `gfx002` resource 140 swing effect row
+/// (`K/Gfx_interface.cpp:580-589`; `K/Sys_weaponmap.cpp:8-12`). Row 0 is a drawn
+/// effect (weapons not listed use group 0), not none.
+fn swing_effect_choice_image(
+    source: &AppBitmapSource,
+    project: &Project,
+    choice: usize,
+    max_height: u32,
+) -> Option<bevel::Image> {
+    let cell = project
+        .client_tables
+        .constant(ClientConstant::SwingCellSize);
+    let cell = u32::try_from(cell)
+        .ok()
+        .filter(|cell| *cell > 0)
+        .unwrap_or(58);
+    let row = u32::try_from(choice).ok()?;
+    let bitmap = eostudio_render::BitmapRef::new(2, 140);
+    let image = crate::gfx_preview::bitmap_thumbnail(
+        source,
+        bitmap,
+        Some((0, row.checked_mul(cell)?, cell, cell)),
+        None,
+    )?;
+    let cropped = crop_visible_image(image)?;
+    Some(eostudio::thumbs::fit_image_height(cropped, max_height))
+}
+
 fn graphic_field_image(
     source: &AppBitmapSource,
     file: &str,
@@ -957,7 +1097,10 @@ fn refresh_document_panel(
         .iter()
         .take(visible)
         .map(|def| {
-            if matches!(def.x.kind, FieldKind::Graphic { .. }) {
+            if matches!(
+                def.x.kind,
+                FieldKind::Graphic { .. } | FieldKind::PictureChoice(_)
+            ) {
                 42
             } else {
                 22
@@ -1092,7 +1235,7 @@ fn refresh_document_panel(
             let control_w = match def.x.kind {
                 FieldKind::Int { .. } | FieldKind::Bool => 58,
                 FieldKind::Choice(_) => 104,
-                FieldKind::Graphic { .. } => 56,
+                FieldKind::Graphic { .. } | FieldKind::PictureChoice(_) => 56,
             };
             let reset_w = 42;
             let label_w = (width - 16 - control_w - reset_w - 10).clamp(60, 180);
@@ -1114,6 +1257,9 @@ fn refresh_document_panel(
             let spin_name = format!("{} {target_name}", def.label);
             if let Some(graphic) = row.graphic {
                 ui[graphic].set_visible(false);
+            }
+            if let Some(button) = row.picture_choice {
+                ui[button].set_visible(false);
             }
             match &def.x.kind {
                 FieldKind::Int { min, max } => {
@@ -1197,6 +1343,26 @@ fn refresh_document_panel(
                         ui[graphic].set_image(image);
                     }
                 }
+                FieldKind::PictureChoice(kind) => {
+                    ui[row.spin].set_visible(false);
+                    ui[row.check].set_visible(false);
+                    ui[row.combo].set_visible(false);
+                    if let Some(button) = row.picture_choice {
+                        ui[button].set_visible(true);
+                        ui[button].set_bounds(control_x, ry + 1, 56, 40);
+                        let name = format!("{} {target_name}", def.label);
+                        if ui[button].accessible_name_text() != Some(name.as_str()) {
+                            ui[button].set_accessible_name(name);
+                        }
+                        let choice = picture_choice_value(*kind, value);
+                        let hint = picture_choice_hint(*kind, choice);
+                        if ui[button].hint_text() != hint {
+                            ui[button].set_hint(hint);
+                        }
+                        let image = swing_effect_choice_image(source, project, choice, 36);
+                        ui[button].set_image(image);
+                    }
+                }
             }
         }
         ry += row_h;
@@ -1219,6 +1385,9 @@ fn refresh_document_panel(
         if let Some(graphic) = row.graphic {
             ui[graphic].set_visible(false);
         }
+        if let Some(button) = row.picture_choice {
+            ui[button].set_visible(false);
+        }
         ui[row.reset].set_visible(false);
     }
     ui[panel.reset_all].set_enabled(any_changed);
@@ -1227,10 +1396,12 @@ fn refresh_document_panel(
 
 /// Refreshes a panel for `target` and lays it out at `(x, y)` within a host
 /// of `width` pixels, returning the group height used.
+#[allow(clippy::too_many_arguments)]
 pub fn refresh_panel(
     ui: &mut Ui<Msg>,
     panel: &ClientDrawingPanel,
     project: &Project,
+    source: &AppBitmapSource,
     target: Option<&Target>,
     x: i32,
     y: i32,
@@ -1261,6 +1432,29 @@ pub fn refresh_panel(
     let columns_i32 = columns as i32;
     let row_w = ((content_w - 8 * (columns_i32 - 1)) / columns_i32).clamp(100, 330);
     let table_rows = visible_rows.div_ceil(columns);
+    let row_heights: Vec<i32> = entries
+        .iter()
+        .take(visible_rows)
+        .map(|def| match def.kind {
+            FieldKind::Graphic { .. } | FieldKind::PictureChoice(_) if !panel.compact => 42,
+            _ => row_h,
+        })
+        .collect();
+    let line_heights: Vec<i32> = (0..table_rows)
+        .map(|line| {
+            (0..columns)
+                .filter_map(|col| row_heights.get(line * columns + col).copied())
+                .max()
+                .unwrap_or(row_h)
+        })
+        .collect();
+    let mut line_y = Vec::with_capacity(table_rows);
+    let mut next_y = header_h;
+    for line_h in &line_heights {
+        line_y.push(next_y);
+        next_y += *line_h;
+    }
+    let total_rows_h = next_y - header_h;
     let frames = if target.group == ClientGroup::Effect {
         tables
             .field_value(target.group, &target.key, "frames")
@@ -1275,7 +1469,7 @@ pub fn refresh_panel(
     } else {
         0
     };
-    let height = header_h + table_rows as i32 * row_h + if grid_h > 0 { grid_h + 4 } else { 0 } + 4;
+    let height = header_h + total_rows_h + if grid_h > 0 { grid_h + 4 } else { 0 } + 4;
     ui[panel.group].set_bounds(x, y, width, height);
     ui[panel.hint].set_bounds(8, 17, (content_w - 86).max(40), 14);
     ui[panel.reset_all].set_bounds(width - 8 - 78, 2, 78, 20);
@@ -1287,6 +1481,9 @@ pub fn refresh_panel(
             ui[row.combo].set_visible(false);
             if let Some(graphic) = row.graphic {
                 ui[graphic].set_visible(false);
+            }
+            if let Some(button) = row.picture_choice {
+                ui[button].set_visible(false);
             }
             ui[row.reset].set_visible(false);
             continue;
@@ -1323,6 +1520,7 @@ pub fn refresh_panel(
             FieldKind::Int { .. } | FieldKind::Bool => 54,
             FieldKind::Choice(_) => 100,
             FieldKind::Graphic { .. } => 48,
+            FieldKind::PictureChoice(_) => 56,
         };
         let label_w = (row_w - control_w - reset_w - 10).clamp(30, 150);
         let control_x = label_w + 4;
@@ -1330,14 +1528,26 @@ pub fn refresh_panel(
         let col = (index as i32) % columns_i32;
         let line = (index as i32) / columns_i32;
         let rx = 8 + col * (row_w + 8);
-        let ry = header_h + line * row_h;
+        let ry = line_y.get(line as usize).copied().unwrap_or(header_h);
+        let line_h = line_heights.get(line as usize).copied().unwrap_or(row_h);
+        let tall = line_h > row_h;
+        let label_y = if tall { ry + (line_h - 14) / 2 } else { ry + 4 };
+        let control_y = if tall {
+            ry + (line_h - control_h) / 2
+        } else {
+            ry + 1
+        };
+        let reset_y = if tall { ry + (line_h - 20) / 2 } else { ry + 1 };
         ui[row.label].set_visible(true);
-        ui[row.label].set_bounds(rx, ry + 4, label_w, 14);
+        ui[row.label].set_bounds(rx, label_y, label_w, 14);
         if let Some(graphic) = row.graphic {
             ui[graphic].set_visible(false);
         }
+        if let Some(button) = row.picture_choice {
+            ui[button].set_visible(false);
+        }
         ui[row.reset].set_visible(true);
-        ui[row.reset].set_bounds(rx + reset_x, ry + 1, reset_w, 20);
+        ui[row.reset].set_bounds(rx + reset_x, reset_y, reset_w, 20);
         ui[row.reset].set_enabled(changed);
         let value = tables.field_value(target.group, &target.key, &def.field);
         let reset_name = format!("Reset {}", def.label);
@@ -1356,7 +1566,7 @@ pub fn refresh_panel(
                     .and_then(FieldValue::as_i64)
                     .unwrap_or(0)
                     .clamp(i64::from(*min), i64::from(*max)) as i32;
-                ui[row.spin].set_bounds(rx + control_x, ry + 1, 54, control_h);
+                ui[row.spin].set_bounds(rx + control_x, control_y, 54, control_h);
                 if ui[row.spin].get_value() != number {
                     ui[row.spin].set_value(number);
                 }
@@ -1370,7 +1580,12 @@ pub fn refresh_panel(
                 ui[row.check].set_visible(true);
                 ui[row.combo].set_visible(false);
                 let checked = value.and_then(FieldValue::as_bool).unwrap_or(false);
-                ui[row.check].set_bounds(rx + control_x, ry + 2, 17, 17);
+                ui[row.check].set_bounds(
+                    rx + control_x,
+                    if tall { ry + (line_h - 17) / 2 } else { ry + 2 },
+                    17,
+                    17,
+                );
                 if ui[row.check].is_checked() != checked {
                     ui[row.check].set_checked(checked);
                 }
@@ -1383,7 +1598,7 @@ pub fn refresh_panel(
                 ui[row.spin].set_visible(false);
                 ui[row.check].set_visible(false);
                 ui[row.combo].set_visible(true);
-                ui[row.combo].set_bounds(rx + control_x, ry + 1, 100, control_h);
+                ui[row.combo].set_bounds(rx + control_x, control_y, 100, control_h);
                 if def_changed || ui[row.combo].len() != labels.len() {
                     ui[row.combo].set_items(labels.iter().copied());
                 }
@@ -1410,6 +1625,33 @@ pub fn refresh_panel(
                     if ui[graphic].accessible_name_text() != Some(def.label.as_str()) {
                         ui[graphic].set_accessible_name(def.label.clone());
                     }
+                }
+            }
+            FieldKind::PictureChoice(kind) => {
+                ui[row.spin].set_visible(false);
+                ui[row.check].set_visible(false);
+                ui[row.combo].set_visible(false);
+                if let Some(button) = row.picture_choice {
+                    let button_h = if tall { 40 } else { control_h };
+                    let button_y = if tall { ry + 1 } else { control_y };
+                    let image_h = if tall {
+                        36
+                    } else {
+                        control_h.saturating_sub(2) as u32
+                    };
+                    ui[button].set_visible(true);
+                    ui[button].set_bounds(rx + control_x, button_y, 56, button_h);
+                    let name = format!("{} {}", def.label, target_name(project, target));
+                    if ui[button].accessible_name_text() != Some(name.as_str()) {
+                        ui[button].set_accessible_name(name);
+                    }
+                    let choice = picture_choice_value(*kind, value);
+                    let hint = picture_choice_hint(*kind, choice);
+                    if ui[button].hint_text() != hint {
+                        ui[button].set_hint(hint);
+                    }
+                    let image = swing_effect_choice_image(source, project, choice, image_h);
+                    ui[button].set_image(image);
                 }
             }
         }
@@ -1445,7 +1687,7 @@ pub fn refresh_panel(
                     }
                 }
             }
-            let grid_top = header_h + table_rows as i32 * row_h + 2;
+            let grid_top = header_h + total_rows_h + 2;
             let grid_w = if panel.grid_wide {
                 content_w
             } else {
@@ -2511,6 +2753,12 @@ impl App {
             ClientDrawingMsg::OpenGraphicPicker { doc, row } => {
                 self.open_client_drawing_graphic_picker(ui, &doc, row);
             }
+            ClientDrawingMsg::OpenPictureChoice { doc, row } => {
+                self.open_client_drawing_picture_choice(ui, &doc, row);
+            }
+            ClientDrawingMsg::PickPictureChoice { doc, row, choice } => {
+                self.pick_client_drawing_picture_choice(ui, &doc, row, choice);
+            }
             ClientDrawingMsg::SetDocumentField {
                 doc,
                 row,
@@ -2843,6 +3091,134 @@ impl App {
         if changed {
             self.refresh_client_drawing_doc(ui, doc);
         }
+    }
+
+    fn client_drawing_field_def(
+        &self,
+        doc: &DocKey,
+        row: usize,
+    ) -> Option<(ClientGroup, String, FieldDef)> {
+        let project = self.open.as_ref()?.project.as_ref();
+        if *doc == DocKey::ClientDrawing {
+            let drawing = self
+                .documents
+                .iter()
+                .find(|document| &document.key == doc)
+                .and_then(|document| document.client_drawing.as_ref())?;
+            let defs = document_rows(drawing, project, drawing.active_tab.get().min(2));
+            let def = defs.get(row)?;
+            Some((
+                def.x.group,
+                def.x.key.clone(),
+                FieldDef {
+                    field: def.x.field.clone(),
+                    label: def.label.clone(),
+                    kind: def.x.kind.clone(),
+                },
+            ))
+        } else {
+            let gfx = self
+                .documents
+                .iter()
+                .find(|document| &document.key == doc)
+                .and_then(|document| document.gfx.as_ref())?;
+            let target = target_for_gfx_document(gfx)?;
+            let def = fields_for(target.group, &target.key).get(row)?.clone();
+            Some((target.group, target.key, def))
+        }
+    }
+
+    fn client_drawing_panel_row(&self, doc: &DocKey, row: usize) -> Option<PanelRow> {
+        if *doc == DocKey::ClientDrawing {
+            let drawing = self
+                .documents
+                .iter()
+                .find(|document| &document.key == doc)
+                .and_then(|document| document.client_drawing.as_ref())?;
+            drawing.panels[drawing.active_tab.get().min(2)]
+                .rows
+                .get(row)
+                .cloned()
+        } else {
+            self.documents
+                .iter()
+                .find(|document| &document.key == doc)
+                .and_then(|document| document.gfx.as_ref())?
+                .client_drawing
+                .as_ref()?
+                .rows
+                .get(row)
+                .cloned()
+        }
+    }
+
+    fn open_client_drawing_picture_choice(
+        &mut self,
+        ui: &mut bevel::Ui<Msg>,
+        doc: &DocKey,
+        row: usize,
+    ) {
+        let Some((group, key, def)) = self.client_drawing_field_def(doc, row) else {
+            return;
+        };
+        let FieldKind::PictureChoice(kind) = def.kind else {
+            return;
+        };
+        let Some(panel_row) = self.client_drawing_panel_row(doc, row) else {
+            return;
+        };
+        let (Some(button), Some(pick)) = (panel_row.picture_choice, panel_row.picture_pick) else {
+            return;
+        };
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let project = Arc::clone(&open.project);
+        let Some(source) = self.bitmaps.as_ref().cloned() else {
+            return;
+        };
+        let current = picture_choice_value(
+            kind,
+            project.client_tables.field_value(group, &key, &def.field),
+        );
+        let rows: Vec<PickRow> = (0..picture_choice_count(kind))
+            .map(|choice| {
+                let mut pick_row = PickRow::new(picture_choice_label(kind, choice));
+                if let Some(image) = swing_effect_choice_image(&source, &project, choice, 32) {
+                    pick_row = pick_row.image(image);
+                }
+                pick_row
+            })
+            .collect();
+        ui[pick].set_rows(rows);
+        ui.open_pick_list_below(pick, button);
+        ui[pick].select(Some(current));
+    }
+
+    fn pick_client_drawing_picture_choice(
+        &mut self,
+        ui: &mut bevel::Ui<Msg>,
+        doc: &DocKey,
+        row: usize,
+        choice: usize,
+    ) {
+        let Some((group, key, def)) = self.client_drawing_field_def(doc, row) else {
+            return;
+        };
+        let FieldKind::PictureChoice(kind) = def.kind else {
+            return;
+        };
+        if choice >= picture_choice_count(kind) {
+            return;
+        }
+        self.apply_client_tables_value(
+            ui,
+            doc,
+            group,
+            &key,
+            &def.field,
+            FieldValue::Int(choice as i64),
+        );
     }
 
     fn open_client_drawing_graphic_picker(

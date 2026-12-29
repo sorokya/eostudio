@@ -93,6 +93,14 @@ pub enum ClientDrawingMsg {
     ResetAll { doc: DocKey },
     /// Open the graphic picker for a panel row's graphic field.
     OpenGraphicPicker { doc: DocKey, row: usize },
+    /// Open a picture choice popup for a panel row.
+    OpenPictureChoice { doc: DocKey, row: usize },
+    /// A picture choice popup row was picked.
+    PickPictureChoice {
+        doc: DocKey,
+        row: usize,
+        choice: usize,
+    },
     /// A compact document field row was edited.
     SetDocumentField {
         doc: DocKey,
