@@ -1657,7 +1657,7 @@ fn past_tense_action(name: &str) -> String {
         "Back" if rest.is_none() => "Went Back",
         "Back" => "Went back",
         "Buy" => "Bought",
-        "Cancel" => "Cancelled",
+        "Cancel" => "Canceled",
         "Cast" => "Cast",
         "Change" => "Changed",
         "Choose" => "Chose",
