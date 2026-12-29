@@ -16,8 +16,8 @@ use bevel::{
     ScrollZoomAction, Ui, Viewport,
 };
 use eostudio_core::client_tables::{
-    ClientGroup, ClientTables, PlaceId, PoseAction, PoseGender, PoseSide, defaults_03x_shared,
-    defaults_0028_shared,
+    ClientGroup, ClientTables, DIRECTION_KEYS, PlaceId, PoseAction, PoseGender, PoseSide,
+    ScreenAction, defaults_03x_shared, defaults_0028_shared,
 };
 use eostudio_core::gfx_lib::{self, SheetKind};
 use eostudio_core::keys::Key;
@@ -133,6 +133,8 @@ pub enum ClientSubject {
         direction: Direction,
         action: CharacterAction,
         frame: u8,
+        /// Whether the Whole Figure row is the picked row.
+        whole_figure: bool,
     },
     /// A sample actor with its editable labels.
     Labels {
@@ -1201,6 +1203,20 @@ impl ClientView {
             .map(|entry| entry.hit)
     }
 
+    /// Builds the outline handle for the Whole Figure screen position.
+    pub fn pose_whole_figure_hit(
+        &self,
+        project: &Project,
+        source: &AppBitmapSource,
+        subject: &ClientSubject,
+        outfit: &OutfitSettings,
+    ) -> Option<OffsetHit> {
+        let anchor = self.subject_anchor(project);
+        let tables = source.client_tables();
+        let defaults = default_client_tables(&tables.preset);
+        whole_figure_hit(project, source, outfit, subject, &tables, &defaults, anchor)
+    }
+
     /// Finds the editable offset handle at a viewport point.
     #[allow(clippy::too_many_arguments)]
     pub fn offset_hit(
@@ -1378,7 +1394,15 @@ impl ClientView {
                     fields,
                 })
             }
-            ClientSubject::Pose { .. } => {
+            ClientSubject::Pose { whole_figure, .. } => {
+                if (all_frames || *whole_figure)
+                    && let Some(hit) = whole_figure_hit(
+                        project, source, outfit, subject, &tables, &defaults, anchor,
+                    )
+                    && in_rect(hit.rect)
+                {
+                    return Some(hit);
+                }
                 let entries = pose_layer_entries(
                     project, source, outfit, subject, &tables, &defaults, anchor,
                 )?;
@@ -2446,6 +2470,82 @@ fn pose_layer_of(
     Some(layer)
 }
 
+fn whole_figure_screen_action(pose: PoseAction) -> ScreenAction {
+    match pose {
+        PoseAction::Stand => ScreenAction::Stand,
+        PoseAction::Walk => ScreenAction::WalkBase,
+        PoseAction::Attack1 => ScreenAction::Stand,
+        PoseAction::Attack2 => ScreenAction::MeleeAttack,
+        PoseAction::Ranged => ScreenAction::RangedAttack,
+        PoseAction::Cast => ScreenAction::Stand,
+        PoseAction::Chair => ScreenAction::SitChair,
+        PoseAction::Floor => ScreenAction::SitFloor,
+    }
+}
+
+fn whole_figure_hit(
+    project: &Project,
+    source: &AppBitmapSource,
+    outfit: &OutfitSettings,
+    subject: &ClientSubject,
+    tables: &ClientTables,
+    defaults: &ClientTables,
+    anchor: (i32, i32),
+) -> Option<OffsetHit> {
+    let ClientSubject::Pose {
+        pose,
+        direction,
+        action,
+        frame,
+        ..
+    } = subject
+    else {
+        return None;
+    };
+    let (appearance, equipment) = subject_character(project, source, outfit, subject)?;
+    let sprites = character_sprites(
+        appearance, equipment, *direction, *action, *frame, anchor, source,
+    );
+    let cell = sprites.first()?;
+    let rect = (
+        cell.dst.0,
+        cell.dst.1,
+        eostudio_render::PLAYER_FRAME_WIDTH,
+        eostudio_render::PLAYER_FRAME_HEIGHT,
+    );
+    let screen_action = whole_figure_screen_action(*pose);
+    let direction_index = usize::from(direction.as_u8());
+    let direction_key = DIRECTION_KEYS
+        .get(direction_index)
+        .copied()
+        .unwrap_or("down");
+    let key = format!("{}.{}", screen_action.key(), direction_key);
+    let row = tables
+        .screen
+        .iter()
+        .find(|row| row.action == screen_action && usize::from(row.direction) == direction_index)?;
+    let default_row = defaults
+        .screen
+        .iter()
+        .find(|row| row.action == screen_action && usize::from(row.direction) == direction_index)?;
+    Some(OffsetHit {
+        group: ClientGroup::Screen,
+        key,
+        label: "Whole Figure".to_owned(),
+        rect,
+        value: (row.x, row.y),
+        default_value: (default_row.x, default_row.y),
+        x_sign: 1,
+        y_sign: 1,
+        fields: vec![OffsetFieldPair {
+            x_field: Some("x".to_owned()),
+            y_field: Some("y".to_owned()),
+            x_sign: 1,
+            y_sign: 1,
+        }],
+    })
+}
+
 struct PoseLayerEntry {
     layer: PoseLayer,
     rect: (i32, i32, i32, i32),
@@ -2468,6 +2568,7 @@ fn pose_layer_entries(
         direction,
         action,
         frame,
+        ..
     } = subject
     else {
         return None;

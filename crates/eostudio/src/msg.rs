@@ -112,6 +112,8 @@ pub enum ClientDrawingMsg {
         doc: DocKey,
         action: ClientViewAction,
     },
+    /// A compact document row was picked (for example Whole Figure).
+    SelectDocumentRow { doc: DocKey, row: usize },
     /// Character Poses side choice (0 Front, 1 Back).
     PoseSide { doc: DocKey, row: usize },
     /// Character Poses gender choice (0 Female, 1 Male).

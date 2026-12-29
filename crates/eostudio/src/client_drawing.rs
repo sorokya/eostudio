@@ -6,11 +6,12 @@ use std::sync::Arc;
 
 use bevel::{
     Align, Button, Canvas, CheckBox, ColorRole, ComboBox, ComboStyle, Grid, GridColumn, GroupBox,
-    Handle, Label, ListBox, PageControl, Panel, ScrollBox, SpinEdit, TabSheet, TextColor, Ui,
-    Viewport,
+    Handle, Label, LinkLabel, ListBox, PageControl, Panel, ScrollBox, SpinEdit, TabSheet,
+    TextColor, Ui, Viewport,
 };
 use eostudio_core::client_tables::{
-    ClientGroup, FieldValue, PlaceId, PoseAction, PoseGender, PoseSide,
+    ClientGroup, DIRECTION_KEYS, FieldValue, PlaceId, PoseAction, PoseGender, PoseSide,
+    ScreenAction,
 };
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
@@ -188,6 +189,7 @@ pub struct PanelRow {
     pub spin_y: Option<Handle<SpinEdit<Msg>>>,
     pub axis_x: Option<Handle<Label>>,
     pub axis_y: Option<Handle<Label>>,
+    pub pick: Option<Handle<LinkLabel<Msg>>>,
 }
 
 /// The Client Drawing panel widgets.
@@ -311,6 +313,7 @@ pub fn build_panel<P: bevel::Container>(
             spin_y: None,
             axis_x: None,
             axis_y: None,
+            pick: None,
         });
     }
     let grid = with_grid.then(|| {
@@ -396,7 +399,21 @@ pub fn build_document_panel<P: bevel::Container>(
         let row_index = rows.len();
         let label = ui.add(
             group,
-            Label::new("").show_accel_char(false).bounds(0, 0, 100, 14),
+            Label::new("")
+                .show_accel_char(false)
+                .auto_size(false)
+                .bounds(0, 0, 100, 14),
+        );
+        let pick = ui.add(
+            group,
+            LinkLabel::new("")
+                .auto_size(false)
+                .accessible_name("Pick row")
+                .bounds(0, 0, 100, 14)
+                .on_click(Msg::ClientDrawing(ClientDrawingMsg::SelectDocumentRow {
+                    doc: doc.clone(),
+                    row: row_index,
+                })),
         );
         let axis_x = ui.add(
             group,
@@ -509,6 +526,7 @@ pub fn build_document_panel<P: bevel::Container>(
             spin_y: Some(spin_y),
             axis_x: Some(axis_x),
             axis_y: Some(axis_y),
+            pick: Some(pick),
         });
     }
     ClientDrawingPanel {
@@ -552,9 +570,14 @@ fn rows_from_fields(
     let mut index = 0;
     while index < defs.len() {
         let def = &defs[index];
-        if let Some(prefix) = def.field.strip_suffix("_x")
+        let pair_y = def
+            .field
+            .strip_suffix("_x")
+            .map(|prefix| format!("{prefix}_y"))
+            .or_else(|| (def.field == "x").then(|| "y".to_owned()));
+        if let Some(expected_y) = pair_y
             && index + 1 < defs.len()
-            && defs[index + 1].field == format!("{prefix}_y")
+            && defs[index + 1].field == expected_y
         {
             let y = &defs[index + 1];
             let label = pair_label.map(str::to_owned).unwrap_or_else(|| {
@@ -601,6 +624,22 @@ fn rows_from_fields(
     out
 }
 
+fn screen_actions_for_pose(action: PoseAction) -> Vec<(ScreenAction, &'static str)> {
+    match action {
+        PoseAction::Stand => vec![(ScreenAction::Stand, "Whole Figure")],
+        PoseAction::Walk => vec![
+            (ScreenAction::WalkBase, "Whole Figure"),
+            (ScreenAction::WalkStep, "Per Walk Step"),
+        ],
+        PoseAction::Attack1 => vec![(ScreenAction::Stand, "Whole Figure")],
+        PoseAction::Attack2 => vec![(ScreenAction::MeleeAttack, "Whole Figure")],
+        PoseAction::Ranged => vec![(ScreenAction::RangedAttack, "Whole Figure")],
+        PoseAction::Cast => vec![(ScreenAction::Stand, "Whole Figure")],
+        PoseAction::Chair => vec![(ScreenAction::SitChair, "Whole Figure")],
+        PoseAction::Floor => vec![(ScreenAction::SitFloor, "Whole Figure")],
+    }
+}
+
 fn document_rows(doc: &ClientDrawingDoc, project: &Project, tab: usize) -> Vec<DocRowDef> {
     let tab = tab.min(2);
     let rows = doc.rows.borrow();
@@ -615,19 +654,36 @@ fn document_rows(doc: &ClientDrawingDoc, project: &Project, tab: usize) -> Vec<D
             let Some(action) = PoseAction::from_key(&row.key) else {
                 return Vec::new();
             };
+            let mut out = Vec::new();
+            let direction = doc.pose_direction.get();
+            let direction_key = DIRECTION_KEYS
+                .get(direction.as_u8() as usize)
+                .copied()
+                .unwrap_or("down");
+            for (screen, label) in screen_actions_for_pose(action) {
+                let key = format!("{}.{}", screen.key(), direction_key);
+                out.extend(rows_from_fields(
+                    ClientGroup::Screen,
+                    &key,
+                    fields_for(ClientGroup::Screen, &key),
+                    Some(label),
+                    None,
+                ));
+            }
             let key = format!(
                 "{}.{}.{}",
                 action.key(),
                 doc.pose_side.get().key(),
                 doc.pose_gender.get().key()
             );
-            rows_from_fields(
+            out.extend(rows_from_fields(
                 ClientGroup::Pose,
                 &key,
                 fields_for(ClientGroup::Pose, &key),
                 None,
                 None,
-            )
+            ));
+            out
         }
         1 => match row.group {
             ClientGroup::Place => rows_from_fields(
@@ -665,6 +721,7 @@ pub fn refresh_document_panel(
     panel: &ClientDrawingPanel,
     project: &Project,
     defs: &[DocRowDef],
+    selected_row: usize,
     x: i32,
     y: i32,
     width: i32,
@@ -709,6 +766,9 @@ pub fn refresh_document_panel(
         } else {
             None
         });
+        if ui[row.label].is_bold() != (index == selected_row) {
+            ui[row.label].set_bold(index == selected_row);
+        }
         let ry = header_h + index as i32 * row_h;
         ui[row.label].set_visible(true);
         ui[row.reset].set_visible(true);
@@ -733,6 +793,10 @@ pub fn refresh_document_panel(
             let spin_y_x = axis_y_x + axis_w;
             let reset_x = spin_y_x + spin_w + 4;
             ui[row.label].set_bounds(label_x, ry + 3, label_w, 14);
+            if let Some(pick) = row.pick {
+                ui[pick].set_visible(true);
+                ui[pick].set_bounds(label_x, ry + 3, label_w, 14);
+            }
             if let (Some(axis_x), Some(axis_y)) = (row.axis_x, row.axis_y) {
                 ui[axis_x].set_visible(true);
                 ui[axis_y].set_visible(true);
@@ -799,6 +863,10 @@ pub fn refresh_document_panel(
             let reset_w = 42;
             let label_w = (width - 16 - control_w - reset_w - 10).clamp(60, 180);
             ui[row.label].set_bounds(8, ry + 3, label_w, 14);
+            if let Some(pick) = row.pick {
+                ui[pick].set_visible(true);
+                ui[pick].set_bounds(8, ry + 3, label_w, 14);
+            }
             let control_x = 8 + label_w + 4;
             let reset_x = control_x + control_w + 4;
             ui[row.reset].set_bounds(reset_x, ry, reset_w, control_h);
@@ -865,6 +933,9 @@ pub fn refresh_document_panel(
     }
     for row in panel.rows.iter().skip(visible) {
         ui[row.label].set_visible(false);
+        if let Some(pick) = row.pick {
+            ui[pick].set_visible(false);
+        }
         ui[row.spin].set_visible(false);
         if let Some(spin_y) = row.spin_y {
             ui[spin_y].set_visible(false);
@@ -1301,6 +1372,10 @@ pub struct ClientDrawingDoc {
     pub pose_gender_combo: Option<Handle<ComboBox<Msg>>>,
     pub pose_side: Cell<PoseSide>,
     pub pose_gender: Cell<PoseGender>,
+    /// Direction shown in the view and used for the screen offsets.
+    pub pose_direction: Cell<Direction>,
+    /// Compact row picked in the numbers block.
+    pub selected_document_row: Cell<usize>,
     /// Prefix of the pose layer whose numbers were last edited or clicked.
     pub selected_pose_layer: RefCell<Option<String>>,
 }
@@ -1550,6 +1625,8 @@ pub fn build_document(
         pose_gender_combo,
         pose_side: Cell::new(PoseSide::Front),
         pose_gender: Cell::new(PoseGender::Female),
+        pose_direction: Cell::new(Direction::Down),
+        selected_document_row: Cell::new(0),
         selected_pose_layer: RefCell::new(None),
     };
     layout_document(ui, &mut doc, 900, 560);
@@ -1657,7 +1734,16 @@ pub fn refresh_document(
             ui[doc.lists[tab_index]].select(Some(selected));
         }
         let defs = document_rows(doc, project, tab_index);
-        refresh_document_panel(ui, &doc.panels[tab_index], project, &defs, 4, 4, panel_w);
+        refresh_document_panel(
+            ui,
+            &doc.panels[tab_index],
+            project,
+            &defs,
+            doc.selected_document_row.get(),
+            4,
+            4,
+            panel_w,
+        );
     }
     ui[doc.preview_hint].set_visible(false);
     if let Some(subject) = client_subject_for(doc, project, source) {
@@ -1669,13 +1755,22 @@ pub fn refresh_document(
         doc.client_state.direction = direction;
         doc.client_state.direction_override = Some(direction);
         let pinned = if tab == 0 {
-            doc.selected_pose_layer
-                .borrow()
-                .as_deref()
-                .and_then(|prefix| {
-                    doc.client_state
-                        .pose_layer_hit_by_prefix(project, source, &subject, &outfit, prefix)
-                })
+            let defs = document_rows(doc, project, 0);
+            let whole = defs
+                .get(doc.selected_document_row.get())
+                .is_some_and(|row| row.label == "Whole Figure");
+            if whole {
+                doc.client_state
+                    .pose_whole_figure_hit(project, source, &subject, &outfit)
+            } else {
+                doc.selected_pose_layer
+                    .borrow()
+                    .as_deref()
+                    .and_then(|prefix| {
+                        doc.client_state
+                            .pose_layer_hit_by_prefix(project, source, &subject, &outfit, prefix)
+                    })
+            }
         } else {
             None
         };
@@ -1724,10 +1819,10 @@ pub(crate) fn client_subject_for(
             let pose = PoseAction::from_key(&row.key)?;
             let side = doc.pose_side.get();
             let gender = doc.pose_gender.get();
-            let direction = match side {
-                PoseSide::Front => Direction::Down,
-                PoseSide::Back => Direction::Left,
-            };
+            let direction = doc.pose_direction.get();
+            let whole_figure = document_rows(doc, _project, 0)
+                .get(doc.selected_document_row.get())
+                .is_some_and(|row| row.label == "Whole Figure");
             let (action, frame) = match pose {
                 PoseAction::Stand => (CharacterAction::Stand, 0),
                 PoseAction::Walk => (CharacterAction::Walk, 2),
@@ -1745,6 +1840,7 @@ pub(crate) fn client_subject_for(
                 direction,
                 action,
                 frame,
+                whole_figure,
             })
         }
         1 => {
@@ -1861,6 +1957,9 @@ impl App {
                     if len > 0 {
                         drawing.selected[tab].set(row.min(len - 1));
                     }
+                    if tab == 0 {
+                        drawing.selected_document_row.set(0);
+                    }
                 }
                 self.refresh_client_drawing_doc(ui, &doc);
             }
@@ -1909,6 +2008,32 @@ impl App {
             } => {
                 self.reset_client_offset(ui, &doc, group, &key, &fields);
             }
+            ClientDrawingMsg::SelectDocumentRow { doc, row } => {
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                let project = Arc::clone(&open.project);
+                if let Some(drawing) = self
+                    .documents
+                    .iter_mut()
+                    .find(|d| d.key == doc)
+                    .and_then(|d| d.client_drawing.as_mut())
+                {
+                    drawing.selected_document_row.set(row);
+                    if drawing.active_tab.get().min(2) == 0 {
+                        let defs = document_rows(drawing, &project, 0);
+                        let prefix = defs.get(row).and_then(|def| {
+                            if def.x.group == ClientGroup::Pose {
+                                def.x.field.strip_suffix("_x").map(str::to_owned)
+                            } else {
+                                None
+                            }
+                        });
+                        drawing.selected_pose_layer.replace(prefix);
+                    }
+                }
+                self.refresh_client_drawing_doc(ui, &doc);
+            }
             ClientDrawingMsg::PoseSide { doc, row } => {
                 if let Some(drawing) = self
                     .documents
@@ -1916,10 +2041,16 @@ impl App {
                     .find(|d| d.key == doc)
                     .and_then(|d| d.client_drawing.as_mut())
                 {
-                    drawing.pose_side.set(if row == 1 {
+                    let side = if row == 1 {
                         PoseSide::Back
                     } else {
                         PoseSide::Front
+                    };
+                    drawing.pose_side.set(side);
+                    drawing.pose_direction.set(if side == PoseSide::Back {
+                        Direction::Left
+                    } else {
+                        Direction::Down
                     });
                 }
                 self.refresh_client_drawing_doc(ui, &doc);
@@ -2065,10 +2196,22 @@ impl App {
                     .and_then(|field| field.strip_suffix("_x"))
                     .unwrap_or("")
                     .to_owned();
+                let defs = self.documents[index]
+                    .client_drawing
+                    .as_ref()
+                    .map(|drawing| document_rows(drawing, &project, 0))
+                    .unwrap_or_default();
+                let selected_row = defs.iter().position(|def| {
+                    def.x.group == ClientGroup::Pose
+                        && def.x.field.strip_suffix("_x") == Some(prefix.as_str())
+                });
                 if let Some(drawing) = self.documents[index].client_drawing.as_mut() {
                     drawing.selected_pose_layer.replace(Some(prefix.clone()));
+                    if let Some(row) = selected_row {
+                        drawing.selected_document_row.set(row);
+                    }
                 }
-                focus_field = pose_layer_row_index(&prefix);
+                focus_field = selected_row.or_else(|| pose_layer_row_index(&prefix));
             }
             drop(subject);
             drop(project);
@@ -2133,6 +2276,7 @@ impl App {
             }
             ClientViewAction::Direction(direction) => {
                 if drawing.active_tab.get() == 0 {
+                    drawing.pose_direction.set(direction);
                     drawing.pose_side.set(if direction.is_front_side() {
                         PoseSide::Front
                     } else {

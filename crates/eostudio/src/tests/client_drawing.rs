@@ -612,9 +612,10 @@ fn client_drawing_document_tabs_edit_undo_resize_and_tree_key() {
 
     // Character Poses first row: edit and undo one step.
     let pose_before = project.client_tables.poses[0].offsets.hair.x;
-    h.send(Msg::ClientDrawing(ClientDrawingMsg::SetField {
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::SetDocumentField {
         doc: doc.clone(),
-        row: 0,
+        row: 1,
+        axis: 0,
         value: FieldValue::Int(i64::from(pose_before + 12)),
     }));
     let _ = h.render();
@@ -635,8 +636,8 @@ fn client_drawing_document_tabs_edit_undo_resize_and_tree_key() {
             .and_then(|document| document.client_drawing.as_ref())
             .unwrap();
         (
-            drawing.panels[0].rows[0].label,
-            drawing.panels[0].rows[0].spin,
+            drawing.panels[0].rows[1].label,
+            drawing.panels[0].rows[1].spin,
         )
     };
     assert!(h.ui()[label0].caption().ends_with('*'));
@@ -1002,8 +1003,8 @@ fn find_offset_point(
         )
     };
     let subject = subject?;
-    for y in (4..(rect.height - 4)).step_by(3) {
-        for x in (4..(rect.width - 4)).step_by(3) {
+    for y in (4..(rect.height - 4)).step_by(6) {
+        for x in (4..(rect.width - 4)).step_by(6) {
             if let Some(hit) = state.offset_hit(&project, &source, &subject, &outfit, (x, y), false)
                 && want(&hit)
             {
@@ -1578,6 +1579,20 @@ fn r7_drag_point3_client_drawing_dressed_pose_layers_labels_gold_and_plain_words
         _ => panic!("expected pose subject"),
     }
 
+    // Click a non-whole row first so layer hits are active.
+    let hair_row_label = {
+        let drawing = h
+            .app()
+            .documents
+            .iter()
+            .find(|d| d.key == doc)
+            .and_then(|d| d.client_drawing.as_ref())
+            .unwrap();
+        drawing.panels[0].rows[2].label
+    };
+    h.click_widget(hair_row_label);
+    let _ = h.render();
+
     // Click a layer: it becomes the outlined layer and its numbers are picked.
     let doc_for_click = doc.clone();
     let search = |h: &mut Harness<App>| -> Option<Point> {
@@ -1624,7 +1639,7 @@ fn r7_drag_point3_client_drawing_dressed_pose_layers_labels_gold_and_plain_words
             .and_then(|d| d.client_drawing.as_ref())
             .unwrap();
         let selected = drawing.selected_pose_layer.borrow().clone();
-        (drawing.panels[0].rows[3].spin, selected)
+        (drawing.panels[0].rows[5].spin, selected)
     };
     let lines = h.ui()[preview].renderer().scene().lines.len();
     assert_eq!(selected_layer.as_deref(), Some("armor"));
@@ -2129,7 +2144,27 @@ fn r7_drag2_point1_client_drawing_layout_view_export_compact_fields_and_wide_lib
             .rows[0]
             .label;
         let first_label = h.ui()[first_label_handle].caption().to_owned();
-        assert_eq!(first_label, "Hair");
+        assert_eq!(first_label, "Whole Figure");
+        let labels: Vec<String> = {
+            let handles: Vec<_> = h
+                .app()
+                .documents
+                .iter()
+                .find(|d| d.key == doc)
+                .and_then(|d| d.client_drawing.as_ref())
+                .unwrap()
+                .panels[0]
+                .rows
+                .iter()
+                .map(|row| row.label)
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| h.ui()[handle].caption().to_owned())
+                .filter(|caption| !caption.is_empty())
+                .collect()
+        };
+        assert!(labels.iter().any(|label| label == "Hair"), "{labels:?}");
         let reset_handle = h
             .app()
             .documents
@@ -2177,6 +2212,259 @@ fn r7_drag2_point1_client_drawing_layout_view_export_compact_fields_and_wide_lib
             );
         }
     }
+}
+
+#[test]
+fn r7_drag2_point2_screen_positions_whole_figure_walk_step_and_shift_drag() {
+    let Some((mut h, _temp, _hooks, _project)) = open_review_project("r7-drag2-point2", 1024, 768)
+    else {
+        eprintln!("skipping r7_drag2_point2: test data is missing");
+        return;
+    };
+    let doc = DocKey::ClientDrawing;
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    let preview = h
+        .app()
+        .documents
+        .iter()
+        .find(|d| d.key == doc)
+        .and_then(|d| d.client_drawing.as_ref())
+        .unwrap()
+        .preview;
+    let row_labels = |h: &mut Harness<App>| -> Vec<String> {
+        let handles: Vec<_> = h
+            .app()
+            .documents
+            .iter()
+            .find(|d| d.key == doc)
+            .and_then(|d| d.client_drawing.as_ref())
+            .unwrap()
+            .panels[0]
+            .rows
+            .iter()
+            .map(|row| row.label)
+            .collect();
+        let mut labels = Vec::new();
+        for handle in handles {
+            let label = h.ui()[handle].caption().to_owned();
+            if !label.is_empty() {
+                labels.push(label);
+            }
+        }
+        labels
+    };
+    let labels = row_labels(&mut h);
+    assert_eq!(labels[0], "Whole Figure");
+    assert!(labels.iter().any(|label| label == "Hair"));
+
+    // Pick the Whole Figure row and drag the figure: its screen offset changes.
+    let first_row_label = h
+        .app()
+        .documents
+        .iter()
+        .find(|d| d.key == doc)
+        .and_then(|d| d.client_drawing.as_ref())
+        .unwrap()
+        .panels[0]
+        .rows[0]
+        .label;
+    h.click_widget(first_row_label);
+    let _ = h.render();
+    let point = find_offset_point(&mut h, &doc, preview, |hit| {
+        hit.group == ClientGroup::Screen
+    })
+    .expect("whole figure handle when Whole Figure is picked");
+    let zoom = h
+        .app()
+        .documents
+        .iter()
+        .find(|d| d.key == doc)
+        .and_then(|d| d.client_drawing.as_ref())
+        .unwrap()
+        .client_state
+        .zoom;
+    let screen_x = i32::from(zoom.max(1));
+    let drag_x = screen_x / 2 + screen_x / 4;
+    let drag_y = screen_x / 4;
+    let dx = (f64::from(drag_x) * 100.0 / f64::from(screen_x)).round() as i32;
+    let dy = (f64::from(drag_y) * 100.0 / f64::from(screen_x)).round() as i32;
+    let before = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .client_tables
+        .screen_offset(eostudio_core::client_tables::ScreenAction::Stand, 0);
+    drag_steps(&mut h, point, drag_x, drag_y, false);
+    let after = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .client_tables
+        .screen_offset(eostudio_core::client_tables::ScreenAction::Stand, 0);
+    assert_eq!((after.x - before.x, after.y - before.y), (dx, dy));
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+
+    // Walk has Whole Figure and Per Walk Step rows, following the direction
+    // chosen with the view's direction buttons.
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::SelectRow {
+        doc: doc.clone(),
+        tab: 0,
+        row: 1,
+    }));
+    let left_button = h
+        .find::<Button<Msg>>("Client Direction Left")
+        .expect("Client View direction Left");
+    h.click_widget(left_button);
+    let _ = h.render();
+    let labels = row_labels(&mut h);
+    assert_eq!(labels[0], "Whole Figure");
+    assert_eq!(labels[1], "Per Walk Step");
+    let before_base = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .client_tables
+        .screen_offset(eostudio_core::client_tables::ScreenAction::WalkBase, 1);
+    let before_step = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .client_tables
+        .screen_offset(eostudio_core::client_tables::ScreenAction::WalkStep, 1);
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::SetDocumentField {
+        doc: doc.clone(),
+        row: 0,
+        axis: 0,
+        value: FieldValue::Int(i64::from(before_base.x) + 3),
+    }));
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::SetDocumentField {
+        doc: doc.clone(),
+        row: 1,
+        axis: 1,
+        value: FieldValue::Int(i64::from(before_step.y) - 2),
+    }));
+    let _ = h.render();
+    let tables = &h.app().open.as_ref().unwrap().project.client_tables;
+    assert_eq!(
+        tables
+            .screen_offset(eostudio_core::client_tables::ScreenAction::WalkBase, 1)
+            .x,
+        before_base.x + 3
+    );
+    assert_eq!(
+        tables
+            .screen_offset(eostudio_core::client_tables::ScreenAction::WalkStep, 1)
+            .y,
+        before_step.y - 2
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+
+    // Picking another row (Hair) and Shift-dragging the figure still moves
+    // the Whole Figure screen offset, not the pose layer.
+    let hair_row = {
+        let drawing = h
+            .app()
+            .documents
+            .iter()
+            .find(|d| d.key == doc)
+            .and_then(|d| d.client_drawing.as_ref())
+            .unwrap();
+        let labels = row_labels(&mut h);
+        labels.iter().position(|label| label == "Hair").unwrap()
+    };
+    let hair_label = h
+        .app()
+        .documents
+        .iter()
+        .find(|d| d.key == doc)
+        .and_then(|d| d.client_drawing.as_ref())
+        .unwrap()
+        .panels[0]
+        .rows[hair_row]
+        .label;
+    h.click_widget(hair_label);
+    let _ = h.render();
+    eprintln!(
+        "DBG selected_row={} layer={:?}",
+        h.app()
+            .documents
+            .iter()
+            .find(|d| d.key == doc)
+            .and_then(|d| d.client_drawing.as_ref())
+            .unwrap()
+            .selected_document_row
+            .get(),
+        h.app()
+            .documents
+            .iter()
+            .find(|d| d.key == doc)
+            .and_then(|d| d.client_drawing.as_ref())
+            .unwrap()
+            .selected_pose_layer
+            .borrow()
+            .clone()
+    );
+    let point = find_offset_point(&mut h, &doc, preview, |hit| hit.group == ClientGroup::Pose)
+        .expect("pose layer point");
+    let pos_key = {
+        let drawing = h
+            .app()
+            .documents
+            .iter()
+            .find(|d| d.key == doc)
+            .and_then(|d| d.client_drawing.as_ref())
+            .unwrap();
+        crate::client_drawing::current_target(drawing, &h.app().open.as_ref().unwrap().project)
+            .unwrap()
+            .key
+    };
+    let before_pos = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .client_tables
+        .field_value(ClientGroup::Pose, &pos_key, "hair_x")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    let before_base = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .client_tables
+        .screen_offset(eostudio_core::client_tables::ScreenAction::WalkBase, 1);
+    drag_steps(&mut h, point, screen_x / 2, 0, true);
+    let tables = &h.app().open.as_ref().unwrap().project.client_tables;
+    let after_base = tables.screen_offset(eostudio_core::client_tables::ScreenAction::WalkBase, 1);
+    let after_pos = tables
+        .field_value(ClientGroup::Pose, &pos_key, "hair_x")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    assert_eq!(
+        after_base.x - before_base.x,
+        ((screen_x / 2) * 100 / screen_x).max(1),
+        "Shift-drag moves the Whole Figure offset"
+    );
+    assert_eq!(
+        after_pos, before_pos,
+        "Shift-drag leaves the pose layer alone"
+    );
 }
 
 #[test]
