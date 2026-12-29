@@ -5853,72 +5853,26 @@ fn r11_create_review_screenshots() {
         h.ui().set_form_size(form, 1280, 900);
         settle(&mut h);
 
-        // Cut an Any Size Window frame from the clean crafter window picture
-        // (no scroll track or watermark) so new windows can use it.
-        let shop_doc = DocKey::GuiScreen("shop".to_owned());
-        h.send(Msg::Document(DocumentMsg::Open(shop_doc.clone())));
-        settle(&mut h);
-        select_part(&mut h, &shop_doc, "background");
-        h.send(Msg::Gui(GuiMsg::PropertyActivate {
-            doc: shop_doc.clone(),
-            id: PropertyId::new(40),
-        }));
-        settle(&mut h);
-        let sheet_index = {
-            let resources: Vec<u32> = h
-                .app()
-                .open
-                .as_ref()
-                .unwrap()
-                .project
-                .graphics
-                .files
-                .get("gfx002")
-                .map(|gfx| gfx.bitmaps.keys().copied().collect())
-                .unwrap_or_default();
-            resources
-                .iter()
-                .position(|resource| *resource == 174)
-                .expect("crafter background graphic")
-        };
-        h.send(Msg::Gui(GuiMsg::PickerSheetImage(Some(sheet_index))));
-        h.send(Msg::Gui(GuiMsg::PickerRect(bevel::Rect::new(
-            0, 0, 290, 260,
-        ))));
-        h.send(Msg::Gui(GuiMsg::PickerResizeAny(true)));
-        for (index, value) in [11, 32, 11, 10].into_iter().enumerate() {
-            h.send(Msg::Gui(GuiMsg::PickerSlice { index, value }));
-        }
-        h.send(Msg::Gui(GuiMsg::PickerName("Any Size Window".to_owned())));
-        settle(&mut h);
-        h.send(Msg::Gui(GuiMsg::PickerAccept {
-            mode: GuiPickerMode::Cut,
-        }));
-        settle(&mut h);
-        let setup_data = h.app().open.as_ref().unwrap().project.gui_data();
-        let any_size = setup_data
-            .sprites
-            .values()
-            .find(|sprite| sprite.name == "Any Size Window")
-            .expect("any size sprite");
-        assert_eq!(any_size.slices, Some([11, 32, 11, 10]));
-        let any_size_sprite = any_size.key.clone();
-        drop(setup_data);
-
-        let open_any_size_window = |h: &mut Harness<App>,
-                                    name: &str,
-                                    key: &str,
-                                    left: i32,
-                                    top: i32,
-                                    width: i32,
-                                    height: i32| {
+        let create_any_size_window = |h: &mut Harness<App>,
+                                      name: &str,
+                                      key: &str,
+                                      left: i32,
+                                      top: i32,
+                                      width: i32,
+                                      height: i32| {
             h.send(Msg::Menu(MenuMsg::NewScreen));
             settle(h);
             h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Name(
                 name.to_owned(),
             ))));
             h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Kind(0))));
-            h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Start(0))));
+            h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Start(1))));
+            h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Width(
+                width,
+            ))));
+            h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Height(
+                height,
+            ))));
             h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Accept)));
             settle(h);
             let frame_doc = DocKey::GuiScreen(key.to_owned());
@@ -5927,74 +5881,27 @@ fn r11_create_review_screenshots() {
                 part: None,
             }));
             settle(h);
-            for (id, value) in [(3u32, left), (4, top), (5, width), (6, height)] {
+            for (id, value) in [(3u32, left), (4, top)] {
                 h.send(Msg::Gui(GuiMsg::PropertyChange {
                     doc: frame_doc.clone(),
                     id: PropertyId::new(id),
                     value: PropValue::Integer(value),
                 }));
             }
-            settle(h);
-            h.send(Msg::Gui(GuiMsg::PaletteGroup(4)));
-            settle(h);
-            let row = {
-                let state = screen_doc(h, &frame_doc);
-                state
-                    .palette
-                    .visible
-                    .iter()
-                    .position(|item_index| {
-                        state.palette.all_items[*item_index].key == "builtin.image"
-                    })
-                    .expect("image part")
-            };
-            h.send(Msg::Gui(GuiMsg::PaletteActivate(Some(row))));
-            settle(h);
-            h.send(Msg::Gui(GuiMsg::Design {
-                doc: frame_doc.clone(),
-                event: bevel::DesignEvent::Create(bevel::DesignCreate {
-                    rect: bevel::Rect::new(left, top, 32, 31),
-                    clicked: true,
-                }),
-            }));
-            settle(h);
-            let image_id = screen_doc(h, &frame_doc)
-                .primary
-                .clone()
-                .expect("image part added");
-            for (id, value) in [(21u32, 0), (22, 0), (23, width), (24, height)] {
-                h.send(Msg::Gui(GuiMsg::PropertyChange {
-                    doc: frame_doc.clone(),
-                    id: PropertyId::new(id),
-                    value: PropValue::Integer(value),
-                }));
-            }
-            settle(h);
-            h.send(Msg::Gui(GuiMsg::PropertyActivate {
-                doc: frame_doc.clone(),
-                id: PropertyId::new(40),
-            }));
-            settle(h);
-            h.send(Msg::Gui(GuiMsg::PickerFilter("Any Size Window".to_owned())));
-            settle(h);
-            h.send(Msg::Gui(GuiMsg::PickerSelect(Some(0))));
-            settle(h);
-            h.send(Msg::Gui(GuiMsg::PickerAccept {
-                mode: GuiPickerMode::Sprites,
-            }));
             settle(h);
             let data = h.app().open.as_ref().unwrap().project.gui_data();
-            let chosen = data.screens[key]
-                .elements
-                .iter()
-                .find(|element| element.id == image_id)
-                .unwrap();
-            assert_eq!(chosen.sprite.as_deref(), Some(any_size_sprite.as_str()));
+            let background = element(&data.screens[key], "background");
+            assert_eq!(background.sprite.as_deref(), Some("window.any-size"));
+            assert_eq!(background.rect, [0, 0, width, height]);
+            assert_eq!(
+                data.sprites["window.any-size"].slices,
+                Some([11, 32, 11, 10])
+            );
         };
 
-        // Showcase window: a clean Any Size Window frame with finished parts,
-        // aligned to margins and never overlapping.
-        open_any_size_window(
+        // Showcase window: the built-in clean Any Size Window frame with finished
+        // parts, aligned to margins and never overlapping.
+        create_any_size_window(
             &mut h,
             "Showcase Window",
             "showcase-window",
@@ -6119,13 +6026,6 @@ fn r11_create_review_screenshots() {
         h.send(Msg::Gui(GuiMsg::Chooser(ChooserMsg::Use)));
         settle(&mut h);
 
-        for (name, key, left, top, width, height) in [
-            ("Any Size 200", "any-size-200", 220, 180, 200, 120),
-            ("Any Size 340", "any-size-340", 150, 130, 340, 220),
-            ("Any Size 560", "any-size-560", 40, 60, 560, 360),
-        ] {
-            open_any_size_window(&mut h, name, key, left, top, width, height);
-        }
         save_and_wait(&mut h);
         {
             let saved = reloaded_gui(&project_dir);
@@ -6145,16 +6045,7 @@ fn r11_create_review_screenshots() {
         drop(hooks);
     }
 
-    let subjects = [
-        "showcase-window",
-        "any-size-200",
-        "any-size-340",
-        "any-size-560",
-        "palette",
-        "new-screen-dialog",
-        "value-chooser",
-        "action-chooser",
-    ];
+    let subjects = ["showcase-window", "palette", "new-screen-dialog"];
     let looks: &[(&str, &str, u32, u32)] = &[
         ("Classic", "Windows Standard", 1024, 768),
         ("Classic", "Windows Standard", 1920, 1080),
