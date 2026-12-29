@@ -2334,6 +2334,7 @@ fn quest_graph_geometry_invariants_sweep_real_quests() {
                 None,
                 (canvas_w, canvas_h),
                 &measure,
+                &crate::app_colors::AppColors::from_scheme(&bevel::Scheme::windows_standard()),
             )
         };
         let node_rects: Vec<bevel::Rect> = graph

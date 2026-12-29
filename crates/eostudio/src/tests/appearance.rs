@@ -105,7 +105,7 @@ fn test_theme() -> Theme {
 
 #[test]
 fn appearance_defaults_apply_before_first_frame_and_unknown_names_fall_back() {
-    let mut settings = Settings::default();
+    let settings = Settings::default();
     assert_eq!(settings.theme, "Classic");
     assert_eq!(settings.color_scheme, "Windows Standard");
     settings.save().expect("save defaults");
@@ -331,4 +331,59 @@ fn appearance_theme_fonts_are_embedded_and_help_lists_licenses() {
             "Help font licenses mention {expected:?}"
         );
     }
+}
+
+fn dark_test_scheme() -> Scheme {
+    let mut dark = Scheme::windows_standard();
+    dark.name = "Test Dark".to_owned();
+    dark.window = Color::rgb(0x1e1e1e);
+    dark.window_text = Color::rgb(0xf0f0f0);
+    dark.button_face = Color::rgb(0x2b2b2b);
+    dark.button_text = Color::rgb(0xf0f0f0);
+    dark.gray_text = Color::rgb(0xa8a8a8);
+    dark.menu = Color::rgb(0x2b2b2b);
+    dark.menu_text = Color::rgb(0xf0f0f0);
+    dark.scrollbar = Color::rgb(0x2b2b2b);
+    dark.highlight = Color::rgb(0x2f5f9f);
+    dark.highlight_text = Color::rgb(0xffffff);
+    dark.active_caption = Color::rgb(0x1b1b1b);
+    dark.gradient_active_caption = Color::rgb(0x303030);
+    dark.caption_text = Color::rgb(0xf0f0f0);
+    dark.inactive_caption = Color::rgb(0x2a2a2a);
+    dark.inactive_caption_text = Color::rgb(0xb0b0b0);
+    dark
+}
+
+#[test]
+fn appearance_app_colors_meet_contrast_in_every_scheme() {
+    let mut schemes = vec![Scheme::windows_standard(), Scheme::windows_classic()];
+    if let Ok(xp) = Theme::xp() {
+        schemes.extend(xp.schemes().cloned());
+    }
+    if let Ok(vista) = Theme::vista() {
+        schemes.extend(vista.schemes().cloned());
+    }
+    schemes.push(dark_test_scheme());
+
+    for scheme in &schemes {
+        let colors = crate::app_colors::AppColors::from_scheme(scheme);
+        for pair in colors.contrast_pairs() {
+            let ratio = crate::app_colors::contrast_ratio(pair.foreground, pair.background);
+            assert!(
+                ratio >= pair.minimum,
+                "{} on scheme {} is {:.2}, needs {:.1} (fg {:?}, bg {:?})",
+                pair.name,
+                scheme.name,
+                ratio,
+                pair.minimum,
+                pair.foreground,
+                pair.background
+            );
+        }
+    }
+
+    let light = crate::app_colors::AppColors::from_scheme(&Scheme::windows_standard());
+    let dark = crate::app_colors::AppColors::from_scheme(&dark_test_scheme());
+    assert_ne!(light.code_keyword, dark.code_keyword);
+    assert_ne!(light.graph_background, dark.graph_background);
 }

@@ -1254,6 +1254,52 @@ impl App {
         self.refresh_commands(ui);
     }
 
+    /// Rebuilds every cached picture and prepared text that contains scheme
+    /// colors after a theme or color scheme change.
+    pub(crate) fn refresh_after_appearance(&mut self, ui: &mut Ui<Msg>) {
+        let project = self.open.as_ref().map(|open| open.project.clone());
+        for document in &mut self.documents {
+            if let Some(editor) = document.editor.as_mut() {
+                record_editor::refresh_theme(ui, editor);
+            }
+            if let Some(quest) = document.quest.as_mut() {
+                crate::quest_doc::refresh_theme(ui, quest);
+            }
+            if let Some(sheet) = document.sheet.as_mut() {
+                crate::gfx_sheet_doc::refresh_theme(ui, sheet);
+            }
+            if let Some(paint) = document.paint.as_mut() {
+                crate::gfx_paint_doc::refresh_theme(ui, paint);
+            }
+            if let Some(help) = document.help.as_mut() {
+                crate::help_doc::refresh_help_preview(ui, help);
+            }
+            if let Some(strings) = document.strings.as_ref() {
+                crate::strings_doc::refresh_theme(ui, strings);
+            }
+            if let Some(git) = document.git.as_ref() {
+                crate::git_diff_doc::refresh_theme(ui, git);
+            }
+            if let Some(schema_doc) = document.schema_doc.as_mut() {
+                crate::schema_doc::refresh_theme(ui, schema_doc);
+            }
+            if let Some(formula) = document.formula.as_mut()
+                && let Some(project) = project.as_ref()
+            {
+                crate::formula_doc::refresh_formula_doc(ui, formula, project);
+            }
+            if let Some(map) = document.map.as_mut() {
+                crate::map_doc::refresh_theme(ui, map);
+            }
+        }
+        if let Some(dock) = self.properties_dock.as_ref() {
+            crate::map_edit::properties::refresh_theme(ui, dock);
+        }
+        if self.open.is_some() {
+            self.refresh_map_docks(ui);
+        }
+    }
+
     /// Refreshes every derived surface after a project mutation: other open
     /// record editors (reference grids and fields), open tab titles, the
     /// window menu, the search index and Find results.

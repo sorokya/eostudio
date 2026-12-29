@@ -14,6 +14,7 @@ use eostudio_core::formulas::{self, FormulaField};
 use eostudio_core::project::Project;
 
 use crate::app::App;
+use crate::app_colors::AppColors;
 use crate::documents::DocKey;
 use crate::msg::{FormulaMsg, Msg};
 use crate::shell::status;
@@ -575,8 +576,9 @@ fn byte_line_col(text: &str, byte: usize) -> (usize, usize) {
 fn formula_decorations(
     source: &str,
     diagnostics: &[formulas::FormulaDiagnostic],
+    colors: &AppColors,
 ) -> Vec<Decoration> {
-    let error = Color::rgb(0xc0_00_00);
+    let error = colors.error;
     let mut decorations = Vec::new();
     for diagnostic in diagnostics {
         let (line, start) = byte_line_col(source, diagnostic.pos);
@@ -704,7 +706,8 @@ pub fn refresh_formula_doc(ui: &mut Ui<Msg>, doc: &mut FormulaDoc, project: &Pro
         let comment = project.formulas.doc(&field).unwrap_or("").to_owned();
         ui[doc.doc_label].set_caption(comment);
         let diagnostics = formulas::check_expression(&expr);
-        ui[doc.expression_edit].set_decorations(formula_decorations(&expr, &diagnostics));
+        let colors = AppColors::from_scheme(ui.scheme());
+        ui[doc.expression_edit].set_decorations(formula_decorations(&expr, &diagnostics, &colors));
         refresh_levels_table(
             ui,
             doc,

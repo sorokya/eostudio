@@ -396,6 +396,11 @@ fn draw_canvas(ui: &mut Ui<Msg>, doc: &GfxSheetDocument) {
     });
 }
 
+/// Redraws the frame sheet with the active scheme's colors.
+pub(crate) fn refresh_theme(ui: &mut Ui<Msg>, doc: &GfxSheetDocument) {
+    draw_canvas(ui, doc);
+}
+
 fn update_labels(ui: &mut Ui<Msg>, doc: &GfxSheetDocument, project: &Project) {
     let title = if doc.title.is_empty() {
         display::gfx_sheet_title(Some(project), &doc.file, doc.entry_id)

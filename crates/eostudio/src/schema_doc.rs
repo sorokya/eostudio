@@ -34,6 +34,7 @@ use eostudio_core::schema_edit::{
 use eostudio_core::validate::{Location, Problem, Severity};
 
 use crate::app::{App, ProjectEffect};
+use crate::app_colors::AppColors;
 use crate::documents::DocKey;
 use crate::editor::record as record_editor;
 use crate::msg::{AddFieldOption, Msg, SchemaDetailKey, SchemaMsg};
@@ -1795,6 +1796,15 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: SchemaMsg
     }
 }
 
+/// Redraws the schema editor's scheme-colored drawings after a theme or color scheme change.
+pub(crate) fn refresh_theme(ui: &mut Ui<Msg>, state: &mut SchemaDoc) {
+    ui::refresh_theme(ui, state);
+    if let Some(dialog) = &state.add_field_dialog {
+        let warning = AppColors::from_scheme(ui.scheme()).warning;
+        ui[dialog.store_warning].set_text_color(Some(warning.into()));
+    }
+}
+
 pub(crate) fn refresh_schema_doc(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
     let Some(index) = document_index(app, key) else {
         return;
@@ -2969,6 +2979,7 @@ fn open_add_field_dialog(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
     let width = 560;
     let height = 340;
     let doc_for_result = doc_key.clone();
+    let warning_color = AppColors::from_scheme(ui.scheme()).warning;
     let mut form = ui
         .form()
         .caption("Add Field")
@@ -3097,7 +3108,7 @@ fn open_add_field_dialog(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
         Label::new(STORE_WARNING)
             .show_accel_char(false)
             .auto_size(false)
-            .text_color(Color::rgb(0x8a_4a_00))
+            .text_color(warning_color)
             .bounds(124, 243, width - 138, 16)
             .visible(false),
     );

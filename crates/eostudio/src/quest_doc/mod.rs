@@ -36,6 +36,7 @@ use eostudio_quest::{
 };
 
 use crate::app::App;
+use crate::app_colors::AppColors;
 use crate::documents::{DocKey, Document, document_title};
 use crate::msg::{Msg, QuestMsg};
 use crate::shell::status;
@@ -337,9 +338,10 @@ fn refresh_presentation(ui: &mut Ui<Msg>, doc: &mut QuestDoc) {
     let analysis = analyze(&doc.current, doc.dialect, env.catalog(), Some(&env));
     let occurrences = refs::occurrences(&analysis, &env);
     let issues = issues::build(&analysis, &env, &occurrences);
-    let highlighter = highlight::highlighter(&analysis, &env);
-    let decorations = highlight::decorations_for_source(&issues, analysis.source());
-    let (chips, chip_refs) = highlight::chips(&analysis, &env, &occurrences);
+    let colors = AppColors::from_scheme(ui.scheme());
+    let highlighter = highlight::highlighter(&analysis, &env, colors);
+    let decorations = highlight::decorations_for_source(&issues, analysis.source(), &colors);
+    let (chips, chip_refs) = highlight::chips(&analysis, &env, &occurrences, &colors);
     side::sync(
         ui,
         &mut doc.side,
@@ -418,6 +420,7 @@ fn redraw_graph(ui: &mut Ui<Msg>, doc: &mut QuestDoc) {
     let hover = doc.hover_state;
     let hover_edge = doc.hover_edge;
     let canvas_size = doc.graph_size;
+    let colors = AppColors::from_scheme(ui.scheme());
     let measure = |text: &str, bold: bool| ui.text_size(text, bold).width;
     let paint = graph::prepare(
         graph,
@@ -428,13 +431,22 @@ fn redraw_graph(ui: &mut Ui<Msg>, doc: &mut QuestDoc) {
         hover_edge,
         canvas_size,
         &measure,
+        &colors,
     );
     let links = paint.links.clone();
+    ui[canvas].set_color(Some(colors.graph_background));
     ui[canvas].draw(move |drawing| {
         graph::draw_prepared(drawing, &paint);
     });
     doc.graph_links = links;
     sync_graph_scrollbars(ui, doc);
+}
+
+/// Rebuilds the quest editor's scheme-colored highlighter, decorations, chips
+/// and graph after a theme or color scheme change.
+pub(crate) fn refresh_theme(ui: &mut Ui<Msg>, doc: &mut QuestDoc) {
+    refresh_presentation(ui, doc);
+    redraw_graph(ui, doc);
 }
 
 const GRAPH_SCROLL_MARGIN: f32 = 24.0;
@@ -1166,7 +1178,7 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
             .accessible_name("Quest state graph")
             .focusable(true)
             .align(Align::Client)
-            .color(graph::BACKGROUND)
+            .color(AppColors::from_scheme(ui.scheme()).graph_background)
             .bounds(0, 0, 640, 200)
             .on_mouse({
                 let doc = doc_key.clone();
@@ -2187,7 +2199,8 @@ pub fn apply_thumb_ready(app: &mut App, ui: &mut Ui<Msg>, ready: &eostudio::thum
             && let Some(env) = snapshot.env()
         {
             let occurrences = refs::occurrences(&quest.analysis, &env);
-            let (chips, chip_refs) = highlight::chips(&quest.analysis, &env, &occurrences);
+            let colors = AppColors::from_scheme(ui.scheme());
+            let (chips, chip_refs) = highlight::chips(&quest.analysis, &env, &occurrences, &colors);
             quest.chip_refs = chip_refs;
             *quest
                 .chip_meta

@@ -22,6 +22,7 @@ use super::{
     format_ref, format_roles, header_role_plain, locate_field, scalar_encoding_plain,
     stored_layout_label,
 };
+use crate::app_colors::AppColors;
 use crate::msg::{Msg, SchemaMsg};
 
 fn fields_columns(project: &Project, schema: Option<&Schema>) -> Vec<GridColumn> {
@@ -896,7 +897,7 @@ pub(super) fn build(
     let sample_hex = ui.add(
         scrolls[TAB_SAMPLE],
         Canvas::new()
-            .color(Color::rgb(0xffffff))
+            .color(AppColors::from_scheme(ui.scheme()).surface)
             .bounds(0, 0, 300, 200),
     );
     let sample_fields_grid = ui.add(
@@ -1978,11 +1979,19 @@ fn draw_hex(ui: &mut Ui<Msg>, state: &SchemaDoc) {
     let highlight = state.sample_highlight.clone();
     let width = state.sample_hex_width.max(160);
     let height = state.sample_hex_height.max(80);
+    let colors = AppColors::from_scheme(ui.scheme());
+    ui[state.sample_hex].set_color(Some(colors.surface));
     ui[state.sample_hex].draw(move |d| {
-        d.fill_rect(Rect::new(0, 0, width, height), Color::rgb(0xffffff));
-        d.frame_rect(Rect::new(0, 0, width, height), Color::rgb(0x9a9a9a));
+        let background = colors.surface;
+        let frame = colors.chip_border;
+        let muted = colors.code_comment;
+        let ink = colors.node_title;
+        let marked_bg = colors.chosen_background;
+        let marked_ink = colors.chosen_text;
+        d.fill_rect(Rect::new(0, 0, width, height), background);
+        d.frame_rect(Rect::new(0, 0, width, height), frame);
         if bytes.is_empty() {
-            d.text(Point::new(8, 8), "(no encoded bytes)", Color::rgb(0x707070));
+            d.text(Point::new(8, 8), "(no encoded bytes)", muted);
             return;
         }
         let left = 8;
@@ -1996,17 +2005,13 @@ fn draw_hex(ui: &mut Ui<Msg>, state: &SchemaDoc) {
                 d.text(
                     Point::new(left, 6 + row as i32 * line_h),
                     format!("… {} more bytes", bytes.len() - row * per_line),
-                    Color::rgb(0x707070),
+                    muted,
                 );
                 break;
             }
             let y = 6 + row as i32 * line_h;
             let offset = row * per_line;
-            d.text(
-                Point::new(left, y),
-                format!("{offset:04X}"),
-                Color::rgb(0x707070),
-            );
+            d.text(Point::new(left, y), format!("{offset:04X}"), muted);
             for (index_in_row, byte) in chunk.iter().enumerate() {
                 let index = offset + index_in_row;
                 let x = left + offset_w + index_in_row as i32 * cell_w;
@@ -2014,16 +2019,9 @@ fn draw_hex(ui: &mut Ui<Msg>, state: &SchemaDoc) {
                     .as_ref()
                     .is_some_and(|range| range.contains(&index));
                 if in_range {
-                    d.fill_rect(
-                        Rect::new(x - 2, y - 1, cell_w - 2, line_h - 4),
-                        Color::rgb(0xffe6a0),
-                    );
+                    d.fill_rect(Rect::new(x - 2, y - 1, cell_w - 2, line_h - 4), marked_bg);
                 }
-                let color = if in_range {
-                    Color::rgb(0x8a4a00)
-                } else {
-                    Color::rgb(0x202020)
-                };
+                let color = if in_range { marked_ink } else { ink };
                 d.text(Point::new(x, y), format!("{byte:02X}"), color);
             }
         }
@@ -2688,4 +2686,9 @@ fn reveal_sample_field(ui: &mut Ui<Msg>, state: &SchemaDoc) {
         ui[state.sample_fields_grid].select(Some((row, 0)));
         ui[state.sample_fields_grid].ensure_visible((row, 0));
     }
+}
+
+/// Redraws the sample byte view after a theme or color scheme change.
+pub(super) fn refresh_theme(ui: &mut Ui<Msg>, state: &SchemaDoc) {
+    draw_hex(ui, state);
 }

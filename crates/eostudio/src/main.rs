@@ -1,6 +1,7 @@
 //! The bevel application (DESIGN.md §3.1).
 
 mod app;
+mod app_colors;
 mod appearance;
 mod art;
 mod bitmap_source;

@@ -26,6 +26,7 @@ use eostudio_render::map::spec_marker_ref;
 use eostudio_render::{BitmapRef, BitmapSource};
 
 use crate::app::App;
+use crate::app_colors::AppColors;
 use crate::bitmap_source::AppBitmapSource;
 use crate::documents::DocKey;
 use crate::editor::coord_picker::{self, CoordAxisKind};
@@ -289,6 +290,7 @@ pub struct PaletteUi {
     pub uses: HashMap<i32, usize>,
     uses_key: Option<(u64, Key, LayerId)>,
     build_key: Option<BuildKey>,
+    last_scheme: Option<bevel::Scheme>,
     grid: Option<Arc<Mutex<GraphicGridState>>>,
     grid_selected: i32,
     grid_layer: Option<String>,
@@ -371,6 +373,7 @@ pub fn build_dock(
         uses: HashMap::new(),
         uses_key: None,
         build_key: None,
+        last_scheme: None,
         grid: None,
         grid_selected: 0,
         grid_layer: None,
@@ -439,7 +442,12 @@ pub fn refresh(
         }
         update_grid_state_usage(palette);
     }
+    let scheme_changed = palette.last_scheme.as_ref() != Some(ui.scheme());
+    if scheme_changed {
+        palette.last_scheme = Some(ui.scheme().clone());
+    }
     let needs_rebuild = force
+        || scheme_changed
         || palette.build_key.as_ref() != Some(&key)
         || (width_changed && matches!(active, LayerId::Entity(_)));
     if needs_rebuild {
@@ -724,9 +732,9 @@ fn uses_phrase(count: usize) -> String {
 
 /// Draws the Ground layer's Blank palette cell: an empty isometric diamond
 /// with a subtle diagonal hatch so it reads as a cell with no ground tile.
-fn draw_blank_tile(d: &mut Drawing, cell: Rect) {
-    let outline = bevel::Color::rgb(0xa0a0a0);
-    let hatch = bevel::Color::rgb(0xd8d8d8);
+fn draw_blank_tile(d: &mut Drawing, cell: Rect, colors: &AppColors) {
+    let outline = colors.curve_axis;
+    let hatch = colors.curve_grid;
     let cx = cell.x + cell.width / 2;
     let cy = cell.y + cell.height / 2;
     let half_width: i32 = 14;
@@ -759,9 +767,11 @@ fn draw_graphic_canvas(ui: &mut Ui<Msg>, palette: &PaletteUi) {
     let width = grid_width_for(palette.width);
     let height = grid_canvas_height_for(palette.width, state.rows.len());
     let mix = state.mix.clone();
-    let white = bevel::Color::rgb(0xffffff);
-    let gold = bevel::Color::rgb(0xe8b020);
-    let pale = bevel::Color::rgb(0xfff2b8);
+    let scheme = ui.scheme().clone();
+    let colors = AppColors::from_scheme(&scheme);
+    let white = colors.surface;
+    let gold = colors.chip_border;
+    let pale = colors.chosen_background;
     ui[canvas].draw(move |d: &mut Drawing| {
         d.fill_rect(Rect::new(0, 0, width, height), white);
         for (index, (graphic, image)) in rows.iter().enumerate() {
@@ -779,7 +789,7 @@ fn draw_graphic_canvas(ui: &mut Ui<Msg>, palette: &PaletteUi) {
                 d.fill_rect(cell, pale);
             }
             if *graphic == 0 {
-                draw_blank_tile(d, cell);
+                draw_blank_tile(d, cell, &colors);
             } else if let Some(image) = image {
                 let w = image.width() as i32;
                 let h = image.height() as i32;
@@ -841,11 +851,15 @@ fn draw_recent_canvas(ui: &mut Ui<Msg>, palette: &PaletteUi) {
         }
         None => (Vec::new(), Vec::new()),
     };
-    let face = bevel::Color::rgb(0xe4e0d8);
-    let text_color = bevel::Color::rgb(0x202020);
-    let gray = bevel::Color::rgb(0x707070);
-    let line = bevel::Color::rgb(0xa0a0a0);
-    let focus_color = bevel::Color::rgb(0x2060c0);
+    let scheme = ui.scheme().clone();
+    let colors = AppColors::from_scheme(&scheme);
+    let face = scheme.button_face;
+    let text_color = scheme.window_text;
+    let gray = colors.code_comment;
+    let line = scheme.button_shadow;
+    let focus_color = scheme.highlight;
+    let blank_outline = colors.curve_axis;
+    let blank_hatch = colors.curve_grid;
     ui[canvas].draw(move |d| {
         d.fill_rect(Rect::new(0, 0, width, RECENT_ROW_HEIGHT), face);
         d.line(
@@ -878,12 +892,7 @@ fn draw_recent_canvas(ui: &mut Ui<Msg>, palette: &PaletteUi) {
             let cell = Rect::new(x, y, RECENT_CELL, RECENT_CELL);
             let inner = Rect::new(x + 1, y + 1, RECENT_CELL - 2, RECENT_CELL - 2);
             if *value == 0 {
-                draw_blank_tile_rect(
-                    d,
-                    inner,
-                    bevel::Color::rgb(0xa0a0a0),
-                    bevel::Color::rgb(0xd8d8d8),
-                );
+                draw_blank_tile_rect(d, inner, blank_outline, blank_hatch);
             } else if let Some(image) = image {
                 let w = image.width() as i32;
                 let h = image.height() as i32;
@@ -1753,21 +1762,20 @@ fn draw_selection_info(ui: &mut Ui<Msg>, palette: &PaletteUi) {
     let max_chars = (((width - 84).max(48)) / 6) as usize;
     let title = ellipsize_chars(&title, max_chars);
     let detail = ellipsize_chars(&detail, max_chars);
-    let face = bevel::Color::rgb(0xd4d0c8);
-    let text_color = bevel::Color::rgb(0x000000);
-    let detail_color = bevel::Color::rgb(0x505050);
-    let line = bevel::Color::rgb(0xa0a0a0);
+    let scheme = ui.scheme().clone();
+    let colors = AppColors::from_scheme(&scheme);
+    let face = scheme.button_face;
+    let text_color = scheme.window_text;
+    let detail_color = colors.code_comment;
+    let line = scheme.button_shadow;
+    let blank_outline = colors.curve_axis;
+    let blank_hatch = colors.curve_grid;
     ui[info].draw(move |d| {
         d.fill_rect(Rect::new(0, 0, width, SELECTION_INFO_HEIGHT), face);
         d.line(Point::new(0, 0), Point::new(width, 0), line);
         let preview = Rect::new(6, (SELECTION_INFO_HEIGHT - 48) / 2, 56, 48);
         if blank {
-            draw_blank_tile_rect(
-                d,
-                preview,
-                bevel::Color::rgb(0xa0a0a0),
-                bevel::Color::rgb(0xd8d8d8),
-            );
+            draw_blank_tile_rect(d, preview, blank_outline, blank_hatch);
         } else if let Some(image) = &image {
             let iw = f64::from(image.width().max(1));
             let ih = f64::from(image.height().max(1));

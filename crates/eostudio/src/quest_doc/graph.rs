@@ -14,6 +14,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use bevel::{Color, Drawing, Point, Rect};
 use eostudio_core::project::Project;
+
+use crate::app_colors::AppColors;
 use eostudio_quest::{
     Analysis, ArgValue, Call, Dialect, ParamType, Quest, QuestEnv, RefKind, RuleAction, Span,
     State, SymbolicRef,
@@ -73,22 +75,6 @@ const FORWARD_JOG_GAP: f32 = 14.0;
 /// two lines; only a genuinely huge label ellipsizes its last line.
 const LABEL_MAX_LINE_WIDTH: f32 = 210.0;
 const MIN_ZOOM: f32 = 0.05;
-
-pub const BACKGROUND: Color = Color::rgb(0xf7_f8_f5);
-const NODE_FILL: Color = Color::rgb(0xf2_f6_fb);
-const NODE_HOVER: Color = Color::rgb(0xe4_ef_fc);
-const NODE_SELECTED: Color = Color::rgb(0xd8_e8_ff);
-const NODE_BORDER: Color = Color::rgb(0x35_50_70);
-const NODE_TITLE: Color = Color::rgb(0x14_24_3a);
-const NODE_DESC: Color = Color::rgb(0x4a_56_66);
-const UNREACHABLE_FILL: Color = Color::rgb(0xfd_f0_f0);
-const UNREACHABLE_HOVER: Color = Color::rgb(0xfb_e2_e2);
-const UNREACHABLE_BORDER: Color = Color::rgb(0xb0_20_20);
-const UNREACHABLE_TEXT: Color = Color::rgb(0xb0_20_20);
-const EDGE: Color = Color::rgb(0x48_5c_74);
-const EDGE_LABEL: Color = Color::rgb(0x28_3e_58);
-const EDGE_HOVER: Color = Color::rgb(0x18_5a_c8);
-const EDGE_LABEL_HOVER: Color = Color::rgb(0xdc_e9_ff);
 
 #[derive(Debug, Clone)]
 pub struct GraphNode {
@@ -1747,6 +1733,7 @@ struct NodePaint {
 /// before painting (Canvas drawing itself has no font measurement API).
 pub struct PreparedGraph {
     empty: bool,
+    colors: AppColors,
     edges: Vec<EdgePaint>,
     pub(crate) labels: Vec<LabelPaint>,
     /// Screen-space reference links in the edge labels.
@@ -1767,11 +1754,13 @@ pub fn prepare(
     hover_edge: Option<usize>,
     canvas_size: (i32, i32),
     measure: &dyn Fn(&str, bool) -> i32,
+    colors: &AppColors,
 ) -> PreparedGraph {
     let (canvas_width, canvas_height) = canvas_size;
     if graph.nodes.is_empty() {
         return PreparedGraph {
             empty: true,
+            colors: *colors,
             edges: Vec::new(),
             labels: Vec::new(),
             links: Vec::new(),
@@ -1810,21 +1799,21 @@ pub fn prepare(
         let rect = node_rects[index];
         let fill = if node.unreachable {
             if hover == Some(index) || selected == Some(index) {
-                UNREACHABLE_HOVER
+                colors.unreachable_hover
             } else {
-                UNREACHABLE_FILL
+                colors.unreachable_fill
             }
         } else if selected == Some(index) {
-            NODE_SELECTED
+            colors.node_selected
         } else if hover == Some(index) {
-            NODE_HOVER
+            colors.node_hover
         } else {
-            NODE_FILL
+            colors.node_fill
         };
         let border = if node.unreachable {
-            UNREACHABLE_BORDER
+            colors.unreachable_border
         } else {
-            NODE_BORDER
+            colors.node_border
         };
         let pad = ((4.0 * zoom).round().max(1.0)) as i32;
         let inner = (rect.width - pad * 2).max(8);
@@ -1841,11 +1830,11 @@ pub fn prepare(
             if two_lines && !node.desc.is_empty() {
                 let desc = wrap_measured(&node.desc, inner, 1, &regular);
                 if let Some(line) = desc.first() {
-                    lines.push((14, line.clone(), NODE_DESC));
+                    lines.push((14, line.clone(), colors.node_desc));
                 }
-                lines.push((27, "unreachable".to_owned(), UNREACHABLE_TEXT));
+                lines.push((27, "unreachable".to_owned(), colors.unreachable_text));
             } else if one_line {
-                lines.push((14, "unreachable".to_owned(), UNREACHABLE_TEXT));
+                lines.push((14, "unreachable".to_owned(), colors.unreachable_text));
             }
         } else {
             let max_desc_lines = if two_lines {
@@ -1860,7 +1849,7 @@ pub fn prepare(
                     .iter()
                     .enumerate()
                 {
-                    lines.push((14 + line_index as i32 * 13, line.clone(), NODE_DESC));
+                    lines.push((14 + line_index as i32 * 13, line.clone(), colors.node_desc));
                 }
             }
         }
@@ -2016,6 +2005,7 @@ pub fn prepare(
 
     PreparedGraph {
         empty: false,
+        colors: *colors,
         edges: edge_shapes
             .into_iter()
             .enumerate()
@@ -2032,8 +2022,13 @@ pub fn prepare(
 
 /// Paints a graph previously laid out with [`prepare`].
 pub fn draw_prepared(drawing: &mut Drawing, paint: &PreparedGraph) {
+    let colors = &paint.colors;
     if paint.empty {
-        drawing.text(Point::new(12, 12), "This quest has no states.", NODE_DESC);
+        drawing.text(
+            Point::new(12, 12),
+            "This quest has no states.",
+            colors.node_desc,
+        );
         return;
     }
     let draw_shape = |drawing: &mut Drawing, shape: &EdgeShape, color: Color, thick: bool| {
@@ -2059,12 +2054,12 @@ pub fn draw_prepared(drawing: &mut Drawing, paint: &PreparedGraph) {
     };
     for edge in &paint.edges {
         if !edge.highlighted {
-            draw_shape(drawing, &edge.shape, EDGE, false);
+            draw_shape(drawing, &edge.shape, colors.edge, false);
         }
     }
     for edge in &paint.edges {
         if edge.highlighted {
-            draw_shape(drawing, &edge.shape, EDGE_HOVER, true);
+            draw_shape(drawing, &edge.shape, colors.edge_hover, true);
         }
     }
     for node in &paint.nodes {
@@ -2078,7 +2073,7 @@ pub fn draw_prepared(drawing: &mut Drawing, paint: &PreparedGraph) {
                     node.rect.width - 2,
                     node.rect.height - 2,
                 ),
-                NODE_BORDER,
+                colors.node_border,
             );
         }
         drawing.push_clip(node.rect);
@@ -2086,13 +2081,13 @@ pub fn draw_prepared(drawing: &mut Drawing, paint: &PreparedGraph) {
             drawing.bold_text(
                 Point::new(node.rect.x + node.pad, node.rect.y + 2),
                 node.title.clone(),
-                NODE_TITLE,
+                colors.node_title,
             );
         } else {
             drawing.text(
                 Point::new(node.rect.x + node.pad, node.rect.y + 2),
                 node.title.clone(),
-                NODE_TITLE,
+                colors.node_title,
             );
         }
         for (offset, line, color) in &node.lines {
@@ -2108,13 +2103,13 @@ pub fn draw_prepared(drawing: &mut Drawing, paint: &PreparedGraph) {
         drawing.fill_rect(
             label.rect,
             if label.highlighted {
-                EDGE_LABEL_HOVER
+                colors.edge_label_hover_background
             } else {
-                BACKGROUND
+                colors.graph_background
             },
         );
         if label.highlighted {
-            drawing.frame_rect(label.rect, EDGE_HOVER);
+            drawing.frame_rect(label.rect, colors.edge_hover);
         }
         for (line_index, line) in label.lines.iter().enumerate() {
             drawing.text(
@@ -2124,9 +2119,9 @@ pub fn draw_prepared(drawing: &mut Drawing, paint: &PreparedGraph) {
                 ),
                 line.clone(),
                 if label.highlighted {
-                    EDGE_HOVER
+                    colors.edge_label_hover_text
                 } else {
-                    EDGE_LABEL
+                    colors.edge_label
                 },
             );
         }
@@ -2138,9 +2133,9 @@ pub fn draw_prepared(drawing: &mut Drawing, paint: &PreparedGraph) {
             .saturating_sub(1)
             .min(link.rect.y + link.rect.height);
         let color = if link.rect.x >= 0 {
-            EDGE_HOVER
+            colors.edge_hover
         } else {
-            EDGE_LABEL
+            colors.edge_label
         };
         drawing.line(
             Point::new(link.rect.x, y),
@@ -2167,6 +2162,7 @@ pub fn draw(
     let approx = |text: &str, bold: bool| -> i32 {
         (text.chars().count() as f32 * if bold { 6.5 } else { 5.2 }).ceil() as i32
     };
+    let colors = AppColors::from_scheme(&bevel::Scheme::windows_standard());
     let paint = prepare(
         graph,
         pan,
@@ -2176,6 +2172,7 @@ pub fn draw(
         hover_edge,
         canvas_size,
         &approx,
+        &colors,
     );
     draw_prepared(drawing, &paint);
 }
@@ -2548,7 +2545,18 @@ mod tests {
         let measure_ui = |text: &str, bold: bool| {
             (text.chars().count() as f32 * if bold { 6.4 } else { 5.0 }).ceil() as i32
         };
-        let prepared = prepare(&graph, pan, zoom, None, None, None, canvas, &measure_ui);
+        let colors = AppColors::from_scheme(&bevel::Scheme::windows_standard());
+        let prepared = prepare(
+            &graph,
+            pan,
+            zoom,
+            None,
+            None,
+            None,
+            canvas,
+            &measure_ui,
+            &colors,
+        );
         assert!(prepared.labels.iter().all(|label| label.lines.len() <= 2));
         assert!(prepared.labels.iter().all(|label| {
             label

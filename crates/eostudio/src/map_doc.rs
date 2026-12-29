@@ -2143,6 +2143,14 @@ fn draw_walkability_legend(ui: &mut Ui<Msg>, doc: &MapDocument) {
     });
 }
 
+/// Redraws the map document's scheme-colored controls after a theme or color
+/// scheme change. The map canvas itself keeps its content colors.
+pub(crate) fn refresh_theme(ui: &mut Ui<Msg>, doc: &mut MapDocument) {
+    sync_controls(ui, doc);
+    draw_warp_picture(ui, doc);
+    crate::map_edit::layers::refresh_rows(ui, doc);
+}
+
 fn sync_controls(ui: &mut Ui<Msg>, doc: &MapDocument) {
     layers::sync(ui, doc);
     if let Some(legend) = doc.walkability_legend {

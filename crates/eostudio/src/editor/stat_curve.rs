@@ -26,6 +26,7 @@ use eostudio_core::project::Project;
 use eostudio_core::record::{Record, Value};
 use eostudio_core::schema::{Role, Schema, Stat};
 
+use crate::app_colors::AppColors;
 use crate::documents::DocKey;
 use crate::msg::{Msg, PreviewMsg};
 
@@ -346,7 +347,7 @@ pub fn build_curve_tab(
     let canvas = ui.add(
         parent,
         Canvas::new()
-            .color(Color::rgb(0xffffff))
+            .color(AppColors::from_scheme(ui.scheme()).curve_background)
             .bounds(8, 32, INITIAL_CANVAS_WIDTH, INITIAL_CANVAS_HEIGHT)
             .on_mouse(move |event| {
                 let doc = mouse_doc.clone();
@@ -552,15 +553,15 @@ impl Series {
         }
     }
 
-    fn color(self) -> Color {
+    fn color(self, colors: &AppColors) -> Color {
         match self {
-            Self::Damage => Color::rgb(0x2a5ca8),
-            Self::Accuracy => Color::rgb(0x2f8a3f),
-            Self::Evade => Color::rgb(0xd07020),
-            Self::Armor => Color::rgb(0x8a3fa0),
-            Self::Hp => Color::rgb(0xc03030),
-            Self::Tp => Color::rgb(0x168a8a),
-            Self::Sp => Color::rgb(0x555555),
+            Self::Damage => colors.curve_damage,
+            Self::Accuracy => colors.curve_accuracy,
+            Self::Evade => colors.curve_evade,
+            Self::Armor => colors.curve_armor,
+            Self::Hp => colors.curve_hp,
+            Self::Tp => colors.curve_tp,
+            Self::Sp => colors.curve_sp,
         }
     }
 
@@ -689,10 +690,11 @@ fn draw_axes(
     right_max: i32,
     show_right: bool,
     max_level: i32,
+    colors: &AppColors,
 ) {
-    let axis = Color::rgb(0x777777);
-    let grid = Color::rgb(0xdddddd);
-    let label_color = Color::rgb(0x444444);
+    let axis = colors.curve_axis;
+    let grid = colors.curve_grid;
+    let label_color = colors.curve_label;
     d.line(Point::new(left, top), Point::new(left, bottom), axis);
     d.line(Point::new(right, top), Point::new(right, bottom), axis);
     d.line(Point::new(left, bottom), Point::new(right, bottom), axis);
@@ -749,6 +751,7 @@ fn draw_plot(
     left_max: i32,
     right_max: i32,
     hover: Option<i32>,
+    colors: &AppColors,
 ) {
     for &kind in kinds {
         let max = if kind.is_resource() {
@@ -765,7 +768,7 @@ fn draw_plot(
             let x = plot_x(point.level, series.max_level, left, right);
             let y = plot_y(value, max, top, bottom);
             if let Some((px, py)) = previous {
-                d.line(Point::new(px, py), Point::new(x, y), kind.color());
+                d.line(Point::new(px, py), Point::new(x, y), kind.color(colors));
             }
             previous = Some((x, y));
         }
@@ -775,7 +778,7 @@ fn draw_plot(
         d.line(
             Point::new(x, top),
             Point::new(x, bottom),
-            Color::rgb(0x888888),
+            colors.curve_hover,
         );
         for &kind in kinds {
             let Some(value) = series.point(level).and_then(|point| kind.value(point)) else {
@@ -787,23 +790,30 @@ fn draw_plot(
                 left_max
             };
             let y = plot_y(value, max, top, bottom);
-            d.fill_rect(Rect::new(x - 1, y - 1, 3, 3), kind.color());
+            d.fill_rect(Rect::new(x - 1, y - 1, 3, 3), kind.color(colors));
         }
     }
 }
 
-fn draw_canvas(d: &mut Drawing, series: &CurveSeries, width: i32, height: i32, hover: Option<i32>) {
+fn draw_canvas(
+    d: &mut Drawing,
+    series: &CurveSeries,
+    width: i32,
+    height: i32,
+    hover: Option<i32>,
+    colors: &AppColors,
+) {
     let width = width.max(120);
     let height = height.max(80);
-    d.fill_rect(Rect::new(0, 0, width, height), Color::rgb(0xffffff));
+    d.fill_rect(Rect::new(0, 0, width, height), colors.curve_background);
     let kinds = visible_series(series);
     let mut legend_x = 8;
     for &kind in &kinds {
-        d.fill_rect(Rect::new(legend_x, 7, 8, 6), kind.color());
+        d.fill_rect(Rect::new(legend_x, 7, 8, 6), kind.color(colors));
         d.text(
             Point::new(legend_x + 10, 4),
             kind.label(),
-            Color::rgb(0x333333),
+            colors.curve_title,
         );
         legend_x += 18 + kind.label().len() as i32 * 7 + 6;
     }
@@ -811,7 +821,7 @@ fn draw_canvas(d: &mut Drawing, series: &CurveSeries, width: i32, height: i32, h
         d.text(
             Point::new(8, height / 2 - 6),
             error.clone(),
-            Color::rgb(0xcc0000),
+            colors.curve_error,
         );
         return;
     }
@@ -840,12 +850,12 @@ fn draw_canvas(d: &mut Drawing, series: &CurveSeries, width: i32, height: i32, h
     d.text(
         Point::new(left, PLOT_TOP - 13),
         "Derived",
-        Color::rgb(0x666666),
+        colors.curve_title,
     );
     if show_right {
         let caption = "HP / TP / SP";
         let x = (right - caption.len() as i32 * 7).max(left + 40);
-        d.text(Point::new(x, PLOT_TOP - 13), caption, Color::rgb(0x666666));
+        d.text(Point::new(x, PLOT_TOP - 13), caption, colors.curve_title);
     }
     draw_axes(
         d,
@@ -857,6 +867,7 @@ fn draw_canvas(d: &mut Drawing, series: &CurveSeries, width: i32, height: i32, h
         right_max,
         show_right,
         series.max_level,
+        colors,
     );
     draw_plot(
         d,
@@ -869,6 +880,7 @@ fn draw_canvas(d: &mut Drawing, series: &CurveSeries, width: i32, height: i32, h
         left_max,
         right_max,
         hover,
+        colors,
     );
     if !resource_kinds.is_empty() {
         draw_plot(
@@ -882,6 +894,7 @@ fn draw_canvas(d: &mut Drawing, series: &CurveSeries, width: i32, height: i32, h
             left_max,
             right_max,
             hover,
+            colors,
         );
     }
 }
@@ -892,5 +905,12 @@ fn redraw(ui: &mut Ui<Msg>, curve: &StatCurve) {
     let width = curve.canvas_width.get();
     let height = curve.canvas_height.get();
     let canvas = curve.canvas;
-    ui[canvas].draw(move |d| draw_canvas(d, &series, width, height, hover));
+    let colors = AppColors::from_scheme(ui.scheme());
+    ui[canvas].set_color(Some(colors.curve_background));
+    ui[canvas].draw(move |d| draw_canvas(d, &series, width, height, hover, &colors));
+}
+
+/// Redraws the stat curve after a theme or color scheme change.
+pub(crate) fn refresh_theme(ui: &mut Ui<Msg>, curve: &StatCurve) {
+    redraw(ui, curve);
 }

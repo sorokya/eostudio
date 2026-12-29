@@ -36,6 +36,7 @@ use eostudio_render::{
 };
 
 use crate::app::App;
+use crate::app_colors::AppColors;
 use crate::bitmap_source::AppBitmapSource;
 use crate::client_view::{self, ClientSubject, ClientView, ClientViewEvent};
 use crate::display;
@@ -1545,6 +1546,7 @@ fn compute_header_groups(ui: &Ui<Msg>, doc: &GfxPaintDocument) -> Vec<HeaderGrou
 
 fn draw_frame_grid(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
     let scheme = ui.scheme().clone();
+    let colors = AppColors::from_scheme(&scheme);
     let (width, height) = doc.frame_grid_size;
     let grid_cells = doc.frame_grid_cells.clone();
     let thumbnails: Vec<Option<Image>> = doc.frames.iter().map(|f| f.thumb.clone()).collect();
@@ -1693,8 +1695,8 @@ fn draw_frame_grid(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
                 && unsaved.contains(&(resource, slice))
             {
                 let mark = Rect::new(cell.x + cell.width - 8, cell.y + 3, 5, 5);
-                d.fill_rect(mark, Color::rgb(0xd02020));
-                d.frame_rect(mark, Color::rgb(0xffffff));
+                d.fill_rect(mark, colors.error);
+                d.frame_rect(mark, colors.surface);
             }
         }
     });
@@ -1979,6 +1981,7 @@ fn palette_height(doc: &GfxPaintDocument) -> i32 {
 
 fn draw_palette(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
     let scheme = ui.scheme().clone();
+    let colors = AppColors::from_scheme(&scheme);
     let color = doc.color;
     let recent = doc.recent.clone();
     let width = doc.palette_width.max(180);
@@ -1997,7 +2000,7 @@ fn draw_palette(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
                 SWATCH,
             );
             d.fill_rect(rect, Color::new(swatch[0], swatch[1], swatch[2], 255));
-            d.frame_rect(rect, Color::rgb(0x404040));
+            d.frame_rect(rect, colors.chip_border);
             if *swatch == color {
                 d.frame_rect(rect.inset(-1), scheme.highlight);
                 d.frame_rect(rect, scheme.highlight);
@@ -2017,7 +2020,7 @@ fn draw_palette(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
                     SWATCH,
                 );
                 d.fill_rect(rect, Color::new(swatch[0], swatch[1], swatch[2], 255));
-                d.frame_rect(rect, Color::rgb(0x404040));
+                d.frame_rect(rect, colors.chip_border);
                 if *swatch == color {
                     d.frame_rect(rect, scheme.highlight);
                 }
@@ -4270,6 +4273,17 @@ pub fn build_gfx_paint_document(
     };
     reload_paint_document(ui, &mut document, project, root, source);
     (panel, document)
+}
+
+/// Redraws the paint document's scheme-colored panels after a theme or color
+/// scheme change (cached textures and pixel content stay untouched).
+pub(crate) fn refresh_theme(ui: &mut Ui<Msg>, doc: &mut GfxPaintDocument) {
+    draw_frame_grid(ui, doc);
+    draw_checker_and_canvas(ui, doc);
+    draw_layers_canvas(ui, doc);
+    draw_palette(ui, doc);
+    draw_current_swatch(ui, doc);
+    draw_client_divider(ui, doc);
 }
 
 /// Redraws the save marks in a paint document's frame strip.

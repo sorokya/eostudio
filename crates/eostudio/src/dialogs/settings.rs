@@ -302,6 +302,7 @@ impl App {
                 let previous = ui.scheme().clone();
                 let applied = appearance::switch_theme(ui, theme_name, &previous);
                 self.appearance = applied.clone();
+                self.refresh_after_appearance(ui);
                 if let Some(dialog) = self.settings_dialog.as_mut() {
                     dialog.theme_index = index;
                     let theme = appearance::build_theme(&applied.theme);
@@ -333,6 +334,7 @@ impl App {
                         ui[dialog.scheme_combo].select(Some(index));
                     }
                     self.appearance.scheme = actual;
+                    self.refresh_after_appearance(ui);
                 }
             }
             WorkMsg::SettingsProjectsFolder(text) => {
@@ -384,6 +386,7 @@ impl App {
                         &self.settings.color_scheme,
                         Some(&self.appearance.theme),
                     );
+                    self.refresh_after_appearance(ui);
                     return;
                 }
                 self.commit_settings(ui, dialog);

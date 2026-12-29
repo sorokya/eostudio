@@ -10,6 +10,7 @@ use eostudio_core::map_model::{
 };
 use eostudio_core::schema::Schema;
 
+use crate::app_colors::AppColors;
 use crate::documents::DocKey;
 use crate::map_doc::MapDocument;
 use crate::map_edit::MapEditMsg;
@@ -427,13 +428,17 @@ fn draw_canvas(ui: &mut Ui<Msg>, list: &LayerListUi) {
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .clone();
-    let face = bevel::Color::rgb(0xd4d0c8);
-    let highlight = bevel::Color::rgb(0x0a246a);
-    let text = bevel::Color::rgb(0x000000);
-    let white = bevel::Color::rgb(0xffffff);
+    let scheme = ui.scheme().clone();
+    let colors = AppColors::from_scheme(&scheme);
+    let face = scheme.button_face;
+    let highlight = scheme.highlight;
+    let text = scheme.window_text;
+    let white = scheme.highlight_text;
+    let line = scheme.button_shadow;
+    let active_hidden_mark = colors.warning;
     let eye = eostudio::icons::image(eostudio::icons::Icon::Eye);
     let eye_hidden = eostudio::icons::image(eostudio::icons::Icon::EyeHidden);
-    ui[list.canvas].draw(|d| {
+    ui[list.canvas].draw(move |d| {
         d.fill_rect(
             bevel::Rect::new(
                 0,
@@ -447,7 +452,7 @@ fn draw_canvas(ui: &mut Ui<Msg>, list: &LayerListUi) {
         d.line(
             bevel::Point::new(0, HEADER_HEIGHT - 1),
             bevel::Point::new(LAYERS_WIDTH, HEADER_HEIGHT - 1),
-            bevel::Color::rgb(0xa0a0a0),
+            line,
         );
         for (index, (id, label)) in state.rows.iter().enumerate() {
             let y = HEADER_HEIGHT + index as i32 * ROW_HEIGHT;
@@ -466,7 +471,7 @@ fn draw_canvas(ui: &mut Ui<Msg>, list: &LayerListUi) {
                 // the layer is drawn because it is active.
                 d.fill_rect(
                     bevel::Rect::new(TOGGLE_X + 10, y + 10, 4, 4),
-                    bevel::Color::rgb(0xf0c838),
+                    active_hidden_mark,
                 );
             }
             d.text(

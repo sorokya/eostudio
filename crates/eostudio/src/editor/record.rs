@@ -5043,6 +5043,16 @@ fn layout_disabled_tab_overlays(ui: &mut Ui<Msg>, editor: &RecordEditor, header_
     }
 }
 
+/// Reflows the editor and redraws its scheme-colored pieces after a theme or
+/// color scheme change.
+pub(crate) fn refresh_theme(ui: &mut Ui<Msg>, editor: &mut RecordEditor) {
+    if let Some(curve) = editor.stat_curve.as_ref() {
+        stat_curve::refresh_theme(ui, curve);
+    }
+    let width = editor.width.get().max(320);
+    layout_editor(ui, editor, width);
+}
+
 pub fn layout_editor(ui: &mut Ui<Msg>, editor: &mut RecordEditor, width: i32) {
     layout_editor_in(ui, editor, width, None);
 }

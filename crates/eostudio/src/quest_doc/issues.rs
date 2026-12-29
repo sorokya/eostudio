@@ -7,12 +7,10 @@ use eostudio_quest::{
 };
 // `state_at` is re-exported from the language core alongside the analysis types.
 
+use crate::app_colors::AppColors;
+
 use super::env::QuestEnvView;
 use super::refs::{self, RefOccurrence};
-
-const ERROR_COLOR: Color = Color::rgb(0xc0_00_00);
-const WARNING_COLOR: Color = Color::rgb(0x00_80_00);
-const INFO_COLOR: Color = Color::rgb(0x00_60_c0);
 
 /// A quick fix the editor can run: text edits and/or choosing a record.
 #[derive(Debug, Clone)]
@@ -40,11 +38,11 @@ pub struct QuestIssue {
 }
 
 impl QuestIssue {
-    pub fn color(&self) -> Color {
+    pub fn color(&self, colors: &AppColors) -> Color {
         match self.severity {
-            Severity::Error => ERROR_COLOR,
-            Severity::Warning => WARNING_COLOR,
-            Severity::Info => INFO_COLOR,
+            Severity::Error => colors.error,
+            Severity::Warning => colors.warning,
+            Severity::Info => colors.info,
         }
     }
 
