@@ -143,3 +143,160 @@ fn every_builtin_file_round_trips() {
         assert_eq!(written, text, "{file} is not canonical");
     }
 }
+
+fn state_with_main_menu() -> GuiState {
+    let data = builtin();
+    let mut state = GuiState::new(data);
+    state.open("main-menu");
+    state
+}
+
+#[test]
+fn main_menu_evaluates_and_hits_buttons() {
+    let data = builtin();
+    let mut state = state_with_main_menu();
+    state.values.insert(
+        "menu.version_line".to_owned(),
+        GuiValue::Text("0.3.29V -h: 127.0.0.1".to_owned()),
+    );
+    let items = evaluate(data, &state);
+    assert!(items.iter().any(|item| matches!(&item.kind, DrawKind::Sprite(sprite) if sprite.sprite_key == "menu.background-130")));
+    assert!(items.iter().any(|item| matches!(&item.kind, DrawKind::Text(text) if text.text == "0.3.29V -h: 127.0.0.1")));
+    // Inclusive click bounds of the Create Account button: [30, 280, 181, 41].
+    for (x, y) in [(30, 280), (210, 319), (30, 319), (210, 280)] {
+        let hit = hit_test(data, &state, x, y).expect("inside");
+        assert_eq!(hit.action.as_deref(), Some("menu.create-account"), "{x},{y}");
+    }
+    // The click areas of neighbouring main-menu buttons overlap on the boundary row;
+    // the later drawn Play button is the topmost hit there (Sys_mouse.cpp:4531-4532).
+    assert_eq!(
+        hit_test(data, &state, 210, 320).unwrap().action.as_deref(),
+        Some("menu.play")
+    );
+    for (x, y) in [(29, 280), (211, 280), (30, 279), (30, 321)] {
+        let hit = hit_test(data, &state, x, y);
+        assert_ne!(hit.and_then(|hit| hit.action).as_deref(), Some("menu.create-account"), "{x},{y}");
+    }
+    // Hovering changes the button sprite state.
+    state.hovered = Some("play".to_owned());
+    let items = evaluate(data, &state);
+    let play = items
+        .iter()
+        .find(|item| item.element == "play")
+        .expect("play button drawn");
+    match &play.kind {
+        DrawKind::Sprite(sprite) => assert_eq!(sprite.state.as_deref(), Some("hover")),
+        other => panic!("unexpected {other:?}"),
+    }
+}
+
+#[test]
+fn template_renders_values_filters_texts_and_braces() {
+    let parts = super::template::parse_template("Hello {name|upper} {text:game.Hello} {{x}} {missing}").unwrap();
+    let mut values = std::collections::BTreeMap::new();
+    values.insert("name".to_owned(), GuiValue::Text("alex".to_owned()));
+    let mut texts = std::collections::BTreeMap::new();
+    texts.insert("game.Hello".to_owned(), "world".to_owned());
+    let rendered = super::template::render_parts(&parts, |key| values.get(key).cloned(), &texts);
+    assert_eq!(rendered, "Hello ALEX world {x} ");
+    assert!(super::template::parse_template("{bad|nope}").is_err());
+    assert!(super::template::parse_template("{open").is_err());
+    assert_eq!(
+        super::template::render_parts(
+            &super::template::parse_template("{v|capitalize}").unwrap(),
+            |_| Some(GuiValue::Text("hello".to_owned())),
+            &texts
+        ),
+        "Hello"
+    );
+}
+
+#[test]
+fn scrollbar_thumb_matches_shop_and_text_window_numbers() {
+    // Ctrl_shop.cpp:613-616,627-630: travel 152 over (items - 5) rows.
+    assert_eq!(scrollbar_thumb_offset(152, 5, 5, 3), 0);
+    assert_eq!(scrollbar_thumb_offset(152, 6, 5, 1), 152);
+    assert_eq!(scrollbar_thumb_offset(152, 10, 5, 3), 91);
+    // Ctrl_menu.cpp:584-608: travel 72 over (lines - 7) lines.
+    assert_eq!(scrollbar_thumb_offset(72, 22, 7, 8), 38);
+    assert_eq!(scrollbar_thumb_offset(72, 4, 7, 0), 0);
+}
+
+#[test]
+fn list_rows_expand_and_hit_test_returns_entry() {
+    let data = builtin();
+    let mut state = GuiState::new(data);
+    state.open("shop");
+    state.values.insert("shop.page".to_owned(), GuiValue::Text("buy".to_owned()));
+    let rows = vec![
+        GuiValue::Map([
+            ("item.name".to_owned(), GuiValue::Text("apple".to_owned())),
+            ("item.price".to_owned(), GuiValue::Number(5)),
+            ("item.type".to_owned(), GuiValue::Number(1)),
+        ].into_iter().collect()),
+        GuiValue::Map([
+            ("item.name".to_owned(), GuiValue::Text("sword".to_owned())),
+            ("item.price".to_owned(), GuiValue::Number(120)),
+            ("item.type".to_owned(), GuiValue::Number(1)),
+        ].into_iter().collect()),
+    ];
+    state.values.insert("shop.items".to_owned(), GuiValue::List(rows));
+    let items = evaluate(data, &state);
+    let names: Vec<String> = items
+        .iter()
+        .filter_map(|item| match &item.kind {
+            DrawKind::Text(text) if item.element == "item-name" => Some(text.text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(names, vec!["Apple", "Sword"]);
+    assert!(items.iter().any(|item| item.element == "item-name" && item.list_entry == Some(1)));
+    // Shop window is at (49, 13); list items start at (18, 50), row height 37.
+    let hit = hit_test(data, &state, 49 + 18 + 80, 13 + 50 + 37 + 10).expect("row hit");
+    assert_eq!(hit.element, "items");
+    assert_eq!(hit.list_entry, Some(1));
+    assert_eq!(hit.action.as_deref(), Some("shop.pick"));
+    assert_eq!(hit.status_message.as_deref(), Some("Sword: 120"));
+}
+
+#[test]
+fn conditions_compare_values_and_test_elements() {
+    let data = builtin();
+    let mut state = GuiState::new(data);
+    state.open("amount-box");
+    // Kind 2 shows the junk title and prompt.
+    state.values.insert("game.amount_box_kind".to_owned(), GuiValue::Number(2));
+    state.texts.insert("game.58".to_owned(), "Junk it?".to_owned());
+    let items = evaluate(data, &state);
+    assert!(items.iter().any(|item| item.element == "title"));
+    assert!(items.iter().any(|item| matches!(&item.kind, DrawKind::Text(t) if item.element == "prompt" && t.text == "Junk it?")));
+    // Unknown kind hides title and prompt (fails the any/when guard).
+    state.values.insert("game.amount_box_kind".to_owned(), GuiValue::Number(99));
+    let items = evaluate(data, &state);
+    assert!(!items.iter().any(|item| item.element == "title"));
+    assert!(!items.iter().any(|item| item.element == "prompt"));
+}
+
+#[test]
+fn preview_state_sets_hover_and_open_screens() {
+    let data = builtin();
+    let screen = data.screens.get("main-menu").unwrap();
+    let preview = Preview {
+        name: "hover".to_owned(),
+        hover: Some("credits".to_owned()),
+        pressed: None,
+        focused: None,
+        open: Vec::new(),
+        values: [("menu.background".to_owned(), GuiValue::Text("menu.background-134".to_owned()))]
+            .into_iter()
+            .collect(),
+    };
+    let state = GuiState::for_preview(data, "main-menu", &preview);
+    assert_eq!(state.open_screens, vec!["main-menu"]);
+    let _ = screen;
+    let items = evaluate(data, &state);
+    let credits = items.iter().find(|item| item.element == "credits").unwrap();
+    assert!(matches!(&credits.kind, DrawKind::Sprite(sprite) if sprite.state.as_deref() == Some("hover")));
+    let background = items.iter().find(|item| item.element == "background").unwrap();
+    assert!(matches!(&background.kind, DrawKind::Sprite(sprite) if sprite.sprite_key == "menu.background-134"));
+}
