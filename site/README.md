@@ -30,8 +30,9 @@ Capturing needs the Endless Online test data and `ffmpeg` on `PATH`:
   still for each recording and every other scene.
 
 `cargo xtask site check` fails when a local link is broken, a file is missing or unused,
-an `<img>` width/height does not match its PNG, or a recording is missing one of its three
-files (PNG, WebM, MP4). `cargo xtask site build` copies only the files the page uses into
+an `<img>` width/height does not match its PNG, a `<link rel="icon">` sizes does not match
+its PNG, or a recording is missing one of its three files (PNG, WebM, MP4).
+`cargo xtask site build` copies only the files the page uses into
 `target/site/`, plus `.nojekyll`. `cargo xtask site publish` commits that folder on a local
 `gh-pages` branch and prints the push command; it never pushes by itself.
 

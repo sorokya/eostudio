@@ -112,7 +112,6 @@ pub fn app_icon_32() -> Image {
 }
 
 /// The 64×64 application icon: the Help > About picture and website banner icon.
-#[allow(dead_code)]
 pub fn app_icon_64() -> Image {
     app_icon_image(APP_ICON_64_PNG)
 }
