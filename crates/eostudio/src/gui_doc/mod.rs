@@ -2132,6 +2132,21 @@ pub(crate) fn undo_redo(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, undo: boo
     if !applied {
         return;
     }
+    let closed_new_screen = undo
+        && label == "New Screen"
+        && matches!(
+            key,
+            DocKey::GuiScreen(screen)
+                if app.open.as_ref().is_some_and(|open| {
+                    !open.project.gui_data().screens.contains_key(screen)
+                })
+        );
+    if closed_new_screen {
+        app.park_closed_gui_document(ui, key);
+        refresh_after_gui_change(app, ui, key);
+        status::set_message(ui, app.status, format!("Undid: {label}"));
+        return;
+    }
     if let Some(document) = doc_mut(app, key) {
         document.dirty = !document.gui_history.is_clean_at(document.gui_save_point);
         let dirty = document.dirty;
@@ -2143,6 +2158,49 @@ pub(crate) fn undo_redo(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, undo: boo
         app.status,
         format!("{}: {label}", if undo { "Undid" } else { "Redid" }),
     );
+}
+
+/// Redoes a New Screen whose tab was closed by Undo, reopening the tab with
+/// the parked history so later Redo steps continue normally.
+pub(crate) fn redo_parked_new_screen(app: &mut App, ui: &mut Ui<Msg>) -> bool {
+    let Some(index) = app.parked_gui_history.iter().position(|(key, history, _)| {
+        matches!(key, DocKey::GuiScreen(_)) && history.redo_label() == Some("New Screen")
+    }) else {
+        return false;
+    };
+    let (key, mut history, save_point) = app.parked_gui_history.remove(index);
+    let Some(entry) = history.redo() else {
+        app.parked_gui_history.push((key, history, save_point));
+        return false;
+    };
+    let applied = app
+        .edit_project(|project, _refs| {
+            for change in &entry.files {
+                apply_file_state(project, &change.relative, &change.after);
+            }
+            for change in &entry.client_files {
+                apply_client_state(project, &change.relative, &change.after);
+            }
+            project.recompute_dirty();
+        })
+        .is_some();
+    if !applied {
+        history.undo();
+        app.parked_gui_history.push((key, history, save_point));
+        return true;
+    }
+    open_document(app, ui, &key, false);
+    if let Some(document) = doc_mut(app, &key) {
+        document.gui_history = history;
+        document.gui_save_point = save_point;
+        document.dirty = !document.gui_history.is_clean_at(save_point);
+        let dirty = document.dirty;
+        ui.set_panel_dirty(document.panel, dirty);
+    }
+    refresh_after_gui_change(app, ui, &key);
+    app.show_document_in_project_tree(ui, &key);
+    status::set_message(ui, app.status, "Redid: New Screen");
+    true
 }
 
 pub(crate) fn revert_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {

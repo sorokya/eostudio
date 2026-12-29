@@ -304,6 +304,30 @@ fn rewrite_screen_local_keys(screen: &mut Screen, old: &str, new: &str) {
     }
 }
 
+fn local_copy_values(
+    data: &GuiData,
+    source_key: &str,
+    new_key: &str,
+    new_name: &str,
+) -> Vec<(String, ValueDef)> {
+    let mut out = Vec::new();
+    for suffix in ["page", "scroll"] {
+        let from = format!("{source_key}.{suffix}");
+        let Some(source) = data.values.get(&from) else {
+            continue;
+        };
+        let to = format!("{new_key}.{suffix}");
+        if data.values.contains_key(&to) {
+            continue;
+        }
+        let mut value = source.clone();
+        value.key = to.clone();
+        value.name = format!("{new_name} {suffix}");
+        out.push((to, value));
+    }
+    out
+}
+
 fn screen_from_frame(
     data: &GuiData,
     key: String,
@@ -981,6 +1005,7 @@ fn finish_new_screen(
     }
     let kind = kind_from_index(dialog.kind);
     let key = unique_screen_key(data, &name);
+    let mut copied_from: Option<String> = None;
     let screen = match dialog.start {
         1 => {
             let Some(frame) = dialog
@@ -1001,6 +1026,7 @@ fn finish_new_screen(
             let Some(source) = data.screens.get(source_key) else {
                 return;
             };
+            copied_from = Some(source_key.clone());
             screen_from_copy(source, key.clone(), name.clone(), kind, next_layer(data))
         }
         _ => screen_from_empty(key.clone(), name.clone(), kind, next_layer(data)),
@@ -1012,11 +1038,33 @@ fn finish_new_screen(
         .open
         .as_ref()
         .and_then(|open| open.project.gui.file_toml(&relative));
+    let added_values = copied_from
+        .as_deref()
+        .map(|source| local_copy_values(data, source, &key, &name))
+        .unwrap_or_default();
+    let values_relative = "values.toml";
+    let before_values = app
+        .open
+        .as_ref()
+        .and_then(|open| open.project.gui.file_toml(values_relative));
+    let after_values = (!added_values.is_empty()).then(|| {
+        let mut values = data.values.clone();
+        for (key, value) in added_values {
+            values.insert(key, value);
+        }
+        gui::write::write_values(&values.values().cloned().collect::<Vec<_>>())
+    });
     let applied = app
         .edit_project(|project, _refs| -> Result<(), String> {
             project
                 .set_gui_file(&relative, &text)
-                .map_err(|error| error.to_string())
+                .map_err(|error| error.to_string())?;
+            if let Some(values) = &after_values {
+                project
+                    .set_gui_file(values_relative, values)
+                    .map_err(|error| error.to_string())?;
+            }
+            Ok(())
         })
         .map(|result| result.is_ok())
         .unwrap_or(false);
@@ -1026,18 +1074,20 @@ fn finish_new_screen(
     }
     let doc_key = DocKey::GuiScreen(key.clone());
     super::open_document(app, ui, &doc_key, false);
-    super::record_history_and_refresh(
-        app,
-        ui,
-        &doc_key,
-        "New Screen",
-        vec![GuiFileChange {
-            relative,
-            before,
-            after: Some(text),
-        }],
-        false,
-    );
+    let mut changes = vec![GuiFileChange {
+        relative,
+        before,
+        after: Some(text),
+    }];
+    if after_values.is_some() {
+        changes.push(GuiFileChange {
+            relative: values_relative.to_owned(),
+            before: before_values,
+            after: after_values,
+        });
+    }
+    super::record_history_and_refresh(app, ui, &doc_key, "New Screen", changes, false);
+    app.show_document_in_project_tree(ui, &doc_key);
     status::set_message(ui, app.status, format!("Created screen {name}"));
 }
 
@@ -1145,11 +1195,27 @@ pub(crate) fn duplicate_screen(app: &mut App, ui: &mut Ui<Msg>, screen_key: &str
     let relative = format!("screens/{key}.toml");
     let text = gui::write::write_screen(&screen);
     let before = project.gui.file_toml(&relative);
+    let added_values = local_copy_values(&data, screen_key, &key, &name);
+    let values_relative = "values.toml";
+    let before_values = project.gui.file_toml(values_relative);
+    let after_values = (!added_values.is_empty()).then(|| {
+        let mut values = data.values.clone();
+        for (key, value) in added_values {
+            values.insert(key, value);
+        }
+        gui::write::write_values(&values.values().cloned().collect::<Vec<_>>())
+    });
     let applied = app
         .edit_project(|project, _refs| -> Result<(), String> {
             project
                 .set_gui_file(&relative, &text)
-                .map_err(|error| error.to_string())
+                .map_err(|error| error.to_string())?;
+            if let Some(values) = &after_values {
+                project
+                    .set_gui_file(values_relative, values)
+                    .map_err(|error| error.to_string())?;
+            }
+            Ok(())
         })
         .map(|result| result.is_ok())
         .unwrap_or(false);
@@ -1159,18 +1225,20 @@ pub(crate) fn duplicate_screen(app: &mut App, ui: &mut Ui<Msg>, screen_key: &str
     }
     let doc_key = DocKey::GuiScreen(key);
     super::open_document(app, ui, &doc_key, false);
-    super::record_history_and_refresh(
-        app,
-        ui,
-        &doc_key,
-        "Duplicate Screen",
-        vec![GuiFileChange {
-            relative,
-            before,
-            after: Some(text),
-        }],
-        false,
-    );
+    let mut changes = vec![GuiFileChange {
+        relative,
+        before,
+        after: Some(text),
+    }];
+    if after_values.is_some() {
+        changes.push(GuiFileChange {
+            relative: values_relative.to_owned(),
+            before: before_values,
+            after: after_values,
+        });
+    }
+    super::record_history_and_refresh(app, ui, &doc_key, "Duplicate Screen", changes, false);
+    app.show_document_in_project_tree(ui, &doc_key);
     status::set_message(ui, app.status, format!("Duplicated screen as {name}"));
 }
 

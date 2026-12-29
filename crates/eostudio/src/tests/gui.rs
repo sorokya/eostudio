@@ -4431,12 +4431,13 @@ fn r11_proof_new_window_from_parts_roundtrips_and_undoes_everything() {
             .documents
             .iter()
             .find(|document| document.key == doc)
-            .expect("document")
-            .gui_history
-            .clone()
+            .map(|document| document.gui_history.clone())
     };
     let mut undone = 0usize;
-    while history(&h).undo_label().is_some() {
+    while history(&h)
+        .and_then(|history| history.undo_label().map(str::to_owned))
+        .is_some()
+    {
         h.send(Msg::Menu(MenuMsg::Undo));
         settle(&mut h);
         undone += 1;
@@ -4453,6 +4454,10 @@ fn r11_proof_new_window_from_parts_roundtrips_and_undoes_everything() {
             .screens
             .contains_key("proof-window")
     );
+    assert!(
+        !h.app().documents.iter().any(|document| document.key == doc),
+        "undo of New Screen closes its tab"
+    );
     let original_screen_count = gui::builtin_for_preset("0.3.x").screens.len();
     assert_eq!(
         h.app()
@@ -4465,14 +4470,20 @@ fn r11_proof_new_window_from_parts_roundtrips_and_undoes_everything() {
             .len(),
         original_screen_count
     );
-    let mut redone = 0usize;
-    while history(&h).redo_label().is_some() {
+    for step in 0..undone {
         h.send(Msg::Menu(MenuMsg::Redo));
         settle(&mut h);
-        redone += 1;
-        assert!(redone < 100, "redo settles");
+        if step == 0 {
+            assert!(
+                h.app().documents.iter().any(|document| document.key == doc),
+                "Redo of New Screen reopens its tab"
+            );
+        }
     }
-    assert_eq!(redone, undone);
+    assert!(
+        history(&h).is_some_and(|history| history.redo_label().is_none()),
+        "redo consumes every step"
+    );
     let redone_model = h.app().open.as_ref().unwrap().project.gui_data();
     assert_eq!(redone_model, saved_model);
     let project = h.app().open.as_ref().unwrap().project.clone();
@@ -4802,6 +4813,117 @@ fn r11c2_properties_have_one_action_and_value_chooser_row() {
         Some(&PropValue::Text("Items shown".to_owned())),
         "Value row shows the value name"
     );
+}
+
+#[test]
+fn r11c2_new_and_copied_screens_select_their_tree_row_and_keep_problems_clean() {
+    use crate::msg::ScreenDialogMsg;
+    let Some((mut h, _temp, _hooks)) = open_0329_project("r11c2-open-select", 1280, 900) else {
+        return;
+    };
+    let settle_problems = |h: &mut Harness<App>| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            h.run_timers();
+            let _ = h.wait_for_message(Duration::from_millis(50));
+            if h.app().problem_state.timer.is_none()
+                && !h.app().problem_state.pending_full
+                && h.app().problem_state.pending_records.is_empty()
+            {
+                break;
+            }
+            assert!(Instant::now() < deadline, "validation settles");
+        }
+        settle(h);
+    };
+    let selected_tree_keys = |h: &mut Harness<App>| -> Vec<String> {
+        let tree = h.app().project_tree;
+        let ui = h.ui();
+        let nodes = ui[tree].selected_nodes();
+        nodes
+            .into_iter()
+            .filter_map(|node| ui[tree].key(node).map(str::to_owned))
+            .collect()
+    };
+    let check_open = |h: &mut Harness<App>, screen_key: &str, label: &str| {
+        let doc = DocKey::GuiScreen(screen_key.to_owned());
+        let dock = h.app().dock;
+        assert_eq!(
+            h.ui()[dock].active_document_id().map(str::to_owned),
+            Some(doc.panel_id()),
+            "{label} opens as the active tab"
+        );
+        assert!(
+            selected_tree_keys(h)
+                .iter()
+                .any(|key| key == &format!("gui-screen:{screen_key}")),
+            "{label} selects its tree row: {:?}",
+            selected_tree_keys(h)
+        );
+        settle_problems(h);
+        let gui_problems: Vec<_> = h
+            .app()
+            .problem_state
+            .all()
+            .iter()
+            .filter(|problem| {
+                matches!(
+                    &problem.location,
+                    eostudio_core::validate::Location::Gui { .. }
+                )
+            })
+            .collect();
+        assert!(
+            gui_problems.is_empty(),
+            "{label} keeps Problems clean: {gui_problems:?}"
+        );
+    };
+
+    h.send(Msg::Menu(MenuMsg::NewScreen));
+    settle(&mut h);
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Name(
+        "Selection Test".to_owned(),
+    ))));
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Kind(4))));
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Accept)));
+    settle(&mut h);
+    check_open(&mut h, "selection-test", "New screen");
+
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    assert!(
+        !h.app()
+            .documents
+            .iter()
+            .any(|document| { document.key == DocKey::GuiScreen("selection-test".to_owned()) }),
+        "Undo of New Screen closes its tab"
+    );
+    h.send(Msg::Menu(MenuMsg::Redo));
+    settle(&mut h);
+    check_open(&mut h, "selection-test", "Redone new screen");
+
+    h.send(Msg::Menu(MenuMsg::NewScreen));
+    settle(&mut h);
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Name(
+        "Shop Copy".to_owned(),
+    ))));
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Kind(0))));
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Start(2))));
+    settle(&mut h);
+    let shop_row = match h.app().gui_screen_dialog.as_ref() {
+        Some(crate::gui_doc::create::GuiScreenDialog::New(dialog)) => dialog
+            .screens
+            .iter()
+            .position(|(key, _, _)| key == "shop")
+            .expect("shop in copy list"),
+        _ => panic!("new screen dialog"),
+    };
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Copy(Some(
+        shop_row,
+    )))));
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Accept)));
+    settle(&mut h);
+    check_open(&mut h, "shop-copy", "Copied screen");
 }
 
 #[test]
