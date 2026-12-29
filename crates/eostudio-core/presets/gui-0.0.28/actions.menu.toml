@@ -12,13 +12,13 @@ details = "When create account is enabled and all six boxes are non-empty: check
 
 [[action]]
 key = "menu.account-next"
-name = "Continue To Password"
+name = "Continue to Password"
 description = "Stores the account name and moves on to the password keypad."
 details = "Reads the account name box, stores the capitalized name, picks a random keypad column and row 1..4, clears the password and edits, loads the password keypad screen and moves to it; restores the saved retry password when retry_ticks > 0 and the saved account name matches (case-insensitive). Triggered by any click on the account-name grid screen when the box is not empty (no coordinate test) and by Enter in the account name box."
 
 [[action]]
 key = "menu.at-sign"
-name = "Type At Sign"
+name = "Type at Sign"
 description = "Focuses the email box and types an at sign."
 details = "Focuses the Email box and types an at sign into it. Plays a click."
 
@@ -48,7 +48,7 @@ details = "Stops the account progress, clears the edits, loads the main menu and
 
 [[action]]
 key = "menu.create-account"
-name = "Create An Account"
+name = "Create an Account"
 description = "Closes the menu and opens the Create Account screen."
 details = "Closes the current menu screens, clears the edit boxes and opens the Create Account screen; connects to the server first when no session exists. Plays a click."
 
@@ -108,19 +108,19 @@ details = "Uses last mouse-move x,y in x452..542, y388..417; clears the edits, r
 
 [[action]]
 key = "menu.login-character-1"
-name = "Log In First Character"
+name = "Log in First Character"
 description = "Logs in the first character."
 details = "Click region x495..615, y93..120. When cooldown is 0 and slot 1 is occupied: stores the character name, plays a click, closes any form, starts the 10-tick cooldown, clears the map/item/class/guild/entering flags and asks the server to select that character."
 
 [[action]]
 key = "menu.login-character-2"
-name = "Log In Second Character"
+name = "Log in Second Character"
 description = "Logs in the second character."
 details = "Click region x495..615, y217..244. Same as first slot for the second character slot."
 
 [[action]]
 key = "menu.login-character-3"
-name = "Log In Third Character"
+name = "Log in Third Character"
 description = "Logs in the third character."
 details = "Click region x495..615, y341..368. Same as first slot for the third character slot."
 
@@ -174,7 +174,7 @@ details = "Moves the letter-pad cursor left one column when it is not on column 
 
 [[action]]
 key = "menu.password-login"
-name = "Log In With Keypad Password"
+name = "Log in with Keypad Password"
 description = "Sends the login request with the keypad password."
 details = "Uses last mouse-move x,y in x360..450, y388..417. When login is enabled and the stored account name and keypad password are both non-empty: sets login_enabled false, plays a click and sends the login request with both in lower case."
 
@@ -192,7 +192,7 @@ details = "Adds the letter or digit under the cursor to the password while lengt
 
 [[action]]
 key = "menu.password-space"
-name = "Type A Space"
+name = "Type a Space"
 description = "Adds a space to the keypad password."
 details = "Adds a space to the password (guard allows up to 16 characters) and plays a click."
 

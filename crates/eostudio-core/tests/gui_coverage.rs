@@ -82,6 +82,55 @@ fn assert_title_case(name: &str, context: &str) {
     }
 }
 
+fn assert_american_title_case(name: &str, context: &str) {
+    const SMALL_WORDS: &[&str] = &[
+        "a", "an", "the", "and", "or", "of", "to", "in", "on", "at", "by", "for", "with", "from",
+    ];
+    let mut words = Vec::new();
+    let mut start = None;
+    for (index, ch) in name.char_indices() {
+        if ch.is_ascii_alphabetic() {
+            start.get_or_insert(index);
+        } else if let Some(begin) = start.take() {
+            words.push((begin, index));
+        }
+    }
+    if let Some(begin) = start {
+        words.push((begin, name.len()));
+    }
+    let count = words.len();
+    for (index, (begin, end)) in words.into_iter().enumerate() {
+        let word = &name[begin..end];
+        let after_apostrophe = begin > 0 && name[..begin].ends_with('\'');
+        let lower = word.to_ascii_lowercase();
+        let expected = if after_apostrophe {
+            lower
+        } else if SMALL_WORDS.contains(&lower.as_str()) {
+            if index == 0 || index + 1 == count {
+                let mut chars = lower.chars();
+                chars
+                    .next()
+                    .map(|first| first.to_ascii_uppercase().to_string() + chars.as_str())
+                    .unwrap_or_default()
+            } else {
+                lower
+            }
+        } else if word.len() > 1 && word.chars().all(|ch| ch.is_ascii_uppercase()) {
+            word.to_owned()
+        } else {
+            let mut chars = lower.chars();
+            chars
+                .next()
+                .map(|first| first.to_ascii_uppercase().to_string() + chars.as_str())
+                .unwrap_or_default()
+        };
+        assert_eq!(
+            word, expected,
+            "{context}: {name:?} is not American Title Case (word {word:?})"
+        );
+    }
+}
+
 #[test]
 fn screen_and_part_names_are_title_case_and_unique() {
     for (label, data) in [
@@ -121,7 +170,6 @@ fn value_and_action_names_are_title_case_and_descriptions_are_plain() {
     ] {
         let mut names: BTreeMap<String, String> = BTreeMap::new();
         let mut seen = |key: &str, name: &str, context: &str| {
-            assert_title_case(name, context);
             let lower = name.to_lowercase();
             assert!(
                 names.insert(lower, format!("{context} ({key})")).is_none(),
@@ -130,6 +178,7 @@ fn value_and_action_names_are_title_case_and_descriptions_are_plain() {
             );
         };
         for (key, value) in &data.values {
+            assert_american_title_case(&value.name, &format!("{label} value {key}"));
             seen(key, &value.name, &format!("{label} value {key}"));
             let description = &value.description;
             assert!(
@@ -149,6 +198,7 @@ fn value_and_action_names_are_title_case_and_descriptions_are_plain() {
             );
         }
         for (key, action) in &data.actions {
+            assert_american_title_case(&action.name, &format!("{label} action {key}"));
             seen(key, &action.name, &format!("{label} action {key}"));
             let description = &action.description;
             assert!(

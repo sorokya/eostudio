@@ -207,7 +207,7 @@ details = "Menu row 0..1 or text line 0..11 under the mouse, -1 when none; the h
 
 [[value]]
 key = "inn.is_citizen"
-name = "Citizen Of This Town"
+name = "Citizen of This Town"
 type = "flag"
 description = "Whether the player is already a citizen of this town."
 details = "True when the server opened the window with the citizen flag; sign-up then only shows the already-a-citizen message."
@@ -344,7 +344,7 @@ details = "Contents of the multiline body edit box, height 170; read-only for an
 
 [[value]]
 key = "message-board.is_admin"
-name = "Reader Is An Admin"
+name = "Reader Is an Admin"
 type = "flag"
 description = "Whether the reader is an admin who may delete posts."
 details = "True when the player's admin level is above zero; a read post then shows the delete action button instead of nothing."
@@ -465,7 +465,7 @@ details = "Window heading, the Endless Help string."
 
 [[value]]
 key = "social.count"
-name = "Names In The Open List"
+name = "Names in the Open List"
 type = "number"
 description = "Number of names in the open friends or ignore list."
 details = "Number of friends or ignored names; appended to the title in brackets."
