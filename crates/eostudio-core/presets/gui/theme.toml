@@ -1,0 +1,167 @@
+# Theme colours and text styles of the 0.3.29K client.
+# Colours are the defaults of Filethemes.cpp:21-47, converted from TColor 0xBBGGRR to #rrggbb.
+# Text styles are the face, point size and colour the client uses for that theme colour.
+
+[colors]
+menu = "#dcdcdc"
+menu-version = "#beaa96"
+edits = "#000000"
+chat-edit = "#000000"
+top-bar = "#c8c8c8"
+bottom-bar = "#000000"
+dialog = "#c8c8c8"
+dialog-soft = "#b4b4b4"
+dialog-caption = "#f0f0c8"
+dialog-link-over = "#dcdcdc"
+dialog-link = "#b4b4b4"
+popup-caption = "#f0f0c8"
+popup = "#dcdcc8"
+popup-edits = "#dcc8b4"
+locker-item = "#828264"
+locker-item-highlight = "#c8bebe"
+panel = "#c8c8c8"
+panel-list = "#000000"
+chat-default = "#000000"
+chat-private = "#cdc8a5"
+chat-system = "#e3e3bb"
+chat-warning = "#f05a50"
+chat-global = "#c4c3bb"
+chat-admin = "#e2d7bb"
+chat-tab = "#000000"
+chat-tab-active = "#ffffff"
+chat-tab-highlight = "#dcc8aa"
+
+[styles.menu]
+face = "MS Sans Serif"
+size = 8
+color = "menu"
+
+[styles.menu-version]
+face = "Arial"
+size = 7
+color = "menu-version"
+
+[styles.edits]
+face = "MS Sans Serif"
+size = 8
+color = "edits"
+
+[styles.chat-edit]
+face = "MS Sans Serif"
+size = 8
+color = "chat-edit"
+
+[styles.top-bar]
+face = "MS Sans Serif"
+size = 8
+color = "top-bar"
+
+[styles.bottom-bar]
+face = "Arial"
+size = 7
+color = "bottom-bar"
+
+[styles.dialog]
+face = "MS Sans Serif"
+size = 8
+color = "dialog"
+
+[styles.dialog-soft]
+face = "MS Sans Serif"
+size = 8
+color = "dialog-soft"
+
+[styles.dialog-caption]
+face = "MS Sans Serif"
+size = 10
+color = "dialog-caption"
+
+[styles.dialog-link-over]
+face = "MS Sans Serif"
+size = 8
+color = "dialog-link-over"
+
+[styles.dialog-link]
+face = "MS Sans Serif"
+size = 8
+color = "dialog-link"
+
+[styles.popup-caption]
+face = "MS Sans Serif"
+size = 10
+color = "popup-caption"
+
+[styles.popup]
+face = "MS Sans Serif"
+size = 10
+color = "popup"
+
+[styles.popup-edits]
+face = "MS Sans Serif"
+size = 8
+color = "popup-edits"
+
+[styles.locker-item]
+face = "MS Sans Serif"
+size = 8
+color = "locker-item"
+
+[styles.locker-item-highlight]
+face = "MS Sans Serif"
+size = 8
+color = "locker-item-highlight"
+
+[styles.panel]
+face = "MS Sans Serif"
+size = 8
+color = "panel"
+
+[styles.panel-list]
+face = "MS Sans Serif"
+size = 8
+color = "panel-list"
+
+[styles.chat-default]
+face = "MS Sans Serif"
+size = 8
+color = "chat-default"
+
+[styles.chat-private]
+face = "MS Sans Serif"
+size = 8
+color = "chat-private"
+
+[styles.chat-system]
+face = "MS Sans Serif"
+size = 8
+color = "chat-system"
+
+[styles.chat-warning]
+face = "MS Sans Serif"
+size = 8
+color = "chat-warning"
+
+[styles.chat-global]
+face = "MS Sans Serif"
+size = 8
+color = "chat-global"
+
+[styles.chat-admin]
+face = "MS Sans Serif"
+size = 8
+color = "chat-admin"
+
+[styles.chat-tab]
+face = "MS Sans Serif"
+size = 8
+color = "chat-tab"
+
+[styles.chat-tab-active]
+face = "MS Sans Serif"
+size = 8
+color = "chat-tab-active"
+
+[styles.chat-tab-highlight]
+face = "MS Sans Serif"
+size = 8
+color = "chat-tab-highlight"
