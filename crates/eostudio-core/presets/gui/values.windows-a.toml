@@ -411,7 +411,7 @@ description = "Whether the player menu is shown."
 
 [[value]]
 key = "game.social_is_open"
-name = "Friends Or Ignore Window Open"
+name = "Friends or Ignore Window Open"
 type = "flag"
 description = "Whether the friends or ignore window is open."
 details = "True while the social window is open; it hides the amount edit like a message box does."
@@ -502,7 +502,7 @@ description = "Text describing the jukebox playback status."
 
 [[value]]
 key = "learn.known_count"
-name = "Known Skills And Spells"
+name = "Known Skills and Spells"
 type = "number"
 description = "Number of skills and spells the character knows."
 details = "Number of skills plus spells the character knows."
@@ -523,7 +523,7 @@ details = "Menu, skill list, skill details, reset text or the unknown page 15."
 
 [[value]]
 key = "learn.skill_count"
-name = "Skills On Offer"
+name = "Skills on Offer"
 type = "number"
 description = "Number of skills offered by the master."
 details = "Number of skills the master offers."
@@ -544,7 +544,7 @@ fields = [
 
 [[value]]
 key = "learn.text_lines"
-name = "Details Or Reset Lines"
+name = "Details or Reset Lines"
 type = "list"
 description = "Text lines on the skill details or reset page."
 details = "The twelve visible text lines of the details or reset page."
@@ -865,7 +865,7 @@ details = "Raw item size 0 to 7 used to center the weapon slot picture."
 
 [[value]]
 key = "shop.buy_count"
-name = "Items In Store"
+name = "Items in Store"
 type = "number"
 description = "Number of entries in the shop's buy list."
 
@@ -992,7 +992,7 @@ details = "Number of stacks in the partner's offer."
 
 [[value]]
 key = "trade.partner_items"
-name = "Partner'S Offer"
+name = "Partner's Offer"
 type = "list"
 description = "Items offered by the other player."
 details = "Items the other player offers, five rows shown."

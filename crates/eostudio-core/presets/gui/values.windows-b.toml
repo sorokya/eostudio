@@ -135,7 +135,7 @@ fields = [
 
 [[value]]
 key = "captcha.misses"
-name = "Wrong Answers In A Row"
+name = "Wrong Answers in a Row"
 type = "number"
 description = "Number of wrong captcha answers given in a row."
 details = "After the fifth wrong answer the letters are replaced locally for an easy captcha or a new captcha is requested for a hard one."
@@ -318,7 +318,7 @@ sample = -1
 
 [[value]]
 key = "inn.is_citizen"
-name = "Citizen Of This Town"
+name = "Citizen of This Town"
 type = "flag"
 description = "Whether the player is already a citizen of this town."
 details = "True when the server opened the window with the citizen flag; sign-up then only shows the already-a-citizen message."
@@ -470,7 +470,7 @@ details = "Contents of the multiline body edit box, height 170; read-only for an
 
 [[value]]
 key = "message-board.is_admin"
-name = "Reader Is An Admin"
+name = "Reader Is an Admin"
 type = "flag"
 description = "Whether the reader is an admin who may delete posts."
 details = "True when the player's admin level is above zero; a read post then shows the delete action button instead of nothing."
@@ -591,7 +591,7 @@ details = "Window heading, the Endless Help string."
 
 [[value]]
 key = "social.count"
-name = "Names In The Open List"
+name = "Names in the Open List"
 type = "number"
 description = "Number of names in the open friends or ignore list."
 details = "Number of friends or ignored names; appended to the title in brackets."

@@ -263,7 +263,7 @@ choices = ["menu.background-130", "menu.background-131"]     # sprite keys; the 
 sample = "menu.background-130"
 [[action]]
 key = "shop.pick"
-name = "Pick A Shop Row"
+name = "Pick a Shop Row"
 description = "Buy or sell: ask for confirmation or an amount. Craft: open the crafting window."
 details = "Buy checks weight, room and gold; craft opens the crafter window (Ctrl_shop.cpp:120-160)."
 opens = ["amount-box", "message-box", "crafter"]
