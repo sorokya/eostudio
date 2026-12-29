@@ -1,0 +1,163 @@
+key = "menu-message-box"
+name = "Message Box"
+kind = "popup"
+rect = [175, 166, 290, 157]
+draggable = [0, 0, 350, 323]
+layer = 150
+pages = ["plain", "progress", "confirm", "recover-notice", "recover-accepted"]
+
+[[element]]
+id = "background"
+name = "Message Box Background"
+kind = "image"
+rect = [0, 0, 290, 157]
+sprite = "menu.message-box-background"
+
+[[element]]
+id = "title"
+name = "Message Title"
+kind = "label"
+rect = [60, 26, 210, 15]
+text = "{menu.message.title}"
+style = "popup-caption"
+
+[[element]]
+id = "line-1"
+name = "First Message Line"
+kind = "label"
+rect = [20, 61, 250, 15]
+text = "{menu.message.line-1}"
+style = "popup"
+wrap = 250
+line_height = 16
+max_lines = 1
+when = [{ value = "menu.message.shows-image", is = false }]
+
+[[element]]
+id = "line-2"
+name = "Second Message Line"
+kind = "label"
+rect = [20, 77, 250, 15]
+text = "{menu.message.line-2}"
+style = "popup"
+wrap = 250
+line_height = 16
+max_lines = 1
+when = [{ value = "menu.message.shows-image", is = false }]
+
+[[element]]
+id = "line-1-image"
+name = "First Message Line Beside Picture"
+kind = "label"
+rect = [100, 61, 170, 15]
+text = "{menu.message.line-1}"
+style = "popup"
+wrap = 170
+line_height = 16
+max_lines = 1
+when = [{ value = "menu.message.shows-image", is = true }]
+
+[[element]]
+id = "line-2-image"
+name = "Second Message Line Beside Picture"
+kind = "label"
+rect = [100, 77, 170, 15]
+text = "{menu.message.line-2}"
+style = "popup"
+wrap = 170
+line_height = 16
+max_lines = 1
+when = [{ value = "menu.message.shows-image", is = true }]
+
+[[element]]
+id = "progress-track"
+name = "Account Progress Bar Frame"
+kind = "image"
+rect = [14, 91, 260, 12]
+sprite = "menu.progress-bar"
+when = [{ value = "menu-message-box.page", is = "progress" }]
+
+[[element]]
+id = "progress-fill"
+name = "Account Progress Fill"
+kind = "bar"
+rect = [16, 93, 256, 8]
+value = "menu.account-progress"
+max = 256
+color = "#b4dcdc"
+direction = "right"
+length = 256
+when = [{ value = "menu-message-box.page", is = "progress" }]
+
+[[element]]
+id = "picture"
+name = "Information Picture"
+kind = "image"
+rect = [16, 56, 71, 58]
+sprite = "menu.message-icon"
+when = [{ value = "menu.message.shows-image", is = true }]
+
+[[element]]
+id = "close-plain"
+name = "OK"
+kind = "button"
+rect = [181, 113, 90, 28]
+hit = [182, 114, 89, 27]
+sprite = "menu.small-button-4"
+action = "menu.message-close"
+sound = "dialog-click"
+when = [{ value = "menu-message-box.page", is = "plain" }]
+
+[[element]]
+id = "close-recover-notice"
+name = "OK"
+kind = "button"
+rect = [181, 113, 90, 28]
+hit = [182, 114, 89, 27]
+sprite = "menu.small-button-4"
+action = "menu.message-close"
+sound = "dialog-click"
+when = [{ value = "menu-message-box.page", is = "recover-notice" }]
+
+[[element]]
+id = "close-recover-accepted"
+name = "OK"
+kind = "button"
+rect = [181, 113, 90, 28]
+hit = [182, 114, 89, 27]
+sprite = "menu.small-button-4"
+action = "menu.message-close"
+sound = "dialog-click"
+when = [{ value = "menu-message-box.page", is = "recover-accepted" }]
+
+[[element]]
+id = "close-progress"
+name = "Cancel Progress"
+kind = "button"
+rect = [181, 113, 90, 28]
+hit = [182, 114, 89, 27]
+sprite = "menu.small-button-1"
+action = "menu.message-close"
+sound = "dialog-click"
+when = [{ value = "menu-message-box.page", is = "progress" }]
+
+[[element]]
+id = "close-confirm"
+name = "Cancel Delete"
+kind = "button"
+rect = [181, 113, 90, 28]
+hit = [182, 114, 89, 27]
+sprite = "menu.small-button-1"
+action = "menu.message-close"
+sound = "dialog-click"
+when = [{ value = "menu-message-box.page", is = "confirm" }]
+
+[[element]]
+id = "confirm"
+name = "Confirm Delete"
+kind = "button"
+rect = [88, 113, 90, 28]
+hit = [89, 114, 89, 27]
+sprite = "menu.small-button-4"
+action = "menu.message-confirm"
+when = [{ value = "menu-message-box.page", is = "confirm" }]

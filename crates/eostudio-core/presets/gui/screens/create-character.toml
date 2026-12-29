@@ -1,0 +1,612 @@
+key = "create-character"
+name = "Create Character"
+kind = "window"
+rect = [100, 112, 465, 257]
+draggable = [0, 0, 171, 220]
+layer = 120
+
+[[element]]
+id = "background"
+name = "Create Character Panel"
+kind = "image"
+rect = [0, 0, 465, 257]
+sprite = "menu.create-character-background"
+
+[[element]]
+id = "preview-toggle"
+name = "Show Or Hide Preview Hair"
+kind = "button"
+rect = [429, 46, 11, 16]
+hit = [430, 44, 16, 23]
+sprite = "menu.preview-toggle"
+action = "menu.preview-toggle"
+sound = "arrow"
+
+[[element]]
+id = "gender-0"
+name = "Male Icon"
+kind = "image"
+rect = [30, 28, 32, 32]
+sprite = "menu.gender-0"
+when = [{ value = "menu.preview.gender", is = 0 }]
+
+[[element]]
+id = "gender-1"
+name = "Female Icon"
+kind = "image"
+rect = [30, 28, 32, 32]
+sprite = "menu.gender-1"
+when = [{ value = "menu.preview.gender", is = 1 }]
+
+[[element]]
+id = "skin-head-0"
+name = "Skin 1 Head"
+kind = "image"
+rect = [41, 87, 15, 16]
+sprite = "figure.head-0-0"
+
+[[element]]
+id = "skin-head-1"
+name = "Skin 2 Head"
+kind = "image"
+rect = [63, 87, 15, 16]
+sprite = "figure.head-0-1"
+
+[[element]]
+id = "skin-head-2"
+name = "Skin 3 Head"
+kind = "image"
+rect = [85, 87, 15, 16]
+sprite = "figure.head-0-2"
+
+[[element]]
+id = "skin-head-3"
+name = "Skin 4 Head"
+kind = "image"
+rect = [107, 87, 15, 16]
+sprite = "figure.head-0-3"
+
+[[element]]
+id = "skin-head-4"
+name = "Skin 5 Head"
+kind = "image"
+rect = [129, 87, 15, 16]
+sprite = "figure.head-0-4"
+
+[[element]]
+id = "skin-head-5"
+name = "Skin 6 Head"
+kind = "image"
+rect = [151, 87, 15, 16]
+sprite = "figure.head-0-5"
+
+[[element]]
+id = "skin-head-6"
+name = "Skin 7 Head"
+kind = "image"
+rect = [173, 87, 15, 16]
+sprite = "figure.head-0-6"
+
+[[element]]
+id = "skin-head-7"
+name = "Skin 8 Head"
+kind = "image"
+rect = [195, 87, 15, 16]
+sprite = "figure.head-0-7"
+
+[[element]]
+id = "skin-head-8"
+name = "Skin 9 Head"
+kind = "image"
+rect = [217, 87, 15, 16]
+sprite = "figure.head-0-8"
+
+[[element]]
+id = "skin-head-9"
+name = "Skin 10 Head"
+kind = "image"
+rect = [239, 87, 15, 16]
+sprite = "figure.head-0-9"
+
+[[element]]
+id = "skin-head-10"
+name = "Skin 11 Head"
+kind = "image"
+rect = [261, 87, 15, 16]
+sprite = "figure.head-0-10"
+
+[[element]]
+id = "skin-head-11"
+name = "Skin 12 Head"
+kind = "image"
+rect = [283, 87, 15, 16]
+sprite = "figure.head-0-11"
+
+[[element]]
+id = "skin-lock-0"
+name = "Skin 1 Lock"
+kind = "image"
+rect = [57, 95, 4, 8]
+sprite = "menu.lock"
+when = [{ value = "menu.preview.skin-count", less_than = 1 }]
+
+[[element]]
+id = "skin-lock-1"
+name = "Skin 2 Lock"
+kind = "image"
+rect = [79, 95, 4, 8]
+sprite = "menu.lock"
+when = [{ value = "menu.preview.skin-count", less_than = 2 }]
+
+[[element]]
+id = "skin-lock-2"
+name = "Skin 3 Lock"
+kind = "image"
+rect = [101, 95, 4, 8]
+sprite = "menu.lock"
+when = [{ value = "menu.preview.skin-count", less_than = 3 }]
+
+[[element]]
+id = "skin-lock-3"
+name = "Skin 4 Lock"
+kind = "image"
+rect = [123, 95, 4, 8]
+sprite = "menu.lock"
+when = [{ value = "menu.preview.skin-count", less_than = 4 }]
+
+[[element]]
+id = "skin-lock-4"
+name = "Skin 5 Lock"
+kind = "image"
+rect = [145, 95, 4, 8]
+sprite = "menu.lock"
+when = [{ value = "menu.preview.skin-count", less_than = 5 }]
+
+[[element]]
+id = "skin-lock-5"
+name = "Skin 6 Lock"
+kind = "image"
+rect = [167, 95, 4, 8]
+sprite = "menu.lock"
+when = [{ value = "menu.preview.skin-count", less_than = 6 }]
+
+[[element]]
+id = "skin-lock-6"
+name = "Skin 7 Lock"
+kind = "image"
+rect = [189, 95, 4, 8]
+sprite = "menu.lock"
+when = [{ value = "menu.preview.skin-count", less_than = 7 }]
+
+[[element]]
+id = "skin-lock-7"
+name = "Skin 8 Lock"
+kind = "image"
+rect = [211, 95, 4, 8]
+sprite = "menu.lock"
+when = [{ value = "menu.preview.skin-count", less_than = 8 }]
+
+[[element]]
+id = "skin-lock-8"
+name = "Skin 9 Lock"
+kind = "image"
+rect = [233, 95, 4, 8]
+sprite = "menu.lock"
+when = [{ value = "menu.preview.skin-count", less_than = 9 }]
+
+[[element]]
+id = "skin-lock-9"
+name = "Skin 10 Lock"
+kind = "image"
+rect = [255, 95, 4, 8]
+sprite = "menu.lock"
+when = [{ value = "menu.preview.skin-count", less_than = 10 }]
+
+[[element]]
+id = "skin-lock-10"
+name = "Skin 11 Lock"
+kind = "image"
+rect = [277, 95, 4, 8]
+sprite = "menu.lock"
+when = [{ value = "menu.preview.skin-count", less_than = 11 }]
+
+[[element]]
+id = "skin-lock-11"
+name = "Skin 12 Lock"
+kind = "image"
+rect = [299, 95, 4, 8]
+sprite = "menu.lock"
+when = [{ value = "menu.preview.skin-count", less_than = 12 }]
+
+[[element]]
+id = "skin-marker"
+name = "Chosen Skin Marker"
+kind = "special"
+rect = [47, 87, 4, 4]
+special = "value-marker"
+settings = { sprite = "menu.marker", x = 47, y = 87, x_step = 22, value = "menu.preview.skin" }
+
+[[element]]
+id = "skin-selected-lock"
+name = "Selected Skin Lock"
+kind = "image"
+rect = [410, 90, 4, 8]
+sprite = "menu.lock"
+when = [{ value = "menu.preview.skin-locked", is = true }]
+
+[[element]]
+id = "hair-prev"
+name = "Previous Hair Page"
+kind = "button"
+rect = [35, 137, 7, 11]
+hit = [25, 125, 20, 37]
+sprite = "menu.hair-arrow-left"
+action = "menu.hair-page-prev"
+sound = "select"
+when = [{ value = "menu.preview.hair-page", more_than = 0 }]
+
+[[element]]
+id = "hair-next"
+name = "Next Hair Page"
+kind = "button"
+rect = [297, 137, 7, 11]
+hit = [292, 125, 22, 37]
+sprite = "menu.hair-arrow-right"
+action = "menu.hair-page-next"
+sound = "select"
+when = [{ value = "menu.preview.next-hair-page", is = true }]
+
+[[element]]
+id = "hair-styles"
+name = "Hair Style Samples"
+kind = "special"
+rect = [41, 127, 248, 32]
+special = "hair-styles"
+settings = { target_width = 248, target_height = 32, surface_width = 252, surface_height = 32, columns = 8, column_pitch = 31, head_x = 12, head_y_base = 7, head_y_step = 2, head_step = 22, head_gap = 9, hair_x = 6, hair_y_base = 0, hair_y_step = 2, hair_top = 5, hair_width = 28, hair_height = 27, hair_extra_male = 2, hair_extra_female = 0, male_library = 9, female_library = 10, hair_resource_base = 101, hair_resource_second = 102, hair_style_step = 40, hair_colour_step = 4, page_size = 8, transparent = "black", file = 8, graphic = 101, sprites = { head = "figure.head-and-neck", head_rect = "GetHeadAndNeckRect(gender, skin)", cache_key = ["menu.preview.gender", "menu.preview.skin", "menu.preview.hair-page", "menu.preview.hair-color"] } }
+
+[[element]]
+id = "hair-style-marker"
+name = "Chosen Hair Style Marker"
+kind = "special"
+rect = [59, 126, 4, 4]
+special = "hair-style-marker"
+settings = { sprite = "menu.marker", y = 126, column_pitch = 31, offset = 28, page_size = 8, value = "menu.preview.hair-style", page_value = "menu.preview.hair-page", count_value = "menu.preview.hair-style-count" }
+when = [{ value = "menu.preview.hair-style-visible", is = true }]
+
+[[element]]
+id = "hair-color-marker"
+name = "Chosen Hair Colour Marker"
+kind = "special"
+rect = [66, 165, 4, 4]
+special = "value-marker"
+settings = { sprite = "menu.marker", x = 66, y = 165, x_step = 22, value = "menu.preview.hair-color" }
+
+[[element]]
+id = "ok"
+name = "Create Character"
+kind = "button"
+rect = [79, 216, 90, 28]
+hit = [79, 216, 89, 27]
+sprite = "menu.small-button-4"
+action = "menu.create-character-ok"
+sound = "click"
+
+[[element]]
+id = "cancel"
+name = "Cancel"
+kind = "button"
+rect = [172, 216, 90, 28]
+hit = [172, 216, 89, 27]
+sprite = "menu.small-button-1"
+action = "menu.create-character-cancel"
+sound = "dialog-click"
+
+[[element]]
+id = "preview"
+name = "Character Preview"
+kind = "figure"
+rect = [351, 76, 68, 84]
+value = "menu.preview-character"
+direction = "menu.preview.direction"
+pose = "standing"
+
+[[element]]
+id = "name"
+name = "Character Name"
+kind = "edit"
+rect = [113, 38, 132, 20]
+value = "menu.create-character.name"
+style = "popup-edits"
+max_length = 12
+filter = "letters"
+case = "name"
+border = false
+background = false
+
+[[element]]
+id = "gender-hit"
+name = "Switch Gender"
+kind = "area"
+rect = [30, 28, 33, 33]
+hit = [30, 28, 33, 33]
+action = "menu.toggle-gender"
+sound = "select"
+
+[[element]]
+id = "skin-slot-0"
+name = "Skin Choice 1"
+kind = "area"
+rect = [37, 86, 22, 24]
+hit = [37, 86, 22, 24]
+action = "menu.pick-skin"
+sound = "select"
+
+[[element]]
+id = "skin-slot-1"
+name = "Skin Choice 2"
+kind = "area"
+rect = [59, 86, 22, 24]
+hit = [59, 86, 22, 24]
+action = "menu.pick-skin"
+sound = "select"
+
+[[element]]
+id = "skin-slot-2"
+name = "Skin Choice 3"
+kind = "area"
+rect = [81, 86, 22, 24]
+hit = [81, 86, 22, 24]
+action = "menu.pick-skin"
+sound = "select"
+
+[[element]]
+id = "skin-slot-3"
+name = "Skin Choice 4"
+kind = "area"
+rect = [103, 86, 22, 24]
+hit = [103, 86, 22, 24]
+action = "menu.pick-skin"
+sound = "select"
+
+[[element]]
+id = "skin-slot-4"
+name = "Skin Choice 5"
+kind = "area"
+rect = [125, 86, 22, 24]
+hit = [125, 86, 22, 24]
+action = "menu.pick-skin"
+sound = "select"
+
+[[element]]
+id = "skin-slot-5"
+name = "Skin Choice 6"
+kind = "area"
+rect = [147, 86, 22, 24]
+hit = [147, 86, 22, 24]
+action = "menu.pick-skin"
+sound = "select"
+
+[[element]]
+id = "skin-slot-6"
+name = "Skin Choice 7"
+kind = "area"
+rect = [169, 86, 22, 24]
+hit = [169, 86, 22, 24]
+action = "menu.pick-skin"
+sound = "select"
+
+[[element]]
+id = "skin-slot-7"
+name = "Skin Choice 8"
+kind = "area"
+rect = [191, 86, 22, 24]
+hit = [191, 86, 22, 24]
+action = "menu.pick-skin"
+sound = "select"
+
+[[element]]
+id = "skin-slot-8"
+name = "Skin Choice 9"
+kind = "area"
+rect = [213, 86, 22, 24]
+hit = [213, 86, 22, 24]
+action = "menu.pick-skin"
+sound = "select"
+
+[[element]]
+id = "skin-slot-9"
+name = "Skin Choice 10"
+kind = "area"
+rect = [235, 86, 22, 24]
+hit = [235, 86, 22, 24]
+action = "menu.pick-skin"
+sound = "select"
+
+[[element]]
+id = "skin-slot-10"
+name = "Skin Choice 11"
+kind = "area"
+rect = [257, 86, 22, 24]
+hit = [257, 86, 22, 24]
+action = "menu.pick-skin"
+sound = "select"
+
+[[element]]
+id = "skin-slot-11"
+name = "Skin Choice 12"
+kind = "area"
+rect = [279, 86, 22, 24]
+hit = [279, 86, 22, 24]
+action = "menu.pick-skin"
+sound = "select"
+
+[[element]]
+id = "hair-slot-0"
+name = "Hair Style 1"
+kind = "area"
+rect = [45, 127, 32, 34]
+hit = [45, 127, 32, 34]
+action = "menu.pick-hair-style"
+sound = "select"
+
+[[element]]
+id = "hair-slot-1"
+name = "Hair Style 2"
+kind = "area"
+rect = [76, 127, 32, 34]
+hit = [76, 127, 32, 34]
+action = "menu.pick-hair-style"
+sound = "select"
+
+[[element]]
+id = "hair-slot-2"
+name = "Hair Style 3"
+kind = "area"
+rect = [107, 127, 32, 34]
+hit = [107, 127, 32, 34]
+action = "menu.pick-hair-style"
+sound = "select"
+
+[[element]]
+id = "hair-slot-3"
+name = "Hair Style 4"
+kind = "area"
+rect = [138, 127, 32, 34]
+hit = [138, 127, 32, 34]
+action = "menu.pick-hair-style"
+sound = "select"
+
+[[element]]
+id = "hair-slot-4"
+name = "Hair Style 5"
+kind = "area"
+rect = [169, 127, 32, 34]
+hit = [169, 127, 32, 34]
+action = "menu.pick-hair-style"
+sound = "select"
+
+[[element]]
+id = "hair-slot-5"
+name = "Hair Style 6"
+kind = "area"
+rect = [200, 127, 32, 34]
+hit = [200, 127, 32, 34]
+action = "menu.pick-hair-style"
+sound = "select"
+
+[[element]]
+id = "hair-slot-6"
+name = "Hair Style 7"
+kind = "area"
+rect = [231, 127, 32, 34]
+hit = [231, 127, 32, 34]
+action = "menu.pick-hair-style"
+sound = "select"
+
+[[element]]
+id = "hair-slot-7"
+name = "Hair Style 8"
+kind = "area"
+rect = [262, 127, 32, 34]
+hit = [262, 127, 32, 34]
+action = "menu.pick-hair-style"
+sound = "select"
+
+[[element]]
+id = "hair-color-slot-0"
+name = "Hair Colour 1"
+kind = "area"
+rect = [56, 164, 22, 24]
+hit = [56, 164, 22, 24]
+action = "menu.pick-hair-color"
+sound = "select"
+
+[[element]]
+id = "hair-color-slot-1"
+name = "Hair Colour 2"
+kind = "area"
+rect = [78, 164, 22, 24]
+hit = [78, 164, 22, 24]
+action = "menu.pick-hair-color"
+sound = "select"
+
+[[element]]
+id = "hair-color-slot-2"
+name = "Hair Colour 3"
+kind = "area"
+rect = [100, 164, 22, 24]
+hit = [100, 164, 22, 24]
+action = "menu.pick-hair-color"
+sound = "select"
+
+[[element]]
+id = "hair-color-slot-3"
+name = "Hair Colour 4"
+kind = "area"
+rect = [122, 164, 22, 24]
+hit = [122, 164, 22, 24]
+action = "menu.pick-hair-color"
+sound = "select"
+
+[[element]]
+id = "hair-color-slot-4"
+name = "Hair Colour 5"
+kind = "area"
+rect = [144, 164, 22, 24]
+hit = [144, 164, 22, 24]
+action = "menu.pick-hair-color"
+sound = "select"
+
+[[element]]
+id = "hair-color-slot-5"
+name = "Hair Colour 6"
+kind = "area"
+rect = [166, 164, 22, 24]
+hit = [166, 164, 22, 24]
+action = "menu.pick-hair-color"
+sound = "select"
+
+[[element]]
+id = "hair-color-slot-6"
+name = "Hair Colour 7"
+kind = "area"
+rect = [188, 164, 22, 24]
+hit = [188, 164, 22, 24]
+action = "menu.pick-hair-color"
+sound = "select"
+
+[[element]]
+id = "hair-color-slot-7"
+name = "Hair Colour 8"
+kind = "area"
+rect = [210, 164, 22, 24]
+hit = [210, 164, 22, 24]
+action = "menu.pick-hair-color"
+sound = "select"
+
+[[element]]
+id = "hair-color-slot-8"
+name = "Hair Colour 9"
+kind = "area"
+rect = [232, 164, 22, 24]
+hit = [232, 164, 22, 24]
+action = "menu.pick-hair-color"
+sound = "select"
+
+[[element]]
+id = "hair-color-slot-9"
+name = "Hair Colour 10"
+kind = "area"
+rect = [254, 164, 22, 24]
+hit = [254, 164, 22, 24]
+action = "menu.pick-hair-color"
+sound = "select"
+
+[[element]]
+id = "preview-rotate"
+name = "Turn Preview"
+kind = "area"
+rect = [335, 38, 114, 165]
+hit = [335, 38, 114, 165]
+action = "menu.rotate-preview"
+sound = "select"

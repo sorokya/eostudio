@@ -1,0 +1,71 @@
+key = "menu-text-window"
+name = "Text Window"
+kind = "window"
+rect = [140, 110, 360, 240]
+draggable = [0, 0, 280, 240]
+layer = 140
+
+[[element]]
+id = "background"
+name = "Text Window Background"
+kind = "image"
+rect = [0, 0, 360, 240]
+sprite = "menu.list-box-background"
+
+[[element]]
+id = "lines"
+name = "Text Lines"
+kind = "list"
+rect = [30, 70, 280, 112]
+source = "menu.text-lines"
+rows = 7
+columns = 1
+cell = [280, 16]
+flow = "down"
+
+[[element]]
+id = "line-text"
+name = "Text Line"
+kind = "label"
+parent = "lines"
+rect = [0, 0, 280, 16]
+text = "{item.text}"
+style = "dialog-soft"
+
+[[element]]
+id = "scroll-up"
+name = "Scroll Up"
+kind = "button"
+rect = [320, 66, 16, 15]
+hit = [320, 66, 16, 16]
+sprite = "menu.text-scroll-up"
+action = "menu.text-scroll-up"
+
+[[element]]
+id = "scroll-down"
+name = "Scroll Down"
+kind = "button"
+rect = [320, 170, 16, 15]
+hit = [320, 170, 16, 16]
+sprite = "menu.text-scroll-down"
+action = "menu.text-scroll-down"
+
+[[element]]
+id = "scroll-thumb"
+name = "Scroll Thumb"
+kind = "special"
+rect = [320, 82, 16, 15]
+special = "scroll-thumb"
+settings = { sprite = "menu.text-scroll-thumb", x = 320, y = 82, value = "menu.text.scrollbar-position", track = 72, drag_rect = [320, 81, 16, 16] }
+drag = "menu.text-thumb-drag"
+action = "menu.text-thumb-drag"
+
+[[element]]
+id = "ok"
+name = "OK"
+kind = "button"
+rect = [137, 196, 90, 28]
+hit = [137, 196, 89, 29]
+sprite = "menu.small-button-4"
+action = "menu.text-window-ok"
+sound = "dialog-click"
