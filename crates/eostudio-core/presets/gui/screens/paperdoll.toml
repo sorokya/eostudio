@@ -296,7 +296,7 @@ kind = "area"
 rect = [86, 19, 56, 54]
 action = "paperdoll.take-item"
 right_action = "paperdoll.unequip-item"
-hint = "{text:game.HatEquipment}"
+hint = "paperdoll.slot-hat"
 tooltip = { screen = "tooltip" }
 drag = "item"
 drop = [{ item = "paperdoll.equip-item" }]
@@ -308,7 +308,7 @@ kind = "area"
 rect = [151, 50, 56, 23]
 action = "paperdoll.take-item"
 right_action = "paperdoll.unequip-item"
-hint = "{text:game.NecklaceEquipment}"
+hint = "paperdoll.slot-necklace"
 tooltip = { screen = "tooltip" }
 drag = "item"
 drop = [{ item = "paperdoll.equip-item" }]
@@ -320,7 +320,7 @@ kind = "area"
 rect = [21, 81, 56, 98]
 action = "paperdoll.take-item"
 right_action = "paperdoll.unequip-item"
-hint = "{text:game.WeaponEquipment}"
+hint = "paperdoll.slot-weapon"
 tooltip = { screen = "tooltip" }
 drag = "item"
 drop = [{ item = "paperdoll.equip-item" }]
@@ -332,7 +332,7 @@ kind = "area"
 rect = [86, 81, 56, 98]
 action = "paperdoll.take-item"
 right_action = "paperdoll.unequip-item"
-hint = "{text:game.ArmorEquipment}"
+hint = "paperdoll.slot-armor"
 tooltip = { screen = "tooltip" }
 drag = "item"
 drop = [{ item = "paperdoll.equip-item" }]
@@ -344,7 +344,7 @@ kind = "area"
 rect = [151, 81, 56, 98]
 action = "paperdoll.take-item"
 right_action = "paperdoll.unequip-item"
-hint = "{text:game.ShieldEquipment}"
+hint = "paperdoll.slot-shield"
 tooltip = { screen = "tooltip" }
 drag = "item"
 drop = [{ item = "paperdoll.equip-item" }]
@@ -356,7 +356,7 @@ kind = "area"
 rect = [21, 187, 56, 54]
 action = "paperdoll.take-item"
 right_action = "paperdoll.unequip-item"
-hint = "{text:game.GlovesEquipment}"
+hint = "paperdoll.slot-gloves"
 tooltip = { screen = "tooltip" }
 drag = "item"
 drop = [{ item = "paperdoll.equip-item" }]
@@ -368,7 +368,7 @@ kind = "area"
 rect = [86, 187, 56, 23]
 action = "paperdoll.take-item"
 right_action = "paperdoll.unequip-item"
-hint = "{text:game.BeltEquipment}"
+hint = "paperdoll.slot-belt"
 tooltip = { screen = "tooltip" }
 drag = "item"
 drop = [{ item = "paperdoll.equip-item" }]
@@ -380,7 +380,7 @@ kind = "area"
 rect = [151, 187, 23, 23]
 action = "paperdoll.take-item"
 right_action = "paperdoll.unequip-item"
-hint = "{text:game.RingEquipment}"
+hint = "paperdoll.slot-ring"
 tooltip = { screen = "tooltip" }
 drag = "item"
 drop = [{ item = "paperdoll.equip-item" }]
@@ -392,7 +392,7 @@ kind = "area"
 rect = [184, 187, 23, 23]
 action = "paperdoll.take-item"
 right_action = "paperdoll.unequip-item"
-hint = "{text:game.RingEquipment}"
+hint = "paperdoll.slot-ring"
 tooltip = { screen = "tooltip" }
 drag = "item"
 drop = [{ item = "paperdoll.equip-item" }]
@@ -404,7 +404,7 @@ kind = "area"
 rect = [86, 218, 56, 54]
 action = "paperdoll.take-item"
 right_action = "paperdoll.unequip-item"
-hint = "{text:game.BootsEquipment}"
+hint = "paperdoll.slot-boots"
 tooltip = { screen = "tooltip" }
 drag = "item"
 drop = [{ item = "paperdoll.equip-item" }]
@@ -416,7 +416,7 @@ kind = "area"
 rect = [151, 218, 23, 23]
 action = "paperdoll.take-item"
 right_action = "paperdoll.unequip-item"
-hint = "{text:game.ArmletEquipment}"
+hint = "paperdoll.slot-armlet"
 tooltip = { screen = "tooltip" }
 drag = "item"
 drop = [{ item = "paperdoll.equip-item" }]
@@ -428,7 +428,7 @@ kind = "area"
 rect = [184, 218, 23, 23]
 action = "paperdoll.take-item"
 right_action = "paperdoll.unequip-item"
-hint = "{text:game.ArmletEquipment}"
+hint = "paperdoll.slot-armlet"
 tooltip = { screen = "tooltip" }
 drag = "item"
 drop = [{ item = "paperdoll.equip-item" }]
@@ -440,7 +440,7 @@ kind = "area"
 rect = [151, 249, 23, 23]
 action = "paperdoll.take-item"
 right_action = "paperdoll.unequip-item"
-hint = "{text:game.BracerEquipment}"
+hint = "paperdoll.slot-bracer"
 tooltip = { screen = "tooltip" }
 drag = "item"
 drop = [{ item = "paperdoll.equip-item" }]
@@ -452,7 +452,7 @@ kind = "area"
 rect = [184, 249, 23, 23]
 action = "paperdoll.take-item"
 right_action = "paperdoll.unequip-item"
-hint = "{text:game.BracerEquipment}"
+hint = "paperdoll.slot-bracer"
 tooltip = { screen = "tooltip" }
 drag = "item"
 drop = [{ item = "paperdoll.equip-item" }]
@@ -464,7 +464,7 @@ kind = "area"
 rect = [54, 249, 23, 23]
 action = "paperdoll.take-item"
 right_action = "paperdoll.unequip-item"
-hint = "{text:game.MiscellaneousEquipment}"
+hint = "paperdoll.slot-miscellaneous"
 tooltip = { screen = "tooltip" }
 drag = "item"
 drop = [{ item = "paperdoll.equip-item" }]

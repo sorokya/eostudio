@@ -17,6 +17,7 @@ description = "Moves the book lines up by one when more than 14 lines exist. The
 key = "captcha.submit"
 name = "Submit captcha answer"
 description = "Checks the five typed letters against the shifted answer: too short plays blocked and shows a warning status; a correct easy captcha with a reward sends the answer, plays accept and closes; a correct hard captcha sends the answer; a wrong answer clears the edit, plays blocked (or failed after the fifth miss, replacing the letters locally or requesting a new captcha) and shows a warning status."
+messages = ["captcha.empty", "captcha.wrong"]
 
 [[action]]
 key = "dialog.close"

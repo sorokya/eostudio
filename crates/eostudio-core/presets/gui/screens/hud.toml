@@ -169,5 +169,5 @@ kind = "button"
 rect = [590, 328, 39, 22]
 hit = [594, 333, 30, 17]
 action = "ui.corner-exit"
-hint = "[ {text:game.Button} ] {text:game.ExitGameAndGo}"
+hint = "hud.exit-hover"
 sprite = "iface.corner-button"

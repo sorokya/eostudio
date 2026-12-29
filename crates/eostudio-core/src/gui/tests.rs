@@ -276,6 +276,17 @@ fn list_rows_expand_and_hit_test_returns_entry() {
     state
         .values
         .insert("shop.items".to_owned(), GuiValue::List(rows));
+    state.values.insert(
+        "message.item_title".to_owned(),
+        GuiValue::Text("Sword".to_owned()),
+    );
+    state.values.insert(
+        "message.shop_price_part".to_owned(),
+        GuiValue::Text(", 120 gold".to_owned()),
+    );
+    state
+        .texts
+        .insert("game.Information".to_owned(), "Information".to_owned());
     let items = evaluate(data, &state);
     let names: Vec<String> = items
         .iter()
@@ -295,7 +306,10 @@ fn list_rows_expand_and_hit_test_returns_entry() {
     assert_eq!(hit.element, "items");
     assert_eq!(hit.list_entry, Some(1));
     assert_eq!(hit.action.as_deref(), Some("shop.pick"));
-    assert_eq!(hit.status_message.as_deref(), Some("Sword: 120"));
+    assert_eq!(
+        hit.status_message.as_deref(),
+        Some("[ Information ] Sword, 120 gold")
+    );
 }
 
 #[test]

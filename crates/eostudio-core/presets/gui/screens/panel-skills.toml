@@ -21,7 +21,7 @@ rect = [101, 9, 360, 104]
 hit = [99, 9, 360, 102]
 action = "skills.grid-click"
 right_action = "skills.cancel-drag"
-hint = "{skills.hover_status}"
+hint = "skills.row-hover-spell"
 drag = "skill"
 drop = [{ skill = "skills.grid-click" }]
 source = "skills.slots"

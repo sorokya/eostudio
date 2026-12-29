@@ -28,7 +28,7 @@ name = "Locker items"
 kind = "list"
 rect = [16, 49, 234, 185]
 right_action = "locker.take-item"
-hint = "{item.name}, {item.amount}"
+hint = "locker.item-hover"
 tooltip = { screen = "tooltip" }
 source = "locker.items"
 rows = 5

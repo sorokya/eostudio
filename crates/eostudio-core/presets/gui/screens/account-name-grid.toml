@@ -103,7 +103,6 @@ kind = "area"
 rect = [460, 374, 83, 16]
 hit = [460, 374, 83, 16]
 action = "menu.recover-password"
-hint = "Recover Password"
 
 [[preview]]
 name = "account-grid-empty"

@@ -22,7 +22,7 @@ hit = [99, 9, 360, 102]
 action = "spells.grid-click"
 right_action = "spells.use-spell"
 double_action = "spells.use-spell"
-hint = "{spells.hover_status}"
+hint = "spells.row-hover-spell"
 tooltip = { screen = "spell-tooltip", at = [252, 350], flip = [566, 55] }
 drag = "spell"
 drop = [{ spell = "spells.grid-click" }]

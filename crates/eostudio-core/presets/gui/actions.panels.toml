@@ -117,6 +117,7 @@ description = "Right click outside the inventory grid or on the drag source: put
 key = "inventory.drop-button"
 name = "Drop Item Button"
 description = "Left button at (558, 391) or drop of a dragged item on it: drops the dragged item onto the map (asking an amount for a stack), or shows the drag hint when nothing is dragged. Drop at map center (-1, -1); a bound item or restricted map shows a message box; empty button shows the drag hint box. Hover status is DragItemToThis."
+messages = ["inventory.no-gold"]
 
 [[action]]
 key = "inventory.drop-on-map"
@@ -127,11 +128,13 @@ description = "Drag drop on the map view: first over trade, hotkeys, paperdoll, 
 key = "inventory.grid-click"
 name = "Pick Up Or Place Item"
 description = "Left click on the inventory grid hit area 110..555, y 334..442: picks up the item under the cursor (plays the item pickup sound, records the start cell; drag starts at once and drag_started after drag_delay_ticks > 1). While dragging, left click drops on the clamped target cell when nothing overlaps (plays the use sound and saves the layout), swaps with one overlapping item (plays ItemPickup, remains dragged), or refuses when two or more items overlap (blocked highlight). A quick second click on the same cell (click_ticks < 3) uses the item. SaveLayout writes all 68 grid slots to LayoutKey_Inventory; PlaceLoadedItems restores saved slots then fills free cells."
+messages = ["inventory.no-need-action", "inventory.transformation-aborted", "inventory.already-learned", "inventory.teleport-refused-action", "inventory.class-required", "inventory.level-required", "inventory.stats-required", "inventory.cannot-remove", "inventory.hotswap-unsupported-weapon", "inventory.hotswap-unsupported-shield", "equipment.armor-wrong-gender", "equipment.slot-occupied"]
 
 [[action]]
 key = "inventory.junk-button"
 name = "Junk Item Button"
 description = "Left button at (558, 418) or drop of a dragged item on it: destroys the dragged item after confirming, or asks an amount for a stack; empty button shows the drag hint box. Hover status is DragItemToThisButton."
+messages = ["inventory.no-gold"]
 
 [[action]]
 key = "inventory.paperdoll-drop"
@@ -142,11 +145,13 @@ description = "Dropping an item dragged from the paperdoll on a free inventory c
 key = "inventory.right-click-grid"
 name = "Right Click Inventory Item"
 description = "Right click on the grid: cancels a drag; with the locker open adds the clicked item to the locker (one at a time) while under 200, else opens a box; otherwise uses or equips the clicked item."
+messages = ["inventory.no-need-action", "inventory.transformation-aborted", "inventory.already-learned", "inventory.teleport-refused-action", "inventory.class-required", "inventory.level-required", "inventory.stats-required", "inventory.cannot-remove", "inventory.hotswap-unsupported-weapon", "inventory.hotswap-unsupported-shield", "equipment.armor-wrong-gender", "equipment.slot-occupied"]
 
 [[action]]
 key = "inventory.use-item"
 name = "Use Or Equip Item"
 description = "Double click or quick second click on an item in the grid: uses or equips it after the type, class, level, stat, map and worn-slot checks. UseItem: visual document opens; title certificate opens the input box; cure curse asks; effect potion sends when no effect; hair tool checks hair; heal/exp/teleport/skill book check need and map restrictions; worn items check class, level, all stats, worn slot and gender; refusals show the status line and notification; successes send packets and play item sounds."
+messages = ["inventory.no-need-action", "inventory.transformation-aborted", "inventory.already-learned", "inventory.teleport-refused-action", "inventory.class-required", "inventory.level-required", "inventory.stats-required", "inventory.cannot-remove", "inventory.hotswap-unsupported-weapon", "inventory.hotswap-unsupported-shield", "equipment.armor-wrong-gender", "equipment.slot-occupied"]
 
 [[action]]
 key = "item-tooltip.scroll-down"
@@ -217,6 +222,7 @@ description = "Row at x 317..336, y 409..424: cycles language 0 to 3, reloads th
 key = "settings.open-help"
 name = "Game Help Button"
 description = "Small help button at x 558..588, y 331..348 (sprite x 556, y 330): plays the button click and shows the help panel at its index page, loading background 163 and help/index.ehf; when help is open already reloads the index page; status message GameHelp. All switch clicks play the dialog-button click except sound when unavailable; sound starts playing it after enabling."
+messages = ["panel.help-opened"]
 
 [[action]]
 key = "settings.toggle-balloons"
@@ -312,6 +318,7 @@ description = "Click either raise button at (173, 407) or (173, 425) with skill 
 key = "spells.use-spell"
 name = "Cast Spell"
 description = "Right click on a spell slot or quick second click while dragging uses UseSpell: checks held, cooldown 2 ticks, mana cost, casting state, action blocking and target type (self, group, npc, player), chant, city/arena restrictions; plays Denied/Exhausted/Select sounds and the notification lose/need mana mark. Cast countdown is 4 * cast_time ticks; losing the npc/player target cancels; bard type 2 opens the musician window with weapon 49 or 50; discover type 3 sets target under A032; the target icon is raised while awaiting target or casting at npc/player under A034."
+messages = ["spells.not-held", "spells.no-mana", "spells.selected-spell", "spells.selected-skill", "spells.group-required"]
 
 [[action]]
 key = "status.train-agi"
@@ -364,12 +371,14 @@ key = "ui.open-chat"
 name = "Open Chat Panel"
 description = "Left button at (62, 410) or Alt+C/V/B/N: plays the button click, subscribes or unsubscribes global chat and shows the chat panel with the 'chat panel is now' status message. SyncGlobalSubscription runs on any chat panel open. Tab click waits for the 5-tick player list cooldown and is ignored during an inventory, spell or skill drag."
 opens = ["panel-chat"]
+messages = ["panel.chat-opened"]
 
 [[action]]
 key = "ui.open-friends"
 name = "Open Friends List"
 description = "Friend button at (592, 311): plays the button click, opens the social window on the friend list and asks the server for online names; the status line shows 'Friend list - use right mouse click'. The click area is x 598..615, y 311..330 and does nothing while the social window is already open."
 opens = ["social"]
+messages = ["social.friend-list-opened"]
 
 [[action]]
 key = "ui.open-group"
@@ -388,6 +397,7 @@ key = "ui.open-ignore"
 name = "Open Ignore List"
 description = "Ignore button at (609, 311): plays the button click, opens the social window on the ignore list; the status line shows 'Ignore list - use right mouse click'. The click area is x 616..633, y 311..330 and does nothing while the social window is already open."
 opens = ["social"]
+messages = ["social.ignore-list-opened"]
 
 [[action]]
 key = "ui.open-inventory"
@@ -430,6 +440,7 @@ key = "ui.open-status"
 name = "Open Status Panel"
 description = "Left button at (62, 430) or Alt+F: plays the button click and shows the character status panel with the 'status panel is now' status message. Tab click waits for the 5-tick player list cooldown and is ignored during an inventory, spell or skill drag."
 opens = ["panel-status"]
+messages = ["panel.status-opened"]
 
 [[action]]
 key = "ui.panel-click-gate"
@@ -483,6 +494,7 @@ key = "ui.toggle-minimap"
 name = "Toggle Minimap"
 description = "Left button at (62, 330) or Tab with one text box: plays the button click and steps the minimap by the Minimap setting (toggled, overlay, radar); on a map without a minimap shows the 'there is no map' warning. The button sprite is tab-button-0 at y 330 even though the click at y 330..348 toggles the minimap; all panel/tab clicks wait while the 5-tick player list cooldown runs and none fire while an inventory, spell or skill drag is in progress."
 opens = ["minimap"]
+messages = ["minimap.no-map"]
 
 [[action]]
 key = "ui.toggle-stamina-text"

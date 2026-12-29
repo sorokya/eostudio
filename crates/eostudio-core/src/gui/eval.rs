@@ -1026,6 +1026,22 @@ fn draw_special(
     });
 }
 
+fn status_message_text(ctx: &Context<'_>, hint: &str) -> String {
+    if let Some(message) = ctx.data.messages.messages.get(hint) {
+        if !message.when.is_empty() && !eval_conditions(&message.when, ctx) {
+            return String::new();
+        }
+        let text = ctx.render(&message.text);
+        if let Some(category) = &message.category
+            && let Some(def) = ctx.data.messages.categories.get(category)
+        {
+            return format!("[ {} ] {text}", ctx.render(&def.label));
+        }
+        return text;
+    }
+    ctx.render(hint)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn push_hit_area(
     hits: &mut Vec<HitArea>,
@@ -1059,16 +1075,10 @@ fn push_hit_area(
     if !clickable {
         return;
     }
-    let status_message = resolved.hint.as_ref().map(|hint| {
-        let template = ctx
-            .data
-            .messages
-            .messages
-            .get(hint)
-            .map(|message| message.text.as_str())
-            .unwrap_or(hint.as_str());
-        ctx.render(template)
-    });
+    let status_message = resolved
+        .hint
+        .as_ref()
+        .map(|hint| status_message_text(ctx, hint));
     hits.push(HitArea {
         element: resolved.id.clone(),
         rect,
@@ -1799,16 +1809,10 @@ fn scrollbar_draw(
             right_action: resolved.right_action.clone(),
             double_action: resolved.double_action.clone(),
             hint: resolved.hint.clone(),
-            status_message: resolved.hint.as_ref().map(|hint| {
-                let template = ctx
-                    .data
-                    .messages
-                    .messages
-                    .get(hint)
-                    .map(|message| message.text.as_str())
-                    .unwrap_or(hint.as_str());
-                ctx.render(template)
-            }),
+            status_message: resolved
+                .hint
+                .as_ref()
+                .map(|hint| status_message_text(ctx, hint)),
             tooltip: resolved.tooltip.clone(),
             sound: resolved.sound.clone(),
             drag: if part_name == "thumb" {
@@ -1920,7 +1924,10 @@ fn draw_slider(
             right_action: resolved.right_action.clone(),
             double_action: resolved.double_action.clone(),
             hint: resolved.hint.clone(),
-            status_message: resolved.hint.as_ref().map(|hint| ctx.render(hint)),
+            status_message: resolved
+                .hint
+                .as_ref()
+                .map(|hint| status_message_text(ctx, hint)),
             tooltip: resolved.tooltip.clone(),
             sound: resolved.sound.clone(),
             drag: resolved.drag,

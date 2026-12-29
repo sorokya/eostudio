@@ -45,7 +45,7 @@ hit = [8, 4, 446, 109]
 action = "inventory.grid-click"
 right_action = "inventory.right-click-grid"
 double_action = "inventory.use-item"
-hint = "{inventory.hover_status}"
+hint = "inventory.item-hover"
 tooltip = { screen = "inventory-tooltip", at = [145, 342], flip = [549, 36] }
 drag = "item"
 drop = [{ item = "inventory.grid-click" }]
@@ -72,7 +72,7 @@ kind = "button"
 rect = [456, 61, 23, 26]
 hit = [459, 65, 24, 24]
 action = "inventory.drop-button"
-hint = "[ {text:game.Button} ] {text:game.DragItemToThis}"
+hint = "inventory.drop-button-hover"
 drop = [{ item = "inventory.drop-button" }]
 sprite = "iface.inventory-button-2"
 
@@ -83,7 +83,7 @@ kind = "button"
 rect = [456, 88, 23, 26]
 hit = [459, 93, 24, 24]
 action = "inventory.junk-button"
-hint = "[ {text:game.Button} ] {text:game.DragItemToThisButton}"
+hint = "inventory.junk-button-hover"
 drop = [{ item = "inventory.junk-button" }]
 sprite = "iface.inventory-button-3"
 

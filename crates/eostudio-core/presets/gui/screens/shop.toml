@@ -175,7 +175,7 @@ parent = "background"
 rect = [18, 50, 234, 185]
 when = [{ value = "shop.page", not = "menu" }]
 action = "shop.pick"
-hint = "{item.name|capitalize}: {item.price}"
+hint = "shop.row-hover"
 tooltip = { screen = "tooltip" }
 source = "shop.items"
 rows = 5

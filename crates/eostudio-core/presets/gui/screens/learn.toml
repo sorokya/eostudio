@@ -159,7 +159,7 @@ kind = "list"
 rect = [18, 50, 234, 185]
 when = [{ value = "learn.page", is = "list" }]
 action = "learn.pick-skill"
-hint = "{item.name|capitalize}, {item.level} LVL, {item.price}"
+hint = "learn.row-hover"
 tooltip = { screen = "tooltip" }
 source = "learn.skill_list"
 rows = 5

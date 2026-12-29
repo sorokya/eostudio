@@ -110,7 +110,7 @@ kind = "button"
 rect = [454, 0, 31, 16]
 hit = [456, 1, 31, 18]
 action = "settings.open-help"
-hint = "[ {text:game.Button} ] {text:game.GameHelp}"
+hint = "settings.help-hover"
 sprite = "panels.small-button"
 
 [[element]]
