@@ -37,6 +37,7 @@ value = "skills.drag_icon"
 
 [[preview]]
 name = "item"
+main = true
 open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-inventory", "drag", "fps"]
 [preview.values]
 "drag.item_offset_x" = -12

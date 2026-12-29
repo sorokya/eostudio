@@ -23,5 +23,6 @@ sprite = "intro.logo"
 
 [[preview]]
 name = "logo"
+main = true
 [preview.values]
 "intro.page" = "logo"

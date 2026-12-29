@@ -120,6 +120,9 @@ pub fn write_screen(screen: &Screen) -> String {
         out.push('\n');
         out.push_str("[[preview]]\n");
         let _ = writeln!(out, "name = {}", toml_string(&preview.name));
+        if preview.main {
+            out.push_str("main = true\n");
+        }
         if preview.hovers.len() > 1 {
             let _ = writeln!(out, "hover = {}", write_string_array(&preview.hovers));
         } else if let Some(hover) = preview.hover.as_ref().or_else(|| preview.hovers.first()) {

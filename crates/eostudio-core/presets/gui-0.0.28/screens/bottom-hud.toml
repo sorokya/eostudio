@@ -224,3 +224,11 @@ max_length = 128
 border = false
 background = false
 lines = 1
+
+[[preview]]
+name = "default"
+main = true
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"main.page" = "play"
+"panel-chat.page" = "local"

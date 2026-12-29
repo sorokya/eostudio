@@ -119,6 +119,7 @@ sprite = "menu.small-button-4"
 
 [[preview]]
 name = "plain"
+main = true
 open = ["main-menu", "menu-message-box"]
 [preview.values]
 "menu-message-box.page" = "plain"

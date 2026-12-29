@@ -143,3 +143,19 @@ when = [{ value = "notification.second_amount", not = "" }]
 text = "{notification.second_amount}"
 style = "panels-notification-status"
 align = "center"
+
+[[preview]]
+name = "item"
+main = true
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"notification.amount" = "+20"
+"notification.amount_kind" = 1
+"notification.icon" = 22
+"notification.item_icon_x" = 41
+"notification.item_icon_y" = 34
+"notification.kind" = "item"
+"notification.second_amount" = ""
+"notification.status" = 0
+"notification.visible" = true
+"panel-chat.page" = "local"

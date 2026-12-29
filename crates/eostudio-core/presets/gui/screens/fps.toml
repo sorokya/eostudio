@@ -12,3 +12,12 @@ rect = [0, 0, 60, 12]
 when = [{ value = "main.show_frame_rate", is = true }]
 text = "{main.frame_rate}"
 style = "panels-fps"
+
+[[preview]]
+name = "frame-rate"
+main = true
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"main.frame_rate" = 60
+"main.show_frame_rate" = true
+"panel-chat.page" = "local"

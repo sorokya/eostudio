@@ -196,6 +196,7 @@ name = "Book, long list"
 
 [[preview]]
 name = "info"
+main = true
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "book.class_name" = "Warrior"

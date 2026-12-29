@@ -223,6 +223,7 @@ sprite = "game.button-1"
 
 [[preview]]
 name = "default"
+main = true
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "game.input_box_kind" = 0

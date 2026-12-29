@@ -333,6 +333,7 @@ name = "Inn sign up, long list"
 
 [[preview]]
 name = "menu"
+main = true
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "inn.hovered_row" = 1

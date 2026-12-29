@@ -107,5 +107,6 @@ name = "account-grid-empty"
 
 [[preview]]
 name = "account-grid-filled"
+main = true
 [preview.values]
 "menu.grid_account.account_name" = "newplayer"

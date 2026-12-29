@@ -148,3 +148,19 @@ shift = [
   { value = "item.x", from = 0, x = 1, y = 0 },
   { value = "item.y", from = 0, x = 0, y = 1 },
 ]
+
+[[preview]]
+name = "overlays"
+main = true
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"actor.balloon_height" = 41
+"actor.balloon_sender" = ""
+"actor.balloon_style" = 0
+"actor.balloon_text" = "Hello, traveler!"
+"actor.balloon_visible" = true
+"actor.balloon_width" = 86
+"actor.balloon_x" = 276
+"actor.balloon_y" = 56
+"actor.name_labels" = [{ "item.color" = "#ffffff", "item.has_icon" = false, "item.icon" = "", "item.icon_x" = 0, "item.icon_y" = 0, "item.text" = "Aria the Brave", "item.x" = 284, "item.y" = 78 }]
+"panel-chat.page" = "local"

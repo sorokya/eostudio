@@ -88,6 +88,7 @@ align = "center"
 
 [[preview]]
 name = "base"
+main = true
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
 [preview.values]
 "panel-chat.page" = "local"

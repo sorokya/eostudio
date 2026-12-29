@@ -196,6 +196,7 @@ open = ["create-account", "menu-text-window"]
 
 [[preview]]
 name = "filled"
+main = true
 open = ["create-account", "menu-text-window"]
 [preview.values]
 "menu-text-window.scroll" = 0

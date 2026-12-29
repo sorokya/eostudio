@@ -65,6 +65,7 @@ open = ["main-menu", "menu-text-window"]
 
 [[preview]]
 name = "short"
+main = true
 open = ["main-menu", "menu-text-window"]
 [preview.values]
 "menu-text-window.scroll" = 0

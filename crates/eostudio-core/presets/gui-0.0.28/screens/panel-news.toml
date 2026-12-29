@@ -78,6 +78,7 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud"
 
 [[preview]]
 name = "full"
+main = true
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "drag", "fps"]
 [preview.values]
 "news.lines" = [{ "item.icon" = "iface.small-icon-1", "item.has_icon" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false, "item.marked" = true }, { "item.icon" = "", "item.has_icon" = false, "item.text" = "", "item.underlined" = false, "item.marked" = false }, { "item.icon" = "iface.small-icon-1", "item.has_icon" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false, "item.marked" = true }, { "item.icon" = "", "item.has_icon" = false, "item.text" = "", "item.underlined" = false, "item.marked" = false }, { "item.icon" = "iface.small-icon-1", "item.has_icon" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false, "item.marked" = true }, { "item.icon" = "", "item.has_icon" = false, "item.text" = "", "item.underlined" = false, "item.marked" = false }, { "item.icon" = "iface.small-icon-1", "item.has_icon" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false, "item.marked" = true }]

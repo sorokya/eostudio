@@ -422,6 +422,7 @@ hit = [166, 125, 89, 27]
 
 [[preview]]
 name = "three-rows"
+main = true
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "form.rows" = [{ "item.case" = 0, "item.filter" = 0, "item.label" = "Guild name", "item.max_length" = 16, "item.password" = false, "item.text" = "Night Watch", "item.visible" = true }, { "item.case" = 0, "item.filter" = 0, "item.label" = "Guild tag", "item.max_length" = 16, "item.password" = false, "item.text" = "NW", "item.visible" = true }, { "item.case" = 0, "item.filter" = 0, "item.label" = "Description", "item.max_length" = 16, "item.password" = false, "item.text" = "Guardians of the night.", "item.visible" = true }]

@@ -35,3 +35,13 @@ has_tile_spec = "has_tile_spec and no player_on_cell: edge 7"
 npc = "npc at cell and graphic != Wraith: npc_type > Friendly and < Shop -> edge 5, else edge 8"
 notes = "All cells are walked in the same pass; there are no separate marks or icon layers, and hidden players/npcs still take part per the conditions above. No alpha mark pass."
 source = "TMainForm.cpp:1807-1924, Gfx_interface.cpp:388-396, Sys_mouse.cpp:3459-3484"
+
+[[preview]]
+name = "full-map"
+main = true
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"minimap.grid" = false
+"minimap.icons" = true
+"minimap.page" = "full"
+"panel-chat.page" = "local"

@@ -274,6 +274,7 @@ name = "Write a new post"
 
 [[preview]]
 name = "list"
+main = true
 hover = "posts#1"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]

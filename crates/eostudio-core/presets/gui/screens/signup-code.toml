@@ -194,6 +194,7 @@ name = "wait"
 
 [[preview]]
 name = "entry"
+main = true
 [preview.values]
 "menu.signup_code.account_name" = "Newplayer"
 "menu.signup_code.code" = "ABC1234"

@@ -167,6 +167,7 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars",
 
 [[preview]]
 name = "item-preview"
+main = true
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "memo.lines" = [{ "item.hovered" = false, "item.name" = "", "item.value" = "" }, { "item.hovered" = false, "item.name" = "", "item.value" = "" }, { "item.hovered" = false, "item.name" = "", "item.value" = "" }, { "item.hovered" = false, "item.name" = "", "item.value" = "" }, { "item.hovered" = false, "item.name" = "", "item.value" = "" }, { "item.hovered" = false, "item.name" = "", "item.value" = "" }, { "item.hovered" = false, "item.name" = "", "item.value" = "" }, { "item.hovered" = false, "item.name" = "Name:", "item.value" = "small Health Potion" }, { "item.hovered" = false, "item.name" = "Type:", "item.value" = "potion + 20hp" }]

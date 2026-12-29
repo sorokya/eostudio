@@ -81,6 +81,7 @@ open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup
 
 [[preview]]
 name = "heal"
+main = true
 hover = ["grid#0", "scroll#up", "scroll#down"]
 open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps", "panel-spells", "spell-tooltip"]
 [preview.values]

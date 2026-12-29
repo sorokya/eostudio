@@ -374,6 +374,7 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud"
 
 [[preview]]
 name = "skill-list"
+main = true
 hover = "skills#0"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]

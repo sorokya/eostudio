@@ -297,6 +297,7 @@ name = "Law marriage, long list"
 
 [[preview]]
 name = "menu"
+main = true
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "law.hovered_row" = 0

@@ -129,6 +129,7 @@ name = "plain-empty"
 
 [[preview]]
 name = "plain-filled"
+main = true
 [preview.values]
 "menu.login.account_name" = "newplayer"
 "menu.login.password" = "Secret123!"

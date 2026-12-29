@@ -75,6 +75,7 @@ thumb = { rect = [467, 36, 16, 15], hit = [467, 36, 16, 15], sprite = "panels.sc
 
 [[preview]]
 name = "index"
+main = true
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "drag", "fps"]
 
 [[preview]]

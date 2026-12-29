@@ -92,6 +92,7 @@ sound = "dialog-button-click"
 
 [[preview]]
 name = "Memo text"
+main = true
 
 [[preview]]
 name = "Memo, empty"

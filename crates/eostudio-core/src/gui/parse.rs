@@ -1712,9 +1712,12 @@ fn parse_preview(p: &P<'_>, value: &Value) -> Result<Preview, GuiError> {
     check_keys(
         &pp,
         raw,
-        &["name", "hover", "pressed", "focused", "open", "values"],
+        &[
+            "name", "main", "hover", "pressed", "focused", "open", "values",
+        ],
     )?;
     let name = req_str(&pp, raw, "name")?;
+    let main = opt_bool(&pp, raw, "main")?.unwrap_or(false);
     let pp = P {
         file: p.file,
         context: &format!("preview `{name}`"),
@@ -1740,6 +1743,7 @@ fn parse_preview(p: &P<'_>, value: &Value) -> Result<Preview, GuiError> {
     }
     Ok(Preview {
         name,
+        main,
         hover,
         hovers,
         pressed,

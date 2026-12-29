@@ -69,6 +69,7 @@ style = "menu-version"
 
 [[preview]]
 name = "normal"
+main = true
 [preview.values]
 "menu.version_line" = "0.3.29V -h: 127.0.0.1"
 

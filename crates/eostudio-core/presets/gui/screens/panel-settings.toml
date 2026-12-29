@@ -195,6 +195,7 @@ style = "panel"
 
 [[preview]]
 name = "default"
+main = true
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
 
 [[preview]]

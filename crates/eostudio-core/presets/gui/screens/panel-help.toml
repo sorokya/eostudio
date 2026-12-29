@@ -64,6 +64,7 @@ repeat = 4
 
 [[preview]]
 name = "index"
+main = true
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
 [preview.values]
 "help.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.link" = "", "item.text" = "Endless help topics", "item.title" = false, "item.underlined" = true }, { "item.has_icon" = false, "item.icon" = "", "item.link" = "", "item.text" = "", "item.title" = false, "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.link" = "", "item.text" = "Click on a topic to read more..", "item.title" = false, "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.link" = "", "item.text" = "", "item.title" = false, "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.link" = "", "item.text" = "1. Using the endless client", "item.title" = false, "item.underlined" = true }, { "item.has_icon" = false, "item.icon" = "", "item.link" = "", "item.text" = "1.1 Buttons", "item.title" = false, "item.underlined" = true }, { "item.has_icon" = false, "item.icon" = "", "item.link" = "", "item.text" = "1.2 Chat Manual", "item.title" = false, "item.underlined" = true }]

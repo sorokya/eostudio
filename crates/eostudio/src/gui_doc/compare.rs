@@ -408,6 +408,7 @@ fn build_rows(data: &GuiData, current: &Screen, default: &Screen) -> Vec<Compare
 fn preview_for(data: &GuiData, key: &str) -> gui::Preview {
     let previews = render::preview_list(data, key);
     previews.into_iter().next().unwrap_or(gui::Preview {
+        main: false,
         name: "Sample".to_owned(),
         hover: None,
         hovers: Vec::new(),

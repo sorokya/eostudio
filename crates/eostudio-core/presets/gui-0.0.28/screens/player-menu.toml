@@ -150,6 +150,7 @@ sound = "dialog-button-click"
 
 [[preview]]
 name = "default"
+main = true
 hover = "option-1"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]

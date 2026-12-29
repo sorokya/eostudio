@@ -1265,6 +1265,8 @@ pub struct ScreenLayout {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Preview {
     pub name: String,
+    /// The preview that best shows this screen in the tree/example page.
+    pub main: bool,
     pub hover: Option<String>,
     /// All hovered element ids/parts for a preview that lights several at once.
     pub hovers: Vec<String>,

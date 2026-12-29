@@ -50,6 +50,7 @@ shift = [
 
 [[preview]]
 name = "hover"
+main = true
 hover = "grid#0"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "drag", "fps", "panel-inventory", "inventory-tooltip"]
 [preview.values]

@@ -225,3 +225,11 @@ style = "chat-edit"
 value = "chat.input"
 max_length = 128
 lines = 1
+
+[[preview]]
+name = "default"
+main = true
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"main.page" = "play"
+"panel-chat.page" = "local"

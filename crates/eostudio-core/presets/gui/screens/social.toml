@@ -144,6 +144,7 @@ sprite = "game.button-1"
 
 [[preview]]
 name = "friends"
+main = true
 hover = "friends#1"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]

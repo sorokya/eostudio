@@ -132,6 +132,7 @@ action = "large-message-box.wedding-request"
 
 [[preview]]
 name = "ok"
+main = true
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "game.large_box_buttons" = 1

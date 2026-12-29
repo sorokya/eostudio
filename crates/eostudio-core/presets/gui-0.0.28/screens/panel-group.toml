@@ -199,6 +199,7 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud"
 
 [[preview]]
 name = "full"
+main = true
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "drag", "fps"]
 [preview.values]
 "group.members" = [{ "item.icon" = "iface.small-icon-5", "item.name" = "Aria", "item.level" = 5, "item.health" = 82, "item.remove_icon" = "iface.group-icon-1", "item.removable" = false }, { "item.icon" = "iface.small-icon-9", "item.name" = "Bram", "item.level" = 6, "item.health" = 35, "item.remove_icon" = "iface.group-icon-0", "item.removable" = true }, { "item.icon" = "iface.small-icon-9", "item.name" = "Cora", "item.level" = 7, "item.health" = 12, "item.remove_icon" = "iface.group-icon-0", "item.removable" = true }, { "item.icon" = "iface.small-icon-9", "item.name" = "Dax", "item.level" = 8, "item.health" = 64, "item.remove_icon" = "iface.group-icon-0", "item.removable" = true }, { "item.icon" = "iface.small-icon-9", "item.name" = "Elowen", "item.level" = 9, "item.health" = 48, "item.remove_icon" = "iface.group-icon-0", "item.removable" = true }]

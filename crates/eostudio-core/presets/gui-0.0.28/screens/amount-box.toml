@@ -208,6 +208,7 @@ sprite = "game.button-1"
 
 [[preview]]
 name = "shop-buy"
+main = true
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "game.amount_box_kind" = 8

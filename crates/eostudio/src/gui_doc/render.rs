@@ -767,6 +767,7 @@ pub fn preview_list(data: &GuiData, screen_key: &str) -> Vec<gui::Preview> {
     }
     if out.is_empty() {
         out.push(gui::Preview {
+            main: false,
             name: "Sample".to_owned(),
             hover: None,
             hovers: Vec::new(),
@@ -782,6 +783,7 @@ pub fn preview_list(data: &GuiData, screen_key: &str) -> Vec<gui::Preview> {
         push_unique(
             &mut out,
             gui::Preview {
+                main: false,
                 name: crate::display::title_case_label(page),
                 hover: None,
                 hovers: Vec::new(),
@@ -803,6 +805,7 @@ pub fn preview_list(data: &GuiData, screen_key: &str) -> Vec<gui::Preview> {
         push_unique(
             &mut out,
             gui::Preview {
+                main: false,
                 name: "Hover".to_owned(),
                 hover: Some(hovered.clone()),
                 hovers: vec![hovered],
@@ -821,6 +824,7 @@ pub fn preview_list(data: &GuiData, screen_key: &str) -> Vec<gui::Preview> {
         push_unique(
             &mut out,
             gui::Preview {
+                main: false,
                 name: "Empty".to_owned(),
                 hover: None,
                 hovers: Vec::new(),
@@ -833,6 +837,7 @@ pub fn preview_list(data: &GuiData, screen_key: &str) -> Vec<gui::Preview> {
         push_unique(
             &mut out,
             gui::Preview {
+                main: false,
                 name: "Long List".to_owned(),
                 hover: None,
                 hovers: Vec::new(),
@@ -999,6 +1004,7 @@ pub fn render_composed(
         .into_iter()
         .next()
         .unwrap_or_else(|| gui::Preview {
+            main: false,
             name: "Sample".to_owned(),
             hover: None,
             hovers: Vec::new(),

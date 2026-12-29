@@ -160,6 +160,7 @@ comparison with the real client; a client ignores them.
 ```toml
 [[preview]]
 name = "Buy, long list"
+main = true                  # optional: the preview that best shows the screen (tree/example/editor first look)
 hover = "close"              # optional: the element the mouse is over ("rows#2" is the third entry of a list)
 pressed = "scroll.up"        # optional
 open = ["main-menu"]        # optional: screens beneath an overlay preview

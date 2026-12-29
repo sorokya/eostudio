@@ -73,6 +73,7 @@ action = "demo.cancel"
 
 [[preview]]
 name = "second"
+main = true
 hover = "ok"
 open = ["background"]
 [preview.values]
@@ -368,6 +369,7 @@ fn preview_state_sets_hover_and_open_screens() {
     let data = builtin();
     let screen = data.screens.get("main-menu").unwrap();
     let preview = Preview {
+        main: true,
         name: "hover".to_owned(),
         hover: Some("credits".to_owned()),
         hovers: vec!["credits".to_owned()],
@@ -1210,4 +1212,24 @@ fn section8_data_corrections_are_present() {
         .find(|element| element.id == "background")
         .expect("barber background");
     assert_eq!(barber.hit, Some([0, 0, 425, 270]));
+}
+
+#[test]
+fn every_screen_in_both_presets_has_one_main_preview() {
+    for preset in ["0.3.x", "0.0.28"] {
+        let data = super::builtin_for_preset(preset);
+        for (key, screen) in &data.screens {
+            let mains: Vec<&str> = screen
+                .previews
+                .iter()
+                .filter(|preview| preview.main)
+                .map(|preview| preview.name.as_str())
+                .collect();
+            assert_eq!(
+                mains.len(),
+                1,
+                "{preset} screen {key} should have exactly one main preview, found {mains:?}"
+            );
+        }
+    }
 }

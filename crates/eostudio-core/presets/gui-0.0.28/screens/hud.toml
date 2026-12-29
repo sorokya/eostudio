@@ -171,3 +171,11 @@ hover_hit = [594, 12, 31, 19]
 sprite = "panels.corner-button"
 action = "ui.corner-exit"
 hint = "hud.exit-hover"
+
+[[preview]]
+name = "default"
+main = true
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"main.page" = "play"
+"panel-chat.page" = "local"
