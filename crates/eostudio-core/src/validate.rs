@@ -197,6 +197,11 @@ pub enum Location {
     /// A whole graphics library absent from the project, named by display
     /// name in the app rather than exposing the raw file stem.
     GfxLibrary { file: String },
+    /// An Interface screen part (or the theme when `screen` is empty).
+    Gui {
+        screen: String,
+        element: Option<String>,
+    },
 }
 
 impl fmt::Display for Location {
@@ -234,6 +239,17 @@ impl fmt::Display for Location {
             }
             Self::File { path } => f.write_str(path),
             Self::Gfx { .. } | Self::GfxLibrary { .. } => f.write_str("Graphics"),
+            Self::Gui { screen, element } => {
+                if screen.is_empty() {
+                    f.write_str("Interface")?;
+                } else {
+                    f.write_str(screen)?;
+                }
+                if let Some(element) = element {
+                    write!(f, ".{element}")?;
+                }
+                Ok(())
+            }
         }
     }
 }
@@ -888,7 +904,10 @@ pub fn problem_record(problem: &Problem) -> Option<RecordRef> {
             ..
         } => Some(RecordRef::new(owner_table.clone(), owner_key.clone())),
         Location::Map { key, .. } => Some(RecordRef::new("maps".to_owned(), key.clone())),
-        Location::File { .. } | Location::Gfx { .. } | Location::GfxLibrary { .. } => None,
+        Location::File { .. }
+        | Location::Gfx { .. }
+        | Location::GfxLibrary { .. }
+        | Location::Gui { .. } => None,
     }
 }
 

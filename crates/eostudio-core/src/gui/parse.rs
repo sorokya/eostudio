@@ -40,6 +40,7 @@ impl<'a> P<'a> {
         GuiError::new(self.file, self.context, message)
     }
 
+    #[allow(dead_code)]
     fn with_context<'b>(&'a self, context: &'b str) -> P<'b>
     where
         'a: 'b,
@@ -191,7 +192,7 @@ fn check_color(p: &P<'_>, color: &str, what: &str) -> Result<(), GuiError> {
         Ok(())
     } else {
         Err(p.err(format!(
-            "`{what}` must be a colour like #rrggbb, found `{color}`"
+            "`{what}` must be a color like #rrggbb, found `{color}`"
         )))
     }
 }
@@ -898,22 +899,22 @@ fn parse_case_fields(p: &P<'_>, raw: &Table, kind: ElementKind) -> Result<CaseFi
     if let Some(value) = raw.get("rect") {
         fields.rect = Some(rect_from_value(p, value, "rect")?);
     }
-    if let Some(value) = raw.get("action") {
+    if raw.get("action").is_some() {
         fields.action = Some(opt_str(p, raw, "action")?);
     }
-    if let Some(value) = raw.get("right_action") {
+    if raw.get("right_action").is_some() {
         fields.right_action = Some(opt_str(p, raw, "right_action")?);
     }
-    if let Some(value) = raw.get("double_action") {
+    if raw.get("double_action").is_some() {
         fields.double_action = Some(opt_str(p, raw, "double_action")?);
     }
-    if let Some(value) = raw.get("hint") {
+    if raw.get("hint").is_some() {
         fields.hint = Some(opt_str(p, raw, "hint")?);
     }
     if let Some(value) = raw.get("tooltip") {
         fields.tooltip = Some(Some(parse_tooltip(p, value)?));
     }
-    if let Some(value) = raw.get("sound") {
+    if raw.get("sound").is_some() {
         fields.sound = Some(opt_str(p, raw, "sound")?);
     }
     if let Some(value) = raw.get("drag") {

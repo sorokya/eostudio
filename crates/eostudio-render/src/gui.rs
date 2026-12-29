@@ -276,7 +276,7 @@ fn set_pixel(image: &mut Rgba8, x: i32, y: i32, color: [u8; 3], coverage: u8) {
     pixel[3] = 255;
 }
 
-fn find_glyph<'a>(strike: &'a BvfStrike, ch: char) -> Option<(char, &'a BvfGlyph)> {
+fn find_glyph(strike: &BvfStrike, ch: char) -> Option<(char, &BvfGlyph)> {
     [ch, '?', ' ']
         .into_iter()
         .find_map(|candidate| strike.glyphs.get(&candidate).map(|glyph| (candidate, glyph)))
@@ -299,6 +299,7 @@ fn measure_with_font(font: &BvfFont, text: &str, size: i32) -> (i32, i32) {
     (pen, strike.logical_height())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_with_font(
     font: &BvfFont,
     image: &mut Rgba8,

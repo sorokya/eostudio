@@ -124,7 +124,7 @@ fn check_style_and_color(
             screen,
             element_id,
             "missing-style",
-            format!("Colour `{color}` is not in theme.toml."),
+            format!("Color `{color}` is not in theme.toml."),
         ));
     }
 }
@@ -169,7 +169,7 @@ pub fn check(
             findings.push(Finding::sprite(
                 name,
                 "bad-color",
-                format!("Theme colour `{name}` should be a colour like #rrggbb."),
+                format!("Theme color `{name}` should be a color like #rrggbb."),
             ));
         }
     }
@@ -178,7 +178,7 @@ pub fn check(
             findings.push(Finding::sprite(
                 name,
                 "missing-style",
-                format!("Style `{name}` uses colour `{}` which is not in theme.toml.", style.color),
+                format!("Style `{name}` uses color `{}` which is not in theme.toml.", style.color),
             ));
         }
     }
@@ -294,6 +294,7 @@ pub fn check(
     findings
 }
 
+#[allow(dead_code)]
 fn check_value_references(
     _data: &GuiData,
     _value_names: &BTreeSet<String>,
@@ -343,6 +344,7 @@ fn absolute_relative_origin(screen: &Screen, element: &Element) -> [i32; 2] {
     origin
 }
 
+#[allow(dead_code)]
 fn static_element_rect(
     elements: &[Element],
     element: &Element,
@@ -647,7 +649,7 @@ fn check_screen(
                 }
             }
         }
-        // Style and colour.
+        // Style and color.
         check_style_and_color(
             data,
             screen_key,

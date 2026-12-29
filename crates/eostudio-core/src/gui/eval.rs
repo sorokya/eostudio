@@ -211,6 +211,7 @@ pub fn resolve_color(data: &GuiData, color: &str) -> [u8; 3] {
     [parse(0..2), parse(2..4), parse(4..6)]
 }
 
+#[allow(dead_code)]
 fn parse_hex_rgb(hex: &str) -> Option<[u8; 3]> {
     let value = hex.strip_prefix('#')?;
     if value.len() != 6 {
@@ -239,7 +240,9 @@ struct Context<'a> {
     state: &'a GuiState,
     screen: &'a Screen,
     item: Option<&'a BTreeMap<String, GuiValue>>,
+    #[allow(dead_code)]
     list_id: Option<&'a str>,
+    #[allow(dead_code)]
     item_index: Option<usize>,
 }
 
@@ -369,7 +372,7 @@ fn operand_number(operand: &Operand, ctx: &Context<'_>) -> Option<i64> {
 
 fn eval_test(test: &ConditionTest, ctx: &Context<'_>) -> bool {
     let subject_bool = match &test.subject {
-        Subject::Value(key) => None,
+        Subject::Value(_key) => None,
         Subject::Hovered(id) => Some(ctx.state.hovered.as_deref() == Some(id.as_str())),
         Subject::Pressed(id) => Some(ctx.state.pressed.as_deref() == Some(id.as_str())),
         Subject::Focused(id) => Some(ctx.state.focused.as_deref() == Some(id.as_str())),
@@ -1241,7 +1244,7 @@ fn visible_entries(
                 .into_iter()
                 .enumerate()
                 .take(positions.len().max(visible_rows * columns))
-                .map(|(index, row)| {
+                .map(|(index, _row)| {
                     let pos = positions.get(index).copied().unwrap_or([0, 0]);
                     (index, (pos[0], pos[1]))
                 })
@@ -1288,7 +1291,7 @@ fn row_map(row: &GuiValue, index: usize, hovered: bool) -> BTreeMap<String, GuiV
 }
 
 fn list_entries(
-    list: &Element,
+    _list: &Element,
     resolved: &Element,
     ctx: &Context<'_>,
 ) -> Vec<(usize, (i32, i32), GuiValue)> {

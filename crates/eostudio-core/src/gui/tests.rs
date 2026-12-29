@@ -440,7 +440,7 @@ fn edits_return_inverses_for_undo() {
         inverse
     };
 
-    let inverse = run(
+    let _inverse = run(
         &mut data,
         GuiEdit::ChangeField {
             screen: "main-menu".to_owned(),
@@ -452,10 +452,10 @@ fn edits_return_inverses_for_undo() {
         data.screens["main-menu"].elements.iter().find(|e| e.id == "version").unwrap().text.as_deref(),
         Some("Hello {menu.version_line}")
     );
-    let inverse = run(&mut data, inverse);
-    let _ = inverse;
+    let _inverse = run(&mut data, _inverse);
+    let _ = _inverse;
 
-    let inverse = run(
+    let _inverse = run(
         &mut data,
         GuiEdit::MoveElement {
             screen: "main-menu".to_owned(),
@@ -468,9 +468,9 @@ fn edits_return_inverses_for_undo() {
         data.screens["main-menu"].elements.iter().find(|e| e.id == "play").unwrap().rect,
         [30, 317, 179, 39]
     );
-    let inverse = run(&mut data, inverse);
+    let _inverse = run(&mut data, _inverse);
 
-    let inverse = run(
+    let _inverse = run(
         &mut data,
         GuiEdit::ResizeElement {
             screen: "main-menu".to_owned(),
@@ -478,7 +478,7 @@ fn edits_return_inverses_for_undo() {
             rect: [30, 317, 200, 40],
         },
     );
-    let inverse = run(&mut data, inverse);
+    let _inverse = run(&mut data, _inverse);
 
     let new_element = parse_screen(
         "gui/screens/main-menu.toml",
@@ -499,7 +499,7 @@ rect = [1, 2, 3, 4]
     .unwrap()
     .elements
     .remove(0);
-    let inverse = run(
+    let _inverse = run(
         &mut data,
         GuiEdit::AddElement {
             screen: "main-menu".to_owned(),
@@ -507,9 +507,9 @@ rect = [1, 2, 3, 4]
             element: new_element,
         },
     );
-    let inverse = run(&mut data, inverse);
+    let _inverse = run(&mut data, _inverse);
 
-    let inverse = run(
+    let _inverse = run(
         &mut data,
         GuiEdit::DuplicateElement {
             screen: "main-menu".to_owned(),
@@ -517,9 +517,9 @@ rect = [1, 2, 3, 4]
             new_id: "play-copy".to_owned(),
         },
     );
-    let inverse = run(&mut data, inverse);
+    let _inverse = run(&mut data, _inverse);
 
-    let inverse = run(
+    let _inverse = run(
         &mut data,
         GuiEdit::ReorderElement {
             screen: "main-menu".to_owned(),
@@ -527,9 +527,9 @@ rect = [1, 2, 3, 4]
             to_index: 0,
         },
     );
-    let inverse = run(&mut data, inverse);
+    let _inverse = run(&mut data, _inverse);
 
-    let inverse = run(
+    let _inverse = run(
         &mut data,
         GuiEdit::ReparentElement {
             screen: "main-menu".to_owned(),
@@ -537,26 +537,26 @@ rect = [1, 2, 3, 4]
             parent: Some("background".to_owned()),
         },
     );
-    let inverse = run(&mut data, inverse);
+    let _inverse = run(&mut data, _inverse);
 
-    let inverse = run(
+    let _inverse = run(
         &mut data,
         GuiEdit::ResetElement {
             screen: "main-menu".to_owned(),
             element: "version".to_owned(),
         },
     );
-    let inverse = run(&mut data, inverse);
+    let _inverse = run(&mut data, _inverse);
 
-    let inverse = run(
+    let _inverse = run(
         &mut data,
         GuiEdit::ResetFile {
             file: GuiFileKind::Theme,
         },
     );
-    let inverse = run(&mut data, inverse);
+    let _inverse = run(&mut data, _inverse);
 
-    let inverse = run(
+    let _inverse = run(
         &mut data,
         GuiEdit::RenameKey {
             kind: RenameKind::Value,
@@ -570,10 +570,10 @@ rect = [1, 2, 3, 4]
         .elements
         .iter()
         .any(|element| element.value.as_deref() == Some("menu.backdrop")));
-    let inverse = run(&mut data, inverse);
-    let _ = inverse;
+    let _inverse = run(&mut data, _inverse);
+    let _ = _inverse;
 
-    let inverse = run(
+    let _inverse = run(
         &mut data,
         GuiEdit::RenameKey {
             kind: RenameKind::Action,
@@ -585,9 +585,9 @@ rect = [1, 2, 3, 4]
         .elements
         .iter()
         .any(|element| element.action.as_deref() == Some("menu.quit")));
-    let inverse = run(&mut data, inverse);
-    let _ = inverse;
+    let _inverse = run(&mut data, _inverse);
+    let _ = _inverse;
 
     assert_eq!(data, original);
-    let _ = inverse;
+    let _ = _inverse;
 }
