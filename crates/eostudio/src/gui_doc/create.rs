@@ -43,9 +43,9 @@ pub struct FrameChoice {
     pub height: i32,
 }
 
-fn ready_frames(data: &GuiData) -> Vec<FrameChoice> {
-    let mut out: Vec<FrameChoice> = Vec::new();
-    let mut seen: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+pub(crate) fn ready_frames(data: &GuiData) -> Vec<FrameChoice> {
+    let mut by_sprite: std::collections::BTreeMap<String, Vec<(&Screen, [i32; 4])>> =
+        std::collections::BTreeMap::new();
     for screen in data.screens.values() {
         for element in &screen.elements {
             if element.kind != ElementKind::Image {
@@ -59,21 +59,85 @@ fn ready_frames(data: &GuiData) -> Vec<FrameChoice> {
                 || element.rect[2] < 80
                 || element.rect[3] < 40
                 || !data.sprites.contains_key(sprite_key)
-                || !seen.insert(sprite_key.to_owned())
             {
                 continue;
             }
-            let name = crate::display::gui_sprite_name(data, sprite_key);
-            out.push(FrameChoice {
-                sprite: sprite_key.to_owned(),
-                name,
-                width: element.rect[2],
-                height: element.rect[3],
-            });
+            by_sprite
+                .entry(sprite_key.to_owned())
+                .or_default()
+                .push((screen, element.rect));
         }
     }
-    out.sort_by_key(|frame| frame.name.to_lowercase());
+    let mut frames: Vec<(String, String, &Screen, [i32; 4])> = Vec::new();
+    for (sprite_key, owners) in by_sprite {
+        let prefix = sprite_key.split('.').next().unwrap_or("");
+        let owner = owners
+            .iter()
+            .find(|(screen, _)| screen.key == prefix)
+            .or_else(|| owners.first())
+            .expect("owners exist");
+        let label = frame_screen_label(owner.0);
+        frames.push((sprite_key, label, owner.0, owner.1));
+    }
+    let mut counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for (_, label, _, _) in &frames {
+        *counts.entry(label.to_lowercase()).or_default() += 1;
+    }
+    let mut out: Vec<FrameChoice> = frames
+        .into_iter()
+        .map(|(sprite_key, label, screen, rect)| {
+            let name = if counts.get(&label.to_lowercase()).copied().unwrap_or(0) > 1 {
+                crate::display::title_case_label(&screen.key.replace(['-', '_'], " "))
+            } else {
+                label
+            };
+            FrameChoice {
+                sprite: sprite_key,
+                name,
+                width: rect[2],
+                height: rect[3],
+            }
+        })
+        .collect();
+    out.sort_by(|left, right| {
+        left.name
+            .to_lowercase()
+            .cmp(&right.name.to_lowercase())
+            .then_with(|| left.sprite.cmp(&right.sprite))
+    });
+    let mut unique = std::collections::BTreeSet::new();
+    for frame in &mut out {
+        if !unique.insert(frame.name.to_lowercase()) {
+            let base =
+                crate::display::title_case_label(&frame.sprite.replace(['.', '-', '_'], " "));
+            frame.name = base.clone();
+            let mut index = 2;
+            while !unique.insert(frame.name.to_lowercase()) {
+                frame.name = format!("{base} {index}");
+                index += 1;
+            }
+        }
+    }
     out
+}
+
+fn frame_screen_label(screen: &Screen) -> String {
+    let name = screen.name.trim();
+    if name.split_whitespace().count() <= 1 {
+        let suffix = match screen.kind {
+            ScreenKind::Window => Some("Window"),
+            ScreenKind::Box | ScreenKind::Popup => Some("Box"),
+            ScreenKind::Panel => Some("Panel"),
+            ScreenKind::Screen => Some("Screen"),
+            ScreenKind::Overlay => None,
+        };
+        if let Some(suffix) = suffix
+            && !name.eq_ignore_ascii_case(suffix)
+        {
+            return format!("{name} {suffix}");
+        }
+    }
+    name.to_owned()
 }
 
 fn unique_screen_key(data: &GuiData, name: &str) -> String {
@@ -587,6 +651,7 @@ pub(crate) fn open_new_screen(app: &mut App, ui: &mut Ui<Msg>, source: Option<&A
         ListView::new()
             .accessible_name("Client window backgrounds")
             .style(ListViewStyle::LargeIcon)
+            .large_cell_size(96, 88)
             .images(ImageList::new(48, 48))
             .row_select(true)
             .hide_selection(false)

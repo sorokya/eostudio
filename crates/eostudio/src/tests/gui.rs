@@ -4902,6 +4902,57 @@ fn r11c2_dialogs_draw_no_literal_mnemonics() {
 }
 
 #[test]
+fn r11c2_new_screen_frame_names_use_the_owning_screen() {
+    let Some((mut h, _temp, _hooks)) = open_0329_project("r11c2-frame-names", 1280, 900) else {
+        return;
+    };
+    h.send(Msg::Menu(MenuMsg::NewScreen));
+    settle(&mut h);
+    let dialog = match h.app().gui_screen_dialog.as_ref() {
+        Some(crate::gui_doc::create::GuiScreenDialog::New(dialog)) => dialog,
+        _ => panic!("new screen dialog"),
+    };
+    let names: Vec<&str> = dialog
+        .frames
+        .iter()
+        .map(|frame| frame.name.as_str())
+        .collect();
+    for wanted in [
+        "Trade Window",
+        "Change Password",
+        "Create Character",
+        "Shop Window",
+        "Bank Window",
+        "Input Box",
+        "Large Message",
+        "Message Box",
+        "Menu Message Box",
+        "Picture Document",
+    ] {
+        assert!(
+            names.iter().any(|name| *name == wanted),
+            "missing readable frame name {wanted}: {names:?}"
+        );
+    }
+    for vague in [
+        "Large", "Change", "Create", "Menu", "Picture", "Message", "Bank", "Trade",
+    ] {
+        assert!(
+            !names.iter().any(|name| *name == vague),
+            "frame name {vague} says too little: {names:?}"
+        );
+    }
+    let unique: std::collections::BTreeSet<&str> = names.iter().copied().collect();
+    assert_eq!(
+        unique.len(),
+        names.len(),
+        "frame names are unique: {names:?}"
+    );
+    let h = &h;
+    let _ = h;
+}
+
+#[test]
 fn r11c2_palette_uses_a_named_group_drop_down_and_real_pictures() {
     let Some((mut h, _temp, _hooks)) = open_0329_project("r11c2-palette-ui", 1024, 768) else {
         return;
