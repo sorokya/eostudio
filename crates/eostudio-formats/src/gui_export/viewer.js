@@ -2127,7 +2127,9 @@
         state.values[key] = copy(value);
       }
     }
-    const open = sample && Array.isArray(sample.open) ? sample.open.slice() : [];
+    const open = sample && Array.isArray(sample.open) && sample.open.length
+      ? sample.open.slice()
+      : screenWithBehind(data, screenKey);
     if (!open.includes(screenKey)) open.push(screenKey);
     for (const key of open) ensureScreenDefaults(data, state, key);
     state.open = open;

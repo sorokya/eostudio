@@ -995,21 +995,29 @@ fn preview_bar_lists_pages_hover_empty_and_long_list_and_uses_record_samples() {
             "preview {wanted} missing: {names:?}"
         );
     }
-    let menu_image = screen_doc(&h, &doc)
-        .rendered_image
-        .clone()
-        .expect("menu preview rendered");
     let buy = names.iter().position(|name| name == "Buy").unwrap();
-    h.send(Msg::Gui(GuiMsg::Preview {
-        doc: doc.clone(),
-        index: buy,
-    }));
-    settle(&mut h);
+    assert_eq!(
+        screen_doc(&h, &doc).preview,
+        buy,
+        "the first look opens the main Buy preview"
+    );
+    assert!(screen_doc(&h, &doc).previews[buy].main);
     assert_eq!(h.ui()[combo].selection(), Some(buy));
     let buy_image = screen_doc(&h, &doc)
         .rendered_image
         .clone()
         .expect("buy preview rendered");
+    let menu = names.iter().position(|name| name == "Menu").unwrap();
+    h.send(Msg::Gui(GuiMsg::Preview {
+        doc: doc.clone(),
+        index: menu,
+    }));
+    settle(&mut h);
+    assert_eq!(h.ui()[combo].selection(), Some(menu));
+    let menu_image = screen_doc(&h, &doc)
+        .rendered_image
+        .clone()
+        .expect("menu preview rendered");
     assert_ne!(
         menu_image.rgba(),
         buy_image.rgba(),
@@ -1045,6 +1053,22 @@ fn preview_bar_lists_pages_hover_empty_and_long_list_and_uses_record_samples() {
         item_names.contains(&first),
         "sample item {first} is from the project"
     );
+
+    for key in ["panel-inventory", "character-select"] {
+        let doc = DocKey::GuiScreen(key.to_owned());
+        h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        settle(&mut h);
+        let state = screen_doc(&h, &doc);
+        let main = state
+            .previews
+            .iter()
+            .position(|preview| preview.main)
+            .expect("main preview");
+        assert_eq!(
+            state.preview, main,
+            "{key} first look should open its main preview"
+        );
+    }
 }
 
 #[test]
@@ -2148,30 +2172,31 @@ fn parts_group_by_page_and_selecting_hidden_part_switches_preview() {
         }
     }
     assert!(
-        craft_visible,
-        "the craft list icon shows in the Menu preview"
+        !craft_visible,
+        "the craft list icon belongs to the Menu page and is hidden on Buy"
     );
-    // The chosen preview is the first page (Menu); parts that only show on Buy
-    // are gray and selecting one switches to the Buy preview.
-    let buy_part = state
+    // The first look is the main Buy preview; Menu parts are gray and
+    // selecting one switches to the Menu preview.
+    let menu_part = state
         .parts_rows
         .iter()
         .find_map(|row| match row {
             crate::gui_doc::GuiPartRow::Part {
                 element, visible, ..
-            } if !*visible && element == "items" => Some(element.clone()),
+            } if !*visible && element == "menu-buy-title" => Some(element.clone()),
             _ => None,
         })
-        .expect("a part hidden in the current preview");
+        .expect("a part hidden in the Buy preview");
     let preview_before = screen_doc(&h, &doc).preview;
-    select_part(&mut h, &doc, &buy_part);
+    select_part(&mut h, &doc, &menu_part);
     settle(&mut h);
     let state = screen_doc(&h, &doc);
     assert_ne!(
         state.preview, preview_before,
         "switched to a preview showing the part"
     );
-    assert_eq!(state.primary.as_deref(), Some(buy_part.as_str()));
+    assert_eq!(state.preview_names[state.preview], "Menu");
+    assert_eq!(state.primary.as_deref(), Some(menu_part.as_str()));
 }
 
 #[test]

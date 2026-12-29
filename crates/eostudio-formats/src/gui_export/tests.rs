@@ -125,14 +125,14 @@ fn screen_sample_is_exported_with_and_without_previews() {
         let rendered = builtin_json_export(previews);
         let model = &rendered.model;
         let shop = &model.screens["shop"];
-        assert_eq!(shop.sample.preview.as_deref(), Some("menu"));
+        assert_eq!(shop.sample.preview.as_deref(), Some("buy"));
         assert!(shop.sample.open.iter().any(|screen| screen == "main"));
         assert_eq!(
             shop.sample
                 .values
                 .get("shop.page")
                 .and_then(ExportValue::text),
-            Some("menu")
+            Some("buy")
         );
         assert_eq!(
             shop.sample
@@ -141,7 +141,53 @@ fn screen_sample_is_exported_with_and_without_previews() {
                 .and_then(ExportValue::number),
             Some(12)
         );
+        let shop_items = shop
+            .sample
+            .values
+            .get("shop.items")
+            .and_then(|value| match value {
+                ExportValue::List(items) => Some(items.len()),
+                _ => None,
+            });
+        assert!(shop_items.is_some_and(|count| count > 0));
+        assert_eq!(
+            shop.sample
+                .values
+                .get("shop.items")
+                .and_then(|value| match value {
+                    ExportValue::List(items) => items.first(),
+                    _ => None,
+                })
+                .and_then(|value| match value {
+                    ExportValue::Map(fields) => fields.get("item.name").and_then(ExportValue::text),
+                    _ => None,
+                }),
+            Some("Sample Item 1")
+        );
+        let inventory = &model.screens["panel-inventory"];
+        assert_eq!(inventory.sample.preview.as_deref(), Some("full"));
+        assert!(
+            inventory.sample.values.get("inventory.items").is_some_and(
+                |value| matches!(value, ExportValue::List(items) if !items.is_empty())
+            )
+        );
+        let characters = &model.screens["character-select"];
+        assert_eq!(characters.sample.preview.as_deref(), Some("3-characters"));
+        assert_eq!(
+            characters
+                .sample
+                .values
+                .get("menu.character_3")
+                .and_then(|value| match value {
+                    ExportValue::Map(fields) => fields
+                        .get("menu.character_3.name")
+                        .and_then(ExportValue::text),
+                    _ => None,
+                }),
+            Some("Cora")
+        );
         let paperdoll = &model.screens["paperdoll"];
+        assert_eq!(paperdoll.sample.preview.as_deref(), Some("own-character"));
         assert_eq!(
             paperdoll
                 .sample
@@ -152,6 +198,7 @@ fn screen_sample_is_exported_with_and_without_previews() {
         );
         let main_menu = &model.screens["main-menu"];
         assert!(main_menu.sample.open.is_empty());
+        assert_eq!(main_menu.sample.preview.as_deref(), Some("normal"));
         assert_eq!(
             main_menu
                 .sample
@@ -160,9 +207,20 @@ fn screen_sample_is_exported_with_and_without_previews() {
                 .and_then(ExportValue::text),
             Some("0.3.29V -h: 127.0.0.1")
         );
+        let loading = &model.screens["menu-loading"];
+        assert_eq!(
+            loading.sample.open,
+            vec!["character-select".to_owned(), "menu-loading".to_owned()],
+            "the sample open list follows the main preview"
+        );
         if previews {
             assert_eq!(shop.previews.len(), 11);
             assert_eq!(shop.previews[0].name, "menu");
+            assert!(
+                shop.previews
+                    .iter()
+                    .any(|preview| preview.main && preview.name == "buy")
+            );
         } else {
             assert!(shop.previews.is_empty());
         }
@@ -175,11 +233,11 @@ fn screen_sample_is_exported_with_and_without_previews() {
     )
     .expect("0.0.28 export");
     let shop = &older.model.screens["shop"];
-    assert_eq!(shop.sample.preview.as_deref(), Some("menu"));
+    assert_eq!(shop.sample.preview.as_deref(), Some("buy"));
     assert!(!shop.sample.values.is_empty());
     assert!(
         shop.sample.open.iter().any(|screen| screen == "main"),
-        "the 0.0.28 shop sample uses its first preview's open list"
+        "the 0.0.28 shop sample uses its main preview's open list"
     );
     let old_paperdoll = &older.model.screens["paperdoll"];
     assert_eq!(
@@ -217,7 +275,7 @@ fn export_carries_the_new_format_fields() {
     assert!(main_menu.previews.iter().any(|preview| preview.main));
     let shop = &model.screens["shop"];
     assert!(shop.behind.iter().any(|key| key == "main"));
-    assert_eq!(shop.sample.preview.as_deref(), Some("menu"));
+    assert_eq!(shop.sample.preview.as_deref(), Some("buy"));
     let inventory = &model.screens["panel-inventory"];
     assert!(
         inventory

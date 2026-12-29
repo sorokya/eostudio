@@ -1038,17 +1038,17 @@ it.\n\n",
 
     out.push_str("## Screen sample and previews\n\n");
     out.push_str(
-        "Every screen has a `sample` with `preview` (the name of its first explicit preview, \
-or null when it has none), `open` (the screens drawn beneath it when it opens on its own) and \
-`values` (the values and lists of that first preview). The sample is always exported, even when \
-`previews` is left out. To open a screen on its own, start from the shared value samples \
-(`values[*].sample`, or the type default), overlay `screen.sample.values`, and open \
-`screen.sample.open` plus the screen itself, sorted by layer. For a window, box, panel, tip or \
-overlay the `open` list is the game screen or menu screen it belongs to; for a menu screen it is \
-empty. A screen with no explicit preview takes its `open` list from a preview of another screen \
-that names it under `open`, or from the main game screen's preview when the format has no other \
-data. The `values` override the shared samples, so lists and fields from the preview replace the \
-shared sample contents; hover, pressed and focused states are not part of the sample.\n\n\
+        "Every screen has a `sample` with `preview` (the name of its `main` preview, or the first \
+preview when none is marked main; null when the screen has no previews), `open` (the screens \
+drawn beneath it when it opens on its own: the main preview's `open` list, or the screen's \
+`behind` surroundings when that list is empty) and `values` (the values and lists of that main \
+preview). The sample is always exported, even when `previews` is left out. To open a screen on \
+its own, start from the shared value samples (`values[*].sample`, or the type default), overlay \
+`screen.sample.values`, and open `screen.sample.open` plus the screen itself, sorted by layer. \
+For a window, box, panel, tip or overlay the `open` list is the game screen or menu screen it \
+belongs to; for a menu screen with empty `behind` it is empty. The `values` override the shared \
+samples, so lists and fields from the preview replace the shared sample contents; hover, \
+pressed and focused states are not part of the sample.\n\n\
 A screen's `previews` are example states for people designing the screen and for \
 comparison with the real client; a client ignores them when it has its own state. Each preview \
 has `values` (differences from the samples), optional `hover`/`hovers` (element ids, `list#index` \

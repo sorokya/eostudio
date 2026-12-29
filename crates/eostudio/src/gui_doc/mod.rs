@@ -1478,7 +1478,12 @@ pub(crate) fn open_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, previ
     doc.preview = doc
         .previews
         .iter()
-        .position(|preview| !preview.name.eq_ignore_ascii_case("Empty"))
+        .position(|preview| preview.main)
+        .or_else(|| {
+            doc.previews
+                .iter()
+                .position(|preview| !preview.name.eq_ignore_ascii_case("Empty"))
+        })
         .unwrap_or(0);
     ui[doc.preview_combo].set_items(doc.preview_names.clone());
     ui[doc.preview_combo].select(Some(doc.preview));

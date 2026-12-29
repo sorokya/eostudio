@@ -2222,45 +2222,44 @@ fn export_preview(preview: &Preview) -> ExportPreview {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExportScreenSample {
-    /// Name of the first explicit preview; null when the screen has none.
+    /// Name of the main preview; null when the screen has none.
     pub preview: Option<String>,
-    /// Screens drawn beneath this one when it opens alone (the preview's
-    /// `open` list, or a preview that names this screen when it has none).
+    /// Screens drawn beneath this one when it opens alone: the main preview's
+    /// `open` list, or the screen's `behind` surroundings when it has none.
     pub open: Vec<String>,
-    /// Values and lists of the first preview, laid over the shared value
+    /// Values and lists of the main preview, laid over the shared value
     /// samples. Always exported, even when previews are left out.
     pub values: BTreeMap<String, ExportValue>,
 }
 
-fn sample_open(data: &GuiData, screen: &Screen) -> Vec<String> {
-    if let Some(first) = screen.previews.first() {
-        return first.open.clone();
-    }
-    for other in data.screens.values() {
-        for preview in &other.previews {
-            if preview.open.iter().any(|key| key == &screen.key) {
-                return preview.open.clone();
-            }
-        }
-    }
-    if screen.kind != ScreenKind::Screen
-        && let Some(main) = data.screens.get("main")
-        && let Some(preview) = main
-            .previews
-            .iter()
-            .find(|preview| !preview.open.is_empty())
+fn main_preview(screen: &Screen) -> Option<&Preview> {
+    screen
+        .previews
+        .iter()
+        .find(|preview| preview.main)
+        .or_else(|| screen.previews.first())
+}
+
+fn sample_open(data: &GuiData, screen: &Screen, preview: Option<&Preview>) -> Vec<String> {
+    if let Some(preview) = preview
+        && !preview.open.is_empty()
     {
         return preview.open.clone();
     }
-    Vec::new()
+    screen
+        .behind
+        .iter()
+        .filter(|key| *key != &screen.key && data.screens.contains_key(*key))
+        .cloned()
+        .collect()
 }
 
 fn export_screen_sample(data: &GuiData, screen: &Screen) -> ExportScreenSample {
-    let first = screen.previews.first();
+    let main = main_preview(screen);
     ExportScreenSample {
-        preview: first.map(|preview| preview.name.clone()),
-        open: sample_open(data, screen),
-        values: first
+        preview: main.map(|preview| preview.name.clone()),
+        open: sample_open(data, screen, main),
+        values: main
             .map(|preview| {
                 preview
                     .values

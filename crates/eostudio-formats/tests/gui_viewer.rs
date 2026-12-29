@@ -383,18 +383,15 @@ for (const key of keys) {
   const items = game.evaluate();
   assert(items.length > 0, `screen ${key} draws an empty list`);
   const screen = data.screens[key];
-  const preview = screen.previews && screen.previews[0];
+  const preview = screen.previews &&
+    (screen.previews.find((candidate) => candidate.main) || screen.previews[0]);
   if (preview) {
-    const state = viewer.createState(data);
-    for (const [valueKey, value] of Object.entries(preview.values || {})) {
-      state.values[valueKey] = JSON.parse(JSON.stringify(value));
-    }
-    state.hovered = null;
-    state.hovers = [];
-    state.pressed = null;
-    state.focused = null;
-    state.open = preview.open.slice();
-    if (!state.open.includes(key)) state.open.push(key);
+    const state = viewer.forPreview(data, key, {
+      name: preview.name,
+      main: preview.main,
+      open: preview.open || [],
+      values: preview.values || {},
+    });
     const expected = viewer.evaluate(data, state);
     const got = new Set(items.map(pictureSignature).filter(Boolean));
     for (const signature of new Set(expected.map(pictureSignature).filter(Boolean))) {
@@ -407,11 +404,25 @@ for (const key of keys) {
       assert(state.open.includes(openKey),
         `screen ${key} sample open lacks ${openKey}`);
     }
+    if (!preview.open || preview.open.length === 0) {
+      for (const behind of screen.behind || []) {
+        if (data.screens[behind]) {
+          assert(state.open.includes(behind),
+            `screen ${key} preview open lacks behind ${behind}`);
+        }
+      }
+    }
   } else {
     assert(screen.sample && screen.sample.preview === null,
       `screen ${key} without previews should have a null sample preview`);
   }
 }
+assert(data.screens["panel-inventory"].sample.preview === "full",
+  "inventory sample should be the full preview");
+assert(data.screens["character-select"].sample.preview === "3-characters",
+  "character select sample should be the three character preview");
+assert(data.screens["shop"].sample.preview === "buy",
+  "shop sample should be the buy preview");
 // Click-through: main menu -> Play -> login -> character select -> game screen.
 game.startGame("main-menu");
 assert(game.state.open.includes("main-menu"), "main menu should start open");
@@ -439,20 +450,23 @@ assert(area.action === "ui.open-inventory" && game.lastActionKey === "ui.open-in
   "inventory tab action");
 assert(game.state.open.includes("panel-inventory"), "inventory panel should be open");
 assert(!game.state.open.includes("panel-chat"), "inventory should replace chat");
-// Shop from the list -> Buy -> scroll -> Back -> Close.
+// Shop opens on its main buy preview -> scroll -> Back -> Buy -> Back -> Close.
 game.jumpToScreen("shop");
-assert(game.state.values["shop.page"] === "menu", "shop should open on its menu page");
+assert(game.state.values["shop.page"] === "buy", "shop should open on its buy page");
 assert(game.state.open.includes("shop") && game.state.open.includes("main"),
   "shop should open over the game screen");
-area = clickElement("menu-buy-row", { screen: "shop" });
-assert(area.action === "shop.show-buy" && game.state.values["shop.page"] === "buy",
-  "Buy should open the buy page");
 area = clickElement("scrollbar", { screen: "shop", part: "down" });
 assert(area.action === "shop.scroll-down" && game.lastActionKey === "shop.scroll-down",
   "scroll down should run its action");
 area = clickElement("back", { screen: "shop" });
 assert(area.action === "shop.back" && game.state.values["shop.page"] === "menu",
   "Back should return to the shop menu");
+area = clickElement("menu-buy-row", { screen: "shop" });
+assert(area.action === "shop.show-buy" && game.state.values["shop.page"] === "buy",
+  "Buy should open the buy page");
+area = clickElement("back", { screen: "shop" });
+assert(area.action === "shop.back" && game.state.values["shop.page"] === "menu",
+  "Back should return to the shop menu again");
 area = clickElement("close-menu", { screen: "shop" });
 assert(area.action === "shop.close" && !game.state.open.includes("shop"),
   "Close should close the shop");

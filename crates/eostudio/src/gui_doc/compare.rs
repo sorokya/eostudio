@@ -407,16 +407,21 @@ fn build_rows(data: &GuiData, current: &Screen, default: &Screen) -> Vec<Compare
 
 fn preview_for(data: &GuiData, key: &str) -> gui::Preview {
     let previews = render::preview_list(data, key);
-    previews.into_iter().next().unwrap_or(gui::Preview {
-        main: false,
-        name: "Sample".to_owned(),
-        hover: None,
-        hovers: Vec::new(),
-        pressed: None,
-        focused: None,
-        open: vec![key.to_owned()],
-        values: Default::default(),
-    })
+    previews
+        .iter()
+        .find(|preview| preview.main)
+        .or_else(|| previews.first())
+        .cloned()
+        .unwrap_or(gui::Preview {
+            main: false,
+            name: "Sample".to_owned(),
+            hover: None,
+            hovers: Vec::new(),
+            pressed: None,
+            focused: None,
+            open: vec![key.to_owned()],
+            values: Default::default(),
+        })
 }
 
 pub(crate) fn open_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, preview_tab: bool) {
