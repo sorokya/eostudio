@@ -23,6 +23,8 @@ Principles
 | `gui/sprites.toml` | named cut-outs of the interface graphics |
 | `gui/screens/<key>.toml` | one screen, panel, window, box or popup |
 | `gui/values.toml`, `gui/actions.toml` | values and actions the project adds itself |
+| `gui/messages.toml` | every status bar message: what triggers it, its category and its game string |
+| `gui/texts.toml` | which string table and line each `{text:...}` name stands for |
 
 The client's own data is built into EO Studio (`crates/eostudio-core/presets/gui/`, same files). A project without a
 file uses the built-in one; the first change writes that file in full; Reset to Client Default removes it.
@@ -102,7 +104,7 @@ Element kinds and their own fields
 | `special` | something with its own drawing rule (map view, minimap, chat text, speech balloon): `special` = its name, `[element.settings]` = its numbers; the rule is described in words in the export's guide |
 
 Common to all: `id`, `name`, `kind`, `parent`, `rect`, `hit`, `when`, `action`, `right_action`, `double_action`,
-`hint` (status line text), `tooltip` (id of a tooltip screen), `sound`, `drag` (what can be dragged from it), `drop`
+`hint` (key of the status bar message shown while the mouse is over it), `tooltip` (id of a tooltip screen), `sound`, `drag` (what can be dragged from it), `drop`
 (what can be dropped on it), `anchor` (which screen edges it keeps to when a client uses a larger screen; the
 original does not have this, so the built-in data leaves it out).
 
@@ -125,6 +127,48 @@ name = "Pick a shop row"
 description = "Buy or sell: ask for confirmation or an amount. Craft: open the crafting window."
 opens = ["amount-box", "message-box", "crafter"]
 ```
+
+## messages.toml and texts.toml
+
+The status bar at the bottom shows a message when the mouse is over a part, and also after clicks, on the map and on
+news from the server (`ShowStatusMessage`, `Ctrl_interface.cpp:591`; drawn at (99, 455), `TMainForm.cpp:3308`). All of
+them are data, and their words come from the project's strings.
+
+```toml
+[categories.button]          # the client puts "[ Button ] " before the text
+label = "{text:game.Button}" # or a literal where the client has one ("Hotkey", "Locker", "Npc")
+
+[[message]]
+key = "tab.inventory"
+name = "Inventory button"
+trigger = "hover"            # hover | click | key | map | server | time
+category = "button"
+text = "{text:game.SeeInventory}"
+
+[[message]]
+key = "door.locked"
+name = "Locked door"
+trigger = "map"
+on = "door"                  # map: door, chest, npc, item, player, warp, board, chair, tile
+when = [{ value = "door.key", not = "" }]
+category = "warning"
+text = "{text:game.DoorIsLocked2} - {door.key_name}"
+hold = true                  # optional: keeps later messages away for a moment (HoldStatusMessages)
+```
+
+An element's `hint` and an action's `messages = [..]` name messages by key. A message whose words are fixed in the
+client's code has them as a literal and `fixed = true`; the editor offers to make it a string, for clients that read the
+export. Map objects without a hover message in the original can get one (`trigger = "hover"` with `on`).
+
+```toml
+[[text]]
+key = "game.SeeInventory"
+table = 1                    # string table (datNNN) and line, as the client's Stringunit numbers them
+line = 4
+```
+
+The editor shows the real words, never the name: pick a string from a list, edit it in place, or open it in its table;
+the string tables show where a string is used. The export carries the names, the numbers and the words themselves.
 
 ## Proof
 
