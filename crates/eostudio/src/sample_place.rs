@@ -2,10 +2,10 @@
 //!
 //! One rule chooses tiles for both the deterministic default place and the
 //! seeded random place: a player-standable tile with drawn ground and a wide
-//! ground margin, no wall/object in front that would hide the subject, and for
-//! wall/roof/object subjects a tile where that same graphic layer is already
-//! used. Maps with fewer than 200 drawn-ground tiles are skipped; if nothing
-//! qualifies the conditions are relaxed one at a time.
+//! ground margin, no row/overlay2 layer in front that would hide the subject,
+//! and for a hiding-layer subject a tile where that same graphic layer is
+//! already used. Maps with fewer than 200 drawn-ground tiles are skipped; if
+//! nothing qualifies the conditions are relaxed one at a time.
 
 use std::collections::HashSet;
 
@@ -76,10 +76,13 @@ impl Rules {
 
 const RELAX_LEVELS: usize = 7;
 
-/// Wall, roof and object graphic layers that can hide the subject in front of
-/// it. Identified from the map schema's graphic layers, not entity layers.
-fn is_hiding_layer(layer: &GraphicLayerDef) -> bool {
-    matches!(layer.gfx.as_str(), "gfx004" | "gfx006" | "gfx007")
+/// Graphic layers that can hide the subject in front of it: the map
+/// renderer's row pass (drawn between and after actors) and overlay2 pass
+/// (drawn after the whole row pass), never ground or shadow
+/// (`docs/rendering/map.md` §4). The layer's schema draw pass says this, so no
+/// gfx library names are needed.
+pub(crate) fn is_hiding_layer(layer: &GraphicLayerDef) -> bool {
+    matches!(layer.pass, DrawPass::Row | DrawPass::Overlay2)
 }
 
 struct MapView<'a> {

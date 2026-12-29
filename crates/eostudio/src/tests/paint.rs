@@ -6163,6 +6163,31 @@ fn r7_client_view_default_place_prefers_distinct_warp_destinations() {
 }
 
 #[test]
+fn r7_sample_place_hiding_layers_follow_schema_draw_pass() {
+    use eostudio_core::schema::{DrawPass, presets};
+
+    let schema = presets::load_table("0.3.x", "maps").expect("maps schema");
+    let layers = &schema.map.as_ref().expect("map schema").graphic_layers;
+    assert!(
+        layers
+            .iter()
+            .any(|layer| layer.pass == DrawPass::Row && !layer.gfx.eq_ignore_ascii_case("gfx004")),
+        "the preset has row-pass layers beyond the old object/wall/roof graphics"
+    );
+    for layer in layers {
+        let expected = matches!(layer.pass, DrawPass::Row | DrawPass::Overlay2);
+        assert_eq!(
+            crate::sample_place::is_hiding_layer(layer),
+            expected,
+            "hiding follows the schema draw pass for layer `{}` ({:?}, {})",
+            layer.key,
+            layer.pass,
+            layer.gfx
+        );
+    }
+}
+
+#[test]
 fn r7_client_view_places_are_good_tiles_on_best_warp_map() {
     use eostudio_core::map_model::{
         entity_layer_by_role, entity_layer_records, graphic_cell, layer_fill_tile, map_tile_size,
@@ -6185,7 +6210,7 @@ fn r7_client_view_places_are_good_tiles_on_best_warp_map() {
     let hiding: Vec<_> = map_schema
         .graphic_layers
         .iter()
-        .filter(|layer| matches!(layer.gfx.as_str(), "gfx004" | "gfx006" | "gfx007"))
+        .filter(|layer| matches!(layer.pass, DrawPass::Row | DrawPass::Overlay2))
         .collect();
     let ground_at = |map: &eostudio_core::map_model::MapDocument, x: i32, y: i32| -> i32 {
         graphic_cell(map, &ground.key, x, y).unwrap_or_else(|| layer_fill_tile(map, ground))
