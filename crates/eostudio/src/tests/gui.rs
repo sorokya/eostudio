@@ -4815,7 +4815,7 @@ fn r11c2_properties_have_one_action_and_value_chooser_row() {
     assert!(names.iter().any(|name| name == "Double Click Action"));
     assert_eq!(
         h.ui()[props].value(PropertyId::new(257)),
-        Some(&PropValue::Text("Close shop".to_owned())),
+        Some(&PropValue::Text("Close Shop".to_owned())),
         "Action row shows the action name"
     );
 
@@ -4836,7 +4836,7 @@ fn r11c2_properties_have_one_action_and_value_chooser_row() {
     );
     assert_eq!(
         h.ui()[props].value(PropertyId::new(260)),
-        Some(&PropValue::Text("Items shown".to_owned())),
+        Some(&PropValue::Text("Items Shown".to_owned())),
         "Value row shows the value name"
     );
 }
