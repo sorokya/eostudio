@@ -1,0 +1,190 @@
+key = "hud"
+name = "Top Bars And Corner Button"
+kind = "overlay"
+rect = [0, 0, 640, 480]
+layer = 190
+
+# The strip at the top of the game screen and the corner exit button, drawn after
+# open boxes and windows in RenderGame_ViewPort_Frame (TMainForm.cpp:2993-3011)
+# and again on map loading (TMainForm.cpp:3414-3446).
+
+[[element]]
+id = "stats-button"
+name = "Character Stats Button"
+kind = "image"
+rect = [55, 0, 22, 14]
+hit = [55, 0, 20, 14]
+sprite = "panels.hud-icon-left"
+action = "ui.stats-button"
+
+[[element]]
+id = "quest-button"
+name = "Quest Progress Button"
+kind = "image"
+rect = [77, 0, 22, 14]
+hit = [75, 0, 20, 14]
+sprite = "panels.hud-icon-right"
+action = "ui.quest-button"
+
+[[element]]
+id = "bars-frame"
+name = "Status Bars Frame"
+kind = "image"
+rect = [101, 0, 439, 14]
+sprite = "panels.hud-bars-frame"
+
+[[element]]
+id = "health-bar"
+name = "Health Bar"
+kind = "bar"
+rect = [125, 4, 80, 5]
+hit = [99, 0, 115, 11]
+value = "hud.health-segments"
+max = 20
+sprite = "panels.status-bar-fill-0"
+direction = "right"
+length = 80
+segments = 20
+action = "ui.toggle-health-text"
+
+[[element]]
+id = "mana-bar"
+name = "Mana Bar"
+kind = "bar"
+rect = [234, 4, 80, 5]
+hit = [214, 0, 109, 11]
+value = "hud.mana-segments"
+max = 20
+sprite = "panels.status-bar-fill-1"
+direction = "right"
+length = 80
+segments = 20
+action = "ui.toggle-mana-text"
+
+[[element]]
+id = "stamina-bar"
+name = "Stamina Bar"
+kind = "bar"
+rect = [345, 4, 80, 5]
+hit = [325, 0, 109, 11]
+value = "hud.stamina-segments"
+max = 20
+sprite = "panels.status-bar-fill-2"
+direction = "right"
+length = 80
+segments = 20
+action = "ui.toggle-stamina-text"
+
+[[element]]
+id = "experience-bar"
+name = "Experience Bar"
+kind = "bar"
+rect = [454, 4, 80, 5]
+hit = [434, 0, 109, 11]
+value = "hud.experience-segments"
+max = 20
+sprite = "panels.status-bar-fill-3"
+direction = "right"
+length = 80
+segments = 20
+action = "ui.toggle-experience-text"
+
+[[element]]
+id = "top-bar-edge"
+name = "Inactive Top Bar Edge"
+kind = "area"
+rect = [546, 0, 18, 14]
+hit = [546, 0, 18, 14]
+action = "ui.nothing"
+when = [{ value = "main.page", is = "play" }]
+
+[[element]]
+id = "health-text-box"
+name = "Health Text Box"
+kind = "image"
+rect = [101, 10, 109, 20]
+sprite = "panels.hud-bar-text-box"
+when = [{ value = "hud.show-health-text", is = true }]
+
+[[element]]
+id = "mana-text-box"
+name = "Mana Text Box"
+kind = "image"
+rect = [210, 10, 109, 20]
+sprite = "panels.hud-bar-text-box"
+when = [{ value = "hud.show-mana-text", is = true }]
+
+[[element]]
+id = "stamina-text-box"
+name = "Stamina Text Box"
+kind = "image"
+rect = [321, 10, 109, 20]
+sprite = "panels.hud-bar-text-box"
+when = [{ value = "hud.show-stamina-text", is = true }]
+
+[[element]]
+id = "experience-text-box"
+name = "Experience Text Box"
+kind = "image"
+rect = [430, 10, 109, 20]
+sprite = "panels.hud-bar-text-box"
+when = [{ value = "hud.show-experience-text", is = true }]
+
+[[element]]
+id = "health-text"
+name = "Health Numbers"
+kind = "label"
+rect = [104, 14, 109, 12]
+text = "{status.health}/{status.max-health}"
+style = "top-bar"
+when = [{ value = "hud.show-health-text", is = true }]
+
+[[element]]
+id = "mana-text"
+name = "Mana Numbers"
+kind = "label"
+rect = [213, 14, 109, 12]
+text = "{status.mana}/{status.max-mana}"
+style = "top-bar"
+when = [{ value = "hud.show-mana-text", is = true }]
+
+[[element]]
+id = "stamina-text"
+name = "Stamina Numbers"
+kind = "label"
+rect = [324, 14, 109, 12]
+text = "{status.stamina}/{status.max-stamina}"
+style = "top-bar"
+when = [{ value = "hud.show-stamina-text", is = true }]
+
+[[element]]
+id = "experience-text"
+name = "Experience To Next Level"
+kind = "label"
+rect = [433, 14, 109, 12]
+text = "{status.experience-to-next-level}"
+style = "top-bar"
+when = [{ value = "hud.show-experience-text", is = true }]
+
+[[element]]
+id = "corner-button"
+name = "Exit Game Button"
+kind = "button"
+rect = [590, 328, 39, 22]
+hit = [594, 333, 30, 17]
+sprite = "iface.corner-button"
+action = "ui.corner-exit"
+hint = "[ {text:game.Button} ] {text:game.ExitGameAndGo}"
+
+[[element]]
+id = "behavior"
+name = "Top Bars Behaviour"
+kind = "special"
+special = "top-bars-behaviour"
+rect = [0, 0, 640, 30]
+when = [{ value = "main.page", is = "play" }]
+[element.settings]
+bar_fills = "Each bar has 20 segments of 5 percent: setHealthBar / setManaBar / setStaminaBar / setExperiencePercent use percent / 5, 0 below 5%, full 20 above 98%."
+text_timers = "Each bar text shows or hides on click (40 ticks) and hides itself when its timer reaches 0; auto drop damage/recovery/exp can show it for 14 ticks."
+hit_note = "Health/ mana/ stamina/ experience clicks accept y 0..10; stats and quest accept y 0..13; the whole top edge 55..563 y<=13 is taken first by Sys_mouse.cpp:2419-2438."
+source = "Ctrl_gamebars.cpp:1-333, TMainForm.cpp:3275-3395, Sys_mouse.cpp:2419-2440"

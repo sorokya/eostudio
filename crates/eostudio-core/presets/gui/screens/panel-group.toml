@@ -1,0 +1,136 @@
+key = "panel-group"
+name = "Group Panel"
+kind = "panel"
+rect = [102, 330, 485, 119]
+layer = 200
+closes = ["panel-chat", "panel-inventory", "panel-spells", "panel-skills", "panel-status", "panel-playerlist", "panel-settings", "panel-help", "panel-news"]
+
+# Ctrl_group.cpp:1-413, Gfx_interface.cpp:1846-1968, Sys_mouse.cpp:5213-5233.
+# Seven visible rows, 14 pixels apart; text MS Sans Serif 8 theme color_panel /
+# color_panel_list. Health bars are GDI filled rectangles with a black outline.
+
+[[element]]
+id = "active"
+name = "Group Panel While Playing"
+kind = "group"
+rect = [0, 0, 640, 480]
+when = [{ value = "main.page", is = "play" }]
+
+[[element]]
+id = "background"
+name = "Group Panel Background"
+kind = "image"
+parent = "active"
+rect = [102, 330, 485, 119]
+sprite = "panels.background-group"
+
+[[element]]
+id = "count"
+name = "Group Member Count"
+kind = "label"
+parent = "active"
+rect = [580, 332, 1, 12]
+align = "right"
+text = "{group.count}"
+style = "panel"
+
+[[element]]
+id = "list"
+name = "Group Members"
+kind = "list"
+parent = "active"
+rect = [108, 350, 408, 98]
+source = "group.members"
+rows = 7
+columns = 1
+cell = [408, 14]
+flow = "down"
+
+[[element]]
+id = "leader-icon"
+name = "Leader Icon"
+kind = "picture"
+parent = "list"
+rect = [0, 0, 13, 13]
+value = "item.icon"
+
+[[element]]
+id = "member-name"
+name = "Member Name"
+kind = "label"
+parent = "list"
+rect = [16, 0, 140, 12]
+text = "{item.name}"
+style = "panel-list"
+
+[[element]]
+id = "member-level"
+name = "Member Level"
+kind = "label"
+parent = "list"
+rect = [158, 0, 50, 12]
+text = "{item.level}"
+style = "panel-list"
+
+[[element]]
+id = "member-hp-label"
+name = "Health Label"
+kind = "label"
+parent = "list"
+rect = [217, 0, 26, 12]
+text = "HP"
+style = "panel-list"
+
+[[element]]
+id = "remove-icon"
+name = "Remove Member Icon"
+kind = "picture"
+parent = "list"
+rect = [352, 1, 56, 10]
+hit = [352, 0, 61, 14]
+value = "item.remove-icon"
+action = "group.remove-member"
+
+[[element]]
+id = "health-bars"
+name = "Group Health Bars"
+kind = "special"
+special = "group-health-bars"
+parent = "active"
+rect = [350, 350, 102, 98]
+[element.settings]
+rows = 7
+row_height = 14
+fill_rect = "left 351, right 351 + health_percent, top 14 * row + 352, bottom 14 * row + 360 (8 high)"
+colors = { above_40 = "#00823c", 21_to_40 = "#00a4ca", 20_or_less = "#ff6432", note = "TColor 33340, 42186, 0x3264FF; GDI FillRect" }
+outline = "black pen, points (350, 14r+353), (352, 14r+351), (449, 351), (451, 353), (451, 358), (449, 360), (352, 360), (350, 358), back to start (Polyline 8 points)"
+note = "health_percent is not clamped in SetMemberHealth; a percent over 100 draws past the outline's right edge at 451."
+source = "Gfx_interface.cpp:1878-1955, Ctrl_group.cpp:1-413"
+
+[[element]]
+id = "scroll"
+name = "Group Scroll Bar"
+kind = "scrollbar"
+parent = "active"
+rect = [569, 350, 17, 98]
+target = "list"
+travel = 50
+up = { rect = [569, 350, 17, 16], sprite = "panels.scroll-up" }
+down = { rect = [569, 432, 17, 16], sprite = "panels.scroll-down" }
+thumb = { rect = [569, 366, 16, 15], sprite = "panels.scroll-thumb" }
+
+[[element]]
+id = "behavior"
+name = "Group Panel Behaviour"
+kind = "special"
+special = "group-behaviour"
+parent = "active"
+rect = [102, 330, 485, 119]
+[element.settings]
+open = "OpenGroupPanel loads background 142, sets panel and asks OP_GROUP list at most every 50 ticks; clears counts on logout."
+rows = "leader icon small icon 5 when is_leader >= 1 else 9; removable icon group graphic 143 GetGroupIconRect 0 normal, 1 not removable, 2 hovered; 56x10 at 460, 14*row + 351; hover x 460..520 y 350..428 row = top_row + (y - 350) / 14"
+remove = "Click x 460..520 y 350..428 on a row whose member.removable is set: plays DialogButtonClick and sends AC_DELETE / OP_GROUP player_id (2 bytes)."
+texts = "Count right aligned at 580,332; rows x 124 name, 266 level, 325 'HP'; color_panel / color_panel_list."
+scroll = "Up 350..365, down 432..447, thumb 366 + offset..+381, travel 50; repeat delay 4; wheel scrolls; hover lights arrows."
+cooldowns = "invite cooldown 200/300 set by menu; list request cooldown 50; Tick counts both and repeats held arrows."
+source = "Ctrl_group.cpp:1-413, Gfx_interface.cpp:1846-1968, Sys_mouse.cpp:5213-5233"

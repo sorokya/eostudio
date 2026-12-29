@@ -1,0 +1,398 @@
+# Sprites for the main game screen, its panels and its tips.
+# Interface bitmaps are gfx002 (GfxLibrary_GameInterface, Fileprotection.h:25).
+# Cut-outs from the shared Get...Rect functions keep the shared keys (iface.*); the
+# sprites below are fixed rectangles read from InterfaceGraphics' own fields or
+# the pairings of plain and lit pictures used by the panel buttons.
+
+[[sprite]]
+key = "panels.hud-background"
+name = "Game Screen Background"
+file = 2
+graphic = 101
+rect = [0, 0, 640, 480]
+transparent = "none"
+
+[[sprite]]
+key = "panels.hud-bars-frame"
+name = "Top Status Bars Frame"
+file = 2
+graphic = 158
+rect = [0, 0, 439, 14]
+transparent = "black"
+
+[[sprite]]
+key = "panels.hud-icon-left"
+name = "Character Stats Icon"
+file = 2
+graphic = 158
+rect = [331, 29, 22, 14]
+transparent = "black"
+
+[[sprite]]
+key = "panels.hud-icon-right"
+name = "Quest Progress Icon"
+file = 2
+graphic = 158
+rect = [353, 29, 22, 14]
+transparent = "black"
+
+[[sprite]]
+key = "panels.hud-bar-text-box"
+name = "Status Bar Text Box"
+file = 2
+graphic = 158
+rect = [220, 29, 109, 20]
+transparent = "black"
+
+[[sprite]]
+key = "panels.loading-icon"
+name = "Map Loading Box"
+file = 2
+graphic = 137
+rect = [0, 0, 40, 40]
+transparent = "none"
+
+[[sprite]]
+key = "panels.clock-background"
+name = "Clock Background"
+file = 2
+graphic = 120
+rect = [0, 0, 86, 18]
+transparent = "none"
+
+[[sprite]]
+key = "panels.status-line-background"
+name = "Status Line Background"
+file = 2
+graphic = 126
+rect = [0, 0, 443, 18]
+transparent = "none"
+
+[[sprite]]
+key = "panels.chat-input-background"
+name = "Chat Input Background"
+file = 2
+graphic = 130
+rect = [0, 0, 491, 18]
+transparent = "none"
+
+[[sprite]]
+key = "panels.background-chat"
+name = "Chat Panel Background"
+file = 2
+graphic = 128
+rect = [0, 0, 485, 119]
+transparent = "none"
+
+[[sprite]]
+key = "panels.background-status"
+name = "Status Panel Background"
+file = 2
+graphic = 134
+rect = [0, 0, 485, 119]
+transparent = "none"
+
+[[sprite]]
+key = "panels.background-playerlist"
+name = "Player List Panel Background"
+file = 2
+graphic = 136
+rect = [0, 0, 485, 119]
+transparent = "none"
+
+[[sprite]]
+key = "panels.background-group"
+name = "Group Panel Background"
+file = 2
+graphic = 142
+rect = [0, 0, 485, 119]
+transparent = "none"
+
+[[sprite]]
+key = "panels.background-inventory"
+name = "Inventory Panel Background"
+file = 2
+graphic = 144
+rect = [0, 0, 485, 119]
+transparent = "none"
+
+[[sprite]]
+key = "panels.background-settings"
+name = "Settings Panel Background"
+file = 2
+graphic = 147
+rect = [0, 0, 485, 119]
+transparent = "none"
+
+[[sprite]]
+key = "panels.background-news"
+name = "News Panel Background"
+file = 2
+graphic = 148
+rect = [0, 0, 485, 119]
+transparent = "none"
+
+[[sprite]]
+key = "panels.background-skills"
+name = "Spells and Skills Panel Background"
+file = 2
+graphic = 162
+rect = [0, 0, 485, 119]
+transparent = "none"
+
+[[sprite]]
+key = "panels.background-help"
+name = "Help Panel Background"
+file = 2
+graphic = 163
+rect = [0, 0, 485, 119]
+transparent = "none"
+
+# Scroll strip pictures (GetScrollIconRect): thumb icon 0, down icon 1 and 2,
+# up icon 3 and 4. The strip is loaded without a colour key (Gfx_interface.cpp:1001).
+[[sprite]]
+key = "panels.scroll-thumb"
+name = "Scroll Thumb"
+file = 2
+graphic = 129
+rect = [0, 0, 16, 15]
+transparent = "none"
+
+[[sprite]]
+key = "panels.scroll-up"
+name = "Scroll Up Arrow"
+file = 2
+graphic = 129
+rect = [0, 45, 16, 15]
+transparent = "none"
+[sprite.states]
+hover = [0, 60, 16, 15]
+
+[[sprite]]
+key = "panels.scroll-down"
+name = "Scroll Down Arrow"
+file = 2
+graphic = 129
+rect = [0, 15, 16, 15]
+transparent = "none"
+[sprite.states]
+hover = [0, 30, 16, 15]
+
+# GetSettingMarkerRect(0..1): the plain and lit row marker (control sheet, no colour key).
+[[sprite]]
+key = "panels.setting-marker"
+name = "Settings Row Marker"
+file = 2
+graphic = 127
+rect = [0, 0, 19, 15]
+transparent = "none"
+[sprite.states]
+hover = [19, 0, 19, 15]
+
+# GetRaiseButtonRect(0..1): plain and lit stat/spell/skill raise button.
+[[sprite]]
+key = "panels.raise-button"
+name = "Raise Button"
+file = 2
+graphic = 127
+rect = [215, 386, 19, 15]
+transparent = "none"
+[sprite.states]
+on = [234, 386, 19, 15]
+
+# GetSmallButtonRect(0..1): the small help button of the settings panel.
+[[sprite]]
+key = "panels.small-button"
+name = "Small Help Button"
+file = 2
+graphic = 122
+rect = [0, 0, 31, 16]
+transparent = "none"
+[sprite.states]
+hover = [0, 16, 31, 16]
+
+# HUD sheet status bar fills (GetStatusBarFillRect(bar, 20)), cut at full width 80.
+[[sprite]]
+key = "panels.status-bar-fill-0"
+name = "Health Bar Fill"
+file = 2
+graphic = 158
+rect = [24, 18, 80, 5]
+transparent = "black"
+
+[[sprite]]
+key = "panels.status-bar-fill-1"
+name = "Mana Bar Fill"
+file = 2
+graphic = 158
+rect = [133, 18, 80, 5]
+transparent = "black"
+
+[[sprite]]
+key = "panels.status-bar-fill-2"
+name = "Stamina Bar Fill"
+file = 2
+graphic = 158
+rect = [244, 18, 80, 5]
+transparent = "black"
+
+[[sprite]]
+key = "panels.status-bar-fill-3"
+name = "Experience Bar Fill"
+file = 2
+graphic = 158
+rect = [353, 18, 80, 5]
+transparent = "black"
+
+# Element icon sheet (graphic 170): weakness popup frame and element icons.
+[[sprite]]
+key = "panels.popup-frame"
+name = "Weakness Popup Frame"
+file = 2
+graphic = 170
+rect = [0, 0, 184, 38]
+transparent = "black"
+
+[[sprite]]
+key = "panels.weakness-icon"
+name = "Weakness Icon"
+file = 2
+graphic = 170
+rect = [0, 39, 14, 17]
+transparent = "black"
+[sprite.frames]
+count = 7
+step = [15, 0]
+ticks = 0
+
+# HUD icons (graphic 155): notification frame, panel below it, divider and status marks.
+[[sprite]]
+key = "panels.notification-frame"
+name = "Notification Frame"
+file = 2
+graphic = 155
+rect = [0, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "panels.notification-frame-top"
+name = "Notification Top Frame"
+file = 2
+graphic = 155
+rect = [0, 0, 50, 45]
+transparent = "black"
+
+[[sprite]]
+key = "panels.notification-frame-bottom"
+name = "Notification Bottom Frame"
+file = 2
+graphic = 155
+rect = [0, 34, 50, 16]
+transparent = "black"
+
+[[sprite]]
+key = "panels.notification-divider"
+name = "Notification Divider"
+file = 2
+graphic = 155
+rect = [52, 49, 16, 1]
+transparent = "black"
+
+[[sprite]]
+key = "panels.notification-status-0"
+name = "Notification Status Backing"
+file = 2
+graphic = 155
+rect = [52, 0, 16, 11]
+transparent = "black"
+
+[[sprite]]
+key = "panels.notification-status-1"
+name = "Notification Not Held Mark"
+file = 2
+graphic = 155
+rect = [52, 12, 16, 11]
+transparent = "black"
+
+[[sprite]]
+key = "panels.notification-status-2"
+name = "Notification No Effect Mark"
+file = 2
+graphic = 155
+rect = [52, 24, 16, 11]
+transparent = "black"
+
+[[sprite]]
+key = "panels.notification-status-3"
+name = "Notification No Mana Mark"
+file = 2
+graphic = 155
+rect = [52, 36, 16, 11]
+transparent = "black"
+
+# Popup icons (graphic 171): boss bar background, rank marks and health rows.
+[[sprite]]
+key = "panels.boss-bar-back"
+name = "Boss Bar Background"
+file = 2
+graphic = 171
+rect = [0, 0, 206, 5]
+transparent = "black"
+
+[[sprite]]
+key = "panels.boss-rank-0"
+name = "Boss Rank Mark"
+file = 2
+graphic = 171
+rect = [207, 0, 9, 9]
+transparent = "black"
+
+[[sprite]]
+key = "panels.boss-rank-1"
+name = "Boss Rank Mark Lit"
+file = 2
+graphic = 171
+rect = [216, 0, 9, 9]
+transparent = "black"
+
+[[sprite]]
+key = "panels.boss-health-fill-0"
+name = "Boss Health Bar Green"
+file = 2
+graphic = 171
+rect = [0, 7, 200, 2]
+transparent = "black"
+
+[[sprite]]
+key = "panels.boss-health-fill-1"
+name = "Boss Health Bar Yellow"
+file = 2
+graphic = 171
+rect = [0, 10, 200, 2]
+transparent = "black"
+
+[[sprite]]
+key = "panels.boss-health-fill-2"
+name = "Boss Health Bar Red"
+file = 2
+graphic = 171
+rect = [0, 13, 200, 2]
+transparent = "black"
+
+[[sprite]]
+key = "panels.boss-health-full"
+name = "Boss Health Bar Unknown"
+file = 2
+graphic = 171
+rect = [0, 16, 200, 2]
+transparent = "black"
+
+# Control sheet (graphic 127): the level progress bar of a spell or skill slot.
+# GetSpellProgressRect(100) is [0,405,36,6]; drawn with HalfBlendBlt.
+[[sprite]]
+key = "panels.spell-level-bar"
+name = "Spell Level Bar"
+file = 2
+graphic = 127
+rect = [0, 405, 36, 6]
+transparent = "black"

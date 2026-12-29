@@ -1,0 +1,338 @@
+key = "bottom-hud"
+name = "Bottom HUD"
+kind = "overlay"
+rect = [0, 0, 640, 480]
+layer = 210
+
+# The parts of RenderGame_BottomPanel drawn after the panel contents:
+# tab buttons, status line, clock widget, chat input line and chat mode icon
+# (TMainForm.cpp:3220-3420). Not drawn while a map is loading.
+
+[[element]]
+id = "active"
+name = "Bottom HUD While Playing"
+kind = "group"
+rect = [0, 0, 640, 480]
+when = [{ value = "main.page", is = "play" }]
+
+[[element]]
+id = "tab-minimap"
+name = "Minimap Button"
+kind = "button"
+parent = "active"
+rect = [62, 330, 35, 18]
+hit = [62, 330, 37, 19]
+sprite = "iface.tab-button-0"
+action = "ui.toggle-minimap"
+hint = "[ {text:game.Button} ] {text:game.LookAtMap}"
+
+[[element]]
+id = "tab-inventory"
+name = "Inventory Button"
+kind = "button"
+parent = "active"
+rect = [62, 350, 35, 18]
+hit = [62, 350, 37, 19]
+sprite = "iface.tab-button-1"
+action = "ui.open-inventory"
+hint = "[ {text:game.Button} ] {text:game.SeeInventory}"
+
+[[element]]
+id = "tab-spells"
+name = "Spells Button"
+kind = "button"
+parent = "active"
+rect = [62, 370, 35, 18]
+hit = [62, 370, 37, 19]
+sprite = "iface.tab-button-2"
+action = "ui.open-spells"
+hint = "[ {text:game.Button} ] {text:game.ActiveSkills}"
+
+[[element]]
+id = "tab-skills"
+name = "Skills Button"
+kind = "button"
+parent = "active"
+rect = [62, 390, 35, 18]
+hit = [62, 390, 37, 19]
+sprite = "iface.tab-button-3"
+action = "ui.open-skills"
+hint = "[ {text:game.Button} ] {text:game.PassiveSkills}"
+
+[[element]]
+id = "tab-chat"
+name = "Chat Button"
+kind = "button"
+parent = "active"
+rect = [62, 410, 35, 18]
+hit = [62, 410, 37, 19]
+sprite = "iface.tab-button-4"
+action = "ui.open-chat"
+hint = "[ {text:game.Button} ] {text:game.TalkWithOtherPeople}"
+
+[[element]]
+id = "tab-status"
+name = "Status Button"
+kind = "button"
+parent = "active"
+rect = [62, 430, 35, 18]
+hit = [62, 430, 37, 19]
+sprite = "iface.tab-button-5"
+action = "ui.open-status"
+hint = "[ {text:game.Button} ] {text:game.CharacterStatus}"
+
+[[element]]
+id = "tab-paperdoll"
+name = "Paperdoll Button"
+kind = "button"
+parent = "active"
+rect = [590, 350, 35, 18]
+hit = [590, 350, 44, 19]
+sprite = "iface.tab-button-6"
+action = "ui.open-paperdoll"
+hint = "[ {text:game.Button} ] {text:game.ClickHereToShow}"
+
+[[element]]
+id = "tab-hotkeys"
+name = "Hotkeys Button"
+kind = "button"
+parent = "active"
+rect = [590, 370, 35, 18]
+hit = [590, 370, 44, 19]
+sprite = "iface.tab-button-7"
+action = "ui.open-hotkeys"
+hint = "[ {text:game.Button} ] {text:game.KeyboardMacroAndHotkeys}"
+
+[[element]]
+id = "tab-playerlist"
+name = "Player List Button"
+kind = "button"
+parent = "active"
+rect = [590, 390, 35, 18]
+hit = [590, 390, 44, 19]
+sprite = "iface.tab-button-8"
+action = "ui.open-playerlist"
+hint = "[ {text:game.Button} ] {text:game.WhoIsOnline}"
+
+[[element]]
+id = "tab-group"
+name = "Group Button"
+kind = "button"
+parent = "active"
+rect = [590, 410, 35, 18]
+hit = [590, 410, 44, 19]
+sprite = "iface.tab-button-9"
+action = "ui.open-group"
+hint = "[ {text:game.Button} ] {text:game.GroupWithOtherPeople}"
+
+[[element]]
+id = "tab-settings"
+name = "Settings Button"
+kind = "button"
+parent = "active"
+rect = [590, 430, 35, 18]
+hit = [590, 430, 44, 19]
+sprite = "iface.tab-button-10"
+action = "ui.open-settings"
+hint = "[ {text:game.Button} ] {text:game.GameSettingsAndOptions}"
+
+[[element]]
+id = "friends-button"
+name = "Friends List Button"
+kind = "button"
+parent = "active"
+rect = [592, 311, 17, 16]
+hit = [598, 311, 18, 20]
+sprite = "iface.small-tab-button-0"
+action = "ui.open-friends"
+hint = "[ {text:game.Button} ] {text:game.FriendList}"
+
+[[element]]
+id = "ignore-button"
+name = "Ignore List Button"
+kind = "button"
+parent = "active"
+rect = [609, 311, 17, 16]
+hit = [616, 311, 18, 20]
+sprite = "iface.small-tab-button-1"
+action = "ui.open-ignore"
+hint = "[ {text:game.Button} ] {text:game.IgnoreList}"
+
+[[element]]
+id = "status-line-background"
+name = "Status Line Background"
+kind = "image"
+parent = "active"
+rect = [99, 452, 443, 18]
+sprite = "panels.status-line-background"
+
+[[element]]
+id = "status-line-text"
+name = "Status Line"
+kind = "label"
+parent = "active"
+rect = [99, 455, 443, 14]
+text = "{main.status-line}"
+style = "panels-status-line"
+when = [{ value = "main.status-message-visible", is = true }]
+
+[[element]]
+id = "clock-background"
+name = "Clock Background"
+kind = "image"
+parent = "active"
+rect = [543, 452, 86, 18]
+sprite = "panels.clock-background"
+
+[[element]]
+id = "clock-text"
+name = "Clock Widget"
+kind = "label"
+parent = "active"
+rect = [586, 455, 1, 14]
+align = "center"
+text = "{main.clock-text}"
+style = "panels-clock"
+
+[[element]]
+id = "chat-input-background"
+name = "Chat Input Background"
+kind = "image"
+parent = "active"
+rect = [98, 309, 491, 18]
+sprite = "panels.chat-input-background"
+
+[[element]]
+id = "chat-mode-0"
+name = "Chat Mode Icon Blank"
+kind = "image"
+parent = "active"
+rect = [16, 309, 83, 21]
+sprite = "iface.chat-mode-icon-0"
+when = [
+  { value = "chat.locked", is = false },
+  { value = "chat.mode", is = 0 },
+]
+
+[[element]]
+id = "chat-mode-1"
+name = "Chat Mode Icon Local"
+kind = "image"
+parent = "active"
+rect = [16, 309, 83, 21]
+sprite = "iface.chat-mode-icon-1"
+when = [
+  { value = "chat.locked", is = false },
+  { value = "chat.mode", is = 1 },
+]
+
+[[element]]
+id = "chat-mode-2"
+name = "Chat Mode Icon Private"
+kind = "image"
+parent = "active"
+rect = [16, 309, 83, 21]
+sprite = "iface.chat-mode-icon-2"
+when = [
+  { value = "chat.locked", is = false },
+  { value = "chat.mode", is = 2 },
+]
+
+[[element]]
+id = "chat-mode-3"
+name = "Chat Mode Icon Global"
+kind = "image"
+parent = "active"
+rect = [16, 309, 83, 21]
+sprite = "iface.chat-mode-icon-3"
+when = [
+  { value = "chat.locked", is = false },
+  { value = "chat.mode", is = 3 },
+]
+
+[[element]]
+id = "chat-mode-4"
+name = "Chat Mode Icon Party"
+kind = "image"
+parent = "active"
+rect = [16, 309, 83, 21]
+sprite = "iface.chat-mode-icon-4"
+when = [
+  { value = "chat.locked", is = false },
+  { value = "chat.mode", is = 4 },
+]
+
+[[element]]
+id = "chat-mode-5"
+name = "Chat Mode Icon Admin Talk"
+kind = "image"
+parent = "active"
+rect = [16, 309, 83, 21]
+sprite = "iface.chat-mode-icon-5"
+when = [
+  { value = "chat.locked", is = false },
+  { value = "chat.mode", is = 5 },
+]
+
+[[element]]
+id = "chat-mode-6"
+name = "Chat Mode Icon Locked"
+kind = "image"
+parent = "active"
+rect = [16, 309, 83, 21]
+sprite = "iface.chat-mode-icon-6"
+when = [{ value = "chat.locked", is = true }]
+
+[[element]]
+id = "chat-mode-7"
+name = "Chat Mode Icon Guild"
+kind = "image"
+parent = "active"
+rect = [16, 309, 83, 21]
+sprite = "iface.chat-mode-icon-7"
+when = [
+  { value = "chat.locked", is = false },
+  { value = "chat.mode", is = 7 },
+]
+
+[[element]]
+id = "chat-mode-8"
+name = "Chat Mode Icon Admin Command"
+kind = "image"
+parent = "active"
+rect = [16, 309, 83, 21]
+sprite = "iface.chat-mode-icon-8"
+when = [
+  { value = "chat.locked", is = false },
+  { value = "chat.mode", is = 8 },
+]
+
+[[element]]
+id = "chat-input"
+name = "Chat Input"
+kind = "edit"
+parent = "active"
+rect = [120, 309, 470, 20]
+hit = [120, 309, 471, 21]
+value = "chat.input"
+style = "chat-edit"
+max_length = 128
+border = false
+background = false
+lines = 1
+
+[[element]]
+id = "behavior"
+name = "Status Line And Clock Behaviour"
+kind = "special"
+special = "bottom-hud-behaviour"
+parent = "active"
+rect = [0, 0, 640, 480]
+[element.settings]
+status_line = { x = 99, y = 455, background = "panels.status-line-background at 99,452 [0,0,443,18]", font = "Arial 7, theme color_bottom_bar", duration_ticks = 10, hold_ticks = 2, prefixes = "Button, Action, Warning, Information, Item, Spell, Skill from the string table; Hotkey, Locker and Npc are literals; format '[ Name ] text'", source = "Ctrl_interface.cpp:576-640, TMainForm.cpp:3305-3340" }
+clock = { x = 543, y = 455, width = 86, font = "Arial 7, theme color_bottom_bar", modes = "0 current time (TimeToStr), 1 elapsed since start (FormatClock h/m/s with zero padding), 2 weight / max weight + ' w', 3 extra position + ' // ' + x + ',' + y", redrawn_only_when_text_changes = true, source = "TMainForm.cpp:3334-3395" }
+chat_input = { edit = "EditId_Chat, x 120, y 309, width 470, height 20 (EDIT_LINE_HEIGHT), max 128, no border or background, text colour color_chat_edit", text_at = "edit.x + 5, edit.y + 3 (125, 312)", caret_at = "text width + edit.x + 7, edit.y + 5", single_line_scroll = "shows only the end when wider than width - 18 = 452", focus = "FormMouseDown focuses a clicked box and plays SfxSound_Select", source = "Packetproces.cpp:286-290, Gfx_edits.cpp:172-380, TMainForm.cpp:1134-1164" }
+chat_mode_icon = { x = 16, y = 309, size = [83, 21], modes = "0 empty, 1 normal, 2 '!', 3 '~' global or '@' admin, 4 '\"' or apostrophe party, 5 '+' admin talk, 6 locked, 7 '&' guild, 8 '$' admin command; only redrawn when the mode changes; '~' on the restricted map or when global is refused clears the input; unknown admin/guild prefix falls back to normal mode", source = "Gfx_interface.cpp:1068-1133" }
+tab_clicks = "All panel/tab clicks wait while the 5-tick player list cooldown runs (Ctrl_interface.cpp:649-660) and none fire while an inventory, spell or skill drag is in progress (Sys_mouse.cpp:3338-3505)."
+keys = "Tab toggles the minimap when there is one text box; Alt+I/W/S/A/C/V/B/N/F/G/O open panels or chat tabs; Alt+E shows all bar texts; Alt+H/P open hotkeys/paperdoll; Alt+Q asks quest progress; Scroll Lock and Print Screen save a screenshot; Escape clears the focused text else closes the top window."
+source = "TMainForm.cpp:3220-3420, Ctrl_interface.cpp:285-510, Sys_mouse.cpp:2439-2441 and 3335-3505, Sys_keyboard.cpp:464-960"

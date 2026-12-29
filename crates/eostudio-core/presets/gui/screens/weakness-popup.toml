@@ -1,0 +1,87 @@
+key = "weakness-popup"
+name = "Weakness Popup"
+kind = "popup"
+rect = [230, 244, 184, 38]
+layer = 50
+
+# Ctrl_popupelement.cpp:1-130. Shown by VerityShowWeaknessPopup
+# (adapt/Fixes03.cpp:14-20) at (230, 244) when a discover spell is aimed at an
+# npc; hidden 1500 ms after it was rendered.
+
+[[element]]
+id = "frame"
+name = "Popup Frame"
+kind = "image"
+rect = [230, 244, 184, 38]
+sprite = "panels.popup-frame"
+when = [{ value = "popup.visible", is = true }]
+
+[[element]]
+id = "title-discovered"
+name = "Weakness Discovered Title"
+kind = "label"
+rect = [330, 250, 1, 12]
+align = "center"
+text = "weakness discovered !"
+style = "panels-popup-title"
+when = [
+  { value = "popup.visible", is = true },
+  { value = "popup.weakness", more_than = 0 },
+]
+
+[[element]]
+id = "title-none"
+name = "No Weakness Found Title"
+kind = "label"
+rect = [330, 250, 1, 12]
+align = "center"
+text = "no weakness found"
+style = "panels-popup-title"
+when = [
+  { value = "popup.visible", is = true },
+  { value = "popup.weakness", less_than = 1 },
+]
+
+[[element]]
+id = "wording"
+name = "Npc Name"
+kind = "label"
+rect = [330, 261, 1, 12]
+align = "center"
+text = "{popup.text}"
+style = "panels-popup-text"
+when = [{ value = "popup.visible", is = true }]
+
+[[element]]
+id = "weakness-icon"
+name = "Weakness Element Icon"
+kind = "special"
+special = "weakness-icon"
+rect = [246, 256, 14, 17]
+when = [{ value = "popup.visible", is = true }]
+[element.settings]
+sheet = { file = 2, graphic = 170 }
+rect = "GetWeaknessIconRect(weakness) = [15 * weakness, 39, 14, 17]"
+weakness = "popup.weakness, capped at 6 before drawing"
+position = "x + 16, y + 12"
+source = "Ctrl_popupelement.cpp:120-129, Gfx_interface.cpp:535-543"
+
+[[element]]
+id = "behavior"
+name = "Popup Behaviour"
+kind = "special"
+special = "popup-behavior"
+rect = [230, 244, 184, 38]
+when = [{ value = "popup.visible", is = true }]
+[element.settings]
+title_text = "weakness discovered ! when weakness > 0, else no weakness found"
+title_center_x = 100
+title_y = 6
+title_style = "Arial 8 #ffffff"
+name_center_x = 100
+name_y = 17
+name_style = "Arial 8 #c4c4bb"
+note = "The title and name are centred at x = 100 on the 184 pixel surface, 8 pixels right of its true centre; the weakness icon at x + 16, y + 12 overlaps the left side of the name text."
+duration_ms = 1500
+render = "frame copied once from element_icons (graphic 170) with source rect [0,0,184,38]; text drawn once into the 184x38 surface, then the surface and icon blitted with black colour key"
+source = "Ctrl_popupelement.cpp:12-130, adapt/Fixes03.cpp:14-20, Gfx_interface.cpp:535-553"
