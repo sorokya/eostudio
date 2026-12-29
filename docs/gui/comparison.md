@@ -1,6 +1,6 @@
 # GUI comparison against the 0.3.29K reference recordings
 
-Generated from `gui-compare /home/sorokya/Projects/EO/eostudio/target/gui-reference --gfx /home/sorokya/Projects/EO/eostudio/target/testdata/client-0.3.29k/gfx` on 29 December 2026. The recordings are game artwork and are never committed; the command writes side-by-side images and `report.txt`/`report.json` into `target/gui-compare/`.
+Generated from `gui-compare target/gui-reference --gfx target/testdata/client-0.3.29k/gfx` on 29 December 2026. The recordings are game artwork and are never committed; the command writes side-by-side images and `report.txt`/`report.json` into `target/gui-compare/`.
 
 ## How to read the numbers
 
@@ -568,7 +568,7 @@ Recording names are the reference JSON/image file stems; every entry in `target/
 
 # GUI comparison against the 0.0.28 reference recordings
 
-Generated from `gui-compare --preset 0.0.28 --gfx /home/sorokya/Projects/EO/eostudio/target/testdata/client/gfx /home/sorokya/Projects/EO/eostudio/target/gui-reference-0.0.28` on 29 December 2026. The 405 recordings are game artwork and are never committed; the command writes side-by-side images and `report.txt`/`report.json` into `target/gui-compare-028/`.
+Generated from `gui-compare --preset 0.0.28 --gfx target/testdata/client/gfx target/gui-reference-0.0.28` on 29 December 2026. The 405 recordings are game artwork and are never committed; the command writes side-by-side images and `report.txt`/`report.json` into `target/gui-compare-028/`.
 
 ## How to read the numbers
 

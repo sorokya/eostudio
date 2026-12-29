@@ -56,7 +56,7 @@ quest, 6 learn, 11 input-form and 9 message/large-message captures); `index.json
      build/client-native-debug/verity_client-0.3.29k assets
    ```
 
-   It writes into `/home/sorokya/Projects/EO/eostudio/target/gui-reference/` (override with
+   It writes into `target/gui-reference/` (override with
    `VERITY_GUI_REFERENCE_OUT`). `VERITY_GUI_REFERENCE` also freezes the program clock (`clock()` returns 1000),
    `Now()`/`Time()` (29 December 2025, 12:00:00) and libc `time()`; `VERITY_RANDOM_SEED=1` fixes every random
    choice. The driver sets the client's controllers directly (no server connection or packets): each state is set,
@@ -246,7 +246,7 @@ The two drivers now clear remembered hover state between captures and reset the 
 The 0.0.28 tree is `client/game` (the `client/game-0.3.29k` tree is not built for it). Its captures are in
 `target/gui-reference-0.0.28/` and are made by the same method as 0.3.29K, with these 0.0.28-specific details:
 
-1. **Data.** `/home/sorokya/Projects/EO/eostudio/target/testdata/client` (the 0.0.28 client data) was copied to
+1. **Data.** `target/testdata/client` (the 0.0.28 client data) was copied to
    `assets-0.0.28/` beside the built program. Its `config/setup.ini` was set to `Host=127.0.0.1`, `Port=1`,
    `Fullscreen=off`, `Sizeable=off`, with `Skipintro=off` and `Skipsoftpad=off`. The 0.0.28 data has no fonts; the
    pre-generated `assets/verity/fonts` `.eofont` files were copied into `assets-0.0.28/verity/fonts` (the same GDI
@@ -271,7 +271,7 @@ The 0.0.28 tree is `client/game` (the `client/game-0.3.29k` tree is not built fo
      build/client-native-028/verity_client assets-0.0.28
    ```
 
-   It writes into `/home/sorokya/Projects/EO/eostudio/target/gui-reference-0.0.28/` (override with
+   It writes into `target/gui-reference-0.0.28/` (override with
    `VERITY_GUI_REFERENCE_OUT`). `Now()`/`Time()` and libc `time()` are frozen as for 0.3.29K and
    `VERITY_RANDOM_SEED=1` fixes random choices. The 0.0.28 driver sets controllers directly and calls the
    client's own `TMainForm::OnIdle` to render one frame per state after priming lazily loaded graphics; the

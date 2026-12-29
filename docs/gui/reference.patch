@@ -1334,7 +1334,7 @@ diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
 +{
 +    out = Env("VERITY_GUI_REFERENCE_OUT");
 +    if (out.empty())
-+        out = "/home/sorokya/Projects/EO/eostudio/target/gui-reference";
++        out = "target/gui-reference";
 +    std::error_code ec;
 +    std::filesystem::create_directories(out + "/.bmp", ec);
 +    verity::gui::SetTargetSurface(MainForm->OffscreenSurface);
@@ -6550,7 +6550,7 @@ diff --git a/client/adapt/GuiReference028.cpp b/client/adapt/GuiReference028.cpp
 +{
 +    out = Env("VERITY_GUI_REFERENCE_OUT");
 +    if (out.empty())
-+        out = "/home/sorokya/Projects/EO/eostudio/target/gui-reference-0.0.28";
++        out = "target/gui-reference-0.0.28";
 +    std::error_code ec;
 +    std::filesystem::create_directories(out + "/.bmp", ec);
 +    verity::gui::SetTargetSurface(MainForm->OffscreenSurface);

@@ -149,7 +149,7 @@ Severity: blocker / major / minor / polish. Effort: S (hours), M (a day or two),
 - Screens: 1024x768-04, 1920x1080-04
 - Severity: **major** · Effort: S
 - What is wrong: every Source File cell shows
-  "/home/sorokya/Projects/EO/eostudio-tour-refresh/target…" — the identical prefix — and the
+  "../eostudio-tour-refresh/target…" — the identical prefix — and the
   file name (`dat001.eif`, `00001.emf`) is cut off, so the user cannot tell sources apart, even
   for the bold conflict rows. The dialog does not grow at 1920x1080, so the column is just as
   truncated. CT#36.

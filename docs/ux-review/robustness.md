@@ -57,7 +57,7 @@ files, graphics, lock, formulas and quest catalogue override.
 - `cargo xtask check` (log: `target/review/ux-robust-check.log`):
   passed.
 - `cargo run -q -p eostudio-cli -- roundtrip vanilla
-  /home/sorokya/Projects/EO/eostudio/target/testdata/server`: 337/337 passed.
+  target/testdata/server`: 337/337 passed.
 - Screenshots reviewed: `ux-robust-welcome-1024.png`, `ux-robust-editor-1024.png`,
   `ux-robust-editor-1920.png`, `ux-robust-editor-2560.png`, `ux-robust-editor-640.png`, `ux-robust-switch-prompt-1024.png`.
 

@@ -63,7 +63,7 @@ real test project with `tests::ux_tree` at 1024×768 and 1920×1080; screenshots
 
 - `cargo xtask check` (log:
   `target/review/ux-tree-check.log`) — passed.
-- `cargo run -q -p eostudio-cli -- roundtrip vanilla /home/sorokya/Projects/EO/eostudio/target/testdata/server`
+- `cargo run -q -p eostudio-cli -- roundtrip vanilla target/testdata/server`
   — 337/337 passed.
 - Targeted tests added in `crates/eostudio/src/tests/ux_tree.rs` (module
   registered in `tests/mod.rs`):

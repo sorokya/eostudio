@@ -1,6 +1,6 @@
 # Panels survey — main screen, panels and tips (0.3.29K client)
 
-Source tree: `/home/sorokya/Projects/EO/eo-verity/client/game-0.3.29k/` (`K/` below; the
+Source tree: `../eo-verity/client/game-0.3.29k/` (`K/` below; the
 two client fixes used by the game are in `../adapt/Fixes03.cpp`). All coordinates are
 screen pixels on the 640×480 client unless stated otherwise. `TColor` values are
 0xBBGGRR and have been converted to `#rrggbb` in the data and below. Alpha levels from

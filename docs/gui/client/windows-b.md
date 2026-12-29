@@ -2,7 +2,7 @@
 
 Area: the quest book, quest dialog, memo, help report, guild master, inn, law, book, message board, social
 (friend/ignore), captcha and visual document windows. Source root:
-`/home/sorokya/Projects/EO/eo-verity/client/game-0.3.29k/` ("K" below). Everything here was read from K;
+`../eo-verity/client/game-0.3.29k/` ("K" below). Everything here was read from K;
 no Rust, build or game data is part of this task.
 
 Delivered data in `crates/eostudio-core/presets/gui/`:

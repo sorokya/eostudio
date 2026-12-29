@@ -42,7 +42,7 @@ persistence. Reviewed headlessly on the real test project at 1024×768, 1366×76
 
 - `cargo xtask check` (log: `target/review/ux-shell-check.log`)
   — passed.
-- `cargo run -q -p eostudio-cli -- roundtrip vanilla /home/sorokya/Projects/EO/eostudio/target/testdata/server`
+- `cargo run -q -p eostudio-cli -- roundtrip vanilla target/testdata/server`
   — 337/337 passed.
 - Targeted app tests added:
   - `tests::shell::ux_shell_review_layouts_and_screenshots` (screenshots at 1024×768 and 1920×1080; layout and grouping checks)

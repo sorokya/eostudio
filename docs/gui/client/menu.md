@@ -1,6 +1,6 @@
 # Menu area survey (0.3.29K client)
 
-Source root: `/home/sorokya/Projects/EO/eo-verity/client/game-0.3.29k/` ("K" below). Everything in the menu area was read from K; no Rust, build or game data is included in this task.
+Source root: `../eo-verity/client/game-0.3.29k/` ("K" below). Everything in the menu area was read from K; no Rust, build or game data is included in this task.
 
 Delivered data in `crates/eostudio-core/presets/gui/`:
 

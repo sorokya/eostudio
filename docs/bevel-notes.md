@@ -1,6 +1,6 @@
 # bevel notes for EO Studio
 
-Verified against `/home/sorokya/Projects/EO/bevel` on 2026-12-15. `crates/bevel/...` paths and line numbers are relative to the **bevel** repository; `eostudio` paths are relative to this repository. bevel is pre-1.0 and its docs call the API a draft; re-check anything marked *(not found)*. bevel's guide is `docs/book/src/`; its design is `DESIGN.md`.
+Verified against `../bevel` on 2026-12-15. `crates/bevel/...` paths and line numbers are relative to the **bevel** repository; `eostudio` paths are relative to this repository. bevel is pre-1.0 and its docs call the API a draft; re-check anything marked *(not found)*. bevel's guide is `docs/book/src/`; its design is `DESIGN.md`.
 
 Two structural facts drive everything below: **bevel is one crate** (`../bevel/crates/bevel`), and its widget trait is sealed (`crates/bevel/src/widget.rs:900-901, 1268-1269`: "Sealed for now: it will open up for custom widgets once it settles"). EO Studio cannot implement a custom `Widget`; it composes existing widgets, or the widget is added to bevel first. EO Studio already depends on bevel with XP/Vista theme data enabled (`crates/eostudio/Cargo.toml:17`; root `Cargo.toml:36`).
 

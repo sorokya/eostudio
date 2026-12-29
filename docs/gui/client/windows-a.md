@@ -1,7 +1,7 @@
 # Client interface survey: windows-a
 
 Area: the trade and storage windows and every box/popup of the game screen that belongs to this survey.
-Sources are `/home/sorokya/Projects/EO/eo-verity/client/game-0.3.29k` (shortened to `K/` below).
+Sources are `../eo-verity/client/game-0.3.29k` (shortened to `K/` below).
 Data files are in `crates/eostudio-core/presets/gui/`:
 `screens/{shop,crafter,learn,bank,chest,locker,trade,paperdoll,barber,jukebox,musician,stat,hotkeys,player-menu,amount-box,input-box,input-form,message-box,large-message-box}.toml`,
 `sprites.windows-a.toml`, `values.windows-a.toml`, `actions.windows-a.toml`, `theme.windows-a.toml`.

@@ -8,9 +8,9 @@ where behaviour differs.
 ## Citation and evidence conventions
 
 - A bare `File.cpp:line` citation is relative to
-  `/home/sorokya/Projects/EO/eo-verity/client/game-0.3.29k/`.
+  `../eo-verity/client/game-0.3.29k/`.
 - A citation prefixed `0.0.28/` is relative to
-  `/home/sorokya/Projects/EO/eo-verity/client/game/`.
+  `../eo-verity/client/game/`.
 - EO Studio files are cited by repository-relative path (`gfx_ids.rs`, `items.toml`,
   `spells.toml`).
 - **[verified]** means the statement follows directly from the cited source lines.

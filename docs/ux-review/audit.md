@@ -27,7 +27,7 @@ dialog.
 Run it with:
 
 ```sh
-export EOSTUDIO_TESTDATA=/home/sorokya/Projects/EO/eostudio/target/testdata
+export EOSTUDIO_TESTDATA=target/testdata
 export XDG_CONFIG_HOME=$PWD/target/xdg
 cargo test -p eostudio --bin eostudio ux_audit_tour -- --ignored --nocapture
 ```
