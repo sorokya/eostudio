@@ -24,19 +24,19 @@ Survey totals are the counts the surveys recorded over the read-only client sour
 
 ## Screens, elements and recordings
 
-Recordings are the 0.3.29K reference states (469 total) linked by the screen/state mapping in `gui_tools.rs`; screens with no recording are marked `none`. `fps`, `intro`, and special-only overlays have no separate client capture.
+Recordings are the 0.3.29K reference states (469 total) linked by the screen/state mapping in `gui_tools.rs`. Ordinary screens show their capture count; overlays that appear inside another screen's capture name those recordings; a screen that is in no capture is marked `none` and its code check is listed below the table. `fps` is the only 0.3.29K screen with no recording.
 
 <!-- coverage:screens -->
 | Screen | Name | Kind | Elements | Recordings |
 |---|---|---|---:|---|
 | `account-name-grid` | Account Name Grid | screen | 11 | 2 |
-| `actor-overlays` | Actor Overlays | overlay | 11 | none |
+| `actor-overlays` | Actor Overlays | overlay | 11 | `main-screen-name-label`, `main-screen-speech-balloon` |
 | `amount-box` | Amount | box | 9 | 4 |
 | `bank` | Bank | window | 18 | 2 |
 | `barber` | Barber | window | 27 | 4 |
 | `book` | Book | window | 15 | 5 |
-| `boss-bars` | Boss Bars | overlay | 7 | none |
-| `bottom-hud` | Bottom HUD | overlay | 20 | none |
+| `boss-bars` | Boss Bars | overlay | 7 | `main-screen-boss-bars` |
+| `bottom-hud` | Bottom HUD | overlay | 20 | `main-screen-base`, `main-screen-chat-line`, `main-screen-tab-hover-inventory` |
 | `captcha` | Captcha Reward | window | 9 | 2 |
 | `change-password` | Change Password | window | 11 | 3 |
 | `character-select` | Character Select | screen | 29 | 13 |
@@ -50,7 +50,7 @@ Recordings are the 0.3.29K reference states (469 total) linked by the screen/sta
 | `fps` | Frame Rate Overlay | overlay | 1 | none |
 | `guild` | Guild Master | window | 76 | 22 |
 | `hotkeys` | Hotkeys | window | 30 | 4 |
-| `hud` | Top Bars And Corner Button | overlay | 17 | none |
+| `hud` | Top Bars And Corner Button | overlay | 17 | `main-screen-base`, `main-screen-bar-texts`, `main-screen-corner-hover` |
 | `inn` | Inn | window | 27 | 12 |
 | `input-box` | Input | box | 7 | 16 |
 | `input-form` | Input Form | box | 20 | 11 |
@@ -70,9 +70,9 @@ Recordings are the 0.3.29K reference states (469 total) linked by the screen/sta
 | `menu-text-window` | Text Window | window | 5 | 7 |
 | `message-board` | Message Board | window | 18 | 12 |
 | `message-box` | Message | box | 6 | 4 |
-| `minimap` | Minimap | overlay | 2 | none |
+| `minimap` | Minimap | overlay | 2 | `main-screen-minimap-small`, `main-screen-minimap-full`, `main-screen-minimap-full-grid` |
 | `musician` | Musician | window | 4 | 3 |
-| `notification` | Hotkey Notification | overlay | 12 | none |
+| `notification` | Hotkey Notification | overlay | 12 | `main-screen-notification-item`, `main-screen-notification-spell` |
 | `panel-chat` | Chat Panel | panel | 29 | 10 |
 | `panel-group` | Group Panel | panel | 19 | 5 |
 | `panel-help` | Help Panel | panel | 5 | 5 |
@@ -94,12 +94,16 @@ Recordings are the 0.3.29K reference states (469 total) linked by the screen/sta
 | `social` | Friends and Ignore | window | 12 | 8 |
 | `spell-tooltip` | Spell Tooltip | popup | 5 | 3 |
 | `stat` | Experience | window | 8 | 2 |
-| `status-icons` | Status Icons | overlay | 2 | none |
+| `status-icons` | Status Icons | overlay | 2 | `main-screen-base`, `main-screen-bar-texts`, `main-screen-corner-hover` |
 | `tooltip` | Tooltip | popup | 5 | 19 |
 | `trade` | Trade | window | 22 | 9 |
 | `visual-doc` | Picture Document | window | 3 | 2 |
-| `weakness-popup` | Weakness Popup | popup | 5 | none |
+| `weakness-popup` | Weakness Popup | popup | 5 | `main-screen-weakness-popup` |
 <!-- coverage:screens-end -->
+
+Screens with no recording:
+
+- `fps`: checked against the code: `client/game-0.3.29k/TMainForm.cpp:126` initialises `show_frame_rate = false`, `client/game-0.3.29k/TMainForm.cpp:3827-3840` draws the overlay only when it is true, and no client or driver state turns it on.
 
 ### All element keys
 
@@ -417,11 +421,11 @@ Only the eight documented specials are allowed by the format; the test checks ev
 
 - **Map scene:** tiles, objects, walls, players, NPCs, items, effects and path markers are the client map renderer (owned by the map/rendering docs). The `map-view` special records the clip and place only; map pixels are excluded from the GUI pixel share (opaque GUI windows still compared).
 - **Runtime generic tooltips:** the shared `Ctrl_tooltip.cpp` floating frame for shop/crafter/learn/locker/trade/paperdoll/hotkeys is represented by `tooltip` fields on elements and shared anchors/notes, not by screen elements. Its runtime `surface-309` is dynamic in operation matching; 19 recordings show it on hover and its frame pixels remain in the pixel share. See `windows-a.md` §4 gap 11 and `comparison.md`.
-- **Tooltip/button draw order:** `panel-inventory` and the tooltip are separate layers (200/205), so `tip-item-flip-edge` cannot place the two panel buttons above the tooltip; all operations match, 230 pixels differ. A format-level layer/order field is a gap.
+- **Tooltip/button draw order:** fixed by `in_front` on the two inventory buttons in round 4; all operations and pixels of `tip-item-flip-edge` match.
 - **Original quirks accepted:** zero/negative-size generated bar cut-outs (`iface.health-bar-fill-*`, `iface.percent-bar-*`, `iface.status-bar-fill-*`, `iface.spell-progress-1/2`, `iface.small-icon--1`) are kept with `accept = ["cut-out-outside-bitmap"]` so `gui-check` stays empty; `outside-parent` on barber style-preview and the documented overlapping click rows retain `accept`. These match the surveys’ client bugs.
 - **Element-level order/geometry gaps:** the format has screen layers but no per-element layer; dynamic rectangles are represented by values/shift/specials where the survey notes gaps (`windows-a.md` §4, `windows-b.md` §4, `panels.md` §4, `menu.md` §6). These are format proposals, not missing screen data; all draw calls/click tests are mapped in the surveys.
-- **Text faces:** Arial uses a stand-in `.bvf` until `r9-fonts`; text rectangles are excluded from pixel share and operation comparison checks text properties/words (content only place/style) so fonts do not hide screen data mistakes.
-- **Recorder faults:** stale row-highlight records, the barber close-hover hair-colour state and the timed main status line are documented in `comparison.md` with their capture names; historical softpad/background/progress/paperdoll faults were recaptured by `r9-fonts` and now match. No recording is bent into the screen presets.
+- **Text faces:** rendered with the real metric strikes (`r9-fonts`); fixed text pixels are compared, while content text (words computed from values) is matched by place/style and masked in the pixel share. The only remaining pixel difference is 26 stand-in Arial glyph pixels in `main-screen-loading-map` (same text and width, different rasterisation).
+- **Recorder faults:** fixed in the round 4 recorder state fixes (stale hover rows, barber close-hover hair colour, timed status line and 0.0.28 box positions); see `reference.md` and `comparison.md`. No recording is bent into the screen presets.
 - **Preset variants:** the 0.0.28 preset is covered in the 0.0.28 chapter below; this section covers the built-in 0.3.29K set.
 
 # 0.0.28 coverage chapter
@@ -434,23 +438,23 @@ The survey in `docs/gui/client/0.0.28.md` documents the 0.0.28 client difference
 
 1. The 0.0.28 overlay was compared screen by screen against the 0.3.29K files and the 0.0.28 client code; 55 retained screens have preset files and 4 retained screens (`intro`, `main-menu`, `drag`, `fps`) keep the unchanged base data. `removed.toml` removes the 10 screens and their keys absent from 0.0.28.
 2. Every preview referenced by the 405 0.0.28 recordings exists (missing previews: 0). `gui-check --preset 0.0.28` checks schema, values, styles, sprites, actions, effects, messages, texts, sounds, list fit, pages, parent bounds, overlapping click areas and bitmap cut-outs and ends with `no findings`.
-3. `gui-compare --preset 0.0.28` compares all 405 recordings with the same composed-surface, content and dynamic rules and the two exact pixel masks as 0.3.29K; see the 0.0.28 chapter in `docs/gui/comparison.md` for per-screen totals, the 405-row per-recording table, the 33 explained captures (VCL edit RoundRect format gap, input-form/message-box recorder coordinate faults and stale quest row highlights) and the 372 exact captures.
+3. `gui-compare --preset 0.0.28` compares all 405 recordings with the same composed-surface, content and dynamic rules and the two pixel masks as 0.3.29K; see the 0.0.28 chapter in `docs/gui/comparison.md` for per-screen totals and the 405-row per-recording table: 404 exact captures and one explained 26-pixel Arial stand-in difference on `main-screen-loading-map`.
 4. The coverage tests parse the machine-readable 0.0.28 tables below and fail on a missing/extra screen, wrong element count, missing/unknown element key, missing/wrong element source, missing/unknown message or missing/unknown special. Tests also run the 0.0.28 effects through `GuiRun::from_builtin_for_preset` and round-trip the 0.0.28 effect overlay canonically.
 
 ## 0.0.28 screens, elements and recordings
 
-Recordings are the 405 0.0.28 reference states; screens with no recording are marked `none`.
+Recordings are the 405 0.0.28 reference states linked by the same recording map; ordinary screens show their capture count, overlays seen inside another screen's capture name that recording, and a screen in no capture is marked `none` with its code check below the table.
 
 <!-- coverage:028-screens -->
 | Screen | Name | Kind | Elements | Recordings |
 |---|---|---|---:|---|
 | `account-name-grid` | Account Name Grid | screen | 10 | 2 |
-| `actor-overlays` | Actor Overlays | overlay | 10 | none |
+| `actor-overlays` | Actor Overlays | overlay | 10 | `main-screen-name-label`, `main-screen-speech-balloon` |
 | `amount-box` | Amount | box | 9 | 4 |
 | `bank` | Bank | window | 19 | 2 |
 | `barber` | Barber | window | 19 | 2 |
 | `book` | Book | window | 15 | 5 |
-| `bottom-hud` | Bottom HUD | overlay | 20 | none |
+| `bottom-hud` | Bottom HUD | overlay | 20 | `main-screen-base`, `main-screen-chat-line`, `main-screen-tab-hover-inventory` |
 | `change-password` | Change Password | window | 7 | 3 |
 | `character-select` | Character Select | screen | 26 | 13 |
 | `chest` | Chest | window | 9 | 3 |
@@ -461,12 +465,12 @@ Recordings are the 405 0.0.28 reference states; screens with no recording are ma
 | `drag` | Drag Pictures | overlay | 3 | 4 |
 | `fps` | Frame Rate Overlay | overlay | 1 | none |
 | `guild` | Guild Master | window | 76 | 22 |
-| `hud` | Top Bars And Corner Button | overlay | 16 | none |
+| `hud` | Top Bars And Corner Button | overlay | 16 | `main-screen-base`, `main-screen-bar-texts`, `main-screen-corner-hover` |
 | `inn` | Inn | window | 27 | 12 |
 | `input-box` | Input | box | 7 | 16 |
 | `input-form` | Input Form | box | 20 | 11 |
 | `intro` | Intro | screen | 2 | 1 |
-| `inventory-tooltip` | Item Tooltip | popup | 2 | none |
+| `inventory-tooltip` | Item Tooltip | popup | 2 | `panel-inventory-hover` |
 | `jukebox` | Jukebox | window | 13 | 3 |
 | `large-message-box` | Large Message | box | 10 | 5 |
 | `law` | Law | window | 23 | 13 |
@@ -481,7 +485,7 @@ Recordings are the 405 0.0.28 reference states; screens with no recording are ma
 | `menu-text-window` | Text Window | window | 5 | 7 |
 | `message-board` | Message Board | window | 18 | 12 |
 | `message-box` | Message | box | 6 | 4 |
-| `minimap` | Minimap | overlay | 1 | none |
+| `minimap` | Minimap | overlay | 1 | `main-screen-minimap` |
 | `musician` | Musician | window | 4 | 3 |
 | `panel-chat` | Chat Panel | panel | 29 | 10 |
 | `panel-group` | Group Panel | panel | 19 | 5 |
@@ -501,9 +505,13 @@ Recordings are the 405 0.0.28 reference states; screens with no recording are ma
 | `shop` | Shop | window | 27 | 11 |
 | `social` | Friends and Ignore | window | 12 | 8 |
 | `stat` | Experience | window | 8 | 2 |
-| `status-icons` | Status Icons | overlay | 2 | none |
+| `status-icons` | Status Icons | overlay | 2 | `main-screen-base`, `main-screen-bar-texts`, `main-screen-corner-hover` |
 | `trade` | Trade | window | 21 | 9 |
 <!-- coverage:028-screens-end -->
+
+Screens with no recording:
+
+- `fps` (0.0.28): checked against the code: `client/game/TMainForm.cpp:85` initialises `show_frame_rate = false`, `client/game/TMainForm.cpp:3281-3303` draws the overlay only when it is true, and no client or driver state turns it on.
 
 ### 0.0.28 all element keys
 
@@ -793,6 +801,6 @@ The merged 0.0.28 message catalogue (8 categories) after applying `removed.toml`
 ## 0.0.28 known gaps and reasons
 
 - **Map scene and runtime generic tooltips:** the same as 0.3.29K; the map view is the `map-view` special and its pixels are masked in the pixel share, and the shared runtime tooltip surface is dynamic in operation matching but its frame pixels remain in the pixel share where recorded.
-- **VCL edit RoundRect shape format gap:** 0.0.28 edit boxes are recorded as `shape` roundrect records while the model uses `gfx002#173` edit background sprites; the format has no shape element kind. Documented with pixel counts in `comparison.md`; no screen data is bent to the recorder.
-- **Recorder coordinate faults:** input-form driver reset positions (x=150, reset y) and message-box baseline x=170 vs source defaults are documented in `comparison.md` and kept out of the preset; quest `empty`/`close-hover` retain stale row highlights from `hovered_line=1`.
+- **VCL edit RoundRect look:** solved by `[edit_look.rounded]` (the client draws `RoundRect`; the model reproduces the GDI scanline fill exactly); all 11 rounded-edit captures match.
+- **Recorder coordinate and hover faults:** fixed in the round 4 recorder state fixes (0.0.28 message/large-message offsets and input-form `(155,32)` reset, plus quest/learn remembered rows); see `reference.md`.
 - **0.0.28 survey doc count:** `docs/gui/client/0.0.28.md` draft mentions 451 values / 78 preset files; the committed overlay has 400 values after value additions and removals; the built data and gui-check are authoritative.

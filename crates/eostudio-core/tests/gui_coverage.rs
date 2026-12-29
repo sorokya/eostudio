@@ -53,6 +53,20 @@ fn table_rows<'a>(text: &'a str, data: &str, label: &str) -> Vec<Vec<&'a str>> {
         .collect()
 }
 
+fn check_recordings_cell(cell: &str, key: &str, label: &str) {
+    if cell == "none" || cell.parse::<usize>().is_ok() {
+        return;
+    }
+    let names: Vec<&str> = cell.split(',').map(str::trim).collect();
+    assert!(!names.is_empty(), "{label} {key} has an empty recordings cell");
+    for name in names {
+        assert!(
+            name.len() > 2 && name.starts_with('`') && name.ends_with('`'),
+            "{label} {key} recording name must be backticked, got {name:?}"
+        );
+    }
+}
+
 #[test]
 fn coverage_lists_every_screen_element_source_message_and_special() {
     let data = builtin();
@@ -66,10 +80,16 @@ fn coverage_lists_every_screen_element_source_message_and_special() {
             .parse()
             .unwrap_or_else(|_| panic!("screen {key} has a non-numeric element count: {row:?}"));
         let recordings = row[4];
-        assert!(
-            recordings == "none" || recordings.parse::<usize>().is_ok(),
-            "screen {key} recordings must be a number or none, got {recordings:?}"
-        );
+        check_recordings_cell(recordings, &key, "screen");
+        if recordings == "none" {
+            assert!(
+                text.lines().any(|line| {
+                    line.contains(&format!("`{key}`"))
+                        && line.contains("checked against the code:")
+                }),
+                "screen {key} has no recording and needs a `checked against the code:` line"
+            );
+        }
         assert!(
             listed_screens.insert(key.clone(), elements).is_none(),
             "duplicate screen row {key}"
@@ -253,10 +273,17 @@ fn coverage_028_lists_every_screen_element_source_message_and_special() {
             panic!("0.0.28 screen {key} has a non-numeric element count: {row:?}")
         });
         let recordings = row[4];
-        assert!(
-            recordings == "none" || recordings.parse::<usize>().is_ok(),
-            "0.0.28 screen {key} recordings must be a number or none, got {recordings:?}"
-        );
+        check_recordings_cell(recordings, &key, "0.0.28 screen");
+        if recordings == "none" {
+            assert!(
+                text.lines().any(|line| {
+                    line.contains(&format!("`{key}`"))
+                        && line.contains("0.0.28")
+                        && line.contains("checked against the code:")
+                }),
+                "0.0.28 screen {key} has no recording and needs a `checked against the code:` line"
+            );
+        }
         assert!(
             listed_screens.insert(key.clone(), elements).is_none(),
             "duplicate 0.0.28 screen row {key}"
