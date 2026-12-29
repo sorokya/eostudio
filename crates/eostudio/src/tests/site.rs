@@ -1027,8 +1027,7 @@ impl Director {
 /// fully enabled.
 fn repair_site_project(project: &mut Project) {
     use eostudio_core::keys::Key;
-    use eostudio_core::record::{RefValue, Value};
-    use eostudio_core::schema::Schema;
+    use eostudio_core::record::RefValue;
 
     // Help pages: fix the tag argument typo, the wrong-case tag and the link
     // to a page the 0.3.29 client never shipped.
@@ -1058,7 +1057,7 @@ fn repair_site_project(project: &mut Project) {
     }
     if let Ok(key) = Key::new("quest_0056") {
         project.remove_quest(&key);
-        project.quest_meta.remove(&key);
+        project.quest_meta.shift_remove(&key);
     }
 
     let Some(schema) = project.map_schema().cloned() else {
@@ -1194,7 +1193,6 @@ fn warp_landing_blocked(
     y: i32,
 ) -> bool {
     use eostudio_core::map_model;
-    use eostudio_core::record::Value;
     let width = map_model::map_width(map, schema);
     let height = map_model::map_height(map, schema);
     if x < 0 || y < 0 || x > width || y > height {
