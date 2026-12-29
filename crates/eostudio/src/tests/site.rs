@@ -1644,9 +1644,17 @@ fn capture_map_paint(out: &Path) {
         viewport.y + viewport.height / 2,
     );
     let pan_to = Point::new(pan_from.x - 38, pan_from.y - 18);
-    // Plants for the finished corner: a tree plus three bushes/flowers in the
-    // first page of the Objects palette (all visible without scrolling).
-    let planting = [(1, (59, 56)), (4, (55, 55)), (38, (57, 54)), (39, (61, 54))];
+    // Plants for the finished corner: the tree sits on the grass above the
+    // path's far end, two bushes line the fence, and two flower pots stand in
+    // a row along the path. All are in the first page of the Objects palette
+    // (visible without scrolling) and none touches the crates.
+    let planting = [
+        (1, (60, 51)),
+        (4, (55, 51)),
+        (5, (57, 51)),
+        (38, (60, 54)),
+        (39, (61, 54)),
+    ];
 
     let mut d = Director::new(h, "map-paint", Some(out), None);
     d.begin();
