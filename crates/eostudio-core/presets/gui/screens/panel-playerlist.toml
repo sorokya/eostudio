@@ -3,6 +3,7 @@ name = "Player List Panel"
 kind = "panel"
 rect = [102, 330, 485, 119]
 layer = 200
+when = [{ value = "main.page", is = "play" }]
 closes = ["panel-chat", "panel-inventory", "panel-spells", "panel-skills", "panel-status", "panel-group", "panel-settings", "panel-help", "panel-news"]
 
 # Ctrl_playerlist.cpp:1-337, Gfx_interface.cpp:1308-1393, Sys_mouse.cpp:5134-5149.
@@ -10,81 +11,45 @@ closes = ["panel-chat", "panel-inventory", "panel-spells", "panel-skills", "pane
 # color_panel_list (#c8c8c8 / #000000).
 
 [[element]]
-id = "active"
-name = "Player List Panel While Playing"
-kind = "group"
-rect = [0, 0, 640, 480]
-when = [{ value = "main.page", is = "play" }]
-
-[[element]]
 id = "background"
 name = "Player List Panel Background"
 kind = "image"
-parent = "active"
-rect = [102, 330, 485, 119]
+rect = [0, 0, 485, 119]
 sprite = "panels.background-playerlist"
 
 [[element]]
 id = "count"
 name = "Shown Player Count"
 kind = "label"
-parent = "active"
-rect = [580, 332, 1, 12]
+rect = [478, 2, 1, 12]
 align = "right"
 text = "{playerlist.count}"
 style = "panel"
 
 [[element]]
-id = "filter-all"
-name = "All Players Filter"
+id = "filter"
+name = "Player List Filter"
 kind = "button"
-parent = "active"
-rect = [106, 332, 12, 12]
-hit = [100, 332, 16, 16]
+rect = [4, 2, 12, 12]
+hit = [-2, 2, 16, 16]
 sprite = "iface.list-mode-icon-0"
 action = "playerlist.cycle-filter"
-when = [{ value = "playerlist.filter", is = "all" }]
-
-[[element]]
-id = "filter-friends"
-name = "Friends Filter"
-kind = "button"
-parent = "active"
-rect = [106, 332, 12, 12]
-hit = [100, 332, 16, 16]
-sprite = "iface.list-mode-icon-1"
-action = "playerlist.cycle-filter"
+[[element.case]]
 when = [{ value = "playerlist.filter", is = "friends" }]
-
-[[element]]
-id = "filter-marked"
-name = "Marked Players Filter"
-kind = "button"
-parent = "active"
-rect = [106, 332, 12, 12]
-hit = [100, 332, 16, 16]
-sprite = "iface.list-mode-icon-2"
-action = "playerlist.cycle-filter"
+sprite = "iface.list-mode-icon-1"
+[[element.case]]
 when = [{ value = "playerlist.filter", is = "marked" }]
-
-[[element]]
-id = "filter-guild"
-name = "Same Guild Filter"
-kind = "button"
-parent = "active"
-rect = [106, 332, 12, 12]
-hit = [100, 332, 16, 16]
-sprite = "iface.list-mode-icon-3"
-action = "playerlist.cycle-filter"
+sprite = "iface.list-mode-icon-2"
+[[element.case]]
 when = [{ value = "playerlist.filter", is = "guild" }]
+sprite = "iface.list-mode-icon-3"
 
 [[element]]
 id = "list"
 name = "Online Players"
 kind = "list"
-parent = "active"
-rect = [108, 350, 448, 98]
-hit = [127, 347, 434, 98]
+rect = [6, 20, 448, 98]
+hit = [25, 17, 434, 98]
 source = "playerlist.shown"
 rows = 7
 columns = 1
@@ -140,26 +105,53 @@ style = "panel-list"
 id = "scroll"
 name = "Player List Scroll Bar"
 kind = "scrollbar"
-parent = "active"
-rect = [569, 350, 17, 98]
+rect = [467, 20, 17, 98]
 target = "list"
 travel = 50
-up = { rect = [569, 350, 17, 16], sprite = "panels.scroll-up" }
-down = { rect = [569, 432, 17, 16], sprite = "panels.scroll-down" }
-thumb = { rect = [569, 366, 16, 15], sprite = "panels.scroll-thumb" }
+step = 1
+repeat = 4
+up = { rect = [467, 20, 16, 15], hit = [467, 20, 17, 16], sprite = "panels.scroll-up" }
+down = { rect = [467, 102, 16, 15], hit = [467, 102, 17, 16], sprite = "panels.scroll-down" }
+thumb = { rect = [467, 36, 16, 15], hit = [467, 36, 16, 15], sprite = "panels.scroll-thumb" }
 
-[[element]]
-id = "behavior"
-name = "Player List Behaviour"
-kind = "special"
-special = "playerlist-behaviour"
-parent = "active"
-rect = [102, 330, 485, 119]
-[element.settings]
-open = "OpenPlayerlistPanel clears the list, asks the server for online players, starts the 5-tick panel click cooldown and loads background 136; no status message."
-icons = "shown_icon_types 4 -> small icon 12, 9 -> 13, 5 -> 14, 10 -> 15, 6 -> 10, otherwise 9 (small_icons graphic 132, GetSmallIconRect)."
-filter = "CycleFilter: all -> friends -> marked -> guild (only when status->IsInGuild) -> all; Sort each full column and cut the name prefix; friends matches social friends, marked keeps icon types 4,5,9,10, guild matches the own guild tag case-insensitively dropping a trailing space in three-character tags."
-texts = "AddPlayer capitalises name, second text, guild tag and class; empty second/guild/class show '-'; count right-aligned at 580,332; rows at x 124 name, 261 second, 405 guild, 460 class."
-right_click = "Right click row x 127..560 y 347..444 computes row = top_line + (y - 347) / 14 and puts '!' + shown name + ' ' into chat."
-scroll = "Up 350..365, down 432..447, thumb 366 + offset..+381, travel 50; held arrows repeat after 4 ticks; wheel scrolls; hover lights arrows; thumb drag maps 0..50 to lines (count - 7) * ratio."
-source = "Ctrl_playerlist.cpp:1-337, Gfx_interface.cpp:1308-1393, Sys_mouse.cpp:5134-5149"
+[[preview]]
+name = "empty"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
+[preview.values]
+"playerlist.shown" = []
+"playerlist.count" = 0
+"playerlist.filter" = "all"
+
+[[preview]]
+name = "full"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
+[preview.values]
+"playerlist.shown" = [{ "item.icon" = "iface.small-icon-9", "item.name" = "Aria", "item.title" = "The Brave", "item.guild" = "NW", "item.class" = "Warrior" }, { "item.icon" = "iface.small-icon-12", "item.name" = "Bram", "item.title" = "The Quiet", "item.guild" = "-", "item.class" = "Rogue" }, { "item.icon" = "iface.small-icon-9", "item.name" = "Cora", "item.title" = "The Swift", "item.guild" = "Sun", "item.class" = "Mage" }, { "item.icon" = "iface.small-icon-13", "item.name" = "Dax", "item.title" = "The Kind", "item.guild" = "-", "item.class" = "Priest" }, { "item.icon" = "iface.small-icon-14", "item.name" = "Elowen", "item.title" = "The Bold", "item.guild" = "NW", "item.class" = "Archer" }, { "item.icon" = "iface.small-icon-9", "item.name" = "Finn", "item.title" = "The Wise", "item.guild" = "Moon", "item.class" = "Bard" }, { "item.icon" = "iface.small-icon-15", "item.name" = "Gwen", "item.title" = "The Lost", "item.guild" = "-", "item.class" = "Warrior" }, { "item.icon" = "iface.small-icon-10", "item.name" = "Hale", "item.title" = "The Brave", "item.guild" = "NW", "item.class" = "Rogue" }, { "item.icon" = "iface.small-icon-9", "item.name" = "Iris", "item.title" = "The Quiet", "item.guild" = "-", "item.class" = "Mage" }, { "item.icon" = "iface.small-icon-12", "item.name" = "Jory", "item.title" = "The Swift", "item.guild" = "Sun", "item.class" = "Priest" }, { "item.icon" = "iface.small-icon-9", "item.name" = "Kira", "item.title" = "The Kind", "item.guild" = "-", "item.class" = "Archer" }, { "item.icon" = "iface.small-icon-13", "item.name" = "Lark", "item.title" = "The Bold", "item.guild" = "NW", "item.class" = "Bard" }, { "item.icon" = "iface.small-icon-14", "item.name" = "Mira", "item.title" = "The Wise", "item.guild" = "Moon", "item.class" = "Warrior" }, { "item.icon" = "iface.small-icon-15", "item.name" = "Nora", "item.title" = "The Lost", "item.guild" = "-", "item.class" = "Rogue" }]
+"playerlist.count" = 14
+"playerlist.filter" = "all"
+
+[[preview]]
+name = "scrolled-middle"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
+[preview.values]
+"playerlist.shown" = [{ "item.icon" = "iface.small-icon-9", "item.name" = "Aria", "item.title" = "The Brave", "item.guild" = "NW", "item.class" = "Warrior" }, { "item.icon" = "iface.small-icon-12", "item.name" = "Bram", "item.title" = "The Quiet", "item.guild" = "-", "item.class" = "Rogue" }, { "item.icon" = "iface.small-icon-9", "item.name" = "Cora", "item.title" = "The Swift", "item.guild" = "Sun", "item.class" = "Mage" }, { "item.icon" = "iface.small-icon-13", "item.name" = "Dax", "item.title" = "The Kind", "item.guild" = "-", "item.class" = "Priest" }, { "item.icon" = "iface.small-icon-14", "item.name" = "Elowen", "item.title" = "The Bold", "item.guild" = "NW", "item.class" = "Archer" }, { "item.icon" = "iface.small-icon-9", "item.name" = "Finn", "item.title" = "The Wise", "item.guild" = "Moon", "item.class" = "Bard" }, { "item.icon" = "iface.small-icon-15", "item.name" = "Gwen", "item.title" = "The Lost", "item.guild" = "-", "item.class" = "Warrior" }, { "item.icon" = "iface.small-icon-10", "item.name" = "Hale", "item.title" = "The Brave", "item.guild" = "NW", "item.class" = "Rogue" }, { "item.icon" = "iface.small-icon-9", "item.name" = "Iris", "item.title" = "The Quiet", "item.guild" = "-", "item.class" = "Mage" }, { "item.icon" = "iface.small-icon-12", "item.name" = "Jory", "item.title" = "The Swift", "item.guild" = "Sun", "item.class" = "Priest" }, { "item.icon" = "iface.small-icon-9", "item.name" = "Kira", "item.title" = "The Kind", "item.guild" = "-", "item.class" = "Archer" }, { "item.icon" = "iface.small-icon-13", "item.name" = "Lark", "item.title" = "The Bold", "item.guild" = "NW", "item.class" = "Bard" }, { "item.icon" = "iface.small-icon-14", "item.name" = "Mira", "item.title" = "The Wise", "item.guild" = "Moon", "item.class" = "Warrior" }, { "item.icon" = "iface.small-icon-15", "item.name" = "Nora", "item.title" = "The Lost", "item.guild" = "-", "item.class" = "Rogue" }]
+"playerlist.count" = 14
+"playerlist.filter" = "all"
+"panel-playerlist.scroll" = 4
+
+[[preview]]
+name = "scroll-hover"
+hover = "scroll#down"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
+[preview.values]
+"playerlist.shown" = [{ "item.icon" = "iface.small-icon-9", "item.name" = "Aria", "item.title" = "The Brave", "item.guild" = "NW", "item.class" = "Warrior" }, { "item.icon" = "iface.small-icon-12", "item.name" = "Bram", "item.title" = "The Quiet", "item.guild" = "-", "item.class" = "Rogue" }, { "item.icon" = "iface.small-icon-9", "item.name" = "Cora", "item.title" = "The Swift", "item.guild" = "Sun", "item.class" = "Mage" }, { "item.icon" = "iface.small-icon-13", "item.name" = "Dax", "item.title" = "The Kind", "item.guild" = "-", "item.class" = "Priest" }, { "item.icon" = "iface.small-icon-14", "item.name" = "Elowen", "item.title" = "The Bold", "item.guild" = "NW", "item.class" = "Archer" }, { "item.icon" = "iface.small-icon-9", "item.name" = "Finn", "item.title" = "The Wise", "item.guild" = "Moon", "item.class" = "Bard" }, { "item.icon" = "iface.small-icon-15", "item.name" = "Gwen", "item.title" = "The Lost", "item.guild" = "-", "item.class" = "Warrior" }, { "item.icon" = "iface.small-icon-10", "item.name" = "Hale", "item.title" = "The Brave", "item.guild" = "NW", "item.class" = "Rogue" }]
+"playerlist.count" = 8
+"playerlist.filter" = "all"
+
+[[preview]]
+name = "filter-marked"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
+[preview.values]
+"playerlist.shown" = [{ "item.icon" = "iface.small-icon-12", "item.name" = "Bram", "item.title" = "The Quiet", "item.guild" = "-", "item.class" = "Rogue" }, { "item.icon" = "iface.small-icon-13", "item.name" = "Dax", "item.title" = "The Kind", "item.guild" = "-", "item.class" = "Priest" }, { "item.icon" = "iface.small-icon-14", "item.name" = "Elowen", "item.title" = "The Bold", "item.guild" = "NW", "item.class" = "Archer" }, { "item.icon" = "iface.small-icon-15", "item.name" = "Gwen", "item.title" = "The Lost", "item.guild" = "-", "item.class" = "Warrior" }, { "item.icon" = "iface.small-icon-12", "item.name" = "Jory", "item.title" = "The Swift", "item.guild" = "Sun", "item.class" = "Priest" }, { "item.icon" = "iface.small-icon-13", "item.name" = "Lark", "item.title" = "The Bold", "item.guild" = "NW", "item.class" = "Bard" }, { "item.icon" = "iface.small-icon-14", "item.name" = "Mira", "item.title" = "The Wise", "item.guild" = "Moon", "item.class" = "Warrior" }]
+"playerlist.count" = 7
+"playerlist.filter" = "marked"
