@@ -295,7 +295,7 @@ fn default_client_tables_keep_every_existing_picture() {
         "default effect pictures changed"
     );
     assert_eq!(
-        outfit_hash, 0x8c2f1d3925093911,
+        outfit_hash, 0x2d83421d2e2a2179,
         "default outfit pictures changed"
     );
 }
@@ -482,7 +482,7 @@ fn weapon_swing_effect_and_health_bar_follow_the_tables() {
         10,
         0,
     );
-    assert_eq!(player[0].dst, (10 - 18, 20 - 30));
+    assert_eq!(player[0].dst, (10 - 9, 20 - 30));
     assert_eq!(player[2].src_rect.unwrap().width, 5);
     assert_eq!(player[2].src_rect.unwrap().y, 7 * 2 + 37);
 }
@@ -497,27 +497,27 @@ fn label_and_balloon_places_are_editable_and_gold_uses_the_table() {
     let mut tables = ClientTables::defaults_03x();
     assert_eq!(
         npc_name_position(&tables, (100, 100), 40, 30, 20),
-        (100 + 306 - 13, 100 + 135 - 20 - 40)
+        (100 + 28 - 13, 100 + 1 - 20 - 40)
     );
     assert_eq!(
         npc_balloon_position(&tables, (100, 100), 40, 30, 20),
-        (100 + 302 - 15, 100 + 112 - 20 - 40)
+        (100 + 24 - 15, 100 - 22 - 20 - 40)
     );
     assert_eq!(
         player_name_position(&tables, (100, 100), 1, 30, 20),
-        (100 + 306 - 13, 100 + 90 - 20 - 2)
+        (100 + 28 - 13, 100 - 44 - 20 - 2)
     );
     assert_eq!(
         player_text_position(&tables, (100, 100), 0, 30, 20),
-        (100 + 308 - 13, 100 + 84 - 20)
+        (100 + 30 - 13, 100 - 50 - 20)
     );
     assert_eq!(
         player_balloon_position(&tables, (100, 100), 1, 30, 20),
-        (100 + 302 - 15, 100 + 76 - 20 - 2)
+        (100 + 24 - 15, 100 - 58 - 20 - 2)
     );
     assert_eq!(
         item_name_position(&tables, (100, 100), 30, 20),
-        (100 + 306 - 13, 100 + 135 - 20)
+        (100 + 28 - 13, 100 + 1 - 20)
     );
     tables
         .places
@@ -584,7 +584,7 @@ fn character_screen_and_hat_shield_edits_change_the_character_scene() {
         (100, 100),
         &source,
     );
-    assert_eq!(moved[0].dst, (base[0].dst.0 + 18 - 6, base[0].dst.1));
+    assert_eq!(moved[0].dst, (base[0].dst.0 + 27 - 6, base[0].dst.1));
 
     // Hat mode and shield back flag are table-driven.
     tables.hats[3].hair = HatHair::Hidden;
@@ -601,4 +601,107 @@ fn character_screen_and_hat_shield_edits_change_the_character_scene() {
         &source,
     );
     assert_eq!(sprites.len(), 1, "hat still composes into the cell");
+}
+
+#[test]
+fn outfit_pictures_are_the_old_ones_moved_up_and_left_by_the_view_clip() {
+    use crate::actors::{
+        Appearance, CharacterAction, Direction, Equipment, Gender, character_sprites,
+    };
+    use eostudio_core::client_tables::{ClientTables, PlaceId};
+    use std::sync::Arc;
+
+    let mut old_tables = ClientTables::defaults_03x();
+    old_tables
+        .places
+        .iter_mut()
+        .find(|place| place.id == PlaceId::CharacterAnchor)
+        .unwrap()
+        .x = 32;
+    old_tables
+        .places
+        .iter_mut()
+        .find(|place| place.id == PlaceId::CharacterAnchor)
+        .unwrap()
+        .y = -32;
+    let new_source = SynthSource::new();
+    let old_source = SynthSource::new().with_tables(Arc::new(old_tables));
+    let outfits = [
+        (
+            Appearance {
+                gender: Gender::Female,
+                skin: 0,
+                hair_style: 1,
+                hair_color: 0,
+            },
+            Equipment {
+                armor: Some(DollGraphic::new(1)),
+                boots: None,
+                hat: None,
+                weapon: None,
+                shield: None,
+            },
+        ),
+        (
+            Appearance {
+                gender: Gender::Male,
+                skin: 1,
+                hair_style: 3,
+                hair_color: 2,
+            },
+            Equipment {
+                armor: Some(DollGraphic::new(2)),
+                boots: Some(DollGraphic::new(2)),
+                hat: Some(DollGraphic::new(8)),
+                weapon: Some(DollGraphic::new(24)),
+                shield: Some(DollGraphic::new(10)),
+            },
+        ),
+    ];
+    for (appearance, equipment) in outfits {
+        for direction in Direction::ALL {
+            for action in [
+                CharacterAction::Stand,
+                CharacterAction::Walk,
+                CharacterAction::Attack,
+                CharacterAction::Cast,
+                CharacterAction::SitChair,
+                CharacterAction::SitFloor,
+                CharacterAction::Ranged,
+            ] {
+                for frame in 0..4u8 {
+                    let new = character_sprites(
+                        appearance,
+                        equipment,
+                        direction,
+                        action,
+                        frame,
+                        (100, 100),
+                        &new_source,
+                    );
+                    let old = character_sprites(
+                        appearance,
+                        equipment,
+                        direction,
+                        action,
+                        frame,
+                        (100, 100),
+                        &old_source,
+                    );
+                    assert_eq!(new.len(), old.len());
+                    for (new, old) in new.iter().zip(old.iter()) {
+                        assert_eq!(new.dst, (old.dst.0 - 9, old.dst.1 - 8));
+                        assert_eq!(new.src_rect, old.src_rect);
+                        assert_eq!(new.flip_x, old.flip_x);
+                        assert_eq!(new.blend, old.blend);
+                        assert_eq!(
+                            new_source.pixels(new.src).expect("new cell pixels").pixels,
+                            old_source.pixels(old.src).expect("old cell pixels").pixels,
+                            "the composed cell itself is unchanged"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }

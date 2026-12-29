@@ -195,8 +195,37 @@ impl AtlasCache {
         self.entries.contains_key(&key)
     }
 
+    /// Forgets a cached bitmap so the next use uploads its current pixels
+    /// again (for example after a live paint stroke changed the source).
+    pub fn invalidate(&mut self, key: BitmapRef) -> bool {
+        let Some(entry) = self.entries.remove(&key) else {
+            return false;
+        };
+        self.pinned.remove(&key);
+        if let Some(page) = self.pages.get_mut(&entry.page) {
+            if let Some(shelf_index) = entry.shelf
+                && let Some(shelf) = page.shelves.get_mut(shelf_index)
+            {
+                let x = entry.rect.x.max(0) as u32;
+                let width = entry.rect.width.max(0) as u32;
+                free_range(&mut shelf.free, x, width);
+            }
+            page.entry_count = page.entry_count.saturating_sub(1);
+            if page.entry_count == 0 {
+                let bytes = page.bytes;
+                self.pages.remove(&entry.page);
+                self.total_bytes = self.total_bytes.saturating_sub(bytes);
+            }
+        }
+        true
+    }
+
     pub fn page_count(&self) -> usize {
         self.pages.len()
+    }
+
+    pub fn page_ids(&self) -> impl Iterator<Item = u32> + '_ {
+        self.pages.keys().copied()
     }
 
     pub fn entry_count(&self) -> usize {
@@ -550,6 +579,17 @@ impl Atlas {
 
     pub fn texture(&self, page: u32) -> Option<&wgpu::Texture> {
         self.pages.get(&page).map(|page| &page.texture)
+    }
+
+    /// Drops a cached bitmap and its GPU page when that page becomes empty,
+    /// so the next layout uploads the bitmap's current pixels.
+    pub fn invalidate(&mut self, bitmap: BitmapRef) -> bool {
+        if !self.cache.invalidate(bitmap) {
+            return false;
+        }
+        let live_pages: std::collections::BTreeSet<u32> = self.cache.page_ids().collect();
+        self.pages.retain(|page, _| live_pages.contains(page));
+        true
     }
 
     /// Returns the atlas placement for `bitmap`, uploading its pixels on first

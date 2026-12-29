@@ -5,7 +5,6 @@ use eostudio_core::edit::GfxSnapshot;
 use eostudio_core::project::NativeFs;
 use eostudio_egf::bitmap::Rgba8Image;
 use eostudio_egf::png::{decode_png, encode_png};
-use eostudio_render::Camera;
 
 use crate::gfx_paint_doc::GfxPaintDocument;
 use crate::msg::{
@@ -107,13 +106,6 @@ fn pixel(image: &Rgba8Image, x: u32, y: u32) -> [u8; 4] {
         image.pixels[at + 2],
         image.pixels[at + 3],
     ]
-}
-
-fn raster_preview(h: &mut Harness<App>, key: &DocKey) -> Vec<u8> {
-    let preview = paint_doc(h, key).preview;
-    let source = h.app().bitmaps.clone().expect("bitmap source");
-    let scene = h.ui()[preview].renderer().scene().clone();
-    eostudio_render::rasterise(&scene, &source, 220, 200, Camera::identity()).pixels
 }
 
 fn open_paint(h: &mut Harness<App>, file: &str, id: u32) -> DocKey {
@@ -325,13 +317,10 @@ fn r3_paint_single_layer_round_trip_is_identical_and_writes_no_layer_file() {
     };
     let key = open_paint(&mut h, "gfx025", 1);
     let original_png = project_png(&h, "gfx025", 101);
-    let before_preview = raster_preview(&mut h, &key);
     paint_pixel_click(&mut h, &key, 4, 5);
     let painted = project_image(&h, "gfx025", 101);
     // Frame 0 of the 68x32 spell icon starts at (0,0).
     assert_eq!(pixel(&painted, 4, 5), [255, 0, 0, 255]);
-    let after_preview = raster_preview(&mut h, &key);
-    assert_ne!(before_preview, after_preview, "preview updates live");
     h.send(Msg::Menu(MenuMsg::Save));
     let _ = h.render();
     assert!(!h.app().documents[doc_index(&h, &key)].dirty);
@@ -2067,7 +2056,7 @@ fn assert_layout(h: &Harness<App>, key: &DocKey, width: u32, height: u32, label:
     let mut rects: Vec<(&str, bevel::Rect)> = Vec::new();
     let handles = [
         ("canvas", h.widget_rect(paint.canvas)),
-        ("preview", h.widget_rect(paint.preview)),
+        ("client view", h.widget_rect(paint.client_view)),
         ("layers list", h.widget_rect(paint.layers_canvas)),
         ("palette", h.widget_rect(paint.palette_canvas)),
         ("current swatch", h.widget_rect(paint.current_swatch)),
@@ -2094,8 +2083,7 @@ fn assert_layout(h: &Harness<App>, key: &DocKey, width: u32, height: u32, label:
     // Main regions do not overlap.
     let by_name = |name: &str| rects.iter().find(|(n, _)| *n == name).unwrap().1;
     let canvas = by_name("canvas");
-    let preview = by_name("preview");
-    let palette = by_name("palette");
+    let client_view = by_name("client view");
     let frame_grid = by_name("frame grid");
     let tool_strip = by_name("tool strip");
     let frame_strip = h
@@ -2103,11 +2091,11 @@ fn assert_layout(h: &Harness<App>, key: &DocKey, width: u32, height: u32, label:
         .expect("frame strip visible");
     assert!(canvas.x >= tool_strip.x + tool_strip.width);
     assert!(
-        canvas.right() <= preview.x,
-        "canvas left of side column: {canvas:?} {preview:?}"
+        canvas.right() <= client_view.x,
+        "canvas left of the client view: {canvas:?} {client_view:?}"
     );
     assert!(canvas.bottom() <= frame_strip.y || frame_strip.y <= canvas.y);
-    assert!(preview.y + preview.height <= palette.y);
+    assert!(client_view.y + client_view.height <= height as i32);
     // The canvas keeps most of the document body height at 1024x768.
     if label == "1024" {
         assert!(
@@ -2888,25 +2876,6 @@ fn r3_paint_hat_pixel_key_matches_the_client_preview_and_canvas() {
         "pure black on a hat is a cut-out that hides the hair"
     );
 
-    // The preview composes the character into one hidden sheet cell and blits
-    // it with the black key, not as separate PixelKeyed layer sprites.
-    let preview = paint_doc(&h, &key).preview;
-    let scene = h.ui()[preview].renderer().scene().clone();
-    assert!(
-        scene
-            .sprites
-            .iter()
-            .any(|sprite| sprite.src.gfx == eostudio_render::CHARACTER_CELL_GFX),
-        "hat preview draws the composed character cell"
-    );
-    assert!(
-        scene
-            .sprites
-            .iter()
-            .all(|sprite| !matches!(sprite.blend, eostudio_render::Blend::PixelKeyed)),
-        "the finished cell uses the black key, not PixelKeyed layers"
-    );
-
     // Black from the palette paints the cut-out; the eraser paints the (1,32)
     // see-through key colour.
     let frame_index = paint_doc(&h, &key).current_frame;
@@ -3592,26 +3561,32 @@ fn r3_paint_with_tree_250_and_closed_problems_gives_room_to_the_canvas() {
     let _ = h.render();
     let key = open_paint(&mut h, "gfx021", 7);
     let _ = h.render();
-    let (canvas_before, joint_width, strip_before, doc_width) = {
+    let (canvas_before, client_before, joint_width, strip_before, doc_width) = {
         let paint = paint_doc(&h, &key);
         let canvas = h.widget_rect(paint.canvas).expect("canvas");
+        let client = h.widget_rect(paint.client_panel).expect("client view");
         let tool = h.widget_rect(paint.tool_strip).expect("tools");
         let side = h.widget_rect(paint.side_panel).expect("side");
         let strip = h.widget_rect(paint.frame_strip).expect("strip");
         (
             canvas,
+            client,
             tool.width + side.width,
             strip.height,
-            canvas.width + tool.width + side.width,
+            canvas.width + client.width + tool.width + side.width,
         )
     };
     assert!(
-        canvas_before.width > joint_width,
-        "canvas is the largest horizontal part with a 250 px tree: {canvas_before:?} vs tool+side {joint_width}"
+        (canvas_before.width - client_before.width).abs() <= 2,
+        "canvas and Client View split the room half and half: {canvas_before:?} / {client_before:?}"
     );
     assert!(
-        canvas_before.width * 2 > doc_width,
-        "canvas takes more than half the paint width with a 250 px tree: {canvas_before:?} of {doc_width}"
+        canvas_before.width + client_before.width > joint_width,
+        "the canvas and Client View together are the largest horizontal part with a 250 px tree: {canvas_before:?} + {client_before:?} vs tool+side {joint_width}"
+    );
+    assert!(
+        (canvas_before.width + client_before.width) * 2 > doc_width,
+        "canvas and Client View together take more than half the paint width with a 250 px tree: {canvas_before:?} + {client_before:?} of {doc_width}"
     );
     for id in [
         crate::shell::dock::PROBLEMS_ID,
@@ -3670,10 +3645,407 @@ fn r3_paint_wide_frame_grid_scrolls_sideways_only_when_needed() {
 }
 
 #[test]
-fn r6_paint_preview_shows_project_outfit_and_paints_live() {
-    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r6-paint-outfit") else {
+fn r7_ground_tiles_draw_on_the_client_near_black() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-ground-backdrop") else {
+        eprintln!("skipping r7_ground_tiles_draw_on_the_client_near_black: test data is missing");
+        return;
+    };
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let open = h.app().open.as_ref().expect("open project");
+    let root = open.path.to_string_lossy().into_owned();
+    let (id, black_at) =
+        project
+            .gfx_ids("gfx003")
+            .into_iter()
+            .filter(|id| *id >= 101)
+            .find_map(|id| {
+                let image = project
+                    .gfx_load_image(&NativeFs, &root, "gfx003", id)
+                    .ok()?;
+                let black = image.pixels.as_chunks::<4>().0.iter().enumerate().find_map(
+                    |(index, pixel)| {
+                        let x = index as u32 % image.width;
+                        let y = index as u32 / image.width;
+                        (x > 0
+                            && y > 0
+                            && x + 1 < image.width
+                            && y + 1 < image.height
+                            && pixel[0] == 0
+                            && pixel[1] == 0
+                            && pixel[2] == 0)
+                            .then_some((x, y))
+                    },
+                );
+                let (x, y) = black?;
+                Some((id, (x, y)))
+            })
+            .expect("a gfx003 tile with a black pixel");
+
+    let entry = eostudio_core::gfx_lib::GfxEntry {
+        id,
+        resources: vec![id],
+    };
+    let thumbnail = crate::gfx_preview::entry_thumbnail(&project, &source, "gfx003", &entry)
+        .expect("ground tile thumbnail");
+    assert!(
+        thumbnail
+            .rgba()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|pixel| pixel[3] == 255),
+        "a ground tile thumbnail is opaque (near-black around the diamond)"
+    );
+    assert!(
+        thumbnail
+            .rgba()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| pixel[..3] == [8, 8, 8]),
+        "the black ground pixel shows the client's RGB(8,8,8)"
+    );
+    let key = open_paint(&mut h, "gfx003", id);
+    h.send(Msg::Paint(PaintMsg::Action {
+        doc: key.clone(),
+        action: PaintAction::ZoomActual,
+    }));
+    let _ = h.render();
+    let thumb = {
+        let paint = paint_doc(&h, &key);
+        let frame = &paint.frames[paint.current_frame];
+        let thumb = frame.thumb.clone().expect("frame thumbnail");
+        let rgba = thumb.rgba();
+        let at = ((black_at.1 * thumb.width() + black_at.0) * 4) as usize;
+        [rgba[at], rgba[at + 1], rgba[at + 2], rgba[at + 3]]
+    };
+    assert_eq!(
+        thumb,
+        [8, 8, 8, 255],
+        "Paint's frame grid shows ground black as near-black opaque"
+    );
+    let shot = h.render();
+    let canvas_rect = h.widget_rect(paint_doc(&h, &key).canvas).expect("canvas");
+    let local = paint_doc(&h, &key).canvas_point_for_pixel(black_at.0, black_at.1);
+    let at = (((canvas_rect.y + local.y) as u32 * shot.width + (canvas_rect.x + local.x) as u32)
+        * 4) as usize;
+    assert_eq!(
+        &shot.pixels[at..at + 3],
+        &[8, 8, 8],
+        "Paint's canvas shows ground black as the client near-black, not checkerboard"
+    );
+
+    // The library document preview uses the same near-black view.
+    let library_doc = DocKey::Gfx("gfx003".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(library_doc.clone())));
+    h.render();
+    let (preview, row) = {
+        let index = doc_index(&h, &library_doc);
+        let gfx = h.app().documents[index].gfx.as_ref().expect("gfx doc");
+        (
+            gfx.preview,
+            gfx.entries
+                .iter()
+                .position(|entry| entry.id == id)
+                .expect("ground tile row"),
+        )
+    };
+    h.send(Msg::Gfx(GfxMsg::DocSelect {
+        doc: library_doc,
+        row,
+    }));
+    h.render();
+    let scene = h.ui()[preview].renderer().scene();
+    assert_eq!(
+        scene.clear,
+        Some([8, 8, 8]),
+        "the ground tile preview clears to the client near-black"
+    );
+}
+
+#[test]
+fn r7_paint_interface_keyed_resource_shows_checkerboard() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-paint-interface-keyed")
+    else {
         eprintln!(
-            "skipping r6_paint_preview_shows_project_outfit_and_paints_live: test data is missing"
+            "skipping r7_paint_interface_keyed_resource_shows_checkerboard: test data is missing"
+        );
+        return;
+    };
+    if !project.gfx_ids("gfx002").contains(&124) {
+        eprintln!(
+            "skipping r7_paint_interface_keyed_resource_shows_checkerboard: gfx002 #124 missing"
+        );
+        return;
+    }
+    let key = open_paint(&mut h, "gfx002", 124);
+    let thumb = paint_doc(&h, &key).frames[0]
+        .thumb
+        .clone()
+        .expect("frame thumbnail");
+    assert!(
+        thumb
+            .rgba()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| pixel[3] == 0),
+        "a keyed interface resource shows the checkerboard in Paint"
+    );
+    if project.gfx_ids("gfx002").contains(&125) {
+        let plain = open_paint(&mut h, "gfx002", 125);
+        let thumb = paint_doc(&h, &plain).frames[0]
+            .thumb
+            .clone()
+            .expect("frame thumbnail");
+        assert!(
+            thumb
+                .rgba()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|pixel| pixel[3] == 255),
+            "an unkeyed interface resource stays on black"
+        );
+    }
+}
+
+#[test]
+fn r7_saving_unchanged_graphics_with_backdrops_keeps_identical_bytes() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-backdrop-save") else {
+        eprintln!(
+            "skipping r7_saving_unchanged_graphics_with_backdrops_keeps_identical_bytes: test data is missing"
+        );
+        return;
+    };
+    let ground = project
+        .gfx_ids("gfx003")
+        .into_iter()
+        .find(|id| *id >= 101)
+        .expect("a ground tile");
+    let object = project
+        .gfx_ids("gfx004")
+        .into_iter()
+        .find(|id| *id >= 101)
+        .expect("a map object");
+    let mut cases = vec![("gfx003", ground), ("gfx004", object)];
+    if project.gfx_ids("gfx002").contains(&124) {
+        cases.push(("gfx002", 124));
+    }
+    if project.gfx_ids("gfx001").contains(&104) {
+        cases.push(("gfx001", 104));
+    }
+    for (file, id) in cases {
+        let before = project_png(&h, file, id);
+        let key = open_paint(&mut h, file, id);
+        let _ = h.render();
+        h.send(Msg::Menu(MenuMsg::Save));
+        let _ = h.render();
+        let after = project_png(&h, file, id);
+        assert_eq!(
+            after, before,
+            "{file} #{id} stored PNG bytes stay identical when saved unchanged"
+        );
+        assert!(
+            !h.app().documents[doc_index(&h, &key)].dirty,
+            "opening Paint and saving leaves no dirty document"
+        );
+    }
+}
+
+#[test]
+fn r7_paint_client_view_sits_beside_canvas_on_by_default() {
+    let Some((mut h, _temp, _hooks, _project)) = g1_import_project("r7-client-view-layout") else {
+        eprintln!(
+            "skipping r7_paint_client_view_sits_beside_canvas_on_by_default: test data is missing"
+        );
+        return;
+    };
+    let key = open_paint(&mut h, "gfx021", 7);
+    let _ = h.render();
+    assert!(
+        h.find::<bevel::Viewport<Msg, eostudio_render::gpu::SceneViewport>>("In Game Preview")
+            .is_none(),
+        "the small Preview box in the right column is gone"
+    );
+    assert!(
+        h.find::<bevel::Viewport<Msg, eostudio_render::gpu::SceneViewport>>("Client View")
+            .is_some(),
+        "a real Client View sits beside the canvas by default"
+    );
+    let button = h
+        .find::<Button<Msg>>("Client View")
+        .expect("Paint toolbar has a Client View button");
+    let (canvas_before, client_before, divider, layers_rect, side_rect) = {
+        let paint = paint_doc(&h, &key);
+        (
+            h.widget_rect(paint.canvas).expect("canvas"),
+            h.widget_rect(paint.client_panel).expect("client panel"),
+            h.widget_rect(paint.client_divider).expect("divider"),
+            h.widget_rect(paint.layers_scroll).expect("layers"),
+            h.widget_rect(paint.side_panel).expect("side panel"),
+        )
+    };
+    assert!(
+        (canvas_before.width - client_before.width).abs() <= 2,
+        "canvas and client view split half and half: {canvas_before:?} / {client_before:?}"
+    );
+    assert!(
+        layers_rect.y - side_rect.y <= 24 && layers_rect.height >= side_rect.height / 2,
+        "the layers list takes the removed Preview box's room: {layers_rect:?} in {side_rect:?}"
+    );
+    // Dragging the divider resizes both sides and saves the position.
+    let from = Point::new(divider.x + divider.width / 2, divider.y + 120);
+    let to = Point::new(from.x - 36, from.y);
+    h.drag(from, to);
+    let _ = h.render();
+    let canvas_after = h.widget_rect(paint_doc(&h, &key).canvas).expect("canvas");
+    let client_after = h
+        .widget_rect(paint_doc(&h, &key).client_panel)
+        .expect("client panel");
+    assert!(
+        canvas_after.width + 24 <= canvas_before.width
+            && client_after.width >= client_before.width + 24,
+        "dragging the divider left narrows the canvas and widens Client View: {canvas_before:?}/{client_before:?} -> {canvas_after:?}/{client_after:?}"
+    );
+    let saved_split = h
+        .app()
+        .settings
+        .paint_client_split
+        .expect("divider position saved in settings");
+    assert_eq!(
+        crate::settings::Settings::load().paint_client_split,
+        Some(saved_split)
+    );
+    // The button and View menu command toggle the view and remember it.
+    h.click_widget(button);
+    let _ = h.render();
+    assert!(
+        !h.app().settings.paint_client_view,
+        "button hides Client View"
+    );
+    let client_handle = paint_doc(&h, &key).client_panel;
+    assert!(
+        h.widget_rect(client_handle).is_none(),
+        "the client panel is hidden"
+    );
+    assert!(
+        !crate::settings::Settings::load().paint_client_view,
+        "off state is saved in settings"
+    );
+    h.send(Msg::View(ViewMsg::ToggleClientView));
+    let _ = h.render();
+    assert!(
+        h.app().settings.paint_client_view,
+        "View command shows it again"
+    );
+    let client_handle = paint_doc(&h, &key).client_panel;
+    assert!(
+        h.widget_rect(client_handle).is_some(),
+        "the client panel is visible again"
+    );
+}
+
+#[test]
+fn r7_paint_client_view_renders_the_real_map_and_subject() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-client-view-scene") else {
+        eprintln!(
+            "skipping r7_paint_client_view_renders_the_real_map_and_subject: test data is missing"
+        );
+        return;
+    };
+    let entry = gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"))
+        .into_iter()
+        .next()
+        .expect("an NPC entry");
+    let key = open_paint(&mut h, "gfx021", entry.id);
+    let _ = h.render();
+    let walk = paint_doc(&h, &key)
+        .frames
+        .iter()
+        .position(|frame| frame.caption.starts_with("Walk Down"))
+        .expect("a walk frame");
+    let cell = paint_doc(&h, &key)
+        .frame_cell_center(walk)
+        .expect("frame cell");
+    h.send(Msg::Paint(PaintMsg::FrameMouse {
+        doc: key.clone(),
+        event: mouse_with(
+            MouseKind::Down(bevel::MouseButton::Left),
+            cell,
+            bevel::MouseButton::Left,
+            Modifiers::NONE,
+        ),
+    }));
+    let _ = h.render();
+    let view = paint_doc(&h, &key).client_view;
+    let scene = h.ui()[view].renderer().scene().clone();
+    let camera = h.ui()[view].renderer().camera();
+    assert!(
+        scene.sprites.iter().any(|sprite| sprite.src.gfx == 3),
+        "the Client View draws the real map ground layer, got {} sprites",
+        scene.sprites.len()
+    );
+    assert!(
+        scene.sprites.iter().all(|sprite| sprite.src.gfx != 0),
+        "the Client View hides editor markers"
+    );
+    let frame_resource = paint_doc(&h, &key).frames[walk].resource;
+    assert!(
+        scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src == eostudio_render::BitmapRef::new(21, frame_resource)),
+        "the Client View shows the NPC frame being painted on the sample tile"
+    );
+    assert_eq!(camera.zoom_percent(), 200, "Client View starts at 200%");
+    assert_eq!(scene.clear, Some(eostudio_core::gfx_lib::CLIENT_BACKGROUND));
+}
+
+#[test]
+fn r7_paint_client_view_defaults_to_a_real_map_tile_and_plain_grass_fallback() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-client-view-place") else {
+        eprintln!(
+            "skipping r7_paint_client_view_defaults_to_a_real_map_tile_and_plain_grass_fallback: test data is missing"
+        );
+        return;
+    };
+    let view = crate::client_view::ClientView::new();
+    let place = view
+        .resolved_place(&project)
+        .expect("a project with maps samples a real map tile");
+    let map = project
+        .map_documents
+        .get(&place.map)
+        .expect("the sample map exists");
+    let schema = project.map_schema().expect("map schema");
+    let (width, height) = eostudio_core::map_model::map_tile_size(map, schema);
+    assert!(place.x >= 0 && place.x < width && place.y >= 0 && place.y < height);
+    // A remembered place survives opening and stays on its map.
+    let remembered = crate::client_view::ClientPlace {
+        map: place.map.clone(),
+        x: 0,
+        y: 0,
+    };
+    let mut view = crate::client_view::ClientView::new();
+    view.place = Some(remembered.clone());
+    assert_eq!(view.resolved_place(&project), Some(remembered));
+    // The Client View opens on the first map at 200%.
+    let entry = gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"))
+        .into_iter()
+        .next()
+        .expect("an NPC entry");
+    let key = open_paint(&mut h, "gfx021", entry.id);
+    let _ = h.render();
+    assert_eq!(paint_doc(&h, &key).client_state.zoom, 200);
+}
+
+#[test]
+fn r7_paint_client_view_paperdoll_uses_outfit_and_own_piece() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-client-view-paperdoll")
+    else {
+        eprintln!(
+            "skipping r7_paint_client_view_paperdoll_uses_outfit_and_own_piece: test data is missing"
         );
         return;
     };
@@ -3699,19 +4071,33 @@ fn r6_paint_preview_shows_project_outfit_and_paints_live() {
         .value
     };
     let paint_key = open_paint(&mut h, "gfx015", hat_value as u32);
-    let paint_preview = paint_doc(&h, &paint_key).preview;
-    let scene = h.ui()[paint_preview].renderer().scene().clone();
+    let _ = h.render();
+    let view = paint_doc(&h, &paint_key).client_view;
+    let first_scene = h.ui()[view].renderer().scene().clone();
+    let first_cell = first_scene
+        .sprites
+        .iter()
+        .find(|sprite| sprite.src.gfx == eostudio_render::CHARACTER_CELL_GFX)
+        .expect("paperdoll client view draws a composed character cell")
+        .src;
     assert!(
-        scene
-            .sprites
-            .iter()
-            .any(|sprite| sprite.src.gfx == eostudio_render::CHARACTER_CELL_GFX),
-        "paint preview draws the composed character cell"
+        first_scene.sprites.iter().any(|sprite| sprite.src.gfx == 3),
+        "the character stands on the real map"
     );
-    let before_outfit = raster_preview(&mut h, &paint_key);
-
-    // Choosing a different worn piece in the item preview updates an already
-    // open Paint preview to show the full outfit.
+    let first_pixels = source
+        .pixels(first_cell)
+        .expect("composed cell pixels")
+        .clone();
+    assert!(
+        first_pixels
+            .pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| pixel[..3] != [0, 0, 0]),
+        "the painted hat piece is visible in the composed cell"
+    );
+    // Choosing another worn piece updates the live Paperdoll Client View.
     let item_doc = m47_v1_open_record(&mut h, "items", &hat_key);
     let _ = h.render();
     super::items::pick_outfit_with_picker(
@@ -3722,99 +4108,2453 @@ fn r6_paint_preview_shows_project_outfit_and_paints_live() {
         &armor_key,
     );
     let _ = h.render();
-    let after_outfit = raster_preview(&mut h, &paint_key);
+    let second_scene = h.ui()[view].renderer().scene().clone();
+    let second_cell = second_scene
+        .sprites
+        .iter()
+        .find(|sprite| sprite.src.gfx == eostudio_render::CHARACTER_CELL_GFX)
+        .expect("composed character cell after outfit change")
+        .src;
+    let second_pixels = source
+        .pixels(second_cell)
+        .expect("updated composed cell pixels")
+        .clone();
     assert_ne!(
-        after_outfit, before_outfit,
-        "Paint preview shows the selected armor piece"
+        first_pixels.pixels, second_pixels.pixels,
+        "the Client View shows the chosen armor piece"
+    );
+    // The own piece overrides its slot: a different hat sheet composes differently.
+    let hats: Vec<u32> = gfx_lib::group_entries("gfx015", &project.gfx_ids("gfx015"))
+        .into_iter()
+        .map(|entry| entry.id)
+        .filter(|id| *id != hat_value as u32)
+        .take(1)
+        .collect();
+    if let Some(other_hat) = hats.first() {
+        let other_key = open_paint(&mut h, "gfx015", *other_hat);
+        let _ = h.render();
+        let other_view = paint_doc(&h, &other_key).client_view;
+        let other_scene = h.ui()[other_view].renderer().scene().clone();
+        let other_cell = other_scene
+            .sprites
+            .iter()
+            .find(|sprite| sprite.src.gfx == eostudio_render::CHARACTER_CELL_GFX)
+            .expect("other hat composed cell")
+            .src;
+        let other_pixels = source
+            .pixels(other_cell)
+            .expect("other cell pixels")
+            .clone();
+        assert_ne!(
+            second_pixels.pixels, other_pixels.pixels,
+            "the sheet being painted overrides its own slot"
+        );
+    }
+}
+
+#[test]
+fn r7_paint_client_view_body_and_ground_item_follow_the_painted_frame() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-client-view-body-item")
+    else {
+        eprintln!(
+            "skipping r7_paint_client_view_body_and_ground_item_follow_the_painted_frame: test data is missing"
+        );
+        return;
+    };
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let body_key = open_paint(&mut h, "gfx008", 0);
+    let _ = h.render();
+    let view = paint_doc(&h, &body_key).client_view;
+    let body_scene = h.ui()[view].renderer().scene().clone();
+    let cell_of = |scene: &eostudio_render::Scene| {
+        scene
+            .sprites
+            .iter()
+            .find(|sprite| sprite.src.gfx == eostudio_render::CHARACTER_CELL_GFX)
+            .expect("body client view draws a composed character")
+            .src
+    };
+    let female_cell = cell_of(&body_scene);
+    let female = source
+        .pixels(female_cell)
+        .expect("female body cell")
+        .clone();
+    let male_left = paint_doc(&h, &body_key)
+        .frames
+        .iter()
+        .position(|frame| frame.caption.starts_with("Stand Male Left"))
+        .expect("a male left stand frame");
+    let cell = paint_doc(&h, &body_key)
+        .frame_cell_center(male_left)
+        .expect("frame cell");
+    h.send(Msg::Paint(PaintMsg::FrameMouse {
+        doc: body_key.clone(),
+        event: mouse_with(
+            MouseKind::Down(bevel::MouseButton::Left),
+            cell,
+            bevel::MouseButton::Left,
+            Modifiers::NONE,
+        ),
+    }));
+    let _ = h.render();
+    let male_scene = h.ui()[view].renderer().scene().clone();
+    let male_cell = cell_of(&male_scene);
+    let male = source.pixels(male_cell).expect("male body cell").clone();
+    assert_ne!(
+        female.pixels, male.pixels,
+        "the body Client View follows the frame's gender and facing"
     );
 
-    // Painting the current paperdoll sheet updates the in-game preview as the
-    // stroke is in progress, with the rest of the outfit still worn.
-    let frame = paint_doc(&h, &paint_key).frames[0].rect;
-    let from = (1u32, frame.height / 2);
-    let to = (frame.width.saturating_sub(2), frame.height / 2);
-    let a = paint_doc(&h, &paint_key).canvas_point_for_pixel(from.0, from.1);
-    let b = paint_doc(&h, &paint_key).canvas_point_for_pixel(to.0, to.1);
+    let item_entry = gfx_lib::group_entries("gfx023", &project.gfx_ids("gfx023"))
+        .into_iter()
+        .find(|entry| {
+            source
+                .size(eostudio_render::BitmapRef::new(23, 2 * entry.id + 99))
+                .is_some()
+        })
+        .expect("an item entry with a ground graphic");
+    let item_key = open_paint(&mut h, "gfx023", item_entry.id);
+    let _ = h.render();
+    let item_view = paint_doc(&h, &item_key).client_view;
+    let item_scene = h.ui()[item_view].renderer().scene().clone();
+    let expected = eostudio_render::BitmapRef::new(23, 2 * item_entry.id + 99);
+    assert!(
+        item_scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src == expected),
+        "the ground item is drawn on the sample tile"
+    );
+}
+
+#[test]
+fn r7_paint_client_view_spell_effect_stacks_behind_character_then_front() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-client-view-effect") else {
+        eprintln!(
+            "skipping r7_paint_client_view_spell_effect_stacks_behind_character_then_front: test data is missing"
+        );
+        return;
+    };
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let effect = gfx_lib::group_entries("gfx024", &project.gfx_ids("gfx024"))
+        .into_iter()
+        .find(|entry| {
+            let Ok(id) = u8::try_from(entry.id.saturating_sub(1)) else {
+                return false;
+            };
+            let Some(layers) = eostudio_core::gfx_ids::spell_effect_layers(i64::from(entry.id))
+            else {
+                return false;
+            };
+            eostudio_render::effects::EffectLayer::ALL
+                .iter()
+                .all(|layer| {
+                    eostudio_render::effects::effect_layer_enabled(id, *layer)
+                        && layers[layer.resource_offset() as usize] > 0
+                        && source
+                            .size(eostudio_render::BitmapRef::new(
+                                24,
+                                layers[layer.resource_offset() as usize],
+                            ))
+                            .is_some()
+                })
+        })
+        .expect("an effect entry with all three layers");
+    let key = open_paint(&mut h, "gfx024", effect.id);
+    let _ = h.render();
+    let view = paint_doc(&h, &key).client_view;
+    let scene = h.ui()[view].renderer().scene().clone();
+    let layers = eostudio_core::gfx_ids::spell_effect_layers(i64::from(effect.id)).expect("layers");
+    let behind = eostudio_render::BitmapRef::new(24, layers[0]);
+    let blend = eostudio_render::BitmapRef::new(24, layers[1]);
+    let front = eostudio_render::BitmapRef::new(24, layers[2]);
+    let behind_at = scene
+        .sprites
+        .iter()
+        .position(|sprite| sprite.src == behind)
+        .expect("behind layer");
+    let cell_at = scene
+        .sprites
+        .iter()
+        .position(|sprite| sprite.src.gfx == eostudio_render::CHARACTER_CELL_GFX)
+        .expect("character under the effect");
+    let blend_sprite = scene
+        .sprites
+        .iter()
+        .position(|sprite| sprite.src == blend)
+        .expect("blend layer");
+    let front_at = scene
+        .sprites
+        .iter()
+        .position(|sprite| sprite.src == front)
+        .expect("front layer");
+    assert!(
+        behind_at < cell_at && cell_at < blend_sprite && cell_at < front_at,
+        "effect layer order is Behind, character, then Blend/Front"
+    );
+    assert_eq!(
+        scene.sprites[blend_sprite].blend,
+        eostudio_render::Blend::Half,
+        "the blend layer uses half blending"
+    );
+}
+
+#[test]
+fn r7_paint_client_view_map_graphics_patterns_and_shared_layer_choices() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-client-view-map") else {
+        eprintln!(
+            "skipping r7_paint_client_view_map_graphics_patterns_and_shared_layer_choices: test data is missing"
+        );
+        return;
+    };
+    assert_eq!(
+        crate::client_view::layer_choices(&project, "gfx003"),
+        vec!["ground".to_owned(), "top".to_owned()]
+    );
+    assert_eq!(
+        crate::client_view::layer_choices(&project, "gfx005"),
+        vec!["overlay".to_owned(), "overlay2".to_owned()]
+    );
+    assert_eq!(
+        crate::client_view::layer_choices(&project, "gfx006"),
+        vec!["down_wall".to_owned(), "right_wall".to_owned()]
+    );
+    let schema = project.map_schema().expect("map schema");
+    let layers = &schema.map.as_ref().expect("map schema").graphic_layers;
+    let ground = layers.iter().find(|layer| layer.key == "ground").unwrap();
+    let top = layers.iter().find(|layer| layer.key == "top").unwrap();
+    let objects = layers.iter().find(|layer| layer.key == "objects").unwrap();
+    let down_wall = layers
+        .iter()
+        .find(|layer| layer.key == "down_wall")
+        .unwrap();
+    let right_wall = layers
+        .iter()
+        .find(|layer| layer.key == "right_wall")
+        .unwrap();
+    let ground_cells = crate::client_view::map_graphic_cells(ground, (6, 7));
+    assert_eq!(ground_cells.len(), 25, "ground shows a 5x5 patch");
+    assert!(ground_cells.contains(&(4, 5)) && ground_cells.contains(&(8, 9)));
+    assert_eq!(
+        crate::client_view::map_graphic_cells(top, (6, 7)),
+        vec![(6, 7)],
+        "other layers show one tile"
+    );
+    assert_eq!(
+        crate::client_view::map_graphic_cells(objects, (6, 7)),
+        vec![(6, 7)]
+    );
+    let down_cells = crate::client_view::map_graphic_cells(down_wall, (6, 7));
+    assert_eq!(down_cells.len(), 3, "walls show a run of three tiles");
+    assert_eq!(down_cells, vec![(6, 7), (7, 7), (8, 7)]);
+    let right_cells = crate::client_view::map_graphic_cells(right_wall, (6, 7));
+    assert_eq!(right_cells, vec![(6, 7), (6, 8), (6, 9)]);
+    let (_, default_layer) = crate::client_view::resolved_layer(&project, "gfx006", None).unwrap();
+    assert_eq!(default_layer.key, "down_wall");
+    let (_, chosen) =
+        crate::client_view::resolved_layer(&project, "gfx006", Some("right_wall")).unwrap();
+    assert_eq!(chosen.key, "right_wall");
+
+    // Opening a shared tile library shows the painted tile on the map.
+    let tile = gfx_lib::group_entries("gfx003", &project.gfx_ids("gfx003"))
+        .into_iter()
+        .find(|entry| entry.id >= 101)
+        .expect("a map tile entry");
+    let key = open_paint(&mut h, "gfx003", tile.id);
+    let _ = h.render();
+    let view = paint_doc(&h, &key).client_view;
+    let scene = h.ui()[view].renderer().scene().clone();
+    assert!(
+        scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src == eostudio_render::BitmapRef::new(3, tile.id)),
+        "the painted tile is placed in its map layer"
+    );
+}
+
+#[test]
+fn r7_paint_client_view_interface_picture_is_1x_on_black_without_map() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-client-view-picture") else {
+        eprintln!(
+            "skipping r7_paint_client_view_interface_picture_is_1x_on_black_without_map: test data is missing"
+        );
+        return;
+    };
+    let file = ["gfx001", "gfx002"]
+        .into_iter()
+        .find(|file| !project.gfx_ids(file).is_empty())
+        .expect("an interface library");
+    let id = project.gfx_ids(file)[0];
+    let key = open_paint(&mut h, file, id);
+    let _ = h.render();
+    let view = paint_doc(&h, &key).client_view;
+    let scene = h.ui()[view].renderer().scene().clone();
+    let camera = h.ui()[view].renderer().camera();
+    assert_eq!(camera.zoom_percent(), 100, "interface pictures draw at 1x");
+    assert_eq!(camera.x, 0.0);
+    assert_eq!(camera.y, 0.0);
+    assert_eq!(scene.clear, Some(eostudio_core::gfx_lib::CLIENT_BACKGROUND));
+    assert_eq!(scene.sprites.len(), 1, "no map is drawn behind a picture");
+    let gfx = u16::try_from(gfx_lib::library_number(file).unwrap()).unwrap();
+    assert_eq!(
+        scene.sprites[0].src,
+        eostudio_render::BitmapRef::new(gfx, id)
+    );
+    assert_eq!(scene.sprites[0].dst, (0, 0));
+    assert!(scene.sprites.iter().all(|sprite| sprite.src.gfx != 3));
+}
+
+#[test]
+fn r7_paint_client_view_repaints_live_when_painting_a_map_tile() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-client-view-live-map") else {
+        eprintln!(
+            "skipping r7_paint_client_view_repaints_live_when_painting_a_map_tile: test data is missing"
+        );
+        return;
+    };
+    let tile = gfx_lib::group_entries("gfx003", &project.gfx_ids("gfx003"))
+        .into_iter()
+        .find(|entry| entry.id >= 101)
+        .expect("a map tile entry");
+    let key = open_paint(&mut h, "gfx003", tile.id);
+    let _ = h.render();
+    let frame = frame_snap(&h, &key, 0);
+    let view = paint_doc(&h, &key).client_view;
+    let view_rect = h.widget_rect(view).expect("client view visible");
+    let before = h.render();
+    // Paint a red dot at the centre of the tile frame.
+    let local_x = (frame.rect.x + frame.rect.width / 2).min(frame.rect.width.saturating_sub(1));
+    let local_y = (frame.rect.y + frame.rect.height / 2).min(frame.rect.height.saturating_sub(1));
+    paint_pixel_click(&mut h, &key, local_x, local_y);
+    let after = h.render();
+    let mut changed = 0usize;
+    let x0 = view_rect.x.max(0) as u32;
+    let y0 = view_rect.y.max(0) as u32;
+    let x1 = (view_rect.right()).min(before.width as i32).max(0) as u32;
+    let y1 = (view_rect.bottom()).min(before.height as i32).max(0) as u32;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            if before.pixel(x, y) != after.pixel(x, y) {
+                changed += 1;
+            }
+        }
+    }
+    assert!(
+        changed > 0,
+        "the Client View repaints the painted map tile live ({changed} pixels changed in {view_rect:?})"
+    );
+}
+
+#[test]
+fn r7_paint_client_view_caches_the_map_through_strokes_layers_and_undo() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-client-view-cache") else {
+        eprintln!(
+            "skipping r7_paint_client_view_caches_the_map_through_strokes_layers_and_undo: test data is missing"
+        );
+        return;
+    };
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let hat_key =
+        super::items::outfit_slot_candidates(&project, &source, crate::outfit::OutfitSlot::Hat)
+            .into_iter()
+            .next()
+            .expect("a hat item");
+    let hat_value = {
+        let record = &project.tables["items"][&hat_key];
+        eostudio_render::doll_from_item(
+            record,
+            project.schema("items").expect("items schema"),
+            eostudio_render::EquipSlot::Hat,
+        )
+        .expect("hat doll graphic")
+        .value
+    };
+    let key = open_paint(&mut h, "gfx015", hat_value as u32);
+    let _ = h.render();
+    let view = paint_doc(&h, &key).client_view;
+    let cell_pixels = |h: &mut Harness<App>| {
+        let scene = h.ui()[view].renderer().scene();
+        let sprite = scene
+            .sprites
+            .iter()
+            .find(|sprite| sprite.src.gfx == eostudio_render::CHARACTER_CELL_GFX)
+            .expect("composed character cell");
+        source
+            .pixels(sprite.src)
+            .expect("cell pixels")
+            .pixels
+            .clone()
+    };
+    let initial_pixels = cell_pixels(&mut h);
+    let initial_stats = paint_doc(&h, &key).client_state.stats();
+    assert!(
+        initial_stats.map_builds >= 1,
+        "the map scene is built for the initial view"
+    );
+    assert_eq!(initial_stats.scene_builds, initial_stats.map_builds);
+
+    // Start a brush stroke; the Client View updates live before mouse-up.
+    h.send(Msg::Paint(PaintMsg::Tool {
+        doc: key.clone(),
+        tool: PaintTool::Pencil,
+    }));
+    let frame = frame_snap(&h, &key, 0);
+    let from = (frame.rect.x + 2, frame.rect.y + frame.rect.height / 2);
+    let to = (frame.rect.right() - 2, from.1);
+    let a = paint_doc(&h, &key).canvas_point_for_pixel(from.0, from.1);
+    let b = paint_doc(&h, &key).canvas_point_for_pixel(to.0, to.1);
     send_mouse(
         &mut h,
-        &paint_key,
+        &key,
         MouseKind::Down(bevel::MouseButton::Left),
         a,
         bevel::MouseButton::Left,
     );
-    send_mouse(
-        &mut h,
-        &paint_key,
-        MouseKind::Move,
-        b,
-        bevel::MouseButton::Left,
-    );
+    send_mouse(&mut h, &key, MouseKind::Move, b, bevel::MouseButton::Left);
     let _ = h.render();
-    let during_stroke = raster_preview(&mut h, &paint_key);
+    let during_pixels = cell_pixels(&mut h);
     assert_ne!(
-        during_stroke, after_outfit,
-        "painted pixels update the Paint preview live"
+        during_pixels, initial_pixels,
+        "the Client View shows the stroke while it is in progress"
     );
+    let during_stats = paint_doc(&h, &key).client_state.stats();
+    assert_eq!(
+        during_stats.map_builds, initial_stats.map_builds,
+        "a stroke step does not rebuild the map scene"
+    );
+    assert_eq!(during_stats.scene_builds, initial_stats.scene_builds);
+    assert!(during_stats.live_updates > initial_stats.live_updates);
     send_mouse(
         &mut h,
-        &paint_key,
+        &key,
         MouseKind::Up(bevel::MouseButton::Left),
         b,
         bevel::MouseButton::Left,
     );
     let _ = h.render();
+    let painted_pixels = cell_pixels(&mut h);
+
+    // Hiding the active layer changes the Client View without rebuilding the map.
+    let eye = paint_doc(&h, &key).layer_row_point(0, true);
+    h.send(Msg::Paint(PaintMsg::LayerMouse {
+        doc: key.clone(),
+        event: mouse_with(
+            MouseKind::Down(bevel::MouseButton::Left),
+            eye,
+            bevel::MouseButton::Left,
+            Modifiers::NONE,
+        ),
+    }));
+    let _ = h.render();
+    let hidden_pixels = cell_pixels(&mut h);
+    assert_ne!(
+        hidden_pixels, painted_pixels,
+        "hiding the layer updates the Client View"
+    );
+    let hidden_stats = paint_doc(&h, &key).client_state.stats();
+    assert_eq!(hidden_stats.map_builds, initial_stats.map_builds);
+    let eye = paint_doc(&h, &key).layer_row_point(0, true);
+    h.send(Msg::Paint(PaintMsg::LayerMouse {
+        doc: key.clone(),
+        event: mouse_with(
+            MouseKind::Down(bevel::MouseButton::Left),
+            eye,
+            bevel::MouseButton::Left,
+            Modifiers::NONE,
+        ),
+    }));
+    let _ = h.render();
+    assert_eq!(
+        cell_pixels(&mut h),
+        painted_pixels,
+        "showing the layer restores the painted Client View"
+    );
+
+    // Undo restores the earlier Client View pixels and still reuses the map
+    // (the two visibility toggles and the stroke are three undo steps).
+    for _ in 0..3 {
+        h.send(Msg::Menu(MenuMsg::Undo));
+        let _ = h.render();
+    }
+    assert_eq!(
+        cell_pixels(&mut h),
+        initial_pixels,
+        "undo restores the Client View"
+    );
+    let undo_stats = paint_doc(&h, &key).client_state.stats();
+    assert_eq!(undo_stats.map_builds, initial_stats.map_builds);
+    assert_eq!(undo_stats.scene_builds, initial_stats.scene_builds);
 }
 
 #[test]
-fn r5_paint_preview_uses_largest_whole_zoom_for_frame_and_tile() {
-    for (width, height, label) in [(1024, 768, "1024"), (1920, 1080, "1920")] {
-        let Some((mut h, _temp, _hooks, project)) =
-            open_review_project(&format!("r5-paint-preview-zoom-{label}"), width, height)
-        else {
-            eprintln!("skipping r5_paint_preview_uses_largest_whole_zoom: test data is missing");
-            return;
-        };
-        let id = if project.gfx_ids("gfx021").contains(&7) {
-            7
-        } else {
-            project.gfx_ids("gfx021").into_iter().next().unwrap_or(1)
-        };
-        let key = open_paint(&mut h, "gfx021", id);
+fn r7_paint_client_view_map_tile_stroke_caches_map_and_repaints_only_the_tile() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-client-view-tile-cache")
+    else {
+        eprintln!(
+            "skipping r7_paint_client_view_map_tile_stroke_caches_map_and_repaints_only_the_tile: test data is missing"
+        );
+        return;
+    };
+    let tile = gfx_lib::group_entries("gfx003", &project.gfx_ids("gfx003"))
+        .into_iter()
+        .find(|entry| entry.id >= 101)
+        .expect("a map tile entry");
+    let key = open_paint(&mut h, "gfx003", tile.id);
+    let _ = h.render();
+    let view = paint_doc(&h, &key).client_view;
+    let stats = paint_doc(&h, &key).client_state.stats();
+    assert!(stats.map_builds >= 1, "the map scene is built initially");
+    let frame = frame_snap(&h, &key, 0);
+    let before_prepared = h.ui()[view].renderer().prepared_frames();
+    let local_x = (frame.rect.x + frame.rect.width / 2).min(frame.rect.width.saturating_sub(1));
+    let local_y = (frame.rect.y + frame.rect.height / 2).min(frame.rect.height.saturating_sub(1));
+    paint_pixel_click(&mut h, &key, local_x, local_y);
+    let _ = h.render();
+    let after = paint_doc(&h, &key).client_state.stats();
+    assert_eq!(
+        after.map_builds, stats.map_builds,
+        "painting a map tile repaints through the atlas without rebuilding the map scene"
+    );
+    assert_eq!(after.scene_builds, stats.scene_builds);
+    assert!(after.live_updates > stats.live_updates);
+    assert!(
+        h.ui()[view].renderer().prepared_frames() > before_prepared,
+        "invalidating the painted bitmap re-prepares the viewport even with an identical scene"
+    );
+}
+
+#[test]
+#[ignore = "perf: run with cargo xtask perf"]
+fn perf_paint_client_view_stroke_step_keeps_map_cached() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-client-view-perf") else {
+        eprintln!(
+            "skipping perf_paint_client_view_stroke_step_keeps_map_cached: test data is missing"
+        );
+        return;
+    };
+    let entry = gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"))
+        .into_iter()
+        .find(|entry| {
+            eostudio_core::gfx_sheet::sheet_frames(
+                "gfx021",
+                entry.id,
+                &entry.resources,
+                &|resource| {
+                    let source = h.app().bitmaps.as_ref()?;
+                    source.size(eostudio_render::BitmapRef::new(21, resource))
+                },
+            )
+            .iter()
+            .any(|frame| frame.caption == "Walk Down 2")
+        })
+        .expect("an NPC sheet with a walk frame");
+    let key = open_paint(&mut h, "gfx021", entry.id);
+    let walk = paint_doc(&h, &key)
+        .frames
+        .iter()
+        .position(|frame| frame.caption == "Walk Down 2")
+        .expect("Walk Down 2 frame");
+    let cell = paint_doc(&h, &key)
+        .frame_cell_center(walk)
+        .expect("frame cell");
+    h.send(Msg::Paint(PaintMsg::FrameMouse {
+        doc: key.clone(),
+        event: mouse_with(
+            MouseKind::Down(bevel::MouseButton::Left),
+            cell,
+            bevel::MouseButton::Left,
+            Modifiers::NONE,
+        ),
+    }));
+    h.send(Msg::Paint(PaintMsg::Tool {
+        doc: key.clone(),
+        tool: PaintTool::Brush,
+    }));
+    h.send(Msg::Paint(PaintMsg::BrushSize {
+        doc: key.clone(),
+        size: 2,
+    }));
+    let _ = h.render();
+    let stats = paint_doc(&h, &key).client_state.stats();
+    let start = paint_doc(&h, &key).canvas_point_for_pixel(2, 2);
+    send_mouse(
+        &mut h,
+        &key,
+        MouseKind::Down(bevel::MouseButton::Left),
+        start,
+        bevel::MouseButton::Left,
+    );
+    let _ = h.render();
+    const WARMUP: usize = 3;
+    const MOVES: usize = 20;
+    let mut steps = Vec::with_capacity(MOVES);
+    for index in 0..(WARMUP + MOVES) {
+        let point = Point::new(start.x + (index as i32) % 7, start.y + (index as i32) / 7);
+        let started = Instant::now();
+        send_mouse(
+            &mut h,
+            &key,
+            MouseKind::Move,
+            point,
+            bevel::MouseButton::Left,
+        );
         let _ = h.render();
-        let preview = paint_doc(&h, &key).preview;
-        let preview_rect = h.widget_rect(preview).expect("paint preview visible");
-        let source = h.app().bitmaps.clone().expect("bitmap source");
-        let project = h.app().open.as_ref().expect("open").project.clone();
-        let camera = h.ui()[preview].renderer().camera();
-        let scene = h.ui()[preview].renderer().scene().clone();
-        let bounds = {
-            let paint = paint_doc(&h, &key);
-            let kind = crate::gfx_doc::GfxDocKind::for_library(&paint.file);
-            crate::gfx_paint_doc::paint_preview_bounds(&scene, paint, kind, &project, &source)
+        let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+        if index >= WARMUP {
+            steps.push(elapsed);
         }
-        .expect("preview frame and tile bounds");
-        let view = (preview_rect.width, preview_rect.height);
-        let zoom = camera.zoom_percent();
-        assert_eq!(
-            zoom % 100,
-            0,
-            "{label}: preview uses a whole zoom, not {zoom}%"
+    }
+    send_mouse(
+        &mut h,
+        &key,
+        MouseKind::Up(bevel::MouseButton::Left),
+        start,
+        bevel::MouseButton::Left,
+    );
+    let avg = steps.iter().sum::<f64>() / steps.len().max(1) as f64;
+    let max = steps.iter().copied().fold(0.0, f64::max);
+    let after = paint_doc(&h, &key).client_state.stats();
+    eprintln!(
+        "perf paint Client View stroke step: avg {avg:.3} ms max {max:.3} ms; map builds {} -> {}",
+        stats.map_builds, after.map_builds
+    );
+    assert_eq!(
+        after.map_builds, stats.map_builds,
+        "stroke steps reuse the cached map scene"
+    );
+    assert_eq!(after.scene_builds, stats.scene_builds);
+    perf_budget(
+        "paint stroke step with Client View (event + frame paint)",
+        avg,
+        8.0,
+        true,
+    );
+}
+
+#[test]
+fn r7_paint_client_view_toolbar_is_one_row_and_drives_view_settings() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-client-view-toolbar") else {
+        eprintln!(
+            "skipping r7_paint_client_view_toolbar_is_one_row_and_drives_view_settings: test data is missing"
         );
-        let factor = f64::from(zoom) / 100.0;
+        return;
+    };
+    let form = h.app().form;
+    h.ui().set_form_size(form, 1024, 768);
+    let _ = h.render();
+    let entry = gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"))
+        .into_iter()
+        .next()
+        .expect("an NPC entry");
+    let key = open_paint(&mut h, "gfx021", entry.id);
+    let _ = h.render();
+    let walk = paint_doc(&h, &key)
+        .frames
+        .iter()
+        .position(|frame| frame.caption.starts_with("Walk Down"))
+        .expect("a walk frame");
+    let cell = paint_doc(&h, &key)
+        .frame_cell_center(walk)
+        .expect("frame cell");
+    h.send(Msg::Paint(PaintMsg::FrameMouse {
+        doc: key.clone(),
+        event: mouse_with(
+            MouseKind::Down(bevel::MouseButton::Left),
+            cell,
+            bevel::MouseButton::Left,
+            Modifiers::NONE,
+        ),
+    }));
+    let _ = h.render();
+    let names = [
+        "Client Zoom Out",
+        "Client View Zoom",
+        "Client Zoom In",
+        "Client Fit",
+        "Client Grid",
+        "Client Play",
+        "Client Direction Down",
+        "Client Direction Left",
+        "Client Direction Up",
+        "Client Direction Right",
+        "Map and Coordinates",
+        "Random Place",
+    ];
+    let buttons: Vec<_> = names
+        .iter()
+        .map(|name| {
+            h.find::<Button<Msg>>(name)
+                .unwrap_or_else(|| panic!("toolbar button {name}"))
+        })
+        .collect();
+    let mut ys = BTreeSet::new();
+    for (name, handle) in names.iter().zip(buttons.iter()) {
+        let rect = h
+            .widget_rect(*handle)
+            .unwrap_or_else(|| panic!("{name} laid out at 1024"));
+        assert!(rect.width > 0 && rect.height > 0, "{name} visible");
         assert!(
-            factor >= 2.0,
-            "{label}: the Crow preview is zoomed in to fit the frame and tile instead of staying tiny: {zoom}% in {view:?}, bounds {bounds:?}"
+            rect.x >= 0 && rect.x + rect.width <= 1024,
+            "{name} fits window: {rect:?}"
         );
+        ys.insert(rect.y);
+        let hint = h.ui()[*handle].hint_text();
+        assert!(!hint.is_empty(), "{name} has a short tooltip");
         assert!(
-            bounds.width() * factor <= f64::from(view.0) + 0.01
-                && bounds.height() * factor <= f64::from(view.1) + 0.01,
-            "{label}: frame and tile fit at {zoom}%: bounds {bounds:?}, view {view:?}"
-        );
-        let next = f64::from(zoom + 100) / 100.0;
-        assert!(
-            bounds.width() * next > f64::from(view.0) + 0.01
-                || bounds.height() * next > f64::from(view.1) + 0.01,
-            "{label}: {zoom}% is the largest whole zoom that fits, not {next}x: bounds {bounds:?}, view {view:?}"
+            !hint.contains('\n') && hint.chars().count() <= 80,
+            "{name} hint: {hint:?}"
         );
     }
+    assert_eq!(
+        ys.len(),
+        1,
+        "all Client View toolbar controls share one row: {ys:?}"
+    );
+    let view = paint_doc(&h, &key).client_view;
+    assert!(
+        h.ui()[view].hint_text().is_empty(),
+        "no help tooltip over the Client View"
+    );
+    let project_key =
+        crate::settings::Settings::project_key(&h.app().open.as_ref().expect("open").path);
+    let zoom_button = h
+        .find::<Button<Msg>>("Client View Zoom")
+        .expect("zoom percentage");
+    let zoom_in_button = h.find::<Button<Msg>>("Client Zoom In").expect("zoom in");
+    let zoom_out_button = h.find::<Button<Msg>>("Client Zoom Out").expect("zoom out");
+    let fit_button = h.find::<Button<Msg>>("Client Fit").expect("fit");
+    let grid_button = h.find::<Button<Msg>>("Client Grid").expect("grid");
+    let play_button = h.find::<Button<Msg>>("Client Play").expect("play");
+    let left_button = h
+        .find::<Button<Msg>>("Client Direction Left")
+        .expect("direction left");
+
+    h.click_widget(zoom_in_button);
+    let _ = h.render();
+    assert_eq!(paint_doc(&h, &key).client_state.zoom, 300);
+    assert_eq!(h.ui()[zoom_button].caption(), "300%");
+    assert_eq!(
+        crate::settings::Settings::load()
+            .paint_client_for(&project_key)
+            .zoom,
+        Some(300),
+        "zoom persists per project"
+    );
+    assert_eq!(h.ui()[view].renderer().camera().zoom_percent(), 300);
+    h.click_widget(zoom_out_button);
+    let _ = h.render();
+    assert_eq!(paint_doc(&h, &key).client_state.zoom, 200);
+    h.click_widget(zoom_in_button);
+    let _ = h.render();
+    h.click_widget(fit_button);
+    let _ = h.render();
+    let fitted = paint_doc(&h, &key).client_state.zoom;
+    assert!(
+        fitted >= 100 && fitted.is_multiple_of(100),
+        "Fit uses a whole zoom: {fitted}"
+    );
+    assert_eq!(h.ui()[zoom_button].caption(), format!("{fitted}%"));
+
+    // Grid toggles the tile grid overlay and saves per project.
+    assert!(h.ui()[view].renderer().scene().lines.is_empty());
+    h.click_widget(grid_button);
+    let _ = h.render();
+    assert!(paint_doc(&h, &key).client_state.grid);
+    assert!(
+        !h.ui()[view].renderer().scene().lines.is_empty(),
+        "Grid draws the tile grid"
+    );
+    assert_eq!(
+        crate::settings::Settings::load()
+            .paint_client_for(&project_key)
+            .grid,
+        Some(true)
+    );
+    h.click_widget(grid_button);
+    let _ = h.render();
+    assert!(!paint_doc(&h, &key).client_state.grid);
+
+    // Play animates the viewport and drives the map/subject clock.
+    h.click_widget(play_button);
+    let _ = h.render();
+    assert!(paint_doc(&h, &key).client_state.playing);
+    assert!(
+        h.ui()[view].is_animating(),
+        "Play starts viewport animation"
+    );
+    h.send(Msg::Paint(PaintMsg::ClientEvent {
+        doc: key.clone(),
+        event: crate::client_view::ClientViewEvent::Frame {
+            since: std::time::Duration::from_millis(1200),
+        },
+    }));
+    let _ = h.render();
+    assert!(paint_doc(&h, &key).client_state.clock.ticks() > 0);
+    h.click_widget(play_button);
+    let _ = h.render();
+    assert!(!paint_doc(&h, &key).client_state.playing);
+    assert!(
+        !h.ui()[view].is_animating(),
+        "pausing stops viewport animation"
+    );
+
+    // Direction buttons face the subject and update the checked state.
+    let before = h.ui()[view].renderer().scene().clone();
+    h.click_widget(left_button);
+    let _ = h.render();
+    assert_eq!(
+        paint_doc(&h, &key).client_state.direction_override,
+        Some(eostudio_render::Direction::Left)
+    );
+    assert!(h.ui()[left_button].is_checked());
+    let after = h.ui()[view].renderer().scene().clone();
+    assert_ne!(before.sprites, after.sprites, "direction turns the NPC");
+}
+
+#[test]
+fn r7_paint_client_view_shared_library_has_a_layer_chooser() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-client-view-layers-ui")
+    else {
+        eprintln!(
+            "skipping r7_paint_client_view_shared_library_has_a_layer_chooser: test data is missing"
+        );
+        return;
+    };
+    let wall = gfx_lib::group_entries("gfx006", &project.gfx_ids("gfx006"))
+        .into_iter()
+        .find(|entry| entry.id >= 101)
+        .expect("a wall entry");
+    let key = open_paint(&mut h, "gfx006", wall.id);
+    let _ = h.render();
+    let layer_button = h
+        .find::<Button<Msg>>("Map Layer")
+        .expect("shared library has a layer chooser");
+    assert!(h.widget_rect(layer_button).is_some());
+    assert!(
+        h.ui()[layer_button].hint_text().contains("Down Wall"),
+        "tooltip names the current layer: {}",
+        h.ui()[layer_button].hint_text()
+    );
+    let view = paint_doc(&h, &key).client_view;
+    let before = h.ui()[view].renderer().scene().clone();
+    h.click_widget(layer_button);
+    let _ = h.render();
+    assert_eq!(
+        paint_doc(&h, &key).client_state.layer.as_deref(),
+        Some("right_wall")
+    );
+    assert!(
+        h.ui()[layer_button].hint_text().contains("Right Wall"),
+        "tooltip follows the chosen layer"
+    );
+    let after = h.ui()[view].renderer().scene().clone();
+    assert_ne!(
+        before.sprites, after.sprites,
+        "layer choice redraws the subject"
+    );
+    // A non-shared library has no layer chooser.
+    let npc = gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"))
+        .into_iter()
+        .next()
+        .expect("an NPC entry");
+    let npc_key = open_paint(&mut h, "gfx021", npc.id);
+    let _ = h.render();
+    let npc_layer = paint_doc(&h, &npc_key).client_toolbar.layer;
+    assert!(
+        h.widget_rect(npc_layer).is_none(),
+        "no chooser for one-layer files"
+    );
+}
+
+#[test]
+fn r7_paint_client_view_pans_zooms_clicks_tiles_and_remembers_the_place() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-client-view-gestures") else {
+        eprintln!(
+            "skipping r7_paint_client_view_pans_zooms_clicks_tiles_and_remembers_the_place: test data is missing"
+        );
+        return;
+    };
+    let entry = gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"))
+        .into_iter()
+        .next()
+        .expect("an NPC entry");
+    let key = open_paint(&mut h, "gfx021", entry.id);
+    let _ = h.render();
+    let view = paint_doc(&h, &key).client_view;
+    let rect = h.widget_rect(view).expect("client view visible");
+    let point = Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    let project_key =
+        crate::settings::Settings::project_key(&h.app().open.as_ref().expect("open").path);
+
+    // Wheel zooms in whole levels around the pointer.
+    h.wheel(point, 1);
+    let _ = h.render();
+    assert_eq!(paint_doc(&h, &key).client_state.zoom, 300);
+    h.wheel(point, -1);
+    let _ = h.render();
+    assert_eq!(paint_doc(&h, &key).client_state.zoom, 200);
+    // Pinch zooms in and out.
+    h.pinch(point, 0.2);
+    let _ = h.render();
+    assert_eq!(paint_doc(&h, &key).client_state.zoom, 300);
+    let zoom = paint_doc(&h, &key).client_state.zoom;
+    assert_eq!(zoom, 300);
+
+    // Two-finger scroll pans instead of zooming.
+    let camera_before = paint_doc(&h, &key).client_state.camera;
+    h.wheel_pixels(point, 12.0, 6.0);
+    let _ = h.render();
+    let camera_after = paint_doc(&h, &key).client_state.camera;
+    assert_ne!(
+        camera_before, camera_after,
+        "two-finger scroll pans the view"
+    );
+    assert_eq!(paint_doc(&h, &key).client_state.zoom, zoom);
+
+    // Right-drag and middle-drag pan 1:1 at the current zoom.
+    for button in [bevel::MouseButton::Right, bevel::MouseButton::Middle] {
+        let before = paint_doc(&h, &key).client_state.camera.unwrap();
+        let start = Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2);
+        h.pointer_move(start);
+        h.mouse_button(button, true);
+        h.pointer_move(Point::new(start.x + 24, start.y + 8));
+        h.mouse_button(button, false);
+        let _ = h.render();
+        let after = paint_doc(&h, &key).client_state.camera.unwrap();
+        assert_ne!(before, after, "{button:?} drag pans the view");
+    }
+
+    // A left click moves the sample to the tile under the pointer.
+    let place_before = paint_doc(&h, &key)
+        .client_state
+        .resolved_place(&project)
+        .expect("sample place");
+    let camel = paint_doc(&h, &key)
+        .client_state
+        .resolved_camera(&project)
+        .unwrap();
+    let zoom_now = paint_doc(&h, &key).client_state.zoom;
+    let mut chosen = None;
+    for (dx, dy) in [
+        (80, 40),
+        (-80, 40),
+        (80, -40),
+        (-80, -40),
+        (120, 0),
+        (0, 80),
+        (100, 60),
+        (-100, 60),
+    ] {
+        let local = (rect.width / 2 + dx, rect.height / 2 + dy);
+        if local.0 < 4 || local.1 < 4 || local.0 >= rect.width - 4 || local.1 >= rect.height - 4 {
+            continue;
+        }
+        let world = (
+            (camel.0 + f64::from(local.0) * 100.0 / f64::from(zoom_now)).floor() as i32,
+            (camel.1 + f64::from(local.1) * 100.0 / f64::from(zoom_now)).floor() as i32,
+        );
+        let tile = eostudio_render::map::view_to_tile((0, 0), world);
+        if tile != (place_before.x, place_before.y) {
+            chosen = Some((Point::new(rect.x + local.0, rect.y + local.1), tile));
+            break;
+        }
+    }
+    let (click, expected_tile) = chosen.expect("an off-center tile inside the viewport");
+    h.click(click);
+    let _ = h.render();
+    let place_after = paint_doc(&h, &key)
+        .client_state
+        .resolved_place(&project)
+        .expect("sample place after click");
+    assert_eq!(
+        (place_after.x, place_after.y),
+        expected_tile,
+        "left click moves the sample to the tile under the pointer"
+    );
+    assert_eq!(place_after.map, place_before.map);
+    assert_ne!(
+        (place_after.x, place_after.y),
+        (place_before.x, place_before.y),
+        "clicked an off-center tile"
+    );
+    assert_eq!(
+        h.app()
+            .open
+            .as_ref()
+            .expect("open")
+            .project
+            .map_documents
+            .len(),
+        project.map_documents.len()
+    );
+    let saved = crate::settings::Settings::load()
+        .paint_client_for(&project_key)
+        .place
+        .expect("clicked place saved");
+    assert_eq!(
+        saved,
+        crate::client_view::ClientPlace {
+            map: place_after.map.clone(),
+            x: place_after.x,
+            y: place_after.y,
+        }
+    );
+}
+
+#[test]
+fn r7_paint_client_view_map_button_uses_the_coordinate_picker() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-client-view-place-picker")
+    else {
+        eprintln!(
+            "skipping r7_paint_client_view_map_button_uses_the_coordinate_picker: test data is missing"
+        );
+        return;
+    };
+    let entry = gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"))
+        .into_iter()
+        .next()
+        .expect("an NPC entry");
+    let key = open_paint(&mut h, "gfx021", entry.id);
+    let _ = h.render();
+    let button = h
+        .find::<Button<Msg>>("Map and Coordinates")
+        .expect("Map and Coordinates button");
+    h.click_widget(button);
+    let _ = h.render();
+    let picker = h
+        .app()
+        .coord_picker
+        .as_ref()
+        .expect("coordinate picker opened");
+    let start_map = picker.map_key.clone();
+    let schema = project.map_schema().expect("map schema");
+    let map = project.map_documents.get(&start_map).expect("pick map");
+    let (width, height) = eostudio_core::map_model::map_tile_size(map, schema);
+    let current = paint_doc(&h, &key)
+        .client_state
+        .resolved_place(&project)
+        .expect("current place");
+    let target = if current.x > 0 {
+        (0, current.y)
+    } else {
+        (width.min(2).saturating_sub(1), current.y)
+    };
+    assert!(target.0 >= 0 && target.0 < width && target.1 >= 0 && target.1 < height);
+    h.send(Msg::CoordPicker(crate::msg::CoordPickerMsg::CenterOn {
+        tile: Some(target),
+    }));
+    let _ = h.render();
+    let picker = h.app().coord_picker.as_ref().expect("picker still open");
+    let map_view = &picker.map_view;
+    let rect = h.widget_rect(map_view.viewport).expect("picker viewport");
+    let (sx, sy) = map_view.tile_screen_point(target);
+    h.click(Point::new(rect.x + sx, rect.y + sy));
+    let _ = h.render();
+    assert!(
+        h.app().coord_picker.is_none(),
+        "picker closes after picking"
+    );
+    let place = paint_doc(&h, &key)
+        .client_state
+        .resolved_place(&project)
+        .expect("picked place");
+    assert_eq!(
+        (place.map.clone(), place.x, place.y),
+        (start_map.clone(), target.0, target.1)
+    );
+    assert_eq!(
+        paint_doc(&h, &key).client_state.camera,
+        None,
+        "picking centers on the chosen tile"
+    );
+    assert_eq!(
+        paint_doc(&h, &key).client_state.resolved_place(&project),
+        Some(place)
+    );
+}
+
+#[test]
+fn r7_paint_client_view_random_place_is_seeded_and_never_repeats() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-client-view-random") else {
+        eprintln!(
+            "skipping r7_paint_client_view_random_place_is_seeded_and_never_repeats: test data is missing"
+        );
+        return;
+    };
+    let first = crate::client_view::random_place(&project, None, 42).expect("a random place");
+    let again = crate::client_view::random_place(&project, None, 42).expect("same random place");
+    assert_eq!(first, again, "the same seed picks the same place");
+    let schema = project.map_schema().expect("map schema");
+    let map = project.map_documents.get(&first.map).expect("valid map");
+    let (width, height) = eostudio_core::map_model::map_tile_size(map, schema);
+    assert!(first.x >= 0 && first.x < width && first.y >= 0 && first.y < height);
+    let mut current = Some(first.clone());
+    for seed in 0..20u64 {
+        let next = crate::client_view::random_place(&project, current.as_ref(), seed)
+            .expect("another random place");
+        assert_ne!(
+            next,
+            *current.as_ref().unwrap(),
+            "random place never repeats the current place"
+        );
+        current = Some(next);
+    }
+    // The toolbar button moves the sample twice to different places and saves it.
+    let entry = gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"))
+        .into_iter()
+        .next()
+        .expect("an NPC entry");
+    let key = open_paint(&mut h, "gfx021", entry.id);
+    let _ = h.render();
+    let button = h
+        .find::<Button<Msg>>("Random Place")
+        .expect("Random Place button");
+    let before = paint_doc(&h, &key)
+        .client_state
+        .resolved_place(&project)
+        .expect("initial place");
+    h.click_widget(button);
+    let _ = h.render();
+    let first_random = paint_doc(&h, &key)
+        .client_state
+        .resolved_place(&project)
+        .expect("first random");
+    assert_ne!(first_random, before, "Random Place moves the sample");
+    h.click_widget(button);
+    let _ = h.render();
+    let second_random = paint_doc(&h, &key)
+        .client_state
+        .resolved_place(&project)
+        .expect("second random");
+    assert_ne!(second_random, first_random, "no repeat on the next click");
+    let project_key =
+        crate::settings::Settings::project_key(&h.app().open.as_ref().expect("open").path);
+    assert_eq!(
+        crate::settings::Settings::load()
+            .paint_client_for(&project_key)
+            .place,
+        Some(second_random)
+    );
+}
+
+#[test]
+fn r7_paint_client_view_loads_a_slow_map_on_a_worker_thread() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-client-view-worker") else {
+        eprintln!(
+            "skipping r7_paint_client_view_loads_a_slow_map_on_a_worker_thread: test data is missing"
+        );
+        return;
+    };
+    let entry = gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"))
+        .into_iter()
+        .next()
+        .expect("an NPC entry");
+    let key = open_paint(&mut h, "gfx021", entry.id);
+    let _ = h.render();
+    let before = paint_doc(&h, &key).client_state.stats();
+    h.send(Msg::Paint(PaintMsg::ForceAsyncMapForTest {
+        doc: key.clone(),
+    }));
+    // A key-changing action starts the background map load instead of blocking.
+    h.send(Msg::Paint(PaintMsg::ClientAction {
+        doc: key.clone(),
+        action: crate::msg::ClientViewAction::Grid(true),
+    }));
+    let view = paint_doc(&h, &key).client_view;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while paint_doc(&h, &key).client_state.stats().async_loads == before.async_loads {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "background map load timed out"
+        );
+        let _ = h.wait_for_message(std::time::Duration::from_millis(50));
+    }
+    let _ = h.render();
+    let after = paint_doc(&h, &key).client_state.stats();
+    assert!(
+        after.async_loads > before.async_loads,
+        "worker built the scene"
+    );
+    assert!(after.map_builds > before.map_builds);
+    assert!(!h.ui()[view].renderer().scene().lines.is_empty());
+}
+
+#[test]
+fn r7_paint_client_view_remembers_zoom_grid_and_place_for_the_project() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-client-view-remember") else {
+        eprintln!(
+            "skipping r7_paint_client_view_remembers_zoom_grid_and_place_for_the_project: test data is missing"
+        );
+        return;
+    };
+    let entries = gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"));
+    let first = entries.first().expect("an NPC entry").id;
+    let key = open_paint(&mut h, "gfx021", first);
+    let _ = h.render();
+    let zoom_in = h.find::<Button<Msg>>("Client Zoom In").expect("zoom in");
+    let grid = h.find::<Button<Msg>>("Client Grid").expect("grid");
+    h.click_widget(zoom_in);
+    let _ = h.render();
+    h.click_widget(grid);
+    let _ = h.render();
+    let saved_zoom = paint_doc(&h, &key).client_state.zoom;
+    let saved_place = paint_doc(&h, &key)
+        .client_state
+        .resolved_place(&project)
+        .expect("place");
+    // Open another Paint document in the same project: it starts with the saved prefs.
+    let second = entries
+        .iter()
+        .find(|entry| entry.id != first)
+        .map(|entry| entry.id)
+        .unwrap_or(first);
+    let key2 = open_paint(&mut h, "gfx021", second);
+    let _ = h.render();
+    let paint = paint_doc(&h, &key2);
+    assert_eq!(paint.client_state.zoom, saved_zoom);
+    assert!(paint.client_state.grid);
+    assert_eq!(
+        paint.client_state.resolved_place(&project),
+        Some(saved_place)
+    );
+}
+
+#[test]
+fn r7_paint_body_reference_controls_and_canvas_only() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-paint-body") else {
+        eprintln!(
+            "skipping r7_paint_body_reference_controls_and_canvas_only: test data is missing"
+        );
+        return;
+    };
+    let entry = gfx_lib::group_entries("gfx013", &project.gfx_ids("gfx013"))
+        .into_iter()
+        .find(|entry| !entry.resources.is_empty())
+        .expect("a male armor entry");
+    let key = open_paint(&mut h, "gfx013", entry.id);
+    let _ = h.render();
+    let show = h
+        .find::<bevel::CheckBox<Msg>>("Show Body")
+        .expect("Show Body checkbox");
+    let strength = h
+        .find::<bevel::TrackBar<Msg>>("Body Strength")
+        .expect("Body Strength slider");
+    let percent_label = paint_doc(&h, &key).body_controls.percent;
+    let skin = h
+        .find::<bevel::ComboBox<Msg>>("Body Skin")
+        .expect("Body Skin combo");
+    let gender = h
+        .find::<bevel::ComboBox<Msg>>("Body Gender")
+        .expect("Body Gender combo");
+    assert!(h.ui()[show].is_checked(), "Show Body is on by default");
+    assert_eq!(h.ui()[strength].get_range(), (10, 100));
+    assert_eq!(
+        h.ui()[strength].get_position(),
+        40,
+        "strength defaults to 40%"
+    );
+    assert_eq!(h.ui()[percent_label].caption(), "40%");
+    assert_eq!(
+        h.ui()[gender].selection(),
+        Some(1),
+        "male armor defaults to male body"
+    );
+    assert!(h.widget_rect(show).is_some());
+    assert!(h.widget_rect(skin).is_some());
+    assert!(h.widget_rect(gender).is_some());
+    assert!(h.widget_rect(strength).is_some());
+    let canvas = paint_doc(&h, &key).canvas;
+    let canvas_rect = h.widget_rect(canvas).expect("canvas visible");
+    let canvas_snapshot = |h: &mut Harness<App>| {
+        let image = h.render();
+        let mut pixels = Vec::new();
+        for y in canvas_rect.y.max(0)..canvas_rect.bottom().min(image.height as i32) {
+            for x in canvas_rect.x.max(0)..canvas_rect.right().min(image.width as i32) {
+                pixels.push(image.pixel(x as u32, y as u32));
+            }
+        }
+        pixels
+    };
+    let frame = frame_snap(&h, &key, 0);
+    let original_png = project_png(&h, "gfx013", frame.resource);
+    let original_layers = paint_doc(&h, &key).layers.clone();
+    let with_body = canvas_snapshot(&mut h);
+    let body_layers = paint_doc(&h, &key).layers.len();
+    assert_eq!(
+        body_layers,
+        original_layers.len(),
+        "body is not a paint layer"
+    );
+
+    // Hiding the body changes the canvas only, never the document or stored bytes.
+    h.click_widget(show);
+    let _ = h.render();
+    assert!(
+        !h.app().settings.paint_show_body,
+        "Show Body setting saved off"
+    );
+    assert!(!paint_doc(&h, &key).body_show);
+    let without_body = canvas_snapshot(&mut h);
+    assert_ne!(
+        with_body, without_body,
+        "Show Body toggles the canvas reference"
+    );
+    assert!(!h.app().documents[doc_index(&h, &key)].dirty);
+    assert_eq!(
+        paint_doc(&h, &key).layers[0].image.pixels,
+        original_layers[0].image.pixels
+    );
+    assert_eq!(project_png(&h, "gfx013", frame.resource), original_png);
+    h.click_widget(show);
+    let _ = h.render();
+    assert!(h.app().settings.paint_show_body);
+    assert_eq!(
+        canvas_snapshot(&mut h),
+        with_body,
+        "showing body restores the canvas"
+    );
+
+    // Strength is clamped to 10..=100 and changes only the reference opacity.
+    h.send(Msg::Paint(PaintMsg::BodyStrength {
+        doc: key.clone(),
+        value: 100,
+    }));
+    let _ = h.render();
+    assert_eq!(h.app().settings.paint_body_strength, 100);
+    assert_eq!(h.ui()[strength].get_position(), 100);
+    assert_eq!(h.ui()[percent_label].caption(), "100%");
+    let full_strength = canvas_snapshot(&mut h);
+    assert_ne!(
+        full_strength, with_body,
+        "strength changes the body opacity"
+    );
+    h.send(Msg::Paint(PaintMsg::BodyStrength {
+        doc: key.clone(),
+        value: 2,
+    }));
+    let _ = h.render();
+    assert_eq!(
+        h.app().settings.paint_body_strength,
+        10,
+        "strength clamps at 10%"
+    );
+    h.send(Msg::Paint(PaintMsg::BodyStrength {
+        doc: key.clone(),
+        value: 40,
+    }));
+    let _ = h.render();
+
+    // Gender and skin choose the reference body, still without touching the art.
+    h.send(Msg::Paint(PaintMsg::BodyGender {
+        doc: key.clone(),
+        row: Some(0),
+    }));
+    let _ = h.render();
+    assert_eq!(h.app().settings.paint_body_male, Some(false));
+    assert_eq!(h.ui()[gender].selection(), Some(0));
+    let female_body = canvas_snapshot(&mut h);
+    assert_ne!(female_body, with_body, "gender changes the body reference");
+    let body_rows = crate::gfx_preview::body_skins(h.app().bitmaps.as_ref().unwrap());
+    if body_rows > 1 {
+        h.send(Msg::Paint(PaintMsg::BodySkin {
+            doc: key.clone(),
+            row: Some(1),
+        }));
+        let _ = h.render();
+        assert_eq!(h.app().settings.paint_body_skin, 1);
+        assert_eq!(h.ui()[skin].selection(), Some(1));
+        assert_ne!(
+            canvas_snapshot(&mut h),
+            female_body,
+            "skin changes the body reference"
+        );
+    }
+    assert!(!h.app().documents[doc_index(&h, &key)].dirty);
+    assert_eq!(
+        paint_doc(&h, &key).layers[0].image.pixels,
+        original_layers[0].image.pixels
+    );
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    assert_eq!(
+        project_png(&h, "gfx013", frame.resource),
+        original_png,
+        "toggling body reference never changes saved graphic bytes"
+    );
+
+    // A body-only pixel is invisible to fill and the eyedropper.
+    let diff_point = {
+        let width = (canvas_rect.width).max(0) as usize;
+        (canvas_rect.y.max(0)..canvas_rect.bottom().min(h.render().height as i32))
+            .flat_map(|y| {
+                (canvas_rect.x.max(0)..canvas_rect.right().min(width as i32 + canvas_rect.x))
+                    .map(move |x| (x, y))
+            })
+            .find(|&(x, y)| {
+                let index = ((y - canvas_rect.y.max(0)) as usize) * width
+                    + (x - canvas_rect.x.max(0)) as usize;
+                index < with_body.len()
+                    && index < without_body.len()
+                    && with_body[index] != without_body[index]
+            })
+            .map(|(x, y)| Point::new(x - canvas_rect.x, y - canvas_rect.y))
+            .expect("a body-only canvas pixel")
+    };
+    h.send(Msg::Paint(PaintMsg::Tool {
+        doc: key.clone(),
+        tool: PaintTool::Fill,
+    }));
+    send_mouse(
+        &mut h,
+        &key,
+        MouseKind::Down(bevel::MouseButton::Left),
+        diff_point,
+        bevel::MouseButton::Left,
+    );
+    send_mouse(
+        &mut h,
+        &key,
+        MouseKind::Up(bevel::MouseButton::Left),
+        diff_point,
+        bevel::MouseButton::Left,
+    );
+    let _ = h.render();
+    let filled_with_body = paint_doc(&h, &key).layers[0].image.clone();
+    // Undo, hide the body and fill the same pixel again: body pixels never
+    // change which layer pixels the fill bucket sees.
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    h.click_widget(show);
+    let _ = h.render();
+    send_mouse(
+        &mut h,
+        &key,
+        MouseKind::Down(bevel::MouseButton::Left),
+        diff_point,
+        bevel::MouseButton::Left,
+    );
+    send_mouse(
+        &mut h,
+        &key,
+        MouseKind::Up(bevel::MouseButton::Left),
+        diff_point,
+        bevel::MouseButton::Left,
+    );
+    let _ = h.render();
+    let filled_without_body = paint_doc(&h, &key).layers[0].image.clone();
+    assert_eq!(
+        filled_without_body.pixels, filled_with_body.pixels,
+        "fill produces identical layer pixels with the body shown or hidden"
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    let colour_before = paint_doc(&h, &key).color;
+    h.send(Msg::Paint(PaintMsg::Tool {
+        doc: key.clone(),
+        tool: PaintTool::EyeDropper,
+    }));
+    send_mouse(
+        &mut h,
+        &key,
+        MouseKind::Down(bevel::MouseButton::Left),
+        diff_point,
+        bevel::MouseButton::Left,
+    );
+    send_mouse(
+        &mut h,
+        &key,
+        MouseKind::Up(bevel::MouseButton::Left),
+        diff_point,
+        bevel::MouseButton::Left,
+    );
+    let _ = h.render();
+    assert_eq!(
+        paint_doc(&h, &key).color,
+        colour_before,
+        "eyedropper ignores the reference body pixels"
+    );
+    assert!(!h.app().documents[doc_index(&h, &key)].dirty);
+}
+
+#[test]
+fn r7_paint_body_controls_only_show_for_worn_graphics() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-paint-body-hidden") else {
+        eprintln!(
+            "skipping r7_paint_body_controls_only_show_for_worn_graphics: test data is missing"
+        );
+        return;
+    };
+    let entry = gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"))
+        .into_iter()
+        .next()
+        .expect("an NPC entry");
+    let key = open_paint(&mut h, "gfx021", entry.id);
+    let _ = h.render();
+    let body = &paint_doc(&h, &key).body_controls;
+    assert!(h.widget_rect(body.show).is_none(), "Show Body hidden");
+    assert!(
+        h.widget_rect(body.strength).is_none(),
+        "Body Strength hidden"
+    );
+    assert!(h.widget_rect(body.skin).is_none(), "Body Skin hidden");
+    assert!(h.widget_rect(body.gender).is_none(), "Body Gender hidden");
+}
+
+#[test]
+fn r7_paint_body_cell_sits_at_art_offset_and_scale() {
+    use eostudio_render::{
+        Appearance, BitmapSource, CharacterAction, Direction, Equipment, Gender,
+    };
+
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-paint-body-grid") else {
+        eprintln!("skipping r7_paint_body_cell_sits_at_art_offset_and_scale: test data is missing");
+        return;
+    };
+    let entry = gfx_lib::group_entries("gfx013", &project.gfx_ids("gfx013"))
+        .into_iter()
+        .find(|entry| !entry.resources.is_empty())
+        .expect("a male armor entry");
+    let key = open_paint(&mut h, "gfx013", entry.id);
+    h.send(Msg::Paint(PaintMsg::Action {
+        doc: key.clone(),
+        action: PaintAction::ZoomActual,
+    }));
+    h.send(Msg::Paint(PaintMsg::BodyStrength {
+        doc: key.clone(),
+        value: 100,
+    }));
+    let _ = h.render();
+    let shot = h.render();
+    let frame = frame_snap(&h, &key, 0);
+    let (canvas_rect, local, zoom) = {
+        let paint = paint_doc(&h, &key);
+        (
+            h.widget_rect(paint.canvas).expect("canvas rect"),
+            paint.canvas_point_for_pixel(0, 0),
+            paint.zoom as i32,
+        )
+    };
+    let origin_x = canvas_rect.x + local.x - zoom / 2;
+    let origin_y = canvas_rect.y + local.y - zoom / 2;
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let tables = source.client_tables();
+    let plan = eostudio_render::character_layer_plan(
+        &tables,
+        Appearance::new(Gender::Male),
+        Equipment {
+            armor: Some(eostudio_render::DollGraphic::with_slot(
+                i64::from(entry.id),
+                eostudio_render::EquipSlot::Armor,
+            )),
+            ..Equipment::none()
+        },
+        Direction::Down,
+        CharacterAction::Stand,
+        0,
+    );
+    let piece = plan
+        .iter()
+        .find(|layer| layer.gfx == 13 && layer.resource == frame.resource)
+        .expect("armor stand down layer");
+    let body = eostudio_render::character_sprites(
+        Appearance::new(Gender::Male),
+        Equipment::none(),
+        Direction::Down,
+        CharacterAction::Stand,
+        0,
+        (0, 0),
+        &source,
+    );
+    let cell = source
+        .pixels(body[0].src)
+        .expect("body cell pixels")
+        .clone();
+    let (fw, fh) = (frame.rect.width as i32, frame.rect.height as i32);
+    let art = source
+        .pixels(eostudio_render::BitmapRef::new(13, frame.resource))
+        .expect("art pixels");
+    let cell_pixel = |cx: i32, cy: i32| -> [u8; 4] {
+        if cx < 0 || cy < 0 || cx >= cell.width as i32 || cy >= cell.height as i32 {
+            return [0, 0, 0, 0];
+        }
+        let at = ((cy as u32 * cell.width + cx as u32) * 4) as usize;
+        [
+            cell.pixels[at],
+            cell.pixels[at + 1],
+            cell.pixels[at + 2],
+            cell.pixels[at + 3],
+        ]
+    };
+    let art_pixel = |ax: i32, ay: i32| -> [u8; 4] {
+        if ax < 0 || ay < 0 || ax >= fw || ay >= fh {
+            return [0, 0, 0, 0];
+        }
+        let at = ((ay as u32 * art.width + ax as u32) * 4) as usize;
+        [
+            art.pixels[at],
+            art.pixels[at + 1],
+            art.pixels[at + 2],
+            art.pixels[at + 3],
+        ]
+    };
+    // Choose a pixel where the art is see-through, the body puts skin there at
+    // the client's layer offset, and the old squeezed mapping would not.
+    let zoom = zoom.max(1);
+    let mut found = None;
+    // Find expected body pixels inside the art frame where the art is keyed black.
+    for ay in 0..fh {
+        for ax in 0..fw {
+            let ap = art_pixel(ax, ay);
+            if !(ap[0] == 0 && ap[1] == 0 && ap[2] == 0) {
+                continue;
+            }
+            let bp = cell_pixel(ax + piece.offset.0, ay + piece.offset.1);
+            if bp[0..3] == [0, 0, 0] || bp[3] == 0 {
+                continue;
+            }
+            let old_cx = (ax * 68 / fw).min(67);
+            let old_cy = (ay * 84 / fh).min(83);
+            let old = cell_pixel(old_cx, old_cy);
+            if old[0..3] == bp[0..3] {
+                continue;
+            }
+            let sx = origin_x + ax * zoom;
+            let sy = origin_y + ay * zoom;
+            if sx < 0 || sy < 0 || sx >= shot.width as i32 || sy >= shot.height as i32 {
+                continue;
+            }
+            let sat = ((sy as u32 * shot.width + sx as u32) * 4) as usize;
+            let got = [shot.pixels[sat], shot.pixels[sat + 1], shot.pixels[sat + 2]];
+            found = Some((ax, ay, got, bp));
+        }
+    }
+    let (ax, ay, got, expected) = found.expect("a body pixel where the art is see-through");
+    assert_eq!(
+        got,
+        expected[0..3],
+        "body at art pixel ({ax}, {ay}) must be the renderer body cell at layer offset ({}, {})",
+        piece.offset.0,
+        piece.offset.1
+    );
+}
+
+#[test]
+fn r7_paint_body_reference_matches_renderer_for_every_worn_frame() {
+    use eostudio_core::gfx_lib::SheetKind;
+    use eostudio_core::gfx_paint::PaintKey;
+    use eostudio_core::gfx_sheet::SheetRect;
+    use eostudio_render::{
+        Appearance, BitmapRef, BitmapSource, DollGraphic, EquipSlot, Equipment, Gender,
+    };
+
+    use crate::gfx_paint_doc::{BodyFrameSpec, compose_body_reference};
+
+    let Some((h, _temp, _hooks, project)) = g1_import_project("r7-paint-body-proof") else {
+        eprintln!(
+            "skipping r7_paint_body_reference_matches_renderer_for_every_worn_frame: test data is missing"
+        );
+        return;
+    };
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let mut compared = 0usize;
+    let mut undrawn = Vec::new();
+    let mut cases: Vec<(SheetKind, &str, Gender)> = Vec::new();
+    for file in ["gfx009", "gfx010"] {
+        cases.push((SheetKind::Hair, file, gender_for_file(file)));
+    }
+    for file in ["gfx011", "gfx012"] {
+        cases.push((SheetKind::Boots, file, gender_for_file(file)));
+    }
+    for file in ["gfx013", "gfx014"] {
+        cases.push((SheetKind::Armor, file, gender_for_file(file)));
+    }
+    for file in ["gfx015", "gfx016"] {
+        cases.push((SheetKind::Hat, file, gender_for_file(file)));
+    }
+    for file in ["gfx017", "gfx018"] {
+        cases.push((SheetKind::Weapon, file, gender_for_file(file)));
+    }
+    for file in ["gfx019", "gfx020"] {
+        cases.push((SheetKind::Shield, file, gender_for_file(file)));
+    }
+    for (kind, file, gender) in cases {
+        let stored: Vec<u32> = project.gfx_ids(file);
+        if stored.is_empty() {
+            continue;
+        }
+        let mut entries: Vec<u32> = gfx_lib::group_entries(file, &stored)
+            .into_iter()
+            .map(|entry| entry.id)
+            .collect();
+        entries.sort_unstable();
+        // Representative entries: the first has all the ordinary frames; for
+        // weapons and shields also cover ranged frames and a back-worn shield.
+        let mut chosen = vec![entries[0]];
+        if kind == SheetKind::Weapon {
+            for id in [42u32, 43] {
+                if stored.contains(&(100 * id + 1)) && !chosen.contains(&id) {
+                    chosen.push(id);
+                }
+            }
+        }
+        if kind == SheetKind::Shield && stored.contains(&(50 * 10 + 51)) {
+            chosen.push(10);
+        }
+        for entry_id in chosen {
+            let gfx = u16::try_from(gfx_lib::library_number(file).unwrap_or(0)).expect("gfx");
+            let base = gfx_lib::entry_resources(file, entry_id)
+                .into_iter()
+                .next()
+                .expect("entry base");
+            for resource in gfx_lib::entry_resources(file, entry_id) {
+                if !stored.contains(&resource) {
+                    continue;
+                }
+                let Some((w, h)) = source.size(BitmapRef::new(gfx, resource)) else {
+                    continue;
+                };
+                let Some(image) = source.pixels(BitmapRef::new(gfx, resource)) else {
+                    continue;
+                };
+                let offset = resource.saturating_sub(base);
+                let spec = BodyFrameSpec {
+                    file,
+                    entry_id,
+                    resource,
+                    rect: SheetRect::new(0, 0, w, h),
+                    kind,
+                    offset,
+                    gender,
+                    skin: 0,
+                    strength: 100,
+                };
+                let reference = compose_body_reference(&source, &spec)
+                    .unwrap_or_else(|| panic!("{file} #{resource} has a reference body"));
+                let mut appearance = Appearance::new(gender);
+                let mut equipment = Equipment::none();
+                if kind == SheetKind::Hair {
+                    appearance.hair_style = i64::from(entry_id);
+                    appearance.hair_color = i64::from((offset / 4).min(9));
+                } else {
+                    let slot = match kind {
+                        SheetKind::Boots => EquipSlot::Boots,
+                        SheetKind::Armor => EquipSlot::Armor,
+                        SheetKind::Hat => EquipSlot::Hat,
+                        SheetKind::Weapon => EquipSlot::Weapon,
+                        SheetKind::Shield => EquipSlot::Shield,
+                        _ => unreachable!(),
+                    };
+                    let doll = DollGraphic::with_slot(i64::from(entry_id), slot);
+                    match slot {
+                        EquipSlot::Armor => equipment.armor = Some(doll),
+                        EquipSlot::Boots => equipment.boots = Some(doll),
+                        EquipSlot::Hat => equipment.hat = Some(doll),
+                        EquipSlot::Weapon => equipment.weapon = Some(doll),
+                        EquipSlot::Shield => equipment.shield = Some(doll),
+                    }
+                }
+                if !reference.piece_drawn {
+                    undrawn.push(format!("{file} #{resource} (offset {offset})"));
+                    assert!(
+                        reference.frame_in_cell != (0, 0) || kind == SheetKind::Weapon,
+                        "{file} #{resource}: undrawn frame must use the nearest drawn picture's offset"
+                    );
+                    continue;
+                }
+                let (direction, action, frame) = reference.pose;
+                let tables = source.client_tables();
+                let plan = eostudio_render::character_layer_plan(
+                    &tables, appearance, equipment, direction, action, frame,
+                );
+                let piece_index = plan
+                    .iter()
+                    .position(|layer| layer.gfx == gfx && layer.resource == resource)
+                    .expect("renderer plans the drawn piece");
+                let renderer_layers: Vec<eostudio_render::ComposeLayer> = plan
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, layer)| layer.is_body() || *index == piece_index)
+                    .map(|(_, layer)| layer.compose())
+                    .collect();
+                let renderer_cell = source
+                    .compose_cell(68, 84, &renderer_layers)
+                    .expect("renderer composes body and piece");
+                let renderer = source.pixels(renderer_cell).expect("renderer cell");
+                let cell_w = 68i32;
+                let cell_h = 84i32;
+                let mut overlay = vec![[0u8, 0u8, 0u8, 0u8]; (cell_w * cell_h) as usize];
+                let draw_body = |overlay: &mut Vec<[u8; 4]>| {
+                    let rgba = reference.image.rgba();
+                    for cy in 0..cell_h {
+                        for cx in 0..cell_w {
+                            let at = ((cy as u32 * cell_w as u32 + cx as u32) * 4) as usize;
+                            if rgba[at + 3] == 0 {
+                                continue;
+                            }
+                            overlay[(cy * cell_w + cx) as usize] =
+                                [rgba[at], rgba[at + 1], rgba[at + 2], 255];
+                        }
+                    }
+                };
+                let key_image = Rgba8Image {
+                    width: image.width,
+                    height: image.height,
+                    pixels: image.pixels.clone(),
+                };
+                let key = PaintKey::for_resource(file, resource, Some(&key_image));
+                let draw_art = |overlay: &mut Vec<[u8; 4]>| {
+                    for ay in 0..h as i32 {
+                        for ax in 0..w as i32 {
+                            let (sx, sy) = (ax as u32, ay as u32);
+                            let at = ((sy * image.width + sx) * 4) as usize;
+                            let pixel = [
+                                image.pixels[at],
+                                image.pixels[at + 1],
+                                image.pixels[at + 2],
+                                255,
+                            ];
+                            let cx = reference.frame_in_cell.0 + ax;
+                            let cy = reference.frame_in_cell.1 + ay;
+                            if cx < 0 || cy < 0 || cx >= cell_w || cy >= cell_h {
+                                continue;
+                            }
+                            let index = (cy * cell_w + cx) as usize;
+                            if key.is_transparent(pixel) {
+                                continue;
+                            }
+                            if key.is_cutout(pixel) {
+                                overlay[index] = [0, 0, 0, 0];
+                            } else {
+                                overlay[index] = [pixel[0], pixel[1], pixel[2], 255];
+                            }
+                        }
+                    }
+                };
+                if reference.behind_art {
+                    draw_body(&mut overlay);
+                    draw_art(&mut overlay);
+                } else {
+                    draw_art(&mut overlay);
+                    draw_body(&mut overlay);
+                }
+                for cy in 0..cell_h {
+                    for cx in 0..cell_w {
+                        let at = ((cy as u32 * renderer.width + cx as u32) * 4) as usize;
+                        let expected = [
+                            renderer.pixels[at],
+                            renderer.pixels[at + 1],
+                            renderer.pixels[at + 2],
+                        ];
+                        let got = overlay[(cy * cell_w + cx) as usize];
+                        if expected == [0, 0, 0] {
+                            assert_eq!(
+                                got[3], 0,
+                                "{file} #{resource} offset {offset} pose {direction:?}/{action:?}/{frame}: cell ({cx},{cy}) should be see-through"
+                            );
+                        } else {
+                            assert_eq!(
+                                [got[0], got[1], got[2]],
+                                expected,
+                                "{file} #{resource} offset {offset} pose {direction:?}/{action:?}/{frame}: cell ({cx},{cy}) differs from renderer"
+                            );
+                            assert_eq!(got[3], 255);
+                        }
+                    }
+                }
+                compared += 1;
+            }
+        }
+    }
+    assert!(compared > 200, "compared {compared} worn frames");
+    eprintln!("compared {compared} frames; undrawn: {undrawn:?}");
+}
+
+fn gender_for_file(file: &str) -> eostudio_render::Gender {
+    if gfx_lib::paperdoll_is_male(file) {
+        eostudio_render::Gender::Male
+    } else {
+        eostudio_render::Gender::Female
+    }
+}
+
+#[test]
+fn r7_client_view_draws_only_graphic_layers_and_the_subject() {
+    use eostudio_core::map_model::{
+        entity_layer_by_role, entity_layer_records, graphic_cell, layer_fill_tile,
+    };
+    use std::collections::BTreeSet;
+
+    let Some((h, _temp, _hooks, project)) = g1_import_project("r7-client-view-only-graphics")
+    else {
+        eprintln!(
+            "skipping r7_client_view_draws_only_graphic_layers_and_the_subject: test data is missing"
+        );
+        return;
+    };
+    let schema = project.map_schema().expect("map schema").clone();
+    let map_schema = schema.map.as_ref().expect("map schema");
+    let spawn_def = entity_layer_by_role(&schema, "npc_spawn").expect("npc spawn layer");
+    // A map with real NPC spawns, viewed on one of its spawn tiles.
+    let (map_key, spawn_tile) = project
+        .map_documents
+        .iter()
+        .find_map(|(key, map)| {
+            entity_layer_records(map, &spawn_def.key)
+                .iter()
+                .find_map(|record| entity_coord(&spawn_def.fields, record))
+                .map(|tile| (key.clone(), tile))
+        })
+        .expect("a map with an NPC spawn");
+    let map = project.map_documents.get(&map_key).expect("spawn map");
+    assert!(
+        map_schema.graphic_layers.iter().any(|layer| {
+            let value = graphic_cell(map, &layer.key, spawn_tile.0, spawn_tile.1)
+                .unwrap_or_else(|| layer_fill_tile(map, layer));
+            value >= 1
+        }),
+        "the spawn tile has at least one drawn graphic layer"
+    );
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let mut view = crate::client_view::ClientView::new();
+    view.place = Some(crate::client_view::ClientPlace {
+        map: map_key.clone(),
+        x: spawn_tile.0,
+        y: spawn_tile.1,
+    });
+    let subject = crate::client_view::ClientSubject::Body {
+        skin: 0,
+        gender: eostudio_render::Gender::Female,
+        direction: eostudio_render::Direction::Down,
+        action: eostudio_render::CharacterAction::Stand,
+        frame: 0,
+    };
+    let outfit = source.project_outfit();
+    let scene = view.build_scene(&project, &source, &subject, &outfit).scene;
+    let mut allowed: BTreeSet<u16> = map_schema
+        .graphic_layers
+        .iter()
+        .filter_map(|layer| gfx_lib::library_number(&layer.gfx).and_then(|n| u16::try_from(n).ok()))
+        .collect();
+    allowed.insert(eostudio_render::CHARACTER_CELL_GFX);
+    let unexpected: Vec<_> = scene
+        .sprites
+        .iter()
+        .map(|sprite| (sprite.src.gfx, sprite.src.id))
+        .filter(|(gfx, _)| !allowed.contains(gfx))
+        .collect();
+    assert!(
+        unexpected.is_empty(),
+        "only schema graphic layers and the subject may draw; unexpected sprites: {unexpected:?}"
+    );
+    assert!(
+        scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src.gfx == eostudio_render::CHARACTER_CELL_GFX),
+        "the subject character is drawn"
+    );
+}
+
+#[test]
+fn r7_client_view_default_place_prefers_distinct_warp_destinations() {
+    use eostudio_core::map_model::{MapDocument, set_map_name, set_map_size};
+    use eostudio_core::schema::{DrawPass, FieldType};
+
+    let mut project = Project::from_preset("0.3.x", "Warp Ranking").expect("create preset");
+    let schema = project.map_schema().expect("map schema").clone();
+    let warp_layer = entity_layer_by_role(&schema, "warp")
+        .expect("warp layer")
+        .clone();
+    let ground = schema
+        .map
+        .as_ref()
+        .expect("map schema")
+        .graphic_layers
+        .iter()
+        .find(|layer| layer.pass == DrawPass::Ground)
+        .expect("ground layer");
+    let source_x = warp_layer
+        .fields
+        .iter()
+        .find(|field| field.role(&Role::CoordX(None)))
+        .expect("warp x field");
+    let source_y = warp_layer
+        .fields
+        .iter()
+        .find(|field| field.role(&Role::CoordY(None)))
+        .expect("warp y field");
+    let destination_struct = warp_layer
+        .fields
+        .iter()
+        .find_map(|field| {
+            let FieldType::Struct(subfields) = &field.ty else {
+                return None;
+            };
+            let map_field = subfields.iter().find(|subfield| {
+                subfield
+                    .roles
+                    .iter()
+                    .any(|role| matches!(role, Role::CoordMap(None)))
+            })?;
+            let x_field = subfields.iter().find(|subfield| {
+                subfield
+                    .roles
+                    .iter()
+                    .any(|role| matches!(role, Role::CoordX(None)))
+            })?;
+            let y_field = subfields.iter().find(|subfield| {
+                subfield
+                    .roles
+                    .iter()
+                    .any(|role| matches!(role, Role::CoordY(None)))
+            })?;
+            Some((
+                field.name.clone(),
+                map_field.name.clone(),
+                x_field.name.clone(),
+                y_field.name.clone(),
+            ))
+        })
+        .expect("warp destination struct fields");
+    let mut add_map = |key_name: &str, destinations: &[&str]| {
+        let mut map = MapDocument::empty(&schema);
+        set_map_name(&mut map, &schema, key_name);
+        set_map_size(&mut map, &schema, 19, 19);
+        if let Some(fill) = &ground.fill_field {
+            map.header.insert(fill.clone(), Value::Int(1));
+        }
+        for (index, destination) in destinations.iter().enumerate() {
+            let mut record = Record::new();
+            record.insert(source_x.name.clone(), Value::Int((index % 20) as i64));
+            record.insert(source_y.name.clone(), Value::Int((index / 20) as i64));
+            let mut to = Record::new();
+            to.insert(
+                destination_struct.1.clone(),
+                Value::Ref(RefValue::Key(
+                    Key::new(*destination).expect("destination key"),
+                )),
+            );
+            to.insert(destination_struct.2.clone(), Value::Int(1));
+            to.insert(destination_struct.3.clone(), Value::Int(1));
+            record.insert(destination_struct.0.clone(), Value::Struct(to));
+            map.entity_layers
+                .get_mut(&warp_layer.key)
+                .expect("warp records")
+                .push(record);
+        }
+        project.insert_map_document(Key::new(key_name).expect("map key"), map);
+    };
+
+    // A maze with 100 warps all leading to one map.
+    add_map("aaa_maze", &["dest_a"; 100]);
+    // A town with 3 warps leading to 3 different maps.
+    add_map("zzz_town", &["dest_a", "dest_b", "dest_c"]);
+    add_map("dest_a", &[]);
+    add_map("dest_b", &[]);
+    add_map("dest_c", &[]);
+
+    let place = crate::client_view::default_place(&project).expect("a default place");
+    assert_eq!(
+        place.map.as_str(),
+        "zzz_town",
+        "the town with 3 destinations beats the maze with 100 warps to one map"
+    );
+}
+
+#[test]
+fn r7_sample_place_hiding_layers_follow_schema_draw_pass() {
+    use eostudio_core::schema::{DrawPass, presets};
+
+    let schema = presets::load_table("0.3.x", "maps").expect("maps schema");
+    let layers = &schema.map.as_ref().expect("map schema").graphic_layers;
+    assert!(
+        layers
+            .iter()
+            .any(|layer| layer.pass == DrawPass::Row && !layer.gfx.eq_ignore_ascii_case("gfx004")),
+        "the preset has row-pass layers beyond the old object/wall/roof graphics"
+    );
+    for layer in layers {
+        let expected = matches!(layer.pass, DrawPass::Row | DrawPass::Overlay2);
+        assert_eq!(
+            crate::sample_place::is_hiding_layer(layer),
+            expected,
+            "hiding follows the schema draw pass for layer `{}` ({:?}, {})",
+            layer.key,
+            layer.pass,
+            layer.gfx
+        );
+    }
+}
+
+#[test]
+fn r7_client_view_places_are_good_tiles_on_best_warp_map() {
+    use eostudio_core::map_model::{
+        entity_layer_by_role, entity_layer_records, graphic_cell, layer_fill_tile, map_tile_size,
+    };
+    use eostudio_core::schema::DrawPass;
+
+    let Some((_h, _temp, _hooks, project)) = g1_import_project("r7-client-view-good-places") else {
+        eprintln!(
+            "skipping r7_client_view_places_are_good_tiles_on_best_warp_map: test data is missing"
+        );
+        return;
+    };
+    let schema = project.map_schema().expect("map schema").clone();
+    let map_schema = schema.map.as_ref().expect("map schema");
+    let ground = map_schema
+        .graphic_layers
+        .iter()
+        .find(|layer| layer.pass == DrawPass::Ground)
+        .expect("ground layer");
+    let hiding: Vec<_> = map_schema
+        .graphic_layers
+        .iter()
+        .filter(|layer| matches!(layer.pass, DrawPass::Row | DrawPass::Overlay2))
+        .collect();
+    let ground_at = |map: &eostudio_core::map_model::MapDocument, x: i32, y: i32| -> i32 {
+        graphic_cell(map, &ground.key, x, y).unwrap_or_else(|| layer_fill_tile(map, ground))
+    };
+    let good_tile = |place: &crate::client_view::ClientPlace| -> bool {
+        let Some(map) = project.map_documents.get(&place.map) else {
+            return false;
+        };
+        let (w, h) = map_tile_size(map, &schema);
+        if place.x < 0 || place.y < 0 || place.x >= w || place.y >= h {
+            return false;
+        }
+        if ground_at(map, place.x, place.y) <= 0 {
+            return false;
+        }
+        let drawn = (0..h)
+            .flat_map(|y| (0..w).map(move |x| (x, y)))
+            .filter(|(x, y)| ground_at(map, *x, *y) > 0)
+            .count();
+        if drawn < 200 {
+            return false;
+        }
+        if w >= 17 {
+            for dx in 1..=8 {
+                if ground_at(map, place.x - dx, place.y) <= 0
+                    || ground_at(map, place.x + dx, place.y) <= 0
+                {
+                    return false;
+                }
+            }
+        }
+        if h >= 17 {
+            for dy in 1..=8 {
+                if ground_at(map, place.x, place.y - dy) <= 0
+                    || ground_at(map, place.x, place.y + dy) <= 0
+                {
+                    return false;
+                }
+            }
+        }
+        for (fx, fy) in [(1, 0), (0, 1), (1, 1)] {
+            let (tx, ty) = (place.x + fx, place.y + fy);
+            if tx < 0 || ty < 0 || tx >= w || ty >= h {
+                continue;
+            }
+            if hiding
+                .iter()
+                .any(|layer| graphic_cell(map, &layer.key, tx, ty).unwrap_or(0) >= 1)
+            {
+                return false;
+            }
+        }
+        let overlay = crate::map_edit::walkability::compute(&project, &place.map, &schema);
+        !overlay.cells.iter().any(|(tile, kind)| {
+            *tile == (place.x, place.y) && *kind == eostudio_render::map::WalkabilityKind::Blocked
+        })
+    };
+    let default = crate::client_view::default_place(&project).expect("a default place");
+    let started = std::time::Instant::now();
+    for _ in 0..10 {
+        let _ = crate::client_view::default_place(&project);
+    }
+    let per_call_ms = started.elapsed().as_secs_f64() * 1000.0 / 10.0;
+    eprintln!("default_place per call: {per_call_ms:.3} ms");
+    assert!(
+        per_call_ms < 20.0,
+        "default_place stays fast after the first call: {per_call_ms:.3} ms"
+    );
+    let warp_def = entity_layer_by_role(&schema, "warp").expect("warp layer");
+    let connections = |map_key: &Key| -> usize {
+        let Some(map) = project.map_documents.get(map_key) else {
+            return 0;
+        };
+        entity_layer_records(map, &warp_def.key)
+            .iter()
+            .filter_map(|record| {
+                entity_coord_triples(warp_def, record)
+                    .into_iter()
+                    .find_map(|triple| {
+                        if triple.table.as_deref() != Some(schema.table.as_str()) {
+                            return None;
+                        }
+                        match triple.map {
+                            RefValue::Key(destination)
+                                if destination != *map_key
+                                    && project.map_documents.contains_key(&destination) =>
+                            {
+                                Some(destination)
+                            }
+                            _ => None,
+                        }
+                    })
+            })
+            .collect::<BTreeSet<_>>()
+            .len()
+    };
+    let default_connections = connections(&default.map);
+    let best_connections = project
+        .map_documents
+        .keys()
+        .map(&connections)
+        .max()
+        .unwrap_or(0);
+    assert!(
+        default_connections >= 10,
+        "default place is on a map whose warps lead to at least 10 other maps: {} ({default_connections})",
+        default.map.as_str()
+    );
+    assert_eq!(
+        (default.map.as_str(), default_connections),
+        ("aeven", 29),
+        "the test data's best-connected map is the town Aeven"
+    );
+    assert_eq!(
+        default_connections, best_connections,
+        "default place comes from the map whose warps lead to the most different other maps"
+    );
+    assert!(
+        good_tile(&default),
+        "default place is a good sample tile: {default:?}"
+    );
+    for seed in 0..10u64 {
+        let place = crate::client_view::random_place(&project, Some(&default), seed)
+            .expect("a random place");
+        assert_ne!(place, default, "random never repeats the current tile");
+        assert!(
+            good_tile(&place),
+            "random place {place:?} for seed {seed} is a good sample tile"
+        );
+    }
+}
+
+#[test]
+fn r7_client_view_wall_roof_object_places_fit_their_layer() {
+    use eostudio_core::map_model::graphic_cell;
+
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-client-view-layer-place")
+    else {
+        eprintln!(
+            "skipping r7_client_view_wall_roof_object_places_fit_their_layer: test data is missing"
+        );
+        return;
+    };
+    for file in ["gfx004", "gfx006", "gfx007"] {
+        let Some(entry) = gfx_lib::group_entries(file, &project.gfx_ids(file))
+            .into_iter()
+            .find(|entry| entry.id >= 101)
+        else {
+            continue;
+        };
+        let key = open_paint(&mut h, file, entry.id);
+        let _ = h.render();
+        let place = paint_doc(&h, &key)
+            .client_state
+            .resolved_place(&project)
+            .unwrap_or_else(|| panic!("{file}: a sample place"));
+        let chosen = paint_doc(&h, &key).client_state.layer.clone();
+        let (_, layer) = crate::client_view::resolved_layer(&project, file, chosen.as_deref())
+            .unwrap_or_else(|| panic!("{file}: a map layer"));
+        let map = project
+            .map_documents
+            .get(&place.map)
+            .expect("place map exists");
+        assert!(
+            graphic_cell(map, &layer.key, place.x, place.y).unwrap_or(0) >= 1,
+            "{file} places on {} ({}, {}) where its layer {} is already used",
+            place.map,
+            place.x,
+            place.y,
+            layer.key
+        );
+    }
+}
+
+#[test]
+fn r7_paint_client_toolbar_shows_place_text_and_starts_left() {
+    let Some((mut h, _temp, _hooks, project)) =
+        g1_import_project("r7-client-view-toolbar-place-text")
+    else {
+        eprintln!(
+            "skipping r7_paint_client_toolbar_shows_place_text_and_starts_left: test data is missing"
+        );
+        return;
+    };
+    let entry = gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"))
+        .into_iter()
+        .next()
+        .expect("an NPC entry");
+    let form = h.app().form;
+    h.ui().set_form_size(form, 1920, 1080);
+    let key = open_paint(&mut h, "gfx021", entry.id);
+    let _ = h.render();
+    let _ = h.render();
+    let place = paint_doc(&h, &key)
+        .client_state
+        .resolved_place(&project)
+        .expect("default place");
+    let schema = project.map_schema().expect("map schema");
+    let map = project.map_documents.get(&place.map).expect("sample map");
+    let name = eostudio_core::map_model::map_display_name(&place.map, map, schema);
+    let expected = format!("{name} ({}, {})", place.x, place.y);
+    let button = h
+        .find::<Button<Msg>>("Map and Coordinates")
+        .expect("map button");
+    assert_eq!(
+        h.ui()[button].caption(),
+        expected,
+        "the map button shows the map name and coordinates when there is room"
+    );
+    let rect = h.widget_rect(button).expect("map button visible");
+    let panel = h
+        .widget_rect(paint_doc(&h, &key).client_view)
+        .expect("client view");
+    assert!(
+        rect.x < panel.x + panel.width / 3,
+        "the Client View toolbar starts at the left, above the picture: {rect:?} in {panel:?}"
+    );
+    // In a narrow view only the icon remains.
+    h.ui().set_form_size(form, 760, 600);
+    let _ = h.render();
+    let _ = h.render();
+    let button = h
+        .find::<Button<Msg>>("Map and Coordinates")
+        .expect("map button after resize");
+    assert_eq!(
+        h.ui()[button].caption(),
+        "",
+        "a narrow toolbar keeps only the map icon"
+    );
+    let rect = h
+        .widget_rect(button)
+        .expect("map button visible after resize");
+    assert!(
+        rect.width <= 18,
+        "narrow map button is just the icon: {rect:?}"
+    );
+}
+
+#[test]
+fn r7_paint_client_view_uses_project_client_tables_for_npc_and_effect() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-paint-project-tables") else {
+        eprintln!(
+            "skipping r7_paint_client_view_uses_project_client_tables_for_npc_and_effect: test data is missing"
+        );
+        return;
+    };
+    // NPC graphic 22 idles by default; the project turns its idle animation off.
+    let entry = gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"))
+        .into_iter()
+        .find(|entry| entry.id == 22)
+        .unwrap_or_else(|| {
+            gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"))
+                .into_iter()
+                .next()
+                .expect("an NPC entry")
+        });
+    let mut tables = project.client_tables.clone();
+    tables.npc[(entry.id - 1) as usize].idle_animation = false;
+    h.app()
+        .bitmaps
+        .as_ref()
+        .expect("bitmap source")
+        .set_client_tables(&tables);
+    let key = open_paint(&mut h, "gfx021", entry.id);
+    h.send(Msg::Paint(PaintMsg::ClientAction {
+        doc: key.clone(),
+        action: crate::msg::ClientViewAction::Play(true),
+    }));
+    h.send(Msg::Paint(PaintMsg::ClientEvent {
+        doc: key.clone(),
+        event: crate::client_view::ClientViewEvent::Frame {
+            since: std::time::Duration::from_millis(240),
+        },
+    }));
+    let _ = h.render();
+    let view = paint_doc(&h, &key).client_view;
+    let scene = h.ui()[view].renderer().scene().clone();
+    let base = 40 * entry.id + 61;
+    assert!(
+        scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src == eostudio_render::BitmapRef::new(21, base)),
+        "NPC idle animation off from the project table shows frame 0"
+    );
+    assert!(
+        !scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src == eostudio_render::BitmapRef::new(21, base + 1)),
+        "the built-in idle animation is not used"
+    );
+
+    // Effect frames change from 4 to 2 in the project table; two passes draw
+    // frame 0 instead of the built-in frame 2.
+    let effect = gfx_lib::group_entries("gfx024", &project.gfx_ids("gfx024"))
+        .into_iter()
+        .find(|entry| {
+            let Ok(id) = u8::try_from(entry.id.saturating_sub(1)) else {
+                return false;
+            };
+            let Some(layers) = eostudio_core::gfx_ids::spell_effect_layers(i64::from(entry.id))
+            else {
+                return false;
+            };
+            eostudio_render::effects::EffectLayer::ALL
+                .iter()
+                .all(|layer| {
+                    eostudio_render::effects::effect_layer_enabled(id, *layer)
+                        && layers[layer.resource_offset() as usize] > 0
+                })
+        })
+        .expect("an effect entry with all three layers");
+    let mut tables = project.client_tables.clone();
+    tables.effects[(effect.id - 1) as usize].frames = 2;
+    h.app()
+        .bitmaps
+        .as_ref()
+        .expect("bitmap source")
+        .set_client_tables(&tables);
+    let effect_key = open_paint(&mut h, "gfx024", effect.id);
+    h.send(Msg::Paint(PaintMsg::ClientAction {
+        doc: effect_key.clone(),
+        action: crate::msg::ClientViewAction::Play(true),
+    }));
+    h.send(Msg::Paint(PaintMsg::ClientEvent {
+        doc: effect_key.clone(),
+        event: crate::client_view::ClientViewEvent::Frame {
+            since: std::time::Duration::from_millis(240),
+        },
+    }));
+    let _ = h.render();
+    let effect_view = paint_doc(&h, &effect_key).client_view;
+    let scene = h.ui()[effect_view].renderer().scene().clone();
+    let effect_sprites: Vec<_> = scene
+        .sprites
+        .iter()
+        .filter(|sprite| sprite.src.gfx == 24)
+        .collect();
+    assert!(!effect_sprites.is_empty(), "the effect draws its layers");
+    assert!(
+        effect_sprites
+            .iter()
+            .all(|sprite| sprite.src_rect.is_some_and(|rect| rect.x == 0)),
+        "the project table's two-frame effect draws frame 0 after two passes"
+    );
 }

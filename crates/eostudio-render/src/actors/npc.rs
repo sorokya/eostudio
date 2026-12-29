@@ -174,9 +174,11 @@ fn first_visible_frame(
 /// `graphic` is the raw ENF `graphic_id`; valid values are `1..=240`, and
 /// other values produce no sprites (`K/Sys_npcs.cpp:839-842`,
 /// `docs/rendering/actors.md` §1.1). `anchor` is the tile's top-left origin in
-/// view space (`docs/rendering/map.md` §2.2); the NPC anchor is
-/// `anchor + (31, 40)` (`K/TMainForm.cpp:2084-2085`,
-/// `docs/rendering/actors.md` §1.2).
+/// view space (`docs/rendering/map.md` §2.2); the NPC anchor comes from
+/// [`PlaceId::NpcAnchor`](eostudio_core::client_tables::PlaceId::NpcAnchor)
+/// (`+31,+40` in 0.3.x, where both ground and NPC use `BlitClipped`; `+32,+40`
+/// in 0.0.28, where NPCs blit straight; `K/TMainForm.cpp:2084-2085`,
+/// `V/Gfx_npcs.cpp:66-67`, `docs/rendering/actors.md` §1.2).
 ///
 /// `source` supplies the frame size from the first resource
 /// `40 * graphic + 61`; every frame in all four NPC sheets has that size

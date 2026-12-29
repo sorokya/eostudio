@@ -939,8 +939,9 @@ impl Project {
                         |pixels| {
                             crate::gfx_layers::flatten_layers(
                                 &frame,
-                                crate::gfx_paint::PaintKey::for_file(
+                                crate::gfx_paint::PaintKey::for_resource(
                                     &key.file,
+                                    key.resource,
                                     Some(&resource_image),
                                 ),
                             ) == pixels

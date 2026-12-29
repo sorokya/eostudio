@@ -901,6 +901,21 @@ pub enum PaintLayerAction {
     MergeDown,
 }
 
+/// Toolbar and pointer actions for Paint's live Client View.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClientViewAction {
+    ZoomIn,
+    ZoomOut,
+    ResetZoom,
+    Fit,
+    Grid(bool),
+    Play(bool),
+    Direction(Direction),
+    PickPlace,
+    RandomPlace,
+    NextLayer,
+}
+
 /// Events from the graphics paint canvas document (Wave 3).
 #[derive(Debug, Clone)]
 pub enum PaintMsg {
@@ -928,6 +943,26 @@ pub enum PaintMsg {
     OnionSkin {
         doc: DocKey,
         checked: bool,
+    },
+    /// Show or hide the reference body behind worn graphics.
+    BodyShow {
+        doc: DocKey,
+        checked: bool,
+    },
+    /// Reference body opacity in percent (10..=100).
+    BodyStrength {
+        doc: DocKey,
+        value: i32,
+    },
+    /// Reference body skin row.
+    BodySkin {
+        doc: DocKey,
+        row: Option<usize>,
+    },
+    /// Reference body gender ('Female' = 0, 'Male' = 1).
+    BodyGender {
+        doc: DocKey,
+        row: Option<usize>,
     },
     HexChanged {
         doc: DocKey,
@@ -994,6 +1029,35 @@ pub enum PaintMsg {
         doc: DocKey,
         width: i32,
         height: i32,
+    },
+    /// Toggle the live Client View beside the canvas.
+    ClientView {
+        visible: bool,
+    },
+    /// Pointer events on the divider between the canvas and Client View.
+    ClientDivider {
+        doc: DocKey,
+        event: MouseEvent,
+    },
+    /// Events from the live Client View viewport.
+    ClientEvent {
+        doc: DocKey,
+        event: crate::client_view::ClientViewEvent,
+    },
+    /// Toolbar action inside the live Client View.
+    ClientAction {
+        doc: DocKey,
+        action: ClientViewAction,
+    },
+    /// A slow Client View map scene finished building on a worker thread.
+    ClientSceneReady {
+        doc: DocKey,
+        result: Box<crate::client_view::ClientAsyncResult>,
+    },
+    /// Test hook: force the Client View's next full map build onto a worker.
+    #[cfg(test)]
+    ForceAsyncMapForTest {
+        doc: DocKey,
     },
 }
 
@@ -1824,6 +1888,8 @@ pub enum ViewMsg {
     ToggleMapWalkability,
     ToggleMapAnimate,
     ToggleMapOverlays,
+    /// Toggle the live Client View in Paint.
+    ToggleClientView,
     /// Main toolbar map tool radio buttons.
     MapTool(Tool),
     /// Main toolbar Brush shape dropdown preset.

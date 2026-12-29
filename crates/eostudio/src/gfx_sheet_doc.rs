@@ -178,22 +178,34 @@ fn to_egf_image(image: &eostudio_render::Rgba8) -> Rgba8Image {
     }
 }
 
-fn frame_display_image(resource: &Rgba8Image, rect: SheetRect, file: &str) -> Option<Image> {
+fn frame_display_image(
+    resource: &Rgba8Image,
+    rect: SheetRect,
+    file: &str,
+    resource_id: u32,
+) -> Option<Image> {
     let mut slice = gfx_sheet::slice_image(resource, rect)?;
-    if gfx_lib::is_interface_library(file) {
-        for pixel in slice.pixels.as_chunks_mut::<4>().0 {
-            pixel[3] = 255;
-        }
+    let keyed = gfx_lib::resource_uses_black_key(file, resource_id);
+    let hat_key = if keyed && is_hat_file(file) {
+        Some(resource_hat_key(resource))
     } else {
-        let hat_key = is_hat_file(file).then(|| resource_hat_key(resource));
-        for pixel in slice.pixels.as_chunks_mut::<4>().0 {
-            let keyed = (pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0)
-                || hat_key.is_some_and(|key| key != [0, 0, 0] && pixel[..3] == key);
-            if keyed {
-                pixel.copy_from_slice(&[0, 0, 0, 0]);
-            } else {
-                pixel[3] = 255;
+        None
+    };
+    let backdrop = gfx_lib::graphic_backdrop(file, resource_id, None);
+    let background = gfx_lib::CLIENT_BACKGROUND;
+    for pixel in slice.pixels.as_chunks_mut::<4>().0 {
+        let is_key = keyed
+            && ((pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0)
+                || hat_key.is_some_and(|key| key != [0, 0, 0] && pixel[..3] == key));
+        if is_key {
+            match backdrop {
+                gfx_lib::GraphicBackdrop::SeeThrough => pixel.copy_from_slice(&[0, 0, 0, 0]),
+                gfx_lib::GraphicBackdrop::NearBlack => {
+                    pixel.copy_from_slice(&[background[0], background[1], background[2], 255])
+                }
             }
+        } else {
+            pixel[3] = 255;
         }
     }
     Image::from_rgba(slice.width, slice.height, slice.pixels).ok()
@@ -762,7 +774,7 @@ pub fn reload_sheet_document(
         let image = gfx.and_then(|gfx| {
             let resource = source.pixels(BitmapRef::new(gfx, frame.resource))?;
             let resource = to_egf_image(resource.as_ref());
-            frame_display_image(&resource, frame.rect, &doc.file)
+            frame_display_image(&resource, frame.rect, &doc.file, frame.resource)
         });
         images.push(image);
     }

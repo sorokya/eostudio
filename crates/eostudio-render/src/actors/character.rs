@@ -202,6 +202,69 @@ pub(super) enum SheetSide {
 
 /// One client `DrawFrontLayer` / `DrawBackLayer` / `DrawFrontLayerFrom` call
 /// into a sheet frame slot (`docs/rendering/actors.md` §2.3).
+/// One layer of the client's character composition plan, in draw order.
+///
+/// The fields are the exact sheet call the client makes: source bitmap and
+/// crop, destination offset inside the 68x84 composed cell, and the sheet's
+/// pixel-key rule. Paint uses this plan to place the reference body relative
+/// to the worn piece without keeping a second copy of the client's layer order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CharacterLayer {
+    pub gfx: u16,
+    pub resource: u32,
+    pub crop: Option<IRect>,
+    pub offset: (i32, i32),
+    pub pixel_keyed: bool,
+}
+
+impl CharacterLayer {
+    /// The bitmap this layer copies from.
+    pub const fn bitmap(&self) -> BitmapRef {
+        BitmapRef::new(self.gfx, self.resource)
+    }
+
+    /// The cell composition call for this layer.
+    pub const fn compose(&self) -> ComposeLayer {
+        ComposeLayer::new(self.bitmap(), self.crop, self.offset, self.pixel_keyed)
+    }
+
+    /// Whether this is one of the character body's own `gfx008` layers.
+    pub const fn is_body(&self) -> bool {
+        self.gfx == 8
+    }
+}
+
+/// Returns the client's layer plan for one composed character frame
+/// (`K/Sys_players.cpp:542-673`; `docs/rendering/actors.md` §2.1-2.3).
+///
+/// The returned layers are in draw order from the back layer to the front;
+/// each layer carries the exact 68x84 cell offset and crop the client uses.
+pub fn character_layer_plan(
+    tables: &ClientTables,
+    appearance: Appearance,
+    equipment: Equipment,
+    direction: Direction,
+    action: CharacterAction,
+    frame: u8,
+) -> Vec<CharacterLayer> {
+    let weapon_ranged = equipment
+        .weapon
+        .is_some_and(|weapon| weapon.is_ranged_weapon());
+    let destination =
+        resolve_destination_with_tables(tables, direction, action, frame, 0, 0, weapon_ranged);
+    let side = side_for(direction);
+    build_layers_with_tables(appearance, equipment, side, destination.slot, tables)
+        .into_iter()
+        .map(|layer| CharacterLayer {
+            gfx: layer.gfx,
+            resource: layer.resource,
+            crop: layer.crop,
+            offset: layer.offset,
+            pixel_keyed: layer.pixel_keyed,
+        })
+        .collect()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct SheetLayer {
     pub(super) slot: u8,
@@ -242,10 +305,13 @@ pub(super) struct Destination {
 /// §2).
 ///
 /// `anchor` is the tile's top-left origin in view space (`docs/rendering/map.md`
-/// §2.2). The player blit anchor is `(+32, -32)` from the ground tile origin:
-/// `screen_x = 32*x - 32*y + scroll_x + 310`, `screen_y = 16*x + 16*y +
-/// scroll_y + 102` (`K/Gfx_global_sprites.cpp:464-477`,
-/// `K/TMainForm.cpp:1589-1594`, `docs/rendering/actors.md` §2.4).
+/// §2.2). Players blit straight at `screen_x = 32*x - 32*y + scroll_x + 310`,
+/// `screen_y = 16*x + 16*y + scroll_y + 102`, while the ground goes through
+/// `BlitClipped`, which adds the view corner `(9, 8)` to the ground formula
+/// `(278, 134)`. Relative to the ground tile the player anchor is therefore
+/// `(23, -40)` (`K/Gfx_global_sprites.cpp:464-477`,
+/// `K/Gfx_game.cpp:132-133,410-424`, `K/TMainForm.cpp:1589-1594`,
+/// `docs/rendering/actors.md` §2.4, §3.6).
 ///
 /// `action` and `frame` are the state and step from
 /// [`super::character_frame_for`] / [`crate::Clock`]. Direction drives the

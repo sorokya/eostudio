@@ -1056,9 +1056,7 @@ fn refresh_outfit_views(app: &mut App, ui: &mut Ui<Msg>) {
             let key = editor.target.key.clone();
             crate::editor::preview::refresh_preview(ui, &table, &key, preview, &project);
         }
-        if let Some(paint) = document.paint.as_ref()
-            && eostudio_core::gfx_lib::paperdoll_slot(&paint.file).is_some()
-        {
+        if let Some(paint) = document.paint.as_mut() {
             crate::gfx_paint_doc::refresh_paint_preview(ui, paint, &project, &source);
         }
     }

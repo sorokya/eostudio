@@ -1263,6 +1263,12 @@ impl App {
                 source.set_client_tables(&tables);
             }
             self.bitmaps_tables_generation = generation;
+            let tables = Arc::new(tables);
+            if let Some(service) = self.ref_ui.service.as_ref() {
+                service.set_client_tables(tables.clone());
+            }
+            self.tree.set_client_tables(tables.clone());
+            self.find.set_client_tables(tables);
             true
         } else {
             false
@@ -2472,6 +2478,10 @@ impl App {
             | ViewMsg::MapTool(_)
             | ViewMsg::SetBrushShapePreset(_)
             | ViewMsg::OpenBrushShapeEditor => self.handle_map_view(ui, message),
+            ViewMsg::ToggleClientView => {
+                let visible = !self.settings.paint_client_view;
+                self.set_client_view_visible(ui, visible);
+            }
             ViewMsg::MapBack => {
                 crate::map_edit::history::navigate_back(self, ui);
                 self.refresh_commands(ui);
@@ -4717,6 +4727,7 @@ impl App {
         if let DocKey::GfxPaint { file, id } = &key {
             let file = file.clone();
             let id = *id;
+            let client_init = self.paint_client_init();
             let (panel, paint) = {
                 let Some(open) = self.open.as_ref() else {
                     return;
@@ -4733,6 +4744,7 @@ impl App {
                     &open.project,
                     &root,
                     source,
+                    client_init,
                 )
             };
             if preview {
@@ -12120,6 +12132,7 @@ impl App {
         menus::set_map_commands(ui, self.form, map_state.is_some());
         let (grid, specs, minimap, walkability) = map_state.unwrap_or((false, false, false, false));
         menus::set_map_view_checks(ui, self.form, grid, specs, minimap, walkability);
+        menus::set_client_view_check(ui, self.form, self.settings.paint_client_view);
         let availability = self.command_availability(ui);
         menus::set_edit_selection_commands(
             ui,
@@ -12164,6 +12177,39 @@ impl App {
             availability.can_paste,
             availability.can_delete,
         );
+    }
+
+    /// Builds the initial Client View state for a newly opened Paint document
+    /// from the user's settings and per-project prefs.
+    fn paint_client_init(&self) -> crate::gfx_paint_doc::PaintClientInit {
+        use crate::client_view::{ClientView, ZOOM_MAX, ZOOM_MIN};
+        let project_key = self
+            .current_project_key
+            .clone()
+            .or_else(|| {
+                self.open
+                    .as_ref()
+                    .map(|open| crate::settings::Settings::project_key(&open.path))
+            })
+            .unwrap_or_default();
+        let prefs = self.settings.paint_client_for(&project_key);
+        let mut view = ClientView::new();
+        if let Some(grid) = prefs.grid {
+            view.grid = grid;
+        }
+        if let Some(zoom) = prefs.zoom {
+            view.zoom = zoom.clamp(ZOOM_MIN, ZOOM_MAX);
+        }
+        view.place = prefs.place;
+        crate::gfx_paint_doc::PaintClientInit {
+            visible: self.settings.paint_client_view,
+            split_permille: self.settings.paint_client_split.unwrap_or(500),
+            view,
+            show_body: self.settings.paint_show_body,
+            body_strength: self.settings.paint_body_strength.clamp(10, 100),
+            body_skin: self.settings.paint_body_skin.max(0),
+            body_male: self.settings.paint_body_male,
+        }
     }
 
     pub(crate) fn refresh_view_checks(&self, ui: &mut Ui<Msg>) {

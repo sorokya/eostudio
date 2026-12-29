@@ -2626,27 +2626,35 @@ pub fn sheet_slot_resources(
     Ok(resources.into_iter().collect())
 }
 
-fn sheet_preview_image(file: &str, image: &Rgba8Image) -> Image {
+fn sheet_preview_image(file: &str, resource: u32, image: &Rgba8Image) -> Image {
     let mut pixels = image.pixels.clone();
-    let interface = gfx_lib::is_interface_library(file);
-    let hat_key =
-        if gfx_lib::library_info(file).and_then(|info| info.sheet_kind()) == Some(SheetKind::Hat) {
-            let width = image.width;
-            let at = (32 * width + 1) as usize * 4;
-            image
-                .pixels
-                .get(at..at + 3)
-                .map(|pixel| [pixel[0], pixel[1], pixel[2]])
-                .filter(|key| *key != [0, 0, 0])
-        } else {
-            None
-        };
+    let keyed = gfx_lib::resource_uses_black_key(file, resource);
+    let hat_key = if keyed
+        && gfx_lib::library_info(file).and_then(|info| info.sheet_kind()) == Some(SheetKind::Hat)
+    {
+        let width = image.width;
+        let at = (32 * width + 1) as usize * 4;
+        image
+            .pixels
+            .get(at..at + 3)
+            .map(|pixel| [pixel[0], pixel[1], pixel[2]])
+            .filter(|key| *key != [0, 0, 0])
+    } else {
+        None
+    };
+    let backdrop = gfx_lib::graphic_backdrop(file, resource, None);
+    let background = gfx_lib::CLIENT_BACKGROUND;
     for pixel in pixels.as_chunks_mut::<4>().0 {
-        let keyed = !interface
+        let is_key = keyed
             && ((pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0)
                 || hat_key.is_some_and(|key| pixel[..3] == key));
-        if keyed {
-            pixel.copy_from_slice(&[0, 0, 0, 0]);
+        if is_key {
+            match backdrop {
+                gfx_lib::GraphicBackdrop::SeeThrough => pixel.copy_from_slice(&[0, 0, 0, 0]),
+                gfx_lib::GraphicBackdrop::NearBlack => {
+                    pixel.copy_from_slice(&[background[0], background[1], background[2], 255])
+                }
+            }
         } else {
             pixel[3] = 255;
         }
@@ -3796,8 +3804,14 @@ pub fn refresh_gfx_add_dialog(ui: &mut Ui<Msg>, dialog: &mut GfxAddDialog, proje
                 ui[view].set_image(if empty {
                     None
                 } else {
-                    assignment
-                        .map(|assignment| sheet_preview_image(&dialog.file, &assignment.image))
+                    let resource = dialog
+                        .template
+                        .as_ref()
+                        .and_then(|template| template.frames.get(index))
+                        .map_or(0, |frame| frame.resource);
+                    assignment.map(|assignment| {
+                        sheet_preview_image(&dialog.file, resource, &assignment.image)
+                    })
                 });
             }
             if let Some(label) = dialog.sheet_slot_file_labels.get(index).copied() {

@@ -13,16 +13,17 @@
 //! to that frame.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use bevel::{
-    Align, Bevel, BorderStyle, Button, Canvas, CheckBox, Color, Cursor, DockHost, DockPanel,
-    EdgeStyle, Edit, FormId, Handle, Image, Label, Menu, MenuItem, ModalResult, MouseButton,
-    MouseEvent, MouseKind, Panel, Point, Rect, ScrollBox, ScrollZoom, ScrollZoomAction, SpinEdit,
-    Splitter, Ui, Viewport,
+    Align, Bevel, BorderStyle, Button, Canvas, CheckBox, Color, ComboBox, ComboStyle, Cursor,
+    DockHost, DockPanel, EdgeStyle, Edit, FormId, Handle, Image, Label, Menu, MenuItem,
+    ModalResult, MouseButton, MouseEvent, MouseKind, Panel, Point, Rect, ScrollBox, ScrollZoom,
+    ScrollZoomAction, SpinEdit, Splitter, TickMarks, TrackBar, Ui, Viewport,
 };
 use eostudio_core::edit::{Command, GfxLayerSnapshot, GfxLayersSnapshot, GfxSnapshot};
 use eostudio_core::gfx_layers::{self, DEFAULT_LAYER_NAME, GfxFrameLayers, GfxLayer, GfxLayerKey};
-use eostudio_core::gfx_lib::{self, GfxEntry, LibraryLayout, SheetKind};
+use eostudio_core::gfx_lib::{self, LibraryLayout, SheetKind};
 use eostudio_core::gfx_paint::{self, PaintInk, PaintKey, PickedPixel, pixel_at};
 use eostudio_core::gfx_sheet::{self, SheetRect, SheetRole};
 use eostudio_core::project::{NativeFs, Project};
@@ -30,16 +31,16 @@ use eostudio_egf::bitmap::Rgba8Image;
 use eostudio_egf::png::encode_png;
 use eostudio_render::gpu::SceneViewport;
 use eostudio_render::{
-    BitmapRef, BitmapSource, Camera, CharacterAction, Direction, NpcAction, Scene, Sprite,
+    Appearance, BitmapRef, BitmapSource, CharacterAction, ComposeLayer, Direction, DollGraphic,
+    EquipSlot, Equipment, Gender, IRect, NpcAction,
 };
 
 use crate::app::App;
 use crate::bitmap_source::AppBitmapSource;
+use crate::client_view::{self, ClientSubject, ClientView, ClientViewEvent};
 use crate::display;
 use crate::documents::DocKey;
-use crate::gfx_doc::GfxDocKind;
-use crate::gfx_preview;
-use crate::msg::{Msg, PaintAction, PaintLayerAction, PaintMsg, PaintTool};
+use crate::msg::{ClientViewAction, Msg, PaintAction, PaintLayerAction, PaintMsg, PaintTool};
 use crate::shell::status;
 use eostudio::icons::{self, Icon};
 
@@ -47,6 +48,12 @@ pub const TOOL_STRIP_WIDTH: i32 = 60;
 pub const SIDE_WIDTH: i32 = 228;
 pub const OPTIONS_HEIGHT: i32 = 30;
 pub const FRAME_STRIP_HEIGHT: i32 = 132;
+/// Width of the draggable divider between the canvas and Client View.
+pub const CLIENT_DIVIDER_WIDTH: i32 = 3;
+/// Smallest width either side of the divider keeps at small windows.
+pub const CLIENT_PANE_MIN: i32 = 160;
+/// Height of the one-row Client View toolbar above its viewport.
+pub const CLIENT_TOOLBAR_HEIGHT: i32 = 24;
 const LAYER_ROW: i32 = 18;
 const EYE_WIDTH: i32 = 22;
 const TOOL_BUTTON: i32 = 24;
@@ -133,6 +140,58 @@ impl PaintLayer {
 #[derive(Debug, Clone)]
 pub(crate) struct PaintClipboard {
     pub image: Rgba8Image,
+}
+
+/// Body reference overlay controls in the Paint options bar.
+#[derive(Debug)]
+pub struct PaintBodyControls {
+    pub show: Handle<CheckBox<Msg>>,
+    pub strength: Handle<TrackBar<Msg>>,
+    pub percent: Handle<Label>,
+    pub skin: Handle<ComboBox<Msg>>,
+    pub gender: Handle<ComboBox<Msg>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct BodyCacheKey {
+    file: String,
+    entry_id: u32,
+    resource: u32,
+    frame: SheetRect,
+    pose: (Direction, CharacterAction, u8),
+    gender: Gender,
+    skin: i64,
+    strength: u8,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct BodyReference {
+    pub(crate) image: Image,
+    pub(crate) behind_art: bool,
+    /// Position of the art frame's top-left pixel inside the 68x84 character
+    /// cell, after the layer offset and crop the client uses. The cell is
+    /// drawn at `frame_rect` minus this times the zoom.
+    pub(crate) frame_in_cell: (i32, i32),
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) pose: (Direction, CharacterAction, u8),
+    /// Whether the painted frame itself is drawn by the client in `pose`;
+    /// unused frames fall back to the nearest pose or picture of the kind.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) piece_drawn: bool,
+}
+
+/// Everything a reference body depends on, detached from the document so the
+/// same composition can be checked against the renderer in tests.
+pub(crate) struct BodyFrameSpec<'a> {
+    pub(crate) file: &'a str,
+    pub(crate) entry_id: u32,
+    pub(crate) resource: u32,
+    pub(crate) rect: SheetRect,
+    pub(crate) kind: SheetKind,
+    pub(crate) offset: u32,
+    pub(crate) gender: Gender,
+    pub(crate) skin: i64,
+    pub(crate) strength: u8,
 }
 
 #[derive(Debug, Clone)]
@@ -230,12 +289,56 @@ pub struct PaintButtons {
     pub flip_h: Handle<Button<Msg>>,
     pub flip_v: Handle<Button<Msg>>,
     pub onion: Handle<CheckBox<Msg>>,
+    pub client_view: Handle<Button<Msg>>,
     pub layer_add: Handle<Button<Msg>>,
     pub layer_delete: Handle<Button<Msg>>,
     pub layer_duplicate: Handle<Button<Msg>>,
     pub layer_up: Handle<Button<Msg>>,
     pub layer_down: Handle<Button<Msg>>,
     pub layer_merge: Handle<Button<Msg>>,
+}
+
+/// Toolbar widgets in one row above the live Client View viewport.
+#[derive(Debug)]
+pub struct PaintClientToolbar {
+    pub bar: Handle<Panel>,
+    pub zoom_out: Handle<Button<Msg>>,
+    pub zoom: Handle<Button<Msg>>,
+    pub zoom_in: Handle<Button<Msg>>,
+    pub fit: Handle<Button<Msg>>,
+    pub grid: Handle<Button<Msg>>,
+    pub play: Handle<Button<Msg>>,
+    pub directions: [Handle<Button<Msg>>; 4],
+    pub place: Handle<Button<Msg>>,
+    pub random: Handle<Button<Msg>>,
+    pub layer: Handle<Button<Msg>>,
+}
+
+/// Initial Client View state handed to a new Paint document from the user's
+/// settings.
+#[derive(Debug)]
+pub struct PaintClientInit {
+    pub visible: bool,
+    pub split_permille: u16,
+    pub view: ClientView,
+    pub show_body: bool,
+    pub body_strength: u8,
+    pub body_skin: i64,
+    pub body_male: Option<bool>,
+}
+
+impl Default for PaintClientInit {
+    fn default() -> Self {
+        Self {
+            visible: true,
+            split_permille: 500,
+            view: ClientView::new(),
+            show_body: true,
+            body_strength: 40,
+            body_skin: 0,
+            body_male: None,
+        }
+    }
 }
 
 /// Rename Layer dialog state.
@@ -250,6 +353,9 @@ pub(crate) struct PaintRenameDialog {
 /// One graphics paint canvas document's state.
 #[derive(Debug)]
 pub struct GfxPaintDocument {
+    pub(crate) doc_key: DocKey,
+    pub(crate) project_arc: Arc<Project>,
+    pub(crate) bitmap_source: AppBitmapSource,
     pub file: String,
     pub entry_id: u32,
     pub title: String,
@@ -268,7 +374,13 @@ pub struct GfxPaintDocument {
     pub focus: Option<(u32, SheetRect)>,
     pub view_size: (i32, i32),
     pub canvas_size: (i32, i32),
-    preview_size: (i32, i32),
+    pub client_size: (i32, i32),
+    pub client_view_visible: bool,
+    pub client_split_permille: u16,
+    client_split_px: i32,
+    client_split_span: i32,
+    client_drag: Option<(i32, i32)>,
+    pub client_state: ClientView,
     layers_scroll_size: (i32, i32),
     pub palette_width: i32,
     pub buttons: PaintButtons,
@@ -288,8 +400,19 @@ pub struct GfxPaintDocument {
     pub current_swatch: Handle<Canvas<Msg>>,
     pub hex_edit: Handle<Edit<Msg>>,
     pub more_button: Handle<Button<Msg>>,
-    pub preview: Handle<Viewport<Msg, SceneViewport>>,
-    preview_label: Handle<Label>,
+    pub client_toolbar: PaintClientToolbar,
+    pub client_layer_available: bool,
+    /// Reference body settings (only worn paperdoll graphics show it).
+    pub body_show: bool,
+    pub body_strength: u8,
+    pub body_skin: i64,
+    pub body_male: Option<bool>,
+    pub body_controls: PaintBodyControls,
+    body_cache: Option<(BodyCacheKey, Option<BodyReference>)>,
+    body_worn: bool,
+    pub client_view: Handle<Viewport<Msg, SceneViewport>>,
+    pub client_panel: Handle<Panel>,
+    pub client_divider: Handle<Canvas<Msg>>,
     layers_label: Handle<Label>,
     colour_label: Handle<Label>,
     canvas_host: Handle<Panel>,
@@ -298,7 +421,6 @@ pub struct GfxPaintDocument {
     cutout_cache: Option<(u32, Option<Image>)>,
     onion_cache: Option<(usize, Image)>,
     base_resource: Option<(u32, Rgba8Image)>,
-    iso_ground: Option<eostudio_render::BitmapRef>,
     drag: Option<PaintDrag>,
     drag_before_layers: Option<Vec<PaintLayer>>,
     drag_selection: Option<SheetRect>,
@@ -532,14 +654,30 @@ fn paint_doc_mut<'a>(
         .and_then(|document| document.paint.as_mut())
 }
 
-fn keyed_image(image: &Rgba8Image, key: PaintKey, style: CutoutStyle) -> Option<Image> {
+fn paint_backdrop(file: &str, frame: Option<&PaintFrame>) -> gfx_lib::GraphicBackdrop {
+    let resource = frame.map_or(0, |frame| frame.resource);
+    gfx_lib::graphic_backdrop(file, resource, None)
+}
+
+fn keyed_image(
+    image: &Rgba8Image,
+    key: PaintKey,
+    style: CutoutStyle,
+    backdrop: gfx_lib::GraphicBackdrop,
+) -> Option<Image> {
     let width = image.width;
     let mut pixels = image.pixels.clone();
+    let background = gfx_lib::CLIENT_BACKGROUND;
     for (index, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let transparent = key.is_transparent([pixel[0], pixel[1], pixel[2], pixel[3]]);
         let cutout = key.is_cutout([pixel[0], pixel[1], pixel[2], pixel[3]]);
         if transparent {
-            pixel.copy_from_slice(&[0, 0, 0, 0]);
+            match backdrop {
+                gfx_lib::GraphicBackdrop::SeeThrough => pixel.copy_from_slice(&[0, 0, 0, 0]),
+                gfx_lib::GraphicBackdrop::NearBlack => {
+                    pixel.copy_from_slice(&[background[0], background[1], background[2], 255])
+                }
+            }
         } else if cutout {
             match style {
                 CutoutStyle::Transparent => pixel.copy_from_slice(&[0, 0, 0, 0]),
@@ -612,7 +750,8 @@ fn composite_image(doc: &GfxPaintDocument) -> Option<Image> {
         return None;
     }
     let flat = flatten_layers(&doc.layers, width, height, doc.key);
-    keyed_image(&flat, doc.key, CutoutStyle::Transparent)
+    let backdrop = paint_backdrop(&doc.file, doc.frames.get(doc.current_frame));
+    keyed_image(&flat, doc.key, CutoutStyle::Transparent, backdrop)
 }
 
 fn invalidate_caches(doc: &mut GfxPaintDocument) {
@@ -691,6 +830,264 @@ fn ensure_cutout_overlay(doc: &mut GfxPaintDocument) -> Option<Image> {
     image
 }
 
+fn body_gender(doc: &GfxPaintDocument, file: &str) -> Gender {
+    match doc.body_male {
+        Some(true) => Gender::Male,
+        Some(false) => Gender::Female,
+        None => {
+            if gfx_lib::paperdoll_is_male(file) {
+                Gender::Male
+            } else {
+                Gender::Female
+            }
+        }
+    }
+}
+
+fn body_equip_slot(kind: SheetKind) -> Option<EquipSlot> {
+    Some(match kind {
+        SheetKind::Boots => EquipSlot::Boots,
+        SheetKind::Armor => EquipSlot::Armor,
+        SheetKind::Hat => EquipSlot::Hat,
+        SheetKind::Weapon => EquipSlot::Weapon,
+        SheetKind::Shield => EquipSlot::Shield,
+        _ => return None,
+    })
+}
+
+/// Builds (and caches) the see-through reference body behind the painted
+/// paperdoll frame. The layer plan, crops and offsets come from the renderer's
+/// client composition; nothing here is part of the document's layers.
+fn ensure_body_reference(doc: &mut GfxPaintDocument) -> Option<BodyReference> {
+    let kind = gfx_lib::paperdoll_slot(&doc.file)?;
+    if !doc.body_show {
+        return None;
+    }
+    let frame = doc.frames.get(doc.current_frame)?;
+    let offset = match frame.role {
+        SheetRole::Paperdoll { offset, .. } => offset,
+        _ => 0,
+    };
+    let (direction, action, step) = paperdoll_pose(kind, offset);
+    let gender = body_gender(doc, &doc.file);
+    let skin_rows = crate::gfx_preview::body_skins(&doc.bitmap_source).max(1);
+    let skin = doc.body_skin.max(0).min(i64::from(skin_rows) - 1);
+    let strength = doc.body_strength.clamp(10, 100);
+    let key = BodyCacheKey {
+        file: doc.file.clone(),
+        entry_id: doc.entry_id,
+        resource: frame.resource,
+        frame: frame.rect,
+        pose: (direction, action, step),
+        gender,
+        skin,
+        strength,
+    };
+    if let Some((cached, reference)) = &doc.body_cache
+        && cached == &key
+    {
+        return reference.clone();
+    }
+    let reference = compose_body_reference(
+        &doc.bitmap_source,
+        &BodyFrameSpec {
+            file: &doc.file,
+            entry_id: doc.entry_id,
+            resource: frame.resource,
+            rect: frame.rect,
+            kind,
+            offset,
+            gender,
+            skin,
+            strength,
+        },
+    );
+    doc.body_cache = Some((key, reference.clone()));
+    reference
+}
+
+/// Every paperdoll pose worth trying, in the order the frame itself, then the
+/// other side, then nearby actions and steps are preferred.
+fn pose_candidates(kind: SheetKind, offset: u32) -> Vec<(Direction, CharacterAction, u8)> {
+    use CharacterAction::{Attack, Cast, Ranged, SitChair, SitFloor, Stand, Walk};
+    let desired = paperdoll_pose(kind, offset);
+    let actions = [
+        (Stand, 0u8),
+        (Walk, 0),
+        (Walk, 1),
+        (Walk, 2),
+        (Walk, 3),
+        (Attack, 0),
+        (Attack, 1),
+        (Cast, 0),
+        (Ranged, 1),
+        (SitChair, 0),
+        (SitFloor, 0),
+    ];
+    let mut all = Vec::new();
+    for direction in [Direction::Down, Direction::Left] {
+        for (action, step) in actions {
+            all.push((direction, action, step));
+        }
+    }
+    let rank = |pose: &(Direction, CharacterAction, u8)| -> i32 {
+        let (direction, action, step) = *pose;
+        let wanted = desired;
+        let dir_cost = i32::from(direction != wanted.0) * 100;
+        if (direction, action, step) == wanted {
+            return 0;
+        }
+        let action_index = |a: CharacterAction| -> i32 {
+            match a {
+                Stand => 0,
+                Walk => 1,
+                Attack => 2,
+                Cast => 3,
+                Ranged => 4,
+                SitChair => 5,
+                SitFloor => 6,
+            }
+        };
+        let d_action = (action_index(action) - action_index(wanted.1)).abs() * 10;
+        let d_step = (i32::from(step) - i32::from(wanted.2)).abs();
+        dir_cost + d_action + d_step
+    };
+    all.sort_by_key(|pose| rank(pose));
+    all
+}
+
+pub(crate) fn compose_body_reference(
+    source: &AppBitmapSource,
+    spec: &BodyFrameSpec<'_>,
+) -> Option<BodyReference> {
+    type ChosenPlan = (
+        (Direction, CharacterAction, u8),
+        Vec<eostudio_render::CharacterLayer>,
+        usize,
+        bool,
+    );
+    let kind = spec.kind;
+    let tables = source.client_tables();
+    let build_parts = |gender: Gender| -> (Appearance, Equipment) {
+        let mut appearance = Appearance::new(gender);
+        appearance.skin = spec.skin;
+        let mut equipment = Equipment::none();
+        if kind == SheetKind::Hair {
+            let base = gfx_lib::entry_resources(spec.file, spec.entry_id)
+                .into_iter()
+                .next()
+                .unwrap_or(spec.resource);
+            let colour = spec.resource.saturating_sub(base) / 4;
+            appearance.hair_style = i64::from(spec.entry_id);
+            appearance.hair_color = i64::from(colour.min(9));
+        } else if let Some(slot) = body_equip_slot(kind) {
+            let doll = DollGraphic::with_slot(i64::from(spec.entry_id), slot);
+            match slot {
+                EquipSlot::Armor => equipment.armor = Some(doll),
+                EquipSlot::Boots => equipment.boots = Some(doll),
+                EquipSlot::Hat => equipment.hat = Some(doll),
+                EquipSlot::Weapon => equipment.weapon = Some(doll),
+                EquipSlot::Shield => equipment.shield = Some(doll),
+            }
+        }
+        (appearance, equipment)
+    };
+    let file_gender = if gfx_lib::paperdoll_is_male(spec.file) {
+        Gender::Male
+    } else {
+        Gender::Female
+    };
+    let (placement_appearance, placement_equipment) = build_parts(file_gender);
+    let gfx = u16::try_from(gfx_lib::library_number(spec.file).unwrap_or(0)).ok()?;
+    let mut chosen: Option<ChosenPlan> = None;
+    // First a pose that draws this exact frame (nearest first); if the client
+    // never draws it, the nearest pose that draws another picture of the same
+    // kind, so the body still sits at the kind's real layer offset.
+    for pose in pose_candidates(kind, spec.offset) {
+        let plan = eostudio_render::character_layer_plan(
+            &tables,
+            placement_appearance,
+            placement_equipment,
+            pose.0,
+            pose.1,
+            pose.2,
+        );
+        if let Some(index) = plan
+            .iter()
+            .position(|layer| layer.gfx == gfx && layer.resource == spec.resource)
+        {
+            chosen = Some((pose, plan, index, true));
+            break;
+        }
+        if chosen.is_none()
+            && let Some(index) = plan.iter().position(|layer| layer.gfx == gfx)
+        {
+            chosen = Some((pose, plan, index, false));
+        }
+    }
+    let (pose, placement_plan, piece_index, piece_drawn) = chosen?;
+    let body_plan = if spec.gender == file_gender {
+        placement_plan.clone()
+    } else {
+        let (appearance, equipment) = build_parts(spec.gender);
+        eostudio_render::character_layer_plan(
+            &tables, appearance, equipment, pose.0, pose.1, pose.2,
+        )
+    };
+    let body_indices: Vec<usize> = body_plan
+        .iter()
+        .enumerate()
+        .filter(|(_, layer)| layer.is_body())
+        .map(|(index, _)| index)
+        .collect();
+    if body_indices.is_empty() {
+        return None;
+    }
+    let placement_body_indices: Vec<usize> = placement_plan
+        .iter()
+        .enumerate()
+        .filter(|(_, layer)| layer.is_body())
+        .map(|(index, _)| index)
+        .collect();
+    let behind_art = placement_body_indices
+        .iter()
+        .any(|index| *index < piece_index);
+    let piece = &placement_plan[piece_index];
+    let crop_origin = piece.crop.map_or((0, 0), |crop| (crop.x, crop.y));
+    let frame_in_cell = (
+        piece.offset.0 + i32::try_from(spec.rect.x).unwrap_or(0) - crop_origin.0,
+        piece.offset.1 + i32::try_from(spec.rect.y).unwrap_or(0) - crop_origin.1,
+    );
+    let compose: Vec<ComposeLayer> = body_plan
+        .iter()
+        .filter(|layer| layer.is_body())
+        .map(|layer| layer.compose())
+        .collect();
+    let cell = source.compose_cell(
+        eostudio_render::PLAYER_FRAME_WIDTH as u32,
+        eostudio_render::PLAYER_FRAME_HEIGHT as u32,
+        &compose,
+    )?;
+    let pixels = source.pixels(cell)?;
+    let alpha = (u16::from(spec.strength) * 255 / 100) as u8;
+    let mut rgba = pixels.pixels.clone();
+    for pixel in rgba.as_chunks_mut::<4>().0 {
+        if pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0 {
+            pixel[3] = 0;
+        } else {
+            pixel[3] = alpha;
+        }
+    }
+    let image = Image::from_rgba(pixels.width, pixels.height, rgba).ok()?;
+    Some(BodyReference {
+        image,
+        behind_art,
+        frame_in_cell,
+        pose,
+        piece_drawn,
+    })
+}
+
 fn to_egf_image(image: &eostudio_render::Rgba8) -> Rgba8Image {
     Rgba8Image {
         width: image.width,
@@ -713,7 +1110,7 @@ fn load_frame_layers_for(
     source: &AppBitmapSource,
 ) -> (Vec<PaintLayer>, PaintKey, Option<Rgba8Image>) {
     let resource_image = resource_image_for(source, file, frame.resource);
-    let key = PaintKey::for_file(file, resource_image.as_ref());
+    let key = PaintKey::for_resource(file, frame.resource, resource_image.as_ref());
     let layer_key = GfxLayerKey::new(file.to_owned(), entry_id, frame.resource, frame.slice);
     if let Some(saved) = project.gfx_frame_layers(&layer_key) {
         return (
@@ -757,7 +1154,7 @@ fn composite_frame_from_project(
     source: &AppBitmapSource,
 ) -> Option<Rgba8Image> {
     let resource = resource_image_for(source, file, frame.resource)?;
-    let key = PaintKey::for_file(file, Some(&resource));
+    let key = PaintKey::for_resource(file, frame.resource, Some(&resource));
     let layer_key = GfxLayerKey::new(file.to_owned(), entry_id, frame.resource, frame.slice);
     if let Some(saved) = project.gfx_frame_layers(&layer_key) {
         return Some(gfx_layers::flatten_layers(saved, key));
@@ -779,7 +1176,7 @@ fn ensure_thumb(
         Some(image) => image,
         None => return,
     };
-    let key = PaintKey::for_file(file, Some(&resource));
+    let key = PaintKey::for_resource(file, frame.resource, Some(&resource));
     let layer_key = GfxLayerKey::new(file.to_owned(), entry_id, frame.resource, frame.slice);
     let flat = match project.gfx_frame_layers(&layer_key) {
         Some(saved) => gfx_layers::flatten_layers(saved, key),
@@ -788,7 +1185,8 @@ fn ensure_thumb(
             None => return,
         },
     };
-    frame.thumb = keyed_image(&flat, key, CutoutStyle::DarkChecker);
+    let backdrop = paint_backdrop(file, Some(frame));
+    frame.thumb = keyed_image(&flat, key, CutoutStyle::DarkChecker, backdrop);
 }
 
 fn ensure_onion_cache(doc: &mut GfxPaintDocument, project: &Project, source: &AppBitmapSource) {
@@ -1176,6 +1574,7 @@ fn draw_frame_grid(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
     let current = doc.current_frame;
     let hovered = doc.frame_hovered;
     let unsaved = doc.unsaved_frames.clone();
+    let backdrop = paint_backdrop(&doc.file, doc.frames.get(current));
     let canvas = doc.frame_canvas;
     ui[canvas].draw(move |d| {
         let full = Rect::new(0, 0, width.max(1), height.max(1));
@@ -1258,7 +1657,16 @@ fn draw_frame_grid(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
                 },
             );
             let image_area = cell.inset(FRAME_THUMB_INSET);
-            draw_grid_checker(d, image_area);
+            match backdrop {
+                gfx_lib::GraphicBackdrop::SeeThrough => draw_grid_checker(d, image_area),
+                gfx_lib::GraphicBackdrop::NearBlack => {
+                    let background = gfx_lib::CLIENT_BACKGROUND;
+                    d.fill_rect(
+                        image_area,
+                        Color::new(background[0], background[1], background[2], 255),
+                    );
+                }
+            }
             if let Some(index) = frame_index
                 && let Some(Some(image)) = thumbnails.get(*index)
             {
@@ -1314,6 +1722,7 @@ fn caption_frame_id(doc: &GfxPaintDocument, index: usize) -> Option<(u32, usize)
 fn draw_checker_and_canvas(ui: &mut Ui<Msg>, doc: &mut GfxPaintDocument) {
     ensure_display_cache(doc);
     let cutout = ensure_cutout_overlay(doc);
+    let body = ensure_body_reference(doc);
     let scheme = ui.scheme().clone();
     let (canvas_w, canvas_h) = doc.canvas_size;
     let (img_w, img_h) = frame_dims(doc);
@@ -1332,6 +1741,7 @@ fn draw_checker_and_canvas(ui: &mut Ui<Msg>, doc: &mut GfxPaintDocument) {
     let selection = doc.drag_selection.or_else(|| doc.selection());
     let hover = doc.hover;
     let empty = doc.layers.is_empty();
+    let backdrop = paint_backdrop(&doc.file, doc.frames.get(doc.current_frame));
     let canvas = doc.canvas;
     ui[canvas].draw(move |d| {
         let full = Rect::new(0, 0, canvas_w.max(1), canvas_h.max(1));
@@ -1340,40 +1750,69 @@ fn draw_checker_and_canvas(ui: &mut Ui<Msg>, doc: &mut GfxPaintDocument) {
         if !empty && img_w > 0 && img_h > 0 {
             let frame_rect = Rect::new(origin_x, origin_y, frame_w.max(1), frame_h.max(1));
             d.push_clip(full);
-            // Checkerboard over the frame area, in screen pixels.
-            let cell = 8;
-            let left = origin_x.max(0);
-            let top = origin_y.max(0);
-            let right = (origin_x + frame_w).min(canvas_w);
-            let bottom = (origin_y + frame_h).min(canvas_h);
-            if right > left && bottom > top {
-                let start_col = (left - origin_x).div_euclid(cell);
-                let start_row = (top - origin_y).div_euclid(cell);
-                let end_col = ((right - origin_x).max(1) - 1).div_euclid(cell) + 1;
-                let end_row = ((bottom - origin_y).max(1) - 1).div_euclid(cell) + 1;
-                d.push_clip(Rect::new(left, top, right - left, bottom - top));
-                for row in start_row..end_row {
-                    for col in start_col..end_col {
-                        let x = origin_x + col * cell;
-                        let y = origin_y + row * cell;
-                        let color = if (row + col) % 2 == 0 {
-                            Color::rgb(0xe4e4e4)
-                        } else {
-                            Color::rgb(0xc8c8c8)
-                        };
-                        d.fill_rect(Rect::new(x, y, cell, cell), color);
+            match backdrop {
+                gfx_lib::GraphicBackdrop::SeeThrough => {
+                    // Checkerboard over the frame area, in screen pixels.
+                    let cell = 8;
+                    let left = origin_x.max(0);
+                    let top = origin_y.max(0);
+                    let right = (origin_x + frame_w).min(canvas_w);
+                    let bottom = (origin_y + frame_h).min(canvas_h);
+                    if right > left && bottom > top {
+                        let start_col = (left - origin_x).div_euclid(cell);
+                        let start_row = (top - origin_y).div_euclid(cell);
+                        let end_col = ((right - origin_x).max(1) - 1).div_euclid(cell) + 1;
+                        let end_row = ((bottom - origin_y).max(1) - 1).div_euclid(cell) + 1;
+                        d.push_clip(Rect::new(left, top, right - left, bottom - top));
+                        for row in start_row..end_row {
+                            for col in start_col..end_col {
+                                let x = origin_x + col * cell;
+                                let y = origin_y + row * cell;
+                                let color = if (row + col) % 2 == 0 {
+                                    Color::rgb(0xe4e4e4)
+                                } else {
+                                    Color::rgb(0xc8c8c8)
+                                };
+                                d.fill_rect(Rect::new(x, y, cell, cell), color);
+                            }
+                        }
+                        d.pop_clip();
                     }
                 }
-                d.pop_clip();
+                gfx_lib::GraphicBackdrop::NearBlack => {
+                    let background = gfx_lib::CLIENT_BACKGROUND;
+                    d.fill_rect(
+                        frame_rect,
+                        Color::new(background[0], background[1], background[2], 255),
+                    );
+                }
             }
             if let Some(image) = onion.as_ref() {
                 d.image_stretched(frame_rect, image);
+            }
+            let body_rect = body.as_ref().map(|body| {
+                Rect::new(
+                    origin_x - body.frame_in_cell.0.saturating_mul(zoom),
+                    origin_y - body.frame_in_cell.1.saturating_mul(zoom),
+                    eostudio_render::PLAYER_FRAME_WIDTH.saturating_mul(zoom),
+                    eostudio_render::PLAYER_FRAME_HEIGHT.saturating_mul(zoom),
+                )
+            });
+            if let (Some(body), Some(rect)) = (body.as_ref(), body_rect)
+                && body.behind_art
+            {
+                d.image_stretched(rect, &body.image);
             }
             if let Some(image) = checker.as_ref() {
                 d.image_stretched(frame_rect, image);
             }
             if let Some(image) = cutout.as_ref() {
                 d.image_stretched(frame_rect, image);
+            }
+            if let (Some(body), Some(rect)) = (body.as_ref(), body_rect)
+                && !body.behind_art
+            {
+                d.image_stretched(rect, &body.image);
             }
             if zoom >= PIXEL_GRID_ZOOM as i32 {
                 let grid_color = Color::new(60, 70, 80, 90);
@@ -1614,156 +2053,445 @@ fn draw_current_swatch(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
     });
 }
 
-fn refresh_preview_with_project(
-    ui: &mut Ui<Msg>,
-    doc: &GfxPaintDocument,
-    project: &Project,
-    source: &AppBitmapSource,
-) {
-    let kind = GfxDocKind::for_library(&doc.file);
-    let body_skin = kind == GfxDocKind::Bodies && doc.entry_id < gfx_lib::BODY_SKIN_COUNT;
-    let entry = GfxEntry {
-        id: doc.entry_id,
-        resources: if body_skin {
-            Vec::new()
-        } else {
-            entry_resources(project, &doc.file, doc.entry_id)
-        },
-    };
-    let scene = if let Some(sheet_kind) = gfx_lib::paperdoll_slot(&doc.file) {
-        let outfit = source.project_outfit();
-        gfx_preview::paperdoll_scene_with_outfit(
-            source,
-            doc.iso_ground,
-            project,
-            &outfit,
-            &doc.file,
-            sheet_kind,
-            doc.entry_id,
-            Direction::Down,
-            CharacterAction::Stand,
-            0,
-        )
-    } else {
-        gfx_preview::entry_preview_scene(
-            source,
-            &doc.file,
-            &entry,
-            Direction::Down,
-            NpcAction::Stand,
-            CharacterAction::Stand,
-            0,
-            0,
-            doc.iso_ground,
-            false,
-            false,
-        )
-        .unwrap_or_default()
-    };
-    let (view_w, view_h) = doc.preview_size;
-    let camera = paint_preview_camera(&scene, doc, kind, project, source, view_w, view_h);
-    ui[doc.preview].renderer_mut().set_scene(scene, camera);
-}
-
-/// Bounds of what a Paint preview must show: the frame's drawn sprites and
-/// the centre ground tile for an isometric stage.
-pub(crate) fn paint_preview_bounds(
-    scene: &Scene,
-    doc: &GfxPaintDocument,
-    kind: GfxDocKind,
-    project: &Project,
-    source: &AppBitmapSource,
-) -> Option<crate::editor::preview::SpriteBounds> {
-    let stage_scene = matches!(
-        kind,
-        GfxDocKind::Npc
-            | GfxDocKind::Paperdoll(_)
-            | GfxDocKind::Bodies
-            | GfxDocKind::Effect
-            | GfxDocKind::MapItem
-    ) || eostudio_core::gfx_usage::is_map_library(project, &doc.file);
-    let sprites: Vec<Sprite> = if stage_scene {
-        scene
-            .sprites
-            .iter()
-            .filter(|sprite| Some(sprite.src) != doc.iso_ground)
-            .cloned()
-            .collect()
-    } else {
-        scene.sprites.clone()
-    };
-    let mut bounds = crate::editor::preview::sprite_bounds(&sprites, source);
-    if stage_scene {
-        let anchor = crate::iso_stage::stage_anchor(220, 200);
-        let tile = crate::editor::preview::SpriteBounds {
-            min_x: f64::from(anchor.0),
-            min_y: f64::from(anchor.1),
-            max_x: f64::from(anchor.0 + 64),
-            max_y: f64::from(anchor.1 + 32),
-        };
-        bounds = Some(match bounds {
-            Some(bounds) => crate::editor::preview::SpriteBounds {
-                min_x: bounds.min_x.min(tile.min_x),
-                min_y: bounds.min_y.min(tile.min_y),
-                max_x: bounds.max_x.max(tile.max_x),
-                max_y: bounds.max_y.max(tile.max_y),
-            },
-            None => tile,
-        });
-    }
-    bounds
-}
-
-/// Chooses the largest whole-number zoom (100%, 200%, 300% ...) at which the
-/// frame and tile fit the preview viewport, centred on them.
-pub(crate) fn paint_preview_camera(
-    scene: &Scene,
-    doc: &GfxPaintDocument,
-    kind: GfxDocKind,
-    project: &Project,
-    source: &AppBitmapSource,
-    view_w: i32,
-    view_h: i32,
-) -> Camera {
-    let view_w = view_w.max(1);
-    let view_h = view_h.max(1);
-    let Some(bounds) = paint_preview_bounds(scene, doc, kind, project, source) else {
-        let scale = (f64::from(view_w) / 220.0)
-            .min(f64::from(view_h) / 200.0)
-            .clamp(0.25, 4.0);
-        let zoom_percent = ((scale * 100.0).round() as u16).clamp(25, 400);
-        let applied = f64::from(zoom_percent) / 100.0;
-        return Camera::at(
-            -(f64::from(view_w) - 220.0 * applied) / (2.0 * applied),
-            -(f64::from(view_h) - 200.0 * applied) / (2.0 * applied),
-            zoom_percent,
-        );
-    };
-    let factor = ((f64::from(view_w) / bounds.width().max(1.0))
-        .min(f64::from(view_h) / bounds.height().max(1.0))
-        + 1e-6)
-        .floor()
-        .clamp(1.0, 8.0);
-    let zoom_percent = (factor * 100.0) as u16;
-    let scale = f64::from(zoom_percent) / 100.0;
-    let centre_x = (bounds.min_x + bounds.max_x) / 2.0;
-    let centre_y = (bounds.min_y + bounds.max_y) / 2.0;
-    Camera::at(
-        centre_x - f64::from(view_w) / (2.0 * scale),
-        centre_y - f64::from(view_h) / (2.0 * scale),
-        zoom_percent,
+fn frame_irect(rect: SheetRect) -> IRect {
+    let conv = |value: u32| i32::try_from(value).unwrap_or(i32::MAX);
+    IRect::new(
+        conv(rect.x),
+        conv(rect.y),
+        conv(rect.width),
+        conv(rect.height),
     )
 }
 
-/// Refreshes only the in-game preview panel of a Paint document, so outfit
-/// changes show there without disturbing the canvas or frame state.
-pub(crate) fn refresh_paint_preview(
+fn npc_pose(role: SheetRole) -> (Direction, NpcAction, u8) {
+    let SheetRole::Npc { offset, front, .. } = role else {
+        return (Direction::Down, NpcAction::Stand, 0);
+    };
+    let direction = if front {
+        Direction::Down
+    } else {
+        Direction::Left
+    };
+    match offset {
+        0 => (direction, NpcAction::Stand, 0),
+        1 => (direction, NpcAction::Stand, 1),
+        4..=7 => (direction, NpcAction::Walk, (offset - 4) as u8),
+        8..=11 => (direction, NpcAction::Walk, (offset - 8) as u8),
+        12 | 14 => (direction, NpcAction::Attack, 0),
+        13 | 15 => (direction, NpcAction::Attack, 1),
+        16 | 17 => (direction, NpcAction::AltAttack, 0),
+        _ => (direction, NpcAction::Stand, 0),
+    }
+}
+
+fn paperdoll_pose(kind: SheetKind, offset: u32) -> (Direction, CharacterAction, u8) {
+    use CharacterAction::{Attack, Cast, Ranged, SitChair, SitFloor, Stand, Walk};
+    use Direction::{Down, Left};
+    match kind {
+        SheetKind::Hair => match offset % 4 {
+            2 | 3 => (Left, Stand, 0),
+            _ => (Down, Stand, 0),
+        },
+        SheetKind::Hat => match offset {
+            2 => (Left, Stand, 0),
+            _ => (Down, Stand, 0),
+        },
+        SheetKind::Boots => match offset {
+            0 => (Down, Stand, 0),
+            1 => (Left, Stand, 0),
+            2..=5 => (Down, Walk, (offset - 2) as u8),
+            6..=9 => (Left, Walk, (offset - 6) as u8),
+            10 => (Down, Attack, 1),
+            11 => (Left, Attack, 1),
+            12 => (Down, SitChair, 0),
+            13 => (Left, SitChair, 0),
+            14 => (Down, SitFloor, 0),
+            15 => (Left, SitFloor, 0),
+            _ => (Down, Stand, 0),
+        },
+        SheetKind::Armor => match offset {
+            0 => (Down, Stand, 0),
+            1 => (Left, Stand, 0),
+            2..=5 => (Down, Walk, (offset - 2) as u8),
+            6..=9 => (Left, Walk, (offset - 6) as u8),
+            10 => (Down, Cast, 0),
+            11 => (Left, Cast, 0),
+            12 => (Down, Attack, 0),
+            13 => (Down, Attack, 1),
+            14 => (Left, Attack, 0),
+            15 => (Left, Attack, 1),
+            16 => (Down, SitChair, 0),
+            17 => (Left, SitChair, 0),
+            18 => (Down, SitFloor, 0),
+            19 => (Left, SitFloor, 0),
+            20 => (Down, Ranged, 1),
+            21 => (Left, Ranged, 1),
+            _ => (Down, Stand, 0),
+        },
+        SheetKind::Weapon => match offset {
+            0 => (Down, Stand, 0),
+            1 => (Left, Stand, 0),
+            2..=5 => (Down, Walk, (offset - 2) as u8),
+            6..=9 => (Left, Walk, (offset - 6) as u8),
+            10 => (Down, Cast, 0),
+            11 => (Left, Cast, 0),
+            12 => (Down, Attack, 0),
+            13 => (Down, Attack, 1),
+            14 => (Left, Attack, 0),
+            15 => (Left, Attack, 1),
+            16 => (Down, Attack, 1),
+            17 => (Down, Ranged, 1),
+            18 => (Left, Ranged, 1),
+            _ => (Down, Stand, 0),
+        },
+        SheetKind::Shield => match offset {
+            0 => (Down, Stand, 0),
+            1 => (Left, Stand, 0),
+            2..=5 => (Down, Walk, (offset - 2) as u8),
+            6..=9 => (Left, Walk, (offset - 6) as u8),
+            10 => (Down, Cast, 0),
+            11 => (Left, Cast, 0),
+            12 => (Down, Attack, 0),
+            13 => (Down, Attack, 1),
+            14 => (Left, Attack, 0),
+            15 => (Left, Attack, 1),
+            _ => (Down, Stand, 0),
+        },
+        _ => (Down, Stand, 0),
+    }
+}
+
+fn client_subject(doc: &GfxPaintDocument, project: &Project) -> Option<ClientSubject> {
+    let frame = doc.frames.get(doc.current_frame)?;
+    let file = doc.file.as_str();
+    let resource = frame.resource;
+    let src_rect = Some(frame_irect(frame.rect));
+    if gfx_lib::is_interface_library(file) {
+        return Some(ClientSubject::Picture {
+            file: file.to_owned(),
+            resource,
+            src_rect,
+        });
+    }
+    if eostudio_core::gfx_usage::is_map_library(project, file) {
+        let resolved =
+            client_view::resolved_layer(project, file, doc.client_state.layer.as_deref());
+        let plain = resolved
+            .is_none_or(|(_, layer)| i64::from(resource) <= i64::from(layer.resource_offset));
+        if plain {
+            return Some(ClientSubject::Picture {
+                file: file.to_owned(),
+                resource,
+                src_rect,
+            });
+        }
+        return Some(ClientSubject::MapGraphic {
+            file: file.to_owned(),
+            resource,
+            src_rect,
+        });
+    }
+    let layout = gfx_lib::library_info(file)?.layout;
+    let playing = doc.client_state.playing;
+    let clock = doc.client_state.clock;
+    match layout {
+        LibraryLayout::Sheets(SheetKind::Npc) => {
+            let (base_direction, action, mut step) = npc_pose(frame.role);
+            let direction = doc.client_state.effective_direction(base_direction);
+            let graphic = i64::from(doc.entry_id);
+            if playing {
+                step = match action {
+                    NpcAction::Stand => {
+                        let tables = doc.bitmap_source.client_tables();
+                        let idle = eostudio_render::npc_graphic_info_with(&tables, graphic)
+                            .is_some_and(|info| info.idle_animation);
+                        clock.npc_idle_frame(idle)
+                    }
+                    NpcAction::Walk | NpcAction::Attack | NpcAction::AltAttack => {
+                        (clock.animate_passes() % 4) as u8
+                    }
+                };
+            }
+            Some(ClientSubject::Npc {
+                graphic,
+                direction,
+                action,
+                frame: step,
+            })
+        }
+        LibraryLayout::CharacterBodies => {
+            let role = frame.role;
+            let (skin, gender, direction, action, step) = match role {
+                SheetRole::Body {
+                    action,
+                    skin,
+                    gender,
+                    facing,
+                    frame: step,
+                } => {
+                    use eostudio_core::gfx_sheet::BodyAction;
+                    let direction = if facing == 0 {
+                        Direction::Down
+                    } else {
+                        Direction::Left
+                    };
+                    let gender = if gender == 0 {
+                        Gender::Female
+                    } else {
+                        Gender::Male
+                    };
+                    let (action, step) = match action {
+                        BodyAction::Stand => (CharacterAction::Stand, 0),
+                        BodyAction::Walk => (CharacterAction::Walk, step),
+                        BodyAction::Attack => (CharacterAction::Attack, step),
+                        BodyAction::Cast => (CharacterAction::Cast, 0),
+                        BodyAction::ChairSit => (CharacterAction::SitChair, 0),
+                        BodyAction::FloorSit => (CharacterAction::SitFloor, 0),
+                        BodyAction::Ranged => (CharacterAction::Ranged, 1),
+                        BodyAction::Face | BodyAction::Kind => (CharacterAction::Stand, 0),
+                    };
+                    (skin, gender, direction, action, step)
+                }
+                _ => (
+                    doc.entry_id,
+                    Gender::Female,
+                    Direction::Down,
+                    CharacterAction::Stand,
+                    0,
+                ),
+            };
+            let direction = doc.client_state.effective_direction(direction);
+            let step = if playing {
+                match action {
+                    CharacterAction::Walk
+                    | CharacterAction::Attack
+                    | CharacterAction::Cast
+                    | CharacterAction::Ranged => (clock.animate_passes() % 4) as u8,
+                    CharacterAction::Stand
+                    | CharacterAction::SitFloor
+                    | CharacterAction::SitChair => step,
+                }
+            } else {
+                step
+            };
+            Some(ClientSubject::Body {
+                skin,
+                gender,
+                direction,
+                action,
+                frame: step,
+            })
+        }
+        LibraryLayout::Sheets(SheetKind::MapItem) => Some(ClientSubject::GroundItem {
+            graphic: i64::from(doc.entry_id),
+        }),
+        LibraryLayout::Sheets(SheetKind::Effect) => {
+            let mut effect_frame = match frame.role {
+                SheetRole::Effect { frame, .. } => frame,
+                _ => 0,
+            };
+            let graphic = i64::from(doc.entry_id);
+            if playing
+                && let Ok(effect_id) = u8::try_from(graphic.saturating_sub(1))
+                && let Some(timing) = eostudio_render::effect_timing_with(
+                    &doc.bitmap_source.client_tables(),
+                    effect_id,
+                )
+                && timing.frames > 0
+            {
+                effect_frame = (clock.animate_passes() % u64::from(timing.frames)) as u32;
+            }
+            Some(ClientSubject::Effect {
+                graphic,
+                frame: effect_frame,
+                direction: doc.client_state.effective_direction(Direction::Down),
+            })
+        }
+        LibraryLayout::Sheets(kind) if gfx_lib::paperdoll_slot(file) == Some(kind) => {
+            let offset = match frame.role {
+                SheetRole::Paperdoll { offset, .. } => offset,
+                _ => 0,
+            };
+            let (base_direction, action, mut step) = paperdoll_pose(kind, offset);
+            let direction = doc.client_state.effective_direction(base_direction);
+            if playing {
+                step = match action {
+                    CharacterAction::Walk
+                    | CharacterAction::Attack
+                    | CharacterAction::Cast
+                    | CharacterAction::Ranged => (clock.animate_passes() % 4) as u8,
+                    CharacterAction::Stand
+                    | CharacterAction::SitFloor
+                    | CharacterAction::SitChair => step,
+                };
+            }
+            let gender = if gfx_lib::paperdoll_is_male(file) {
+                Gender::Male
+            } else {
+                Gender::Female
+            };
+            Some(ClientSubject::Paperdoll {
+                kind,
+                value: doc.entry_id,
+                gender,
+                direction,
+                action,
+                frame: step,
+            })
+        }
+        _ => Some(ClientSubject::Picture {
+            file: file.to_owned(),
+            resource,
+            src_rect,
+        }),
+    }
+}
+
+fn client_painted_bitmap(doc: &GfxPaintDocument) -> Option<BitmapRef> {
+    let frame = doc.frames.get(doc.current_frame)?;
+    let gfx = u16::try_from(gfx_lib::library_number(&doc.file)?).ok()?;
+    Some(BitmapRef::new(gfx, frame.resource))
+}
+
+fn sync_client_toolbar(ui: &mut Ui<Msg>, doc: &GfxPaintDocument, project: &Project) {
+    let toolbar = &doc.client_toolbar;
+    let zoom_text = format!("{}%", doc.client_state.zoom);
+    if ui[toolbar.zoom].caption() != zoom_text {
+        ui[toolbar.zoom].set_caption(zoom_text);
+    }
+    if ui[toolbar.grid].is_checked() != doc.client_state.grid {
+        ui[toolbar.grid].set_checked(doc.client_state.grid);
+    }
+    if ui[toolbar.play].is_checked() != doc.client_state.playing {
+        ui[toolbar.play].set_checked(doc.client_state.playing);
+    }
+    for (index, direction) in Direction::ALL.iter().enumerate() {
+        let checked = doc.client_state.direction == *direction;
+        if ui[toolbar.directions[index]].is_checked() != checked {
+            ui[toolbar.directions[index]].set_checked(checked);
+        }
+    }
+    if doc.client_layer_available
+        && let Some((_, layer)) =
+            client_view::resolved_layer(project, &doc.file, doc.client_state.layer.as_deref())
+    {
+        let mut hint = format!("Map layer: {} (click to change)", layer.label);
+        if hint.len() > 80 {
+            hint.truncate(80);
+        }
+        if ui[toolbar.layer].hint_text() != hint {
+            ui[toolbar.layer].set_hint(hint);
+        }
+    }
+    let width = doc.client_size.0;
+    if width > 0 {
+        layout_client_toolbar(ui, doc, width);
+    }
+}
+
+fn client_place_caption(doc: &GfxPaintDocument) -> String {
+    let project = &doc.project_arc;
+    let Some(place) = doc.client_state.resolved_place(project) else {
+        return String::new();
+    };
+    let Some(schema) = project.map_schema() else {
+        return String::new();
+    };
+    let name = project
+        .map_documents
+        .get(&place.map)
+        .map(|map| eostudio_core::map_model::map_display_name(&place.map, map, schema))
+        .unwrap_or_default();
+    if name.is_empty() {
+        format!("({}, {})", place.x, place.y)
+    } else {
+        format!("{name} ({}, {})", place.x, place.y)
+    }
+}
+
+fn apply_client_update(
     ui: &mut Ui<Msg>,
-    doc: &GfxPaintDocument,
+    viewport: Handle<Viewport<Msg, SceneViewport>>,
+    update: client_view::ClientUpdate,
+) {
+    let renderer = ui[viewport].renderer_mut();
+    if let Some((scene, camera)) = update.full {
+        renderer.set_scene(scene, camera);
+    }
+    if let Some(replace) = update.replace {
+        renderer.edit_scene(|scene| {
+            let end = (replace.start + replace.old_count).min(scene.sprites.len());
+            let start = replace.start.min(end);
+            scene.sprites.splice(start..end, replace.sprites);
+        });
+    }
+    for bitmap in update.invalidate {
+        renderer.invalidate_bitmap(bitmap);
+    }
+}
+
+fn refresh_client_view(
+    ui: &mut Ui<Msg>,
+    doc: &mut GfxPaintDocument,
     project: &Project,
     source: &AppBitmapSource,
 ) {
-    refresh_preview_with_project(ui, doc, project, source);
+    let outfit = source.project_outfit();
+    let viewport = doc.client_view;
+    let subject = client_subject(doc, project);
+    let subject_layer = match &subject {
+        Some(ClientSubject::MapGraphic { file, .. }) => {
+            client_view::resolved_layer(project, file, doc.client_state.layer.as_deref())
+                .map(|(_, layer)| layer.key.clone())
+        }
+        _ => None,
+    };
+    if doc.client_state.subject_layer != subject_layer {
+        doc.client_state.subject_layer = subject_layer;
+    }
+    if let Some(subject) = subject {
+        let painted = client_painted_bitmap(doc);
+        if let Some(job) = doc
+            .client_state
+            .start_async_map_load(project, &subject, &outfit, painted)
+        {
+            let doc_key = doc.doc_key.clone();
+            let project_arc = doc.project_arc.clone();
+            let source_arc = source.clone();
+            let _ = ui.spawn(async move {
+                let result = job.build(project_arc, source_arc);
+                Msg::Paint(PaintMsg::ClientSceneReady {
+                    doc: doc_key,
+                    result: Box::new(result),
+                })
+            });
+        } else {
+            let update = doc
+                .client_state
+                .render_update(project, source, &subject, &outfit, painted);
+            apply_client_update(ui, viewport, update);
+        }
+    } else {
+        let mut scene = eostudio_render::Scene::new();
+        scene.clear = Some(eostudio_core::gfx_lib::CLIENT_BACKGROUND);
+        ui[viewport]
+            .renderer_mut()
+            .set_scene(scene, eostudio_render::Camera::identity());
+    }
+    let animating = doc.client_state.playing;
+    if ui[viewport].is_animating() != animating {
+        ui[viewport].set_animating(animating);
+    }
+    sync_client_toolbar(ui, doc, project);
+}
+/// Refreshes the live Client View (outfit changes, frame switches and edits).
+pub(crate) fn refresh_paint_preview(
+    ui: &mut Ui<Msg>,
+    doc: &mut GfxPaintDocument,
+    project: &Project,
+    source: &AppBitmapSource,
+) {
+    refresh_client_view(ui, doc, project, source);
 }
 
 fn update_paint_labels(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
@@ -1800,6 +2528,44 @@ fn update_paint_buttons(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
     if ui[doc.buttons.onion].is_checked() != doc.onion_skin {
         ui[doc.buttons.onion].set_checked(doc.onion_skin);
     }
+    if ui[doc.buttons.client_view].is_checked() != doc.client_view_visible {
+        ui[doc.buttons.client_view].set_checked(doc.client_view_visible);
+    }
+    let body = &doc.body_controls;
+    if ui[body.show].is_visible() != doc.body_worn {
+        ui[body.show].set_visible(doc.body_worn);
+        ui[body.strength].set_visible(doc.body_worn);
+        ui[body.percent].set_visible(doc.body_worn);
+        ui[body.skin].set_visible(doc.body_worn);
+        ui[body.gender].set_visible(doc.body_worn);
+    }
+    if ui[body.show].is_checked() != doc.body_show {
+        ui[body.show].set_checked(doc.body_show);
+    }
+    let strength = i32::from(doc.body_strength.clamp(10, 100));
+    if ui[body.strength].get_position() != strength {
+        ui[body.strength].set_position(strength);
+    }
+    let hint = format!("Reference body strength {strength}%");
+    if ui[body.strength].hint_text() != hint {
+        ui[body.strength].set_hint(hint);
+    }
+    let percent = format!("{strength}%");
+    if ui[body.percent].caption() != percent {
+        ui[body.percent].set_caption(percent);
+    }
+    let rows = crate::gfx_preview::body_skins(&doc.bitmap_source).max(1) as usize;
+    let skin_row = (doc.body_skin.max(0) as usize).min(rows.saturating_sub(1));
+    if ui[body.skin].selection() != Some(skin_row) {
+        ui[body.skin].select(Some(skin_row));
+    }
+    let gender_row = match body_gender(doc, &doc.file) {
+        Gender::Female => 0,
+        Gender::Male => 1,
+    };
+    if ui[body.gender].selection() != Some(gender_row) {
+        ui[body.gender].select(Some(gender_row));
+    }
     let len = doc.layers.len();
     ui[doc.buttons.layer_add].set_enabled(has_layer);
     ui[doc.buttons.layer_duplicate].set_enabled(has_layer);
@@ -1828,7 +2594,7 @@ fn refresh_paint_ui(
     draw_palette(ui, doc);
     draw_current_swatch(ui, doc);
     update_frame_grid_geometry(ui, doc);
-    refresh_preview_with_project(ui, doc, project, source);
+    refresh_client_view(ui, doc, project, source);
 }
 
 fn refresh_paint_colour_ui(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
@@ -2353,17 +3119,6 @@ pub fn reload_paint_document(
         })
         .unwrap_or_else(|| doc.current_frame.min(doc.frames.len().saturating_sub(1)));
     doc.current_frame = current;
-    let iso_needed = matches!(
-        GfxDocKind::for_library(&doc.file),
-        GfxDocKind::Npc
-            | GfxDocKind::Paperdoll(_)
-            | GfxDocKind::Bodies
-            | GfxDocKind::Effect
-            | GfxDocKind::MapItem
-    ) || eostudio_core::gfx_usage::is_map_library(project, &doc.file);
-    doc.iso_ground = iso_needed
-        .then(|| crate::iso_stage::ground_tile(project, source))
-        .flatten();
     doc.title = display::gfx_paint_title(Some(project), &doc.file, doc.entry_id);
     ensure_thumbs(doc, project, source);
     update_frame_strip_visibility(ui, doc);
@@ -2421,17 +3176,46 @@ pub fn layout_paint_document(
         .min((width - TOOL_STRIP_WIDTH - 80).max(160))
         .min(width);
     let tool_w = TOOL_STRIP_WIDTH.min(width);
-    let canvas_w = (width - tool_w - side_w).max(80);
-    doc.canvas_size = (canvas_w, height);
+    let content_w = (width - tool_w - side_w).max(80);
+    let divider_w = if doc.client_view_visible {
+        CLIENT_DIVIDER_WIDTH
+    } else {
+        0
+    };
+    let usable = if doc.client_view_visible {
+        (content_w - divider_w).max(20)
+    } else {
+        content_w
+    };
+    let min_pane = CLIENT_PANE_MIN.min(usable / 2);
+    let wanted =
+        ((i64::from(usable) * i64::from(doc.client_split_permille.min(1000))) / 1000) as i32;
+    let left_w = wanted.clamp(min_pane, (usable - min_pane).max(min_pane));
+    let right_w = (usable - left_w).max(0);
+    doc.canvas_size = (left_w, height);
+    doc.client_size = (right_w, height);
+    doc.client_split_px = left_w;
+    doc.client_split_span = usable;
     ui[doc.tool_strip].set_bounds(0, 0, tool_w, height);
     ui[doc.side_panel].set_bounds(width - side_w, 0, side_w, height);
-    ui[doc.canvas_host].set_bounds(tool_w, 0, canvas_w, height);
-    ui[doc.canvas].set_bounds(0, 0, canvas_w, height);
+    ui[doc.canvas_host].set_bounds(tool_w, 0, left_w, height);
+    ui[doc.canvas].set_bounds(0, 0, left_w, height);
+    let side_x = tool_w + left_w + divider_w;
+    ui[doc.client_panel].set_bounds(side_x, 0, right_w, height);
+    ui[doc.client_panel].set_visible(doc.client_view_visible);
+    ui[doc.client_divider].set_bounds(tool_w + left_w, 0, CLIENT_DIVIDER_WIDTH, height);
+    ui[doc.client_divider].set_visible(doc.client_view_visible);
+    layout_client_toolbar(ui, doc, right_w);
+    ui[doc.client_view].set_bounds(
+        0,
+        CLIENT_TOOLBAR_HEIGHT,
+        right_w,
+        (height - CLIENT_TOOLBAR_HEIGHT).max(1),
+    );
+    draw_client_divider(ui, doc);
 
     let pad = 6;
     let inner_w = (side_w - pad * 2).max(100);
-    let mut preview_h = (height / 3).clamp(96, 150);
-    preview_h = preview_h.max(60);
     let palette_h = palette_height(doc);
     // Bottom-anchored colour section and layer buttons.
     let row_y = height - pad - 22;
@@ -2439,17 +3223,9 @@ pub fn layout_paint_document(
     let colours_y = palette_y - 12;
     let buttons_y = colours_y - 3 - 24;
     let layers_bottom = buttons_y - 2;
-    let preview_label_y = pad;
-    let preview_y = preview_label_y + 12;
-    let room_for_layers = layers_bottom - (preview_y + preview_h + 3 + 12);
-    if room_for_layers < 48 {
-        preview_h = (preview_h - (48 - room_for_layers)).max(60);
-    }
-    let layers_label_y = preview_y + preview_h + 3;
+    let layers_label_y = pad;
     let scroll_y = layers_label_y + 12;
     let layers_h = (layers_bottom - scroll_y).max(48);
-    ui[doc.preview].set_bounds(pad, preview_y, inner_w, preview_h);
-    doc.preview_size = (inner_w, preview_h);
     ui[doc.layers_scroll].set_bounds(pad, scroll_y, inner_w, layers_h);
     ui[doc.layers_buttons_panel].set_bounds(pad, buttons_y, inner_w, 24);
     doc.layers_scroll_size = (inner_w, layers_h);
@@ -2500,12 +3276,11 @@ pub fn layout_paint_document(
     draw_layers_canvas(ui, doc);
     draw_palette(ui, doc);
     draw_current_swatch(ui, doc);
-    ui[doc.preview_label].set_bounds(pad, preview_label_y, inner_w, 12);
     ui[doc.layers_label].set_bounds(pad, layers_label_y, inner_w, 12);
     ui[doc.colour_label].set_bounds(pad, colours_y, inner_w, 12);
     if doc.pending_fit {
         doc.pending_fit = false;
-        let fit = fit_zoom(doc, canvas_w, height).max(1);
+        let fit = fit_zoom(doc, left_w, height).max(1);
         if let Some(view) = doc.frames.get_mut(doc.current_frame).map(|f| &mut f.view) {
             view.zoom = fit;
             view.pan = Point::new(0, 0);
@@ -2518,6 +3293,193 @@ pub fn layout_paint_document(
     update_paint_buttons(ui, doc);
 }
 
+fn layout_client_toolbar(ui: &mut Ui<Msg>, doc: &GfxPaintDocument, width: i32) {
+    let width = width.max(1);
+    let bar = doc.client_toolbar.bar;
+    ui[bar].set_bounds(0, 0, width, CLIENT_TOOLBAR_HEIGHT);
+    let shared = doc.client_layer_available;
+    let layer_w = if shared { 16 } else { 0 };
+    let icon_count = 11;
+    let default_icon_w = ((width - layer_w - 24) / icon_count).clamp(14, 18);
+    let default_zoom_w = (width - layer_w - default_icon_w * icon_count).clamp(24, 40);
+    // The map button names the map and coordinates when there is room; in a
+    // narrow view it keeps only the map icon. Try the normal size first, then
+    // tighten icon spacing and finally the zoom field to keep the text.
+    let caption = client_place_caption(doc);
+    let gap = 4;
+    let padding = 4;
+    let icon = 16;
+    let text_w = if caption.is_empty() {
+        0
+    } else {
+        ui.text_size(&caption, false).width
+    };
+    let mut icon_w = default_icon_w;
+    let mut zoom_w = default_zoom_w;
+    let mut place_w = default_icon_w;
+    let mut shown = String::new();
+    if text_w > 0 {
+        let mut fitted = false;
+        for candidate_icon in [
+            default_icon_w,
+            16.clamp(default_icon_w.min(14), default_icon_w),
+            14,
+        ] {
+            if candidate_icon > default_icon_w || candidate_icon < 14 {
+                continue;
+            }
+            let candidate_place = (icon + gap + text_w + padding).max(candidate_icon);
+            let spare = width - layer_w - candidate_icon * icon_count - zoom_w;
+            if candidate_place - candidate_icon <= spare {
+                icon_w = candidate_icon;
+                place_w = candidate_place;
+                shown = caption.clone();
+                fitted = true;
+                break;
+            }
+            let min_zoom = 24;
+            let spare = width - layer_w - candidate_icon * icon_count - min_zoom;
+            if candidate_place - candidate_icon <= spare {
+                icon_w = candidate_icon;
+                zoom_w = min_zoom;
+                place_w = candidate_place;
+                shown = caption.clone();
+                fitted = true;
+                break;
+            }
+        }
+        let _ = fitted;
+    }
+    // The toolbar starts at the left, above the picture.
+    let mut x = 0;
+    let mut place = |ui: &mut Ui<Msg>, handle: Handle<Button<Msg>>, w: i32| {
+        ui[handle].set_bounds(x, 1, w, CLIENT_TOOLBAR_HEIGHT - 2);
+        x += w;
+    };
+    place(ui, doc.client_toolbar.zoom_out, icon_w);
+    place(ui, doc.client_toolbar.zoom, zoom_w);
+    place(ui, doc.client_toolbar.zoom_in, icon_w);
+    place(ui, doc.client_toolbar.fit, icon_w);
+    place(ui, doc.client_toolbar.grid, icon_w);
+    place(ui, doc.client_toolbar.play, icon_w);
+    for handle in doc.client_toolbar.directions {
+        place(ui, handle, icon_w);
+    }
+    let map_button = doc.client_toolbar.place;
+    if ui[map_button].caption() != shown {
+        ui[map_button].set_caption(shown);
+    }
+    place(ui, map_button, place_w);
+    place(ui, doc.client_toolbar.random, icon_w);
+    let layer = doc.client_toolbar.layer;
+    ui[layer].set_visible(shared);
+    if shared {
+        place(ui, layer, layer_w);
+    } else {
+        ui[layer].set_bounds(0, 1, 0, 0);
+    }
+}
+
+fn draw_client_divider(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
+    let scheme = ui.scheme().clone();
+    let height = doc.client_size.1.max(1);
+    let canvas = doc.client_divider;
+    ui[canvas].draw(move |d| {
+        let full = Rect::new(0, 0, CLIENT_DIVIDER_WIDTH, height);
+        d.fill_rect(full, scheme.button_face);
+        d.fill_rect(Rect::new(0, 0, 1, height), scheme.button_shadow);
+        d.fill_rect(
+            Rect::new(CLIENT_DIVIDER_WIDTH - 1, 0, 1, height),
+            scheme.button_highlight,
+        );
+        let mid_y = (height / 2 - 12).max(4);
+        for offset in [0, 4, 8, 12] {
+            d.fill_rect(Rect::new(1, mid_y + offset, 1, 2), scheme.button_shadow);
+        }
+    });
+}
+
+#[derive(Debug, Clone, Copy)]
+enum ClientGlyph {
+    Down,
+    Left,
+    Up,
+    Right,
+    Dice,
+}
+
+fn client_glyph_image(glyph: ClientGlyph) -> Image {
+    let palette = eostudio::icons::palette;
+    let mut pixels = vec![0u8; 16 * 16 * 4];
+    let put = |pixels: &mut Vec<u8>, x: i32, y: i32, color: [u8; 4]| {
+        if (0..16).contains(&x) && (0..16).contains(&y) {
+            let at = ((y * 16 + x) * 4) as usize;
+            pixels[at..at + 4].copy_from_slice(&color);
+        }
+    };
+    match glyph {
+        ClientGlyph::Down | ClientGlyph::Left | ClientGlyph::Up | ClientGlyph::Right => {
+            const UP: [&str; 16] = [
+                "................",
+                ".......##.......",
+                "......#BB#......",
+                ".....#BBBB#.....",
+                "....#BBBBBB#....",
+                "...#BBBBBBBB#...",
+                "..#BBBBBBBBBB#..",
+                ".#BBBBBBBBBBBB#.",
+                "..####BBBB####..",
+                ".....#BBBB#.....",
+                ".....#BBBB#.....",
+                ".....#BBBB#.....",
+                ".....#BBBB#.....",
+                ".....######.....",
+                "................",
+                "................",
+            ];
+            for y in 0..16i32 {
+                for x in 0..16i32 {
+                    let (sx, sy) = match glyph {
+                        ClientGlyph::Up => (x, y),
+                        ClientGlyph::Down => (x, 15 - y),
+                        ClientGlyph::Right => (y, 15 - x),
+                        ClientGlyph::Left => (15 - y, x),
+                        ClientGlyph::Dice => unreachable!(),
+                    };
+                    let ch = UP[sy as usize].as_bytes()[sx as usize];
+                    let color = match ch {
+                        b'#' => palette(b'#'),
+                        b'B' => palette(b'B'),
+                        _ => continue,
+                    };
+                    put(&mut pixels, x, y, color);
+                }
+            }
+        }
+        ClientGlyph::Dice => {
+            for y in 2..14 {
+                for x in 2..14 {
+                    let corner = (x == 2 || x == 13) && (y == 2 || y == 13);
+                    if corner {
+                        continue;
+                    }
+                    let border = x == 2 || x == 13 || y == 2 || y == 13;
+                    let color = if border { palette(b'#') } else { palette(b'l') };
+                    put(&mut pixels, x, y, color);
+                }
+            }
+            for (x, y) in [(5, 5), (10, 5), (7, 7), (5, 10), (10, 10)] {
+                for dy in 0..2 {
+                    for dx in 0..2 {
+                        put(&mut pixels, x + dx, y + dy, palette(b'r'));
+                    }
+                }
+            }
+        }
+    }
+    Image::from_rgba(16, 16, pixels).expect("a 16x16 Client View glyph is valid")
+}
+
 /// Builds the paint canvas document for one graphics entry.
 #[allow(clippy::too_many_arguments)]
 pub fn build_gfx_paint_document(
@@ -2525,11 +3487,12 @@ pub fn build_gfx_paint_document(
     dock: Handle<DockHost<Msg>>,
     file: &str,
     entry_id: u32,
-    project: &Project,
+    project: &Arc<Project>,
     root: &str,
     source: &AppBitmapSource,
+    client_init: PaintClientInit,
 ) -> (Handle<DockPanel>, GfxPaintDocument) {
-    let title = display::gfx_paint_title(Some(project), file, entry_id);
+    let title = display::gfx_paint_title(Some(project.as_ref()), file, entry_id);
     let doc_key = DocKey::GfxPaint {
         file: file.to_owned(),
         id: entry_id,
@@ -2659,6 +3622,122 @@ pub fn build_gfx_paint_document(
                 }
             }),
     );
+    let client_view_button = ui.add(
+        options,
+        Button::new("Client View")
+            .toggle(true)
+            .checked(client_init.visible)
+            .accessible_name("Client View")
+            .hint("Show or hide the live client view")
+            .bounds(396, 4, 88, 22)
+            .on_toggle(|visible| Msg::Paint(PaintMsg::ClientView { visible })),
+    );
+    let body_worn = gfx_lib::paperdoll_slot(file).is_some();
+    let body_strength = client_init.body_strength.clamp(10, 100);
+    let body_skin_rows = crate::gfx_preview::body_skins(source).max(1) as usize;
+    let body_skin = client_init.body_skin.max(0) as usize;
+    let body_skin_selected = body_skin.min(body_skin_rows.saturating_sub(1));
+    let body_male = client_init
+        .body_male
+        .unwrap_or_else(|| gfx_lib::paperdoll_is_male(file));
+    let body_show_control = ui.add(
+        options,
+        CheckBox::new("Show Body")
+            .checked(client_init.show_body)
+            .visible(body_worn)
+            .accessible_name("Show Body")
+            .hint("Show or hide the reference body")
+            .bounds(490, 5, 82, 20)
+            .on_change({
+                let doc = doc_key.clone();
+                move |checked| {
+                    Msg::Paint(PaintMsg::BodyShow {
+                        doc: doc.clone(),
+                        checked,
+                    })
+                }
+            }),
+    );
+    let body_strength_control = ui.add(
+        options,
+        TrackBar::horizontal()
+            .range(10, 100)
+            .position(i32::from(body_strength))
+            .line_size(5)
+            .page_size(10)
+            .tick_marks(TickMarks::None)
+            .wide_channel(false)
+            .visible(body_worn)
+            .accessible_name("Body Strength")
+            .hint(format!("Reference body strength {body_strength}%"))
+            .bounds(574, 4, 52, 22)
+            .on_change({
+                let doc = doc_key.clone();
+                move |value| {
+                    Msg::Paint(PaintMsg::BodyStrength {
+                        doc: doc.clone(),
+                        value,
+                    })
+                }
+            }),
+    );
+    let body_percent = ui.add(
+        options,
+        Label::new(format!("{body_strength}%"))
+            .show_accel_char(false)
+            .visible(body_worn)
+            .bounds(628, 8, 28, 14),
+    );
+    let body_gender_control = ui.add(
+        options,
+        ComboBox::new()
+            .style(ComboStyle::DropDownList)
+            .accessible_name("Body Gender")
+            .hint("Reference body gender")
+            .items(["Female", "Male"])
+            .selected(usize::from(body_male))
+            .visible(body_worn)
+            .bounds(658, 4, 50, 22)
+            .on_change({
+                let doc = doc_key.clone();
+                move |row| {
+                    Msg::Paint(PaintMsg::BodyGender {
+                        doc: doc.clone(),
+                        row,
+                    })
+                }
+            }),
+    );
+    let body_skin_items: Vec<String> = (0..body_skin_rows)
+        .map(|row| format!("Skin {}", row + 1))
+        .collect();
+    let body_skin_control = ui.add(
+        options,
+        ComboBox::new()
+            .style(ComboStyle::DropDownList)
+            .accessible_name("Body Skin")
+            .hint("Reference body skin")
+            .items(body_skin_items)
+            .selected(body_skin_selected)
+            .visible(body_worn)
+            .bounds(710, 4, 50, 22)
+            .on_change({
+                let doc = doc_key.clone();
+                move |row| {
+                    Msg::Paint(PaintMsg::BodySkin {
+                        doc: doc.clone(),
+                        row,
+                    })
+                }
+            }),
+    );
+    let body_controls = PaintBodyControls {
+        show: body_show_control,
+        strength: body_strength_control,
+        percent: body_percent,
+        skin: body_skin_control,
+        gender: body_gender_control,
+    };
 
     let strip_panel = ui.add(
         content,
@@ -2790,25 +3869,13 @@ pub fn build_gfx_paint_document(
             .bevel_outer(Bevel::Lowered)
             .bounds(760, 0, SIDE_WIDTH, 400),
     );
-    let preview = ui.add(
-        side_panel,
-        Viewport::new(SceneViewport::new(source.clone()))
-            .accessible_name("In Game Preview")
-            .bounds(8, 22, 212, 110),
-    );
-    let preview_label = ui.add(
-        side_panel,
-        Label::new("Preview")
-            .show_accel_char(false)
-            .bounds(8, 8, 212, 14),
-    );
     let layers_label = ui.add(
         side_panel,
         Label::new("Layers of This Frame")
             .show_accel_char(false)
-            .bounds(8, 132, 212, 14),
+            .bounds(8, 8, 212, 14),
     );
-    let layers_scroll = ui.add(side_panel, ScrollBox::new().bounds(8, 150, 212, 80));
+    let layers_scroll = ui.add(side_panel, ScrollBox::new().bounds(8, 20, 212, 260));
     let layer_mouse_key = doc_key.clone();
     let layer_key_key = doc_key.clone();
     let layers_canvas = ui.add(
@@ -3053,6 +4120,204 @@ pub fn build_gfx_paint_document(
             }),
     );
 
+    let client_divider = ui.add(
+        body,
+        Canvas::new()
+            .cursor_shape(Cursor::ResizeHorizontal)
+            .accessible_name("Canvas Divider")
+            .bounds(380, 0, CLIENT_DIVIDER_WIDTH, 400)
+            .on_mouse({
+                let doc = doc_key.clone();
+                move |event| match event.kind {
+                    MouseKind::Down(MouseButton::Left)
+                    | MouseKind::Move
+                    | MouseKind::Up(MouseButton::Left)
+                    | MouseKind::Leave => Some(Msg::Paint(PaintMsg::ClientDivider {
+                        doc: doc.clone(),
+                        event,
+                    })),
+                    _ => None,
+                }
+            }),
+    );
+    let client_panel = ui.add(
+        body,
+        Panel::new()
+            .bevel_outer(Bevel::Lowered)
+            .bounds(384, 0, 320, 400),
+    );
+    let client_layer_available = client_view::layer_choices(project, file).len() > 1;
+    let init_grid = client_init.view.grid;
+    let init_playing = client_init.view.playing;
+    let init_direction = client_init.view.direction;
+    let client_toolbar_bar = ui.add(
+        client_panel,
+        Panel::new()
+            .bevel_outer(Bevel::None)
+            .bounds(0, 0, 320, CLIENT_TOOLBAR_HEIGHT),
+    );
+    let action_msg = |action: ClientViewAction| {
+        Msg::Paint(PaintMsg::ClientAction {
+            doc: doc_key.clone(),
+            action,
+        })
+    };
+    let toolbar_zoom_out = ui.add(
+        client_toolbar_bar,
+        Button::new("")
+            .image(icons::image(Icon::ZoomOut))
+            .accessible_name("Client Zoom Out")
+            .hint("Zoom out")
+            .bounds(0, 1, 18, 22)
+            .on_click(action_msg(ClientViewAction::ZoomOut)),
+    );
+    let toolbar_zoom = ui.add(
+        client_toolbar_bar,
+        Button::new("200%")
+            .accessible_name("Client View Zoom")
+            .hint("Reset the Client View zoom to 100%")
+            .bounds(0, 1, 30, 22)
+            .on_click(action_msg(ClientViewAction::ResetZoom)),
+    );
+    let toolbar_zoom_in = ui.add(
+        client_toolbar_bar,
+        Button::new("")
+            .image(icons::image(Icon::ZoomIn))
+            .accessible_name("Client Zoom In")
+            .hint("Zoom in")
+            .bounds(0, 1, 18, 22)
+            .on_click(action_msg(ClientViewAction::ZoomIn)),
+    );
+    let toolbar_fit = ui.add(
+        client_toolbar_bar,
+        Button::new("")
+            .image(icons::image(Icon::Fit))
+            .accessible_name("Client Fit")
+            .hint("Fit the sample in the Client View")
+            .bounds(0, 1, 18, 22)
+            .on_click(action_msg(ClientViewAction::Fit)),
+    );
+    let toolbar_grid = ui.add(
+        client_toolbar_bar,
+        Button::new("")
+            .image(icons::image(Icon::Grid))
+            .toggle(true)
+            .checked(init_grid)
+            .accessible_name("Client Grid")
+            .hint("Show or hide the tile grid")
+            .bounds(0, 1, 18, 22)
+            .on_toggle({
+                let doc = doc_key.clone();
+                move |checked| {
+                    Msg::Paint(PaintMsg::ClientAction {
+                        doc: doc.clone(),
+                        action: ClientViewAction::Grid(checked),
+                    })
+                }
+            }),
+    );
+    let toolbar_play = ui.add(
+        client_toolbar_bar,
+        Button::new("")
+            .image(icons::image(Icon::Animate))
+            .toggle(true)
+            .checked(init_playing)
+            .accessible_name("Client Play")
+            .hint("Play or pause animations")
+            .bounds(0, 1, 18, 22)
+            .on_toggle({
+                let doc = doc_key.clone();
+                move |checked| {
+                    Msg::Paint(PaintMsg::ClientAction {
+                        doc: doc.clone(),
+                        action: ClientViewAction::Play(checked),
+                    })
+                }
+            }),
+    );
+    let mut direction_handles = Vec::with_capacity(4);
+    for direction in Direction::ALL {
+        let (name, glyph, hint) = match direction {
+            Direction::Down => ("Down", ClientGlyph::Down, "Face down"),
+            Direction::Left => ("Left", ClientGlyph::Left, "Face left"),
+            Direction::Up => ("Up", ClientGlyph::Up, "Face up"),
+            Direction::Right => ("Right", ClientGlyph::Right, "Face right"),
+        };
+        let doc = doc_key.clone();
+        let handle = ui.add(
+            client_toolbar_bar,
+            Button::new("")
+                .image(client_glyph_image(glyph))
+                .toggle(true)
+                .checked(init_direction == direction)
+                .accessible_name(format!("Client Direction {name}"))
+                .hint(hint)
+                .bounds(0, 1, 18, 22)
+                .on_toggle(move |_| {
+                    Msg::Paint(PaintMsg::ClientAction {
+                        doc: doc.clone(),
+                        action: ClientViewAction::Direction(direction),
+                    })
+                }),
+        );
+        direction_handles.push(handle);
+    }
+    let toolbar_directions: [Handle<Button<Msg>>; 4] = direction_handles
+        .try_into()
+        .unwrap_or_else(|_| unreachable!("four Client View direction buttons"));
+    let toolbar_place = ui.add(
+        client_toolbar_bar,
+        Button::new("")
+            .image(icons::image(Icon::Maps))
+            .accessible_name("Map and Coordinates")
+            .hint("Choose the sample map and tile")
+            .bounds(0, 1, 18, 22)
+            .on_click(action_msg(ClientViewAction::PickPlace)),
+    );
+    let toolbar_random = ui.add(
+        client_toolbar_bar,
+        Button::new("")
+            .image(client_glyph_image(ClientGlyph::Dice))
+            .accessible_name("Random Place")
+            .hint("Move the sample to a random map tile")
+            .bounds(0, 1, 18, 22)
+            .on_click(action_msg(ClientViewAction::RandomPlace)),
+    );
+    let toolbar_layer = ui.add(
+        client_toolbar_bar,
+        Button::new("")
+            .image(icons::image(Icon::Overlays))
+            .visible(client_layer_available)
+            .accessible_name("Map Layer")
+            .hint("Map layer: Ground")
+            .bounds(0, 1, 18, 22)
+            .on_click(action_msg(ClientViewAction::NextLayer)),
+    );
+    let client_toolbar = PaintClientToolbar {
+        bar: client_toolbar_bar,
+        zoom_out: toolbar_zoom_out,
+        zoom: toolbar_zoom,
+        zoom_in: toolbar_zoom_in,
+        fit: toolbar_fit,
+        grid: toolbar_grid,
+        play: toolbar_play,
+        directions: toolbar_directions,
+        place: toolbar_place,
+        random: toolbar_random,
+        layer: toolbar_layer,
+    };
+    let client_callback_key = doc_key.clone();
+    let client_view = client_view::build_viewport(
+        ui,
+        client_panel,
+        source.clone(),
+        Arc::new(move |event| {
+            Msg::Paint(PaintMsg::ClientEvent {
+                doc: client_callback_key.clone(),
+                event,
+            })
+        }),
+    );
     let buttons = PaintButtons {
         tools: tool_buttons,
         zoom_in,
@@ -3061,6 +4326,7 @@ pub fn build_gfx_paint_document(
         flip_h,
         flip_v,
         onion,
+        client_view: client_view_button,
         layer_add: layer_buttons[0],
         layer_duplicate: layer_buttons[1],
         layer_delete: layer_buttons[2],
@@ -3069,6 +4335,9 @@ pub fn build_gfx_paint_document(
         layer_merge: layer_buttons[5],
     };
     let mut document = GfxPaintDocument {
+        doc_key: doc_key.clone(),
+        project_arc: project.clone(),
+        bitmap_source: source.clone(),
         file: file.to_owned(),
         entry_id,
         title,
@@ -3087,8 +4356,23 @@ pub fn build_gfx_paint_document(
         focus: None,
         view_size: (0, 0),
         canvas_size: (320, 400),
-        preview_size: (212, 110),
-        layers_scroll_size: (212, 80),
+        client_size: (320, 400),
+        client_view_visible: client_init.visible,
+        client_split_permille: client_init.split_permille.clamp(0, 1000),
+        client_split_px: 0,
+        client_split_span: 0,
+        client_drag: None,
+        client_state: client_init.view,
+        client_toolbar,
+        client_layer_available,
+        body_show: client_init.show_body,
+        body_strength,
+        body_skin: client_init.body_skin.max(0),
+        body_male: client_init.body_male,
+        body_controls,
+        body_cache: None,
+        body_worn,
+        layers_scroll_size: (212, 260),
         palette_width: 212,
         buttons,
         brush_label,
@@ -3107,14 +4391,15 @@ pub fn build_gfx_paint_document(
         current_swatch,
         hex_edit,
         more_button,
-        preview,
+        client_view,
+        client_panel,
+        client_divider,
         canvas_host,
         layers_buttons_panel,
         display_cache: None,
         cutout_cache: None,
         onion_cache: None,
         base_resource: None,
-        iso_ground: None,
         drag: None,
         drag_before_layers: None,
         drag_selection: None,
@@ -3136,7 +4421,6 @@ pub fn build_gfx_paint_document(
         frame_strip_user_height: None,
         frame_strip_initialized: false,
         pending_fit: true,
-        preview_label,
         layers_label,
         colour_label,
     };
@@ -3350,6 +4634,57 @@ impl App {
                     draw_checker_and_canvas(ui, paint);
                     update_paint_buttons(ui, paint);
                 }
+            }
+            PaintMsg::BodyShow { doc, checked } => {
+                let _ = doc;
+                if self.settings.paint_show_body != checked {
+                    self.settings.paint_show_body = checked;
+                    self.save_settings(ui);
+                }
+                self.refresh_paint_body(ui);
+                status::set_message(
+                    ui,
+                    self.status,
+                    if checked {
+                        "Body reference shown"
+                    } else {
+                        "Body reference hidden"
+                    },
+                );
+            }
+            PaintMsg::BodyStrength { doc, value } => {
+                let _ = doc;
+                let value = value.clamp(10, 100) as u8;
+                if self.settings.paint_body_strength != value {
+                    self.settings.paint_body_strength = value;
+                    self.save_settings(ui);
+                }
+                self.refresh_paint_body(ui);
+                status::set_message(ui, self.status, format!("Body strength {value}%"));
+            }
+            PaintMsg::BodySkin { doc, row } => {
+                let _ = doc;
+                let value = i64::try_from(row.unwrap_or(0)).unwrap_or(0);
+                if self.settings.paint_body_skin != value {
+                    self.settings.paint_body_skin = value;
+                    self.save_settings(ui);
+                }
+                self.refresh_paint_body(ui);
+                status::set_message(ui, self.status, format!("Body skin {}", value + 1));
+            }
+            PaintMsg::BodyGender { doc, row } => {
+                let _ = doc;
+                let male = row == Some(1);
+                if self.settings.paint_body_male != Some(male) {
+                    self.settings.paint_body_male = Some(male);
+                    self.save_settings(ui);
+                }
+                self.refresh_paint_body(ui);
+                status::set_message(
+                    ui,
+                    self.status,
+                    if male { "Body: Male" } else { "Body: Female" },
+                );
             }
             PaintMsg::HexChanged { doc, text } => {
                 if let Some(color) = parse_hex_colour(&text)
@@ -3566,12 +4901,453 @@ impl App {
                 let project = open.project.clone();
                 if let Some(paint) = paint_doc_mut(&mut self.documents, &doc) {
                     layout_paint_document(ui, paint, width, height);
-                    refresh_preview_with_project(ui, paint, &project, source);
+                    refresh_client_view(ui, paint, &project, source);
                     update_paint_labels(ui, paint);
                     update_paint_buttons(ui, paint);
                 }
             }
+            PaintMsg::ClientView { visible } => {
+                self.set_client_view_visible(ui, visible);
+            }
+            PaintMsg::ClientDivider { doc, event } => {
+                let mut changed = false;
+                let mut finished = false;
+                let mut permille = None;
+                if let Some(paint) = paint_doc_mut(&mut self.documents, &doc) {
+                    match event.kind {
+                        MouseKind::Down(MouseButton::Left) => {
+                            paint.client_drag = Some((event.position.x, paint.client_split_px));
+                        }
+                        MouseKind::Move => {
+                            if let Some((start_x, start_px)) = paint.client_drag {
+                                let delta = event.position.x.saturating_sub(start_x);
+                                let span = paint.client_split_span.max(1);
+                                let min = CLIENT_PANE_MIN.min(span / 2);
+                                let new_px = (start_px + delta).clamp(min, (span - min).max(min));
+                                let next = ((i64::from(new_px) * 1000) / i64::from(span))
+                                    .clamp(0, 1000)
+                                    as u16;
+                                if next != paint.client_split_permille {
+                                    paint.client_split_permille = next;
+                                    permille = Some(next);
+                                    changed = true;
+                                }
+                            }
+                        }
+                        MouseKind::Up(MouseButton::Left) => {
+                            if paint.client_drag.take().is_some() {
+                                finished = true;
+                            }
+                        }
+                        MouseKind::Leave if paint.client_drag.is_none() => {}
+                        _ => {}
+                    }
+                    if changed {
+                        let (width, height) = paint.view_size;
+                        layout_paint_document(ui, paint, width, height);
+                    }
+                }
+                if let Some(permille) = permille {
+                    self.settings.paint_client_split = Some(permille);
+                }
+                if finished {
+                    self.save_settings(ui);
+                    let message = if let Some(paint) = paint_doc_ref(&self.documents, &doc) {
+                        format!(
+                            "Client View divider {}%",
+                            (paint.client_split_permille as i32 + 5) / 10
+                        )
+                    } else {
+                        "Client View divider moved".to_owned()
+                    };
+                    status::set_message(ui, self.status, message);
+                }
+            }
+            PaintMsg::ClientEvent { doc, event } => {
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                let Some(source) = self.bitmaps.as_ref() else {
+                    return;
+                };
+                let project = open.project.clone();
+                let source = source.clone();
+                let (status_msg, save_prefs) = {
+                    let Some(paint) = paint_doc_mut(&mut self.documents, &doc) else {
+                        return;
+                    };
+                    let mut status_msg = None;
+                    let mut save_prefs = false;
+                    let mut refresh = false;
+                    match event {
+                        ClientViewEvent::Resize { width, height } => {
+                            paint.client_state.view_size = (width.max(1), height.max(1));
+                            refresh = true;
+                        }
+                        ClientViewEvent::Frame { since } => {
+                            if !paint.client_state.playing {
+                                return;
+                            }
+                            let next = eostudio_render::Clock::from_elapsed(since);
+                            if next.ticks() >= paint.client_state.clock.ticks() {
+                                paint.client_state.clock = next;
+                                refresh = true;
+                            }
+                        }
+                        ClientViewEvent::Key(event) => {
+                            refresh = true;
+                            if event.pressed && !event.modifiers.ctrl {
+                                match event.key {
+                                    bevel::Key::Char('+') | bevel::Key::Char('=')
+                                        if paint.client_state.zoom_in(&project, None) =>
+                                    {
+                                        status_msg = Some(format!(
+                                            "Client View zoom {}%",
+                                            paint.client_state.zoom
+                                        ));
+                                        save_prefs = true;
+                                    }
+                                    bevel::Key::Char('-')
+                                        if paint.client_state.zoom_out(&project, None) =>
+                                    {
+                                        status_msg = Some(format!(
+                                            "Client View zoom {}%",
+                                            paint.client_state.zoom
+                                        ));
+                                        save_prefs = true;
+                                    }
+                                    bevel::Key::Char('0')
+                                        if paint.client_state.reset_zoom(&project) =>
+                                    {
+                                        status_msg = Some("Client View zoom 100%".to_owned());
+                                        save_prefs = true;
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
+                        ClientViewEvent::Mouse(event) => {
+                            let outcome = paint.client_state.handle_mouse(&project, &event);
+                            if outcome.changed {
+                                refresh = true;
+                                if let Some(place) = outcome.place_changed.as_ref() {
+                                    let map_name = project
+                                        .map_schema()
+                                        .and_then(|schema| {
+                                            project.map_documents.get(&place.map).map(|map| {
+                                                eostudio_core::map_model::map_display_name(
+                                                    &place.map, map, schema,
+                                                )
+                                            })
+                                        })
+                                        .unwrap_or_default();
+                                    status_msg = Some(format!(
+                                        "Sample tile ({}, {}) on {map_name}",
+                                        place.x, place.y
+                                    ));
+                                    save_prefs = true;
+                                } else if outcome.zoom_changed {
+                                    status_msg = Some(format!(
+                                        "Client View zoom {}%",
+                                        paint.client_state.zoom
+                                    ));
+                                    save_prefs = true;
+                                }
+                            }
+                        }
+                    }
+                    if refresh {
+                        refresh_client_view(ui, paint, &project, &source);
+                    }
+                    (status_msg, save_prefs)
+                };
+                if save_prefs {
+                    self.persist_paint_client_prefs(ui, &doc);
+                }
+                if let Some(message) = status_msg {
+                    status::set_message(ui, self.status, message);
+                }
+            }
+            PaintMsg::ClientAction { doc, action } => {
+                self.handle_client_view_action(ui, &doc, action);
+            }
+            #[cfg(test)]
+            PaintMsg::ForceAsyncMapForTest { doc } => {
+                if let Some(paint) = paint_doc_mut(&mut self.documents, &doc) {
+                    paint.client_state.force_async_map_load = true;
+                }
+            }
+            PaintMsg::ClientSceneReady { doc, result } => {
+                let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+                    return;
+                };
+                if let Some(paint) = paint_doc_mut(&mut self.documents, &doc)
+                    && let Some(update) = paint.client_state.finish_async_map_load(*result)
+                {
+                    let viewport = paint.client_view;
+                    apply_client_update(ui, viewport, update);
+                    let animating = paint.client_state.playing;
+                    if ui[viewport].is_animating() != animating {
+                        ui[viewport].set_animating(animating);
+                    }
+                    sync_client_toolbar(ui, paint, &project);
+                    update_paint_buttons(ui, paint);
+                }
+            }
         }
+    }
+
+    fn paint_project_prefs_key(&self) -> String {
+        self.current_project_key
+            .clone()
+            .or_else(|| {
+                self.open
+                    .as_ref()
+                    .map(|open| crate::settings::Settings::project_key(&open.path))
+            })
+            .unwrap_or_default()
+    }
+
+    fn refresh_paint_body(&mut self, ui: &mut Ui<Msg>) {
+        let show = self.settings.paint_show_body;
+        let strength = self.settings.paint_body_strength.clamp(10, 100);
+        let skin = self.settings.paint_body_skin.max(0);
+        let male = self.settings.paint_body_male;
+        for document in &mut self.documents {
+            if let Some(paint) = document.paint.as_mut() {
+                paint.body_show = show;
+                paint.body_strength = strength;
+                paint.body_skin = skin;
+                paint.body_male = male;
+                paint.body_cache = None;
+                update_paint_buttons(ui, paint);
+                draw_checker_and_canvas(ui, paint);
+            }
+        }
+    }
+
+    fn persist_paint_client_prefs(&mut self, ui: &mut Ui<Msg>, doc: &DocKey) {
+        let Some(paint) = paint_doc_ref(&self.documents, doc) else {
+            return;
+        };
+        let prefs = crate::settings::PaintClientPrefs {
+            place: paint.client_state.place.clone(),
+            grid: Some(paint.client_state.grid),
+            zoom: Some(paint.client_state.zoom),
+        };
+        let key = self.paint_project_prefs_key();
+        if self.settings.paint_client_for(&key) != prefs {
+            self.settings.set_paint_client(&key, prefs);
+            self.save_settings(ui);
+        }
+    }
+
+    /// Moves the sample place of an open Paint document (from the coordinate
+    /// picker or an action) and refreshes its Client View.
+    pub(crate) fn set_paint_client_place(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        doc: &DocKey,
+        place: crate::client_view::ClientPlace,
+        recenter: bool,
+    ) {
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        let Some(source) = self.bitmaps.clone() else {
+            return;
+        };
+        if let Some(paint) = paint_doc_mut(&mut self.documents, doc) {
+            paint.client_state.place = Some(place);
+            if recenter {
+                paint.client_state.camera = None;
+            }
+            refresh_client_view(ui, paint, &project, &source);
+            update_paint_buttons(ui, paint);
+        }
+        self.persist_paint_client_prefs(ui, doc);
+    }
+
+    fn handle_client_view_action(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        doc: &DocKey,
+        action: ClientViewAction,
+    ) {
+        if action == ClientViewAction::PickPlace {
+            self.open_client_place_picker(ui, doc.clone());
+            return;
+        }
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        let Some(source) = self.bitmaps.clone() else {
+            return;
+        };
+        let (status_msg, save_prefs) = {
+            let Some(paint) = paint_doc_mut(&mut self.documents, doc) else {
+                return;
+            };
+            let mut status_msg = None;
+            let mut save_prefs = false;
+            let changed = match action {
+                ClientViewAction::ZoomIn => {
+                    let changed = paint.client_state.zoom_in(&project, None);
+                    if changed {
+                        status_msg = Some(format!("Client View zoom {}%", paint.client_state.zoom));
+                        save_prefs = true;
+                    }
+                    changed
+                }
+                ClientViewAction::ZoomOut => {
+                    let changed = paint.client_state.zoom_out(&project, None);
+                    if changed {
+                        status_msg = Some(format!("Client View zoom {}%", paint.client_state.zoom));
+                        save_prefs = true;
+                    }
+                    changed
+                }
+                ClientViewAction::ResetZoom => {
+                    let changed = paint.client_state.reset_zoom(&project);
+                    if changed {
+                        status_msg = Some("Client View zoom 100%".to_owned());
+                        save_prefs = true;
+                    }
+                    changed
+                }
+                ClientViewAction::Fit => {
+                    let outfit = source.project_outfit();
+                    let changed = client_subject(paint, &project).is_some_and(|subject| {
+                        paint.client_state.fit(&project, &source, &subject, &outfit)
+                    });
+                    if changed {
+                        status_msg = Some(format!("Fit sample at {}%", paint.client_state.zoom));
+                        save_prefs = true;
+                    }
+                    changed
+                }
+                ClientViewAction::Grid(checked) => {
+                    if paint.client_state.grid != checked {
+                        paint.client_state.grid = checked;
+                        status_msg = Some(if checked {
+                            "Grid shown".to_owned()
+                        } else {
+                            "Grid hidden".to_owned()
+                        });
+                        save_prefs = true;
+                        true
+                    } else {
+                        false
+                    }
+                }
+                ClientViewAction::Play(checked) => {
+                    if paint.client_state.playing != checked {
+                        paint.client_state.playing = checked;
+                        if checked {
+                            paint.client_state.clock = eostudio_render::Clock::default();
+                        }
+                        status_msg = Some(if checked {
+                            "Animation playing".to_owned()
+                        } else {
+                            "Animation paused".to_owned()
+                        });
+                        true
+                    } else {
+                        false
+                    }
+                }
+                ClientViewAction::Direction(direction) => {
+                    paint.client_state.direction = direction;
+                    paint.client_state.direction_override = Some(direction);
+                    let name = match direction {
+                        Direction::Down => "down",
+                        Direction::Left => "left",
+                        Direction::Up => "up",
+                        Direction::Right => "right",
+                    };
+                    status_msg = Some(format!("Facing {name}"));
+                    true
+                }
+                ClientViewAction::RandomPlace => {
+                    if let Some(place) = paint.client_state.random_next_place(&project) {
+                        let map_name = project
+                            .map_schema()
+                            .and_then(|schema| {
+                                project.map_documents.get(&place.map).map(|map| {
+                                    eostudio_core::map_model::map_display_name(
+                                        &place.map, map, schema,
+                                    )
+                                })
+                            })
+                            .unwrap_or_default();
+                        status_msg = Some(format!(
+                            "Random place: ({}, {}) on {map_name}",
+                            place.x, place.y
+                        ));
+                        save_prefs = true;
+                        true
+                    } else {
+                        false
+                    }
+                }
+                ClientViewAction::NextLayer => {
+                    if let Some((_, label)) = paint.client_state.cycle_layer(&project, &paint.file)
+                    {
+                        status_msg = Some(format!("Map layer: {label}"));
+                        true
+                    } else {
+                        false
+                    }
+                }
+                ClientViewAction::PickPlace => false,
+            };
+            if changed {
+                refresh_client_view(ui, paint, &project, &source);
+                update_paint_buttons(ui, paint);
+            }
+            (status_msg, save_prefs)
+        };
+        if save_prefs {
+            self.persist_paint_client_prefs(ui, doc);
+        }
+        if let Some(message) = status_msg {
+            status::set_message(ui, self.status, message);
+        }
+    }
+
+    /// Shows or hides the live Client View in every open Paint document and
+    /// remembers the choice in the user's settings.
+    pub(crate) fn set_client_view_visible(&mut self, ui: &mut Ui<Msg>, visible: bool) {
+        if self.settings.paint_client_view != visible {
+            self.settings.paint_client_view = visible;
+            self.save_settings(ui);
+        }
+        let project = self.open.as_ref().map(|open| open.project.clone());
+        let source = self.bitmaps.clone();
+        for document in &mut self.documents {
+            let Some(paint) = document.paint.as_mut() else {
+                continue;
+            };
+            paint.client_view_visible = visible;
+            let (width, height) = paint.view_size;
+            if width > 0 && height > 0 {
+                layout_paint_document(ui, paint, width, height);
+            }
+            update_paint_buttons(ui, paint);
+            if let (Some(project), Some(source)) = (project.as_ref(), source.as_ref()) {
+                refresh_client_view(ui, paint, project, source);
+            }
+        }
+        self.refresh_commands(ui);
+        status::set_message(
+            ui,
+            self.status,
+            if visible {
+                "Client View shown"
+            } else {
+                "Client View hidden"
+            },
+        );
     }
 }
 #[derive(Debug, Clone)]
@@ -3847,7 +5623,7 @@ impl App {
                     invalidate_caches(paint);
                     update_paint_draft(&source, paint);
                     draw_checker_and_canvas(ui, paint);
-                    refresh_preview_with_project(ui, paint, &project, &source);
+                    refresh_client_view(ui, paint, &project, &source);
                 }
                 let changed = commit_current_layers(self, ui, key, before, "Cleared layer");
                 if !changed {
@@ -3879,7 +5655,7 @@ impl App {
                     update_paint_draft(&source, paint);
                     draw_checker_and_canvas(ui, paint);
                     draw_layers_canvas(ui, paint);
-                    refresh_preview_with_project(ui, paint, &project, &source);
+                    refresh_client_view(ui, paint, &project, &source);
                 }
                 commit_current_layers(
                     self,
@@ -4387,7 +6163,7 @@ impl App {
             update_paint_draft(&source, paint);
             draw_checker_and_canvas(ui, paint);
             draw_layers_canvas(ui, paint);
-            refresh_preview_with_project(ui, paint, &project, &source);
+            refresh_client_view(ui, paint, &project, &source);
             verb
         };
         commit_current_layers(self, ui, key, before, verb);
@@ -4454,7 +6230,7 @@ impl App {
             update_paint_draft(&source, paint);
             draw_checker_and_canvas(ui, paint);
             draw_layers_canvas(ui, paint);
-            refresh_preview_with_project(ui, paint, &project, &source);
+            refresh_client_view(ui, paint, &project, &source);
         }
         commit_current_layers(self, ui, key, before, "Reordered layers");
     }
@@ -4592,7 +6368,7 @@ impl App {
                 update_paint_draft(&source, paint);
                 draw_checker_and_canvas(ui, paint);
                 draw_layers_canvas(ui, paint);
-                refresh_preview_with_project(ui, paint, &project, &source);
+                refresh_client_view(ui, paint, &project, &source);
                 scroll_to_current_layer(ui, paint);
             }
         }
@@ -4640,7 +6416,7 @@ impl App {
             invalidate_caches(paint);
             update_paint_draft(&source, paint);
             draw_checker_and_canvas(ui, paint);
-            refresh_preview_with_project(ui, paint, &project, &source);
+            refresh_client_view(ui, paint, &project, &source);
         }
         commit_current_layers(self, ui, key, before, "Deleted selection");
     }
@@ -4711,7 +6487,7 @@ impl App {
             invalidate_caches(paint);
             update_paint_draft(&source, paint);
             draw_checker_and_canvas(ui, paint);
-            refresh_preview_with_project(ui, paint, &project, &source);
+            refresh_client_view(ui, paint, &project, &source);
         }
         let verb = "Cut selection";
         if !commit_current_layers(self, ui, key, before, verb) {
@@ -4777,7 +6553,7 @@ impl App {
                 invalidate_caches(paint);
                 update_paint_draft(&source, paint);
                 draw_checker_and_canvas(ui, paint);
-                refresh_preview_with_project(ui, paint, &project, &source);
+                refresh_client_view(ui, paint, &project, &source);
             }
             changed
         };
@@ -4929,7 +6705,7 @@ impl App {
                         paint.display_cache = None;
                         update_paint_draft(&source, paint);
                         draw_checker_and_canvas(ui, paint);
-                        refresh_preview_with_project(ui, paint, &project, &source);
+                        refresh_client_view(ui, paint, &project, &source);
                     } else if panning {
                         draw_checker_and_canvas(ui, paint);
                     }
@@ -5105,7 +6881,7 @@ impl App {
                                     invalidate_caches(paint);
                                     update_paint_draft(&source, paint);
                                     draw_checker_and_canvas(ui, paint);
-                                    refresh_preview_with_project(ui, paint, &project, &source);
+                                    refresh_client_view(ui, paint, &project, &source);
                                 } else {
                                     let before_layers = paint.layers.clone();
                                     if let Some(state) = paint.layers.get_mut(layer_index) {
@@ -5135,7 +6911,7 @@ impl App {
                                         paint.display_cache = None;
                                         update_paint_draft(&source, paint);
                                         draw_checker_and_canvas(ui, paint);
-                                        refresh_preview_with_project(ui, paint, &project, &source);
+                                        refresh_client_view(ui, paint, &project, &source);
                                         update_paint_status(ui, self.status, paint);
                                     }
                                 }
@@ -5165,7 +6941,7 @@ impl App {
                                     invalidate_caches(paint);
                                     update_paint_draft(&source, paint);
                                     draw_checker_and_canvas(ui, paint);
-                                    refresh_preview_with_project(ui, paint, &project, &source);
+                                    refresh_client_view(ui, paint, &project, &source);
                                 } else {
                                     status::set_message(ui, self.status, "Nothing to fill");
                                 }
@@ -5235,7 +7011,7 @@ impl App {
                                     invalidate_caches(paint);
                                     update_paint_draft(&source, paint);
                                     draw_checker_and_canvas(ui, paint);
-                                    refresh_preview_with_project(ui, paint, &project, &source);
+                                    refresh_client_view(ui, paint, &project, &source);
                                 } else {
                                     let before_layers = paint.layers.clone();
                                     let Some(state) = paint.layers.get(paint.selected) else {
@@ -5378,7 +7154,7 @@ impl App {
                             }
                             invalidate_caches(paint);
                             draw_checker_and_canvas(ui, paint);
-                            refresh_preview_with_project(ui, paint, &project, &source);
+                            refresh_client_view(ui, paint, &project, &source);
                         }
                         ScrollZoomAction::None => {}
                     }
@@ -5434,7 +7210,7 @@ fn after_zoom_change(
     update_paint_labels(ui, doc);
     update_paint_buttons(ui, doc);
     draw_checker_and_canvas(ui, doc);
-    refresh_preview_with_project(ui, doc, project, source);
+    refresh_client_view(ui, doc, project, source);
 }
 
 fn frame_neighbour(doc: &GfxPaintDocument, current: usize, key: bevel::Key) -> Option<usize> {

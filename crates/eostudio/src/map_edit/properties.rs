@@ -1434,7 +1434,23 @@ fn graphic_header_thumbnail(
             entry.resources.contains(&resource)
                 || entry.primary_resource(&info.file) == Some(resource)
         })?;
-    let image = gfx_preview::entry_thumbnail(project, source, &info.file, &entry)?;
+    let layer = info.layer_key.as_deref().and_then(|key| {
+        project
+            .map_schema()?
+            .map
+            .as_ref()?
+            .graphic_layers
+            .iter()
+            .find(|layer| layer.key == key)
+            .cloned()
+    });
+    let image = gfx_preview::entry_thumbnail_with_layer(
+        project,
+        source,
+        &info.file,
+        &entry,
+        layer.as_ref(),
+    )?;
     Some(fit_image_height(image, GRAPHIC_BUTTON_HEIGHT as u32))
 }
 

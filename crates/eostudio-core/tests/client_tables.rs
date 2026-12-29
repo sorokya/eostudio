@@ -94,7 +94,7 @@ fn client_defaults_match_the_client_tables() {
         tables.screen_offset(ScreenAction::WalkBase, 2),
         Point::new(-40, -7)
     );
-    assert_eq!(tables.place(PlaceId::NpcName), Point::new(306, 135));
+    assert_eq!(tables.place(PlaceId::NpcName), Point::new(28, 1));
     assert_eq!(tables.place(PlaceId::NpcHealth), Point::new(-17, -52));
     assert_eq!(tables.place(PlaceId::SwingUp), Point::new(32, -15));
     assert_eq!(tables.constant(ClientConstant::HealthBarScalePercent), 36);
@@ -115,9 +115,9 @@ fn preset_0028_keeps_its_drawing_differences() {
     assert_eq!(tables.npc[10].x, 0);
     assert_eq!(tables.npc[10].y, -5);
     assert_eq!(tables.npc[10].name_height, 40);
-    assert_eq!(tables.place(PlaceId::NpcAnchor), Point::new(41, 48));
-    assert_eq!(tables.place(PlaceId::NpcHealth), Point::new(-26, -60));
-    assert_eq!(tables.place(PlaceId::NpcDamageMiss), Point::new(-21, -87));
+    assert_eq!(tables.place(PlaceId::NpcAnchor), Point::new(32, 40));
+    assert_eq!(tables.place(PlaceId::NpcHealth), Point::new(-17, -52));
+    assert_eq!(tables.place(PlaceId::NpcDamageMiss), Point::new(-12, -79));
     assert!(!tables.skin(8).unwrap().extra_body_part);
     let ranged = tables
         .pose(PoseAction::Ranged, PoseSide::Front, PoseGender::Female)
@@ -251,7 +251,7 @@ fn field_edits_track_changes_and_reset_one_or_all_values() {
     assert!(tables.set_field(ClientGroup::Place, "npc_name", "x", FieldValue::Int(400)));
     assert_eq!(tables.place(PlaceId::NpcName).x, 400);
     assert!(tables.reset_field(ClientGroup::Place, "npc_name", "x"));
-    assert_eq!(tables.place(PlaceId::NpcName).x, 306);
+    assert_eq!(tables.place(PlaceId::NpcName).x, 28);
     assert!(tables.set_field(
         ClientGroup::Constant,
         "damage_digit_step",
@@ -263,4 +263,59 @@ fn field_edits_track_changes_and_reset_one_or_all_values() {
     assert_eq!(tables.gold[1].graphic, 142);
     assert!(tables.reset_field(ClientGroup::Gold, "2", "graphic"));
     assert_eq!(tables.gold[1].graphic, 135);
+}
+
+#[test]
+fn places_are_relative_to_the_ground_tile_after_the_view_clip() {
+    let tables = ClientTables::defaults_03x();
+    assert_eq!(tables.place(PlaceId::CharacterAnchor), Point::new(23, -40));
+    assert_eq!(tables.place(PlaceId::NpcAnchor), Point::new(31, 40));
+    assert_eq!(tables.place(PlaceId::EffectAnchor), Point::new(31, -14));
+    assert_eq!(tables.place(PlaceId::ItemAnchor), Point::new(32, 16));
+    assert_eq!(tables.place(PlaceId::SwingAnchor), Point::new(-11, -34));
+    assert_eq!(tables.place(PlaceId::SwingUp), Point::new(32, -15));
+    assert_eq!(tables.place(PlaceId::EmoteAnchor), Point::new(6, -92));
+    assert_eq!(tables.place(PlaceId::NpcName), Point::new(28, 1));
+    assert_eq!(tables.place(PlaceId::ItemName), Point::new(28, 1));
+    assert_eq!(tables.place(PlaceId::PlayerName), Point::new(28, -44));
+    assert_eq!(tables.place(PlaceId::PlayerText), Point::new(30, -50));
+    assert_eq!(tables.place(PlaceId::NpcBalloon), Point::new(24, -22));
+    assert_eq!(tables.place(PlaceId::PlayerBalloon), Point::new(24, -58));
+    assert_eq!(tables.place(PlaceId::NpcHealth), Point::new(-17, -52));
+    assert_eq!(tables.place(PlaceId::NpcDamageMiss), Point::new(-13, -81));
+    assert_eq!(tables.place(PlaceId::NpcDamageDigits), Point::new(-4, -82));
+    assert_eq!(tables.place(PlaceId::PlayerHealth), Point::new(-9, -17));
+    assert_eq!(tables.place(PlaceId::PlayerHealthFloor), Point::new(-9, 1));
+    assert_eq!(tables.place(PlaceId::PlayerHealthChair), Point::new(-9, -4));
+    assert_eq!(tables.place(PlaceId::PlayerDamageMiss), Point::new(-4, -44));
+    assert_eq!(
+        tables.place(PlaceId::PlayerDamageDigits),
+        Point::new(4, -44)
+    );
+    assert_eq!(
+        tables.place(PlaceId::PlayerDamageFloorMiss),
+        Point::new(-4, -27)
+    );
+    assert_eq!(
+        tables.place(PlaceId::PlayerDamageFloorDigits),
+        Point::new(4, -27)
+    );
+    assert_eq!(
+        tables.place(PlaceId::PlayerDamageChairMiss),
+        Point::new(-4, -31)
+    );
+    assert_eq!(
+        tables.place(PlaceId::PlayerDamageChairDigits),
+        Point::new(4, -31)
+    );
+
+    let v28 = ClientTables::for_preset("0.0.28").expect("0.0.28 defaults");
+    assert_eq!(v28.place(PlaceId::CharacterAnchor), Point::new(23, -40));
+    assert_eq!(v28.place(PlaceId::NpcAnchor), Point::new(32, 40));
+    assert_eq!(v28.place(PlaceId::NpcName), Point::new(28, 1));
+    assert_eq!(v28.place(PlaceId::NpcHealth), Point::new(-17, -52));
+    assert_eq!(v28.place(PlaceId::NpcDamageMiss), Point::new(-12, -79));
+    assert_eq!(v28.place(PlaceId::NpcDamageDigits), Point::new(-4, -79));
+    assert_eq!(v28.place(PlaceId::PlayerHealth), Point::new(-9, -17));
+    assert_eq!(v28.place(PlaceId::PlayerDamageMiss), Point::new(-4, -44));
 }

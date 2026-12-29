@@ -10684,6 +10684,177 @@ fn r5_down_wall_keeps_tile_preview_and_minimap_picture() {
         "the minimap still draws the map picture after switching to Down Wall: {minimap_colored} colored pixels"
     );
 }
+
+#[test]
+fn r7_map_palette_and_picker_decide_backdrop_by_layer() {
+    let Some((_temp, _hooks, mut h, map_key)) = open_fixture("r7-map-layer-backdrop") else {
+        eprintln!(
+            "skipping r7_map_palette_and_picker_decide_backdrop_by_layer: test data is missing"
+        );
+        return;
+    };
+    let doc = DocKey::Map(map_key.clone());
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("schema").clone();
+    let ground = schema.graphic_layer("ground").expect("ground").clone();
+    let top = schema.graphic_layer("top").expect("top").clone();
+    assert_eq!(ground.gfx, "gfx003");
+    assert_eq!(top.gfx, "gfx003");
+    let root = h
+        .app()
+        .open
+        .as_ref()
+        .expect("open")
+        .path
+        .to_string_lossy()
+        .into_owned();
+    let resource = project
+        .gfx_ids("gfx003")
+        .into_iter()
+        .filter(|id| *id >= 101)
+        .find(|id| {
+            project
+                .gfx_load_image(&NativeFs, &root, "gfx003", *id)
+                .ok()
+                .is_some_and(|image| {
+                    image
+                        .pixels
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .any(|pixel| pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0)
+                })
+        })
+        .expect("a ground tile with black pixels");
+    let graphic = i32::try_from(resource).expect("resource") - 100;
+
+    send_layer(&mut h, &doc, LayerId::Graphic("ground".to_owned()));
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+    let (ground_thumb, ground_preview) = {
+        let palette = h.app().palette_dock.as_ref().expect("palette");
+        (
+            palette
+                .thumbnail_image(graphic)
+                .expect("ground palette thumbnail"),
+            palette
+                .preview_image_for(graphic)
+                .expect("ground palette preview"),
+        )
+    };
+    assert!(
+        ground_thumb
+            .rgba()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|pixel| pixel[3] == 255),
+        "the Ground palette shows gfx003 opaque"
+    );
+    assert!(
+        ground_preview
+            .rgba()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|pixel| pixel[3] == 255),
+        "the Ground hover/selected preview shows gfx003 opaque"
+    );
+    assert!(
+        ground_thumb
+            .rgba()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| pixel[..3] == [8, 8, 8]),
+        "the Ground palette uses the client near-black"
+    );
+
+    send_layer(&mut h, &doc, LayerId::Graphic("top".to_owned()));
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+    let (top_thumb, top_preview) = {
+        let palette = h.app().palette_dock.as_ref().expect("palette");
+        (
+            palette
+                .thumbnail_image(graphic)
+                .expect("Top palette thumbnail"),
+            palette
+                .preview_image_for(graphic)
+                .expect("Top palette preview"),
+        )
+    };
+    assert!(
+        top_thumb
+            .rgba()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| pixel[3] == 0),
+        "the Top palette shows the same gfx003 file see-through"
+    );
+    assert!(
+        top_preview
+            .rgba()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| pixel[3] == 0),
+        "the Top hover/selected preview shows the same gfx003 file see-through"
+    );
+
+    // The map header picker follows the layer definition it was opened for.
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let form = h.app().form;
+    for (layer, opaque) in [(&ground, true), (&top, false)] {
+        let field = crate::map_edit::properties::GraphicHeaderField {
+            file: layer.gfx.clone(),
+            resource_offset: layer.resource_offset,
+            layer_label: layer.label.clone(),
+            layer_key: Some(layer.key.clone()),
+        };
+        let mut usage = MapUsageCache::default();
+        let picker = crate::editor::gfx_picker::open_map_header_picker(
+            h.ui(),
+            form,
+            &project,
+            Some(&source),
+            None,
+            &mut usage,
+            DocKey::Map(map_key.clone()),
+            FieldPath::new("fill_tile"),
+            &field,
+        )
+        .expect("layer picker");
+        let image = picker
+            .thumbnail_image(u32::try_from(graphic).expect("graphic"))
+            .expect("picker thumbnail");
+        if opaque {
+            assert!(
+                image
+                    .rgba()
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .all(|pixel| pixel[3] == 255),
+                "the Ground layer picker shows gfx003 opaque"
+            );
+        } else {
+            assert!(
+                image
+                    .rgba()
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|pixel| pixel[3] == 0),
+                "the Top layer picker shows gfx003 see-through"
+            );
+        }
+        let picker_form = picker.form;
+        h.ui().close(picker_form);
+    }
+}
+
 #[test]
 fn r7_map_warp_colors_cache_and_entity_list_swatches() {
     let Some((_temp, _hooks, mut h, base_map)) = open_fixture("r7-warp-colors") else {

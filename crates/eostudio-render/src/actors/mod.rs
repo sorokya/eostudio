@@ -16,7 +16,8 @@ mod npc;
 mod preview;
 
 pub use character::{
-    Appearance, DollGraphic, EquipSlot, Equipment, character_sprites, character_sprites_with_blend,
+    Appearance, CharacterLayer, DollGraphic, EquipSlot, Equipment, PLAYER_FRAME_HEIGHT,
+    PLAYER_FRAME_WIDTH, character_layer_plan, character_sprites, character_sprites_with_blend,
     doll_from_item,
 };
 pub use npc::{

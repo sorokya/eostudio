@@ -1465,7 +1465,11 @@ impl App {
         let root = open.path.to_string_lossy().into_owned();
         let tracker = open.project.seen_content_tracker();
         let fs: Arc<dyn Fs> = Arc::new(NativeFs);
-        let source = Arc::new(GfxFsSource::new(fs, root).with_content_tracker(tracker));
+        let source = Arc::new(
+            GfxFsSource::new(fs, root)
+                .with_content_tracker(tracker)
+                .with_client_tables(Arc::new(open.project.client_tables.clone())),
+        );
         self.ref_ui.service = ThumbService::new(
             source,
             ui.sender(),
