@@ -227,7 +227,7 @@ fn screen_editor_try_it_button_and_tools_menu() {
     );
     assert!(
         !tools.items()[0].is_enabled(),
-        "Try It is grey with no screen open"
+        "Try It is unavailable with no screen open"
     );
 
     let Some((mut h, _temp, _hooks)) = open_project("gui-try-button", 1024, 768) else {
