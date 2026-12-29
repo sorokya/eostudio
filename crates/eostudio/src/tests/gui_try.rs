@@ -1411,6 +1411,92 @@ fn inventory_grid_follows_0329_17_column_layout() {
 }
 
 #[test]
+fn text_boxes_start_empty_except_client_filled_amount() {
+    use eostudio_core::gui::GuiValue;
+    let check = |h: &mut Harness<App>, label: &str| {
+        let project = h.app().open.as_ref().expect("open").project.clone();
+        let data = project.gui_data();
+        let doc = open_try_it(h, "login");
+        let mut edit_keys = BTreeSet::new();
+        for screen in data.screens.values() {
+            for element in &screen.elements {
+                if element.kind == eostudio_core::gui::ElementKind::Edit
+                    && let Some(key) = &element.value
+                {
+                    edit_keys.insert(key.clone());
+                }
+            }
+        }
+        assert!(!edit_keys.is_empty(), "{label}: edit elements exist");
+        for key in &edit_keys {
+            let value = try_it_doc(h, &doc).state.run.value(key).cloned();
+            if key == "game.amount_text" {
+                assert_eq!(
+                    value,
+                    Some(GuiValue::Text("1".to_owned())),
+                    "{label}: the amount box starts at the client value 1"
+                );
+            } else {
+                assert_eq!(
+                    value,
+                    Some(GuiValue::Text(String::new())),
+                    "{label}: text box {key} starts empty"
+                );
+            }
+        }
+        assert_eq!(
+            try_it_doc(h, &doc)
+                .state
+                .run
+                .value("game.amount_slider_offset"),
+            Some(&GuiValue::Number(0)),
+            "{label}: the amount slider starts at the left"
+        );
+        // The chat input starts empty and accepts typing.
+        let chat = open_try_it(h, "main");
+        let (chat_rect, screen_rect) = {
+            let data = project.gui_data();
+            let screen = &data.screens["bottom-hud"];
+            let element = screen
+                .elements
+                .iter()
+                .find(|element| element.id == "chat-input")
+                .expect("chat input");
+            (element.rect, screen.rect)
+        };
+        assert_eq!(
+            try_it_doc(h, &chat).state.run.value("chat.input"),
+            Some(&GuiValue::Text(String::new())),
+            "{label}: chat input starts empty"
+        );
+        click_client(
+            h,
+            &chat,
+            screen_rect[0] + chat_rect[0] + chat_rect[2] / 2,
+            screen_rect[1] + chat_rect[1] + chat_rect[3] / 2,
+        );
+        h.type_text("hi");
+        settle(h);
+        assert_eq!(
+            try_it_doc(h, &chat).state.run.value("chat.input"),
+            Some(&GuiValue::Text("hi".to_owned())),
+            "{label}: typing fills the chat input"
+        );
+    };
+    if let Some((mut h, _temp, _hooks)) = open_project("gui-try-empty-text", 1280, 900) {
+        check(&mut h, "0.0.28");
+    }
+    let temp = TempDir::new("gui-try-empty-text-0329");
+    let project_dir = temp.path.join("project");
+    if import_0329_project(&project_dir)
+        && let Some((mut h, _temp, _hooks)) =
+            open_project_dir("gui-try-empty-text-0329-open", &project_dir, 1280, 900)
+    {
+        check(&mut h, "0.3.x");
+    }
+}
+
+#[test]
 fn scroll_drag_window_type_filter_and_restart() {
     let Some((mut h, _temp, _hooks)) = open_project("gui-try-input", 1280, 900) else {
         return;
@@ -1482,7 +1568,10 @@ fn scroll_drag_window_type_filter_and_restart() {
             .and_then(|value| value.as_text())
             .unwrap_or("");
         let _ = first_upper;
-        assert_eq!(value, "Aevenabc", "the letters filter drops the digits");
+        assert_eq!(
+            value, "Abc",
+            "empty name box takes only letters and uppercases"
+        );
     }
 }
 

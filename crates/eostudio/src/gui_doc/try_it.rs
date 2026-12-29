@@ -1113,6 +1113,33 @@ fn finish_inventory_drag(
     }
 }
 
+/// Text boxes start empty in Try It; the sample strings are for the screen
+/// editor previews only. The amount box is the exception because the client
+/// fills it with "1" and puts the slider at the start when it opens.
+fn clear_sample_text_boxes(data: &GuiData, state: &mut GuiState) {
+    let mut keys = BTreeSet::new();
+    for screen in data.screens.values() {
+        for element in &screen.elements {
+            if element.kind == gui::ElementKind::Edit
+                && let Some(key) = &element.value
+            {
+                keys.insert(key.clone());
+            }
+        }
+    }
+    for key in &keys {
+        let value = if key == "game.amount_text" { "1" } else { "" };
+        state
+            .values
+            .insert(key.clone(), GuiValue::Text(value.to_owned()));
+    }
+    if keys.contains("game.amount_text") && state.values.contains_key("game.amount_slider_offset") {
+        state
+            .values
+            .insert("game.amount_slider_offset".to_owned(), GuiValue::Number(0));
+    }
+}
+
 fn build_contents(
     project: &Project,
     data: &GuiData,
@@ -1122,6 +1149,7 @@ fn build_contents(
     let mut state = GuiState::new(data);
     let texts = render::gui_texts(project, data);
     render::fill_samples(&mut state, data, project, false, false, &texts);
+    clear_sample_text_boxes(data, &mut state);
     if target == "character-select"
         && let Some(preview) = data.screens.get(target).and_then(|screen| {
             screen
