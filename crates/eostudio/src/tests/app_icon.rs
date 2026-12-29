@@ -218,7 +218,7 @@ fn ico_holds_16_24_32_48_256_and_matches_the_pngs() {
             (size, size),
             "ICO entry {index} is {size}px"
         );
-        assert_eq!(ico[entry + 2], 0, "{size}px colour count");
+        assert_eq!(ico[entry + 2], 0, "{size}px color count");
         assert_eq!(ico[entry + 3], 0, "{size}px reserved byte");
         assert_eq!(le16(&ico, entry + 4), 1, "{size}px planes");
         assert_eq!(le16(&ico, entry + 6), 32, "{size}px is 32 bpp");
@@ -264,7 +264,7 @@ fn ico_holds_16_24_32_48_256_and_matches_the_pngs() {
         assert_eq!(
             length,
             mask_at + (stride * size) as usize,
-            "{size}px BMP has colour and AND-mask rows"
+            "{size}px BMP has color and AND-mask rows"
         );
         let rgba = image.rgba();
         for y in 0..size {

@@ -93,6 +93,7 @@ pub fn drop_arrow() -> Image {
 }
 
 const APP_ICON_16_PNG: &[u8] = include_bytes!("../assets/eostudio-16.png");
+#[cfg(test)]
 const APP_ICON_32_PNG: &[u8] = include_bytes!("../assets/eostudio-32.png");
 const APP_ICON_64_PNG: &[u8] = include_bytes!("../assets/eostudio-64.png");
 const APP_ICON_256_PNG: &[u8] = include_bytes!("../assets/eostudio-256.png");
@@ -106,7 +107,8 @@ pub fn app_icon_16() -> Image {
     app_icon_image(APP_ICON_16_PNG)
 }
 
-/// The 32×32 application icon: the website favicon and small-icon fallback.
+/// The 32×32 application icon: the website favicon (used by the website capture test).
+#[cfg(test)]
 pub fn app_icon_32() -> Image {
     app_icon_image(APP_ICON_32_PNG)
 }

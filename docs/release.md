@@ -23,11 +23,11 @@ release-debug` uses the same optimisations with `strip = false` and `debug = 1`.
 - The application icon is the brush painting the crescent moon, drawn by
   `tools/app-icon.py` into `crates/eostudio/assets/eostudio-{16,24,32,48,64,128,256}.png`
   and `eostudio.ico` (16, 24, 32, 48 and 256 pixels).
-- `crates/eostudio/src/art.rs` embeds the sizes the app shows: 16×16 in the main
-  window caption (`FormBuilder::icon`), 256×256 as the OS taskbar/Alt+Tab icon
-  (`FormBuilder::taskbar_icon`; Windows' large icon goes up to 256 and X11/Wayland
-  use one picture scaled by the desktop), 64×64 in Help > About, and 32×32 as the
-  website favicon.
+- `crates/eostudio/src/art.rs` supplies the sizes the app and website capture use:
+  16×16 in the main window caption (`FormBuilder::icon`), 256×256 as the OS
+  taskbar/Alt+Tab icon (`FormBuilder::taskbar_icon`; Windows' large icon goes up to
+  256 and X11/Wayland use one picture scaled by the desktop), 64×64 in Help > About,
+  and 32×32 as the website favicon.
 - `crates/eostudio/assets/eostudio.ico` is embedded in the Windows executable by
   `crates/eostudio/build.rs` when `windres` is on PATH. No extra Cargo dependency
   is used; if `windres` is missing the build warns and keeps the default
