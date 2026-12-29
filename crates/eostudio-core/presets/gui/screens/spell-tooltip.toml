@@ -10,6 +10,8 @@ id = "frame"
 name = "Spell Tooltip Frame"
 kind = "fill"
 rect = [0, 1, 103, 53]
+width = { value = "spell_tooltip.width" }
+height = { value = "spell_tooltip.height" }
 shift = [{ value = "spell_tooltip.left", from = 252, x = 1 }, { value = "spell_tooltip.top", from = 351, y = 1 }]
 alpha = 175
 color = "#0c0c0c"
@@ -58,14 +60,61 @@ shift = [{ value = "spell_tooltip.scroll_x", from = 252, x = 1 }, { value = "spe
 sprite = "panels.tooltip-scroll-down"
 
 [[preview]]
-name = "hover"
-hover = "grid#0"
-open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps", "panel-spells", "spell-tooltip"]
+name = "default"
+hover = ["grid#0", "scroll#up", "scroll#down"]
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps", "panel-spells", "spell-tooltip"]
 [preview.values]
+"spell_tooltip.height" = 68
+"spell_tooltip.left" = 252
+"spell_tooltip.line_count" = 4
+"spell_tooltip.lines" = [{ "item.color" = "#e1e1e1", "item.kind" = "title", "item.text" = "Small Fire" }, { "item.color" = "#bebebe", "item.kind" = "type", "item.text" = "type : attack" }, { "item.color" = "#bebebe", "item.kind" = "stat", "item.text" = "damage: 1-5" }, { "item.color" = "#bebebe", "item.kind" = "stat", "item.text" = "use: 1tp 2sp" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"spell_tooltip.top" = 351
+"spell_tooltip.width" = 79
 "spells.raise_lit" = false
 "spells.selected_icon" = 1
-"spells.selected_id" = 1
+"spells.selected_id" = -1
 "spells.selected_level" = 10
 "spells.selected_name" = "Heal Self"
-"spells.slots" = [{ "item.column" = 0, "item.icon" = 1, "item.level" = 10, "item.name" = "Heal Self", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 1, "item.icon" = 2, "item.level" = 27, "item.name" = "Spell 2", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 2, "item.icon" = 3, "item.level" = 44, "item.name" = "Spell 3", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 3, "item.icon" = 4, "item.level" = 61, "item.name" = "Spell 4", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 4, "item.icon" = 5, "item.level" = 78, "item.name" = "Spell 5", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 5, "item.icon" = 3, "item.level" = 15, "item.name" = "Spell 6", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 6, "item.icon" = 2, "item.level" = 32, "item.name" = "Spell 7", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 7, "item.icon" = 2, "item.level" = 49, "item.name" = "Spell 8", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 0, "item.icon" = 11, "item.level" = 66, "item.name" = "Spell 9", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 1, "item.icon" = 12, "item.level" = 83, "item.name" = "Spell 10", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 2, "item.icon" = 7, "item.level" = 20, "item.name" = "Spell 11", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 3, "item.icon" = 7, "item.level" = 37, "item.name" = "Spell 12", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 4, "item.icon" = 4, "item.level" = 54, "item.name" = "Spell 13", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 5, "item.icon" = 13, "item.level" = 71, "item.name" = "Spell 14", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 6, "item.icon" = 8, "item.level" = 88, "item.name" = "Spell 15", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 7, "item.icon" = 9, "item.level" = 25, "item.name" = "Spell 16", "item.row" = 1, "item.selected" = false, "item.visible" = true }]
+"spells.slots" = [{ "item.column" = 0, "item.hovered" = true, "item.icon" = 4, "item.level" = 10, "item.name" = "Small Fire", "item.row" = 0, "item.selected" = false, "item.visible" = true }]
+"spells.thumb_offset" = 0
+"spells.tooltip_visible" = true
+
+[[preview]]
+name = "heal"
+hover = ["grid#0", "scroll#up", "scroll#down"]
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps", "panel-spells", "spell-tooltip"]
+[preview.values]
+"spell_tooltip.height" = 53
+"spell_tooltip.left" = 252
+"spell_tooltip.line_count" = 3
+"spell_tooltip.lines" = [{ "item.color" = "#e1e1e1", "item.kind" = "title", "item.text" = "Heal Self" }, { "item.color" = "#bec8aa", "item.kind" = "type", "item.text" = "type : self heal +4" }, { "item.color" = "#bebebe", "item.kind" = "stat", "item.text" = "use: 1tp 2sp" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"spell_tooltip.top" = 351
+"spell_tooltip.width" = 103
+"spells.raise_lit" = false
+"spells.selected_icon" = 1
+"spells.selected_id" = -1
+"spells.selected_level" = 10
+"spells.selected_name" = "Heal Self"
+"spells.slots" = [{ "item.column" = 0, "item.hovered" = true, "item.icon" = 1, "item.level" = 10, "item.name" = "Heal Self", "item.row" = 0, "item.selected" = false, "item.visible" = true }]
+"spells.thumb_offset" = 0
+"spells.tooltip_visible" = true
+
+[[preview]]
+name = "bard"
+hover = ["grid#0", "scroll#up", "scroll#down"]
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps", "panel-spells", "spell-tooltip"]
+[preview.values]
+"spell_tooltip.height" = 38
+"spell_tooltip.left" = 252
+"spell_tooltip.line_count" = 2
+"spell_tooltip.lines" = [{ "item.color" = "#e1e1e1", "item.kind" = "title", "item.text" = "Bard" }, { "item.color" = "#f5bef0", "item.kind" = "type", "item.text" = "type : bard" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"spell_tooltip.top" = 351
+"spell_tooltip.width" = 70
+"spells.raise_lit" = false
+"spells.selected_icon" = 1
+"spells.selected_id" = -1
+"spells.selected_level" = 10
+"spells.selected_name" = "Heal Self"
+"spells.slots" = [{ "item.column" = 0, "item.hovered" = true, "item.icon" = 6, "item.level" = 10, "item.name" = "Bard", "item.row" = 0, "item.selected" = false, "item.visible" = true }]
+"spells.thumb_offset" = 0
 "spells.tooltip_visible" = true

@@ -200,3 +200,33 @@ name = "entry"
 "menu.signup_code.cursor_x" = 0
 "menu.signup_code.email" = "alex@example.com"
 "signup-code.page" = "enter-code"
+
+[[preview]]
+name = "confirm-hover"
+hover = "confirm"
+[preview.values]
+"menu.signup_code.account_name" = "Newplayer"
+"menu.signup_code.code" = "ABC1234"
+"menu.signup_code.cursor_x" = 0
+"menu.signup_code.email" = "alex@example.com"
+"signup-code.page" = "enter-code"
+
+[[preview]]
+name = "cancel-hover"
+hover = "cancel"
+[preview.values]
+"menu.signup_code.account_name" = "Newplayer"
+"menu.signup_code.code" = "ABC1234"
+"menu.signup_code.cursor_x" = 0
+"menu.signup_code.email" = "alex@example.com"
+"signup-code.page" = "enter-code"
+
+[[preview]]
+name = "close-hover"
+hover = "corner-close"
+[preview.values]
+"menu.signup_code.account_name" = "Newplayer"
+"menu.signup_code.code" = "ABC1234"
+"menu.signup_code.cursor_x" = 0
+"menu.signup_code.email" = "alex@example.com"
+"signup-code.page" = "enter-code"

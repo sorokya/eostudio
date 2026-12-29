@@ -140,6 +140,7 @@ id = "status-line-background"
 name = "Status Line Background"
 kind = "image"
 rect = [99, 452, 443, 18]
+when = [{ value = "main.status_message_visible", is = true }]
 sprite = "panels.status-line-background"
 
 [[element]]
@@ -179,6 +180,7 @@ id = "chat-mode-icon"
 name = "Chat Mode Icon"
 kind = "image"
 rect = [16, 309, 83, 21]
+when = [{ any = [{ value = "chat.mode", not = 0 }, { value = "chat.locked", is = true }] }]
 sprite = "iface.chat-mode-icon-0"
 
 [[element.case]]

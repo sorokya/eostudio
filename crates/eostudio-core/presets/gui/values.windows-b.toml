@@ -179,6 +179,7 @@ key = "guild.hovered_row"
 name = "Hovered guild row"
 type = "number"
 description = "Menu row 0..4 or text line 0..11 under the mouse, -1 when none; the highlight and link color follow it."
+sample = -1
 
 [[value]]
 key = "guild.lines"
@@ -210,6 +211,7 @@ key = "inn.hovered_row"
 name = "Hovered inn row"
 type = "number"
 description = "Menu row 0..1 or text line 0..11 under the mouse, -1 when none; the highlight and link color follow it."
+sample = -1
 
 [[value]]
 key = "inn.is_citizen"
@@ -256,6 +258,7 @@ key = "law.hovered_row"
 name = "Hovered law row"
 type = "number"
 description = "Menu row 0..1 or text line 0..11 under the mouse, -1 when none; the highlight and link color follow it."
+sample = -1
 
 [[value]]
 key = "law.lines"
@@ -516,3 +519,73 @@ key = "visual-doc.scrolls_y"
 name = "Document scrolls vertically"
 type = "flag"
 description = "True when the picture is taller than 216 pixels."
+
+[[value]]
+key = "book.thumb_offset"
+name = "Book Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the book scroll bar."
+sample = 0
+
+[[value]]
+key = "dialog.thumb_offset"
+name = "Dialog Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the dialog scroll bar."
+sample = 0
+
+[[value]]
+key = "guild.thumb_offset"
+name = "Guild Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the guild scroll bar."
+sample = 0
+
+[[value]]
+key = "inn.thumb_offset"
+name = "Inn Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the inn scroll bar."
+sample = 0
+
+[[value]]
+key = "law.thumb_offset"
+name = "Law Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the law scroll bar."
+sample = 0
+
+[[value]]
+key = "memo.thumb_offset"
+name = "Memo Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the memo scroll bar."
+sample = 0
+
+[[value]]
+key = "message-board.thumb_offset"
+name = "Message Board Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the message board scroll bar."
+sample = 0
+
+[[value]]
+key = "quest.thumb_offset"
+name = "Quest Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the quest scroll bar."
+sample = 0
+
+[[value]]
+key = "report.thumb_offset"
+name = "Report Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the report scroll bar."
+sample = 0
+
+[[value]]
+key = "social.thumb_offset"
+name = "Social Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the social scroll bar."
+sample = 0

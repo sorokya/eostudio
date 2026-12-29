@@ -280,7 +280,7 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars",
 "status.stat_points" = 5
 
 [[preview]]
-name = "no-points"
+name = "no-stat-points"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
 [preview.values]
 "status.stat_points" = 0

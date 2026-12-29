@@ -363,6 +363,7 @@ hit = [144, 216, 93, 29]
 
 [[preview]]
 name = "1-ingredients"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "crafter.blink_counter" = 0
 "crafter.can_craft" = true
@@ -370,9 +371,13 @@ name = "1-ingredients"
 "crafter.ingredients" = [{ "item.amount" = 2, "item.blocked" = false, "item.hovered" = true, "item.is_result" = false, "item.name" = "Sample Ingredient 1", "item.owned" = 0 }, { "item.amount" = 1, "item.blocked" = false, "item.hovered" = false, "item.is_result" = true, "item.name" = "Sample Result", "item.owned" = 0 }]
 "crafter.max_crafts" = 8
 "crafter.result_name" = "Sample Result"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
 
 [[preview]]
 name = "2-ingredients"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "crafter.blink_counter" = 0
 "crafter.can_craft" = true
@@ -380,9 +385,13 @@ name = "2-ingredients"
 "crafter.ingredients" = [{ "item.amount" = 2, "item.blocked" = false, "item.hovered" = true, "item.is_result" = false, "item.name" = "Sample Ingredient 1", "item.owned" = 0 }, { "item.amount" = 3, "item.blocked" = false, "item.hovered" = false, "item.is_result" = false, "item.name" = "Sample Ingredient 2", "item.owned" = 0 }, { "item.amount" = 1, "item.blocked" = false, "item.hovered" = false, "item.is_result" = true, "item.name" = "Sample Result", "item.owned" = 0 }]
 "crafter.max_crafts" = 8
 "crafter.result_name" = "Sample Result"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
 
 [[preview]]
 name = "3-ingredients"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "crafter.blink_counter" = 0
 "crafter.can_craft" = true
@@ -390,9 +399,13 @@ name = "3-ingredients"
 "crafter.ingredients" = [{ "item.amount" = 2, "item.blocked" = false, "item.hovered" = true, "item.is_result" = false, "item.name" = "Sample Ingredient 1", "item.owned" = 0 }, { "item.amount" = 3, "item.blocked" = false, "item.hovered" = false, "item.is_result" = false, "item.name" = "Sample Ingredient 2", "item.owned" = 0 }, { "item.amount" = 4, "item.blocked" = false, "item.hovered" = false, "item.is_result" = false, "item.name" = "Sample Ingredient 3", "item.owned" = 0 }, { "item.amount" = 1, "item.blocked" = false, "item.hovered" = false, "item.is_result" = true, "item.name" = "Sample Result", "item.owned" = 0 }]
 "crafter.max_crafts" = 8
 "crafter.result_name" = "Sample Result"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
 
 [[preview]]
 name = "4-ingredients"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "crafter.blink_counter" = 0
 "crafter.can_craft" = true
@@ -400,9 +413,13 @@ name = "4-ingredients"
 "crafter.ingredients" = [{ "item.amount" = 2, "item.blocked" = false, "item.hovered" = true, "item.is_result" = false, "item.name" = "Sample Ingredient 1", "item.owned" = 0 }, { "item.amount" = 3, "item.blocked" = false, "item.hovered" = false, "item.is_result" = false, "item.name" = "Sample Ingredient 2", "item.owned" = 0 }, { "item.amount" = 4, "item.blocked" = false, "item.hovered" = false, "item.is_result" = false, "item.name" = "Sample Ingredient 3", "item.owned" = 0 }, { "item.amount" = 5, "item.blocked" = false, "item.hovered" = false, "item.is_result" = false, "item.name" = "Sample Ingredient 4", "item.owned" = 0 }, { "item.amount" = 1, "item.blocked" = false, "item.hovered" = false, "item.is_result" = true, "item.name" = "Sample Result", "item.owned" = 0 }]
 "crafter.max_crafts" = 8
 "crafter.result_name" = "Sample Result"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
 
 [[preview]]
 name = "missing-ingredients"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "crafter.blink_counter" = 0
 "crafter.can_craft" = false
@@ -410,10 +427,14 @@ name = "missing-ingredients"
 "crafter.ingredients" = [{ "item.amount" = 2, "item.blocked" = false, "item.hovered" = false, "item.is_result" = false, "item.name" = "Sample Ingredient 1", "item.owned" = 1 }, { "item.amount" = 3, "item.blocked" = false, "item.hovered" = false, "item.is_result" = false, "item.name" = "Sample Ingredient 2", "item.owned" = 0 }, { "item.amount" = 4, "item.blocked" = false, "item.hovered" = false, "item.is_result" = false, "item.name" = "Sample Ingredient 3", "item.owned" = 0 }, { "item.amount" = 1, "item.blocked" = true, "item.hovered" = false, "item.is_result" = true, "item.name" = "Sample Result", "item.owned" = 0 }]
 "crafter.max_crafts" = 0
 "crafter.result_name" = "Sample Result"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
 
 [[preview]]
 name = "craft-hover"
-hover = "ingredients#0"
+hover = ["ingredients#0", "craft"]
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "crafter.blink_counter" = 0
 "crafter.can_craft" = true
@@ -421,3 +442,21 @@ hover = "ingredients#0"
 "crafter.ingredients" = [{ "item.amount" = 2, "item.blocked" = false, "item.hovered" = true, "item.is_result" = false, "item.name" = "Sample Ingredient 1", "item.owned" = 0 }, { "item.amount" = 3, "item.blocked" = false, "item.hovered" = false, "item.is_result" = false, "item.name" = "Sample Ingredient 2", "item.owned" = 0 }, { "item.amount" = 4, "item.blocked" = false, "item.hovered" = false, "item.is_result" = false, "item.name" = "Sample Ingredient 3", "item.owned" = 0 }, { "item.amount" = 1, "item.blocked" = false, "item.hovered" = false, "item.is_result" = true, "item.name" = "Sample Result", "item.owned" = 0 }]
 "crafter.max_crafts" = 8
 "crafter.result_name" = "Sample Result"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+
+[[preview]]
+name = "close-hover"
+hover = "close"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"crafter.blink_counter" = 0
+"crafter.can_craft" = true
+"crafter.ingredient_count" = 2
+"crafter.ingredients" = [{ "item.amount" = 2, "item.blocked" = false, "item.hovered" = true, "item.is_result" = false, "item.name" = "Sample Ingredient 1", "item.owned" = 0 }, { "item.amount" = 3, "item.blocked" = false, "item.hovered" = false, "item.is_result" = false, "item.name" = "Sample Ingredient 2", "item.owned" = 0 }, { "item.amount" = 1, "item.blocked" = false, "item.hovered" = false, "item.is_result" = true, "item.name" = "Sample Result", "item.owned" = 0 }]
+"crafter.max_crafts" = 8
+"crafter.result_name" = "Sample Result"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25

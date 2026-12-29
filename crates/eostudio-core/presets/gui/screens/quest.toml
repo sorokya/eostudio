@@ -200,6 +200,7 @@ kind = "scrollbar"
 rect = [449, 44, 16, 200]
 when = [{ value = "quest.page", is = "progress" }]
 target = "lines"
+position = { value = "quest.thumb_offset" }
 up = { rect = [449, 44, 16, 15], hit = [449, 44, 16, 16], sprite = "window.scroll-up" }
 down = { rect = [449, 228, 16, 15], hit = [449, 228, 16, 16], sprite = "window.scroll-down" }
 thumb = { rect = [449, 60, 16, 15], hit = [449, 58, 16, 16], sprite = "window.scroll-thumb" }
@@ -214,6 +215,7 @@ kind = "scrollbar"
 rect = [449, 44, 16, 200]
 when = [{ value = "quest.page", is = "history" }]
 target = "history-lines"
+position = { value = "quest.thumb_offset" }
 up = { rect = [449, 44, 16, 15], hit = [449, 44, 16, 16], sprite = "window.scroll-up" }
 down = { rect = [449, 228, 16, 15], hit = [449, 228, 16, 16], sprite = "window.scroll-down" }
 thumb = { rect = [449, 60, 16, 15], hit = [449, 58, 16, 16], sprite = "window.scroll-thumb" }
@@ -246,39 +248,125 @@ sound = "dialog-button-click"
 sprite = "game.button-4"
 
 [[preview]]
-name = "Quest progress"
+name = "list"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+"quest.lines" = [{ "item.detail" = "Talk to the blacksmith", "item.hovered" = false, "item.name" = "The Lost Ring", "item.progress" = "0/1", "item.step_icon" = 0 }, { "item.detail" = "Collect five herbs", "item.hovered" = false, "item.name" = "A Walk in the Woods", "item.progress" = "3/5", "item.step_icon" = 1 }, { "item.detail" = "Read the message board", "item.hovered" = false, "item.name" = "Town Notice", "item.progress" = "1/1", "item.step_icon" = 2 }]
 "quest.page" = "progress"
-"quest.title" = "Alice's Quest Progress"
+"quest.scroll" = 0
+"quest.thumb_offset" = 0
+"quest.title" = "Aria's Quest Progress"
 
 [[preview]]
-name = "Quest progress, empty"
+name = "selected-row"
+hover = "lines#1"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+"quest.lines" = [{ "item.detail" = "Talk to the blacksmith", "item.hovered" = false, "item.name" = "The Lost Ring", "item.progress" = "0/1", "item.step_icon" = 0 }, { "item.detail" = "Collect five herbs", "item.hovered" = true, "item.name" = "A Walk in the Woods", "item.progress" = "3/5", "item.step_icon" = 1 }, { "item.detail" = "Read the message board", "item.hovered" = false, "item.name" = "Town Notice", "item.progress" = "1/1", "item.step_icon" = 2 }]
+"quest.page" = "progress"
+"quest.scroll" = 0
+"quest.thumb_offset" = 0
+"quest.title" = "Aria's Quest Progress"
+
+[[preview]]
+name = "empty"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
 "quest.lines" = []
 "quest.page" = "progress"
+"quest.scroll" = 0
+"quest.thumb_offset" = 0
+"quest.title" = "Aria's Quest Progress"
 
 [[preview]]
-name = "Quest history"
+name = "history"
+hover = ["history-lines#1", "history-button"]
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+"quest.history_lines" = [{ "item.hovered" = false, "item.text" = "Completed quest 1: The Lost Ring" }, { "item.hovered" = true, "item.text" = "Completed quest 2: The Lost Ring" }, { "item.hovered" = false, "item.text" = "Completed quest 3: The Lost Ring" }, { "item.hovered" = false, "item.text" = "Completed quest 4: The Lost Ring" }, { "item.hovered" = false, "item.text" = "Completed quest 5: The Lost Ring" }]
 "quest.page" = "history"
-"quest.title" = "Alice's Quest History"
+"quest.scroll" = 0
+"quest.thumb_offset" = 0
+"quest.title" = "Aria's Quest Progress"
 
 [[preview]]
-name = "Quest history, long list"
+name = "long-scrolled-middle"
+hover = "lines#9"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
-"quest.history_lines" = [{ "item.hovered" = false, "item.text" = "Quest 1" }, { "item.hovered" = false, "item.text" = "Quest 2" }, { "item.hovered" = false, "item.text" = "Quest 3" }, { "item.hovered" = false, "item.text" = "Quest 4" }, { "item.hovered" = false, "item.text" = "Quest 5" }, { "item.hovered" = false, "item.text" = "Quest 6" }, { "item.hovered" = false, "item.text" = "Quest 7" }, { "item.hovered" = false, "item.text" = "Quest 8" }, { "item.hovered" = false, "item.text" = "Quest 9" }, { "item.hovered" = false, "item.text" = "Quest 10" }, { "item.hovered" = false, "item.text" = "Quest 11" }, { "item.hovered" = false, "item.text" = "Quest 12" }, { "item.hovered" = false, "item.text" = "Quest 13" }]
-"quest.page" = "history"
-"quest.scroll" = 1
-
-[[preview]]
-name = "Quest progress, long list"
-[preview.values]
-"quest.lines" = [{ "item.detail" = "Step 1", "item.hovered" = false, "item.name" = "Quest 1", "item.progress" = "1 / 5", "item.step_icon" = 0 }, { "item.detail" = "Step 2", "item.hovered" = false, "item.name" = "Quest 2", "item.progress" = "2 / 5", "item.step_icon" = 1 }, { "item.detail" = "Step 3", "item.hovered" = false, "item.name" = "Quest 3", "item.progress" = "3 / 5", "item.step_icon" = 2 }, { "item.detail" = "Step 4", "item.hovered" = false, "item.name" = "Quest 4", "item.progress" = "4 / 5", "item.step_icon" = 3 }, { "item.detail" = "Step 5", "item.hovered" = false, "item.name" = "Quest 5", "item.progress" = "n/a", "item.step_icon" = 0 }, { "item.detail" = "Step 6", "item.hovered" = false, "item.name" = "Quest 6", "item.progress" = "n/a", "item.step_icon" = 1 }, { "item.detail" = "Step 7", "item.hovered" = false, "item.name" = "Quest 7", "item.progress" = "n/a", "item.step_icon" = 2 }, { "item.detail" = "Step 8", "item.hovered" = false, "item.name" = "Quest 8", "item.progress" = "n/a", "item.step_icon" = 3 }, { "item.detail" = "Step 9", "item.hovered" = false, "item.name" = "Quest 9", "item.progress" = "n/a", "item.step_icon" = 0 }, { "item.detail" = "Step 10", "item.hovered" = false, "item.name" = "Quest 10", "item.progress" = "n/a", "item.step_icon" = 1 }, { "item.detail" = "Step 11", "item.hovered" = false, "item.name" = "Quest 11", "item.progress" = "n/a", "item.step_icon" = 2 }, { "item.detail" = "Step 12", "item.hovered" = false, "item.name" = "Quest 12", "item.progress" = "n/a", "item.step_icon" = 3 }, { "item.detail" = "Step 13", "item.hovered" = false, "item.name" = "Quest 13", "item.progress" = "n/a", "item.step_icon" = 0 }]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+"quest.lines" = [{ "item.detail" = "Step 1", "item.hovered" = false, "item.name" = "Quest 1", "item.progress" = "1/2", "item.step_icon" = 0 }, { "item.detail" = "Step 2", "item.hovered" = false, "item.name" = "Quest 2", "item.progress" = "1/3", "item.step_icon" = 1 }, { "item.detail" = "Step 3", "item.hovered" = false, "item.name" = "Quest 3", "item.progress" = "1/4", "item.step_icon" = 2 }, { "item.detail" = "Step 4", "item.hovered" = false, "item.name" = "Quest 4", "item.progress" = "1/5", "item.step_icon" = 3 }, { "item.detail" = "Step 5", "item.hovered" = false, "item.name" = "Quest 5", "item.progress" = "1/6", "item.step_icon" = 0 }, { "item.detail" = "Step 6", "item.hovered" = false, "item.name" = "Quest 6", "item.progress" = "1/7", "item.step_icon" = 1 }, { "item.detail" = "Step 7", "item.hovered" = false, "item.name" = "Quest 7", "item.progress" = "1/8", "item.step_icon" = 2 }, { "item.detail" = "Step 8", "item.hovered" = false, "item.name" = "Quest 8", "item.progress" = "1/9", "item.step_icon" = 3 }, { "item.detail" = "Step 9", "item.hovered" = false, "item.name" = "Quest 9", "item.progress" = "1/10", "item.step_icon" = 0 }, { "item.detail" = "Step 10", "item.hovered" = true, "item.name" = "Quest 10", "item.progress" = "1/11", "item.step_icon" = 1 }, { "item.detail" = "Step 11", "item.hovered" = false, "item.name" = "Quest 11", "item.progress" = "1/12", "item.step_icon" = 2 }, { "item.detail" = "Step 12", "item.hovered" = false, "item.name" = "Quest 12", "item.progress" = "1/13", "item.step_icon" = 3 }, { "item.detail" = "Step 13", "item.hovered" = false, "item.name" = "Quest 13", "item.progress" = "1/14", "item.step_icon" = 0 }, { "item.detail" = "Step 14", "item.hovered" = false, "item.name" = "Quest 14", "item.progress" = "1/15", "item.step_icon" = 1 }, { "item.detail" = "Step 15", "item.hovered" = false, "item.name" = "Quest 15", "item.progress" = "1/16", "item.step_icon" = 2 }, { "item.detail" = "Step 16", "item.hovered" = false, "item.name" = "Quest 16", "item.progress" = "1/17", "item.step_icon" = 3 }, { "item.detail" = "Step 17", "item.hovered" = false, "item.name" = "Quest 17", "item.progress" = "1/18", "item.step_icon" = 0 }, { "item.detail" = "Step 18", "item.hovered" = false, "item.name" = "Quest 18", "item.progress" = "1/19", "item.step_icon" = 1 }, { "item.detail" = "Step 19", "item.hovered" = false, "item.name" = "Quest 19", "item.progress" = "1/20", "item.step_icon" = 2 }, { "item.detail" = "Step 20", "item.hovered" = false, "item.name" = "Quest 20", "item.progress" = "1/21", "item.step_icon" = 3 }, { "item.detail" = "Step 21", "item.hovered" = false, "item.name" = "Quest 21", "item.progress" = "1/22", "item.step_icon" = 0 }, { "item.detail" = "Step 22", "item.hovered" = false, "item.name" = "Quest 22", "item.progress" = "1/23", "item.step_icon" = 1 }, { "item.detail" = "Step 23", "item.hovered" = false, "item.name" = "Quest 23", "item.progress" = "1/24", "item.step_icon" = 2 }, { "item.detail" = "Step 24", "item.hovered" = false, "item.name" = "Quest 24", "item.progress" = "1/25", "item.step_icon" = 3 }]
 "quest.page" = "progress"
-"quest.scroll" = 1
+"quest.scroll" = 8
+"quest.thumb_offset" = 50
+"quest.title" = "Aria's Quest Progress"
 
 [[preview]]
-name = "Quest history, empty"
+name = "close-hover"
+hover = "close"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
-"quest.history_lines" = []
-"quest.page" = "history"
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+"quest.lines" = [{ "item.detail" = "Talk to the blacksmith", "item.hovered" = false, "item.name" = "The Lost Ring", "item.progress" = "0/1", "item.step_icon" = 0 }]
+"quest.page" = "progress"
+"quest.scroll" = 0
+"quest.thumb_offset" = 0
+"quest.title" = "Aria's Quest Progress"
+
+[[preview]]
+name = "history-button-hover"
+hover = ["lines#1", "history-button"]
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+"quest.lines" = [{ "item.detail" = "Talk to the blacksmith", "item.hovered" = false, "item.name" = "The Lost Ring", "item.progress" = "0/1", "item.step_icon" = 0 }, { "item.detail" = "Collect five herbs", "item.hovered" = true, "item.name" = "A Walk in the Woods", "item.progress" = "3/5", "item.step_icon" = 1 }]
+"quest.page" = "progress"
+"quest.scroll" = 0
+"quest.thumb_offset" = 0
+"quest.title" = "Aria's Quest Progress"
+
+[[preview]]
+name = "scroll-up-hover"
+hover = ["lines#9", "scrollbar-progress#up"]
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+"quest.lines" = [{ "item.detail" = "Step 1", "item.hovered" = false, "item.name" = "Quest 1", "item.progress" = "1/2", "item.step_icon" = 0 }, { "item.detail" = "Step 2", "item.hovered" = false, "item.name" = "Quest 2", "item.progress" = "1/3", "item.step_icon" = 1 }, { "item.detail" = "Step 3", "item.hovered" = false, "item.name" = "Quest 3", "item.progress" = "1/4", "item.step_icon" = 2 }, { "item.detail" = "Step 4", "item.hovered" = false, "item.name" = "Quest 4", "item.progress" = "1/5", "item.step_icon" = 3 }, { "item.detail" = "Step 5", "item.hovered" = false, "item.name" = "Quest 5", "item.progress" = "1/6", "item.step_icon" = 0 }, { "item.detail" = "Step 6", "item.hovered" = false, "item.name" = "Quest 6", "item.progress" = "1/7", "item.step_icon" = 1 }, { "item.detail" = "Step 7", "item.hovered" = false, "item.name" = "Quest 7", "item.progress" = "1/8", "item.step_icon" = 2 }, { "item.detail" = "Step 8", "item.hovered" = false, "item.name" = "Quest 8", "item.progress" = "1/9", "item.step_icon" = 3 }, { "item.detail" = "Step 9", "item.hovered" = false, "item.name" = "Quest 9", "item.progress" = "1/10", "item.step_icon" = 0 }, { "item.detail" = "Step 10", "item.hovered" = true, "item.name" = "Quest 10", "item.progress" = "1/11", "item.step_icon" = 1 }, { "item.detail" = "Step 11", "item.hovered" = false, "item.name" = "Quest 11", "item.progress" = "1/12", "item.step_icon" = 2 }, { "item.detail" = "Step 12", "item.hovered" = false, "item.name" = "Quest 12", "item.progress" = "1/13", "item.step_icon" = 3 }, { "item.detail" = "Step 13", "item.hovered" = false, "item.name" = "Quest 13", "item.progress" = "1/14", "item.step_icon" = 0 }, { "item.detail" = "Step 14", "item.hovered" = false, "item.name" = "Quest 14", "item.progress" = "1/15", "item.step_icon" = 1 }, { "item.detail" = "Step 15", "item.hovered" = false, "item.name" = "Quest 15", "item.progress" = "1/16", "item.step_icon" = 2 }, { "item.detail" = "Step 16", "item.hovered" = false, "item.name" = "Quest 16", "item.progress" = "1/17", "item.step_icon" = 3 }, { "item.detail" = "Step 17", "item.hovered" = false, "item.name" = "Quest 17", "item.progress" = "1/18", "item.step_icon" = 0 }, { "item.detail" = "Step 18", "item.hovered" = false, "item.name" = "Quest 18", "item.progress" = "1/19", "item.step_icon" = 1 }, { "item.detail" = "Step 19", "item.hovered" = false, "item.name" = "Quest 19", "item.progress" = "1/20", "item.step_icon" = 2 }, { "item.detail" = "Step 20", "item.hovered" = false, "item.name" = "Quest 20", "item.progress" = "1/21", "item.step_icon" = 3 }, { "item.detail" = "Step 21", "item.hovered" = false, "item.name" = "Quest 21", "item.progress" = "1/22", "item.step_icon" = 0 }, { "item.detail" = "Step 22", "item.hovered" = false, "item.name" = "Quest 22", "item.progress" = "1/23", "item.step_icon" = 1 }, { "item.detail" = "Step 23", "item.hovered" = false, "item.name" = "Quest 23", "item.progress" = "1/24", "item.step_icon" = 2 }, { "item.detail" = "Step 24", "item.hovered" = false, "item.name" = "Quest 24", "item.progress" = "1/25", "item.step_icon" = 3 }]
+"quest.page" = "progress"
+"quest.scroll" = 8
+"quest.thumb_offset" = 50
+"quest.title" = "Aria's Quest Progress"
+
+[[preview]]
+name = "scroll-down-hover"
+hover = ["lines#9", "scrollbar-progress#down"]
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+"quest.lines" = [{ "item.detail" = "Step 1", "item.hovered" = false, "item.name" = "Quest 1", "item.progress" = "1/2", "item.step_icon" = 0 }, { "item.detail" = "Step 2", "item.hovered" = false, "item.name" = "Quest 2", "item.progress" = "1/3", "item.step_icon" = 1 }, { "item.detail" = "Step 3", "item.hovered" = false, "item.name" = "Quest 3", "item.progress" = "1/4", "item.step_icon" = 2 }, { "item.detail" = "Step 4", "item.hovered" = false, "item.name" = "Quest 4", "item.progress" = "1/5", "item.step_icon" = 3 }, { "item.detail" = "Step 5", "item.hovered" = false, "item.name" = "Quest 5", "item.progress" = "1/6", "item.step_icon" = 0 }, { "item.detail" = "Step 6", "item.hovered" = false, "item.name" = "Quest 6", "item.progress" = "1/7", "item.step_icon" = 1 }, { "item.detail" = "Step 7", "item.hovered" = false, "item.name" = "Quest 7", "item.progress" = "1/8", "item.step_icon" = 2 }, { "item.detail" = "Step 8", "item.hovered" = false, "item.name" = "Quest 8", "item.progress" = "1/9", "item.step_icon" = 3 }, { "item.detail" = "Step 9", "item.hovered" = false, "item.name" = "Quest 9", "item.progress" = "1/10", "item.step_icon" = 0 }, { "item.detail" = "Step 10", "item.hovered" = true, "item.name" = "Quest 10", "item.progress" = "1/11", "item.step_icon" = 1 }, { "item.detail" = "Step 11", "item.hovered" = false, "item.name" = "Quest 11", "item.progress" = "1/12", "item.step_icon" = 2 }, { "item.detail" = "Step 12", "item.hovered" = false, "item.name" = "Quest 12", "item.progress" = "1/13", "item.step_icon" = 3 }, { "item.detail" = "Step 13", "item.hovered" = false, "item.name" = "Quest 13", "item.progress" = "1/14", "item.step_icon" = 0 }, { "item.detail" = "Step 14", "item.hovered" = false, "item.name" = "Quest 14", "item.progress" = "1/15", "item.step_icon" = 1 }, { "item.detail" = "Step 15", "item.hovered" = false, "item.name" = "Quest 15", "item.progress" = "1/16", "item.step_icon" = 2 }, { "item.detail" = "Step 16", "item.hovered" = false, "item.name" = "Quest 16", "item.progress" = "1/17", "item.step_icon" = 3 }, { "item.detail" = "Step 17", "item.hovered" = false, "item.name" = "Quest 17", "item.progress" = "1/18", "item.step_icon" = 0 }, { "item.detail" = "Step 18", "item.hovered" = false, "item.name" = "Quest 18", "item.progress" = "1/19", "item.step_icon" = 1 }, { "item.detail" = "Step 19", "item.hovered" = false, "item.name" = "Quest 19", "item.progress" = "1/20", "item.step_icon" = 2 }, { "item.detail" = "Step 20", "item.hovered" = false, "item.name" = "Quest 20", "item.progress" = "1/21", "item.step_icon" = 3 }, { "item.detail" = "Step 21", "item.hovered" = false, "item.name" = "Quest 21", "item.progress" = "1/22", "item.step_icon" = 0 }, { "item.detail" = "Step 22", "item.hovered" = false, "item.name" = "Quest 22", "item.progress" = "1/23", "item.step_icon" = 1 }, { "item.detail" = "Step 23", "item.hovered" = false, "item.name" = "Quest 23", "item.progress" = "1/24", "item.step_icon" = 2 }, { "item.detail" = "Step 24", "item.hovered" = false, "item.name" = "Quest 24", "item.progress" = "1/25", "item.step_icon" = 3 }]
+"quest.page" = "progress"
+"quest.scroll" = 8
+"quest.thumb_offset" = 50
+"quest.title" = "Aria's Quest Progress"

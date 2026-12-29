@@ -73,7 +73,7 @@ key = "game.button-9"
 name = "Button Sheet Button 9"
 file = 1
 graphic = 115
-rect = [0, 261, 90, 28]
+rect = [91, 261, 90, 28]
 transparent = "black"
 [sprite.states]
 hover = [91, 261, 90, 28]

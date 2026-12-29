@@ -140,6 +140,7 @@ name = "Group Scroll Bar"
 kind = "scrollbar"
 rect = [467, 20, 17, 98]
 target = "list"
+position = { value = "group.thumb_offset" }
 up = { rect = [467, 20, 16, 15], hit = [467, 20, 17, 16], sprite = "panels.scroll-up" }
 down = { rect = [467, 102, 16, 15], hit = [467, 102, 17, 16], sprite = "panels.scroll-down" }
 thumb = { rect = [467, 36, 16, 15], hit = [467, 36, 16, 15], sprite = "panels.scroll-thumb" }
@@ -153,6 +154,7 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars",
 [preview.values]
 "group.count" = 0
 "group.members" = []
+"group.thumb_offset" = 0
 
 [[preview]]
 name = "full"
@@ -160,14 +162,7 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars",
 [preview.values]
 "group.count" = 5
 "group.members" = [{ "item.health" = 82, "item.icon" = "iface.small-icon-5", "item.level" = 5, "item.name" = "Aria", "item.removable" = false, "item.remove_icon" = "iface.group-icon-1" }, { "item.health" = 35, "item.icon" = "iface.small-icon-9", "item.level" = 6, "item.name" = "Bram", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }, { "item.health" = 12, "item.icon" = "iface.small-icon-9", "item.level" = 7, "item.name" = "Cora", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }, { "item.health" = 64, "item.icon" = "iface.small-icon-9", "item.level" = 8, "item.name" = "Dax", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }, { "item.health" = 48, "item.icon" = "iface.small-icon-9", "item.level" = 9, "item.name" = "Elowen", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }]
-
-[[preview]]
-name = "hover"
-hover = "list#1"
-open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
-[preview.values]
-"group.count" = 3
-"group.members" = [{ "item.health" = 90, "item.icon" = "iface.small-icon-5", "item.level" = 5, "item.name" = "Aria", "item.removable" = false, "item.remove_icon" = "iface.group-icon-1" }, { "item.health" = 73, "item.icon" = "iface.small-icon-9", "item.level" = 6, "item.name" = "Bram", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }, { "item.health" = 56, "item.icon" = "iface.small-icon-9", "item.level" = 7, "item.name" = "Cora", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }]
+"group.thumb_offset" = 0
 
 [[preview]]
 name = "scrolled-middle"
@@ -175,4 +170,24 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars",
 [preview.values]
 "group.count" = 10
 "group.members" = [{ "item.health" = 90, "item.icon" = "iface.small-icon-5", "item.level" = 5, "item.name" = "Aria", "item.removable" = false, "item.remove_icon" = "iface.group-icon-1" }, { "item.health" = 73, "item.icon" = "iface.small-icon-9", "item.level" = 6, "item.name" = "Bram", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }, { "item.health" = 56, "item.icon" = "iface.small-icon-9", "item.level" = 7, "item.name" = "Cora", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }, { "item.health" = 39, "item.icon" = "iface.small-icon-9", "item.level" = 8, "item.name" = "Dax", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }, { "item.health" = 22, "item.icon" = "iface.small-icon-9", "item.level" = 9, "item.name" = "Elowen", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }, { "item.health" = 90, "item.icon" = "iface.small-icon-9", "item.level" = 10, "item.name" = "Finn", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }, { "item.health" = 73, "item.icon" = "iface.small-icon-9", "item.level" = 11, "item.name" = "Gwen", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }, { "item.health" = 56, "item.icon" = "iface.small-icon-9", "item.level" = 12, "item.name" = "Hale", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }, { "item.health" = 39, "item.icon" = "iface.small-icon-9", "item.level" = 13, "item.name" = "Iris", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }, { "item.health" = 22, "item.icon" = "iface.small-icon-9", "item.level" = 14, "item.name" = "Jory", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }]
+"group.thumb_offset" = 27
 "panel-group.scroll" = 3
+
+[[preview]]
+name = "member-hover"
+hover = ["list#1", "scroll#up"]
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
+[preview.values]
+"group.count" = 3
+"group.members" = [{ "item.health" = 90, "item.icon" = "iface.small-icon-5", "item.level" = 5, "item.name" = "Aria", "item.removable" = false, "item.remove_icon" = "iface.group-icon-1" }, { "item.health" = 73, "item.icon" = "iface.small-icon-9", "item.level" = 6, "item.name" = "Bram", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }, { "item.health" = 56, "item.icon" = "iface.small-icon-9", "item.level" = 7, "item.name" = "Cora", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }]
+"group.thumb_offset" = 0
+
+[[preview]]
+name = "scroll-down-hover"
+hover = "scroll#down"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
+[preview.values]
+"group.count" = 10
+"group.members" = [{ "item.health" = 90, "item.icon" = "iface.small-icon-5", "item.level" = 5, "item.name" = "Aria", "item.removable" = false, "item.remove_icon" = "iface.group-icon-1" }, { "item.health" = 73, "item.icon" = "iface.small-icon-9", "item.level" = 6, "item.name" = "Bram", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }, { "item.health" = 56, "item.icon" = "iface.small-icon-9", "item.level" = 7, "item.name" = "Cora", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }, { "item.health" = 39, "item.icon" = "iface.small-icon-9", "item.level" = 8, "item.name" = "Dax", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }, { "item.health" = 22, "item.icon" = "iface.small-icon-9", "item.level" = 9, "item.name" = "Elowen", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }, { "item.health" = 90, "item.icon" = "iface.small-icon-9", "item.level" = 10, "item.name" = "Finn", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }, { "item.health" = 73, "item.icon" = "iface.small-icon-9", "item.level" = 11, "item.name" = "Gwen", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }, { "item.health" = 56, "item.icon" = "iface.small-icon-9", "item.level" = 12, "item.name" = "Hale", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }, { "item.health" = 39, "item.icon" = "iface.small-icon-9", "item.level" = 13, "item.name" = "Iris", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }, { "item.health" = 22, "item.icon" = "iface.small-icon-9", "item.level" = 14, "item.name" = "Jory", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }]
+"group.thumb_offset" = 0
+"panel-group.scroll" = 0

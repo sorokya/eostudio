@@ -198,6 +198,56 @@ name = "default"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
 
 [[preview]]
-name = "hover"
+name = "shadows-hover"
 hover = "shadows-switch"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
+
+[[preview]]
+name = "hover-sound"
+hover = "sound-switch"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
+
+[[preview]]
+name = "hover-music"
+hover = "music-switch"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
+
+[[preview]]
+name = "hover-keyboard"
+hover = "keyboard-switch"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
+
+[[preview]]
+name = "hover-language"
+hover = "language-switch"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
+
+[[preview]]
+name = "hover-private-messages"
+hover = "private-switch"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
+
+[[preview]]
+name = "hover-balloons"
+hover = "balloons-switch"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
+
+[[preview]]
+name = "hover-filter"
+hover = "filter-switch"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
+
+[[preview]]
+name = "hover-log-chat"
+hover = "log-switch"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
+
+[[preview]]
+name = "hover-requests"
+hover = "requests-switch"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
+
+[[preview]]
+name = "hover-game-help"
+hover = "help-button"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]

@@ -343,25 +343,36 @@ sprite = "game.button-5"
 
 [[preview]]
 name = "menu"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "learn.known_count" = 0
 "learn.npc_name" = "Mira the Skill Master"
 "learn.page" = "menu"
 "learn.skill_count" = 12
 "learn.skill_list" = []
+"learn.thumb_offset" = 0
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
 
 [[preview]]
 name = "skill-list"
 hover = "skills#0"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "learn.known_count" = 0
 "learn.npc_name" = "Mira the Skill Master"
 "learn.page" = "list"
 "learn.skill_count" = 12
 "learn.skill_list" = [{ "item.hovered" = true, "item.level" = 5, "item.name" = "Sample Skill 1", "item.price" = 100 }, { "item.hovered" = false, "item.level" = 6, "item.name" = "Sample Skill 2", "item.price" = 125 }, { "item.hovered" = false, "item.level" = 7, "item.name" = "Sample Skill 3", "item.price" = 150 }, { "item.hovered" = false, "item.level" = 8, "item.name" = "Sample Skill 4", "item.price" = 175 }, { "item.hovered" = false, "item.level" = 9, "item.name" = "Sample Skill 5", "item.price" = 200 }, { "item.hovered" = false, "item.level" = 5, "item.name" = "Sample Skill 6", "item.price" = 225 }, { "item.hovered" = false, "item.level" = 6, "item.name" = "Sample Skill 7", "item.price" = 250 }, { "item.hovered" = false, "item.level" = 7, "item.name" = "Sample Skill 8", "item.price" = 275 }, { "item.hovered" = false, "item.level" = 8, "item.name" = "Sample Skill 9", "item.price" = 300 }, { "item.hovered" = false, "item.level" = 9, "item.name" = "Sample Skill 10", "item.price" = 325 }, { "item.hovered" = false, "item.level" = 5, "item.name" = "Sample Skill 11", "item.price" = 350 }, { "item.hovered" = false, "item.level" = 6, "item.name" = "Sample Skill 12", "item.price" = 375 }]
+"learn.thumb_offset" = 0
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
 
 [[preview]]
 name = "skill-list-scrolled"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "learn.known_count" = 0
 "learn.npc_name" = "Mira the Skill Master"
@@ -370,19 +381,28 @@ name = "skill-list-scrolled"
 "learn.skill_count" = 12
 "learn.skill_list" = [{ "item.hovered" = false, "item.level" = 5, "item.name" = "Sample Skill 1", "item.price" = 100 }, { "item.hovered" = false, "item.level" = 6, "item.name" = "Sample Skill 2", "item.price" = 125 }, { "item.hovered" = false, "item.level" = 7, "item.name" = "Sample Skill 3", "item.price" = 150 }, { "item.hovered" = false, "item.level" = 8, "item.name" = "Sample Skill 4", "item.price" = 175 }, { "item.hovered" = false, "item.level" = 9, "item.name" = "Sample Skill 5", "item.price" = 200 }, { "item.hovered" = false, "item.level" = 5, "item.name" = "Sample Skill 6", "item.price" = 225 }, { "item.hovered" = false, "item.level" = 6, "item.name" = "Sample Skill 7", "item.price" = 250 }, { "item.hovered" = false, "item.level" = 7, "item.name" = "Sample Skill 8", "item.price" = 275 }, { "item.hovered" = false, "item.level" = 8, "item.name" = "Sample Skill 9", "item.price" = 300 }, { "item.hovered" = false, "item.level" = 9, "item.name" = "Sample Skill 10", "item.price" = 325 }, { "item.hovered" = false, "item.level" = 5, "item.name" = "Sample Skill 11", "item.price" = 350 }, { "item.hovered" = false, "item.level" = 6, "item.name" = "Sample Skill 12", "item.price" = 375 }, { "item.hovered" = false, "item.level" = 7, "item.name" = "Sample Skill 13", "item.price" = 400 }, { "item.hovered" = false, "item.level" = 8, "item.name" = "Sample Skill 14", "item.price" = 425 }, { "item.hovered" = false, "item.level" = 9, "item.name" = "Sample Skill 15", "item.price" = 450 }, { "item.hovered" = false, "item.level" = 5, "item.name" = "Sample Skill 16", "item.price" = 475 }, { "item.hovered" = false, "item.level" = 6, "item.name" = "Sample Skill 17", "item.price" = 500 }, { "item.hovered" = false, "item.level" = 7, "item.name" = "Sample Skill 18", "item.price" = 525 }, { "item.hovered" = false, "item.level" = 8, "item.name" = "Sample Skill 19", "item.price" = 550 }, { "item.hovered" = false, "item.level" = 9, "item.name" = "Sample Skill 20", "item.price" = 575 }, { "item.hovered" = false, "item.level" = 5, "item.name" = "Sample Skill 21", "item.price" = 600 }, { "item.hovered" = false, "item.level" = 6, "item.name" = "Sample Skill 22", "item.price" = 625 }]
 "learn.thumb_offset" = 40
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
 
 [[preview]]
 name = "skill-info"
-hover = "text#4"
+hover = "back"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "learn.known_count" = 0
 "learn.npc_name" = "Mira the Skill Master"
 "learn.page" = "info"
 "learn.skill_count" = 12
 "learn.text_lines" = [{ "item.hovered" = false, "item.link" = false, "item.right_text" = "", "item.text" = "Skill: Sample Skill", "item.unknown_right" = false }, { "item.hovered" = false, "item.link" = false, "item.right_text" = "", "item.text" = "", "item.unknown_right" = false }, { "item.hovered" = false, "item.link" = false, "item.right_text" = "", "item.text" = "Level: 5", "item.unknown_right" = false }, { "item.hovered" = false, "item.link" = false, "item.right_text" = "", "item.text" = "Class: Warrior", "item.unknown_right" = false }, { "item.hovered" = false, "item.link" = false, "item.right_text" = "", "item.text" = "Price: 100 gold", "item.unknown_right" = false }, { "item.hovered" = true, "item.link" = true, "item.right_text" = "", "item.text" = "* Learn this skill", "item.unknown_right" = false }]
+"learn.thumb_offset" = 0
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
 
 [[preview]]
 name = "reset"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "learn.known_count" = 0
 "learn.npc_name" = "Mira the Skill Master"
@@ -391,3 +411,84 @@ name = "reset"
 "learn.skill_count" = 12
 "learn.text_lines" = [{ "item.hovered" = false, "item.link" = true, "item.right_text" = "", "item.text" = "* Reset my character", "item.unknown_right" = false }, { "item.hovered" = false, "item.link" = false, "item.right_text" = "", "item.text" = "Reset line 1", "item.unknown_right" = false }, { "item.hovered" = false, "item.link" = false, "item.right_text" = "", "item.text" = "Reset line 2", "item.unknown_right" = false }, { "item.hovered" = false, "item.link" = false, "item.right_text" = "", "item.text" = "Reset line 3", "item.unknown_right" = false }, { "item.hovered" = false, "item.link" = false, "item.right_text" = "", "item.text" = "Reset line 4", "item.unknown_right" = false }, { "item.hovered" = false, "item.link" = false, "item.right_text" = "", "item.text" = "Reset line 5", "item.unknown_right" = false }, { "item.hovered" = false, "item.link" = false, "item.right_text" = "", "item.text" = "Reset line 6", "item.unknown_right" = false }, { "item.hovered" = false, "item.link" = false, "item.right_text" = "", "item.text" = "Reset line 7", "item.unknown_right" = false }, { "item.hovered" = false, "item.link" = false, "item.right_text" = "", "item.text" = "Reset line 8", "item.unknown_right" = false }, { "item.hovered" = false, "item.link" = false, "item.right_text" = "", "item.text" = "Reset line 9", "item.unknown_right" = false }, { "item.hovered" = false, "item.link" = false, "item.right_text" = "", "item.text" = "Reset line 10", "item.unknown_right" = false }, { "item.hovered" = false, "item.link" = false, "item.right_text" = "", "item.text" = "Reset line 11", "item.unknown_right" = false }, { "item.hovered" = false, "item.link" = false, "item.right_text" = "", "item.text" = "Reset line 12", "item.unknown_right" = false }, { "item.hovered" = false, "item.link" = false, "item.right_text" = "", "item.text" = "Reset line 13", "item.unknown_right" = false }]
 "learn.thumb_offset" = 35
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+
+[[preview]]
+name = "close-hover"
+hover = "close"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"learn.known_count" = 0
+"learn.npc_name" = "Mira the Skill Master"
+"learn.page" = "list"
+"learn.skill_count" = 12
+"learn.skill_list" = [{ "item.hovered" = true, "item.level" = 5, "item.name" = "Sample Skill 1", "item.price" = 100 }, { "item.hovered" = false, "item.level" = 6, "item.name" = "Sample Skill 2", "item.price" = 125 }, { "item.hovered" = false, "item.level" = 7, "item.name" = "Sample Skill 3", "item.price" = 150 }, { "item.hovered" = false, "item.level" = 8, "item.name" = "Sample Skill 4", "item.price" = 175 }, { "item.hovered" = false, "item.level" = 9, "item.name" = "Sample Skill 5", "item.price" = 200 }, { "item.hovered" = false, "item.level" = 5, "item.name" = "Sample Skill 6", "item.price" = 225 }, { "item.hovered" = false, "item.level" = 6, "item.name" = "Sample Skill 7", "item.price" = 250 }, { "item.hovered" = false, "item.level" = 7, "item.name" = "Sample Skill 8", "item.price" = 275 }, { "item.hovered" = false, "item.level" = 8, "item.name" = "Sample Skill 9", "item.price" = 300 }, { "item.hovered" = false, "item.level" = 9, "item.name" = "Sample Skill 10", "item.price" = 325 }, { "item.hovered" = false, "item.level" = 5, "item.name" = "Sample Skill 11", "item.price" = 350 }, { "item.hovered" = false, "item.level" = 6, "item.name" = "Sample Skill 12", "item.price" = 375 }]
+"learn.thumb_offset" = 0
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+
+[[preview]]
+name = "menu-close-hover"
+hover = "close-menu"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"learn.known_count" = 0
+"learn.npc_name" = "Mira the Skill Master"
+"learn.page" = "menu"
+"learn.skill_count" = 12
+"learn.skill_list" = []
+"learn.thumb_offset" = 0
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+
+[[preview]]
+name = "back-hover"
+hover = "back"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"learn.known_count" = 0
+"learn.npc_name" = "Mira the Skill Master"
+"learn.page" = "list"
+"learn.skill_count" = 12
+"learn.skill_list" = [{ "item.hovered" = true, "item.level" = 5, "item.name" = "Sample Skill 1", "item.price" = 100 }, { "item.hovered" = false, "item.level" = 6, "item.name" = "Sample Skill 2", "item.price" = 125 }, { "item.hovered" = false, "item.level" = 7, "item.name" = "Sample Skill 3", "item.price" = 150 }, { "item.hovered" = false, "item.level" = 8, "item.name" = "Sample Skill 4", "item.price" = 175 }, { "item.hovered" = false, "item.level" = 9, "item.name" = "Sample Skill 5", "item.price" = 200 }, { "item.hovered" = false, "item.level" = 5, "item.name" = "Sample Skill 6", "item.price" = 225 }, { "item.hovered" = false, "item.level" = 6, "item.name" = "Sample Skill 7", "item.price" = 250 }, { "item.hovered" = false, "item.level" = 7, "item.name" = "Sample Skill 8", "item.price" = 275 }, { "item.hovered" = false, "item.level" = 8, "item.name" = "Sample Skill 9", "item.price" = 300 }, { "item.hovered" = false, "item.level" = 9, "item.name" = "Sample Skill 10", "item.price" = 325 }, { "item.hovered" = false, "item.level" = 5, "item.name" = "Sample Skill 11", "item.price" = 350 }, { "item.hovered" = false, "item.level" = 6, "item.name" = "Sample Skill 12", "item.price" = 375 }]
+"learn.text_lines" = [{ "item.hovered" = false, "item.link" = false, "item.right_text" = "", "item.text" = "Skill: Sample Skill", "item.unknown_right" = false }, { "item.hovered" = false, "item.link" = false, "item.right_text" = "", "item.text" = "", "item.unknown_right" = false }, { "item.hovered" = false, "item.link" = false, "item.right_text" = "", "item.text" = "Level: 5", "item.unknown_right" = false }, { "item.hovered" = false, "item.link" = false, "item.right_text" = "", "item.text" = "Class: Warrior", "item.unknown_right" = false }, { "item.hovered" = false, "item.link" = false, "item.right_text" = "", "item.text" = "Price: 100 gold", "item.unknown_right" = false }, { "item.hovered" = true, "item.link" = true, "item.right_text" = "", "item.text" = "* Learn this skill", "item.unknown_right" = false }]
+"learn.thumb_offset" = 0
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+
+[[preview]]
+name = "scroll-up-hover"
+hover = "scrollbar#up"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"learn.known_count" = 0
+"learn.npc_name" = "Mira the Skill Master"
+"learn.page" = "list"
+"learn.scroll" = 3
+"learn.skill_count" = 12
+"learn.skill_list" = [{ "item.hovered" = false, "item.level" = 5, "item.name" = "Sample Skill 1", "item.price" = 100 }, { "item.hovered" = false, "item.level" = 6, "item.name" = "Sample Skill 2", "item.price" = 125 }, { "item.hovered" = false, "item.level" = 7, "item.name" = "Sample Skill 3", "item.price" = 150 }, { "item.hovered" = false, "item.level" = 8, "item.name" = "Sample Skill 4", "item.price" = 175 }, { "item.hovered" = false, "item.level" = 9, "item.name" = "Sample Skill 5", "item.price" = 200 }, { "item.hovered" = false, "item.level" = 5, "item.name" = "Sample Skill 6", "item.price" = 225 }, { "item.hovered" = false, "item.level" = 6, "item.name" = "Sample Skill 7", "item.price" = 250 }, { "item.hovered" = false, "item.level" = 7, "item.name" = "Sample Skill 8", "item.price" = 275 }, { "item.hovered" = false, "item.level" = 8, "item.name" = "Sample Skill 9", "item.price" = 300 }, { "item.hovered" = false, "item.level" = 9, "item.name" = "Sample Skill 10", "item.price" = 325 }, { "item.hovered" = false, "item.level" = 5, "item.name" = "Sample Skill 11", "item.price" = 350 }, { "item.hovered" = false, "item.level" = 6, "item.name" = "Sample Skill 12", "item.price" = 375 }, { "item.hovered" = false, "item.level" = 7, "item.name" = "Sample Skill 13", "item.price" = 400 }, { "item.hovered" = false, "item.level" = 8, "item.name" = "Sample Skill 14", "item.price" = 425 }, { "item.hovered" = false, "item.level" = 9, "item.name" = "Sample Skill 15", "item.price" = 450 }, { "item.hovered" = false, "item.level" = 5, "item.name" = "Sample Skill 16", "item.price" = 475 }, { "item.hovered" = false, "item.level" = 6, "item.name" = "Sample Skill 17", "item.price" = 500 }, { "item.hovered" = false, "item.level" = 7, "item.name" = "Sample Skill 18", "item.price" = 525 }, { "item.hovered" = false, "item.level" = 8, "item.name" = "Sample Skill 19", "item.price" = 550 }, { "item.hovered" = false, "item.level" = 9, "item.name" = "Sample Skill 20", "item.price" = 575 }, { "item.hovered" = false, "item.level" = 5, "item.name" = "Sample Skill 21", "item.price" = 600 }, { "item.hovered" = false, "item.level" = 6, "item.name" = "Sample Skill 22", "item.price" = 625 }]
+"learn.thumb_offset" = 40
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+
+[[preview]]
+name = "scroll-down-hover"
+hover = "scrollbar#down"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"learn.known_count" = 0
+"learn.npc_name" = "Mira the Skill Master"
+"learn.page" = "list"
+"learn.scroll" = 3
+"learn.skill_count" = 12
+"learn.skill_list" = [{ "item.hovered" = false, "item.level" = 5, "item.name" = "Sample Skill 1", "item.price" = 100 }, { "item.hovered" = false, "item.level" = 6, "item.name" = "Sample Skill 2", "item.price" = 125 }, { "item.hovered" = false, "item.level" = 7, "item.name" = "Sample Skill 3", "item.price" = 150 }, { "item.hovered" = false, "item.level" = 8, "item.name" = "Sample Skill 4", "item.price" = 175 }, { "item.hovered" = false, "item.level" = 9, "item.name" = "Sample Skill 5", "item.price" = 200 }, { "item.hovered" = false, "item.level" = 5, "item.name" = "Sample Skill 6", "item.price" = 225 }, { "item.hovered" = false, "item.level" = 6, "item.name" = "Sample Skill 7", "item.price" = 250 }, { "item.hovered" = false, "item.level" = 7, "item.name" = "Sample Skill 8", "item.price" = 275 }, { "item.hovered" = false, "item.level" = 8, "item.name" = "Sample Skill 9", "item.price" = 300 }, { "item.hovered" = false, "item.level" = 9, "item.name" = "Sample Skill 10", "item.price" = 325 }, { "item.hovered" = false, "item.level" = 5, "item.name" = "Sample Skill 11", "item.price" = 350 }, { "item.hovered" = false, "item.level" = 6, "item.name" = "Sample Skill 12", "item.price" = 375 }, { "item.hovered" = false, "item.level" = 7, "item.name" = "Sample Skill 13", "item.price" = 400 }, { "item.hovered" = false, "item.level" = 8, "item.name" = "Sample Skill 14", "item.price" = 425 }, { "item.hovered" = false, "item.level" = 9, "item.name" = "Sample Skill 15", "item.price" = 450 }, { "item.hovered" = false, "item.level" = 5, "item.name" = "Sample Skill 16", "item.price" = 475 }, { "item.hovered" = false, "item.level" = 6, "item.name" = "Sample Skill 17", "item.price" = 500 }, { "item.hovered" = false, "item.level" = 7, "item.name" = "Sample Skill 18", "item.price" = 525 }, { "item.hovered" = false, "item.level" = 8, "item.name" = "Sample Skill 19", "item.price" = 550 }, { "item.hovered" = false, "item.level" = 9, "item.name" = "Sample Skill 20", "item.price" = 575 }, { "item.hovered" = false, "item.level" = 5, "item.name" = "Sample Skill 21", "item.price" = 600 }, { "item.hovered" = false, "item.level" = 6, "item.name" = "Sample Skill 22", "item.price" = 625 }]
+"learn.thumb_offset" = 40
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
