@@ -323,6 +323,10 @@ pub fn show(
         ListView::new()
             .accessible_name("Pictures")
             .style(ListViewStyle::LargeIcon)
+            .large_cell_size(
+                crate::gfx_doc::GFX_SMALL_CELL_WIDTH,
+                crate::gfx_doc::GFX_SMALL_CELL_HEIGHT,
+            )
             .images(ImageList::new(48, 48))
             .row_select(true)
             .hide_selection(false)
@@ -591,14 +595,26 @@ fn refresh(picker: &mut GuiPicker, ui: &mut Ui<Msg>, data: &GuiData) {
         .map(|(index, _)| index)
         .collect();
     let blank = Image::from_rgba(48, 48, vec![0u8; 48 * 48 * 4]).expect("blank thumbnail");
+    let captions: Vec<String> = picker
+        .visible
+        .iter()
+        .map(|&index| {
+            crate::gfx_doc::large_icon_caption(
+                ui,
+                &picker.entries[index].name,
+                crate::gfx_doc::GFX_SMALL_CELL_WIDTH,
+            )
+        })
+        .collect();
     let mut images = ImageList::new(48, 48);
     let items: Vec<ListItem> = picker
         .visible
         .iter()
-        .map(|&index| {
+        .zip(captions)
+        .map(|(&index, caption)| {
             let entry = &picker.entries[index];
             let image_index = images.push(entry.thumbnail.clone().unwrap_or_else(|| blank.clone()));
-            ListItem::new(entry.name.clone()).image(image_index)
+            ListItem::new(caption).image(image_index)
         })
         .collect();
     ui[picker.sprite_list].set_images(images);

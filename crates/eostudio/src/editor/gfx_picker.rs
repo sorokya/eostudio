@@ -258,6 +258,7 @@ impl GfxPicker {
                 if !entry.usage.is_empty() {
                     caption.push_str(&format!(" \u{00b7} {}", entry.usage.len()));
                 }
+                let caption = gfx_doc::large_icon_caption(ui, &caption, gfx_doc::GFX_CELL_WIDTH);
                 match self.image_indices.get(&index) {
                     Some(image) => ListItem::new(caption).image(*image),
                     None => ListItem::new(caption),
@@ -753,6 +754,7 @@ fn build_picker_dialog(
     let list = form.add(
         ListView::new()
             .style(ListViewStyle::LargeIcon)
+            .large_cell_size(gfx_doc::GFX_CELL_WIDTH, gfx_doc::GFX_CELL_HEIGHT)
             .show_header(false)
             .hide_selection(false)
             .images(ImageList::new(

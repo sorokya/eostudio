@@ -675,7 +675,10 @@ pub(crate) fn open_new_screen(app: &mut App, ui: &mut Ui<Msg>, source: Option<&A
         ListView::new()
             .accessible_name("Client window backgrounds")
             .style(ListViewStyle::LargeIcon)
-            .large_cell_size(96, 88)
+            .large_cell_size(
+                crate::gfx_doc::GFX_SMALL_CELL_WIDTH,
+                crate::gfx_doc::GFX_SMALL_CELL_HEIGHT,
+            )
             .images(ImageList::new(48, 48))
             .row_select(true)
             .hide_selection(false)
@@ -750,13 +753,25 @@ fn refresh_new_dialog(
     source: Option<&AppBitmapSource>,
 ) {
     dialog.frame_images = ImageList::new(48, 48);
+    let frame_captions: Vec<String> = dialog
+        .frames
+        .iter()
+        .map(|frame| {
+            crate::gfx_doc::large_icon_caption(
+                ui,
+                &frame.name,
+                crate::gfx_doc::GFX_SMALL_CELL_WIDTH,
+            )
+        })
+        .collect();
     let frame_items: Vec<ListItem> = dialog
         .frames
         .iter()
+        .zip(frame_captions)
         .enumerate()
-        .map(|(index, frame)| {
+        .map(|(index, (frame, caption))| {
             dialog.frame_images.push(frame_thumb(data, source, frame));
-            ListItem::new(frame.name.clone()).image(index)
+            ListItem::new(caption).image(index)
         })
         .collect();
     ui[dialog.frame_list].set_images(dialog.frame_images.clone());

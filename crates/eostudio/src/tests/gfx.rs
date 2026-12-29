@@ -2789,3 +2789,163 @@ fn r7_interface_thumbnails_are_keyed_per_resource() {
         }
     }
 }
+
+#[test]
+fn large_icon_captions_are_readable_in_classic_xp_and_vista() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping large-icon caption test: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping large-icon caption test: client test data is missing");
+        return;
+    };
+    let cell_w = crate::gfx_doc::GFX_CELL_WIDTH;
+    let cell_h = crate::gfx_doc::GFX_CELL_HEIGHT;
+    for (theme, scheme) in [
+        ("Classic", "Windows Standard"),
+        ("XP", "Luna Blue"),
+        ("Vista", "Aero Basic"),
+    ] {
+        let temp = TempDir::new(&format!("r12-large-icons-{theme}"));
+        let config = temp.path.join("config");
+        let project_dir = temp.path.join("project");
+        fs::create_dir_all(&config).expect("config dir");
+        import_test_project_with_client(&server, &client_dir, &project_dir);
+        let _hooks = TestHooks::set(Some(config), Some(project_dir));
+        Settings {
+            theme: theme.to_owned(),
+            color_scheme: scheme.to_owned(),
+            reopen_last_project: true,
+            ..Settings::default()
+        }
+        .save()
+        .expect("seed theme settings");
+        let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while h.app().open.is_none() {
+            assert!(Instant::now() < deadline, "project load timed out");
+            let _ = h.wait_for_message(Duration::from_millis(100));
+        }
+        let _ = h.render();
+        let row_h = h.ui().text_size("Ag", false).height.max(1);
+        let label_top = crate::gfx_doc::GFX_THUMB_SIZE as i32 + 2;
+        assert!(
+            label_top + row_h + 2 <= cell_h,
+            "{theme}: cell height {cell_h} cannot hold a caption below {label_top} px of icon (line {row_h} px)"
+        );
+
+        // NPC graphics library: captions fit on one line in the cell and long
+        // names end with an ellipsis instead of losing their tail.
+        let doc = DocKey::Gfx("gfx021".to_owned());
+        h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        let _ = h.render();
+        let list = h.app().documents[doc_index(&h, &doc)]
+            .gfx
+            .as_ref()
+            .expect("gfx doc")
+            .list;
+        assert_eq!(
+            h.ui()[list].fixed_large_cell(),
+            Some((cell_w, cell_h)),
+            "{theme}: NPC library uses the tall caption cell"
+        );
+        let mut saw_crow = false;
+        for row in 0..h.ui()[list].len() {
+            let caption = h.ui()[list].item(row).caption().to_owned();
+            if caption == "Crow" {
+                saw_crow = true;
+            }
+            assert!(
+                !caption.contains('\n'),
+                "{theme}: caption {caption:?} stays on one line"
+            );
+            let width = h.ui().text_size(&caption, false).width;
+            assert!(
+                width <= cell_w - 6,
+                "{theme}: caption {caption:?} is {width} px, cell label area is {} px",
+                cell_w - 6
+            );
+            assert!(
+                !caption.is_empty(),
+                "{theme}: NPC library entry has a caption"
+            );
+        }
+        assert!(saw_crow, "{theme}: the NPC library shows Crow's name");
+        let long = crate::gfx_doc::large_icon_caption(
+            h.ui(),
+            "A very long caption that cannot fit into one cell",
+            cell_w,
+        );
+        assert!(
+            long.ends_with("..."),
+            "{theme}: a long caption ends with an ellipsis: {long:?}"
+        );
+        assert!(
+            h.ui().text_size(&long, false).width <= cell_w - 6,
+            "{theme}: the ellipsized caption still fits the cell: {long:?}"
+        );
+        assert!(!h.ui()[list].item(0).caption().is_empty());
+        h.render();
+
+        // Graphics picker: the same 64 px thumbnails and captions.
+        let (item_key, _) = project_item_with_graphic(&h);
+        let item_doc = DocKey::Record {
+            table: "items".to_owned(),
+            key: item_key,
+        };
+        h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
+        let _ = h.render();
+        let (picker_button, item_scroll) = {
+            let editor = h.app().documents[doc_index(&h, &item_doc)]
+                .editor
+                .as_ref()
+                .expect("item editor");
+            (
+                *editor
+                    .gfx_picker_buttons
+                    .get(&FieldPath::new("graphic_id"))
+                    .expect("graphic picker button"),
+                editor.scroll,
+            )
+        };
+        crate::editor::record::focus_and_reveal(h.ui(), item_scroll, picker_button);
+        let _ = h.render();
+        h.click_widget(picker_button);
+        let _ = h.render();
+        let picker_list = h.app().gfx_picker.as_ref().expect("picker open").list;
+        assert_eq!(
+            h.ui()[picker_list].fixed_large_cell(),
+            Some((cell_w, cell_h)),
+            "{theme}: picker uses the tall caption cell"
+        );
+        for row in 0..h.ui()[picker_list].len() {
+            let caption = h.ui()[picker_list].item(row).caption().to_owned();
+            let width = h.ui().text_size(&caption, false).width;
+            assert!(
+                width <= cell_w - 6,
+                "{theme}: picker caption {caption:?} is {width} px"
+            );
+        }
+        h.send(Msg::Gfx(GfxMsg::PickerResult(bevel::ModalResult::Cancel)));
+        let _ = h.render();
+    }
+}
+
+fn project_item_with_graphic(h: &Harness<App>) -> (Key, Value) {
+    let project = &h.app().open.as_ref().expect("open project").project;
+    project
+        .tables
+        .get("items")
+        .and_then(|items| {
+            items
+                .iter()
+                .find_map(|(key, record)| match record.get("graphic_id") {
+                    Some(value @ Value::Int(graphic)) if *graphic > 300 => {
+                        Some((key.clone(), value.clone()))
+                    }
+                    _ => None,
+                })
+        })
+        .expect("an item with a graphic")
+}

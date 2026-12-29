@@ -40,6 +40,13 @@ use eostudio::table_icons::table_icon;
 
 pub const GFX_PREVIEW_SIZE: (i32, i32) = (220, 200);
 pub const GFX_THUMB_SIZE: u32 = crate::gfx_preview::THUMBNAIL_CELL;
+/// Large-icon grid cell size for 64 px graphics thumbnails: tall enough for a
+/// full caption line in every theme, and wide enough for long names.
+pub(crate) const GFX_CELL_WIDTH: i32 = 96;
+pub(crate) const GFX_CELL_HEIGHT: i32 = 96;
+/// Large-icon grid cell size for 48 px pictures in choosers.
+pub(crate) const GFX_SMALL_CELL_WIDTH: i32 = 96;
+pub(crate) const GFX_SMALL_CELL_HEIGHT: i32 = 88;
 /// Fixed width of the details column; the thumbnail grid takes the rest of
 /// the window so it gains columns at large sizes.
 pub const GFX_DETAIL_WIDTH: i32 = 440;
@@ -421,6 +428,7 @@ pub fn build_gfx_document(
         ListView::new()
             .accessible_name("Graphics")
             .style(ListViewStyle::LargeIcon)
+            .large_cell_size(GFX_CELL_WIDTH, GFX_CELL_HEIGHT)
             .hide_selection(false)
             .show_header(false)
             .images(ImageList::new(GFX_THUMB_SIZE, GFX_THUMB_SIZE))
@@ -921,26 +929,31 @@ fn entry_caption(document: &GfxDocument, entry_index: usize) -> String {
     }
 }
 
-fn truncate_caption(ui: &Ui<Msg>, text: &str, width: i32) -> String {
+/// Cuts a caption to fit a large-icon cell, ending with "..." so a long name
+/// never silently loses its tail. The cell's label area is `cell_width - 6`;
+/// keep a couple of pixels of slack for theme font changes.
+pub(crate) fn large_icon_caption(ui: &Ui<Msg>, text: &str, cell_width: i32) -> String {
+    let width = (cell_width - 8).max(1);
     if ui.text_size(text, false).width <= width {
         return text.to_owned();
     }
+    let dots = "...";
+    let dots_width = ui.text_size(dots, false).width;
     let mut out = String::new();
     for ch in text.chars() {
         let mut candidate = out.clone();
         candidate.push(ch);
-        candidate.push('\u{2026}');
-        if ui.text_size(&candidate, false).width > width {
+        let width_with = ui.text_size(&candidate, false).width + dots_width;
+        if width_with > width {
             break;
         }
         out.push(ch);
     }
-    out.push('\u{2026}');
+    out.push_str(dots);
     out
 }
 
 fn list_items(ui: &Ui<Msg>, document: &GfxDocument) -> Vec<ListItem> {
-    let caption_width = GFX_THUMB_SIZE as i32 - 6;
     document
         .visible
         .iter()
@@ -948,7 +961,7 @@ fn list_items(ui: &Ui<Msg>, document: &GfxDocument) -> Vec<ListItem> {
             let entry = &document.entries[entry_index];
             let id = entry.id;
             let caption =
-                truncate_caption(ui, &entry_caption(document, entry_index), caption_width);
+                large_icon_caption(ui, &entry_caption(document, entry_index), GFX_CELL_WIDTH);
             match document
                 .image_slots
                 .get(&id)
@@ -1107,10 +1120,9 @@ pub fn select_entry(
     refresh_document(ui, document, project, source, thumbs);
 }
 
-/// Bevel's `ListView` LargeIcon grid layout constants (`list_view.rs`: `LARGE_CELL`
-/// 75 and image height + 8 for a 64×64 thumbnail). Computing the grid
-/// ourselves lets us restore a sensible scroll band after bevel's selection
-/// path treats the band scroll position as an item index.
+/// Bevel's `ListView` LargeIcon grid layout with our 64 px thumbnail cell size.
+/// Computing the grid ourselves lets us restore a sensible scroll band after
+/// bevel's selection path treats the band scroll position as an item index.
 pub(crate) fn icon_grid_geometry(
     ui: &Ui<Msg>,
     width: i32,
@@ -1123,19 +1135,20 @@ pub(crate) fn icon_grid_geometry(
     let metrics = ui.theme_metrics();
     let border = metrics.field_border.max(0);
     let bar = metrics.scrollbar_size.max(0);
-    let cell = (GFX_THUMB_SIZE as i32 + 8).max(75).max(1);
+    let cell_w = GFX_CELL_WIDTH.max(1);
+    let cell_h = GFX_CELL_HEIGHT.max(1);
     let inner_w = (width - 2 * border).max(1);
     let inner_h = (height - 2 * border).max(1);
     let mut vbar = false;
     for _ in 0..2 {
         let w = inner_w - if vbar { bar } else { 0 };
-        let cols = ((w / cell).max(1)) as usize;
+        let cols = ((w / cell_w).max(1)) as usize;
         let bands = count.div_ceil(cols);
-        vbar = (bands as i64) * i64::from(cell) > i64::from(inner_h);
+        vbar = (bands as i64) * i64::from(cell_h) > i64::from(inner_h);
     }
     let w = inner_w - if vbar { bar } else { 0 };
-    let cols = ((w / cell).max(1)) as usize;
-    let page = ((inner_h / cell).max(1)) as usize;
+    let cols = ((w / cell_w).max(1)) as usize;
+    let page = ((inner_h / cell_h).max(1)) as usize;
     let bands = count.div_ceil(cols);
     (cols, page, bands)
 }

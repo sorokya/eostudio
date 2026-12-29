@@ -1099,8 +1099,8 @@ fn ux_layout_graphics_selection_is_visibly_painted() {
     let image = h.render();
     let (cols, _page, _bands) =
         crate::gfx_doc::icon_grid_geometry(h.ui(), rect.width, rect.height, count);
-    let cell_w = 75i32;
-    let cell_h = 75i32;
+    let cell_w = crate::gfx_doc::GFX_CELL_WIDTH;
+    let cell_h = crate::gfx_doc::GFX_CELL_HEIGHT;
     let border = h.ui().theme_metrics().field_border.max(0);
     let col = (4 % cols.max(1)) as i32;
     let band = (4 / cols.max(1)) as i32;
