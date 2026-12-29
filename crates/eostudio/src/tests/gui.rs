@@ -1251,6 +1251,9 @@ fn gui_editor_review_screenshots() {
         Messages,
         StringPicker,
         PicturePicker,
+        PropertiesEmpty,
+        PropertiesOne,
+        PropertiesMultiple,
     }
     let temp = TempDir::new("gui-review");
     let project_dir = temp.path.join("project");
@@ -1268,6 +1271,9 @@ fn gui_editor_review_screenshots() {
         ("messages", Shot::Messages),
         ("string-picker", Shot::StringPicker),
         ("picture-picker", Shot::PicturePicker),
+        ("properties-empty", Shot::PropertiesEmpty),
+        ("properties-one", Shot::PropertiesOne),
+        ("properties-multiple", Shot::PropertiesMultiple),
     ];
     let looks: &[(&str, &str, u32, u32)] = &[
         ("Classic", "Windows Standard", 1024, 768),
@@ -1338,6 +1344,38 @@ fn gui_editor_review_screenshots() {
                         id: PropertyId::new(40),
                     }));
                     settle(&mut h);
+                }
+                Shot::PropertiesEmpty | Shot::PropertiesOne | Shot::PropertiesMultiple => {
+                    let doc = DocKey::GuiScreen("shop".to_owned());
+                    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+                    settle(&mut h);
+                    h.send(Msg::Gui(GuiMsg::SideTab {
+                        doc: doc.clone(),
+                        tab: 1,
+                    }));
+                    settle(&mut h);
+                    if matches!(shot, Shot::PropertiesOne | Shot::PropertiesMultiple) {
+                        select_part(&mut h, &doc, "menu-buy-title");
+                    }
+                    if matches!(shot, Shot::PropertiesMultiple) {
+                        let screen = shop_screen(&h);
+                        let ids: Vec<bevel::DesignId> = ["menu-buy-title", "menu-sell-title"]
+                            .iter()
+                            .map(|id| {
+                                let index = screen
+                                    .elements
+                                    .iter()
+                                    .position(|element| element.id == *id)
+                                    .expect("shop element");
+                                bevel::DesignId::new(index as u32 + 1)
+                            })
+                            .collect();
+                        h.send(Msg::Gui(GuiMsg::Design {
+                            doc,
+                            event: bevel::DesignEvent::Select(ids),
+                        }));
+                        settle(&mut h);
+                    }
                 }
             }
             save_app_screenshot(
@@ -1977,6 +2015,83 @@ fn layer_values_shorten_long_screen_names() {
         .expect("Layer row")
         .display_text();
     assert_eq!(layer_text, "In Front Of Top Bars");
+}
+
+#[test]
+fn properties_panel_shows_empty_single_and_multiple_selection_states() {
+    let Some((mut h, _temp, _hooks)) = open_project("gui-props-states", 1280, 900) else {
+        return;
+    };
+    let doc = open_shop(&mut h);
+    let leaf =
+        |h: &mut Harness<App>, props: bevel::Handle<bevel::PropertyGrid<Msg>>, name: &str| {
+            h.ui()[props]
+                .rows()
+                .iter()
+                .flat_map(|row| row.children_rows())
+                .find(|row| row.name() == name)
+                .cloned()
+                .unwrap_or_else(|| panic!("missing property {name}"))
+        };
+
+    // Empty selection: the screen's own properties.
+    let props = screen_doc(&h, &doc).props;
+    let screen_rows: Vec<String> = h.ui()[props]
+        .rows()
+        .iter()
+        .flat_map(|row| row.children_rows())
+        .map(|row| row.name().to_owned())
+        .collect();
+    for wanted in [
+        "Left",
+        "Top",
+        "Width",
+        "Height",
+        "Pages",
+        "Layer",
+        "Drag Area",
+    ] {
+        assert!(
+            screen_rows.iter().any(|name| name == wanted),
+            "{wanted}: {screen_rows:?}"
+        );
+    }
+
+    // One part: its own properties, no multi-selection differences.
+    select_part(&mut h, &doc, "menu-buy-title");
+    let props = screen_doc(&h, &doc).props;
+    let name_row = leaf(&mut h, props, "Name");
+    assert_eq!(name_row.display_text(), "Buy list entry");
+    assert!(!name_row.is_different());
+
+    // Two parts: differing values show "(different)", matching values stay plain.
+    let screen = shop_screen(&h);
+    let ids: Vec<bevel::DesignId> = ["menu-buy-title", "menu-sell-title"]
+        .iter()
+        .map(|id| {
+            let index = screen
+                .elements
+                .iter()
+                .position(|element| element.id == *id)
+                .expect("shop element");
+            bevel::DesignId::new(index as u32 + 1)
+        })
+        .collect();
+    h.send(Msg::Gui(GuiMsg::Design {
+        doc: doc.clone(),
+        event: bevel::DesignEvent::Select(ids),
+    }));
+    settle(&mut h);
+    let props = screen_doc(&h, &doc).props;
+    let name_row = leaf(&mut h, props, "Name");
+    assert!(name_row.is_different(), "names differ");
+    assert_eq!(name_row.display_text(), "(different)");
+    let top_row = leaf(&mut h, props, "Top");
+    assert!(top_row.is_different(), "different heights differ");
+    let parent_row = leaf(&mut h, props, "Parent");
+    assert!(!parent_row.is_different(), "same parent stays plain");
+    let width_row = leaf(&mut h, props, "Width");
+    assert!(!width_row.is_different(), "same width stays plain");
 }
 
 #[test]

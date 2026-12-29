@@ -2062,6 +2062,57 @@ pub fn property_rows(
     rows
 }
 
+fn collect_property_values(
+    rows: &[PropertyRow],
+    out: &mut std::collections::BTreeMap<u32, String>,
+) {
+    for row in rows {
+        if !row.children_rows().is_empty() {
+            collect_property_values(row.children_rows(), out);
+            continue;
+        }
+        let id = row.property_id().get();
+        if id == 0 {
+            continue;
+        }
+        let comparable = match row.value() {
+            bevel::Value::Picture(_) => format!(
+                "picture:{}",
+                row.description_text().unwrap_or("").to_owned()
+            ),
+            value => format!("{value:?}"),
+        };
+        out.insert(id, comparable);
+    }
+}
+
+/// The leaf property ids whose values differ across the selected parts.
+pub fn differing_fields(
+    data: &GuiData,
+    builtin: &GuiData,
+    project: &Project,
+    source: Option<&AppBitmapSource>,
+    screen_key: &str,
+    primary: &str,
+    selected: &[String],
+) -> Vec<u32> {
+    let base_rows = property_rows(data, builtin, project, source, screen_key, Some(primary));
+    let mut base = std::collections::BTreeMap::new();
+    collect_property_values(&base_rows, &mut base);
+    let mut differing = std::collections::BTreeSet::new();
+    for other in selected.iter().filter(|other| other.as_str() != primary) {
+        let rows = property_rows(data, builtin, project, source, screen_key, Some(other));
+        let mut values = std::collections::BTreeMap::new();
+        collect_property_values(&rows, &mut values);
+        for (id, value) in &base {
+            if values.get(id) != Some(value) {
+                differing.insert(*id);
+            }
+        }
+    }
+    differing.into_iter().collect()
+}
+
 /// Reads the value of one property row for reset-to-default actions.
 pub fn property_edit(
     key: u32,

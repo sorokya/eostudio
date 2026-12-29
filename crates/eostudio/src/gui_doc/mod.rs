@@ -1230,11 +1230,17 @@ pub fn refresh_screen(
     redraw_parts(ui, doc, &screen, &data);
 
     // Property inspector.
+    let selected_ids: Vec<String> = doc
+        .selected
+        .iter()
+        .filter(|id| element_index(&screen, id).is_some())
+        .cloned()
+        .collect();
     let selected = doc
         .primary
         .clone()
         .filter(|id| element_index(&screen, id).is_some())
-        .or_else(|| doc.selected.last().cloned());
+        .or_else(|| selected_ids.last().cloned());
     let rows = properties::property_rows(
         &data,
         builtin,
@@ -1243,10 +1249,31 @@ pub fn refresh_screen(
         &doc.key,
         selected.as_deref(),
     );
+    let differing = if selected_ids.len() > 1 {
+        selected
+            .as_deref()
+            .map(|primary| {
+                properties::differing_fields(
+                    &data,
+                    builtin,
+                    project,
+                    source,
+                    &doc.key,
+                    primary,
+                    &selected_ids,
+                )
+            })
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     let keep_selection = ui[doc.props]
         .selected()
         .filter(|id| rows.iter().any(|row| row_has_id(row, *id)));
     ui[doc.props].set_rows(rows);
+    for id in differing {
+        ui[doc.props].set_different(PropertyId::new(id), true);
+    }
     let default_id = if selected.is_some() {
         PropertyId::new(20)
     } else {
