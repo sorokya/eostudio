@@ -1,9 +1,12 @@
 //! The GUI Editor: screen documents on the shared client renderer, parts list,
 //! property inspector, undo history, picture picker and theme document.
 
+pub mod chooser;
 pub mod compare;
 pub mod content;
+pub mod create;
 pub mod messages_doc;
+pub mod palette;
 pub mod picker;
 pub mod string_picker;
 
@@ -21,8 +24,8 @@ use std::collections::BTreeSet;
 use bevel::{
     Align, Bevel, Button, Canvas, CheckBox, Color, ColorRole, ComboBox, DesignEvent, DesignId,
     DesignItem, DesignSurface, DockPanel, Drawing, GroupBox, Handle, Image, Key as BevelKey, Label,
-    MouseEvent, MouseKind, Panel, Point, PropertyGrid, PropertyId, Rect as BevelRect, ScrollBox,
-    Ui, Value as PropValue,
+    ModalResult, MouseEvent, MouseKind, Panel, Point, PropertyGrid, PropertyId, Rect as BevelRect,
+    ScrollBox, Ui, Value as PropValue,
 };
 use eostudio_core::gui::{
     self, Element, ElementField, GuiData, GuiEdit, GuiFileKind, Rect, Screen, apply_edit,
@@ -35,7 +38,7 @@ use crate::documents::DocKey;
 use crate::msg::{GuiMsg, GuiToolAction, Msg};
 use crate::shell::status;
 
-const ROW_HEIGHT: i32 = 20;
+pub(crate) const ROW_HEIGHT: i32 = 20;
 
 #[derive(Debug, Clone, Default)]
 pub struct GuiFileChange {
@@ -191,6 +194,11 @@ pub struct GuiScreenDoc {
     pub form_h: i32,
     pub render_key: Option<(u64, usize, bool, bool)>,
     pub rendered_image: Option<Image>,
+    /// Dimmed game-screen backdrop for composed previews, reused while edits
+    /// only touch another screen.
+    pub game_backdrop: Option<Image>,
+    pub game_backdrop_key: Option<(Vec<String>, String)>,
+    pub game_backdrop_stale: bool,
     pub picker_part: Option<String>,
     pub side_tab: usize,
     pub side_collapsed: bool,
@@ -200,6 +208,8 @@ pub struct GuiScreenDoc {
     pub surface_origin_x: i32,
     pub surface_origin_y: i32,
     pub parts_rows: Vec<GuiPartRow>,
+    pub part_tooltips: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    pub palette: palette::PaletteState,
 }
 
 const TOOL_BUTTONS: [(GuiToolAction, eostudio::icons::Icon, &str); 17] = [
@@ -445,6 +455,67 @@ pub fn build_screen_document(ui: &mut Ui<Msg>, root: Handle<Panel>, key: &DocKey
             .visible(false),
     );
 
+    let palette_group = ui.add(root, GroupBox::new("Components").bounds(6, 32, 160, 210));
+    let palette_mouse_doc = doc_key.clone();
+    let palette_key_doc = doc_key.clone();
+    let palette_tooltips =
+        std::sync::Arc::new(std::sync::Mutex::new((180i32, Vec::<String>::new())));
+    let palette_tooltips_for_canvas = palette_tooltips.clone();
+    let palette_scroll = ui.add(
+        palette_group,
+        ScrollBox::new()
+            .fill_viewport(false)
+            .bounds(6, 98, 148, 104),
+    );
+    let palette_canvas = ui.add(
+        palette_scroll,
+        Canvas::new()
+            .accessible_name("Parts Palette")
+            .hint("Pick a part to add to the screen, then click or drag on the screen")
+            .focusable(true)
+            .color(ui.scheme().window)
+            .bounds(0, 0, 148, 26)
+            .on_mouse(move |event| {
+                Some(Msg::Gui(GuiMsg::PaletteMouse {
+                    doc: palette_mouse_doc.clone(),
+                    event,
+                }))
+            })
+            .on_key(move |event| {
+                Some(Msg::Gui(GuiMsg::PaletteKey {
+                    doc: palette_key_doc.clone(),
+                    event: event.clone(),
+                }))
+            })
+            .on_tooltip(move |point| {
+                let guard = palette_tooltips_for_canvas.lock().ok()?;
+                let (width, slots) = &*guard;
+                let cell_w = (width / 2).max(1);
+                let col = if point.x >= cell_w { 1 } else { 0 };
+                let row = point.y.max(0) / 26;
+                let index = (row * 2 + col) as usize;
+                let name = slots.get(index)?;
+                (!name.is_empty()).then(|| bevel::Tooltip::new(name.clone()))
+            }),
+    );
+    let palette_group_combo = ui.add(
+        palette_group,
+        ComboBox::new()
+            .style(bevel::ComboStyle::DropDownList)
+            .accessible_name("Palette group")
+            .hint("Choose the kind of part to show in the palette")
+            .items(palette::GROUPS.to_vec())
+            .selected(0)
+            .bounds(6, 18, 148, 21)
+            .on_change(|row| Msg::Gui(GuiMsg::PaletteGroup(row.unwrap_or(0)))),
+    );
+    let palette = palette::state(
+        palette_group,
+        palette_group_combo,
+        palette_scroll,
+        palette_canvas,
+        palette_tooltips,
+    );
     let parts_group = ui.add(root, GroupBox::new("Parts").bounds(6, 32, 160, 300));
     let parts_scroll = ui.add(
         parts_group,
@@ -454,6 +525,8 @@ pub fn build_screen_document(ui: &mut Ui<Msg>, root: Handle<Panel>, key: &DocKey
     );
     let mouse_doc = doc_key.clone();
     let key_doc = doc_key.clone();
+    let part_tooltips = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let tooltip_rows = part_tooltips.clone();
     let parts_canvas = ui.add(
         parts_scroll,
         Canvas::new()
@@ -473,6 +546,12 @@ pub fn build_screen_document(ui: &mut Ui<Msg>, root: Handle<Panel>, key: &DocKey
                     doc: key_doc.clone(),
                     event: event.clone(),
                 }))
+            })
+            .on_tooltip(move |point| {
+                let rows = tooltip_rows.lock().ok()?;
+                let index = (point.y.max(0) / ROW_HEIGHT) as usize;
+                let name = rows.get(index)?;
+                (!name.is_empty()).then(|| bevel::Tooltip::new(name.clone()))
             }),
     );
 
@@ -632,6 +711,9 @@ pub fn build_screen_document(ui: &mut Ui<Msg>, root: Handle<Panel>, key: &DocKey
         form_h: 0,
         render_key: None,
         rendered_image: None,
+        game_backdrop: None,
+        game_backdrop_key: None,
+        game_backdrop_stale: true,
         picker_part: None,
         side_tab: 0,
         side_collapsed: false,
@@ -641,6 +723,8 @@ pub fn build_screen_document(ui: &mut Ui<Msg>, root: Handle<Panel>, key: &DocKey
         surface_origin_x: 0,
         surface_origin_y: 0,
         parts_rows: Vec::new(),
+        part_tooltips,
+        palette,
     }
 }
 
@@ -674,6 +758,46 @@ fn next_zoom_percent(current: i32, direction: i32) -> i32 {
             .find(|step| *step < current)
             .unwrap_or(*ZOOM_STEPS.first().unwrap_or(&25))
     }
+}
+
+fn palette_height(doc: &GuiScreenDoc, content_h: i32) -> i32 {
+    let count = doc
+        .palette
+        .all_items
+        .iter()
+        .filter(|item| item.group == doc.palette.group)
+        .count();
+    let rows = if count == 0 {
+        2
+    } else {
+        count.div_ceil(2) as i32
+    };
+    let per_row = 26;
+    let desired = 43 + rows * per_row + 12;
+    desired.clamp(81, (content_h - 170).max(120))
+}
+
+fn layout_palette(
+    ui: &mut Ui<Msg>,
+    doc: &mut GuiScreenDoc,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+) {
+    let group = doc.palette.group_box;
+    ui[group].set_visible(true);
+    ui[group].set_caption("Components");
+    ui[group].set_bounds(x, y, width, height);
+    let inner_w = (width - 12).max(40);
+    ui[doc.palette.group_combo].set_visible(true);
+    ui[doc.palette.group_combo].set_bounds(6, 18, inner_w, 21);
+    ui[doc.palette.group_combo].select(Some(doc.palette.group));
+    let grid_top = 43;
+    let grid_h = (height - grid_top - 6).max(24);
+    ui[doc.palette.scroll].set_bounds(6, grid_top, inner_w, grid_h);
+    doc.palette.view_w = inner_w;
+    doc.palette.view_h = grid_h;
 }
 
 /// Lays out the toolbar and panes for the current document size.
@@ -750,6 +874,7 @@ pub fn layout_screen(ui: &mut Ui<Msg>, doc: &mut GuiScreenDoc, width: i32, heigh
     let collapsed = doc.side_collapsed;
     ui[doc.side_strip].set_visible(collapsed);
     if collapsed {
+        ui[doc.palette.group_box].set_visible(false);
         ui[doc.parts_group].set_visible(false);
         ui[doc.props_group].set_visible(false);
         ui[doc.parts_tab].set_visible(false);
@@ -774,24 +899,28 @@ pub fn layout_screen(ui: &mut Ui<Msg>, doc: &mut GuiScreenDoc, width: i32, heigh
         ui[doc.surface_scroll].set_bounds(MARGIN, top, surface_w, content_h);
         doc.center_w = surface_w;
         doc.center_h = content_h;
+        let palette_h = palette_height(doc, content_h);
+        layout_palette(ui, doc, side_x, top, side_w, palette_h);
+        let tabs_top = top + palette_h + 6;
+        let lower_h = (content_h - palette_h - 6).max(120);
         let parts_active = doc.side_tab == 0;
         ui[doc.parts_tab].set_checked(parts_active);
-        ui[doc.parts_tab].set_bounds(side_x + 4, top + 3, 62, 21);
+        ui[doc.parts_tab].set_bounds(side_x + 4, tabs_top + 3, 62, 21);
         ui[doc.props_tab].set_checked(!parts_active);
-        ui[doc.props_tab].set_bounds(side_x + 68, top + 3, 82, 21);
+        ui[doc.props_tab].set_bounds(side_x + 68, tabs_top + 3, 82, 21);
         ui[doc.parts_tab].set_visible(true);
         ui[doc.props_tab].set_visible(true);
         ui[doc.side_toggle].set_caption("<<");
-        ui[doc.side_toggle].set_bounds(side_x + side_w - 24, top + 3, 21, 21);
+        ui[doc.side_toggle].set_bounds(side_x + side_w - 24, tabs_top + 3, 21, 21);
         ui[doc.side_toggle].set_visible(true);
         ui[doc.parts_group].set_caption("");
-        ui[doc.parts_group].set_bounds(side_x, top, side_w, content_h);
+        ui[doc.parts_group].set_bounds(side_x, tabs_top, side_w, lower_h);
         ui[doc.props_group].set_caption("");
-        ui[doc.props_group].set_bounds(side_x, top, side_w, content_h);
+        ui[doc.props_group].set_bounds(side_x, tabs_top, side_w, lower_h);
         ui[doc.parts_group].set_visible(parts_active);
         ui[doc.props_group].set_visible(!parts_active);
         let inner_w = (side_w - 12).max(40);
-        let inner_h = (content_h - 32).max(40);
+        let inner_h = (lower_h - 32).max(40);
         if parts_active {
             ui[doc.parts_scroll].set_bounds(6, 26, inner_w, inner_h);
             doc.parts_view_w = inner_w;
@@ -800,16 +929,20 @@ pub fn layout_screen(ui: &mut Ui<Msg>, doc: &mut GuiScreenDoc, width: i32, heigh
             ui[doc.props].set_bounds(6, 26, inner_w, inner_h);
         }
     } else {
-        let left_w = ((width * 16) / 100).clamp(200, 240);
+        let left_w = ((width * 17) / 100).clamp(220, 280);
         let right_w = ((width * 20) / 100).clamp(280, 340);
         let surface_x = MARGIN + left_w + MARGIN;
         let right_x = width - MARGIN - right_w;
         let surface_w = (right_x - MARGIN - surface_x).max(140);
+        let palette_h = palette_height(doc, content_h);
+        layout_palette(ui, doc, MARGIN, top, left_w, palette_h);
+        let parts_top = top + palette_h + 6;
+        let parts_h = (content_h - palette_h - 6).max(120);
         ui[doc.parts_group].set_caption("Parts");
-        ui[doc.parts_group].set_bounds(MARGIN, top, left_w, content_h);
+        ui[doc.parts_group].set_bounds(MARGIN, parts_top, left_w, parts_h);
         ui[doc.parts_group].set_visible(true);
         let parts_inner_w = (left_w - 12).max(40);
-        let parts_inner_h = (content_h - 24).max(40);
+        let parts_inner_h = (parts_h - 24).max(40);
         ui[doc.parts_scroll].set_bounds(6, 18, parts_inner_w, parts_inner_h);
         doc.parts_view_w = parts_inner_w;
         doc.parts_view_h = parts_inner_h;
@@ -1161,21 +1294,30 @@ pub fn refresh_screen(
     if doc.render_key != Some(render_key) || doc.rendered_image.is_none() {
         let image = source.and_then(|source| {
             doc.previews.get(doc.preview).and_then(|preview| {
-                render::render_composed(
-                    &data,
-                    project,
-                    source,
-                    &doc.key,
-                    preview,
-                    doc.show_game_screen,
-                )
+                if compose {
+                    let backdrop_key =
+                        (render::backdrop_keys(&data, &doc.key), preview.name.clone());
+                    let refresh_backdrop = doc.game_backdrop.is_none()
+                        || doc.game_backdrop_stale
+                        || doc.game_backdrop_key.as_ref() != Some(&backdrop_key);
+                    if refresh_backdrop {
+                        doc.game_backdrop =
+                            render::game_backdrop(&data, project, source, &doc.key, preview);
+                        doc.game_backdrop_key = Some(backdrop_key);
+                        doc.game_backdrop_stale = false;
+                    }
+                    doc.game_backdrop.as_ref().and_then(|backdrop| {
+                        render::compose_preview(backdrop, &data, project, source, &doc.key, preview)
+                    })
+                } else {
+                    render::render_screen(&data, project, source, &doc.key, preview)
+                }
             })
         });
         ui[doc.surface].set_background(image.clone());
         doc.rendered_image = image;
         doc.render_key = Some(render_key);
     }
-
     doc.parts_rows = build_parts_rows(&data, project, &doc.key, &screen, doc);
     let part_names: std::collections::BTreeMap<String, String> = doc
         .parts_rows
@@ -1247,6 +1389,7 @@ pub fn refresh_screen(
     doc.parts_canvas_w = canvas_w;
     ui[doc.parts_canvas].set_bounds(0, 0, canvas_w, canvas_h);
     redraw_parts(ui, doc, &screen, &data);
+    palette::refresh_palette(ui, doc, &data, builtin, project, source);
 
     // Property inspector.
     let selected_ids: Vec<String> = doc
@@ -1316,7 +1459,22 @@ fn update_info_label(ui: &mut Ui<Msg>, doc: &GuiScreenDoc) {
     ui[doc.info_label].set_visible(!doc.info_message.is_empty());
 }
 
-fn redraw_parts(ui: &mut Ui<Msg>, doc: &GuiScreenDoc, screen: &Screen, data: &GuiData) {
+fn fit_part_caption(ui: &Ui<Msg>, name: &str, depth: usize, width: i32) -> String {
+    let text_x = 40 + depth as i32 * 8;
+    crate::shell::start::fit_text(ui, name, (width - text_x - 4).max(0))
+}
+
+#[cfg(test)]
+pub(crate) fn part_captions(ui: &Ui<Msg>, rows: &[GuiPartRow], width: i32) -> Vec<String> {
+    rows.iter()
+        .map(|row| match row {
+            GuiPartRow::Heading(name) => name.clone(),
+            GuiPartRow::Part { name, depth, .. } => fit_part_caption(ui, name, *depth, width),
+        })
+        .collect()
+}
+
+fn redraw_parts(ui: &mut Ui<Msg>, doc: &mut GuiScreenDoc, screen: &Screen, data: &GuiData) {
     let scheme = ui.scheme().clone();
     let dark = scheme.is_dark();
     let eye = eostudio::icons::image_for(eostudio::icons::Icon::Eye, dark);
@@ -1372,6 +1530,23 @@ fn redraw_parts(ui: &mut Ui<Msg>, doc: &GuiScreenDoc, screen: &Screen, data: &Gu
     }
     let _ = data;
     let width = doc.parts_canvas_w.max(1);
+    let tooltips: Vec<String> = rows
+        .iter()
+        .map(|row| row.name.replace(['\r', '\n'], " "))
+        .collect();
+    if let Ok(mut stored) = doc.part_tooltips.lock() {
+        *stored = tooltips;
+    }
+    let captions: Vec<String> = rows
+        .iter()
+        .map(|row| {
+            if row.heading {
+                row.name.clone()
+            } else {
+                fit_part_caption(ui, &row.name, row.depth, width)
+            }
+        })
+        .collect();
     ui[doc.parts_canvas].draw(move |d: &mut Drawing| {
         let height = (rows.len() as i32 * ROW_HEIGHT).max(1);
         d.fill_rect(BevelRect::new(0, 0, width, height), scheme.window);
@@ -1385,7 +1560,11 @@ fn redraw_parts(ui: &mut Ui<Msg>, doc: &GuiScreenDoc, screen: &Screen, data: &Gu
                     Point::new(width, y + ROW_HEIGHT - 1),
                     scheme.button_shadow,
                 );
-                d.bold_text(Point::new(4, y + 3), row.name.clone(), scheme.window_text);
+                d.bold_text(
+                    Point::new(4, y + 3),
+                    captions[index].clone(),
+                    scheme.window_text,
+                );
                 continue;
             }
             if row.selected {
@@ -1435,12 +1614,7 @@ fn redraw_parts(ui: &mut Ui<Msg>, doc: &GuiScreenDoc, screen: &Screen, data: &Gu
                 d.frame_rect(BevelRect::new(lock_x + 1, lock_y + 4, 8, 7), lock_color);
             }
             let text_x = 40 + row.depth as i32 * 8;
-            let caption: String = row
-                .name
-                .chars()
-                .take(((width - text_x - 4).max(0) / 6) as usize)
-                .collect();
-            d.text(Point::new(text_x, y + 3), caption, fg);
+            d.text(Point::new(text_x, y + 3), captions[index].clone(), fg);
             if row.locked && row.hidden {
                 d.text(Point::new(width - 28, y + 3), "off", scheme.gray_text);
             }
@@ -1633,6 +1807,34 @@ pub(crate) fn apply_gui_edits(
             GuiEdit::RenameKey { .. } | GuiEdit::RestoreFile { .. } => {}
         }
     }
+    let refresh_tree = edits.iter().any(|edit| {
+        !matches!(
+            edit,
+            GuiEdit::ChangeField { .. }
+                | GuiEdit::MoveElement { .. }
+                | GuiEdit::ResizeElement { .. }
+                | GuiEdit::AddElement { .. }
+                | GuiEdit::DeleteElement { .. }
+                | GuiEdit::DuplicateElement { .. }
+                | GuiEdit::ReorderElement { .. }
+                | GuiEdit::ReparentElement { .. }
+                | GuiEdit::ResetElement { .. }
+        )
+    });
+    // Shared GUI files invalidate every cached backdrop; screen edits only
+    // invalidate documents whose composed backdrop names the edited screen.
+    let backdrop_stale = relative_paths
+        .iter()
+        .any(|relative| !relative.starts_with("screens/"));
+    let changed_screens: Vec<String> = relative_paths
+        .iter()
+        .filter_map(|relative| {
+            relative
+                .strip_prefix("screens/")
+                .and_then(|rest| rest.strip_suffix(".toml"))
+                .map(str::to_owned)
+        })
+        .collect();
     let _ = &open;
     let changed = app
         .edit_project(|project, _refs| -> Result<Vec<GuiFileChange>, String> {
@@ -1699,7 +1901,14 @@ pub(crate) fn apply_gui_edits(
             "Picture changes are saved in the project; the original client shows them as well.",
         );
     }
-    refresh_after_gui_change(app, ui, key);
+    refresh_after_gui_change_with_tree(
+        app,
+        ui,
+        key,
+        refresh_tree,
+        backdrop_stale,
+        &changed_screens,
+    );
     Ok(true)
 }
 
@@ -1714,11 +1923,33 @@ fn mark_info_once(app: &mut App, key: &DocKey, message: &str) {
 }
 
 pub(crate) fn refresh_after_gui_change(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
+    refresh_after_gui_change_with_tree(app, ui, key, true, true, &[]);
+}
+
+fn refresh_after_gui_change_with_tree(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    key: &DocKey,
+    refresh_tree: bool,
+    backdrop_stale: bool,
+    changed_screens: &[String],
+) {
     let Some(open) = app.open.as_ref() else {
         return;
     };
     let project = open.project.clone();
     let source = app.bitmaps.clone();
+    for document in &mut app.documents {
+        if let Some(doc) = document.gui.as_mut()
+            && (backdrop_stale
+                || doc
+                    .game_backdrop_key
+                    .as_ref()
+                    .is_some_and(|(keys, _)| keys.iter().any(|key| changed_screens.contains(key))))
+        {
+            doc.game_backdrop_stale = true;
+        }
+    }
     let keys: Vec<DocKey> = app
         .documents
         .iter()
@@ -1801,10 +2032,18 @@ pub(crate) fn refresh_after_gui_change(app: &mut App, ui: &mut Ui<Msg>, key: &Do
         }
     }
     let _ = key;
-    app.refresh_project_tree_model(ui);
+    if refresh_tree {
+        app.refresh_project_tree_model(ui);
+    } else {
+        for screen in changed_screens {
+            app.tree
+                .refresh_gui_screen_row(ui, &mut app.project_tree, &project, screen);
+        }
+    }
     app.schedule_validation(ui, None, true);
     app.refresh_commands(ui);
     app.sync_caption(ui);
+    app.note_targeted_refresh(crate::app::TargetedRefresh::Gui);
 }
 
 pub(crate) fn record_history_and_refresh(
@@ -1898,6 +2137,21 @@ pub(crate) fn undo_redo(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, undo: boo
     if !applied {
         return;
     }
+    let closed_new_screen = undo
+        && label == "New Screen"
+        && matches!(
+            key,
+            DocKey::GuiScreen(screen)
+                if app.open.as_ref().is_some_and(|open| {
+                    !open.project.gui_data().screens.contains_key(screen)
+                })
+        );
+    if closed_new_screen {
+        app.park_closed_gui_document(ui, key);
+        refresh_after_gui_change(app, ui, key);
+        status::set_message(ui, app.status, format!("Undid: {label}"));
+        return;
+    }
     if let Some(document) = doc_mut(app, key) {
         document.dirty = !document.gui_history.is_clean_at(document.gui_save_point);
         let dirty = document.dirty;
@@ -1909,6 +2163,49 @@ pub(crate) fn undo_redo(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, undo: boo
         app.status,
         format!("{}: {label}", if undo { "Undid" } else { "Redid" }),
     );
+}
+
+/// Redoes a New Screen whose tab was closed by Undo, reopening the tab with
+/// the parked history so later Redo steps continue normally.
+pub(crate) fn redo_parked_new_screen(app: &mut App, ui: &mut Ui<Msg>) -> bool {
+    let Some(index) = app.parked_gui_history.iter().position(|(key, history, _)| {
+        matches!(key, DocKey::GuiScreen(_)) && history.redo_label() == Some("New Screen")
+    }) else {
+        return false;
+    };
+    let (key, mut history, save_point) = app.parked_gui_history.remove(index);
+    let Some(entry) = history.redo() else {
+        app.parked_gui_history.push((key, history, save_point));
+        return false;
+    };
+    let applied = app
+        .edit_project(|project, _refs| {
+            for change in &entry.files {
+                apply_file_state(project, &change.relative, &change.after);
+            }
+            for change in &entry.client_files {
+                apply_client_state(project, &change.relative, &change.after);
+            }
+            project.recompute_dirty();
+        })
+        .is_some();
+    if !applied {
+        history.undo();
+        app.parked_gui_history.push((key, history, save_point));
+        return true;
+    }
+    open_document(app, ui, &key, false);
+    if let Some(document) = doc_mut(app, &key) {
+        document.gui_history = history;
+        document.gui_save_point = save_point;
+        document.dirty = !document.gui_history.is_clean_at(save_point);
+        let dirty = document.dirty;
+        ui.set_panel_dirty(document.panel, dirty);
+    }
+    refresh_after_gui_change(app, ui, &key);
+    app.show_document_in_project_tree(ui, &key);
+    status::set_message(ui, app.status, "Redid: New Screen");
+    true
 }
 
 pub(crate) fn revert_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
@@ -2100,6 +2397,60 @@ fn unique_element_id(screen: &Screen, base: &str) -> String {
         }
         index += 1;
     }
+}
+
+fn open_part_dialog(app: &mut App, ui: &mut Ui<Msg>, doc: DocKey, default_name: &str) {
+    let width = 420;
+    let height = 150;
+    let name = default_name.to_owned();
+    let mut form = ui
+        .form()
+        .caption("Save Selection as Part")
+        .client_size(width, height)
+        .border(bevel::BorderStyle::Dialog)
+        .modal(app.form)
+        .centered()
+        .on_result(|result| Msg::Gui(GuiMsg::PartDialogClosed(result)));
+    form.add(bevel::Label::new("Part &name:").bounds(12, 16, 90, 14));
+    let edit = form.add(
+        bevel::Edit::new(&name)
+            .accessible_name("Part name")
+            .max_length(64)
+            .bounds(12, 34, width - 24, 21)
+            .on_change(|text| {
+                Msg::Gui(GuiMsg::PartNameDialog(crate::msg::PartDialogMsg::Name(
+                    text,
+                )))
+            }),
+    );
+    let validation = form.add(
+        bevel::Label::new("")
+            .show_accel_char(false)
+            .text_color(bevel::ColorRole::ErrorText)
+            .bounds(12, 66, width - 24, 16),
+    );
+    let ok = form.add(
+        bevel::Button::new("Save Part")
+            .default(true)
+            .modal_result(ModalResult::Ok)
+            .bounds(width - 12 - 82 - 8 - 76, height - 35, 82, 23),
+    );
+    form.add(
+        bevel::Button::new("Cancel")
+            .cancel(true)
+            .modal_result(ModalResult::Cancel)
+            .bounds(width - 12 - 76, height - 35, 76, 23),
+    );
+    let form_id = form.id();
+    ui.focus(edit);
+    ui[edit].select_all();
+    app.gui_part_dialog = Some(create::GuiPartDialog {
+        form: form_id,
+        doc,
+        name,
+        validation,
+        ok,
+    });
 }
 
 /// One designer tool action from the toolbar, menus or shortcuts.
@@ -2394,6 +2745,25 @@ pub(crate) fn tool_action(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, action:
                 status::set_message(ui, app.status, error);
             }
         }
+        GuiToolAction::SaveSelectionAsPart => {
+            if selected_ids.is_empty() {
+                status::set_message(ui, app.status, "Select one or more parts first");
+                return;
+            }
+            let default_name = screen
+                .elements
+                .iter()
+                .find(|element| selected_ids.contains(&element.id))
+                .map(|element| {
+                    if element.name.trim().is_empty() {
+                        crate::display::humanize_slug(&element.id)
+                    } else {
+                        element.name.clone()
+                    }
+                })
+                .unwrap_or_else(|| "New Part".to_owned());
+            open_part_dialog(app, ui, key.clone(), &default_name);
+        }
         GuiToolAction::ResetPart => {
             let Some(primary) = selected_ids.last().cloned().or_else(|| {
                 doc_mut(app, key)
@@ -2468,6 +2838,10 @@ pub(crate) fn tool_action(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, action:
             status::set_message(ui, app.status, "Reset Screen to the client default");
         }
     }
+}
+
+pub(crate) fn palette_drag_threshold() -> i32 {
+    4
 }
 
 fn element_id_from_design(screen: &Screen, id: DesignId) -> String {
@@ -2671,6 +3045,31 @@ pub(crate) fn handle_design_event(
                 update_zoom_label(ui, doc);
             }
         }
+        DesignEvent::Create(create) => {
+            let item = app
+                .documents
+                .iter()
+                .find(|document| &document.key == key)
+                .and_then(|document| document.gui.as_ref())
+                .and_then(|doc| doc.palette.current_item().cloned());
+            let Some(item) = item else {
+                return;
+            };
+            let (origin_x, origin_y) = app
+                .documents
+                .iter()
+                .find(|document| &document.key == key)
+                .and_then(|document| document.gui.as_ref())
+                .map(|doc| (doc.surface_origin_x, doc.surface_origin_y))
+                .unwrap_or((0, 0));
+            let rect = [
+                create.rect.x - origin_x,
+                create.rect.y - origin_y,
+                create.rect.width,
+                create.rect.height,
+            ];
+            palette::place_item(app, ui, key, &item, rect, create.clicked);
+        }
         DesignEvent::ContextMenu(point, item) => {
             let _ = point;
             if let Some(id) = item {
@@ -2758,6 +3157,12 @@ fn designer_context_menu(doc: &DocKey) -> bevel::Menu<Msg> {
             Some(bevel::Shortcut::key(bevel::Key::Delete)),
             doc,
             GuiToolAction::Delete,
+        ))
+        .item(tool_menu_item(
+            "Save Selection as &Part\u{2026}",
+            None,
+            doc,
+            GuiToolAction::SaveSelectionAsPart,
         ))
         .separator()
         .submenu(
@@ -3017,6 +3422,51 @@ pub(crate) fn handle_gui_message(app: &mut App, ui: &mut Ui<Msg>, message: GuiMs
                 );
             }
         }
+        GuiMsg::ScreenDialog(message) => create::handle_screen_dialog_message(app, ui, message),
+        GuiMsg::DeletePromptClosed(result) => {
+            create::handle_delete_prompt_closed(app, ui, result);
+        }
+        GuiMsg::PaletteGroup(_)
+        | GuiMsg::PaletteMouse { .. }
+        | GuiMsg::PaletteKey { .. }
+        | GuiMsg::PaletteActivate(_) => palette::handle_message(app, ui, message),
+        GuiMsg::OpenValueChooser { doc, field } => {
+            if let Some((part, element)) = current_editable_element(app, &doc) {
+                let current = element_value_key(&element, field);
+                chooser::open(
+                    app,
+                    ui,
+                    doc,
+                    part,
+                    chooser::ChooserKind::Value,
+                    field,
+                    current.as_deref(),
+                );
+            }
+        }
+        GuiMsg::OpenActionChooser { doc, field } => {
+            if let Some((part, element)) = current_editable_element(app, &doc) {
+                let current = match field {
+                    1 => element.right_action.clone(),
+                    2 => element.double_action.clone(),
+                    _ => element.action.clone(),
+                };
+                chooser::open(
+                    app,
+                    ui,
+                    doc,
+                    part,
+                    chooser::ChooserKind::Action,
+                    field,
+                    current.as_deref(),
+                );
+            }
+        }
+        GuiMsg::Chooser(_) => chooser::handle_message(app, ui, message),
+        GuiMsg::DeleteCurrentSprite => handle_delete_current_sprite(app, ui),
+        GuiMsg::PartNameDialog(_) | GuiMsg::PartDialogClosed(_) => {
+            handle_part_dialog_message(app, ui, message);
+        }
         GuiMsg::PickerFilter(_)
         | GuiMsg::PickerSelect(_)
         | GuiMsg::PickerSheetFile(_)
@@ -3025,6 +3475,8 @@ pub(crate) fn handle_gui_message(app: &mut App, ui: &mut Ui<Msg>, message: GuiMs
         | GuiMsg::PickerToggleState { .. }
         | GuiMsg::PickerSheetMouse(_)
         | GuiMsg::PickerName(_)
+        | GuiMsg::PickerResizeAny(_)
+        | GuiMsg::PickerSlice { .. }
         | GuiMsg::PickerAccept { .. }
         | GuiMsg::PickerEditPaint
         | GuiMsg::PickerClosed(_) => picker::handle_message(app, ui, message),
@@ -3342,6 +3794,84 @@ fn apply_property_field(
     }
 }
 
+fn current_editable_element(app: &App, key: &DocKey) -> Option<(String, Element)> {
+    let screen_key = doc_screen_key(key)?.to_owned();
+    let part = app
+        .documents
+        .iter()
+        .find(|document| &document.key == key)
+        .and_then(|document| document.gui.as_ref())
+        .and_then(|doc| doc.primary.clone().or_else(|| doc.selected.last().cloned()))?;
+    let open = app.open.as_ref()?;
+    let data = open.project.gui_data();
+    let element = data
+        .screens
+        .get(&screen_key)?
+        .elements
+        .iter()
+        .find(|element| element.id == part)?
+        .clone();
+    Some((part, element))
+}
+
+fn element_value_key(element: &Element, _slot: u8) -> Option<String> {
+    match element.kind {
+        gui::ElementKind::List => element.source.clone(),
+        gui::ElementKind::Scrollbar => None,
+        _ => element.value.clone(),
+    }
+}
+
+fn handle_delete_current_sprite(app: &mut App, ui: &mut Ui<Msg>) {
+    let Some(picker) = app.gui_picker.as_ref() else {
+        return;
+    };
+    let Some(entry) = picker
+        .selected
+        .and_then(|row| picker.visible.get(row))
+        .and_then(|index| picker.entries.get(*index))
+    else {
+        return;
+    };
+    let key = entry.key.clone();
+    let history = picker.doc.clone();
+    let owner = picker.form;
+    create::request_delete_sprite(app, ui, &key, history, owner);
+}
+
+fn handle_part_dialog_message(app: &mut App, ui: &mut Ui<Msg>, message: GuiMsg) {
+    match message {
+        GuiMsg::PartNameDialog(crate::msg::PartDialogMsg::Name(text)) => {
+            if let Some(dialog) = app.gui_part_dialog.as_mut() {
+                dialog.name = text;
+                let empty = dialog.name.trim().is_empty();
+                ui[dialog.validation].set_caption(
+                    if empty {
+                        "Enter a name for the part."
+                    } else {
+                        ""
+                    }
+                    .to_owned(),
+                );
+                ui[dialog.ok].set_enabled(!empty);
+            }
+        }
+        GuiMsg::PartDialogClosed(result) => {
+            let Some(dialog) = app.gui_part_dialog.take() else {
+                return;
+            };
+            ui.close(dialog.form);
+            if result == ModalResult::Ok {
+                let name = dialog.name.trim().to_owned();
+                if !name.is_empty() {
+                    palette::save_part_from_selection(app, ui, &dialog.doc, &name);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 fn handle_property_activate(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, id: PropertyId) {
     let screen_key = doc_screen_key(key).map(str::to_owned).unwrap_or_default();
     let Some(part) = app
@@ -3366,6 +3896,40 @@ fn handle_property_activate(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, id: P
     else {
         return;
     };
+    if let Some(slot) = properties::choose_action_slot(id) {
+        let current = match slot {
+            1 => element.right_action.clone(),
+            2 => element.double_action.clone(),
+            _ => element.action.clone(),
+        };
+        chooser::open(
+            app,
+            ui,
+            key.clone(),
+            part.clone(),
+            chooser::ChooserKind::Action,
+            slot,
+            current.as_deref(),
+        );
+        return;
+    }
+    if properties::is_choose_value_property(id) {
+        let current = match element.kind {
+            gui::ElementKind::List => element.source.clone(),
+            gui::ElementKind::Scrollbar => None,
+            _ => element.value.clone(),
+        };
+        chooser::open(
+            app,
+            ui,
+            key.clone(),
+            part.clone(),
+            chooser::ChooserKind::Value,
+            0,
+            current.as_deref(),
+        );
+        return;
+    }
     if let Some(field) = properties::pick_string_field(id) {
         content::open_string_picker(app, ui, key, &part, field);
         return;

@@ -69,6 +69,18 @@ impl Row {
     }
 }
 
+fn find_row_mut<'a>(rows: &'a mut [Row], node_key: &str) -> Option<&'a mut Row> {
+    for row in rows {
+        if row.node_key == node_key {
+            return Some(row);
+        }
+        if let Some(found) = find_row_mut(&mut row.children, node_key) {
+            return Some(found);
+        }
+    }
+    None
+}
+
 /// Whether a tree thumbnail key shows the changed resource. Record icons for
 /// sheet libraries (such as NPCs) use a frame resource, so any resource of the
 /// same entry affects the icon.
@@ -1315,6 +1327,39 @@ impl ProjectTreeState {
         }
     }
 
+    /// Updates one GUI screen row's "Changed" detail after a screen-content
+    /// edit without rebuilding the whole project tree.
+    pub(crate) fn refresh_gui_screen_row(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        tree_handle: &mut Handle<TreeView<Msg>>,
+        project: &Project,
+        screen_key: &str,
+    ) {
+        let node_key = format!("gui-screen:{screen_key}");
+        let detail = if project.gui.screens.contains_key(screen_key) {
+            "Changed"
+        } else {
+            ""
+        };
+        let row = self
+            .model
+            .sections
+            .iter_mut()
+            .find_map(|section| find_row_mut(&mut section.rows, &node_key))
+            .or_else(|| find_row_mut(&mut self.model.extra_roots, &node_key));
+        let Some(row) = row else {
+            return;
+        };
+        if row.detail == detail {
+            return;
+        }
+        row.detail = detail.to_owned();
+        if let Some(node) = ui[*tree_handle].find(&node_key) {
+            ui[*tree_handle].set_detail(node, detail);
+        }
+    }
+
     /// Refreshes one map row's display name after a header edit or undo.
     pub(crate) fn refresh_map_row(
         &mut self,
@@ -2531,7 +2576,8 @@ impl App {
 
         if let Some(section) = node_key.strip_prefix("table:") {
             let can_new = self.open.as_ref().is_some_and(|open| {
-                section == "maps"
+                section == "interface"
+                    || section == "maps"
                     || section == "quests"
                     || section == "help"
                     || open
@@ -2542,6 +2588,7 @@ impl App {
             let mut menu = Menu::new();
             if can_new {
                 let caption = match section {
+                    "interface" => "New &Screen\u{2026}".to_owned(),
                     "maps" => "&New Map\u{2026}".to_owned(),
                     "quests" => "&New Quest\u{2026}".to_owned(),
                     "help" => "&New Help Page\u{2026}".to_owned(),
@@ -2618,6 +2665,27 @@ impl App {
                         }),
                     )),
                 );
+            menu = menu.separator().item(action_item(
+                "&Duplicate Screen",
+                TreeAction::Duplicate,
+                true,
+                None,
+            ));
+            if project.is_some_and(|project| project.gui.screens.contains_key(screen)) {
+                menu = menu
+                    .item(action_item(
+                        "&Rename Screen\u{2026}",
+                        TreeAction::RenameKey,
+                        true,
+                        Some(Shortcut::key(bevel::Key::F(2))),
+                    ))
+                    .item(action_item(
+                        "&Delete Screen\u{2026}",
+                        TreeAction::Delete,
+                        true,
+                        Some(Shortcut::key(bevel::Key::Delete)),
+                    ));
+            }
         }
         if project.is_some_and(|project| {
             crate::git_diff_doc::history_path_for_node(project, &node_key).is_some()
@@ -2929,10 +2997,35 @@ impl App {
             TreeAction::History => {
                 crate::shell::git_panel::open_history_for_node(self, ui, node_key);
             }
-            TreeAction::New => self.tree_new(ui, node_key),
-            TreeAction::Duplicate => self.tree_duplicate_keys(ui, &keys),
-            TreeAction::Delete => self.tree_delete_request(ui, &keys),
-            TreeAction::RenameKey => self.tree_rename_request(ui, node_key),
+            TreeAction::New => {
+                if node_key == "table:interface" || node_key.starts_with("gui-") {
+                    let source = self.bitmaps.clone();
+                    crate::gui_doc::create::open_new_screen(self, ui, source.as_ref());
+                } else {
+                    self.tree_new(ui, node_key)
+                }
+            }
+            TreeAction::Duplicate => {
+                if let Some(screen) = node_key.strip_prefix("gui-screen:") {
+                    crate::gui_doc::create::duplicate_screen(self, ui, screen);
+                } else {
+                    self.tree_duplicate_keys(ui, &keys);
+                }
+            }
+            TreeAction::Delete => {
+                if let Some(screen) = node_key.strip_prefix("gui-screen:") {
+                    crate::gui_doc::create::request_delete_screen(self, ui, screen);
+                } else {
+                    self.tree_delete_request(ui, &keys);
+                }
+            }
+            TreeAction::RenameKey => {
+                if let Some(screen) = node_key.strip_prefix("gui-screen:") {
+                    crate::gui_doc::create::open_rename_screen(self, ui, screen);
+                } else {
+                    self.tree_rename_request(ui, node_key);
+                }
+            }
             TreeAction::RenameGfx => {
                 if let Some(file) = node_key.strip_prefix("gfx:") {
                     self.show_rename_gfx_dialog(ui, file);
@@ -3086,6 +3179,11 @@ impl App {
 
     fn tree_new(&mut self, ui: &mut Ui<Msg>, node_key: &str) {
         if let Some(section) = node_key.strip_prefix("table:") {
+            if section == "interface" {
+                let source = self.bitmaps.clone();
+                crate::gui_doc::create::open_new_screen(self, ui, source.as_ref());
+                return;
+            }
             if section == "maps" {
                 self.show_new_map_dialog(ui);
             } else if section == "quests" {

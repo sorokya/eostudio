@@ -163,9 +163,33 @@ pub fn write_sprites(sprites: &[SpriteDef]) -> String {
         if let Some(slices) = sprite.slices {
             let _ = writeln!(
                 out,
-                "slices = [{}, {}, {}]",
-                slices[0], slices[1], slices[2]
+                "slices = [{}, {}, {}, {}]",
+                slices[0], slices[1], slices[2], slices[3]
             );
+        }
+    }
+    out
+}
+
+pub fn write_parts(parts: &[SavedPart]) -> String {
+    let mut sorted: Vec<&SavedPart> = parts.iter().collect();
+    sorted.sort_by(|left, right| left.key.cmp(&right.key));
+    let mut out = String::new();
+    for (index, part) in sorted.iter().enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        out.push_str("[[part]]\n");
+        let _ = writeln!(out, "key = {}", toml_string(&part.key));
+        let _ = writeln!(out, "name = {}", toml_string(&part.name));
+        let _ = writeln!(out, "group = {}", toml_string(&part.group));
+        let _ = writeln!(out, "width = {}", part.width);
+        let _ = writeln!(out, "height = {}", part.height);
+        for element in &part.elements {
+            out.push('\n');
+            let mut block = String::new();
+            write_element(&mut block, element);
+            out.push_str(&block.replace("[[element", "[[part.element"));
         }
     }
     out

@@ -958,14 +958,28 @@ pub fn render_screen(
     let screen = data.screens.get(screen_key)?;
     let width = screen.rect[2].max(1);
     let height = screen.rect[3].max(1);
-    let mut local = data.clone();
-    let local_screen = local.screens.get_mut(screen_key)?;
-    local_screen.rect = [0, 0, width, height];
-    local_screen.layouts.clear();
+    let local;
+    let local = if screen.rect[0] == 0
+        && screen.rect[1] == 0
+        && screen.rect[2] == width
+        && screen.rect[3] == height
+        && screen.layouts.is_empty()
+    {
+        data
+    } else {
+        local = {
+            let mut copy = data.clone();
+            let local_screen = copy.screens.get_mut(screen_key)?;
+            local_screen.rect = [0, 0, width, height];
+            local_screen.layouts.clear();
+            copy
+        };
+        &local
+    };
     let empty = preview.name == "Empty";
     let long = preview.name == "Long List";
-    let state = preview_state(&local, project, preview, screen_key, empty, long);
-    let items = gui::evaluate_screen_with_metrics(&local, screen_key, &state, fonts);
+    let state = preview_state(local, project, preview, screen_key, empty, long);
+    let items = gui::evaluate_screen_with_metrics(local, screen_key, &state, fonts);
     let rendered = paint(
         &items,
         width as u32,
@@ -976,28 +990,11 @@ pub fn render_screen(
     Image::from_rgba(width as u32, height as u32, rendered.pixels).ok()
 }
 
-/// Renders a window or box at its place on a dimmed 640x480 game screen.
-pub fn render_composed(
-    data: &GuiData,
-    project: &Project,
-    source: &AppBitmapSource,
-    screen_key: &str,
-    preview: &gui::Preview,
-    show_game_screen: bool,
-) -> Option<Image> {
-    let screen = data.screens.get(screen_key)?;
-    let compose = show_game_screen
-        && matches!(
-            screen.kind,
-            gui::ScreenKind::Window
-                | gui::ScreenKind::Box
-                | gui::ScreenKind::Popup
-                | gui::ScreenKind::Panel
-        );
-    if !compose {
-        return render_screen(data, project, source, screen_key, preview);
-    }
-    let fonts = fonts()?;
+/// Screens drawn dimmed behind a composed window preview.
+pub fn backdrop_keys(data: &GuiData, screen_key: &str) -> Vec<String> {
+    let Some(screen) = data.screens.get(screen_key) else {
+        return Vec::new();
+    };
     let mut backdrop: Vec<String> = screen
         .behind
         .iter()
@@ -1014,11 +1011,23 @@ pub fn render_composed(
             backdrop.push(game_key.to_owned());
         }
     }
+    backdrop
+}
+
+/// Renders the dimmed game-screen backdrop for a composed window preview.
+pub fn game_backdrop(
+    data: &GuiData,
+    project: &Project,
+    source: &AppBitmapSource,
+    screen_key: &str,
+    preview: &gui::Preview,
+) -> Option<Image> {
+    let fonts = fonts()?;
     let empty = preview.name == "Empty";
     let long = preview.name == "Long List";
     let state = preview_state(data, project, preview, screen_key, empty, long);
     let mut backdrop_state = state.clone();
-    backdrop_state.open_screens = backdrop;
+    backdrop_state.open_screens = backdrop_keys(data, screen_key);
     let backdrop_items = gui::evaluate_with_metrics(data, &backdrop_state, fonts);
     let mut rendered = eostudio_render::gui::paint(
         &backdrop_items,
@@ -1032,10 +1041,79 @@ pub fn render_composed(
         pixel[1] = (u16::from(pixel[1]) * 55 / 100) as u8;
         pixel[2] = (u16::from(pixel[2]) * 55 / 100) as u8;
     }
+    Image::from_rgba(rendered.width, rendered.height, rendered.pixels).ok()
+}
+
+/// Paints one window or box preview over an already dimmed game backdrop.
+pub fn compose_preview(
+    backdrop: &Image,
+    data: &GuiData,
+    project: &Project,
+    source: &AppBitmapSource,
+    screen_key: &str,
+    preview: &gui::Preview,
+) -> Option<Image> {
+    let fonts = fonts()?;
+    let mut rendered = eostudio_render::Rgba8 {
+        width: backdrop.width(),
+        height: backdrop.height(),
+        pixels: backdrop.rgba().to_vec(),
+    };
+    let empty = preview.name == "Empty";
+    let long = preview.name == "Long List";
+    let state = preview_state(data, project, preview, screen_key, empty, long);
     let items = gui::evaluate_screen_with_metrics(data, screen_key, &state, fonts);
     eostudio_render::gui::paint_over(&mut rendered, &items, source as &dyn BitmapSource, fonts);
     Image::from_rgba(rendered.width, rendered.height, rendered.pixels).ok()
 }
+/// Renders one palette part on a transparent canvas for its palette picture.
+pub(crate) fn palette_part_image(
+    data: &mut GuiData,
+    project: &Project,
+    source: &AppBitmapSource,
+    elements: &[eostudio_core::gui::Element],
+    width: i32,
+    height: i32,
+) -> Option<Image> {
+    let fonts = fonts()?;
+    let width = width.max(1);
+    let height = height.max(1);
+    let template = data.screens.values().next()?.clone();
+    let key = "__palette_part__".to_owned();
+    let mut screen = template;
+    screen.key = key.clone();
+    screen.name = "Palette part".to_owned();
+    screen.kind = gui::ScreenKind::Screen;
+    screen.rect = [0, 0, width, height];
+    screen.draggable = None;
+    screen.wheel = false;
+    screen.behind.clear();
+    screen.closes.clear();
+    screen.pages.clear();
+    screen.when.clear();
+    screen.follow = None;
+    screen.layouts.clear();
+    screen.previews.clear();
+    screen.elements = elements.to_vec();
+    data.screens.insert(key.clone(), screen);
+    let preview = gui::Preview {
+        name: "Sample".to_owned(),
+        main: false,
+        hover: None,
+        hovers: Vec::new(),
+        pressed: None,
+        focused: None,
+        open: vec![key.clone()],
+        values: BTreeMap::new(),
+    };
+    let state = preview_state(data, project, &preview, &key, false, false);
+    let items = gui::evaluate_screen_with_metrics(data, &key, &state, fonts);
+    data.screens.remove(&key);
+    let mut rendered = eostudio_render::Rgba8::filled(width as u32, height as u32, [0, 0, 0, 0]);
+    eostudio_render::gui::paint_over(&mut rendered, &items, source as &dyn BitmapSource, fonts);
+    Image::from_rgba(rendered.width, rendered.height, rendered.pixels).ok()
+}
+
 /// Renders a sprite cut-out from the project graphics as a bevel image with
 /// the sprite's black color key applied.
 pub fn sprite_image(

@@ -2671,6 +2671,7 @@ fn transform_items(mut items: Vec<gui::DrawItem>, state: &TryItState) -> Vec<gui
                         sprite_key: "map".to_owned(),
                         state: None,
                         frame: 0,
+                        slices: None,
                     }),
                 });
             } else {

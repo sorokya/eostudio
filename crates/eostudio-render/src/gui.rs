@@ -823,7 +823,193 @@ fn draw_sprite(
             clip,
         );
     }
+    if let Some(slices) = sprite.slices {
+        draw_sprite_nine_slice(image, &bitmap, sprite, slices, clip);
+        return;
+    }
     draw_sprite_rect(image, &bitmap, sprite.src, sprite, clip);
+}
+
+/// Draws a nine-part sprite: the four corners stay at their native size, while the
+/// top and bottom edges repeat across, the left and right edges repeat down, and the
+/// centre repeats to fill the frame at its new size.
+fn draw_sprite_nine_slice(
+    image: &mut Rgba8,
+    bitmap: &Arc<Rgba8>,
+    sprite: &DrawSprite,
+    slices: [i32; 4],
+    clip: Option<[i32; 4]>,
+) {
+    let [sx, sy, sw, sh] = sprite.src;
+    let dw = if sprite.width > 0 { sprite.width } else { sw };
+    let dh = if sprite.height > 0 { sprite.height } else { sh };
+    if sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0 {
+        return;
+    }
+    let left = slices[0].max(0).min(sw).min(dw);
+    let right = slices[2].max(0).min(sw - left).min(dw - left);
+    let top = slices[1].max(0).min(sh).min(dh);
+    let bottom = slices[3].max(0).min(sh - top).min(dh - top);
+    let middle_w = sw - left - right;
+    let middle_h = sh - top - bottom;
+    let dest_middle_w = dw - left - right;
+    let dest_middle_h = dh - top - bottom;
+    let x = sprite.x;
+    let y = sprite.y;
+    let mut part = sprite.clone();
+    part.slices = None;
+    let draw_part = |image: &mut Rgba8,
+                     part: &DrawSprite,
+                     src: [i32; 4],
+                     dx: i32,
+                     dy: i32,
+                     w: i32,
+                     h: i32,
+                     clip: Option<[i32; 4]>| {
+        if src[2] <= 0 || src[3] <= 0 || w <= 0 || h <= 0 {
+            return;
+        }
+        let mut piece = part.clone();
+        piece.src = src;
+        piece.x = dx;
+        piece.y = dy;
+        piece.width = w;
+        piece.height = h;
+        draw_sprite_rect(image, bitmap, src, &piece, clip);
+    };
+    // Corners stay fixed at their native size.
+    if left > 0 && top > 0 {
+        draw_part(image, &part, [sx, sy, left, top], x, y, left, top, clip);
+    }
+    if right > 0 && top > 0 {
+        draw_part(
+            image,
+            &part,
+            [sx + sw - right, sy, right, top],
+            x + dw - right,
+            y,
+            right,
+            top,
+            clip,
+        );
+    }
+    if left > 0 && bottom > 0 {
+        draw_part(
+            image,
+            &part,
+            [sx, sy + sh - bottom, left, bottom],
+            x,
+            y + dh - bottom,
+            left,
+            bottom,
+            clip,
+        );
+    }
+    if right > 0 && bottom > 0 {
+        draw_part(
+            image,
+            &part,
+            [sx + sw - right, sy + sh - bottom, right, bottom],
+            x + dw - right,
+            y + dh - bottom,
+            right,
+            bottom,
+            clip,
+        );
+    }
+    // Top and bottom edges repeat horizontally.
+    if top > 0 && middle_w > 0 && dest_middle_w > 0 {
+        let mut dx = left;
+        while dx < left + dest_middle_w {
+            let w = middle_w.min(left + dest_middle_w - dx);
+            draw_part(
+                image,
+                &part,
+                [sx + left, sy, w, top],
+                x + dx,
+                y,
+                w,
+                top,
+                clip,
+            );
+            dx += w;
+        }
+    }
+    if bottom > 0 && middle_w > 0 && dest_middle_w > 0 {
+        let mut dx = left;
+        while dx < left + dest_middle_w {
+            let w = middle_w.min(left + dest_middle_w - dx);
+            draw_part(
+                image,
+                &part,
+                [sx + left, sy + sh - bottom, w, bottom],
+                x + dx,
+                y + dh - bottom,
+                w,
+                bottom,
+                clip,
+            );
+            dx += w;
+        }
+    }
+    // Left and right edges repeat vertically.
+    if left > 0 && middle_h > 0 && dest_middle_h > 0 {
+        let mut dy = top;
+        while dy < top + dest_middle_h {
+            let h = middle_h.min(top + dest_middle_h - dy);
+            draw_part(
+                image,
+                &part,
+                [sx, sy + top, left, h],
+                x,
+                y + dy,
+                left,
+                h,
+                clip,
+            );
+            dy += h;
+        }
+    }
+    if right > 0 && middle_h > 0 && dest_middle_h > 0 {
+        let mut dy = top;
+        while dy < top + dest_middle_h {
+            let h = middle_h.min(top + dest_middle_h - dy);
+            draw_part(
+                image,
+                &part,
+                [sx + sw - right, sy + top, right, h],
+                x + dw - right,
+                y + dy,
+                right,
+                h,
+                clip,
+            );
+            dy += h;
+        }
+    }
+    // Centre repeats in both directions.
+    if middle_w > 0 && middle_h > 0 && dest_middle_w > 0 && dest_middle_h > 0 {
+        let mut dy = top;
+        while dy < top + dest_middle_h {
+            let h = middle_h.min(top + dest_middle_h - dy);
+            let mut dx = left;
+            while dx < left + dest_middle_w {
+                let w = middle_w.min(left + dest_middle_w - dx);
+                draw_part(
+                    image,
+                    &part,
+                    [sx + left, sy + top, w, h],
+                    x + dx,
+                    y + dy,
+                    w,
+                    h,
+                    clip,
+                );
+                dx += w;
+            }
+            dy += h;
+        }
+    }
 }
 
 fn draw_sprite_rect(
@@ -1093,6 +1279,7 @@ fn draw_graphic(
         sprite_key: graphic.key.clone(),
         state: None,
         frame: graphic.frame,
+        slices: None,
     };
     draw_sprite(image, &sprite, bitmaps, clip);
 }
@@ -1497,6 +1684,7 @@ fn draw_document(
         sprite_key: "document".to_owned(),
         state: None,
         frame: 0,
+        slices: None,
     };
     draw_sprite(image, &sprite, bitmaps, clip);
 }
@@ -1777,6 +1965,7 @@ mod tests {
                     sprite_key: "test".to_owned(),
                     state: None,
                     frame: 0,
+                    slices: None,
                 }),
             },
             DrawItem {
@@ -1826,6 +2015,7 @@ mod tests {
                     sprite_key: "test".to_owned(),
                     state: None,
                     frame: 0,
+                    slices: None,
                 }),
             },
         ];
@@ -1853,6 +2043,56 @@ mod tests {
             }
         }
         assert!(inked && underline);
+    }
+
+    #[test]
+    fn nine_part_sprites_keep_corners_and_repeat_sides_and_center() {
+        let mut bitmap = Rgba8::filled(3, 3, [0, 0, 0, 255]);
+        for y in 0..3 {
+            for x in 0..3 {
+                let index = (y * 3 + x) as u8;
+                bitmap.set_pixel(x as u32, y as u32, [index, 10, 20, 255]);
+            }
+        }
+        let source = MemoryBitmapSource::new().with(BitmapRef::new(2, 5), bitmap);
+        let fonts = GuiFonts::new(SANS, ARIAL).expect("fonts");
+        let items = vec![DrawItem {
+            element: "frame".to_owned(),
+            list_entry: None,
+            clip: None,
+            kind: DrawKind::Sprite(DrawSprite {
+                file: 2,
+                graphic: 5,
+                src: [0, 0, 3, 3],
+                x: 2,
+                y: 2,
+                width: 5,
+                height: 5,
+                transparent: Transparent::None,
+                alpha: 255,
+                sprite_key: "demo.frame".to_owned(),
+                state: None,
+                frame: 0,
+                slices: Some([1, 1, 1, 1]),
+            }),
+        }];
+        let image = paint(&items, 12, 12, &source, &fonts);
+        let expected = [
+            [0, 1, 1, 1, 2],
+            [3, 4, 4, 4, 5],
+            [3, 4, 4, 4, 5],
+            [3, 4, 4, 4, 5],
+            [6, 7, 7, 7, 8],
+        ];
+        for (y, row) in expected.iter().enumerate() {
+            for (x, want) in row.iter().enumerate() {
+                assert_eq!(
+                    image.pixel(2 + x as u32, 2 + y as u32),
+                    Some([*want, 10, 20, 255]),
+                    "at {x},{y}"
+                );
+            }
+        }
     }
 
     #[test]

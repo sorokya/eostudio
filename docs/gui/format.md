@@ -27,6 +27,7 @@ Principles
 | `gui/screens/<key>.toml` | one screen, panel, window, box or popup |
 | `gui/values.toml`, `gui/actions.toml` | values and actions the project adds itself |
 | `gui/messages.toml` | every status bar message: what triggers it, its category and its game string |
+| `gui/parts.toml` | reusable project parts saved from a selection (name, group, size and `[[part.element]]` entries) |
 | `gui/texts.toml` | which string table and line each `{text:...}` name stands for |
 | `gui/sounds.toml` | named client sounds (`[[sound]] key`, `name`, `number` = the client's sound file number) |
 
@@ -116,7 +117,14 @@ hover = [90, 28, 90, 28]     # normal is `rect`; hover, pressed, disabled, on, o
 count = 4
 step = [0, 14]
 ticks = 5
+slices = [8, 8, 8, 8]        # optional nine-part slices: left, top, right, bottom in pixels
 ```
+
+`slices = [left, top, right, bottom]` makes a **Resize to Any Size** frame. When an `image` element is drawn at a size
+larger or smaller than the sprite's cut-out, the four corners stay at their native size, the top and bottom sides repeat
+across, the left and right sides repeat down, and the centre repeats to fill the rest. Each number is measured in pixels
+from that side of the cut-out; all zero or a sum wider/taller than the cut-out simply leaves no repeating middle. The picture
+picker's `Resize to Any Size` option writes this line for new sprites cut from a graphic.
 
 ## screens/<key>.toml
 
@@ -183,7 +191,7 @@ Style names may be combined with `underline = true`, `bold = true` and `size` on
 Values may supply looks: `color`, `style`, `sprite`, `state`, `alpha` and `rect` sizes take `{ value = "item.color" }` (chat lines, tip lines, colored names). A value of type color is a
 theme color name or "#rrggbb"; choices list the ones the client uses.
 `span = { columns = "item.columns", rows = "item.rows" }` on a list with `flow = "inventory"`: an entry covers several cells and `item.column` / `item.row` say where it lies.
-`flow = "down"` with `cell_height = { value = "item.height" }` or `grow = true` on the parent's background covers lists that make their window taller (tips): a sprite with `slices` (top, middle, bottom) is drawn at that size.
+`flow = "down"` with `cell_height = { value = "item.height" }` or `grow = true` on the parent's background covers lists that make their window taller (tips): a sprite with nine-part `slices = [left, top, right, bottom]` repeats its sides and centre to fill that size.
 `bar`: `background` sprite, `alpha`, `colors = [{ below = 25, color = "#.." }, ..]` (percent bands, first match).
 `follow = { what = "pointer", keys = [["pointer.x", "pointer.y"], ..], offset = [x, y], inside = [x, y, w, h], flip = [x, y] }` on a screen or element: it is placed at the pointer, the hovered part (`"part"`), an entry (`"entry"`), a map object
 (`"player"`, `"npc"`, `"tile"`) instead of its fixed place, and kept inside a rectangle. `keys` are the value pairs tried in order for a preview when the runtime has no pointer/tile/part origin. Drag pictures, tips, balloons, name labels and the tile cursor use it.

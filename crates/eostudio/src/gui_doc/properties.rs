@@ -122,6 +122,11 @@ enum P {
     Follow = 300,
     Offset,
     Clip,
+    // Pickers and choosers
+    ChooseAction = 257,
+    ChooseRightAction = 258,
+    ChooseDoubleAction = 259,
+    ChooseValue = 260,
 }
 
 fn pid(key: P) -> PropertyId {
@@ -329,6 +334,21 @@ fn field_changed<T: PartialEq>(current: &T, default: Option<&T>) -> bool {
     default.is_some_and(|default| default != current)
 }
 
+/// Which action property a chooser row edits: 0 click, 1 right click, 2 double click.
+pub fn choose_action_slot(id: PropertyId) -> Option<u8> {
+    match id.get() {
+        k if k == pid(P::ChooseAction).get() => Some(0),
+        k if k == pid(P::ChooseRightAction).get() => Some(1),
+        k if k == pid(P::ChooseDoubleAction).get() => Some(2),
+        _ => None,
+    }
+}
+
+/// Whether this is the "Choose Value" ellipsis row.
+pub fn is_choose_value_property(id: PropertyId) -> bool {
+    id.get() == pid(P::ChooseValue).get()
+}
+
 pub fn default_element<'a>(builtin: &'a GuiData, screen: &str, id: &str) -> Option<&'a Element> {
     builtin
         .screens
@@ -385,9 +405,17 @@ fn follow_text(follow: &gui::Follow) -> String {
 fn value_display_name(data: &GuiData, key: &str) -> String {
     data.values
         .get(key)
-        .map(|value| value.name.clone())
-        .filter(|name| !name.trim().is_empty())
+        .map(|value| value.name.trim().to_owned())
+        .filter(|name| !name.is_empty())
         .unwrap_or_else(|| crate::display::title_case_label(&key.replace(['.', '_', '-'], " ")))
+}
+
+fn action_display_name(data: &GuiData, key: &str) -> String {
+    data.actions
+        .get(key)
+        .map(|action| action.name.trim().to_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| crate::display::humanize_slug(&key.replace(['.', '_', '-'], " ")))
 }
 
 fn part_display_name(screen: &Screen, id: &str) -> String {
@@ -466,19 +494,11 @@ fn operand_text(data: &GuiData, operand: &gui::Operand) -> String {
     }
 }
 
-fn list_value_names(data: &GuiData) -> Vec<(String, String)> {
-    data.values
-        .values()
-        .filter(|value| value.kind == ValueType::List)
-        .map(|value| (value.key.clone(), value.name.clone()))
-        .collect()
-}
-
 fn graphic_value_names(data: &GuiData) -> Vec<(String, String)> {
     data.values
         .values()
         .filter(|value| value.kind == ValueType::Graphic)
-        .map(|value| (value.key.clone(), value.name.clone()))
+        .map(|value| (value.key.clone(), value_display_name(data, &value.key)))
         .collect()
 }
 
@@ -486,7 +506,7 @@ fn figure_value_names(data: &GuiData) -> Vec<(String, String)> {
     data.values
         .values()
         .filter(|value| value.kind == ValueType::Figure)
-        .map(|value| (value.key.clone(), value.name.clone()))
+        .map(|value| (value.key.clone(), value_display_name(data, &value.key)))
         .collect()
 }
 
@@ -1167,13 +1187,6 @@ pub fn property_rows(
         }
     }
     if element.kind == ElementKind::Edit {
-        text.push(text_row(
-            "Value",
-            element.value.as_deref().unwrap_or(""),
-            P::Value,
-            default.is_some() && element.value != default.and_then(|d| d.value.clone()),
-            "The value shown in the box.",
-        ));
         text.push(int_row(
             "Max Length",
             element.max_length.unwrap_or(0),
@@ -1420,17 +1433,19 @@ pub fn property_rows(
             .id(pid(P::HitShape))
             .description("A non-rectangular click shape, when the original client has one."),
     );
-    let drag_names: Vec<String> = [
-        DragKind::Window,
-        DragKind::Item,
-        DragKind::Spell,
-        DragKind::Skill,
-        DragKind::Scroll,
-        DragKind::None,
-    ]
-    .into_iter()
-    .map(|kind| drag_kind_name(kind).to_owned())
-    .collect();
+    let mut drag_names: Vec<String> = vec!["(none)".to_owned()];
+    drag_names.extend(
+        [
+            DragKind::Window,
+            DragKind::Item,
+            DragKind::Spell,
+            DragKind::Skill,
+            DragKind::Scroll,
+            DragKind::None,
+        ]
+        .into_iter()
+        .map(|kind| drag_kind_name(kind).to_owned()),
+    );
     let drag_index = element
         .drag
         .and_then(|drag| {
@@ -1492,73 +1507,74 @@ pub fn property_rows(
     );
 
     let mut behavior = Vec::new();
-    let mut action_options: Vec<String> = vec!["(none)".to_owned()];
-    for (key, action) in &data.actions {
-        let label = if action.name.trim().is_empty() {
-            key.clone()
-        } else {
-            action.name.clone()
+    if matches!(
+        element.kind,
+        ElementKind::List
+            | ElementKind::Picture
+            | ElementKind::Figure
+            | ElementKind::Edit
+            | ElementKind::Slider
+            | ElementKind::Bar
+            | ElementKind::Toggle
+    ) {
+        let current = match element.kind {
+            ElementKind::List => element.source.as_deref(),
+            _ => element.value.as_deref(),
         };
-        action_options.push(label.to_owned());
+        let label = current
+            .map(|key| value_display_name(data, key))
+            .unwrap_or_else(|| "(none)".to_owned());
+        let changed = match element.kind {
+            ElementKind::List => {
+                default.is_some() && element.source != default.and_then(|d| d.source.clone())
+            }
+            _ => default.is_some() && element.value != default.and_then(|d| d.value.clone()),
+        };
+        behavior.push(
+            PropertyRow::ellipsis("Value", label)
+                .id(pid(P::ChooseValue))
+                .description(
+                    "Pick a value by its plain name with search and description, or make your own.",
+                )
+                .changed(changed),
+        );
     }
-    let action_keys: Vec<Option<&str>> = std::iter::once(None)
-        .chain(data.actions.keys().map(|key| Some(key.as_str())))
-        .collect();
-    let action_index = action_keys
-        .iter()
-        .position(|key| *key == element.action.as_deref())
-        .unwrap_or(0);
-    behavior.push(enum_row(
-        "Action",
-        action_options,
-        action_index,
-        P::Action,
-        default.is_some() && element.action != default.and_then(|d| d.action.clone()),
-        "What clicking the part asks the client to do.",
-    ));
-    let right_keys: Vec<Option<&str>> = action_keys.clone();
-    let right_options: Vec<String> = std::iter::once("(none)".to_owned())
-        .chain(data.actions.iter().map(|(key, action)| {
-            if action.name.trim().is_empty() {
-                key.clone()
-            } else {
-                action.name.clone()
-            }
-        }))
-        .collect();
-    let right_index = right_keys
-        .iter()
-        .position(|key| *key == element.right_action.as_deref())
-        .unwrap_or(0);
-    behavior.push(enum_row(
-        "Right Click Action",
-        right_options,
-        right_index,
-        P::RightAction,
-        default.is_some() && element.right_action != default.and_then(|d| d.right_action.clone()),
-        "What right-clicking the part asks the client to do.",
-    ));
-    let double_options: Vec<String> = std::iter::once("(none)".to_owned())
-        .chain(data.actions.iter().map(|(key, action)| {
-            if action.name.trim().is_empty() {
-                key.clone()
-            } else {
-                action.name.clone()
-            }
-        }))
-        .collect();
-    let double_index = action_keys
-        .iter()
-        .position(|key| *key == element.double_action.as_deref())
-        .unwrap_or(0);
-    behavior.push(enum_row(
-        "Double Click Action",
-        double_options,
-        double_index,
-        P::DoubleAction,
-        default.is_some() && element.double_action != default.and_then(|d| d.double_action.clone()),
-        "What double-clicking the part asks the client to do.",
-    ));
+    let action_label = |key: Option<&str>| {
+        key.map(|key| action_display_name(data, key))
+            .unwrap_or_else(|| "(none)".to_owned())
+    };
+    behavior.push(
+        PropertyRow::ellipsis("Action", action_label(element.action.as_deref()))
+            .id(pid(P::ChooseAction))
+            .description(
+                "Pick an action by its plain name with search and description, or make your own.",
+            )
+            .changed(default.is_some() && element.action != default.and_then(|d| d.action.clone())),
+    );
+    behavior.push(
+        PropertyRow::ellipsis(
+            "Right Click Action",
+            action_label(element.right_action.as_deref()),
+        )
+        .id(pid(P::ChooseRightAction))
+        .description("Pick the right-click action by name with search and description.")
+        .changed(
+            default.is_some()
+                && element.right_action != default.and_then(|d| d.right_action.clone()),
+        ),
+    );
+    behavior.push(
+        PropertyRow::ellipsis(
+            "Double Click Action",
+            action_label(element.double_action.as_deref()),
+        )
+        .id(pid(P::ChooseDoubleAction))
+        .description("Pick the double-click action by name with search and description.")
+        .changed(
+            default.is_some()
+                && element.double_action != default.and_then(|d| d.double_action.clone()),
+        ),
+    );
     let sound_keys: Vec<&str> = data.sounds.keys().map(String::as_str).collect();
     let mut sound_options = vec!["(not set)".to_owned()];
     sound_options.extend(data.sounds.values().map(|sound| {
@@ -1637,44 +1653,7 @@ pub fn property_rows(
     }
     // Kind-specific fields.
     match element.kind {
-        ElementKind::Picture => {
-            let graphics = graphic_value_names(data);
-            let mut options = vec!["(none)".to_owned()];
-            options.extend(graphics.iter().map(|(_, name)| name.clone()));
-            let selected = element
-                .value
-                .as_ref()
-                .and_then(|key| graphics.iter().position(|(candidate, _)| candidate == key))
-                .map(|index| index + 1)
-                .unwrap_or(0);
-            behavior.push(
-                PropertyRow::choice("Picture Value", options, selected)
-                    .id(pid(P::Value))
-                    .description("The value that picks which picture is shown.")
-                    .changed(
-                        default.is_some() && element.value != default.and_then(|d| d.value.clone()),
-                    ),
-            );
-        }
         ElementKind::List => {
-            let lists = list_value_names(data);
-            let mut options = vec!["(none)".to_owned()];
-            options.extend(lists.iter().map(|(_, name)| name.clone()));
-            let selected = element
-                .source
-                .as_ref()
-                .and_then(|key| lists.iter().position(|(candidate, _)| candidate == key))
-                .map(|index| index + 1)
-                .unwrap_or(0);
-            behavior.push(
-                PropertyRow::choice("Items", options, selected)
-                    .id(pid(P::Source))
-                    .description("The list of rows the list shows.")
-                    .changed(
-                        default.is_some()
-                            && element.source != default.and_then(|d| d.source.clone()),
-                    ),
-            );
             behavior.push(int_row(
                 "Rows",
                 element.rows.unwrap_or(0),
@@ -1853,13 +1832,6 @@ pub fn property_rows(
         }
         ElementKind::Slider => {
             behavior.push(text_row(
-                "Value",
-                element.value.as_deref().unwrap_or(""),
-                P::Value,
-                default.is_some() && element.value != default.and_then(|d| d.value.clone()),
-                "The value the slider sets.",
-            ));
-            behavior.push(text_row(
                 "Minimum",
                 &numeric_ref_text(element.min.as_ref()),
                 P::Min,
@@ -1898,13 +1870,6 @@ pub fn property_rows(
         }
         ElementKind::Bar => {
             behavior.push(text_row(
-                "Value",
-                element.value.as_deref().unwrap_or(""),
-                P::Value,
-                default.is_some() && element.value != default.and_then(|d| d.value.clone()),
-                "The value the bar shows.",
-            ));
-            behavior.push(text_row(
                 "Maximum",
                 &numeric_ref_text(element.max.as_ref()),
                 P::Max,
@@ -1937,33 +1902,8 @@ pub fn property_rows(
                 "Fill direction, or the value name that holds it.",
             ));
         }
-        ElementKind::Toggle => {
-            behavior.push(text_row(
-                "Value",
-                element.value.as_deref().unwrap_or(""),
-                P::Value,
-                default.is_some() && element.value != default.and_then(|d| d.value.clone()),
-                "The on/off value the switch changes.",
-            ));
-        }
+        ElementKind::Toggle => {}
         ElementKind::Figure => {
-            let figures = figure_value_names(data);
-            let mut options = vec!["(none)".to_owned()];
-            options.extend(figures.iter().map(|(_, name)| name.clone()));
-            let selected = element
-                .value
-                .as_ref()
-                .and_then(|key| figures.iter().position(|(candidate, _)| candidate == key))
-                .map(|index| index + 1)
-                .unwrap_or(0);
-            behavior.push(
-                PropertyRow::choice("Figure", options, selected)
-                    .id(pid(P::Value))
-                    .description("The character or creature drawn here.")
-                    .changed(
-                        default.is_some() && element.value != default.and_then(|d| d.value.clone()),
-                    ),
-            );
             behavior.push(text_row(
                 "Pose",
                 element.pose.as_deref().unwrap_or(""),
@@ -2629,6 +2569,18 @@ pub fn element_from_builtin_field(
         ElementField::MaxLines(default.max_lines)
     } else if pk(P::Value) {
         ElementField::Value(default.value.clone())
+    } else if pk(P::ChooseValue) {
+        if default.kind == ElementKind::List {
+            ElementField::Source(default.source.clone())
+        } else {
+            ElementField::Value(default.value.clone())
+        }
+    } else if pk(P::ChooseAction) {
+        ElementField::Action(default.action.clone())
+    } else if pk(P::ChooseRightAction) {
+        ElementField::RightAction(default.right_action.clone())
+    } else if pk(P::ChooseDoubleAction) {
+        ElementField::DoubleAction(default.double_action.clone())
     } else if pk(P::MaxLength) {
         ElementField::MaxLength(default.max_length)
     } else if pk(P::Filter) {

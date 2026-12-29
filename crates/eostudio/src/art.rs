@@ -74,6 +74,7 @@ pub mod icon {
     pub const STRINGS: usize = Icon::Strings.index();
     pub const HELP_PAGES: usize = Icon::HelpPages.index();
     pub const SCHEMAS: usize = Icon::Schemas.index();
+    pub const INTERFACE: usize = Icon::Interface.index();
     pub const FORMULAS: usize = Icon::Formulas.index();
     pub const DEFAULT: usize = Icon::Default.index();
     pub const DROP_ARROW: usize = Icon::DropArrow.index();

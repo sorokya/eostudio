@@ -84,6 +84,7 @@ pub enum GuiToolAction {
     Delete,
     ResetPart,
     ResetScreen,
+    SaveSelectionAsPart,
 }
 
 /// Which half of the picture picker is showing.
@@ -91,6 +92,42 @@ pub enum GuiToolAction {
 pub enum GuiPickerMode {
     Sprites,
     Cut,
+}
+
+/// Fields and actions of the New Screen and Rename Screen dialogs.
+#[derive(Debug, Clone)]
+pub enum ScreenDialogMsg {
+    Name(String),
+    Kind(usize),
+    Start(usize),
+    Frame(Option<usize>),
+    Copy(Option<usize>),
+    FrameActivate(usize),
+    CopyActivate(usize),
+    #[allow(dead_code)]
+    Accept,
+    Closed(ModalResult),
+}
+
+/// Events from the value and action chooser dialogs.
+#[derive(Debug, Clone)]
+pub enum ChooserMsg {
+    Filter(String),
+    Select(Option<usize>),
+    NewName(String),
+    NewKind(usize),
+    NewSample(String),
+    NewDescription(String),
+    Create,
+    Use,
+    Delete,
+    Closed(ModalResult),
+}
+
+/// Events from the Save Selection as Part dialog.
+#[derive(Debug, Clone)]
+pub enum PartDialogMsg {
+    Name(String),
 }
 
 /// Events from the Interface screen designer and Colors and Text Styles document.
@@ -178,6 +215,11 @@ pub enum GuiMsg {
     PickerRect(bevel::Rect),
     PickerSheetMouse(bevel::MouseEvent),
     PickerName(String),
+    PickerResizeAny(bool),
+    PickerSlice {
+        index: usize,
+        value: i32,
+    },
     PickerAccept {
         mode: GuiPickerMode,
     },
@@ -226,6 +268,33 @@ pub enum GuiMsg {
         height: i32,
     },
     CompareActivate(usize),
+    ScreenDialog(ScreenDialogMsg),
+    DeletePromptClosed(ModalResult),
+    PaletteGroup(usize),
+    PaletteMouse {
+        doc: DocKey,
+        event: bevel::MouseEvent,
+    },
+    PaletteKey {
+        doc: DocKey,
+        event: bevel::KeyEvent,
+    },
+    #[allow(dead_code)]
+    PaletteActivate(Option<usize>),
+    DeleteCurrentSprite,
+    #[allow(dead_code)]
+    OpenValueChooser {
+        doc: DocKey,
+        field: u8,
+    },
+    #[allow(dead_code)]
+    OpenActionChooser {
+        doc: DocKey,
+        field: u8,
+    },
+    Chooser(ChooserMsg),
+    PartNameDialog(PartDialogMsg),
+    PartDialogClosed(ModalResult),
     /// Events from a Try It document.
     TryIt(crate::gui_doc::try_it::TryItMsg),
 }
@@ -1996,6 +2065,7 @@ pub enum RefMsg {
 pub enum MenuMsg {
     NewProject,
     OpenProject,
+    NewScreen,
     OpenRecent(PathBuf),
     RemoveRecent(PathBuf),
     Save,

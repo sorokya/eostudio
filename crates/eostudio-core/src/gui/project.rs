@@ -13,7 +13,7 @@ use crate::project::{DirEntry, Fs, FsError};
 pub const GUI_DIR: &str = "gui";
 
 /// Top-level GUI files in canonical order.
-pub const TOP_FILES: [&str; 7] = [
+pub const TOP_FILES: [&str; 8] = [
     "theme.toml",
     "sprites.toml",
     "values.toml",
@@ -21,6 +21,7 @@ pub const TOP_FILES: [&str; 7] = [
     "messages.toml",
     "texts.toml",
     "sounds.toml",
+    "parts.toml",
 ];
 
 /// Parsed project overlay; `None` means the built-in file is used.
@@ -33,6 +34,7 @@ pub struct GuiProject {
     pub messages: Option<MessagesFile>,
     pub texts: Option<BTreeMap<String, TextDef>>,
     pub sounds: Option<BTreeMap<String, SoundDef>>,
+    pub parts: Option<BTreeMap<String, SavedPart>>,
     pub screens: BTreeMap<String, Screen>,
 }
 
@@ -56,6 +58,7 @@ enum Fragment {
     Messages(MessagesFile),
     Texts(Vec<TextDef>),
     Sounds(Vec<SoundDef>),
+    Parts(Vec<SavedPart>),
     Screen(Screen),
 }
 
@@ -75,6 +78,8 @@ fn parse_fragment(relative: &str, text: &str) -> Result<Fragment, GuiError> {
         Ok(Fragment::Texts(parse_texts(&file, text)?))
     } else if relative == "sounds.toml" {
         Ok(Fragment::Sounds(parse_sounds(&file, text)?))
+    } else if relative == "parts.toml" {
+        Ok(Fragment::Parts(parse_parts(&file, text)?))
     } else if let Some(stem) = relative
         .strip_prefix("screens/")
         .and_then(|rest| rest.strip_suffix(".toml"))
@@ -146,6 +151,9 @@ impl GuiProject {
             Fragment::Sounds(items) => {
                 self.sounds = Some(elements_to_map(items, |item| &item.key, &file, "sound")?);
             }
+            Fragment::Parts(items) => {
+                self.parts = Some(elements_to_map(items, |item| &item.key, &file, "part")?);
+            }
             Fragment::Screen(screen) => {
                 self.screens.insert(screen.key.clone(), screen);
             }
@@ -169,6 +177,8 @@ impl GuiProject {
             self.texts.take().is_some()
         } else if relative == "sounds.toml" {
             self.sounds.take().is_some()
+        } else if relative == "parts.toml" {
+            self.parts.take().is_some()
         } else if let Some(stem) = relative
             .strip_prefix("screens/")
             .and_then(|rest| rest.strip_suffix(".toml"))
@@ -195,6 +205,8 @@ impl GuiProject {
             self.texts.is_some()
         } else if relative == "sounds.toml" {
             self.sounds.is_some()
+        } else if relative == "parts.toml" {
+            self.parts.is_some()
         } else if let Some(stem) = relative
             .strip_prefix("screens/")
             .and_then(|rest| rest.strip_suffix(".toml"))
@@ -229,6 +241,9 @@ impl GuiProject {
         if self.sounds.is_some() {
             paths.push("sounds.toml".to_owned());
         }
+        if self.parts.is_some() {
+            paths.push("parts.toml".to_owned());
+        }
         for key in self.screens.keys() {
             paths.push(format!("screens/{key}.toml"));
         }
@@ -261,6 +276,10 @@ impl GuiProject {
             self.sounds
                 .as_ref()
                 .map(|map| write_sounds(&map.values().cloned().collect::<Vec<_>>()))
+        } else if relative == "parts.toml" {
+            self.parts
+                .as_ref()
+                .map(|map| write_parts(&map.values().cloned().collect::<Vec<_>>()))
         } else if let Some(stem) = relative
             .strip_prefix("screens/")
             .and_then(|rest| rest.strip_suffix(".toml"))
@@ -294,6 +313,9 @@ impl GuiProject {
         }
         if let Some(sounds) = &self.sounds {
             data.sounds = sounds.clone();
+        }
+        if let Some(parts) = &self.parts {
+            data.parts = parts.clone();
         }
         for (key, screen) in &self.screens {
             data.screens.insert(key.clone(), screen.clone());

@@ -165,6 +165,8 @@ pub struct DrawSprite {
     pub sprite_key: String,
     pub state: Option<String>,
     pub frame: u32,
+    /// Nine-part slices `[left, top, right, bottom]` for a resized frame.
+    pub slices: Option<[i32; 4]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -839,6 +841,7 @@ fn draw_edit(
                             sprite_key: body_key.clone(),
                             state: None,
                             frame: 0,
+                            slices: None,
                         }),
                     });
                 }
@@ -863,6 +866,7 @@ fn draw_edit(
                         sprite_key: end_key.clone(),
                         state: None,
                         frame: 0,
+                        slices: None,
                     }),
                 });
             }
@@ -1097,6 +1101,7 @@ fn draw_edit_strength(
                 sprite_key: key.to_owned(),
                 state: None,
                 frame: 0,
+                slices: None,
             }),
         });
     };
@@ -1580,12 +1585,13 @@ fn draw_normal_element(
                     }
                 }
                 if drawable {
-                    let dst_w = if resolved.width.is_some() {
+                    let nine_part = sprite.slices.is_some();
+                    let dst_w = if resolved.width.is_some() || nine_part {
                         resolved.rect[2]
                     } else {
                         rect[2]
                     };
-                    let dst_h = if resolved.height.is_some() || resolved.grow {
+                    let dst_h = if resolved.height.is_some() || resolved.grow || nine_part {
                         resolved.rect[3]
                     } else {
                         rect[3]
@@ -1617,42 +1623,24 @@ fn draw_normal_element(
                                 sprite_key: sprite_key.clone(),
                                 state: state_name.clone(),
                                 frame: frame as u32,
+                                slices: if w != src[2] || h != src[3] {
+                                    sprite.slices
+                                } else {
+                                    None
+                                },
                             }),
                         });
                     };
-                    if let Some([top, middle, bottom]) = sprite.slices
-                        && dst_h != rect[3]
-                    {
-                        let top = top.max(0);
-                        let bottom = bottom.max(0);
-                        let mid_target = (dst_h - top - bottom).max(0);
-                        push_piece(output, x, y, [src[0], src[1], src[2], top], dst_w, top);
-                        push_piece(
-                            output,
-                            x,
-                            y + top,
-                            [src[0], src[1] + top, src[2], middle.max(0)],
-                            dst_w,
-                            mid_target,
-                        );
-                        push_piece(
-                            output,
-                            x,
-                            y + dst_h - bottom,
-                            [src[0], src[1] + top + middle.max(0), src[2], bottom],
-                            dst_w,
-                            bottom,
-                        );
-                    } else {
-                        let mut src = src;
+                    let mut src = src;
+                    if sprite.slices.is_none() {
                         if resolved.width.is_some() {
                             src[2] = src[2].min(resolved.rect[2]);
                         }
                         if resolved.height.is_some() {
                             src[3] = src[3].min(resolved.rect[3]);
                         }
-                        push_piece(output, x, y, src, dst_w, dst_h);
                     }
+                    push_piece(output, x, y, src, dst_w, dst_h);
                 }
             }
         }
@@ -1727,6 +1715,7 @@ fn draw_normal_element(
                                 sprite_key: sprite_key.to_owned(),
                                 state: state_name.clone(),
                                 frame: frame as u32,
+                                slices: None,
                             }),
                         });
                     }
@@ -1809,6 +1798,7 @@ fn draw_normal_element(
                         sprite_key: background.clone(),
                         state: None,
                         frame: 0,
+                        slices: None,
                     }),
                 });
             }
@@ -1875,6 +1865,7 @@ fn draw_normal_element(
                             sprite_key: sprite_key.clone(),
                             state: None,
                             frame: 0,
+                            slices: None,
                         }),
                     });
                 }
@@ -2193,6 +2184,7 @@ fn scrollbar_draw(
                     sprite_key: sprite_key.clone(),
                     state: state_name.map(str::to_owned),
                     frame: 0,
+                    slices: None,
                 }),
             });
         }
@@ -2305,6 +2297,7 @@ fn draw_slider(
                     sprite_key: knob.sprite.clone(),
                     state: state_name.map(str::to_owned),
                     frame: 0,
+                    slices: None,
                 }),
             });
         }

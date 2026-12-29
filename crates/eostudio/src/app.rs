@@ -433,7 +433,7 @@ struct SaveState {
 /// A single-field edit that should refresh only the surfaces that depend on
 /// the changed field instead of every open editor.
 #[derive(Debug, Clone)]
-enum TargetedRefresh {
+pub(crate) enum TargetedRefresh {
     /// More than one distinct targeted edit arrived in one message; the whole
     /// derived-surface refresh must run instead.
     Full,
@@ -449,6 +449,10 @@ enum TargetedRefresh {
         doc: DocKey,
         key: Key,
     },
+    /// A GUI screen, theme or comparison document already refreshed its own
+    /// widgets after an edit; only the lightweight post-revision surfaces
+    /// (search/Find) still need updating.
+    Gui,
 }
 
 impl TargetedRefresh {
@@ -485,6 +489,7 @@ impl TargetedRefresh {
                     key: other_key,
                 },
             ) if doc == other_doc && key == other_key => Self::QuestSource { doc, key },
+            (Self::Gui, Self::Gui) => Self::Gui,
             _ => Self::Full,
         }
     }
@@ -699,6 +704,17 @@ pub struct App {
     /// Open picture picker for the GUI designer, if any.
     pub(crate) gui_picker: Option<crate::gui_doc::picker::GuiPicker>,
     pub(crate) gui_string_picker: Option<crate::gui_doc::string_picker::StringPicker>,
+    pub(crate) gui_screen_dialog: Option<crate::gui_doc::create::GuiScreenDialog>,
+    pub(crate) gui_delete_prompt: Option<crate::gui_doc::create::GuiDeletePrompt>,
+    pub(crate) gui_chooser: Option<crate::gui_doc::chooser::GuiChooser>,
+    pub(crate) gui_part_dialog: Option<crate::gui_doc::create::GuiPartDialog>,
+    /// GUI document histories parked when undoing a New Screen closes its tab,
+    /// so Redo can reopen the tab and continue the same history.
+    pub(crate) parked_gui_history: Vec<(
+        DocKey,
+        crate::gui_doc::GuiHistory,
+        crate::gui_doc::GuiSavePoint,
+    )>,
     /// Parts copied or cut in the GUI designer.
     pub(crate) gui_clipboard: Option<(String, Vec<eostudio_core::gui::Element>)>,
     /// Target of the open color dialog in a GUI document.
@@ -1006,6 +1022,11 @@ impl Application for App {
             paint_clipboard: None,
             gui_picker: None,
             gui_string_picker: None,
+            gui_screen_dialog: None,
+            gui_delete_prompt: None,
+            gui_chooser: None,
+            gui_part_dialog: None,
+            parked_gui_history: Vec::new(),
             gui_clipboard: None,
             gui_color_target: None,
             coord_picker: None,
@@ -1521,7 +1542,7 @@ impl App {
         let refs = Arc::clone(&open.refs);
         let service = self.ref_ui.service();
         match refresh {
-            TargetedRefresh::Full => {}
+            TargetedRefresh::Full | TargetedRefresh::Gui => {}
             TargetedRefresh::RecordField { doc, target, paths } => {
                 if let Some(document) = self.documents.iter_mut().find(|d| d.key == doc)
                     && let Some(editor) = document.editor.as_mut()
@@ -1620,7 +1641,7 @@ impl App {
 
     /// Commits multiple targeted edits from one message, merging compatible
     /// ones and promoting a conflict to a full refresh.
-    fn note_targeted_refresh(&mut self, refresh: TargetedRefresh) {
+    pub(crate) fn note_targeted_refresh(&mut self, refresh: TargetedRefresh) {
         self.pending_targeted_refresh = Some(match self.pending_targeted_refresh.take() {
             Some(existing) => existing.merge(refresh),
             None => refresh,
@@ -1804,6 +1825,10 @@ impl App {
         match message {
             MenuMsg::NewProject => self.open_new_project_dialog(ui),
             MenuMsg::OpenProject => self.show_open_dialog(ui),
+            MenuMsg::NewScreen => {
+                let source = self.bitmaps.clone();
+                crate::gui_doc::create::open_new_screen(self, ui, source.as_ref());
+            }
             MenuMsg::OpenRecent(path) => {
                 self.request_project_switch(ui, PendingSwitch::OpenProject(path))
             }
@@ -2111,6 +2136,31 @@ impl App {
         self.refresh_commands(ui);
         self.sync_caption(ui);
         self.persist_layout(ui);
+    }
+
+    /// Closes a GUI document tab whose new screen was undone, keeping its
+    /// history so Redo can recreate the screen and tab.
+    pub(crate) fn park_closed_gui_document(&mut self, ui: &mut Ui<Msg>, key: &DocKey) -> bool {
+        let Some(index) = self
+            .documents
+            .iter()
+            .position(|document| &document.key == key)
+        else {
+            return false;
+        };
+        let document = self.documents.remove(index);
+        ui.remove_panel(document.panel);
+        self.watch.document_closed(&document.key);
+        self.parked_gui_history
+            .push((key.clone(), document.gui_history, document.gui_save_point));
+        if let Some(active) = self.active_document_key(ui) {
+            self.focus_document(ui, &active);
+        }
+        self.refresh_window_menu(ui);
+        self.refresh_commands(ui);
+        self.sync_caption(ui);
+        self.persist_layout(ui);
+        true
     }
 
     /// Window > Reopen Closed Tab: reopens the latest closed tab that still exists.
@@ -4522,6 +4572,7 @@ impl App {
         self.suppress_recent_record = false;
         self.last_recent_document = None;
         self.project_undo = UndoStack::new();
+        self.parked_gui_history.clear();
         self.retire_map_docks(ui);
         self.nav_history.clear();
         self.navigating_history = false;
@@ -5391,6 +5442,9 @@ impl App {
             )
         {
             crate::gui_doc::undo_redo(self, ui, &key, undo);
+            return;
+        }
+        if !undo && crate::gui_doc::redo_parked_new_screen(self, ui) {
             return;
         }
         let active_index = ui[self.dock]
@@ -12279,13 +12333,22 @@ impl App {
         let active_document = self.active_open_document(ui);
         let tree_focus = self.tree_or_filter_focused(ui);
         if tree_focus || active_document.is_none() {
+            let parked_redo = if tree_focus {
+                None
+            } else {
+                self.parked_gui_history
+                    .iter()
+                    .find_map(|(_, history, _)| history.redo_label().map(str::to_owned))
+            };
             return (
                 self.project_undo
                     .undo_command()
                     .map(|command| undo_action_label(project, command)),
-                self.project_undo
-                    .redo_command()
-                    .map(|command| undo_action_label(project, command)),
+                parked_redo.or_else(|| {
+                    self.project_undo
+                        .redo_command()
+                        .map(|command| undo_action_label(project, command))
+                }),
             );
         }
         let Some(index) = self.active_document_index(ui) else {
