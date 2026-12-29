@@ -669,7 +669,13 @@ impl GuiRun {
 
     // ----- Hit testing -----
 
-    fn hit_at_mut(&mut self, x: i32, y: i32, for_hover: bool) -> Option<HitResult> {
+    fn hit_at_mut(
+        &mut self,
+        x: i32,
+        y: i32,
+        for_hover: bool,
+        include_drop_only: bool,
+    ) -> Option<HitResult> {
         self.sync_window_positions();
         let screens = self.sorted_screens();
         for screen_key in screens.into_iter().rev() {
@@ -681,6 +687,19 @@ impl GuiRun {
                 evaluate_with_hits_metrics(&self.data, &self.state, self.text_metrics());
             self.state.open_screens = saved;
             for area in evaluation.hits.iter().rev() {
+                // A drop-only area is a drag target, not a click target: while
+                // nothing is dragged it must not hide the row or button beneath.
+                if !include_drop_only
+                    && !area.drop.is_empty()
+                    && area.action.is_none()
+                    && area.right_action.is_none()
+                    && area.double_action.is_none()
+                    && area.drag.is_none()
+                    && area.hint.is_none()
+                    && area.tooltip.is_none()
+                {
+                    continue;
+                }
                 let rect = self.hit_rect_for(&screen_key, area, for_hover);
                 let inside = if let Some(shape) = &area.shape {
                     point_in_polygon(x, y, shape)
@@ -732,7 +751,7 @@ impl GuiRun {
             self.record(&events);
             return events;
         }
-        let hover = self.hit_at_mut(x, y, true);
+        let hover = self.hit_at_mut(x, y, true, false);
         let new_id = hover.as_ref().map(|hit| self.hover_id(hit));
         let changed = new_id != self.state.hovered;
         let none_hover = new_id.is_none();
@@ -777,7 +796,7 @@ impl GuiRun {
     pub fn pointer_down(&mut self, x: i32, y: i32, button: MouseButton) -> Vec<RunEvent> {
         let mut events = Vec::new();
         self.state.pointer = Some([x, y]);
-        let Some(hit) = self.hit_at_mut(x, y, false) else {
+        let Some(hit) = self.hit_at_mut(x, y, false, false) else {
             self.state.pressed = None;
             self.record(&events);
             return events;
@@ -927,7 +946,7 @@ impl GuiRun {
         self.slider_drag = None;
         self.held_arrow = None;
         if let Some(drag) = self.item_drag.take()
-            && let Some(hit) = self.hit_at_mut(x, y, false)
+            && let Some(hit) = self.hit_at_mut(x, y, false, true)
         {
             let screen_key = self.screen_of_element(&hit.element).unwrap_or_default();
             let accepted = hit.drop.iter().any(|rule| match drag.kind {
@@ -974,7 +993,7 @@ impl GuiRun {
 
     pub fn double_click(&mut self, x: i32, y: i32) -> Vec<RunEvent> {
         let mut events = self.pointer_move(x, y);
-        let hit = self.hit_at_mut(x, y, false);
+        let hit = self.hit_at_mut(x, y, false, false);
         if let Some(hit) = hit {
             let screen_key = self.screen_of_element(&hit.element).unwrap_or_default();
             let action = hit.double_action.clone().or_else(|| hit.action.clone());
