@@ -89,6 +89,8 @@ impl App {
             | WorkMsg::TargetsRestoreDefaults
             | WorkMsg::TargetsCommit
             | WorkMsg::TargetsResult(_) => self.handle_targets_message(ui, message),
+            #[cfg(test)]
+            WorkMsg::TestSetScheme(_) => self.handle_settings_message(ui, message),
             WorkMsg::SettingsTheme(_)
             | WorkMsg::SettingsScheme(_)
             | WorkMsg::SettingsProjectsFolder(_)

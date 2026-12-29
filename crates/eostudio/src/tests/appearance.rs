@@ -175,6 +175,18 @@ fn appearance_options_live_preview_cancel_ok_and_fit() {
     assert_eq!(h.ui()[theme_combo].text(), "Classic");
     assert_eq!(h.ui()[theme_combo].selection(), Some(0));
     assert_eq!(h.ui()[scheme_combo].text(), "Windows Standard");
+    {
+        let dialog = h.app().settings_dialog.as_ref().expect("Options dialog");
+        let list = dialog.recent_list;
+        let rect = h.widget_rect(list).expect("recent list visible");
+        let metrics = h.ui().theme_metrics();
+        let column = h.ui()[list].columns()[0].get_width();
+        let inner = rect.width - 2 * metrics.field_border.max(0);
+        assert!(
+            column <= inner - 1,
+            "recent projects column fits without a horizontal scroll bar: {column} > {inner}"
+        );
+    }
     for theme in ["Classic", "XP", "Vista"] {
         let rect = h.form_rect(form).expect("Options dialog rect");
         assert!(
@@ -336,21 +348,36 @@ fn appearance_theme_fonts_are_embedded_and_help_lists_licenses() {
 fn dark_test_scheme() -> Scheme {
     let mut dark = Scheme::windows_standard();
     dark.name = "Test Dark".to_owned();
+    dark.desktop = Color::rgb(0x101010);
+    dark.app_workspace = Color::rgb(0x202020);
+    dark.active_border = Color::rgb(0x4a4a4a);
+    dark.inactive_border = Color::rgb(0x3a3a3a);
     dark.window = Color::rgb(0x1e1e1e);
     dark.window_text = Color::rgb(0xf0f0f0);
+    dark.window_frame = Color::rgb(0x808080);
     dark.button_face = Color::rgb(0x2b2b2b);
+    dark.button_highlight = Color::rgb(0xe0e0e0);
+    dark.button_light = Color::rgb(0x505050);
+    dark.button_shadow = Color::rgb(0x121212);
+    dark.button_dark_shadow = Color::rgb(0x000000);
     dark.button_text = Color::rgb(0xf0f0f0);
-    dark.gray_text = Color::rgb(0xa8a8a8);
+    dark.gray_text = Color::rgb(0xb8b8b8);
     dark.menu = Color::rgb(0x2b2b2b);
     dark.menu_text = Color::rgb(0xf0f0f0);
     dark.scrollbar = Color::rgb(0x2b2b2b);
     dark.highlight = Color::rgb(0x2f5f9f);
     dark.highlight_text = Color::rgb(0xffffff);
+    dark.hot_light = Color::rgb(0x8fc0ff);
+    dark.link = Color::rgb(0x8fc0ff);
+    dark.error_text = Color::rgb(0xff9a9a);
+    dark.info_background = Color::rgb(0x333333);
+    dark.info_text = Color::rgb(0xf0f0f0);
     dark.active_caption = Color::rgb(0x1b1b1b);
     dark.gradient_active_caption = Color::rgb(0x303030);
     dark.caption_text = Color::rgb(0xf0f0f0);
     dark.inactive_caption = Color::rgb(0x2a2a2a);
-    dark.inactive_caption_text = Color::rgb(0xb0b0b0);
+    dark.gradient_inactive_caption = Color::rgb(0x383838);
+    dark.inactive_caption_text = Color::rgb(0xc0c0c0);
     dark
 }
 
@@ -386,4 +413,242 @@ fn appearance_app_colors_meet_contrast_in_every_scheme() {
     let dark = crate::app_colors::AppColors::from_scheme(&dark_test_scheme());
     assert_ne!(light.code_keyword, dark.code_keyword);
     assert_ne!(light.graph_background, dark.graph_background);
+}
+
+fn find_quest_key(project: &Project, needle: &str) -> Option<Key> {
+    project
+        .quests
+        .iter()
+        .find(|(_, source)| source.text.contains(needle))
+        .map(|(key, _)| key.clone())
+}
+
+fn settle_review(h: &mut Harness<App>) {
+    let _ = h.render();
+    let _ = h.wait_for_message(Duration::from_millis(10));
+    let _ = h.render();
+    let _ = h.render();
+}
+
+fn review_shot(h: &mut Harness<App>, theme: &str, size: &str, name: &str) {
+    settle_review(h);
+    save_app_screenshot(h, &format!("r8-theme-{theme}-{size}-{name}.png"));
+}
+
+#[test]
+#[ignore = "appearance review screenshots (run with --ignored)"]
+fn ux_theme_review_screenshots() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping ux_theme_review_screenshots: server test data missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping ux_theme_review_screenshots: client test data missing");
+        return;
+    };
+    for theme in ["XP", "Vista", "Dark"] {
+        for (width, height) in [(1024i32, 768i32), (1920, 1080)] {
+            let temp = TempDir::new(&format!("r8-theme-{theme}-{width}"));
+            let config = temp.path.join("config");
+            let project_dir = temp.path.join("project");
+            fs::create_dir_all(&config).expect("config dir");
+            import_test_project_with_client(&server, &client_dir, &project_dir);
+            let hooks = TestHooks::set(Some(config), Some(project_dir));
+            let (theme_name, scheme_name) = match theme {
+                "XP" => ("XP", "Luna Blue"),
+                "Vista" => ("Vista", "Aero Basic"),
+                _ => ("Classic", "Windows Standard"),
+            };
+            let settings = Settings {
+                theme: theme_name.to_owned(),
+                color_scheme: scheme_name.to_owned(),
+                reopen_last_project: true,
+                ..Settings::default()
+            };
+            settings.save().expect("seed review settings");
+            let mut h = Harness::<App>::new(width as u32, height as u32).expect("a GPU adapter");
+            let deadline = Instant::now() + Duration::from_secs(60);
+            while h.app().open.is_none() {
+                assert!(Instant::now() < deadline, "project load timed out");
+                let _ = h.wait_for_message(Duration::from_millis(100));
+            }
+            maximize_main_form(&mut h);
+            settle_review(&mut h);
+            if theme == "Dark" {
+                h.send(Msg::Work(WorkMsg::TestSetScheme(dark_test_scheme())));
+                settle_review(&mut h);
+            }
+            let project = h.app().open.as_ref().expect("project").project.clone();
+            let size = format!("{width}x{height}");
+
+            // 1. Main window with Start page (the empty workspace after opening a project).
+            review_shot(&mut h, theme, &size, "start-page");
+
+            // 2. Item editor.
+            if let Some(key) = m47_v1_sorted_keys(&project, "items").first().cloned() {
+                m47_v1_close_all_docs(&mut h);
+                let doc = m47_v1_open_record(&mut h, "items", &key);
+                w2_settle_thumbs(&mut h);
+                w2_scroll_top(&mut h, &doc);
+                review_shot(&mut h, theme, &size, "item-editor");
+            }
+
+            // 3. Quest source and 4. state graph.
+            if let Some(key) = find_quest_key(&project, "Ayla's Quest") {
+                m47_v1_close_all_docs(&mut h);
+                let doc = DocKey::Quest(key.clone());
+                h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+                settle_review(&mut h);
+                h.send(Msg::Quest(crate::msg::QuestMsg::TabSelected {
+                    doc: doc.clone(),
+                    index: 0,
+                }));
+                review_shot(&mut h, theme, &size, "quest-source");
+                h.send(Msg::Quest(crate::msg::QuestMsg::TabSelected {
+                    doc,
+                    index: 1,
+                }));
+                let deadline = Instant::now() + Duration::from_secs(30);
+                loop {
+                    let _ = h.render();
+                    let ready = h
+                        .app()
+                        .documents
+                        .iter()
+                        .find(|document| matches!(&document.key, DocKey::Quest(k) if k == &key))
+                        .and_then(|document| document.quest.as_ref())
+                        .is_some_and(|quest| quest.graph_fitted && quest.graph_size.0 > 400);
+                    if ready || Instant::now() >= deadline {
+                        break;
+                    }
+                    let _ = h.wait_for_message(Duration::from_millis(20));
+                }
+                review_shot(&mut h, theme, &size, "quest-graph");
+            }
+
+            // 5. Map with panels.
+            if let Some(map_key) = project.map_documents.keys().next().cloned() {
+                m47_v1_close_all_docs(&mut h);
+                let _doc = m47_v1_open_map(&mut h, &map_key);
+                w2_settle_thumbs(&mut h);
+                settle_review(&mut h);
+                review_shot(&mut h, theme, &size, "map");
+            }
+
+            // 6. Paint.
+            if project.graphics.files.contains_key("gfx021") {
+                m47_v1_close_all_docs(&mut h);
+                let ids = project.gfx_ids("gfx021");
+                let paint_id = if ids.contains(&7) {
+                    7
+                } else {
+                    ids.into_iter().next().unwrap_or(1)
+                };
+                let paint_doc = DocKey::GfxPaint {
+                    file: "gfx021".to_owned(),
+                    id: paint_id,
+                };
+                h.send(Msg::Document(DocumentMsg::Open(paint_doc)));
+                w2_settle_thumbs(&mut h);
+                review_shot(&mut h, theme, &size, "paint");
+            }
+
+            // 7. Comparison (two item records).
+            let item_keys: Vec<Key> = m47_v1_sorted_keys(&project, "items");
+            if item_keys.len() >= 2 {
+                m47_v1_close_all_docs(&mut h);
+                let compare = DocKey::Compare {
+                    table: "items".to_owned(),
+                    left: item_keys[0].clone(),
+                    right: item_keys[1].clone(),
+                };
+                h.send(Msg::Document(DocumentMsg::Open(compare)));
+                settle_review(&mut h);
+                review_shot(&mut h, theme, &size, "compare");
+            }
+
+            // 8. Options dialog.
+            h.send(Msg::Menu(MenuMsg::Options));
+            settle_review(&mut h);
+            review_shot(&mut h, theme, &size, "options");
+            h.press_key(InputKey::Escape, Modifiers::NONE);
+            settle_review(&mut h);
+            drop(h);
+            drop(hooks);
+        }
+    }
+}
+
+#[test]
+fn appearance_switch_with_project_open_refreshes_and_stays_quick() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("appearance-switch-speed") else {
+        eprintln!(
+            "skipping appearance_switch_with_project_open_refreshes_and_stays_quick: test data missing"
+        );
+        return;
+    };
+    let form = h.app().form;
+    h.ui().set_form_size(form, 1024, 768);
+    settle(&mut h);
+    // Open an item editor and a quest graph so the refresh touches custom drawings.
+    if let Some(key) = m47_v1_sorted_keys(&project, "items").first().cloned() {
+        let _doc = m47_v1_open_record(&mut h, "items", &key);
+        w2_settle_thumbs(&mut h);
+    }
+    if let Some(key) = find_quest_key(&project, "Ayla's Quest") {
+        let doc = DocKey::Quest(key.clone());
+        h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        settle(&mut h);
+        h.send(Msg::Quest(crate::msg::QuestMsg::TabSelected {
+            doc: doc.clone(),
+            index: 1,
+        }));
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let _ = h.render();
+            let ready = h
+                .app()
+                .documents
+                .iter()
+                .find(|document| matches!(&document.key, DocKey::Quest(k) if k == &key))
+                .and_then(|document| document.quest.as_ref())
+                .is_some_and(|quest| quest.graph_fitted && quest.graph_size.0 > 400);
+            if ready || Instant::now() >= deadline {
+                break;
+            }
+            let _ = h.wait_for_message(Duration::from_millis(20));
+        }
+        settle(&mut h);
+    }
+    let dark = dark_test_scheme();
+    h.send(Msg::Work(WorkMsg::TestSetScheme(dark.clone())));
+    settle(&mut h);
+    assert!(
+        eostudio::icons::dark_face(),
+        "dark scheme selects dark-face icons"
+    );
+    let dark_icon = eostudio::icons::image(eostudio::icons::Icon::New);
+    h.send(Msg::Work(
+        WorkMsg::TestSetScheme(Scheme::windows_standard()),
+    ));
+    settle(&mut h);
+    assert_eq!(h.ui().scheme().name, "Windows Standard");
+    assert!(
+        !eostudio::icons::dark_face(),
+        "light scheme restores light-face icons"
+    );
+    let light_icon = eostudio::icons::image(eostudio::icons::Icon::New);
+    assert_ne!(dark_icon.rgba(), light_icon.rgba());
+
+    // Switching theme with a project open stays under the interaction budget.
+    let started = Instant::now();
+    h.send(Msg::Work(WorkMsg::SettingsTheme(1)));
+    let elapsed = started.elapsed();
+    settle(&mut h);
+    assert_eq!(h.ui().theme().map(Theme::name), Some("XP Luna"));
+    eprintln!("appearance switch with project open: {elapsed:?}");
+    assert!(
+        elapsed < Duration::from_millis(200),
+        "switching theme with a project open took {elapsed:?}, expected under 200 ms"
+    );
 }

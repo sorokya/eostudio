@@ -63,6 +63,7 @@ pub fn show_settings_dialog(
 ) -> SettingsDialog {
     let width = 640;
     let height = 605;
+    let metrics = ui.theme_metrics();
     let mut form = ui
         .form()
         .caption("Options")
@@ -180,16 +181,30 @@ pub fn show_settings_dialog(
 
     let recent_group = form.add(GroupBox::new("Recent Projects").bounds(12, 248, width - 24, 118));
     let recent_button_x = width - 24 - 12 - 96;
+    let recent_list_width = recent_button_x - 8 - 12;
+    // Fit the single column inside the field border and (when the list
+    // overflows) its vertical scroll bar, so no horizontal scroll bar appears.
+    let recent_entries = settings.recent_projects.len().max(1);
+    let list_row = crate::list_style::TEXT_ROW_HEIGHT;
+    let visible_rows = (62 / list_row.max(1)).max(1) as usize;
+    let recent_column = recent_list_width
+        - 2 * metrics.field_border.max(0)
+        - if recent_entries > visible_rows {
+            metrics.scrollbar_size.max(0)
+        } else {
+            0
+        }
+        - 1;
     let recent_list = form.add_to(
         recent_group,
         ListView::new()
-            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
+            .row_height(list_row)
             .accessible_name("Recent Projects")
             .row_select(true)
             .show_header(false)
-            .column(Column::new("Project").width(recent_button_x - 8 - 12))
+            .column(Column::new("Project").width(recent_column.max(120)))
             .items(recent_items(&settings.recent_projects))
-            .bounds(12, 24, recent_button_x - 8 - 12, 62),
+            .bounds(12, 24, recent_list_width, 62),
     );
     form.add_to(
         recent_group,
@@ -295,6 +310,12 @@ pub fn show_settings_dialog(
 impl App {
     pub(crate) fn handle_settings_message(&mut self, ui: &mut Ui<Msg>, message: WorkMsg) {
         match message {
+            #[cfg(test)]
+            WorkMsg::TestSetScheme(scheme) => {
+                ui.set_scheme(scheme);
+                self.appearance.scheme = ui.scheme().name.clone();
+                self.refresh_after_appearance(ui);
+            }
             WorkMsg::SettingsTheme(index) => {
                 let Some(theme_name) = appearance::THEME_NAMES.get(index).copied() else {
                     return;

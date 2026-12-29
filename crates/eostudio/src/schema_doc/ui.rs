@@ -2634,9 +2634,41 @@ fn layout_sample(ui: &mut Ui<Msg>, state: &mut SchemaDoc, content_w: i32, h: i32
             fields_w,
             avail_h,
         );
-        let inner = (fields_w - 4).max(120);
-        let field_w = (inner * 38 / 100).clamp(80, 200);
-        let range_w = 54.min(inner.saturating_sub(field_w + 50));
+        let metrics = ui.theme_metrics();
+        // Leave room for the field border and vertical scroll bar so the grid
+        // never shows a horizontal scroll bar; size the name column to fit
+        // the longest field path and let the bytes column take the rest.
+        let inner =
+            (fields_w - 2 * metrics.field_border.max(0) - metrics.scrollbar_size.max(0) - 4)
+                .max(120);
+        let range_text_w = state
+            .sample_field_ranges
+            .iter()
+            .map(|range| {
+                ui.text_size(
+                    &format!("{}..{}", range.range.start, range.range.end),
+                    false,
+                )
+                .width
+            })
+            .max()
+            .unwrap_or(0)
+            .max(ui.text_size("Range", false).width)
+            + 14;
+        let range_w = range_text_w.clamp(54, 110);
+        let bytes_w = (ui.text_size("Bytes", false).width + 14).max(64);
+        let field_text_w = state
+            .sample_field_ranges
+            .iter()
+            .map(|range| ui.text_size(&range.path, false).width)
+            .max()
+            .unwrap_or(0)
+            .max(ui.text_size("Field", false).width)
+            + 14;
+        let field_w = field_text_w
+            .max(80)
+            .min((inner - range_w - bytes_w).max(80));
+        let range_w = range_w.min((inner - field_w - bytes_w.min(inner / 3)).max(54));
         let bytes_w = (inner - field_w - range_w).max(50);
         ui[state.sample_fields_grid].set_column_width(0, field_w);
         ui[state.sample_fields_grid].set_column_width(1, range_w);

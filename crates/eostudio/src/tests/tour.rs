@@ -3392,6 +3392,37 @@ fn m11_final_tour() {
 // UX screenshot tour (refresh): every screen at 1024x768 and 1920x1080
 // ---------------------------------------------------------------------------
 
+fn ux_tour_theme_settings() -> (String, String) {
+    let theme = std::env::var("EOSTUDIO_TOUR_THEME")
+        .or_else(|_| std::env::var("EOSTUDIO_THEME"))
+        .ok()
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| crate::appearance::DEFAULT_THEME.to_owned());
+    let theme = crate::appearance::theme_name(theme.trim()).to_owned();
+    let scheme = std::env::var("EOSTUDIO_TOUR_SCHEME")
+        .or_else(|_| std::env::var("EOSTUDIO_SCHEME"))
+        .ok()
+        .map(|name| name.trim().to_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| {
+            let built = crate::appearance::build_theme(&theme);
+            built.default_scheme().name.clone()
+        });
+    (theme, scheme)
+}
+
+fn seed_tour_settings() {
+    let (theme, color_scheme) = ux_tour_theme_settings();
+    let mut settings = Settings {
+        theme,
+        color_scheme,
+        reopen_last_project: false,
+        ..Settings::default()
+    };
+    settings.recent_projects.clear();
+    settings.save().expect("seed tour settings");
+}
+
 fn ux_tour_dir() -> PathBuf {
     review_dir().join("tour")
 }
@@ -3704,6 +3735,7 @@ fn ux_audit_tour() {
         let config = temp.path.join(format!("config-{size_label}"));
         fs::create_dir_all(&config).expect("create test config directory");
         let hooks = TestHooks::set(Some(config), None);
+        seed_tour_settings();
         let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
         let main_form = h.app().form;
         h.ui().set_form_size(main_form, width as i32, height as i32);

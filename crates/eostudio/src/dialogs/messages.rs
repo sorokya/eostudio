@@ -215,6 +215,9 @@ pub enum WorkMsg {
     TargetsResult(ModalResult),
 
     // Settings dialog.
+    /// Test hook: apply a constructed color scheme through the normal appearance refresh.
+    #[cfg(test)]
+    TestSetScheme(bevel::Scheme),
     SettingsTheme(usize),
     SettingsScheme(Option<usize>),
     SettingsProjectsFolder(String),
