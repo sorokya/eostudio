@@ -6662,6 +6662,131 @@ fn r7_paint_client_toolbar_shows_place_text_and_starts_left() {
 }
 
 #[test]
+fn r7_drag3_point4_paint_edit_offsets_is_an_icon_and_toolbar_fits_at_1024() {
+    let Some((mut h, _temp, _hooks, project)) = open_review_project("r7-drag3-point4", 1024, 768)
+    else {
+        eprintln!("skipping r7_drag3_point4: test data is missing");
+        return;
+    };
+    let entry = gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"))
+        .into_iter()
+        .next()
+        .expect("an NPC entry");
+    let key = open_paint(&mut h, "gfx021", entry.id);
+    let _ = h.render();
+    let _ = h.render();
+    let (panel, view, toolbar) = {
+        let doc = paint_doc(&h, &key);
+        (
+            doc.client_panel,
+            doc.client_view,
+            crate::client_view::ClientToolbar {
+                bar: doc.client_toolbar.bar,
+                zoom_out: doc.client_toolbar.zoom_out,
+                zoom: doc.client_toolbar.zoom,
+                zoom_in: doc.client_toolbar.zoom_in,
+                fit: doc.client_toolbar.fit,
+                grid: doc.client_toolbar.grid,
+                play: doc.client_toolbar.play,
+                directions: doc.client_toolbar.directions,
+                place: doc.client_toolbar.place,
+                random: doc.client_toolbar.random,
+                layer: doc.client_toolbar.layer,
+                edit_offsets: doc.client_toolbar.edit_offsets,
+            },
+        )
+    };
+    let edit = h
+        .find::<Button<Msg>>("Edit Offsets")
+        .expect("Edit Offsets button");
+    assert_eq!(
+        toolbar.edit_offsets,
+        Some(edit),
+        "Paint uses the shared toolbar Edit Offsets button"
+    );
+    let edit_rect = h.widget_rect(edit).expect("Edit Offsets visible");
+    assert!(
+        edit_rect.width <= 20 && edit_rect.height == 22,
+        "Edit Offsets is an icon button like its neighbors: {edit_rect:?}"
+    );
+    assert_eq!(
+        h.ui()[edit].caption(),
+        "",
+        "the icon replaces the long caption"
+    );
+    assert!(
+        h.ui()[edit].hint_text().contains("Edit Offsets"),
+        "the caption is in the tooltip: {:?}",
+        h.ui()[edit].hint_text()
+    );
+
+    let panel_rect = h.widget_rect(panel).expect("Paint Client View panel");
+    let view_rect = h.widget_rect(view).expect("Paint Client View");
+    let mut handles = vec![
+        toolbar.zoom_out,
+        toolbar.zoom,
+        toolbar.zoom_in,
+        toolbar.fit,
+        toolbar.grid,
+        toolbar.play,
+        toolbar.place,
+        toolbar.random,
+        edit,
+    ];
+    handles.extend(toolbar.directions);
+    let mut rects: Vec<(bevel::Rect, String)> = Vec::new();
+    for handle in handles {
+        let rect = h
+            .widget_rect(handle)
+            .unwrap_or_else(|| panic!("toolbar handle {handle:?} visible at 1024"));
+        assert!(
+            rect.width > 0 && rect.height > 0,
+            "toolbar control has a real size: {rect:?}"
+        );
+        assert!(
+            rect.x >= panel_rect.x && rect.right() <= panel_rect.right(),
+            "toolbar control inside the Client View panel: {rect:?} / {panel_rect:?}"
+        );
+        assert!(
+            rect.right() <= view_rect.right(),
+            "toolbar control not cut off: {rect:?} / {view_rect:?}"
+        );
+        rects.push((rect, format!("{handle:?}")));
+    }
+    let zoom_rect = h.widget_rect(toolbar.zoom).expect("zoom button");
+    let zoom_text_w = h.ui().text_size("200%", false).width;
+    assert!(
+        zoom_rect.width >= zoom_text_w + 4,
+        "the zoom text has room: {zoom_rect:?} text {zoom_text_w}"
+    );
+    rects.sort_by_key(|(rect, _)| rect.x);
+    let first_y = rects[0].0.y;
+    for (rect, name) in &rects {
+        assert!(
+            (rect.y - first_y).abs() <= 1,
+            "{name} shares the one row: {rect:?}"
+        );
+    }
+    // No button overlaps or leaves a gap that looks clipped; all fit left to right.
+    for pair in rects.windows(2) {
+        let (a, b) = (&pair[0].0, &pair[1].0);
+        assert!(
+            a.right() <= b.x + 1,
+            "toolbar controls do not overlap: {a:?} / {b:?}"
+        );
+    }
+    // Turning it on keeps the line under the view naming what is edited.
+    h.click_widget(edit);
+    let _ = h.render();
+    assert!(paint_doc(&h, &key).edit_offsets);
+    assert!(h.ui()[edit].is_checked());
+    let label = paint_doc(&h, &key).client_edit_label;
+    assert!(
+        h.widget_rect(label).is_some(),
+        "the edit line remains under the view"
+    );
+}
+#[test]
 fn r7_drag2_point5_shared_toolbar_starts_left_one_row_in_paint_library_and_client_drawing() {
     let Some((mut h, _temp, _hooks, project)) = open_review_project("r7-drag2-point5", 1920, 1080)
     else {

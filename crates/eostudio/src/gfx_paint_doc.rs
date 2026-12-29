@@ -3348,6 +3348,7 @@ pub(crate) enum ClientGlyph {
     Up,
     Right,
     Dice,
+    EditOffsets,
 }
 
 pub(crate) fn client_glyph_image(glyph: ClientGlyph) -> Image {
@@ -3386,7 +3387,7 @@ pub(crate) fn client_glyph_image(glyph: ClientGlyph) -> Image {
                         ClientGlyph::Down => (x, 15 - y),
                         ClientGlyph::Right => (y, 15 - x),
                         ClientGlyph::Left => (15 - y, x),
-                        ClientGlyph::Dice => unreachable!(),
+                        ClientGlyph::Dice | ClientGlyph::EditOffsets => unreachable!(),
                     };
                     let ch = UP[sy as usize].as_bytes()[sx as usize];
                     let color = match ch {
@@ -3395,6 +3396,37 @@ pub(crate) fn client_glyph_image(glyph: ClientGlyph) -> Image {
                         _ => continue,
                     };
                     put(&mut pixels, x, y, color);
+                }
+            }
+        }
+        ClientGlyph::EditOffsets => {
+            const OFFSETS: [&str; 16] = [
+                "................",
+                ".......##.......",
+                "......#BB#......",
+                ".....#BBBB#.....",
+                "....#BBBBBB#....",
+                "...#..#BB#..#...",
+                "..#B#..##..#B#..",
+                ".#BB#..YY..#BB#.",
+                ".#BBBBBBBBBBBB#.",
+                ".#BBBBBBBBBBBB#.",
+                ".#BB#..YY..#BB#.",
+                "..#B#..##..#B#..",
+                "...#..#BB#..#...",
+                "....#BBBBBB#....",
+                ".....#BBBB#.....",
+                "......#BB#......",
+            ];
+            for (y, row) in OFFSETS.iter().enumerate() {
+                for (x, ch) in row.bytes().enumerate() {
+                    let color = match ch {
+                        b'#' => palette(b'#'),
+                        b'B' => palette(b'B'),
+                        b'Y' => palette(b'Y'),
+                        _ => continue,
+                    };
+                    put(&mut pixels, x as i32, y as i32, color);
                 }
             }
         }

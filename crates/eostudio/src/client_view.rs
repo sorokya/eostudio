@@ -3661,12 +3661,15 @@ pub fn build_toolbar<M: 'static + Send + Clone>(
     let edit_offsets = edit_toggle.map(|toggle| {
         ui.add(
             bar,
-            Button::new("Edit Offsets")
+            Button::new("")
+                .image(crate::gfx_paint_doc::client_glyph_image(
+                    crate::gfx_paint_doc::ClientGlyph::EditOffsets,
+                ))
                 .toggle(true)
                 .checked(false)
                 .accessible_name("Edit Offsets")
-                .hint("Drag drawing offsets in the view")
-                .bounds(0, 1, 76, 22)
+                .hint("Edit Offsets: drag drawing offsets in the view")
+                .bounds(0, 1, 18, 22)
                 .on_toggle(move |checked| toggle(checked)),
         )
     });
@@ -3699,12 +3702,11 @@ pub fn layout_toolbar<M: 'static + Send + Clone>(
 ) {
     let width = width.max(1);
     ui[toolbar.bar].set_bounds(x, y, width, CLIENT_TOOLBAR_HEIGHT);
-    let edit_w = toolbar.edit_offsets.map_or(0, |_| 80);
     let layer_w = if layer_available { 16 } else { 0 };
-    let icon_count = 11;
-    let available = (width - layer_w - edit_w).max(1);
-    let default_icon_w = ((available - 24) / icon_count).clamp(14, 18);
-    let default_zoom_w = (available - default_icon_w * icon_count).clamp(24, 40);
+    let icon_count = 11 + i32::from(toolbar.edit_offsets.is_some());
+    let available = (width - layer_w).max(1);
+    let default_icon_w = ((available - 32) / icon_count).clamp(14, 18);
+    let default_zoom_w = (available - default_icon_w * icon_count).clamp(32, 42);
     let caption = ui[toolbar.place].caption().to_owned();
     let text_w = if caption.is_empty() {
         0
@@ -3722,15 +3724,15 @@ pub fn layout_toolbar<M: 'static + Send + Clone>(
                 continue;
             }
             let candidate_place = (16 + 4 + text_w + 4).max(candidate_icon);
-            let spare = width - layer_w - edit_w - candidate_icon * icon_count - zoom_w;
+            let spare = width - layer_w - candidate_icon * icon_count - zoom_w;
             if candidate_place - candidate_icon <= spare {
                 icon_w = candidate_icon;
                 place_w = candidate_place;
                 shown = caption.clone();
                 break;
             }
-            let min_zoom = 24;
-            let spare = width - layer_w - edit_w - candidate_icon * icon_count - min_zoom;
+            let min_zoom = 32;
+            let spare = width - layer_w - candidate_icon * icon_count - min_zoom;
             if candidate_place - candidate_icon <= spare {
                 icon_w = candidate_icon;
                 zoom_w = min_zoom;
@@ -3766,7 +3768,7 @@ pub fn layout_toolbar<M: 'static + Send + Clone>(
         ui[toolbar.layer].set_bounds(0, 1, 0, 0);
     }
     if let Some(edit) = toolbar.edit_offsets {
-        ui[edit].set_bounds(cursor + 4, 1, 76, CLIENT_TOOLBAR_HEIGHT - 2);
+        place(ui, edit, icon_w);
         ui[edit].set_visible(true);
     }
 }
