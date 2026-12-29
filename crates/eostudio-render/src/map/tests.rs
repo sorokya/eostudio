@@ -1741,7 +1741,7 @@ fn warp_rest_draws_calm_markers_landing_outlines_and_stack_badge() {
     assert_eq!(
         local_markers[0].0,
         at(local).0,
-        "small marker centres on tile"
+        "small marker centers on tile"
     );
     assert!(
         matches!(local_markers[0].1, Blend::Alpha(alpha) if (170..=190).contains(&alpha)),

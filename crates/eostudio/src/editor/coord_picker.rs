@@ -428,7 +428,6 @@ pub struct CoordPicker {
     pub selected_tile: Option<(i32, i32)>,
     /// Whether the picked destination applies to this warp or its doorway.
     pub(crate) warp_scope: WarpDestinationScope,
-    pub(crate) warp_group_count: usize,
     pub(crate) warp_scope_this: Option<Handle<RadioButton<Msg>>>,
     pub(crate) warp_scope_all: Option<Handle<RadioButton<Msg>>>,
 }
@@ -903,7 +902,6 @@ fn open_purpose(
         press: None,
         selected_tile: highlight,
         warp_scope: WarpDestinationScope::Doorway,
-        warp_group_count,
         warp_scope_this,
         warp_scope_all,
     })
@@ -1243,7 +1241,6 @@ impl App {
                         ui[radio].set_checked(scope == WarpDestinationScope::Doorway);
                     }
                 }
-                return;
             }
             CoordPickerMsg::Result(result) => {
                 if result == ModalResult::Ok {

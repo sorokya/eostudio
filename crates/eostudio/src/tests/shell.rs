@@ -609,8 +609,8 @@ fn problems_incremental_edits_focus_and_goto_picker() {
     let counts_with =
         |severity: Severity| expected.iter().filter(|p| p.severity == severity).count();
     assert_eq!(counts_with(Severity::Error), 22);
-    assert_eq!(counts_with(Severity::Warning), 59);
-    assert_eq!(counts_with(Severity::Info), 7);
+    assert_eq!(counts_with(Severity::Warning), 270);
+    assert_eq!(counts_with(Severity::Info), 187);
     eprintln!(
         "loaded problems: {} total ({} errors, {} warnings, {} info)",
         expected.len(),
@@ -625,8 +625,8 @@ fn problems_incremental_edits_focus_and_goto_picker() {
         (state.error_button, state.warning_button, state.info_button)
     };
     assert_eq!(h.ui()[error_button].caption(), "Errors (22)");
-    assert_eq!(h.ui()[warning_button].caption(), "Warnings (59)");
-    assert_eq!(h.ui()[info_button].caption(), "Info (7)");
+    assert_eq!(h.ui()[warning_button].caption(), "Warnings (270)");
+    assert_eq!(h.ui()[info_button].caption(), "Info (187)");
     assert!(h.ui()[error_button].is_checked());
     assert!(h.ui()[warning_button].is_checked());
     assert!(h.ui()[info_button].is_checked());
@@ -637,9 +637,16 @@ fn problems_incremental_edits_focus_and_goto_picker() {
         .expect("save Problems snapshot");
     // Clicking a toggle hides that severity; clicking again restores it.
     let total_rows = h.ui()[list].len();
+    let info_rows = h
+        .app()
+        .problem_state
+        .view
+        .iter()
+        .filter(|row| row.problem.severity == Severity::Info)
+        .count();
     h.click_widget(info_button);
     assert!(!h.ui()[info_button].is_checked());
-    assert_eq!(h.ui()[list].len(), total_rows - 7);
+    assert_eq!(h.ui()[list].len(), total_rows - info_rows);
     h.click_widget(info_button);
     assert!(h.ui()[info_button].is_checked());
     assert_eq!(h.ui()[list].len(), total_rows);
@@ -7461,7 +7468,7 @@ fn r3_badges_real_full_project_warnings_and_autohide_screenshots() {
         let (errors, warnings, _) = crate::shell::problems::counts(h.app().problem_state.all());
         assert_eq!(
             (errors, warnings),
-            (22, 59),
+            (22, 270),
             "the full test project fixture keeps its problem counts"
         );
         let host = h.app().dock;
@@ -7513,9 +7520,10 @@ fn r3_badges_real_full_project_warnings_and_autohide_screenshots() {
         let _ = h.render();
         let _ = h.render();
 
+        let (errors, warnings, _) = crate::shell::problems::counts(h.app().problem_state.all());
         assert_eq!(
             badge_text(&mut h, crate::shell::dock::PROBLEMS_ID),
-            Some("81".to_owned()),
+            Some((errors + warnings).to_string()),
             "Problems badge counts errors and warnings"
         );
         assert_eq!(

@@ -31,23 +31,6 @@ use crate::documents::DocKey;
 use crate::map_edit::set_record_value_path;
 use crate::msg::{MapMsg, Msg};
 
-/// Resolved data of one warp record, including its destination group.
-#[derive(Debug, Clone)]
-pub struct WarpRecordInfo {
-    /// Source tile, when the record has coordinates.
-    pub tile: Option<(i32, i32)>,
-    /// Destination map, when one is referenced.
-    pub dest_map: Option<Key>,
-    /// Landing tile on the destination map (or the map itself for a local warp).
-    pub dest_tile: (i32, i32),
-    /// Whether the destination map exists in the project.
-    pub valid_destination: bool,
-    /// Whether the warp stays on the map it stands on.
-    pub local: bool,
-    /// Group id in the map's [`WarpGroups`], when valid.
-    pub group: Option<usize>,
-}
-
 /// Computes the warp groups for every warp record of `map`, in warp-layer
 /// record order, from the project's map keys and destinations.
 pub fn map_warp_groups(
@@ -56,35 +39,59 @@ pub fn map_warp_groups(
     map_key: &Key,
     map: &CoreMapDocument,
 ) -> WarpGroups {
+    map_warp_groups_named(project, schema, map_key.as_str(), map)
+}
+
+/// Computes warp groups with an explicit current-map name (for scenes built
+/// from a map clone without its key).
+pub fn map_warp_groups_named(
+    project: &Project,
+    schema: &Schema,
+    current_map: &str,
+    map: &CoreMapDocument,
+) -> WarpGroups {
     let Some(layer) = entity_layer_by_role(schema, "warp") else {
-        return WarpGroups::compute(map_key.as_str(), &[]);
+        return WarpGroups::compute(current_map, &[]);
     };
+    struct OwnedWarp {
+        source_tile: Option<(i32, i32)>,
+        dest_map: Option<Key>,
+        dest_tile: (i32, i32),
+        valid: bool,
+    }
     let records = entity_layer_records(map, &layer.key);
-    let mut owned: Vec<(Option<(i32, i32)>, Option<Key>, (i32, i32), bool)> =
-        Vec::with_capacity(records.len());
+    let mut owned: Vec<OwnedWarp> = Vec::with_capacity(records.len());
     for record in records {
         let tile = entity_coord(&layer.fields, record);
-        let mut entry = (tile, None, (0, 0), false);
+        let mut entry = OwnedWarp {
+            source_tile: tile,
+            dest_map: None,
+            dest_tile: (0, 0),
+            valid: false,
+        };
         if let Some(triple) = entity_coord_triples(layer, record)
             .into_iter()
             .find(|triple| triple.table.as_deref() == Some("maps") || triple.table.is_none())
             && let RefValue::Key(target) = triple.map
         {
-            let valid = project.map_documents.contains_key(&target);
-            entry = (tile, Some(target), (triple.x, triple.y), valid);
+            entry.dest_map = Some(target);
+            entry.dest_tile = (triple.x, triple.y);
+            entry.valid = project
+                .map_documents
+                .contains_key(entry.dest_map.as_ref().expect("just set"));
         }
         owned.push(entry);
     }
     let entries: Vec<WarpEntry<'_>> = owned
         .iter()
-        .map(|(tile, dest_map, dest_tile, valid)| WarpEntry {
-            source_tile: *tile,
-            dest_map: dest_map.as_ref().map(Key::as_str),
-            dest_tile: *dest_tile,
-            valid_destination: *valid,
+        .map(|entry| WarpEntry {
+            source_tile: entry.source_tile,
+            dest_map: entry.dest_map.as_ref().map(Key::as_str),
+            dest_tile: entry.dest_tile,
+            valid_destination: entry.valid,
         })
         .collect();
-    WarpGroups::compute(map_key.as_str(), &entries)
+    WarpGroups::compute(current_map, &entries)
 }
 
 /// Number of warps in the other-map doorway group containing the warp record
@@ -123,48 +130,6 @@ pub fn warp_group_size_for_record(
     } else {
         group.warps.len()
     }
-}
-
-/// Resolves every warp record of `map` in warp-layer record order using the
-/// already cached warp groups.
-pub fn warp_records_with_groups(
-    project: &Project,
-    schema: &Schema,
-    map: &CoreMapDocument,
-    groups: &WarpGroups,
-) -> Vec<WarpRecordInfo> {
-    let Some(layer) = entity_layer_by_role(schema, "warp") else {
-        return Vec::new();
-    };
-    let records = entity_layer_records(map, &layer.key);
-    records
-        .iter()
-        .enumerate()
-        .map(|(index, record)| {
-            let tile = entity_coord(&layer.fields, record);
-            let mut dest_map = None;
-            let mut dest_tile = (0, 0);
-            let mut valid_destination = false;
-            if let Some(triple) = entity_coord_triples(layer, record)
-                .into_iter()
-                .find(|triple| triple.table.as_deref() == Some("maps") || triple.table.is_none())
-                && let RefValue::Key(target) = triple.map
-            {
-                valid_destination = project.map_documents.contains_key(&target);
-                dest_map = Some(target);
-                dest_tile = (triple.x, triple.y);
-            }
-            let resolved = groups.records().get(index);
-            WarpRecordInfo {
-                tile,
-                dest_map,
-                dest_tile,
-                valid_destination,
-                local: resolved.is_some_and(|record| record.local),
-                group: groups.group_of(index),
-            }
-        })
-        .collect()
 }
 
 /// A warp found on a tile.

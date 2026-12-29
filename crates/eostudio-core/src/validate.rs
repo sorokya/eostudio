@@ -1819,11 +1819,10 @@ fn validate_map(
             .entry(layer_def.gfx.clone())
             .or_insert_with(|| project.gfx_ids(&layer_def.gfx).into_iter().collect());
     }
-    let spec_grid_key = map_schema
+    let spec_grid = map_schema
         .grid_layers
         .iter()
-        .find(|grid| grid.role.as_deref() == Some(crate::schema::GRID_LAYER_ROLE_SPEC))
-        .map(|grid| grid.key.clone());
+        .find(|grid| grid.role.as_deref() == Some(crate::schema::GRID_LAYER_ROLE_SPEC));
     let warp_layer = crate::map_model::entity_layer_by_role(schema, "warp");
     let mut warp_tiles_by_map: std::collections::HashMap<
         Key,
@@ -2051,15 +2050,51 @@ fn validate_map(
                                         ),
                                     );
                                 } else {
-                                    let blocked = spec_grid_key.as_ref().is_some_and(|grid_key| {
-                                        crate::map_model::grid_cell(
-                                            destination,
-                                            grid_key,
-                                            triple.x,
-                                            triple.y,
-                                        )
-                                        .is_some()
-                                    });
+                                    let (blocked, destination_has_warp) = {
+                                        let destination_warps = warp_layer.map(|warp| {
+                                            warp_tiles_by_map
+                                                .entry(destination_key.clone())
+                                                .or_insert_with(|| {
+                                                    entity_layer_records(destination, &warp.key)
+                                                        .iter()
+                                                        .filter_map(|record| {
+                                                            entity_coord(&warp.fields, record)
+                                                        })
+                                                        .collect()
+                                                })
+                                        });
+                                        let has_warp = destination_warps.is_some_and(|tiles| {
+                                            tiles.contains(&(triple.x, triple.y))
+                                        });
+                                        // Client map loading clears blocked and tile-spec
+                                        // on warp source tiles (`Mapprotection.cpp:277-309`);
+                                        // otherwise stored specs 0/18, 1..=16 except open door
+                                        // 10 and passable 12, and 20..=28 block walking
+                                        // (`Mapprotection.cpp:236-275,530-561`).
+                                        let blocked = !has_warp
+                                            && spec_grid.is_some_and(|grid| {
+                                                crate::map_model::grid_cell(
+                                                    destination,
+                                                    &grid.key,
+                                                    triple.x,
+                                                    triple.y,
+                                                )
+                                                .is_some_and(|value| {
+                                                    let stored = crate::map_model::enum_value_i32(
+                                                        schema,
+                                                        &grid.enum_name,
+                                                        &value,
+                                                    );
+                                                    stored == 0
+                                                        || stored == 18
+                                                        || ((1..=16).contains(&stored)
+                                                            && stored != 10
+                                                            && stored != 12)
+                                                        || (20..=28).contains(&stored)
+                                                })
+                                            });
+                                        (blocked, has_warp)
+                                    };
                                     if blocked {
                                         push(
                                             problems,
@@ -2072,19 +2107,6 @@ fn validate_map(
                                             ),
                                         );
                                     }
-                                    let destination_has_warp = warp_layer.is_some_and(|warp| {
-                                        warp_tiles_by_map
-                                            .entry(destination_key.clone())
-                                            .or_insert_with(|| {
-                                                entity_layer_records(destination, &warp.key)
-                                                    .iter()
-                                                    .filter_map(|record| {
-                                                        entity_coord(&warp.fields, record)
-                                                    })
-                                                    .collect()
-                                            })
-                                            .contains(&(triple.x, triple.y))
-                                    });
                                     if destination_has_warp {
                                         // eo-verity checks the tile a player stands on
                                         // after standing still for 12 seconds

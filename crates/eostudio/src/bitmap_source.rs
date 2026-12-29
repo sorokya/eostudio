@@ -252,25 +252,22 @@ fn marker_art(id: u32) -> Option<Rgba8> {
             image.set_pixel(x, y, if inner { fill } else { edge });
         }
     }
-    match id {
-        MARKER_SIGN => {
-            // A small signboard on a post, kept fully inside the diamond.
-            for y in 5..=9 {
-                for x in 10..=21 {
-                    let border = x == 10 || x == 21 || y == 5 || y == 9;
-                    let text_line = (y == 6 || y == 7) && (12..=19).contains(&x);
-                    let color = if border || text_line { edge } else { detail };
-                    image.set_pixel(x, y, color);
-                }
+    if id == MARKER_SIGN {
+        // A small signboard on a post, kept fully inside the diamond.
+        for y in 5..=9 {
+            for x in 10..=21 {
+                let border = x == 10 || x == 21 || y == 5 || y == 9;
+                let text_line = (y == 6 || y == 7) && (12..=19).contains(&x);
+                let color = if border || text_line { edge } else { detail };
+                image.set_pixel(x, y, color);
             }
-            for y in 10..=13 {
-                image.set_pixel(15, y, edge);
-                image.set_pixel(16, y, edge);
-            }
-            image.set_pixel(14, 13, edge);
-            image.set_pixel(17, 13, edge);
         }
-        _ => {}
+        for y in 10..=13 {
+            image.set_pixel(15, y, edge);
+            image.set_pixel(16, y, edge);
+        }
+        image.set_pixel(14, 13, edge);
+        image.set_pixel(17, 13, edge);
     }
     Some(image)
 }
@@ -1282,7 +1279,7 @@ mod tests {
                     edge_pixels += 1;
                 }
             }
-            assert!(fill_pixels > 10, "warp marker {id} has its fill colour");
+            assert!(fill_pixels > 10, "warp marker {id} has its fill color");
             assert!(
                 edge_pixels > 10,
                 "warp marker {id} has a one-pixel dark edge"

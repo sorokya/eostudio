@@ -216,7 +216,14 @@ impl WarpGroups {
         let mut parent: Vec<usize> = (0..entries.len()).collect();
         let mut map_ids: HashMap<String, usize> = HashMap::new();
         let mut next_map_id = 0usize;
-        let mut active: Vec<(usize, usize, (i32, i32), (i32, i32), bool)> = Vec::new();
+        struct ActiveWarp {
+            index: usize,
+            map_id: usize,
+            source: (i32, i32),
+            dest: (i32, i32),
+            local: bool,
+        }
+        let mut active: Vec<ActiveWarp> = Vec::new();
         for (index, entry) in entries.iter().enumerate() {
             if !records[index].valid {
                 continue;
@@ -236,19 +243,25 @@ impl WarpGroups {
                     id
                 }
             };
-            active.push((index, map_id, source, entry.dest_tile, records[index].local));
+            active.push(ActiveWarp {
+                index,
+                map_id,
+                source,
+                dest: entry.dest_tile,
+                local: records[index].local,
+            });
         }
 
         // (a) Local warps with the same landing tile.
         let mut local_first: HashMap<(i32, i32), usize> = HashMap::new();
-        for &(index, _, _, dest_tile, local) in &active {
-            if !local {
+        for warp in &active {
+            if !warp.local {
                 continue;
             }
-            if let Some(&first) = local_first.get(&dest_tile) {
-                group_union(&mut parent, first, index);
+            if let Some(&first) = local_first.get(&warp.dest) {
+                group_union(&mut parent, first, warp.index);
             } else {
-                local_first.insert(dest_tile, index);
+                local_first.insert(warp.dest, warp.index);
             }
         }
 
@@ -256,26 +269,29 @@ impl WarpGroups {
         // landing tiles. Hash by (destination map, source tile) and check the
         // nine neighbouring source tiles instead of all warp pairs.
         let mut by_source: HashMap<(usize, (i32, i32)), Vec<usize>> = HashMap::new();
-        for &(index, map_id, source, _, _) in &active {
-            by_source.entry((map_id, source)).or_default().push(index);
+        for warp in &active {
+            by_source
+                .entry((warp.map_id, warp.source))
+                .or_default()
+                .push(warp.index);
         }
         let dest_of = |index: usize| entries[index].dest_tile;
-        for &(index, map_id, source, dest_tile, _) in &active {
+        for warp in &active {
             for dy in -1..=1 {
                 for dx in -1..=1 {
-                    let neighbour = (source.0 + dx, source.1 + dy);
-                    let Some(candidates) = by_source.get(&(map_id, neighbour)) else {
+                    let neighbour = (warp.source.0 + dx, warp.source.1 + dy);
+                    let Some(candidates) = by_source.get(&(warp.map_id, neighbour)) else {
                         continue;
                     };
                     for &other in candidates {
-                        if other <= index {
+                        if other <= warp.index {
                             continue;
                         }
                         let other_dest = dest_of(other);
-                        if (dest_tile.0 - other_dest.0).abs() <= 1
-                            && (dest_tile.1 - other_dest.1).abs() <= 1
+                        if (warp.dest.0 - other_dest.0).abs() <= 1
+                            && (warp.dest.1 - other_dest.1).abs() <= 1
                         {
-                            group_union(&mut parent, index, other);
+                            group_union(&mut parent, warp.index, other);
                         }
                     }
                 }
@@ -283,9 +299,9 @@ impl WarpGroups {
         }
 
         let mut root_members: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-        for &(index, _, _, _, _) in &active {
-            let root = group_find(&mut parent, index);
-            root_members.entry(root).or_default().push(index);
+        for warp in &active {
+            let root = group_find(&mut parent, warp.index);
+            root_members.entry(root).or_default().push(warp.index);
         }
         let mut drafts: Vec<(String, bool, Vec<usize>)> = root_members
             .into_values()

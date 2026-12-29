@@ -102,6 +102,8 @@ pub struct ActiveStroke {
 /// Editing state owned by one open map document.
 #[derive(Debug, Clone)]
 pub struct EditState {
+    /// Map key of the document this editing state belongs to, when known.
+    pub map_key: Option<Key>,
     pub active_layer: LayerId,
     pub tool: Tool,
     pub shape: BrushShape,
@@ -160,6 +162,7 @@ pub fn layer_accepts_blank(layer: &eostudio_core::schema::GraphicLayerDef) -> bo
 impl EditState {
     pub fn new(schema: Option<&Schema>) -> Self {
         let mut state = Self {
+            map_key: None,
             active_layer: LayerId::Graphic(String::new()),
             tool: Tool::Brush,
             shape: BrushShape::default(),

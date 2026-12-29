@@ -538,6 +538,7 @@ impl MapDocument {
     }
 
     /// Caption of the destination picture currently shown, if any.
+    #[cfg(test)]
     pub fn warp_picture_caption(&self) -> Option<String> {
         self.warp_picture_shown
             .as_ref()
@@ -545,6 +546,7 @@ impl MapDocument {
     }
 
     /// Whether the shown destination picture's map image finished rendering.
+    #[cfg(test)]
     pub fn warp_picture_image_ready(&self) -> bool {
         self.warp_picture_shown
             .as_ref()
@@ -552,6 +554,7 @@ impl MapDocument {
     }
 
     /// Screen rect of the destination picture frame, when shown (tests).
+    #[cfg(test)]
     pub fn warp_picture_rect(&self) -> Option<Rect> {
         self.warp_picture_last_rect
     }
@@ -1798,6 +1801,29 @@ pub(crate) fn build_scene_for_map(
     let camera = camera_for_center(view_size, center, zoom_percent);
     let mut world_options = options.clone();
     world_options.center = Some((0, 0));
+    if world_options.warp_groups.is_none() {
+        let display_name = eostudio_core::map_model::map_name(map, schema);
+        let found_key = project
+            .map_documents
+            .iter()
+            .find(|(_, document)| *document == map)
+            .or_else(|| {
+                project.map_documents.iter().find(|(_, document)| {
+                    eostudio_core::map_model::map_name(document, schema) == display_name
+                })
+            })
+            .map(|(key, _)| key.clone());
+        let groups = match found_key {
+            Some(key) => crate::map_edit::warps::map_warp_groups(project, schema, &key, map),
+            None => crate::map_edit::warps::map_warp_groups_named(
+                project,
+                schema,
+                eostudio_core::map_model::map_name(map, schema),
+                map,
+            ),
+        };
+        world_options.warp_groups = Some(std::sync::Arc::new(groups));
+    }
     build_scene_for_camera(
         map,
         project,
@@ -3444,6 +3470,7 @@ pub(crate) fn build_map_view_inner(
     };
 
     let mut edit_state = map_edit::EditState::new(schema);
+    edit_state.map_key = Some(key.clone());
     if let Some(project_map_schema) = schema {
         edit_state.ensure_defaults(project, project_map_schema);
     }
@@ -3692,7 +3719,7 @@ pub(crate) fn build_map_view_inner(
             content,
             Canvas::new()
                 .bounds(0, 0, 1, 1)
-                .enabled(false)
+                .mouse_transparent(true)
                 .visible(false)
                 .accessible_name("Warp destination picture"),
         )

@@ -11029,6 +11029,23 @@ fn r7_warps_destination_picture_rests_caches_and_stays_inside_view() {
         let _ = h.wait_for_message(Duration::from_millis(50));
         let _ = h.render();
     }
+    // The picture takes no mouse input: pointing at it reaches the map
+    // underneath instead of being swallowed.
+    {
+        let frame = map_doc_at(&h, &doc)
+            .warp_picture_rect()
+            .expect("picture frame rect");
+        let local = (frame.x + frame.width / 2, frame.y + frame.height / 2);
+        let viewport = map_doc_at(&h, &doc).viewport;
+        let rect = h.widget_rect(viewport).expect("viewport");
+        h.pointer_move(Point::new(rect.x + local.0, rect.y + local.1));
+        let _ = h.render();
+        assert_eq!(
+            map_doc_at(&h, &doc).hovered_tile(),
+            Some(map_doc_at(&h, &doc).tile_at_point(local)),
+            "the map under the picture still receives pointer hovers"
+        );
+    }
     h.pointer_move(Point::new(rect.x + 10, rect.y + 10));
     let _ = h.render();
     assert!(
@@ -11487,16 +11504,14 @@ fn r7_warps_picker_offers_this_warp_or_the_doorway_and_keeps_arrangement() {
     h.click_widget(pick_button);
     let _ = h.render();
     {
-        let (scope, group_count, all_radio, this_radio) = {
+        let (scope, all_radio, this_radio) = {
             let picker = h.app().coord_picker.as_ref().expect("picker");
             (
                 picker.warp_scope,
-                picker.warp_group_count,
                 picker.warp_scope_all.expect("all radio"),
                 picker.warp_scope_this.expect("this radio"),
             )
         };
-        assert_eq!(group_count, 4);
         assert_eq!(
             scope,
             crate::map_edit::warps::WarpDestinationScope::Doorway,
@@ -11553,7 +11568,7 @@ fn r7_warps_picker_offers_this_warp_or_the_doorway_and_keeps_arrangement() {
     assert_eq!(
         dest((3, 1)),
         (10, 9),
-        "neighbouring landings keep their offset"
+        "neighboring landings keep their offset"
     );
     assert_eq!(dest((4, 1)), (10, 9));
 }
@@ -13073,4 +13088,270 @@ fn perf_map_entity_list_step_under_8ms() {
         total_median
     );
     perf_budget("map entity list step (message)", msg_median, 8.0, true);
+}
+
+#[test]
+#[ignore = "perf: run with cargo xtask perf"]
+fn perf_map_warp_hover_under_8ms_on_halls_and_castle() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("perf-warp-hover") else {
+        eprintln!("skipping perf_map_warp_hover_under_8ms_on_halls_and_castle: test data missing");
+        return;
+    };
+    let _ = base_map;
+    let form = h.app().form;
+    h.ui().set_form_size(form, 1920, 1080);
+    let _ = h.render();
+    for (map_id, fallback_key) in [(47u32, "castle_maze"), (136u32, "hall_of_pain")] {
+        let project = h.app().open.as_ref().expect("open").project.clone();
+        let key = project
+            .lock
+            .table("maps")
+            .and_then(|table| table.key_of(map_id))
+            .cloned()
+            .or_else(|| Key::new(fallback_key).ok())
+            .filter(|key| project.map_documents.contains_key(key));
+        let Some(key) = key else {
+            eprintln!("skipping perf map {map_id}: map not in project");
+            continue;
+        };
+        let doc = m47_v1_open_map(&mut h, &key);
+        let _ = h.render();
+        let map = project_map(&h, &key);
+        let schema = project.map_schema().expect("schema");
+        let warp_layer = entity_layer_by_role(schema, "warp").expect("warp layer");
+        let warp_tiles: Vec<(i32, i32)> = entity_layer_records(&map, &warp_layer.key)
+            .iter()
+            .filter_map(|record| entity_coord(&warp_layer.fields, record))
+            .collect();
+        let first = warp_tiles.first().copied().unwrap_or((0, 0));
+        center_tile(&mut h, &doc, first);
+        let (rect, points) = {
+            let map_doc = map_doc_at(&h, &doc);
+            let rect = h.widget_rect(map_doc.viewport).expect("viewport");
+            let mut points: Vec<Point> = warp_tiles
+                .iter()
+                .filter_map(|&tile| {
+                    let (sx, sy) = map_doc.tile_screen_point(tile);
+                    let point = Point::new(rect.x + sx, rect.y + sy);
+                    (point.x > rect.x + 8
+                        && point.x < rect.right() - 8
+                        && point.y > rect.y + 8
+                        && point.y < rect.bottom() - 8)
+                        .then_some(point)
+                })
+                .take(24)
+                .collect();
+            if points.len() < 8 {
+                let (cx, cy) = map_doc.tile_screen_point(first);
+                for step in 0..16 {
+                    let point = Point::new(
+                        rect.x + cx + (step % 4) * 12 - 18,
+                        rect.y + cy + (step / 4) * 10 - 15,
+                    );
+                    if point.x > rect.x + 4
+                        && point.x < rect.right() - 4
+                        && point.y > rect.y + 4
+                        && point.y < rect.bottom() - 4
+                        && !points.contains(&point)
+                    {
+                        points.push(point);
+                    }
+                }
+            }
+            (rect, points)
+        };
+        let _ = rect;
+        assert!(!points.is_empty(), "the view has hover points");
+        let mut ms = Vec::new();
+        for step in 0..40 {
+            let point = points[step % points.len()];
+            let started = Instant::now();
+            h.pointer_move(point);
+            ms.push(started.elapsed().as_secs_f64() * 1000.0);
+        }
+        let mut sorted = ms.clone();
+        sorted.sort_by(f64::total_cmp);
+        let median = sorted[sorted.len() / 2];
+        let max = sorted.last().copied().unwrap_or(0.0);
+        eprintln!(
+            "perf map {map_id} ({key}) warp hover ({} warps): median {median:.3} / max {max:.3} ms",
+            warp_tiles.len()
+        );
+        perf_budget(&format!("map warp hover {map_id}"), median, 8.0, true);
+    }
+}
+
+#[test]
+#[ignore = "writes the r7-warps review screenshots to target/review"]
+fn r7_warps_review_screenshots() {
+    let Some((mut h, _temp, _hooks, project)) = open_review_project("r7-warps-review", 1920, 1080)
+    else {
+        eprintln!("skipping r7 warps review screenshots: test data missing");
+        return;
+    };
+    let schema = project.map_schema().expect("maps schema").clone();
+    let key_for = |h: &Harness<App>, id: u32| -> Key {
+        h.app()
+            .open
+            .as_ref()
+            .expect("open")
+            .project
+            .lock
+            .table("maps")
+            .and_then(|table| table.key_of(id))
+            .cloned()
+            .unwrap_or_else(|| panic!("map id {id} in lock"))
+    };
+    let point_for = |h: &Harness<App>, doc: &DocKey, tile: (i32, i32)| -> Point {
+        let map = map_doc_at(h, doc);
+        let rect = h.widget_rect(map.viewport).expect("viewport");
+        let (sx, sy) = map.tile_screen_point(tile);
+        Point::new(rect.x + sx, rect.y + sy)
+    };
+    // Rest maps.
+    for (id, label, center) in [
+        (136u32, "136", None),
+        (47u32, "47", None),
+        (5u32, "5", Some((31, 17))),
+        (230u32, "230", None),
+        (130u32, "130", None),
+        (31u32, "31", None),
+    ] {
+        let key = key_for(&h, id);
+        let doc = m47_v1_open_map(&mut h, &key);
+        if let Some(tile) = center {
+            center_tile(&mut h, &doc, tile);
+        }
+        h.pointer_move(Point::new(20, 20));
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("r7-warps-{label}-rest.png"));
+    }
+
+    // Map 136: pointing at a warp and at its landing tile, with a large group.
+    let key136 = key_for(&h, 136);
+    let doc136 = m47_v1_open_map(&mut h, &key136);
+    let map136 = h.app().open.as_ref().expect("open").project.map_documents[&key136].clone();
+    let groups136 = crate::map_edit::warps::map_warp_groups(
+        &h.app().open.as_ref().expect("open").project,
+        &schema,
+        &key136,
+        &map136,
+    );
+    let group136 = groups136
+        .groups()
+        .iter()
+        .filter(|group| group.local)
+        .max_by_key(|group| group.warps.len())
+        .expect("a local warp group on Hall of Pain")
+        .clone();
+    let warp_tile = groups136
+        .records()
+        .iter()
+        .find(|record| {
+            record.source_tile.is_some()
+                && groups136.group_of(
+                    groups136
+                        .records()
+                        .iter()
+                        .position(|r| std::ptr::eq(r, *record))
+                        .unwrap_or(0),
+                ) == Some(group136.id)
+        })
+        .and_then(|record| record.source_tile)
+        .expect("warp source tile");
+    let landing_tile = group136.landing_tiles[0];
+    let _ = center_tile(&mut h, &doc136, warp_tile);
+    let point = point_for(&h, &doc136, warp_tile);
+    h.pointer_move(point);
+    let _ = h.render();
+    save_app_screenshot(&mut h, "r7-warps-136-point-warp.png");
+    let _ = center_tile(&mut h, &doc136, landing_tile);
+    let point = point_for(&h, &doc136, landing_tile);
+    h.pointer_move(point);
+    let _ = h.render();
+    save_app_screenshot(&mut h, "r7-warps-136-point-landing.png");
+
+    // Map 136 with a destination in the brush while painting.
+    let warp_layer = entity_layer_by_role(&schema, "warp")
+        .expect("warp layer")
+        .clone();
+    send_layer(&mut h, &doc136, LayerId::Entity(warp_layer.key.clone()));
+    send_tool(&mut h, &doc136, Tool::Brush);
+    send_edit(
+        &mut h,
+        &doc136,
+        MapEditMsg::StampCoordSet {
+            layer: warp_layer.key.clone(),
+            map_path: "to.map".into(),
+            x_path: "to.x".into(),
+            y_path: "to.y".into(),
+            map: RefValue::Key(key136.clone()),
+            x: landing_tile.0,
+            y: landing_tile.1,
+        },
+    );
+    let _ = center_tile(&mut h, &doc136, warp_tile);
+    let paint_point = point_for(&h, &doc136, (warp_tile.0 - 1, warp_tile.1 - 1));
+    h.pointer_move(paint_point);
+    let _ = h.render();
+    save_app_screenshot(&mut h, "r7-warps-136-paint.png");
+
+    // Map 47: pointing at a warp whose large group lands off screen.
+    let key47 = key_for(&h, 47);
+    let doc47 = m47_v1_open_map(&mut h, &key47);
+    let map47 = h.app().open.as_ref().expect("open").project.map_documents[&key47].clone();
+    let groups47 = crate::map_edit::warps::map_warp_groups(
+        &h.app().open.as_ref().expect("open").project,
+        &schema,
+        &key47,
+        &map47,
+    );
+    let group47 = groups47
+        .groups()
+        .iter()
+        .max_by_key(|group| group.warps.len())
+        .expect("a warp group on Castle maze")
+        .clone();
+    let warp47 = group47.source_tiles[0];
+    let _ = center_tile(&mut h, &doc47, warp47);
+    let point = point_for(&h, &doc47, warp47);
+    h.pointer_move(point);
+    let _ = h.render();
+    h.run_timers_after(Duration::from_millis(320));
+    let _ = h.render();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !map_doc_at(&h, &doc47).warp_picture_image_ready() {
+        assert!(Instant::now() < deadline, "picture render timed out");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+        let _ = h.render();
+    }
+    let _ = h.render();
+    save_app_screenshot(&mut h, "r7-warps-47-point-picture.png");
+
+    // Map 5: the store door at (36, 16).
+    let key5 = key_for(&h, 5);
+    let doc5 = m47_v1_open_map(&mut h, &key5);
+    let _ = center_tile(&mut h, &doc5, (31, 17));
+    let door = point_for(&h, &doc5, (36, 16));
+    h.pointer_move(door);
+    let _ = h.render();
+    h.run_timers_after(Duration::from_millis(320));
+    let _ = h.render();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !map_doc_at(&h, &doc5).warp_picture_image_ready() {
+        assert!(Instant::now() < deadline, "store picture render timed out");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+        let _ = h.render();
+    }
+    let _ = h.render();
+    save_app_screenshot(&mut h, "r7-warps-5-point-store.png");
+
+    // Map 230: the doorway at (14, 5).
+    let key230 = key_for(&h, 230);
+    let doc230 = m47_v1_open_map(&mut h, &key230);
+    let _ = center_tile(&mut h, &doc230, (14, 5));
+    let doorway = point_for(&h, &doc230, (14, 5));
+    h.pointer_move(doorway);
+    let _ = h.render();
+    save_app_screenshot(&mut h, "r7-warps-230-point-doorway.png");
 }

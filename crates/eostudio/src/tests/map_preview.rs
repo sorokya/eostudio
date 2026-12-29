@@ -236,6 +236,12 @@ fn m7_b2_cursor_preview_matches_placed_render_pixel_for_pixel() {
     let project = h.app().open.as_ref().expect("open").project.clone();
     let schema = project.map_schema().expect("maps schema").clone();
     let source = h.app().bitmaps.as_ref().expect("bitmap source").clone();
+    let other_map = project
+        .map_documents
+        .keys()
+        .find(|key| **key != small_key)
+        .cloned()
+        .expect("another map for the warp destination");
     let map_schema = schema.map.as_ref().expect("map schema").clone();
     let mut sample = 0usize;
     let next_tile = |sample: &mut usize| {
@@ -329,6 +335,21 @@ fn m7_b2_cursor_preview_matches_placed_render_pixel_for_pixel() {
             .clone();
         let tile = next_tile(&mut sample);
         send_layer(&mut h, &doc, LayerId::Entity(layer.key.clone()));
+        if role == "warp" {
+            send_edit(
+                &mut h,
+                &doc,
+                MapEditMsg::StampCoordSet {
+                    layer: layer.key.clone(),
+                    map_path: "to.map".into(),
+                    x_path: "to.x".into(),
+                    y_path: "to.y".into(),
+                    map: RefValue::Key(other_map.clone()),
+                    x: 3,
+                    y: 3,
+                },
+            );
+        }
         send_tool(&mut h, &doc, Tool::Brush);
         let before = project_map(&h, &small_key);
         let options = preview_options(
