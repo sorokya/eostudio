@@ -3634,6 +3634,14 @@ pub fn refresh_toolbar_theme<M: 'static + Send + Clone>(
     ui[toolbar.play].set_image(Some(image(Icon::Animate)));
     ui[toolbar.place].set_image(Some(image(Icon::Maps)));
     ui[toolbar.layer].set_image(Some(image(Icon::Overlays)));
+    for (button, glyph) in toolbar.directions.iter().zip([
+        crate::gfx_paint_doc::ClientGlyph::Down,
+        crate::gfx_paint_doc::ClientGlyph::Left,
+        crate::gfx_paint_doc::ClientGlyph::Up,
+        crate::gfx_paint_doc::ClientGlyph::Right,
+    ]) {
+        ui[*button].set_image(Some(crate::gfx_paint_doc::client_glyph_image(glyph)));
+    }
     ui[toolbar.random].set_image(Some(crate::gfx_paint_doc::client_glyph_image(
         crate::gfx_paint_doc::ClientGlyph::Dice,
     )));

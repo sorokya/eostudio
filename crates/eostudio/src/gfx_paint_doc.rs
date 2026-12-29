@@ -3366,6 +3366,17 @@ pub(crate) enum ClientGlyph {
 
 pub(crate) fn client_glyph_image(glyph: ClientGlyph) -> Image {
     let palette = eostudio::icons::palette;
+    let dark = eostudio::icons::dark_face();
+    let edge = if dark {
+        [176, 196, 220, 255]
+    } else {
+        palette(b'#')
+    };
+    let blue = if dark {
+        [127, 176, 232, 255]
+    } else {
+        palette(b'B')
+    };
     let mut pixels = vec![0u8; 16 * 16 * 4];
     let put = |pixels: &mut Vec<u8>, x: i32, y: i32, color: [u8; 4]| {
         if (0..16).contains(&x) && (0..16).contains(&y) {
@@ -3404,8 +3415,8 @@ pub(crate) fn client_glyph_image(glyph: ClientGlyph) -> Image {
                     };
                     let ch = UP[sy as usize].as_bytes()[sx as usize];
                     let color = match ch {
-                        b'#' => palette(b'#'),
-                        b'B' => palette(b'B'),
+                        b'#' => edge,
+                        b'B' => blue,
                         _ => continue,
                     };
                     put(&mut pixels, x, y, color);
@@ -3434,8 +3445,8 @@ pub(crate) fn client_glyph_image(glyph: ClientGlyph) -> Image {
             for (y, row) in OFFSETS.iter().enumerate() {
                 for (x, ch) in row.bytes().enumerate() {
                     let color = match ch {
-                        b'#' => palette(b'#'),
-                        b'B' => palette(b'B'),
+                        b'#' => edge,
+                        b'B' => blue,
                         b'Y' => palette(b'Y'),
                         _ => continue,
                     };
@@ -3451,7 +3462,7 @@ pub(crate) fn client_glyph_image(glyph: ClientGlyph) -> Image {
                         continue;
                     }
                     let border = x == 2 || x == 13 || y == 2 || y == 13;
-                    let color = if border { palette(b'#') } else { palette(b'l') };
+                    let color = if border { edge } else { palette(b'l') };
                     put(&mut pixels, x, y, color);
                 }
             }

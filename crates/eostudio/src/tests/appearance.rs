@@ -494,19 +494,18 @@ fn ux_theme_review_screenshots() {
         eprintln!("skipping ux_theme_review_screenshots: client test data missing");
         return;
     };
-    for theme in ["XP", "Vista", "Dark"] {
+    for (label, theme_name, scheme_name) in [
+        ("ClassicDark", "Classic", "Classic Dark"),
+        ("LunaDark", "XP", "Luna Dark"),
+        ("AeroDark", "Vista", "Aero Dark"),
+    ] {
         for (width, height) in [(1024i32, 768i32), (1920, 1080)] {
-            let temp = TempDir::new(&format!("r8-theme-{theme}-{width}"));
+            let temp = TempDir::new(&format!("r8-theme2-{label}-{width}"));
             let config = temp.path.join("config");
             let project_dir = temp.path.join("project");
             fs::create_dir_all(&config).expect("config dir");
             import_test_project_with_client(&server, &client_dir, &project_dir);
             let hooks = TestHooks::set(Some(config), Some(project_dir));
-            let (theme_name, scheme_name) = match theme {
-                "XP" => ("XP", "Luna Blue"),
-                "Vista" => ("Vista", "Aero Basic"),
-                _ => ("Classic", "Classic Dark"),
-            };
             let settings = Settings {
                 theme: theme_name.to_owned(),
                 color_scheme: scheme_name.to_owned(),
@@ -526,7 +525,7 @@ fn ux_theme_review_screenshots() {
             let size = format!("{width}x{height}");
 
             // 1. Main window with Start page (the empty workspace after opening a project).
-            review_shot(&mut h, theme, &size, "start-page");
+            review_shot(&mut h, label, &size, "start-page");
 
             // 2. Item editor.
             if let Some(key) = m47_v1_sorted_keys(&project, "items").first().cloned() {
@@ -534,7 +533,7 @@ fn ux_theme_review_screenshots() {
                 let doc = m47_v1_open_record(&mut h, "items", &key);
                 w2_settle_thumbs(&mut h);
                 w2_scroll_top(&mut h, &doc);
-                review_shot(&mut h, theme, &size, "item-editor");
+                review_shot(&mut h, label, &size, "item-editor");
             }
 
             // 3. Quest source and 4. state graph.
@@ -547,7 +546,7 @@ fn ux_theme_review_screenshots() {
                     doc: doc.clone(),
                     index: 0,
                 }));
-                review_shot(&mut h, theme, &size, "quest-source");
+                review_shot(&mut h, label, &size, "quest-source");
                 h.send(Msg::Quest(crate::msg::QuestMsg::TabSelected {
                     doc,
                     index: 1,
@@ -567,16 +566,17 @@ fn ux_theme_review_screenshots() {
                     }
                     let _ = h.wait_for_message(Duration::from_millis(20));
                 }
-                review_shot(&mut h, theme, &size, "quest-graph");
+                review_shot(&mut h, label, &size, "quest-graph");
             }
 
             // 5. Map with panels.
-            if let Some(map_key) = project.map_documents.keys().next().cloned() {
+            let map_key = project.map_documents.keys().next().cloned();
+            if let Some(map_key) = map_key.clone() {
                 m47_v1_close_all_docs(&mut h);
                 let _doc = m47_v1_open_map(&mut h, &map_key);
                 w2_settle_thumbs(&mut h);
                 settle_review(&mut h);
-                review_shot(&mut h, theme, &size, "map");
+                review_shot(&mut h, label, &size, "map");
             }
 
             // 6. Paint.
@@ -594,7 +594,7 @@ fn ux_theme_review_screenshots() {
                 };
                 h.send(Msg::Document(DocumentMsg::Open(paint_doc)));
                 w2_settle_thumbs(&mut h);
-                review_shot(&mut h, theme, &size, "paint");
+                review_shot(&mut h, label, &size, "paint");
             }
 
             // 7. Comparison (two item records).
@@ -608,15 +608,79 @@ fn ux_theme_review_screenshots() {
                 };
                 h.send(Msg::Document(DocumentMsg::Open(compare)));
                 settle_review(&mut h);
-                review_shot(&mut h, theme, &size, "compare");
+                review_shot(&mut h, label, &size, "compare");
             }
 
             // 8. Options dialog.
             h.send(Msg::Menu(MenuMsg::Options));
             settle_review(&mut h);
-            review_shot(&mut h, theme, &size, "options");
+            review_shot(&mut h, label, &size, "options");
             h.press_key(InputKey::Escape, Modifiers::NONE);
             settle_review(&mut h);
+
+            // 9. Graphics library.
+            let gfx_file = if project.graphics.files.contains_key("gfx021") {
+                Some("gfx021".to_owned())
+            } else {
+                project.graphics.files.keys().next().cloned()
+            };
+            if let Some(file) = gfx_file {
+                m47_v1_close_all_docs(&mut h);
+                let _doc = m47_v1_open_gfx(&mut h, &file);
+                settle_review(&mut h);
+                review_shot(&mut h, label, &size, "library");
+            }
+
+            // 10. Shop editor.
+            if let Some(key) = m47_v1_sorted_keys(&project, "shops").first().cloned() {
+                m47_v1_close_all_docs(&mut h);
+                let doc = m47_v1_open_record(&mut h, "shops", &key);
+                let _ = m47_v1_select_tab(&mut h, &doc, "Trades");
+                w2_settle_thumbs(&mut h);
+                settle_review(&mut h);
+                review_shot(&mut h, label, &size, "shop-editor");
+            }
+
+            // 11. Client Drawing.
+            m47_v1_close_all_docs(&mut h);
+            h.send(Msg::Document(DocumentMsg::Open(DocKey::ClientDrawing)));
+            settle_review(&mut h);
+            review_shot(&mut h, label, &size, "client-drawing");
+
+            // 12. Import dialog.
+            h.send(Msg::Menu(MenuMsg::ImportProject));
+            settle_review(&mut h);
+            review_shot(&mut h, label, &size, "import-dialog");
+            h.press_key(InputKey::Escape, Modifiers::NONE);
+            settle_review(&mut h);
+
+            // 13. Map context menu.
+            if let Some(map_key) = map_key {
+                m47_v1_close_all_docs(&mut h);
+                let map_doc = m47_v1_open_map(&mut h, &map_key);
+                w2_settle_thumbs(&mut h);
+                settle_review(&mut h);
+                if let Some(map) = m47_v1_map_doc(&h, &map_doc) {
+                    let center = map.center;
+                    if let Some((point, _)) = m47_v1_map_tile_point(&h, &map_doc, center) {
+                        h.right_click(point);
+                        settle_review(&mut h);
+                        review_shot(&mut h, label, &size, "context-menu");
+                        h.press_key(InputKey::Escape, Modifiers::NONE);
+                        settle_review(&mut h);
+                    }
+                }
+            }
+
+            // 14. Open menu.
+            m47_v1_close_all_docs(&mut h);
+            settle_review(&mut h);
+            h.press_key(InputKey::Char('f'), Modifiers::ALT);
+            settle_review(&mut h);
+            review_shot(&mut h, label, &size, "open-menu");
+            h.press_key(InputKey::Escape, Modifiers::NONE);
+            settle_review(&mut h);
+
             drop(h);
             drop(hooks);
         }
@@ -765,8 +829,10 @@ fn assert_same_appearance_images(
     let mut samples = Vec::new();
     for (index, (a, b)) in expected
         .pixels
-        .chunks_exact(4)
-        .zip(actual.pixels.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(actual.pixels.as_chunks::<4>().0.iter())
         .enumerate()
     {
         if a != b {

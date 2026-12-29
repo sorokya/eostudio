@@ -2023,11 +2023,10 @@ fn render(icon: Icon, dark_face: bool) -> Image {
             let pixel = palette(ch);
             let output = if pixel[3] == 0 {
                 pixel
-            } else if pure_lines {
-                DARK_OUTLINE
-            } else if recolor_outline
-                && pixel_luma(pixel) < DARK_OUTLINE_LUMA
-                && touches_outside(rows, x, y)
+            } else if pure_lines
+                || (recolor_outline
+                    && pixel_luma(pixel) < DARK_OUTLINE_LUMA
+                    && touches_outside(rows, x, y))
             {
                 DARK_OUTLINE
             } else {
