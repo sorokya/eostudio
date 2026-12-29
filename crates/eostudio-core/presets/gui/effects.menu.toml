@@ -1,7 +1,3 @@
-# Visible effects for the menu area actions. Rules the client keeps in code
-# that need a clicked slot or an appended character (skin/hair picks, keypad
-# text) are handled by the engine from the client rules in docs/gui/client/menu.md.
-
 [[effect]]
 action = "menu.account-cancel"
 effect = "close"
@@ -101,7 +97,6 @@ screen = "credits"
 action = "menu.hair-page-next"
 effect = "step"
 value = "menu.preview.hair_page"
-by = 1
 min = 0
 max = 2
 
@@ -152,7 +147,6 @@ screen = "change-password"
 action = "menu.password-down"
 effect = "step"
 value = "menu.password_grid.grid_row"
-by = 1
 min = 0
 max = 5
 
@@ -180,7 +174,6 @@ max = 5
 action = "menu.password-right"
 effect = "step"
 value = "menu.password_grid.grid_column"
-by = 1
 min = 0
 max = 5
 
@@ -231,7 +224,6 @@ screen = "login"
 action = "menu.rotate-character-1"
 effect = "step"
 value = "menu.character_1.direction"
-by = 1
 min = 0
 max = 3
 wrap = true
@@ -240,7 +232,6 @@ wrap = true
 action = "menu.rotate-character-2"
 effect = "step"
 value = "menu.character_2.direction"
-by = 1
 min = 0
 max = 3
 wrap = true
@@ -249,7 +240,6 @@ wrap = true
 action = "menu.rotate-character-3"
 effect = "step"
 value = "menu.character_3.direction"
-by = 1
 min = 0
 max = 3
 wrap = true
@@ -258,7 +248,6 @@ wrap = true
 action = "menu.rotate-preview"
 effect = "step"
 value = "menu.preview.direction"
-by = 1
 min = 0
 max = 3
 wrap = true
@@ -287,7 +276,6 @@ screen = "main-menu"
 action = "menu.text-scroll-down"
 effect = "step"
 value = "menu-text-window.scroll"
-by = 1
 min = 0
 
 [[effect]]
@@ -306,7 +294,75 @@ screen = "menu-text-window"
 action = "menu.toggle-gender"
 effect = "step"
 value = "menu.preview.gender"
-by = 1
 min = 0
 max = 1
 wrap = true
+
+[[effect]]
+action = "menu.at-sign"
+effect = "type"
+element = "email"
+text = "@"
+
+[[effect]]
+action = "menu.account-next"
+effect = "set"
+value = "menu.password_grid.account_name"
+value_from = "value:menu.grid_account.account_name"
+
+[[effect]]
+action = "menu.pick-skin"
+effect = "set"
+value = "menu.preview.skin"
+value_from = "element.suffix"
+
+[[effect]]
+action = "menu.pick-hair-color"
+effect = "set"
+value = "menu.preview.hair_color"
+value_from = "element.suffix"
+
+[[effect]]
+action = "menu.pick-hair-style"
+effect = "set"
+value = "menu.preview.hair_style"
+value_from = "element.suffix"
+add = 1
+base = "menu.preview.hair_page"
+base_multiply = 8
+max_from = "menu.preview.hair_style_count"
+
+[[effect]]
+action = "menu.pick-hair-style"
+effect = "set"
+value = "menu.preview.hair_style_column"
+value_from = "element.suffix"
+add = 1
+
+[[effect]]
+action = "menu.pick-hair-style"
+effect = "set"
+value = "menu.preview.hair_style_visible"
+literal = true
+
+[[effect]]
+action = "menu.password-select"
+effect = "keypad"
+operation = "select"
+value = "menu.password_grid.password_masked"
+column = "menu.password_grid.grid_column"
+row = "menu.password_grid.grid_row"
+max_length = 16
+
+[[effect]]
+action = "menu.password-space"
+effect = "keypad"
+operation = "space"
+value = "menu.password_grid.password_masked"
+max_length = 16
+
+[[effect]]
+action = "menu.password-delete"
+effect = "keypad"
+operation = "delete"
+value = "menu.password_grid.password_masked"

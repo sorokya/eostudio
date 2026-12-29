@@ -3,6 +3,7 @@ name = "Top Bars And Corner Button"
 kind = "overlay"
 rect = [0, 0, 640, 480]
 layer = 400
+behind = ["main"]
 
 [[element]]
 id = "stats-button"
@@ -171,3 +172,11 @@ hit = [594, 333, 30, 17]
 action = "ui.corner-exit"
 hint = "hud.exit-hover"
 sprite = "iface.corner-button"
+
+[[preview]]
+name = "default"
+main = true
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"main.page" = "play"
+"panel-chat.page" = "local"

@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use eostudio_core::gui::{
     Align, DrawFigure, DrawFill, DrawGraphic, DrawItem, DrawKind, DrawSpecial, DrawSprite,
-    DrawText, GraphicSource, GuiValue, Transparent,
+    DrawText, GuiValue, Transparent,
 };
 
 use crate::types::{BitmapRef, BitmapSource, CaptchaSheets, Rgba8};
@@ -581,6 +581,34 @@ impl GuiFonts {
             &self.sans
         }
     }
+
+    /// The Windows Arial cell has a slightly different ascent than the
+    /// metric-compatible strike; align the ink top with the recorded baseline.
+    fn baseline_offset(&self, face: &str, size: i32, bold: bool) -> i32 {
+        let is_arial =
+            face.eq_ignore_ascii_case("Arial") || face.to_ascii_lowercase().contains("arial");
+        if !is_arial {
+            return 0;
+        }
+        let (strike, _) = self.arial.strike(size, bold);
+        let windows_ascent = match strike.point_size {
+            6 => 8,
+            7 => 9,
+            8 => 11,
+            9 => 12,
+            10 => 13,
+            16 => 19,
+            20 => 26,
+            _ => return 0,
+        };
+        windows_ascent - strike.logical_ascent()
+    }
+}
+
+impl eostudio_core::gui::TextMetrics for GuiFonts {
+    fn measure(&self, text: &str, face: &str, size: i32, bold: bool) -> (i32, i32) {
+        measure_with_font(self.font_for(face), text, size, bold)
+    }
 }
 
 impl TextRenderer for GuiFonts {
@@ -603,6 +631,7 @@ impl TextRenderer for GuiFonts {
         x: i32,
         y: i32,
     ) {
+        let y = y + self.baseline_offset(face, size, false);
         draw_with_font(
             self.font_for(face),
             image,
@@ -630,6 +659,7 @@ impl TextRenderer for GuiFonts {
         x: i32,
         y: i32,
     ) {
+        let y = y + self.baseline_offset(face, size, bold);
         draw_with_font(
             self.font_for(face),
             image,
@@ -658,6 +688,7 @@ impl TextRenderer for GuiFonts {
         clip: Option<[i32; 4]>,
         alpha: u8,
     ) {
+        let y = y + self.baseline_offset(face, size, false);
         draw_with_font(
             self.font_for(face),
             image,
@@ -687,6 +718,7 @@ impl TextRenderer for GuiFonts {
         clip: Option<[i32; 4]>,
         alpha: u8,
     ) {
+        let y = y + self.baseline_offset(face, size, bold);
         draw_with_font(
             self.font_for(face),
             image,
@@ -1122,141 +1154,101 @@ fn draw_graphic(
     let Some(number) = graphic_number(&graphic.value) else {
         return;
     };
-    if number <= 0 {
+    if number <= 0 || graphic.picture.graphic == 0 {
         return;
     }
-    let (file, resource, crop) = match graphic.source {
-        GraphicSource::ItemIcon => {
-            let Some(resource) = number
-                .checked_mul(2)
-                .and_then(|value| value.checked_add(100))
-                .and_then(|value| u32::try_from(value).ok())
-            else {
-                return;
-            };
-            (23u16, resource, None)
-        }
-        GraphicSource::ItemGround => {
-            let Some(resource) = number
-                .checked_mul(2)
-                .and_then(|value| value.checked_add(99))
-                .and_then(|value| u32::try_from(value).ok())
-            else {
-                return;
-            };
-            (23u16, resource, None)
-        }
-        GraphicSource::SpellIcon | GraphicSource::SpellIconHighlight => {
-            let Some(resource) = number
-                .checked_add(100)
-                .and_then(|value| u32::try_from(value).ok())
-            else {
-                return;
-            };
-            let left = if graphic.source == GraphicSource::SpellIconHighlight {
-                34
-            } else {
-                0
-            };
-            (25u16, resource, Some([left, 0, 34, 32]))
-        }
-        GraphicSource::NpcFrame => {
-            let Some(resource) = number
-                .checked_mul(40)
-                .and_then(|value| value.checked_add(61))
-                .and_then(|value| u32::try_from(value).ok())
-            else {
-                return;
-            };
-            (21u16, resource, None)
-        }
-        GraphicSource::Head => {
-            // The stand-sheet head crop is drawn by the figure renderer; a
-            // standalone head picture uses the default female/skin 0 crop.
-            (8u16, 101u32, Some([0, 0, 15, 22]))
-        }
+    let resource = number
+        .checked_mul(i64::from(graphic.picture.multiply))
+        .and_then(|value| value.checked_add(i64::from(graphic.picture.add)));
+    let Some(resource) = resource.and_then(|value| u32::try_from(value).ok()) else {
+        return;
+    };
+    let Ok(file) = u16::try_from(graphic.picture.graphic) else {
+        return;
     };
     let reference = BitmapRef::new(file, resource);
     let Some((bitmap_w, bitmap_h)) = bitmaps.size(reference) else {
         return;
     };
-    let (src, src_w, src_h) = match crop {
-        Some([sx, sy, sw, sh]) => ([sx, sy, sw, sh], sw, sh),
-        None => (
-            [0, 0, bitmap_w as i32, bitmap_h as i32],
-            bitmap_w as i32,
-            bitmap_h as i32,
-        ),
-    };
+    let base = graphic
+        .picture
+        .crop
+        .unwrap_or([0, 0, bitmap_w as i32, bitmap_h as i32]);
+    let step = graphic.picture.frame_width.unwrap_or(base[2]);
+    let src = [
+        base[0] + (graphic.frame as i32) * step,
+        base[1],
+        base[2],
+        base[3],
+    ];
+    let src_w = src[2];
+    let src_h = src[3];
     if src_w <= 0 || src_h <= 0 {
         return;
     }
-    let (mut draw_src, draw_w, draw_h, dst_x, dst_y) = if graphic.key == "memo.preview_graphic" {
+    let (draw_src, draw_w, draw_h, dst_x, dst_y) = if let Some(anchor) = graphic.picture.anchor {
         let mut draw_src = src;
         let mut draw_w = src_w;
         let mut draw_h = src_h;
         let mut dst_x;
         let mut dst_y;
-        if graphic.source == GraphicSource::NpcFrame {
+        if let Some([max_w, max_h]) = graphic.picture.fit {
+            // An anchored preview cut to fit: centres the frame, keeps it inside
+            // the top and trims excess from the centre (Ctrl_memo.cpp:293-385).
             let frame_w = src_w;
             let frame_h = src_h;
-            dst_x = graphic.rect[0] + 108 - frame_w / 2;
-            dst_y = graphic.rect[1] + 55 - frame_h / 2;
-            if dst_y < graphic.rect[1] {
-                dst_y = graphic.rect[1];
-            }
-            if frame_h > 88 {
-                let excess = frame_h - 88;
-                let mut top = 0;
-                if excess > 50 {
-                    top += 20;
-                }
-                if excess > 100 {
-                    top += 20;
-                }
-                if excess > 150 {
-                    top += 20;
-                }
+            dst_x = graphic.rect[0] + anchor[0] - frame_w / 2;
+            dst_y = graphic.rect[1] + (anchor[1] - frame_h / 2).max(0);
+            if frame_h > max_h {
+                let excess = frame_h - max_h;
+                let steps = if graphic.picture.trim_every > 0 {
+                    ((excess - 1) / graphic.picture.trim_every).min(graphic.picture.trim_steps)
+                } else {
+                    0
+                };
+                let top = steps * graphic.picture.trim_step;
                 draw_src[1] += top;
-                draw_h = 88;
+                draw_h = max_h;
             }
-            if frame_w > 200 {
-                let trim = (frame_w - 200) / 2;
+            if frame_w > max_w {
+                let trim = (frame_w - max_w) / 2;
                 draw_src[0] += trim;
-                draw_w = 200;
+                draw_w = max_w;
                 dst_x = graphic.rect[0];
             }
         } else {
-            dst_x = graphic.rect[0] + 108 - src_w / 2;
-            dst_y = graphic.rect[1] + 50 - src_h / 2;
+            dst_x = graphic.rect[0] + anchor[0] - src_w / 2;
+            dst_y = graphic.rect[1] + anchor[1] - src_h / 2;
         }
-        // Keep the preview inside the 220x99 memo picture area.
-        let clip_left = graphic.rect[0];
-        let clip_top = graphic.rect[1];
-        let clip_right = clip_left + 220;
-        let clip_bottom = clip_top + 99;
-        let mut cut_left = 0;
-        if dst_x < clip_left {
-            cut_left = clip_left - dst_x;
+        if let Some([view_w, view_h]) = graphic.picture.view {
+            // Keep an anchored preview inside its view area (Ctrl_memo.cpp:249-289).
+            let clip_left = graphic.rect[0];
+            let clip_top = graphic.rect[1];
+            let clip_right = clip_left + view_w;
+            let clip_bottom = clip_top + view_h;
+            let mut cut_left = 0;
+            if dst_x < clip_left {
+                cut_left = clip_left - dst_x;
+            }
+            let mut cut_top = 0;
+            if dst_y < clip_top {
+                cut_top = clip_top - dst_y;
+            }
+            let over_right = (dst_x + draw_w - clip_right).max(0);
+            let over_bottom = (dst_y + draw_h - clip_bottom).max(0);
+            if cut_left > 0 {
+                draw_src[0] += cut_left;
+                draw_w -= cut_left;
+                dst_x = clip_left;
+            }
+            if cut_top > 0 {
+                draw_src[1] += cut_top;
+                draw_h -= cut_top;
+                dst_y = clip_top;
+            }
+            draw_w -= over_right;
+            draw_h -= over_bottom;
         }
-        let mut cut_top = 0;
-        if dst_y < clip_top {
-            cut_top = clip_top - dst_y;
-        }
-        let over_right = (dst_x + draw_w - clip_right).max(0);
-        let over_bottom = (dst_y + draw_h - clip_bottom).max(0);
-        if cut_left > 0 {
-            draw_src[0] += cut_left;
-            draw_w -= cut_left;
-            dst_x = clip_left;
-        }
-        if cut_top > 0 {
-            draw_src[1] += cut_top;
-            draw_h -= cut_top;
-            dst_y = clip_top;
-        }
-        draw_w -= over_right;
-        draw_h -= over_bottom;
         (draw_src, draw_w.max(0), draw_h.max(0), dst_x, dst_y)
     } else {
         let (dst_x, dst_y) = match graphic.align {
@@ -1271,6 +1263,7 @@ fn draw_graphic(
     if draw_w <= 0 || draw_h <= 0 {
         return;
     }
+    let mut draw_src = draw_src;
     draw_src[2] = draw_w;
     draw_src[3] = draw_h;
     let sprite = DrawSprite {
@@ -1285,7 +1278,7 @@ fn draw_graphic(
         alpha: graphic.alpha,
         sprite_key: graphic.key.clone(),
         state: None,
-        frame: 0,
+        frame: graphic.frame,
         slices: None,
     };
     draw_sprite(image, &sprite, bitmaps, clip);

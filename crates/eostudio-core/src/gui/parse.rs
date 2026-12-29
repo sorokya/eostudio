@@ -259,7 +259,11 @@ pub fn parse_theme(file: &str, text: &str) -> Result<GuiTheme, GuiError> {
         file,
         context: "theme",
     };
-    check_keys(&p, &document, &["colors", "styles"])?;
+    check_keys(
+        &p,
+        &document,
+        &["colors", "styles", "edit_look", "picture_kind"],
+    )?;
     let mut theme = GuiTheme::default();
     if let Some(value) = document.get("colors") {
         let colors = table(&p, value, "colors")?;
@@ -304,12 +308,238 @@ pub fn parse_theme(file: &str, text: &str) -> Result<GuiTheme, GuiError> {
             );
         }
     }
+    if let Some(value) = document.get("edit_look") {
+        let looks = table(&p, value, "edit_look")?;
+        for (name, value) in looks {
+            let lp = P {
+                file,
+                context: &format!("edit look `{name}`"),
+            };
+            let look_table = table(&lp, value, name)?;
+            check_keys(
+                &lp,
+                look_table,
+                &["body", "end", "text_offset", "rounded", "strength"],
+            )?;
+            let body = opt_str(&lp, look_table, "body")?;
+            let end = opt_str(&lp, look_table, "end")?;
+            let text_offset = opt_rect_table(&lp, look_table, "text_offset")?;
+            let text_offset = text_offset.unwrap_or([5, 3]);
+            let rounded = match look_table.get("rounded") {
+                None => None,
+                Some(value) => Some(parse_edit_rounded(&lp, value)?),
+            };
+            let strength = match look_table.get("strength") {
+                None => None,
+                Some(value) => Some(parse_edit_strength(&lp, value)?),
+            };
+            theme.edit_looks.insert(
+                name.clone(),
+                EditLook {
+                    body,
+                    end,
+                    text_offset,
+                    rounded,
+                    strength,
+                },
+            );
+        }
+    }
+    if let Some(value) = document.get("picture_kind") {
+        let kinds = table(&p, value, "picture_kind")?;
+        for (name, value) in kinds {
+            let kp = P {
+                file,
+                context: &format!("picture kind `{name}`"),
+            };
+            let kind_table = table(&kp, value, name)?;
+            check_keys(
+                &kp,
+                kind_table,
+                &[
+                    "graphic",
+                    "multiply",
+                    "add",
+                    "frames",
+                    "frame_width",
+                    "crop",
+                    "anchor",
+                    "view",
+                    "fit",
+                    "trim_step",
+                    "trim_every",
+                    "trim_steps",
+                ],
+            )?;
+            let graphic = req_i64(&kp, kind_table, "graphic")?;
+            if graphic < 0 {
+                return Err(kp.err("`graphic` must not be negative"));
+            }
+            let multiply = opt_i64(&kp, kind_table, "multiply")?.unwrap_or(1) as i32;
+            let add = opt_i64(&kp, kind_table, "add")?.unwrap_or(0) as i32;
+            let frames = opt_i64(&kp, kind_table, "frames")?.unwrap_or(1);
+            if frames < 1 {
+                return Err(kp.err("`frames` must be at least 1"));
+            }
+            let frame_width = opt_i64(&kp, kind_table, "frame_width")?.map(|value| value as i32);
+            let crop = opt_rect(&kp, kind_table, "crop")?;
+            let anchor = opt_rect_table(&kp, kind_table, "anchor")?;
+            let view = opt_rect_table(&kp, kind_table, "view")?;
+            let fit = opt_rect_table(&kp, kind_table, "fit")?;
+            let trim_step = opt_i64(&kp, kind_table, "trim_step")?.unwrap_or(20) as i32;
+            let trim_every = opt_i64(&kp, kind_table, "trim_every")?.unwrap_or(50) as i32;
+            let trim_steps = opt_i64(&kp, kind_table, "trim_steps")?.unwrap_or(3) as i32;
+            theme.picture_kinds.insert(
+                name.clone(),
+                PictureKind {
+                    graphic: graphic as u32,
+                    multiply,
+                    add,
+                    frames: frames as u32,
+                    frame_width,
+                    crop,
+                    anchor,
+                    view,
+                    fit,
+                    trim_step,
+                    trim_every,
+                    trim_steps,
+                },
+            );
+        }
+    }
     Ok(theme)
+}
+
+fn parse_edit_rounded(p: &P<'_>, value: &Value) -> Result<EditRounded, GuiError> {
+    let raw = table(p, value, "rounded")?;
+    check_keys(p, raw, &["radius", "fill", "line", "inner_line"])?;
+    let radius = opt_rect_table(p, raw, "radius")?.unwrap_or([4, 4]);
+    let fill = req_str(p, raw, "fill")?.to_owned();
+    if fill.starts_with('#') {
+        check_color(p, &fill, "fill")?;
+    }
+    let line = req_str(p, raw, "line")?.to_owned();
+    if line.starts_with('#') {
+        check_color(p, &line, "line")?;
+    }
+    let inner_line = opt_str(p, raw, "inner_line")?;
+    if let Some(inner) = &inner_line
+        && inner.starts_with('#')
+    {
+        check_color(p, inner, "inner_line")?;
+    }
+    Ok(EditRounded {
+        radius,
+        fill,
+        line,
+        inner_line,
+    })
+}
+
+fn parse_pair(p: &P<'_>, value: &Value, what: &str) -> Result<[i32; 2], GuiError> {
+    let array = value
+        .as_array()
+        .ok_or_else(|| p.err(format!("`{what}` must be a pair of numbers")))?;
+    if array.len() != 2 {
+        return Err(p.err(format!("`{what}` must have two numbers")));
+    }
+    Ok([
+        i64_value(p, &array[0], what)? as i32,
+        i64_value(p, &array[1], what)? as i32,
+    ])
+}
+
+fn parse_edit_strength(p: &P<'_>, value: &Value) -> Result<EditStrength, GuiError> {
+    let raw = table(p, value, "strength")?;
+    check_keys(
+        p,
+        raw,
+        &[
+            "sprite",
+            "back",
+            "fill",
+            "place",
+            "back_place",
+            "fill_place",
+            "alpha",
+            "fill_step",
+            "words_place",
+            "words",
+            "colors",
+        ],
+    )?;
+    let sprite = req_str(p, raw, "sprite")?.to_owned();
+    let back = req_str(p, raw, "back")?.to_owned();
+    let fill = req_str(p, raw, "fill")?.to_owned();
+    let place = match raw.get("place") {
+        None => [-51, 1],
+        Some(value) => parse_pair(p, value, "place")?,
+    };
+    let back_place = match raw.get("back_place") {
+        None => [-46, -3],
+        Some(value) => parse_pair(p, value, "back_place")?,
+    };
+    let fill_place = match raw.get("fill_place") {
+        None => [-46, -3],
+        Some(value) => parse_pair(p, value, "fill_place")?,
+    };
+    let alpha = match raw.get("alpha") {
+        None => 25,
+        Some(value) => {
+            let alpha = i64_value(p, value, "alpha")?;
+            if !(0..=255).contains(&alpha) {
+                return Err(p.err("`alpha` must be between 0 and 255"));
+            }
+            alpha as u8
+        }
+    };
+    let fill_step = match raw.get("fill_step") {
+        None => 4,
+        Some(value) => i64_value(p, value, "fill_step")? as i32,
+    };
+    let words_place = match raw.get("words_place") {
+        None => [-27, 2],
+        Some(value) => parse_pair(p, value, "words_place")?,
+    };
+    let words = match raw.get("words") {
+        None => vec![
+            "weak".to_owned(),
+            "okay".to_owned(),
+            "good".to_owned(),
+            "strong".to_owned(),
+        ],
+        Some(value) => string_list(p, value, "words")?,
+    };
+    let colors = match raw.get("colors") {
+        None => vec!["#000000".to_owned(); words.len()],
+        Some(value) => string_list(p, value, "colors")?,
+    };
+    for color in &colors {
+        if color.starts_with('#') {
+            check_color(p, color, "colors")?;
+        }
+    }
+    Ok(EditStrength {
+        sprite,
+        back,
+        fill,
+        place,
+        back_place,
+        fill_place,
+        alpha,
+        fill_step,
+        words_place,
+        words,
+        colors,
+    })
 }
 
 pub fn merge_theme(into: &mut GuiTheme, other: GuiTheme) {
     into.colors.extend(other.colors);
     into.styles.extend(other.styles);
+    into.edit_looks.extend(other.edit_looks);
+    into.picture_kinds.extend(other.picture_kinds);
 }
 
 // ----- Sprites -----
@@ -866,9 +1096,32 @@ fn parse_follow(p: &P<'_>, value: &Value) -> Result<Follow, GuiError> {
         file: p.file,
         context: &format!("{} follow", p.context),
     };
-    check_keys(&fp, raw, &["what", "offset", "inside", "flip"])?;
+    check_keys(&fp, raw, &["what", "keys", "offset", "inside", "flip"])?;
+    let keys = match raw.get("keys") {
+        None => Vec::new(),
+        Some(value) => {
+            let array = value
+                .as_array()
+                .ok_or_else(|| fp.err("`keys` must be a list of [x_key, y_key] pairs"))?;
+            let mut out = Vec::with_capacity(array.len());
+            for pair in array {
+                let pair_array = pair
+                    .as_array()
+                    .ok_or_else(|| fp.err("each `keys` entry must be [x_key, y_key]"))?;
+                if pair_array.len() != 2 {
+                    return Err(fp.err("each `keys` entry must have two value keys"));
+                }
+                out.push([
+                    str_value(&fp, &pair_array[0], "keys")?.to_owned(),
+                    str_value(&fp, &pair_array[1], "keys")?.to_owned(),
+                ]);
+            }
+            out
+        }
+    };
     Ok(Follow {
         what: req_str(&fp, raw, "what")?,
+        keys,
         offset: opt_rect_table(&fp, raw, "offset")?,
         inside: opt_rect(&fp, raw, "inside")?,
         flip: opt_rect_table(&fp, raw, "flip")?,
@@ -941,6 +1194,7 @@ const COMMON_FIELDS: &[&str] = &[
     "kind",
     "parent",
     "hidden",
+    "in_front",
     "rect",
     "hit",
     "hover_hit",
@@ -993,6 +1247,7 @@ fn allowed_fields(kind: ElementKind) -> &'static [&'static str] {
             "multiline",
             "editable",
             "lines",
+            "look",
             "border",
             "background",
             "strength",
@@ -1028,7 +1283,7 @@ fn allowed_fields(kind: ElementKind) -> &'static [&'static str] {
             "alpha",
             "colors",
         ],
-        ElementKind::Picture => &["value", "align", "alpha", "state", "frame"],
+        ElementKind::Picture => &["value", "picture_kind", "align", "alpha", "state", "frame"],
         ElementKind::Toggle => &["value", "sprite", "action"],
         ElementKind::Figure => &["value", "direction", "pose"],
         ElementKind::Group => &[],
@@ -1106,6 +1361,9 @@ fn parse_case_fields(p: &P<'_>, raw: &Table, kind: ElementKind) -> Result<CaseFi
     }
     if let Some(value) = raw.get("hidden") {
         fields.hidden = Some(bool_value(p, value, "hidden")?);
+    }
+    if let Some(value) = raw.get("in_front") {
+        fields.in_front = Some(bool_value(p, value, "in_front")?);
     }
     if let Some(value) = raw.get("parent") {
         fields.parent = Some(match value {
@@ -1270,6 +1528,12 @@ fn parse_case_fields(p: &P<'_>, raw: &Table, kind: ElementKind) -> Result<CaseFi
     if let Some(value) = raw.get("lines") {
         fields.lines = Some(i64_value(p, value, "lines")? as i32);
     }
+    if let Some(value) = raw.get("picture_kind") {
+        fields.picture_kind = Some(str_value(p, value, "picture_kind")?.to_owned());
+    }
+    if let Some(value) = raw.get("look") {
+        fields.look = Some(str_value(p, value, "look")?.to_owned());
+    }
     if let Some(value) = raw.get("border") {
         fields.border = Some(bool_value(p, value, "border")?);
     }
@@ -1414,6 +1678,7 @@ fn parse_element(p: &P<'_>, value: &Value) -> Result<Element, GuiError> {
     check_common_and_kind(&ep, raw, Some(kind), false)?;
     let name = opt_str(&ep, raw, "name")?.unwrap_or_default();
     let hidden = opt_bool(&ep, raw, "hidden")?.unwrap_or(false);
+    let in_front = opt_bool(&ep, raw, "in_front")?.unwrap_or(false);
     let parent = opt_str(&ep, raw, "parent")?;
     let accept = match raw.get("accept") {
         None => Vec::new(),
@@ -1499,6 +1764,7 @@ fn parse_element(p: &P<'_>, value: &Value) -> Result<Element, GuiError> {
         kind,
         parent,
         hidden,
+        in_front,
         rect,
         hit,
         hover_hit,
@@ -1542,6 +1808,7 @@ fn parse_element(p: &P<'_>, value: &Value) -> Result<Element, GuiError> {
             None => None,
             Some(value) => Some(parse_align(&ep, str_value(&ep, value, "align")?, kind)?),
         },
+        picture_kind: opt_str(&ep, raw, "picture_kind")?,
         wrap: opt_i64(&ep, raw, "wrap")?.map(|value| value as i32),
         line_height: opt_i64(&ep, raw, "line_height")?.map(|value| value as i32),
         max_lines: opt_i64(&ep, raw, "max_lines")?.map(|value| value as i32),
@@ -1571,6 +1838,7 @@ fn parse_element(p: &P<'_>, value: &Value) -> Result<Element, GuiError> {
         multiline: opt_bool(&ep, raw, "multiline")?.unwrap_or(false),
         editable: opt_bool(&ep, raw, "editable")?,
         lines: opt_i64(&ep, raw, "lines")?.map(|value| value as i32),
+        look: opt_str(&ep, raw, "look")?,
         border: opt_bool(&ep, raw, "border")?.unwrap_or(false),
         background: if kind == ElementKind::Bar {
             false
@@ -1724,9 +1992,12 @@ fn parse_preview(p: &P<'_>, value: &Value) -> Result<Preview, GuiError> {
     check_keys(
         &pp,
         raw,
-        &["name", "hover", "pressed", "focused", "open", "values"],
+        &[
+            "name", "main", "hover", "pressed", "focused", "open", "values",
+        ],
     )?;
     let name = req_str(&pp, raw, "name")?;
+    let main = opt_bool(&pp, raw, "main")?.unwrap_or(false);
     let pp = P {
         file: p.file,
         context: &format!("preview `{name}`"),
@@ -1752,6 +2023,7 @@ fn parse_preview(p: &P<'_>, value: &Value) -> Result<Preview, GuiError> {
     }
     Ok(Preview {
         name,
+        main,
         hover,
         hovers,
         pressed,
@@ -1836,6 +2108,8 @@ pub fn parse_screen(file: &str, text: &str) -> Result<Screen, GuiError> {
             "rect",
             "draggable",
             "layer",
+            "wheel",
+            "behind",
             "closes",
             "pages",
             "when",
@@ -1860,6 +2134,8 @@ pub fn parse_screen(file: &str, text: &str) -> Result<Screen, GuiError> {
     let rect = req_rect(&sp, &document, "rect")?;
     let draggable = opt_rect(&sp, &document, "draggable")?;
     let layer = req_i64(&sp, &document, "layer")? as i32;
+    let wheel = opt_bool(&sp, &document, "wheel")?.unwrap_or(true);
+    let behind = opt_string_list(&sp, &document, "behind")?;
     let closes = opt_string_list(&sp, &document, "closes")?;
     let pages = opt_string_list(&sp, &document, "pages")?;
     let when = parse_opt_conditions(&sp, &document, "when")?;
@@ -1901,6 +2177,8 @@ pub fn parse_screen(file: &str, text: &str) -> Result<Screen, GuiError> {
         rect,
         draggable,
         layer,
+        wheel,
+        behind,
         closes,
         pages,
         when,
@@ -2047,6 +2325,144 @@ pub fn parse_actions(file: &str, text: &str) -> Result<Vec<ActionDef>, GuiError>
             closes: opt_string_list(&ap, raw, "closes")?,
             messages: opt_string_list(&ap, raw, "messages")?,
         });
+    }
+    Ok(out)
+}
+
+/// Parses one `effects.<area>.toml` file into `(action, effect)` entries.
+pub fn parse_effects(file: &str, text: &str) -> Result<Vec<(String, Effect)>, GuiError> {
+    let document = parse_table(file, text)?;
+    let p = P {
+        file,
+        context: "effects",
+    };
+    check_keys(&p, &document, &["effect"])?;
+    let mut out = Vec::new();
+    let Some(value) = document.get("effect") else {
+        return Ok(out);
+    };
+    let array = value
+        .as_array()
+        .ok_or_else(|| p.err("`effect` must be an array of tables (`[[effect]]`)"))?;
+    for (index, item) in array.iter().enumerate() {
+        let raw = item
+            .as_table()
+            .ok_or_else(|| p.err(format!("effect {} must be a table", index + 1)))?;
+        let action = raw
+            .get("action")
+            .and_then(Value::as_str)
+            .ok_or_else(|| p.err(format!("effect {} is missing `action`", index + 1)))?
+            .to_owned();
+        let ep = P {
+            file,
+            context: &format!("effect `{action}`"),
+        };
+        check_keys(
+            &ep,
+            raw,
+            &[
+                "action",
+                "effect",
+                "when",
+                "screen",
+                "page",
+                "value",
+                "literal",
+                "value_from",
+                "multiply",
+                "add",
+                "base",
+                "base_multiply",
+                "max_from",
+                "by",
+                "min",
+                "max",
+                "wrap",
+                "element",
+                "message",
+                "sound",
+                "list",
+                "operation",
+                "column",
+                "row",
+                "max_length",
+                "text",
+            ],
+        )?;
+        let when = parse_opt_conditions(&ep, raw, "when")?;
+        let effect_name = req_str(&ep, raw, "effect")?;
+        let kind = match effect_name.as_str() {
+            "open" => EffectKind::Open {
+                screen: req_str(&ep, raw, "screen")?,
+                page: opt_str(&ep, raw, "page")?,
+            },
+            "close" => EffectKind::Close {
+                screen: opt_str(&ep, raw, "screen")?,
+            },
+            "page" => EffectKind::Page {
+                screen: req_str(&ep, raw, "screen")?,
+                page: req_str(&ep, raw, "page")?,
+            },
+            "set" => {
+                let literal = match raw.get("literal") {
+                    Some(value) => Some(parse_value(&ep, value)?),
+                    None => None,
+                };
+                let value_from = opt_str(&ep, raw, "value_from")?;
+                if literal.is_none() && value_from.is_none() {
+                    return Err(ep.err("`set` needs `literal` or `value_from`"));
+                }
+                EffectKind::Set {
+                    value: req_str(&ep, raw, "value")?,
+                    literal,
+                    value_from,
+                    multiply: opt_i64(&ep, raw, "multiply")?.unwrap_or(1),
+                    add: opt_i64(&ep, raw, "add")?.unwrap_or(0),
+                    base: opt_str(&ep, raw, "base")?,
+                    base_multiply: opt_i64(&ep, raw, "base_multiply")?.unwrap_or(0),
+                    max_from: opt_str(&ep, raw, "max_from")?,
+                }
+            }
+            "toggle" => EffectKind::Toggle {
+                value: req_str(&ep, raw, "value")?,
+            },
+            "step" => EffectKind::Step {
+                value: req_str(&ep, raw, "value")?,
+                by: opt_i64(&ep, raw, "by")?.unwrap_or(1),
+                min: opt_i64(&ep, raw, "min")?,
+                max: opt_i64(&ep, raw, "max")?,
+                wrap: opt_bool(&ep, raw, "wrap")?.unwrap_or(false),
+            },
+            "focus" => EffectKind::Focus {
+                element: opt_str(&ep, raw, "element")?,
+            },
+            "message" => EffectKind::Message {
+                message: req_str(&ep, raw, "message")?,
+            },
+            "sound" => EffectKind::Sound {
+                sound: req_str(&ep, raw, "sound")?,
+            },
+            "select" => EffectKind::Select {
+                list: req_str(&ep, raw, "list")?,
+            },
+            "keypad" => EffectKind::Keypad {
+                operation: req_str(&ep, raw, "operation")?,
+                value: req_str(&ep, raw, "value")?,
+                column: opt_str(&ep, raw, "column")?,
+                row: opt_str(&ep, raw, "row")?,
+                max_length: opt_i64(&ep, raw, "max_length")?.map(|value| value as i32),
+            },
+            "type" => EffectKind::Type {
+                element: req_str(&ep, raw, "element")?,
+                text: req_str(&ep, raw, "text")?,
+            },
+            other => {
+                return Err(ep.err(format!(
+                    "unknown effect `{other}` (expected open, close, page, set, toggle, step, focus, message, sound, select, keypad or type)"
+                )));
+            }
+        };
+        out.push((action, Effect { when, kind }));
     }
     Ok(out)
 }
@@ -2207,31 +2623,40 @@ pub fn parse_sounds(file: &str, text: &str) -> Result<Vec<SoundDef>, GuiError> {
 }
 
 /// Parses `removed.toml` (a list of GUI-relative paths that the preset lacks).
-pub fn parse_removed(file: &str, text: &str) -> Result<Vec<String>, GuiError> {
+pub fn parse_removed(file: &str, text: &str) -> Result<RemovedKeys, GuiError> {
     let document = parse_table(file, text)?;
     let p = P {
         file,
         context: "removed",
     };
-    let value = document
-        .get("removed")
-        .or_else(|| document.get("files"))
-        .ok_or_else(|| p.err("missing required field `removed`"))?;
-    let array = value
-        .as_array()
-        .ok_or_else(|| p.err("`removed` must be a list of paths"))?;
-    let mut out = Vec::with_capacity(array.len());
-    for item in array {
-        match item {
-            Value::String(path) => out.push(path.clone()),
-            Value::Table(table) => {
-                let path = table
-                    .get("path")
-                    .ok_or_else(|| p.err("removed entry needs `path`"))?;
-                out.push(str_value(&p, path, "path")?.to_owned());
+    check_keys(
+        &p,
+        &document,
+        &["screens", "sprites", "values", "actions", "messages"],
+    )?;
+    let list = |key: &str| -> Result<Vec<String>, GuiError> {
+        match document.get(key) {
+            None => Ok(Vec::new()),
+            Some(value) => {
+                let array = value
+                    .as_array()
+                    .ok_or_else(|| p.err(format!("`{key}` must be a list of keys")))?;
+                array
+                    .iter()
+                    .map(|item| {
+                        item.as_str()
+                            .map(str::to_owned)
+                            .ok_or_else(|| p.err(format!("`{key}` entries must be text")))
+                    })
+                    .collect()
             }
-            _ => return Err(p.err("`removed` entries must be paths or { path = \"...\" }")),
         }
-    }
-    Ok(out)
+    };
+    Ok(RemovedKeys {
+        screens: list("screens")?,
+        sprites: list("sprites")?,
+        values: list("values")?,
+        actions: list("actions")?,
+        messages: list("messages")?,
+    })
 }

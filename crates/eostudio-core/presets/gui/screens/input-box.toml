@@ -4,6 +4,7 @@ kind = "box"
 rect = [175, 95, 265, 148]
 draggable = [10, 8, 365, 161]
 layer = 330
+behind = ["main", "hud", "bottom-hud", "panel-chat"]
 
 [[element]]
 id = "background"
@@ -37,6 +38,7 @@ rect = [43, 73, 178, 20]
 when = [{ any = [{ all = [{ value = "game.input_box_kind", is = 0 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }] }, { all = [{ value = "game.input_box_kind", is = 1 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }] }, { all = [{ value = "game.input_box_kind", is = 2 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }] }, { all = [{ value = "game.input_box_kind", is = 3 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }] }, { all = [{ value = "game.input_box_kind", is = 4 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }] }, { all = [{ value = "game.input_box_kind", is = 5 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }] }, { all = [{ value = "game.input_box_kind", is = 6 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }] }, { all = [{ value = "game.input_box_kind", is = 7 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }] }, { all = [{ value = "game.input_box_kind", is = 8 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }] }, { all = [{ value = "game.input_box_kind", is = 9 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }] }, { all = [{ value = "game.input_box_kind", is = 10 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }] }, { all = [{ value = "game.input_box_kind", is = 11 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }] }, { all = [{ value = "game.input_box_kind", is = 12 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }] }] }]
 style = "popup-edits"
 value = "game.input_text"
+look = "plain"
 
 [[element.case]]
 when = [{ value = "game.input_box_kind", is = 0 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
@@ -44,7 +46,7 @@ name = "Friend name"
 max_length = 14
 filter = "letters"
 letter_case = "as-typed"
-spaces = "single"
+spaces = "none"
 
 [[element.case]]
 when = [{ value = "game.input_box_kind", is = 1 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
@@ -52,7 +54,7 @@ name = "Ignored player name"
 max_length = 14
 filter = "letters"
 letter_case = "as-typed"
-spaces = "single"
+spaces = "none"
 
 [[element.case]]
 when = [{ value = "game.input_box_kind", is = 2 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
@@ -60,15 +62,15 @@ name = "Guild tag"
 max_length = 3
 filter = "letters"
 letter_case = "upper"
-spaces = "single"
+spaces = "none"
 
 [[element.case]]
 when = [{ value = "game.input_box_kind", is = 3 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
 name = "Guild description"
 max_length = 14
 filter = "letters"
-letter_case = "first-upper"
-spaces = "single"
+letter_case = "name"
+spaces = "none"
 
 [[element.case]]
 when = [{ value = "game.input_box_kind", is = 4 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
@@ -76,7 +78,7 @@ name = "Member name"
 max_length = 14
 filter = "letters"
 letter_case = "as-typed"
-spaces = "single"
+spaces = "none"
 
 [[element.case]]
 when = [{ value = "game.input_box_kind", is = 5 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
@@ -84,7 +86,7 @@ name = "Guild tag"
 max_length = 3
 filter = "letters"
 letter_case = "upper"
-spaces = "single"
+spaces = "none"
 
 [[element.case]]
 when = [{ value = "game.input_box_kind", is = 6 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
@@ -92,7 +94,7 @@ name = "Partner name"
 max_length = 14
 filter = "letters"
 letter_case = "as-typed"
-spaces = "single"
+spaces = "none"
 
 [[element.case]]
 when = [{ value = "game.input_box_kind", is = 7 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
@@ -100,7 +102,7 @@ name = "Person to marry"
 max_length = 14
 filter = "letters"
 letter_case = "as-typed"
-spaces = "single"
+spaces = "none"
 
 [[element.case]]
 when = [{ value = "game.input_box_kind", is = 8 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
@@ -108,7 +110,7 @@ name = "Partner to divorce"
 max_length = 14
 filter = "letters"
 letter_case = "as-typed"
-spaces = "single"
+spaces = "none"
 
 [[element.case]]
 when = [{ value = "game.input_box_kind", is = 9 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
@@ -116,7 +118,7 @@ name = "Skill name"
 max_length = 32
 filter = "password"
 letter_case = "as-typed"
-spaces = "none"
+spaces = "any"
 
 [[element.case]]
 when = [{ value = "game.input_box_kind", is = 10 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
@@ -124,7 +126,7 @@ name = "Help question"
 max_length = 48
 filter = "any"
 letter_case = "as-typed"
-spaces = "none"
+spaces = "any"
 
 [[element.case]]
 when = [{ value = "game.input_box_kind", is = 11 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
@@ -132,7 +134,7 @@ name = "Citizenship answer"
 max_length = 12
 filter = "email"
 letter_case = "as-typed"
-spaces = "none"
+spaces = "any"
 
 [[element.case]]
 when = [{ value = "game.input_box_kind", is = 12 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
@@ -140,7 +142,7 @@ name = "Title"
 max_length = 12
 filter = "any"
 letter_case = "as-typed"
-spaces = "none"
+spaces = "any"
 
 [[element]]
 id = "input-text-over"
@@ -225,6 +227,7 @@ sprite = "game.button-1"
 
 [[preview]]
 name = "default"
+main = true
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "game.input_box_kind" = 0

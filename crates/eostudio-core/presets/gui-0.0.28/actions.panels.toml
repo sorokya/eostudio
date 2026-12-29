@@ -76,13 +76,13 @@ opens = ["message-box"]
 key = "ui.stats-button"
 name = "Open Character Stats"
 description = "Top strip button at (55, 0): left click x 55..74, y 0..10 plays the HUD bar click sound and opens the character stats window. The whole top strip click gate is x 55..542, y <= 10 before the interface below."
-opens = ["stats"]
+opens = ["stat"]
 
 [[action]]
 key = "ui.quest-button"
 name = "Request Quest Progress"
 description = "Top strip button at (75, 0): left click x 75..94, y 0..10 plays the HUD bar click sound and asks the server for quest progress at most every 20 ticks. No Alt+Q shortcut in 0.0.28."
-opens = ["quests"]
+opens = ["quest"]
 
 [[action]]
 key = "ui.toggle-health-text"

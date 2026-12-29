@@ -3,6 +3,7 @@ name = "Signup Code"
 kind = "screen"
 rect = [0, 0, 640, 480]
 layer = 100
+wheel = false
 pages = ["waiting", "enter-code"]
 
 [[element]]
@@ -11,6 +12,7 @@ name = "Menu Backdrop"
 kind = "picture"
 rect = [0, 0, 640, 480]
 value = "menu.background"
+picture_kind = "sprite"
 
 [[element]]
 id = "label-code"
@@ -77,6 +79,7 @@ name = "Side Artwork"
 kind = "picture"
 rect = [42, 140, 254, 330]
 value = "menu.side_artwork"
+picture_kind = "sprite"
 
 [[element]]
 id = "notice"
@@ -180,8 +183,6 @@ value = "menu.signup_code.code"
 max_length = 7
 filter = "letters-digits"
 letter_case = "upper"
-border = true
-background = true
 spaces = "none"
 
 [[preview]]
@@ -194,6 +195,7 @@ name = "wait"
 
 [[preview]]
 name = "entry"
+main = true
 [preview.values]
 "menu.signup_code.account_name" = "Newplayer"
 "menu.signup_code.code" = "ABC1234"

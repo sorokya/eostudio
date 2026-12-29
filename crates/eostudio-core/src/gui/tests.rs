@@ -1,4 +1,5 @@
 use super::parse::*;
+use super::run::{Contents, GuiRun};
 use super::write::*;
 use std::collections::BTreeMap;
 
@@ -132,6 +133,7 @@ action = "demo.cancel"
 
 [[preview]]
 name = "second"
+main = true
 hover = "ok"
 open = ["background"]
 [preview.values]
@@ -162,6 +164,110 @@ fn builtin_data_parses() {
         }
         Err(error) => panic!("built-in GUI data failed: {error}"),
     }
+}
+
+#[test]
+fn behind_round_trips_and_supplies_preview_surroundings() {
+    let source = r##"
+key = "demo"
+name = "Demo"
+kind = "window"
+rect = [10, 10, 100, 100]
+layer = 50
+behind = ["main", "hud"]
+
+[[preview]]
+name = "plain"
+[preview.values]
+"##;
+    let screen = parse_screen("gui/screens/demo.toml", source).expect("screen parses");
+    assert_eq!(screen.behind, vec!["main".to_owned(), "hud".to_owned()]);
+    let text = write_screen(&screen);
+    assert_eq!(
+        parse_screen("gui/screens/demo.toml", &text).unwrap(),
+        screen,
+        "{text}"
+    );
+    assert_eq!(
+        write_screen(&parse_screen("gui/screens/demo.toml", &text).unwrap()),
+        text
+    );
+
+    let data = builtin();
+    assert_eq!(
+        data.screen_with_behind("shop"),
+        vec![
+            "main".to_owned(),
+            "hud".to_owned(),
+            "bottom-hud".to_owned(),
+            "panel-chat".to_owned(),
+            "shop".to_owned(),
+        ]
+    );
+    let shop = data.screens.get("shop").expect("shop");
+    let preview = shop
+        .previews
+        .iter()
+        .find(|preview| preview.main)
+        .expect("main shop preview");
+    let mut open_preview = preview.clone();
+    open_preview.open.clear();
+    let state = GuiState::for_preview(data, "shop", &open_preview);
+    assert_eq!(state.open_screens, data.screen_with_behind("shop"));
+
+    let mut contents = Contents::samples(data);
+    contents.open_with_behind(data, "shop");
+    assert_eq!(contents.open, data.screen_with_behind("shop"));
+}
+
+#[test]
+fn checks_report_bad_behind_entries() {
+    let mut data = builtin().clone();
+    let shop = data.screens.get_mut("shop").expect("shop");
+    shop.behind = vec![
+        "shop".to_owned(),
+        "nowhere".to_owned(),
+        "main".to_owned(),
+        "main".to_owned(),
+    ];
+    let findings = check(&data, None);
+    let kinds: Vec<(&str, &str)> = findings
+        .iter()
+        .filter(|finding| finding.screen.as_deref() == Some("shop"))
+        .map(|finding| (finding.screen.as_deref().unwrap_or(""), finding.kind))
+        .collect();
+    assert!(kinds.contains(&("shop", "behind-self")));
+    assert!(kinds.contains(&("shop", "missing-screen")));
+    assert!(kinds.contains(&("shop", "doubled-behind")));
+}
+
+#[test]
+fn in_front_elements_draw_above_later_screens() {
+    let data = builtin();
+    let screen = data
+        .screens
+        .get("inventory-tooltip")
+        .expect("tooltip screen");
+    let preview = screen
+        .previews
+        .iter()
+        .find(|preview| preview.name == "flip-edge")
+        .expect("flip-edge preview");
+    let state = GuiState::for_preview(data, "inventory-tooltip", preview);
+    let items = evaluate(data, &state);
+    let frame = items
+        .iter()
+        .position(|item| item.element == "frame")
+        .expect("tooltip frame");
+    let drop = items
+        .iter()
+        .position(|item| item.element == "drop-button")
+        .expect("drop button");
+    let junk = items
+        .iter()
+        .position(|item| item.element == "junk-button")
+        .expect("junk button");
+    assert!(drop > frame && junk > frame);
 }
 
 #[test]
@@ -207,6 +313,11 @@ fn every_builtin_file_round_trips() {
             let parsed = parse_sounds(&file, text).unwrap_or_else(|e| panic!("{file}: {e}"));
             let written = write_sounds(&parsed);
             assert_eq!(parse_sounds(&file, &written).unwrap(), parsed, "{file}");
+            written
+        } else if path.starts_with("effects") {
+            let parsed = parse_effects(&file, text).unwrap_or_else(|e| panic!("{file}: {e}"));
+            let written = write_effects(&parsed);
+            assert_eq!(parse_effects(&file, &written).unwrap(), parsed, "{file}");
             written
         } else {
             continue;
@@ -306,6 +417,27 @@ fn scrollbar_thumb_matches_shop_and_text_window_numbers() {
 }
 
 #[test]
+fn evaluate_hit_rectangles_include_the_element_place_without_hit() {
+    let data = builtin();
+    let preview = data.screens["bank"]
+        .previews
+        .iter()
+        .find(|preview| preview.name == "balance")
+        .expect("bank balance preview");
+    let state = GuiState::for_preview(data, "bank", preview);
+    let evaluation = super::eval::evaluate_with_hits(data, &state);
+    let deposit = evaluation
+        .hits
+        .iter()
+        .find(|hit| hit.element == "deposit-row")
+        .expect("deposit row hit area");
+    // bank screen rect [185, 35] plus the element's own rect [18, 51, 234, 38].
+    assert_eq!(deposit.rect, [203, 86, 234, 38]);
+    let hit = hit_test(data, &state, 203 + 10, 86 + 10).expect("inside deposit row");
+    assert_eq!(hit.element, "deposit-row");
+}
+
+#[test]
 fn list_rows_expand_and_hit_test_returns_entry() {
     let data = builtin();
     let mut state = GuiState::new(data);
@@ -401,6 +533,7 @@ fn preview_state_sets_hover_and_open_screens() {
     let data = builtin();
     let screen = data.screens.get("main-menu").unwrap();
     let preview = Preview {
+        main: true,
         name: "hover".to_owned(),
         hover: Some("credits".to_owned()),
         hovers: vec!["credits".to_owned()],
@@ -429,6 +562,340 @@ fn preview_state_sets_hover_and_open_screens() {
     assert!(
         matches!(&background.kind, DrawKind::Sprite(sprite) if sprite.sprite_key == "menu.background-134")
     );
+}
+
+#[test]
+fn edit_looks_round_trip_and_select_their_frame_and_meter() {
+    let source = r##"
+[colors]
+edits = "#000000"
+
+[edit_look.demo]
+body = "edit.box"
+end = "edit.end"
+text_offset = [5, 3]
+rounded = { fill = "#a58269", line = "#000000", radius = [4, 4], inner_line = "#7d5521" }
+strength = { sprite = "edit.meter", back = "edit.meter-back", fill = "edit.meter-fill", place = [-51, 1], back_place = [-46, -3], fill_place = [-46, -3], alpha = 25, fill_step = 4, words_place = [-27, 2], words = ["weak", "okay", "good", "strong"], colors = ["edits", "edits", "edits", "edits"] }
+"##;
+    let theme = parse_theme("gui/theme.toml", source).expect("theme parses");
+    let look = theme.edit_looks.get("demo").expect("edit look");
+    assert_eq!(look.body.as_deref(), Some("edit.box"));
+    assert_eq!(look.text_offset, [5, 3]);
+    assert_eq!(
+        look.rounded.as_ref().map(|rounded| rounded.radius),
+        Some([4, 4])
+    );
+    assert_eq!(
+        look.strength.as_ref().map(|strength| strength.words.len()),
+        Some(4)
+    );
+    let text = write_theme(&theme);
+    assert_eq!(parse_theme("gui/theme.toml", &text).unwrap(), theme);
+    assert_eq!(
+        write_theme(&parse_theme("gui/theme.toml", &text).unwrap()),
+        text
+    );
+
+    let data = builtin();
+    let screen = data.screens.get("create-account").expect("create-account");
+    let preview = screen
+        .previews
+        .iter()
+        .find(|preview| preview.name == "filled")
+        .expect("filled preview");
+    let state = GuiState::for_preview(data, "create-account", preview);
+    let items = evaluate(data, &state);
+    let body = items
+        .iter()
+        .find(|item| item.element == "account-name" && matches!(&item.kind, DrawKind::Sprite(_)))
+        .expect("standard framed edit body");
+    assert!(matches!(&body.kind, DrawKind::Sprite(sprite) if sprite.sprite_key == "edit.box"));
+    let word = items
+        .iter()
+        .find(|item| {
+            item.element == "password"
+                && matches!(&item.kind, DrawKind::Text(text) if text.text == "good")
+        })
+        .expect("password strength word");
+    if let DrawKind::Text(text) = &word.kind {
+        assert_eq!(text.color, [0, 0, 0]);
+    }
+
+    let data_028 = builtin_for_preset("0.0.28");
+    let screen = data_028
+        .screens
+        .get("create-account")
+        .expect("0.0.28 create-account");
+    let preview = screen
+        .previews
+        .iter()
+        .find(|preview| preview.name == "empty")
+        .expect("empty preview");
+    let state = GuiState::for_preview(data_028, "create-account", preview);
+    let items = evaluate(data_028, &state);
+    assert!(items.iter().any(|item| {
+        item.element == "account-name"
+            && matches!(&item.kind, DrawKind::Fill(fill) if fill.color == [0xa5, 0x82, 0x69] || fill.color == [0x7d, 0x55, 0x21] || fill.color == [0, 0, 0])
+    }));
+    assert!(items.iter().all(|item| {
+        item.element != "account-name" || !matches!(&item.kind, DrawKind::Sprite(_))
+    }));
+    assert!(data_028.theme.edit_looks.contains_key("plain"));
+    assert!(data_028.theme.edit_looks.contains_key("rounded"));
+    assert_eq!(data_028.theme.edit_looks.len(), 3);
+    let _ = data.theme.edit_looks.get("plain").expect("plain look");
+}
+
+#[test]
+fn picture_kinds_round_trip_and_drive_picture_elements() {
+    let source = r##"
+[picture_kind.demo]
+graphic = 25
+multiply = 1
+add = 100
+frames = 2
+frame_width = 34
+crop = [0, 0, 34, 32]
+anchor = [10, 20]
+view = [100, 80]
+fit = [50, 40]
+trim_step = 10
+trim_every = 25
+trim_steps = 2
+"##;
+    let theme = parse_theme("gui/theme.toml", source).expect("theme parses");
+    let kind = theme.picture_kinds.get("demo").expect("picture kind");
+    assert_eq!(kind.graphic, 25);
+    assert_eq!((kind.multiply, kind.add), (1, 100));
+    assert_eq!((kind.frames, kind.frame_width), (2, Some(34)));
+    assert_eq!(kind.crop, Some([0, 0, 34, 32]));
+    assert_eq!(kind.anchor, Some([10, 20]));
+    assert_eq!(kind.fit, Some([50, 40]));
+    let text = write_theme(&theme);
+    assert_eq!(parse_theme("gui/theme.toml", &text).unwrap(), theme);
+    assert_eq!(
+        write_theme(&parse_theme("gui/theme.toml", &text).unwrap()),
+        text
+    );
+
+    let data = builtin();
+    let screen = data.screens.get("memo").expect("memo");
+    let preview = screen
+        .previews
+        .iter()
+        .find(|preview| preview.name == "npc-preview")
+        .expect("npc preview");
+    let state = GuiState::for_preview(data, "memo", preview);
+    let items = evaluate(data, &state);
+    let npc = items
+        .iter()
+        .find_map(|item| match &item.kind {
+            DrawKind::Graphic(graphic) if item.element == "npc-preview" => Some(graphic),
+            _ => None,
+        })
+        .expect("npc preview graphic");
+    assert_eq!(npc.picture.graphic, 21);
+    assert_eq!(npc.picture.anchor, Some([108, 55]));
+    assert_eq!(npc.picture.fit, Some([200, 88]));
+    let item_preview = screen
+        .previews
+        .iter()
+        .find(|preview| preview.name == "item-preview")
+        .expect("item preview");
+    let state = GuiState::for_preview(data, "memo", item_preview);
+    let items = evaluate(data, &state);
+    let item_graphic = items
+        .iter()
+        .find_map(|item| match &item.kind {
+            DrawKind::Graphic(graphic) if item.element == "preview" => Some(graphic),
+            _ => None,
+        })
+        .expect("item preview graphic");
+    assert_eq!(item_graphic.picture.graphic, 23);
+    assert_eq!(item_graphic.picture.anchor, Some([108, 50]));
+    assert_eq!(item_graphic.picture.fit, None);
+    assert_eq!(data.theme.picture_kinds.len(), 8);
+}
+
+#[test]
+fn follow_keys_and_wheel_round_trip_and_screens_ignore_wheel() {
+    let source = r##"
+key = "demo"
+name = "Demo"
+kind = "window"
+rect = [0, 0, 100, 100]
+layer = 10
+wheel = false
+follow = { what = "pointer", keys = [["mouse.x", "mouse.y"], ["drag.x", "drag.y"]], offset = [1, 2], inside = [0, 0, 640, 480] }
+"##;
+    let screen = parse_screen("gui/screens/demo.toml", source).expect("screen parses");
+    assert!(!screen.wheel);
+    assert_eq!(screen.follow.as_ref().map(|f| f.keys.len()), Some(2));
+    let text = write_screen(&screen);
+    assert_eq!(
+        parse_screen("gui/screens/demo.toml", &text).unwrap(),
+        screen
+    );
+    assert_eq!(
+        write_screen(&parse_screen("gui/screens/demo.toml", &text).unwrap()),
+        text
+    );
+
+    let data = builtin();
+    let no_wheel: Vec<&str> = data
+        .screens
+        .values()
+        .filter(|screen| !screen.wheel)
+        .map(|screen| screen.key.as_str())
+        .collect();
+    assert_eq!(no_wheel.len(), 16);
+    assert!(no_wheel.contains(&"trade"));
+    assert!(no_wheel.contains(&"main-menu"));
+    assert!(data.screens.get("shop").is_some_and(|screen| screen.wheel));
+    let drag = data.screens.get("drag").expect("drag");
+    assert!(drag.elements.iter().any(|element| {
+        element
+            .follow
+            .as_ref()
+            .is_some_and(|follow| follow.keys.len() == 3)
+    }));
+
+    // The menu text window has a list but ignores the wheel; the wheel effect on
+    // shop scroll is checked in run tests.
+    let mut contents = Contents::samples(data);
+    contents.open("menu-text-window");
+    contents.set("menu-text-window.scroll", 0);
+    let mut run = GuiRun::from_builtin(contents);
+    run.wheel(300, 200, 1);
+    assert_eq!(
+        run.value("menu-text-window.scroll"),
+        Some(&GuiValue::Number(0))
+    );
+}
+
+#[test]
+fn effect_value_from_keypad_and_type_round_trip() {
+    let source = r#"
+[[effect]]
+action = "menu.pick-skin"
+effect = "set"
+value = "menu.preview.skin"
+value_from = "element.suffix"
+
+[[effect]]
+action = "menu.pick-hair-style"
+effect = "set"
+value = "menu.preview.hair_style"
+value_from = "element.suffix"
+add = 1
+base = "menu.preview.hair_page"
+base_multiply = 8
+max_from = "menu.preview.hair_style_count"
+
+[[effect]]
+action = "menu.password-select"
+effect = "keypad"
+operation = "select"
+value = "menu.password_grid.password_masked"
+column = "menu.password_grid.grid_column"
+row = "menu.password_grid.grid_row"
+max_length = 16
+
+[[effect]]
+action = "menu.at-sign"
+effect = "type"
+element = "email"
+text = "@"
+"#;
+    let parsed = parse_effects("gui/effects.test.toml", source).expect("effects parse");
+    assert_eq!(parsed.len(), 4);
+    let written = write_effects(&parsed);
+    assert_eq!(
+        parse_effects("gui/effects.test.toml", &written).unwrap(),
+        parsed
+    );
+    assert_eq!(
+        write_effects(&parse_effects("gui/effects.test.toml", &written).unwrap()),
+        written
+    );
+
+    let data = builtin();
+    let mut contents = Contents::samples(data);
+    contents.open("account-name-grid");
+    contents.set("menu.grid_account.account_name", "Aria");
+    let mut run = GuiRun::from_builtin(contents);
+    run.script(&["click menu.account-next"]);
+    assert_eq!(
+        run.value("menu.password_grid.account_name"),
+        Some(&GuiValue::Text("Aria".to_owned()))
+    );
+}
+
+#[test]
+fn removed_toml_loader_reads_the_0_0_28_overlay_and_removes_its_keys() {
+    let text = include_str!("../../presets/gui-0.0.28/removed.toml");
+    let removed = parse_removed("gui-0.0.28/removed.toml", text).expect("removed.toml parses");
+    assert!(removed.screens.contains(&"tooltip".to_owned()));
+    assert!(removed.screens.contains(&"spell-tooltip".to_owned()));
+    assert!(!removed.sprites.is_empty());
+    assert!(!removed.values.is_empty());
+    let data = builtin_for_preset("0.0.28");
+    for key in &removed.screens {
+        assert!(
+            !data.screens.contains_key(key),
+            "screen {key} was not removed"
+        );
+    }
+    for key in &removed.sprites {
+        assert!(
+            !data.sprites.contains_key(key),
+            "sprite {key} was not removed"
+        );
+    }
+    for key in &removed.values {
+        assert!(
+            !data.values.contains_key(key),
+            "value {key} was not removed"
+        );
+    }
+    assert_eq!(removed.screens.len(), 11);
+}
+
+#[test]
+fn checks_report_missing_picture_kinds() {
+    let mut data = builtin().clone();
+    let screen = data.screens.get_mut("memo").expect("memo");
+    let element = screen
+        .elements
+        .iter_mut()
+        .find(|element| element.id == "preview")
+        .expect("preview");
+    element.picture_kind = Some("missing".to_owned());
+    let findings = check(&data, None);
+    assert!(
+        findings
+            .iter()
+            .any(|finding| finding.kind == "missing-picture-kind")
+    );
+}
+
+#[test]
+fn checks_report_missing_edit_looks() {
+    let mut data = builtin().clone();
+    let screen = data.screens.get_mut("input-box").expect("input-box");
+    let edit = screen
+        .elements
+        .iter_mut()
+        .find(|element| element.kind == ElementKind::Edit)
+        .expect("edit");
+    edit.look = Some("missing".to_owned());
+    let findings = check(&data, None);
+    assert!(
+        findings
+            .iter()
+            .any(|finding| finding.kind == "missing-edit-look")
+    );
+    assert_eq!(data.theme.edit_looks.len(), 2);
 }
 
 #[test]
@@ -928,4 +1395,345 @@ special = "graphic-at"
 fn builtin_gui_data_has_no_unaccepted_findings() {
     let findings = check(builtin(), None);
     assert!(findings.is_empty(), "{findings:#?}");
+}
+
+#[test]
+fn effect_files_round_trip_canonically_in_both_presets() {
+    for preset in ["0.3.x", "0.0.28"] {
+        let sources: Vec<_> = super::builtin::builtin_effect_sources_for_preset(preset)
+            .into_iter()
+            .filter(|(path, _)| *path == "effects.0028.toml" || !path.starts_with("effects.0028"))
+            .collect();
+        assert!(!sources.is_empty(), "no effects files for {preset}");
+        for (path, text) in sources {
+            // The 0.0.28 interface has 0.0.28-only actions and effects in the preset overlay.
+            if preset == "0.3.x" && path.starts_with("effects.0028") {
+                continue;
+            }
+            let file = format!("gui/{path}");
+            let parsed = parse_effects(&file, text).unwrap_or_else(|e| panic!("{file}: {e}"));
+            let written = write_effects(&parsed);
+            assert_eq!(parse_effects(&file, &written).unwrap(), parsed, "{file}");
+            if preset == "0.3.x" || path.starts_with("effects.0028") {
+                assert_eq!(written, text, "{file} is not canonical");
+            }
+        }
+    }
+    // The 0.0.28 overlay carries the preset-specific effects that the base set
+    // cannot express (create-character arrows, inventory buttons, locker, barber).
+    let overlay = super::builtin::builtin_sources_for_preset("0.0.28")
+        .into_iter()
+        .find(|(path, _)| *path == "effects.0028.toml")
+        .map(|(_, text)| text)
+        .expect("0.0.28 effects overlay");
+    let parsed = parse_effects("gui/effects.0028.toml", overlay).expect("0.0.28 effects parse");
+    let actions: Vec<&str> = parsed.iter().map(|(action, _)| action.as_str()).collect();
+    for expected in [
+        "inventory.drop-button",
+        "inventory.paperdoll-button",
+        "locker.scroll-down",
+        "barber.pick-style",
+        "menu.pick-hair-style",
+    ] {
+        assert!(
+            actions.contains(&expected),
+            "missing {expected} in {actions:?}"
+        );
+    }
+}
+
+#[test]
+fn effect_parser_reports_bad_effect_and_writer_round_trips_all_kinds() {
+    let bad = r#"
+[[effect]]
+action = "shop.show-buy"
+effect = "teleport"
+"#;
+    let error = parse_effects("gui/effects.test.toml", bad).expect_err("unknown effect fails");
+    assert!(
+        error.message.contains("unknown effect"),
+        "{}",
+        error.message
+    );
+
+    let source = r#"
+[[effect]]
+action = "shop.show-buy"
+when = [{ value = "shop.page", is = "menu" }]
+effect = "open"
+screen = "shop"
+page = "buy"
+
+[[effect]]
+action = "shop.scroll-down"
+effect = "step"
+value = "shop.scroll"
+by = 2
+min = 0
+max = 10
+wrap = true
+
+[[effect]]
+action = "shop.close"
+effect = "close"
+
+[[effect]]
+action = "shop.back"
+effect = "page"
+screen = "shop"
+page = "menu"
+
+[[effect]]
+action = "shop.show-sell"
+effect = "set"
+value = "shop.scroll"
+literal = 0
+
+[[effect]]
+action = "shop.toggle"
+effect = "toggle"
+value = "shop.flag"
+
+[[effect]]
+action = "shop.focus"
+effect = "focus"
+element = "search"
+
+[[effect]]
+action = "shop.message"
+effect = "message"
+message = "shop.row-hover"
+
+[[effect]]
+action = "shop.sound"
+effect = "sound"
+sound = "click"
+
+[[effect]]
+action = "shop.select"
+effect = "select"
+list = "items"
+"#;
+    let parsed = parse_effects("gui/effects.test.toml", source).expect("effects parse");
+    assert_eq!(parsed.len(), 10);
+    let written = write_effects(&parsed);
+    assert_eq!(
+        parse_effects("gui/effects.test.toml", &written).unwrap(),
+        parsed
+    );
+    assert_eq!(
+        write_effects(&parse_effects("gui/effects.test.toml", &written).unwrap()),
+        written
+    );
+    assert!(written.contains("when = [{ value = \"shop.page\", is = \"menu\" }]"));
+}
+
+#[test]
+fn check_effects_reports_unknown_references_and_accepts_runtime_values() {
+    use super::checks::{check_effects, effect_value_exists};
+    use super::model::EffectKind;
+    let data = builtin();
+    let effect = |kind| Effect {
+        when: Vec::new(),
+        kind,
+    };
+    let findings = check_effects(
+        data,
+        &[
+            (
+                "shop.show-buy".to_owned(),
+                effect(EffectKind::Open {
+                    screen: "no-such-screen".to_owned(),
+                    page: None,
+                }),
+            ),
+            (
+                "shop.show-buy".to_owned(),
+                effect(EffectKind::Open {
+                    screen: "shop".to_owned(),
+                    page: Some("no-such-page".to_owned()),
+                }),
+            ),
+            (
+                "shop.scroll-down".to_owned(),
+                effect(EffectKind::Set {
+                    value: "no.such.value".to_owned(),
+                    literal: Some(GuiValue::Number(0)),
+                    value_from: None,
+                    multiply: 1,
+                    add: 0,
+                    base: None,
+                    base_multiply: 0,
+                    max_from: None,
+                }),
+            ),
+            (
+                "shop.show-buy".to_owned(),
+                effect(EffectKind::Message {
+                    message: "no.such.message".to_owned(),
+                }),
+            ),
+            (
+                "shop.show-buy".to_owned(),
+                effect(EffectKind::Sound {
+                    sound: "no.such.sound".to_owned(),
+                }),
+            ),
+            (
+                "shop.show-buy".to_owned(),
+                effect(EffectKind::Select {
+                    list: "no.such.list".to_owned(),
+                }),
+            ),
+            (
+                "shop.show-buy".to_owned(),
+                effect(EffectKind::Focus {
+                    element: Some("no-such-element".to_owned()),
+                }),
+            ),
+        ],
+    );
+    let kinds: Vec<&str> = findings.iter().map(|finding| finding.kind).collect();
+    for expected in [
+        "unknown-screen",
+        "unknown-page",
+        "unknown-value",
+        "unknown-message",
+        "unknown-sound",
+        "unknown-element",
+    ] {
+        assert!(kinds.contains(&expected), "missing {expected}: {kinds:?}");
+    }
+    let valid = check_effects(
+        data,
+        &[
+            (
+                "shop.scroll-down".to_owned(),
+                effect(EffectKind::Step {
+                    value: "shop.scroll".to_owned(),
+                    by: 1,
+                    min: Some(0),
+                    max: None,
+                    wrap: false,
+                }),
+            ),
+            (
+                "shop.show-buy".to_owned(),
+                effect(EffectKind::Page {
+                    screen: "shop".to_owned(),
+                    page: "buy".to_owned(),
+                }),
+            ),
+            (
+                "shop.close".to_owned(),
+                effect(EffectKind::Close { screen: None }),
+            ),
+        ],
+    );
+    assert!(
+        valid.is_empty(),
+        "runtime scroll/page values should be accepted: {valid:?}"
+    );
+    assert!(effect_value_exists(data, "shop.scroll"));
+    assert!(effect_value_exists(data, "shop.page"));
+    assert!(!effect_value_exists(data, "no.such.value"));
+}
+
+#[test]
+fn section8_data_corrections_are_present() {
+    let k = builtin();
+    let old = builtin_for_preset("0.0.28");
+    for data in [k, old] {
+        for screen in ["login", "account-name-grid", "change-password"] {
+            let edit = data.screens[screen]
+                .elements
+                .iter()
+                .find(|element| element.id == "account-name")
+                .unwrap_or_else(|| panic!("{screen} account-name"));
+            assert_eq!(
+                edit.spaces,
+                Some(Spaces::Any),
+                "{screen} account-name spaces"
+            );
+        }
+        let name = data.screens["create-character"]
+            .elements
+            .iter()
+            .find(|element| element.id == "name")
+            .expect("create-character name");
+        assert_eq!(name.letter_case, Some(TextCase::Name));
+        assert_eq!(name.spaces, Some(Spaces::None));
+    }
+    let old_password = k.screens["change-password"]
+        .elements
+        .iter()
+        .find(|element| element.id == "old-password")
+        .expect("change-password old-password");
+    assert!(!old_password.password);
+    let kind3 = k.screens["input-box"]
+        .elements
+        .iter()
+        .find(|element| element.id == "edit")
+        .expect("input-box edit")
+        .cases
+        .iter()
+        .find(|case| {
+            case.when.iter().any(|condition| {
+                format!("{condition:?}").contains("game.input_box_kind")
+                    && format!("{condition:?}").contains("3")
+            })
+        })
+        .expect("kind 3 case");
+    assert_eq!(kind3.fields.letter_case, Some(TextCase::Name));
+    assert_eq!(
+        k.messages.messages["spells.not-held"].trigger,
+        MessageTrigger::Key
+    );
+    let name_label = k.screens["actor-overlays"]
+        .elements
+        .iter()
+        .find(|element| element.id == "name-label-text")
+        .expect("name label text");
+    assert_eq!(name_label.rect, [1, 0, 400, 20]);
+    assert_eq!(k.sprites["form.scrollbar"].rect, [330, 0, 55, 240]);
+    for (index, name) in [
+        "Loading Spinner Frame 1",
+        "Loading Spinner Frame 2",
+        "Loading Spinner Frame 3",
+        "Loading Spinner Frame 4",
+    ]
+    .iter()
+    .enumerate()
+    {
+        assert_eq!(
+            k.sprites[&format!("menu.loading-frame-{index}")].name,
+            *name
+        );
+    }
+    let barber = k.screens["barber"]
+        .elements
+        .iter()
+        .find(|element| element.id == "background")
+        .expect("barber background");
+    assert_eq!(barber.hit, Some([0, 0, 425, 270]));
+}
+
+#[test]
+fn every_screen_in_both_presets_has_one_main_preview() {
+    for preset in ["0.3.x", "0.0.28"] {
+        let data = super::builtin_for_preset(preset);
+        for (key, screen) in &data.screens {
+            let mains: Vec<&str> = screen
+                .previews
+                .iter()
+                .filter(|preview| preview.main)
+                .map(|preview| preview.name.as_str())
+                .collect();
+            assert_eq!(
+                mains.len(),
+                1,
+                "{preset} screen {key} should have exactly one main preview, found {mains:?}"
+            );
+        }
+    }
 }

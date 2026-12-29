@@ -19,6 +19,7 @@ pub mod bar {
     pub const PROJECT: usize = 4;
     pub const BUILD: usize = 5;
     pub const GIT: usize = 6;
+    pub const TOOLS: usize = 7;
     pub const WINDOW: usize = 8;
 }
 
@@ -447,7 +448,13 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
                 .separator()
                 .item(command(CommandId::GitInitialize)),
         )
-        .submenu("&Tools", Menu::new().item(command(CommandId::Options)))
+        .submenu(
+            "&Tools",
+            Menu::new()
+                .item(command_with(CommandId::TryIt, false))
+                .separator()
+                .item(command(CommandId::Options)),
+        )
         .submenu("&Window", window_menu(documents))
         .submenu(
             "&Help",
@@ -606,6 +613,18 @@ pub fn set_document_group_commands(
                 item.set_enabled(enabled);
             }
         }
+    }
+}
+
+/// Enables or disables Tools > Try It.
+pub fn set_try_it_command(ui: &mut Ui<Msg>, form: FormId, enabled: bool) {
+    if let Some(items) = ui
+        .menu_mut(form)
+        .and_then(|menu| menu.items_mut().get_mut(bar::TOOLS))
+        .and_then(MenuItem::submenu_mut)
+        && let Some(item) = items.items_mut().first_mut()
+    {
+        item.set_enabled(enabled);
     }
 }
 

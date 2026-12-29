@@ -3,6 +3,7 @@ name = "Minimap"
 kind = "overlay"
 rect = [0, 0, 640, 480]
 layer = 20
+behind = ["main"]
 pages = ["off", "small", "full"]
 
 [[element]]
@@ -22,3 +23,13 @@ rect = [9, 8, 620, 300]
 when = [{ value = "minimap.page", is = "full" }, { value = "main.page", is = "play" }]
 special = "minimap"
 settings = { grid_mode = "Config::MinimapGrid (default false): when on draws one cell picture per tile: if edge_top GetMinimapTileRect(0,1), else if edge_left (0,0), else (0,2); when off draws four edge strips with GetMinimapTileRect(0,0),(1,0),(0,1),(1,1)", marks_layer = { enabled_by = "Config::MinimapIcons (default true); off stops before the marks layer", minimap_mask_3 = "iface.list-icon-mark-2-3 at alpha 220 (86%)", npc = "iface.list-icon-mark-2-7/2-9/2-8/3-8/2-5/2-6 at alpha 150 (59%)", player = { alpha_level = 150, at = "mark_x = 14 * col - 14 * row + origin_x + 328; mark_y = 7 * col + 7 * row + origin_y + 142", badge = "iface.list-icon-mark-2-10", normal = "iface.list-icon-mark-2-4", opacity_percent = 59 }, source = "Gfx_interface.cpp:3068-3354, TMainForm.cpp:2385-2386", spec = "iface.list-icon-mark-1-5/6/7/4/8, 2-0/2-1/2-2 at alpha 220 (86%), same mappings as radar" }, origin = { note = "screen_x = 14 * col - 14 * row + origin_x + 320 + VerityDrawnOverlay(2 * scroll_shift_x, 0); screen_y = 7 * col + 7 * row + origin_y + 148 + VerityDrawnOverlay(2 * scroll_shift_y, 1); mark_x = 14 * col - 14 * row + origin_x + 328, mark_y = 7 * col + 7 * row + origin_y + 142", x = "-14 * center_x + 14 * center_y - 24", y = "-7 * center_x - 7 * center_y - 8" }, style = "full-map over the view", tile_diamond = [28, 14], tile_sprite_sheet = "iface.minimap-tiles (graphic 145); GetMinimapTileRect and GetListIconInnerRect/MarkRect", tiles = { ambient = "spec > 33 and spec < 36: GetListIconInnerRect(1,9) at dot", blocked = "blocked: GetMinimapTileRect(0,3)", blocked_spec = "blocked and spec > 19 and spec < 29: GetListIconInnerRect(0,8) at dot", fake_wall = "spec == 19: GetMinimapTileRect(0,3)", has_tile_spec = "has_tile_spec[col][row]: GetMinimapTileRect(0,3)", minimap_mask = "mask 1 or 2 on map edge: GetListIconInnerRect(1, mask+1) at dot", npcs = "npc by type: GetListIconInnerRect(4, direction) / (4, direction+4) for boss >=2 / (0,8) untargetable / (0,9) shop / (0,5) bank / (0,4) quest / (0,7) other; half blended", off_map_or_edge = "spec == 18", other_players = "other non-hidden player: GetListIconInnerRect(3, direction + 4), half blended", self = "own player: GetListIconInnerRect(3, direction) at screen or +2,+1 when grid mode; half blended", water = "spec == 30: GetListIconInnerRect(1,10) at dot" }, values = { grid = "minimap.grid", icons = "minimap.icons", visible = "minimap.page" } }
+
+[[preview]]
+name = "full-map"
+main = true
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"minimap.grid" = false
+"minimap.icons" = true
+"minimap.page" = "full"
+"panel-chat.page" = "local"

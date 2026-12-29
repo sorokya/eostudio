@@ -246,6 +246,7 @@ pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
             "Ctrl+A / Ctrl+Shift+H/J",
             "Select all map tiles / mirror selection",
         ),
+        ("F5", "Try It for the open Interface screen"),
         ("F7", "Build the project"),
         ("F8 / Shift+F8", "Next / previous problem"),
         ("F2", "Rename the item in the Project tree"),

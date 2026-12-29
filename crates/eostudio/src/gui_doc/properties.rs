@@ -182,6 +182,7 @@ fn text_case_name(case: TextCase) -> &'static str {
         TextCase::Upper => "Upper case",
         TextCase::Lower => "Lower case",
         TextCase::FirstUpper => "First letter upper case",
+        TextCase::Name => "Character name",
     }
 }
 
@@ -1241,6 +1242,7 @@ pub fn property_rows(
             TextCase::Upper,
             TextCase::Lower,
             TextCase::FirstUpper,
+            TextCase::Name,
         ];
         let cases: Vec<String> = cases_all
             .iter()
@@ -2326,6 +2328,7 @@ pub fn property_edit(
             TextCase::Upper,
             TextCase::Lower,
             TextCase::FirstUpper,
+            TextCase::Name,
         ]
         .get(value.as_index()?)
         .copied()?;

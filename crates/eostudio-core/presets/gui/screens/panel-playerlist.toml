@@ -3,6 +3,7 @@ name = "Player List Panel"
 kind = "panel"
 rect = [102, 330, 485, 119]
 layer = 200
+behind = ["main", "hud", "bottom-hud"]
 closes = ["panel-chat", "panel-inventory", "panel-spells", "panel-skills", "panel-status", "panel-group", "panel-settings", "panel-help", "panel-news"]
 when = [{ value = "main.page", is = "play" }]
 
@@ -63,6 +64,7 @@ kind = "picture"
 parent = "list"
 rect = [0, 0, 13, 13]
 value = "item.icon"
+picture_kind = "item-icon"
 
 [[element]]
 id = "row-name"
@@ -126,6 +128,7 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars",
 
 [[preview]]
 name = "full"
+main = true
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps"]
 [preview.values]
 "panel-playerlist.scroll" = 0

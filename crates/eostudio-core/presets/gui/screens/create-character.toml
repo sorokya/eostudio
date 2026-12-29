@@ -4,6 +4,8 @@ kind = "window"
 rect = [100, 112, 465, 257]
 draggable = [0, 0, 171, 220]
 layer = 120
+wheel = false
+behind = ["character-select"]
 
 [[element]]
 id = "background"
@@ -321,7 +323,8 @@ style = "popup-edits"
 value = "menu.create_character.name"
 max_length = 12
 filter = "letters"
-letter_case = "first-upper"
+letter_case = "name"
+look = "plain"
 spaces = "none"
 
 [[element]]
@@ -622,6 +625,7 @@ accept = ["overlapping-click-areas"]
 
 [[preview]]
 name = "default"
+main = true
 open = ["character-select", "create-character"]
 [preview.values]
 "menu.character_1" = { "menu.character_1.badge" = 0, "menu.character_1.direction" = 0, "menu.character_1.gender" = 1, "menu.character_1.hair_color" = 1, "menu.character_1.hair_style" = 2, "menu.character_1.name" = "Aria", "menu.character_1.number" = 2, "menu.character_1.occupied" = true, "menu.character_1.skin" = 1 }

@@ -4,12 +4,14 @@ kind = "box"
 rect = [190, 68, 290, 189]
 draggable = [10, 8, 340, 120]
 layer = 340
+behind = ["main", "hud", "bottom-hud", "panel-chat"]
 
 [[element]]
 id = "background"
 name = "Large message box"
 kind = "image"
 rect = [0, 0, 290, 189]
+accept = ["overlapping-click-areas"]
 hit = [0, 0, 291, 190]
 drag = "window"
 sprite = "large-message-box.background"
@@ -129,3 +131,98 @@ action = "large-message-box.accept-guild-join-request"
 when = [{ value = "game.large_box_buttons", is = 3 }, { value = "game.large_box_kind", is = 4 }]
 name = "Accept the wedding"
 action = "large-message-box.wedding-request"
+
+[[preview]]
+name = "ok"
+main = true
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"game.large_box_buttons" = 1
+"game.large_box_kind" = 1
+"game.large_box_line1" = "Large box line 1"
+"game.large_box_line2" = "Large box line 2"
+"game.large_box_line3" = "Large box line 3"
+"game.large_box_line4" = "Large box line 4"
+"game.large_box_line5" = "Large box line 5"
+"game.large_box_line6" = "Large box line 6"
+"game.large_box_title" = "Craft Item"
+"game.large_box_visible" = true
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+
+[[preview]]
+name = "cancel-hover"
+hover = "left"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"game.large_box_buttons" = 3
+"game.large_box_kind" = 2
+"game.large_box_line1" = "Guild: Night Watch"
+"game.large_box_line2" = "Leader: Aria"
+"game.large_box_line3" = "Members: 12"
+"game.large_box_line4" = ""
+"game.large_box_line5" = ""
+"game.large_box_line6" = ""
+"game.large_box_title" = "Guild Invitation"
+"game.large_box_visible" = true
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+
+[[preview]]
+name = "ok-hover"
+hover = "right"
+open = ["main", "hud", "actor-overlays", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"game.large_box_buttons" = 1
+"game.large_box_kind" = 1
+"game.large_box_line1" = "Large box line 1"
+"game.large_box_line2" = "Large box line 2"
+"game.large_box_line3" = "Large box line 3"
+"game.large_box_line4" = "Large box line 4"
+"game.large_box_line5" = "Large box line 5"
+"game.large_box_line6" = "Large box line 6"
+"game.large_box_title" = "Craft Item"
+"game.large_box_visible" = true
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+
+[[preview]]
+name = "ok-cancel-ok-hover"
+hover = "right"
+open = ["main", "hud", "actor-overlays", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"game.large_box_buttons" = 3
+"game.large_box_kind" = 2
+"game.large_box_line1" = "Guild: Night Watch"
+"game.large_box_line2" = "Leader: Aria"
+"game.large_box_line3" = "Members: 12"
+"game.large_box_line4" = ""
+"game.large_box_line5" = ""
+"game.large_box_line6" = ""
+"game.large_box_title" = "Guild Invitation"
+"game.large_box_visible" = true
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+
+[[preview]]
+name = "ok-cancel-cancel-hover"
+hover = "left"
+open = ["main", "hud", "actor-overlays", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"game.large_box_buttons" = 3
+"game.large_box_kind" = 2
+"game.large_box_line1" = "Guild: Night Watch"
+"game.large_box_line2" = "Leader: Aria"
+"game.large_box_line3" = "Members: 12"
+"game.large_box_line4" = ""
+"game.large_box_line5" = ""
+"game.large_box_line6" = ""
+"game.large_box_title" = "Guild Invitation"
+"game.large_box_visible" = true
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25

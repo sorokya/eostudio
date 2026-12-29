@@ -1,5 +1,3 @@
-# Visible effects for the main game screen, panels and tips.
-
 [[effect]]
 action = "ui.toggle-minimap"
 effect = "open"
@@ -300,7 +298,6 @@ value = "chat.auto_scroll"
 action = "chat.scroll-down"
 effect = "step"
 value = "panel-chat.scroll"
-by = 1
 min = 0
 
 [[effect]]
@@ -343,7 +340,6 @@ list = "grid"
 action = "spells.scroll-down"
 effect = "step"
 value = "panel-spells.scroll"
-by = 1
 min = 0
 
 [[effect]]
@@ -362,7 +358,6 @@ list = "grid"
 action = "skills.scroll-down"
 effect = "step"
 value = "panel-skills.scroll"
-by = 1
 min = 0
 
 [[effect]]
@@ -584,7 +579,6 @@ literal = "all"
 action = "playerlist.scroll-down"
 effect = "step"
 value = "panel-playerlist.scroll"
-by = 1
 min = 0
 
 [[effect]]
@@ -598,7 +592,6 @@ min = 0
 action = "group.scroll-down"
 effect = "step"
 value = "panel-group.scroll"
-by = 1
 min = 0
 
 [[effect]]
@@ -612,7 +605,6 @@ min = 0
 action = "help.scroll-down"
 effect = "step"
 value = "panel-help.scroll"
-by = 1
 min = 0
 
 [[effect]]
@@ -626,7 +618,6 @@ min = 0
 action = "news.scroll-down"
 effect = "step"
 value = "panel-news.scroll"
-by = 1
 min = 0
 
 [[effect]]
@@ -650,7 +641,6 @@ screen = "panel-help"
 action = "item-tooltip.scroll-down"
 effect = "step"
 value = "inventory-tooltip.scroll"
-by = 1
 min = 0
 
 [[effect]]

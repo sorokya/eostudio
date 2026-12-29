@@ -1,6 +1,6 @@
 //! “Try It” runtime for the GUI data: a headless, wasm-clean interpreter of
 //! screens, clicks, edits, scroll bars, sliders, drag and drop, status
-//! messages and tooltips (docs/gui/format-effects.md).
+//! messages and tooltips (docs/gui/format.md, Effects chapter).
 //!
 //! Time is supplied by the caller as ticks through [`GuiRun::tick`]. The
 //! module never reads the clock, never spawns threads and is deterministic
@@ -8,61 +8,15 @@
 
 use std::collections::BTreeMap;
 
-use super::builtin::builtin;
+use super::builtin::{builtin, builtin_effect_sources_for_preset, builtin_for_preset};
+use super::checks::effect_value_exists;
 use super::eval::{
-    DrawItem, GuiState, HitResult, evaluate as evaluate_draw, evaluate_with_hits,
-    scrollbar_thumb_offset,
+    DrawItem, GuiState, HitResult, NoTextMetrics, TextMetrics, evaluate_with_hits_metrics,
+    evaluate_with_metrics, scrollbar_thumb_offset,
 };
 use super::model::*;
+use super::parse::parse_effects as parse_effects_file;
 use super::template::render_template;
-
-/// One effect attached to an action in `effects.<area>.toml`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum EffectKind {
-    Open {
-        screen: String,
-        page: Option<String>,
-    },
-    Close {
-        screen: Option<String>,
-    },
-    Page {
-        screen: String,
-        page: String,
-    },
-    Set {
-        value: String,
-        literal: GuiValue,
-    },
-    Toggle {
-        value: String,
-    },
-    Step {
-        value: String,
-        by: i64,
-        min: Option<i64>,
-        max: Option<i64>,
-        wrap: bool,
-    },
-    Focus {
-        element: Option<String>,
-    },
-    Message {
-        message: String,
-    },
-    Sound {
-        sound: String,
-    },
-    Select {
-        list: String,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Effect {
-    pub when: Vec<Condition>,
-    pub kind: EffectKind,
-}
 
 /// Values and initial state supplied by the caller for a new run.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -93,6 +47,16 @@ impl Contents {
 
     pub fn open(&mut self, screen: impl Into<String>) -> &mut Self {
         self.open.push(screen.into());
+        self
+    }
+
+    /// Opens `screen` with its `behind` surroundings for a Try It or example view.
+    pub fn open_with_behind(&mut self, data: &GuiData, screen: &str) -> &mut Self {
+        for key in data.screen_with_behind(screen) {
+            if !self.open.contains(&key) {
+                self.open.push(key);
+            }
+        }
         self
     }
 
@@ -266,26 +230,8 @@ pub struct GuiRun {
     active_tooltip: Option<String>,
     tick: u64,
     password: String,
+    metrics: Option<Box<dyn TextMetrics>>,
 }
-
-const EFFECT_FILES: &[(&str, &str)] = &[
-    (
-        "effects.menu.toml",
-        include_str!("../../presets/gui/effects.menu.toml"),
-    ),
-    (
-        "effects.windows-a.toml",
-        include_str!("../../presets/gui/effects.windows-a.toml"),
-    ),
-    (
-        "effects.panels.toml",
-        include_str!("../../presets/gui/effects.panels.toml"),
-    ),
-    (
-        "effects.windows-b.toml",
-        include_str!("../../presets/gui/effects.windows-b.toml"),
-    ),
-];
 
 impl GuiRun {
     /// Creates a run for `gui` with the supplied contents. Missing value keys
@@ -317,7 +263,7 @@ impl GuiRun {
                 .values
                 .insert(format!("{screen}.scroll"), GuiValue::Number(row));
         }
-        let effects = builtin_effects();
+        let effects = builtin_effects_for("0.3.x", gui);
         let mut run = Self {
             data: gui.clone(),
             state,
@@ -337,6 +283,7 @@ impl GuiRun {
             active_tooltip: None,
             tick: 0,
             password: String::new(),
+            metrics: None,
         };
         run.default_rects = run
             .data
@@ -421,6 +368,14 @@ impl GuiRun {
         Self::new(builtin(), contents)
     }
 
+    /// Convenience constructor using the built-in GUI data of a preset.
+    pub fn from_builtin_for_preset(preset: &str, contents: Contents) -> Self {
+        let data = builtin_for_preset(preset);
+        let mut run = Self::new(data, contents);
+        run.effects = builtin_effects_for(preset, data);
+        run
+    }
+
     pub fn data(&self) -> &GuiData {
         &self.data
     }
@@ -474,6 +429,16 @@ impl GuiRun {
         self.state.hovered.as_deref()
     }
 
+    /// Supplies the real text metrics used for wrapping and text widths.
+    pub fn with_text_metrics(mut self, metrics: Box<dyn TextMetrics>) -> Self {
+        self.metrics = Some(metrics);
+        self
+    }
+
+    fn text_metrics(&self) -> &dyn TextMetrics {
+        self.metrics.as_deref().unwrap_or(&NoTextMetrics)
+    }
+
     pub fn status_message(&self) -> Option<&StatusMessage> {
         self.status.as_ref()
     }
@@ -504,7 +469,7 @@ impl GuiRun {
             self.state.open_screens.push(tip.clone());
             pushed.push(tip.clone());
         }
-        let items = evaluate_draw(&self.data, &self.state);
+        let items = evaluate_with_metrics(&self.data, &self.state, self.text_metrics());
         for key in pushed {
             self.state.open_screens.retain(|screen| screen != &key);
         }
@@ -639,21 +604,12 @@ impl GuiRun {
         origin
     }
 
-    fn shift_for(&self, element: &Element) -> (i32, i32) {
-        let mut x = 0i64;
-        let mut y = 0i64;
-        for rule in &element.shift {
-            let value = self.lookup_number(&rule.value).unwrap_or(rule.from);
-            x += (value - rule.from).saturating_mul(rule.x);
-            y += (value - rule.from).saturating_mul(rule.y);
-        }
-        (x as i32, y as i32)
-    }
-
-    /// Effective absolute rectangle of an evaluated hit area. `eval` leaves the
-    /// element offset out of areas without their own `hit` rect; correct it here
-    /// and apply `hover_hit` for hover tests.
+    /// Effective absolute rectangle of an evaluated hit area, applying the
+    /// separate `hover_hit` rectangle for hover tests.
     fn hit_rect_for(&self, screen_key: &str, area: &super::eval::HitArea, for_hover: bool) -> Rect {
+        if !for_hover || area.shape.is_some() || area.part.is_some() {
+            return area.rect;
+        }
         let Some(screen) = self.data.screens.get(screen_key) else {
             return area.rect;
         };
@@ -663,28 +619,16 @@ impl GuiRun {
         let resolved = self
             .resolved_element(screen_key, element)
             .unwrap_or_else(|| element.clone());
-        if area.shape.is_some() || area.part.is_some() {
+        let Some(hover_hit) = resolved.hover_hit else {
             return area.rect;
-        }
+        };
         let parent = self.parent_origin(screen_key, element);
-        let (sx, sy) = self.shift_for(&resolved);
-        if for_hover && let Some(hover_hit) = resolved.hover_hit {
-            return [
-                parent[0] + hover_hit[0],
-                parent[1] + hover_hit[1],
-                hover_hit[2],
-                hover_hit[3],
-            ];
-        }
-        if resolved.hit.is_none() {
-            return [
-                parent[0] + resolved.rect[0] + sx,
-                parent[1] + resolved.rect[1] + sy,
-                resolved.rect[2],
-                resolved.rect[3],
-            ];
-        }
-        area.rect
+        [
+            parent[0] + hover_hit[0],
+            parent[1] + hover_hit[1],
+            hover_hit[2],
+            hover_hit[3],
+        ]
     }
 
     fn lookup_value(&self, key: &str) -> Option<GuiValue> {
@@ -733,7 +677,8 @@ impl GuiRun {
                 continue;
             }
             let saved = std::mem::replace(&mut self.state.open_screens, vec![screen_key.clone()]);
-            let evaluation = evaluate_with_hits(&self.data, &self.state);
+            let evaluation =
+                evaluate_with_hits_metrics(&self.data, &self.state, self.text_metrics());
             self.state.open_screens = saved;
             for area in evaluation.hits.iter().rev() {
                 let rect = self.hit_rect_for(&screen_key, area, for_hover);
@@ -1064,13 +1009,12 @@ impl GuiRun {
         }
         candidates.extend(self.sorted_screens().into_iter().rev());
         for screen_key in candidates {
-            if is_no_wheel_screen(&screen_key) && Some(&screen_key) != self.active_tooltip.as_ref()
-            {
-                continue;
-            }
             let Some(screen) = self.data.screens.get(&screen_key) else {
                 continue;
             };
+            if !screen.wheel && Some(&screen_key) != self.active_tooltip.as_ref() {
+                continue;
+            }
             if !conditions_hold(&screen.when, &self.state, None) {
                 continue;
             }
@@ -1373,7 +1317,8 @@ impl GuiRun {
                 continue;
             }
             let saved = std::mem::replace(&mut self.state.open_screens, vec![screen_key.clone()]);
-            let evaluation = evaluate_with_hits(&self.data, &self.state);
+            let evaluation =
+                evaluate_with_hits_metrics(&self.data, &self.state, self.text_metrics());
             self.state.open_screens = saved;
             for area in &evaluation.hits {
                 let matches = area.action.as_deref() == Some(name) || area.element == name;
@@ -1416,10 +1361,6 @@ impl GuiRun {
             },
             entry,
         });
-        if source_screen == "password-grid" {
-            self.password_grid_action(action, events);
-        }
-        self.menu_choice_action(action, element, events);
         let effects = self.effects.get(action).cloned().unwrap_or_default();
         // All conditions of one action test the state before any of its
         // effects run, so mutually exclusive branches cannot fire together.
@@ -1444,9 +1385,99 @@ impl GuiRun {
                         key: format!("{screen}.page"),
                     });
                 }
-                EffectKind::Set { value, literal } => {
-                    self.state.values.insert(value.clone(), literal);
-                    events.push(RunEvent::Changed { key: value });
+                EffectKind::Set {
+                    value,
+                    literal,
+                    value_from,
+                    multiply,
+                    add,
+                    base,
+                    base_multiply,
+                    max_from,
+                } => {
+                    let mut next = if let Some(source) = value_from {
+                        let looked_up = match source.as_str() {
+                            "item.index" => entry.map(|index| GuiValue::Number(index as i64)),
+                            "element.index" | "element.suffix" => {
+                                element_suffix(element).map(GuiValue::Number)
+                            }
+                            other => {
+                                let key = other.strip_prefix("value:").unwrap_or(other);
+                                self.lookup_value(key)
+                            }
+                        };
+                        looked_up.map(|mut value| {
+                            if let GuiValue::Number(number) = &mut value {
+                                let base_value = base
+                                    .as_deref()
+                                    .and_then(|key| self.lookup_number(key))
+                                    .unwrap_or(0);
+                                *number = number
+                                    .saturating_mul(multiply)
+                                    .saturating_add(add)
+                                    .saturating_add(base_value.saturating_mul(base_multiply));
+                            }
+                            value
+                        })
+                    } else {
+                        literal
+                    };
+                    if let (Some(GuiValue::Number(number)), Some(max_key)) =
+                        (&next, max_from.as_deref())
+                        && let Some(max) = self.lookup_number(max_key)
+                        && *number > max
+                    {
+                        next = None;
+                    }
+                    if let Some(next) = next {
+                        self.state.values.insert(value.clone(), next);
+                        events.push(RunEvent::Changed { key: value });
+                    }
+                }
+                EffectKind::Keypad {
+                    operation,
+                    value,
+                    column,
+                    row,
+                    max_length,
+                } => {
+                    let max_length = max_length.unwrap_or(16).max(0) as usize;
+                    match operation.as_str() {
+                        "select" => {
+                            let col = column
+                                .as_deref()
+                                .and_then(|key| self.lookup_number(key))
+                                .unwrap_or(0)
+                                .clamp(0, 5) as usize;
+                            let row = row
+                                .as_deref()
+                                .and_then(|key| self.lookup_number(key))
+                                .unwrap_or(0)
+                                .clamp(0, 5) as usize;
+                            if let Some(ch) = grid_key(col, row)
+                                && self.password.chars().count() < max_length
+                            {
+                                self.password.push(ch);
+                                self.update_password_masked(&value, events);
+                            }
+                        }
+                        "space" => {
+                            if self.password.chars().count() < max_length {
+                                self.password.push(' ');
+                                self.update_password_masked(&value, events);
+                            }
+                        }
+                        "delete" => {
+                            self.password.pop();
+                            self.update_password_masked(&value, events);
+                        }
+                        _ => {}
+                    }
+                }
+                EffectKind::Type { element, text } => {
+                    if let Some(target) = self.find_edit(&element) {
+                        self.append_text_to_edit(&target, &text, events);
+                    }
                 }
                 EffectKind::Toggle { value } => {
                     let next = match self.lookup_value(&value) {
@@ -1778,6 +1809,28 @@ impl GuiRun {
                     Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
                     None => String::new(),
                 }
+            }
+            TextCase::Name => {
+                let mut chars: Vec<char> = next.chars().collect();
+                if let Some(first) = chars.first_mut() {
+                    *first = first.to_ascii_uppercase();
+                }
+                let mut letter_count = 0;
+                let mut after_space = false;
+                for ch in &mut chars {
+                    if ch.is_ascii_uppercase() {
+                        if letter_count > 1 || after_space {
+                            *ch = ch.to_ascii_lowercase();
+                            after_space = false;
+                        } else {
+                            letter_count += 1;
+                            after_space = true;
+                        }
+                    } else {
+                        after_space = false;
+                    }
+                }
+                chars.into_iter().collect()
             }
         };
         self.state.values.insert(key.clone(), GuiValue::Text(next));
@@ -2265,149 +2318,15 @@ impl GuiRun {
         self.sync_scrollbar_offsets(screen_key);
     }
 
-    // ----- Password grid keypad (Ctrl_menu.cpp:612-714) -----
-
-    fn password_grid_action(&mut self, action: &str, events: &mut Vec<RunEvent>) {
-        match action {
-            "menu.password-select" => {
-                let col = self
-                    .lookup_number("menu.password_grid.grid_column")
-                    .unwrap_or(0)
-                    .clamp(0, 5) as usize;
-                let row = self
-                    .lookup_number("menu.password_grid.grid_row")
-                    .unwrap_or(0)
-                    .clamp(0, 5) as usize;
-                if let Some(ch) = grid_key(col, row)
-                    && self.password.chars().count() < 16
-                {
-                    self.password.push(ch);
-                    self.update_password_masked(events);
-                }
-            }
-            "menu.password-space" => {
-                if self.password.chars().count() < 16 {
-                    self.password.push(' ');
-                    self.update_password_masked(events);
-                }
-            }
-            "menu.password-delete" => {
-                self.password.pop();
-                self.update_password_masked(events);
-            }
-            _ => {}
-        }
-    }
-
-    fn update_password_masked(&mut self, events: &mut Vec<RunEvent>) {
+    fn update_password_masked(&mut self, value: &str, events: &mut Vec<RunEvent>) {
         let len = self.password.chars().count();
         let masked = "*".repeat(len);
-        self.state.values.insert(
-            "menu.password_grid.password_masked".to_owned(),
-            GuiValue::Text(masked),
-        );
+        self.state
+            .values
+            .insert(value.to_owned(), GuiValue::Text(masked));
         events.push(RunEvent::Changed {
-            key: "menu.password_grid.password_masked".to_owned(),
+            key: value.to_owned(),
         });
-    }
-
-    fn menu_choice_action(&mut self, action: &str, element: &str, events: &mut Vec<RunEvent>) {
-        let suffix = |prefix: &str| {
-            element
-                .strip_prefix(prefix)
-                .and_then(|rest| rest.parse::<i64>().ok())
-        };
-        match action {
-            "menu.pick-skin" => {
-                if let Some(slot) = suffix("skin-slot-") {
-                    self.state
-                        .values
-                        .insert("menu.preview.skin".to_owned(), GuiValue::Number(slot));
-                    events.push(RunEvent::Changed {
-                        key: "menu.preview.skin".to_owned(),
-                    });
-                }
-            }
-            "menu.pick-hair-color" => {
-                if let Some(slot) = suffix("hair-color-slot-") {
-                    self.state
-                        .values
-                        .insert("menu.preview.hair_color".to_owned(), GuiValue::Number(slot));
-                    events.push(RunEvent::Changed {
-                        key: "menu.preview.hair_color".to_owned(),
-                    });
-                }
-            }
-            "menu.pick-hair-style" => {
-                if let Some(slot) = suffix("hair-slot-") {
-                    let page = self.lookup_number("menu.preview.hair_page").unwrap_or(0);
-                    let count = self
-                        .lookup_number("menu.preview.hair_style_count")
-                        .unwrap_or(20);
-                    let style = page * 8 + slot + 1;
-                    if style <= count {
-                        self.state.values.insert(
-                            "menu.preview.hair_style".to_owned(),
-                            GuiValue::Number(style),
-                        );
-                        self.state.values.insert(
-                            "menu.preview.hair_style_column".to_owned(),
-                            GuiValue::Number(slot + 1),
-                        );
-                        self.state.values.insert(
-                            "menu.preview.hair_style_visible".to_owned(),
-                            GuiValue::Flag(true),
-                        );
-                        events.push(RunEvent::Changed {
-                            key: "menu.preview.hair_style".to_owned(),
-                        });
-                    }
-                }
-            }
-            "barber.pick-style" => {
-                if let Some(slot) = suffix("style-") {
-                    let page = self.lookup_number("barber.style_page").unwrap_or(0);
-                    let count = self.lookup_number("barber.style_count").unwrap_or(20);
-                    let style = page * 16 + slot + 1;
-                    if style <= count {
-                        self.state
-                            .values
-                            .insert("barber.hair_style".to_owned(), GuiValue::Number(style));
-                        events.push(RunEvent::Changed {
-                            key: "barber.hair_style".to_owned(),
-                        });
-                    }
-                }
-            }
-            "barber.pick-color" => {
-                if let Some(slot) = suffix("color-") {
-                    self.state
-                        .values
-                        .insert("barber.hair_color".to_owned(), GuiValue::Number(slot));
-                    events.push(RunEvent::Changed {
-                        key: "barber.hair_color".to_owned(),
-                    });
-                }
-            }
-            "menu.at-sign" => {
-                // Focuses the Email box and types `@` (Sys_mouse.cpp:4035).
-                if let Some(element) = self.find_edit("email") {
-                    self.append_text_to_edit(&element, "@", events);
-                }
-            }
-            "menu.account-next" => {
-                // Copies the entered account name into the password grid.
-                let name = self.lookup_text("menu.grid_account.account_name");
-                self.state.values.insert(
-                    "menu.password_grid.account_name".to_owned(),
-                    GuiValue::Text(name),
-                );
-                events.push(RunEvent::Changed {
-                    key: "menu.password_grid.account_name".to_owned(),
-                });
-            }
-            _ => {}
-        }
     }
 
     fn find_edit(&self, element_id: &str) -> Option<Element> {
@@ -2461,263 +2380,6 @@ impl GuiRun {
     fn record(&mut self, events: &[RunEvent]) {
         self.events.extend(events.iter().cloned());
     }
-}
-
-fn parse_effects_text(file: &str, text: &str) -> Result<Vec<(String, Effect)>, String> {
-    let document: toml::Table = toml::from_str(text).map_err(|error| format!("{file}: {error}"))?;
-    let mut out = Vec::new();
-    for key in document.keys() {
-        if key != "effect" {
-            return Err(format!("{file}: unknown table `{key}`"));
-        }
-    }
-    let Some(value) = document.get("effect") else {
-        return Ok(out);
-    };
-    let array = value
-        .as_array()
-        .ok_or_else(|| format!("{file}: `effect` must be an array of tables"))?;
-    for (index, item) in array.iter().enumerate() {
-        let table = item
-            .as_table()
-            .ok_or_else(|| format!("{file}: effect {} must be a table", index + 1))?;
-        let action = table
-            .get("action")
-            .and_then(toml::Value::as_str)
-            .ok_or_else(|| format!("{file}: effect {} is missing `action`", index + 1))?
-            .to_owned();
-        let context = format!("effect `{action}`");
-        for key in table.keys() {
-            if !matches!(
-                key.as_str(),
-                "action"
-                    | "effect"
-                    | "when"
-                    | "screen"
-                    | "page"
-                    | "value"
-                    | "literal"
-                    | "by"
-                    | "min"
-                    | "max"
-                    | "wrap"
-                    | "element"
-                    | "message"
-                    | "sound"
-                    | "list"
-            ) {
-                return Err(format!("{file}: {context}: unknown field `{key}`"));
-            }
-        }
-        let when = match table.get("when") {
-            None => Vec::new(),
-            Some(value) => parse_conditions(file, &context, value)?,
-        };
-        let effect_name = table
-            .get("effect")
-            .and_then(toml::Value::as_str)
-            .ok_or_else(|| format!("{file}: {context}: missing `effect`"))?;
-        let opt_str = |key: &str| -> Option<String> {
-            table
-                .get(key)
-                .and_then(toml::Value::as_str)
-                .map(str::to_owned)
-        };
-        let req_str = |key: &str| -> Result<String, String> {
-            opt_str(key).ok_or_else(|| format!("{file}: {context}: missing `{key}`"))
-        };
-        let kind = match effect_name {
-            "open" => EffectKind::Open {
-                screen: req_str("screen")?,
-                page: opt_str("page"),
-            },
-            "close" => EffectKind::Close {
-                screen: opt_str("screen"),
-            },
-            "page" => EffectKind::Page {
-                screen: req_str("screen")?,
-                page: req_str("page")?,
-            },
-            "set" => EffectKind::Set {
-                value: req_str("value")?,
-                literal: match table.get("literal") {
-                    Some(value) => toml_to_gui_value(file, &context, value)?,
-                    None => return Err(format!("{file}: {context}: missing `literal`")),
-                },
-            },
-            "toggle" => EffectKind::Toggle {
-                value: req_str("value")?,
-            },
-            "step" => EffectKind::Step {
-                value: req_str("value")?,
-                by: table
-                    .get("by")
-                    .and_then(toml::Value::as_integer)
-                    .unwrap_or(1),
-                min: table.get("min").and_then(toml::Value::as_integer),
-                max: table.get("max").and_then(toml::Value::as_integer),
-                wrap: table
-                    .get("wrap")
-                    .and_then(toml::Value::as_bool)
-                    .unwrap_or(false),
-            },
-            "focus" => EffectKind::Focus {
-                element: opt_str("element"),
-            },
-            "message" => EffectKind::Message {
-                message: req_str("message")?,
-            },
-            "sound" => EffectKind::Sound {
-                sound: req_str("sound")?,
-            },
-            "select" => EffectKind::Select {
-                list: req_str("list")?,
-            },
-            other => {
-                return Err(format!(
-                    "{file}: {context}: unknown effect `{other}` (expected open, close, page, set, toggle, step, focus, message, sound or select)"
-                ));
-            }
-        };
-        out.push((action, Effect { when, kind }));
-    }
-    Ok(out)
-}
-
-fn toml_to_gui_value(file: &str, context: &str, value: &toml::Value) -> Result<GuiValue, String> {
-    Ok(match value {
-        toml::Value::String(text) => GuiValue::Text(text.clone()),
-        toml::Value::Integer(number) => GuiValue::Number(*number),
-        toml::Value::Boolean(flag) => GuiValue::Flag(*flag),
-        toml::Value::Array(items) => GuiValue::List(
-            items
-                .iter()
-                .map(|item| toml_to_gui_value(file, context, item))
-                .collect::<Result<_, _>>()?,
-        ),
-        toml::Value::Table(map) => GuiValue::Map(
-            map.iter()
-                .map(|(key, item)| Ok((key.clone(), toml_to_gui_value(file, context, item)?)))
-                .collect::<Result<_, String>>()?,
-        ),
-        toml::Value::Float(_) | toml::Value::Datetime(_) => {
-            return Err(format!(
-                "{file}: {context}: `literal` must be text, a number, a flag, a list or a table"
-            ));
-        }
-    })
-}
-
-fn parse_conditions(
-    file: &str,
-    context: &str,
-    value: &toml::Value,
-) -> Result<Vec<Condition>, String> {
-    let array = value
-        .as_array()
-        .ok_or_else(|| format!("{file}: {context}: `when` must be an array of conditions"))?;
-    let mut out = Vec::new();
-    for item in array {
-        out.push(parse_condition(file, context, item)?);
-    }
-    Ok(out)
-}
-
-fn parse_condition(file: &str, context: &str, value: &toml::Value) -> Result<Condition, String> {
-    let table = value
-        .as_table()
-        .ok_or_else(|| format!("{file}: {context}: condition must be a table"))?;
-    if let Some(any) = table.get("any") {
-        let array = any
-            .as_array()
-            .ok_or_else(|| format!("{file}: {context}: `any` must be an array"))?;
-        let mut items = Vec::new();
-        for item in array {
-            items.push(parse_condition(file, context, item)?);
-        }
-        return Ok(Condition::Any(items));
-    }
-    if let Some(all) = table.get("all") {
-        let array = all
-            .as_array()
-            .ok_or_else(|| format!("{file}: {context}: `all` must be an array"))?;
-        let mut items = Vec::new();
-        for item in array {
-            items.push(parse_condition(file, context, item)?);
-        }
-        return Ok(Condition::All(items));
-    }
-    let subject = if let Some(value) = table.get("value") {
-        Subject::Value(
-            value
-                .as_str()
-                .ok_or_else(|| format!("{file}: {context}: `value` must be text"))?
-                .to_owned(),
-        )
-    } else if let Some(id) = table.get("hovered") {
-        Subject::Hovered(
-            id.as_str()
-                .ok_or_else(|| format!("{file}: {context}: `hovered` must be text"))?
-                .to_owned(),
-        )
-    } else if let Some(id) = table.get("pressed") {
-        Subject::Pressed(
-            id.as_str()
-                .ok_or_else(|| format!("{file}: {context}: `pressed` must be text"))?
-                .to_owned(),
-        )
-    } else if let Some(id) = table.get("focused") {
-        Subject::Focused(
-            id.as_str()
-                .ok_or_else(|| format!("{file}: {context}: `focused` must be text"))?
-                .to_owned(),
-        )
-    } else {
-        return Err(format!(
-            "{file}: {context}: condition needs `value`, `hovered`, `pressed` or `focused`"
-        ));
-    };
-    let op = if let Some(value) = table.get("is") {
-        ConditionOp::Is(parse_operand(file, context, value)?)
-    } else if let Some(value) = table.get("not") {
-        ConditionOp::Not(parse_operand(file, context, value)?)
-    } else if let Some(value) = table.get("more_than") {
-        ConditionOp::MoreThan(parse_operand(file, context, value)?)
-    } else if let Some(value) = table.get("less_than") {
-        ConditionOp::LessThan(parse_operand(file, context, value)?)
-    } else if let Some(value) = table.get("empty") {
-        ConditionOp::Empty(
-            value
-                .as_bool()
-                .ok_or_else(|| format!("{file}: {context}: `empty` must be true or false"))?,
-        )
-    } else {
-        return Err(format!(
-            "{file}: {context}: condition needs `is`, `not`, `more_than`, `less_than` or `empty`"
-        ));
-    };
-    Ok(Condition::Test(ConditionTest { subject, op }))
-}
-
-fn parse_operand(file: &str, context: &str, value: &toml::Value) -> Result<Operand, String> {
-    if let Some(table) = value.as_table() {
-        let key = table
-            .get("value")
-            .and_then(toml::Value::as_str)
-            .ok_or_else(|| format!("{file}: {context}: operand table needs `value`"))?;
-        return Ok(Operand::Value(key.to_owned()));
-    }
-    let literal = match value {
-        toml::Value::String(text) => OperandValue::Text(text.clone()),
-        toml::Value::Integer(number) => OperandValue::Number(*number),
-        toml::Value::Boolean(flag) => OperandValue::Flag(*flag),
-        _ => {
-            return Err(format!(
-                "{file}: {context}: condition value must be text, a number, a flag or `{{ value = \"..\" }}`"
-            ));
-        }
-    };
-    Ok(Operand::Literal(literal))
 }
 
 fn conditions_hold(
@@ -2903,30 +2565,6 @@ fn condition_test_holds(
     }
 }
 
-/// Menu screens ignore the mouse wheel (Sys_mouse.cpp:4613) and trade has no
-/// wheel scroll handler either (docs/gui/client/windows-a.md).
-fn is_no_wheel_screen(key: &str) -> bool {
-    matches!(
-        key,
-        "intro"
-            | "main-menu"
-            | "credits"
-            | "create-account"
-            | "login"
-            | "account-name-grid"
-            | "password-grid"
-            | "password-reset"
-            | "signup-code"
-            | "character-select"
-            | "create-character"
-            | "change-password"
-            | "menu-loading"
-            | "menu-message-box"
-            | "menu-text-window"
-            | "trade"
-    )
-}
-
 fn char_allowed(ch: char, filter: EditFilter) -> bool {
     let alphanumeric = ch.is_ascii_alphanumeric();
     let password_symbol = matches!(
@@ -2970,12 +2608,107 @@ fn grid_key(column: usize, row: usize) -> Option<char> {
         .map(|byte| *byte as char)
 }
 
-fn builtin_effects() -> BTreeMap<String, Vec<Effect>> {
+fn effect_fits_data(data: &GuiData, effect: &Effect) -> bool {
+    match &effect.kind {
+        EffectKind::Open { screen, page } => data
+            .screens
+            .get(screen)
+            .is_some_and(|target| page.as_ref().is_none_or(|page| target.pages.contains(page))),
+        EffectKind::Close { screen } => screen
+            .as_ref()
+            .is_none_or(|screen| data.screens.contains_key(screen)),
+        EffectKind::Page { screen, page } => data
+            .screens
+            .get(screen)
+            .is_some_and(|target| target.pages.contains(page)),
+        EffectKind::Set {
+            value,
+            value_from,
+            base,
+            max_from,
+            ..
+        } => {
+            effect_value_exists(data, value)
+                && value_from.as_ref().is_none_or(|source| {
+                    matches!(
+                        source.as_str(),
+                        "item.index" | "element.index" | "element.suffix"
+                    ) || {
+                        let key = source.strip_prefix("value:").unwrap_or(source);
+                        effect_value_exists(data, key)
+                    }
+                })
+                && base
+                    .as_ref()
+                    .is_none_or(|key| effect_value_exists(data, key))
+                && max_from
+                    .as_ref()
+                    .is_none_or(|key| effect_value_exists(data, key))
+        }
+        EffectKind::Toggle { value } | EffectKind::Step { value, .. } => {
+            effect_value_exists(data, value)
+        }
+        EffectKind::Focus { .. } => true,
+        EffectKind::Message { message } => data.messages.messages.contains_key(message),
+        EffectKind::Sound { sound } => data.sounds.contains_key(sound),
+        EffectKind::Select { list } => {
+            data.values.contains_key(list)
+                || data
+                    .screens
+                    .values()
+                    .any(|screen| screen.elements.iter().any(|element| element.id == *list))
+        }
+        EffectKind::Keypad { value, .. } => effect_value_exists(data, value),
+        EffectKind::Type { element, .. } => data
+            .screens
+            .values()
+            .any(|screen| screen.elements.iter().any(|item| item.id == *element)),
+    }
+}
+
+fn element_suffix(element: &str) -> Option<i64> {
+    let (_, suffix) = element.rsplit_once('-')?;
+    suffix.parse().ok()
+}
+
+fn builtin_effects_for(preset: &str, data: &GuiData) -> BTreeMap<String, Vec<Effect>> {
+    let sources = builtin_effect_sources_for_preset(preset);
+    let overlay: BTreeMap<String, Vec<Effect>> = sources
+        .iter()
+        .filter(|(path, _)| path.starts_with("effects.0028"))
+        .flat_map(|(file, text)| parse_effects_file(file, text).unwrap_or_default())
+        .fold(BTreeMap::new(), |mut map, (action, effect)| {
+            map.entry(action).or_default().push(effect);
+            map
+        });
+    let overlay_actions: std::collections::BTreeSet<&str> =
+        overlay.keys().map(String::as_str).collect();
     let mut map: BTreeMap<String, Vec<Effect>> = BTreeMap::new();
-    for (file, text) in EFFECT_FILES {
-        if let Ok(entries) = parse_effects_text(file, text) {
-            for (action, effect) in entries {
-                map.entry(action).or_default().push(effect);
+    for (file, text) in &sources {
+        let Ok(entries) = parse_effects_file(file, text) else {
+            continue;
+        };
+        let is_overlay = file.starts_with("effects.0028");
+        if is_overlay {
+            continue;
+        }
+        for (action, effect) in entries {
+            if overlay_actions.contains(action.as_str()) {
+                continue;
+            }
+            if !data.actions.contains_key(&action) || !effect_fits_data(data, &effect) {
+                continue;
+            }
+            map.entry(action).or_default().push(effect);
+        }
+    }
+    for (action, effects) in overlay {
+        if !data.actions.contains_key(&action) {
+            continue;
+        }
+        for effect in effects {
+            if effect_fits_data(data, &effect) {
+                map.entry(action.clone()).or_default().push(effect);
             }
         }
     }
@@ -2984,16 +2717,29 @@ fn builtin_effects() -> BTreeMap<String, Vec<Effect>> {
 
 /// Parses one effects TOML file; public for tests and the editor.
 pub fn parse_effects(file: &str, text: &str) -> Result<Vec<(String, Effect)>, String> {
-    parse_effects_text(file, text)
+    parse_effects_file(file, text).map_err(|error| error.to_string())
 }
 
-/// All built-in effect entries, parsed.
+/// All built-in 0.3.29K effect entries, parsed.
 pub fn builtin_effect_files() -> Result<Vec<(String, Effect)>, String> {
     let mut out = Vec::new();
-    for (file, text) in EFFECT_FILES {
-        out.extend(parse_effects_text(file, text)?);
+    for (file, text) in super::builtin::builtin_effect_sources() {
+        out.extend(parse_effects(file, text)?);
     }
     Ok(out)
+}
+
+/// All built-in effect entries for a preset, filtered to actions and references that exist.
+pub fn builtin_effect_files_for_preset(preset: &str) -> Result<Vec<(String, Effect)>, String> {
+    let data = builtin_for_preset(preset);
+    Ok(builtin_effects_for(preset, data)
+        .into_iter()
+        .flat_map(|(action, effects)| {
+            effects
+                .into_iter()
+                .map(move |effect| (action.clone(), effect))
+        })
+        .collect())
 }
 
 trait OptionNumberExt {
@@ -3435,6 +3181,31 @@ mod tests {
     }
 
     #[test]
+    fn shared_tooltip_screen_opens_for_window_tooltips() {
+        let mut contents = contents_with(&["main", "hud", "hotkeys"]);
+        contents.set(
+            "hotkeys.left_slots",
+            GuiValue::List(
+                (0..8)
+                    .map(|_| {
+                        map(&[
+                            ("item.kind", number(0)),
+                            ("item.name", GuiValue::Text(String::new())),
+                        ])
+                    })
+                    .collect(),
+            ),
+        );
+        let mut run = GuiRun::from_builtin(contents);
+        // The first left hotkey slot in the window's default place.
+        run.pointer_move(97 + 18 + 25, 135 + 25 + 23);
+        assert_eq!(run.active_tooltip(), Some("tooltip"));
+        let items = run.evaluate();
+        assert!(items.iter().any(|item| item.element == "frame"));
+        assert!(items.iter().any(|item| item.element == "line-text"));
+    }
+
+    #[test]
     fn panels_chat_settings_and_player_filter() {
         let mut contents =
             contents_with(&["main", "hud", "bottom-hud", "panel-chat", "panel-settings"]);
@@ -3606,6 +3377,78 @@ mod tests {
             )),
             "{:?}",
             run.events()
+        );
+    }
+    #[test]
+    fn preset_0028_effects_run_in_create_character_inventory_locker_and_barber() {
+        let data = builtin_for_preset("0.0.28");
+        // Create-character arrows and toggles.
+        let mut contents = Contents::samples(data);
+        contents.open("create-character");
+        contents.set("menu.preview.gender", 0);
+        contents.set("menu.preview.hair_style", 1);
+        contents.set("menu.preview.hair_color", 0);
+        contents.set("menu.preview.skin", 0);
+        contents.set("menu.preview.direction", 0);
+        let mut run = GuiRun::from_builtin_for_preset("0.0.28", contents);
+        click_action(&mut run, "menu.toggle-gender");
+        assert_eq!(run.value("menu.preview.gender"), Some(&number(1)));
+        click_action(&mut run, "menu.pick-hair-style");
+        assert_eq!(run.value("menu.preview.hair_style"), Some(&number(2)));
+        click_action(&mut run, "menu.pick-hair-color");
+        assert_eq!(run.value("menu.preview.hair_color"), Some(&number(1)));
+        click_action(&mut run, "menu.pick-skin");
+        assert_eq!(run.value("menu.preview.skin"), Some(&number(1)));
+        click_action(&mut run, "menu.rotate-preview");
+        assert_eq!(run.value("menu.preview.direction"), Some(&number(1)));
+
+        // Inventory drag buttons clear the dragging flag and the paperdoll button opens the paperdoll.
+        let mut contents = Contents::samples(data);
+        contents.open("panel-inventory");
+        contents.set("inventory.dragging", true);
+        let mut run = GuiRun::from_builtin_for_preset("0.0.28", contents);
+        click_action(&mut run, "inventory.drop-button");
+        assert_eq!(
+            run.value("inventory.dragging"),
+            Some(&GuiValue::Flag(false))
+        );
+        click_action(&mut run, "inventory.paperdoll-button");
+        assert!(run.is_open("paperdoll"));
+
+        // Locker arrows step the scroll row.
+        let mut contents = Contents::samples(data);
+        contents.open("locker");
+        contents.set("locker.items", item_rows(10));
+        contents.set("locker.count", 10);
+        contents.set("locker.scroll", 0);
+        let mut run = GuiRun::from_builtin_for_preset("0.0.28", contents);
+        click_action(&mut run, "locker.scroll-down");
+        assert_eq!(run.value("locker.scroll"), Some(&number(1)));
+        click_action(&mut run, "locker.scroll-up");
+        assert_eq!(run.value("locker.scroll"), Some(&number(0)));
+
+        // Barber colour and style arrows wrap in their 0.0.28 ranges.
+        let mut contents = Contents::samples(data);
+        contents.open("barber");
+        contents.set("barber.hair_color", 9);
+        contents.set("barber.hair_style", 20);
+        let mut run = GuiRun::from_builtin_for_preset("0.0.28", contents);
+        click_action(&mut run, "barber.pick-color");
+        assert_eq!(run.value("barber.hair_color"), Some(&number(0)));
+        click_action(&mut run, "barber.pick-style");
+        assert_eq!(run.value("barber.hair_style"), Some(&number(0)));
+    }
+
+    #[test]
+    fn text_case_name_follows_the_client_name_mode() {
+        let mut contents = contents_with(&["create-character"]);
+        contents.focus("name");
+        contents.set("menu.create_character.name", "");
+        let mut run = GuiRun::from_builtin(contents);
+        run.text("aBCdEF");
+        assert_eq!(
+            run.value("menu.create_character.name"),
+            Some(&GuiValue::Text("AbCdef".to_owned()))
         );
     }
 }

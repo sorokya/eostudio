@@ -4,6 +4,7 @@ kind = "window"
 rect = [49, 13, 284, 290]
 draggable = [10, 8, 346, 19]
 layer = 200
+behind = ["main", "hud", "bottom-hud", "panel-chat"]
 closes = ["crafter", "shop", "locker", "law", "guild", "memo", "inn"]
 pages = ["menu", "list", "info", "reset", "unknown"]
 
@@ -160,7 +161,6 @@ rect = [18, 50, 234, 185]
 when = [{ value = "learn.page", is = "list" }]
 action = "learn.pick-skill"
 hint = "learn.row-hover"
-tooltip = { screen = "tooltip" }
 source = "learn.skill_list"
 rows = 5
 columns = 1
@@ -184,9 +184,12 @@ name = "Skill icon"
 kind = "picture"
 parent = "skills"
 rect = [4, 0, 34, 32]
-accept = ["outside-parent"]
+action = "learn.pick-skill"
+tooltip = { screen = "tooltip" }
+accept = ["outside-parent", "overlapping-click-areas"]
 align = "center"
 value = "item.icon"
+picture_kind = "spell-icon"
 
 [[element]]
 id = "skill-name"
@@ -283,6 +286,7 @@ rect = [18, 44, 234, 19]
 hit = [18, 44, 234, 19]
 when = [{ value = "learn.page", is = "reset" }]
 action = "learn.confirm-reset"
+sound = "select"
 
 [[element]]
 id = "scrollbar"
@@ -357,6 +361,7 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars",
 
 [[preview]]
 name = "skill-list"
+main = true
 hover = "skills#0"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]

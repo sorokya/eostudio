@@ -135,6 +135,7 @@ pub enum CommandId {
     Minimap,
     Walkability,
     ClientView,
+    TryIt,
     CommandPalette,
     Validate,
     ImportProject,
@@ -216,6 +217,7 @@ impl CommandId {
         Self::Minimap,
         Self::Walkability,
         Self::ClientView,
+        Self::TryIt,
         Self::CommandPalette,
         Self::Validate,
         Self::ImportProject,
@@ -706,6 +708,17 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
             Some(true),
             View(ViewMsg::ToggleClientView),
         ),
+        CommandId::TryIt => {
+            let mut s = spec(
+                "Try &It",
+                Some(Shortcut::key(bevel::Key::F(5))),
+                None,
+                None,
+                Menu(MenuMsg::TryIt),
+            );
+            s.enabled = false;
+            s
+        }
         CommandId::CommandPalette => spec(
             "Command &Palette\u{2026}",
             Some(Shortcut::command('p')),
@@ -1100,6 +1113,7 @@ pub struct CommandAvailability {
     pub can_undo: bool,
     pub can_redo: bool,
     pub active_map: bool,
+    pub active_screen: bool,
     #[allow(dead_code)]
     pub has_map_selection: bool,
     #[allow(dead_code)]
@@ -1143,8 +1157,9 @@ pub fn command_enabled(id: CommandId, availability: &CommandAvailability) -> boo
         | CommandId::About
         | CommandId::CommandPalette
         | CommandId::ClientView => true,
-        CommandId::NewScreen
-        | CommandId::Save
+        CommandId::NewScreen => a.has_project,
+        CommandId::TryIt => a.has_project && a.active_screen,
+        CommandId::Save
         | CommandId::SaveAll
         | CommandId::CloseProject
         | CommandId::Find

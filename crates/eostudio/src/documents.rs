@@ -71,6 +71,8 @@ pub enum DocKey {
     GuiCompare {
         screen: String,
     },
+    /// The Try It runtime for one Interface screen.
+    GuiTryIt(String),
 }
 
 impl DocKey {
@@ -104,6 +106,7 @@ impl DocKey {
             Self::GuiTheme => "guitheme".to_owned(),
             Self::GuiMessages => "guimessages".to_owned(),
             Self::GuiCompare { screen } => format!("guicompare:{screen}"),
+            Self::GuiTryIt(screen) => format!("guitryit:{screen}"),
         }
     }
 }
@@ -178,6 +181,8 @@ pub struct Document {
     pub gui_save_point: crate::gui_doc::GuiSavePoint,
     /// The state of a GUI screen compare document.
     pub gui_compare: Option<crate::gui_doc::compare::GuiCompareDoc>,
+    /// The state of a Try It document.
+    pub gui_try_it: Option<crate::gui_doc::try_it::TryItDoc>,
 }
 
 impl Document {
@@ -224,6 +229,7 @@ impl Document {
             gui_history: crate::gui_doc::GuiHistory::default(),
             gui_save_point: crate::gui_doc::GuiSavePoint::default(),
             gui_compare: None,
+            gui_try_it: None,
         }
     }
 
@@ -312,6 +318,18 @@ pub fn document_title(project: Option<&Project>, key: &DocKey) -> String {
                 .unwrap_or_else(|| crate::display::humanize_slug(screen));
             format!("Compare: {name} and Client Default")
         }
+        DocKey::GuiTryIt(screen) => {
+            let name = project
+                .and_then(|project| {
+                    project
+                        .gui_data()
+                        .screens
+                        .get(screen)
+                        .map(|s| s.name.clone())
+                })
+                .unwrap_or_else(|| crate::display::humanize_slug(screen));
+            format!("Try It: {name}")
+        }
     }
 }
 
@@ -382,6 +400,7 @@ pub fn encode_document_key(key: &DocKey) -> String {
         DocKey::GuiTheme => "guitheme".to_owned(),
         DocKey::GuiMessages => "guimessages".to_owned(),
         DocKey::GuiCompare { screen } => format!("guicompare\t{screen}"),
+        DocKey::GuiTryIt(screen) => format!("guitryit\t{screen}"),
     }
 }
 
@@ -429,6 +448,7 @@ pub fn decode_document_key(text: &str) -> Option<DocKey> {
         "guicompare" if parts.len() == 2 => Some(DocKey::GuiCompare {
             screen: parts[1].to_owned(),
         }),
+        "guitryit" if parts.len() == 2 => Some(DocKey::GuiTryIt(parts[1].to_owned())),
         _ => None,
     }
 }
@@ -474,6 +494,7 @@ pub fn document_key_available(project: &Project, key: &DocKey) -> bool {
         DocKey::GuiScreen(key) => project.gui_data().screens.contains_key(key),
         DocKey::GuiTheme | DocKey::GuiMessages => true,
         DocKey::GuiCompare { screen } => project.gui_data().screens.contains_key(screen),
+        DocKey::GuiTryIt(screen) => project.gui_data().screens.contains_key(screen),
     }
 }
 
@@ -538,5 +559,6 @@ pub fn placeholder_text(project: Option<&Project>, key: &DocKey, title: &str) ->
         DocKey::GuiTheme => "gui/theme.toml".to_owned(),
         DocKey::GuiMessages => "gui/messages.toml".to_owned(),
         DocKey::GuiCompare { screen } => format!("gui/screens/{screen}.toml"),
+        DocKey::GuiTryIt(screen) => format!("Try It: {screen}"),
     }
 }

@@ -717,21 +717,21 @@ rect = [0, 0, 360, 240]
 
 [[sprite]]
 key = "menu.loading-frame-0"
-name = "Loading Spinner Frame 4"
+name = "Loading Spinner Frame 1"
 file = 2
 graphic = 133
 rect = [0, 0, 220, 127]
 
 [[sprite]]
 key = "menu.loading-frame-1"
-name = "Loading Spinner Frame 4"
+name = "Loading Spinner Frame 2"
 file = 2
 graphic = 133
 rect = [220, 0, 220, 127]
 
 [[sprite]]
 key = "menu.loading-frame-2"
-name = "Loading Spinner Frame 4"
+name = "Loading Spinner Frame 3"
 file = 2
 graphic = 133
 rect = [440, 0, 220, 127]

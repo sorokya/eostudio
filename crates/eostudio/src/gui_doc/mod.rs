@@ -17,6 +17,7 @@ pub(crate) fn builtin_for(project: &Project) -> &'static GuiData {
 pub mod properties;
 pub mod render;
 pub mod theme;
+pub mod try_it;
 
 use std::collections::BTreeSet;
 
@@ -156,6 +157,7 @@ pub struct GuiScreenDoc {
     pub zoom_out: Handle<Button<Msg>>,
     pub zoom_label: Handle<Label>,
     pub zoom_in: Handle<Button<Msg>>,
+    pub try_it: Handle<Button<Msg>>,
     pub info_label: Handle<Label>,
     pub tool_buttons: Vec<GuiToolButton>,
     pub toolbar_seps: Vec<Handle<Canvas<Msg>>>,
@@ -195,6 +197,7 @@ pub struct GuiScreenDoc {
     /// Dimmed game-screen backdrop for composed previews, reused while edits
     /// only touch another screen.
     pub game_backdrop: Option<Image>,
+    pub game_backdrop_key: Option<(Vec<String>, String)>,
     pub game_backdrop_stale: bool,
     pub picker_part: Option<String>,
     pub side_tab: usize,
@@ -405,6 +408,20 @@ pub fn build_screen_document(ui: &mut Ui<Msg>, root: Handle<Panel>, key: &DocKey
                 doc: doc_key.clone(),
                 delta: 1,
             })),
+    );
+    let try_it = ui.add(
+        root,
+        Button::new("")
+            .image(eostudio::icons::image_for(
+                eostudio::icons::Icon::Animate,
+                dark,
+            ))
+            .accessible_name("Try It")
+            .hint("Try this screen as in the game (F5)")
+            .bounds(950, 3, 22, 22)
+            .on_click(Msg::Document(crate::msg::DocumentMsg::Open(
+                DocKey::GuiTryIt(screen_key.clone()),
+            ))),
     );
     let mut tool_buttons = Vec::new();
     for (action, icon, hint) in TOOL_BUTTONS {
@@ -659,6 +676,7 @@ pub fn build_screen_document(ui: &mut Ui<Msg>, root: Handle<Panel>, key: &DocKey
         zoom_out,
         zoom_label,
         zoom_in,
+        try_it,
         info_label,
         tool_buttons,
         toolbar_seps,
@@ -696,6 +714,7 @@ pub fn build_screen_document(ui: &mut Ui<Msg>, root: Handle<Panel>, key: &DocKey
         render_key: None,
         rendered_image: None,
         game_backdrop: None,
+        game_backdrop_key: None,
         game_backdrop_stale: true,
         picker_part: None,
         side_tab: 0,
@@ -800,7 +819,9 @@ pub fn layout_screen(ui: &mut Ui<Msg>, doc: &mut GuiScreenDoc, width: i32, heigh
     let game_w = ui.text_size("Game Screen", false).width + 20;
     ui[doc.show_game].set_bounds(x, 6, game_w, 18);
     x += game_w + 6;
-    let zoom_x = width - MARGIN - 82;
+    let try_it_x = width - MARGIN - 22;
+    ui[doc.try_it].set_bounds(try_it_x, 3, 22, 22);
+    let zoom_x = try_it_x - 4 - 82;
     ui[doc.zoom_out].set_bounds(zoom_x, 3, 20, 22);
     ui[doc.zoom_label].set_bounds(zoom_x + 21, 7, 40, 15);
     ui[doc.zoom_in].set_bounds(zoom_x + 62, 3, 20, 22);
@@ -1268,9 +1289,15 @@ pub fn refresh_screen(
         let image = source.and_then(|source| {
             doc.previews.get(doc.preview).and_then(|preview| {
                 if compose {
-                    let refresh_backdrop = doc.game_backdrop.is_none() || doc.game_backdrop_stale;
+                    let backdrop_key =
+                        (render::backdrop_keys(&data, &doc.key), preview.name.clone());
+                    let refresh_backdrop = doc.game_backdrop.is_none()
+                        || doc.game_backdrop_stale
+                        || doc.game_backdrop_key.as_ref() != Some(&backdrop_key);
                     if refresh_backdrop {
-                        doc.game_backdrop = render::game_backdrop(&data, project, source);
+                        doc.game_backdrop =
+                            render::game_backdrop(&data, project, source, &doc.key, preview);
+                        doc.game_backdrop_key = Some(backdrop_key);
                         doc.game_backdrop_stale = false;
                     }
                     doc.game_backdrop.as_ref().and_then(|backdrop| {
@@ -1783,26 +1810,20 @@ pub(crate) fn apply_gui_edits(
                 | GuiEdit::ResetElement { .. }
         )
     });
-    // Only the composed backdrop's own sources invalidate the cached game
-    // screen; editing another screen leaves the backdrop reusable.
-    let backdrop_stale = relative_paths.iter().any(|relative| {
-        relative == "screens/main.toml"
-            || relative == "screens/main-menu.toml"
-            || !relative.starts_with("screens/")
-    });
-    let changed_screens: Vec<String> = if refresh_tree {
-        Vec::new()
-    } else {
-        relative_paths
-            .iter()
-            .filter_map(|relative| {
-                relative
-                    .strip_prefix("screens/")
-                    .and_then(|rest| rest.strip_suffix(".toml"))
-                    .map(str::to_owned)
-            })
-            .collect()
-    };
+    // Shared GUI files invalidate every cached backdrop; screen edits only
+    // invalidate documents whose composed backdrop names the edited screen.
+    let backdrop_stale = relative_paths
+        .iter()
+        .any(|relative| !relative.starts_with("screens/"));
+    let changed_screens: Vec<String> = relative_paths
+        .iter()
+        .filter_map(|relative| {
+            relative
+                .strip_prefix("screens/")
+                .and_then(|rest| rest.strip_suffix(".toml"))
+                .map(str::to_owned)
+        })
+        .collect();
     let _ = &open;
     let changed = app
         .edit_project(|project, _refs| -> Result<Vec<GuiFileChange>, String> {
@@ -1907,11 +1928,15 @@ fn refresh_after_gui_change_with_tree(
     };
     let project = open.project.clone();
     let source = app.bitmaps.clone();
-    if backdrop_stale {
-        for document in &mut app.documents {
-            if let Some(doc) = document.gui.as_mut() {
-                doc.game_backdrop_stale = true;
-            }
+    for document in &mut app.documents {
+        if let Some(doc) = document.gui.as_mut()
+            && (backdrop_stale
+                || doc
+                    .game_backdrop_key
+                    .as_ref()
+                    .is_some_and(|(keys, _)| keys.iter().any(|key| changed_screens.contains(key))))
+        {
+            doc.game_backdrop_stale = true;
         }
     }
     let keys: Vec<DocKey> = app
@@ -1962,6 +1987,7 @@ fn refresh_after_gui_change_with_tree(
             compare::refresh(ui, state, &project, source.as_ref());
         }
     }
+    try_it::refresh_all(app, ui, &project);
     let message_keys: Vec<DocKey> = app
         .documents
         .iter()
@@ -3459,6 +3485,7 @@ pub(crate) fn handle_gui_message(app: &mut App, ui: &mut Ui<Msg>, message: GuiMs
                 compare::activate(app, ui, &doc, row);
             }
         }
+        GuiMsg::TryIt(message) => try_it::handle_message(app, ui, message),
         GuiMsg::Messages(message) => messages_doc::handle_message(app, ui, message),
         GuiMsg::ThemeUsageActivate(row) => {
             if let Some(doc) = app.active_document_key(ui) {

@@ -3,6 +3,8 @@ name = "Loading World"
 kind = "overlay"
 rect = [0, 0, 640, 480]
 layer = 110
+wheel = false
+behind = ["character-select"]
 
 [[element]]
 id = "spinner"
@@ -65,3 +67,140 @@ style = "dialog-soft"
 color = "#b9b9b9"
 wrap = 180
 line_height = 16
+
+[[preview]]
+name = "wait"
+open = ["character-select", "menu-loading"]
+[preview.values]
+"menu.character_1" = { "menu.character_1.badge" = 0, "menu.character_1.direction" = 0, "menu.character_1.gender" = 1, "menu.character_1.hair_color" = 1, "menu.character_1.hair_style" = 2, "menu.character_1.name" = "Aria", "menu.character_1.number" = 2, "menu.character_1.occupied" = true, "menu.character_1.skin" = 1 }
+"menu.character_2" = { "menu.character_2.badge" = 1, "menu.character_2.direction" = 0, "menu.character_2.gender" = 0, "menu.character_2.hair_color" = 2, "menu.character_2.hair_style" = 4, "menu.character_2.name" = "Bram", "menu.character_2.number" = 3, "menu.character_2.occupied" = true, "menu.character_2.skin" = 2 }
+"menu.character_3" = { "menu.character_3.badge" = 0, "menu.character_3.direction" = 0, "menu.character_3.gender" = 1, "menu.character_3.hair_color" = 3, "menu.character_3.hair_style" = 6, "menu.character_3.name" = "Cora", "menu.character_3.number" = 4, "menu.character_3.occupied" = true, "menu.character_3.skin" = 0 }
+"menu.loading.class_file_needed" = false
+"menu.loading.entering_game" = false
+"menu.loading.frame" = 0
+"menu.loading.guild_file_needed" = false
+"menu.loading.item_file_needed" = false
+"menu.loading.map_needed" = false
+"menu.loading.npc_file_needed" = false
+"menu.loading.skill_file_needed" = false
+"menu.loading.tip" = "Keep your password safe, also staff members will never ask for your password."
+
+[[preview]]
+name = "updating-map"
+open = ["character-select", "menu-loading"]
+[preview.values]
+"menu.character_1" = { "menu.character_1.badge" = 0, "menu.character_1.direction" = 0, "menu.character_1.gender" = 1, "menu.character_1.hair_color" = 1, "menu.character_1.hair_style" = 2, "menu.character_1.name" = "Aria", "menu.character_1.number" = 2, "menu.character_1.occupied" = true, "menu.character_1.skin" = 1 }
+"menu.character_2" = { "menu.character_2.badge" = 1, "menu.character_2.direction" = 0, "menu.character_2.gender" = 0, "menu.character_2.hair_color" = 2, "menu.character_2.hair_style" = 4, "menu.character_2.name" = "Bram", "menu.character_2.number" = 3, "menu.character_2.occupied" = true, "menu.character_2.skin" = 2 }
+"menu.character_3" = { "menu.character_3.badge" = 0, "menu.character_3.direction" = 0, "menu.character_3.gender" = 1, "menu.character_3.hair_color" = 3, "menu.character_3.hair_style" = 6, "menu.character_3.name" = "Cora", "menu.character_3.number" = 4, "menu.character_3.occupied" = true, "menu.character_3.skin" = 0 }
+"menu.loading.class_file_needed" = false
+"menu.loading.entering_game" = true
+"menu.loading.frame" = 1
+"menu.loading.guild_file_needed" = false
+"menu.loading.item_file_needed" = false
+"menu.loading.map_needed" = true
+"menu.loading.npc_file_needed" = false
+"menu.loading.skill_file_needed" = false
+"menu.loading.tip" = "Keep your password safe, also staff members will never ask for your password."
+
+[[preview]]
+name = "updating-items"
+open = ["character-select", "menu-loading"]
+[preview.values]
+"menu.character_1" = { "menu.character_1.badge" = 0, "menu.character_1.direction" = 0, "menu.character_1.gender" = 1, "menu.character_1.hair_color" = 1, "menu.character_1.hair_style" = 2, "menu.character_1.name" = "Aria", "menu.character_1.number" = 2, "menu.character_1.occupied" = true, "menu.character_1.skin" = 1 }
+"menu.character_2" = { "menu.character_2.badge" = 1, "menu.character_2.direction" = 0, "menu.character_2.gender" = 0, "menu.character_2.hair_color" = 2, "menu.character_2.hair_style" = 4, "menu.character_2.name" = "Bram", "menu.character_2.number" = 3, "menu.character_2.occupied" = true, "menu.character_2.skin" = 2 }
+"menu.character_3" = { "menu.character_3.badge" = 0, "menu.character_3.direction" = 0, "menu.character_3.gender" = 1, "menu.character_3.hair_color" = 3, "menu.character_3.hair_style" = 6, "menu.character_3.name" = "Cora", "menu.character_3.number" = 4, "menu.character_3.occupied" = true, "menu.character_3.skin" = 0 }
+"menu.loading.class_file_needed" = false
+"menu.loading.entering_game" = true
+"menu.loading.frame" = 2
+"menu.loading.guild_file_needed" = false
+"menu.loading.item_file_needed" = true
+"menu.loading.map_needed" = false
+"menu.loading.npc_file_needed" = false
+"menu.loading.skill_file_needed" = false
+"menu.loading.tip" = "Keep your password safe, also staff members will never ask for your password."
+
+[[preview]]
+name = "updating-npcs"
+open = ["character-select", "menu-loading"]
+[preview.values]
+"menu.character_1" = { "menu.character_1.badge" = 0, "menu.character_1.direction" = 0, "menu.character_1.gender" = 1, "menu.character_1.hair_color" = 1, "menu.character_1.hair_style" = 2, "menu.character_1.name" = "Aria", "menu.character_1.number" = 2, "menu.character_1.occupied" = true, "menu.character_1.skin" = 1 }
+"menu.character_2" = { "menu.character_2.badge" = 1, "menu.character_2.direction" = 0, "menu.character_2.gender" = 0, "menu.character_2.hair_color" = 2, "menu.character_2.hair_style" = 4, "menu.character_2.name" = "Bram", "menu.character_2.number" = 3, "menu.character_2.occupied" = true, "menu.character_2.skin" = 2 }
+"menu.character_3" = { "menu.character_3.badge" = 0, "menu.character_3.direction" = 0, "menu.character_3.gender" = 1, "menu.character_3.hair_color" = 3, "menu.character_3.hair_style" = 6, "menu.character_3.name" = "Cora", "menu.character_3.number" = 4, "menu.character_3.occupied" = true, "menu.character_3.skin" = 0 }
+"menu.loading.class_file_needed" = false
+"menu.loading.entering_game" = true
+"menu.loading.frame" = 3
+"menu.loading.guild_file_needed" = false
+"menu.loading.item_file_needed" = false
+"menu.loading.map_needed" = false
+"menu.loading.npc_file_needed" = true
+"menu.loading.skill_file_needed" = false
+"menu.loading.tip" = "Keep your password safe, also staff members will never ask for your password."
+
+[[preview]]
+name = "updating-skills"
+open = ["character-select", "menu-loading"]
+[preview.values]
+"menu.character_1" = { "menu.character_1.badge" = 0, "menu.character_1.direction" = 0, "menu.character_1.gender" = 1, "menu.character_1.hair_color" = 1, "menu.character_1.hair_style" = 2, "menu.character_1.name" = "Aria", "menu.character_1.number" = 2, "menu.character_1.occupied" = true, "menu.character_1.skin" = 1 }
+"menu.character_2" = { "menu.character_2.badge" = 1, "menu.character_2.direction" = 0, "menu.character_2.gender" = 0, "menu.character_2.hair_color" = 2, "menu.character_2.hair_style" = 4, "menu.character_2.name" = "Bram", "menu.character_2.number" = 3, "menu.character_2.occupied" = true, "menu.character_2.skin" = 2 }
+"menu.character_3" = { "menu.character_3.badge" = 0, "menu.character_3.direction" = 0, "menu.character_3.gender" = 1, "menu.character_3.hair_color" = 3, "menu.character_3.hair_style" = 6, "menu.character_3.name" = "Cora", "menu.character_3.number" = 4, "menu.character_3.occupied" = true, "menu.character_3.skin" = 0 }
+"menu.loading.class_file_needed" = false
+"menu.loading.entering_game" = true
+"menu.loading.frame" = 0
+"menu.loading.guild_file_needed" = false
+"menu.loading.item_file_needed" = false
+"menu.loading.map_needed" = false
+"menu.loading.npc_file_needed" = false
+"menu.loading.skill_file_needed" = true
+"menu.loading.tip" = "Keep your password safe, also staff members will never ask for your password."
+
+[[preview]]
+name = "updating-classes"
+open = ["character-select", "menu-loading"]
+[preview.values]
+"menu.character_1" = { "menu.character_1.badge" = 0, "menu.character_1.direction" = 0, "menu.character_1.gender" = 1, "menu.character_1.hair_color" = 1, "menu.character_1.hair_style" = 2, "menu.character_1.name" = "Aria", "menu.character_1.number" = 2, "menu.character_1.occupied" = true, "menu.character_1.skin" = 1 }
+"menu.character_2" = { "menu.character_2.badge" = 1, "menu.character_2.direction" = 0, "menu.character_2.gender" = 0, "menu.character_2.hair_color" = 2, "menu.character_2.hair_style" = 4, "menu.character_2.name" = "Bram", "menu.character_2.number" = 3, "menu.character_2.occupied" = true, "menu.character_2.skin" = 2 }
+"menu.character_3" = { "menu.character_3.badge" = 0, "menu.character_3.direction" = 0, "menu.character_3.gender" = 1, "menu.character_3.hair_color" = 3, "menu.character_3.hair_style" = 6, "menu.character_3.name" = "Cora", "menu.character_3.number" = 4, "menu.character_3.occupied" = true, "menu.character_3.skin" = 0 }
+"menu.loading.class_file_needed" = true
+"menu.loading.entering_game" = true
+"menu.loading.frame" = 2
+"menu.loading.guild_file_needed" = false
+"menu.loading.item_file_needed" = false
+"menu.loading.map_needed" = false
+"menu.loading.npc_file_needed" = false
+"menu.loading.skill_file_needed" = false
+"menu.loading.tip" = "Keep your password safe, also staff members will never ask for your password."
+
+[[preview]]
+name = "updating-guilds"
+open = ["character-select", "menu-loading"]
+[preview.values]
+"menu.character_1" = { "menu.character_1.badge" = 0, "menu.character_1.direction" = 0, "menu.character_1.gender" = 1, "menu.character_1.hair_color" = 1, "menu.character_1.hair_style" = 2, "menu.character_1.name" = "Aria", "menu.character_1.number" = 2, "menu.character_1.occupied" = true, "menu.character_1.skin" = 1 }
+"menu.character_2" = { "menu.character_2.badge" = 1, "menu.character_2.direction" = 0, "menu.character_2.gender" = 0, "menu.character_2.hair_color" = 2, "menu.character_2.hair_style" = 4, "menu.character_2.name" = "Bram", "menu.character_2.number" = 3, "menu.character_2.occupied" = true, "menu.character_2.skin" = 2 }
+"menu.character_3" = { "menu.character_3.badge" = 0, "menu.character_3.direction" = 0, "menu.character_3.gender" = 1, "menu.character_3.hair_color" = 3, "menu.character_3.hair_style" = 6, "menu.character_3.name" = "Cora", "menu.character_3.number" = 4, "menu.character_3.occupied" = true, "menu.character_3.skin" = 0 }
+"menu.loading.class_file_needed" = false
+"menu.loading.entering_game" = true
+"menu.loading.frame" = 3
+"menu.loading.guild_file_needed" = true
+"menu.loading.item_file_needed" = false
+"menu.loading.map_needed" = false
+"menu.loading.npc_file_needed" = false
+"menu.loading.skill_file_needed" = false
+"menu.loading.tip" = "Keep your password safe, also staff members will never ask for your password."
+
+[[preview]]
+name = "loading-game"
+main = true
+open = ["character-select", "menu-loading"]
+[preview.values]
+"menu.character_1" = { "menu.character_1.badge" = 0, "menu.character_1.direction" = 0, "menu.character_1.gender" = 1, "menu.character_1.hair_color" = 1, "menu.character_1.hair_style" = 2, "menu.character_1.name" = "Aria", "menu.character_1.number" = 2, "menu.character_1.occupied" = true, "menu.character_1.skin" = 1 }
+"menu.character_2" = { "menu.character_2.badge" = 1, "menu.character_2.direction" = 0, "menu.character_2.gender" = 0, "menu.character_2.hair_color" = 2, "menu.character_2.hair_style" = 4, "menu.character_2.name" = "Bram", "menu.character_2.number" = 3, "menu.character_2.occupied" = true, "menu.character_2.skin" = 2 }
+"menu.character_3" = { "menu.character_3.badge" = 0, "menu.character_3.direction" = 0, "menu.character_3.gender" = 1, "menu.character_3.hair_color" = 3, "menu.character_3.hair_style" = 6, "menu.character_3.name" = "Cora", "menu.character_3.number" = 4, "menu.character_3.occupied" = true, "menu.character_3.skin" = 0 }
+"menu.loading.class_file_needed" = false
+"menu.loading.entering_game" = true
+"menu.loading.frame" = 0
+"menu.loading.guild_file_needed" = false
+"menu.loading.item_file_needed" = false
+"menu.loading.map_needed" = false
+"menu.loading.npc_file_needed" = false
+"menu.loading.skill_file_needed" = false
+"menu.loading.tip" = "Keep your password safe, also staff members will never ask for your password."

@@ -3,6 +3,7 @@ name = "Credits"
 kind = "screen"
 rect = [0, 0, 640, 480]
 layer = 100
+wheel = false
 
 [[element]]
 id = "background"
@@ -10,6 +11,7 @@ name = "Menu Backdrop"
 kind = "picture"
 rect = [0, 0, 640, 480]
 value = "menu.background"
+picture_kind = "sprite"
 
 [[element]]
 id = "artwork"
@@ -18,12 +20,14 @@ kind = "picture"
 rect = [229, 70, 400, 400]
 when = [{ value = "menu.credits_running", is = false }]
 value = "menu.artwork"
+picture_kind = "sprite"
 
 [[element]]
 id = "create-account"
 name = "Create Account"
 kind = "button"
 rect = [25, 280, 179, 39]
+accept = ["overlapping-click-areas"]
 hit = [30, 280, 181, 41]
 action = "menu.create-account"
 sound = "button-click"
@@ -44,6 +48,7 @@ id = "credits"
 name = "Credits"
 kind = "button"
 rect = [25, 360, 179, 39]
+accept = ["overlapping-click-areas"]
 hit = [30, 360, 181, 41]
 action = "menu.credits"
 sound = "button-click"
@@ -64,4 +69,11 @@ name = "Scrolling Credits"
 kind = "special"
 rect = [340, 50, 300, 380]
 special = "credits-scroll"
-settings = { heading_delay = 4, title_delay = 65, normal_delay = 35, line_height = 10, name_indent = 10, start_y = 420, top_y = 50, step = 1, finish_delay = 380, title_underline = { x = 350, dy = 29, width = 200, height = 1, color = "#dcaa46" }, source = "menu.credits_lines", styles = { head = "credits-head", title = "credits-title", name = "credits-name", small = "credits-small", default = "credits" } }
+settings = { heading_delay = 4, title_delay = 65, normal_delay = 35, line_height = 10, name_indent = 10, start_y = 420, top_y = 50, step = 1, finish_delay = 380, title_underline = { x = 350, dy = 29, width = 200, height = 1, color = "#dcaa46" }, source = "menu.credits_lines", styles = { h = "credits-head", t = "credits-title", n = "credits-name", s = "credits-small", default = "credits" } }
+
+[[preview]]
+name = "scrolling"
+main = true
+[preview.values]
+"menu.credits_lines" = [{ "item.style" = "h", "item.text" = "Endless Online", "item.y" = 60 }, { "item.style" = "t", "item.text" = "Programming", "item.y" = 80 }, { "item.style" = "n", "item.text" = "Vult-r", "item.y" = 100 }, { "item.style" = "t", "item.text" = "Artwork", "item.y" = 120 }, { "item.style" = "n", "item.text" = "Arvid", "item.y" = 140 }, { "item.style" = "n", "item.text" = "Teror", "item.y" = 160 }, { "item.style" = "n", "item.text" = "Laine", "item.y" = 180 }, { "item.style" = "n", "item.text" = "Sakura", "item.y" = 200 }, { "item.style" = "t", "item.text" = "Music", "item.y" = 220 }, { "item.style" = "n", "item.text" = "DwD", "item.y" = 240 }, { "item.style" = "n", "item.text" = "Chaos", "item.y" = 260 }, { "item.style" = "t", "item.text" = "Thanks to", "item.y" = 280 }, { "item.style" = "n", "item.text" = "Layered Tech", "item.y" = 300 }, { "item.style" = "n", "item.text" = "BCB-tools", "item.y" = 320 }, { "item.style" = "t", "item.text" = "Staff", "item.y" = 340 }, { "item.style" = "n", "item.text" = "Vult-r", "item.y" = 360 }, { "item.style" = "n", "item.text" = "Aengie", "item.y" = 380 }, { "item.style" = "n", "item.text" = "Arvid", "item.y" = 400 }, { "item.style" = "n", "item.text" = "Teror", "item.y" = 420 }, { "item.style" = "n", "item.text" = "Laine", "item.y" = 440 }, { "item.style" = "n", "item.text" = "Mizzy", "item.y" = 460 }, { "item.style" = "n", "item.text" = "Sakura", "item.y" = 480 }]
+"menu.credits_running" = true

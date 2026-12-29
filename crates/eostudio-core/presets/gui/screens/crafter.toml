@@ -4,6 +4,7 @@ kind = "window"
 rect = [170, 60, 290, 190]
 draggable = [10, 8, 338, 119]
 layer = 190
+behind = ["main", "hud", "bottom-hud", "panel-chat"]
 closes = ["locker", "guild", "law", "learn", "memo", "inn"]
 
 [[layout]]
@@ -146,6 +147,7 @@ rect = [8, 12, 64, 32]
 accept = ["outside-parent"]
 align = "center"
 value = "item.icon"
+picture_kind = "item-ground"
 
 [[element]]
 id = "blocked-mark"
@@ -363,6 +365,7 @@ hit = [144, 216, 93, 29]
 
 [[preview]]
 name = "1-ingredients"
+main = true
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "crafter.blink_counter" = 0
@@ -434,7 +437,7 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars",
 [[preview]]
 name = "craft-hover"
 hover = ["ingredients#0", "craft"]
-open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps", "tooltip"]
 [preview.values]
 "crafter.blink_counter" = 0
 "crafter.can_craft" = true
@@ -445,6 +448,12 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars",
 "news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
 "news.scroll_hint_on" = true
 "news.thumb_offset" = 0
+"tooltip.height" = 38
+"tooltip.left" = 80
+"tooltip.line_count" = 2
+"tooltip.lines" = [{ "item.color" = "#fac85a", "item.kind" = "title", "item.text" = "Flower Bouquet x3" }, { "item.color" = "#c0bcb0", "item.kind" = "type", "item.text" = "general item" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }, { "item.color" = "#bebebe", "item.kind" = "blank", "item.text" = "" }]
+"tooltip.top" = 17
+"tooltip.width" = 108
 
 [[preview]]
 name = "close-hover"

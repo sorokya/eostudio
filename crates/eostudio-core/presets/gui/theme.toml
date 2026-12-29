@@ -161,3 +161,62 @@ color = "popup-edits"
 face = "MS Sans Serif"
 size = 8
 color = "top-bar"
+
+[edit_look.plain]
+text_offset = [5, 3]
+strength = { alpha = 25, back = "edit.meter-back", back_place = [-46, -3], colors = ["popup-edits", "popup-edits", "popup-edits", "popup-edits"], fill = "edit.meter-fill", fill_place = [-46, -3], fill_step = 4, place = [-51, 1], sprite = "edit.meter", words = ["weak", "okay", "good", "strong"], words_place = [-27, 2] }
+
+[edit_look.standard]
+body = "edit.box"
+end = "edit.end"
+text_offset = [5, 3]
+strength = { alpha = 25, back = "edit.meter-back", back_place = [-46, -3], colors = ["edits", "edits", "edits", "edits"], fill = "edit.meter-fill", fill_place = [-46, -3], fill_step = 4, place = [-51, 1], sprite = "edit.meter", words = ["weak", "okay", "good", "strong"], words_place = [-27, 2] }
+
+[picture_kind.head]
+graphic = 8
+multiply = 0
+add = 101
+crop = [0, 0, 15, 22]
+
+[picture_kind.item-ground]
+graphic = 23
+multiply = 2
+add = 99
+
+[picture_kind.item-icon]
+graphic = 23
+multiply = 2
+add = 100
+
+[picture_kind.memo-item]
+graphic = 23
+multiply = 2
+add = 100
+anchor = [108, 50]
+view = [220, 99]
+
+[picture_kind.memo-npc]
+graphic = 21
+multiply = 40
+add = 61
+anchor = [108, 55]
+view = [220, 99]
+fit = [200, 88]
+
+[picture_kind.npc-frame]
+graphic = 21
+multiply = 40
+add = 61
+
+[picture_kind.spell-icon]
+graphic = 25
+multiply = 1
+add = 100
+frames = 2
+frame_width = 34
+crop = [0, 0, 34, 32]
+
+[picture_kind.sprite]
+graphic = 0
+multiply = 0
+add = 0

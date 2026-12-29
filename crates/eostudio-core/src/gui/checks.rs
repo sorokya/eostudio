@@ -346,6 +346,247 @@ pub fn check(data: &GuiData, sizes: Option<SizeLookup<'_>>) -> Vec<Finding> {
     findings
 }
 
+/// Values the runtime engine can create for any screen (`<screen>.scroll`).
+pub fn effect_value_exists(data: &GuiData, key: &str) -> bool {
+    if data.values.contains_key(key) {
+        return true;
+    }
+    if let Some(screen) = key.strip_suffix(".scroll") {
+        return data.screens.contains_key(screen);
+    }
+    if let Some(screen) = key.strip_suffix(".page") {
+        return data
+            .screens
+            .get(screen)
+            .is_some_and(|screen| !screen.pages.is_empty());
+    }
+    false
+}
+
+/// Checks an `effects.<area>.toml` list against the GUI data.
+pub fn check_effects(data: &GuiData, effects: &[(String, Effect)]) -> Vec<Finding> {
+    let value_names = collect_value_names(data);
+    let mut findings = Vec::new();
+    let mut unknown = |action: &str, kind: &'static str, message: String| {
+        findings.push(Finding::sprite(action, kind, message));
+    };
+    for (action, effect) in effects {
+        if !data.actions.contains_key(action) {
+            unknown(
+                action,
+                "unknown-action",
+                format!("Effect names unknown action `{action}`."),
+            );
+            continue;
+        }
+        let mut refs = Vec::new();
+        for condition in &effect.when {
+            condition_refs(condition, &mut refs);
+        }
+        for key in &refs {
+            if !value_names.contains(key) && !effect_value_exists(data, key) {
+                unknown(
+                    action,
+                    "unknown-value",
+                    format!("Effect `{action}` condition names unknown value `{key}`."),
+                );
+            }
+        }
+        match &effect.kind {
+            EffectKind::Open { screen, page } => {
+                if let Some(target) = data.screens.get(screen) {
+                    if let Some(page) = page
+                        && !target.pages.contains(page)
+                    {
+                        unknown(
+                            action,
+                            "unknown-page",
+                            format!(
+                                "Effect `{action}` opens screen `{screen}` on unknown page `{page}`."
+                            ),
+                        );
+                    }
+                } else {
+                    unknown(
+                        action,
+                        "unknown-screen",
+                        format!("Effect `{action}` names unknown screen `{screen}`."),
+                    );
+                }
+            }
+            EffectKind::Close {
+                screen: Some(screen),
+            } => {
+                if !data.screens.contains_key(screen) {
+                    unknown(
+                        action,
+                        "unknown-screen",
+                        format!("Effect `{action}` names unknown screen `{screen}`."),
+                    );
+                }
+            }
+            EffectKind::Close { screen: None } => {}
+            EffectKind::Page { screen, page } => {
+                if let Some(target) = data.screens.get(screen) {
+                    if !target.pages.contains(page) {
+                        unknown(
+                            action,
+                            "unknown-page",
+                            format!(
+                                "Effect `{action}` names unknown page `{page}` of screen `{screen}`."
+                            ),
+                        );
+                    }
+                } else {
+                    unknown(
+                        action,
+                        "unknown-screen",
+                        format!("Effect `{action}` names unknown screen `{screen}`."),
+                    );
+                }
+            }
+            EffectKind::Set {
+                value,
+                value_from,
+                base,
+                max_from,
+                ..
+            } => {
+                if !value_names.contains(value) && !effect_value_exists(data, value) {
+                    unknown(
+                        action,
+                        "unknown-value",
+                        format!("Effect `{action}` names unknown value `{value}`."),
+                    );
+                }
+                let referenced: Vec<(&str, Option<&str>)> = vec![
+                    ("value_from", value_from.as_deref()),
+                    ("base", base.as_deref()),
+                    ("max_from", max_from.as_deref()),
+                ];
+                for (field, key) in referenced {
+                    let Some(key) = key else { continue };
+                    let key = if field == "value_from" {
+                        match key {
+                            "item.index" | "element.index" | "element.suffix" => continue,
+                            other => other.strip_prefix("value:").unwrap_or(other),
+                        }
+                    } else {
+                        key
+                    };
+                    if !value_names.contains(key) && !effect_value_exists(data, key) {
+                        unknown(
+                            action,
+                            "unknown-value",
+                            format!("Effect `{action}` `{field}` names unknown value `{key}`."),
+                        );
+                    }
+                }
+            }
+            EffectKind::Toggle { value } | EffectKind::Step { value, .. } => {
+                if !value_names.contains(value) && !effect_value_exists(data, value) {
+                    unknown(
+                        action,
+                        "unknown-value",
+                        format!("Effect `{action}` names unknown value `{value}`."),
+                    );
+                }
+            }
+            EffectKind::Focus { element } => {
+                if let Some(element) = element
+                    && !data
+                        .screens
+                        .values()
+                        .any(|screen| screen.elements.iter().any(|item| item.id == *element))
+                {
+                    unknown(
+                        action,
+                        "unknown-element",
+                        format!("Effect `{action}` focuses unknown element `{element}`."),
+                    );
+                }
+            }
+            EffectKind::Message { message } => {
+                if !data.messages.messages.contains_key(message) {
+                    unknown(
+                        action,
+                        "unknown-message",
+                        format!("Effect `{action}` names unknown message `{message}`."),
+                    );
+                }
+            }
+            EffectKind::Sound { sound } => {
+                if !data.sounds.contains_key(sound) {
+                    unknown(
+                        action,
+                        "unknown-sound",
+                        format!("Effect `{action}` names unknown sound `{sound}`."),
+                    );
+                }
+            }
+            EffectKind::Select { list } => {
+                let is_value = value_names.contains(list);
+                let is_element = data
+                    .screens
+                    .values()
+                    .any(|screen| screen.elements.iter().any(|element| element.id == *list));
+                if !is_value && !is_element {
+                    unknown(
+                        action,
+                        "unknown-value",
+                        format!("Effect `{action}` selects unknown list `{list}`."),
+                    );
+                }
+            }
+            EffectKind::Keypad {
+                operation,
+                value,
+                column,
+                row,
+                ..
+            } => {
+                if !value_names.contains(value) && !effect_value_exists(data, value) {
+                    unknown(
+                        action,
+                        "unknown-value",
+                        format!("Effect `{action}` names unknown value `{value}`."),
+                    );
+                }
+                if !matches!(operation.as_str(), "select" | "space" | "delete") {
+                    unknown(
+                        action,
+                        "unknown-keypad-operation",
+                        format!("Effect `{action}` has unknown keypad operation `{operation}`."),
+                    );
+                }
+                for key in [column, row].into_iter().flatten() {
+                    if !value_names.contains(key) && !effect_value_exists(data, key) {
+                        unknown(
+                            action,
+                            "unknown-value",
+                            format!("Effect `{action}` names unknown value `{key}`."),
+                        );
+                    }
+                }
+            }
+            EffectKind::Type { element, .. } => {
+                if !data
+                    .screens
+                    .values()
+                    .any(|screen| screen.elements.iter().any(|item| item.id == *element))
+                {
+                    unknown(
+                        action,
+                        "unknown-element",
+                        format!("Effect `{action}` types into unknown element `{element}`."),
+                    );
+                }
+            }
+        }
+    }
+    findings
+}
+
 fn effective_rect(element: &Element, rect: Rect) -> Rect {
     if element.kind == ElementKind::Label {
         match element.align.unwrap_or(Align::Left) {
@@ -573,6 +814,29 @@ fn check_screen(
             condition_refs(condition, &mut values);
         }
     }
+    let mut seen_behind: Vec<&str> = Vec::new();
+    for key in &screen.behind {
+        if key == screen_key {
+            findings.push(Finding::screen(
+                screen_key,
+                "behind-self",
+                "The screen's `behind` list names the screen itself.",
+            ));
+        } else if !data.screens.contains_key(key) {
+            findings.push(Finding::screen(
+                screen_key,
+                "missing-screen",
+                format!("The screen's `behind` list names screen `{key}` which does not exist."),
+            ));
+        } else if seen_behind.contains(&key.as_str()) {
+            findings.push(Finding::screen(
+                screen_key,
+                "doubled-behind",
+                format!("The screen's `behind` list names `{key}` twice."),
+            ));
+        }
+        seen_behind.push(key);
+    }
     for key in values {
         if !value_names.contains(&key)
             && key != format!("{screen_key}.page")
@@ -597,6 +861,78 @@ fn check_screen(
     let mut clickable: Vec<(String, Rect, Vec<Condition>, &'static str)> = Vec::new();
     for element in &screen.elements {
         let el = element.id.as_str();
+        if element.kind == ElementKind::Picture {
+            let kind_name = element.picture_kind.as_deref().unwrap_or("item-icon");
+            if !data.theme.picture_kinds.contains_key(kind_name) {
+                findings.push(Finding::element(
+                    screen_key,
+                    el,
+                    "missing-picture-kind",
+                    format!("Picture kind `{kind_name}` is not in theme.toml."),
+                ));
+            }
+        }
+        // Edit box look.
+        if element.kind == ElementKind::Edit {
+            let look_name = element.look.as_deref().unwrap_or("standard");
+            match data.theme.edit_looks.get(look_name) {
+                None => findings.push(Finding::element(
+                    screen_key,
+                    el,
+                    "missing-edit-look",
+                    format!("Edit look `{look_name}` is not in theme.toml."),
+                )),
+                Some(look) => {
+                    let mut sprite_keys: Vec<&str> = Vec::new();
+                    if let Some(key) = &look.body {
+                        sprite_keys.push(key);
+                    }
+                    if let Some(key) = &look.end {
+                        sprite_keys.push(key);
+                    }
+                    if let Some(strength) = &look.strength {
+                        sprite_keys.push(&strength.sprite);
+                        sprite_keys.push(&strength.back);
+                        sprite_keys.push(&strength.fill);
+                    }
+                    for key in sprite_keys {
+                        if !data.sprites.contains_key(key) {
+                            findings.push(Finding::element(
+                                screen_key,
+                                el,
+                                "missing-sprite",
+                                format!(
+                                    "Edit look `{look_name}` names sprite `{key}` which does not exist."
+                                ),
+                            ));
+                        }
+                    }
+                    let mut colors: Vec<&str> = Vec::new();
+                    if let Some(rounded) = &look.rounded {
+                        colors.push(&rounded.fill);
+                        colors.push(&rounded.line);
+                        if let Some(inner) = &rounded.inner_line {
+                            colors.push(inner);
+                        }
+                    }
+                    if let Some(strength) = &look.strength {
+                        colors.extend(strength.colors.iter().map(String::as_str));
+                    }
+                    for color in colors {
+                        if !color.starts_with('#') && !data.theme.colors.contains_key(color) {
+                            findings.push(Finding::element(
+                                screen_key,
+                                el,
+                                "missing-color",
+                                format!(
+                                    "Edit look `{look_name}` names color `{color}` which is not in theme.toml."
+                                ),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
         // Parent exists?
         if let Some(parent) = &element.parent
             && !screen
@@ -972,7 +1308,6 @@ fn check_screen(
             }
         }
         if let Some(tooltip) = &element.tooltip
-            && tooltip.screen != "tooltip"
             && !data.screens.contains_key(&tooltip.screen)
         {
             findings.push(Finding::element(

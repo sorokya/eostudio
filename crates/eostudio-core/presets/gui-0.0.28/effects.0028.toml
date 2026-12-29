@@ -1,0 +1,69 @@
+[[effect]]
+action = "inventory.drop-button"
+effect = "set"
+value = "inventory.dragging"
+literal = false
+
+[[effect]]
+action = "inventory.junk-button"
+effect = "set"
+value = "inventory.dragging"
+literal = false
+
+[[effect]]
+action = "inventory.paperdoll-button"
+effect = "open"
+screen = "paperdoll"
+
+[[effect]]
+action = "locker.scroll-down"
+effect = "step"
+value = "locker.scroll"
+min = 0
+
+[[effect]]
+action = "locker.scroll-up"
+effect = "step"
+value = "locker.scroll"
+by = -1
+min = 0
+
+[[effect]]
+action = "menu.pick-hair-color"
+effect = "step"
+value = "menu.preview.hair_color"
+min = 0
+max = 9
+wrap = true
+
+[[effect]]
+action = "menu.pick-hair-style"
+effect = "step"
+value = "menu.preview.hair_style"
+min = 1
+max = 20
+wrap = true
+
+[[effect]]
+action = "menu.pick-skin"
+effect = "step"
+value = "menu.preview.skin"
+min = 0
+max = 3
+wrap = true
+
+[[effect]]
+action = "barber.pick-color"
+effect = "step"
+value = "barber.hair_color"
+min = 0
+max = 9
+wrap = true
+
+[[effect]]
+action = "barber.pick-style"
+effect = "step"
+value = "barber.hair_style"
+min = 0
+max = 20
+wrap = true

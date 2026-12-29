@@ -4,6 +4,7 @@ kind = "window"
 rect = [333, 13, 284, 290]
 draggable = [10, 8, 346, 19]
 layer = 300
+behind = ["main", "hud", "bottom-hud", "panel-chat"]
 pages = ["friends", "ignored"]
 
 [[element]]
@@ -144,6 +145,7 @@ sprite = "game.button-1"
 
 [[preview]]
 name = "friends"
+main = true
 hover = "friends#1"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]

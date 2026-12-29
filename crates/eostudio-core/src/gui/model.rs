@@ -64,6 +64,99 @@ impl GuiValue {
 pub struct GuiTheme {
     pub colors: BTreeMap<String, String>,
     pub styles: BTreeMap<String, TextStyle>,
+    /// Text-box looks: frame sprites or a rounded code frame, text offset and strength meter.
+    pub edit_looks: BTreeMap<String, EditLook>,
+    /// Picture kinds: graphic file, number formula, frames, crop and placement of picture values.
+    pub picture_kinds: BTreeMap<String, PictureKind>,
+}
+
+/// One `[picture_kind.<key>]` entry in theme.toml.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PictureKind {
+    /// Graphic file (gfx0NN) number.
+    pub graphic: u32,
+    /// Resource number = value * multiply + add.
+    pub multiply: i32,
+    pub add: i32,
+    /// Number of frames in the sheet (default 1).
+    pub frames: u32,
+    /// Width of one frame in the source sheet (default crop width or bitmap width).
+    pub frame_width: Option<i32>,
+    /// Fixed source crop [x, y, width, height]; absent uses the whole bitmap.
+    pub crop: Option<Rect>,
+    /// Center anchor inside the element rect, relative to its top-left corner.
+    pub anchor: Option<[i32; 2]>,
+    /// Preview view area [width, height] for anchored pictures: the draw is clipped to it.
+    pub view: Option<[i32; 2]>,
+    /// Fit the frame inside [width, height], trimming the excess from the center.
+    pub fit: Option<[i32; 2]>,
+    /// Vertical trim step in pixels and the excess threshold between steps.
+    pub trim_step: i32,
+    pub trim_every: i32,
+    pub trim_steps: i32,
+}
+
+impl Default for PictureKind {
+    fn default() -> Self {
+        Self {
+            graphic: 0,
+            multiply: 1,
+            add: 0,
+            frames: 1,
+            frame_width: None,
+            crop: None,
+            anchor: None,
+            view: None,
+            fit: None,
+            trim_step: 20,
+            trim_every: 50,
+            trim_steps: 3,
+        }
+    }
+}
+
+/// One `[edit_look.<key>]` entry in theme.toml.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditLook {
+    /// Body sprite key (the client's edit sheet body; width capped by the sprite).
+    pub body: Option<String>,
+    /// End-piece sprite key.
+    pub end: Option<String>,
+    /// Text offset from the box origin.
+    pub text_offset: [i32; 2],
+    /// A rounded frame drawn by code instead of body/end sprites.
+    pub rounded: Option<EditRounded>,
+    /// Password strength meter sprites, placement, words and colors.
+    pub strength: Option<EditStrength>,
+}
+
+/// A rounded edit frame drawn by code (0.0.28 RoundRect).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditRounded {
+    pub radius: [i32; 2],
+    pub fill: String,
+    pub line: String,
+    /// Inner highlight line drawn from (x + 1, y + 1) along the top and left.
+    pub inner_line: Option<String>,
+}
+
+/// The password strength meter of an edit look.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditStrength {
+    pub sprite: String,
+    pub back: String,
+    pub fill: String,
+    /// Offsets from the right edge and top of the box.
+    pub place: [i32; 2],
+    /// Offsets from the right edge and bottom of the box.
+    pub back_place: [i32; 2],
+    pub fill_place: [i32; 2],
+    pub alpha: u8,
+    pub fill_step: i32,
+    pub words_place: [i32; 2],
+    pub words: Vec<String>,
+    /// One color per word (theme color name or #rrggbb).
+    pub colors: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -186,6 +279,71 @@ pub struct ActionDef {
     pub opens: Vec<String>,
     pub closes: Vec<String>,
     pub messages: Vec<String>,
+}
+
+/// One effect attached to an action in `effects.<area>.toml`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EffectKind {
+    Open {
+        screen: String,
+        page: Option<String>,
+    },
+    Close {
+        screen: Option<String>,
+    },
+    Page {
+        screen: String,
+        page: String,
+    },
+    Set {
+        value: String,
+        literal: Option<GuiValue>,
+        value_from: Option<String>,
+        multiply: i64,
+        add: i64,
+        base: Option<String>,
+        base_multiply: i64,
+        max_from: Option<String>,
+    },
+    Toggle {
+        value: String,
+    },
+    Step {
+        value: String,
+        by: i64,
+        min: Option<i64>,
+        max: Option<i64>,
+        wrap: bool,
+    },
+    Focus {
+        element: Option<String>,
+    },
+    Message {
+        message: String,
+    },
+    Sound {
+        sound: String,
+    },
+    Select {
+        list: String,
+    },
+    Keypad {
+        operation: String,
+        value: String,
+        column: Option<String>,
+        row: Option<String>,
+        max_length: Option<i32>,
+    },
+    Type {
+        element: String,
+        text: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Effect {
+    pub when: Vec<Condition>,
+    pub kind: EffectKind,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -331,6 +489,8 @@ pub struct TooltipRef {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Follow {
     pub what: String,
+    /// Value key pairs tried in order when the runtime has no pointer/tile/part origin.
+    pub keys: Vec<[String; 2]>,
     pub offset: Option<[i32; 2]>,
     pub inside: Option<Rect>,
     pub flip: Option<[i32; 2]>,
@@ -450,6 +610,7 @@ pub enum TextCase {
     Upper,
     Lower,
     FirstUpper,
+    Name,
 }
 
 impl TextCase {
@@ -459,6 +620,7 @@ impl TextCase {
             Self::Upper => "upper",
             Self::Lower => "lower",
             Self::FirstUpper => "first-upper",
+            Self::Name => "name",
         }
     }
 
@@ -468,6 +630,7 @@ impl TextCase {
             "upper" => Self::Upper,
             "lower" => Self::Lower,
             "first-upper" => Self::FirstUpper,
+            "name" => Self::Name,
             _ => return None,
         })
     }
@@ -677,6 +840,7 @@ pub type Places = BTreeMap<u32, Vec<[i32; 2]>>;
 pub struct CaseFields {
     pub name: Option<String>,
     pub hidden: Option<bool>,
+    pub in_front: Option<bool>,
     pub rect: Option<Rect>,
     pub hit: Option<Option<Rect>>,
     pub hover_hit: Option<Option<Rect>>,
@@ -713,6 +877,7 @@ pub struct CaseFields {
     pub bold: Option<bool>,
     pub size: Option<i32>,
     pub align: Option<Align>,
+    pub picture_kind: Option<String>,
     pub wrap: Option<i32>,
     pub line_height: Option<i32>,
     pub max_lines: Option<i32>,
@@ -724,6 +889,7 @@ pub struct CaseFields {
     pub multiline: Option<bool>,
     pub editable: Option<bool>,
     pub lines: Option<i32>,
+    pub look: Option<String>,
     pub border: Option<bool>,
     pub background: Option<bool>,
     pub strength: Option<bool>,
@@ -773,6 +939,7 @@ pub struct Element {
     pub kind: ElementKind,
     pub parent: Option<String>,
     pub hidden: bool,
+    pub in_front: bool,
     pub rect: Rect,
     pub hit: Option<Rect>,
     pub hover_hit: Option<Rect>,
@@ -810,6 +977,7 @@ pub struct Element {
     pub bold: Option<bool>,
     pub size: Option<i32>,
     pub align: Option<Align>,
+    pub picture_kind: Option<String>,
     pub wrap: Option<i32>,
     pub line_height: Option<i32>,
     pub max_lines: Option<i32>,
@@ -821,6 +989,7 @@ pub struct Element {
     pub multiline: bool,
     pub editable: Option<bool>,
     pub lines: Option<i32>,
+    pub look: Option<String>,
     pub border: bool,
     pub background: bool,
     pub strength: bool,
@@ -863,6 +1032,7 @@ impl Element {
         CaseFields {
             name: Some(self.name.clone()),
             hidden: Some(self.hidden),
+            in_front: Some(self.in_front),
             rect: Some(self.rect),
             hit: Some(self.hit),
             hover_hit: Some(self.hover_hit),
@@ -899,6 +1069,7 @@ impl Element {
             bold: self.bold,
             size: self.size,
             align: self.align,
+            picture_kind: self.picture_kind.clone(),
             wrap: self.wrap,
             line_height: self.line_height,
             max_lines: self.max_lines,
@@ -910,6 +1081,7 @@ impl Element {
             multiline: Some(self.multiline),
             editable: self.editable,
             lines: self.lines,
+            look: self.look.clone(),
             border: Some(self.border),
             background: Some(self.background),
             strength: Some(self.strength),
@@ -953,6 +1125,9 @@ impl Element {
         }
         if let Some(value) = patch.hidden {
             self.hidden = value;
+        }
+        if let Some(value) = patch.in_front {
+            self.in_front = value;
         }
         if let Some(value) = patch.rect {
             self.rect = value;
@@ -1070,6 +1245,9 @@ impl Element {
         if let Some(value) = patch.align {
             self.align = Some(value);
         }
+        if let Some(value) = &patch.picture_kind {
+            self.picture_kind = Some(value.clone());
+        }
         if let Some(value) = patch.wrap {
             self.wrap = Some(value);
         }
@@ -1102,6 +1280,9 @@ impl Element {
         }
         if let Some(value) = patch.lines {
             self.lines = Some(value);
+        }
+        if let Some(value) = &patch.look {
+            self.look = Some(value.clone());
         }
         if let Some(value) = patch.border {
             self.border = value;
@@ -1215,6 +1396,8 @@ pub struct ScreenLayout {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Preview {
     pub name: String,
+    /// The preview that best shows this screen in the tree/example page.
+    pub main: bool,
     pub hover: Option<String>,
     /// All hovered element ids/parts for a preview that lights several at once.
     pub hovers: Vec<String>,
@@ -1232,6 +1415,10 @@ pub struct Screen {
     pub rect: Rect,
     pub draggable: Option<Rect>,
     pub layer: i32,
+    /// Whether the mouse wheel scrolls this screen (false for the menu screens and trade).
+    pub wheel: bool,
+    /// Screens opened beneath this one in previews, Try It, the editor backdrop and examples.
+    pub behind: Vec<String>,
     pub closes: Vec<String>,
     pub pages: Vec<String>,
     pub when: Vec<Condition>,
@@ -1252,6 +1439,16 @@ pub struct SavedPart {
     pub elements: Vec<Element>,
 }
 
+/// Key lists from a preset's `removed.toml`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RemovedKeys {
+    pub screens: Vec<String>,
+    pub sprites: Vec<String>,
+    pub values: Vec<String>,
+    pub actions: Vec<String>,
+    pub messages: Vec<String>,
+}
+
 /// Every GUI data collection merged (built-in or built-in plus a project overlay).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GuiData {
@@ -1264,4 +1461,24 @@ pub struct GuiData {
     pub texts: BTreeMap<String, TextDef>,
     pub sounds: BTreeMap<String, SoundDef>,
     pub parts: BTreeMap<String, SavedPart>,
+}
+
+impl GuiData {
+    /// The screens open around `screen_key`: its `behind` list in order, then the screen itself.
+    /// Unknown keys are skipped.
+    pub fn screen_with_behind(&self, screen_key: &str) -> Vec<String> {
+        let mut open = Vec::new();
+        if let Some(screen) = self.screens.get(screen_key) {
+            for key in &screen.behind {
+                if key != screen_key
+                    && self.screens.contains_key(key)
+                    && !open.iter().any(|seen| seen == key)
+                {
+                    open.push(key.clone());
+                }
+            }
+            open.push(screen_key.to_owned());
+        }
+        open
+    }
 }

@@ -3,7 +3,7 @@ name = "Chat Panel"
 kind = "panel"
 rect = [102, 330, 485, 119]
 layer = 200
-when = [{ value = "main.page", is = "play" }]
+behind = ["main", "hud", "bottom-hud"]
 pages = ["private1", "private2", "local", "global", "group", "system"]
 closes = ["panel-inventory", "panel-spells", "panel-skills", "panel-status", "panel-playerlist", "panel-group", "panel-settings", "panel-help", "panel-news"]
 
@@ -40,6 +40,7 @@ kind = "picture"
 parent = "lines"
 rect = [0, 0, 13, 13]
 value = "item.icon"
+picture_kind = "item-icon"
 when = [{ value = "item.icon", not = "" }]
 
 [[element]]
@@ -48,6 +49,7 @@ name = "Chat Line Text"
 kind = "label"
 parent = "lines"
 rect = [16, 0, 450, 12]
+accept = ["outside-parent"]
 text = "{item.text}"
 style = "panel-list"
 color = { value = "item.color" }
@@ -221,6 +223,7 @@ id = "private1-click"
 name = "First Private Tab Click Area"
 kind = "area"
 rect = [37, 105, 118, 17]
+accept = ["outside-parent"]
 action = "chat.show-private-1"
 when = [{ value = "chat.first_private_name", not = "" }]
 
@@ -229,6 +232,7 @@ id = "private1-close"
 name = "Close First Private Tab"
 kind = "area"
 rect = [23, 105, 14, 17]
+accept = ["outside-parent"]
 action = "chat.close-private-1"
 when = [{ value = "chat.first_private_name", not = "" }]
 
@@ -237,6 +241,7 @@ id = "private2-click"
 name = "Second Private Tab Click Area"
 kind = "area"
 rect = [170, 105, 118, 17]
+accept = ["outside-parent"]
 action = "chat.show-private-2"
 when = [{ value = "chat.second_private_name", not = "" }]
 
@@ -245,6 +250,7 @@ id = "private2-close"
 name = "Close Second Private Tab"
 kind = "area"
 rect = [156, 105, 14, 17]
+accept = ["outside-parent"]
 action = "chat.close-private-2"
 when = [{ value = "chat.second_private_name", not = "" }]
 
@@ -253,6 +259,7 @@ id = "local-click"
 name = "Local Tab Click Area"
 kind = "area"
 rect = [289, 105, 43, 17]
+accept = ["outside-parent"]
 action = "chat.show-local"
 
 [[element]]
@@ -260,6 +267,7 @@ id = "global-click"
 name = "Global Tab Click Area"
 kind = "area"
 rect = [333, 105, 42, 17]
+accept = ["outside-parent"]
 action = "chat.show-global"
 
 [[element]]
@@ -267,6 +275,7 @@ id = "group-click"
 name = "Group Tab Click Area"
 kind = "area"
 rect = [377, 105, 43, 17]
+accept = ["outside-parent"]
 action = "chat.show-group"
 
 [[element]]
@@ -274,6 +283,7 @@ id = "system-click"
 name = "System Tab Click Area"
 kind = "area"
 rect = [421, 105, 43, 17]
+accept = ["outside-parent"]
 action = "chat.show-system"
 
 [[element]]
@@ -281,6 +291,7 @@ id = "auto-scroll-click"
 name = "Auto Scroll Toggle"
 kind = "area"
 rect = [471, 105, 15, 17]
+accept = ["outside-parent", "overlapping-click-areas"]
 action = "chat.toggle-auto-scroll"
 
 
@@ -302,6 +313,7 @@ name = "Chat Scroll Bar"
 kind = "scrollbar"
 rect = [467, 2, 17, 116]
 target = "lines"
+position = { value = "chat.scrollbar_position" }
 travel = 50
 step = 1
 repeat = 4
@@ -322,13 +334,15 @@ name = "private-2"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "drag", "fps"]
 [preview.values]
 "panel-chat.page" = "private2"
-"chat.lines" = [{ "item.icon" = "iface.small-icon-1", "item.text" = "Tobin  Trade?", "item.color" = "#5a3c00", "item.indent" = 0, "item.sender" = "Tobin", "item.unread" = false }, { "item.icon" = "iface.small-icon-1", "item.text" = "Tobin  I can offer 200 gold.", "item.color" = "#5a3c00", "item.indent" = 0, "item.sender" = "Tobin", "item.unread" = false }, { "item.icon" = "iface.small-icon-1", "item.text" = "Tobin  Deal.", "item.color" = "#5a3c00", "item.indent" = 0, "item.sender" = "Tobin", "item.unread" = false }, { "item.icon" = "iface.small-icon-1", "item.text" = "Tobin  See you there.", "item.color" = "#5a3c00", "item.indent" = 0, "item.sender" = "Tobin", "item.unread" = false }]
+"chat.lines" = [{ "item.icon" = "iface.small-icon-1", "item.text" = "Tobin  Trade?", "item.color" = "#5a3c00", "item.indent" = 0, "item.sender" = "Tobin", "item.unread" = false }, { "item.icon" = "iface.small-icon-1", "item.text" = "Tobin  I can offer 200 gold.", "item.color" = "#5a3c00", "item.indent" = 0, "item.sender" = "Tobin", "item.unread" = false }, { "item.icon" = "iface.small-icon-1", "item.text" = "Tobin  Deal.", "item.color" = "#5a3c00", "item.indent" = 0, "item.sender" = "Tobin", "item.unread" = false }]
 "chat.auto_scroll" = true
 
 [[preview]]
 name = "local"
+main = true
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "drag", "fps"]
 [preview.values]
+"chat.scrollbar_position" = 25
 "panel-chat.page" = "local"
 "chat.lines" = [{ "item.icon" = "iface.small-icon-0", "item.text" = "Bram  Want to hunt together?", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Bram", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Aria  Sure, give me a minute.", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Aria", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Cora  I will join too.", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Cora", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Bram  Great!", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Bram", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Aria  Where should we meet?", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Aria", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Bram  By the fountain.", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Bram", "item.unread" = false }]
 "chat.auto_scroll" = true
@@ -338,7 +352,7 @@ name = "global"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "drag", "fps"]
 [preview.values]
 "panel-chat.page" = "global"
-"chat.lines" = [{ "item.icon" = "iface.small-icon-4", "item.text" = "Server  Double experience is on this weekend!", "item.color" = "#f0f0c8", "item.indent" = 0, "item.sender" = "Server", "item.unread" = false }, { "item.icon" = "iface.small-icon-4", "item.text" = "Server  Please remember to vote for us.", "item.color" = "#f0f0c8", "item.indent" = 0, "item.sender" = "Server", "item.unread" = false }]
+"chat.lines" = [{ "item.icon" = "iface.small-icon-4", "item.text" = "Server  Double experience is on this weekend!", "item.color" = "#e6d2c8", "item.indent" = 0, "item.sender" = "Server", "item.unread" = false }, { "item.icon" = "iface.small-icon-4", "item.text" = "Server  Please remember to vote for us.", "item.color" = "#e6d2c8", "item.indent" = 0, "item.sender" = "Server", "item.unread" = false }]
 "chat.auto_scroll" = true
 
 [[preview]]
@@ -354,13 +368,15 @@ name = "system"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "drag", "fps"]
 [preview.values]
 "panel-chat.page" = "system"
-"chat.lines" = [{ "item.icon" = "iface.small-icon-1", "item.text" = "Welcome to Endless Online.", "item.color" = "#f0f0c8", "item.indent" = 0, "item.sender" = "", "item.unread" = false }, { "item.icon" = "iface.small-icon-5", "item.text" = "You gained 25 experience points.", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "", "item.unread" = false }, { "item.icon" = "iface.small-icon-17", "item.text" = "You picked up 12 gold.", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "", "item.unread" = false }, { "item.icon" = "iface.small-icon-1", "item.text" = "Press F1 for help.", "item.color" = "#f0f0c8", "item.indent" = 0, "item.sender" = "", "item.unread" = false }, { "item.icon" = "iface.small-icon-1", "item.text" = "Have fun!", "item.color" = "#f0f0c8", "item.indent" = 0, "item.sender" = "", "item.unread" = false }, { "item.icon" = "iface.small-icon-6", "item.text" = "Do not share your password.", "item.color" = "#7d0a0a", "item.indent" = 0, "item.sender" = "", "item.unread" = false }]
+"chat.lines" = [{ "item.icon" = "iface.small-icon-1", "item.text" = "Welcome to Endless Online.", "item.color" = "#e6d2c8", "item.indent" = 0, "item.sender" = "", "item.unread" = false }, { "item.icon" = "iface.small-icon-5", "item.text" = "You gained 25 experience points.", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "", "item.unread" = false }, { "item.icon" = "iface.small-icon-17", "item.text" = "You picked up 12 gold.", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "", "item.unread" = false }, { "item.icon" = "iface.small-icon-1", "item.text" = "Press F1 for help.", "item.color" = "#e6d2c8", "item.indent" = 0, "item.sender" = "", "item.unread" = false }, { "item.icon" = "iface.small-icon-1", "item.text" = "Have fun!", "item.color" = "#e6d2c8", "item.indent" = 0, "item.sender" = "", "item.unread" = false }, { "item.icon" = "iface.small-icon-6", "item.text" = "Do not share your password.", "item.color" = "#7d0a0a", "item.indent" = 0, "item.sender" = "", "item.unread" = false }]
 "chat.auto_scroll" = true
 
 [[preview]]
 name = "empty"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "drag", "fps"]
 [preview.values]
+"chat.second_private_name" = ""
+"chat.first_private_name" = ""
 "panel-chat.page" = "local"
 "chat.lines" = []
 "chat.auto_scroll" = true
@@ -371,6 +387,7 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud"
 name = "scrolled-middle"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "drag", "fps"]
 [preview.values]
+"chat.scrollbar_position" = 21
 "panel-chat.page" = "local"
 "chat.lines" = [{ "item.icon" = "iface.small-icon-0", "item.text" = "Bram  Want to hunt together?", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Bram", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Aria  Sure, give me a minute.", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Aria", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Cora  I will join too.", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Cora", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Bram  Great!", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Bram", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Aria  Where should we meet?", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Aria", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Bram  By the fountain.", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Bram", "item.unread" = false }]
 "chat.auto_scroll" = false
@@ -381,7 +398,7 @@ hover = "scroll#up"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "drag", "fps"]
 [preview.values]
 "panel-chat.page" = "local"
-"chat.lines" = [{ "item.icon" = "iface.small-icon-1", "item.text" = "Guard  Move along now.", "item.color" = "#f0f0c8", "item.indent" = 0, "item.sender" = "Guard", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Bram  Want to hunt together?", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Bram", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Aria  Sure, give me a minute.", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Aria", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Cora  I will join too.", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Cora", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Bram  Great!", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Bram", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Aria  Where should we meet?", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Aria", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Bram  By the fountain.", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Bram", "item.unread" = false }]
+"chat.lines" = [{ "item.icon" = "iface.small-icon-1", "item.text" = "Guard  Move along now.", "item.color" = "#e6d2c8", "item.indent" = 0, "item.sender" = "Guard", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Bram  Want to hunt together?", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Bram", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Aria  Sure, give me a minute.", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Aria", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Cora  I will join too.", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Cora", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Bram  Great!", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Bram", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Aria  Where should we meet?", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Aria", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Bram  By the fountain.", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Bram", "item.unread" = false }]
 "chat.auto_scroll" = true
 
 [[preview]]
@@ -390,5 +407,5 @@ hover = "scroll#down"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "drag", "fps"]
 [preview.values]
 "panel-chat.page" = "local"
-"chat.lines" = [{ "item.icon" = "iface.small-icon-1", "item.text" = "Guard  Move along now.", "item.color" = "#f0f0c8", "item.indent" = 0, "item.sender" = "Guard", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Bram  Want to hunt together?", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Bram", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Aria  Sure, give me a minute.", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Aria", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Cora  I will join too.", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Cora", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Bram  Great!", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Bram", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Aria  Where should we meet?", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Aria", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Bram  By the fountain.", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Bram", "item.unread" = false }]
+"chat.lines" = [{ "item.icon" = "iface.small-icon-1", "item.text" = "Guard  Move along now.", "item.color" = "#e6d2c8", "item.indent" = 0, "item.sender" = "Guard", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Bram  Want to hunt together?", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Bram", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Aria  Sure, give me a minute.", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Aria", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Cora  I will join too.", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Cora", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Bram  Great!", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Bram", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Aria  Where should we meet?", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Aria", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Bram  By the fountain.", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Bram", "item.unread" = false }]
 "chat.auto_scroll" = true

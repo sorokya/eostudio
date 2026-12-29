@@ -4,12 +4,15 @@ kind = "window"
 rect = [49, 13, 550, 290]
 draggable = [10, 8, 80, 19]
 layer = 280
+wheel = false
+behind = ["main", "hud", "bottom-hud", "panel-chat"]
 
 [[element]]
 id = "background"
 name = "Trade window"
 kind = "image"
 rect = [0, 0, 550, 290]
+accept = ["overlapping-click-areas"]
 hit = [0, 0, 501, 281]
 drag = "window"
 sprite = "trade.background"
@@ -94,9 +97,11 @@ id = "partner-picture"
 name = "Partner item picture"
 kind = "picture"
 parent = "partner-items"
-rect = [-10, -8, 64, 32]
+rect = [-1, 0, 64, 32]
+accept = ["outside-parent"]
 align = "center"
 value = "item.icon"
+picture_kind = "item-ground"
 
 [[element]]
 id = "partner-item-name"
@@ -151,6 +156,7 @@ name = "Hovered own row"
 kind = "image"
 parent = "own-items"
 rect = [-2, -3, 232, 36]
+accept = ["outside-parent"]
 when = [{ value = "item.hovered", is = true }]
 sprite = "control.item-row-highlight"
 alpha = 12
@@ -168,9 +174,11 @@ id = "own-picture"
 name = "Own item picture"
 kind = "picture"
 parent = "own-items"
-rect = [-10, -8, 64, 32]
+rect = [-1, 0, 64, 32]
+accept = ["outside-parent"]
 align = "center"
 value = "item.icon"
+picture_kind = "item-ground"
 
 [[element]]
 id = "own-item-name"
@@ -219,6 +227,7 @@ name = "Partner's scroll bar"
 kind = "scrollbar"
 rect = [252, 44, 16, 200]
 target = "partner-items"
+offset = "trade.partner_thumb_offset"
 up = { rect = [252, 44, 16, 15], hit = [252, 44, 16, 16], sprite = "shop.scroll-up", action = "trade.partner-up" }
 down = { rect = [252, 228, 16, 15], hit = [252, 228, 16, 16], sprite = "shop.scroll-down", action = "trade.partner-down" }
 thumb = { rect = [252, 60, 16, 15], hit = [252, 58, 16, 16], sprite = "shop.scroll-thumb" }
@@ -232,6 +241,7 @@ name = "Own scroll bar"
 kind = "scrollbar"
 rect = [518, 44, 16, 200]
 target = "own-items"
+offset = "trade.own_thumb_offset"
 up = { rect = [518, 44, 16, 15], hit = [518, 44, 16, 16], sprite = "shop.scroll-up", action = "trade.own-up" }
 down = { rect = [518, 228, 16, 15], hit = [518, 228, 16, 16], sprite = "shop.scroll-down", action = "trade.own-down" }
 thumb = { rect = [518, 60, 16, 15], hit = [518, 58, 16, 16], sprite = "shop.scroll-thumb" }
@@ -244,6 +254,7 @@ id = "agree"
 name = "Agree"
 kind = "button"
 rect = [356, 252, 90, 28]
+accept = ["overlapping-click-areas"]
 hit = [357, 253, 89, 28]
 action = "trade.agree"
 sprite = "game.button-4"
@@ -257,3 +268,174 @@ hit = [450, 253, 89, 28]
 action = "trade.cancel"
 sound = "dialog-button-click"
 sprite = "game.button-1"
+
+[[preview]]
+name = "full"
+main = true
+hover = "own-items#1"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+"trade.own_count" = 4
+"trade.own_items" = [{ "item.amount" = 1, "item.gender" = false, "item.hovered" = false, "item.icon" = 29, "item.name" = "Own Item 1", "item.type" = 1 }, { "item.amount" = 2, "item.gender" = false, "item.hovered" = false, "item.icon" = 184, "item.name" = "Own Item 2", "item.type" = 1 }, { "item.amount" = 3, "item.gender" = false, "item.hovered" = false, "item.icon" = 36, "item.name" = "Own Item 3", "item.type" = 1 }, { "item.amount" = 4, "item.gender" = false, "item.hovered" = false, "item.icon" = 37, "item.name" = "Own Item 4", "item.type" = 1 }]
+"trade.own_name" = "Aria"
+"trade.own_status" = "Agreed"
+"trade.partner_count" = 4
+"trade.partner_items" = [{ "item.amount" = 1, "item.gender" = false, "item.hovered" = false, "item.icon" = 135, "item.name" = "Partner Item 1", "item.type" = 1 }, { "item.amount" = 3, "item.gender" = false, "item.hovered" = false, "item.icon" = 29, "item.name" = "Partner Item 2", "item.type" = 1 }, { "item.amount" = 5, "item.gender" = false, "item.hovered" = false, "item.icon" = 184, "item.name" = "Partner Item 3", "item.type" = 1 }, { "item.amount" = 7, "item.gender" = false, "item.hovered" = false, "item.icon" = 36, "item.name" = "Partner Item 4", "item.type" = 1 }]
+"trade.partner_name" = "Bram"
+"trade.partner_status" = "Trading"
+"trade.partner_thumb_offset" = 0
+
+[[preview]]
+name = "empty"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+"trade.own_count" = 0
+"trade.own_items" = []
+"trade.own_name" = "Aria"
+"trade.own_status" = "Agreed"
+"trade.partner_count" = 0
+"trade.partner_items" = []
+"trade.partner_name" = "Bram"
+"trade.partner_status" = "Trading"
+"trade.partner_thumb_offset" = 0
+
+[[preview]]
+name = "scrolled-middle"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+"trade.own_count" = 8
+"trade.own_items" = [{ "item.amount" = 1, "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.name" = "Own Item 1", "item.type" = 1 }, { "item.amount" = 2, "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.name" = "Own Item 2", "item.type" = 1 }, { "item.amount" = 3, "item.gender" = false, "item.hovered" = false, "item.icon" = 36, "item.name" = "Own Item 3", "item.type" = 1 }, { "item.amount" = 4, "item.gender" = false, "item.hovered" = false, "item.icon" = 37, "item.name" = "Own Item 4", "item.type" = 1 }, { "item.amount" = 5, "item.gender" = false, "item.hovered" = false, "item.icon" = 38, "item.name" = "Own Item 5", "item.type" = 1 }, { "item.amount" = 6, "item.gender" = false, "item.hovered" = false, "item.icon" = 39, "item.name" = "Own Item 6", "item.type" = 1 }, { "item.amount" = 7, "item.gender" = false, "item.hovered" = false, "item.icon" = 40, "item.name" = "Own Item 7", "item.type" = 1 }, { "item.amount" = 8, "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.name" = "Own Item 8", "item.type" = 1 }]
+"trade.own_name" = "Aria"
+"trade.own_status" = "Agreed"
+"trade.own_thumb_offset" = 25
+"trade.partner_count" = 8
+"trade.partner_items" = [{ "item.amount" = 1, "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.name" = "Partner Item 1", "item.type" = 1 }, { "item.amount" = 3, "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.name" = "Partner Item 2", "item.type" = 1 }, { "item.amount" = 5, "item.gender" = false, "item.hovered" = false, "item.icon" = 184, "item.name" = "Partner Item 3", "item.type" = 1 }, { "item.amount" = 7, "item.gender" = false, "item.hovered" = false, "item.icon" = 36, "item.name" = "Partner Item 4", "item.type" = 1 }, { "item.amount" = 9, "item.gender" = false, "item.hovered" = false, "item.icon" = 37, "item.name" = "Partner Item 5", "item.type" = 1 }, { "item.amount" = 11, "item.gender" = false, "item.hovered" = false, "item.icon" = 38, "item.name" = "Partner Item 6", "item.type" = 1 }, { "item.amount" = 13, "item.gender" = false, "item.hovered" = false, "item.icon" = 39, "item.name" = "Partner Item 7", "item.type" = 1 }, { "item.amount" = 15, "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.name" = "Partner Item 8", "item.type" = 1 }]
+"trade.partner_name" = "Bram"
+"trade.partner_status" = "Trading"
+"trade.partner_thumb_offset" = 25
+"trade.scroll" = 2
+
+[[preview]]
+name = "agree-hover"
+hover = "agree"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+"trade.own_count" = 2
+"trade.own_items" = [{ "item.amount" = 1, "item.gender" = false, "item.hovered" = false, "item.icon" = 29, "item.name" = "Own Item 1", "item.type" = 1 }, { "item.amount" = 2, "item.gender" = false, "item.hovered" = false, "item.icon" = 184, "item.name" = "Own Item 2", "item.type" = 1 }]
+"trade.own_name" = "Aria"
+"trade.own_status" = "Agreed"
+"trade.partner_count" = 2
+"trade.partner_items" = [{ "item.amount" = 1, "item.gender" = false, "item.hovered" = false, "item.icon" = 135, "item.name" = "Partner Item 1", "item.type" = 1 }, { "item.amount" = 3, "item.gender" = false, "item.hovered" = false, "item.icon" = 29, "item.name" = "Partner Item 2", "item.type" = 1 }]
+"trade.partner_name" = "Bram"
+"trade.partner_status" = "Trading"
+"trade.partner_thumb_offset" = 0
+
+[[preview]]
+name = "cancel-hover"
+hover = "cancel"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+"trade.own_count" = 2
+"trade.own_items" = [{ "item.amount" = 1, "item.gender" = false, "item.hovered" = false, "item.icon" = 29, "item.name" = "Own Item 1", "item.type" = 1 }, { "item.amount" = 2, "item.gender" = false, "item.hovered" = false, "item.icon" = 184, "item.name" = "Own Item 2", "item.type" = 1 }]
+"trade.own_name" = "Aria"
+"trade.own_status" = "Agreed"
+"trade.partner_count" = 2
+"trade.partner_items" = [{ "item.amount" = 1, "item.gender" = false, "item.hovered" = false, "item.icon" = 135, "item.name" = "Partner Item 1", "item.type" = 1 }, { "item.amount" = 3, "item.gender" = false, "item.hovered" = false, "item.icon" = 29, "item.name" = "Partner Item 2", "item.type" = 1 }]
+"trade.partner_name" = "Bram"
+"trade.partner_status" = "Trading"
+"trade.partner_thumb_offset" = 0
+
+[[preview]]
+name = "partner-scroll-up-hover"
+hover = "partner-scrollbar#up"
+open = ["main", "hud", "actor-overlays", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+"trade.own_count" = 8
+"trade.own_items" = [{ "item.amount" = 1, "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.name" = "Own Item 1", "item.type" = 1 }, { "item.amount" = 2, "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.name" = "Own Item 2", "item.type" = 1 }, { "item.amount" = 3, "item.gender" = false, "item.hovered" = false, "item.icon" = 36, "item.name" = "Own Item 3", "item.type" = 1 }, { "item.amount" = 4, "item.gender" = false, "item.hovered" = false, "item.icon" = 37, "item.name" = "Own Item 4", "item.type" = 1 }, { "item.amount" = 5, "item.gender" = false, "item.hovered" = false, "item.icon" = 38, "item.name" = "Own Item 5", "item.type" = 1 }, { "item.amount" = 6, "item.gender" = false, "item.hovered" = false, "item.icon" = 39, "item.name" = "Own Item 6", "item.type" = 1 }, { "item.amount" = 7, "item.gender" = false, "item.hovered" = false, "item.icon" = 40, "item.name" = "Own Item 7", "item.type" = 1 }, { "item.amount" = 8, "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.name" = "Own Item 8", "item.type" = 1 }]
+"trade.own_name" = "Aria"
+"trade.own_status" = "Agreed"
+"trade.own_thumb_offset" = 25
+"trade.partner_count" = 8
+"trade.partner_items" = [{ "item.amount" = 1, "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.name" = "Partner Item 1", "item.type" = 1 }, { "item.amount" = 3, "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.name" = "Partner Item 2", "item.type" = 1 }, { "item.amount" = 5, "item.gender" = false, "item.hovered" = false, "item.icon" = 184, "item.name" = "Partner Item 3", "item.type" = 1 }, { "item.amount" = 7, "item.gender" = false, "item.hovered" = false, "item.icon" = 36, "item.name" = "Partner Item 4", "item.type" = 1 }, { "item.amount" = 9, "item.gender" = false, "item.hovered" = false, "item.icon" = 37, "item.name" = "Partner Item 5", "item.type" = 1 }, { "item.amount" = 11, "item.gender" = false, "item.hovered" = false, "item.icon" = 38, "item.name" = "Partner Item 6", "item.type" = 1 }, { "item.amount" = 13, "item.gender" = false, "item.hovered" = false, "item.icon" = 39, "item.name" = "Partner Item 7", "item.type" = 1 }, { "item.amount" = 15, "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.name" = "Partner Item 8", "item.type" = 1 }]
+"trade.partner_name" = "Bram"
+"trade.partner_status" = "Trading"
+"trade.partner_thumb_offset" = 25
+"trade.scroll" = 2
+
+[[preview]]
+name = "partner-scroll-down-hover"
+hover = "partner-scrollbar#down"
+open = ["main", "hud", "actor-overlays", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+"trade.own_count" = 8
+"trade.own_items" = [{ "item.amount" = 1, "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.name" = "Own Item 1", "item.type" = 1 }, { "item.amount" = 2, "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.name" = "Own Item 2", "item.type" = 1 }, { "item.amount" = 3, "item.gender" = false, "item.hovered" = false, "item.icon" = 36, "item.name" = "Own Item 3", "item.type" = 1 }, { "item.amount" = 4, "item.gender" = false, "item.hovered" = false, "item.icon" = 37, "item.name" = "Own Item 4", "item.type" = 1 }, { "item.amount" = 5, "item.gender" = false, "item.hovered" = false, "item.icon" = 38, "item.name" = "Own Item 5", "item.type" = 1 }, { "item.amount" = 6, "item.gender" = false, "item.hovered" = false, "item.icon" = 39, "item.name" = "Own Item 6", "item.type" = 1 }, { "item.amount" = 7, "item.gender" = false, "item.hovered" = false, "item.icon" = 40, "item.name" = "Own Item 7", "item.type" = 1 }, { "item.amount" = 8, "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.name" = "Own Item 8", "item.type" = 1 }]
+"trade.own_name" = "Aria"
+"trade.own_status" = "Agreed"
+"trade.own_thumb_offset" = 25
+"trade.partner_count" = 8
+"trade.partner_items" = [{ "item.amount" = 1, "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.name" = "Partner Item 1", "item.type" = 1 }, { "item.amount" = 3, "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.name" = "Partner Item 2", "item.type" = 1 }, { "item.amount" = 5, "item.gender" = false, "item.hovered" = false, "item.icon" = 184, "item.name" = "Partner Item 3", "item.type" = 1 }, { "item.amount" = 7, "item.gender" = false, "item.hovered" = false, "item.icon" = 36, "item.name" = "Partner Item 4", "item.type" = 1 }, { "item.amount" = 9, "item.gender" = false, "item.hovered" = false, "item.icon" = 37, "item.name" = "Partner Item 5", "item.type" = 1 }, { "item.amount" = 11, "item.gender" = false, "item.hovered" = false, "item.icon" = 38, "item.name" = "Partner Item 6", "item.type" = 1 }, { "item.amount" = 13, "item.gender" = false, "item.hovered" = false, "item.icon" = 39, "item.name" = "Partner Item 7", "item.type" = 1 }, { "item.amount" = 15, "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.name" = "Partner Item 8", "item.type" = 1 }]
+"trade.partner_name" = "Bram"
+"trade.partner_status" = "Trading"
+"trade.partner_thumb_offset" = 25
+"trade.scroll" = 2
+
+[[preview]]
+name = "own-scroll-up-hover"
+hover = "own-scrollbar#up"
+open = ["main", "hud", "actor-overlays", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+"trade.own_count" = 8
+"trade.own_items" = [{ "item.amount" = 1, "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.name" = "Own Item 1", "item.type" = 1 }, { "item.amount" = 2, "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.name" = "Own Item 2", "item.type" = 1 }, { "item.amount" = 3, "item.gender" = false, "item.hovered" = false, "item.icon" = 36, "item.name" = "Own Item 3", "item.type" = 1 }, { "item.amount" = 4, "item.gender" = false, "item.hovered" = false, "item.icon" = 37, "item.name" = "Own Item 4", "item.type" = 1 }, { "item.amount" = 5, "item.gender" = false, "item.hovered" = false, "item.icon" = 38, "item.name" = "Own Item 5", "item.type" = 1 }, { "item.amount" = 6, "item.gender" = false, "item.hovered" = false, "item.icon" = 39, "item.name" = "Own Item 6", "item.type" = 1 }, { "item.amount" = 7, "item.gender" = false, "item.hovered" = false, "item.icon" = 40, "item.name" = "Own Item 7", "item.type" = 1 }, { "item.amount" = 8, "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.name" = "Own Item 8", "item.type" = 1 }]
+"trade.own_name" = "Aria"
+"trade.own_status" = "Agreed"
+"trade.own_thumb_offset" = 25
+"trade.partner_count" = 8
+"trade.partner_items" = [{ "item.amount" = 1, "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.name" = "Partner Item 1", "item.type" = 1 }, { "item.amount" = 3, "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.name" = "Partner Item 2", "item.type" = 1 }, { "item.amount" = 5, "item.gender" = false, "item.hovered" = false, "item.icon" = 184, "item.name" = "Partner Item 3", "item.type" = 1 }, { "item.amount" = 7, "item.gender" = false, "item.hovered" = false, "item.icon" = 36, "item.name" = "Partner Item 4", "item.type" = 1 }, { "item.amount" = 9, "item.gender" = false, "item.hovered" = false, "item.icon" = 37, "item.name" = "Partner Item 5", "item.type" = 1 }, { "item.amount" = 11, "item.gender" = false, "item.hovered" = false, "item.icon" = 38, "item.name" = "Partner Item 6", "item.type" = 1 }, { "item.amount" = 13, "item.gender" = false, "item.hovered" = false, "item.icon" = 39, "item.name" = "Partner Item 7", "item.type" = 1 }, { "item.amount" = 15, "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.name" = "Partner Item 8", "item.type" = 1 }]
+"trade.partner_name" = "Bram"
+"trade.partner_status" = "Trading"
+"trade.partner_thumb_offset" = 25
+"trade.scroll" = 2
+
+[[preview]]
+name = "own-scroll-down-hover"
+hover = "own-scrollbar#down"
+open = ["main", "hud", "actor-overlays", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+"trade.own_count" = 8
+"trade.own_items" = [{ "item.amount" = 1, "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.name" = "Own Item 1", "item.type" = 1 }, { "item.amount" = 2, "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.name" = "Own Item 2", "item.type" = 1 }, { "item.amount" = 3, "item.gender" = false, "item.hovered" = false, "item.icon" = 36, "item.name" = "Own Item 3", "item.type" = 1 }, { "item.amount" = 4, "item.gender" = false, "item.hovered" = false, "item.icon" = 37, "item.name" = "Own Item 4", "item.type" = 1 }, { "item.amount" = 5, "item.gender" = false, "item.hovered" = false, "item.icon" = 38, "item.name" = "Own Item 5", "item.type" = 1 }, { "item.amount" = 6, "item.gender" = false, "item.hovered" = false, "item.icon" = 39, "item.name" = "Own Item 6", "item.type" = 1 }, { "item.amount" = 7, "item.gender" = false, "item.hovered" = false, "item.icon" = 40, "item.name" = "Own Item 7", "item.type" = 1 }, { "item.amount" = 8, "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.name" = "Own Item 8", "item.type" = 1 }]
+"trade.own_name" = "Aria"
+"trade.own_status" = "Agreed"
+"trade.own_thumb_offset" = 25
+"trade.partner_count" = 8
+"trade.partner_items" = [{ "item.amount" = 1, "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.name" = "Partner Item 1", "item.type" = 1 }, { "item.amount" = 3, "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.name" = "Partner Item 2", "item.type" = 1 }, { "item.amount" = 5, "item.gender" = false, "item.hovered" = false, "item.icon" = 184, "item.name" = "Partner Item 3", "item.type" = 1 }, { "item.amount" = 7, "item.gender" = false, "item.hovered" = false, "item.icon" = 36, "item.name" = "Partner Item 4", "item.type" = 1 }, { "item.amount" = 9, "item.gender" = false, "item.hovered" = false, "item.icon" = 37, "item.name" = "Partner Item 5", "item.type" = 1 }, { "item.amount" = 11, "item.gender" = false, "item.hovered" = false, "item.icon" = 38, "item.name" = "Partner Item 6", "item.type" = 1 }, { "item.amount" = 13, "item.gender" = false, "item.hovered" = false, "item.icon" = 39, "item.name" = "Partner Item 7", "item.type" = 1 }, { "item.amount" = 15, "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.name" = "Partner Item 8", "item.type" = 1 }]
+"trade.partner_name" = "Bram"
+"trade.partner_status" = "Trading"
+"trade.partner_thumb_offset" = 25
+"trade.scroll" = 2

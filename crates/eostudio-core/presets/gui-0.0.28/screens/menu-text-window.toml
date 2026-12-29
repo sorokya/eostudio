@@ -4,6 +4,8 @@ kind = "window"
 rect = [140, 110, 360, 240]
 draggable = [0, 0, 280, 240]
 layer = 140
+wheel = false
+behind = ["main-menu"]
 
 [[element]]
 id = "background"
@@ -56,3 +58,63 @@ hit = [137, 196, 89, 29]
 action = "menu.text-window-ok"
 sound = "dialog-button-click"
 sprite = "menu.small-button-4"
+
+[[preview]]
+name = "empty"
+open = ["main-menu", "menu-text-window"]
+[preview.values]
+"menu-text-window.scroll" = 0
+"menu.text_lines" = []
+"menu.version_line" = "0.3.29V -h: 127.0.0.1"
+
+[[preview]]
+name = "short"
+main = true
+open = ["main-menu", "menu-text-window"]
+[preview.values]
+"menu-text-window.scroll" = 0
+"menu.text_lines" = [{ "item.text" = "Notice line 1: keep your account details safe." }, { "item.text" = "Notice line 2: keep your account details safe." }, { "item.text" = "Notice line 3: keep your account details safe." }, { "item.text" = "" }, { "item.text" = "Notice line 4: keep your account details safe." }]
+"menu.version_line" = "0.3.29V -h: 127.0.0.1"
+
+[[preview]]
+name = "long-top"
+open = ["main-menu", "menu-text-window"]
+[preview.values]
+"menu-text-window.scroll" = 0
+"menu.text_lines" = [{ "item.text" = "Notice line 1: keep your account details safe." }, { "item.text" = "Notice line 2: keep your account details safe." }, { "item.text" = "Notice line 3: keep your account details safe." }, { "item.text" = "" }, { "item.text" = "Notice line 4: keep your account details safe." }, { "item.text" = "Notice line 5: keep your account details safe." }, { "item.text" = "Notice line 6: keep your account details safe." }, { "item.text" = "" }, { "item.text" = "Notice line 7: keep your account details safe." }, { "item.text" = "Notice line 8: keep your account details safe." }, { "item.text" = "Notice line 9: keep your account details safe." }, { "item.text" = "" }, { "item.text" = "Notice line 10: keep your account details safe." }, { "item.text" = "Notice line 11: keep your account details safe." }, { "item.text" = "Notice line 12: keep your account details safe." }, { "item.text" = "" }, { "item.text" = "Notice line 13: keep your account details safe." }, { "item.text" = "Notice line 14: keep your account details safe." }, { "item.text" = "Notice line 15: keep your account details safe." }, { "item.text" = "" }, { "item.text" = "Notice line 16: keep your account details safe." }, { "item.text" = "Notice line 17: keep your account details safe." }, { "item.text" = "Notice line 18: keep your account details safe." }, { "item.text" = "" }, { "item.text" = "Notice line 19: keep your account details safe." }, { "item.text" = "Notice line 20: keep your account details safe." }, { "item.text" = "Notice line 21: keep your account details safe." }, { "item.text" = "" }, { "item.text" = "Notice line 22: keep your account details safe." }]
+"menu.version_line" = "0.3.29V -h: 127.0.0.1"
+
+[[preview]]
+name = "long-middle"
+open = ["main-menu", "menu-text-window"]
+[preview.values]
+"menu-text-window.scroll" = 8
+"menu.text_lines" = [{ "item.text" = "Notice line 1: keep your account details safe." }, { "item.text" = "Notice line 2: keep your account details safe." }, { "item.text" = "Notice line 3: keep your account details safe." }, { "item.text" = "" }, { "item.text" = "Notice line 4: keep your account details safe." }, { "item.text" = "Notice line 5: keep your account details safe." }, { "item.text" = "Notice line 6: keep your account details safe." }, { "item.text" = "" }, { "item.text" = "Notice line 7: keep your account details safe." }, { "item.text" = "Notice line 8: keep your account details safe." }, { "item.text" = "Notice line 9: keep your account details safe." }, { "item.text" = "" }, { "item.text" = "Notice line 10: keep your account details safe." }, { "item.text" = "Notice line 11: keep your account details safe." }, { "item.text" = "Notice line 12: keep your account details safe." }, { "item.text" = "" }, { "item.text" = "Notice line 13: keep your account details safe." }, { "item.text" = "Notice line 14: keep your account details safe." }, { "item.text" = "Notice line 15: keep your account details safe." }, { "item.text" = "" }, { "item.text" = "Notice line 16: keep your account details safe." }, { "item.text" = "Notice line 17: keep your account details safe." }, { "item.text" = "Notice line 18: keep your account details safe." }, { "item.text" = "" }, { "item.text" = "Notice line 19: keep your account details safe." }, { "item.text" = "Notice line 20: keep your account details safe." }, { "item.text" = "Notice line 21: keep your account details safe." }, { "item.text" = "" }, { "item.text" = "Notice line 22: keep your account details safe." }]
+"menu.version_line" = "0.3.29V -h: 127.0.0.1"
+
+[[preview]]
+name = "scroll-up-hover"
+hover = "scrollbar#up"
+open = ["main-menu", "menu-text-window"]
+[preview.values]
+"menu-text-window.scroll" = 8
+"menu.text_lines" = [{ "item.text" = "Notice line 1: keep your account details safe." }, { "item.text" = "Notice line 2: keep your account details safe." }, { "item.text" = "Notice line 3: keep your account details safe." }, { "item.text" = "" }, { "item.text" = "Notice line 4: keep your account details safe." }, { "item.text" = "Notice line 5: keep your account details safe." }, { "item.text" = "Notice line 6: keep your account details safe." }, { "item.text" = "" }, { "item.text" = "Notice line 7: keep your account details safe." }, { "item.text" = "Notice line 8: keep your account details safe." }, { "item.text" = "Notice line 9: keep your account details safe." }, { "item.text" = "" }, { "item.text" = "Notice line 10: keep your account details safe." }, { "item.text" = "Notice line 11: keep your account details safe." }, { "item.text" = "Notice line 12: keep your account details safe." }, { "item.text" = "" }, { "item.text" = "Notice line 13: keep your account details safe." }, { "item.text" = "Notice line 14: keep your account details safe." }, { "item.text" = "Notice line 15: keep your account details safe." }, { "item.text" = "" }, { "item.text" = "Notice line 16: keep your account details safe." }, { "item.text" = "Notice line 17: keep your account details safe." }, { "item.text" = "Notice line 18: keep your account details safe." }, { "item.text" = "" }, { "item.text" = "Notice line 19: keep your account details safe." }, { "item.text" = "Notice line 20: keep your account details safe." }, { "item.text" = "Notice line 21: keep your account details safe." }, { "item.text" = "" }, { "item.text" = "Notice line 22: keep your account details safe." }]
+"menu.version_line" = "0.3.29V -h: 127.0.0.1"
+
+[[preview]]
+name = "scroll-down-hover"
+hover = "scrollbar#down"
+open = ["main-menu", "menu-text-window"]
+[preview.values]
+"menu-text-window.scroll" = 8
+"menu.text_lines" = [{ "item.text" = "Notice line 1: keep your account details safe." }, { "item.text" = "Notice line 2: keep your account details safe." }, { "item.text" = "Notice line 3: keep your account details safe." }, { "item.text" = "" }, { "item.text" = "Notice line 4: keep your account details safe." }, { "item.text" = "Notice line 5: keep your account details safe." }, { "item.text" = "Notice line 6: keep your account details safe." }, { "item.text" = "" }, { "item.text" = "Notice line 7: keep your account details safe." }, { "item.text" = "Notice line 8: keep your account details safe." }, { "item.text" = "Notice line 9: keep your account details safe." }, { "item.text" = "" }, { "item.text" = "Notice line 10: keep your account details safe." }, { "item.text" = "Notice line 11: keep your account details safe." }, { "item.text" = "Notice line 12: keep your account details safe." }, { "item.text" = "" }, { "item.text" = "Notice line 13: keep your account details safe." }, { "item.text" = "Notice line 14: keep your account details safe." }, { "item.text" = "Notice line 15: keep your account details safe." }, { "item.text" = "" }, { "item.text" = "Notice line 16: keep your account details safe." }, { "item.text" = "Notice line 17: keep your account details safe." }, { "item.text" = "Notice line 18: keep your account details safe." }, { "item.text" = "" }, { "item.text" = "Notice line 19: keep your account details safe." }, { "item.text" = "Notice line 20: keep your account details safe." }, { "item.text" = "Notice line 21: keep your account details safe." }, { "item.text" = "" }, { "item.text" = "Notice line 22: keep your account details safe." }]
+"menu.version_line" = "0.3.29V -h: 127.0.0.1"
+
+[[preview]]
+name = "ok-hover"
+hover = "ok"
+open = ["main-menu", "menu-text-window"]
+[preview.values]
+"menu-text-window.scroll" = 8
+"menu.text_lines" = [{ "item.text" = "Notice line 1: keep your account details safe." }, { "item.text" = "Notice line 2: keep your account details safe." }, { "item.text" = "Notice line 3: keep your account details safe." }, { "item.text" = "" }, { "item.text" = "Notice line 4: keep your account details safe." }, { "item.text" = "Notice line 5: keep your account details safe." }, { "item.text" = "Notice line 6: keep your account details safe." }, { "item.text" = "" }, { "item.text" = "Notice line 7: keep your account details safe." }, { "item.text" = "Notice line 8: keep your account details safe." }, { "item.text" = "Notice line 9: keep your account details safe." }, { "item.text" = "" }, { "item.text" = "Notice line 10: keep your account details safe." }, { "item.text" = "Notice line 11: keep your account details safe." }, { "item.text" = "Notice line 12: keep your account details safe." }, { "item.text" = "" }, { "item.text" = "Notice line 13: keep your account details safe." }, { "item.text" = "Notice line 14: keep your account details safe." }, { "item.text" = "Notice line 15: keep your account details safe." }, { "item.text" = "" }, { "item.text" = "Notice line 16: keep your account details safe." }, { "item.text" = "Notice line 17: keep your account details safe." }, { "item.text" = "Notice line 18: keep your account details safe." }, { "item.text" = "" }, { "item.text" = "Notice line 19: keep your account details safe." }, { "item.text" = "Notice line 20: keep your account details safe." }, { "item.text" = "Notice line 21: keep your account details safe." }, { "item.text" = "" }, { "item.text" = "Notice line 22: keep your account details safe." }]
+"menu.version_line" = "0.3.29V -h: 127.0.0.1"

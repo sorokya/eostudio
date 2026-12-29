@@ -759,3 +759,37 @@ key = "window.dragging"
 name = "Window is being dragged"
 type = "flag"
 
+[[value]]
+key = "learn.thumb_offset"
+name = "Skill List Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the skill master scroll bar; the client keeps it apart from the first row."
+sample = 0
+
+[[value]]
+key = "locker.thumb_offset"
+name = "Locker Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the locker scroll bar; the client keeps it apart from the first row."
+sample = 0
+
+[[value]]
+key = "shop.thumb_offset"
+name = "Shop Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the shop scroll bar; the client keeps it apart from the first row."
+sample = 0
+
+[[value]]
+key = "trade.own_thumb_offset"
+name = "Trade Own Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the own offer scroll bar."
+sample = 0
+
+[[value]]
+key = "trade.partner_thumb_offset"
+name = "Trade Partner Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the partner offer scroll bar."
+sample = 0

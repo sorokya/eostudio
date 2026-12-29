@@ -3,6 +3,7 @@ name = "Account Name Grid"
 kind = "screen"
 rect = [0, 0, 640, 480]
 layer = 100
+wheel = false
 
 [[element]]
 id = "background"
@@ -10,6 +11,7 @@ name = "Menu Backdrop"
 kind = "picture"
 rect = [0, 0, 640, 480]
 value = "menu.background"
+picture_kind = "sprite"
 
 [[element]]
 id = "artwork"
@@ -17,6 +19,7 @@ name = "Main Artwork"
 kind = "picture"
 rect = [229, 70, 400, 400]
 value = "menu.artwork"
+picture_kind = "sprite"
 
 [[element]]
 id = "lower-panel"
@@ -75,9 +78,7 @@ style = "edits"
 value = "menu.grid_account.account_name"
 max_length = 16
 filter = "letters"
-border = true
-background = true
-spaces = "single"
+spaces = "any"
 
 [[element]]
 id = "continue"
@@ -114,5 +115,6 @@ name = "account-grid-empty"
 
 [[preview]]
 name = "account-grid-filled"
+main = true
 [preview.values]
 "menu.grid_account.account_name" = "newplayer"

@@ -3,6 +3,7 @@ name = "Item Tooltip"
 kind = "popup"
 rect = [145, 342, 443, 100]
 layer = 205
+behind = ["main", "hud", "bottom-hud", "panel-inventory"]
 when = [{ value = "main.page", is = "play" }, { value = "inventory.tooltip_visible", is = true }]
 
 [[element]]
@@ -47,6 +48,7 @@ rect = [14, 42, 33, 40]
 when = [{ value = "item_tooltip.transform_visible", is = true }]
 shift = [{ value = "item_tooltip.left", from = 145, x = 1 }, { value = "item_tooltip.top", from = 342, y = 1 }]
 value = "item_tooltip.current_head"
+picture_kind = "head"
 
 [[element]]
 id = "transform-arrow"
@@ -65,6 +67,7 @@ rect = [46, 42, 33, 40]
 when = [{ value = "item_tooltip.transform_visible", is = true }]
 shift = [{ value = "item_tooltip.left", from = 145, x = 1 }, { value = "item_tooltip.top", from = 342, y = 1 }]
 value = "item_tooltip.transformed_head"
+picture_kind = "head"
 
 [[element]]
 id = "scroll-up"
@@ -224,6 +227,7 @@ open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup
 
 [[preview]]
 name = "type-12-armor"
+main = true
 open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "drag", "fps", "panel-inventory", "inventory-tooltip"]
 [preview.values]
 "chat.input" = ""

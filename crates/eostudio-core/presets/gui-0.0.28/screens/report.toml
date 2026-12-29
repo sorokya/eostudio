@@ -4,6 +4,7 @@ kind = "window"
 rect = [49, 15, 284, 290]
 draggable = [10, 8, 346, 19]
 layer = 145
+behind = ["main", "hud", "bottom-hud", "panel-chat"]
 closes = ["shop", "locker", "law", "learn", "inn"]
 
 [[element]]
@@ -49,6 +50,7 @@ name = "Help line"
 kind = "label"
 parent = "lines"
 rect = [6, 1, 260, 14]
+accept = ["outside-parent"]
 text = "{item.text}"
 style = "dialog"
 size = 7
@@ -78,6 +80,7 @@ name = "Password recovery link"
 kind = "area"
 parent = "lines"
 rect = [2, 0, 234, 16]
+accept = ["outside-parent"]
 action = "report.open-web"
 sound = "select"
 when = [{ value = "item.link", is = true }, { value = "item.link_kind", is = 0 }]
@@ -88,6 +91,7 @@ name = "Report a player link"
 kind = "area"
 parent = "lines"
 rect = [2, 0, 234, 16]
+accept = ["outside-parent"]
 action = "report.report-player"
 sound = "select"
 when = [{ value = "item.link", is = true }, { value = "item.link_kind", is = 1 }]
@@ -98,6 +102,7 @@ name = "Ask a question link"
 kind = "area"
 parent = "lines"
 rect = [2, 0, 234, 16]
+accept = ["outside-parent"]
 action = "report.ask-question"
 sound = "select"
 when = [{ value = "item.link", is = true }, { value = "item.link_kind", is = 2 }]
@@ -108,6 +113,7 @@ name = "Report scroll bar"
 kind = "scrollbar"
 rect = [252, 44, 16, 200]
 target = "lines"
+position = { value = "report.thumb_offset" }
 travel = 152
 step = 1
 repeat = 4
@@ -152,3 +158,80 @@ name = "Help report, long list"
   { "item.text" = "Help line 13", "item.value" = "", "item.link" = false, "item.link_kind" = -1, "item.hovered" = false },
 ]
 "report.scroll" = 1
+
+[[preview]]
+name = "help"
+main = true
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+"report.lines" = [{ "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Welcome to Endless Online", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Getting started", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Movement", "item.value" = "Enter" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Chat", "item.value" = "Enter" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Inventory", "item.value" = "I" }, { "item.hovered" = false, "item.link" = true, "item.link_kind" = 0, "item.text" = " Rules of conduct", "item.value" = "" }, { "item.hovered" = false, "item.link" = true, "item.link_kind" = 0, "item.text" = " Contact support", "item.value" = "" }]
+"report.scroll" = 0
+"report.thumb_offset" = 0
+"report.title" = "Help"
+
+[[preview]]
+name = "long-scrolled-middle"
+hover = "lines#10"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+"report.lines" = [{ "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 1", "item.value" = "Enter" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 2", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 3", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 4", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 5", "item.value" = "Enter" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 6", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 7", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 8", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 9", "item.value" = "Enter" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 10", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 11", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 12", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 13", "item.value" = "Enter" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 14", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 15", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 16", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 17", "item.value" = "Enter" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 18", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 19", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 20", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 21", "item.value" = "Enter" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 22", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 23", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 24", "item.value" = "" }]
+"report.scroll" = 8
+"report.thumb_offset" = 52
+"report.title" = "Help"
+
+[[preview]]
+name = "empty"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+"report.lines" = []
+"report.scroll" = 0
+"report.thumb_offset" = 0
+"report.title" = "Help"
+
+[[preview]]
+name = "close-hover"
+hover = "close"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+"report.lines" = [{ "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Welcome to Endless Online", "item.value" = "" }]
+"report.scroll" = 0
+"report.thumb_offset" = 0
+"report.title" = "Help"
+
+[[preview]]
+name = "scroll-up-hover"
+hover = "scrollbar#up"
+open = ["main", "hud", "actor-overlays", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+"report.lines" = [{ "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 1", "item.value" = "Enter" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 2", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 3", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 4", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 5", "item.value" = "Enter" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 6", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 7", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 8", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 9", "item.value" = "Enter" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 10", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 11", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 12", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 13", "item.value" = "Enter" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 14", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 15", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 16", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 17", "item.value" = "Enter" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 18", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 19", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 20", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 21", "item.value" = "Enter" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 22", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 23", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 24", "item.value" = "" }]
+"report.scroll" = 8
+"report.thumb_offset" = 52
+"report.title" = "Help"
+
+[[preview]]
+name = "scroll-down-hover"
+hover = "scrollbar#down"
+open = ["main", "hud", "actor-overlays", "minimap", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+"report.lines" = [{ "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 1", "item.value" = "Enter" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 2", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 3", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 4", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 5", "item.value" = "Enter" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 6", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 7", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 8", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 9", "item.value" = "Enter" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 10", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 11", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 12", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 13", "item.value" = "Enter" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 14", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 15", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 16", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 17", "item.value" = "Enter" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 18", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 19", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 20", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 21", "item.value" = "Enter" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 22", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 23", "item.value" = "" }, { "item.hovered" = false, "item.link" = false, "item.link_kind" = 0, "item.text" = "Help line 24", "item.value" = "" }]
+"report.scroll" = 8
+"report.thumb_offset" = 52
+"report.title" = "Help"
