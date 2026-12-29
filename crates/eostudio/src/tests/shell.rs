@@ -2973,6 +2973,7 @@ fn r5_old_save_failure_is_reported_and_waiting_exit_continues_after_project_repl
         let _ = h.render();
     }
     let main_form = h.app().form;
+    #[cfg(unix)]
     let old_item = project_a.join("items/item_a.toml");
     #[cfg(unix)]
     let mut restore = Vec::new();
@@ -3095,6 +3096,7 @@ fn r5_old_save_failure_after_switch_shows_message_box() {
         let _ = h.wait_for_message(Duration::from_millis(50));
         let _ = h.render();
     }
+    #[cfg(unix)]
     let old_item = project_a.join("items/item_a.toml");
     #[cfg(unix)]
     let mut restore = Vec::new();

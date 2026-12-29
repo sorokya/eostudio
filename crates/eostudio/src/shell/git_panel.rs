@@ -6,7 +6,6 @@
 //! the Git menu instead.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 
 use bevel::{
@@ -2958,7 +2957,7 @@ pub(crate) fn initialize_repository(app: &mut App, ui: &mut Ui<Msg>) {
     let Some(root) = app.open.as_ref().map(|open| open.path.clone()) else {
         return;
     };
-    let output = Command::new("git")
+    let output = crate::dialogs::new_project::git_command()
         .arg("-C")
         .arg(&root)
         .arg("init")
