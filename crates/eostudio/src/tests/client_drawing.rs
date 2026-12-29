@@ -3038,6 +3038,207 @@ fn r7_drag2_point4_positions_page_headings_groups_poses_and_clean_words() {
     let _ = project;
 }
 
+fn panel_control_rects(
+    h: &Harness<App>,
+    panel: &crate::client_drawing::ClientDrawingPanel,
+) -> Vec<(String, bevel::Rect)> {
+    let mut out = Vec::new();
+    let mut push = |name: String, rect: Option<bevel::Rect>| {
+        if let Some(rect) = rect {
+            out.push((name, rect));
+        }
+    };
+    push("Reset All".to_owned(), h.widget_rect(panel.reset_all));
+    for (index, row) in panel.rows.iter().enumerate() {
+        push(format!("label {index}"), h.widget_rect(row.label));
+        push(format!("spin {index}"), h.widget_rect(row.spin));
+        if let Some(spin_y) = row.spin_y {
+            push(format!("spin_y {index}"), h.widget_rect(spin_y));
+        }
+        if let Some(axis_x) = row.axis_x {
+            push(format!("axis_x {index}"), h.widget_rect(axis_x));
+        }
+        if let Some(axis_y) = row.axis_y {
+            push(format!("axis_y {index}"), h.widget_rect(axis_y));
+        }
+        push(format!("check {index}"), h.widget_rect(row.check));
+        push(format!("combo {index}"), h.widget_rect(row.combo));
+        push(format!("reset {index}"), h.widget_rect(row.reset));
+    }
+    if let Some(grid) = panel.grid {
+        push("grid".to_owned(), h.widget_rect(grid));
+    }
+    out
+}
+
+fn assert_panel_controls_do_not_overlap(
+    h: &Harness<App>,
+    panel: &crate::client_drawing::ClientDrawingPanel,
+    where_: &str,
+) {
+    let rects = panel_control_rects(h, panel);
+    for i in 0..rects.len() {
+        for j in (i + 1)..rects.len() {
+            let (name_a, a) = &rects[i];
+            let (name_b, b) = &rects[j];
+            let overlap =
+                a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom();
+            assert!(!overlap, "{where_}: {name_a} {a:?} overlaps {name_b} {b:?}");
+        }
+    }
+}
+
+#[test]
+fn r7_drag3_point2_reset_all_has_its_own_row_without_overlaps_everywhere() {
+    for (width, height, size) in [(1024, 768, "1024"), (1920, 1080, "1920")] {
+        let Some((mut h, _temp, _hooks, project)) =
+            open_review_project(&format!("r7-drag3-point2-{size}"), width, height)
+        else {
+            eprintln!("skipping r7_drag3_point2: test data is missing");
+            return;
+        };
+        let doc = DocKey::ClientDrawing;
+        h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        let _ = h.render();
+        let _ = h.render();
+        let tables = &project.client_tables;
+        for tab in 0..3 {
+            h.send(Msg::ClientDrawing(ClientDrawingMsg::Tab {
+                doc: doc.clone(),
+                tab,
+            }));
+            let row_count = {
+                let drawing = h
+                    .app()
+                    .documents
+                    .iter()
+                    .find(|d| d.key == doc)
+                    .and_then(|d| d.client_drawing.as_ref())
+                    .unwrap();
+                drawing.rows.borrow()[tab].len()
+            };
+            let mut tested = 0;
+            for row in 0..row_count {
+                let heading = {
+                    let drawing = h
+                        .app()
+                        .documents
+                        .iter()
+                        .find(|d| d.key == doc)
+                        .and_then(|d| d.client_drawing.as_ref())
+                        .unwrap();
+                    drawing.rows.borrow()[tab][row].heading
+                };
+                if heading {
+                    continue;
+                }
+                // One representative row per page plus the grouped rows on Positions.
+                let include = (tab == 0 && row == 0)
+                    || (tab == 2 && row == 0)
+                    || (tab == 1 && {
+                        let drawing = h
+                            .app()
+                            .documents
+                            .iter()
+                            .find(|d| d.key == doc)
+                            .and_then(|d| d.client_drawing.as_ref())
+                            .unwrap();
+                        matches!(
+                            drawing.rows.borrow()[tab][row].position,
+                            crate::client_drawing::PositionRowKind::NpcHealth
+                                | crate::client_drawing::PositionRowKind::PlayerHealth
+                                | crate::client_drawing::PositionRowKind::PlayerDamage
+                                | crate::client_drawing::PositionRowKind::Swing
+                                | crate::client_drawing::PositionRowKind::None
+                        ) && drawing.rows.borrow()[tab][row].group
+                            == eostudio_core::client_tables::ClientGroup::Constant
+                            || row == 1
+                    });
+                if !include {
+                    continue;
+                }
+                h.send(Msg::ClientDrawing(ClientDrawingMsg::SelectRow {
+                    doc: doc.clone(),
+                    tab,
+                    row,
+                }));
+                let _ = h.render();
+                let _ = h.render();
+                let drawing = h
+                    .app()
+                    .documents
+                    .iter()
+                    .find(|d| d.key == doc)
+                    .and_then(|d| d.client_drawing.as_ref())
+                    .unwrap();
+                let panel = drawing.panels[tab].clone();
+                let label = format!("{size} tab {tab} row {row}");
+                assert_panel_controls_do_not_overlap(&h, &panel, &label);
+                let reset_all = h.widget_rect(panel.reset_all).expect("Reset All visible");
+                let rows: Vec<bevel::Rect> = panel
+                    .rows
+                    .iter()
+                    .filter_map(|r| h.widget_rect(r.label))
+                    .collect();
+                assert!(!rows.is_empty());
+                let last_bottom = rows.iter().map(|r| r.bottom()).max().unwrap();
+                assert!(
+                    reset_all.y >= last_bottom - 2,
+                    "{label}: Reset All sits on its own line below the rows: {reset_all:?} row bottom {last_bottom}"
+                );
+                tested += 1;
+            }
+            assert!(tested > 0, "{size} tab {tab} has tested rows");
+        }
+        let _ = tables;
+
+        // Every editable library document uses the same non-overlapping panel.
+        for (file, group) in [
+            ("gfx021", eostudio_core::client_tables::ClientGroup::Npc),
+            ("gfx024", eostudio_core::client_tables::ClientGroup::Effect),
+            ("gfx017", eostudio_core::client_tables::ClientGroup::Weapon),
+            ("gfx015", eostudio_core::client_tables::ClientGroup::Hat),
+            ("gfx019", eostudio_core::client_tables::ClientGroup::Shield),
+            ("gfx008", eostudio_core::client_tables::ClientGroup::Skin),
+        ] {
+            if !project.graphics.files.contains_key(file) {
+                continue;
+            }
+            let Some(entry) = gfx_lib::group_entries(file, &project.gfx_ids(file))
+                .into_iter()
+                .next()
+            else {
+                continue;
+            };
+            let lib = open_gfx_document(&mut h, file, entry.id);
+            let _ = h.render();
+            let _ = h.render();
+            let panel = h
+                .app()
+                .documents
+                .iter()
+                .find(|d| d.key == lib)
+                .and_then(|d| d.gfx.as_ref())
+                .and_then(|gfx| gfx.client_drawing.clone());
+            if let Some(panel) = panel {
+                let _ = group;
+                assert_panel_controls_do_not_overlap(&h, &panel, &format!("{size} {file}"));
+                let reset_all = h.widget_rect(panel.reset_all).expect("library Reset All");
+                let rows: Vec<bevel::Rect> = panel
+                    .rows
+                    .iter()
+                    .filter_map(|r| h.widget_rect(r.label))
+                    .collect();
+                let last_bottom = rows.iter().map(|r| r.bottom()).max().unwrap_or(reset_all.y);
+                assert!(
+                    reset_all.y >= last_bottom - 2,
+                    "{size} {file}: Reset All below rows: {reset_all:?} row bottom {last_bottom}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn r7_drag3_point1_positions_headings_are_bold_indented_and_skipped() {
     let Some((mut h, _temp, _hooks, _project)) = open_review_project("r7-drag3-point1", 1024, 768)
