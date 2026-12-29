@@ -73,7 +73,7 @@ key = "game.button-9"
 name = "Button Sheet Button 9"
 file = 1
 graphic = 115
-rect = [0, 261, 90, 28]
+rect = [91, 261, 90, 28]
 transparent = "black"
 [sprite.states]
 hover = [91, 261, 90, 28]
@@ -1241,6 +1241,7 @@ name = "Health Bar Fill Color 0 Length 0"
 file = 2
 graphic = 158
 rect = [2, 37, 0, 3]
+accept = ["cut-out-outside-bitmap"]
 transparent = "black"
 
 [[sprite]]
@@ -1537,6 +1538,7 @@ name = "Health Bar Fill Color 1 Length 0"
 file = 2
 graphic = 158
 rect = [2, 44, 0, 3]
+accept = ["cut-out-outside-bitmap"]
 transparent = "black"
 
 [[sprite]]
@@ -1833,6 +1835,7 @@ name = "Health Bar Fill Color 2 Length 0"
 file = 2
 graphic = 158
 rect = [2, 51, 0, 3]
+accept = ["cut-out-outside-bitmap"]
 transparent = "black"
 
 [[sprite]]
@@ -2129,6 +2132,7 @@ name = "Health Bar Fill Color 4 Length 0"
 file = 2
 graphic = 158
 rect = [2, 65, 0, 3]
+accept = ["cut-out-outside-bitmap"]
 transparent = "black"
 
 [[sprite]]
@@ -2425,6 +2429,7 @@ name = "Health Bar Fill Color 5 Length 0"
 file = 2
 graphic = 158
 rect = [2, 72, 0, 3]
+accept = ["cut-out-outside-bitmap"]
 transparent = "black"
 
 [[sprite]]
@@ -3385,6 +3390,7 @@ name = "Boss Bar Fill 0 Percent, Color Row 0"
 file = 2
 graphic = 171
 rect = [0, 7, 0, 2]
+accept = ["cut-out-outside-bitmap"]
 transparent = "black"
 
 [[sprite]]
@@ -3393,6 +3399,7 @@ name = "Boss Bar Fill 0 Percent, Color Row 1"
 file = 2
 graphic = 171
 rect = [0, 10, 0, 2]
+accept = ["cut-out-outside-bitmap"]
 transparent = "black"
 
 [[sprite]]
@@ -3401,6 +3408,7 @@ name = "Boss Bar Fill 0 Percent, Color Row 2"
 file = 2
 graphic = 171
 rect = [0, 13, 0, 2]
+accept = ["cut-out-outside-bitmap"]
 transparent = "black"
 
 [[sprite]]
@@ -5892,6 +5900,7 @@ name = "Small Icon -1"
 file = 2
 graphic = 132
 rect = [0, -13, 13, 13]
+accept = ["cut-out-outside-bitmap"]
 transparent = "black"
 
 [[sprite]]
@@ -6102,6 +6111,7 @@ name = "Spell Progress 1"
 file = 2
 graphic = 127
 rect = [0, 405, 0, 6]
+accept = ["cut-out-outside-bitmap"]
 
 [[sprite]]
 key = "iface.spell-progress-10"
@@ -6186,6 +6196,7 @@ name = "Spell Progress 2"
 file = 2
 graphic = 127
 rect = [0, 405, 0, 6]
+accept = ["cut-out-outside-bitmap"]
 
 [[sprite]]
 key = "iface.spell-progress-20"
@@ -6944,6 +6955,7 @@ name = "Status Bar 0 Fill 0 Segments"
 file = 2
 graphic = 158
 rect = [24, 18, 0, 5]
+accept = ["cut-out-outside-bitmap"]
 transparent = "black"
 
 [[sprite]]
@@ -7112,6 +7124,7 @@ name = "Status Bar 1 Fill 0 Segments"
 file = 2
 graphic = 158
 rect = [133, 18, 0, 5]
+accept = ["cut-out-outside-bitmap"]
 transparent = "black"
 
 [[sprite]]
@@ -7280,6 +7293,7 @@ name = "Status Bar 2 Fill 0 Segments"
 file = 2
 graphic = 158
 rect = [244, 18, 0, 5]
+accept = ["cut-out-outside-bitmap"]
 transparent = "black"
 
 [[sprite]]
@@ -7448,6 +7462,7 @@ name = "Status Bar 3 Fill 0 Segments"
 file = 2
 graphic = 158
 rect = [353, 18, 0, 5]
+accept = ["cut-out-outside-bitmap"]
 transparent = "black"
 
 [[sprite]]

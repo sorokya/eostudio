@@ -75,7 +75,6 @@ name = "Boss Health Bar Green"
 file = 2
 graphic = 171
 rect = [0, 7, 200, 2]
-transparent = "black"
 
 [[sprite]]
 key = "panels.boss-health-fill-1"
@@ -83,7 +82,6 @@ name = "Boss Health Bar Yellow"
 file = 2
 graphic = 171
 rect = [0, 10, 200, 2]
-transparent = "black"
 
 [[sprite]]
 key = "panels.boss-health-fill-2"
@@ -91,7 +89,6 @@ name = "Boss Health Bar Red"
 file = 2
 graphic = 171
 rect = [0, 13, 200, 2]
-transparent = "black"
 
 [[sprite]]
 key = "panels.boss-health-full"

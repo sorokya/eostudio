@@ -151,7 +151,8 @@ Common to all: `id`, `name`, `kind`, `parent`, `rect`, `hit`, `when`, `action`, 
 (what can be dropped on it), `anchor` (which screen edges it keeps to when a client uses a larger screen; the
 original does not have this, so the built-in data leaves it out). `accept = ["overlapping-click-areas"]` records
 that a check finding of that kind is an original quirk (for example two click areas that overlap in the client);
-the check reports it only for changed data.
+the check reports it only for changed data. Sprite entries accept the same field for bitmap quirks, e.g.
+`accept = ["cut-out-outside-bitmap"]` on the client's zero-size generated bar cut-outs and `small-icon--1`.
 
 Previews: a screen file ends with the states worth looking at. They are for people designing the screen, and for the
 comparison with the real client; a client ignores them.

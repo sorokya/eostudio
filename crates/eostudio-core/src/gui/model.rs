@@ -105,6 +105,8 @@ pub struct SpriteDef {
     pub frames: Option<SpriteFrames>,
     /// Top, middle and bottom slice heights for a vertically resizeable sprite.
     pub slices: Option<[i32; 3]>,
+    /// Check finding kinds accepted as original quirks.
+    pub accept: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -105,11 +105,11 @@ name = "chat-line"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
 [preview.values]
 "chat.input" = "Hello everyone!"
-"chat.mode" = 1
+"chat.mode" = 0
 "panel-chat.page" = "local"
 
 [[preview]]
-name = "bar-texts"
+name = "status-bar-texts"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
 [preview.values]
 "hud.show_experience_text" = true
@@ -127,7 +127,7 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars",
 "panel-chat.page" = "local"
 
 [[preview]]
-name = "corner-hover"
+name = "corner-button-hover"
 hover = "corner-button"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
 [preview.values]
@@ -204,14 +204,14 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars",
 "panel-chat.page" = "local"
 
 [[preview]]
-name = "friends-hover"
+name = "friends-tab-hover"
 hover = "friends-button"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
 [preview.values]
 "panel-chat.page" = "local"
 
 [[preview]]
-name = "ignore-hover"
+name = "ignore-tab-hover"
 hover = "ignore-button"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
 [preview.values]
@@ -314,7 +314,7 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars",
 
 [[preview]]
 name = "timed-text"
-open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
 [preview.values]
 "main.page" = "loading"
 "main.timed_text" = "The map is loading..."
@@ -323,10 +323,967 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars",
 
 [[preview]]
 name = "loading-map"
-open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
 [preview.values]
 "main.map_downloading" = true
 "main.map_size_kb" = 3
 "main.page" = "loading"
 "main.timed_text_visible" = false
 "panel-chat.page" = "local"
+
+[[preview]]
+name = "third-right-hover"
+hover = "tab-playerlist"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "minimap"
+hover = "tab-minimap"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"main.status_line" = "[ Button ] Look at the map"
+"main.status_message_visible" = true
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "inventory"
+hover = "tab-inventory"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"main.status_line" = "[ Button ] See the inventory"
+"main.status_message_visible" = true
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "spells"
+hover = "tab-spells"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"main.status_line" = "[ Button ] Active skills"
+"main.status_message_visible" = true
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "skills"
+hover = "tab-skills"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"main.status_line" = "[ Button ] Passive skills"
+"main.status_message_visible" = true
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "chat"
+hover = "tab-chat"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"main.status_line" = "[ Button ] Talk with other people"
+"main.status_message_visible" = true
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "status"
+hover = "tab-status"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"main.status_line" = "[ Button ] Character status"
+"main.status_message_visible" = true
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "paperdoll"
+hover = "tab-paperdoll"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"main.status_line" = "[ Button ] Click here to show your paperdoll."
+"main.status_message_visible" = true
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "hotkeys"
+hover = "tab-hotkeys"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"main.status_line" = "[ Button ] Keyboard macro and hotkeys"
+"main.status_message_visible" = true
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "playerlist"
+hover = "tab-playerlist"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"main.status_line" = "[ Button ] Who is online ?"
+"main.status_message_visible" = true
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "group"
+hover = "tab-group"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"main.status_line" = "[ Button ] Group with other people"
+"main.status_message_visible" = true
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "settings"
+hover = "tab-settings"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"main.status_line" = "[ Button ] Game settings and options"
+"main.status_message_visible" = true
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "friends"
+hover = "friends-button"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"main.status_line" = "[ Button ] Friend List"
+"main.status_message_visible" = true
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "ignore"
+hover = "ignore-button"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"main.status_line" = "[ Button ] Ignore List"
+"main.status_message_visible" = true
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "corner"
+hover = "corner-button"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "drag", "fps"]
+[preview.values]
+"main.status_line" = "[ Button ] Exit game and go back to menu"
+"main.status_message_visible" = true
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "inventory-drop-button"
+hover = "drop-button"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-inventory", "drag", "fps"]
+[preview.values]
+"chat.input" = "Greetings from the GUI reference!"
+"chat.mode" = 0
+"inventory.highlights" = []
+"inventory.items" = [{ "item.amount" = 1234, "item.column" = 0, "item.columns" = 1, "item.icon" = 36, "item.name" = "Gold", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 1, "item.columns" = 1, "item.icon" = 38, "item.name" = "Item 2", "item.row" = 0, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 2, "item.columns" = 1, "item.icon" = 40, "item.name" = "Item 3", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 3, "item.columns" = 1, "item.icon" = 41, "item.name" = "Item 4", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 4, "item.columns" = 1, "item.icon" = 42, "item.name" = "Item 5", "item.row" = 0, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 5, "item.columns" = 1, "item.icon" = 43, "item.name" = "Item 6", "item.row" = 0, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 6, "item.columns" = 1, "item.icon" = 44, "item.name" = "Item 7", "item.row" = 0, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 7, "item.columns" = 1, "item.icon" = 45, "item.name" = "Item 8", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 8, "item.columns" = 1, "item.icon" = 46, "item.name" = "Item 9", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 9, "item.columns" = 1, "item.icon" = 48, "item.name" = "Item 10", "item.row" = 0, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 10, "item.columns" = 1, "item.icon" = 50, "item.name" = "Item 11", "item.row" = 0, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 11, "item.columns" = 1, "item.icon" = 51, "item.name" = "Item 12", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 12, "item.columns" = 1, "item.icon" = 213, "item.name" = "Item 13", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 13, "item.columns" = 1, "item.icon" = 214, "item.name" = "Item 14", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 14, "item.columns" = 1, "item.icon" = 215, "item.name" = "Item 15", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 15, "item.columns" = 1, "item.icon" = 220, "item.name" = "Item 16", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }]
+"inventory.tooltip_visible" = false
+"main.status_line" = "[ Button ] Drag an item to this button to drop it on the ground."
+"main.status_message_visible" = true
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "inventory-junk-button"
+hover = "junk-button"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-inventory", "drag", "fps"]
+[preview.values]
+"chat.input" = "Greetings from the GUI reference!"
+"chat.mode" = 0
+"inventory.highlights" = []
+"inventory.items" = [{ "item.amount" = 1234, "item.column" = 0, "item.columns" = 1, "item.icon" = 36, "item.name" = "Gold", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 1, "item.columns" = 1, "item.icon" = 38, "item.name" = "Item 2", "item.row" = 0, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 2, "item.columns" = 1, "item.icon" = 40, "item.name" = "Item 3", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 3, "item.columns" = 1, "item.icon" = 41, "item.name" = "Item 4", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 4, "item.columns" = 1, "item.icon" = 42, "item.name" = "Item 5", "item.row" = 0, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 5, "item.columns" = 1, "item.icon" = 43, "item.name" = "Item 6", "item.row" = 0, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 6, "item.columns" = 1, "item.icon" = 44, "item.name" = "Item 7", "item.row" = 0, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 7, "item.columns" = 1, "item.icon" = 45, "item.name" = "Item 8", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 8, "item.columns" = 1, "item.icon" = 46, "item.name" = "Item 9", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 9, "item.columns" = 1, "item.icon" = 48, "item.name" = "Item 10", "item.row" = 0, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 10, "item.columns" = 1, "item.icon" = 50, "item.name" = "Item 11", "item.row" = 0, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 11, "item.columns" = 1, "item.icon" = 51, "item.name" = "Item 12", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 12, "item.columns" = 1, "item.icon" = 213, "item.name" = "Item 13", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 13, "item.columns" = 1, "item.icon" = 214, "item.name" = "Item 14", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 14, "item.columns" = 1, "item.icon" = 215, "item.name" = "Item 15", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 15, "item.columns" = 1, "item.icon" = 220, "item.name" = "Item 16", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }]
+"inventory.tooltip_visible" = false
+"main.status_line" = "[ Button ] Drag an item to this button to destroy it forever."
+"main.status_message_visible" = true
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "item"
+hover = "grid#0"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-inventory", "inventory-tooltip", "drag", "fps"]
+[preview.values]
+"chat.input" = "Greetings from the GUI reference!"
+"chat.mode" = 0
+"inventory.highlights" = [{ "item.blocked" = false, "item.column" = 0, "item.row" = 0 }, { "item.blocked" = false, "item.column" = 0, "item.row" = 1 }, { "item.blocked" = false, "item.column" = 0, "item.row" = 2 }]
+"inventory.hover_status" = "Broadsword x5"
+"inventory.items" = [{ "item.amount" = 1234, "item.column" = 0, "item.columns" = 1, "item.icon" = 36, "item.name" = "Gold", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 1, "item.columns" = 1, "item.icon" = 38, "item.name" = "Item 2", "item.row" = 0, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 2, "item.columns" = 1, "item.icon" = 40, "item.name" = "Item 3", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 3, "item.columns" = 1, "item.icon" = 41, "item.name" = "Item 4", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 4, "item.columns" = 1, "item.icon" = 42, "item.name" = "Item 5", "item.row" = 0, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 5, "item.columns" = 1, "item.icon" = 43, "item.name" = "Item 6", "item.row" = 0, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 6, "item.columns" = 1, "item.icon" = 44, "item.name" = "Item 7", "item.row" = 0, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 7, "item.columns" = 1, "item.icon" = 45, "item.name" = "Item 8", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 8, "item.columns" = 1, "item.icon" = 46, "item.name" = "Item 9", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 9, "item.columns" = 1, "item.icon" = 48, "item.name" = "Item 10", "item.row" = 0, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 10, "item.columns" = 1, "item.icon" = 50, "item.name" = "Item 11", "item.row" = 0, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 11, "item.columns" = 1, "item.icon" = 51, "item.name" = "Item 12", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 12, "item.columns" = 1, "item.icon" = 213, "item.name" = "Item 13", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 13, "item.columns" = 1, "item.icon" = 214, "item.name" = "Item 14", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 14, "item.columns" = 1, "item.icon" = 215, "item.name" = "Item 15", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 15, "item.columns" = 1, "item.icon" = 220, "item.name" = "Item 16", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }]
+"inventory.tooltip_visible" = true
+"main.status_line" = "[ Item ] Broadsword, 2 weight, 10 total, 37 / 100 carried."
+"main.status_message_visible" = true
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "spell"
+hover = "grid#0"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-spells", "spell-tooltip", "drag", "fps"]
+[preview.values]
+"main.status_line" = "[ Spell ] Heal Self"
+"main.status_message_visible" = true
+"panel-chat.page" = "local"
+"spells.raise_lit" = false
+"spells.selected_icon" = 0
+"spells.selected_id" = -1
+"spells.selected_level" = 0
+"spells.selected_name" = ""
+"spells.slots" = [{ "item.column" = 0, "item.icon" = 1, "item.level" = 10, "item.name" = "Heal Self", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 1, "item.icon" = 2, "item.level" = 27, "item.name" = "Spell 2", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 2, "item.icon" = 3, "item.level" = 44, "item.name" = "Spell 3", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 3, "item.icon" = 4, "item.level" = 61, "item.name" = "Spell 4", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 4, "item.icon" = 5, "item.level" = 78, "item.name" = "Spell 5", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 5, "item.icon" = 3, "item.level" = 15, "item.name" = "Spell 6", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 6, "item.icon" = 2, "item.level" = 32, "item.name" = "Spell 7", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 7, "item.icon" = 2, "item.level" = 49, "item.name" = "Spell 8", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 0, "item.icon" = 11, "item.level" = 66, "item.name" = "Spell 9", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 1, "item.icon" = 12, "item.level" = 83, "item.name" = "Spell 10", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 2, "item.icon" = 7, "item.level" = 20, "item.name" = "Spell 11", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 3, "item.icon" = 7, "item.level" = 37, "item.name" = "Spell 12", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 4, "item.icon" = 4, "item.level" = 54, "item.name" = "Spell 13", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 5, "item.icon" = 13, "item.level" = 71, "item.name" = "Spell 14", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 6, "item.icon" = 8, "item.level" = 88, "item.name" = "Spell 15", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 7, "item.icon" = 9, "item.level" = 25, "item.name" = "Spell 16", "item.row" = 1, "item.selected" = false, "item.visible" = true }]
+"spells.tooltip_visible" = true
+
+[[preview]]
+name = "skill"
+hover = "grid#0"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-skills", "drag", "fps"]
+[preview.values]
+"main.status_line" = "[ Spell ] Heal Self"
+"main.status_message_visible" = true
+"panel-chat.page" = "local"
+"skills.raise_lit" = false
+"skills.selected_id" = -1
+"skills.slots" = [{ "item.column" = 0, "item.icon" = 1, "item.level" = 10, "item.name" = "Heal Self", "item.row" = 0, "item.selected" = false, "item.visible" = true }]
+
+[[preview]]
+name = "shop-item"
+hover = "items#0"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "shop", "drag", "fps"]
+[preview.values]
+"main.status_line" = "[ Information ] Gold, 10 Gold"
+"main.status_message_visible" = true
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+"panel-chat.page" = "local"
+"shop.buy_count" = 12
+"shop.craft_count" = 1
+"shop.has_craft_items" = true
+"shop.items" = [{ "item.gender" = false, "item.hovered" = false, "item.icon" = 35, "item.max_amount" = 1, "item.name" = "Sample Item 1", "item.price" = 10, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 29, "item.max_amount" = 1, "item.name" = "Sample Item 2", "item.price" = 15, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 184, "item.max_amount" = 1, "item.name" = "Sample Item 3", "item.price" = 20, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 36, "item.max_amount" = 1, "item.name" = "Sample Item 4", "item.price" = 25, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 37, "item.max_amount" = 1, "item.name" = "Sample Item 5", "item.price" = 30, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 6", "item.price" = 35, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 7", "item.price" = 40, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.icon" = 1, "item.max_amount" = 1, "item.name" = "Sample Item 8", "item.price" = 45, "item.type" = 1 }]
+"shop.npc_name" = "Merchant"
+"shop.page" = "buy"
+"shop.sell_count" = 0
+"shop.thumb_offset" = 0
+
+[[preview]]
+name = "locker-item"
+hover = "items#0"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "locker", "drag", "fps"]
+[preview.values]
+"locker.count" = 20
+"locker.items" = [{ "item.amount" = 1, "item.highlight" = false, "item.hovered" = false, "item.icon" = 35, "item.name" = "Sample Item 1", "item.shown_amount" = 1 }, { "item.amount" = 4, "item.highlight" = false, "item.hovered" = false, "item.icon" = 29, "item.name" = "Sample Item 2", "item.shown_amount" = 4 }, { "item.amount" = 7, "item.highlight" = false, "item.hovered" = false, "item.icon" = 184, "item.name" = "Sample Item 3", "item.shown_amount" = 7 }, { "item.amount" = 10, "item.highlight" = false, "item.hovered" = false, "item.icon" = 36, "item.name" = "Sample Item 4", "item.shown_amount" = 10 }, { "item.amount" = 13, "item.highlight" = false, "item.hovered" = false, "item.icon" = 37, "item.name" = "Sample Item 5", "item.shown_amount" = 13 }, { "item.amount" = 16, "item.highlight" = false, "item.hovered" = false, "item.icon" = 38, "item.name" = "Sample Item 6", "item.shown_amount" = 16 }, { "item.amount" = 19, "item.highlight" = false, "item.hovered" = false, "item.icon" = 39, "item.name" = "Sample Item 7", "item.shown_amount" = 19 }, { "item.amount" = 22, "item.highlight" = false, "item.hovered" = false, "item.icon" = 40, "item.name" = "Sample Item 8", "item.shown_amount" = 22 }, { "item.amount" = 25, "item.highlight" = false, "item.hovered" = false, "item.icon" = 41, "item.name" = "Sample Item 9", "item.shown_amount" = 25 }, { "item.amount" = 1, "item.highlight" = false, "item.hovered" = false, "item.icon" = 42, "item.name" = "Sample Item 10", "item.shown_amount" = 1 }, { "item.amount" = 4, "item.highlight" = false, "item.hovered" = false, "item.icon" = 43, "item.name" = "Sample Item 11", "item.shown_amount" = 4 }, { "item.amount" = 7, "item.highlight" = false, "item.hovered" = false, "item.icon" = 44, "item.name" = "Sample Item 12", "item.shown_amount" = 7 }, { "item.amount" = 10, "item.highlight" = false, "item.hovered" = false, "item.icon" = 45, "item.name" = "Sample Item 13", "item.shown_amount" = 10 }, { "item.amount" = 13, "item.highlight" = false, "item.hovered" = false, "item.icon" = 46, "item.name" = "Sample Item 14", "item.shown_amount" = 13 }, { "item.amount" = 16, "item.highlight" = false, "item.hovered" = false, "item.icon" = 47, "item.name" = "Sample Item 15", "item.shown_amount" = 16 }, { "item.amount" = 19, "item.highlight" = false, "item.hovered" = false, "item.icon" = 48, "item.name" = "Sample Item 16", "item.shown_amount" = 19 }, { "item.amount" = 22, "item.highlight" = false, "item.hovered" = false, "item.icon" = 49, "item.name" = "Sample Item 17", "item.shown_amount" = 22 }, { "item.amount" = 25, "item.highlight" = false, "item.hovered" = false, "item.icon" = 50, "item.name" = "Sample Item 18", "item.shown_amount" = 25 }, { "item.amount" = 1, "item.highlight" = false, "item.hovered" = false, "item.icon" = 51, "item.name" = "Sample Item 19", "item.shown_amount" = 1 }, { "item.amount" = 4, "item.highlight" = false, "item.hovered" = false, "item.icon" = 54, "item.name" = "Sample Item 20", "item.shown_amount" = 4 }]
+"locker.thumb_offset" = 0
+"locker.title" = "Locker"
+"main.status_line" = "[ Locker ] Gold, 0 weight, 37 / 100 carried."
+"main.status_message_visible" = true
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "learn-skill"
+hover = "skills#0"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "learn", "drag", "fps"]
+[preview.values]
+"learn.known_count" = 0
+"learn.npc_name" = "Mira the Skill Master"
+"learn.page" = "list"
+"learn.skill_count" = 12
+"learn.skill_list" = [{ "item.hovered" = true, "item.icon" = 1, "item.level" = 5, "item.name" = "Sample Skill 1", "item.price" = 100 }, { "item.hovered" = false, "item.icon" = 2, "item.level" = 6, "item.name" = "Sample Skill 2", "item.price" = 125 }, { "item.hovered" = false, "item.icon" = 3, "item.level" = 7, "item.name" = "Sample Skill 3", "item.price" = 150 }, { "item.hovered" = false, "item.icon" = 4, "item.level" = 8, "item.name" = "Sample Skill 4", "item.price" = 175 }, { "item.hovered" = false, "item.icon" = 5, "item.level" = 9, "item.name" = "Sample Skill 5", "item.price" = 200 }, { "item.hovered" = false, "item.icon" = 1, "item.level" = 5, "item.name" = "Sample Skill 6", "item.price" = 225 }, { "item.hovered" = false, "item.icon" = 1, "item.level" = 6, "item.name" = "Sample Skill 7", "item.price" = 250 }, { "item.hovered" = false, "item.icon" = 1, "item.level" = 7, "item.name" = "Sample Skill 8", "item.price" = 275 }, { "item.hovered" = false, "item.icon" = 1, "item.level" = 8, "item.name" = "Sample Skill 9", "item.price" = 300 }, { "item.hovered" = false, "item.icon" = 1, "item.level" = 9, "item.name" = "Sample Skill 10", "item.price" = 325 }, { "item.hovered" = false, "item.icon" = 1, "item.level" = 5, "item.name" = "Sample Skill 11", "item.price" = 350 }, { "item.hovered" = false, "item.icon" = 1, "item.level" = 6, "item.name" = "Sample Skill 12", "item.price" = 375 }]
+"learn.thumb_offset" = 0
+"main.status_line" = "[ Information ] Heal Self 5 LVL, 10 STR, 5 INT, 5 WIS, 5 AGI, 5 CON, 5 CHA, 100 Gold, Peasant"
+"main.status_message_visible" = true
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "settings-help"
+hover = "help-button"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-settings", "drag", "fps"]
+[preview.values]
+"main.status_line" = "[ Button ] Game help"
+"main.status_message_visible" = true
+"panel-chat.page" = "local"
+
+[[preview]]
+name = "paperdoll-head"
+hover = "head-slot"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps"]
+[preview.values]
+"main.status_line" = "[ Information ] Hat equipment, Blue Magical Hat, 2 weight, 37 / 100 carried."
+"main.status_message_visible" = true
+"panel-chat.page" = "local"
+"paperdoll.accessory_graphic" = 79
+"paperdoll.armlet1_graphic" = 57
+"paperdoll.armlet2_graphic" = 57
+"paperdoll.armor_graphic" = 65
+"paperdoll.armor_offset_x" = 3
+"paperdoll.armor_offset_y" = 13
+"paperdoll.armor_size" = 0
+"paperdoll.belt_graphic" = 60
+"paperdoll.boots_graphic" = 88
+"paperdoll.bracer1_graphic" = 71
+"paperdoll.bracer2_graphic" = 71
+"paperdoll.class_name" = "Warrior"
+"paperdoll.frame_index" = 0
+"paperdoll.gloves_graphic" = 66
+"paperdoll.guild_name" = "Night Watch"
+"paperdoll.guild_rank_name" = "Scout"
+"paperdoll.head_graphic" = 185
+"paperdoll.head_offset_x" = 0
+"paperdoll.head_offset_y" = 26
+"paperdoll.head_size" = 0
+"paperdoll.home_name" = "Evergreen"
+"paperdoll.icon_type" = 0
+"paperdoll.is_own_character" = true
+"paperdoll.necklace_graphic" = 67
+"paperdoll.partner_name" = "Bram"
+"paperdoll.player_name" = "Aria"
+"paperdoll.ring1_graphic" = 59
+"paperdoll.ring2_graphic" = 59
+"paperdoll.shield_graphic" = 69
+"paperdoll.shield_offset_x" = 3
+"paperdoll.shield_offset_y" = 26
+"paperdoll.shield_size" = 0
+"paperdoll.title" = "the Brave"
+"paperdoll.weapon_graphic" = 184
+"paperdoll.weapon_offset_x" = 16
+"paperdoll.weapon_offset_y" = 0
+"paperdoll.weapon_size" = 0
+
+[[preview]]
+name = "paperdoll-necklace"
+hover = "necklace-slot"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps"]
+[preview.values]
+"main.status_line" = "[ Information ] Necklace equipment, Emerald Necklace, 1 weight, 37 / 100 carried."
+"main.status_message_visible" = true
+"panel-chat.page" = "local"
+"paperdoll.accessory_graphic" = 79
+"paperdoll.armlet1_graphic" = 57
+"paperdoll.armlet2_graphic" = 57
+"paperdoll.armor_graphic" = 65
+"paperdoll.armor_offset_x" = 3
+"paperdoll.armor_offset_y" = 13
+"paperdoll.armor_size" = 0
+"paperdoll.belt_graphic" = 60
+"paperdoll.boots_graphic" = 88
+"paperdoll.bracer1_graphic" = 71
+"paperdoll.bracer2_graphic" = 71
+"paperdoll.class_name" = "Warrior"
+"paperdoll.frame_index" = 0
+"paperdoll.gloves_graphic" = 66
+"paperdoll.guild_name" = "Night Watch"
+"paperdoll.guild_rank_name" = "Scout"
+"paperdoll.head_graphic" = 185
+"paperdoll.head_offset_x" = 0
+"paperdoll.head_offset_y" = 26
+"paperdoll.head_size" = 0
+"paperdoll.home_name" = "Evergreen"
+"paperdoll.icon_type" = 0
+"paperdoll.is_own_character" = true
+"paperdoll.necklace_graphic" = 67
+"paperdoll.partner_name" = "Bram"
+"paperdoll.player_name" = "Aria"
+"paperdoll.ring1_graphic" = 59
+"paperdoll.ring2_graphic" = 59
+"paperdoll.shield_graphic" = 69
+"paperdoll.shield_offset_x" = 3
+"paperdoll.shield_offset_y" = 26
+"paperdoll.shield_size" = 0
+"paperdoll.title" = "the Brave"
+"paperdoll.weapon_graphic" = 184
+"paperdoll.weapon_offset_x" = 16
+"paperdoll.weapon_offset_y" = 0
+"paperdoll.weapon_size" = 0
+
+[[preview]]
+name = "paperdoll-weapon"
+hover = "weapon-slot"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps"]
+[preview.values]
+"main.status_line" = "[ Information ] Weapon equipment, Lance, 3 weight, 37 / 100 carried."
+"main.status_message_visible" = true
+"panel-chat.page" = "local"
+"paperdoll.accessory_graphic" = 79
+"paperdoll.armlet1_graphic" = 57
+"paperdoll.armlet2_graphic" = 57
+"paperdoll.armor_graphic" = 65
+"paperdoll.armor_offset_x" = 3
+"paperdoll.armor_offset_y" = 13
+"paperdoll.armor_size" = 0
+"paperdoll.belt_graphic" = 60
+"paperdoll.boots_graphic" = 88
+"paperdoll.bracer1_graphic" = 71
+"paperdoll.bracer2_graphic" = 71
+"paperdoll.class_name" = "Warrior"
+"paperdoll.frame_index" = 0
+"paperdoll.gloves_graphic" = 66
+"paperdoll.guild_name" = "Night Watch"
+"paperdoll.guild_rank_name" = "Scout"
+"paperdoll.head_graphic" = 185
+"paperdoll.head_offset_x" = 0
+"paperdoll.head_offset_y" = 26
+"paperdoll.head_size" = 0
+"paperdoll.home_name" = "Evergreen"
+"paperdoll.icon_type" = 0
+"paperdoll.is_own_character" = true
+"paperdoll.necklace_graphic" = 67
+"paperdoll.partner_name" = "Bram"
+"paperdoll.player_name" = "Aria"
+"paperdoll.ring1_graphic" = 59
+"paperdoll.ring2_graphic" = 59
+"paperdoll.shield_graphic" = 69
+"paperdoll.shield_offset_x" = 3
+"paperdoll.shield_offset_y" = 26
+"paperdoll.shield_size" = 0
+"paperdoll.title" = "the Brave"
+"paperdoll.weapon_graphic" = 184
+"paperdoll.weapon_offset_x" = 16
+"paperdoll.weapon_offset_y" = 0
+"paperdoll.weapon_size" = 0
+
+[[preview]]
+name = "paperdoll-armor"
+hover = "armor-slot"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps"]
+[preview.values]
+"main.status_line" = "[ Information ] Armor equipment, Cleric Custome, 5 weight, 37 / 100 carried."
+"main.status_message_visible" = true
+"panel-chat.page" = "local"
+"paperdoll.accessory_graphic" = 79
+"paperdoll.armlet1_graphic" = 57
+"paperdoll.armlet2_graphic" = 57
+"paperdoll.armor_graphic" = 65
+"paperdoll.armor_offset_x" = 3
+"paperdoll.armor_offset_y" = 13
+"paperdoll.armor_size" = 0
+"paperdoll.belt_graphic" = 60
+"paperdoll.boots_graphic" = 88
+"paperdoll.bracer1_graphic" = 71
+"paperdoll.bracer2_graphic" = 71
+"paperdoll.class_name" = "Warrior"
+"paperdoll.frame_index" = 0
+"paperdoll.gloves_graphic" = 66
+"paperdoll.guild_name" = "Night Watch"
+"paperdoll.guild_rank_name" = "Scout"
+"paperdoll.head_graphic" = 185
+"paperdoll.head_offset_x" = 0
+"paperdoll.head_offset_y" = 26
+"paperdoll.head_size" = 0
+"paperdoll.home_name" = "Evergreen"
+"paperdoll.icon_type" = 0
+"paperdoll.is_own_character" = true
+"paperdoll.necklace_graphic" = 67
+"paperdoll.partner_name" = "Bram"
+"paperdoll.player_name" = "Aria"
+"paperdoll.ring1_graphic" = 59
+"paperdoll.ring2_graphic" = 59
+"paperdoll.shield_graphic" = 69
+"paperdoll.shield_offset_x" = 3
+"paperdoll.shield_offset_y" = 26
+"paperdoll.shield_size" = 0
+"paperdoll.title" = "the Brave"
+"paperdoll.weapon_graphic" = 184
+"paperdoll.weapon_offset_x" = 16
+"paperdoll.weapon_offset_y" = 0
+"paperdoll.weapon_size" = 0
+
+[[preview]]
+name = "paperdoll-shield"
+hover = "shield-slot"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps"]
+[preview.values]
+"main.status_line" = "[ Information ] Shield equipment, Iron Shield, 3 weight, 37 / 100 carried."
+"main.status_message_visible" = true
+"panel-chat.page" = "local"
+"paperdoll.accessory_graphic" = 79
+"paperdoll.armlet1_graphic" = 57
+"paperdoll.armlet2_graphic" = 57
+"paperdoll.armor_graphic" = 65
+"paperdoll.armor_offset_x" = 3
+"paperdoll.armor_offset_y" = 13
+"paperdoll.armor_size" = 0
+"paperdoll.belt_graphic" = 60
+"paperdoll.boots_graphic" = 88
+"paperdoll.bracer1_graphic" = 71
+"paperdoll.bracer2_graphic" = 71
+"paperdoll.class_name" = "Warrior"
+"paperdoll.frame_index" = 0
+"paperdoll.gloves_graphic" = 66
+"paperdoll.guild_name" = "Night Watch"
+"paperdoll.guild_rank_name" = "Scout"
+"paperdoll.head_graphic" = 185
+"paperdoll.head_offset_x" = 0
+"paperdoll.head_offset_y" = 26
+"paperdoll.head_size" = 0
+"paperdoll.home_name" = "Evergreen"
+"paperdoll.icon_type" = 0
+"paperdoll.is_own_character" = true
+"paperdoll.necklace_graphic" = 67
+"paperdoll.partner_name" = "Bram"
+"paperdoll.player_name" = "Aria"
+"paperdoll.ring1_graphic" = 59
+"paperdoll.ring2_graphic" = 59
+"paperdoll.shield_graphic" = 69
+"paperdoll.shield_offset_x" = 3
+"paperdoll.shield_offset_y" = 26
+"paperdoll.shield_size" = 0
+"paperdoll.title" = "the Brave"
+"paperdoll.weapon_graphic" = 184
+"paperdoll.weapon_offset_x" = 16
+"paperdoll.weapon_offset_y" = 0
+"paperdoll.weapon_size" = 0
+
+[[preview]]
+name = "paperdoll-gloves"
+hover = "gloves-slot"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps"]
+[preview.values]
+"main.status_line" = "[ Information ] Gloves equipment, Leather Gloves, 1 weight, 37 / 100 carried."
+"main.status_message_visible" = true
+"panel-chat.page" = "local"
+"paperdoll.accessory_graphic" = 79
+"paperdoll.armlet1_graphic" = 57
+"paperdoll.armlet2_graphic" = 57
+"paperdoll.armor_graphic" = 65
+"paperdoll.armor_offset_x" = 3
+"paperdoll.armor_offset_y" = 13
+"paperdoll.armor_size" = 0
+"paperdoll.belt_graphic" = 60
+"paperdoll.boots_graphic" = 88
+"paperdoll.bracer1_graphic" = 71
+"paperdoll.bracer2_graphic" = 71
+"paperdoll.class_name" = "Warrior"
+"paperdoll.frame_index" = 0
+"paperdoll.gloves_graphic" = 66
+"paperdoll.guild_name" = "Night Watch"
+"paperdoll.guild_rank_name" = "Scout"
+"paperdoll.head_graphic" = 185
+"paperdoll.head_offset_x" = 0
+"paperdoll.head_offset_y" = 26
+"paperdoll.head_size" = 0
+"paperdoll.home_name" = "Evergreen"
+"paperdoll.icon_type" = 0
+"paperdoll.is_own_character" = true
+"paperdoll.necklace_graphic" = 67
+"paperdoll.partner_name" = "Bram"
+"paperdoll.player_name" = "Aria"
+"paperdoll.ring1_graphic" = 59
+"paperdoll.ring2_graphic" = 59
+"paperdoll.shield_graphic" = 69
+"paperdoll.shield_offset_x" = 3
+"paperdoll.shield_offset_y" = 26
+"paperdoll.shield_size" = 0
+"paperdoll.title" = "the Brave"
+"paperdoll.weapon_graphic" = 184
+"paperdoll.weapon_offset_x" = 16
+"paperdoll.weapon_offset_y" = 0
+"paperdoll.weapon_size" = 0
+
+[[preview]]
+name = "paperdoll-belt"
+hover = "belt-slot"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps"]
+[preview.values]
+"main.status_line" = "[ Information ] Belt equipment, Leather Belt, 1 weight, 37 / 100 carried."
+"main.status_message_visible" = true
+"panel-chat.page" = "local"
+"paperdoll.accessory_graphic" = 79
+"paperdoll.armlet1_graphic" = 57
+"paperdoll.armlet2_graphic" = 57
+"paperdoll.armor_graphic" = 65
+"paperdoll.armor_offset_x" = 3
+"paperdoll.armor_offset_y" = 13
+"paperdoll.armor_size" = 0
+"paperdoll.belt_graphic" = 60
+"paperdoll.boots_graphic" = 88
+"paperdoll.bracer1_graphic" = 71
+"paperdoll.bracer2_graphic" = 71
+"paperdoll.class_name" = "Warrior"
+"paperdoll.frame_index" = 0
+"paperdoll.gloves_graphic" = 66
+"paperdoll.guild_name" = "Night Watch"
+"paperdoll.guild_rank_name" = "Scout"
+"paperdoll.head_graphic" = 185
+"paperdoll.head_offset_x" = 0
+"paperdoll.head_offset_y" = 26
+"paperdoll.head_size" = 0
+"paperdoll.home_name" = "Evergreen"
+"paperdoll.icon_type" = 0
+"paperdoll.is_own_character" = true
+"paperdoll.necklace_graphic" = 67
+"paperdoll.partner_name" = "Bram"
+"paperdoll.player_name" = "Aria"
+"paperdoll.ring1_graphic" = 59
+"paperdoll.ring2_graphic" = 59
+"paperdoll.shield_graphic" = 69
+"paperdoll.shield_offset_x" = 3
+"paperdoll.shield_offset_y" = 26
+"paperdoll.shield_size" = 0
+"paperdoll.title" = "the Brave"
+"paperdoll.weapon_graphic" = 184
+"paperdoll.weapon_offset_x" = 16
+"paperdoll.weapon_offset_y" = 0
+"paperdoll.weapon_size" = 0
+
+[[preview]]
+name = "paperdoll-ring1"
+hover = "ring1-slot"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps"]
+[preview.values]
+"main.status_line" = "[ Information ] Ring equipment, Silver Ring, 1 weight, 37 / 100 carried."
+"main.status_message_visible" = true
+"panel-chat.page" = "local"
+"paperdoll.accessory_graphic" = 79
+"paperdoll.armlet1_graphic" = 57
+"paperdoll.armlet2_graphic" = 57
+"paperdoll.armor_graphic" = 65
+"paperdoll.armor_offset_x" = 3
+"paperdoll.armor_offset_y" = 13
+"paperdoll.armor_size" = 0
+"paperdoll.belt_graphic" = 60
+"paperdoll.boots_graphic" = 88
+"paperdoll.bracer1_graphic" = 71
+"paperdoll.bracer2_graphic" = 71
+"paperdoll.class_name" = "Warrior"
+"paperdoll.frame_index" = 0
+"paperdoll.gloves_graphic" = 66
+"paperdoll.guild_name" = "Night Watch"
+"paperdoll.guild_rank_name" = "Scout"
+"paperdoll.head_graphic" = 185
+"paperdoll.head_offset_x" = 0
+"paperdoll.head_offset_y" = 26
+"paperdoll.head_size" = 0
+"paperdoll.home_name" = "Evergreen"
+"paperdoll.icon_type" = 0
+"paperdoll.is_own_character" = true
+"paperdoll.necklace_graphic" = 67
+"paperdoll.partner_name" = "Bram"
+"paperdoll.player_name" = "Aria"
+"paperdoll.ring1_graphic" = 59
+"paperdoll.ring2_graphic" = 59
+"paperdoll.shield_graphic" = 69
+"paperdoll.shield_offset_x" = 3
+"paperdoll.shield_offset_y" = 26
+"paperdoll.shield_size" = 0
+"paperdoll.title" = "the Brave"
+"paperdoll.weapon_graphic" = 184
+"paperdoll.weapon_offset_x" = 16
+"paperdoll.weapon_offset_y" = 0
+"paperdoll.weapon_size" = 0
+
+[[preview]]
+name = "paperdoll-ring2"
+hover = "ring2-slot"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps"]
+[preview.values]
+"main.status_line" = "[ Information ] Ring equipment, Silver Ring, 1 weight, 37 / 100 carried."
+"main.status_message_visible" = true
+"panel-chat.page" = "local"
+"paperdoll.accessory_graphic" = 79
+"paperdoll.armlet1_graphic" = 57
+"paperdoll.armlet2_graphic" = 57
+"paperdoll.armor_graphic" = 65
+"paperdoll.armor_offset_x" = 3
+"paperdoll.armor_offset_y" = 13
+"paperdoll.armor_size" = 0
+"paperdoll.belt_graphic" = 60
+"paperdoll.boots_graphic" = 88
+"paperdoll.bracer1_graphic" = 71
+"paperdoll.bracer2_graphic" = 71
+"paperdoll.class_name" = "Warrior"
+"paperdoll.frame_index" = 0
+"paperdoll.gloves_graphic" = 66
+"paperdoll.guild_name" = "Night Watch"
+"paperdoll.guild_rank_name" = "Scout"
+"paperdoll.head_graphic" = 185
+"paperdoll.head_offset_x" = 0
+"paperdoll.head_offset_y" = 26
+"paperdoll.head_size" = 0
+"paperdoll.home_name" = "Evergreen"
+"paperdoll.icon_type" = 0
+"paperdoll.is_own_character" = true
+"paperdoll.necklace_graphic" = 67
+"paperdoll.partner_name" = "Bram"
+"paperdoll.player_name" = "Aria"
+"paperdoll.ring1_graphic" = 59
+"paperdoll.ring2_graphic" = 59
+"paperdoll.shield_graphic" = 69
+"paperdoll.shield_offset_x" = 3
+"paperdoll.shield_offset_y" = 26
+"paperdoll.shield_size" = 0
+"paperdoll.title" = "the Brave"
+"paperdoll.weapon_graphic" = 184
+"paperdoll.weapon_offset_x" = 16
+"paperdoll.weapon_offset_y" = 0
+"paperdoll.weapon_size" = 0
+
+[[preview]]
+name = "paperdoll-boots"
+hover = "boots-slot"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps"]
+[preview.values]
+"main.status_line" = "[ Information ] Boots equipment, Blue Boots, 1 weight, 37 / 100 carried."
+"main.status_message_visible" = true
+"panel-chat.page" = "local"
+"paperdoll.accessory_graphic" = 79
+"paperdoll.armlet1_graphic" = 57
+"paperdoll.armlet2_graphic" = 57
+"paperdoll.armor_graphic" = 65
+"paperdoll.armor_offset_x" = 3
+"paperdoll.armor_offset_y" = 13
+"paperdoll.armor_size" = 0
+"paperdoll.belt_graphic" = 60
+"paperdoll.boots_graphic" = 88
+"paperdoll.bracer1_graphic" = 71
+"paperdoll.bracer2_graphic" = 71
+"paperdoll.class_name" = "Warrior"
+"paperdoll.frame_index" = 0
+"paperdoll.gloves_graphic" = 66
+"paperdoll.guild_name" = "Night Watch"
+"paperdoll.guild_rank_name" = "Scout"
+"paperdoll.head_graphic" = 185
+"paperdoll.head_offset_x" = 0
+"paperdoll.head_offset_y" = 26
+"paperdoll.head_size" = 0
+"paperdoll.home_name" = "Evergreen"
+"paperdoll.icon_type" = 0
+"paperdoll.is_own_character" = true
+"paperdoll.necklace_graphic" = 67
+"paperdoll.partner_name" = "Bram"
+"paperdoll.player_name" = "Aria"
+"paperdoll.ring1_graphic" = 59
+"paperdoll.ring2_graphic" = 59
+"paperdoll.shield_graphic" = 69
+"paperdoll.shield_offset_x" = 3
+"paperdoll.shield_offset_y" = 26
+"paperdoll.shield_size" = 0
+"paperdoll.title" = "the Brave"
+"paperdoll.weapon_graphic" = 184
+"paperdoll.weapon_offset_x" = 16
+"paperdoll.weapon_offset_y" = 0
+"paperdoll.weapon_size" = 0
+
+[[preview]]
+name = "paperdoll-armlet1"
+hover = "armlet1-slot"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps"]
+[preview.values]
+"main.status_line" = "[ Information ] Armlet equipment, Silver Elf Braclet, 1 weight, 37 / 100 carried."
+"main.status_message_visible" = true
+"panel-chat.page" = "local"
+"paperdoll.accessory_graphic" = 79
+"paperdoll.armlet1_graphic" = 57
+"paperdoll.armlet2_graphic" = 57
+"paperdoll.armor_graphic" = 65
+"paperdoll.armor_offset_x" = 3
+"paperdoll.armor_offset_y" = 13
+"paperdoll.armor_size" = 0
+"paperdoll.belt_graphic" = 60
+"paperdoll.boots_graphic" = 88
+"paperdoll.bracer1_graphic" = 71
+"paperdoll.bracer2_graphic" = 71
+"paperdoll.class_name" = "Warrior"
+"paperdoll.frame_index" = 0
+"paperdoll.gloves_graphic" = 66
+"paperdoll.guild_name" = "Night Watch"
+"paperdoll.guild_rank_name" = "Scout"
+"paperdoll.head_graphic" = 185
+"paperdoll.head_offset_x" = 0
+"paperdoll.head_offset_y" = 26
+"paperdoll.head_size" = 0
+"paperdoll.home_name" = "Evergreen"
+"paperdoll.icon_type" = 0
+"paperdoll.is_own_character" = true
+"paperdoll.necklace_graphic" = 67
+"paperdoll.partner_name" = "Bram"
+"paperdoll.player_name" = "Aria"
+"paperdoll.ring1_graphic" = 59
+"paperdoll.ring2_graphic" = 59
+"paperdoll.shield_graphic" = 69
+"paperdoll.shield_offset_x" = 3
+"paperdoll.shield_offset_y" = 26
+"paperdoll.shield_size" = 0
+"paperdoll.title" = "the Brave"
+"paperdoll.weapon_graphic" = 184
+"paperdoll.weapon_offset_x" = 16
+"paperdoll.weapon_offset_y" = 0
+"paperdoll.weapon_size" = 0
+
+[[preview]]
+name = "paperdoll-armlet2"
+hover = "armlet2-slot"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps"]
+[preview.values]
+"main.status_line" = "[ Information ] Armlet equipment, Silver Elf Braclet, 1 weight, 37 / 100 carried."
+"main.status_message_visible" = true
+"panel-chat.page" = "local"
+"paperdoll.accessory_graphic" = 79
+"paperdoll.armlet1_graphic" = 57
+"paperdoll.armlet2_graphic" = 57
+"paperdoll.armor_graphic" = 65
+"paperdoll.armor_offset_x" = 3
+"paperdoll.armor_offset_y" = 13
+"paperdoll.armor_size" = 0
+"paperdoll.belt_graphic" = 60
+"paperdoll.boots_graphic" = 88
+"paperdoll.bracer1_graphic" = 71
+"paperdoll.bracer2_graphic" = 71
+"paperdoll.class_name" = "Warrior"
+"paperdoll.frame_index" = 0
+"paperdoll.gloves_graphic" = 66
+"paperdoll.guild_name" = "Night Watch"
+"paperdoll.guild_rank_name" = "Scout"
+"paperdoll.head_graphic" = 185
+"paperdoll.head_offset_x" = 0
+"paperdoll.head_offset_y" = 26
+"paperdoll.head_size" = 0
+"paperdoll.home_name" = "Evergreen"
+"paperdoll.icon_type" = 0
+"paperdoll.is_own_character" = true
+"paperdoll.necklace_graphic" = 67
+"paperdoll.partner_name" = "Bram"
+"paperdoll.player_name" = "Aria"
+"paperdoll.ring1_graphic" = 59
+"paperdoll.ring2_graphic" = 59
+"paperdoll.shield_graphic" = 69
+"paperdoll.shield_offset_x" = 3
+"paperdoll.shield_offset_y" = 26
+"paperdoll.shield_size" = 0
+"paperdoll.title" = "the Brave"
+"paperdoll.weapon_graphic" = 184
+"paperdoll.weapon_offset_x" = 16
+"paperdoll.weapon_offset_y" = 0
+"paperdoll.weapon_size" = 0
+
+[[preview]]
+name = "paperdoll-bracer1"
+hover = "bracer1-slot"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps"]
+[preview.values]
+"main.status_line" = "[ Information ] Bracer equipment, Leather Bracer, 1 weight, 37 / 100 carried."
+"main.status_message_visible" = true
+"panel-chat.page" = "local"
+"paperdoll.accessory_graphic" = 79
+"paperdoll.armlet1_graphic" = 57
+"paperdoll.armlet2_graphic" = 57
+"paperdoll.armor_graphic" = 65
+"paperdoll.armor_offset_x" = 3
+"paperdoll.armor_offset_y" = 13
+"paperdoll.armor_size" = 0
+"paperdoll.belt_graphic" = 60
+"paperdoll.boots_graphic" = 88
+"paperdoll.bracer1_graphic" = 71
+"paperdoll.bracer2_graphic" = 71
+"paperdoll.class_name" = "Warrior"
+"paperdoll.frame_index" = 0
+"paperdoll.gloves_graphic" = 66
+"paperdoll.guild_name" = "Night Watch"
+"paperdoll.guild_rank_name" = "Scout"
+"paperdoll.head_graphic" = 185
+"paperdoll.head_offset_x" = 0
+"paperdoll.head_offset_y" = 26
+"paperdoll.head_size" = 0
+"paperdoll.home_name" = "Evergreen"
+"paperdoll.icon_type" = 0
+"paperdoll.is_own_character" = true
+"paperdoll.necklace_graphic" = 67
+"paperdoll.partner_name" = "Bram"
+"paperdoll.player_name" = "Aria"
+"paperdoll.ring1_graphic" = 59
+"paperdoll.ring2_graphic" = 59
+"paperdoll.shield_graphic" = 69
+"paperdoll.shield_offset_x" = 3
+"paperdoll.shield_offset_y" = 26
+"paperdoll.shield_size" = 0
+"paperdoll.title" = "the Brave"
+"paperdoll.weapon_graphic" = 184
+"paperdoll.weapon_offset_x" = 16
+"paperdoll.weapon_offset_y" = 0
+"paperdoll.weapon_size" = 0
+
+[[preview]]
+name = "paperdoll-bracer2"
+hover = "bracer2-slot"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps"]
+[preview.values]
+"main.status_line" = "[ Information ] Bracer equipment, Leather Bracer, 1 weight, 37 / 100 carried."
+"main.status_message_visible" = true
+"panel-chat.page" = "local"
+"paperdoll.accessory_graphic" = 79
+"paperdoll.armlet1_graphic" = 57
+"paperdoll.armlet2_graphic" = 57
+"paperdoll.armor_graphic" = 65
+"paperdoll.armor_offset_x" = 3
+"paperdoll.armor_offset_y" = 13
+"paperdoll.armor_size" = 0
+"paperdoll.belt_graphic" = 60
+"paperdoll.boots_graphic" = 88
+"paperdoll.bracer1_graphic" = 71
+"paperdoll.bracer2_graphic" = 71
+"paperdoll.class_name" = "Warrior"
+"paperdoll.frame_index" = 0
+"paperdoll.gloves_graphic" = 66
+"paperdoll.guild_name" = "Night Watch"
+"paperdoll.guild_rank_name" = "Scout"
+"paperdoll.head_graphic" = 185
+"paperdoll.head_offset_x" = 0
+"paperdoll.head_offset_y" = 26
+"paperdoll.head_size" = 0
+"paperdoll.home_name" = "Evergreen"
+"paperdoll.icon_type" = 0
+"paperdoll.is_own_character" = true
+"paperdoll.necklace_graphic" = 67
+"paperdoll.partner_name" = "Bram"
+"paperdoll.player_name" = "Aria"
+"paperdoll.ring1_graphic" = 59
+"paperdoll.ring2_graphic" = 59
+"paperdoll.shield_graphic" = 69
+"paperdoll.shield_offset_x" = 3
+"paperdoll.shield_offset_y" = 26
+"paperdoll.shield_size" = 0
+"paperdoll.title" = "the Brave"
+"paperdoll.weapon_graphic" = 184
+"paperdoll.weapon_offset_x" = 16
+"paperdoll.weapon_offset_y" = 0
+"paperdoll.weapon_size" = 0
+
+[[preview]]
+name = "paperdoll-accessory"
+hover = "accessory-slot"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-chat", "paperdoll", "drag", "fps"]
+[preview.values]
+"main.status_line" = "[ Information ] Miscellaneous equipment, Water Crystal, 1 weight, 37 / 100 carried."
+"main.status_message_visible" = true
+"panel-chat.page" = "local"
+"paperdoll.accessory_graphic" = 79
+"paperdoll.armlet1_graphic" = 57
+"paperdoll.armlet2_graphic" = 57
+"paperdoll.armor_graphic" = 65
+"paperdoll.armor_offset_x" = 3
+"paperdoll.armor_offset_y" = 13
+"paperdoll.armor_size" = 0
+"paperdoll.belt_graphic" = 60
+"paperdoll.boots_graphic" = 88
+"paperdoll.bracer1_graphic" = 71
+"paperdoll.bracer2_graphic" = 71
+"paperdoll.class_name" = "Warrior"
+"paperdoll.frame_index" = 0
+"paperdoll.gloves_graphic" = 66
+"paperdoll.guild_name" = "Night Watch"
+"paperdoll.guild_rank_name" = "Scout"
+"paperdoll.head_graphic" = 185
+"paperdoll.head_offset_x" = 0
+"paperdoll.head_offset_y" = 26
+"paperdoll.head_size" = 0
+"paperdoll.home_name" = "Evergreen"
+"paperdoll.icon_type" = 0
+"paperdoll.is_own_character" = true
+"paperdoll.necklace_graphic" = 67
+"paperdoll.partner_name" = "Bram"
+"paperdoll.player_name" = "Aria"
+"paperdoll.ring1_graphic" = 59
+"paperdoll.ring2_graphic" = 59
+"paperdoll.shield_graphic" = 69
+"paperdoll.shield_offset_x" = 3
+"paperdoll.shield_offset_y" = 26
+"paperdoll.shield_size" = 0
+"paperdoll.title" = "the Brave"
+"paperdoll.weapon_graphic" = 184
+"paperdoll.weapon_offset_x" = 16
+"paperdoll.weapon_offset_y" = 0
+"paperdoll.weapon_size" = 0
