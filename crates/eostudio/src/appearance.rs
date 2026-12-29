@@ -41,6 +41,11 @@ pub fn is_dark(scheme: &Scheme) -> bool {
     lightness(scheme.window) < 500
 }
 
+/// Picks the light or dark-face icon variant for the active scheme.
+pub fn sync_icons(scheme: &Scheme) {
+    eostudio::icons::set_dark_face(is_dark(scheme));
+}
+
 /// The app's theme choice normalized to its stored name.
 pub fn theme_name(name: &str) -> &'static str {
     THEME_NAMES

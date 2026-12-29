@@ -8,6 +8,7 @@
 //! the same art the Win2000 way: the art is reduced to three greys that keep
 //! outlines and inner lines, with a white highlight copy one pixel down and right.
 
+use std::cell::Cell;
 use std::sync::OnceLock;
 
 use bevel::{Image, ImageList};
@@ -1931,25 +1932,68 @@ const ART: [&[&str; 16]; 77] = [
     &ICON_WALKABILITY,
 ];
 
-fn render(icon: Icon) -> Image {
+/// Lifts a light-face icon pixel so dark outlines stay visible on a dark face.
+/// The same 16×16 drawing is reused; only the palette is adjusted.
+fn lift_for_dark_face(pixel: [u8; 4]) -> [u8; 4] {
+    if pixel[3] == 0 {
+        return pixel;
+    }
+    let luma =
+        (299 * u32::from(pixel[0]) + 587 * u32::from(pixel[1]) + 114 * u32::from(pixel[2])) / 1000;
+    let amount = if luma < 70 {
+        0.84
+    } else if luma < 120 {
+        0.62
+    } else if luma < 165 {
+        0.34
+    } else {
+        0.0
+    };
+    if amount <= 0.0 {
+        return pixel;
+    }
+    let lift = |channel: u8| -> u8 {
+        (f32::from(channel) + (255.0 - f32::from(channel)) * amount).round() as u8
+    };
+    [lift(pixel[0]), lift(pixel[1]), lift(pixel[2]), pixel[3]]
+}
+
+fn render(icon: Icon, dark_face: bool) -> Image {
     let rows = ART[icon.index()];
     let mut rgba = Vec::with_capacity(16 * 16 * 4);
     for row in rows {
         debug_assert_eq!(row.len(), 16);
         for ch in row.bytes() {
-            rgba.extend_from_slice(&palette(ch));
+            let pixel = palette(ch);
+            rgba.extend_from_slice(&if dark_face {
+                lift_for_dark_face(pixel)
+            } else {
+                pixel
+            });
         }
     }
     Image::from_rgba(16, 16, rgba).expect("static 16×16 icon grid is valid")
 }
 
-fn render_disabled(icon: Icon) -> Image {
+fn render_disabled(icon: Icon, dark_face: bool) -> Image {
     let rows = ART[icon.index()];
     let mut mask = [[false; 16]; 16];
     let mut pixels = vec![[0u8; 4]; 16 * 16];
-    let dark = [112, 112, 120, 255];
-    let mid = [158, 158, 164, 255];
-    let light = [196, 196, 192, 255];
+    let dark = if dark_face {
+        [170, 170, 180, 255]
+    } else {
+        [112, 112, 120, 255]
+    };
+    let mid = if dark_face {
+        [196, 196, 204, 255]
+    } else {
+        [158, 158, 164, 255]
+    };
+    let light = if dark_face {
+        [222, 222, 220, 255]
+    } else {
+        [196, 196, 192, 255]
+    };
     for (y, row) in rows.iter().enumerate() {
         for (x, ch) in row.bytes().enumerate() {
             let pixel = palette(ch);
@@ -1975,7 +2019,11 @@ fn render_disabled(icon: Icon) -> Image {
             };
         }
     }
-    let highlight = [0xff, 0xff, 0xff, 0xff];
+    let highlight = if dark_face {
+        [250, 250, 250, 255]
+    } else {
+        [0xff, 0xff, 0xff, 0xff]
+    };
     // bevel paints the highlight copy first, then the grey pixels on top.
     for y in 0..16 {
         for x in 0..16 {
@@ -1988,28 +2036,86 @@ fn render_disabled(icon: Icon) -> Image {
     Image::from_rgba(16, 16, rgba).expect("static 16×16 disabled icon grid is valid")
 }
 
-static IMAGES: OnceLock<Vec<Image>> = OnceLock::new();
-static DISABLED_IMAGES: OnceLock<Vec<Image>> = OnceLock::new();
+thread_local! {
+    static DARK_FACE: Cell<bool> = const { Cell::new(false) };
+}
 
-/// The 16×16 image for `icon`.
+/// Chooses the light or dark-face icon variant for subsequent image lookups on
+/// this UI thread.
+pub fn set_dark_face(dark: bool) {
+    DARK_FACE.with(|face| face.set(dark));
+}
+
+/// Whether icon lookups currently draw the dark-face variant.
+pub fn dark_face() -> bool {
+    DARK_FACE.with(Cell::get)
+}
+
+static IMAGES: OnceLock<Vec<Image>> = OnceLock::new();
+static DARK_IMAGES: OnceLock<Vec<Image>> = OnceLock::new();
+static DISABLED_IMAGES: OnceLock<Vec<Image>> = OnceLock::new();
+static DARK_DISABLED_IMAGES: OnceLock<Vec<Image>> = OnceLock::new();
+
+/// The 16×16 image for `icon`, light-face or dark-face from the active UI setting.
 pub fn image(icon: Icon) -> Image {
-    let images = IMAGES.get_or_init(|| Icon::ALL.iter().copied().map(render).collect());
+    image_for(icon, dark_face())
+}
+
+/// The 16×16 image for `icon` for a light or dark face.
+pub fn image_for(icon: Icon, dark: bool) -> Image {
+    let images = if dark {
+        DARK_IMAGES.get_or_init(|| Icon::ALL.iter().copied().map(|i| render(i, true)).collect())
+    } else {
+        IMAGES.get_or_init(|| {
+            Icon::ALL
+                .iter()
+                .copied()
+                .map(|i| render(i, false))
+                .collect()
+        })
+    };
     images[icon.index()].clone()
 }
 
-/// The disabled, embossed-grey variant for `icon`.
+/// The disabled, embossed-grey variant for `icon`, light-face or dark-face from
+/// the active UI setting.
 pub fn disabled_image(icon: Icon) -> Image {
-    let images =
-        DISABLED_IMAGES.get_or_init(|| Icon::ALL.iter().copied().map(render_disabled).collect());
+    disabled_image_for(icon, dark_face())
+}
+
+/// The disabled variant for a light or dark face.
+pub fn disabled_image_for(icon: Icon, dark: bool) -> Image {
+    let images = if dark {
+        DARK_DISABLED_IMAGES.get_or_init(|| {
+            Icon::ALL
+                .iter()
+                .copied()
+                .map(|i| render_disabled(i, true))
+                .collect()
+        })
+    } else {
+        DISABLED_IMAGES.get_or_init(|| {
+            Icon::ALL
+                .iter()
+                .copied()
+                .map(|i| render_disabled(i, false))
+                .collect()
+        })
+    };
     images[icon.index()].clone()
 }
 
 /// An `ImageList` holding every icon in [`Icon::ALL`] order, ready for toolbars,
 /// menus, trees and lists.
 pub fn image_list() -> ImageList {
+    image_list_for(dark_face())
+}
+
+/// An `ImageList` with the light or dark-face icon variant.
+pub fn image_list_for(dark: bool) -> ImageList {
     let mut list = ImageList::new(16, 16);
     for &icon in Icon::ALL {
-        list.add(&image(icon));
+        list.add(&image_for(icon, dark));
     }
     list
 }

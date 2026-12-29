@@ -719,6 +719,7 @@ impl Application for App {
         let settings = Settings::load();
         let appearance =
             crate::appearance::apply(ui, &settings.theme, &settings.color_scheme, None);
+        crate::appearance::sync_icons(ui.scheme());
         ui.set_command_bar_style(CommandBarStyle::Flat);
         let images = art::images();
         ui.set_menu_images(images.clone());
@@ -1257,7 +1258,28 @@ impl App {
     /// Rebuilds every cached picture and prepared text that contains scheme
     /// colors after a theme or color scheme change.
     pub(crate) fn refresh_after_appearance(&mut self, ui: &mut Ui<Msg>) {
+        crate::appearance::sync_icons(ui.scheme());
+        let images = art::images();
+        ui.set_menu_images(images.clone());
+        let old_toolbar = self.toolbar;
+        ui.remove(old_toolbar);
+        self.toolbar = ui.add(self.form, toolbar::build(images));
+        self.tree.refresh_theme(ui, self.project_tree);
         let project = self.open.as_ref().map(|open| open.project.clone());
+        self.find.refresh_theme(ui, project.as_deref());
+        self.problem_state.refresh_theme(ui);
+        crate::shell::git_panel::refresh_theme(ui, &self.git.widgets);
+        if let Some(layout) = self.welcome_layout.as_ref() {
+            crate::shell::welcome::refresh_theme(ui, layout);
+        }
+        if let Some(page) = self.start_page.clone() {
+            crate::shell::start::apply_model(
+                ui,
+                &page,
+                &self.start_state.model,
+                &self.start_state.geometry,
+            );
+        }
         for document in &mut self.documents {
             if let Some(editor) = document.editor.as_mut() {
                 record_editor::refresh_theme(ui, editor);
@@ -1295,9 +1317,17 @@ impl App {
         if let Some(dock) = self.properties_dock.as_ref() {
             crate::map_edit::properties::refresh_theme(ui, dock);
         }
+        if let Some(dock) = self.entity_list_dock.as_mut() {
+            dock.revision = u64::MAX;
+        }
+        if let (Some(map_key), Some(open)) = (self.last_map_key.clone(), self.open.as_ref()) {
+            let revision = open.project.revision();
+            self.rebuild_properties_dock(ui, &map_key, revision);
+        }
         if self.open.is_some() {
             self.refresh_map_docks(ui);
         }
+        self.refresh_commands(ui);
     }
 
     /// Refreshes every derived surface after a project mutation: other open

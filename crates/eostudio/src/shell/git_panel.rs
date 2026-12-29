@@ -255,6 +255,17 @@ impl GitPanelState {
     }
 }
 
+/// Rebuilds the Git panel's icon buttons and list images for a new light/dark face.
+pub(crate) fn refresh_theme(ui: &mut Ui<Msg>, widgets: &GitWidgets) {
+    use eostudio::icons::{Icon, image};
+    ui[widgets.new_branch_button].set_image(Some(image(Icon::GitBranch)));
+    ui[widgets.pull_button].set_image(Some(image(Icon::GitPull)));
+    ui[widgets.push_button].set_image(Some(image(Icon::GitPush)));
+    ui[widgets.fetch_button].set_image(Some(image(Icon::GitFetch)));
+    ui[widgets.commit_button].set_image(Some(image(Icon::GitCommit)));
+    ui[widgets.list].set_small_images(base_images());
+}
+
 fn base_images() -> ImageList {
     let mut images = ImageList::new(16, 16);
     for table in [

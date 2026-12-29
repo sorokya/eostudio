@@ -763,3 +763,51 @@ fn r7_map_spec_icons_on_grass_stone_and_wood_sheets() {
         std::fs::write(dir.join(filename), png).expect("write sheet PNG");
     }
 }
+
+#[test]
+fn icons_have_light_edge_variant_for_dark_faces() {
+    use eostudio::icons::{Icon, image_for, image_list_for};
+    let light_list = image_list_for(false);
+    let dark_list = image_list_for(true);
+    assert_ne!(light_list.len(), 0);
+    for &icon in Icon::ALL {
+        let light = image_for(icon, false);
+        let dark = image_for(icon, true);
+        assert_eq!((dark.width(), dark.height()), (16, 16), "{}", icon.name());
+        assert_ne!(
+            light.rgba(),
+            dark.rgba(),
+            "{} has a dark variant",
+            icon.name()
+        );
+        let light_px = light.rgba();
+        let dark_px = dark.rgba();
+        assert_eq!(light_px.len(), dark_px.len());
+        let mut bright = false;
+        for (l, d) in light_px
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(dark_px.as_chunks::<4>().0.iter())
+        {
+            assert_eq!(l[3], d[3], "{} keeps its silhouette", icon.name());
+            if d[3] > 0 {
+                let luma =
+                    (299 * u32::from(d[0]) + 587 * u32::from(d[1]) + 114 * u32::from(d[2])) / 1000;
+                if luma >= 180 {
+                    bright = true;
+                }
+                let light_luma =
+                    (299 * u32::from(l[0]) + 587 * u32::from(l[1]) + 114 * u32::from(l[2])) / 1000;
+                if l[3] > 0 && light_luma < 60 {
+                    assert!(
+                        luma >= 165,
+                        "{} dark outline pixel is lifted on dark faces: {l:?} -> {d:?}",
+                        icon.name()
+                    );
+                }
+            }
+        }
+        assert!(bright, "{} dark variant has a bright edge", icon.name());
+    }
+}
