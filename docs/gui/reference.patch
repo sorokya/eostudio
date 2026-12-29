@@ -1,3 +1,2178 @@
+diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
+--- a/client/adapt/GuiReference.cpp	1969-12-31 19:00:00.000000000 -0500
++++ b/client/adapt/GuiReference.cpp	2026-12-29 02:16:18.780712122 -0500
+@@ -0,0 +1,2163 @@
++// GUI reference driver: sets the 0.3.29K client's state directly (no server), renders each screen/state once, and
++// writes its picture and drawing-call record (docs/gui/reference.md). Built into the 0.3.29K tree only.
++#include <vcl.h>
++#pragma hdrstop
++
++#ifdef VERITY_GAME_0329K
++
++#include "GuiReference.h"
++#include "Animationprotector.h"
++#include "Configuration.h"
++#include "Ctrl_bossbars.h"
++#include "Ctrl_credits.h"
++#include "Ctrl_game.h"
++#include "Ctrl_interface.h"
++#include "Ctrl_into.h"
++#include "Ctrl_menu.h"
++#include "Ctrl_notification.h"
++#include "Ctrl_popupelement.h"
++#include "Ctrl_status.h"
++#include "Ctrl_chat.h"
++#include "Ctrl_gamebars.h"
++#include "Ctrl_group.h"
++#include "Ctrl_help.h"
++#include "Ctrl_inventory.h"
++#include "Ctrl_news.h"
++#include "Ctrl_playerlist.h"
++#include "Ctrl_settings.h"
++#include "Ctrl_skills.h"
++#include "Ctrl_spells.h"
++#include "Ctrl_tooltip.h"
++#include "Classvalues.h"
++#include "Itemvalues.h"
++#include "Npcvalues.h"
++#include "Skillvalues.h"
++#include "Sys_effects.h"
++#include "Sys_items.h"
++#include "Sys_npcs.h"
++#include "Mapprotection.h"
++#include "Mapobject.h"
++#include "Gfx_mapicons.h"
++#include "Gfx_mapitems.h"
++#include "Gfx_subitem.h"
++#include "Gfx_icon.h"
++#include "Gfx_maptiles.h"
++#include "Gfx_mapwalls.h"
++#include "Gfx_mapobjects.h"
++#include "Gfx_mapmasks.h"
++#include "Gfx_maptops.h"
++#include "Gfx_mapblends.h"
++#include "Gfx_mapeffects.h"
++#include "Gfx_mapnpcs.h"
++#include "Fileprotection.h"
++#include "Filethemes.h"
++#include "Gfx_edits.h"
++#include "Gfx_game.h"
++#include "Gfx_global_sprites.h"
++#include "Gfx_interface.h"
++#include "Gfx_menu.h"
++#include "Gfxprotection.h"
++#include "Gfxvault.h"
++#include "Packetcontrols.h"
++#include "Stringunit.h"
++#include "Sys_edits.h"
++#include "Sys_mouse.h"
++#include "Sys_players.h"
++#include "Tmainform.h"
++
++#include <verity/gfx/GuiRecorder.h>
++#include <verity/legacy/Loop.h>
++
++#include <ctime>
++#include <unistd.h>
++
++#include <algorithm>
++#include <cstdio>
++#include <cstdlib>
++#include <filesystem>
++#include <fstream>
++#include <functional>
++#include <string>
++#include <vector>
++
++// Fixed clock and timestamps for deterministic reference captures.
++extern "C" time_t time(time_t* t)
++{
++    const time_t fixed = 1767000000; // 2025-12-29 12:00:00 UTC
++    if (t)
++        *t = fixed;
++    return fixed;
++}
++
++namespace {
++
++struct IndexEntry {
++    std::string file;
++    std::string screen;
++    std::string state;
++    std::string contents;
++    std::string hovered;
++};
++
++struct Driver {
++    std::string out;
++    bool ran = false;
++    std::vector<IndexEntry> index;
++
++    static Driver& Instance()
++    {
++        static Driver driver;
++        return driver;
++    }
++
++    void Run();
++    void Snap(const std::string& name, const std::string& screen, const std::string& state,
++              const std::string& contents, const std::string& hovered, const std::function<void()>& draw);
++    void ClearScreen();
++    void SavePicture(const std::string& name);
++    void WriteIndex();
++    void MenuGraphicsFor(const std::string& kind);
++    void ResetMenu();
++    void AddAccountEdits(bool filled);
++    void AddLoginEdits(bool skipSoftpad, bool filled);
++    void AddCreateCharacter();
++    void AddChangePassword();
++    void CharacterSelect(int count);
++    void RenderMenu(const std::function<void()>& extra = nullptr);
++    int game_cx = 12;
++    int game_cy = 17;
++    int heal_item = 1;
++    void GameInit();
++    void GameResetUi();
++    void LoadPendingAll();
++    void GameSnap(const std::string& name, const std::string& screen, const std::string& state,
++                  const std::string& contents, const std::string& hovered, const std::function<void()>& setup,
++                  bool skip_reset = false);
++};
++
++std::string Env(const char* name)
++{
++    const char* v = std::getenv(name);
++    return v ? v : "";
++}
++
++void Driver::ClearScreen()
++{
++    if (!MainForm || !MainForm->OffscreenSurface)
++        return;
++    TDDBltFX fx;
++    fx.FillColor = 0;
++    TRect r;
++    r.left = 0;
++    r.top = 0;
++    r.right = 640;
++    r.bottom = 480;
++    MainForm->OffscreenSurface->Blt(&r, 0, 0, DDBLT_COLORFILL | DDBLT_WAIT, &fx);
++}
++
++void Driver::SavePicture(const std::string& name)
++{
++    const std::string bmp = out + "/.bmp/" + name + ".bmp";
++    ::unlink(bmp.c_str());
++    MainForm->OffscreenSurface->SaveToFile(MainForm->Dx_Draw1, AnsiString(bmp.c_str()));
++    const std::string png = out + "/" + name + ".png";
++    const std::string cmd = "magick \"" + bmp + "\" -strip -define png:exclude-chunks=date,time \"" + png + "\" 2>/dev/null";
++    if (std::system(cmd.c_str()) == 0)
++        ::unlink(bmp.c_str());
++}
++
++void Driver::Snap(const std::string& name, const std::string& screen, const std::string& state,
++                  const std::string& contents, const std::string& hovered, const std::function<void()>& draw)
++{
++    ClearScreen();
++    verity::gui::SetTargetSurface(MainForm->OffscreenSurface);
++    verity::gui::Clear();
++    verity::gui::SetMapScene(false);
++    verity::gui::Begin();
++    draw();
++    verity::gui::End();
++    SavePicture(name);
++    verity::gui::WriteJson(out + "/" + name + ".json");
++    verity::gui::Clear();
++    IndexEntry entry;
++    entry.file = name + ".json";
++    entry.screen = screen;
++    entry.state = state;
++    entry.contents = contents;
++    entry.hovered = hovered;
++    index.push_back(std::move(entry));
++}
++
++void Driver::WriteIndex()
++{
++    std::ofstream f(out + "/index.json", std::ios::binary);
++    if (!f)
++        return;
++    auto esc = [](const std::string& s) {
++        std::string o = "\"";
++        for (char c : s) {
++            if (c == '"' || c == '\\')
++                o += '\\';
++            if (c == '\n')
++                o += "\\n";
++            else
++                o += c;
++        }
++        o += '"';
++        return o;
++    };
++    f << "[\n";
++    for (std::size_t i = 0; i < index.size(); ++i) {
++        const auto& e = index[i];
++        f << "  {\"file\":" << esc(e.file) << ",\"image\":" << esc(e.file.substr(0, e.file.size() - 5) + ".png")
++          << ",\"screen\":" << esc(e.screen) << ",\"state\":" << esc(e.state) << ",\"contents\":" << esc(e.contents)
++          << ",\"hovered\":" << esc(e.hovered) << "}" << (i + 1 < index.size() ? "," : "") << "\n";
++    }
++    f << "]\n";
++}
++
++void Driver::ResetMenu()
++{
++    MainForm->animation->SetScreenMode(ScreenMode_Menu);
++    MainForm->animation->SetSubState(MenuScreen_Main);
++    MainForm->animation->SetFrameCounter(20);
++    MainForm->edits->Clear();
++    MainForm->edits->caret_enabled = false;
++    MainForm->edits->caret_blink_on = false;
++    MainForm->animation->credits->Stop();
++    MainForm->animation->menu->is_message_open = false;
++    MainForm->animation->menu->is_text_window_open = false;
++    MainForm->animation->menu->is_form_open = false;
++    MainForm->animation->menu->is_loading_world = false;
++    MainForm->animation->menu->message_shows_image = false;
++    MainForm->animation->menu->message_close_button_hover = false;
++    MainForm->animation->menu->message_confirm_button_hover = false;
++    MainForm->animation->menu->text_scroll_up_hover = false;
++    MainForm->animation->menu->text_scroll_down_hover = false;
++    MainForm->animation->menu->text_window_ok_button_hover = false;
++    MainForm->animation->menu->form_ok_button_hover = false;
++    MainForm->animation->menu->form_cancel_button_hover = false;
++    MainForm->animation->menu->create_account_button_hover = false;
++    MainForm->animation->menu->play_button_hover = false;
++    MainForm->animation->menu->credits_button_hover = false;
++    MainForm->animation->menu->exit_button_hover = false;
++    MainForm->animation->menu->account_create_button_hover = false;
++    MainForm->animation->menu->account_cancel_button_hover = false;
++    MainForm->animation->menu->corner_close_hover = false;
++    MainForm->animation->menu->confirm_ok_hover = false;
++    MainForm->animation->menu->login_ok_button_hover = false;
++    MainForm->animation->menu->login_cancel_button_hover = false;
++    MainForm->animation->menu->change_password_button_hover = false;
++    MainForm->animation->menu->new_character_button_hover = false;
++    MainForm->animation->menu->first_slot_login_hover = false;
++    MainForm->animation->menu->second_slot_login_hover = false;
++    MainForm->animation->menu->third_slot_login_hover = false;
++    MainForm->animation->menu->first_slot_delete_hover = false;
++    MainForm->animation->menu->second_slot_delete_hover = false;
++    MainForm->animation->menu->third_slot_delete_hover = false;
++    MainForm->animation->menu->gender_arrow_hover = false;
++    MainForm->animation->menu->hair_style_arrow_hover = false;
++    MainForm->animation->menu->hair_color_arrow_hover = false;
++    MainForm->animation->menu->skin_arrow_hover = false;
++    MainForm->animation->menu->wide_confirm_hover = false;
++    MainForm->animation->menu->wide_cancel_hover = false;
++    MainForm->animation->menu->preview_hover = false;
++    MainForm->animation->menu->recover_pending = false;
++    MainForm->animation->menu->recover_step = 0;
++    MainForm->animation->menu->activation_step = 0;
++    MainForm->animation->menu->reset_anim_ticks = 0;
++    MainForm->animation->menu->signup_anim_ticks = 0;
++    MainForm->animation->menu->cursor_blink = 0;
++    MainForm->animation->menu->grid_column = 1;
++    MainForm->animation->menu->grid_row = 1;
++    MainForm->animation->menu->up_key_lit = false;
++    MainForm->animation->menu->down_key_lit = false;
++    MainForm->animation->menu->left_key_lit = false;
++    MainForm->animation->menu->right_key_lit = false;
++    MainForm->animation->menu->space_key_lit = false;
++    MainForm->animation->menu->select_key_lit = false;
++    MainForm->animation->menu->delete_key_lit = false;
++    MainForm->animation->menu->SetEnteringGame(false);
++    MainForm->animation->menu->SetMapNeeded(false);
++    MainForm->animation->menu->SetItemFileNeeded(false);
++    MainForm->animation->menu->SetNpcFileNeeded(false);
++    MainForm->animation->menu->SetSkillFileNeeded(false);
++    MainForm->animation->menu->SetClassFileNeeded(false);
++    MainForm->animation->menu->SetReservedFileNeeded(false);
++    MainForm->gfx->menu->email_text_set = false;
++    MainForm->gfx->menu->email_scrolls = false;
++    MainForm->gfx->menu->shown_gender = 1;
++    MainForm->gfx->menu->shown_skin = 999;
++    MainForm->gfx->menu->shown_page = 999;
++    MainForm->gfx->menu->shown_hair_color = 999;
++    MainForm->config->skip_softpad = false;
++}
++
++void Driver::MenuGraphicsFor(const std::string& kind)
++{
++    auto& menu = *MainForm->gfx->menu;
++    menu.background_id = 130;
++    menu.artwork_id = 141;
++    MainForm->gfx->side_artwork_id = 161;
++    if (kind == "main") {
++        MainForm->gfx->LoadMainMenuScreen(false);
++    } else if (kind == "create-account") {
++        int lib = MainForm->gfx_vault->OpenLibrary(GfxLibrary_MenuInterface);
++        if (lib) {
++            menu.LoadBackground(lib, 130);
++            menu.DrawFormLabels(0, 0);
++            menu.LoadArtwork(lib, 161);
++            menu.DrawArtworkOnBackground(SIDE_ARTWORK_X, SIDE_ARTWORK_Y);
++        }
++    } else if (kind == "login") {
++        MainForm->gfx->LoadLoginScreen();
++    } else if (kind == "password-grid") {
++        MainForm->gfx->LoadPasswordScreen();
++    } else if (kind == "character-select") {
++        int lib = MainForm->gfx_vault->OpenLibrary(GfxLibrary_MenuInterface);
++        if (lib) {
++            menu.LoadBackground(lib, 130);
++            menu.DrawSlotFrameOnBackground(334, 36);
++            menu.DrawSlotFrameOnBackground(334, 160);
++            menu.DrawSlotFrameOnBackground(334, 284);
++            menu.LoadArtwork(lib, 161);
++            menu.DrawArtworkOnBackground(SIDE_ARTWORK_X, SIDE_ARTWORK_Y);
++        }
++    } else if (kind == "password-reset-1") {
++        MainForm->gfx->LoadPasswordResetScreen(1, false);
++    } else if (kind == "password-reset-2") {
++        MainForm->gfx->LoadPasswordResetScreen(2, false);
++    } else if (kind == "password-reset-3") {
++        MainForm->gfx->LoadPasswordResetScreen(3, false);
++    } else if (kind == "signup-0") {
++        MainForm->gfx->LoadSignupCodeScreen(0, false);
++    } else if (kind == "signup-1") {
++        MainForm->gfx->LoadSignupCodeScreen(1, false);
++    }
++    // Name the menu's surfaces for the record's source description.
++    verity::gui::NameSurface(menu.background, "menu.background", true);
++    verity::gui::NameSurface(menu.artwork, "menu.artwork", false);
++    verity::gui::NameSurface(menu.main_menu_buttons, "menu.main_menu_buttons", false);
++    verity::gui::NameSurface(menu.wide_buttons, "menu.wide_buttons", false);
++    verity::gui::NameSurface(menu.small_buttons, "menu.small_buttons", false);
++    verity::gui::NameSurface(menu.corner_button, "menu.corner_button", false);
++    verity::gui::NameSurface(menu.scroll_icons, "menu.scroll_icons", false);
++    verity::gui::NameSurface(menu.message_box_background, "menu.message_box_background", false);
++    verity::gui::NameSurface(menu.list_box_background, "menu.list_box_background", false);
++    verity::gui::NameSurface(menu.create_character_background, "menu.create_character_background", false);
++    verity::gui::NameSurface(menu.progress_bar, "menu.progress_bar", false);
++    verity::gui::NameSurface(menu.slot_icons, "menu.slot_icons", false);
++    verity::gui::NameSurface(menu.key_sheet, "menu.key_sheet", false);
++    verity::gui::NameSurface(menu.checkbox_sheet, "menu.checkbox_sheet", false);
++    verity::gui::NameSurface(menu.form_sheet, "menu.form_sheet", false);
++    verity::gui::NameSurface(menu.label_sheet, "menu.label_sheet", false);
++    verity::gui::NameSurface(menu.upper_panel, "menu.upper_panel", false);
++    verity::gui::NameSurface(menu.lower_panel, "menu.lower_panel", false);
++    verity::gui::NameSurface(menu.slot_frame, "menu.slot_frame", false);
++    verity::gui::NameSurface(menu.hair_styles, "menu.hair_styles", true);
++    verity::gui::NameSurface(menu.animation_sheet, "menu.animation_sheet", false);
++}
++
++void Driver::AddAccountEdits(bool filled)
++{
++    MainForm->edits->Clear();
++    MainForm->edits->AddEdit(EditId_AccountName, EditGroup_Menu, ACCOUNT_FORM_EDIT_X, ACCOUNT_NAME_EDIT_Y, 242,
++                             EDIT_LINE_HEIGHT);
++    MainForm->edits->AddEdit(EditId_AccountPassword, EditGroup_Menu, ACCOUNT_FORM_EDIT_X, ACCOUNT_PASSWORD_EDIT_Y,
++                             242, EDIT_LINE_HEIGHT);
++    MainForm->edits->AddEdit(EditId_ConfirmPassword, EditGroup_Menu, ACCOUNT_FORM_EDIT_X, ACCOUNT_CONFIRM_EDIT_Y,
++                             242, EDIT_LINE_HEIGHT);
++    MainForm->edits->AddEdit(EditId_AccountDetailA, EditGroup_Menu, ACCOUNT_FORM_EDIT_X, ACCOUNT_EDIT8_Y, 242,
++                             EDIT_LINE_HEIGHT);
++    MainForm->edits->AddEdit(EditId_AccountDetailB, EditGroup_Menu, ACCOUNT_FORM_EDIT_X, ACCOUNT_EDIT9_Y, 242,
++                             EDIT_LINE_HEIGHT);
++    MainForm->edits->AddEdit(EditId_Email, EditGroup_Menu, ACCOUNT_FORM_EDIT_X, ACCOUNT_EDIT10_Y, 221,
++                             EDIT_LINE_HEIGHT);
++    MainForm->edits->SetPasswordMode(EditId_AccountPassword, true);
++    MainForm->edits->SetPasswordMode(EditId_ConfirmPassword, true);
++    MainForm->edits->SetShowStrength(EditId_AccountPassword, true);
++    MainForm->edits->SetAllowSpaces(EditId_AccountName, true);
++    MainForm->edits->SetAllowSpaces(EditId_AccountPassword, false);
++    MainForm->edits->SetAllowSpaces(EditId_ConfirmPassword, false);
++    MainForm->edits->SetAllowSpaces(EditId_Email, false);
++    MainForm->edits->SetCharFilter(EditId_AccountName, EditCharFilter_Alphanumeric);
++    MainForm->edits->SetCharFilter(EditId_AccountPassword, EditCharFilter_Password);
++    MainForm->edits->SetCharFilter(EditId_ConfirmPassword, EditCharFilter_Password);
++    MainForm->edits->SetCharFilter(EditId_AccountDetailA, EditCharFilter_Letters);
++    MainForm->edits->SetCharFilter(EditId_AccountDetailB, EditCharFilter_Letters);
++    MainForm->edits->SetCharFilter(EditId_Email, EditCharFilter_Email);
++    MainForm->edits->SetMaxLength(EditId_AccountName, 16);
++    MainForm->edits->SetMaxLength(EditId_AccountPassword, 16);
++    MainForm->edits->SetMaxLength(EditId_ConfirmPassword, 16);
++    MainForm->edits->FocusEdit(EditId_AccountName);
++    MainForm->edits->caret_enabled = true;
++    if (filled) {
++        MainForm->edits->SetText(EditId_AccountName, "newplayer");
++        MainForm->edits->SetText(EditId_AccountPassword, "Secret123!");
++        MainForm->edits->SetText(EditId_ConfirmPassword, "Secret123!");
++        MainForm->edits->SetText(EditId_AccountDetailA, "Alex");
++        MainForm->edits->SetText(EditId_AccountDetailB, "Morgan");
++        MainForm->edits->SetText(EditId_Email, "alex@example.com");
++    }
++}
++
++void Driver::AddLoginEdits(bool skipSoftpad, bool filled)
++{
++    MainForm->edits->Clear();
++    MainForm->config->skip_softpad = skipSoftpad;
++    if (skipSoftpad) {
++        MainForm->animation->SetSubState(MenuScreen_Login);
++        MainForm->edits->AddEdit(EditId_AccountName, EditGroup_Menu, LOGIN_EDIT_X, 308, 141, EDIT_LINE_HEIGHT);
++        MainForm->edits->AddEdit(EditId_Password, EditGroup_Menu, LOGIN_EDIT_X, 339, 141, EDIT_LINE_HEIGHT);
++        MainForm->edits->SetCharFilter(EditId_AccountName, EditCharFilter_Alphanumeric);
++        MainForm->edits->SetCharFilter(EditId_Password, EditCharFilter_Password);
++        MainForm->edits->SetAllowSpaces(EditId_AccountName, true);
++        MainForm->edits->SetAllowSpaces(EditId_Password, false);
++        MainForm->edits->SetPasswordMode(EditId_Password, true);
++        MainForm->edits->SetMaxLength(EditId_AccountName, 16);
++        MainForm->edits->SetMaxLength(EditId_Password, 16);
++        MainForm->edits->FocusEdit(EditId_AccountName);
++        if (filled) {
++            MainForm->edits->SetText(EditId_AccountName, "newplayer");
++            MainForm->edits->SetText(EditId_Password, "Secret123!");
++        }
++    } else {
++        MainForm->animation->SetSubState(MenuScreen_GridAccountName);
++        MainForm->edits->AddEdit(EditId_AccountName, EditGroup_Menu, LOGIN_EDIT_X, GRID_LOGIN_NAME_EDIT_Y, 161,
++                                 EDIT_LINE_HEIGHT);
++        MainForm->edits->SetCharFilter(EditId_AccountName, EditCharFilter_Letters);
++        MainForm->edits->SetAllowSpaces(EditId_AccountName, true);
++        MainForm->edits->SetMaxLength(EditId_AccountName, 16);
++        MainForm->edits->FocusEdit(EditId_AccountName);
++        if (filled)
++            MainForm->edits->SetText(EditId_AccountName, "newplayer");
++    }
++    MainForm->edits->caret_enabled = true;
++}
++
++void Driver::CharacterSelect(int count)
++{
++    MainForm->players->Clear();
++    MainForm->players->AddCharacterSlots();
++    for (int i = 1; i <= 3; ++i) {
++        const int id = 999990 + i;
++        if (i <= count) {
++            MainForm->players->SetDrawGroup(id, CharacterSlotState_Empty);
++            const char* names[3] = {"Aria", "Bram", "Cora"};
++            MainForm->players->SetName(id, names[i - 1]);
++            MainForm->players->SetCharacterId(id, 100 + i);
++            MainForm->players->SetDisplayNumber(id, i + 1);
++            MainForm->players->SetGender(id, i % 2);
++            MainForm->players->SetHairStyle(id, i * 2);
++            MainForm->players->SetHairColor(id, i);
++            MainForm->players->SetSkin(id, i % 3);
++            MainForm->players->SetBadgeLevel(id, i == 2 ? 1 : 0);
++            MainForm->players->SetDirection(id, 0);
++            MainForm->players->ReloadGraphics(id);
++        } else {
++            MainForm->players->SetDrawGroup(id, CharacterSlotState_Taken);
++        }
++    }
++    for (int pass = 0; pass < 200; ++pass) {
++        bool pending = false;
++        for (int i = 0; i < (int)MainForm->players->GetCount(); ++i) {
++            Player p = MainForm->players->GetPlayer(i);
++            if (p.graphics_pending)
++                pending = true;
++        }
++        if (!pending)
++            break;
++        MainForm->players->LoadPendingGraphics();
++    }
++    MainForm->animation->menu->login_enabled = true;
++    MainForm->animation->menu->delete_armed_slot = 0;
++    MenuGraphicsFor("character-select");
++    MainForm->animation->SetSubState(MenuScreen_CharacterSelect);
++}
++
++void Driver::AddCreateCharacter()
++{
++    MainForm->gfx->LoadCreateCharacterPanel();
++    MainForm->players->RemovePreviewPlayer();
++    MainForm->players->AddPreviewPlayer(0, 0);
++    MainForm->players->SetPreviewPosition(MainForm->animation->menu->form_x + 385,
++                                          MainForm->animation->menu->form_y + 94);
++    for (int pass = 0; pass < 40; ++pass) {
++        bool pending = false;
++        for (int i = 0; i < (int)MainForm->players->GetCount(); ++i) {
++            Player p = MainForm->players->GetPlayer(i);
++            if (p.graphics_pending)
++                pending = true;
++        }
++        if (!pending)
++            break;
++        MainForm->players->LoadPendingGraphics();
++    }
++    MainForm->edits->Clear();
++    MainForm->edits->AddEdit(EditId_InputBox, EditGroup_Menu, MainForm->animation->menu->form_x + 113,
++                             MainForm->animation->menu->form_y + 38, 132, EDIT_LINE_HEIGHT);
++    MainForm->edits->SetTextColor(EditId_InputBox, MainForm->themes->color_popup_edits);
++    MainForm->edits->SetCharFilter(EditId_InputBox, EditCharFilter_Letters);
++    MainForm->edits->SetCaseMode(EditId_InputBox, EditCaseMode_Name);
++    MainForm->edits->SetAllowSpaces(EditId_InputBox, false);
++    MainForm->edits->SetBackgroundVisible(EditId_InputBox, false);
++    MainForm->edits->SetBorderVisible(EditId_InputBox, false);
++    MainForm->edits->SetMaxLength(EditId_InputBox, 12);
++    MainForm->edits->SetText(EditId_InputBox, "Aria");
++    MainForm->edits->FocusEdit(EditId_InputBox);
++    MainForm->animation->menu->create_character_enabled = true;
++    MainForm->edits->caret_enabled = true;
++    MainForm->animation->menu->OpenFormWindow(CHARACTER_CREATE_DIALOG);
++}
++
++void Driver::AddChangePassword()
++{
++    MainForm->gfx->LoadChangePasswordPanel();
++    MainForm->animation->menu->change_password_enabled = true;
++    MainForm->edits->Clear();
++    const int fx = MainForm->animation->menu->form_x;
++    const int fy = MainForm->animation->menu->form_y;
++    MainForm->edits->AddEdit(EditId_AccountName, EditGroup_Menu, fx + 200, fy + 39, 226, EDIT_LINE_HEIGHT);
++    MainForm->edits->AddEdit(EditId_OldPassword, EditGroup_Menu, fx + 200, fy + 76, 226, EDIT_LINE_HEIGHT);
++    MainForm->edits->AddEdit(EditId_NewPassword, EditGroup_Menu, fx + 200, fy + 128, 226, EDIT_LINE_HEIGHT);
++    MainForm->edits->AddEdit(EditId_ConfirmNewPassword, EditGroup_Menu, fx + 200, fy + 166, 226, EDIT_LINE_HEIGHT);
++    for (int id : {EditId_AccountName, EditId_OldPassword, EditId_NewPassword, EditId_ConfirmNewPassword}) {
++        MainForm->edits->SetBackgroundVisible(id, false);
++        MainForm->edits->SetBorderVisible(id, false);
++        MainForm->edits->SetTextColor(id, MainForm->themes->color_popup_edits);
++        MainForm->edits->SetMaxLength(id, 16);
++    }
++    MainForm->edits->SetAllowSpaces(EditId_AccountName, true);
++    MainForm->edits->SetAllowSpaces(EditId_OldPassword, false);
++    MainForm->edits->SetAllowSpaces(EditId_NewPassword, false);
++    MainForm->edits->SetAllowSpaces(EditId_ConfirmNewPassword, false);
++    MainForm->edits->SetCharFilter(EditId_AccountName, EditCharFilter_Alphanumeric);
++    MainForm->edits->SetCharFilter(EditId_OldPassword, EditCharFilter_Password);
++    MainForm->edits->SetCharFilter(EditId_NewPassword, EditCharFilter_Password);
++    MainForm->edits->SetCharFilter(EditId_ConfirmNewPassword, EditCharFilter_Password);
++    MainForm->edits->SetPasswordMode(EditId_NewPassword, true);
++    MainForm->edits->SetPasswordMode(EditId_ConfirmNewPassword, true);
++    MainForm->edits->SetShowStrength(EditId_NewPassword, true);
++    MainForm->edits->SetText(EditId_AccountName, "newplayer");
++    MainForm->edits->SetText(EditId_OldPassword, "OldPass1!");
++    MainForm->edits->SetText(EditId_NewPassword, "NewPass2!");
++    MainForm->edits->SetText(EditId_ConfirmNewPassword, "NewPass2!");
++    MainForm->edits->FocusEdit(EditId_AccountName);
++    MainForm->edits->caret_enabled = true;
++    MainForm->animation->menu->OpenFormWindow(CHANGE_PASSWORD_DIALOG);
++}
++
++void Driver::RenderMenu(const std::function<void()>& extra)
++{
++    MainForm->RenderMainLoop_Menu();
++    if (extra)
++        extra();
++}
++
++void Driver::LoadPendingAll()
++{
++    for (int pass = 0; pass < 80; ++pass) {
++        MainForm->gfx->tiles->LoadPendingGraphic();
++        MainForm->gfx->walls->LoadPendingGraphic();
++        MainForm->gfx->objects->LoadPendingGraphic();
++        MainForm->gfx->masks->LoadPendingGraphic();
++        MainForm->gfx->tops->LoadPendingGraphic();
++        MainForm->gfx->blends->LoadPendingGraphic();
++        MainForm->gfx->items->LoadPendingGraphics();
++        MainForm->gfx->icons->LoadPendingGraphic();
++        MainForm->gfx->effects->LoadPendingGraphic();
++        MainForm->gfx->npc_cache->LoadPendingGraphic();
++        MainForm->players->LoadPendingGraphics();
++    }
++    for (int pass = 0; pass < 60; ++pass) {
++        bool pending = false;
++        for (int i = 0; i < (int)MainForm->players->GetCount(); ++i) {
++            Player p = MainForm->players->GetPlayer(i);
++            if (p.graphics_pending)
++                pending = true;
++        }
++        if (!pending)
++            break;
++        MainForm->players->LoadPendingGraphics();
++    }
++}
++
++void Driver::GameInit()
++{
++    auto& anim = *MainForm->animation;
++    anim.SetScreenMode(ScreenMode_Game);
++    anim.SetSubState(GamePanel_Chat);
++    anim.SetFrameCounter(20);
++
++    MainForm->config->SetStatusWidget(2);
++    MainForm->config->SetShowBalloons(true);
++    MainForm->config->SetShowShadows(true);
++    MainForm->config->SetShowGridCursor(false);
++    MainForm->config->SetMinimapMode(MinimapMode_Toggled);
++    MainForm->config->SetMinimapIcons(true);
++    MainForm->config->SetMinimapGrid(false);
++    MainForm->config->SetExtendedTooltip(true);
++    MainForm->config->SetElementalIcons(true);
++    MainForm->config->SetAcceptPrivateMessages(true);
++    MainForm->config->SetAcceptRequests(true);
++    MainForm->config->SetFilterEnabled(true);
++    MainForm->config->SetStrictFilter(false);
++    MainForm->config->SetLogChat(false);
++    MainForm->config->SetWasdKeys(false);
++    MainForm->config->SetAlwaysGhost(false);
++    MainForm->config->SetShowBalloonName(true);
++    MainForm->config->SetSoundVolume(100);
++    MainForm->config->SetMusicEnabled(0);
++    MainForm->config->hotkey_notifications = 1;
++    MainForm->config->SetAutoDropDamageBar(false);
++    MainForm->config->SetAutoDropRecoverBar(false);
++    MainForm->config->SetAutoDropExpBar(false);
++
++    // Load the pub files normally fetched after login.
++    MainForm->item_values->Load();
++    MainForm->npc_values->Load();
++    MainForm->skill_values->Load();
++    MainForm->class_values->Load();
++    heal_item = 1;
++    const int item_count = MainForm->item_values->Count();
++    for (int id = 1; id <= item_count && id < 200; ++id) {
++        if (MainForm->item_values->GetType(id) == EifItemType_Heal) {
++            heal_item = id;
++            break;
++        }
++    }
++
++    MainForm->gfx->CreateGameGraphics();
++    MainForm->gfx->LoadGameGraphics();
++
++    // A small fixed map from the client data.
++    MainForm->map->LoadMap(1);
++    game_cx = MainForm->map->GetWidth() > 4 ? MainForm->map->GetWidth() / 2 : 12;
++    game_cy = MainForm->map->GetHeight() > 4 ? MainForm->map->GetHeight() / 2 : 17;
++    MainForm->map->center_x = game_cx;
++    MainForm->map->center_y = game_cy;
++    MainForm->map->scroll_offset_x = -32 * game_cx + 32 * game_cy;
++    MainForm->map->scroll_offset_y = -16 * game_cx - 16 * game_cy;
++    MainForm->map->scroll_shift_x = 0;
++    MainForm->map->scroll_shift_y = 0;
++    MainForm->map->tile_frame = 0;
++    MainForm->map->warp_pending = false;
++    MainForm->map->loading_map = false;
++    MainForm->map->has_boss = false;
++    MainForm->map->cursor_x = game_cx + 2;
++    MainForm->map->cursor_y = game_cy;
++    MainForm->map->cursor_moved = false;
++
++    MainForm->net_client->SetPlayerId(1000);
++    MainForm->net_client->SetAdminLevel(0);
++
++    MainForm->players->Clear();
++    {
++        Player self(game_cx, game_cy, "Aria", 0, 0, 2, 1, true);
++        self.player_id = 1000;
++        self.direction = FacingDirection_Down;
++        self.CreateResources();
++        MainForm->players->players.push_back(self);
++        Player other(game_cx + 2, game_cy + 1, "Bram", 0, 1, 3, 2, true);
++        other.player_id = 1001;
++        other.direction = FacingDirection_Left;
++        other.guild_tag = "NW";
++        other.CreateResources();
++        MainForm->players->players.push_back(other);
++        MainForm->players->SortByPosition();
++        MainForm->players->ReloadGraphics(1000);
++        MainForm->players->ReloadGraphics(1001);
++    }
++    MainForm->npcs->Clear();
++    MainForm->effects->Clear();
++    MainForm->map_items->ClearAll();
++    LoadPendingAll();
++
++    auto& st = *MainForm->animation->interface_controller->status;
++    st.character_name = "Aria";
++    st.character_second_text = "the Brave";
++    st.class_id = 1;
++    st.guild_name = "Night Watch";
++    st.guild_tag = "NW";
++    st.guild_rank_name = "Scout";
++    st.guild_rank = 2;
++    st.weight = 37;
++    st.max_weight = 100;
++    st.level = 7;
++    st.experience = 1250;
++    st.experience_to_next_level = 300;
++    st.next_level_experience = 0;
++    st.health = 86;
++    st.max_health = 100;
++    st.mana = 42;
++    st.max_mana = 60;
++    st.stamina = 75;
++    st.max_stamina = 100;
++    st.gold = 1234;
++    st.alignment = 120;
++    st.stat_points = 5;
++    st.skill_points = 3;
++    st.damage_min = 4;
++    st.damage_max = 9;
++    st.hitrate = 80;
++    st.dodge = 25;
++    st.armor = 18;
++    st.stat_str = 12;
++    st.stat_int = 7;
++    st.stat_wis = 9;
++    st.stat_agi = 14;
++    st.stat_con = 11;
++    st.stat_cha = 6;
++    st.is_low_health = false;
++    st.flash_ticks = 0;
++    st.MarkDirty();
++
++    auto& bars = *MainForm->animation->interface_controller->game_bars;
++    bars.SetHealthBar(86, 100);
++    bars.SetManaBar(42, 60);
++    bars.SetStaminaBar(75, 100);
++    bars.SetExperienceBar(1250, 1550);
++    bars.show_health_text = false;
++    bars.show_mana_text = false;
++    bars.show_stamina_text = false;
++    bars.show_experience_text = false;
++    bars.MarkDirty();
++
++    MainForm->edits->Clear();
++    MainForm->edits->AddEdit(EditId_Chat, EditGroup_Game, 120, 309, 470, EDIT_LINE_HEIGHT);
++    MainForm->edits->SetTextColor(EditId_Chat, MainForm->themes->color_chat_edit);
++    MainForm->edits->SetMaxLength(EditId_Chat, 128);
++    MainForm->edits->SetBackgroundVisible(EditId_Chat, false);
++    MainForm->edits->SetBorderVisible(EditId_Chat, false);
++    MainForm->edits->FocusEdit(EditId_Chat);
++    MainForm->edits->caret_enabled = false;
++
++    MainForm->gfx->interface_graphics->minimap_visible = 0;
++    // Name the game's shared surfaces.
++    auto& ig = *MainForm->gfx->interface_graphics;
++    verity::gui::NameSurface(ig.hud_background, "interface.hud_background", false);
++    verity::gui::NameSurface(ig.hud_sheet, "interface.hud_sheet", false);
++    verity::gui::NameSurface(ig.tab_buttons, "interface.tab_buttons", false);
++    verity::gui::NameSurface(ig.corner_button, "interface.corner_button", false);
++    verity::gui::NameSurface(ig.panel_background, "interface.panel_background", false);
++    verity::gui::NameSurface(ig.chat_tabs, "interface.chat_tabs", false);
++    verity::gui::NameSurface(ig.chat_mode_icons, "interface.chat_mode_icons", false);
++    verity::gui::NameSurface(ig.chat_input_background, "interface.chat_input_background", false);
++    verity::gui::NameSurface(ig.scroll_icons, "interface.scroll_icons", false);
++    verity::gui::NameSurface(ig.small_icons, "interface.small_icons", false);
++    verity::gui::NameSurface(ig.list_icons, "interface.list_icons", false);
++    verity::gui::NameSurface(ig.control_sheet, "interface.control_sheet", false);
++    verity::gui::NameSurface(ig.inventory_buttons, "interface.inventory_buttons", false);
++    verity::gui::NameSurface(ig.status_icons, "interface.status_icons", false);
++    verity::gui::NameSurface(ig.minimap_tiles, "interface.minimap_tiles", false);
++    verity::gui::NameSurface(ig.loading_icon, "interface.loading_icon", false);
++    verity::gui::NameSurface(ig.tooltip_background, "interface.tooltip_background", false);
++    verity::gui::NameSurface(ig.clock_background, "interface.clock_background", false);
++    verity::gui::NameSurface(ig.group_icons, "interface.group_icons", false);
++    verity::gui::NameSurface(ig.popup_icons, "interface.popup_icons", false);
++    verity::gui::NameSurface(ig.element_icons, "interface.element_icons", false);
++    verity::gui::NameSurface(ig.hud_icons, "interface.hud_icons", false);
++}
++
++void Driver::GameResetUi()
++{
++    auto& ic = *MainForm->animation->interface_controller;
++    auto& anim = *MainForm->animation;
++    anim.SetScreenMode(ScreenMode_Game);
++    MainForm->gfx->interface_graphics->minimap_visible = 0;
++    MainForm->map->warp_pending = false;
++    MainForm->map->loading_map = false;
++    MainForm->map->has_boss = false;
++    MainForm->map->map_type = 0;
++    MainForm->map->map_attribute = 0;
++    anim.game->message_visible = false;
++    anim.game->large_box_visible = false;
++    anim.game->input_box_visible = false;
++    anim.game->form_visible = false;
++    anim.game->amount_box_visible = false;
++    anim.game->player_menu_visible = false;
++    anim.game->message_ok_hovered = false;
++    anim.game->message_cancel_hovered = false;
++    anim.game->large_box_ok_hovered = false;
++    anim.game->large_box_cancel_hovered = false;
++    anim.game->amount_ok_hovered = false;
++    anim.game->amount_cancel_hovered = false;
++    anim.game->input_box_ok_hovered = false;
++    anim.game->input_box_cancel_hovered = false;
++    anim.popup->is_visible = false;
++    anim.popup->is_rendered = false;
++    anim.popup->needs_render = false;
++    anim.boss_bars->HideAll();
++    anim.notification->Hide();
++    anim.interface_controller->is_shaking = false;
++    anim.interface_controller->shake_offset = 0;
++    anim.interface_controller->timed_text_visible = false;
++    anim.interface_controller->status_message_state = 0;
++    anim.interface_controller->status_message_timer = 0;
++    anim.interface_controller->status_message_hold = 0;
++    anim.interface_controller->gold_drop_warning_pending = false;
++    anim.interface_controller->welcome_notice_pending = false;
++    anim.interface_controller->inventory_button_hover = false;
++    anim.interface_controller->minimap_button_hover = false;
++    anim.interface_controller->spells_button_hover = false;
++    anim.interface_controller->skills_button_hover = false;
++    anim.interface_controller->chat_button_hover = false;
++    anim.interface_controller->status_button_hover = false;
++    anim.interface_controller->players_button_hover = false;
++    anim.interface_controller->group_button_hover = false;
++    anim.interface_controller->third_right_button_hover = false;
++    anim.interface_controller->settings_button_hover = false;
++    anim.interface_controller->help_button_hover = false;
++    anim.interface_controller->friends_button_hover = false;
++    anim.interface_controller->ignore_button_hover = false;
++    anim.interface_controller->corner_button_hover = false;
++    anim.interface_controller->full_redraw_pending = false;
++    anim.interface_controller->status->is_low_health = false;
++    anim.interface_controller->status->low_health_ticks = 0;
++    anim.interface_controller->status->flash_ticks = 0;
++    anim.interface_controller->status->stat_points = 5;
++    anim.interface_controller->status->skill_points = 3;
++    anim.interface_controller->status->health = 86;
++    anim.interface_controller->status->mana = 42;
++    anim.interface_controller->status->stamina = 75;
++    anim.interface_controller->game_bars->show_health_text = false;
++    anim.interface_controller->game_bars->show_mana_text = false;
++    anim.interface_controller->game_bars->show_stamina_text = false;
++    anim.interface_controller->game_bars->show_experience_text = false;
++    anim.interface_controller->game_bars->SetHealthBar(86, 100);
++    anim.interface_controller->game_bars->SetManaBar(42, 60);
++    anim.interface_controller->game_bars->SetStaminaBar(75, 100);
++    anim.interface_controller->game_bars->SetExperienceBar(1250, 1550);
++    anim.interface_controller->game_bars->MarkDirty();
++    anim.interface_controller->chat->ResetChat();
++    MainForm->config->SetStatusWidget(2);
++    anim.interface_controller->inventory->has_hover = false;
++    anim.interface_controller->inventory->hover_col = -1;
++    anim.interface_controller->inventory->hover_row = -1;
++    anim.interface_controller->inventory->left_button_hovered = false;
++    anim.interface_controller->inventory->right_button_hovered = false;
++    anim.interface_controller->spells->has_hover = false;
++    anim.interface_controller->spells->awaiting_target = false;
++    anim.interface_controller->spells->is_casting = false;
++    anim.interface_controller->skills->has_hover = false;
++    anim.interface_controller->skills->has_selection = false;
++    anim.interface_controller->skills->selected_skill_id = -1;
++    anim.interface_controller->spells->selected_spell_id = -1;
++    anim.interface_controller->player_list->scroll_up_hovered = false;
++    anim.interface_controller->player_list->scroll_down_hovered = false;
++    anim.interface_controller->group->scroll_up_hovered = false;
++    anim.interface_controller->group->scroll_down_hovered = false;
++    anim.interface_controller->settings->hovered_option = SettingOption_None;
++    anim.interface_controller->help->scroll_up_hovered = false;
++    anim.interface_controller->help->scroll_down_hovered = false;
++    anim.interface_controller->news->scroll_up_hovered = false;
++    anim.interface_controller->news->scroll_down_hovered = false;
++    for (int i = 0; i < (int)MainForm->players->players.size(); ++i) {
++        Player& p = MainForm->players->players[i];
++        p.HideBalloon();
++        p.text_label_shown = false;
++        p.hover_label_shown = false;
++        p.health_bar_shown = false;
++        p.health_bar_start = false;
++        p.damage_shown = false;
++        p.damage_start = false;
++        p.emoting = false;
++        p.emote_start = false;
++        p.walking = false;
++        p.walk_start = false;
++        p.effect_running = false;
++        p.effect_start = false;
++        p.attacking = false;
++        p.attack_start = false;
++        p.casting = false;
++        p.cast_start = false;
++    }
++    MainForm->edits->SetText(EditId_Chat, "");
++    MainForm->edits->caret_enabled = false;
++    MainForm->edits->FocusEdit(EditId_Chat);
++    if (!MainForm->edits->edits.empty())
++        MainForm->edits->edits[0].dirty = true;
++    MainForm->edits->tick_redraw = true;
++}
++
++void Driver::GameSnap(const std::string& name, const std::string& screen, const std::string& state,
++                      const std::string& contents, const std::string& hovered,
++                      const std::function<void()>& setup, bool skip_reset)
++{
++    if (!skip_reset)
++        GameResetUi();
++    setup();
++    LoadPendingAll();
++    auto renderFrame = [&] {
++        auto& ic = *MainForm->animation->interface_controller;
++        MainForm->animation_tick_due = true;
++        MainForm->redraw_needed = true;
++        ic.full_redraw_pending = true;
++        ic.full_redraw_countdown = 1;
++        ic.button_hover_dirty = true;
++        ic.corner_hover_dirty = true;
++        ic.is_invalidated = true;
++        ic.status_message_hold = 0;
++        ic.game_bars->MarkDirty();
++        ic.status->MarkDirty();
++        MainForm->clock_text = "x";
++        if (!MainForm->edits->edits.empty())
++            MainForm->edits->edits[0].dirty = true;
++        MainForm->edits->tick_redraw = true;
++        switch (MainForm->animation->GetSubState()) {
++        case GamePanel_Chat:
++            MainForm->gfx->LoadChatPanel();
++            ic.chat->text_dirty = true;
++            ic.chat->scrollbar_dirty = true;
++            break;
++        case GamePanel_Inventory:
++            MainForm->gfx->LoadInventoryPanel();
++            ic.inventory->MarkItemsDirty();
++            ic.inventory->MarkHoverDirty();
++            break;
++        case GamePanel_Spells:
++            MainForm->gfx->LoadSpellPanel();
++            ic.spells->MarkDirty();
++            ic.spells->buttons_dirty = true;
++            break;
++        case GamePanel_Skills:
++            MainForm->gfx->LoadSkillPanel();
++            ic.skills->MarkDirty();
++            ic.skills->buttons_dirty = true;
++            break;
++        case GamePanel_Status:
++            MainForm->gfx->LoadStatusPanel();
++            ic.status->MarkDirty();
++            break;
++        case GamePanel_Playerlist:
++            MainForm->gfx->LoadPlayerlistPanel();
++            ic.player_list->MarkListDirty();
++            ic.player_list->scroll_dirty = true;
++            break;
++        case GamePanel_Group:
++            MainForm->gfx->LoadGroupPanel();
++            ic.group->MarkListDirty();
++            ic.group->scroll_dirty = true;
++            break;
++        case GamePanel_Settings:
++            MainForm->gfx->LoadSettingsPanel();
++            ic.settings->MarkDirty();
++            break;
++        case GamePanel_News:
++            MainForm->gfx->LoadNewsPanel();
++            ic.news->MarkTextDirty();
++            ic.news->scroll_dirty = true;
++            break;
++        case GamePanel_Help:
++            MainForm->gfx->LoadHelpPanel();
++            ic.help->MarkTextDirty();
++            ic.help->scroll_dirty = true;
++            break;
++        default:
++            MainForm->gfx->LoadChatPanel();
++            ic.chat->text_dirty = true;
++            break;
++        }
++        ic.is_invalidated = true;
++        MainForm->RenderMainLoop_Game();
++    };
++    // Prime the lazily requested map tiles, player sheets and panel icons without recording, then capture a clean
++    // frame once everything is in memory.
++    for (int pass = 0; pass < 6; ++pass) {
++        ClearScreen();
++        renderFrame();
++        MainForm->animation_tick_due = false;
++        LoadPendingAll();
++    }
++    Snap(name, screen, state, contents, hovered, [&] {
++        ClearScreen();
++        renderFrame();
++    });
++}
++
++void Driver::Run()
++{
++    out = Env("VERITY_GUI_REFERENCE_OUT");
++    if (out.empty())
++        out = "/home/sorokya/Projects/EO/eostudio/target/gui-reference";
++    std::error_code ec;
++    std::filesystem::create_directories(out + "/.bmp", ec);
++    verity::gui::SetTargetSurface(MainForm->OffscreenSurface);
++
++    // Deterministic clock/status text for game captures.
++    MainForm->config->SetStatusWidget(2);
++    MainForm->animation->interface_controller->status->weight = 37;
++    MainForm->animation->interface_controller->status->max_weight = 100;
++    MainForm->config->SetShowBalloons(true);
++    MainForm->config->SetShowShadows(true);
++    MainForm->config->SetShowGridCursor(false);
++    MainForm->config->SetMinimapMode(MinimapMode_Toggled);
++    MainForm->config->SetMinimapIcons(true);
++    MainForm->config->SetMinimapGrid(false);
++
++    // ---- Intro ----
++    ResetMenu();
++    MainForm->animation->SetScreenMode(ScreenMode_Intro);
++    MainForm->animation->intro->clear_screen_pending = false;
++    MainForm->animation->intro->logo_redraw_pending = false;
++    MainForm->animation->intro->is_animating = false;
++    Snap("intro-logo", "intro", "logo", "0.3.29K client logo", "", [&] {
++        MainForm->animation->intro->logo_redraw_pending = true;
++        MainForm->RenderMainLoop_Intro();
++    });
++
++    // ---- Main menu ----
++    auto mainState = [&](const std::string& state, const std::string& hovered, const std::function<void()>& set) {
++        ResetMenu();
++        MenuGraphicsFor("main");
++        MainForm->animation->SetSubState(MenuScreen_Main);
++        set();
++        Snap("main-menu-" + state, "main menu", state, "Menu background 130 with artwork 141; version text", hovered,
++             [&] { RenderMenu(); });
++    };
++    mainState("normal", "", [] {});
++    mainState("create-account-hover", "Create Account button",
++              [] { MainForm->animation->menu->create_account_button_hover = true; });
++    mainState("play-hover", "Play button", [] { MainForm->animation->menu->play_button_hover = true; });
++    mainState("credits-hover", "Credits button", [] { MainForm->animation->menu->credits_button_hover = true; });
++    mainState("exit-hover", "Exit button", [] { MainForm->animation->menu->exit_button_hover = true; });
++
++    // ---- Credits ----
++    ResetMenu();
++    MenuGraphicsFor("main");
++    MainForm->animation->SetSubState(MenuScreen_Credits);
++    MainForm->SampleCreditNameColor();
++    {
++        auto* credits = MainForm->animation->credits;
++        credits->is_running = true;
++        credits->shown_lines->Clear();
++        credits->shown_styles->Clear();
++        credits->shown_y->Clear();
++        const int available = credits->credit_texts->Count;
++        const int show = available < 22 ? available : 22;
++        for (int i = 0; i < show; ++i) {
++            credits->shown_lines->Add(credits->credit_texts->Strings[i]);
++            credits->shown_styles->Add(credits->credit_styles->Strings[i]);
++            credits->shown_y->Add(IntToStr(60 + i * 20));
++        }
++    }
++    Snap("credits-scrolling", "credits", "scrolling", "Built-in credit lines at a fixed scroll position", "", [&] {
++        RenderMenu();
++    });
++
++    // ---- Create account ----
++    auto createAccountState = [&](const std::string& state, const std::string& contents,
++                                  const std::string& hovered, bool filled, const std::function<void()>& set) {
++        ResetMenu();
++        MenuGraphicsFor("create-account");
++        MainForm->animation->SetSubState(MenuScreen_CreateAccount);
++        AddAccountEdits(filled);
++        MainForm->animation->menu->OpenTextWindow();
++        MainForm->animation->menu->AddWrappedText("Please enter your account details below.", true);
++        MainForm->animation->menu->AddWrappedText(
++            "Choose an account name and a password with letters, numbers and a sign.", true);
++        MainForm->animation->menu->AddWrappedText("Your email address is only used to recover your account.", false);
++        set();
++        Snap("create-account-" + state, "create account", state, contents, hovered, [&] { RenderMenu(); });
++    };
++    createAccountState("empty", "Six empty account form boxes and the notice text window", "", false, [] {});
++    createAccountState("filled", "Alex Morgan, alex@example.com, account newplayer, password Secret123!", "",
++                       true, [] {});
++    createAccountState("create-hover", "Filled form", "Create button",
++                       true, [] { MainForm->animation->menu->account_create_button_hover = true; });
++    createAccountState("cancel-hover", "Filled form", "Cancel button",
++                       true, [] { MainForm->animation->menu->account_cancel_button_hover = true; });
++    createAccountState("close-hover", "Filled form", "Corner close button",
++                       true, [] { MainForm->animation->menu->corner_close_hover = true; });
++
++    // ---- Login layouts ----
++    {
++        ResetMenu();
++        MenuGraphicsFor("login");
++        AddLoginEdits(true, false);
++        Snap("login-plain-empty", "login", "plain-empty", "Account and password boxes, skip softpad on",
++             "Account name box focused", [&] { RenderMenu(); });
++    }
++    {
++        ResetMenu();
++        MenuGraphicsFor("login");
++        AddLoginEdits(true, true);
++        Snap("login-plain-filled", "login", "plain-filled", "Account newplayer, password Secret123!",
++             "Account name box focused", [&] { RenderMenu(); });
++    }
++    {
++        ResetMenu();
++        MenuGraphicsFor("login");
++        AddLoginEdits(true, true);
++        MainForm->animation->menu->confirm_ok_hover = true;
++        Snap("login-plain-confirm-hover", "login", "plain-confirm-hover", "Filled login", "OK button",
++             [&] { RenderMenu(); });
++    }
++    {
++        ResetMenu();
++        MenuGraphicsFor("login");
++        AddLoginEdits(true, true);
++        MainForm->animation->menu->login_ok_button_hover = true;
++        Snap("login-plain-login-hover", "login", "plain-login-hover", "Filled login", "Login button",
++             [&] { RenderMenu(); });
++    }
++    {
++        ResetMenu();
++        MenuGraphicsFor("login");
++        AddLoginEdits(true, true);
++        MainForm->animation->menu->login_cancel_button_hover = true;
++        Snap("login-plain-cancel-hover", "login", "plain-cancel-hover", "Filled login", "Cancel checkbox",
++             [&] { RenderMenu(); });
++    }
++    {
++        ResetMenu();
++        MenuGraphicsFor("login");
++        AddLoginEdits(false, false);
++        Snap("login-account-grid-empty", "login", "account-grid-empty",
++             "Lower panel with soft keypad, account name box", "Account name box focused", [&] { RenderMenu(); });
++    }
++    {
++        ResetMenu();
++        MenuGraphicsFor("login");
++        AddLoginEdits(false, true);
++        Snap("login-account-grid-filled", "login", "account-grid-filled",
++             "Lower panel with soft keypad, account name newplayer", "Account name box focused",
++             [&] { RenderMenu(); });
++    }
++    {
++        ResetMenu();
++        MenuGraphicsFor("password-grid");
++        MainForm->animation->SetSubState(MenuScreen_PasswordGrid);
++        MainForm->animation->menu->account_name = "Newplayer";
++        MainForm->animation->menu->password = "Secret1";
++        MainForm->animation->menu->grid_column = 2;
++        MainForm->animation->menu->grid_row = 3;
++        MainForm->animation->menu->cursor_blink = 5;
++        Snap("login-password-grid", "login", "password-grid",
++             "Upper panel with letter grid, account Newplayer, masked password", "Grid cursor on column 2 row 3",
++             [&] { RenderMenu(); });
++    }
++    {
++        ResetMenu();
++        MenuGraphicsFor("password-grid");
++        MainForm->animation->SetSubState(MenuScreen_PasswordGrid);
++        MainForm->animation->menu->account_name = "Newplayer";
++        MainForm->animation->menu->password = "Secret1";
++        MainForm->animation->menu->grid_column = 4;
++        MainForm->animation->menu->grid_row = 1;
++        MainForm->animation->menu->cursor_blink = 5;
++        MainForm->animation->menu->up_key_lit = true;
++        MainForm->animation->menu->left_key_lit = true;
++        MainForm->animation->menu->select_key_lit = true;
++        MainForm->animation->menu->space_key_lit = true;
++        MainForm->animation->menu->delete_key_lit = true;
++        MainForm->animation->menu->confirm_ok_hover = true;
++        Snap("login-password-grid-keys", "login", "password-grid-keys",
++             "Letter grid with arrow keys, space, select and delete lit; OK hovered",
++             "OK button, arrow keys", [&] { RenderMenu(); });
++    }
++    {
++        ResetMenu();
++        MenuGraphicsFor("password-grid");
++        MainForm->animation->SetSubState(MenuScreen_PasswordGrid);
++        MainForm->animation->menu->account_name = "Newplayer";
++        MainForm->animation->menu->password = "Secret1";
++        MainForm->animation->menu->login_ok_button_hover = true;
++        Snap("login-password-grid-login-hover", "login", "password-grid-login-hover",
++             "Letter grid, masked password", "Login button", [&] { RenderMenu(); });
++    }
++
++    // ---- Password reset steps ----
++    {
++        ResetMenu();
++        MenuGraphicsFor("password-reset-1");
++        MainForm->animation->SetSubState(MenuScreen_PasswordReset);
++        MainForm->animation->menu->recover_step = 0;
++        MainForm->edits->Clear();
++        MainForm->edits->AddEdit(EditId_AccountName, EditGroup_Menu, ACCOUNT_FORM_EDIT_X, 300, 242, EDIT_LINE_HEIGHT);
++        MainForm->edits->SetAllowSpaces(EditId_AccountName, true);
++        MainForm->edits->SetCharFilter(EditId_AccountName, EditCharFilter_Alphanumeric);
++        MainForm->edits->SetMaxLength(EditId_AccountName, 16);
++        MainForm->edits->FocusEdit(EditId_AccountName);
++        MainForm->edits->caret_enabled = true;
++        Snap("password-reset-account", "password reset", "step-1-account",
++             "Four instruction lines, account name box, confirm and cancel", "Account name box focused",
++             [&] { RenderMenu(); });
++    }
++    {
++        ResetMenu();
++        MenuGraphicsFor("password-reset-2");
++        MainForm->animation->SetSubState(MenuScreen_PasswordReset);
++        MainForm->animation->menu->recover_step = 2;
++        MainForm->animation->account_name = "Newplayer";
++        MainForm->edits->Clear();
++        MainForm->edits->AddEdit(EditId_Code, EditGroup_Menu, ACCOUNT_FORM_EDIT_X, 300, 80, EDIT_LINE_HEIGHT);
++        MainForm->edits->SetAllowSpaces(EditId_Code, false);
++        MainForm->edits->SetCharFilter(EditId_Code, EditCharFilter_Alphanumeric);
++        MainForm->edits->SetCaseMode(EditId_Code, EditCaseMode_Code);
++        MainForm->edits->SetMaxLength(EditId_Code, 7);
++        MainForm->edits->SetText(EditId_Code, "ABC1234");
++        MainForm->edits->FocusEdit(EditId_Code);
++        MainForm->edits->caret_enabled = true;
++        Snap("password-reset-code", "password reset", "step-2-code",
++             "Instruction lines with account Newplayer, 7-character code box", "Code box focused",
++             [&] { RenderMenu(); });
++    }
++    {
++        ResetMenu();
++        MenuGraphicsFor("password-reset-3");
++        MainForm->animation->SetSubState(MenuScreen_PasswordReset);
++        MainForm->animation->menu->recover_step = 3;
++        MainForm->animation->account_name = "Newplayer";
++        MainForm->edits->Clear();
++        MainForm->edits->AddEdit(EditId_AccountPassword, EditGroup_Menu, ACCOUNT_FORM_EDIT_X, 300, 242,
++                                 EDIT_LINE_HEIGHT);
++        MainForm->edits->AddEdit(EditId_ConfirmPassword, EditGroup_Menu, ACCOUNT_FORM_EDIT_X, 351, 242,
++                                 EDIT_LINE_HEIGHT);
++        MainForm->edits->SetPasswordMode(EditId_AccountPassword, true);
++        MainForm->edits->SetPasswordMode(EditId_ConfirmPassword, true);
++        MainForm->edits->SetShowStrength(EditId_AccountPassword, true);
++        MainForm->edits->SetAllowSpaces(EditId_AccountPassword, false);
++        MainForm->edits->SetAllowSpaces(EditId_ConfirmPassword, false);
++        MainForm->edits->SetCharFilter(EditId_AccountPassword, EditCharFilter_Password);
++        MainForm->edits->SetCharFilter(EditId_ConfirmPassword, EditCharFilter_Password);
++        MainForm->edits->SetMaxLength(EditId_AccountPassword, 16);
++        MainForm->edits->SetMaxLength(EditId_ConfirmPassword, 16);
++        MainForm->edits->SetText(EditId_AccountPassword, "NewPass2!");
++        MainForm->edits->SetText(EditId_ConfirmPassword, "NewPass2!");
++        MainForm->edits->FocusEdit(EditId_AccountPassword);
++        MainForm->edits->caret_enabled = true;
++        Snap("password-reset-new-password", "password reset", "step-3-new-password",
++             "Two masked password boxes with strength meter", "New password box focused", [&] { RenderMenu(); });
++    }
++
++    // ---- Sign-up code steps ----
++    {
++        ResetMenu();
++        MenuGraphicsFor("signup-0");
++        MainForm->animation->SetSubState(MenuScreen_SignupCode);
++        MainForm->animation->account_name = "Newplayer";
++        MainForm->animation->account_email = "alex@example.com";
++        MainForm->animation->menu->activation_step = 1;
++        MainForm->gfx->menu->email_text_set = false;
++        Snap("signup-code-wait", "sign-up code", "wait",
++             "Notice with account Newplayer and email alex@example.com, no code box yet", "",
++             [&] { RenderMenu(); });
++    }
++    {
++        ResetMenu();
++        MenuGraphicsFor("signup-1");
++        MainForm->animation->SetSubState(MenuScreen_SignupCode);
++        MainForm->animation->account_name = "Newplayer";
++        MainForm->animation->account_email = "alex@example.com";
++        MainForm->animation->menu->activation_step = 2;
++        MainForm->gfx->menu->email_text_set = false;
++        MainForm->edits->Clear();
++        MainForm->edits->AddEdit(EditId_Code, EditGroup_Menu, ACCOUNT_FORM_EDIT_X, 320, 80, EDIT_LINE_HEIGHT);
++        MainForm->edits->SetAllowSpaces(EditId_Code, false);
++        MainForm->edits->SetCharFilter(EditId_Code, EditCharFilter_Alphanumeric);
++        MainForm->edits->SetCaseMode(EditId_Code, EditCaseMode_Code);
++        MainForm->edits->SetMaxLength(EditId_Code, 7);
++        MainForm->edits->SetText(EditId_Code, "ABC1234");
++        MainForm->edits->FocusEdit(EditId_Code);
++        MainForm->edits->caret_enabled = true;
++        Snap("signup-code-entry", "sign-up code", "entry",
++             "Notice with email, 7-character code box ABC1234", "Code box focused", [&] { RenderMenu(); });
++    }
++
++    // ---- Character select (0 to 3 characters, hovers) ----
++    for (int n = 0; n <= 3; ++n) {
++        ResetMenu();
++        CharacterSelect(n);
++        Snap("character-select-" + std::to_string(n), "character select", std::to_string(n) + "-characters",
++             "Slot names Aria, Bram, Cora; characters shown " + std::to_string(n), "", [&] { RenderMenu(); });
++    }
++    {
++        // Hovers on character select
++        ResetMenu();
++        CharacterSelect(2);
++        MainForm->animation->menu->new_character_button_hover = true;
++        Snap("character-select-new-character-hover", "character select", "new-character-hover",
++             "Two characters", "New Character button", [&] { RenderMenu(); });
++    }
++    {
++        ResetMenu();
++        CharacterSelect(2);
++        MainForm->animation->menu->change_password_button_hover = true;
++        Snap("character-select-change-password-hover", "character select", "change-password-hover",
++             "Two characters", "Change Password button", [&] { RenderMenu(); });
++    }
++    {
++        ResetMenu();
++        CharacterSelect(2);
++        MainForm->animation->menu->first_slot_login_hover = true;
++        Snap("character-select-slot-login-hover", "character select", "slot-login-hover",
++             "Two characters", "First slot Log In button", [&] { RenderMenu(); });
++    }
++    {
++        ResetMenu();
++        CharacterSelect(2);
++        MainForm->animation->menu->first_slot_delete_hover = true;
++        Snap("character-select-slot-delete-hover", "character select", "slot-delete-hover",
++             "Two characters", "First slot Delete button", [&] { RenderMenu(); });
++    }
++
++    // ---- Create character form and change password form ----
++    {
++        ResetMenu();
++        CharacterSelect(2);
++        AddCreateCharacter();
++        MainForm->animation->menu->new_gender = 0;
++        MainForm->animation->menu->new_hair_style = 3;
++        MainForm->animation->menu->new_hair_color = 2;
++        MainForm->animation->menu->new_skin = 1;
++        Snap("create-character", "create character", "default",
++             "Form with name Aria, male, hair style 3, hair colour 2, skin 1; 3D preview player",
++             "Name box focused", [&] { RenderMenu(); });
++    }
++    {
++        ResetMenu();
++        CharacterSelect(2);
++        AddCreateCharacter();
++        MainForm->animation->menu->form_ok_button_hover = true;
++        Snap("create-character-ok-hover", "create character", "ok-hover", "Create character form",
++             "OK button", [&] { RenderMenu(); });
++    }
++    {
++        ResetMenu();
++        CharacterSelect(2);
++        AddCreateCharacter();
++        MainForm->animation->menu->form_cancel_button_hover = true;
++        Snap("create-character-cancel-hover", "create character", "cancel-hover", "Create character form",
++             "Cancel button", [&] { RenderMenu(); });
++    }
++    {
++        ResetMenu();
++        CharacterSelect(2);
++        AddChangePassword();
++        Snap("change-password", "change password", "default",
++             "Account newplayer, old password, new password and confirmation", "Account name box focused",
++             [&] { RenderMenu(); });
++    }
++    {
++        ResetMenu();
++        CharacterSelect(2);
++        AddChangePassword();
++        MainForm->animation->menu->form_ok_button_hover = true;
++        Snap("change-password-ok-hover", "change password", "ok-hover", "Change password form", "OK button",
++             [&] { RenderMenu(); });
++    }
++
++    // ---- Menu message boxes ----
++    auto msgState = [&](const std::string& state, int kind, const std::string& title, const std::string& line,
++                        const std::string& contents, const std::string& hovered, bool image, bool showConfirmHover,
++                        bool showCloseHover) {
++        ResetMenu();
++        MenuGraphicsFor("main");
++        MainForm->animation->SetSubState(MenuScreen_Main);
++        MainForm->animation->menu->ShowMessageBox(kind, AnsiString(title.c_str()), AnsiString(line.c_str()));
++        MainForm->animation->menu->message_shows_image = image;
++        MainForm->animation->menu->message_close_button_hover = showCloseHover;
++        MainForm->animation->menu->message_confirm_button_hover = showConfirmHover;
++        Snap("menu-message-" + state, "menu message box", state, contents, hovered, [&] { RenderMenu(); });
++    };
++    msgState("plain", MessageBoxKind_Plain, "Information", "Please check the fields and try again.",
++             "Plain notice box with OK button", "", false, false, false);
++    msgState("plain-hover", MessageBoxKind_Plain, "Information", "Please check the fields and try again.",
++             "Plain notice box", "OK button", false, false, true);
++    msgState("confirm", MessageBoxKind_Confirm, "Confirm", "Do you want to continue?", "Confirm box with OK and Cancel",
++             "", false, false, false);
++    msgState("confirm-hover", MessageBoxKind_Confirm, "Confirm", "Do you want to continue?", "Confirm box",
++             "Cancel button", false, true, false);
++    msgState("progress", MessageBoxKind_Progress, "Creating account", "Please wait while your account is created.",
++             "Progress box at 142 of 260 pixels", "", false, false, false);
++    msgState("image", MessageBoxKind_Plain, "Information", "Use the arrow keys to choose a letter.",
++             "Message box with keypad image", "", true, false, false);
++    msgState("recover-notice", MessageBoxKind_RecoverNotice, "Account recover",
++             "The account recover feature is not supported on this server.", "Recover notice", "", false, false,
++             false);
++    msgState("recover-accepted", MessageBoxKind_RecoverAccepted, "Account recover",
++             "Recover request accepted. Check your email.", "Recover accepted notice", "", false, false, false);
++    {
++        // Progress bar with account progress set.
++        ResetMenu();
++        MenuGraphicsFor("main");
++        MainForm->animation->SetSubState(MenuScreen_Main);
++        MainForm->animation->menu->ShowMessageBox(MessageBoxKind_Progress, "Creating account",
++                                                  "Please wait while your account is created.");
++        MainForm->animation->account_progress = 142;
++        Snap("menu-message-progress-filled", "menu message box", "progress-filled",
++             "Progress box at 142 of 260 pixels", "", [&] { RenderMenu(); });
++    }
++
++    // ---- Menu text window ----
++    {
++        ResetMenu();
++        MenuGraphicsFor("main");
++        MainForm->animation->SetSubState(MenuScreen_Main);
++        MainForm->animation->menu->OpenTextWindow();
++        Snap("menu-text-window-empty", "menu text window", "empty", "Empty text window", "OK button",
++             [&] { RenderMenu(); });
++    }
++    auto textWindow = [&](const std::string& state, int lines, int scroll, const std::string& hovered,
++                          const std::function<void()>& set) {
++        ResetMenu();
++        MenuGraphicsFor("main");
++        MainForm->animation->SetSubState(MenuScreen_Main);
++        MainForm->animation->menu->OpenTextWindow();
++        for (int i = 0; i < lines; ++i) {
++            MainForm->animation->menu->text_lines->Add(
++                "Notice line " + IntToStr(i + 1) + ": keep your account details safe.");
++            if (i % 3 == 2)
++                MainForm->animation->menu->text_lines->Add("");
++        }
++        MainForm->animation->menu->text_scroll_offset = scroll;
++        if (MainForm->animation->menu->text_lines->Count > 7) {
++            double frac = (double)scroll / (MainForm->animation->menu->text_lines->Count - 7);
++            MainForm->animation->menu->text_scrollbar_position = (int)(MENU_THUMB_TRAVEL * frac);
++        }
++        set();
++        Snap("menu-text-window-" + state, "menu text window", state,
++             "Notice lines " + std::to_string(lines) + " scrolled to line " + std::to_string(scroll), hovered,
++             [&] { RenderMenu(); });
++    };
++    textWindow("short", 4, 0, "", [] {});
++    textWindow("long-top", 22, 0, "", [] {});
++    textWindow("long-middle", 22, 8, "Scroll thumb in the middle", [] {});
++    textWindow("scroll-up-hover", 22, 8, "Scroll up arrow",
++               [] { MainForm->animation->menu->text_scroll_up_hover = true; });
++    textWindow("scroll-down-hover", 22, 8, "Scroll down arrow",
++               [] { MainForm->animation->menu->text_scroll_down_hover = true; });
++    textWindow("ok-hover", 22, 8, "OK button",
++               [] { MainForm->animation->menu->text_window_ok_button_hover = true; });
++
++    // ---- Loading and updating messages ----
++    auto loadingState = [&](const std::string& state, const std::string& contents, bool entering, int frame,
++                            bool mapNeeded, bool itemNeeded, bool npcNeeded, bool skillNeeded, bool classNeeded,
++                            bool guildNeeded) {
++        ResetMenu();
++        CharacterSelect(3);
++        MainForm->animation->menu->is_loading_world = true;
++        MainForm->animation->menu->loading_frame = frame;
++        MainForm->animation->menu->loading_tip = "Tip: press F1 for the game help.";
++        MainForm->animation->menu->SetEnteringGame(entering);
++        MainForm->animation->menu->SetMapNeeded(mapNeeded);
++        MainForm->animation->menu->SetItemFileNeeded(itemNeeded);
++        MainForm->animation->menu->SetNpcFileNeeded(npcNeeded);
++        MainForm->animation->menu->SetSkillFileNeeded(skillNeeded);
++        MainForm->animation->menu->SetClassFileNeeded(classNeeded);
++        MainForm->animation->menu->SetReservedFileNeeded(guildNeeded);
++        Snap("loading-" + state, "loading", state, contents, "", [&] { RenderMenu(); });
++    };
++    loadingState("wait", "Loading box frame 0 with Wait and a tip", false, 0, false, false, false, false, false, false);
++    loadingState("updating-map", "Loading box with Updating map", true, 2, true, false, false, false, false, false);
++    loadingState("updating-items", "Loading box with Updating items", true, 4, false, true, false, false, false,
++                 false);
++    loadingState("updating-npcs", "Loading box with Updating NPCs", true, 6, false, false, true, false, false, false);
++    loadingState("updating-skills", "Loading box with Updating skills", true, 8, false, false, false, true, false,
++                 false);
++    loadingState("updating-classes", "Loading box with Updating classes", true, 4, false, false, false, false, true,
++                 false);
++    loadingState("updating-guilds", "Loading box with Updating guilds", true, 6, false, false, false, false, false,
++                 true);
++    loadingState("loading-game", "Loading box with Loading game", true, 0, false, false, false, false, false, false);
++
++
++    // ================= Game screen and panels =================
++    GameInit();
++    auto* ic = MainForm->animation->interface_controller;
++    auto populateChat = [&] {
++        auto& chat = *ic->chat;
++        chat.ResetChat();
++        chat.first_private_name = "Mira";
++        chat.second_private_name = "Tobin";
++        chat.AddPrivateMessage(0, CHAT_COLOR_PRIVATE, "Mira", "Meet me at the market square.", true);
++        chat.AddPrivateMessage(0, CHAT_COLOR_PRIVATE, "Mira", "Bring the blue potion.", true);
++        chat.AddPrivateMessage(0, CHAT_COLOR_PRIVATE, "Mira", "Thank you!", true);
++        chat.last_private_tab_lines[0]->Clear();
++        chat.last_private_colors[0]->Clear();
++        chat.private_indents[1]->Clear();
++        for (int i = 0; i < 4; ++i) {
++            chat.last_private_tab_lines[0]->Add(i == 0 ? "Tobin  Trade?" : (i == 1 ? "Tobin  I can offer 200 gold." : (i == 2 ? "Tobin  Deal." : "Tobin  See you there.")));
++            chat.last_private_colors[0]->Add(IntToStr(CHAT_COLOR_PRIVATE));
++            chat.private_indents[1]->Add("0");
++        }
++        chat.AddLocalMessage(ChatIcon_Speech, CHAT_COLOR_DEFAULT, "Bram", "Hello Aria, welcome to town!", true);
++        chat.AddLocalMessage(ChatIcon_Speech, CHAT_COLOR_DEFAULT, "Cora", "The woods are dangerous tonight.", true);
++        chat.AddLocalMessage(ChatIcon_Server, CHAT_COLOR_SYSTEM, "Guard", "Move along now.", true);
++        chat.AddLocalMessage(ChatIcon_Speech, CHAT_COLOR_DEFAULT, "Bram", "Want to hunt together?", true);
++        chat.AddLocalMessage(ChatIcon_Speech, CHAT_COLOR_DEFAULT, "Aria", "Sure, give me a minute.", true);
++        chat.AddLocalMessage(ChatIcon_Speech, CHAT_COLOR_DEFAULT, "Cora", "I will join too.", true);
++        chat.AddLocalMessage(ChatIcon_Speech, CHAT_COLOR_DEFAULT, "Bram", "Great!", true);
++        chat.AddLocalMessage(ChatIcon_Speech, CHAT_COLOR_DEFAULT, "Aria", "Where should we meet?", true);
++        chat.AddLocalMessage(ChatIcon_Speech, CHAT_COLOR_DEFAULT, "Bram", "By the fountain.", true);
++        chat.AddGlobalMessage(ChatIcon_Announce, CHAT_COLOR_SYSTEM, "Server", "Double experience is on this weekend!", true, false);
++        chat.AddGlobalMessage(ChatIcon_Announce, CHAT_COLOR_SYSTEM, "Server", "Please remember to vote for us.", true, false);
++        chat.AddGroupMessage(ChatIcon_Party, CHAT_COLOR_DEFAULT, "Cora", "Ready to go?", true);
++        chat.AddGroupMessage(ChatIcon_Party, CHAT_COLOR_DEFAULT, "Aria", "Almost ready.", true);
++        chat.AddGroupMessage(ChatIcon_Party, CHAT_COLOR_DEFAULT, "Bram", "I am at the fountain.", true);
++        chat.AddSystemMessage(ChatIcon_Server, CHAT_COLOR_SYSTEM, "Welcome to Endless Online.", true);
++        chat.AddSystemMessage(ChatIcon_Experience, CHAT_COLOR_DEFAULT, "You gained 25 experience points.", true);
++        chat.AddSystemMessage(ChatIcon_ItemPickedUp, CHAT_COLOR_DEFAULT, "You picked up 12 gold.", true);
++        chat.AddSystemMessage(ChatIcon_Server, CHAT_COLOR_SYSTEM, "Press F1 for help.", true);
++        chat.AddSystemMessage(ChatIcon_Server, CHAT_COLOR_SYSTEM, "Have fun!", true);
++        chat.AddSystemMessage(ChatIcon_Warning, CHAT_COLOR_WARNING, "Do not share your password.", true);
++    };
++    auto populateInventory = [&] {
++        auto& inv = *ic->inventory;
++        inv.Clear();
++        MainForm->edits->SetText(EditId_Chat, "Greetings from the GUI reference!");
++        const int count = MainForm->item_values->Count();
++        int added = 0;
++        for (int id = 1; id <= count && added < 16; ++id) {
++            int size = MainForm->item_values->GetSize(id);
++            if (size < 1 || size > 2)
++                continue;
++            if (id == 1) {
++                inv.AddItem(1, 1234, true);
++                added++;
++                continue;
++            }
++            inv.AddItem(id, 1 + (id % 5), true);
++            added++;
++        }
++        inv.MarkItemsDirty();
++        inv.MarkHoverDirty();
++    };
++    auto fillSpells = [&](int how_many, int level_base) {
++        auto& sp = *ic->spells;
++        sp.Reset();
++        sp.known_spells.clear();
++        int scount = MainForm->skill_values->Count();
++        int made = 0;
++        for (int id = 1; id <= scount && made < how_many; ++id) {
++            SkillValue* sk = MainForm->skill_values->GetSkill(id - 1);
++            if (!sk)
++                continue;
++            SpellItem si(id);
++            si.grid_x = made % 8;
++            si.grid_y = made / 8;
++            si.level = 10 + ((made * 17 + level_base) % 80);
++            si.is_visible = true;
++            si.is_placed = true;
++            sp.spells.push_back(si);
++            made++;
++        }
++        sp.MarkDirty();
++    };
++    auto fillSkills = [&](int how_many) {
++        auto& skc = *ic->skills;
++        skc.Reset();
++        int scount = MainForm->skill_values->Count();
++        int made = 0;
++        for (int id = 1; id <= scount && made < how_many; ++id) {
++            SkillValue* sk = MainForm->skill_values->GetSkill(id - 1);
++            if (!sk)
++                continue;
++            SkillItem si{};
++            si.grid_x = made % 8;
++            si.grid_y = made / 8;
++            si.skill_id = id;
++            si.level = 10 + (made * 13) % 80;
++            si.is_visible = 1;
++            skc.skills.push_back(si);
++            made++;
++        }
++        skc.MarkDirty();
++    };
++    auto setStatusMsg = [&](const char* text) {
++        ic->status_message_hold = 0;
++        ic->ShowStatusMessage(StatusCategory_Information, text);
++        ic->status_message_state = 1;
++        ic->status_message_timer = 10;
++    };
++
++    // Main screen: baseline and features.
++    GameSnap("main-screen-base", "main screen", "base",
++             "Map 1 at its centre, player Aria and Bram, status bars, chat panel, clock weight 37/100", "", [&] {
++                 populateChat();
++                 ic->chat->active_tab = 3;
++                 MainForm->animation->SetSubState(GamePanel_Chat);
++             });
++    GameSnap("main-screen-status-line", "main screen", "status-line", "Status line: Information - Welcome to Endless Online.",
++             "", [&] {
++                 populateChat();
++                 MainForm->animation->SetSubState(GamePanel_Chat);
++                 ic->chat->active_tab = 3;
++                 setStatusMsg("Welcome to Endless Online.");
++             });
++    GameSnap("main-screen-chat-line", "main screen", "chat-line",
++             "Chat input line with text; chat mode icon normal", "", [&] {
++                 populateChat();
++                 MainForm->animation->SetSubState(GamePanel_Chat);
++                 ic->chat->active_tab = 3;
++                 MainForm->edits->SetText(EditId_Chat, "Hello everyone!");
++                 MainForm->edits->caret_enabled = true;
++             });
++    GameSnap("main-screen-bar-texts", "main screen", "status-bar-texts",
++             "All four status bars showing numbers: health 86/100, mana 42/60, stamina 75/100, exp", "", [&] {
++                 populateChat();
++                 MainForm->animation->SetSubState(GamePanel_Chat);
++                 ic->chat->active_tab = 3;
++                 ic->game_bars->show_health_text = true;
++                 ic->game_bars->show_mana_text = true;
++                 ic->game_bars->show_stamina_text = true;
++                 ic->game_bars->show_experience_text = true;
++                 ic->game_bars->health_text_timer = 40;
++                 ic->game_bars->mana_text_timer = 40;
++                 ic->game_bars->stamina_text_timer = 40;
++                 ic->game_bars->experience_text_timer = 40;
++                 MainForm->config->SetStatusWidget(1);
++             });
++    GameSnap("main-screen-clock", "main screen", "clock", "Clock widget showing the frozen time 12:00", "", [&] {
++                 populateChat();
++                 MainForm->animation->SetSubState(GamePanel_Chat);
++                 ic->chat->active_tab = 3;
++                 MainForm->config->SetStatusWidget(0);
++             });
++    GameSnap("main-screen-corner-hover", "main screen", "corner-button-hover", "Corner exit button hovered", "Corner button",
++             [&] {
++                 populateChat();
++                 MainForm->animation->SetSubState(GamePanel_Chat);
++                 ic->chat->active_tab = 3;
++                 ic->corner_button_hover = true;
++             });
++    {
++        struct TabHover { const char* state; const char* hovered; int which; };
++        for (int tab = 0; tab < 10; ++tab) {
++            const char* names[10] = {"inventory", "minimap", "spells", "skills", "chat", "status", "players", "group",
++                                     "settings", "help"};
++            const char* labels[10] = {"Inventory tab", "Minimap tab", "Spells tab", "Skills tab", "Chat tab",
++                                      "Status tab", "Players tab", "Group tab", "Settings tab", "Help tab"};
++            GameSnap(std::string("main-screen-tab-hover-") + names[tab], "main screen",
++                     std::string("tab-hover-") + names[tab], "Chat panel with one HUD tab hovered", labels[tab], [&, tab] {
++                         populateChat();
++                         MainForm->animation->SetSubState(GamePanel_Chat);
++                         ic->chat->active_tab = 3;
++                         if (tab == 0) ic->inventory_button_hover = true;
++                         if (tab == 1) ic->minimap_button_hover = true;
++                         if (tab == 2) ic->spells_button_hover = true;
++                         if (tab == 3) ic->skills_button_hover = true;
++                         if (tab == 4) ic->chat_button_hover = true;
++                         if (tab == 5) ic->status_button_hover = true;
++                         if (tab == 6) ic->players_button_hover = true;
++                         if (tab == 7) ic->group_button_hover = true;
++                         if (tab == 8) ic->settings_button_hover = true;
++                         if (tab == 9) ic->help_button_hover = true;
++                     });
++        }
++    }
++    GameSnap("main-screen-friends-hover", "main screen", "friends-tab-hover", "Chat panel, friends tab hovered",
++             "Friends tab", [&] {
++                 populateChat();
++                 MainForm->animation->SetSubState(GamePanel_Chat);
++                 ic->chat->active_tab = 3;
++                 ic->friends_button_hover = true;
++             });
++    GameSnap("main-screen-ignore-hover", "main screen", "ignore-tab-hover", "Chat panel, ignore tab hovered",
++             "Ignore tab", [&] {
++                 populateChat();
++                 MainForm->animation->SetSubState(GamePanel_Chat);
++                 ic->chat->active_tab = 3;
++                 ic->ignore_button_hover = true;
++             });
++    GameSnap("main-screen-minimap-small", "main screen", "minimap-small", "Small radar minimap over the map view", "",
++             [&] {
++                 populateChat();
++                 MainForm->animation->SetSubState(GamePanel_Chat);
++                 ic->chat->active_tab = 3;
++                 MainForm->gfx->interface_graphics->minimap_visible = 2;
++                 MainForm->config->SetMinimapIcons(true);
++                 MainForm->config->radar_position = 0;
++             });
++    GameSnap("main-screen-minimap-full", "main screen", "minimap-full", "Full map overlay minimap", "", [&] {
++        populateChat();
++        MainForm->animation->SetSubState(GamePanel_Chat);
++        ic->chat->active_tab = 3;
++        MainForm->gfx->interface_graphics->minimap_visible = 1;
++        MainForm->config->SetMinimapIcons(true);
++        MainForm->config->SetMinimapGrid(false);
++    });
++    GameSnap("main-screen-minimap-full-grid", "main screen", "minimap-full-grid",
++             "Full map overlay minimap with tile grid", "", [&] {
++                 populateChat();
++                 MainForm->animation->SetSubState(GamePanel_Chat);
++                 ic->chat->active_tab = 3;
++                 MainForm->gfx->interface_graphics->minimap_visible = 1;
++                 MainForm->config->SetMinimapIcons(true);
++                 MainForm->config->SetMinimapGrid(true);
++             });
++    GameSnap("main-screen-boss-bars", "main screen", "boss-bars", "One boss health bar at 64 percent", "", [&] {
++        populateChat();
++        MainForm->animation->SetSubState(GamePanel_Chat);
++        ic->chat->active_tab = 3;
++        MainForm->map->has_boss = true;
++        MainForm->animation->boss_bars->ShowHealth(0, 1, 64, false);
++        MainForm->animation->boss_bars->RenderNames();
++    });
++    GameSnap("main-screen-notification-item", "main screen", "notification-item",
++             "Hotkey item notification for the first healing item", "", [&] {
++                 populateChat();
++                 MainForm->animation->SetSubState(GamePanel_Chat);
++                 ic->chat->active_tab = 3;
++                 MainForm->animation->notification->NotifyWithStatus(NotifyKind_Item, heal_item, NotifyStatus_Ready);
++                 MainForm->animation->notification->is_visible = true;
++                 MainForm->animation->notification->hide_countdown = 6;
++             });
++    GameSnap("main-screen-name-label", "main screen", "name-label",
++             "Text label 'Aria the Brave' above the own character", "", [&] {
++                 populateChat();
++                 MainForm->animation->SetSubState(GamePanel_Chat);
++                 ic->chat->active_tab = 3;
++                 MainForm->players->ShowTextLabel(1000, "Aria the Brave", LabelColor_White, false, 40);
++             });
++    GameSnap("main-screen-speech-balloon", "main screen", "speech-balloon",
++             "Speech balloon 'Hello, traveller!' over Aria", "", [&] {
++                 populateChat();
++                 MainForm->animation->SetSubState(GamePanel_Chat);
++                 ic->chat->active_tab = 3;
++                 MainForm->players->ShowBalloon(1000, "Hello, traveller!", 0);
++             });
++    GameSnap("main-screen-weakness-popup", "main screen", "weakness-popup",
++             "Element weakness popup 'Fire' with weakness 2", "", [&] {
++                 populateChat();
++                 MainForm->animation->SetSubState(GamePanel_Chat);
++                 ic->chat->active_tab = 3;
++                 MainForm->animation->popup->Show(260, 130, 2, "Fire");
++                 MainForm->animation->popup->Render();
++             });
++    GameSnap("main-screen-timed-text", "main screen", "timed-text",
++             "Timed centre text 'The map is loading...' over the dark view", "", [&] {
++                 populateChat();
++                 MainForm->animation->SetSubState(GamePanel_Chat);
++                 ic->chat->active_tab = 3;
++                 ic->ShowTimedText("The map is loading...", 50);
++             });
++    GameSnap("main-screen-loading-map", "main screen", "loading-map",
++             "Map load screen: dark view, top bars, loading box 'Loading world data [4 Kb]'", "", [&] {
++                 populateChat();
++                 MainForm->animation->SetSubState(GamePanel_Chat);
++                 ic->chat->active_tab = 3;
++                 MainForm->map->loading_map = true;
++                 MainForm->map->map_file_size = 3000;
++             });
++
++    // Chat panel: every tab, empty and scrolled lists.
++    const char* tab_names[7] = {"", "private-1", "private-2", "local", "global", "group", "system"};
++    for (int tab = 1; tab <= 6; ++tab) {
++        GameSnap(std::string("panel-chat-") + tab_names[tab], "panel chat", tab_names[tab],
++                 "Chat messages in the tab; names Mira, Tobin, Bram, Cora", "", [&, tab] {
++                     populateChat();
++                     MainForm->animation->SetSubState(GamePanel_Chat);
++                     ic->chat->active_tab = tab;
++                     if (tab == 3) {
++                         ic->chat->scroll_offsets[2] = 3;
++                         ic->chat->scrollbar_positions[2] = 25;
++                     }
++                 });
++    }
++    GameSnap("panel-chat-empty", "panel chat", "empty", "Chat panel with no messages", "", [&] {
++        MainForm->animation->SetSubState(GamePanel_Chat);
++        ic->chat->active_tab = 3;
++    });
++    GameSnap("panel-chat-scrolled-middle", "panel chat", "scrolled-middle",
++             "Local chat with 10 lines scrolled to the middle", "", [&] {
++                 populateChat();
++                 MainForm->animation->SetSubState(GamePanel_Chat);
++                 ic->chat->active_tab = 3;
++                 ic->chat->scroll_offsets[2] = 3;
++                 ic->chat->scrollbar_positions[2] = 21;
++                 ic->chat->auto_scroll = false;
++             });
++    GameSnap("panel-chat-scroll-up-hover", "panel chat", "scroll-up-hover", "Chat panel, up arrow hovered",
++             "Chat scroll up arrow", [&] {
++                 populateChat();
++                 MainForm->animation->SetSubState(GamePanel_Chat);
++                 ic->chat->active_tab = 3;
++                 ic->chat->scroll_up_hover = true;
++             });
++    GameSnap("panel-chat-scroll-down-hover", "panel chat", "scroll-down-hover", "Chat panel, down arrow hovered",
++             "Chat scroll down arrow", [&] {
++                 populateChat();
++                 MainForm->animation->SetSubState(GamePanel_Chat);
++                 ic->chat->active_tab = 3;
++                 ic->chat->scroll_down_hover = true;
++             });
++
++    // Inventory panel.
++    GameSnap("panel-inventory-empty", "panel inventory", "empty", "Inventory panel with no items", "", [&] {
++        MainForm->animation->SetSubState(GamePanel_Inventory);
++        ic->inventory->Clear();
++        ic->inventory->MarkItemsDirty();
++        ic->inventory->MarkHoverDirty();
++    });
++    GameSnap("panel-inventory-full", "panel inventory", "full",
++             "Inventory with gold 1234 and 15 other item stacks", "", [&] {
++                 MainForm->animation->SetSubState(GamePanel_Inventory);
++                 populateInventory();
++             });
++    GameSnap("panel-inventory-hover", "panel inventory", "hover", "Inventory with an item hovered and its tooltip",
++             "Item in first slot", [&] {
++                 MainForm->animation->SetSubState(GamePanel_Inventory);
++                 populateInventory();
++                 auto& inv = *ic->inventory;
++                 if (!inv.items.empty()) {
++                     inv.has_hover = true;
++                     inv.hover_item_id = inv.items[0].item_id;
++                     inv.hover_col = inv.items[0].grid_x;
++                     inv.hover_row = inv.items[0].grid_y;
++                     inv.hover_item_size = MainForm->item_values->GetSize(inv.hover_item_id);
++                     if (inv.hover_item_size < 1)
++                         inv.hover_item_size = 1;
++                     inv.tooltip->ShowItemCount(inv.hover_item_id, inv.items[0].amount);
++                 }
++             });
++    GameSnap("panel-inventory-buttons-hover", "panel inventory", "left-button-hover",
++             "Inventory panel, left drop button hovered", "Left drop button", [&] {
++                 MainForm->animation->SetSubState(GamePanel_Inventory);
++                 populateInventory();
++                 ic->inventory->left_button_hovered = true;
++             });
++    GameSnap("panel-inventory-right-hover", "panel inventory", "right-button-hover",
++             "Inventory panel, right junk button hovered", "Right junk button", [&] {
++                 MainForm->animation->SetSubState(GamePanel_Inventory);
++                 populateInventory();
++                 ic->inventory->right_button_hovered = true;
++             });
++
++    // Spells panel.
++    GameSnap("panel-spells-empty", "panel spells", "empty", "Spell panel with no spells", "", [&] {
++        MainForm->animation->SetSubState(GamePanel_Spells);
++        ic->spells->Reset();
++        ic->spells->MarkDirty();
++    });
++    GameSnap("panel-spells-full", "panel spells", "full",
++             "Spell panel with 16 spells, levels shown as progress bars", "", [&] {
++                 MainForm->animation->SetSubState(GamePanel_Spells);
++                 fillSpells(16, 0);
++             });
++    GameSnap("panel-spells-hover", "panel spells", "hover",
++             "Spell panel with a spell hovered, selected and its tooltip", "Spell slot 0", [&] {
++                 MainForm->animation->SetSubState(GamePanel_Spells);
++                 fillSpells(16, 0);
++                 auto& sp = *ic->spells;
++                 if (!sp.spells.empty()) {
++                     sp.has_hover = true;
++                     sp.hover_col = sp.spells[0].grid_x;
++                     sp.hover_row = 0;
++                     sp.hover_spell_id = sp.spells[0].spell_id;
++                     SkillValue* sk = MainForm->skill_values->GetSkill(sp.spells[0].spell_id - 1);
++                     if (sk) {
++                         sp.tooltip->ShowSpell(sp.spells[0].spell_id);
++                         sp.selected_spell_id = sp.spells[0].spell_id;
++                         sp.selected_spell_icon = sk->icon;
++                         sp.selected_spell_name = sk->name;
++                         sp.selected_spell_level = sp.spells[0].level;
++                         sp.selected_spell_category = sk->category;
++                         sp.selected_spell_type = sk->type;
++                     }
++                 }
++             });
++    GameSnap("panel-spells-scrolled-middle", "panel spells", "scrolled-middle",
++             "Spell grid with 24 spells scrolled to row 2", "", [&] {
++                 MainForm->animation->SetSubState(GamePanel_Spells);
++                 fillSpells(24, 5);
++                 ic->spells->top_row = 1;
++                 ic->spells->scroll_thumb_offset = 25;
++                 ic->spells->buttons_dirty = true;
++             });
++    GameSnap("panel-spells-scroll-hover", "panel spells", "scroll-up-hover",
++             "Spell panel, up arrow hovered", "Spells scroll up arrow", [&] {
++                 MainForm->animation->SetSubState(GamePanel_Spells);
++                 fillSpells(16, 0);
++                 ic->spells->scroll_up_hovered = true;
++             });
++
++    // Skills panel.
++    GameSnap("panel-skills-empty", "panel skills", "empty", "Skill panel with no skills", "", [&] {
++        MainForm->animation->SetSubState(GamePanel_Skills);
++        ic->skills->Reset();
++        ic->skills->MarkDirty();
++    });
++    GameSnap("panel-skills-full", "panel skills", "full",
++             "Skill panel with 16 skills and their level progress bars", "", [&] {
++                 MainForm->animation->SetSubState(GamePanel_Skills);
++                 fillSkills(16);
++             });
++    GameSnap("panel-skills-selected", "panel skills", "selected",
++             "Skill panel with one skill selected and raised with skill points left", "", [&] {
++                 MainForm->animation->SetSubState(GamePanel_Skills);
++                 fillSkills(16);
++                 auto& sk = *ic->skills;
++                 if (!sk.skills.empty()) {
++                     sk.has_selection = true;
++                     sk.selected_skill_id = sk.skills[0].skill_id;
++                     SkillValue* sv = MainForm->skill_values->GetSkill(sk.skills[0].skill_id - 1);
++                     if (sv) {
++                         sk.selected_skill_name = sv->name;
++                         sk.selected_skill_icon = sv->icon;
++                         sk.selected_skill_level = sk.skills[0].level;
++                         sk.selected_skill_category = sv->category;
++                     }
++                 }
++             });
++    GameSnap("panel-skills-hover", "panel skills", "hover", "Skill panel with a skill hovered",
++             "Skill slot 0", [&] {
++                 MainForm->animation->SetSubState(GamePanel_Skills);
++                 fillSkills(16);
++                 auto& sk = *ic->skills;
++                 if (!sk.skills.empty()) {
++                     sk.has_hover = true;
++                     sk.hover_col = sk.skills[0].grid_x;
++                     sk.hover_row = 0;
++                     sk.hover_skill_id = sk.skills[0].skill_id;
++                 }
++             });
++    GameSnap("panel-skills-scrolled-middle", "panel skills", "scrolled-middle",
++             "Skill grid with 24 skills scrolled to row 2", "", [&] {
++                 MainForm->animation->SetSubState(GamePanel_Skills);
++                 fillSkills(24);
++                 ic->skills->top_row = 1;
++                 ic->skills->scroll_thumb_offset = 25;
++                 ic->skills->buttons_dirty = true;
++             });
++
++    // Status panel.
++    GameSnap("panel-status", "panel status", "values",
++             "Status panel: str 12, int 7, wis 9, agi 14, con 11, cha 6; health 86/100; mana 42/60; level 7; 1234 gold",
++             "", [&] {
++                 MainForm->animation->SetSubState(GamePanel_Status);
++                 ic->status->stat_points = 5;
++                 ic->status->MarkDirty();
++             });
++    GameSnap("panel-status-no-points", "panel status", "no-stat-points",
++             "Status panel with no stat points to raise", "", [&] {
++                 MainForm->animation->SetSubState(GamePanel_Status);
++                 ic->status->stat_points = 0;
++                 ic->status->MarkDirty();
++             });
++
++    // Player list panel.
++    auto fillPlayers = [&](int count) {
++        auto& pl = *ic->player_list;
++        pl.Clear();
++        const char* names[] = {"Aria", "Bram", "Cora", "Dax", "Elowen", "Finn", "Gwen", "Hale", "Iris", "Jory",
++                               "Kira", "Lark", "Mira", "Nero"};
++        const char* titles[] = {"the Brave", "the Quiet", "the Swift", "the Kind", "the Bold", "the Wise", "the Lost"};
++        const char* guilds[] = {"NW", "", "Sun", "", "NW", "Moon", ""};
++        const char* classes[] = {"Warrior", "Rogue", "Mage", "Priest", "Archer", "Bard"};
++        const int icons[] = {0, 4, 0, 9, 5, 0, 10, 6};
++        for (int i = 0; i < count; ++i) {
++            pl.AddPlayer(IntToStr(100 + i), icons[i % 8], names[i % 14], titles[i % 7], guilds[i % 7], classes[i % 6]);
++        }
++        pl.ApplyFilter();
++        pl.MarkListDirty();
++        pl.scroll_dirty = true;
++    };
++    GameSnap("panel-players-empty", "panel players", "empty", "Online players panel with no players", "", [&] {
++        MainForm->animation->SetSubState(GamePanel_Playerlist);
++        ic->player_list->Clear();
++        ic->player_list->ApplyFilter();
++        ic->player_list->MarkListDirty();
++    });
++    GameSnap("panel-players-full", "panel players", "full",
++             "Online players panel with 14 players, titles, guild tags and classes", "", [&] {
++                 MainForm->animation->SetSubState(GamePanel_Playerlist);
++                 fillPlayers(14);
++             });
++    GameSnap("panel-players-scrolled-middle", "panel players", "scrolled-middle",
++             "Online players list scrolled to the middle", "", [&] {
++                 MainForm->animation->SetSubState(GamePanel_Playerlist);
++                 fillPlayers(14);
++                 ic->player_list->top_line = 4;
++                 ic->player_list->scroll_thumb_offset = 30;
++             });
++    GameSnap("panel-players-scroll-hover", "panel players", "scroll-down-hover",
++             "Online players panel, down arrow hovered", "Players scroll down arrow", [&] {
++                 MainForm->animation->SetSubState(GamePanel_Playerlist);
++                 fillPlayers(8);
++                 ic->player_list->scroll_down_hovered = true;
++             });
++    GameSnap("panel-players-filter-marked", "panel players", "filter-marked",
++             "Online players panel with the marked-players filter", "", [&] {
++                 MainForm->animation->SetSubState(GamePanel_Playerlist);
++                 fillPlayers(14);
++                 ic->player_list->SetFilter(PlayerFilter_Marked);
++                 ic->player_list->ApplyFilter();
++                 ic->player_list->MarkListDirty();
++             });
++
++    // Group panel.
++    auto fillGroup = [&](int count) {
++        auto& gr = *ic->group;
++        gr.Clear();
++        const char* names[] = {"Aria", "Bram", "Cora", "Dax", "Elowen", "Finn", "Gwen", "Hale", "Iris", "Jory"};
++        for (int i = 0; i < count; ++i) {
++            int hp = 90 - (i * 17) % 85;
++            gr.AddMember(1000 + i, names[i % 10], 5 + i, i == 0 ? 1 : 0, hp, i > 0 ? 1 : 0);
++        }
++        gr.is_leader = 1;
++        gr.MarkListDirty();
++        gr.scroll_dirty = true;
++    };
++    GameSnap("panel-group-empty", "panel group", "empty", "Group panel with no members", "", [&] {
++        MainForm->animation->SetSubState(GamePanel_Group);
++        ic->group->Clear();
++        ic->group->MarkListDirty();
++    });
++    GameSnap("panel-group-full", "panel group", "full",
++             "Group panel with five members and health bars (green, yellow and red)", "", [&] {
++                 MainForm->animation->SetSubState(GamePanel_Group);
++                 fillGroup(5);
++                 ic->group->members[0].health_percent = 82;
++                 ic->group->members[1].health_percent = 35;
++                 ic->group->members[2].health_percent = 12;
++                 ic->group->members[3].health_percent = 64;
++                 ic->group->members[4].health_percent = 48;
++             });
++    GameSnap("panel-group-scrolled-middle", "panel group", "scrolled-middle",
++             "Group panel with ten members scrolled to row 3", "", [&] {
++                 MainForm->animation->SetSubState(GamePanel_Group);
++                 fillGroup(10);
++                 ic->group->top_row = 3;
++                 ic->group->scroll_thumb_offset = 27;
++             });
++    GameSnap("panel-group-hover", "panel group", "member-hover",
++             "Group panel with a removable member hovered", "Remove member icon", [&] {
++                 MainForm->animation->SetSubState(GamePanel_Group);
++                 fillGroup(3);
++                 ic->group->members[1].is_hovered = true;
++                 ic->group->scroll_up_hovered = true;
++             });
++
++    // Settings panel.
++    GameSnap("panel-settings", "panel settings", "default", "Settings panel: sound on, music off, shadows on",
++             "", [&] {
++                 MainForm->animation->SetSubState(GamePanel_Settings);
++                 MainForm->config->SetSoundVolume(100);
++                 MainForm->config->SetMusicEnabled(0);
++                 MainForm->config->SetShowShadows(true);
++                 MainForm->config->SetShowBalloons(true);
++                 MainForm->config->SetAcceptPrivateMessages(true);
++                 MainForm->config->SetAcceptRequests(true);
++                 MainForm->config->SetFilterEnabled(true);
++                 ic->settings->MarkDirty();
++             });
++    GameSnap("panel-settings-hover", "panel settings", "shadows-hover",
++             "Settings panel, shadows option hovered", "Shadows switch", [&] {
++                 MainForm->animation->SetSubState(GamePanel_Settings);
++                 ic->settings->hovered_option = SettingOption_Shadows;
++                 ic->settings->MarkDirty();
++             });
++
++    // Help panel.
++    GameSnap("panel-help", "panel help", "index", "Help panel loaded from help/index.ehf with links", "", [&] {
++        MainForm->animation->SetSubState(GamePanel_Help);
++        ic->help->clicked_line_text = "Help";
++        ic->help->LoadPage("index");
++        if (ic->help->lines->Count < 3) {
++            ic->help->AddText("Welcome to Endless Online", "", true, false);
++            ic->help->AddText("Use the arrow keys or the mouse to move and talk to people.", "", false, false);
++            ic->help->AddText("Meeting other players", "meeting", false, false);
++        }
++        ic->help->MarkTextDirty();
++    });
++    GameSnap("panel-help-empty", "panel help", "empty", "Help panel with no lines", "", [&] {
++        MainForm->animation->SetSubState(GamePanel_Help);
++        ic->help->Clear();
++        ic->help->MarkTextDirty();
++    });
++    GameSnap("panel-help-scrolled", "panel help", "scrolled-middle",
++             "Help panel with 18 lines scrolled to line 4", "", [&] {
++                 MainForm->animation->SetSubState(GamePanel_Help);
++                 ic->help->Clear();
++                 ic->help->AddText("Endless Online Help", "", true, false);
++                 for (int i = 0; i < 17; ++i)
++                     ic->help->AddText("Help line " + IntToStr(i + 1) + ": useful advice for new players.", "", false, false);
++                 ic->help->top_line = 4;
++                 ic->help->scroll_thumb_offset = 26;
++                 ic->help->MarkTextDirty();
++             });
++    GameSnap("panel-help-scroll-hover", "panel help", "scroll-up-hover",
++             "Help panel, up arrow hovered", "Help scroll up arrow", [&] {
++                 MainForm->animation->SetSubState(GamePanel_Help);
++                 ic->help->clicked_line_text = "Help";
++                 ic->help->LoadPage("index");
++                 ic->help->scroll_up_hovered = true;
++                 ic->help->MarkTextDirty();
++             });
++
++    // News panel.
++    auto fillNews = [&] {
++        auto& nw = *ic->news;
++        nw.Clear();
++        nw.AddNewsItem("Welcome to Endless Online! Server news and announcements appear here.");
++        nw.AddNewsItem("Double experience weekend starts on Friday and ends on Monday evening.");
++        nw.AddNewsItem("The autumn festival is open in the town square with new quests and rewards.");
++        nw.AddNewsItem("Remember to report bugs and rule breakers to the game masters.");
++        nw.AddNewsItem("Thank you for playing and have a great adventure!");
++        nw.MarkTextDirty();
++        nw.scroll_dirty = true;
++    };
++    GameSnap("panel-news-empty", "panel news", "empty", "News panel with no news items", "", [&] {
++        MainForm->animation->SetSubState(GamePanel_News);
++        ic->news->Clear();
++        ic->news->MarkTextDirty();
++    });
++    GameSnap("panel-news-full", "panel news", "full", "News panel with five wrapped news items", "", [&] {
++        MainForm->animation->SetSubState(GamePanel_News);
++        fillNews();
++    });
++    GameSnap("panel-news-scrolled-middle", "panel news", "scrolled-middle",
++             "News panel scrolled to the middle", "", [&] {
++                 MainForm->animation->SetSubState(GamePanel_News);
++                 fillNews();
++                 ic->news->top_line = 4;
++                 ic->news->scroll_thumb_offset = 25;
++             });
++    GameSnap("panel-news-scroll-hover", "panel news", "scroll-down-hover",
++             "News panel, down arrow hovered with scroll hint", "News scroll down arrow", [&] {
++                 MainForm->animation->SetSubState(GamePanel_News);
++                 fillNews();
++                 ic->news->scroll_down_hovered = true;
++                 ic->news->scroll_hint_active = true;
++                 ic->news->scroll_hint_frame = 2;
++             });
++
++    WriteIndex();
++    std::exit(0);
++}
++
++} // namespace
++
++namespace {
++
++void Tick()
++{
++    Driver& driver = Driver::Instance();
++    if (driver.ran || !MainForm || !MainForm->initialized || !MainForm->gfx || !MainForm->animation || !MainForm->edits)
++        return;
++    driver.ran = true;
++    try {
++        driver.Run();
++    } catch (...) {
++        std::exit(1);
++    }
++}
++
++} // namespace
++
++namespace verity::gui_reference {
++void Install()
++{
++    if (Env("VERITY_GUI_REFERENCE").empty())
++        return;
++    verity::legacy::AddIdleHooks(nullptr, Tick);
++}
++} // namespace verity::gui_reference
++
++#else
++namespace verity::gui_reference {
++void Install() {}
++} // namespace verity::gui_reference
++#endif // VERITY_GAME_0329K
+diff --git a/client/adapt/GuiReference.h b/client/adapt/GuiReference.h
+--- a/client/adapt/GuiReference.h	1969-12-31 19:00:00.000000000 -0500
++++ b/client/adapt/GuiReference.h	2026-12-29 02:04:37.686364328 -0500
+@@ -0,0 +1,4 @@
++#pragma once
++namespace verity::gui_reference {
++void Install();
++}
 diff --git a/client/cmake/SDL3.cmake b/client/cmake/SDL3.cmake
 --- a/client/cmake/SDL3.cmake	2026-12-12 15:59:29.983408419 -0500
 +++ b/client/cmake/SDL3.cmake	2026-12-29 01:53:42.820978242 -0500
@@ -40,3 +2215,1008 @@ diff --git a/client/cmake/SDL3.cmake b/client/cmake/SDL3.cmake
 +        target_link_libraries(verity_sdl3 INTERFACE SDL3::SDL3-static)
 +    endif()
  endif()
+diff --git a/client/game-0.3.29k/Gfx_alpha.cpp b/client/game-0.3.29k/Gfx_alpha.cpp
+--- a/client/game-0.3.29k/Gfx_alpha.cpp	2026-12-12 15:59:29.986534956 -0500
++++ b/client/game-0.3.29k/Gfx_alpha.cpp	2026-12-29 01:59:13.874306021 -0500
+@@ -5,6 +5,7 @@
+ #include <TDDPixelFormat.H>
+ #include <TDDSurfaceDesc.H>
+ #include "Tmainform.h"
++#include <verity/gfx/GuiRecorder.h>
+ #include <math.h>
+ #include <stdlib.h>
+ 
+@@ -2640,6 +2641,11 @@
+ int ExtBlts::AlphaBlt(int dest_x, int dest_y, TDx_DrawSurface *dest_surface, TDx_DrawSurface *source_surface,
+     TRect *source_rect, int alpha)
+ {
++    const int recorded_alpha = alpha < 0 ? 0 : (alpha > 255 ? 255 : alpha);
++    if (verity::gui::IsTargetSurface(dest_surface) && source_rect)
++        verity::gui::AddAlpha(dest_x, dest_y, source_rect->right - source_rect->left,
++                              source_rect->bottom - source_rect->top, source_rect->left, source_rect->top,
++                              source_rect->right, source_rect->bottom, recorded_alpha, source_surface);
+     char *dest_pixel;
+     char *source_pixel;
+     int columns_left;
+@@ -2942,6 +2948,10 @@
+ int ExtBlts::HalfBlendBlt(int dest_x, int dest_y, TDx_DrawSurface *dest_surface, TDx_DrawSurface *source_surface,
+     TRect *source_rect)
+ {
++    if (verity::gui::IsTargetSurface(dest_surface) && source_rect)
++        verity::gui::AddAlpha(dest_x, dest_y, source_rect->right - source_rect->left,
++                              source_rect->bottom - source_rect->top, source_rect->left, source_rect->top,
++                              source_rect->right, source_rect->bottom, 128, source_surface);
+     char *dest_words;
+     char *rgb555_source;
+     int remaining;
+diff --git a/client/game-0.3.29k/Gfxtransfers.cpp b/client/game-0.3.29k/Gfxtransfers.cpp
+--- a/client/game-0.3.29k/Gfxtransfers.cpp	2026-12-12 15:59:29.990280759 -0500
++++ b/client/game-0.3.29k/Gfxtransfers.cpp	2026-12-29 01:59:13.874967986 -0500
+@@ -3,6 +3,7 @@
+ 
+ #include "Gfxtransfers.h"
+ #include "Tmainform.h"
++#include <verity/gfx/GuiRecorder.h>
+ 
+ #pragma package(smart_init)
+ 
+@@ -151,6 +152,7 @@
+             return false;
+         }
+     }
++    verity::gui::TagSurfaceFromLastBitmap(surface);
+     return true;
+ }
+ 
+diff --git a/client/game-0.3.29k/TMainForm.cpp b/client/game-0.3.29k/TMainForm.cpp
+--- a/client/game-0.3.29k/TMainForm.cpp	2026-12-12 15:59:29.994055977 -0500
++++ b/client/game-0.3.29k/TMainForm.cpp	2026-12-29 02:04:37.700282243 -0500
+@@ -82,6 +82,8 @@
+ #include "Ctrl_captcha.h"
+ #include "WindowScale.h"
+ #include "BoxText.h"
++#include "GuiReference.h"
++#include <verity/gfx/GuiRecorder.h>
+ 
+ #pragma package(smart_init)
+ #pragma link "TDx_Draw"
+@@ -504,6 +506,7 @@
+     initialized = true;
+     randomize();
+     time(&start_time);
++    verity::gui_reference::Install();
+ }
+ 
+ // Ticks the window menu's items to match the settings: the minimap mode, its icons and grid, the bars that drop by
+@@ -1537,6 +1540,7 @@
+     own_has_weapon = false;
+     own_has_shield = false;
+     shake_offset = 0;
++    verity::gui::SetMapScene(true);
+     // A screen shake moves everything drawn by its current offset.
+     if (animation->interface_controller->is_shaking)
+         shake_offset = animation->interface_controller->shake_offset;
+@@ -2368,6 +2372,7 @@
+         blitter->TintScreen(OffscreenSurface, 3, flash_alpha, flash_color);
+         blitter->TintScreen(OffscreenSurface, 4, flash_alpha, flash_color);
+     }
++    verity::gui::SetMapScene(false);
+     if (VerityAgeThisFrame())
+     {
+         gfx->tiles->AgeGraphics();
+diff --git a/platform/CMakeLists.txt b/platform/CMakeLists.txt
+--- a/platform/CMakeLists.txt	2026-12-12 15:59:30.009534793 -0500
++++ b/platform/CMakeLists.txt	2026-12-29 01:58:44.597770352 -0500
+@@ -12,7 +12,8 @@
+     src/gfx/PixelBuffer.cpp
+     src/gfx/Blit.cpp
+     src/gfx/Convert.cpp
+-    src/gfx/Shapes.cpp)
++    src/gfx/Shapes.cpp
++    src/gfx/GuiRecorder.cpp)
+ target_include_directories(verity_platform_gfx PUBLIC include)
+ verity_client_target_options(verity_platform_gfx)
+ 
+diff --git a/platform/include/verity/gfx/GuiRecorder.h b/platform/include/verity/gfx/GuiRecorder.h
+--- a/platform/include/verity/gfx/GuiRecorder.h	1969-12-31 19:00:00.000000000 -0500
++++ b/platform/include/verity/gfx/GuiRecorder.h	2026-12-29 01:58:44.577411903 -0500
+@@ -0,0 +1,64 @@
++// Records the drawing calls made onto one chosen offscreen surface, for the GUI reference captures
++// (docs/gui/reference.md). Only a gui-reference build sets a target surface and turns recording on; every hook is
++// inert otherwise.
++#pragma once
++
++#include <cstdint>
++#include <string>
++#include <utility>
++#include <vector>
++
++namespace verity::gui {
++
++struct BitmapSource {
++    std::string file;
++    int library = 0;
++    int resource = 0;
++    bool valid = false;
++};
++
++// Registers the pixel buffer behind a TDx surface so a blit target or GDI destination can be matched to it.
++void RegisterSurface(const void* surface, const void* buffer);
++void UnregisterSurface(const void* surface);
++// Sets the offscreen surface whose drawing calls are recorded.
++void SetTargetSurface(const void* surface);
++bool IsTargetSurface(const void* surface);
++bool IsTargetBuffer(const void* buffer);
++
++// Notes the EGF resource loaded by the last TBitmap::LoadFromResourceID, and tags the surface the loaded bitmap
++// is next drawn onto. A surface that receives more than one resource is marked composed.
++void NoteBitmapLoaded(const std::string& path, int resource_id);
++BitmapSource LastBitmap();
++void TagSurfaceFromLastBitmap(const void* surface);
++// Names a surface (for surfaces composed at run time). `composed` marks it as built from several pieces.
++void NameSurface(const void* surface, const std::string& name, bool composed = false);
++
++// Recording.
++void Begin();
++void End();
++void Clear();
++bool Active();
++// True while the map view (tiles, actors, effects, shadows) is being drawn.
++void SetMapScene(bool on);
++bool MapScene();
++
++// Drawing records. Coordinates are on the recorded surface.
++void AddBlit(int x, int y, int w, int h, int src_l, int src_t, int src_r, int src_b, bool transparent,
++             std::uint64_t key_low, std::uint64_t key_high, bool stretch, bool mirror_lr, bool mirror_ud,
++             const void* source_surface);
++void AddAlpha(int x, int y, int w, int h, int src_l, int src_t, int src_r, int src_b, int level,
++              const void* source_surface);
++void AddFill(int x, int y, int w, int h, std::uint32_t color_ref);
++void AddText(int x, int y, int w, int h, const std::string& text, const std::string& face, int size,
++             std::uint32_t color_ref, bool underline, bool has_background, std::uint32_t background_ref);
++void AddRect(int x, int y, int w, int h, bool has_fill, std::uint32_t fill_ref, bool has_pen,
++             std::uint32_t pen_ref);
++void AddRoundRect(int x, int y, int w, int h, int corner_w, int corner_h, bool has_fill, std::uint32_t fill_ref,
++                  bool has_pen, std::uint32_t pen_ref);
++void AddLine(const std::vector<std::pair<int, int>>& points, std::uint32_t pen_ref);
++void AddBitmapDraw(int x, int y, int w, int h);
++
++// Writes the records since Begin (or the last Clear) as the JSON array `path`.
++bool WriteJson(const std::string& path);
++
++} // namespace verity::gui
+diff --git a/platform/src/gfx/GuiRecorder.cpp b/platform/src/gfx/GuiRecorder.cpp
+--- a/platform/src/gfx/GuiRecorder.cpp	1969-12-31 19:00:00.000000000 -0500
++++ b/platform/src/gfx/GuiRecorder.cpp	2026-12-29 01:58:44.578411897 -0500
+@@ -0,0 +1,604 @@
++#include <verity/gfx/GuiRecorder.h>
++
++#include <cstdio>
++#include <cstring>
++#include <fstream>
++#include <memory>
++#include <unordered_map>
++
++namespace verity::gui {
++
++namespace {
++
++struct SurfaceTag {
++    BitmapSource source;
++    bool composed = false;
++    std::string name;
++    std::vector<std::string> parts;
++    const void* buffer = nullptr;
++};
++
++struct Record {
++    std::string kind;
++    int x = 0;
++    int y = 0;
++    int w = 0;
++    int h = 0;
++    int src_l = 0;
++    int src_t = 0;
++    int src_r = 0;
++    int src_b = 0;
++    bool has_src = false;
++    bool transparent = false;
++    std::uint64_t key_low = 0;
++    std::uint64_t key_high = 0;
++    bool has_key = false;
++    bool stretch = false;
++    bool mirror_lr = false;
++    bool mirror_ud = false;
++    int level = 255;
++    std::uint32_t color = 0;
++    bool has_color = false;
++    std::string text;
++    std::string face;
++    int size = 0;
++    bool underline = false;
++    bool has_background = false;
++    std::uint32_t background = 0;
++    std::string shape;
++    int corner_w = 0;
++    int corner_h = 0;
++    bool has_fill = false;
++    std::uint32_t fill = 0;
++    bool has_pen = false;
++    std::uint32_t pen = 0;
++    std::vector<std::pair<int, int>> points;
++    std::string surface_key;
++    std::string source_file;
++    int source_library = 0;
++    int source_resource = 0;
++    bool source_composed = false;
++    std::vector<std::string> parts;
++    bool map_scene = false;
++    int draw_id = 0;
++};
++
++struct State {
++    std::unordered_map<const void*, SurfaceTag> surfaces;
++    std::unordered_map<const void*, const void*> buffer_to_surface;
++    const void* target_surface = nullptr;
++    BitmapSource last_bitmap;
++    std::vector<Record> records;
++    bool active = false;
++    bool map_scene = false;
++    int next_surface_id = 1;
++    int next_draw_id = 1;
++};
++
++// Never destroyed: a tool may still record during static teardown.
++State& S()
++{
++    static auto* state = new State();
++    return *state;
++}
++
++std::string JsonEscape(const std::string& text)
++{
++    std::string out;
++    out.reserve(text.size() + 2);
++    out += '"';
++    for (const unsigned char c : text) {
++        switch (c) {
++        case '"':
++            out += "\\\"";
++            break;
++        case '\\':
++            out += "\\\\";
++            break;
++        case '\b':
++            out += "\\b";
++            break;
++        case '\f':
++            out += "\\f";
++            break;
++        case '\n':
++            out += "\\n";
++            break;
++        case '\r':
++            out += "\\r";
++            break;
++        case '\t':
++            out += "\\t";
++            break;
++        default:
++            if (c < 0x20) {
++                char buf[8];
++                std::snprintf(buf, sizeof buf, "\\u%04x", c);
++                out += buf;
++            } else {
++                out += static_cast<char>(c);
++            }
++            break;
++        }
++    }
++    out += '"';
++    return out;
++}
++
++std::string HexColor(std::uint32_t color_ref)
++{
++    const unsigned r = color_ref & 0xFFU;
++    const unsigned g = (color_ref >> 8) & 0xFFU;
++    const unsigned b = (color_ref >> 16) & 0xFFU;
++    char buf[8];
++    std::snprintf(buf, sizeof buf, "#%02x%02x%02x", r, g, b);
++    return buf;
++}
++
++std::string BaseName(const std::string& path)
++{
++    const std::size_t slash = path.find_last_of("/\\");
++    return slash == std::string::npos ? path : path.substr(slash + 1);
++}
++
++int LibraryFromFile(const std::string& file)
++{
++    // gfxNNN.egf -> NNN
++    const std::size_t gfx = file.find("gfx");
++    if (gfx == std::string::npos)
++        return 0;
++    int value = 0;
++    bool any = false;
++    for (std::size_t i = gfx + 3; i < file.size() && file[i] >= '0' && file[i] <= '9'; ++i) {
++        value = value * 10 + (file[i] - '0');
++        any = true;
++    }
++    return any ? value : 0;
++}
++
++SurfaceTag& EnsureTag(const void* surface)
++{
++    auto& tag = S().surfaces[surface];
++    if (tag.name.empty()) {
++        char buf[48];
++        std::snprintf(buf, sizeof buf, "surface-%d", S().next_surface_id++);
++        tag.name = buf;
++    }
++    return tag;
++}
++
++void FillSource(Record& record, const void* source_surface)
++{
++    if (!source_surface)
++        return;
++    auto& state = S();
++    const auto found = state.surfaces.find(source_surface);
++    if (found == state.surfaces.end()) {
++        char buf[48];
++        std::snprintf(buf, sizeof buf, "unknown-%d", state.next_surface_id++);
++        record.surface_key = buf;
++        return;
++    }
++    const SurfaceTag& tag = found->second;
++    record.surface_key = tag.name;
++    record.source_composed = tag.composed;
++    record.parts = tag.parts;
++    if (!tag.composed) {
++        record.source_file = tag.source.file;
++        record.source_library = tag.source.library;
++        record.source_resource = tag.source.resource;
++    }
++}
++
++void WriteSource(std::ofstream& out, const Record& r)
++{
++    out << "{";
++    bool first = true;
++    if (!r.source_file.empty()) {
++        out << "\"file\":" << JsonEscape(r.source_file);
++        out << ",\"library\":" << r.source_library;
++        out << ",\"resource\":" << r.source_resource;
++        first = false;
++    }
++    if (!r.surface_key.empty()) {
++        if (!first)
++            out << ",";
++        out << "\"surface\":" << JsonEscape(r.surface_key);
++        first = false;
++    }
++    if (r.source_composed) {
++        if (!first)
++            out << ",";
++        out << "\"composed\":true,\"parts\":[";
++        for (std::size_t i = 0; i < r.parts.size(); ++i) {
++            if (i)
++                out << ",";
++            out << JsonEscape(r.parts[i]);
++        }
++        out << "]";
++    }
++    out << "}";
++}
++
++} // namespace
++
++void RegisterSurface(const void* surface, const void* buffer)
++{
++    auto& state = S();
++    if (!surface)
++        return;
++    auto& tag = EnsureTag(surface);
++    if (tag.buffer)
++        state.buffer_to_surface.erase(tag.buffer);
++    tag.buffer = buffer;
++    if (buffer)
++        state.buffer_to_surface[buffer] = surface;
++}
++
++void UnregisterSurface(const void* surface)
++{
++    auto& state = S();
++    const auto found = state.surfaces.find(surface);
++    if (found == state.surfaces.end())
++        return;
++    if (found->second.buffer)
++        state.buffer_to_surface.erase(found->second.buffer);
++    state.surfaces.erase(found);
++}
++
++void SetTargetSurface(const void* surface)
++{
++    S().target_surface = surface;
++}
++
++bool IsTargetSurface(const void* surface)
++{
++    return S().target_surface && S().target_surface == surface;
++}
++
++bool IsTargetBuffer(const void* buffer)
++{
++    auto& state = S();
++    if (!state.target_surface || !buffer)
++        return false;
++    const auto found = state.surfaces.find(state.target_surface);
++    return found != state.surfaces.end() && found->second.buffer == buffer;
++}
++
++void NoteBitmapLoaded(const std::string& path, int resource_id)
++{
++    BitmapSource source;
++    source.file = BaseName(path);
++    source.library = LibraryFromFile(source.file);
++    source.resource = resource_id;
++    source.valid = !source.file.empty();
++    S().last_bitmap = source;
++}
++
++BitmapSource LastBitmap()
++{
++    return S().last_bitmap;
++}
++
++void TagSurfaceFromLastBitmap(const void* surface)
++{
++    if (!surface || !S().last_bitmap.valid)
++        return;
++    auto& tag = EnsureTag(surface);
++    const BitmapSource& source = S().last_bitmap;
++    const std::string part = source.file + "#" + std::to_string(source.resource);
++    if (!tag.source.valid) {
++        tag.source = source;
++        tag.parts.push_back(part);
++        return;
++    }
++    if (tag.source.file == source.file && tag.source.resource == source.resource)
++        return;
++    // A second resource drawn into the same surface: it is composed at run time.
++    tag.composed = true;
++    if (tag.parts.empty())
++        tag.parts.push_back(tag.source.file + "#" + std::to_string(tag.source.resource));
++    if (tag.parts.back() != part)
++        tag.parts.push_back(part);
++}
++
++void NameSurface(const void* surface, const std::string& name, bool composed)
++{
++    if (!surface)
++        return;
++    auto& tag = EnsureTag(surface);
++    tag.name = name;
++    if (composed)
++        tag.composed = true;
++}
++
++void Begin()
++{
++    auto& state = S();
++    state.records.clear();
++    state.next_draw_id = 1;
++    state.active = true;
++}
++
++void End()
++{
++    S().active = false;
++}
++
++void Clear()
++{
++    S().records.clear();
++    S().next_draw_id = 1;
++}
++
++bool Active()
++{
++    return S().active;
++}
++
++void SetMapScene(bool on)
++{
++    S().map_scene = on;
++}
++
++bool MapScene()
++{
++    return S().map_scene;
++}
++
++void AddBlit(int x, int y, int w, int h, int src_l, int src_t, int src_r, int src_b, bool transparent,
++             std::uint64_t key_low, std::uint64_t key_high, bool stretch, bool mirror_lr, bool mirror_ud,
++             const void* source_surface)
++{
++    auto& state = S();
++    if (!state.active)
++        return;
++    Record r;
++    r.kind = "blit";
++    r.x = x;
++    r.y = y;
++    r.w = w;
++    r.h = h;
++    r.src_l = src_l;
++    r.src_t = src_t;
++    r.src_r = src_r;
++    r.src_b = src_b;
++    r.has_src = true;
++    r.transparent = transparent;
++    if (transparent) {
++        r.has_key = true;
++        r.key_low = key_low;
++        r.key_high = key_high;
++    }
++    r.stretch = stretch;
++    r.mirror_lr = mirror_lr;
++    r.mirror_ud = mirror_ud;
++    r.map_scene = state.map_scene;
++    FillSource(r, source_surface);
++    r.draw_id = state.next_draw_id++;
++    state.records.push_back(std::move(r));
++}
++
++void AddAlpha(int x, int y, int w, int h, int src_l, int src_t, int src_r, int src_b, int level,
++              const void* source_surface)
++{
++    auto& state = S();
++    if (!state.active)
++        return;
++    Record r;
++    r.kind = "alpha";
++    r.x = x;
++    r.y = y;
++    r.w = w;
++    r.h = h;
++    r.src_l = src_l;
++    r.src_t = src_t;
++    r.src_r = src_r;
++    r.src_b = src_b;
++    r.has_src = true;
++    r.level = level;
++    r.map_scene = state.map_scene;
++    FillSource(r, source_surface);
++    r.draw_id = state.next_draw_id++;
++    state.records.push_back(std::move(r));
++}
++
++void AddFill(int x, int y, int w, int h, std::uint32_t color_ref)
++{
++    auto& state = S();
++    if (!state.active)
++        return;
++    Record r;
++    r.kind = "fill";
++    r.x = x;
++    r.y = y;
++    r.w = w;
++    r.h = h;
++    r.color = color_ref;
++    r.has_color = true;
++    r.map_scene = state.map_scene;
++    r.draw_id = state.next_draw_id++;
++    state.records.push_back(std::move(r));
++}
++
++void AddText(int x, int y, int w, int h, const std::string& text, const std::string& face, int size,
++             std::uint32_t color_ref, bool underline, bool has_background, std::uint32_t background_ref)
++{
++    auto& state = S();
++    if (!state.active)
++        return;
++    Record r;
++    r.kind = "text";
++    r.x = x;
++    r.y = y;
++    r.w = w;
++    r.h = h;
++    r.text = text;
++    r.face = face;
++    r.size = size;
++    r.color = color_ref;
++    r.has_color = true;
++    r.underline = underline;
++    r.has_background = has_background;
++    r.background = background_ref;
++    r.map_scene = state.map_scene;
++    r.draw_id = state.next_draw_id++;
++    state.records.push_back(std::move(r));
++}
++
++void AddRect(int x, int y, int w, int h, bool has_fill, std::uint32_t fill_ref, bool has_pen,
++             std::uint32_t pen_ref)
++{
++    auto& state = S();
++    if (!state.active)
++        return;
++    Record r;
++    r.kind = "shape";
++    r.shape = "rect";
++    r.x = x;
++    r.y = y;
++    r.w = w;
++    r.h = h;
++    r.has_fill = has_fill;
++    r.fill = fill_ref;
++    r.has_pen = has_pen;
++    r.pen = pen_ref;
++    r.map_scene = state.map_scene;
++    r.draw_id = state.next_draw_id++;
++    state.records.push_back(std::move(r));
++}
++
++void AddRoundRect(int x, int y, int w, int h, int corner_w, int corner_h, bool has_fill, std::uint32_t fill_ref,
++                  bool has_pen, std::uint32_t pen_ref)
++{
++    auto& state = S();
++    if (!state.active)
++        return;
++    Record r;
++    r.kind = "shape";
++    r.shape = "roundrect";
++    r.x = x;
++    r.y = y;
++    r.w = w;
++    r.h = h;
++    r.corner_w = corner_w;
++    r.corner_h = corner_h;
++    r.has_fill = has_fill;
++    r.fill = fill_ref;
++    r.has_pen = has_pen;
++    r.pen = pen_ref;
++    r.map_scene = state.map_scene;
++    r.draw_id = state.next_draw_id++;
++    state.records.push_back(std::move(r));
++}
++
++void AddLine(const std::vector<std::pair<int, int>>& points, std::uint32_t pen_ref)
++{
++    auto& state = S();
++    if (!state.active)
++        return;
++    Record r;
++    r.kind = "shape";
++    r.shape = "line";
++    r.points = points;
++    r.pen = pen_ref;
++    r.has_pen = true;
++    r.map_scene = state.map_scene;
++    r.draw_id = state.next_draw_id++;
++    state.records.push_back(std::move(r));
++}
++
++void AddBitmapDraw(int x, int y, int w, int h)
++{
++    auto& state = S();
++    if (!state.active)
++        return;
++    Record r;
++    r.kind = "blit";
++    r.x = x;
++    r.y = y;
++    r.w = w;
++    r.h = h;
++    r.src_l = 0;
++    r.src_t = 0;
++    r.src_r = w;
++    r.src_b = h;
++    r.has_src = true;
++    if (state.last_bitmap.valid) {
++        r.source_file = state.last_bitmap.file;
++        r.source_library = state.last_bitmap.library;
++        r.source_resource = state.last_bitmap.resource;
++    }
++    r.map_scene = state.map_scene;
++    r.draw_id = state.next_draw_id++;
++    state.records.push_back(std::move(r));
++}
++
++bool WriteJson(const std::string& path)
++{
++    std::ofstream out(path, std::ios::binary);
++    if (!out)
++        return false;
++    const auto& records = S().records;
++    out << "[\n";
++    for (std::size_t i = 0; i < records.size(); ++i) {
++        const Record& r = records[i];
++        out << "  {\"id\":" << r.draw_id << ",\"kind\":" << JsonEscape(r.kind);
++        out << ",\"map_scene\":" << (r.map_scene ? "true" : "false");
++        if (r.kind == "blit" || r.kind == "alpha") {
++            out << ",\"x\":" << r.x << ",\"y\":" << r.y << ",\"w\":" << r.w << ",\"h\":" << r.h;
++            out << ",\"src\":[" << r.src_l << "," << r.src_t << "," << r.src_r << "," << r.src_b << "]";
++            if (r.kind == "blit") {
++                out << ",\"transparent\":" << (r.transparent ? "true" : "false");
++                if (r.has_key)
++                    out << ",\"key\":[" << r.key_low << "," << r.key_high << "]";
++                if (r.stretch)
++                    out << ",\"stretch\":true";
++                if (r.mirror_lr)
++                    out << ",\"mirror_lr\":true";
++                if (r.mirror_ud)
++                    out << ",\"mirror_ud\":true";
++            } else {
++                out << ",\"level\":" << r.level;
++            }
++            out << ",\"source\":";
++            WriteSource(out, r);
++        } else if (r.kind == "fill") {
++            out << ",\"x\":" << r.x << ",\"y\":" << r.y << ",\"w\":" << r.w << ",\"h\":" << r.h
++                << ",\"color\":" << JsonEscape(HexColor(r.color));
++        } else if (r.kind == "text") {
++            out << ",\"x\":" << r.x << ",\"y\":" << r.y << ",\"w\":" << r.w << ",\"h\":" << r.h
++                << ",\"text\":" << JsonEscape(r.text) << ",\"face\":" << JsonEscape(r.face)
++                << ",\"size\":" << r.size << ",\"color\":" << JsonEscape(HexColor(r.color))
++                << ",\"underline\":" << (r.underline ? "true" : "false");
++            if (r.has_background)
++                out << ",\"background\":" << JsonEscape(HexColor(r.background));
++        } else if (r.kind == "shape") {
++            out << ",\"shape\":" << JsonEscape(r.shape);
++            if (r.shape == "line") {
++                out << ",\"points\":[";
++                for (std::size_t j = 0; j < r.points.size(); ++j) {
++                    if (j)
++                        out << ",";
++                    out << "[" << r.points[j].first << "," << r.points[j].second << "]";
++                }
++                out << "]";
++                if (r.has_pen)
++                    out << ",\"pen\":" << JsonEscape(HexColor(r.pen));
++            } else {
++                out << ",\"x\":" << r.x << ",\"y\":" << r.y << ",\"w\":" << r.w << ",\"h\":" << r.h;
++                if (r.shape == "roundrect")
++                    out << ",\"corner\":[" << r.corner_w << "," << r.corner_h << "]";
++                if (r.has_fill)
++                    out << ",\"fill\":" << JsonEscape(HexColor(r.fill));
++                if (r.has_pen)
++                    out << ",\"pen\":" << JsonEscape(HexColor(r.pen));
++            }
++        }
++        out << "}" << (i + 1 < records.size() ? "," : "") << "\n";
++    }
++    out << "]\n";
++    return static_cast<bool>(out);
++}
++
++} // namespace verity::gui
+diff --git a/platform/src/legacy/Graphics.cpp b/platform/src/legacy/Graphics.cpp
+--- a/platform/src/legacy/Graphics.cpp	2026-12-12 15:59:30.018534729 -0500
++++ b/platform/src/legacy/Graphics.cpp	2026-12-29 01:59:13.873154627 -0500
+@@ -8,6 +8,7 @@
+ #include <verity/gfx/Shapes.h>
+ #include <verity/res/Dib.h>
+ #include <verity/text/FontLibrary.h>
++#include <verity/gfx/GuiRecorder.h>
+ 
+ #include <algorithm>
+ #include <cmath>
+@@ -153,6 +154,13 @@
+         for (int row = 0; row < height; ++row)
+             FillSpan(*buffer, x, x + width, y + row, ToRgb(Brush->Color));
+     const ColorRef ink = ToRgb(Font->Color);
++    const bool recording_text = verity::gui::IsTargetBuffer(buffer);
++    if (recording_text) {
++        const bool has_background = Brush->Style == bsSolid;
++        verity::gui::AddText(x, y, width, height, bytes, Font->Name.c_str(), Font->Size, ink,
++                             Font->Style.Contains(fsUnderline), has_background,
++                             has_background ? ToRgb(Brush->Color) : 0U);
++    }
+     int pen = x;
+     for (const char c : bytes) {
+         const verity::text::Glyph& glyph = face->Get(static_cast<unsigned char>(c));
+@@ -194,9 +202,18 @@
+     PixelBuffer* buffer = Target(Handle);
+     if (!buffer || points_size < 0)
+         return;
+-    if (Pen->Style != psClear)
++    if (Pen->Style != psClear) {
++        if (verity::gui::IsTargetBuffer(buffer)) {
++            std::vector<std::pair<int, int>> recorded;
++            for (int i = 0; i < points_size; ++i) {
++                recorded.push_back({points[i].x, points[i].y});
++                recorded.push_back({points[i + 1].x, points[i + 1].y});
++            }
++            verity::gui::AddLine(recorded, ToRgb(Pen->Color));
++        }
+         for (int i = 0; i < points_size; ++i)
+             DrawLine(*buffer, points[i].x, points[i].y, points[i + 1].x, points[i + 1].y, ToRgb(Pen->Color));
++    }
+     PenPos = points[points_size];
+     verity::legacy::Display::Instance().Invalidate();
+ }
+@@ -209,8 +226,13 @@
+ void __fastcall TCanvas::LineTo(int x, int y)
+ {
+     PixelBuffer* buffer = Target(Handle);
+-    if (buffer && Pen->Style != psClear)
++    if (buffer && Pen->Style != psClear) {
++        if (verity::gui::IsTargetBuffer(buffer)) {
++            std::vector<std::pair<int, int>> points = {{PenPos.x, PenPos.y}, {x, y}};
++            verity::gui::AddLine(points, ToRgb(Pen->Color));
++        }
+         DrawLine(*buffer, PenPos.x, PenPos.y, x, y, ToRgb(Pen->Color));
++    }
+     PenPos = TPoint(x, y);
+     verity::legacy::Display::Instance().Invalidate();
+ }
+@@ -221,6 +243,9 @@
+     if (!buffer)
+         return;
+     // GDI: the interior is filled with the brush, the outline drawn inside [x1, x2) x [y1, y2) with the pen.
++    if (verity::gui::IsTargetBuffer(buffer))
++        verity::gui::AddRect(x1, y1, x2 - x1, y2 - y1, Brush->Style == bsSolid, ToRgb(Brush->Color),
++                             Pen->Style != psClear, ToRgb(Pen->Color));
+     if (Brush->Style == bsSolid)
+         for (int y = y1; y < y2; ++y)
+             FillSpan(*buffer, x1, x2, y, ToRgb(Brush->Color));
+@@ -249,6 +274,8 @@
+     const ColorRef pen = ToRgb(Pen->Color);
+     const bool fill = Brush->Style == bsSolid;
+     const bool outline = Pen->Style != psClear;
++    if (verity::gui::IsTargetBuffer(buffer))
++        verity::gui::AddRoundRect(x1, y1, width, height, x3, y3, fill, brush, outline, pen);
+     for (int y = 0; y < height; ++y)
+         for (int x = 0; x < width; ++x) {
+             const std::uint8_t part = shape[static_cast<std::size_t>(y * width + x)];
+@@ -265,6 +292,9 @@
+     PixelBuffer* buffer = Target(Handle);
+     if (!buffer || Brush->Style == bsClear)
+         return;
++    if (verity::gui::IsTargetBuffer(buffer))
++        verity::gui::AddFill(rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
++                             ToRgb(Brush->Color));
+     for (int y = rect.top; y < rect.bottom; ++y)
+         FillSpan(*buffer, rect.left, rect.right, y, ToRgb(Brush->Color));
+     verity::legacy::Display::Instance().Invalidate();
+@@ -350,6 +380,7 @@
+     verity::res::DibImage image;
+     if (data.empty() || verity::res::ParsePackedDib(data, image) != verity::res::DibError::None)
+         throw EResNotFound("Resource " + IntToStr(resource_id) + " not found");
++    verity::gui::NoteBitmapLoaded(module ? module->source_path : "", resource_id);
+     auto pixels = std::make_shared<PixelBuffer>(image.width, image.height, FormatOf(image));
+     const std::size_t row_bytes =
+         static_cast<std::size_t>(image.width) * static_cast<std::size_t>(image.bits_per_pixel / 8);
+@@ -364,6 +395,8 @@
+     PixelBuffer* dest = Target(canvas.Handle);
+     if (!dest || !pixels_ || pixels_->empty())
+         return;
++    if (verity::gui::IsTargetBuffer(dest))
++        verity::gui::AddBitmapDraw(x, y, pixels_->width(), pixels_->height());
+     // TBitmap.Draw: a transparent bitmap leaves out the pixels of its transparent colour, matched in the bitmap's
+     // own format; otherwise a plain copy converting the format (StretchBlt at 1:1).
+     const bool transparent = Transparent;
+diff --git a/platform/src/legacy/Runtime.h b/platform/src/legacy/Runtime.h
+--- a/platform/src/legacy/Runtime.h	2026-12-12 15:59:30.018534729 -0500
++++ b/platform/src/legacy/Runtime.h	2026-12-29 01:59:13.872696010 -0500
+@@ -60,6 +60,7 @@
+ struct ModuleObject {
+     std::shared_ptr<const res::PeResources> resources;
+     std::string bitmap_library;
++    std::string source_path; // the file this module was opened from (gui reference recorder)
+ 
+     // The packed DIB of bitmap `id`, as FindResource + LoadResource return it; empty when there is none. `holder`
+     // keeps fetched bytes alive while the span is used.
+diff --git a/platform/src/legacy/TDxDraw.cpp b/platform/src/legacy/TDxDraw.cpp
+--- a/platform/src/legacy/TDxDraw.cpp	2026-12-12 15:59:30.022534701 -0500
++++ b/platform/src/legacy/TDxDraw.cpp	2026-12-29 01:59:13.873447797 -0500
+@@ -6,6 +6,7 @@
+ #include <compat/Paths.h>
+ #include <verity/gfx/Blit.h>
+ #include <verity/gfx/Convert.h>
++#include <verity/gfx/GuiRecorder.h>
+ 
+ #include <cstdio>
+ #include <string>
+@@ -246,6 +247,7 @@
+         const int width = draw->IsFullscreen() ? kFullscreenWidth : verity::legacy::kDesktopWidth;
+         const int height = draw->IsFullscreen() ? kFullscreenHeight : verity::legacy::kDesktopHeight;
+         buffer_ = std::make_shared<PixelBuffer>(width, height, format);
++        verity::gui::RegisterSurface(this, buffer_.get());
+         verity::legacy::Display::Instance().SetPrimary(buffer_, draw->IsFullscreen());
+         // A flipping chain: the back buffer is a second surface of the same size, attached to this one.
+         flippable_ = (caps & DDSCAPS_FLIP) != 0 && (surface_desc->Flags & DDSD_BACKBUFFERCOUNT) != 0 &&
+@@ -265,6 +267,7 @@
+             return Fail(DDERR_OUTOFMEMORY);
+         buffer_ = std::make_shared<PixelBuffer>(static_cast<int>(surface_desc->Width),
+                                                 static_cast<int>(surface_desc->Height), format);
++        verity::gui::RegisterSurface(this, buffer_.get());
+     }
+     color_key_set_ = false;
+     locked_ = false;
+@@ -285,6 +288,7 @@
+         verity::legacy::Display::Instance().ClearPrimary();
+     if (attached_)
+         attached_->DetachFromChain();
++    verity::gui::UnregisterSurface(this);
+     buffer_.reset();
+     back_buffer_.reset();
+     attached_ = nullptr;
+@@ -340,6 +344,7 @@
+     if (attached->Created)
+         attached->Destroy();
+     attached->buffer_ = back_buffer_;
++    verity::gui::RegisterSurface(attached, attached->buffer_.get());
+     attached->chain_owner_ = this;
+     attached->draw_ = draw_;
+     attached->Created = true;
+@@ -408,6 +413,12 @@
+             return Fail(DDERR_NOCOLORKEY);
+     }
+     verity::gfx::Copy(*buffer_, static_cast<int>(dx), static_cast<int>(dy), *source->buffer_, from, key);
++    if (verity::gui::IsTargetSurface(this)) {
++        const bool use_key = (flags & DDBLTFAST_SRCCOLORKEY) != 0;
++        verity::gui::AddBlit(static_cast<int>(dx), static_cast<int>(dy), from.Width(), from.Height(), from.left,
++                             from.top, from.right, from.bottom, use_key, key ? key->low : 0U, key ? key->high : 0U,
++                             false, false, false, source);
++    }
+     Touched();
+     ErrorValue = DD_OK;
+     return true;
+@@ -433,6 +444,9 @@
+             return Fail(DDERR_INVALIDPARAMS);
+         const Rect fill = verity::gfx::Intersect(to, clip);
+         buffer_->Fill(fill.left, fill.top, fill.right, fill.bottom, fx->FillColor);
++        if (verity::gui::IsTargetSurface(this))
++            verity::gui::AddFill(fill.left, fill.top, fill.Width(), fill.Height(),
++                                 verity::gfx::ToColorRef(fx->FillColor, buffer_->format()));
+         Touched();
+         ErrorValue = DD_OK;
+         return true;
+@@ -455,6 +469,12 @@
+             return Fail(DDERR_NOCOLORKEY);
+     }
+     verity::gfx::Stretch(*buffer_, to, *source->buffer_, from, options, clip);
++    if (verity::gui::IsTargetSurface(this))
++        verity::gui::AddBlit(to.left, to.top, to.Width(), to.Height(), from.left, from.top, from.right, from.bottom,
++                             options.key.has_value(), options.key ? options.key->low : 0U,
++                             options.key ? options.key->high : 0U,
++                             to.Width() != from.Width() || to.Height() != from.Height(), options.mirror_left_right,
++                             options.mirror_up_down, source);
+     Touched();
+     ErrorValue = DD_OK;
+     return true;
+diff --git a/platform/src/legacy/Win32.cpp b/platform/src/legacy/Win32.cpp
+--- a/platform/src/legacy/Win32.cpp	2026-12-12 15:59:30.031534637 -0500
++++ b/platform/src/legacy/Win32.cpp	2026-12-29 01:59:13.872936373 -0500
+@@ -58,6 +58,7 @@
+         return nullptr;
+     const std::string path = compat::ResolvePath(file_name);
+     auto module = std::make_unique<verity::legacy::ModuleObject>();
++    module->source_path = path;
+     // In the browser a library in the page's bitmap index opens at once; its bitmaps come as the game loads them.
+     if (verity::asset::IsBitmapLibrary(path)) {
+         module->bitmap_library = path;
+diff --git a/platform/src/legacy-0.3/Legacy03.cpp b/platform/src/legacy-0.3/Legacy03.cpp
+--- a/platform/src/legacy-0.3/Legacy03.cpp	2026-12-12 15:59:30.015534750 -0500
++++ b/platform/src/legacy-0.3/Legacy03.cpp	2026-12-29 02:13:37.630966975 -0500
+@@ -7,6 +7,7 @@
+ // (Module.veritySystemCommands) come back once a loop pass as the WM_SYSCOMMAND Windows sent, to the main form's
+ // message map (verity::legacy::AddMessageHook). client/web/verity-settings.js draws the menu.
+ #include <vcl.h>
++#include <cstdlib>
+ 
+ #include <Forms.hpp>
+ #include <Graphics.hpp>
+@@ -292,5 +293,8 @@
+ LONG VerityLegacyClock()
+ {
+     // The host's clock starts with the program, as BCB5's clock() did; its low 32 bits, as BCB5's 32-bit clock_t.
++    if (const char* frozen = std::getenv("VERITY_GUI_REFERENCE"))
++        if (*frozen)
++            return 1000;
+     return static_cast<LONG>(static_cast<std::uint32_t>(verity::host::Current().NowMs()));
+ }
