@@ -561,6 +561,31 @@ fn game_data(project: &Project) -> GuiData {
                 }
             }
         }
+        // The shop's icon tooltip area sits over the row's icon column; the
+        // original client shows the row status message for the whole row
+        // (`Ctrl_shop.cpp:446-511`), including while the tip is shown.
+        let list_hints: BTreeMap<String, String> = screen
+            .elements
+            .iter()
+            .filter(|element| element.kind == gui::ElementKind::List)
+            .filter_map(|element| {
+                element
+                    .hint
+                    .as_ref()
+                    .map(|hint| (element.id.clone(), hint.clone()))
+            })
+            .collect();
+        for element in &mut screen.elements {
+            if element.hint.is_none()
+                && element.tooltip.is_some()
+                && let Some(hint) = element
+                    .parent
+                    .as_deref()
+                    .and_then(|parent| list_hints.get(parent))
+            {
+                element.hint = Some(hint.clone());
+            }
+        }
     }
     data
 }
@@ -636,6 +661,7 @@ fn shop_npc(project: &Project, shop_key: &Key) -> Option<Key> {
 
 #[derive(Debug, Clone)]
 struct ItemInfo {
+    key: Key,
     name: String,
     graphic: i64,
     type_value: i64,
@@ -656,6 +682,7 @@ fn item_info(project: &Project, key: &Key) -> Option<ItemInfo> {
     let weight = record_int(record, "weight");
     let size = crate::editor::preview::item_size_value(project, record);
     Some(ItemInfo {
+        key: key.clone(),
         name,
         graphic,
         type_value,
@@ -667,6 +694,10 @@ fn item_info(project: &Project, key: &Key) -> Option<ItemInfo> {
 
 fn item_entry_map(info: &ItemInfo, price: i64, max_amount: i64) -> GuiValue {
     let mut map = BTreeMap::new();
+    map.insert(
+        "_item.key".to_owned(),
+        GuiValue::Text(info.key.as_str().to_owned()),
+    );
     map.insert("item.name".to_owned(), GuiValue::Text(info.name.clone()));
     map.insert(
         "item.icon".to_owned(),
@@ -847,6 +878,10 @@ fn inventory_row_map(
     span_rows: usize,
 ) -> BTreeMap<String, GuiValue> {
     let mut map = BTreeMap::new();
+    map.insert(
+        "_item.key".to_owned(),
+        GuiValue::Text(info.key.as_str().to_owned()),
+    );
     map.insert("item.name".to_owned(), GuiValue::Text(info.name.clone()));
     map.insert(
         "item.icon".to_owned(),
@@ -2935,7 +2970,7 @@ fn corrected_hit_rect(
     screen: &gui::Screen,
     area: &gui::HitArea,
 ) -> [i32; 4] {
-    if area.shape.is_some() || area.part.is_some() {
+    if area.shape.is_some() || area.part.is_some() || area.list_entry.is_some() {
         return area.rect;
     }
     let Some(element) = screen.elements.iter().find(|item| item.id == area.element) else {
@@ -3002,7 +3037,549 @@ fn hit_at_point(run: &mut GuiRun, x: i32, y: i32) -> Option<(String, gui::HitAre
     None
 }
 
-fn apply_hover_messages(run: &mut GuiRun, x: i32, y: i32) {
+const TOOLTIP_PALETTE: [&str; 10] = [
+    "#e1e1e1", "#91b7e6", "#d99cd9", "#fac85a", "#faaa46", "#c0bcb0", "#bebebe", "#bec8aa",
+    "#f59191", "#f5bef0",
+];
+
+fn palette_color(index: i64) -> String {
+    if (0..=9).contains(&index) {
+        TOOLTIP_PALETTE[index as usize].to_owned()
+    } else {
+        TOOLTIP_PALETTE[0].to_owned()
+    }
+}
+
+#[derive(Debug, Clone)]
+struct TipLine {
+    text: String,
+    color: String,
+    kind: &'static str,
+}
+
+#[derive(Debug, Clone)]
+struct ItemTip {
+    key: Option<Key>,
+    name: String,
+    type_value: i64,
+    special: i64,
+    hp: i64,
+    tp: i64,
+    min_damage: i64,
+    max_damage: i64,
+    accuracy: i64,
+    evade: i64,
+    armor: i64,
+    return_damage: i64,
+    stats: [i64; 6],
+    resists: [i64; 6],
+    spec1: i64,
+    level_requirement: i64,
+    class_key: Option<Key>,
+    required: [i64; 6],
+    element: i64,
+    element_damage: i64,
+    weight: i64,
+    aoe: i64,
+    gender: bool,
+}
+
+fn item_tip_from_project(project: &Project, key: &Key) -> Option<ItemTip> {
+    let record = record(project, "items", key)?;
+    let id = project
+        .lock
+        .table("items")
+        .and_then(|lock| lock.id_of(key))
+        .map(i64::from)
+        .unwrap_or(0);
+    let raw_name = match record.get("name") {
+        Some(Value::Str(name)) => name.clone(),
+        _ => String::new(),
+    };
+    let name = if raw_name.trim().is_empty() {
+        format!("NoName-{id}")
+    } else {
+        raw_name
+    };
+    Some(ItemTip {
+        key: Some(key.clone()),
+        name,
+        type_value: enum_as_int(project, "items", "ItemType", record.get("type")),
+        special: enum_as_int(project, "items", "ItemSpecial", record.get("special")),
+        hp: record_int(record, "hp"),
+        tp: record_int(record, "tp"),
+        min_damage: record_int(record, "min_damage"),
+        max_damage: record_int(record, "max_damage"),
+        accuracy: record_int(record, "accuracy"),
+        evade: record_int(record, "evade"),
+        armor: record_int(record, "armor"),
+        return_damage: record_int(record, "return_damage"),
+        stats: [
+            record_int(record, "str"),
+            record_int(record, "intl"),
+            record_int(record, "wis"),
+            record_int(record, "agi"),
+            record_int(record, "con"),
+            record_int(record, "cha"),
+        ],
+        resists: [
+            record_int(record, "light_resistance"),
+            record_int(record, "dark_resistance"),
+            record_int(record, "earth_resistance"),
+            record_int(record, "air_resistance"),
+            record_int(record, "water_resistance"),
+            record_int(record, "fire_resistance"),
+        ],
+        spec1: record_int(record, "spec1"),
+        level_requirement: record_int(record, "level_requirement"),
+        class_key: ref_key(project, "classes", record.get("class_requirement")),
+        required: [
+            record_int(record, "str_requirement"),
+            record_int(record, "int_requirement"),
+            record_int(record, "wis_requirement"),
+            record_int(record, "agi_requirement"),
+            record_int(record, "con_requirement"),
+            record_int(record, "cha_requirement"),
+        ],
+        element: enum_as_int(project, "items", "Element", record.get("element")),
+        element_damage: record_int(record, "element_damage"),
+        weight: record_int(record, "weight"),
+        aoe: record_int(record, "reserved_weapon_target_area"),
+        gender: record_int(record, "spec2") != 0,
+    })
+}
+
+fn row_text(map: &BTreeMap<String, GuiValue>, key: &str) -> String {
+    map.get(key)
+        .and_then(|value| match value {
+            GuiValue::Text(text) => Some(text.clone()),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+fn row_number(map: &BTreeMap<String, GuiValue>, key: &str) -> Option<i64> {
+    map.get(key).and_then(GuiValue::as_number)
+}
+
+fn item_tip_from_row(row: &BTreeMap<String, GuiValue>) -> Option<ItemTip> {
+    let name = {
+        let value = row_text(row, "item.name");
+        if value.is_empty() {
+            row_text(row, "name")
+        } else {
+            value
+        }
+    };
+    if name.is_empty() {
+        return None;
+    }
+    Some(ItemTip {
+        key: None,
+        name,
+        type_value: row_number(row, "item.type").unwrap_or(0),
+        special: row_number(row, "item.special").unwrap_or(0),
+        hp: row_number(row, "item.hp").unwrap_or(0),
+        tp: row_number(row, "item.tp").unwrap_or(0),
+        min_damage: row_number(row, "item.min_damage").unwrap_or(0),
+        max_damage: row_number(row, "item.max_damage").unwrap_or(0),
+        accuracy: row_number(row, "item.accuracy").unwrap_or(0),
+        evade: row_number(row, "item.evade").unwrap_or(0),
+        armor: row_number(row, "item.armor").unwrap_or(0),
+        return_damage: row_number(row, "item.return_damage").unwrap_or(0),
+        stats: [
+            row_number(row, "item.str").unwrap_or(0),
+            row_number(row, "item.intl").unwrap_or(0),
+            row_number(row, "item.wis").unwrap_or(0),
+            row_number(row, "item.agi").unwrap_or(0),
+            row_number(row, "item.con").unwrap_or(0),
+            row_number(row, "item.cha").unwrap_or(0),
+        ],
+        resists: [0; 6],
+        spec1: row_number(row, "item.spec1").unwrap_or(0),
+        level_requirement: row_number(row, "item.level_requirement").unwrap_or(0),
+        class_key: None,
+        required: [0; 6],
+        element: row_number(row, "item.element").unwrap_or(0),
+        element_damage: row_number(row, "item.element_damage").unwrap_or(0),
+        weight: row_number(row, "item.weight").unwrap_or(0),
+        aoe: row_number(row, "item.reserved_weapon_target_area").unwrap_or(0),
+        gender: row
+            .get("item.gender")
+            .and_then(GuiValue::as_flag)
+            .unwrap_or(false),
+    })
+}
+
+fn build_item_tip(project: Option<&Project>, row: &BTreeMap<String, GuiValue>) -> Option<ItemTip> {
+    let key = row_text(row, "_item.key");
+    if let (Some(project), false) = (project, key.is_empty())
+        && let Ok(key) = Key::new(key)
+        && let Some(tip) = item_tip_from_project(project, &key)
+    {
+        return Some(tip);
+    }
+    item_tip_from_row(row)
+}
+
+fn capitalize_client_name(name: &str) -> String {
+    // eo-verity client/game-0.3.29k/Tmainform.h:342-355 DEFINE_CAPITALIZE:
+    // only a string of at least two characters has its first letter upper-cased.
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return String::new();
+    };
+    let rest = chars.as_str();
+    if rest.is_empty() {
+        return name.to_owned();
+    }
+    let mut out = first.to_uppercase().collect::<String>();
+    out.push_str(rest);
+    out
+}
+
+fn item_tip_title(item: &ItemTip, count: i64) -> String {
+    let count = count.max(1);
+    // Ctrl_tooltip.cpp:114-138: Currency is prefixed with its count; the
+    // General branch is immediately overwritten by the Currency else, so
+    // stacks otherwise read "Name xN".
+    if item.type_value == 2 {
+        format!("{count} {}", item.name)
+    } else if count > 1 {
+        format!("{} x{count}", item.name)
+    } else {
+        item.name.clone()
+    }
+}
+
+fn item_tip_lines(
+    project: Option<&Project>,
+    item: &ItemTip,
+    count: i64,
+    extended: bool,
+    show_cursed: bool,
+) -> Vec<TipLine> {
+    let special = if (0..=5).contains(&item.special) {
+        item.special
+    } else {
+        0
+    };
+    let title_color = if show_cursed && special == 5 {
+        palette_color(8)
+    } else {
+        palette_color(special)
+    };
+    let mut lines = vec![TipLine {
+        text: item_tip_title(item, count),
+        color: title_color,
+        kind: "title",
+    }];
+    if !extended {
+        return lines;
+    }
+    // Ctrl_tooltip.cpp:142-438 Tooltip::ShowItemCount with extended tips on.
+    let t = item.type_value;
+    let mut type_line = match t {
+        0 | 1 => "general item".to_owned(),
+        2 => "currency".to_owned(),
+        3 => "potion".to_owned(),
+        4 => "teleport".to_owned(),
+        5 => "transformation".to_owned(),
+        6 => "exp reward".to_owned(),
+        7 => "skill book".to_owned(),
+        8 => "visual document".to_owned(),
+        9 => "key".to_owned(),
+        12 => {
+            if item.gender {
+                "male".to_owned()
+            } else {
+                "female".to_owned()
+            }
+        }
+        10..=21 => {
+            if show_cursed && special == 5 {
+                "cursed".to_owned()
+            } else {
+                "wearable".to_owned()
+            }
+        }
+        22 => "beverage".to_owned(),
+        23 => "effect".to_owned(),
+        24 => "hairdye".to_owned(),
+        25 => "medicine".to_owned(),
+        26 => "buff*".to_owned(),
+        27 => "debuff*".to_owned(),
+        28 => "title certificate".to_owned(),
+        29 => "hairtool".to_owned(),
+        _ => "unknown".to_owned(),
+    };
+    if t == 3 {
+        if item.hp > 0 {
+            type_line.push_str(&format!(" + {}hp", item.hp));
+        }
+        if item.tp > 0 {
+            type_line.push_str(&format!(" + {}tp", item.tp));
+        }
+    }
+    if t == 6 && item.spec1 > 0 {
+        type_line.push_str(&format!(" + {}", item.spec1));
+    }
+    match t {
+        10 => type_line.push_str(" weapon"),
+        11 => type_line.push_str(" shield"),
+        12 => type_line.push_str(" clothing"),
+        13 => type_line.push_str(" hat"),
+        14 => type_line.push_str(" boots"),
+        15 => type_line.push_str(" gloves"),
+        16 => type_line.push_str(" accessory"),
+        17 => type_line.push_str(" belt"),
+        18 => type_line.push_str(" necklace"),
+        19 => type_line.push_str(" ring"),
+        20 => type_line.push_str(" bracelet"),
+        21 => type_line.push_str(" bracer"),
+        _ => {}
+    }
+    lines.push(TipLine {
+        text: type_line,
+        color: palette_color(5),
+        kind: "type",
+    });
+    let stat = |text: String| TipLine {
+        text,
+        color: palette_color(6),
+        kind: "stat",
+    };
+    if (10..=21).contains(&t) {
+        if item.min_damage > 0 || item.max_damage > 0 {
+            let mut text = if (1..=5).contains(&item.aoe) {
+                "aoe: ".to_owned()
+            } else {
+                "damage: ".to_owned()
+            };
+            text.push_str(&format!("{}-{}", item.min_damage, item.max_damage));
+            match item.aoe {
+                2 => text.push_str(" (3x3)"),
+                3 => text.push_str(" (5x5)"),
+                4 => text.push_str(" (7x7)"),
+                5 => text.push_str(" (9x9)"),
+                _ => {}
+            }
+            lines.push(stat(text));
+        }
+        if item.element > 0 {
+            let element = match item.element {
+                1 => " light",
+                2 => " dark",
+                3 => " earth",
+                4 => " air",
+                5 => " water",
+                6 => " fire",
+                _ => "",
+            };
+            lines.push(stat(format!("damage: {}{}", item.element_damage, element)));
+        }
+        if item.hp > 0 || item.tp > 0 {
+            let mut text = "add+".to_owned();
+            if item.hp > 0 {
+                text.push_str(&format!(" {}hp", item.hp));
+            }
+            if item.tp > 0 {
+                text.push_str(&format!(" {}tp", item.tp));
+            }
+            lines.push(stat(text));
+        }
+        let mut mods = String::new();
+        if item.accuracy > 0 {
+            mods.push_str(&format!(" {}hit", item.accuracy));
+        }
+        if item.evade > 0 {
+            mods.push_str(&format!(" {}eva", item.evade));
+        }
+        if item.armor > 0 {
+            mods.push_str(&format!(" {}ar", item.armor));
+        }
+        if item.return_damage > 0 {
+            mods.push_str(&format!(" {}rd", item.return_damage));
+        }
+        if item.accuracy > 0 {
+            lines.push(stat(format!("plus+{mods}")));
+        } else if item.evade > 0 || item.armor > 0 {
+            lines.push(stat(format!("def+{mods}")));
+        } else if item.return_damage > 0 {
+            lines.push(stat(format!("r.dam+{mods}")));
+        }
+        let letters = ["s", "i", "w", "a", "c", "ch"];
+        let mut text = String::new();
+        let mut shown = 0;
+        for (index, value) in item.stats.iter().enumerate() {
+            if *value > 0 && (index == 5 || shown < 4) {
+                text.push_str(&format!(" {value}{}", letters[index]));
+                if index < 5 {
+                    shown += 1;
+                }
+            }
+        }
+        if !text.is_empty() {
+            lines.push(stat(format!("stat+{text}")));
+        }
+        let res_letters = ["l", "d", "e", "a", "w", "f"];
+        let mut text = String::new();
+        let mut shown = 0;
+        for (index, value) in item.resists.iter().enumerate() {
+            if *value > 0 && shown < 4 {
+                text.push_str(&format!(" {value}{}", res_letters[index]));
+                shown += 1;
+            }
+        }
+        if !text.is_empty() {
+            lines.push(stat(format!("res+{text}")));
+        }
+        let mut text = String::new();
+        let has_class = item.class_key.is_some();
+        if let Some(key) = &item.class_key
+            && let Some(project) = project
+        {
+            let name = crate::display::record_name(project, "classes", key);
+            if !name.is_empty() {
+                text.push(' ');
+                text.push_str(&name);
+            }
+        }
+        if item.level_requirement > 0 {
+            if text.is_empty() {
+                text.push_str(&format!(" {}LVL", item.level_requirement));
+            } else {
+                text.push_str(&format!(" ({}LVL)", item.level_requirement));
+            }
+        }
+        if !has_class {
+            let mut shown = 0;
+            for (index, value) in item.required.iter().enumerate() {
+                if *value > 0 && shown < 3 {
+                    text.push_str(&format!(" {value}{}", letters[index]));
+                    shown += 1;
+                }
+            }
+        }
+        if !text.is_empty() {
+            lines.push(stat(format!("req:{text}")));
+        }
+    }
+    if t == 5 {
+        for _ in 0..2 {
+            lines.push(TipLine {
+                text: String::new(),
+                color: palette_color(6),
+                kind: "blank",
+            });
+        }
+    }
+    if t == 7
+        && let Some(project) = project
+        && item.spec1 > 0
+        && let Some(key) = project
+            .lock
+            .table("spells")
+            .and_then(|lock| lock.key_of(item.spec1 as u32))
+    {
+        let name = crate::display::record_name(project, "spells", key);
+        if !name.is_empty() {
+            lines.push(stat(format!("'{name}'")));
+        }
+    }
+    lines
+}
+
+fn tooltip_text_width(text: &str) -> i64 {
+    if let Some(fonts) = fonts() {
+        <GuiFonts as eostudio_core::gui::TextMetrics>::measure(
+            fonts,
+            text,
+            "MS Sans Serif",
+            8,
+            false,
+        )
+        .0 as i64
+    } else {
+        text.chars().count() as i64 * 6
+    }
+}
+
+fn tooltip_frame_width(lines: &[TipLine], item: &ItemTip) -> i64 {
+    let mut width = 0;
+    for line in lines {
+        width = width.max(tooltip_text_width(&line.text));
+    }
+    let title_width = tooltip_text_width(lines.first().map_or("", |line| line.text.as_str())) + 4;
+    if item.element > 0 && title_width + 6 > width {
+        width = title_width + 6;
+    }
+    if lines.len() > 6 {
+        width += 8;
+    }
+    width + 20
+}
+
+fn tooltip_line_values(lines: &[TipLine]) -> GuiValue {
+    let mut rows = Vec::with_capacity(lines.len().max(6));
+    for line in lines {
+        let mut map = BTreeMap::new();
+        map.insert("item.text".to_owned(), GuiValue::Text(line.text.clone()));
+        map.insert("item.color".to_owned(), GuiValue::Text(line.color.clone()));
+        map.insert("item.kind".to_owned(), GuiValue::Text(line.kind.to_owned()));
+        rows.push(GuiValue::Map(map));
+    }
+    while rows.len() < 6 {
+        let mut map = BTreeMap::new();
+        map.insert("item.text".to_owned(), GuiValue::Text(String::new()));
+        map.insert("item.color".to_owned(), GuiValue::Text(palette_color(6)));
+        map.insert("item.kind".to_owned(), GuiValue::Text("blank".to_owned()));
+        rows.push(GuiValue::Map(map));
+    }
+    GuiValue::List(rows)
+}
+
+fn find_hover_list<'a>(screen: &'a gui::Screen, hit: &gui::HitArea) -> Option<&'a gui::Element> {
+    let mut current = screen
+        .elements
+        .iter()
+        .find(|element| element.id == hit.element)?;
+    for _ in 0..32 {
+        if current.kind == gui::ElementKind::List {
+            return Some(current);
+        }
+        let parent = current.parent.as_deref()?;
+        current = screen
+            .elements
+            .iter()
+            .find(|element| element.id == parent)?;
+    }
+    None
+}
+
+fn absolute_element_origin(
+    screen: &gui::Screen,
+    origin: (i32, i32),
+    id: &str,
+) -> Option<(i32, i32)> {
+    let mut current = screen.elements.iter().find(|element| element.id == id)?;
+    let mut x = origin.0;
+    let mut y = origin.1;
+    for _ in 0..32 {
+        x += current.rect[0];
+        y += current.rect[1];
+        let Some(parent) = current.parent.as_deref() else {
+            return Some((x, y));
+        };
+        current = screen
+            .elements
+            .iter()
+            .find(|element| element.id == parent)?;
+    }
+    Some((x, y))
+}
+
+pub(crate) fn apply_hover_messages(run: &mut GuiRun, project: Option<&Project>, x: i32, y: i32) {
     run.set_value("inventory.tooltip_visible", GuiValue::Flag(false));
     let Some((screen_key, hit)) = hit_at_point(run, x, y) else {
         return;
@@ -3010,54 +3587,28 @@ fn apply_hover_messages(run: &mut GuiRun, x: i32, y: i32) {
     let Some(entry) = hit.list_entry else {
         return;
     };
-    let source = run
-        .data()
-        .screens
-        .get(&screen_key)
-        .and_then(|screen| screen.elements.iter().find(|item| item.id == hit.element))
-        .and_then(|element| element.source.clone());
-    let Some(source) = source else {
+    let Some(screen) = run.data().screens.get(&screen_key).cloned() else {
+        return;
+    };
+    let Some(list) = find_hover_list(&screen, &hit).cloned() else {
+        return;
+    };
+    let Some(source) = list.source.clone() else {
         return;
     };
     let Some(GuiValue::List(rows)) = run.value(&source).cloned() else {
         return;
     };
-    let Some(GuiValue::Map(map)) = rows.get(entry) else {
+    let Some(GuiValue::Map(map)) = rows.get(entry).cloned() else {
         return;
     };
-    let text = |key: &str| {
-        map.get(key)
-            .and_then(|value| match value {
-                GuiValue::Text(text) => Some(text.clone()),
-                _ => None,
-            })
-            .unwrap_or_default()
-    };
-    let number = |key: &str| map.get(key).and_then(GuiValue::as_number).unwrap_or(0);
-    let name = {
-        let value = text("item.name");
-        if value.is_empty() {
-            text("name")
-        } else {
-            value
-        }
-    };
-    if name.is_empty() {
+    let Some(item) = build_item_tip(project, &map) else {
         return;
-    }
-    run.set_value("message.item_name", GuiValue::Text(name.clone()));
-    run.set_value("message.item_title", GuiValue::Text(name.clone()));
-    run.set_value("message.inventory_hover_text", GuiValue::Text(name.clone()));
-    run.set_value("inventory.hover_status", GuiValue::Text(name.clone()));
-    let weight = number("item.weight");
-    run.set_value("message.item_weight", GuiValue::Number(weight));
-    let amount = number("item.amount").max(1);
-    let total = if weight > 0 && amount > 1 {
-        format!("{} total, ", weight * amount)
-    } else {
-        String::new()
     };
-    run.set_value("message.item_total", GuiValue::Text(total));
+    let amount = row_number(&map, "item.amount")
+        .or_else(|| row_number(&map, "item.shown_amount"))
+        .unwrap_or(1)
+        .max(1);
     let carried: i64 = run
         .value("status.weight")
         .and_then(GuiValue::as_number)
@@ -3081,74 +3632,281 @@ fn apply_hover_messages(run: &mut GuiRun, x: i32, y: i32) {
         .value("status.max_weight")
         .and_then(GuiValue::as_number)
         .unwrap_or(100);
+    let carried_text = format!("{carried} / {max_weight} carried.");
+    let total = if item.weight > 0 && amount > 1 {
+        format!("{} total, ", item.weight * amount)
+    } else {
+        String::new()
+    };
+    run.set_value("message.item_name", GuiValue::Text(item.name.clone()));
+    run.set_value(
+        "message.item_title",
+        GuiValue::Text(capitalize_client_name(&item.name)),
+    );
+    run.set_value(
+        "message.inventory_hover_text",
+        GuiValue::Text(item.name.clone()),
+    );
+    run.set_value("message.item_weight", GuiValue::Number(item.weight));
+    run.set_value("message.item_total", GuiValue::Text(total));
     run.set_value(
         "message.carried_weight",
-        GuiValue::Text(format!("{carried} / {max_weight} carried.")),
+        GuiValue::Text(carried_text.clone()),
     );
-    let price = number("item.price");
+    let page = run
+        .value("shop.page")
+        .and_then(GuiValue::as_text)
+        .unwrap_or("")
+        .to_owned();
+    let is_shop = screen_key == "shop";
+    let is_buy = page == "buy";
+    let price = row_number(&map, "item.price").unwrap_or(0);
+    let gold_name = run
+        .value("message.gold_name")
+        .and_then(GuiValue::as_text)
+        .unwrap_or("gold")
+        .to_owned();
     run.set_value(
         "message.shop_price_part",
-        GuiValue::Text(if price > 0 {
-            format!(", {price} gold")
+        GuiValue::Text(if is_shop && is_buy {
+            format!(", {price} {gold_name}")
         } else {
             String::new()
         }),
     );
-    run.set_value("message.shop_class_part", GuiValue::Text(String::new()));
-    run.set_value("message.shop_weight_part", GuiValue::Text(String::new()));
-    run.set_value("message.shop_carried_part", GuiValue::Text(String::new()));
-    if source == "inventory.items" && hit.tooltip.is_some() {
-        let mut lines = BTreeMap::new();
-        lines.insert("item.text".to_owned(), GuiValue::Text(name.clone()));
-        lines.insert(
-            "item.color".to_owned(),
-            GuiValue::Text("#e1e1e1".to_owned()),
+    let class_part = item
+        .class_key
+        .as_ref()
+        .and_then(|key| project.map(|project| crate::display::record_name(project, "classes", key)))
+        .filter(|name| !name.is_empty())
+        .map(|name| format!(", {name}"))
+        .unwrap_or_default();
+    run.set_value("message.shop_class_part", GuiValue::Text(class_part));
+    run.set_value(
+        "message.shop_weight_part",
+        GuiValue::Text(if item.weight > 0 {
+            format!(", {} weight", item.weight)
+        } else {
+            String::new()
+        }),
+    );
+    run.set_value(
+        "message.shop_carried_part",
+        GuiValue::Text(if is_shop && is_buy && item.weight > 0 {
+            format!(", {carried_text}")
+        } else {
+            String::new()
+        }),
+    );
+    let preview_title = item_tip_title(&item, amount);
+    run.set_value(
+        "inventory.hover_status",
+        GuiValue::Text(preview_title.clone()),
+    );
+    let Some(tooltip) = &hit.tooltip else {
+        return;
+    };
+    let extended = match tooltip.screen.as_str() {
+        "inventory-tooltip" => run.data().values.contains_key("item_tooltip.lines"),
+        "tooltip" => run.data().values.contains_key("tooltip.lines"),
+        _ => false,
+    };
+    if tooltip.screen == "inventory-tooltip" {
+        let lines = item_tip_lines(project, &item, amount, extended, false);
+        let width = tooltip_frame_width(&lines, &item);
+        let identity = format!(
+            "inventory:{}:{}:{amount}",
+            item.key
+                .as_ref()
+                .map(Key::as_str)
+                .unwrap_or(item.name.as_str()),
+            extended
         );
-        lines.insert("item.kind".to_owned(), GuiValue::Text("title".to_owned()));
-        let line_count = 1 + usize::from(weight > 0 || amount > 1);
-        let mut rows = vec![GuiValue::Map(lines)];
-        if line_count > 1 {
-            let mut second = BTreeMap::new();
-            second.insert(
-                "item.text".to_owned(),
-                GuiValue::Text(if weight > 0 {
-                    format!("{weight} weight, {amount} in pack")
-                } else {
-                    format!("{amount} in pack")
-                }),
-            );
-            second.insert(
-                "item.color".to_owned(),
-                GuiValue::Text("#c0bcb0".to_owned()),
-            );
-            second.insert("item.kind".to_owned(), GuiValue::Text("type".to_owned()));
-            rows.push(GuiValue::Map(second));
+        let previous = run
+            .value("_tooltip.identity")
+            .and_then(GuiValue::as_text)
+            .map(str::to_owned);
+        if previous.as_deref() != Some(identity.as_str()) {
+            run.set_value("inventory-tooltip.scroll", GuiValue::Number(0));
+            run.set_value("_tooltip.identity", GuiValue::Text(identity));
         }
-        let column = number("item.column");
-        let row = number("item.row");
-        let columns = number("item.columns").max(1);
-        let rows_span = number("item.rows").max(1);
-        let anchor_x = 26 * (column + columns);
-        let anchor_y = 26 * (row + rows_span);
-        let width = 130_i64;
-        let height = 8 + 15 * line_count.clamp(1, 6) as i64;
-        let mut left = 145 + anchor_x;
-        if 549 < left + width + 20 {
-            left = 145 + anchor_x - (2 * 10 + width + 36) + 26;
+        let size = row_number(&map, "item.size").unwrap_or_else(|| {
+            if row_number(&map, "item.columns").unwrap_or(1) > 1 {
+                4
+            } else {
+                0
+            }
+        });
+        let wide = size > 3;
+        let column = row_number(&map, "item.column").unwrap_or(0);
+        let row = row_number(&map, "item.row").unwrap_or(0);
+        if extended {
+            let height = 8 + 15 * lines.len().min(6) as i64;
+            let anchor_x = 26 * (column + i64::from(wide));
+            let anchor_y = 26 * row;
+            let base_left = 145 + anchor_x;
+            let base_top = 342 + anchor_y;
+            let mut left = base_left;
+            if 549 < base_left + width {
+                left = base_left - width - 36 - if wide { 26 } else { 0 };
+            }
+            let top = if base_top + height > 446 {
+                446 - 10 - height
+            } else {
+                base_top
+            };
+            let scroll = run
+                .value("inventory-tooltip.scroll")
+                .and_then(GuiValue::as_number)
+                .unwrap_or(0);
+            run.set_value("item_tooltip.lines", tooltip_line_values(&lines));
+            run.set_value(
+                "item_tooltip.line_count",
+                GuiValue::Number(lines.len() as i64),
+            );
+            run.set_value("item_tooltip.width", GuiValue::Number(width));
+            run.set_value("item_tooltip.height", GuiValue::Number(height));
+            run.set_value("item_tooltip.left", GuiValue::Number(left));
+            run.set_value("item_tooltip.top", GuiValue::Number(top));
+            run.set_value("item_tooltip.scroll_x", GuiValue::Number(left + width - 12));
+            run.set_value("item_tooltip.scroll_up_y", GuiValue::Number(top + 25));
+            run.set_value("item_tooltip.scroll_down_y", GuiValue::Number(top + 85));
+            run.set_value(
+                "item_tooltip.scroll_down_visible",
+                GuiValue::Flag(lines.len() > 6 && (lines.len() as i64 - 6) > scroll),
+            );
+            run.set_value("item_tooltip.transform_visible", GuiValue::Flag(false));
+            run.set_value("inventory.tooltip_visible", GuiValue::Flag(true));
+        } else {
+            // 0.0.28: one-line tooltip, values.panels.toml item_tooltip.*.
+            let text_width = tooltip_text_width(&preview_title);
+            let width = text_width + 20;
+            let extra_cols = i64::from(wide);
+            let extra_rows = if wide { size - 4 } else { size };
+            let column = row_number(&map, "item.column").unwrap_or(0);
+            let row = row_number(&map, "item.row").unwrap_or(0);
+            let hover_col_end = column + extra_cols;
+            let hover_row_end = row + extra_rows;
+            let mut left = 26 * hover_col_end + 145;
+            if 26 * hover_col_end + text_width + 165 >= 474 {
+                let flipped = 26 * column + 87 - text_width;
+                if flipped >= 145 {
+                    left = flipped;
+                }
+            }
+            let top = 26 * hover_row_end + 342;
+            let color = match item.special {
+                1 | 2 => "#f5c89c",
+                3 | 4 => "#fff0a5",
+                _ => "#e1e1e1",
+            };
+            run.set_value("item_tooltip.width", GuiValue::Number(width));
+            run.set_value("item_tooltip.height", GuiValue::Number(18));
+            run.set_value("item_tooltip.left", GuiValue::Number(left));
+            run.set_value("item_tooltip.top", GuiValue::Number(top));
+            run.set_value("item_tooltip.color", GuiValue::Text(color.to_owned()));
+            run.set_value("inventory.tooltip_visible", GuiValue::Flag(true));
         }
-        let top = (342 + anchor_y).min(446 - height - 10).max(8);
-        run.set_value("item_tooltip.lines", GuiValue::List(rows));
-        run.set_value(
-            "item_tooltip.line_count",
-            GuiValue::Number(line_count as i64),
-        );
-        run.set_value("item_tooltip.width", GuiValue::Number(width));
-        run.set_value("item_tooltip.height", GuiValue::Number(height));
-        run.set_value("item_tooltip.left", GuiValue::Number(left));
-        run.set_value("item_tooltip.top", GuiValue::Number(top));
-        run.set_value("item_tooltip.transform_visible", GuiValue::Flag(false));
-        run.set_value("inventory.tooltip_visible", GuiValue::Flag(true));
+        return;
     }
+    if tooltip.screen != "tooltip" {
+        return;
+    }
+    let origin = run
+        .screen_place(&screen_key)
+        .map(|place| (place[0], place[1]))
+        .unwrap_or((screen.rect[0], screen.rect[1]));
+    let count = if screen_key == "shop" && list.id == "items" {
+        1
+    } else {
+        amount
+    };
+    let lines = item_tip_lines(project, &item, count, extended, false);
+    let width = tooltip_frame_width(&lines, &item);
+    let height = 8 + 15 * lines.len().min(6) as i64;
+    let cell = list
+        .cell
+        .unwrap_or([list.rect[2].max(1), list.rect[3].max(1)]);
+    let list_origin = absolute_element_origin(&screen, origin, &list.id).unwrap_or(origin);
+    let col = i64::from(
+        (hit.rect[0] - list_origin.0)
+            .div_euclid(cell[0].max(1))
+            .max(0),
+    );
+    let row = i64::from(
+        (hit.rect[1] - list_origin.1)
+            .div_euclid(cell[1].max(1))
+            .max(0),
+    );
+    let origin = (i64::from(origin.0), i64::from(origin.1));
+    let placement = match (screen_key.as_str(), list.id.as_str()) {
+        ("shop", "items") => Some((76 + origin.0, 50 + 37 * row + origin.1, 630, 63, false)),
+        ("locker", "items") => Some((
+            76 + 57 * col + origin.0,
+            50 + 37 * row + origin.1,
+            630,
+            63,
+            false,
+        )),
+        ("trade", "partner-items") => {
+            Some((76 + origin.0, 49 + 37 * row + origin.1, 630, 63, false))
+        }
+        ("crafter", "ingredients") => Some((
+            80 + i64::from(hit.rect[0]),
+            36 + i64::from(hit.rect[1]),
+            630,
+            83,
+            true,
+        )),
+        _ => None,
+    };
+    let Some((base_left, base_top, flip_edge, flip_gap, centered)) = placement else {
+        return;
+    };
+    let mut left = base_left;
+    if flip_edge > 0 && flip_edge < base_left + width {
+        left = base_left - width - flip_gap;
+    }
+    let top = if centered {
+        base_top - height / 2
+    } else {
+        base_top
+    };
+    let identity = format!(
+        "{}:{}:{}:{}:{count}:{extended}",
+        tooltip.screen,
+        screen_key,
+        list.id,
+        item.key
+            .as_ref()
+            .map(Key::as_str)
+            .unwrap_or(item.name.as_str())
+    );
+    let previous = run
+        .value("_tooltip.identity")
+        .and_then(GuiValue::as_text)
+        .map(str::to_owned);
+    if previous.as_deref() != Some(identity.as_str()) {
+        run.set_value("tooltip.scroll", GuiValue::Number(0));
+        run.set_value("_tooltip.identity", GuiValue::Text(identity));
+    }
+    let scroll = run
+        .value("tooltip.scroll")
+        .and_then(GuiValue::as_number)
+        .unwrap_or(0);
+    run.set_value("tooltip.lines", tooltip_line_values(&lines));
+    run.set_value("tooltip.line_count", GuiValue::Number(lines.len() as i64));
+    run.set_value("tooltip.width", GuiValue::Number(width));
+    run.set_value("tooltip.height", GuiValue::Number(height));
+    run.set_value("tooltip.left", GuiValue::Number(left));
+    run.set_value("tooltip.top", GuiValue::Number(top));
+    run.set_value("tooltip.scroll_x", GuiValue::Number(left + width - 12));
+    run.set_value("tooltip.scroll_up_y", GuiValue::Number(top + 25));
+    run.set_value("tooltip.scroll_down_y", GuiValue::Number(top + 85));
+    run.set_value(
+        "tooltip.scroll_down_visible",
+        GuiValue::Flag(lines.len() > 6 && (lines.len() as i64 - 6) > scroll),
+    );
 }
 
 fn rerender(
@@ -3696,7 +4454,7 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: TryItMsg)
                         .run
                         .set_value("inventory.tooltip_visible", GuiValue::Flag(false));
                 } else {
-                    apply_hover_messages(&mut doc.state.run, lx, ly);
+                    apply_hover_messages(&mut doc.state.run, project.as_deref(), lx, ly);
                 }
                 let events = doc.state.run.pointer_move(lx, ly);
                 if events.is_empty() {

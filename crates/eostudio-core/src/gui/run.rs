@@ -758,6 +758,17 @@ impl GuiRun {
         self.state.hovered = new_id;
         self.state.hovers.clear();
         self.state.pressed = None;
+        if changed {
+            self.active_tooltip = hover.as_ref().and_then(|hit| {
+                hit.tooltip.as_ref().and_then(|tooltip| {
+                    if self.data.screens.contains_key(&tooltip.screen) {
+                        Some(tooltip.screen.clone())
+                    } else {
+                        None
+                    }
+                })
+            });
+        }
         if changed && let Some(hit) = &hover {
             if let Some(hint) = &hit.hint {
                 self.show_message_with_body(
@@ -766,13 +777,6 @@ impl GuiRun {
                     &mut events,
                 );
             }
-            self.active_tooltip = hit.tooltip.as_ref().and_then(|tooltip| {
-                if self.data.screens.contains_key(&tooltip.screen) {
-                    Some(tooltip.screen.clone())
-                } else {
-                    None
-                }
-            });
             if let Some(tooltip) = &hit.tooltip
                 && self.data.screens.contains_key(&tooltip.screen)
             {
@@ -3222,6 +3226,43 @@ mod tests {
         let items = run.evaluate();
         assert!(items.iter().any(|item| item.element == "frame"));
         assert!(items.iter().any(|item| item.element == "line-text"));
+    }
+
+    #[test]
+    fn tooltip_closes_when_hover_moves_to_a_row_without_one() {
+        let mut contents = contents_with(&["main", "hud", "shop"]);
+        contents.set("shop.page", "buy");
+        contents.set("shop.scroll", number(2));
+        contents.set(
+            "shop.items",
+            GuiValue::List(
+                (0..8)
+                    .map(|index| {
+                        map(&[
+                            ("_item.key", GuiValue::Text(format!("item_{index}"))),
+                            ("item.name", GuiValue::Text(format!("Item {index}"))),
+                            ("item.type", number(1)),
+                            ("item.amount", number(1)),
+                            ("item.price", number(10 + index as i64)),
+                            ("item.hovered", GuiValue::Flag(false)),
+                        ])
+                    })
+                    .collect(),
+            ),
+        );
+        let mut run = GuiRun::from_builtin(contents);
+        // Shop at 49,13; list at 18,50; icon column x < 76.
+        let icon = (49 + 18 + 32, 13 + 50 + 16);
+        run.pointer_move(icon.0, icon.1);
+        assert_eq!(run.active_tooltip(), Some("tooltip"));
+        // The same row's label is outside the icon tip area; the tip must close.
+        run.pointer_move(49 + 18 + 120, 13 + 50 + 16);
+        assert_eq!(run.active_tooltip(), None);
+        // A different element id with no tooltip also closes an open tip.
+        run.pointer_move(icon.0, icon.1);
+        assert_eq!(run.active_tooltip(), Some("tooltip"));
+        run.pointer_move(49 + 140, 13 + 270);
+        assert_eq!(run.active_tooltip(), None);
     }
 
     #[test]

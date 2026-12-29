@@ -66,6 +66,7 @@ fn record_name(
 /// A project record sample used when building preview contents.
 #[derive(Debug, Clone)]
 pub struct SampleItem {
+    pub key: Option<Key>,
     pub name: String,
     pub graphic: i64,
     pub type_value: i64,
@@ -116,6 +117,7 @@ fn sample_items(project: &Project) -> Vec<SampleItem> {
                 _ => 0,
             };
             Some(SampleItem {
+                key: Some((*key).clone()),
                 name,
                 graphic,
                 type_value,
@@ -145,6 +147,12 @@ fn first_other_name(project: &Project, table: &str) -> Option<String> {
 
 fn item_entry(item: &SampleItem, index: usize, long: bool) -> BTreeMap<String, GuiValue> {
     let mut map = BTreeMap::new();
+    if let Some(key) = &item.key {
+        map.insert(
+            "_item.key".to_owned(),
+            GuiValue::Text(key.as_str().to_owned()),
+        );
+    }
     map.insert("item.name".to_owned(), GuiValue::Text(item.name.clone()));
     map.insert(
         "item.icon".to_owned(),
@@ -342,6 +350,7 @@ fn list_value(
             (0..total)
                 .map(|index| {
                     let item = items.get(index).cloned().unwrap_or(SampleItem {
+                        key: None,
                         name: format!("Ingredient {}", index + 1),
                         graphic: 1,
                         type_value: 0,
