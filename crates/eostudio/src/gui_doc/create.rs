@@ -1829,14 +1829,70 @@ fn perform_delete(app: &mut App, ui: &mut Ui<Msg>, pending: DeletePending) {
     match pending {
         DeletePending::Screen { key, history } => {
             let relative = format!("screens/{key}.toml");
-            let label = project
-                .gui_data()
+            let data = project.gui_data();
+            let label = data
                 .screens
                 .get(&key)
                 .map(|screen| format!("Delete screen {}", screen.name))
                 .unwrap_or_else(|| "Delete Screen".to_owned());
-            if apply_changes(app, ui, &history, &label, &relative, None) {
+            let mut remaining = data.clone();
+            remaining.screens.remove(&key);
+            let builtin = super::builtin_for(&project);
+            let mut drop_values = Vec::new();
+            if let Some(overlay) = &project.gui.values {
+                for suffix in ["page", "scroll"] {
+                    let value_key = format!("{key}.{suffix}");
+                    if overlay.contains_key(&value_key)
+                        && !builtin.values.contains_key(&value_key)
+                        && value_uses(&remaining, &value_key).is_empty()
+                    {
+                        drop_values.push(value_key);
+                    }
+                }
+            }
+            let mut changes = vec![GuiFileChange {
+                relative: relative.clone(),
+                before: project.gui.file_toml(&relative),
+                after: None,
+            }];
+            if !drop_values.is_empty() {
+                let values_relative = "values.toml";
+                let before_values = project.gui.file_toml(values_relative);
+                let mut values = project.gui.values.clone().unwrap_or_default();
+                for value_key in &drop_values {
+                    values.remove(value_key);
+                }
+                let after = gui::write::write_values(&values.values().cloned().collect::<Vec<_>>());
+                changes.push(GuiFileChange {
+                    relative: values_relative.to_owned(),
+                    before: before_values,
+                    after: Some(after),
+                });
+            }
+            let applied = app
+                .edit_project(|project, _refs| -> Result<(), String> {
+                    for change in &changes {
+                        let ok = match &change.after {
+                            Some(text) => project
+                                .set_gui_file(&change.relative, text)
+                                .map_err(|error| error.to_string())
+                                .map(|_| true),
+                            None => {
+                                let removed = project.remove_gui_file(&change.relative);
+                                Ok(change.before.is_none() || removed)
+                            }
+                        };
+                        ok?;
+                    }
+                    Ok(())
+                })
+                .map(|result| result.is_ok())
+                .unwrap_or(false);
+            if applied {
+                super::record_history_and_refresh(app, ui, &history, &label, changes, false);
                 status::set_message(ui, app.status, "Deleted screen");
+            } else {
+                status::set_message(ui, app.status, "Could not delete that item");
             }
         }
         DeletePending::Sprite { key, history } => {

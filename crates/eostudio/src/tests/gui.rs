@@ -5049,6 +5049,71 @@ fn r11c2_dialogs_draw_no_literal_mnemonics() {
 }
 
 #[test]
+fn r11c3_deleting_a_copied_screen_drops_its_own_values_and_undo_restores_them() {
+    use crate::msg::{ScreenDialogMsg, TreeAction};
+    let Some((mut h, _temp, _hooks)) = open_0329_project("r11c3-delete-copy", 1280, 900) else {
+        return;
+    };
+    h.send(Msg::Menu(MenuMsg::NewScreen));
+    settle(&mut h);
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Name(
+        "Shop Copy".to_owned(),
+    ))));
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Kind(0))));
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Start(2))));
+    settle(&mut h);
+    let shop_row = match h.app().gui_screen_dialog.as_ref() {
+        Some(crate::gui_doc::create::GuiScreenDialog::New(dialog)) => dialog
+            .screens
+            .iter()
+            .position(|(key, _, _)| key == "shop")
+            .expect("shop in copy list"),
+        _ => panic!("new screen dialog"),
+    };
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Copy(Some(
+        shop_row,
+    )))));
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Accept)));
+    settle(&mut h);
+    {
+        let project = h.app().open.as_ref().unwrap().project.clone();
+        let data = project.gui_data();
+        assert!(data.screens.contains_key("shop-copy"));
+        assert!(
+            data.values.contains_key("shop-copy.page"),
+            "the copied screen gets its own page value"
+        );
+    }
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::Delete,
+        node_key: "gui-screen:shop-copy".to_owned(),
+    }));
+    settle(&mut h);
+    {
+        let project = h.app().open.as_ref().unwrap().project.clone();
+        let data = project.gui_data();
+        assert!(!data.screens.contains_key("shop-copy"));
+        assert!(
+            !data.values.contains_key("shop-copy.page"),
+            "deleting the copied screen removes its unused page value"
+        );
+        assert!(
+            data.values.contains_key("shop.page"),
+            "built-in values stay"
+        );
+    }
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let data = project.gui_data();
+    assert!(data.screens.contains_key("shop-copy"));
+    assert!(
+        data.values.contains_key("shop-copy.page"),
+        "undo brings the copied screen value back"
+    );
+}
+
+#[test]
 fn r11c3_any_size_window_is_always_the_first_ready_frame_and_takes_its_size() {
     use crate::msg::ScreenDialogMsg;
     for preset in ["0.3.x", "0.0.28"] {
