@@ -275,6 +275,152 @@ fn screen_editor_try_it_button_and_tools_menu() {
 }
 
 #[test]
+fn pictures_follow_the_core_graphic_source_for_every_screen() {
+    use eostudio_core::gui::{DrawKind, GraphicSource, GuiValue};
+    let temp = TempDir::new("gui-try-pictures");
+    let project_dir = temp.path.join("project");
+    if !import_0329_project(&project_dir) {
+        eprintln!("skipping pictures_follow_the_core_graphic_source: 0.3.29K test data missing");
+        return;
+    }
+    let Some((mut h, _temp, _hooks)) =
+        open_project_dir("gui-try-pictures-open", &project_dir, 1280, 900)
+    else {
+        return;
+    };
+    let map = |fields: &[(&str, GuiValue)]| {
+        let mut out = BTreeMap::new();
+        for (key, value) in fields {
+            out.insert((*key).to_owned(), value.clone());
+        }
+        GuiValue::Map(out)
+    };
+    enum Expected {
+        All(GraphicSource),
+        PerElement(&'static [(&'static str, GraphicSource)]),
+        None,
+    }
+    for (screen, expected) in [
+        ("shop", Expected::All(GraphicSource::ItemGround)),
+        ("chest", Expected::All(GraphicSource::ItemGround)),
+        ("trade", Expected::All(GraphicSource::ItemGround)),
+        ("locker", Expected::All(GraphicSource::ItemGround)),
+        ("crafter", Expected::All(GraphicSource::ItemGround)),
+        ("paperdoll", Expected::All(GraphicSource::ItemIcon)),
+        ("panel-inventory", Expected::All(GraphicSource::ItemIcon)),
+        ("learn", Expected::All(GraphicSource::SpellIcon)),
+        (
+            "hotkeys",
+            Expected::PerElement(&[
+                ("left-item-picture", GraphicSource::ItemGround),
+                ("left-sub-item", GraphicSource::ItemIcon),
+                ("left-spell-picture", GraphicSource::SpellIcon),
+            ]),
+        ),
+        ("bank", Expected::None),
+        ("quest", Expected::None),
+    ] {
+        let project = h.app().open.as_ref().expect("open").project.clone();
+        let source = h.app().bitmaps.clone().expect("bitmaps");
+        let form = h.app().form;
+        let root = h.ui().add(form, bevel::Panel::new());
+        let key = DocKey::GuiTryIt(screen.to_owned());
+        let mut doc = crate::gui_doc::try_it::build_document(h.ui(), root, &key, screen, &project);
+        match screen {
+            "shop" => doc
+                .state
+                .run
+                .set_value("shop.page", GuiValue::Text("buy".to_owned())),
+            "paperdoll" => {
+                doc.state
+                    .run
+                    .set_value("paperdoll.weapon_graphic", GuiValue::Number(50));
+                doc.state
+                    .run
+                    .set_value("paperdoll.armor_graphic", GuiValue::Number(30));
+            }
+            "learn" => {
+                doc.state
+                    .run
+                    .set_value("learn.page", GuiValue::Text("list".to_owned()));
+                doc.state.run.set_value(
+                    "learn.skill_list",
+                    GuiValue::List(vec![map(&[
+                        ("item.name", GuiValue::Text("Heal".to_owned())),
+                        ("item.icon", GuiValue::Number(1)),
+                        ("item.hovered", GuiValue::Flag(false)),
+                    ])]),
+                );
+            }
+            "hotkeys" => {
+                doc.state.run.set_value(
+                    "hotkeys.left_slots",
+                    GuiValue::List(vec![
+                        map(&[
+                            ("item.kind", GuiValue::Number(1)),
+                            ("item.slot_frame", GuiValue::Flag(true)),
+                            ("item.graphic", GuiValue::Number(50)),
+                            ("item.icon", GuiValue::Number(0)),
+                            ("item.type", GuiValue::Number(2)),
+                            ("item.hovered", GuiValue::Flag(false)),
+                        ]),
+                        map(&[
+                            ("item.kind", GuiValue::Number(1)),
+                            ("item.slot_frame", GuiValue::Flag(false)),
+                            ("item.sub_graphic", GuiValue::Number(35)),
+                            ("item.icon", GuiValue::Number(0)),
+                            ("item.type", GuiValue::Number(4)),
+                            ("item.hovered", GuiValue::Flag(false)),
+                        ]),
+                        map(&[
+                            ("item.kind", GuiValue::Number(2)),
+                            ("item.icon", GuiValue::Number(1)),
+                            ("item.hovered", GuiValue::Flag(false)),
+                        ]),
+                    ]),
+                );
+            }
+            _ => {}
+        }
+        let items = crate::gui_doc::try_it::items_for_test(&mut doc, &project, &source);
+        let graphics: Vec<(String, GraphicSource, i64)> = items
+            .iter()
+            .filter_map(|item| match &item.kind {
+                DrawKind::Graphic(graphic) => Some((
+                    item.element.clone(),
+                    graphic.source,
+                    graphic.value.as_number().unwrap_or(0),
+                )),
+                _ => None,
+            })
+            .collect();
+        match expected {
+            Expected::All(source) => {
+                assert!(!graphics.is_empty(), "{screen} draws its pictures");
+                assert!(
+                    graphics.iter().all(|(_, actual, _)| *actual == source),
+                    "{screen} uses {source:?}: {graphics:?}"
+                );
+            }
+            Expected::PerElement(rows) => {
+                for (element, source) in rows {
+                    let found = graphics
+                        .iter()
+                        .find(|(name, _, _)| name == element)
+                        .unwrap_or_else(|| panic!("{screen} draws {element}: {graphics:?}"));
+                    assert_eq!(found.1, *source, "{screen} {element}");
+                    assert_ne!(found.2, 0, "{screen} {element} has a picture value");
+                }
+            }
+            Expected::None => assert!(
+                graphics.is_empty(),
+                "{screen} draws no graphic pictures: {graphics:?}"
+            ),
+        }
+    }
+}
+
+#[test]
 fn buy_page_shows_real_shop_items_and_logs_buy() {
     let Some((mut h, _temp, _hooks)) = open_project("gui-try-buy", 1280, 900) else {
         return;

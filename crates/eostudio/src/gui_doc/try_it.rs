@@ -16,7 +16,6 @@ use eostudio_core::gui::{self, GuiData, GuiState, GuiValue, ScreenKind};
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
 use eostudio_core::record::{RefValue, Value};
-use eostudio_render::effects::inventory_icon;
 use eostudio_render::gui::{GuiFonts, paint};
 use eostudio_render::{BitmapRef, BitmapSource, CharacterAction, Direction, IRect, Rgba8};
 
@@ -1710,43 +1709,6 @@ fn transform_items(
                 // Specials without a Try It renderer are left dark rather than
                 // showing a placeholder key on screen.
             }
-            gui::DrawKind::Graphic(graphic) => {
-                let number = graphic.value.as_number();
-                let icon = number.and_then(inventory_icon);
-                if let (Some(number), Some((bitmap, src_rect))) = (number, icon) {
-                    let Some((bw, bh)) = source.size(bitmap) else {
-                        continue;
-                    };
-                    let src = src_rect.unwrap_or(IRect::new(0, 0, bw as i32, bh as i32));
-                    let (x, y) = match graphic.align {
-                        gui::Align::Center => (
-                            graphic.rect[0] + (graphic.rect[2] - src.width) / 2,
-                            graphic.rect[1] + (graphic.rect[3] - src.height) / 2,
-                        ),
-                        _ => (graphic.rect[0], graphic.rect[1]),
-                    };
-                    let _ = number;
-                    out.push(gui::DrawItem {
-                        element: item.element,
-                        list_entry: item.list_entry,
-                        clip: item.clip,
-                        kind: gui::DrawKind::Sprite(gui::DrawSprite {
-                            file: u32::from(bitmap.gfx),
-                            graphic: bitmap.id,
-                            src: [src.x, src.y, src.width, src.height],
-                            x,
-                            y,
-                            width: src.width,
-                            height: src.height,
-                            transparent: gui::Transparent::Black,
-                            alpha: graphic.alpha,
-                            sprite_key: String::new(),
-                            state: None,
-                            frame: 0,
-                        }),
-                    });
-                }
-            }
             gui::DrawKind::Figure(figure) => {
                 let direction_number = figure.direction.as_number().unwrap_or(0);
                 let direction = Direction::from_u8(direction_number.clamp(0, 3) as u8)
@@ -1822,6 +1784,22 @@ fn transform_items(
         }
     }
     out
+}
+
+#[cfg(test)]
+pub(crate) fn items_for_test(
+    doc: &mut TryItDoc,
+    project: &Project,
+    source: &AppBitmapSource,
+) -> Vec<gui::DrawItem> {
+    let rect = if doc.state.run.is_open("main") {
+        map_view_rect(doc.state.run.data())
+    } else {
+        None
+    };
+    let _ = ensure_map_cache(&mut doc.state, project, source, rect);
+    let items = doc.state.run.evaluate();
+    transform_items(items, &doc.state, project, source)
 }
 
 fn render_image(doc: &mut TryItDoc, project: &Project, source: &AppBitmapSource) -> Option<Image> {
