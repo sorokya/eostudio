@@ -11,7 +11,7 @@ description = "Checks the six account boxes; shows a message box for a missing o
 [[action]]
 key = "menu.account-next"
 name = "Continue to Password"
-description = "Reads the account name box, stores the capitalised name, picks a random keypad cell, clears the password and edits, loads the password keypad screen and moves to it. Triggered by any click on the account-name grid screen when the box is not empty (not only its button)."
+description = "Reads the account name box, stores the capitalized name, picks a random keypad cell, clears the password and edits, loads the password keypad screen and moves to it. Triggered by any click on the account-name grid screen when the box is not empty (not only its button)."
 
 [[action]]
 key = "menu.at-sign"
@@ -51,12 +51,12 @@ description = "Closes the form, removes the preview player, clears the edits and
 [[action]]
 key = "menu.create-character-ok"
 name = "Create Character"
-description = "When character creation is enabled: plays a click; with a name shorter than 4 characters opens the Wrong Name message box and clears the box; when the chosen skin is locked opens the Skin Lock message box; otherwise sends the character create packet with the name, gender, hair style, hair colour and skin."
+description = "When character creation is enabled: plays a click; with a name shorter than 4 characters opens the Wrong Name message box and clears the box; when the chosen skin is locked opens the Skin Lock message box; otherwise sends the character create packet with the name, gender, hair style, hair color and skin."
 
 [[action]]
 key = "menu.credits"
 name = "Credits"
-description = "Clears the edit boxes and opens the credits screen, reloads the plain backdrop, starts the scrolling credits and samples the credit name colour. Plays a click."
+description = "Clears the edit boxes and opens the credits screen, reloads the plain backdrop, starts the scrolling credits and samples the credit name color. Plays a click."
 
 [[action]]
 key = "menu.delete-character-1"
@@ -200,8 +200,8 @@ description = "Moves the letter-pad cursor up one row when it is not on row 0, r
 
 [[action]]
 key = "menu.pick-hair-color"
-name = "Pick Hair Colour"
-description = "Sets the preview hair colour to the clicked swatch (0 to 9), reloads the preview and plays the select sound."
+name = "Pick Hair Color"
+description = "Sets the preview hair color to the clicked swatch (0 to 9), reloads the preview and plays the select sound."
 
 [[action]]
 key = "menu.pick-hair-style"
