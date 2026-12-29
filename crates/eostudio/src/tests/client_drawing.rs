@@ -652,7 +652,7 @@ fn client_drawing_document_tabs_edit_undo_resize_and_tree_key() {
             .x,
         pose_before
     );
-    assert_eq!(h.ui()[label0].caption(), "Hair X");
+    assert_eq!(h.ui()[label0].caption(), "Hair");
 
     // Labels tab: select NPC Name Tag and edit its X (marker + preview).
     let (place_row, constant_row) = {
@@ -1624,7 +1624,7 @@ fn r7_drag_point3_client_drawing_dressed_pose_layers_labels_gold_and_plain_words
             .and_then(|d| d.client_drawing.as_ref())
             .unwrap();
         let selected = drawing.selected_pose_layer.borrow().clone();
-        (drawing.panels[0].rows[6].spin, selected)
+        (drawing.panels[0].rows[3].spin, selected)
     };
     let lines = h.ui()[preview].renderer().scene().lines.len();
     assert_eq!(selected_layer.as_deref(), Some("armor"));
@@ -2030,6 +2030,153 @@ fn perf_client_view_drag_step_keeps_map_cached() {
     );
     assert_eq!(after.scene_builds, stats.scene_builds);
     perf_budget("client view drag step", avg, 8.0, true);
+}
+
+#[test]
+fn r7_drag2_point1_client_drawing_layout_view_export_compact_fields_and_wide_library() {
+    for (width, height, size) in [(1024, 768, "1024"), (1920, 1080, "1920")] {
+        let Some((mut h, _temp, _hooks, project)) =
+            open_review_project(&format!("r7-drag2-point1-{size}"), width, height)
+        else {
+            eprintln!("skipping r7_drag2_point1: test data is missing");
+            return;
+        };
+        let doc = DocKey::ClientDrawing;
+        h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        let _ = h.render();
+        let _ = h.render();
+        let (
+            pages,
+            preview,
+            export,
+            side_label,
+            side_combo,
+            gender_label,
+            gender_combo,
+            panel,
+            list,
+        ) = {
+            let drawing = h
+                .app()
+                .documents
+                .iter()
+                .find(|d| d.key == doc)
+                .and_then(|d| d.client_drawing.as_ref())
+                .expect("drawing doc");
+            (
+                drawing.pages,
+                drawing.preview,
+                drawing.export_button,
+                drawing.pose_side_label.expect("side label"),
+                drawing.pose_side_combo.expect("side combo"),
+                drawing.pose_gender_label.expect("gender label"),
+                drawing.pose_gender_combo.expect("gender combo"),
+                drawing.panels[0].group,
+                drawing.lists[0],
+            )
+        };
+        let pages_rect = h.widget_rect(pages).expect("pages");
+        let preview_rect = h.widget_rect(preview).expect("view");
+        let export_rect = h.widget_rect(export).expect("export");
+        let panel_rect = h.widget_rect(panel).expect("panel");
+        let list_rect = h.widget_rect(list).expect("list");
+        assert!(
+            (300..=345).contains(&pages_rect.width),
+            "left column is 300-340 px at {size}: {pages_rect:?}"
+        );
+        assert!(
+            preview_rect.height >= pages_rect.height - 40,
+            "the view fills the document height at {size}: {preview_rect:?} / {pages_rect:?}"
+        );
+        assert!(
+            preview_rect.width >= 330,
+            "the view is at least 330 px wide at {size}: {preview_rect:?}"
+        );
+        assert!(
+            preview_rect.x >= pages_rect.right(),
+            "view next to the left column at {size}: {preview_rect:?} / {pages_rect:?}"
+        );
+        assert!(
+            export_rect.right() <= pages_rect.right() + 2
+                && export_rect.y >= list_rect.bottom() - 2
+                && export_rect.width <= 220,
+            "Export sits under the list in the left column, not a bar under the view: {export_rect:?} list {list_rect:?} view {preview_rect:?}"
+        );
+        assert!(
+            panel_rect.right() <= pages_rect.right() + 2,
+            "numbers sit in the left column: {panel_rect:?} / {pages_rect:?}"
+        );
+        let side_label_rect = h.widget_rect(side_label).expect("side label");
+        let side_combo_rect = h.widget_rect(side_combo).expect("side combo");
+        let gender_label_rect = h.widget_rect(gender_label).expect("gender label");
+        let gender_combo_rect = h.widget_rect(gender_combo).expect("gender combo");
+        assert!(
+            side_label_rect.right() + 2 <= side_combo_rect.x
+                && gender_label_rect.right() + 2 <= gender_combo_rect.x,
+            "choice labels clear their boxes at {size}: side {side_label_rect:?}/{side_combo_rect:?} gender {gender_label_rect:?}/{gender_combo_rect:?}"
+        );
+        assert_eq!(side_combo_rect.x, gender_combo_rect.x, "choices align");
+
+        // Compact numbers: one row per part, name once.
+        let first_label_handle = h
+            .app()
+            .documents
+            .iter()
+            .find(|d| d.key == doc)
+            .and_then(|d| d.client_drawing.as_ref())
+            .unwrap()
+            .panels[0]
+            .rows[0]
+            .label;
+        let first_label = h.ui()[first_label_handle].caption().to_owned();
+        assert_eq!(first_label, "Hair");
+        let reset_handle = h
+            .app()
+            .documents
+            .iter()
+            .find(|d| d.key == doc)
+            .and_then(|d| d.client_drawing.as_ref())
+            .unwrap()
+            .panels[0]
+            .rows[0]
+            .reset;
+        let reset_rect = h.widget_rect(reset_handle).expect("row reset");
+        assert!(
+            reset_rect.width <= 48,
+            "one small reset per row at {size}: {reset_rect:?}"
+        );
+
+        // Library document right column grows to about 40% at 1920.
+        let Some((_, npc_graphic)) = find_target_for_table(&project, "npcs", Some("gfx021")) else {
+            continue;
+        };
+        let npc_id = npc_graphic.parse::<u32>().expect("npc id");
+        let _npc_doc = open_gfx_document(&mut h, "gfx021", npc_id);
+        let (lib_preview, lib_list) = {
+            let gfx = h
+                .app()
+                .documents
+                .iter()
+                .find(|d| d.key == DocKey::Gfx("gfx021".to_owned()))
+                .and_then(|d| d.gfx.as_ref())
+                .expect("npc library");
+            (gfx.preview, gfx.list)
+        };
+        let lib_preview_rect = h.widget_rect(lib_preview).expect("lib preview");
+        let lib_list_rect = h.widget_rect(lib_list).expect("lib list");
+        let body_width = (lib_preview_rect.x + lib_preview_rect.width - lib_list_rect.x).max(1);
+        if width >= 1920 {
+            assert!(
+                lib_preview_rect.width >= 520,
+                "library right column grows at 1920: {lib_preview_rect:?} body {body_width}"
+            );
+        } else {
+            assert!(
+                lib_preview_rect.width >= 400,
+                "library right column keeps its width at 1024: {lib_preview_rect:?}"
+            );
+        }
+    }
 }
 
 #[test]

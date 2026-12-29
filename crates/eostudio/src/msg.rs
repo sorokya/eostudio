@@ -91,6 +91,17 @@ pub enum ClientDrawingMsg {
     ResetField { doc: DocKey, row: usize },
     /// Every value of the current entry was reset to the client default.
     ResetAll { doc: DocKey },
+    /// A compact document field row was edited.
+    SetDocumentField {
+        doc: DocKey,
+        row: usize,
+        axis: u8,
+        value: eostudio_core::client_tables::FieldValue,
+    },
+    /// One compact document row's values were reset to the client default.
+    ResetDocumentRow { doc: DocKey, row: usize },
+    /// Every compact document row on the active page was reset.
+    ResetDocumentAll { doc: DocKey },
     /// Events from the Client Drawing document's Client View.
     ClientEvent {
         doc: DocKey,
@@ -1123,6 +1134,8 @@ pub enum GfxMsg {
         width: i32,
         height: i32,
     },
+    /// The graphics document's whole body was resized, for the adaptive details column.
+    DocBodyResize { doc: DocKey, width: i32 },
     /// A graphics entry row was selected.
     DocSelect { doc: DocKey, row: usize },
     /// The pointer moved over the graphics entry grid (or left it).
@@ -1260,6 +1273,7 @@ impl GfxMsg {
             Self::OpenPicker { doc, .. }
             | Self::DocFilter { doc, .. }
             | Self::DocResize { doc, .. }
+            | Self::DocBodyResize { doc, .. }
             | Self::DocSelect { doc, .. }
             | Self::DocGridHover { doc, .. }
             | Self::DocScroll { doc, .. }

@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use bevel::{
     Align, Button, Canvas, CheckBox, ColorRole, ComboBox, ComboStyle, Grid, GridColumn, GroupBox,
-    Handle, Label, ListBox, PageControl, Panel, SpinEdit, TabSheet, TextColor, Ui, Viewport,
+    Handle, Label, ListBox, PageControl, Panel, ScrollBox, SpinEdit, TabSheet, TextColor, Ui,
+    Viewport,
 };
 use eostudio_core::client_tables::{
     ClientGroup, FieldValue, PlaceId, PoseAction, PoseGender, PoseSide,
@@ -183,6 +184,10 @@ pub struct PanelRow {
     pub combo: Handle<ComboBox<Msg>>,
     pub reset: Handle<Button<Msg>>,
     pub field: RefCell<FieldDef>,
+    /// Y value spinner of a compact paired X/Y row.
+    pub spin_y: Option<Handle<SpinEdit<Msg>>>,
+    pub axis_x: Option<Handle<Label>>,
+    pub axis_y: Option<Handle<Label>>,
 }
 
 /// The Client Drawing panel widgets.
@@ -195,6 +200,7 @@ pub struct ClientDrawingPanel {
     pub grid: Option<Handle<Grid<Msg>>>,
     pub grid_wide: bool,
     pub compact: bool,
+    pub paired: bool,
     pub height: Cell<i32>,
 }
 
@@ -302,6 +308,9 @@ pub fn build_panel<P: bevel::Container>(
             combo,
             reset,
             field: RefCell::new(FieldDef::int("", "", 0, 0)),
+            spin_y: None,
+            axis_x: None,
+            axis_y: None,
         });
     }
     let grid = with_grid.then(|| {
@@ -349,8 +358,527 @@ pub fn build_panel<P: bevel::Container>(
         grid,
         grid_wide,
         compact,
+        paired: false,
         height: Cell::new(160),
     }
+}
+
+/// Builds the compact paired X/Y panel used by the Client Drawing document.
+pub fn build_document_panel<P: bevel::Container>(
+    ui: &mut Ui<Msg>,
+    parent: Handle<P>,
+    doc: &DocKey,
+    max_rows: usize,
+) -> ClientDrawingPanel {
+    let group = ui.add(
+        parent,
+        GroupBox::new("Client Drawing").bounds(0, 0, 300, 160),
+    );
+    let hint = ui.add(
+        group,
+        Label::new("")
+            .visible(false)
+            .show_accel_char(false)
+            .bounds(8, 17, 200, 14),
+    );
+    let reset_all = ui.add(
+        group,
+        Button::new("Reset All")
+            .hint("Reset every value to the client default")
+            .accessible_name("Reset all values to the client default")
+            .bounds(220, 14, 72, 20)
+            .on_click(Msg::ClientDrawing(ClientDrawingMsg::ResetDocumentAll {
+                doc: doc.clone(),
+            })),
+    );
+    let mut rows = Vec::with_capacity(max_rows);
+    for _ in 0..max_rows {
+        let row_index = rows.len();
+        let label = ui.add(
+            group,
+            Label::new("").show_accel_char(false).bounds(0, 0, 100, 14),
+        );
+        let axis_x = ui.add(
+            group,
+            Label::new("X")
+                .show_accel_char(false)
+                .visible(false)
+                .bounds(0, 0, 10, 14),
+        );
+        let axis_y = ui.add(
+            group,
+            Label::new("Y")
+                .show_accel_char(false)
+                .visible(false)
+                .bounds(0, 0, 10, 14),
+        );
+        let spin = ui.add(
+            group,
+            SpinEdit::new()
+                .range(-512, 512)
+                .value(0)
+                .bounds(0, 0, 48, 21)
+                .on_change({
+                    let doc = doc.clone();
+                    move |value| {
+                        Msg::ClientDrawing(ClientDrawingMsg::SetDocumentField {
+                            doc: doc.clone(),
+                            row: row_index,
+                            axis: 0,
+                            value: FieldValue::Int(i64::from(value)),
+                        })
+                    }
+                }),
+        );
+        let spin_y = ui.add(
+            group,
+            SpinEdit::new()
+                .range(-512, 512)
+                .value(0)
+                .bounds(0, 0, 48, 21)
+                .on_change({
+                    let doc = doc.clone();
+                    move |value| {
+                        Msg::ClientDrawing(ClientDrawingMsg::SetDocumentField {
+                            doc: doc.clone(),
+                            row: row_index,
+                            axis: 1,
+                            value: FieldValue::Int(i64::from(value)),
+                        })
+                    }
+                }),
+        );
+        let check = ui.add(
+            group,
+            CheckBox::new("")
+                .visible(false)
+                .bounds(0, 0, 17, 17)
+                .on_change({
+                    let doc = doc.clone();
+                    move |value| {
+                        Msg::ClientDrawing(ClientDrawingMsg::SetDocumentField {
+                            doc: doc.clone(),
+                            row: row_index,
+                            axis: 0,
+                            value: FieldValue::Bool(value),
+                        })
+                    }
+                }),
+        );
+        let combo = ui.add(
+            group,
+            ComboBox::new()
+                .visible(false)
+                .style(ComboStyle::DropDownList)
+                .bounds(0, 0, 100, 21)
+                .on_change({
+                    let doc = doc.clone();
+                    move |value| {
+                        Msg::ClientDrawing(ClientDrawingMsg::SetDocumentField {
+                            doc: doc.clone(),
+                            row: row_index,
+                            axis: 0,
+                            value: FieldValue::Int(i64::from(value.unwrap_or(0) as i32)),
+                        })
+                    }
+                }),
+        );
+        let reset = ui.add(
+            group,
+            Button::new("Reset")
+                .hint("Reset to client default")
+                .bounds(0, 0, 42, 21)
+                .on_click(Msg::ClientDrawing(ClientDrawingMsg::ResetDocumentRow {
+                    doc: doc.clone(),
+                    row: row_index,
+                })),
+        );
+        for handle in [spin, spin_y] {
+            ui[handle].set_visible(false);
+        }
+        ui[check].set_visible(false);
+        ui[combo].set_visible(false);
+        ui[reset].set_visible(false);
+        rows.push(PanelRow {
+            label,
+            spin,
+            check,
+            combo,
+            reset,
+            field: RefCell::new(FieldDef::int("", "", 0, 0)),
+            spin_y: Some(spin_y),
+            axis_x: Some(axis_x),
+            axis_y: Some(axis_y),
+        });
+    }
+    ClientDrawingPanel {
+        group,
+        hint,
+        reset_all,
+        rows,
+        grid: None,
+        grid_wide: false,
+        compact: true,
+        paired: true,
+        height: Cell::new(160),
+    }
+}
+
+/// One field in a compact document row.
+#[derive(Debug, Clone)]
+struct DocFieldDef {
+    group: ClientGroup,
+    key: String,
+    field: String,
+    kind: FieldKind,
+}
+
+/// One row of the compact document numbers block.
+#[derive(Debug, Clone)]
+struct DocRowDef {
+    label: String,
+    x: DocFieldDef,
+    y: Option<DocFieldDef>,
+}
+
+fn rows_from_fields(
+    group: ClientGroup,
+    key: &str,
+    defs: Vec<FieldDef>,
+    pair_label: Option<&str>,
+    single_label: Option<&str>,
+) -> Vec<DocRowDef> {
+    let mut out = Vec::new();
+    let mut index = 0;
+    while index < defs.len() {
+        let def = &defs[index];
+        if let Some(prefix) = def.field.strip_suffix("_x")
+            && index + 1 < defs.len()
+            && defs[index + 1].field == format!("{prefix}_y")
+        {
+            let y = &defs[index + 1];
+            let label = pair_label.map(str::to_owned).unwrap_or_else(|| {
+                def.label
+                    .strip_suffix(" X")
+                    .unwrap_or(&def.label)
+                    .to_owned()
+            });
+            out.push(DocRowDef {
+                label,
+                x: DocFieldDef {
+                    group,
+                    key: key.to_owned(),
+                    field: def.field.clone(),
+                    kind: def.kind.clone(),
+                },
+                y: Some(DocFieldDef {
+                    group,
+                    key: key.to_owned(),
+                    field: y.field.clone(),
+                    kind: y.kind.clone(),
+                }),
+            });
+            index += 2;
+            continue;
+        }
+        let label = if out.is_empty() {
+            single_label.unwrap_or(&def.label).to_owned()
+        } else {
+            def.label.clone()
+        };
+        out.push(DocRowDef {
+            label,
+            x: DocFieldDef {
+                group,
+                key: key.to_owned(),
+                field: def.field.clone(),
+                kind: def.kind.clone(),
+            },
+            y: None,
+        });
+        index += 1;
+    }
+    out
+}
+
+fn document_rows(doc: &ClientDrawingDoc, project: &Project, tab: usize) -> Vec<DocRowDef> {
+    let tab = tab.min(2);
+    let rows = doc.rows.borrow();
+    let Some(row) = rows
+        .get(tab)
+        .and_then(|rows| rows.get(doc.selected[tab].get()))
+    else {
+        return Vec::new();
+    };
+    match tab {
+        0 => {
+            let Some(action) = PoseAction::from_key(&row.key) else {
+                return Vec::new();
+            };
+            let key = format!(
+                "{}.{}.{}",
+                action.key(),
+                doc.pose_side.get().key(),
+                doc.pose_gender.get().key()
+            );
+            rows_from_fields(
+                ClientGroup::Pose,
+                &key,
+                fields_for(ClientGroup::Pose, &key),
+                None,
+                None,
+            )
+        }
+        1 => match row.group {
+            ClientGroup::Place => rows_from_fields(
+                ClientGroup::Place,
+                &row.key,
+                fields_for(ClientGroup::Place, &row.key),
+                Some(&row.label),
+                None,
+            ),
+            ClientGroup::Constant => rows_from_fields(
+                ClientGroup::Constant,
+                &row.key,
+                fields_for(ClientGroup::Constant, &row.key),
+                None,
+                Some(&row.label),
+            ),
+            _ => Vec::new(),
+        },
+        _ => {
+            let _ = project;
+            rows_from_fields(
+                ClientGroup::Gold,
+                &row.key,
+                fields_for(ClientGroup::Gold, &row.key),
+                None,
+                None,
+            )
+        }
+    }
+}
+
+/// Refreshes the compact paired numbers block for the document.
+pub fn refresh_document_panel(
+    ui: &mut Ui<Msg>,
+    panel: &ClientDrawingPanel,
+    project: &Project,
+    defs: &[DocRowDef],
+    x: i32,
+    y: i32,
+    width: i32,
+) -> i32 {
+    let width = width.max(220);
+    if defs.is_empty() {
+        ui[panel.group].set_visible(false);
+        panel.height.set(0);
+        return 0;
+    }
+    ui[panel.group].set_visible(true);
+    let header_h = 30;
+    let row_h = 22;
+    let control_h = 20;
+    let visible = defs.len().min(panel.rows.len());
+    let height = header_h + visible as i32 * row_h + 6;
+    ui[panel.group].set_bounds(x, y, width, height);
+    panel.height.set(height);
+    ui[panel.hint].set_visible(false);
+    ui[panel.reset_all].set_bounds(width - 8 - 72, 14, 72, 20);
+    let tables = &project.client_tables;
+    let mut any_changed = false;
+    for (index, def) in defs.iter().take(visible).enumerate() {
+        let changed_x = tables.field_changed(def.x.group, &def.x.key, &def.x.field);
+        let changed_y = def
+            .y
+            .as_ref()
+            .is_some_and(|y| tables.field_changed(y.group, &y.key, &y.field));
+        let changed = changed_x || changed_y;
+        any_changed |= changed;
+        let row = &panel.rows[index];
+        let caption = if changed {
+            format!("{} *", def.label)
+        } else {
+            def.label.clone()
+        };
+        if ui[row.label].caption() != caption {
+            ui[row.label].set_caption(caption);
+        }
+        ui[row.label].set_text_color(if changed {
+            Some(TextColor::Role(ColorRole::Link))
+        } else {
+            None
+        });
+        let ry = header_h + index as i32 * row_h;
+        ui[row.label].set_visible(true);
+        ui[row.reset].set_visible(true);
+        ui[row.reset].set_enabled(changed);
+        let name = format!("{} Reset", def.label);
+        if ui[row.reset].accessible_name_text() != Some(name.as_str()) {
+            ui[row.reset].set_accessible_name(name);
+        }
+        let target_name = target_name(project, &Target::new(def.x.group, def.x.key.clone()));
+        let paired_int = def.y.is_some() && matches!(def.x.kind, FieldKind::Int { .. });
+        if paired_int {
+            let y_def = def.y.as_ref().expect("paired y");
+            let spin_w = 48;
+            let axis_w = 10;
+            let reset_w = 42;
+            let controls_w = axis_w * 2 + spin_w * 2 + reset_w + 10;
+            let label_w = (width - 16 - controls_w).clamp(54, 170);
+            let label_x = 8;
+            let axis_x_x = label_x + label_w + 4;
+            let spin_x = axis_x_x + axis_w;
+            let axis_y_x = spin_x + spin_w + 3;
+            let spin_y_x = axis_y_x + axis_w;
+            let reset_x = spin_y_x + spin_w + 4;
+            ui[row.label].set_bounds(label_x, ry + 3, label_w, 14);
+            if let (Some(axis_x), Some(axis_y)) = (row.axis_x, row.axis_y) {
+                ui[axis_x].set_visible(true);
+                ui[axis_y].set_visible(true);
+                ui[axis_x].set_bounds(axis_x_x, ry + 3, axis_w, 14);
+                ui[axis_y].set_bounds(axis_y_x, ry + 3, axis_w, 14);
+            }
+            ui[row.spin].set_visible(true);
+            ui[row.check].set_visible(false);
+            ui[row.combo].set_visible(false);
+            ui[row.spin].set_bounds(spin_x, ry, spin_w, control_h);
+            let FieldKind::Int { min, max } = def.x.kind else {
+                unreachable!()
+            };
+            if ui[row.spin].min() != min || ui[row.spin].max() != max {
+                ui[row.spin].set_range(min, max);
+            }
+            let value_x = tables
+                .field_value(def.x.group, &def.x.key, &def.x.field)
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0)
+                .clamp(i64::from(min), i64::from(max)) as i32;
+            if ui[row.spin].get_value() != value_x {
+                ui[row.spin].set_value(value_x);
+            }
+            let name_x = format!("{} X {target_name}", def.label);
+            if ui[row.spin].accessible_name_text() != Some(name_x.as_str()) {
+                ui[row.spin].set_accessible_name(name_x);
+            }
+            if let Some(spin_y) = row.spin_y {
+                ui[spin_y].set_visible(true);
+                ui[spin_y].set_bounds(spin_y_x, ry, spin_w, control_h);
+                let FieldKind::Int { min, max } = y_def.kind else {
+                    unreachable!()
+                };
+                if ui[spin_y].min() != min || ui[spin_y].max() != max {
+                    ui[spin_y].set_range(min, max);
+                }
+                let value_y = tables
+                    .field_value(y_def.group, &y_def.key, &y_def.field)
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(0)
+                    .clamp(i64::from(min), i64::from(max)) as i32;
+                if ui[spin_y].get_value() != value_y {
+                    ui[spin_y].set_value(value_y);
+                }
+                let name_y = format!("{} Y {target_name}", def.label);
+                if ui[spin_y].accessible_name_text() != Some(name_y.as_str()) {
+                    ui[spin_y].set_accessible_name(name_y);
+                }
+            }
+            ui[row.reset].set_bounds(reset_x, ry, reset_w, control_h);
+        } else {
+            if let Some(spin_y) = row.spin_y {
+                ui[spin_y].set_visible(false);
+            }
+            if let (Some(axis_x), Some(axis_y)) = (row.axis_x, row.axis_y) {
+                ui[axis_x].set_visible(false);
+                ui[axis_y].set_visible(false);
+            }
+            let control_w = match def.x.kind {
+                FieldKind::Int { .. } | FieldKind::Bool => 58,
+                FieldKind::Choice(_) => 104,
+            };
+            let reset_w = 42;
+            let label_w = (width - 16 - control_w - reset_w - 10).clamp(60, 180);
+            ui[row.label].set_bounds(8, ry + 3, label_w, 14);
+            let control_x = 8 + label_w + 4;
+            let reset_x = control_x + control_w + 4;
+            ui[row.reset].set_bounds(reset_x, ry, reset_w, control_h);
+            let value = tables.field_value(def.x.group, &def.x.key, &def.x.field);
+            let spin_name = format!("{} {target_name}", def.label);
+            match &def.x.kind {
+                FieldKind::Int { min, max } => {
+                    ui[row.spin].set_visible(true);
+                    ui[row.check].set_visible(false);
+                    ui[row.combo].set_visible(false);
+                    ui[row.spin].set_bounds(control_x, ry, 58, control_h);
+                    if ui[row.spin].min() != *min || ui[row.spin].max() != *max {
+                        ui[row.spin].set_range(*min, *max);
+                    }
+                    let number = value
+                        .and_then(|v| v.as_i64())
+                        .unwrap_or(0)
+                        .clamp(i64::from(*min), i64::from(*max))
+                        as i32;
+                    if ui[row.spin].get_value() != number {
+                        ui[row.spin].set_value(number);
+                    }
+                    if ui[row.spin].accessible_name_text() != Some(spin_name.as_str()) {
+                        ui[row.spin].set_accessible_name(spin_name);
+                    }
+                }
+                FieldKind::Bool => {
+                    ui[row.spin].set_visible(false);
+                    ui[row.check].set_visible(true);
+                    ui[row.combo].set_visible(false);
+                    ui[row.check].set_bounds(control_x, ry + 1, 17, 17);
+                    let checked = value.and_then(|v| v.as_bool()).unwrap_or(false);
+                    if ui[row.check].is_checked() != checked {
+                        ui[row.check].set_checked(checked);
+                    }
+                    let name = format!("{} {target_name}", def.label);
+                    if ui[row.check].accessible_name_text() != Some(name.as_str()) {
+                        ui[row.check].set_accessible_name(name);
+                    }
+                }
+                FieldKind::Choice(labels) => {
+                    ui[row.spin].set_visible(false);
+                    ui[row.check].set_visible(false);
+                    ui[row.combo].set_visible(true);
+                    ui[row.combo].set_bounds(control_x, ry, 104, control_h);
+                    if ui[row.combo].len() != labels.len() {
+                        ui[row.combo].set_items(labels.iter().copied());
+                    }
+                    let choice = value
+                        .and_then(|v| v.as_i64())
+                        .unwrap_or(0)
+                        .clamp(0, labels.len().saturating_sub(1) as i64)
+                        as usize;
+                    if ui[row.combo].selection() != Some(choice) {
+                        ui[row.combo].select(Some(choice));
+                    }
+                    let name = format!("{} {target_name}", def.label);
+                    if ui[row.combo].accessible_name_text() != Some(name.as_str()) {
+                        ui[row.combo].set_accessible_name(name);
+                    }
+                }
+            }
+        }
+    }
+    for row in panel.rows.iter().skip(visible) {
+        ui[row.label].set_visible(false);
+        ui[row.spin].set_visible(false);
+        if let Some(spin_y) = row.spin_y {
+            ui[spin_y].set_visible(false);
+        }
+        if let (Some(axis_x), Some(axis_y)) = (row.axis_x, row.axis_y) {
+            ui[axis_x].set_visible(false);
+            ui[axis_y].set_visible(false);
+        }
+        ui[row.check].set_visible(false);
+        ui[row.combo].set_visible(false);
+        ui[row.reset].set_visible(false);
+    }
+    ui[panel.reset_all].set_enabled(any_changed);
+    height
 }
 
 /// Refreshes a panel for `target` and lays it out at `(x, y)` within a host
@@ -760,6 +1288,8 @@ pub struct ClientDrawingDoc {
     pub preview: Handle<Viewport<Msg, SceneViewport>>,
     pub preview_hint: Handle<Label>,
     pub export_button: Handle<Button<Msg>>,
+    pub export_buttons: [Handle<Button<Msg>>; 3],
+    pub panel_scrolls: [Handle<ScrollBox>; 3],
     pub width: Cell<i32>,
     pub height: Cell<i32>,
     pub revision: Cell<u64>,
@@ -846,9 +1376,11 @@ pub fn build_document(
             key: (index + 1).to_string(),
         });
     }
-    let max_rows = [18usize, 2, 2];
+    let max_rows = [14usize, 6, 4];
     let mut lists_vec = Vec::new();
     let mut panels_vec = Vec::new();
+    let mut exports_vec = Vec::new();
+    let mut scrolls_vec = Vec::new();
     let mut pose_side_label = None;
     let mut pose_side_combo = None;
     let mut pose_gender_label = None;
@@ -862,7 +1394,7 @@ pub fn build_document(
                 .accessible_name(format!("{} rows", title))
                 .items(captions)
                 .selected(0)
-                .bounds(8, 10, 170, 450)
+                .bounds(8, 8, 300, 150)
                 .on_change({
                     let doc = doc_key.clone();
                     move |row| {
@@ -874,12 +1406,19 @@ pub fn build_document(
                     }
                 }),
         );
+        let export = ui.add(
+            sheet,
+            Button::new("Export Client Drawing\u{2026}")
+                .hint("Export these drawing values for a client build")
+                .bounds(8, 162, 190, 23)
+                .on_click(Msg::ClientDrawing(ClientDrawingMsg::ExportOpen)),
+        );
         if tab == 0 {
             let side_label = ui.add(
                 sheet,
                 Label::new("Side:")
                     .show_accel_char(false)
-                    .bounds(8, 190, 34, 14),
+                    .bounds(8, 200, 60, 14),
             );
             let doc = doc_key.clone();
             let side_combo = ui.add(
@@ -889,7 +1428,7 @@ pub fn build_document(
                     .style(ComboStyle::DropDownList)
                     .items(["Front", "Back"])
                     .selected(0)
-                    .bounds(44, 186, 120, 21)
+                    .bounds(72, 196, 120, 21)
                     .on_change(move |row| {
                         Msg::ClientDrawing(ClientDrawingMsg::PoseSide {
                             doc: doc.clone(),
@@ -901,7 +1440,7 @@ pub fn build_document(
                 sheet,
                 Label::new("Gender:")
                     .show_accel_char(false)
-                    .bounds(8, 218, 46, 14),
+                    .bounds(8, 228, 60, 14),
             );
             let doc = doc_key.clone();
             let gender_combo = ui.add(
@@ -911,7 +1450,7 @@ pub fn build_document(
                     .style(ComboStyle::DropDownList)
                     .items(["Female", "Male"])
                     .selected(0)
-                    .bounds(44, 214, 120, 21)
+                    .bounds(72, 224, 120, 21)
                     .on_change(move |row| {
                         Msg::ClientDrawing(ClientDrawingMsg::PoseGender {
                             doc: doc.clone(),
@@ -924,9 +1463,17 @@ pub fn build_document(
             pose_gender_label = Some(gender_label);
             pose_gender_combo = Some(gender_combo);
         }
-        let panel = build_panel(ui, sheet, doc_key, max_rows[tab], false, false, false);
+        let panel_scroll = ui.add(
+            sheet,
+            ScrollBox::new()
+                .fill_viewport(true)
+                .bounds(4, 250, 310, 240),
+        );
+        let panel = build_document_panel(ui, panel_scroll, doc_key, max_rows[tab]);
         lists_vec.push(list);
         panels_vec.push(panel);
+        exports_vec.push(export);
+        scrolls_vec.push(panel_scroll);
     }
     let [list0, list1, list2]: [Handle<ListBox<Msg>>; 3] = lists_vec
         .try_into()
@@ -934,6 +1481,12 @@ pub fn build_document(
     let [panel0, panel1, panel2]: [ClientDrawingPanel; 3] = panels_vec
         .try_into()
         .unwrap_or_else(|_| unreachable!("three drawing panels"));
+    let [export0, export1, export2]: [Handle<Button<Msg>>; 3] = exports_vec
+        .try_into()
+        .unwrap_or_else(|_| unreachable!("three export buttons"));
+    let [scroll0, scroll1, scroll2]: [Handle<ScrollBox>; 3] = scrolls_vec
+        .try_into()
+        .unwrap_or_else(|_| unreachable!("three panel scroll boxes"));
     let side = ui.add(
         root,
         Panel::new()
@@ -968,17 +1521,10 @@ pub fn build_document(
     );
     let preview_hint = ui.add(
         side,
-        Label::new("The original client has these built in.")
+        Label::new("")
+            .visible(false)
             .show_accel_char(false)
-            .word_wrap(true)
-            .bounds(8, 222, 284, 32),
-    );
-    let export_button = ui.add(
-        side,
-        Button::new("Export Client Drawing\u{2026}")
-            .hint("Export these drawing values for a client build")
-            .bounds(8, 272, 284, 23)
-            .on_click(Msg::ClientDrawing(ClientDrawingMsg::ExportOpen)),
+            .bounds(0, 0, 1, 1),
     );
     let mut doc = ClientDrawingDoc {
         pages,
@@ -990,7 +1536,9 @@ pub fn build_document(
         side,
         preview,
         preview_hint,
-        export_button,
+        export_button: export0,
+        export_buttons: [export0, export1, export2],
+        panel_scrolls: [scroll0, scroll1, scroll2],
         width: Cell::new(900),
         height: Cell::new(560),
         revision: Cell::new(u64::MAX),
@@ -1015,41 +1563,52 @@ pub fn layout_document(ui: &mut Ui<Msg>, doc: &mut ClientDrawingDoc, width: i32,
     doc.height.set(height);
     let width = width.max(480);
     let height = height.max(360);
-    let side_w = 300.min((width - 320).max(220));
-    let pages_w = (width - side_w - 8).max(240);
+    let left_w = 336.min((width - 350).max(290));
     let pane_h = height - 8;
-    ui[doc.pages].set_bounds(4, 4, pages_w, pane_h);
-    ui[doc.side].set_bounds(width - side_w - 4, 4, side_w, pane_h);
-    let list_w = 170;
-    let list_h = (height - 64).max(120);
-    let list_h_pose = list_h.min(172);
-    let panel_x = 8 + list_w + 8;
-    let panel_w = (pages_w - panel_x - 12).max(120);
+    let content_w = (left_w - 16).max(220);
+    ui[doc.pages].set_bounds(4, 4, left_w, pane_h);
+    let side_x = left_w + 8;
+    let side_w = (width - left_w - 12).max(120);
+    ui[doc.side].set_bounds(side_x, 4, side_w, pane_h);
+    let list_heights = [150, 230, 105];
+    let mut export_y = 0;
     for tab in 0..3 {
-        let h = if tab == 0 { list_h_pose } else { list_h };
-        ui[doc.lists[tab]].set_bounds(8, 10, list_w, h);
-        ui[doc.panels[tab].group].set_bounds(panel_x, 10, panel_w, 120);
+        ui[doc.lists[tab]].set_bounds(8, 8, content_w, list_heights[tab]);
+        let ey = 8 + list_heights[tab] + 4;
+        ui[doc.export_buttons[tab]].set_bounds(8, ey, content_w.min(190), 23);
+        if tab == 0 {
+            export_y = ey;
+        }
     }
+    let choices_y = export_y + 27;
     if let (Some(label), Some(combo)) = (doc.pose_side_label, doc.pose_side_combo) {
-        ui[label].set_bounds(8, 190, 34, 14);
-        ui[combo].set_bounds(44, 186, 120, 21);
+        ui[label].set_bounds(8, choices_y + 3, 60, 14);
+        ui[combo].set_bounds(72, choices_y, 120, 21);
     }
     if let (Some(label), Some(combo)) = (doc.pose_gender_label, doc.pose_gender_combo) {
-        ui[label].set_bounds(8, 218, 46, 14);
-        ui[combo].set_bounds(44, 214, 120, 21);
+        ui[label].set_bounds(8, choices_y + 29, 60, 14);
+        ui[combo].set_bounds(72, choices_y + 26, 120, 21);
+    }
+    let sheet_h = (pane_h - 24).max(120);
+    for tab in 0..3 {
+        let panel_y = if tab == 0 {
+            choices_y + 52
+        } else {
+            8 + list_heights[tab] + 4 + 27
+        };
+        let scroll_h = (sheet_h - panel_y - 4).max(80);
+        ui[doc.panel_scrolls[tab]].set_bounds(4, panel_y, left_w - 8, scroll_h);
     }
     let preview_w = (side_w - 16).max(120);
     if let Some(ref toolbar) = doc.client_toolbar {
-        client_view::layout_toolbar(ui, toolbar, 8, 8, preview_w, false);
+        client_view::layout_toolbar(ui, toolbar, 8, 4, preview_w, false);
     }
-    let export_y = pane_h - 8 - 24;
-    let hint_y = export_y - 4 - 34;
-    let view_y = 8 + client_view::CLIENT_TOOLBAR_HEIGHT + 4;
-    let view_h = (hint_y - view_y - 4).max(80);
+    let view_y = 4 + client_view::CLIENT_TOOLBAR_HEIGHT + 4;
+    let view_h = (pane_h - view_y - 4).max(80);
     ui[doc.preview].set_bounds(8, view_y, preview_w, view_h);
     doc.client_state.view_size = (preview_w.max(1), view_h.max(1));
-    ui[doc.preview_hint].set_bounds(8, hint_y, preview_w, 34);
-    ui[doc.export_button].set_bounds(8, export_y, preview_w, 23);
+    ui[doc.preview_hint].set_visible(false);
+    ui[doc.preview_hint].set_bounds(0, 0, 1, 1);
 }
 
 /// Refreshes panel widgets, tab visibility and preview for the document.
@@ -1060,9 +1619,13 @@ pub fn refresh_document(
     source: &AppBitmapSource,
 ) {
     let width = doc.width.get().max(480);
+    let left_w = 336.min((width - 350).max(290));
     let tab = doc.active_tab.get().min(2);
     if ui[doc.pages].active_page() != tab {
         ui[doc.pages].set_active_page(tab);
+    }
+    if doc.export_button != doc.export_buttons[tab] {
+        doc.export_button = doc.export_buttons[tab];
     }
     if let Some(combo) = doc.pose_side_combo {
         let selected = match doc.pose_side.get() {
@@ -1082,41 +1645,21 @@ pub fn refresh_document(
             ui[combo].select(Some(selected));
         }
     }
-    let side_w = 300.min((width - 320).max(220));
-    let pages_w = (width - side_w - 8).max(240);
-    let panel_x = 8 + 170 + 8;
-    let panel_w = (pages_w - panel_x - 12).max(120);
-    let rows = doc.rows.borrow();
+    let panel_w = (left_w - 34).max(200);
     for tab_index in 0..3 {
         let selected = doc.selected[tab_index].get();
-        if rows
+        let has_row = doc
+            .rows
+            .borrow()
             .get(tab_index)
-            .is_some_and(|rows| selected < rows.len())
-            && ui[doc.lists[tab_index]].selection() != Some(selected)
-            && tab_index == tab
-        {
+            .is_some_and(|rows| selected < rows.len());
+        if has_row && ui[doc.lists[tab_index]].selection() != Some(selected) && tab_index == tab {
             ui[doc.lists[tab_index]].select(Some(selected));
         }
-        let target = target_for_tab(doc, tab_index, project);
-        refresh_panel(
-            ui,
-            &doc.panels[tab_index],
-            project,
-            target.as_ref(),
-            panel_x,
-            10,
-            panel_w,
-        );
+        let defs = document_rows(doc, project, tab_index);
+        refresh_document_panel(ui, &doc.panels[tab_index], project, &defs, 4, 4, panel_w);
     }
-    drop(rows);
-    let hint = match tab {
-        0 => "Drag a layer to move it. Click a layer to pick its numbers.",
-        1 => "Drag a label in the view to move it.",
-        _ => "Gold piles on the ground for each amount.",
-    };
-    if ui[doc.preview_hint].caption() != hint {
-        ui[doc.preview_hint].set_caption(hint);
-    }
+    ui[doc.preview_hint].set_visible(false);
     if let Some(subject) = client_subject_for(doc, project, source) {
         let outfit = source.project_outfit();
         let direction = match &subject {
@@ -1344,6 +1887,20 @@ impl App {
             ClientDrawingMsg::ResetAll { doc } => {
                 self.reset_client_drawing_all(ui, &doc);
             }
+            ClientDrawingMsg::SetDocumentField {
+                doc,
+                row,
+                axis,
+                value,
+            } => {
+                self.set_document_field(ui, &doc, row, axis, value);
+            }
+            ClientDrawingMsg::ResetDocumentRow { doc, row } => {
+                self.reset_document_row(ui, &doc, row);
+            }
+            ClientDrawingMsg::ResetDocumentAll { doc } => {
+                self.reset_document_all(ui, &doc);
+            }
             ClientDrawingMsg::ResetOffset {
                 doc,
                 group,
@@ -1511,7 +2068,7 @@ impl App {
                 if let Some(drawing) = self.documents[index].client_drawing.as_mut() {
                     drawing.selected_pose_layer.replace(Some(prefix.clone()));
                 }
-                focus_field = pose_layer_row_index(&prefix).map(|layer| layer * 2);
+                focus_field = pose_layer_row_index(&prefix);
             }
             drop(subject);
             drop(project);
@@ -1602,6 +2159,139 @@ impl App {
         if changed {
             self.refresh_client_drawing_doc(ui, doc);
         }
+    }
+
+    fn set_document_field(
+        &mut self,
+        ui: &mut bevel::Ui<Msg>,
+        doc: &DocKey,
+        row: usize,
+        axis: u8,
+        value: FieldValue,
+    ) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let project = Arc::clone(&open.project);
+        let Some(index) = self.documents.iter().position(|d| &d.key == doc) else {
+            return;
+        };
+        let defs = self
+            .documents
+            .get(index)
+            .and_then(|document| document.client_drawing.as_ref())
+            .map(|drawing| document_rows(drawing, &project, drawing.active_tab.get().min(2)))
+            .unwrap_or_default();
+        let Some(field) = defs.get(row).and_then(|def| {
+            if axis == 0 {
+                Some(def.x.clone())
+            } else {
+                def.y.clone()
+            }
+        }) else {
+            return;
+        };
+        let before = project.client_tables.clone();
+        let mut after = before.clone();
+        if !after.set_field(field.group, &field.key, &field.field, value) {
+            return;
+        }
+        let edit_key = Some((field.group, field.key.clone(), field.field.clone()));
+        if field.group == ClientGroup::Pose
+            && let Some((prefix, _)) = field.field.rsplit_once('_')
+            && let Some(document) = self.documents.get_mut(index)
+        {
+            document
+                .client_drawing
+                .as_ref()
+                .map(|drawing| drawing.selected_pose_layer.replace(Some(prefix.to_owned())));
+        }
+        if let Some(document) = self.documents.get_mut(index) {
+            if document.last_client_tables_field != edit_key {
+                document.undo.seal();
+            }
+            document.last_client_tables_field = edit_key;
+        }
+        let command = eostudio_core::edit::Command::SetClientTables { before, after };
+        if let Err(error) = self.execute_command(ui, doc, command, true) {
+            crate::shell::status::set_message(ui, self.status, error);
+            return;
+        }
+        self.refresh_after_client_tables_edit(ui);
+    }
+
+    fn reset_document_row(&mut self, ui: &mut bevel::Ui<Msg>, doc: &DocKey, row: usize) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let project = Arc::clone(&open.project);
+        let Some(index) = self.documents.iter().position(|d| &d.key == doc) else {
+            return;
+        };
+        let defs = self
+            .documents
+            .get(index)
+            .and_then(|document| document.client_drawing.as_ref())
+            .map(|drawing| document_rows(drawing, &project, drawing.active_tab.get().min(2)))
+            .unwrap_or_default();
+        let Some(def) = defs.get(row) else {
+            return;
+        };
+        let before = project.client_tables.clone();
+        let mut after = before.clone();
+        let mut changed = after.reset_field(def.x.group, &def.x.key, &def.x.field);
+        if let Some(y) = &def.y {
+            changed |= after.reset_field(y.group, &y.key, &y.field);
+        }
+        if !changed {
+            return;
+        }
+        if let Some(document) = self.documents.get_mut(index) {
+            document.last_client_tables_field = None;
+        }
+        let command = eostudio_core::edit::Command::SetClientTables { before, after };
+        if let Err(error) = self.execute_command(ui, doc, command, false) {
+            crate::shell::status::set_message(ui, self.status, error);
+            return;
+        }
+        self.refresh_after_client_tables_edit(ui);
+    }
+
+    fn reset_document_all(&mut self, ui: &mut bevel::Ui<Msg>, doc: &DocKey) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let project = Arc::clone(&open.project);
+        let Some(index) = self.documents.iter().position(|d| &d.key == doc) else {
+            return;
+        };
+        let defs = self
+            .documents
+            .get(index)
+            .and_then(|document| document.client_drawing.as_ref())
+            .map(|drawing| document_rows(drawing, &project, drawing.active_tab.get().min(2)))
+            .unwrap_or_default();
+        let before = project.client_tables.clone();
+        let mut after = before.clone();
+        let mut changed = false;
+        for def in &defs {
+            changed |= after.reset_field(def.x.group, &def.x.key, &def.x.field);
+            if let Some(y) = &def.y {
+                changed |= after.reset_field(y.group, &y.key, &y.field);
+            }
+        }
+        if !changed {
+            return;
+        }
+        if let Some(document) = self.documents.get_mut(index) {
+            document.last_client_tables_field = None;
+        }
+        let command = eostudio_core::edit::Command::SetClientTables { before, after };
+        if let Err(error) = self.execute_command(ui, doc, command, false) {
+            crate::shell::status::set_message(ui, self.status, error);
+            return;
+        }
+        self.refresh_after_client_tables_edit(ui);
     }
 
     fn edit_client_tables_field(

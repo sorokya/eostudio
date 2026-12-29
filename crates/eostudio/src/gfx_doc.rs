@@ -153,8 +153,12 @@ pub struct GfxDocument {
     pub search: Handle<Edit<Msg>>,
     pub list: Handle<ListView<Msg>>,
     pub preview: Handle<Viewport<Msg, SceneViewport>>,
-    /// Last observed size of the fixed-width details pane.
+    /// Last observed size of the details pane.
     pub detail_size: (i32, i32),
+    pub detail: Handle<Panel>,
+    /// Last observed width of the document body (for the adaptive right column).
+    pub body_width: i32,
+    pub detail_width: i32,
     /// Standalone interface preview (`gfx001`/`gfx002`) drawn unkeyed on an
     /// opaque black background instead of the scene viewport.
     pub image_preview: Option<Handle<ImageView>>,
@@ -392,6 +396,19 @@ pub fn build_gfx_document(
         images: HashMap::new(),
     }));
 
+    let body_probe_doc = doc_key.clone();
+    ui.add(
+        content,
+        bevel::Canvas::new()
+            .align(Align::Client)
+            .bounds(0, 0, 1, 1)
+            .on_resize(move |size| {
+                Msg::Gfx(GfxMsg::DocBodyResize {
+                    doc: body_probe_doc.clone(),
+                    width: size.width,
+                })
+            }),
+    );
     let body = ui.add(
         content,
         Panel::new()
@@ -824,6 +841,9 @@ pub fn build_gfx_document(
         list,
         preview,
         detail_size: (GFX_DETAIL_WIDTH, 0),
+        detail,
+        body_width: 0,
+        detail_width: GFX_DETAIL_WIDTH,
         image_preview: Some(image_preview),
         info,
         used_by,
@@ -2014,6 +2034,19 @@ pub fn handle_message(
         GfxMsg::DocResize { width, height, .. } => {
             document.detail_size = (*width, *height);
             layout_details(ui, document, project, *width, *height);
+        }
+        GfxMsg::DocBodyResize { width, .. } => {
+            document.body_width = *width;
+            let wanted = if document.client_toolbar.is_some() {
+                ((i64::from(*width) * 40) / 100) as i32
+            } else {
+                GFX_DETAIL_WIDTH
+            }
+            .max(GFX_DETAIL_WIDTH);
+            if document.detail_width != wanted {
+                document.detail_width = wanted;
+                ui[document.detail].set_bounds(0, 0, wanted, 0);
+            }
         }
         GfxMsg::DocFilter { text, .. } => {
             document.filter = text.clone();
