@@ -91,6 +91,8 @@ pub enum ClientDrawingMsg {
     ResetField { doc: DocKey, row: usize },
     /// Every value of the current entry was reset to the client default.
     ResetAll { doc: DocKey },
+    /// Open the graphic picker for a panel row's graphic field.
+    OpenGraphicPicker { doc: DocKey, row: usize },
     /// A compact document field row was edited.
     SetDocumentField {
         doc: DocKey,

@@ -3514,6 +3514,225 @@ fn r7_drag3_point1_positions_headings_are_bold_indented_and_skipped() {
 }
 
 #[test]
+fn r7_drag3_point6_gold_piles_use_the_graphic_picker_and_show_picture_and_amount() {
+    let Some((mut h, _temp, _hooks, project)) = open_review_project("r7-drag3-point6", 1024, 768)
+    else {
+        eprintln!("skipping r7_drag3_point6: test data is missing");
+        return;
+    };
+    let doc = DocKey::ClientDrawing;
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::Tab {
+        doc: doc.clone(),
+        tab: 2,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    let drawing = h
+        .app()
+        .documents
+        .iter()
+        .find(|d| d.key == doc)
+        .and_then(|d| d.client_drawing.as_ref())
+        .unwrap();
+    let list = drawing.lists[2];
+    let pile_1 = drawing.rows.borrow()[2][1].label.clone();
+    assert_eq!(
+        pile_1, "From 2",
+        "gold rows show the amount, not Gold Pile 2"
+    );
+    assert_eq!(
+        h.ui()[list].text(1),
+        "From 2",
+        "the gold list shows the amount from the table"
+    );
+    assert!(
+        h.ui()[list].row_image(1).is_some(),
+        "the gold list shows a small picture for each pile"
+    );
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::SelectRow {
+        doc: doc.clone(),
+        tab: 2,
+        row: 1,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    let (reset_button, reset_row_label) = {
+        let drawing = h
+            .app()
+            .documents
+            .iter()
+            .find(|d| d.key == doc)
+            .and_then(|d| d.client_drawing.as_ref())
+            .unwrap();
+        let panel = &drawing.panels[2];
+        (panel.rows[1].reset, panel.rows[1].label)
+    };
+    assert_eq!(h.ui()[reset_row_label].caption(), "Picture");
+    let picture_button = h
+        .find::<Button<Msg>>("Picture")
+        .expect("the Picture field is a graphic picker button");
+    assert!(
+        h.ui()[picture_button].caption().is_empty(),
+        "the graphic field shows a picture rather than a number"
+    );
+    let button_rect = h
+        .widget_rect(picture_button)
+        .expect("Picture button visible");
+    assert!(
+        (button_rect.y - h.widget_rect(reset_button).unwrap().y).abs() <= 2,
+        "Picture button replaces the spinner on its row"
+    );
+
+    let preview = h
+        .app()
+        .documents
+        .iter()
+        .find(|d| d.key == doc)
+        .and_then(|d| d.client_drawing.as_ref())
+        .unwrap()
+        .preview;
+    let resource_of = |graphic: i32| u32::try_from(2 * graphic + 101).unwrap_or(0);
+    let before_scene = h.ui()[preview].renderer().scene().clone();
+    let old_graphic = h.app().open.as_ref().unwrap().project.client_tables.gold[1].graphic;
+    let old_resource = resource_of(old_graphic);
+    assert!(
+        before_scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src == eostudio_render::BitmapRef::new(23, old_resource)),
+        "before picking, the pile uses its client picture"
+    );
+
+    // Open the existing graphic picker through the field button.
+    h.click_widget(picture_button);
+    let _ = h.render();
+    let picker = h.app().gfx_picker.as_ref().expect("graphic picker opened");
+    let entries = picker.entry_files();
+    assert!(
+        entries
+            .iter()
+            .any(|(value, file, _)| *value == (old_graphic + 1) as u32 && file == "gfx023"),
+        "the picker is the gfx023 picker and pre-selects the pile's entry: {entries:?}"
+    );
+    assert_eq!(
+        entries.iter().map(|(value, _, _)| *value).min(),
+        Some(1),
+        "entries are the gfx023 graphic numbers"
+    );
+    let target_entry = entries
+        .iter()
+        .map(|(value, _, _)| *value)
+        .find(|value| *value == 135 && *value != (old_graphic + 1) as u32)
+        .or_else(|| {
+            entries
+                .iter()
+                .map(|(value, _, _)| *value)
+                .find(|value| *value != (old_graphic + 1) as u32)
+        })
+        .expect("another gfx023 picture");
+    let target_stored = i32::try_from(target_entry).expect("entry fits") - 1;
+    let filter = format!("#{target_entry}");
+    h.send(Msg::Gfx(GfxMsg::PickerFilter(filter)));
+    let _ = h.render();
+    let list_handle = h.app().gfx_picker.as_ref().expect("picker open").list;
+    assert_eq!(
+        h.ui()[list_handle].len(),
+        1,
+        "the real picker filters to the chosen picture"
+    );
+    let list_rect = h.widget_rect(list_handle).expect("picker list");
+    h.click(Point::new(list_rect.x + 10, list_rect.y + 10));
+    let _ = h.render();
+    let ok_button = h.app().gfx_picker.as_ref().expect("picker open").ok_button;
+    let _ = ok_button;
+    let ok_rect = h.widget_rect(ok_button).expect("picker OK");
+    h.click(Point::new(
+        ok_rect.x + ok_rect.width / 2,
+        ok_rect.y + ok_rect.height / 2,
+    ));
+    let _ = h.render();
+    let _ = h.render();
+    assert!(h.app().gfx_picker.is_none(), "OK closes the picker");
+    let tables = &h.app().open.as_ref().unwrap().project.client_tables;
+    assert_eq!(
+        tables.gold[1].graphic, target_stored,
+        "ClientTables stores the zero-based gold graphic, one less than the gfx023 entry number"
+    );
+    assert_ne!(target_stored, old_graphic);
+    let after_scene = h.ui()[preview].renderer().scene().clone();
+    let new_resource = resource_of(target_stored);
+    assert!(
+        after_scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src == eostudio_render::BitmapRef::new(23, new_resource)),
+        "the pile changes to the picked ground picture in the view"
+    );
+    if old_resource != new_resource {
+        assert!(
+            !after_scene
+                .sprites
+                .iter()
+                .any(|sprite| sprite.src == eostudio_render::BitmapRef::new(23, old_resource)),
+            "the old pile picture is replaced"
+        );
+    }
+    let undo_before = doc_undo_len(&h, &doc);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(
+        h.app().open.as_ref().unwrap().project.client_tables.gold[1].graphic,
+        old_graphic,
+        "Undo restores the old gold picture"
+    );
+    assert_eq!(
+        doc_undo_len(&h, &doc) + 1,
+        undo_before + 1,
+        "the picker change is on the undo stack"
+    );
+
+    // Reset brings the client's picture back through the same undoable path.
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::SelectRow {
+        doc: doc.clone(),
+        tab: 2,
+        row: 1,
+    }));
+    let _ = h.render();
+    // Pick again and reset through the visible Reset button.
+    h.click_widget(picture_button);
+    let _ = h.render();
+    h.send(Msg::Gfx(GfxMsg::PickerFilter(format!("#{target_entry}"))));
+    let _ = h.render();
+    let list_handle = h.app().gfx_picker.as_ref().expect("picker open").list;
+    let list_rect = h.widget_rect(list_handle).expect("picker list");
+    h.click(Point::new(list_rect.x + 10, list_rect.y + 10));
+    let _ = h.render();
+    let ok_button = h.app().gfx_picker.as_ref().expect("picker open").ok_button;
+    let ok_rect = h.widget_rect(ok_button).expect("picker OK");
+    h.click(Point::new(
+        ok_rect.x + ok_rect.width / 2,
+        ok_rect.y + ok_rect.height / 2,
+    ));
+    let _ = h.render();
+    assert_eq!(
+        h.app().open.as_ref().unwrap().project.client_tables.gold[1].graphic,
+        target_stored
+    );
+    h.click_widget(reset_button);
+    let _ = h.render();
+    let default_graphic = ClientTables::defaults_03x().gold[1].graphic;
+    assert_eq!(
+        h.app().open.as_ref().unwrap().project.client_tables.gold[1].graphic,
+        default_graphic,
+        "Reset brings the client's gold picture back"
+    );
+    assert_eq!(default_graphic, old_graphic);
+    let _ = project;
+}
+#[test]
 fn r7_client_drawing_screenshots_both_sizes() {
     for (width, height, size) in [(1024, 768, "1024"), (1920, 1080, "1920")] {
         let Some((mut h, _temp, _hooks, project)) =

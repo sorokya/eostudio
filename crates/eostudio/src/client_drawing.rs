@@ -49,9 +49,18 @@ impl Target {
 /// The kind of editor control for one field.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FieldKind {
-    Int { min: i32, max: i32 },
+    Int {
+        min: i32,
+        max: i32,
+    },
     Bool,
     Choice(Vec<&'static str>),
+    /// A graphics-library entry number, chosen with the shared graphic picker.
+    Graphic {
+        file: String,
+        ground: bool,
+        offset: i64,
+    },
 }
 
 /// One scalar field shown in a panel row.
@@ -84,6 +93,18 @@ impl FieldDef {
             field: field.to_owned(),
             label: label.to_owned(),
             kind: FieldKind::Choice(choices),
+        }
+    }
+
+    fn graphic(field: &str, label: &str, file: &str, ground: bool, offset: i64) -> Self {
+        Self {
+            field: field.to_owned(),
+            label: label.to_owned(),
+            kind: FieldKind::Graphic {
+                file: file.to_owned(),
+                ground,
+                offset,
+            },
         }
     }
 }
@@ -156,7 +177,7 @@ pub fn fields_for(group: ClientGroup, key: &str) -> Vec<FieldDef> {
         ClientGroup::Constant => vec![FieldDef::int("value", "Value", -100_000, 100_000)],
         ClientGroup::Gold => vec![
             FieldDef::int("min_amount", "From Amount", 0, 10_000_000),
-            FieldDef::int("graphic", "Picture", 0, 240),
+            FieldDef::graphic("graphic", "Picture", "gfx023", true, -1),
         ],
     }
 }
@@ -191,6 +212,8 @@ pub struct PanelRow {
     pub axis_x: Option<Handle<Label>>,
     pub axis_y: Option<Handle<Label>>,
     pub pick: Option<Handle<LinkLabel<Msg>>>,
+    /// Picture button for a graphics-library entry field.
+    pub graphic: Option<Handle<Button<Msg>>>,
 }
 
 /// The Client Drawing panel widgets.
@@ -304,6 +327,17 @@ pub fn build_panel<P: bevel::Container>(
                     row: row_index,
                 })),
         );
+        let graphic = ui.add(
+            group,
+            Button::new("")
+                .hint("Choose a graphic")
+                .bounds(0, 0, 48, 20)
+                .visible(false)
+                .on_click(Msg::ClientDrawing(ClientDrawingMsg::OpenGraphicPicker {
+                    doc: doc.clone(),
+                    row: row_index,
+                })),
+        );
         ui[spin].set_visible(false);
         ui[reset].set_visible(false);
         rows.push(PanelRow {
@@ -317,6 +351,7 @@ pub fn build_panel<P: bevel::Container>(
             axis_x: None,
             axis_y: None,
             pick: None,
+            graphic: Some(graphic),
         });
     }
     let grid = with_grid.then(|| {
@@ -512,6 +547,17 @@ pub fn build_document_panel<P: bevel::Container>(
                     row: row_index,
                 })),
         );
+        let graphic = ui.add(
+            group,
+            Button::new("")
+                .hint("Choose a graphic")
+                .bounds(0, 0, 48, 20)
+                .visible(false)
+                .on_click(Msg::ClientDrawing(ClientDrawingMsg::OpenGraphicPicker {
+                    doc: doc.clone(),
+                    row: row_index,
+                })),
+        );
         for handle in [spin, spin_y] {
             ui[handle].set_visible(false);
         }
@@ -529,6 +575,7 @@ pub fn build_document_panel<P: bevel::Container>(
             axis_x: Some(axis_x),
             axis_y: Some(axis_y),
             pick: Some(pick),
+            graphic: Some(graphic),
         });
     }
     ClientDrawingPanel {
@@ -788,11 +835,71 @@ fn document_rows(doc: &ClientDrawingDoc, project: &Project, tab: usize) -> Vec<D
     }
 }
 
+fn gold_picture_resource(graphic: i32) -> Option<u32> {
+    u32::try_from(i64::from(graphic).checked_mul(2)?.checked_add(101)?).ok()
+}
+
+fn gold_picture_image(
+    source: &AppBitmapSource,
+    graphic: i32,
+    max_height: u32,
+) -> Option<bevel::Image> {
+    let resource = gold_picture_resource(graphic)?;
+    let bitmap = eostudio_render::BitmapRef::new(23, resource);
+    let image = crate::gfx_preview::bitmap_thumbnail(source, bitmap, None, None)?;
+    Some(eostudio::thumbs::fit_image_height(image, max_height))
+}
+
+fn graphic_field_image(
+    source: &AppBitmapSource,
+    file: &str,
+    stored: i64,
+    ground: bool,
+    offset: i64,
+    max_height: u32,
+) -> Option<bevel::Image> {
+    let image = if ground && file == eostudio_core::gfx_ids::GFX_ITEMS {
+        let graphic = i32::try_from(stored).ok()?;
+        return gold_picture_image(source, graphic, max_height);
+    } else {
+        let entry = stored.checked_sub(offset)?;
+        crate::editor::record::graphic_field_thumbnail(source, file, entry)?
+    };
+    Some(eostudio::thumbs::fit_image_height(image, max_height))
+}
+
+fn refresh_gold_list(
+    ui: &mut Ui<Msg>,
+    doc: &ClientDrawingDoc,
+    project: &Project,
+    source: &AppBitmapSource,
+) {
+    let labels: Vec<String> = project
+        .client_tables
+        .gold
+        .iter()
+        .map(|pile| format!("From {}", pile.min_amount))
+        .collect();
+    let images: Vec<Option<bevel::Image>> = project
+        .client_tables
+        .gold
+        .iter()
+        .map(|pile| gold_picture_image(source, pile.graphic, 12))
+        .collect();
+    ui[doc.lists[2]].set_items(labels.clone());
+    ui[doc.lists[2]].set_row_images(images);
+    let mut rows = doc.rows.borrow_mut();
+    for (row, label) in rows[2].iter_mut().zip(labels) {
+        row.label = label;
+    }
+}
+
 /// Refreshes the compact paired numbers block for the document.
 fn refresh_document_panel(
     ui: &mut Ui<Msg>,
     panel: &ClientDrawingPanel,
     project: &Project,
+    source: &AppBitmapSource,
     defs: &[DocRowDef],
     selected_row: usize,
     width: i32,
@@ -878,6 +985,9 @@ fn refresh_document_panel(
             ui[row.spin].set_visible(true);
             ui[row.check].set_visible(false);
             ui[row.combo].set_visible(false);
+            if let Some(graphic) = row.graphic {
+                ui[graphic].set_visible(false);
+            }
             ui[row.spin].set_bounds(spin_x, ry, spin_w, control_h);
             let FieldKind::Int { min, max } = def.x.kind else {
                 unreachable!()
@@ -931,6 +1041,7 @@ fn refresh_document_panel(
             let control_w = match def.x.kind {
                 FieldKind::Int { .. } | FieldKind::Bool => 58,
                 FieldKind::Choice(_) => 104,
+                FieldKind::Graphic { .. } => 48,
             };
             let reset_w = 42;
             let label_w = (width - 16 - control_w - reset_w - 10).clamp(60, 180);
@@ -944,6 +1055,9 @@ fn refresh_document_panel(
             ui[row.reset].set_bounds(reset_x, ry, reset_w, control_h);
             let value = tables.field_value(def.x.group, &def.x.key, &def.x.field);
             let spin_name = format!("{} {target_name}", def.label);
+            if let Some(graphic) = row.graphic {
+                ui[graphic].set_visible(false);
+            }
             match &def.x.kind {
                 FieldKind::Int { min, max } => {
                     ui[row.spin].set_visible(true);
@@ -1000,6 +1114,32 @@ fn refresh_document_panel(
                         ui[row.combo].set_accessible_name(name);
                     }
                 }
+                FieldKind::Graphic {
+                    file,
+                    ground,
+                    offset,
+                } => {
+                    ui[row.spin].set_visible(false);
+                    ui[row.check].set_visible(false);
+                    ui[row.combo].set_visible(false);
+                    if let Some(graphic) = row.graphic {
+                        ui[graphic].set_visible(true);
+                        ui[graphic].set_bounds(control_x, ry + 1, 48, control_h);
+                        if ui[graphic].accessible_name_text() != Some(def.label.as_str()) {
+                            ui[graphic].set_accessible_name(def.label.clone());
+                        }
+                        let hint = format!(
+                            "{} graphic - click to choose a graphic",
+                            project.gfx_display_name(file)
+                        );
+                        if ui[graphic].hint_text() != hint {
+                            ui[graphic].set_hint(hint);
+                        }
+                        let stored = value.and_then(|v| v.as_i64()).unwrap_or(0);
+                        let image = graphic_field_image(source, file, stored, *ground, *offset, 16);
+                        ui[graphic].set_image(image);
+                    }
+                }
             }
         }
     }
@@ -1018,6 +1158,9 @@ fn refresh_document_panel(
         }
         ui[row.check].set_visible(false);
         ui[row.combo].set_visible(false);
+        if let Some(graphic) = row.graphic {
+            ui[graphic].set_visible(false);
+        }
         ui[row.reset].set_visible(false);
     }
     ui[panel.reset_all].set_enabled(any_changed);
@@ -1086,6 +1229,9 @@ pub fn refresh_panel(
             ui[row.spin].set_visible(false);
             ui[row.check].set_visible(false);
             ui[row.combo].set_visible(false);
+            if let Some(graphic) = row.graphic {
+                ui[graphic].set_visible(false);
+            }
             ui[row.reset].set_visible(false);
             continue;
         }
@@ -1120,6 +1266,7 @@ pub fn refresh_panel(
         let control_w = match &def.kind {
             FieldKind::Int { .. } | FieldKind::Bool => 54,
             FieldKind::Choice(_) => 100,
+            FieldKind::Graphic { .. } => 48,
         };
         let label_w = (row_w - control_w - reset_w - 10).clamp(30, 150);
         let control_x = label_w + 4;
@@ -1130,6 +1277,9 @@ pub fn refresh_panel(
         let ry = header_h + line * row_h;
         ui[row.label].set_visible(true);
         ui[row.label].set_bounds(rx, ry + 4, label_w, 14);
+        if let Some(graphic) = row.graphic {
+            ui[graphic].set_visible(false);
+        }
         ui[row.reset].set_visible(true);
         ui[row.reset].set_bounds(rx + reset_x, ry + 1, reset_w, 20);
         ui[row.reset].set_enabled(changed);
@@ -1192,6 +1342,18 @@ pub fn refresh_panel(
                 let name = format!("{} {}", def.label, target_name(project, target));
                 if ui[row.combo].accessible_name_text() != Some(name.as_str()) {
                     ui[row.combo].set_accessible_name(name);
+                }
+            }
+            FieldKind::Graphic { .. } => {
+                ui[row.spin].set_visible(false);
+                ui[row.check].set_visible(false);
+                ui[row.combo].set_visible(false);
+                if let Some(graphic) = row.graphic {
+                    ui[graphic].set_visible(true);
+                    ui[graphic].set_bounds(rx + control_x, ry + 1, 48, control_h);
+                    if ui[graphic].accessible_name_text() != Some(def.label.as_str()) {
+                        ui[graphic].set_accessible_name(def.label.clone());
+                    }
                 }
             }
         }
@@ -1625,9 +1787,9 @@ pub fn build_document(
             position: PositionRowKind::None,
         });
     }
-    for (index, _) in project.client_tables.gold.iter().enumerate() {
+    for (index, pile) in project.client_tables.gold.iter().enumerate() {
         rows[2].push(DrawingRow {
-            label: format!("Gold Pile {}", index + 1),
+            label: format!("From {}", pile.min_amount),
             group: ClientGroup::Gold,
             key: (index + 1).to_string(),
             heading: false,
@@ -1974,6 +2136,9 @@ pub fn refresh_document(
             ui[combo].select(Some(selected));
         }
     }
+    if doc.revision.get() != project.client_tables_generation() {
+        refresh_gold_list(ui, doc, project, source);
+    }
     let panel_w = (left_w - 42).max(200);
     for tab_index in 0..3 {
         let selected = doc.selected[tab_index].get();
@@ -1990,6 +2155,7 @@ pub fn refresh_document(
             ui,
             &doc.panels[tab_index],
             project,
+            source,
             &defs,
             doc.selected_document_row.get(),
             panel_w,
@@ -2283,6 +2449,9 @@ impl App {
             }
             ClientDrawingMsg::ResetAll { doc } => {
                 self.reset_client_drawing_all(ui, &doc);
+            }
+            ClientDrawingMsg::OpenGraphicPicker { doc, row } => {
+                self.open_client_drawing_graphic_picker(ui, &doc, row);
             }
             ClientDrawingMsg::SetDocumentField {
                 doc,
@@ -2616,6 +2785,132 @@ impl App {
         if changed {
             self.refresh_client_drawing_doc(ui, doc);
         }
+    }
+
+    fn open_client_drawing_graphic_picker(
+        &mut self,
+        ui: &mut bevel::Ui<Msg>,
+        doc: &DocKey,
+        row: usize,
+    ) {
+        if self.gfx_picker.is_some() {
+            crate::shell::status::set_message(ui, self.status, "A graphic picker is already open");
+            return;
+        }
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let project = Arc::clone(&open.project);
+        let found = if *doc == DocKey::ClientDrawing {
+            let drawing = self
+                .documents
+                .iter()
+                .find(|document| &document.key == doc)
+                .and_then(|document| document.client_drawing.as_ref());
+            drawing.and_then(|drawing| {
+                let defs = document_rows(drawing, &project, drawing.active_tab.get().min(2));
+                defs.get(row).map(|def| {
+                    (
+                        def.x.group,
+                        def.x.key.clone(),
+                        def.x.field.clone(),
+                        def.x.kind.clone(),
+                    )
+                })
+            })
+        } else {
+            let gfx = self
+                .documents
+                .iter()
+                .find(|document| &document.key == doc)
+                .and_then(|document| document.gfx.as_ref());
+            gfx.and_then(|gfx| {
+                let target = target_for_gfx_document(gfx)?;
+                let defs = fields_for(target.group, &target.key);
+                defs.get(row).map(|def| {
+                    (
+                        target.group,
+                        target.key.clone(),
+                        def.field.clone(),
+                        def.kind.clone(),
+                    )
+                })
+            })
+        };
+        let Some((group, key, field, kind)) = found else {
+            return;
+        };
+        let FieldKind::Graphic {
+            file,
+            ground,
+            offset,
+        } = kind
+        else {
+            return;
+        };
+        let picker = crate::editor::gfx_picker::open_client_tables_picker(
+            ui,
+            self.form,
+            &project,
+            self.bitmaps.as_ref(),
+            self.ref_ui.service(),
+            &mut self.gfx_usage_cache,
+            doc.clone(),
+            group,
+            &key,
+            &field,
+            &file,
+            ground,
+            offset,
+        );
+        match picker {
+            Some(picker) => self.gfx_picker = Some(picker),
+            None => {
+                crate::shell::status::set_message(
+                    ui,
+                    self.status,
+                    "No graphics are available for this field's library",
+                );
+            }
+        }
+    }
+
+    /// Applies one Client Drawing tables field value and refreshes the open views.
+    pub(crate) fn apply_client_tables_value(
+        &mut self,
+        ui: &mut bevel::Ui<Msg>,
+        doc: &DocKey,
+        group: ClientGroup,
+        key: &str,
+        field: &str,
+        value: FieldValue,
+    ) -> bool {
+        let Some(open) = self.open.as_ref() else {
+            return false;
+        };
+        let project = Arc::clone(&open.project);
+        let Some(index) = self
+            .documents
+            .iter()
+            .position(|document| &document.key == doc)
+        else {
+            return false;
+        };
+        let before = project.client_tables.clone();
+        let mut after = before.clone();
+        if !after.set_field(group, key, field, value) {
+            return false;
+        }
+        if let Some(document) = self.documents.get_mut(index) {
+            document.last_client_tables_field = None;
+        }
+        let command = eostudio_core::edit::Command::SetClientTables { before, after };
+        if let Err(error) = self.execute_command(ui, doc, command, false) {
+            crate::shell::status::set_message(ui, self.status, error);
+            return false;
+        }
+        self.refresh_after_client_tables_edit(ui);
+        true
     }
 
     fn set_document_field(
