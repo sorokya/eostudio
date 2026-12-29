@@ -6,6 +6,7 @@ pub mod picker;
 pub mod properties;
 pub mod render;
 pub mod theme;
+pub mod try_it;
 
 use std::collections::BTreeSet;
 
@@ -1186,6 +1187,7 @@ pub(crate) fn refresh_after_gui_change(app: &mut App, ui: &mut Ui<Msg>, key: &Do
             compare::refresh(ui, state, &project, source.as_ref());
         }
     }
+    try_it::refresh_all(app, ui, &project);
     let _ = key;
     app.refresh_project_tree_model(ui);
     app.schedule_validation(ui, None, true);
@@ -2212,6 +2214,7 @@ pub(crate) fn handle_gui_message(app: &mut App, ui: &mut Ui<Msg>, message: GuiMs
                 compare::activate(app, ui, &doc, row);
             }
         }
+        GuiMsg::TryIt(message) => try_it::handle_message(app, ui, message),
         GuiMsg::ThemeColorPicked { doc, color, picked } => {
             let hex = format!("#{:02x}{:02x}{:02x}", picked.r, picked.g, picked.b);
             if let Some(style) = color.strip_prefix("style:") {

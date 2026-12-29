@@ -1,0 +1,3027 @@
+//! The Try It document: runs the GUI data with the real project's records and
+//! draws the game screen with the client renderer (`docs/gui/format-effects.md`,
+//! `eostudio-core/src/gui/run.rs`).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, OnceLock};
+
+use bevel::{
+    Align, Bevel, Button, Canvas, CheckBox, Color, Drawing, GroupBox, Handle, Image,
+    Key as BevelKey, KeyEvent, Label, ListBox, MouseButton, MouseEvent, MouseKind, Panel, PickList,
+    Point, PropertyGrid, PropertyId, PropertyRow, Rect as BevelRect, TimerId, Ui,
+    Value as PropValue,
+};
+use eostudio_core::gui::run::{Contents, GuiRun, MouseButton as RunButton, RunEvent};
+use eostudio_core::gui::{self, GuiData, GuiState, GuiValue, ScreenKind};
+use eostudio_core::keys::Key;
+use eostudio_core::project::Project;
+use eostudio_core::record::{RefValue, Value};
+use eostudio_render::effects::inventory_icon;
+use eostudio_render::gui::{GuiFonts, paint};
+use eostudio_render::{BitmapRef, BitmapSource, CharacterAction, Direction, IRect, Rgba8};
+
+use crate::app::App;
+use crate::bitmap_source::AppBitmapSource;
+use crate::client_view::{ClientPlace, ClientSubject, ClientView};
+use crate::documents::DocKey;
+use crate::gui_doc::render;
+use crate::msg::{GuiMsg, Msg};
+use crate::shell::status;
+use eostudio::table_icons::table_icon;
+
+const MAP_GFX: u16 = u16::MAX - 1;
+const MAP_RESOURCE: u32 = 1;
+const LOG_LIMIT: usize = 100;
+const TOOLBAR_HEIGHT: i32 = 30;
+const BOTTOM_HEIGHT: i32 = 104;
+const SIDE_WIDTH: i32 = 232;
+const SCREEN_WIDTH: i32 = 640;
+const SCREEN_HEIGHT: i32 = 480;
+const DARK_GROUND: Color = Color::rgb(0x141414);
+
+const ID_SHOP: PropertyId = PropertyId::new(1);
+const ID_NPC: PropertyId = PropertyId::new(2);
+const ID_INN: PropertyId = PropertyId::new(3);
+const ID_QUEST: PropertyId = PropertyId::new(4);
+const ID_BOARD: PropertyId = PropertyId::new(5);
+const ID_CLASS: PropertyId = PropertyId::new(6);
+const ID_LOOK: PropertyId = PropertyId::new(7);
+const ID_GOLD: PropertyId = PropertyId::new(8);
+const ID_MAP: PropertyId = PropertyId::new(9);
+const ID_INVENTORY_BASE: u32 = 100;
+
+fn inventory_id(index: usize) -> PropertyId {
+    PropertyId::new(ID_INVENTORY_BASE + index as u32)
+}
+
+/// Events from a Try It document.
+#[derive(Debug, Clone)]
+pub enum TryItMsg {
+    Resize {
+        doc: DocKey,
+        width: i32,
+        height: i32,
+    },
+    Mouse {
+        doc: DocKey,
+        event: MouseEvent,
+    },
+    Key {
+        doc: DocKey,
+        event: KeyEvent,
+    },
+    /// Tab/Shift+Tab while the game view has the keyboard focus.
+    KeyFocused {
+        event: KeyEvent,
+    },
+    Action {
+        doc: DocKey,
+        action: TryItAction,
+    },
+    ContentsActivate {
+        doc: DocKey,
+        id: PropertyId,
+    },
+    ContentsChange {
+        doc: DocKey,
+        id: PropertyId,
+        value: PropValue,
+    },
+    Picked {
+        doc: DocKey,
+        row: usize,
+    },
+    PickCancelled {
+        doc: DocKey,
+    },
+    Tick {
+        doc: DocKey,
+    },
+}
+
+/// Toolbar and strip actions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TryItAction {
+    Restart,
+    OpenScreen,
+    EditScreen,
+    ClearLog,
+    ShowAreas(bool),
+}
+
+#[derive(Debug, Clone, Default)]
+struct Selection {
+    shop: Option<Key>,
+    npc: Option<Key>,
+    inn: Option<Key>,
+    quest: Option<Key>,
+    class: Option<Key>,
+    map: Option<Key>,
+    look_male: bool,
+    gold: i64,
+    inventory: Vec<Option<Key>>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct ShopLists {
+    buy: Vec<GuiValue>,
+    sell: Vec<GuiValue>,
+    craft: Vec<GuiValue>,
+}
+
+#[derive(Debug, Clone)]
+struct LastClick {
+    screen: String,
+    element: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct MapCache {
+    key: MapCacheKey,
+    pixels: Arc<Rgba8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct MapCacheKey {
+    map: Option<Key>,
+    revision: u64,
+    look_male: bool,
+}
+
+#[derive(Debug, Clone)]
+enum PickerKind {
+    Row(PropertyId),
+    OpenScreen,
+}
+
+/// State and widgets of one Try It document tab.
+#[derive(Debug)]
+pub struct TryItDoc {
+    pub screen: String,
+    pub width: i32,
+    pub height: i32,
+    pub toolbar: Handle<Panel>,
+    pub restart: Handle<Button<Msg>>,
+    pub open_screen: Handle<Button<Msg>>,
+    pub show_areas: Handle<CheckBox<Msg>>,
+    pub edit_screen: Handle<Button<Msg>>,
+    pub side: Handle<GroupBox>,
+    pub props: Handle<PropertyGrid<Msg>>,
+    pub canvas: Handle<Canvas<Msg>>,
+    pub bottom: Handle<Panel>,
+    pub clear: Handle<Button<Msg>>,
+    pub events: Handle<ListBox<Msg>>,
+    pub picker: Handle<PickList<Msg>>,
+    pub state: TryItState,
+}
+
+/// The running game and the data it was built from.
+pub struct TryItState {
+    pub run: GuiRun,
+    selection: Selection,
+    pub log: Vec<String>,
+    pub show_areas: bool,
+    pub map_builds: u64,
+    last_click: Option<LastClick>,
+    shop_lists: ShopLists,
+    map_cache: Option<MapCache>,
+    zoom: i32,
+    scale: f64,
+    origin: Point,
+    canvas_w: i32,
+    canvas_h: i32,
+    arrow_held: bool,
+    timer: Option<TimerId>,
+    project_revision: u64,
+    gui_generation: u64,
+    picker_kind: Option<PickerKind>,
+    picker_entries: Vec<Option<Key>>,
+    picker_screens: Vec<Option<String>>,
+    picker_names: Vec<(String, String)>,
+}
+
+impl std::fmt::Debug for TryItState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TryItState")
+            .field("open", &self.run.open_screens())
+            .field("log", &self.log.len())
+            .field("zoom", &self.zoom)
+            .finish()
+    }
+}
+
+impl TryItState {
+    #[cfg(test)]
+    pub fn log(&self) -> &[String] {
+        &self.log
+    }
+
+    #[cfg(test)]
+    pub fn zoom(&self) -> i32 {
+        self.zoom
+    }
+
+    /// The screen and part under the last click.
+    #[cfg(test)]
+    pub fn last_click(&self) -> Option<(String, Option<String>)> {
+        self.last_click
+            .as_ref()
+            .map(|click| (click.screen.clone(), click.element.clone()))
+    }
+
+    /// The client coordinates (640x480) of a canvas-local point.
+    pub fn logical_point(&self, point: Point) -> Point {
+        let scale = self.scale.max(0.001);
+        Point::new(
+            ((f64::from(point.x - self.origin.x)) / scale).floor() as i32,
+            ((f64::from(point.y - self.origin.y)) / scale).floor() as i32,
+        )
+    }
+
+    /// The canvas-local point of a client coordinate (640x480).
+    #[cfg(test)]
+    pub fn canvas_point(&self, x: i32, y: i32) -> Point {
+        Point::new(
+            self.origin.x + (f64::from(x) * self.scale).round() as i32,
+            self.origin.y + (f64::from(y) * self.scale).round() as i32,
+        )
+    }
+}
+
+static FONTS: OnceLock<Result<GuiFonts, String>> = OnceLock::new();
+
+fn fonts() -> Option<&'static GuiFonts> {
+    FONTS
+        .get_or_init(|| GuiFonts::new(crate::fonts::FALLBACK, crate::fonts::UI_SANS))
+        .as_ref()
+        .ok()
+}
+
+fn push_log(state: &mut TryItState, line: String) {
+    if line.trim().is_empty() {
+        return;
+    }
+    state.log.insert(0, line);
+    if state.log.len() > LOG_LIMIT {
+        state.log.truncate(LOG_LIMIT);
+    }
+}
+
+fn sorted_keys(project: &Project, table: &str) -> Vec<Key> {
+    let Some(records) = project.tables.get(table) else {
+        return Vec::new();
+    };
+    let mut keys: Vec<Key> = records.keys().cloned().collect();
+    keys.sort_by(|left, right| {
+        let lock = project.lock.table(table);
+        let lid = lock.as_ref().and_then(|lock| lock.id_of(left));
+        let rid = lock.as_ref().and_then(|lock| lock.id_of(right));
+        lid.cmp(&rid)
+            .then_with(|| left.as_str().cmp(right.as_str()))
+    });
+    keys
+}
+
+fn sorted_map_keys(project: &Project) -> Vec<Key> {
+    let mut keys: Vec<Key> = project.map_documents.keys().cloned().collect();
+    keys.sort_by(|left, right| {
+        let lock = project.lock.table("maps");
+        let lid = lock.as_ref().and_then(|lock| lock.id_of(left));
+        let rid = lock.as_ref().and_then(|lock| lock.id_of(right));
+        lid.cmp(&rid)
+            .then_with(|| left.as_str().cmp(right.as_str()))
+    });
+    keys
+}
+
+fn sorted_quest_keys(project: &Project) -> Vec<Key> {
+    let mut keys: Vec<Key> = project
+        .quests
+        .keys()
+        .chain(project.quest_meta.keys())
+        .cloned()
+        .collect();
+    keys.sort_by(|left, right| {
+        crate::display::quest_name(project, left)
+            .to_lowercase()
+            .cmp(&crate::display::quest_name(project, right).to_lowercase())
+            .then_with(|| left.as_str().cmp(right.as_str()))
+    });
+    keys.dedup();
+    keys
+}
+
+fn default_selection(project: &Project) -> Selection {
+    let shops = sorted_keys(project, "shops");
+    let npcs = sorted_keys(project, "npcs");
+    let inns = sorted_keys(project, "inns");
+    let classes = sorted_keys(project, "classes");
+    let quests = sorted_quest_keys(project);
+    let maps = sorted_map_keys(project);
+    let items = sorted_keys(project, "items");
+    let shop = shops.first().cloned();
+    let npc = shop
+        .as_ref()
+        .and_then(|shop| shop_npc(project, shop))
+        .or_else(|| npcs.first().cloned());
+    Selection {
+        shop,
+        npc,
+        inn: inns.first().cloned(),
+        quest: quests.first().cloned(),
+        class: classes.first().cloned(),
+        map: maps.first().cloned(),
+        look_male: false,
+        gold: 1234,
+        inventory: items
+            .into_iter()
+            .take(12)
+            .map(Some)
+            .chain(std::iter::repeat_n(None, 12))
+            .take(12)
+            .collect(),
+    }
+}
+
+fn record<'a>(
+    project: &'a Project,
+    table: &str,
+    key: &Key,
+) -> Option<&'a eostudio_core::record::Record> {
+    project.tables.get(table)?.get(key)
+}
+
+fn game_data(project: &Project) -> GuiData {
+    let mut data = project.gui_data();
+    // Several screens use the id `background`; the run engine looks up the
+    // owning screen by element id, so keep those ids unique per screen without
+    // touching the project data.
+    for (key, screen) in data.screens.iter_mut() {
+        let old = "background".to_owned();
+        let new = format!("background@{key}");
+        let mut renamed = false;
+        for element in &mut screen.elements {
+            if element.id == old {
+                element.id = new.clone();
+                renamed = true;
+            }
+        }
+        if renamed {
+            for element in &mut screen.elements {
+                if element.parent.as_deref() == Some("background") {
+                    element.parent = Some(new.clone());
+                }
+            }
+        }
+    }
+    data
+}
+
+fn original_element_id(screen: &str, id: &str) -> String {
+    let suffix = format!("@{screen}");
+    id.strip_suffix(&suffix).unwrap_or(id).to_owned()
+}
+
+fn int_value(value: Option<&Value>) -> Option<i64> {
+    match value {
+        Some(Value::Int(number)) => Some(*number),
+        Some(Value::Enum(name)) => name.trim().parse().ok(),
+        Some(Value::Bool(flag)) => Some(i64::from(*flag)),
+        _ => None,
+    }
+}
+
+fn record_int(record: &eostudio_core::record::Record, field: &str) -> i64 {
+    int_value(record.get(field)).unwrap_or(0)
+}
+
+fn ref_key(project: &Project, table: &str, value: Option<&Value>) -> Option<Key> {
+    match value {
+        Some(Value::Ref(RefValue::Key(key))) => Some(key.clone()),
+        Some(Value::Ref(RefValue::None)) => None,
+        Some(Value::Ref(RefValue::Dangling(_))) => None,
+        Some(Value::Int(0)) | None => None,
+        Some(Value::Int(id)) => {
+            let id = u32::try_from(*id).ok()?;
+            let lock = project.lock.table(table)?;
+            lock.key_of(id).cloned()
+        }
+        Some(Value::Str(key)) => Key::new(key.clone()).ok(),
+        _ => None,
+    }
+}
+
+fn enum_as_int(project: &Project, table: &str, enum_name: &str, value: Option<&Value>) -> i64 {
+    match value {
+        Some(Value::Enum(name)) => project
+            .schema(table)
+            .and_then(|schema| schema.enum_def(enum_name))
+            .and_then(|def| def.value(name))
+            .unwrap_or(0),
+        Some(other) => int_value(Some(other))
+            .or_else(|| match other {
+                Value::Str(text) => text.trim().parse().ok(),
+                _ => None,
+            })
+            .unwrap_or(0),
+        None => 0,
+    }
+}
+
+/// The NPC that hosts a shop or inn when both records are present.
+fn shop_npc(project: &Project, shop_key: &Key) -> Option<Key> {
+    let shop = record(project, "shops", shop_key)?;
+    let behavior = record_int(shop, "behavior_id");
+    if behavior == 0 {
+        return None;
+    }
+    let npcs = project.tables.get("npcs")?;
+    for (key, npc) in npcs {
+        let type_value = enum_as_int(project, "npcs", "NpcType", npc.get("type"));
+        let npc_behavior = record_int(npc, "behavior_id");
+        if type_value == 6 && npc_behavior == behavior {
+            return Some(key.clone());
+        }
+    }
+    None
+}
+
+#[derive(Debug, Clone)]
+struct ItemInfo {
+    name: String,
+    graphic: i64,
+    type_value: i64,
+    gender: bool,
+    weight: i64,
+    size: i64,
+}
+
+fn item_info(project: &Project, key: &Key) -> Option<ItemInfo> {
+    let record = record(project, "items", key)?;
+    let name = crate::display::record_name(project, "items", key);
+    let graphic = record
+        .get("graphic_id")
+        .and_then(|value| int_value(Some(value)))
+        .unwrap_or(1);
+    let type_value = enum_as_int(project, "items", "ItemType", record.get("type"));
+    let gender = record_int(record, "spec2") != 0;
+    let weight = record_int(record, "weight");
+    let size = record_int(record, "size");
+    Some(ItemInfo {
+        name,
+        graphic,
+        type_value,
+        gender,
+        weight,
+        size,
+    })
+}
+
+fn item_entry_map(info: &ItemInfo, price: i64, max_amount: i64) -> GuiValue {
+    let mut map = BTreeMap::new();
+    map.insert("item.name".to_owned(), GuiValue::Text(info.name.clone()));
+    map.insert(
+        "item.icon".to_owned(),
+        GuiValue::Number(info.graphic.max(1)),
+    );
+    map.insert("item.price".to_owned(), GuiValue::Number(price));
+    map.insert("item.max_amount".to_owned(), GuiValue::Number(max_amount));
+    map.insert("item.gender".to_owned(), GuiValue::Flag(info.gender));
+    map.insert("item.type".to_owned(), GuiValue::Number(info.type_value));
+    map.insert("item.hovered".to_owned(), GuiValue::Flag(false));
+    map.insert("item.highlight".to_owned(), GuiValue::Flag(false));
+    map.insert("item.selected".to_owned(), GuiValue::Flag(false));
+    GuiValue::Map(map)
+}
+
+fn shop_lists(project: &Project, shop_key: Option<&Key>) -> ShopLists {
+    let Some(shop_key) = shop_key else {
+        return ShopLists::default();
+    };
+    let Some(shop) = record(project, "shops", shop_key) else {
+        return ShopLists::default();
+    };
+    let mut buy = Vec::new();
+    let mut sell = Vec::new();
+    let mut craft = Vec::new();
+    if let Some(Value::List(trades)) = shop.get("trades") {
+        for trade in trades {
+            let Value::Struct(row) = trade else {
+                continue;
+            };
+            let Some(item_key) = ref_key(project, "items", row.get("item_id")) else {
+                continue;
+            };
+            let Some(info) = item_info(project, &item_key) else {
+                continue;
+            };
+            let buy_price = record_int(row, "buy_price");
+            let sell_price = record_int(row, "sell_price");
+            let max_amount = record_int(row, "max_amount");
+            if buy_price > 0 {
+                buy.push(item_entry_map(&info, buy_price, max_amount));
+            }
+            if sell_price > 0 {
+                sell.push(item_entry_map(&info, sell_price, max_amount));
+            }
+        }
+    }
+    if let Some(Value::List(crafts)) = shop.get("crafts") {
+        for recipe in crafts {
+            let Value::Struct(row) = recipe else {
+                continue;
+            };
+            let Some(item_key) = ref_key(project, "items", row.get("item_id")) else {
+                continue;
+            };
+            let Some(info) = item_info(project, &item_key) else {
+                continue;
+            };
+            let count = match row.get("ingredients") {
+                Some(Value::List(items)) => items
+                    .iter()
+                    .filter(|ingredient| {
+                        matches!(ingredient, Value::Struct(row) if record_int(row, "amount") > 0)
+                    })
+                    .count() as i64,
+                _ => 0,
+            };
+            craft.push(item_entry_map(&info, count, 0));
+        }
+    }
+    ShopLists { buy, sell, craft }
+}
+
+fn inventory_rows(project: &Project, keys: &[Option<Key>]) -> Vec<GuiValue> {
+    // The client inventory is 17 columns by 4 rows. A size <= 3 item spans one
+    // column and size + 1 rows; larger items span two columns and size - 3 rows
+    // (`docs/rendering/effects.md` §2.1).
+    let (cols, rows) = (17usize, 4usize);
+    let mut occupied = vec![vec![false; cols]; rows];
+    let mut out = Vec::new();
+    for key in keys.iter().flatten() {
+        let Some(info) = item_info(project, key) else {
+            continue;
+        };
+        let size = info.size.clamp(0, 7) as usize;
+        let span_cols = if size <= 3 { 1 } else { 2 };
+        let span_rows = if size <= 3 { size + 1 } else { size - 3 };
+        let Some((column, row)) = place_item(&occupied, cols, rows, span_cols, span_rows) else {
+            continue;
+        };
+        for row_slice in &mut occupied[row..row + span_rows] {
+            for cell in &mut row_slice[column..column + span_cols] {
+                *cell = true;
+            }
+        }
+        let mut map = BTreeMap::new();
+        map.insert("item.name".to_owned(), GuiValue::Text(info.name.clone()));
+        map.insert(
+            "item.icon".to_owned(),
+            GuiValue::Number(info.graphic.max(1)),
+        );
+        map.insert("item.amount".to_owned(), GuiValue::Number(1));
+        map.insert("item.size".to_owned(), GuiValue::Number(info.size));
+        map.insert("item.weight".to_owned(), GuiValue::Number(info.weight));
+        map.insert("item.column".to_owned(), GuiValue::Number(column as i64));
+        map.insert("item.row".to_owned(), GuiValue::Number(row as i64));
+        map.insert(
+            "item.columns".to_owned(),
+            GuiValue::Number(span_cols as i64),
+        );
+        map.insert("item.rows".to_owned(), GuiValue::Number(span_rows as i64));
+        map.insert("item.visible".to_owned(), GuiValue::Flag(true));
+        map.insert("item.type".to_owned(), GuiValue::Number(info.type_value));
+        map.insert("item.gender".to_owned(), GuiValue::Flag(info.gender));
+        map.insert("item.blocked".to_owned(), GuiValue::Flag(false));
+        out.push(GuiValue::Map(map));
+    }
+    out
+}
+
+fn place_item(
+    occupied: &[Vec<bool>],
+    cols: usize,
+    rows: usize,
+    span_cols: usize,
+    span_rows: usize,
+) -> Option<(usize, usize)> {
+    if span_cols == 0 || span_rows == 0 || span_cols > cols || span_rows > rows {
+        return None;
+    }
+    for row in 0..=rows - span_rows {
+        for column in 0..=cols - span_cols {
+            let free = (row..row + span_rows)
+                .all(|r| (column..column + span_cols).all(|c| !occupied[r][c]));
+            if free {
+                return Some((column, row));
+            }
+        }
+    }
+    None
+}
+
+fn quest_lines(project: &Project, key: Option<&Key>) -> Vec<GuiValue> {
+    let Some(key) = key else {
+        return Vec::new();
+    };
+    let name = crate::display::quest_name(project, key);
+    let mut map = BTreeMap::new();
+    map.insert("item.name".to_owned(), GuiValue::Text(name));
+    map.insert(
+        "item.detail".to_owned(),
+        GuiValue::Text("In progress".to_owned()),
+    );
+    map.insert("item.progress".to_owned(), GuiValue::Text("n/a".to_owned()));
+    map.insert("item.step_icon".to_owned(), GuiValue::Number(0));
+    map.insert("item.hovered".to_owned(), GuiValue::Flag(false));
+    vec![GuiValue::Map(map)]
+}
+
+fn inn_questions(project: &Project, key: Option<&Key>) -> Vec<GuiValue> {
+    let Some(key) = key else {
+        return Vec::new();
+    };
+    let Some(inn) = record(project, "inns", key) else {
+        return Vec::new();
+    };
+    let Some(Value::List(questions)) = inn.get("questions") else {
+        return Vec::new();
+    };
+    questions
+        .iter()
+        .filter_map(|question| {
+            let Value::Struct(row) = question else {
+                return None;
+            };
+            let text = match row.get("question") {
+                Some(Value::Str(text)) => text.clone(),
+                _ => return None,
+            };
+            let mut map = BTreeMap::new();
+            map.insert("item.text".to_owned(), GuiValue::Text(text));
+            Some(GuiValue::Map(map))
+        })
+        .collect()
+}
+
+fn set_value(contents: &mut Contents, key: &str, value: GuiValue) {
+    contents.set(key, value);
+}
+
+fn build_contents(
+    project: &Project,
+    data: &GuiData,
+    selection: &Selection,
+) -> (Contents, ShopLists) {
+    let mut state = GuiState::new(data);
+    let texts = render::gui_texts(project, data);
+    render::fill_samples(&mut state, data, project, false, false, &texts);
+    for def in data.values.values() {
+        if let Some(sample) = &def.sample {
+            state.values.insert(def.key.clone(), sample.clone());
+        }
+    }
+    let mut contents = Contents::samples(data);
+    contents.values = state.values;
+    contents.texts = texts;
+
+    // Shop and shop NPC.
+    let lists = shop_lists(project, selection.shop.as_ref());
+    set_value(
+        &mut contents,
+        "shop.buy_count",
+        GuiValue::Number(lists.buy.len() as i64),
+    );
+    set_value(
+        &mut contents,
+        "shop.sell_count",
+        GuiValue::Number(lists.sell.len() as i64),
+    );
+    set_value(
+        &mut contents,
+        "shop.craft_count",
+        GuiValue::Number(lists.craft.len() as i64),
+    );
+    set_value(
+        &mut contents,
+        "shop.has_craft_items",
+        GuiValue::Flag(!lists.craft.is_empty()),
+    );
+    let npc_name = selection
+        .npc
+        .as_ref()
+        .map(|key| crate::display::record_name(project, "npcs", key))
+        .or_else(|| {
+            selection
+                .shop
+                .as_ref()
+                .and_then(|shop| shop_npc(project, shop))
+                .map(|npc| crate::display::record_name(project, "npcs", &npc))
+        })
+        .unwrap_or_else(|| "Shop Keeper".to_owned());
+    set_value(
+        &mut contents,
+        "shop.npc_name",
+        GuiValue::Text(npc_name.clone()),
+    );
+    set_value(&mut contents, "inn.npc_name", GuiValue::Text(npc_name));
+    set_value(
+        &mut contents,
+        "shop.items",
+        GuiValue::List(lists.buy.clone()),
+    );
+    set_value(
+        &mut contents,
+        "shop.page",
+        GuiValue::Text("menu".to_owned()),
+    );
+    set_value(&mut contents, "shop.thumb_offset", GuiValue::Number(0));
+
+    // Inn questions.
+    let questions = inn_questions(project, selection.inn.as_ref());
+    if !questions.is_empty() {
+        set_value(&mut contents, "inn.questions", GuiValue::List(questions));
+    }
+
+    // Inventory, gold and status.
+    let inventory = inventory_rows(project, &selection.inventory);
+    set_value(&mut contents, "inventory.items", GuiValue::List(inventory));
+    set_value(
+        &mut contents,
+        "inventory.highlights",
+        GuiValue::List(Vec::new()),
+    );
+    set_value(
+        &mut contents,
+        "inventory.tooltip_visible",
+        GuiValue::Flag(false),
+    );
+    set_value(&mut contents, "inventory.dragging", GuiValue::Flag(false));
+    set_value(
+        &mut contents,
+        "status.gold",
+        GuiValue::Number(selection.gold),
+    );
+    set_value(&mut contents, "bank.gold", GuiValue::Number(selection.gold));
+    let gold_name = project
+        .tables
+        .get("items")
+        .and_then(|records| {
+            records.iter().find_map(|(key, record)| {
+                let name = crate::display::record_name(project, "items", key);
+                if name.eq_ignore_ascii_case("gold") {
+                    Some(name.to_lowercase())
+                } else {
+                    let _ = record;
+                    None
+                }
+            })
+        })
+        .unwrap_or_else(|| "gold".to_owned());
+    for key in [
+        "bank.gold_name",
+        "barber.gold_name",
+        "jukebox.gold_name",
+        "message.gold_name",
+    ] {
+        set_value(&mut contents, key, GuiValue::Text(gold_name.clone()));
+    }
+
+    // Class and look.
+    let class_name = selection
+        .class
+        .as_ref()
+        .map(|key| crate::display::record_name(project, "classes", key))
+        .unwrap_or_else(|| "Novice".to_owned());
+    set_value(
+        &mut contents,
+        "paperdoll.class_name",
+        GuiValue::Text(class_name.clone()),
+    );
+    set_value(
+        &mut contents,
+        "message.class_name",
+        GuiValue::Text(class_name.clone()),
+    );
+    set_value(
+        &mut contents,
+        "book.class_name",
+        GuiValue::Text(class_name.clone()),
+    );
+    set_value(
+        &mut contents,
+        "menu.preview.gender",
+        GuiValue::Number(i64::from(selection.look_male)),
+    );
+    set_value(
+        &mut contents,
+        "menu.preview.hair_style",
+        GuiValue::Number(1),
+    );
+    set_value(
+        &mut contents,
+        "menu.preview.hair_color",
+        GuiValue::Number(0),
+    );
+    set_value(&mut contents, "menu.preview.skin", GuiValue::Number(0));
+
+    // Quest lines.
+    let lines = quest_lines(project, selection.quest.as_ref());
+    if !lines.is_empty() {
+        set_value(&mut contents, "quest.lines", GuiValue::List(lines));
+    }
+
+    // The map is drawn by the app; keep the map name out of raw values.
+    let _ = data;
+
+    (contents, lists)
+}
+
+fn screens_behind(data: &GuiData, target: &str) -> Vec<String> {
+    let play = || {
+        ["main", "hud", "bottom-hud", "panel-chat"]
+            .into_iter()
+            .filter(|key| data.screens.contains_key(*key))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let mut out: Vec<String> = match target {
+        "main" => play(),
+        "main-menu" | "character-select" | "create-account" | "login" | "intro" | "credits"
+        | "account-name-grid" | "password-grid" | "password-reset" | "signup-code" => Vec::new(),
+        "change-password" | "create-character" => {
+            vec!["character-select".to_owned()]
+        }
+        "menu-message-box" | "menu-text-window" => vec!["main-menu".to_owned()],
+        "inventory-tooltip" => {
+            vec![
+                "main".to_owned(),
+                "hud".to_owned(),
+                "bottom-hud".to_owned(),
+                "panel-inventory".to_owned(),
+            ]
+        }
+        _ => {
+            if data
+                .screens
+                .get(target)
+                .is_some_and(|screen| screen.kind == ScreenKind::Screen)
+            {
+                Vec::new()
+            } else if target.starts_with("menu-") {
+                vec!["main-menu".to_owned()]
+            } else {
+                let mut base = play();
+                if target != "panel-chat"
+                    && data
+                        .screens
+                        .get(target)
+                        .is_some_and(|screen| screen.kind == ScreenKind::Panel)
+                {
+                    base.retain(|key| key != "panel-chat");
+                }
+                base
+            }
+        }
+    };
+    out.retain(|key| data.screens.contains_key(key) && key != target);
+    if data.screens.contains_key(target) {
+        out.push(target.to_owned());
+    }
+    out
+}
+
+struct Preserve {
+    open: Vec<String>,
+    values: BTreeMap<String, GuiValue>,
+    places: BTreeMap<String, [i32; 2]>,
+    focus: Option<String>,
+}
+
+fn preserve_from_run(run: &GuiRun, data: &GuiData) -> Preserve {
+    let mut values = BTreeMap::new();
+    let mut places = BTreeMap::new();
+    for screen in run.open_screens() {
+        if !data.screens.contains_key(screen) {
+            continue;
+        }
+        for suffix in ["page", "scroll"] {
+            let key = format!("{screen}.{suffix}");
+            if let Some(value) = run.value(&key) {
+                values.insert(key, value.clone());
+            }
+        }
+        if let Some(place) = run.screen_place(screen)
+            && let Some(defined) = data.screens.get(screen)
+            && place != [defined.rect[0], defined.rect[1]]
+        {
+            places.insert(screen.clone(), place);
+        }
+    }
+    Preserve {
+        open: run
+            .open_screens()
+            .iter()
+            .filter(|key| data.screens.contains_key(*key))
+            .cloned()
+            .collect(),
+        values,
+        places,
+        focus: run.focused().map(str::to_owned),
+    }
+}
+
+fn make_run(
+    project: &Project,
+    data: &GuiData,
+    selection: &Selection,
+    target: &str,
+    preserve: Option<&Preserve>,
+) -> (GuiRun, ShopLists) {
+    let (mut contents, lists) = build_contents(project, data, selection);
+    if let Some(preserve) = preserve {
+        if !preserve.open.is_empty() {
+            contents.open = preserve.open.clone();
+        } else {
+            contents.open = screens_behind(data, target);
+        }
+        for (key, value) in &preserve.values {
+            contents.values.insert(key.clone(), value.clone());
+        }
+        contents.places = preserve.places.clone();
+        contents.focus = preserve.focus.clone();
+    } else {
+        contents.open = screens_behind(data, target);
+    }
+    let mut run = GuiRun::new(data, contents);
+    sync_page_lists(&mut run, &lists);
+    (run, lists)
+}
+
+fn sync_page_lists(run: &mut GuiRun, lists: &ShopLists) {
+    let page = run
+        .value("shop.page")
+        .and_then(GuiValue::as_text)
+        .unwrap_or("")
+        .to_owned();
+    let items = match page.as_str() {
+        "buy" => lists.buy.clone(),
+        "sell" => lists.sell.clone(),
+        "craft" => lists.craft.clone(),
+        _ => lists.buy.clone(),
+    };
+    run.set_value("shop.items", GuiValue::List(items));
+}
+
+fn screen_name(data: &GuiData, key: &str) -> String {
+    data.screens
+        .get(key)
+        .map(|screen| screen.name.clone())
+        .unwrap_or_else(|| crate::display::humanize_slug(key))
+}
+
+fn action_name(data: &GuiData, key: &str) -> String {
+    data.actions
+        .get(key)
+        .map(|action| action.name.clone())
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| crate::display::humanize_slug(key))
+}
+
+fn sound_name(data: &GuiData, key: &str) -> String {
+    data.sounds
+        .get(key)
+        .map(|sound| sound.name.clone())
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| crate::display::humanize_slug(key))
+}
+
+fn action_has_effects(key: &str) -> bool {
+    static EFFECT_ACTIONS: OnceLock<BTreeSet<String>> = OnceLock::new();
+    EFFECT_ACTIONS
+        .get_or_init(|| {
+            eostudio_core::gui::run::builtin_effect_files()
+                .map(|files| files.into_iter().map(|(action, _)| action).collect())
+                .unwrap_or_default()
+        })
+        .contains(key)
+}
+
+fn list_entry_name(run: &GuiRun, source: &str, entry: usize) -> Option<String> {
+    let GuiValue::List(rows) = run.value(source)? else {
+        return None;
+    };
+    let GuiValue::Map(map) = rows.get(entry)? else {
+        return None;
+    };
+    match map.get("item.name").or_else(|| map.get("name")) {
+        Some(GuiValue::Text(name)) => Some(name.clone()),
+        _ => None,
+    }
+}
+
+fn log_action(
+    data: &GuiData,
+    run: &GuiRun,
+    action: &str,
+    screen: &str,
+    element_id: &str,
+    entry: Option<usize>,
+) -> String {
+    let item_name = || -> Option<String> {
+        let source = data
+            .screens
+            .get(screen)
+            .and_then(|screen| {
+                screen
+                    .elements
+                    .iter()
+                    .find(|element| element.id == element_id)
+            })
+            .and_then(|element| element.source.clone());
+        let source = source.unwrap_or_else(|| {
+            if screen == "shop" {
+                "shop.items".to_owned()
+            } else {
+                String::new()
+            }
+        });
+        let source = if source.is_empty() {
+            if screen.starts_with("panel-inventory") {
+                "inventory.items".to_owned()
+            } else {
+                source
+            }
+        } else {
+            source
+        };
+        entry
+            .and_then(|entry| list_entry_name(run, &source, entry))
+            .or_else(|| {
+                run.value("game.amount_item_name")
+                    .and_then(GuiValue::as_text)
+                    .map(str::to_owned)
+            })
+    };
+    let page = run
+        .value("shop.page")
+        .and_then(GuiValue::as_text)
+        .unwrap_or("");
+    let item = item_name();
+    match action {
+        "shop.pick" => {
+            let name = item.unwrap_or_else(|| "Item".to_owned());
+            let verb = match page {
+                "sell" => "Sell Item",
+                "craft" => "Craft Item",
+                _ => "Buy Item",
+            };
+            format!("{verb}: {name} (would be sent to the server)")
+        }
+        "amount.confirm-shop-buy" | "message.buy-item" => {
+            let name = item.unwrap_or_else(|| "Item".to_owned());
+            format!("Buy Item: {name} (would be sent to the server)")
+        }
+        "amount.confirm-shop-sell" | "message.sell-item" => {
+            let name = item.unwrap_or_else(|| "Item".to_owned());
+            format!("Sell Item: {name} (would be sent to the server)")
+        }
+        "message.craft-item" | "crafter.craft" => {
+            let name = item.unwrap_or_else(|| "Item".to_owned());
+            format!("Craft Item: {name} (would be sent to the server)")
+        }
+        _ => {
+            let name = action_name(data, action);
+            if action_has_effects(action) {
+                name
+            } else {
+                format!("{name} (would be sent to the server)")
+            }
+        }
+    }
+}
+
+fn normalize_status_line(run: &mut GuiRun) {
+    let Some(status) = run.status_message().cloned() else {
+        return;
+    };
+    let Some(category) = status.category.as_deref() else {
+        return;
+    };
+    let prefix = format!("[ {category} ] ");
+    let Some(rest) = status.text.strip_prefix(&prefix) else {
+        return;
+    };
+    let full = format!("{prefix}{rest}");
+    if run.value("main.status_line").and_then(GuiValue::as_text) == Some(status.full.as_str()) {
+        run.set_value("main.status_line", GuiValue::Text(full));
+    }
+}
+
+fn apply_events(state: &mut TryItState, data: &GuiData, events: &[RunEvent]) {
+    for event in events {
+        match event {
+            RunEvent::Action {
+                action,
+                screen,
+                element,
+                entry,
+            } => {
+                let line = log_action(
+                    data,
+                    &state.run,
+                    action,
+                    screen,
+                    element.as_deref().unwrap_or(""),
+                    *entry,
+                );
+                push_log(state, line);
+            }
+            RunEvent::Message {
+                key: _,
+                text,
+                category: _,
+                hold: _,
+            } => {
+                let line = format!("Status message: {text}");
+                push_log(state, line);
+            }
+            RunEvent::Sound { key, number: _ } => {
+                let line = format!("Sound: {}", sound_name(data, key));
+                push_log(state, line);
+            }
+            RunEvent::Opened { screen } => {
+                let line = format!("Opened {}", screen_name(data, screen));
+                push_log(state, line);
+            }
+            RunEvent::Closed { screen } => {
+                let line = format!("Closed {}", screen_name(data, screen));
+                push_log(state, line);
+            }
+            RunEvent::Focus { .. } | RunEvent::Changed { .. } => {}
+        }
+    }
+    normalize_status_line(&mut state.run);
+}
+
+pub(crate) fn build_document(
+    ui: &mut Ui<Msg>,
+    root: Handle<Panel>,
+    key: &DocKey,
+    screen: &str,
+    project: &Project,
+) -> TryItDoc {
+    let doc_key = key.clone();
+    let resize_doc = doc_key.clone();
+    ui.add(
+        root,
+        Canvas::new()
+            .align(Align::Client)
+            .bounds(0, 0, 1, 1)
+            .on_resize(move |size| {
+                Msg::Gui(GuiMsg::TryIt(TryItMsg::Resize {
+                    doc: resize_doc.clone(),
+                    width: size.width,
+                    height: size.height,
+                }))
+            }),
+    );
+    let toolbar = ui.add(
+        root,
+        Panel::new()
+            .bevel_outer(Bevel::None)
+            .bounds(0, 0, 600, TOOLBAR_HEIGHT),
+    );
+    let action = |action: TryItAction| {
+        let doc = doc_key.clone();
+        Msg::Gui(GuiMsg::TryIt(TryItMsg::Action { doc, action }))
+    };
+    let restart = ui.add(
+        toolbar,
+        Button::new("Restart")
+            .accessible_name("Restart")
+            .hint("Start the screen again from the beginning")
+            .bounds(4, 3, 70, 24)
+            .on_click(action(TryItAction::Restart)),
+    );
+    let open_screen = ui.add(
+        toolbar,
+        Button::new("Open Screen")
+            .accessible_name("Open Screen")
+            .hint("Open another screen on top of the game")
+            .bounds(78, 3, 96, 24)
+            .on_click(action(TryItAction::OpenScreen)),
+    );
+    let show_doc = doc_key.clone();
+    let show_areas = ui.add(
+        toolbar,
+        CheckBox::new("Show Click Areas")
+            .accessible_name("Show Click Areas")
+            .hint("Outline every click area over the game")
+            .bounds(178, 3, 140, 24)
+            .on_change(move |on| {
+                Msg::Gui(GuiMsg::TryIt(TryItMsg::Action {
+                    doc: show_doc.clone(),
+                    action: TryItAction::ShowAreas(on),
+                }))
+            }),
+    );
+    let edit_screen = ui.add(
+        toolbar,
+        Button::new("Edit This Screen")
+            .accessible_name("Edit This Screen")
+            .hint("Open the editor for the screen under the last click, with that part selected")
+            .bounds(322, 3, 122, 24)
+            .on_click(action(TryItAction::EditScreen)),
+    );
+    let side = ui.add(
+        root,
+        GroupBox::new("Contents").bounds(0, 0, SIDE_WIDTH, 300),
+    );
+    let change_doc = doc_key.clone();
+    let activate_doc = doc_key.clone();
+    let props = ui.add(
+        side,
+        PropertyGrid::new()
+            .description(true)
+            .accessible_name("Contents")
+            .bounds(6, 18, SIDE_WIDTH - 12, 276)
+            .on_change(move |id, value| {
+                Msg::Gui(GuiMsg::TryIt(TryItMsg::ContentsChange {
+                    doc: change_doc.clone(),
+                    id,
+                    value,
+                }))
+            })
+            .on_activate(move |id| {
+                Msg::Gui(GuiMsg::TryIt(TryItMsg::ContentsActivate {
+                    doc: activate_doc.clone(),
+                    id,
+                }))
+            }),
+    );
+    // The picker is a zero-size popup controller added to the root panel.
+    let pick_doc = doc_key.clone();
+    let cancel_doc = doc_key.clone();
+    let picker = ui.add(
+        root,
+        PickList::new()
+            .accessible_name("Choose a record")
+            .placeholder("Filter\u{2026}")
+            .visible_rows(10)
+            .width(320)
+            .empty_text("No matching records")
+            .on_pick(move |row| {
+                Msg::Gui(GuiMsg::TryIt(TryItMsg::Picked {
+                    doc: pick_doc.clone(),
+                    row,
+                }))
+            })
+            .on_cancel(Msg::Gui(GuiMsg::TryIt(TryItMsg::PickCancelled {
+                doc: cancel_doc.clone(),
+            }))),
+    );
+    let canvas_mouse = doc_key.clone();
+    let canvas_key = doc_key.clone();
+    let canvas = ui.add(
+        root,
+        Canvas::new()
+            .color(DARK_GROUND)
+            .focusable(true)
+            .accessible_name("Try It game view")
+            .hint("Click and type in the game; Esc closes the top window")
+            .bounds(0, TOOLBAR_HEIGHT, 640, 480)
+            .on_mouse(move |event| {
+                Some(Msg::Gui(GuiMsg::TryIt(TryItMsg::Mouse {
+                    doc: canvas_mouse.clone(),
+                    event,
+                })))
+            })
+            .on_key(move |event| {
+                if event.modifiers.ctrl || event.modifiers.alt || event.modifiers.logo {
+                    return None;
+                }
+                Some(Msg::Gui(GuiMsg::TryIt(TryItMsg::Key {
+                    doc: canvas_key.clone(),
+                    event: event.clone(),
+                })))
+            }),
+    );
+    let bottom = ui.add(
+        root,
+        Panel::new()
+            .bevel_outer(Bevel::None)
+            .bounds(0, 0, 600, BOTTOM_HEIGHT),
+    );
+    ui.add(
+        bottom,
+        Label::new("What happened")
+            .show_accel_char(false)
+            .bounds(6, 4, 160, 15),
+    );
+    let clear = ui.add(
+        bottom,
+        Button::new("Clear")
+            .accessible_name("Clear")
+            .hint("Clear the What happened list")
+            .bounds(0, 2, 54, 22)
+            .on_click(action(TryItAction::ClearLog)),
+    );
+    let events = ui.add(
+        bottom,
+        ListBox::new()
+            .accessible_name("What happened")
+            .bounds(6, 24, 560, 74),
+    );
+    let selection = default_selection(project);
+    let data = game_data(project);
+    let (run, lists) = make_run(project, &data, &selection, screen, None);
+    let mut state = TryItState {
+        run,
+        selection,
+        log: Vec::new(),
+        show_areas: false,
+        map_builds: 0,
+        last_click: None,
+        shop_lists: lists,
+        map_cache: None,
+        zoom: 1,
+        scale: 1.0,
+        origin: Point::new(0, 0),
+        canvas_w: 640,
+        canvas_h: 480,
+        arrow_held: false,
+        timer: None,
+        project_revision: project.revision(),
+        gui_generation: project.gui_generation(),
+        picker_kind: None,
+        picker_entries: Vec::new(),
+        picker_screens: Vec::new(),
+        picker_names: Vec::new(),
+    };
+    let opened = format!("Opened {}", screen_name(&data, screen));
+    push_log(&mut state, opened);
+    TryItDoc {
+        screen: screen.to_owned(),
+        width: 600,
+        height: 400,
+        toolbar,
+        restart,
+        open_screen,
+        show_areas,
+        edit_screen,
+        side,
+        props,
+        canvas,
+        bottom,
+        clear,
+        events,
+        picker,
+        state,
+    }
+}
+
+pub(crate) fn layout(ui: &mut Ui<Msg>, doc: &mut TryItDoc, width: i32, height: i32) {
+    let width = width.max(360);
+    let height = height.max(260);
+    doc.width = width;
+    doc.height = height;
+    let side_w = SIDE_WIDTH.min((width / 3).max(150));
+    let bottom_h = BOTTOM_HEIGHT.min((height / 3).max(72));
+    let canvas_w = (width - side_w - 8).max(1);
+    let canvas_h = (height - TOOLBAR_HEIGHT - bottom_h - 8).max(1);
+    ui[doc.toolbar].set_bounds(0, 0, width, TOOLBAR_HEIGHT);
+    // Keep the toolbar buttons together on the left at any width.
+    ui[doc.restart].set_bounds(4, 3, 70, 24);
+    ui[doc.open_screen].set_bounds(78, 3, 96, 24);
+    ui[doc.show_areas].set_bounds(178, 3, 140, 24);
+    ui[doc.edit_screen].set_bounds(322, 3, 122, 24);
+
+    ui[doc.side].set_bounds(width - side_w, TOOLBAR_HEIGHT, side_w, canvas_h);
+    ui[doc.props].set_bounds(6, 18, (side_w - 12).max(20), (canvas_h - 24).max(20));
+    ui[doc.canvas].set_bounds(0, TOOLBAR_HEIGHT, canvas_w, canvas_h);
+    ui[doc.bottom].set_bounds(0, height - bottom_h, width, bottom_h);
+    ui[doc.clear].set_bounds(width - 60, 2, 54, 22);
+    ui[doc.events].set_bounds(6, 24, (width - 12).max(20), (bottom_h - 28).max(20));
+
+    doc.state.canvas_w = canvas_w;
+    doc.state.canvas_h = canvas_h;
+    let fit = (f64::from(canvas_w) / f64::from(SCREEN_WIDTH))
+        .min(f64::from(canvas_h) / f64::from(SCREEN_HEIGHT));
+    let scale = if fit >= 1.0 {
+        fit.floor()
+    } else {
+        fit.clamp(0.05, 1.0)
+    };
+    doc.state.zoom = if scale >= 1.0 {
+        scale.round() as i32
+    } else {
+        1
+    };
+    doc.state.scale = scale;
+    let drawn_w = (f64::from(SCREEN_WIDTH) * scale).round() as i32;
+    let drawn_h = (f64::from(SCREEN_HEIGHT) * scale).round() as i32;
+    doc.state.origin = Point::new(
+        ((canvas_w - drawn_w) / 2).max(0),
+        ((canvas_h - drawn_h) / 2).max(0),
+    );
+}
+
+fn contents_rows(ui: &mut Ui<Msg>, project: &Project, selection: &Selection) -> Vec<PropertyRow> {
+    let name = |table: &str, key: Option<&Key>| -> String {
+        key.map(|key| crate::display::record_name(project, table, key))
+            .unwrap_or_else(|| "(none)".to_owned())
+    };
+    let row = |id: PropertyId, name: &str, value: String, table: &str, desc: &str| {
+        PropertyRow::ellipsis(name, value)
+            .id(id)
+            .image(table_icon(table))
+            .description(desc)
+    };
+    let mut rows = vec![
+        row(
+            ID_SHOP,
+            "Shop",
+            name("shops", selection.shop.as_ref()),
+            "shops",
+            "The shop whose real items and prices are shown.",
+        ),
+        row(
+            ID_NPC,
+            "NPC",
+            name("npcs", selection.npc.as_ref()),
+            "npcs",
+            "The NPC name shown in the shop and inn windows.",
+        ),
+        row(
+            ID_INN,
+            "Inn",
+            name("inns", selection.inn.as_ref()),
+            "inns",
+            "The inn whose questions are shown.",
+        ),
+        row(
+            ID_QUEST,
+            "Quest",
+            name("quests", selection.quest.as_ref()),
+            "quests",
+            "The quest shown on the Quest book.",
+        ),
+        PropertyRow::read_only("Message Board", "Sample Posts")
+            .id(ID_BOARD)
+            .image(table_icon("talk"))
+            .description("Message boards have no project records; sample posts are shown."),
+        row(
+            ID_CLASS,
+            "Character Class",
+            name("classes", selection.class.as_ref()),
+            "classes",
+            "The character class shown on the paperdoll and in messages.",
+        ),
+        PropertyRow::choice(
+            "Character Look",
+            ["Female", "Male"],
+            usize::from(selection.look_male),
+        )
+        .id(ID_LOOK)
+        .image(table_icon("classes"))
+        .description("The character figure's gender."),
+        PropertyRow::integer(
+            "Gold",
+            selection.gold.clamp(0, 99_999_999) as i32,
+            0,
+            99_999_999,
+        )
+        .id(ID_GOLD)
+        .image(table_icon("items"))
+        .description("Gold carried, shown on the status and bank screens."),
+        row(
+            ID_MAP,
+            "Map",
+            name("maps", selection.map.as_ref()),
+            "maps",
+            "The real map drawn behind the game screen.",
+        ),
+    ];
+    for (index, key) in selection.inventory.iter().enumerate() {
+        let label = format!("Inventory Item {}", index + 1);
+        rows.push(
+            PropertyRow::ellipsis(&label, name("items", key.as_ref()))
+                .id(inventory_id(index))
+                .image(table_icon("items"))
+                .description("An item in the inventory (12 slots)."),
+        );
+    }
+    let _ = ui;
+    vec![
+        PropertyRow::category("Contents", rows)
+            .id(PropertyId::new(1000))
+            .expanded(true),
+    ]
+}
+
+fn refresh_contents(ui: &mut Ui<Msg>, doc: &TryItDoc, project: &Project) {
+    let rows = contents_rows(ui, project, &doc.state.selection);
+    let selected = ui[doc.props].selected();
+    ui[doc.props].set_rows(rows);
+    if let Some(selected) = selected {
+        ui[doc.props].select(selected);
+    }
+}
+
+fn sync_log(ui: &mut Ui<Msg>, doc: &TryItDoc) {
+    let lines: Vec<String> = doc.state.log.clone();
+    ui[doc.events].set_items(lines);
+}
+
+/// A bitmap source that also serves the rendered map image.
+struct TryItSource {
+    base: AppBitmapSource,
+    map: Option<Arc<Rgba8>>,
+}
+
+impl BitmapSource for TryItSource {
+    fn size(&self, r: BitmapRef) -> Option<(u32, u32)> {
+        if r.gfx == MAP_GFX && r.id == MAP_RESOURCE {
+            return self.map.as_ref().map(|map| (map.width, map.height));
+        }
+        self.base.size(r)
+    }
+
+    fn pixels(&self, r: BitmapRef) -> Option<Arc<Rgba8>> {
+        if r.gfx == MAP_GFX && r.id == MAP_RESOURCE {
+            return self.map.clone();
+        }
+        self.base.pixels(r)
+    }
+
+    fn client_tables(&self) -> Arc<eostudio_core::client_tables::ClientTables> {
+        self.base.client_tables()
+    }
+
+    fn fitted_marker(&self, r: BitmapRef, max_width: u32, max_height: u32) -> Option<BitmapRef> {
+        self.base.fitted_marker(r, max_width, max_height)
+    }
+
+    fn compose_cell(
+        &self,
+        width: u32,
+        height: u32,
+        layers: &[eostudio_render::ComposeLayer],
+    ) -> Option<BitmapRef> {
+        self.base.compose_cell(width, height, layers)
+    }
+}
+
+fn map_view_rect(data: &GuiData) -> Option<[i32; 4]> {
+    let main = data.screens.get("main")?;
+    main.elements
+        .iter()
+        .find(|element| element.special.as_deref() == Some("map-view"))
+        .map(|element| element.rect)
+}
+
+fn ensure_map_cache(
+    state: &mut TryItState,
+    project: &Project,
+    source: &AppBitmapSource,
+    rect: Option<[i32; 4]>,
+) -> Option<([i32; 4], Arc<Rgba8>)> {
+    let rect = rect?;
+    if rect[2] <= 0 || rect[3] <= 0 {
+        return None;
+    }
+    let key = MapCacheKey {
+        map: state.selection.map.clone(),
+        revision: project.revision(),
+        look_male: state.selection.look_male,
+    };
+    if let Some(cache) = &state.map_cache
+        && cache.key == key
+    {
+        return Some((rect, cache.pixels.clone()));
+    }
+    let Some(map_key) = state.selection.map.clone() else {
+        state.map_cache = None;
+        return None;
+    };
+    let Some(map) = project.map_documents.get(&map_key) else {
+        state.map_cache = None;
+        return None;
+    };
+    let schema = project.map_schema()?;
+    let (width, height) = (
+        eostudio_core::map_model::map_width(map, schema),
+        eostudio_core::map_model::map_height(map, schema),
+    );
+    if width <= 0 || height <= 0 {
+        state.map_cache = None;
+        return None;
+    }
+    let mut view = ClientView::new();
+    view.view_size = (rect[2], rect[3]);
+    view.zoom = 100;
+    view.playing = false;
+    view.place = Some(ClientPlace {
+        map: map_key,
+        x: (width / 2).clamp(0, width - 1),
+        y: (height / 2).clamp(0, height - 1),
+    });
+    let mut outfit = source.project_outfit();
+    if outfit.hair_style <= 0 {
+        outfit.hair_style = 1;
+    }
+    let gender = if state.selection.look_male {
+        eostudio_render::Gender::Male
+    } else {
+        eostudio_render::Gender::Female
+    };
+    let subject = ClientSubject::Body {
+        skin: 0,
+        gender,
+        direction: Direction::Down,
+        action: CharacterAction::Stand,
+        frame: 0,
+    };
+    let built = view.build_scene(project, source, &subject, &outfit);
+    let pixels = eostudio_render::rasterise(
+        &built.scene,
+        source,
+        rect[2] as u32,
+        rect[3] as u32,
+        built.camera,
+    );
+    let pixels = Arc::new(pixels);
+    state.map_builds = state.map_builds.wrapping_add(1);
+    state.map_cache = Some(MapCache {
+        key,
+        pixels: pixels.clone(),
+    });
+    Some((rect, pixels))
+}
+
+fn transform_items(
+    mut items: Vec<gui::DrawItem>,
+    state: &TryItState,
+    project: &Project,
+    source: &AppBitmapSource,
+) -> Vec<gui::DrawItem> {
+    let map = state.map_cache.as_ref().map(|cache| cache.pixels.clone());
+    let mut out = Vec::with_capacity(items.len());
+    for item in items.drain(..) {
+        match item.kind {
+            gui::DrawKind::Special(special) if special.name == "map-view" => {
+                let rect = special.rect;
+                if let Some(map) = &map {
+                    out.push(gui::DrawItem {
+                        element: item.element,
+                        list_entry: item.list_entry,
+                        clip: item.clip,
+                        kind: gui::DrawKind::Sprite(gui::DrawSprite {
+                            file: u32::from(MAP_GFX),
+                            graphic: MAP_RESOURCE,
+                            src: [0, 0, map.width as i32, map.height as i32],
+                            x: rect[0],
+                            y: rect[1],
+                            width: map.width as i32,
+                            height: map.height as i32,
+                            transparent: gui::Transparent::None,
+                            alpha: 255,
+                            sprite_key: "map".to_owned(),
+                            state: None,
+                            frame: 0,
+                        }),
+                    });
+                } else {
+                    out.push(gui::DrawItem {
+                        element: item.element,
+                        list_entry: item.list_entry,
+                        clip: item.clip,
+                        kind: gui::DrawKind::Fill(gui::DrawFill {
+                            rect,
+                            color: [8, 8, 8],
+                            alpha: 255,
+                        }),
+                    });
+                }
+            }
+            gui::DrawKind::Special(_) => {
+                // Specials without a Try It renderer are left dark rather than
+                // showing a placeholder key on screen.
+            }
+            gui::DrawKind::Graphic(graphic) => {
+                let number = graphic.value.as_number();
+                let icon = number.and_then(inventory_icon);
+                if let (Some(number), Some((bitmap, src_rect))) = (number, icon) {
+                    let Some((bw, bh)) = source.size(bitmap) else {
+                        continue;
+                    };
+                    let src = src_rect.unwrap_or(IRect::new(0, 0, bw as i32, bh as i32));
+                    let (x, y) = match graphic.align {
+                        gui::Align::Center => (
+                            graphic.rect[0] + (graphic.rect[2] - src.width) / 2,
+                            graphic.rect[1] + (graphic.rect[3] - src.height) / 2,
+                        ),
+                        _ => (graphic.rect[0], graphic.rect[1]),
+                    };
+                    let _ = number;
+                    out.push(gui::DrawItem {
+                        element: item.element,
+                        list_entry: item.list_entry,
+                        clip: item.clip,
+                        kind: gui::DrawKind::Sprite(gui::DrawSprite {
+                            file: u32::from(bitmap.gfx),
+                            graphic: bitmap.id,
+                            src: [src.x, src.y, src.width, src.height],
+                            x,
+                            y,
+                            width: src.width,
+                            height: src.height,
+                            transparent: gui::Transparent::Black,
+                            alpha: graphic.alpha,
+                            sprite_key: String::new(),
+                            state: None,
+                            frame: 0,
+                        }),
+                    });
+                }
+            }
+            gui::DrawKind::Figure(figure) => {
+                let direction_number = figure.direction.as_number().unwrap_or(0);
+                let direction = Direction::from_u8(direction_number.clamp(0, 3) as u8)
+                    .unwrap_or(Direction::Down);
+                let gender = if state.selection.look_male {
+                    eostudio_render::Gender::Male
+                } else {
+                    eostudio_render::Gender::Female
+                };
+                let mut appearance = eostudio_render::Appearance {
+                    gender,
+                    skin: 0,
+                    hair_style: 1,
+                    hair_color: 0,
+                };
+                appearance.gender = gender;
+                let _ = project;
+                // Place the 68x84 composed cell at the figure rectangle.
+                let offsets = source.client_tables().screen_offset(
+                    eostudio_core::client_tables::ScreenAction::Stand,
+                    direction.as_u8(),
+                );
+                let anchor_place = source
+                    .client_tables()
+                    .place(eostudio_core::client_tables::PlaceId::CharacterAnchor);
+                let anchor = (
+                    figure.rect[0] - (anchor_place.x + offsets.x),
+                    figure.rect[1] - (anchor_place.y + offsets.y),
+                );
+                let sprites = eostudio_render::character_sprites(
+                    appearance,
+                    eostudio_render::Equipment::none(),
+                    direction,
+                    CharacterAction::Stand,
+                    0,
+                    anchor,
+                    source,
+                );
+                for sprite in sprites {
+                    if sprite.flip_x {
+                        continue;
+                    }
+                    let src = sprite.src_rect.unwrap_or(IRect::new(0, 0, 68, 84));
+                    out.push(gui::DrawItem {
+                        element: item.element.clone(),
+                        list_entry: item.list_entry,
+                        clip: item.clip,
+                        kind: gui::DrawKind::Sprite(gui::DrawSprite {
+                            file: u32::from(sprite.src.gfx),
+                            graphic: sprite.src.id,
+                            src: [src.x, src.y, src.width, src.height],
+                            x: sprite.dst.0,
+                            y: sprite.dst.1,
+                            width: src.width,
+                            height: src.height,
+                            transparent: gui::Transparent::Black,
+                            alpha: 255,
+                            sprite_key: String::new(),
+                            state: None,
+                            frame: 0,
+                        }),
+                    });
+                }
+            }
+            other => {
+                out.push(gui::DrawItem {
+                    element: item.element,
+                    list_entry: item.list_entry,
+                    clip: item.clip,
+                    kind: other,
+                });
+            }
+        }
+    }
+    out
+}
+
+fn render_image(doc: &mut TryItDoc, project: &Project, source: &AppBitmapSource) -> Option<Image> {
+    let rect = if doc.state.run.is_open("main") {
+        map_view_rect(doc.state.run.data())
+    } else {
+        None
+    };
+    let _ = ensure_map_cache(&mut doc.state, project, source, rect);
+    let items = doc.state.run.evaluate();
+    let items = transform_items(items, &doc.state, project, source);
+    let map = doc
+        .state
+        .map_cache
+        .as_ref()
+        .map(|cache| cache.pixels.clone());
+    let try_source = TryItSource {
+        base: source.clone(),
+        map,
+    };
+    let fonts = fonts()?;
+    let rendered = paint(
+        &items,
+        SCREEN_WIDTH as u32,
+        SCREEN_HEIGHT as u32,
+        &try_source,
+        fonts,
+    );
+    Image::from_rgba(SCREEN_WIDTH as u32, SCREEN_HEIGHT as u32, rendered.pixels).ok()
+}
+
+fn draw_canvas(ui: &mut Ui<Msg>, doc: &TryItDoc, image: Option<&Image>, hits: &[gui::HitArea]) {
+    let scale = doc.state.scale.max(0.001);
+    let origin = doc.state.origin;
+    let show_areas = doc.state.show_areas;
+    let scheme = ui.scheme().clone();
+    let drawn = image.cloned();
+    let hits: Vec<gui::HitArea> = if show_areas {
+        hits.to_vec()
+    } else {
+        Vec::new()
+    };
+    ui[doc.canvas].draw(move |d: &mut Drawing| {
+        d.fill_rect(BevelRect::new(0, 0, 100000, 100000), DARK_GROUND);
+        if let Some(image) = &drawn {
+            d.image_stretched(
+                BevelRect::new(
+                    origin.x,
+                    origin.y,
+                    (f64::from(SCREEN_WIDTH) * scale).round() as i32,
+                    (f64::from(SCREEN_HEIGHT) * scale).round() as i32,
+                ),
+                image,
+            );
+        }
+        if !hits.is_empty() {
+            let outline = Color::rgb(0xffe066);
+            for hit in &hits {
+                let rect = hit.rect;
+                if let Some(shape) = &hit.shape {
+                    for pair in shape.windows(2) {
+                        d.line(
+                            Point::new(
+                                origin.x + (f64::from(pair[0][0]) * scale).round() as i32,
+                                origin.y + (f64::from(pair[0][1]) * scale).round() as i32,
+                            ),
+                            Point::new(
+                                origin.x + (f64::from(pair[1][0]) * scale).round() as i32,
+                                origin.y + (f64::from(pair[1][1]) * scale).round() as i32,
+                            ),
+                            outline,
+                        );
+                    }
+                } else {
+                    d.frame_rect(
+                        BevelRect::new(
+                            origin.x + (f64::from(rect[0]) * scale).round() as i32,
+                            origin.y + (f64::from(rect[1]) * scale).round() as i32,
+                            ((f64::from(rect[2]) * scale).round() as i32).max(1),
+                            ((f64::from(rect[3]) * scale).round() as i32).max(1),
+                        ),
+                        outline,
+                    );
+                }
+            }
+        }
+        let _ = &scheme;
+    });
+}
+
+fn current_hits(run: &mut GuiRun) -> Vec<gui::HitArea> {
+    run.evaluate();
+    gui::evaluate_with_hits(run.data(), run.state()).hits
+}
+
+fn point_in_rect(point: Point, rect: [i32; 4]) -> bool {
+    point.x >= rect[0]
+        && point.y >= rect[1]
+        && point.x < rect[0] + rect[2]
+        && point.y < rect[1] + rect[3]
+}
+
+fn point_in_polygon(point: Point, points: &[[i32; 2]]) -> bool {
+    if points.len() < 3 {
+        return false;
+    }
+    let mut inside = false;
+    let mut j = points.len() - 1;
+    for i in 0..points.len() {
+        let (xi, yi) = (points[i][0], points[i][1]);
+        let (xj, yj) = (points[j][0], points[j][1]);
+        if ((yi > point.y) != (yj > point.y))
+            && ((point.x as f64)
+                < ((xj - xi) as f64 * (point.y - yi) as f64 / (yj - yi) as f64 + xi as f64))
+        {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
+fn value_number(data: &GuiData, state: &GuiState, key: &str) -> Option<i64> {
+    match state.values.get(key) {
+        Some(GuiValue::Number(number)) => Some(*number),
+        Some(GuiValue::Text(text)) => text.trim().parse().ok(),
+        Some(GuiValue::Flag(flag)) => Some(i64::from(*flag)),
+        _ => data
+            .values
+            .get(key)
+            .and_then(|def| def.sample.as_ref())
+            .and_then(|value| match value {
+                GuiValue::Number(number) => Some(*number),
+                GuiValue::Text(text) => text.trim().parse().ok(),
+                GuiValue::Flag(flag) => Some(i64::from(*flag)),
+                _ => None,
+            }),
+    }
+}
+
+fn element_parent_origin(
+    data: &GuiData,
+    state: &GuiState,
+    screen: &gui::Screen,
+    element: &gui::Element,
+) -> (i32, i32) {
+    let mut chain = Vec::new();
+    let mut current = element.parent.clone();
+    let mut guard = 0;
+    while let Some(id) = current {
+        if guard > 32 {
+            break;
+        }
+        guard += 1;
+        let Some(parent) = screen.elements.iter().find(|item| item.id == id) else {
+            break;
+        };
+        chain.push((parent.rect[0], parent.rect[1]));
+        current = parent.parent.clone();
+    }
+    let mut origin = (screen.rect[0], screen.rect[1]);
+    for (x, y) in chain.into_iter().rev() {
+        origin.0 += x;
+        origin.1 += y;
+    }
+    let _ = (data, state);
+    origin
+}
+
+fn shift_for(data: &GuiData, state: &GuiState, element: &gui::Element) -> (i32, i32) {
+    let mut x = 0i64;
+    let mut y = 0i64;
+    for rule in &element.shift {
+        let value = value_number(data, state, &rule.value).unwrap_or(rule.from);
+        x += (value - rule.from).saturating_mul(rule.x);
+        y += (value - rule.from).saturating_mul(rule.y);
+    }
+    (x as i32, y as i32)
+}
+
+fn corrected_hit_rect(
+    data: &GuiData,
+    state: &GuiState,
+    screen: &gui::Screen,
+    area: &gui::HitArea,
+) -> [i32; 4] {
+    if area.shape.is_some() || area.part.is_some() {
+        return area.rect;
+    }
+    let Some(element) = screen.elements.iter().find(|item| item.id == area.element) else {
+        return area.rect;
+    };
+    if element.hit.is_some() {
+        return area.rect;
+    }
+    let parent = element_parent_origin(data, state, screen, element);
+    let (sx, sy) = shift_for(data, state, element);
+    [
+        parent.0 + element.rect[0] + sx,
+        parent.1 + element.rect[1] + sy,
+        element.rect[2],
+        element.rect[3],
+    ]
+}
+
+fn hit_at_point(run: &mut GuiRun, x: i32, y: i32) -> Option<(String, gui::HitArea)> {
+    run.evaluate();
+    let data = run.data();
+    let state = run.state();
+    let mut screens: Vec<&str> = state.open_screens.iter().map(String::as_str).collect();
+    screens.sort_by_key(|key| {
+        data.screens
+            .get(*key)
+            .map(|screen| screen.layer)
+            .unwrap_or(i32::MAX)
+    });
+    let point = Point::new(x, y);
+    let evaluation = gui::evaluate_with_hits(data, state);
+    for mut hit in evaluation.hits.into_iter().rev() {
+        let Some(screen) = screens.iter().rev().copied().find(|key| {
+            data.screens
+                .get(*key)
+                .is_some_and(|screen| screen.elements.iter().any(|item| item.id == hit.element))
+        }) else {
+            continue;
+        };
+        let Some(screen_data) = data.screens.get(screen) else {
+            continue;
+        };
+        if hit.shape.is_none() {
+            hit.rect = corrected_hit_rect(data, state, screen_data, &hit);
+        }
+        let inside = match &hit.shape {
+            Some(shape) => point_in_polygon(point, shape),
+            None => point_in_rect(point, hit.rect),
+        };
+        if inside {
+            return Some((screen.to_owned(), hit));
+        }
+    }
+    None
+}
+
+fn apply_hover_messages(run: &mut GuiRun, x: i32, y: i32) {
+    run.set_value("inventory.tooltip_visible", GuiValue::Flag(false));
+    let Some((screen_key, hit)) = hit_at_point(run, x, y) else {
+        return;
+    };
+    let Some(entry) = hit.list_entry else {
+        return;
+    };
+    let source = run
+        .data()
+        .screens
+        .get(&screen_key)
+        .and_then(|screen| screen.elements.iter().find(|item| item.id == hit.element))
+        .and_then(|element| element.source.clone());
+    let Some(source) = source else {
+        return;
+    };
+    let Some(GuiValue::List(rows)) = run.value(&source).cloned() else {
+        return;
+    };
+    let Some(GuiValue::Map(map)) = rows.get(entry) else {
+        return;
+    };
+    let text = |key: &str| {
+        map.get(key)
+            .and_then(|value| match value {
+                GuiValue::Text(text) => Some(text.clone()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    };
+    let number = |key: &str| map.get(key).and_then(GuiValue::as_number).unwrap_or(0);
+    let name = {
+        let value = text("item.name");
+        if value.is_empty() {
+            text("name")
+        } else {
+            value
+        }
+    };
+    if name.is_empty() {
+        return;
+    }
+    run.set_value("message.item_name", GuiValue::Text(name.clone()));
+    run.set_value("message.item_title", GuiValue::Text(name.clone()));
+    run.set_value("message.inventory_hover_text", GuiValue::Text(name.clone()));
+    run.set_value("inventory.hover_status", GuiValue::Text(name.clone()));
+    let weight = number("item.weight");
+    run.set_value("message.item_weight", GuiValue::Number(weight));
+    let amount = number("item.amount").max(1);
+    let total = if weight > 0 && amount > 1 {
+        format!("{} total, ", weight * amount)
+    } else {
+        String::new()
+    };
+    run.set_value("message.item_total", GuiValue::Text(total));
+    let carried: i64 = run
+        .value("inventory.items")
+        .and_then(|value| match value {
+            GuiValue::List(rows) => Some(
+                rows.iter()
+                    .filter_map(|row| match row {
+                        GuiValue::Map(map) => map.get("item.weight").and_then(GuiValue::as_number),
+                        _ => None,
+                    })
+                    .sum::<i64>(),
+            ),
+            _ => None,
+        })
+        .unwrap_or(0);
+    let max_weight = run
+        .value("status.max_weight")
+        .and_then(GuiValue::as_number)
+        .unwrap_or(100);
+    run.set_value(
+        "message.carried_weight",
+        GuiValue::Text(format!("{carried} / {max_weight} carried.")),
+    );
+    let price = number("item.price");
+    run.set_value(
+        "message.shop_price_part",
+        GuiValue::Text(if price > 0 {
+            format!(", {price} gold")
+        } else {
+            String::new()
+        }),
+    );
+    run.set_value("message.shop_class_part", GuiValue::Text(String::new()));
+    run.set_value("message.shop_weight_part", GuiValue::Text(String::new()));
+    run.set_value("message.shop_carried_part", GuiValue::Text(String::new()));
+    if source == "inventory.items" && hit.tooltip.is_some() {
+        let mut lines = BTreeMap::new();
+        lines.insert("item.text".to_owned(), GuiValue::Text(name.clone()));
+        lines.insert(
+            "item.color".to_owned(),
+            GuiValue::Text("#e1e1e1".to_owned()),
+        );
+        lines.insert("item.kind".to_owned(), GuiValue::Text("title".to_owned()));
+        let line_count = 1 + usize::from(weight > 0 || amount > 1);
+        let mut rows = vec![GuiValue::Map(lines)];
+        if line_count > 1 {
+            let mut second = BTreeMap::new();
+            second.insert(
+                "item.text".to_owned(),
+                GuiValue::Text(if weight > 0 {
+                    format!("{weight} weight, {amount} in pack")
+                } else {
+                    format!("{amount} in pack")
+                }),
+            );
+            second.insert(
+                "item.color".to_owned(),
+                GuiValue::Text("#c0bcb0".to_owned()),
+            );
+            second.insert("item.kind".to_owned(), GuiValue::Text("type".to_owned()));
+            rows.push(GuiValue::Map(second));
+        }
+        let column = number("item.column");
+        let row = number("item.row");
+        let columns = number("item.columns").max(1);
+        let rows_span = number("item.rows").max(1);
+        let anchor_x = 26 * (column + columns);
+        let anchor_y = 26 * (row + rows_span);
+        let width = 130_i64;
+        let height = 8 + 15 * line_count.clamp(1, 6) as i64;
+        let mut left = 145 + anchor_x;
+        if 549 < left + width + 20 {
+            left = 145 + anchor_x - (2 * 10 + width + 36) + 26;
+        }
+        let top = (342 + anchor_y).min(446 - height - 10).max(8);
+        run.set_value("item_tooltip.lines", GuiValue::List(rows));
+        run.set_value(
+            "item_tooltip.line_count",
+            GuiValue::Number(line_count as i64),
+        );
+        run.set_value("item_tooltip.width", GuiValue::Number(width));
+        run.set_value("item_tooltip.height", GuiValue::Number(height));
+        run.set_value("item_tooltip.left", GuiValue::Number(left));
+        run.set_value("item_tooltip.top", GuiValue::Number(top));
+        run.set_value("item_tooltip.transform_visible", GuiValue::Flag(false));
+        run.set_value("inventory.tooltip_visible", GuiValue::Flag(true));
+    }
+}
+
+fn rerender(
+    ui: &mut Ui<Msg>,
+    doc: &mut TryItDoc,
+    project: Option<&Project>,
+    source: Option<&AppBitmapSource>,
+) {
+    let (Some(project), Some(source)) = (project, source) else {
+        draw_canvas(ui, doc, None, &[]);
+        return;
+    };
+    let image = render_image(doc, project, source);
+    let hits = if doc.state.show_areas {
+        current_hits(&mut doc.state.run)
+    } else {
+        Vec::new()
+    };
+    draw_canvas(ui, doc, image.as_ref(), &hits);
+    sync_log(ui, doc);
+}
+
+fn rebuild_doc(
+    ui: &mut Ui<Msg>,
+    doc: &mut TryItDoc,
+    project: Option<&Project>,
+    source: Option<&AppBitmapSource>,
+    preserve: bool,
+) {
+    let Some(project) = project else {
+        return;
+    };
+    let data = game_data(project);
+    let preserved = if preserve {
+        Some(preserve_from_run(&doc.state.run, &data))
+    } else {
+        None
+    };
+    let (run, lists) = make_run(
+        project,
+        &data,
+        &doc.state.selection,
+        &doc.screen,
+        preserved.as_ref(),
+    );
+    doc.state.run = run;
+    doc.state.shop_lists = lists;
+    doc.state.last_click = None;
+    if !preserve {
+        doc.state.map_cache = None;
+    }
+    doc.state.project_revision = project.revision();
+    doc.state.gui_generation = project.gui_generation();
+    refresh_contents(ui, doc, project);
+    rerender(ui, doc, Some(project), source);
+}
+
+pub(crate) fn open_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, preview_tab: bool) {
+    let DocKey::GuiTryIt(screen_key) = key else {
+        return;
+    };
+    let screen_key = screen_key.clone();
+    let Some(open) = app.open.as_ref() else {
+        return;
+    };
+    let project = open.project.clone();
+    if !game_data(&project).screens.contains_key(&screen_key) {
+        status::set_message(ui, app.status, "That Interface screen no longer exists");
+        return;
+    }
+    let title = crate::documents::document_title(Some(&project), key);
+    let id = key.panel_id();
+    let root = Panel::new().bevel_outer(Bevel::None).focus_scope(true);
+    let (panel, root) = ui.dock_document(
+        app.dock,
+        bevel::DockPanel::new(title.as_str())
+            .id(id)
+            .hint(format!("Try It: {screen_key}"))
+            .preview(preview_tab),
+        root,
+    );
+    let mut doc = build_document(ui, root, key, &screen_key, &project);
+    let width = 760;
+    let height = 480;
+    layout(ui, &mut doc, width, height);
+    refresh_contents(ui, &doc, &project);
+    {
+        let source = app.bitmaps.as_ref();
+        if let (Some(source), Some(open)) = (source, app.open.as_ref()) {
+            render_image(&mut doc, &open.project, source);
+        }
+    }
+    let mut document = crate::documents::Document::new(key.clone(), panel, None, None, None);
+    document.preview = preview_tab;
+    document.gui_try_it = Some(doc);
+    app.documents.push(document);
+    let index = app.documents.len() - 1;
+    let project = app.open.as_ref().map(|open| open.project.clone());
+    let source = app.bitmaps.clone();
+    if let (Some(project), Some(source)) = (project.as_deref(), source.as_ref())
+        && let Some(doc) = app.documents[index].gui_try_it.as_mut()
+    {
+        let image = render_image(doc, project, source);
+        let hits = current_hits(&mut doc.state.run);
+        draw_canvas(ui, doc, image.as_ref(), &hits);
+        sync_log(ui, doc);
+    }
+    ui.activate_panel(panel);
+    app.focus_document(ui, key);
+    app.refresh_window_menu(ui);
+    app.refresh_commands(ui);
+    app.sync_caption(ui);
+    let message = format!("Opened {title}");
+    app.log_output(ui, message.clone());
+    status::set_message(ui, app.status, message);
+}
+
+/// Refreshes every open Try It tab after a project or GUI data change.
+pub(crate) fn refresh_all(app: &mut App, ui: &mut Ui<Msg>, project: &Project) {
+    let keys: Vec<DocKey> = app
+        .documents
+        .iter()
+        .filter(|document| document.gui_try_it.is_some())
+        .map(|document| document.key.clone())
+        .collect();
+    if keys.is_empty() {
+        return;
+    }
+    let revision = project.revision();
+    let generation = project.gui_generation();
+    let data = game_data(project);
+    let source = app.bitmaps.clone();
+    for key in keys {
+        let Some(index) = app
+            .documents
+            .iter()
+            .position(|document| document.key == key)
+        else {
+            continue;
+        };
+        let Some(doc) = app.documents[index].gui_try_it.as_mut() else {
+            continue;
+        };
+        let stale =
+            doc.state.project_revision != revision || doc.state.gui_generation != generation;
+        if !stale {
+            continue;
+        }
+        let preserved = preserve_from_run(&doc.state.run, &data);
+        let (run, lists) = make_run(
+            project,
+            &data,
+            &doc.state.selection,
+            &doc.screen,
+            Some(&preserved),
+        );
+        doc.state.run = run;
+        doc.state.shop_lists = lists;
+        doc.state.project_revision = revision;
+        doc.state.gui_generation = generation;
+        if doc
+            .state
+            .map_cache
+            .as_ref()
+            .is_some_and(|cache| cache.key.revision != revision)
+        {
+            doc.state.map_cache = None;
+        }
+        let Some(doc) = app.documents[index].gui_try_it.as_mut() else {
+            continue;
+        };
+        refresh_contents(ui, doc, project);
+        rerender(ui, doc, Some(project), source.as_ref());
+        let title = format!(
+            "Try It: {}",
+            data.screens
+                .get(&doc.screen)
+                .map(|screen| screen.name.clone())
+                .unwrap_or_else(|| crate::display::humanize_slug(&doc.screen))
+        );
+        let panel = app.documents[index].panel;
+        ui.set_panel_title(panel, title);
+    }
+}
+
+pub(crate) fn focus_document(ui: &mut Ui<Msg>, doc: &TryItDoc) {
+    ui.focus(doc.canvas);
+}
+
+pub(crate) fn cancel_timers(ui: &mut Ui<Msg>, doc: &mut TryItDoc) {
+    if let Some(timer) = doc.state.timer.take() {
+        ui.kill_timer(timer);
+    }
+    doc.state.arrow_held = false;
+}
+
+fn schedule_tick(ui: &mut Ui<Msg>, doc: &mut TryItDoc, key: &DocKey) {
+    if doc.state.timer.is_some() {
+        return;
+    }
+    let doc_key = key.clone();
+    doc.state.timer = Some(ui.set_timer(
+        std::time::Duration::from_millis(100),
+        Msg::Gui(GuiMsg::TryIt(TryItMsg::Tick { doc: doc_key })),
+    ));
+}
+
+fn picker_anchor(ui: &Ui<Msg>, doc: &TryItDoc) -> Option<BevelRect> {
+    ui.widget_rect(doc.props)
+}
+
+fn open_picker(
+    ui: &mut Ui<Msg>,
+    doc: &mut TryItDoc,
+    project: &Project,
+    service: Option<&eostudio::thumbs::ThumbService>,
+    kind: PickerKind,
+) -> bool {
+    let (rows, entries, screens, names) = match &kind {
+        PickerKind::Row(id) => {
+            let table = if *id == ID_SHOP {
+                "shops"
+            } else if *id == ID_NPC {
+                "npcs"
+            } else if *id == ID_INN {
+                "inns"
+            } else if *id == ID_CLASS {
+                "classes"
+            } else if *id == ID_GOLD || *id == ID_LOOK || *id == ID_BOARD {
+                return false;
+            } else if *id == ID_MAP {
+                "maps"
+            } else if id.get() >= ID_INVENTORY_BASE {
+                "items"
+            } else {
+                return false;
+            };
+            if *id == ID_QUEST {
+                let keys = sorted_quest_keys(project);
+                if keys.is_empty() {
+                    return false;
+                }
+                let rows: Vec<bevel::PickRow> = keys
+                    .iter()
+                    .map(|key| bevel::PickRow::new(crate::display::quest_name(project, key)))
+                    .collect();
+                let entries: Vec<Option<Key>> = keys.into_iter().map(Some).collect();
+                let names: Vec<(String, String)> = entries
+                    .iter()
+                    .map(|key| {
+                        let key = key.clone();
+                        let label = key
+                            .as_ref()
+                            .map(|key| crate::display::quest_name(project, key))
+                            .unwrap_or_else(|| "(none)".to_owned());
+                        (label.clone(), label)
+                    })
+                    .collect();
+                (rows, entries, Vec::new(), names)
+            } else if *id == ID_MAP {
+                let (entries, rows) = crate::editor::ref_field::map_picker_rows(project, service);
+                let entries: Vec<Option<Key>> =
+                    entries.into_iter().map(|entry| entry.key).collect();
+                let names: Vec<(String, String)> = rows
+                    .iter()
+                    .map(|row| (row.text.clone(), row.text.clone()))
+                    .collect();
+                (rows, entries, Vec::new(), names)
+            } else {
+                let (entries, rows) =
+                    crate::editor::ref_field::build_picker_rows(project, table, service);
+                let names: Vec<(String, String)> = entries
+                    .iter()
+                    .map(|entry| (entry.label.clone(), entry.label.clone()))
+                    .collect();
+                let entries: Vec<Option<Key>> =
+                    entries.into_iter().map(|entry| entry.key).collect();
+                (rows, entries, Vec::new(), names)
+            }
+        }
+        PickerKind::OpenScreen => {
+            let data = game_data(project);
+            let mut screens: Vec<&gui::Screen> = data.screens.values().collect();
+            screens.sort_by_key(|screen| screen.name.to_lowercase());
+            let rows: Vec<bevel::PickRow> = screens
+                .iter()
+                .map(|screen| {
+                    let kind = match screen.kind {
+                        ScreenKind::Screen => "Screen",
+                        ScreenKind::Panel => "Panel",
+                        ScreenKind::Window => "Window",
+                        ScreenKind::Box => "Box",
+                        ScreenKind::Popup => "Popup",
+                        ScreenKind::Overlay => "Overlay",
+                    };
+                    bevel::PickRow::new(screen.name.clone()).detail(kind)
+                })
+                .collect();
+            let screens: Vec<Option<String>> = screens
+                .iter()
+                .map(|screen| Some(screen.key.clone()))
+                .collect();
+            let names: Vec<(String, String)> = screens
+                .iter()
+                .map(|key| {
+                    let key = key.clone().unwrap_or_default();
+                    let label = data
+                        .screens
+                        .get(&key)
+                        .map(|screen| screen.name.clone())
+                        .unwrap_or_default();
+                    (label.clone(), label)
+                })
+                .collect();
+            (rows, Vec::new(), screens, names)
+        }
+    };
+    if rows.is_empty() {
+        return false;
+    }
+    let anchor = picker_anchor(ui, doc);
+    ui[doc.picker].set_filter("");
+    ui[doc.picker].set_rows(rows);
+    doc.state.picker_kind = Some(kind);
+    doc.state.picker_entries = entries;
+    doc.state.picker_screens = screens;
+    doc.state.picker_names = names;
+    if let Some(anchor) = anchor {
+        ui.open_pick_list(doc.picker, anchor);
+    }
+    true
+}
+
+fn finish_pick(
+    ui: &mut Ui<Msg>,
+    doc: &mut TryItDoc,
+    project: Option<&Project>,
+    source: Option<&AppBitmapSource>,
+    row: usize,
+) {
+    ui.close_pick_list(doc.picker);
+    let Some(kind) = doc.state.picker_kind.take() else {
+        return;
+    };
+    match kind {
+        PickerKind::OpenScreen => {
+            if let Some(Some(screen)) = doc.state.picker_screens.get(row).cloned() {
+                let data = project.map(game_data).unwrap_or_default();
+                let events = doc.state.run.script(&[&format!("open {screen}")]);
+                apply_events(&mut doc.state, &data, &events);
+                sync_page_lists(&mut doc.state.run, &doc.state.shop_lists);
+                rerender(ui, doc, project, source);
+            }
+        }
+        PickerKind::Row(id) => {
+            let key = doc.state.picker_entries.get(row).cloned().flatten();
+            let mut changed = false;
+            if id == ID_QUEST {
+                doc.state.selection.quest = key;
+                changed = true;
+            } else if let Some(index) = id.get().checked_sub(ID_INVENTORY_BASE) {
+                if let Some(slot) = doc.state.selection.inventory.get_mut(index as usize) {
+                    *slot = key;
+                    changed = true;
+                }
+            } else if let Some(key) = key {
+                match id {
+                    ID_SHOP => {
+                        doc.state.selection.shop = Some(key.clone());
+                        if let Some(project) = project
+                            && let Some(npc) = shop_npc(project, &key)
+                        {
+                            doc.state.selection.npc = Some(npc);
+                        }
+                        changed = true;
+                    }
+                    ID_NPC => {
+                        doc.state.selection.npc = Some(key);
+                        changed = true;
+                    }
+                    ID_INN => {
+                        doc.state.selection.inn = Some(key);
+                        changed = true;
+                    }
+                    ID_CLASS => {
+                        doc.state.selection.class = Some(key);
+                        changed = true;
+                    }
+                    ID_MAP => {
+                        doc.state.selection.map = Some(key);
+                        doc.state.map_cache = None;
+                        changed = true;
+                    }
+                    _ => {}
+                }
+            }
+            if changed {
+                rebuild_doc(ui, doc, project, source, true);
+            }
+        }
+    }
+    doc.state.picker_entries.clear();
+    doc.state.picker_screens.clear();
+    doc.state.picker_names.clear();
+}
+
+fn handle_key(
+    ui: &mut Ui<Msg>,
+    key: &DocKey,
+    doc: &mut TryItDoc,
+    event: &KeyEvent,
+    data: &GuiData,
+    project: Option<&Project>,
+    source: Option<&AppBitmapSource>,
+) -> bool {
+    if !event.pressed {
+        return false;
+    }
+    let mut focus_back = false;
+    let mut events = Vec::new();
+    match event.key {
+        BevelKey::Escape => {
+            let before_open = doc.state.run.open_screens().to_vec();
+            let before_focus = doc.state.run.focused().map(str::to_owned);
+            events.extend(doc.state.run.key("escape"));
+            let closed = doc.state.run.open_screens() != before_open
+                || doc.state.run.focused().map(str::to_owned) != before_focus;
+            if !closed {
+                focus_back = true;
+            }
+        }
+        BevelKey::Tab => {
+            let name = if event.modifiers.shift {
+                "shift+tab"
+            } else {
+                "tab"
+            };
+            events.extend(doc.state.run.key(name));
+        }
+        BevelKey::Enter => events.extend(doc.state.run.key("enter")),
+        BevelKey::Backspace => events.extend(doc.state.run.key("backspace")),
+        _ => {
+            if let Some(text) = &event.text {
+                events.extend(doc.state.run.text(text));
+            } else if let BevelKey::Char(ch) = event.key
+                && !event.modifiers.ctrl
+                && !event.modifiers.alt
+                && !event.modifiers.logo
+            {
+                events.extend(doc.state.run.text(&ch.to_string()));
+            }
+        }
+    }
+    apply_events(&mut doc.state, data, &events);
+    sync_page_lists(&mut doc.state.run, &doc.state.shop_lists);
+    if focus_back {
+        // Nothing is open: leave the game view so the app's normal keyboard
+        // navigation works again.
+        let target = doc.restart;
+        ui.focus(target);
+    }
+    let _ = key;
+    rerender(ui, doc, project, source);
+    focus_back
+}
+
+pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: TryItMsg) {
+    match message {
+        TryItMsg::Resize {
+            doc: key,
+            width,
+            height,
+        } => {
+            let Some(index) = app
+                .documents
+                .iter()
+                .position(|document| document.key == key)
+            else {
+                return;
+            };
+            let project = app.open.as_ref().map(|open| open.project.clone());
+            let source = app.bitmaps.clone();
+            let Some(doc) = app.documents[index].gui_try_it.as_mut() else {
+                return;
+            };
+            if doc.width == width && doc.height == height {
+                return;
+            }
+            layout(ui, doc, width, height);
+            rerender(ui, doc, project.as_deref(), source.as_ref());
+        }
+        TryItMsg::Mouse { doc: key, event } => {
+            let Some(index) = app
+                .documents
+                .iter()
+                .position(|document| document.key == key)
+            else {
+                return;
+            };
+            let project = app.open.as_ref().map(|open| open.project.clone());
+            let source = app.bitmaps.clone();
+            let Some(doc) = app.documents[index].gui_try_it.as_mut() else {
+                return;
+            };
+            let logical = doc.state.logical_point(event.position);
+            let (lx, ly) = (logical.x, logical.y);
+            if matches!(event.kind, MouseKind::Move) {
+                apply_hover_messages(&mut doc.state.run, lx, ly);
+                let events = doc.state.run.pointer_move(lx, ly);
+                if events.is_empty() {
+                    normalize_status_line(&mut doc.state.run);
+                } else {
+                    let data = project.as_deref().map(game_data).unwrap_or_default();
+                    apply_events(&mut doc.state, &data, &events);
+                }
+                sync_page_lists(&mut doc.state.run, &doc.state.shop_lists);
+                rerender(ui, doc, project.as_deref(), source.as_ref());
+                return;
+            }
+            let data = project.as_deref().map(game_data).unwrap_or_default();
+            let mut events = Vec::new();
+            let mut start_timer = false;
+            let mut stop_timer = false;
+            match event.kind {
+                MouseKind::Move => {}
+                MouseKind::Down(button) => {
+                    let button = match button {
+                        MouseButton::Left => RunButton::Left,
+                        MouseButton::Right => RunButton::Right,
+                        MouseButton::Middle | MouseButton::Back | MouseButton::Forward => {
+                            RunButton::Left
+                        }
+                    };
+                    if let Some((screen, hit)) = hit_at_point(&mut doc.state.run, lx, ly) {
+                        let element = original_element_id(&screen, &hit.element);
+                        doc.state.last_click = Some(LastClick {
+                            screen,
+                            element: Some(element),
+                        });
+                        if matches!(hit.part.as_deref(), Some("up") | Some("down")) {
+                            start_timer = true;
+                        }
+                    } else {
+                        doc.state.last_click = None;
+                    }
+                    events.extend(doc.state.run.pointer_down(lx, ly, button));
+                }
+                MouseKind::Up(_) => {
+                    stop_timer = true;
+                    events.extend(doc.state.run.pointer_up(lx, ly));
+                }
+                MouseKind::Wheel(delta) if delta != 0 => {
+                    let step = if delta > 0 { 1 } else { -1 };
+                    events.extend(doc.state.run.wheel(lx, ly, step));
+                }
+                MouseKind::Leave => {
+                    events.extend(doc.state.run.pointer_move(-10000, -10000));
+                }
+                _ => {}
+            }
+            if start_timer {
+                doc.state.arrow_held = true;
+                schedule_tick(ui, doc, &key);
+            }
+            if stop_timer {
+                doc.state.arrow_held = false;
+                cancel_timers(ui, doc);
+            }
+            apply_events(&mut doc.state, &data, &events);
+            sync_page_lists(&mut doc.state.run, &doc.state.shop_lists);
+            rerender(ui, doc, project.as_deref(), source.as_ref());
+        }
+        TryItMsg::Key { doc: key, event } => {
+            let Some(index) = app
+                .documents
+                .iter()
+                .position(|document| document.key == key)
+            else {
+                return;
+            };
+            let project = app.open.as_ref().map(|open| open.project.clone());
+            let source = app.bitmaps.clone();
+            let data = project
+                .as_ref()
+                .map(|project| game_data(project))
+                .unwrap_or_default();
+            let focus_back = {
+                let Some(doc) = app.documents[index].gui_try_it.as_mut() else {
+                    return;
+                };
+                handle_key(
+                    ui,
+                    &key,
+                    doc,
+                    &event,
+                    &data,
+                    project.as_deref(),
+                    source.as_ref(),
+                )
+            };
+            if focus_back {
+                status::set_message(ui, app.status, "Left the game view");
+            }
+        }
+        TryItMsg::KeyFocused { event } => {
+            let Some(index) = app.documents.iter().position(|document| {
+                document
+                    .gui_try_it
+                    .as_ref()
+                    .is_some_and(|doc| ui.has_focus(doc.canvas))
+            }) else {
+                return;
+            };
+            let key = app.documents[index].key.clone();
+            let project = app.open.as_ref().map(|open| open.project.clone());
+            let source = app.bitmaps.clone();
+            let data = project
+                .as_ref()
+                .map(|project| game_data(project))
+                .unwrap_or_default();
+            let focus_back = {
+                let Some(doc) = app.documents[index].gui_try_it.as_mut() else {
+                    return;
+                };
+                handle_key(
+                    ui,
+                    &key,
+                    doc,
+                    &event,
+                    &data,
+                    project.as_deref(),
+                    source.as_ref(),
+                )
+            };
+            if focus_back {
+                status::set_message(ui, app.status, "Left the game view");
+            }
+        }
+        TryItMsg::Action { doc: key, action } => {
+            let Some(index) = app
+                .documents
+                .iter()
+                .position(|document| document.key == key)
+            else {
+                return;
+            };
+            let project = app.open.as_ref().map(|open| open.project.clone());
+            let source = app.bitmaps.clone();
+            match action {
+                TryItAction::Restart => {
+                    let Some(doc) = app.documents[index].gui_try_it.as_mut() else {
+                        return;
+                    };
+                    cancel_timers(ui, doc);
+                    rebuild_doc(ui, doc, project.as_deref(), source.as_ref(), false);
+                    let Some(doc) = app.documents[index].gui_try_it.as_mut() else {
+                        return;
+                    };
+                    push_log(&mut doc.state, "Restarted".to_owned());
+                    sync_log(ui, doc);
+                }
+                TryItAction::ShowAreas(on) => {
+                    if let Some(doc) = app.documents[index].gui_try_it.as_mut() {
+                        doc.state.show_areas = on;
+                        if ui[doc.show_areas].is_checked() != on {
+                            ui[doc.show_areas].set_checked(on);
+                        }
+                        rerender(ui, doc, project.as_deref(), source.as_ref());
+                    }
+                }
+                TryItAction::ClearLog => {
+                    if let Some(doc) = app.documents[index].gui_try_it.as_mut() {
+                        doc.state.log.clear();
+                        sync_log(ui, doc);
+                    }
+                }
+                TryItAction::OpenScreen => {
+                    let Some(project) = project.as_deref() else {
+                        return;
+                    };
+                    let Some(doc) = app.documents[index].gui_try_it.as_mut() else {
+                        return;
+                    };
+                    let _ = open_picker(ui, doc, project, None, PickerKind::OpenScreen);
+                }
+                TryItAction::EditScreen => {
+                    let (screen, part) = {
+                        let Some(doc) = app.documents[index].gui_try_it.as_ref() else {
+                            return;
+                        };
+                        match &doc.state.last_click {
+                            Some(click) => (click.screen.clone(), click.element.clone()),
+                            None => (doc.screen.clone(), None),
+                        }
+                    };
+                    let key = DocKey::GuiScreen(screen);
+                    app.open_document(key.clone(), ui);
+                    crate::gui_doc::select_part(app, ui, &key, part);
+                }
+            }
+        }
+        TryItMsg::ContentsActivate { doc: key, id } => {
+            let Some(index) = app
+                .documents
+                .iter()
+                .position(|document| document.key == key)
+            else {
+                return;
+            };
+            let project = app.open.as_ref().map(|open| open.project.clone());
+            let Some(project) = project.as_deref() else {
+                return;
+            };
+            let Some(doc) = app.documents[index].gui_try_it.as_mut() else {
+                return;
+            };
+            let _ = open_picker(ui, doc, project, None, PickerKind::Row(id));
+        }
+        TryItMsg::ContentsChange {
+            doc: key,
+            id,
+            value,
+        } => {
+            let Some(index) = app
+                .documents
+                .iter()
+                .position(|document| document.key == key)
+            else {
+                return;
+            };
+            let project = app.open.as_ref().map(|open| open.project.clone());
+            let source = app.bitmaps.clone();
+            let Some(doc) = app.documents[index].gui_try_it.as_mut() else {
+                return;
+            };
+            let mut changed = false;
+            match id {
+                ID_GOLD => {
+                    if let PropValue::Integer(value) = value {
+                        doc.state.selection.gold = i64::from(value.max(0));
+                        changed = true;
+                    }
+                }
+                ID_LOOK => {
+                    if let PropValue::Enum(index) = value {
+                        let male = index != 0;
+                        if doc.state.selection.look_male != male {
+                            doc.state.selection.look_male = male;
+                            doc.state.map_cache = None;
+                            changed = true;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            if changed {
+                rebuild_doc(ui, doc, project.as_deref(), source.as_ref(), true);
+            }
+        }
+        TryItMsg::Picked { doc: key, row } => {
+            let Some(index) = app
+                .documents
+                .iter()
+                .position(|document| document.key == key)
+            else {
+                return;
+            };
+            let project = app.open.as_ref().map(|open| open.project.clone());
+            let source = app.bitmaps.clone();
+            let Some(doc) = app.documents[index].gui_try_it.as_mut() else {
+                return;
+            };
+            finish_pick(ui, doc, project.as_deref(), source.as_ref(), row);
+        }
+        TryItMsg::PickCancelled { doc: key } => {
+            if let Some(doc) = app
+                .documents
+                .iter_mut()
+                .find(|document| document.key == key)
+                .and_then(|document| document.gui_try_it.as_mut())
+            {
+                doc.state.picker_kind = None;
+                doc.state.picker_entries.clear();
+                doc.state.picker_screens.clear();
+                doc.state.picker_names.clear();
+            }
+        }
+        TryItMsg::Tick { doc: key } => {
+            let Some(index) = app
+                .documents
+                .iter()
+                .position(|document| document.key == key)
+            else {
+                return;
+            };
+            let project = app.open.as_ref().map(|open| open.project.clone());
+            let source = app.bitmaps.clone();
+            let data = project
+                .as_ref()
+                .map(|project| game_data(project))
+                .unwrap_or_default();
+            let Some(doc) = app.documents[index].gui_try_it.as_mut() else {
+                return;
+            };
+            doc.state.timer = None;
+            if !doc.state.arrow_held {
+                return;
+            }
+            let events = doc.state.run.tick();
+            apply_events(&mut doc.state, &data, &events);
+            sync_page_lists(&mut doc.state.run, &doc.state.shop_lists);
+            if doc.state.arrow_held {
+                schedule_tick(ui, doc, &key);
+            }
+            rerender(ui, doc, project.as_deref(), source.as_ref());
+        }
+    }
+}

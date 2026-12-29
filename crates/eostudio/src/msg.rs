@@ -207,6 +207,8 @@ pub enum GuiMsg {
         height: i32,
     },
     CompareActivate(usize),
+    /// Events from a Try It document.
+    TryIt(crate::gui_doc::try_it::TryItMsg),
 }
 
 /// Events from the shared Client Drawing editor panels.

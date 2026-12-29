@@ -701,6 +701,7 @@ fn apply_picker_result(app: &mut App, ui: &mut Ui<Msg>, picker: &GuiPicker, mode
                 transparent: Transparent::None,
                 states,
                 frames: None,
+                slices: None,
             };
             let result = app.edit_project(|project, _refs| -> Result<Vec<GuiFileChange>, String> {
                 let before_sprites = project.gui.file_toml("sprites.toml");

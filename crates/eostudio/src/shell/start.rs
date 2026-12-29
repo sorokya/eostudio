@@ -225,6 +225,7 @@ fn document_kind(key: &DocKey) -> String {
         DocKey::LossReport => "Loss Report".to_owned(),
         DocKey::Compare { .. } => "Compare".to_owned(),
         DocKey::GuiScreen(_) => "Interface Screen".to_owned(),
+        DocKey::GuiTryIt(_) => "Try It".to_owned(),
         DocKey::GuiTheme => "Colors and Text Styles".to_owned(),
         DocKey::GuiCompare { .. } => "Compare".to_owned(),
     }
@@ -301,6 +302,7 @@ fn document_icon(key: &DocKey) -> Icon {
         DocKey::Compare { .. } => Icon::Default,
         DocKey::GuiScreen(_) | DocKey::GuiTheme => table_icon_kind("graphics"),
         DocKey::GuiCompare { .. } => Icon::Default,
+        DocKey::GuiTryIt(_) => table_icon_kind("graphics"),
     }
 }
 

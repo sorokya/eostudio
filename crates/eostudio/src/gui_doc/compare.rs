@@ -415,6 +415,7 @@ fn preview_for(data: &GuiData, key: &str) -> gui::Preview {
     previews.into_iter().next().unwrap_or(gui::Preview {
         name: "Sample".to_owned(),
         hover: None,
+        hovers: Vec::new(),
         pressed: None,
         focused: None,
         open: vec![key.to_owned()],
@@ -646,6 +647,7 @@ pub fn refresh(
                 closes: Vec::new(),
                 pages: Vec::new(),
                 when: Vec::new(),
+                follow: None,
                 layouts: Vec::new(),
                 elements: Vec::new(),
                 previews: Vec::new(),

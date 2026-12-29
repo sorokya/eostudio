@@ -734,6 +734,7 @@ pub fn preview_list(data: &GuiData, screen_key: &str) -> Vec<gui::Preview> {
         out.push(gui::Preview {
             name: "Sample".to_owned(),
             hover: None,
+            hovers: Vec::new(),
             pressed: None,
             focused: None,
             open: vec![screen_key.to_owned()],
@@ -746,6 +747,7 @@ pub fn preview_list(data: &GuiData, screen_key: &str) -> Vec<gui::Preview> {
         out.push(gui::Preview {
             name: crate::display::title_case_label(page),
             hover: None,
+            hovers: Vec::new(),
             pressed: None,
             focused: None,
             open: vec![screen_key.to_owned()],
@@ -763,6 +765,7 @@ pub fn preview_list(data: &GuiData, screen_key: &str) -> Vec<gui::Preview> {
         out.push(gui::Preview {
             name: "Hover".to_owned(),
             hover: Some(hovered),
+            hovers: Vec::new(),
             pressed: None,
             focused: None,
             open: vec![screen_key.to_owned()],
@@ -777,6 +780,7 @@ pub fn preview_list(data: &GuiData, screen_key: &str) -> Vec<gui::Preview> {
         out.push(gui::Preview {
             name: "Empty".to_owned(),
             hover: None,
+            hovers: Vec::new(),
             pressed: None,
             focused: None,
             open: vec![screen_key.to_owned()],
@@ -785,6 +789,7 @@ pub fn preview_list(data: &GuiData, screen_key: &str) -> Vec<gui::Preview> {
         out.push(gui::Preview {
             name: "Long List".to_owned(),
             hover: None,
+            hovers: Vec::new(),
             pressed: None,
             focused: None,
             open: vec![screen_key.to_owned()],
