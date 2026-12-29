@@ -498,22 +498,20 @@ pub fn build_screen_document(ui: &mut Ui<Msg>, root: Handle<Panel>, key: &DocKey
                 (!name.is_empty()).then(|| bevel::Tooltip::new(name.clone()))
             }),
     );
-    let mut palette_group_buttons = Vec::new();
-    for (index, caption) in palette::GROUPS.iter().enumerate() {
-        let button = ui.add(
-            palette_group,
-            Button::new(*caption)
-                .toggle(true)
-                .checked(index == 0)
-                .accessible_name(format!("{caption} palette group"))
-                .bounds(6, 98, 70, 18)
-                .on_toggle(move |_| Msg::Gui(GuiMsg::PaletteGroup(index))),
-        );
-        palette_group_buttons.push(button);
-    }
+    let palette_group_combo = ui.add(
+        palette_group,
+        ComboBox::new()
+            .style(bevel::ComboStyle::DropDownList)
+            .accessible_name("Palette group")
+            .hint("Choose the kind of part to show in the palette")
+            .items(palette::GROUPS.to_vec())
+            .selected(0)
+            .bounds(6, 18, 148, 21)
+            .on_change(|row| Msg::Gui(GuiMsg::PaletteGroup(row.unwrap_or(0)))),
+    );
     let palette = palette::state(
         palette_group,
-        palette_group_buttons,
+        palette_group_combo,
         palette_scroll,
         palette_canvas,
         palette_tooltips,
@@ -762,6 +760,23 @@ fn next_zoom_percent(current: i32, direction: i32) -> i32 {
     }
 }
 
+fn palette_height(doc: &GuiScreenDoc, content_h: i32) -> i32 {
+    let count = doc
+        .palette
+        .all_items
+        .iter()
+        .filter(|item| item.group == doc.palette.group)
+        .count();
+    let rows = if count == 0 {
+        2
+    } else {
+        count.div_ceil(2) as i32
+    };
+    let per_row = 26;
+    let desired = 43 + rows * per_row + 6;
+    desired.clamp(75, (content_h - 170).max(120))
+}
+
 fn layout_palette(
     ui: &mut Ui<Msg>,
     doc: &mut GuiScreenDoc,
@@ -775,19 +790,10 @@ fn layout_palette(
     ui[group].set_caption("Components");
     ui[group].set_bounds(x, y, width, height);
     let inner_w = (width - 12).max(40);
-    let button_w = ((inner_w - 4) / 2).max(30);
-    for (index, handle) in doc.palette.group_buttons.iter().enumerate() {
-        let col = (index % 2) as i32;
-        let row = (index / 2) as i32;
-        ui[*handle].set_visible(true);
-        ui[*handle].set_caption(if button_w >= 120 {
-            palette::GROUPS[index]
-        } else {
-            palette::SHORT_GROUPS[index]
-        });
-        ui[*handle].set_bounds(6 + col * (button_w + 4), 18 + row * 19, button_w, 18);
-    }
-    let grid_top = 18 + 4 * 19 + 2;
+    ui[doc.palette.group_combo].set_visible(true);
+    ui[doc.palette.group_combo].set_bounds(6, 18, inner_w, 21);
+    ui[doc.palette.group_combo].select(Some(doc.palette.group));
+    let grid_top = 43;
     let grid_h = (height - grid_top - 6).max(24);
     ui[doc.palette.scroll].set_bounds(6, grid_top, inner_w, grid_h);
     doc.palette.view_w = inner_w;
@@ -893,7 +899,7 @@ pub fn layout_screen(ui: &mut Ui<Msg>, doc: &mut GuiScreenDoc, width: i32, heigh
         ui[doc.surface_scroll].set_bounds(MARGIN, top, surface_w, content_h);
         doc.center_w = surface_w;
         doc.center_h = content_h;
-        let palette_h = ((content_h * 42) / 100).clamp(196, 246);
+        let palette_h = palette_height(doc, content_h);
         layout_palette(ui, doc, side_x, top, side_w, palette_h);
         let tabs_top = top + palette_h + 6;
         let lower_h = (content_h - palette_h - 6).max(120);
@@ -928,7 +934,7 @@ pub fn layout_screen(ui: &mut Ui<Msg>, doc: &mut GuiScreenDoc, width: i32, heigh
         let surface_x = MARGIN + left_w + MARGIN;
         let right_x = width - MARGIN - right_w;
         let surface_w = (right_x - MARGIN - surface_x).max(140);
-        let palette_h = ((content_h * 42) / 100).clamp(196, 246);
+        let palette_h = palette_height(doc, content_h);
         layout_palette(ui, doc, MARGIN, top, left_w, palette_h);
         let parts_top = top + palette_h + 6;
         let parts_h = (content_h - palette_h - 6).max(120);

@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use bevel::{
-    Button, Canvas, Drawing, GroupBox, Handle, MouseButton, MouseKind, Point, Rect, ScrollBox, Ui,
+    Canvas, ComboBox, Drawing, GroupBox, Handle, MouseButton, MouseKind, Point, Rect, ScrollBox, Ui,
 };
 use eostudio_core::gui::{
     self, Condition, ConditionOp, Element, ElementKind, GuiData, GuiEdit, ListFlow, NumericRef,
@@ -26,17 +26,6 @@ pub const GROUPS: [&str; 8] = [
     "Text",
     "Lists and Slots",
     "Bars and Scroll Bars",
-    "Pictures",
-    "Areas",
-    "Project Parts",
-    "Screen Parts",
-];
-/// Shorter captions for the two-column group buttons when the palette is narrow.
-pub const SHORT_GROUPS: [&str; 8] = [
-    "Buttons",
-    "Text",
-    "Lists & Slots",
-    "Bars & Scrolls",
     "Pictures",
     "Areas",
     "Project Parts",
@@ -77,7 +66,7 @@ pub struct PaletteItem {
 #[derive(Debug)]
 pub struct PaletteState {
     pub group_box: Handle<GroupBox>,
-    pub group_buttons: Vec<Handle<Button<Msg>>>,
+    pub group_combo: Handle<ComboBox<Msg>>,
     pub scroll: Handle<ScrollBox>,
     pub canvas: Handle<Canvas<Msg>>,
     pub group: usize,
@@ -91,6 +80,7 @@ pub struct PaletteState {
     pub drag_start: Option<Point>,
     pub dragging: bool,
     pub tooltips: Arc<Mutex<(i32, Vec<String>)>>,
+    pub thumbnails: std::collections::BTreeMap<String, bevel::Image>,
 }
 
 impl PaletteState {
@@ -657,14 +647,14 @@ pub fn build_all(data: &GuiData, builtin: &GuiData) -> Vec<PaletteItem> {
 
 pub fn state(
     group_box: Handle<GroupBox>,
-    group_buttons: Vec<Handle<Button<Msg>>>,
+    group_combo: Handle<ComboBox<Msg>>,
     scroll: Handle<ScrollBox>,
     canvas: Handle<Canvas<Msg>>,
     tooltips: Arc<Mutex<(i32, Vec<String>)>>,
 ) -> PaletteState {
     PaletteState {
         group_box,
-        group_buttons,
+        group_combo,
         scroll,
         canvas,
         group: 0,
@@ -678,6 +668,7 @@ pub fn state(
         drag_start: None,
         dragging: false,
         tooltips,
+        thumbnails: std::collections::BTreeMap::new(),
     }
 }
 
@@ -691,6 +682,33 @@ pub(crate) fn refresh_palette(
 ) {
     let all = build_all(data, builtin);
     let palette = &mut doc.palette;
+    if let Some(source) = source {
+        let missing: Vec<String> = all
+            .iter()
+            .filter(|item| {
+                item.group == palette.group && !palette.thumbnails.contains_key(&item.key)
+            })
+            .map(|item| item.key.clone())
+            .collect();
+        let mut local: Option<GuiData> = None;
+        for key in missing {
+            let Some(item) = all.iter().find(|item| item.key == key) else {
+                continue;
+            };
+            let local = local.get_or_insert_with(|| data.clone());
+            if let Some(image) = super::render::palette_part_image(
+                local,
+                project,
+                source,
+                &item.elements,
+                item.width,
+                item.height,
+            ) {
+                let thumbnail = fit_thumbnail(&image, ICON_SIZE as u32);
+                palette.thumbnails.insert(item.key.clone(), thumbnail);
+            }
+        }
+    }
     let visible_count = all
         .iter()
         .filter(|item| item.group == palette.group)
@@ -719,12 +737,31 @@ pub(crate) fn refresh_palette(
                 .position(|item| item.key == key && item.group == palette.group)
         })
         .or_else(|| palette.visible.first().copied());
-    let _ = project;
-    let _ = source;
-    for (index, button) in palette.group_buttons.iter().enumerate() {
-        ui[*button].set_checked(index == palette.group);
-    }
+    ui[palette.group_combo].select(Some(palette.group));
     redraw_palette(ui, doc);
+}
+
+fn fit_thumbnail(image: &bevel::Image, size: u32) -> bevel::Image {
+    let (width, height) = (image.width().max(1), image.height().max(1));
+    let scale = (size as f64 / width as f64).min(size as f64 / height as f64);
+    let dw = ((width as f64 * scale).round() as u32).clamp(1, size);
+    let dh = ((height as f64 * scale).round() as u32).clamp(2.min(size), size);
+    let scaled = bevel::area_downscale(image, dw, dh).unwrap_or_else(|| image.clone());
+    let mut canvas = vec![0u8; (size * size * 4) as usize];
+    let ox = ((size - dw) / 2) as usize;
+    let oy = ((size - dh) / 2) as usize;
+    let src = scaled.rgba();
+    for y in 0..dh as usize {
+        for x in 0..dw as usize {
+            let from = (y * dw as usize + x) * 4;
+            let to = ((oy + y) * size as usize + (ox + x)) * 4;
+            if let (Some(pixel), Some(dest)) = (src.get(from..from + 4), canvas.get_mut(to..to + 4))
+            {
+                dest.copy_from_slice(pixel);
+            }
+        }
+    }
+    bevel::Image::from_rgba(size, size, canvas).expect("thumbnail canvas")
 }
 
 fn redraw_palette(ui: &mut Ui<Msg>, doc: &mut super::GuiScreenDoc) {
@@ -757,6 +794,10 @@ fn redraw_palette(ui: &mut Ui<Msg>, doc: &mut super::GuiScreenDoc) {
         .iter()
         .map(|item| crate::shell::start::fit_text(ui, &item.name, text_fit))
         .collect();
+    let thumbnails: Vec<Option<bevel::Image>> = items
+        .iter()
+        .map(|item| palette.thumbnails.get(&item.key).cloned())
+        .collect();
     ui[palette.canvas].draw(move |d: &mut Drawing| {
         d.fill_rect(Rect::new(0, 0, width, height), scheme.window);
         for (index, item) in items.iter().enumerate() {
@@ -774,12 +815,12 @@ fn redraw_palette(ui: &mut Ui<Msg>, doc: &mut super::GuiScreenDoc) {
             } else {
                 scheme.window_text
             };
-            draw_icon(
-                d,
-                item.icon,
-                Point::new(x + 3, y + (ITEM_HEIGHT - ICON_SIZE) / 2),
-                &scheme,
-            );
+            let icon_at = Point::new(x + 3, y + (ITEM_HEIGHT - ICON_SIZE) / 2);
+            if let Some(thumbnail) = &thumbnails[index] {
+                d.image(icon_at, thumbnail);
+            } else {
+                draw_icon(d, item.icon, icon_at, &scheme);
+            }
             let text_x = x + ICON_SIZE + 6;
             let text_y = y + (ITEM_HEIGHT - 13) / 2;
             d.text(Point::new(text_x, text_y), labels[index].clone(), fg);
@@ -928,6 +969,9 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: GuiMsg) {
             {
                 doc.palette.group = group.min(GROUPS.len() - 1);
                 doc.palette.selected = None;
+                let width = doc.width;
+                let height = doc.height;
+                super::layout_screen(ui, doc, width, height);
             }
             super::refresh_current(app, ui, &doc_key);
         }

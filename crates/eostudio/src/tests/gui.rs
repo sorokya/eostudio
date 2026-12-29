@@ -4902,6 +4902,45 @@ fn r11c2_dialogs_draw_no_literal_mnemonics() {
 }
 
 #[test]
+fn r11c2_palette_uses_a_named_group_drop_down_and_real_pictures() {
+    let Some((mut h, _temp, _hooks)) = open_0329_project("r11c2-palette-ui", 1024, 768) else {
+        return;
+    };
+    let doc = open_shop(&mut h);
+    let (combo, group_box) = {
+        let state = screen_doc(&h, &doc);
+        (state.palette.group_combo, state.palette.group_box)
+    };
+    assert_eq!(h.ui()[combo].text(), "Buttons");
+    let palette_rect = h.widget_rect(group_box).expect("palette group rectangle");
+    assert!(
+        palette_rect.height <= 130,
+        "the palette only takes the room its buttons need, not {} px",
+        palette_rect.height
+    );
+    h.send(Msg::Gui(GuiMsg::PaletteGroup(2)));
+    settle(&mut h);
+    assert_eq!(h.ui()[combo].text(), "Lists and Slots");
+    h.send(Msg::Gui(GuiMsg::PaletteGroup(7)));
+    settle(&mut h);
+    assert_eq!(h.ui()[combo].text(), "Screen Parts");
+    h.send(Msg::Gui(GuiMsg::PaletteGroup(0)));
+    settle(&mut h);
+    let state = screen_doc(&h, &doc);
+    let button = state
+        .palette
+        .thumbnails
+        .get("builtin.button")
+        .expect("real button picture");
+    assert_eq!((button.width(), button.height()), (18, 18));
+    assert!(
+        button.rgba().chunks_exact(4).any(|pixel| pixel[3] > 0),
+        "the button picture is drawn from its real sprite"
+    );
+    assert!(state.palette.thumbnails.contains_key("builtin.wide-button"));
+}
+
+#[test]
 fn r11c2_every_palette_part_fits_its_box_and_list_rows_do_not_overlap() {
     use crate::msg::ScreenDialogMsg;
     let Some((mut h, _temp, _hooks)) = open_0329_project("r11c2-palette-boxes", 1280, 900) else {

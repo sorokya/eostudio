@@ -1066,6 +1066,54 @@ pub fn compose_preview(
     eostudio_render::gui::paint_over(&mut rendered, &items, source as &dyn BitmapSource, fonts);
     Image::from_rgba(rendered.width, rendered.height, rendered.pixels).ok()
 }
+/// Renders one palette part on a transparent canvas for its palette picture.
+pub(crate) fn palette_part_image(
+    data: &mut GuiData,
+    project: &Project,
+    source: &AppBitmapSource,
+    elements: &[eostudio_core::gui::Element],
+    width: i32,
+    height: i32,
+) -> Option<Image> {
+    let fonts = fonts()?;
+    let width = width.max(1);
+    let height = height.max(1);
+    let template = data.screens.values().next()?.clone();
+    let key = "__palette_part__".to_owned();
+    let mut screen = template;
+    screen.key = key.clone();
+    screen.name = "Palette part".to_owned();
+    screen.kind = gui::ScreenKind::Screen;
+    screen.rect = [0, 0, width, height];
+    screen.draggable = None;
+    screen.wheel = false;
+    screen.behind.clear();
+    screen.closes.clear();
+    screen.pages.clear();
+    screen.when.clear();
+    screen.follow = None;
+    screen.layouts.clear();
+    screen.previews.clear();
+    screen.elements = elements.to_vec();
+    data.screens.insert(key.clone(), screen);
+    let preview = gui::Preview {
+        name: "Sample".to_owned(),
+        main: false,
+        hover: None,
+        hovers: Vec::new(),
+        pressed: None,
+        focused: None,
+        open: vec![key.clone()],
+        values: BTreeMap::new(),
+    };
+    let state = preview_state(data, project, &preview, &key, false, false);
+    let items = gui::evaluate_screen_with_metrics(data, &key, &state, fonts);
+    data.screens.remove(&key);
+    let mut rendered = eostudio_render::Rgba8::filled(width as u32, height as u32, [0, 0, 0, 0]);
+    eostudio_render::gui::paint_over(&mut rendered, &items, source as &dyn BitmapSource, fonts);
+    Image::from_rgba(rendered.width, rendered.height, rendered.pixels).ok()
+}
+
 /// Renders a sprite cut-out from the project graphics as a bevel image with
 /// the sprite's black color key applied.
 pub fn sprite_image(
