@@ -1565,6 +1565,131 @@ fn list_entry_name(run: &GuiRun, source: &str, entry: usize) -> Option<String> {
     }
 }
 
+fn past_tense_action(name: &str) -> String {
+    match name {
+        "Boss Bars Scan" => return "Scanned Boss Bars".to_owned(),
+        "Chat Log Switch" => return "Toggled Chat Log".to_owned(),
+        "Credits" => return "Opened Credits".to_owned(),
+        "Escape Key" => return "Pressed Escape".to_owned(),
+        "Game Help Button" => return "Clicked Game Help Button".to_owned(),
+        "Hotkey Notification Rule" => return "Changed Notification Rule".to_owned(),
+        "Keyboard Layout Switch" => return "Switched Keyboard Layout".to_owned(),
+        "Keypad Help" => return "Opened Keypad Help".to_owned(),
+        "Language Switch" => return "Switched Language".to_owned(),
+        "Music Switch" => return "Toggled Music".to_owned(),
+        "New Character" => return "Started New Character".to_owned(),
+        "Next Hair Page" => return "Went to Next Hair Page".to_owned(),
+        "Next dialog page" => return "Went to Next Dialog Page".to_owned(),
+        "Next style page" => return "Went to Next Style Page".to_owned(),
+        "Panel Button Click Gate" => return "Clicked Panel Button".to_owned(),
+        "Password Reset at Sign" => return "Opened Password Reset".to_owned(),
+        "Player Requests Switch" => return "Switched Player Requests".to_owned(),
+        "Previous Hair Page" => return "Went to Previous Hair Page".to_owned(),
+        "Previous dialog page" => return "Went to Previous Dialog Page".to_owned(),
+        "Previous style page" => return "Went to Previous Style Page".to_owned(),
+        "Private Messages Switch" => return "Toggled Private Messages".to_owned(),
+        "Right Click Inventory Item" => return "Right-clicked Inventory Item".to_owned(),
+        "Screenshot With Print Screen" => {
+            return "Took Screenshot With Print Screen".to_owned();
+        }
+        "Screenshot With Scroll Lock" => {
+            return "Took Screenshot With Scroll Lock".to_owned();
+        }
+        "Shadows Switch" => return "Toggled Shadows".to_owned(),
+        "Sound Switch" => return "Toggled Sound".to_owned(),
+        "Speech Balloons Switch" => return "Toggled Speech Balloons".to_owned(),
+        "Word Filter Switch" => return "Switched Word Filter".to_owned(),
+        _ => {}
+    }
+    let mut parts = name.splitn(2, ' ');
+    let first = parts.next().unwrap_or("");
+    let rest = parts.next();
+    let past = match first {
+        "Accept" => "Accepted",
+        "Acknowledge" => "Acknowledged",
+        "Add" => "Added",
+        "Address" => "Addressed",
+        "Agree" => "Agreed",
+        "Ask" => "Asked",
+        "Assign" => "Assigned",
+        "Back" if rest.is_none() => "Went Back",
+        "Back" => "Went back",
+        "Buy" => "Bought",
+        "Cancel" => "Cancelled",
+        "Cast" => "Cast",
+        "Change" => "Changed",
+        "Choose" => "Chose",
+        "Clear" => "Cleared",
+        "Click" => "Clicked",
+        "Close" => "Closed",
+        "Confirm" => "Confirmed",
+        "Continue" => "Continued",
+        "Craft" => "Crafted",
+        "Create" => "Created",
+        "Cycle" => "Cycled",
+        "Delete" => "Deleted",
+        "Deposit" => "Deposited",
+        "Destroy" => "Destroyed",
+        "Disband" => "Disbanded",
+        "Do" => "Did",
+        "Drag" => "Dragged",
+        "Drop" => "Dropped",
+        "Enable" => "Enabled",
+        "Enter" => "Entered",
+        "Equip" => "Equipped",
+        "Exit" => "Exited",
+        "Finish" => "Finished",
+        "Follow" => "Followed",
+        "Forget" => "Forgot",
+        "Give" => "Gave",
+        "Ignore" => "Ignored",
+        "Invite" => "Invited",
+        "Join" => "Joined",
+        "Junk" => "Junked",
+        "Leave" => "Left",
+        "Load" => "Loaded",
+        "Log" => "Logged",
+        "Look" => "Looked",
+        "Message" => "Messaged",
+        "Move" => "Moved",
+        "Open" => "Opened",
+        "Pick" => "Picked",
+        "Play" => "Played",
+        "Put" => "Put",
+        "Recover" => "Recovered",
+        "Register" => "Registered",
+        "Remove" => "Removed",
+        "Report" => "Reported",
+        "Request" => "Requested",
+        "Reset" => "Reset",
+        "Scroll" => "Scrolled",
+        "Select" => "Selected",
+        "Sell" => "Sold",
+        "Send" => "Sent",
+        "Set" => "Set",
+        "Show" => "Showed",
+        "Step" => "Stepped",
+        "Store" => "Stored",
+        "Submit" => "Submitted",
+        "Switch" => "Switched",
+        "Take" => "Took",
+        "Toggle" => "Toggled",
+        "Train" => "Trained",
+        "Turn" => "Turned",
+        "Type" => "Typed",
+        "Unequip" => "Unequipped",
+        "Use" => "Used",
+        "View" => "Viewed",
+        "Withdraw" => "Withdrew",
+        "Write" => "Wrote",
+        _ => return name.to_owned(),
+    };
+    match rest {
+        Some(rest) => format!("{past} {rest}"),
+        None => past.to_owned(),
+    }
+}
+
 fn log_action(
     data: &GuiData,
     run: &GuiRun,
@@ -1617,26 +1742,26 @@ fn log_action(
         "shop.pick" => {
             let name = item.unwrap_or_else(|| "Item".to_owned());
             let verb = match page {
-                "sell" => "Sell Item",
-                "craft" => "Craft Item",
-                _ => "Buy Item",
+                "sell" => "Sold Item",
+                "craft" => "Crafted Item",
+                _ => "Bought Item",
             };
             format!("{verb}: {name} (would be sent to the server)")
         }
         "amount.confirm-shop-buy" | "message.buy-item" => {
             let name = item.unwrap_or_else(|| "Item".to_owned());
-            format!("Buy Item: {name} (would be sent to the server)")
+            format!("Bought Item: {name} (would be sent to the server)")
         }
         "amount.confirm-shop-sell" | "message.sell-item" => {
             let name = item.unwrap_or_else(|| "Item".to_owned());
-            format!("Sell Item: {name} (would be sent to the server)")
+            format!("Sold Item: {name} (would be sent to the server)")
         }
         "message.craft-item" | "crafter.craft" => {
             let name = item.unwrap_or_else(|| "Item".to_owned());
-            format!("Craft Item: {name} (would be sent to the server)")
+            format!("Crafted Item: {name} (would be sent to the server)")
         }
         _ => {
-            let name = action_name(data, action);
+            let name = past_tense_action(&action_name(data, action));
             if action_has_effects(action) {
                 name
             } else {
@@ -1664,47 +1789,40 @@ fn normalize_status_line(run: &mut GuiRun) {
 }
 
 fn apply_events(state: &mut TryItState, data: &GuiData, events: &[RunEvent]) {
+    let mut last_line: Option<String> = None;
     for event in events {
-        match event {
+        let line = match event {
             RunEvent::Action {
                 action,
                 screen,
                 element,
                 entry,
-            } => {
-                let line = log_action(
-                    data,
-                    &state.run,
-                    action,
-                    screen,
-                    element.as_deref().unwrap_or(""),
-                    *entry,
-                );
-                push_log(state, line);
-            }
+            } => log_action(
+                data,
+                &state.run,
+                action,
+                screen,
+                element.as_deref().unwrap_or(""),
+                *entry,
+            ),
             RunEvent::Message {
                 key: _,
                 text,
                 category: _,
                 hold: _,
-            } => {
-                let line = format!("Status message: {text}");
-                push_log(state, line);
-            }
+            } => format!("Status message: {text}"),
             RunEvent::Sound { key, number: _ } => {
-                let line = format!("Sound: {}", sound_name(data, key));
-                push_log(state, line);
+                format!("Played sound: {}", sound_name(data, key))
             }
-            RunEvent::Opened { screen } => {
-                let line = format!("Opened {}", screen_name(data, screen));
-                push_log(state, line);
-            }
-            RunEvent::Closed { screen } => {
-                let line = format!("Closed {}", screen_name(data, screen));
-                push_log(state, line);
-            }
-            RunEvent::Focus { .. } | RunEvent::Changed { .. } => {}
+            RunEvent::Opened { screen } => format!("Opened {}", screen_name(data, screen)),
+            RunEvent::Closed { screen } => format!("Closed {}", screen_name(data, screen)),
+            RunEvent::Focus { .. } | RunEvent::Changed { .. } => continue,
+        };
+        if last_line.as_deref() == Some(line.as_str()) {
+            continue;
         }
+        last_line = Some(line.clone());
+        push_log(state, line);
     }
     normalize_status_line(&mut state.run);
 }

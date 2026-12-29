@@ -501,10 +501,42 @@ fn buy_page_shows_real_shop_items_and_logs_buy() {
             state
                 .log()
                 .iter()
-                .any(|line| line == &format!("Buy Item: {first} (would be sent to the server)")),
+                .any(|line| line == &format!("Bought Item: {first} (would be sent to the server)")),
             "log has the real item name: {:?}",
             state.log()
         );
+        assert!(
+            state.log().iter().any(|line| line == "Opened the buy list"),
+            "the buy page action is logged in past tense: {:?}",
+            state.log()
+        );
+        assert!(
+            !state.log().iter().any(|line| line == "Open the buy list"),
+            "the imperative preset name is not logged directly"
+        );
+    }
+    // Back and Close are past tense too, and Close is logged once.
+    click_client(&mut h, &doc, 49 + 48 + 45, 13 + 253 + 13);
+    assert!(
+        try_it_doc(&h, &doc)
+            .state
+            .log()
+            .iter()
+            .any(|line| line == "Went back to shop menu"),
+        "Back to shop menu is past tense: {:?}",
+        try_it_doc(&h, &doc).state.log
+    );
+    click_client(&mut h, &doc, 49 + 96 + 45, 13 + 253 + 13);
+    {
+        let log = try_it_doc(&h, &doc).state.log();
+        assert_eq!(
+            log.iter()
+                .filter(|line| line.as_str() == "Closed Shop")
+                .count(),
+            1,
+            "closing the shop logs once: {log:?}"
+        );
+        assert!(!log.iter().any(|line| line == "Close shop"));
     }
 }
 
