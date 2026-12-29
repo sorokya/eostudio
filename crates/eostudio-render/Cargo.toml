@@ -24,3 +24,4 @@ eostudio-core = { path = "../eostudio-core" }
 eostudio-egf = { path = "../eostudio-egf" }
 eostudio-formats = { path = "../eostudio-formats" }
 eostudio-testdata = { path = "../eostudio-testdata" }
+serde_json.workspace = true

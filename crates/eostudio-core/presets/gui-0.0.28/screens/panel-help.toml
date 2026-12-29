@@ -10,8 +10,9 @@ closes = ["panel-chat", "panel-inventory", "panel-spells", "panel-skills", "pane
 # Sys_mouse.cpp:3350-3369, TMainForm.cpp:2840-2864. Seven visible lines, 14
 # pixels apart; text MS Sans Serif 8 black (#000000) in 0.0.28. Heading lines
 # (tag bold, line_flags == "1") draw bold; link lines (link_targets nonempty)
-# draw underlined. The 0.0.28 format has no bold field: item.title records the
-# bold heading and item.underlined records only underlined links.
+# draw underlined. item.title records the bold heading and item.underlined
+# records only underlined links; bold wins when both flags are set, as it does
+# in Gfx_interface.cpp:2266-2285.
 # Hover thumb drag only in y 365..432 (Tmainform.h:626-666).
 
 [[element]]
@@ -51,6 +52,9 @@ parent = "list"
 rect = [16, 0, 430, 12]
 text = "{item.text}"
 style = "panel-list"
+[[element.case]]
+when = [{ value = "item.title", is = true }]
+bold = true
 [[element.case]]
 when = [{ value = "item.underlined", is = true }]
 underline = true

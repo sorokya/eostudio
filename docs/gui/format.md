@@ -40,7 +40,7 @@ file uses the built-in one; the first change writes that file in full; Reset to 
 ```toml
 [colors]                     # "#rrggbb"; the client's TColor numbers are 0xBBGGRR, convert them
 dialog = "#c8c8c8"
-[styles.dialog]              # text styles: font face, point size, color, underline
+[styles.dialog]              # text styles: font face, point size, color, underline, bold
 face = "MS Sans Serif"       # Fonts.cpp: 0 Arial, 1 MS Sans Serif, 2 Forte
 size = 8
 color = "dialog"             # a color name, or "#rrggbb" where the client has a fixed one
@@ -122,7 +122,7 @@ replaces those fields (any of `name`, `hidden`, `rect`, `hit`, `sprite`, `state`
 Screens whose size changes have `[[layout]]` with `when`, `rect` and `draggable`; the first that holds wins. A `list` may have `places`, the entry positions by number of entries:
 `places = { 1 = [[30, 183]], 2 = [[18, 183], [106, 183]] }`.
 `tooltip = { screen = "item-tip", at = [76, 50], flip = [630, 63] }`: tips are screens of kind popup, drawn from the same elements, placed at the hovered part.
-Style names may be combined with `underline = true` and `size` on a label.
+Style names may be combined with `underline = true`, `bold = true` and `size` on a label.
 
 Values may supply looks: `color`, `style`, `sprite`, `state`, `alpha` and `rect` sizes take `{ value = "item.color" }` (chat lines, tip lines, colored names). A value of type color is a
 theme color name or "#rrggbb"; choices list the ones the client uses.

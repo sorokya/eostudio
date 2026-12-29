@@ -13,6 +13,7 @@ const XP_SANS: &[u8] = include_bytes!("../../../../bevel/assets/fonts/bevel-xp-s
 const VISTA_SANS: &[u8] = include_bytes!("../../../../bevel/assets/fonts/bevel-vista-sans.bvf");
 const UI_SANS: &[u8] = include_bytes!("../../../../bevel/assets/fonts/bevel-ui-sans.bvf");
 const CAPTION_SANS: &[u8] = include_bytes!("../../../../bevel/assets/fonts/bevel-caption-sans.bvf");
+const ARIAL_METRIC: &[u8] = include_bytes!("../../../../bevel/assets/fonts/bevel-arial-metric.bvf");
 
 const LICENSE_WINE: &str = include_str!("../../../../bevel/assets/fonts/LICENSE-Wine-fonts.txt");
 const LICENSE_APACHE: &str =
@@ -21,6 +22,8 @@ const LICENSE_SELAWIK: &str =
     include_str!("../../../../bevel/assets/fonts/LICENSE-OFL-1.1-Selawik.txt");
 const LICENSE_FIRA: &str =
     include_str!("../../../../bevel/assets/fonts/LICENSE-OFL-1.1-FiraSans.txt");
+const LICENSE_LIBERATION: &str =
+    include_str!("../../../../bevel/assets/fonts/LICENSE-OFL-1.1-Liberation.txt");
 
 /// The theme font families and their strikes, in registration order.
 pub fn register(ui: &mut Ui<Msg>) {
@@ -29,6 +32,7 @@ pub fn register(ui: &mut Ui<Msg>) {
         ("bevel Vista UI Sans", VISTA_SANS),
         ("bevel UI Sans", UI_SANS),
         ("bevel Caption Sans", CAPTION_SANS),
+        ("bevel Metric Sans", ARIAL_METRIC),
     ] {
         let font = Font::from_bytes(bytes).expect("the embedded theme font is valid");
         ui.set_theme_font(family, font);
@@ -56,5 +60,9 @@ pub const LICENSES: &[(&str, &str)] = &[
     (
         "bevel Caption Sans (Fira Sans Bold, modified) — SIL Open Font License 1.1",
         LICENSE_FIRA,
+    ),
+    (
+        "bevel Metric Sans (Liberation Sans, modified) — SIL Open Font License 1.1",
+        LICENSE_LIBERATION,
     ),
 ];

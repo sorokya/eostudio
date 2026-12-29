@@ -73,6 +73,7 @@ pub struct TextStyle {
     pub size: i32,
     pub color: String,
     pub underline: bool,
+    pub bold: bool,
 }
 
 /// How a sprite treats its source color key.
@@ -706,6 +707,7 @@ pub struct CaseFields {
     pub width: Option<NumericRef>,
     pub height: Option<NumericRef>,
     pub underline: Option<bool>,
+    pub bold: Option<bool>,
     pub size: Option<i32>,
     pub align: Option<Align>,
     pub wrap: Option<i32>,
@@ -802,6 +804,7 @@ pub struct Element {
     pub width: Option<NumericRef>,
     pub height: Option<NumericRef>,
     pub underline: Option<bool>,
+    pub bold: Option<bool>,
     pub size: Option<i32>,
     pub align: Option<Align>,
     pub wrap: Option<i32>,
@@ -890,6 +893,7 @@ impl Element {
             width: self.width.clone(),
             height: self.height.clone(),
             underline: self.underline,
+            bold: self.bold,
             size: self.size,
             align: self.align,
             wrap: self.wrap,
@@ -1053,6 +1057,9 @@ impl Element {
         }
         if let Some(value) = patch.underline {
             self.underline = Some(value);
+        }
+        if let Some(value) = patch.bold {
+            self.bold = Some(value);
         }
         if let Some(value) = patch.size {
             self.size = Some(value);
