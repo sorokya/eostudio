@@ -16,9 +16,18 @@ use crate::types::{BitmapRef, BitmapSource, Rgba8};
 
 /// The text part of GUI painting: measuring and drawing one line of text.
 pub trait TextRenderer {
-    /// Returns `(width, line_height)` in pixels for one line of text.
+    /// Returns `(width, line_height)` in pixels for one line of regular text.
     fn measure(&self, text: &str, face: &str, size: i32) -> (i32, i32);
-    /// Draws one line of text with its top-left at `(x, y)`.
+
+    /// Returns `(width, line_height)` in pixels for one line, choosing the bold
+    /// face when `bold` is set (or emboldening it when the face has no bold
+    /// strike, like Windows' GDI).
+    fn measure_weight(&self, text: &str, face: &str, size: i32, bold: bool) -> (i32, i32) {
+        let _ = bold;
+        self.measure(text, face, size)
+    }
+
+    /// Draws one line of regular text with its top-left at `(x, y)`.
     #[allow(clippy::too_many_arguments)]
     fn draw_line(
         &self,
@@ -31,6 +40,24 @@ pub trait TextRenderer {
         x: i32,
         y: i32,
     );
+
+    /// Draws one line with the requested weight.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_line_weight(
+        &self,
+        image: &mut Rgba8,
+        text: &str,
+        face: &str,
+        size: i32,
+        color: [u8; 3],
+        bold: bool,
+        underline: bool,
+        x: i32,
+        y: i32,
+    ) {
+        let _ = bold;
+        self.draw_line(image, text, face, size, color, underline, x, y);
+    }
 
     /// Draws one line with alpha and an optional screen clip rectangle.
     #[allow(clippy::too_many_arguments)]
@@ -50,6 +77,26 @@ pub trait TextRenderer {
         let _ = alpha;
         self.draw_line(image, text, face, size, color, underline, x, y);
     }
+
+    /// Draws one weighted line with alpha and an optional screen clip rectangle.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_line_styled_weight(
+        &self,
+        image: &mut Rgba8,
+        text: &str,
+        face: &str,
+        size: i32,
+        color: [u8; 3],
+        bold: bool,
+        underline: bool,
+        x: i32,
+        y: i32,
+        clip: Option<[i32; 4]>,
+        alpha: u8,
+    ) {
+        let _ = bold;
+        self.draw_line_styled(image, text, face, size, color, underline, x, y, clip, alpha);
+    }
 }
 
 /// Parses one `.bvf` font into its strikes (see `bevel/crates/bevel/src/text/font.rs`).
@@ -65,6 +112,7 @@ struct BvfStrike {
     ascent: u16,
     bits: u8,
     scale: u8,
+    weight: u16,
     glyphs: HashMap<char, BvfGlyph>,
     data: Vec<u8>,
     kerning: HashMap<(char, char), i16>,
@@ -140,7 +188,7 @@ impl BvfFont {
             if bits != 1 && bits != 8 {
                 return Err(format!("unsupported glyph bit depth {bits}"));
             }
-            let (scale, _weight) = if version == 2 {
+            let (scale, weight) = if version == 2 {
                 let scale = reader.u8()?;
                 let weight = reader.u16()?;
                 (scale.max(1), weight)
@@ -192,6 +240,7 @@ impl BvfFont {
                 ascent,
                 bits,
                 scale,
+                weight,
                 glyphs,
                 data,
                 kerning,
@@ -203,12 +252,26 @@ impl BvfFont {
         Ok(Self { strikes })
     }
 
-    fn strike(&self, size: i32) -> &BvfStrike {
+    /// Chooses the strike for `size` and weight. Windows' bold is a real bold
+    /// face when the font has one, and GDI's synthetic emboldening (one extra
+    /// pixel per advance and one per string, per the recorder's `.eofont`
+    /// overhang) when it does not (MS Sans Serif from Wine's bitmap font).
+    fn strike(&self, size: i32, bold: bool) -> (&BvfStrike, bool) {
         let requested = size.clamp(0, i32::from(u16::MAX)) as u16;
-        self.strikes
+        let weight = if bold { 700 } else { 400 };
+        let (strike, synthetic_bold) = self
+            .strikes
             .iter()
-            .min_by_key(|strike| (strike.point_size.abs_diff(requested), strike.scale))
-            .unwrap_or(&self.strikes[0])
+            .map(|strike| (strike, bold && strike.weight != 700))
+            .min_by_key(|(strike, _)| {
+                (
+                    strike.point_size.abs_diff(requested),
+                    strike.weight.abs_diff(weight),
+                    strike.scale,
+                )
+            })
+            .unwrap_or((&self.strikes[0], false));
+        (strike, synthetic_bold)
     }
 }
 
@@ -309,8 +372,9 @@ fn find_glyph(strike: &BvfStrike, ch: char) -> Option<(char, &BvfGlyph)> {
     })
 }
 
-fn measure_with_font(font: &BvfFont, text: &str, size: i32) -> (i32, i32) {
-    let strike = font.strike(size);
+fn measure_with_font(font: &BvfFont, text: &str, size: i32, bold: bool) -> (i32, i32) {
+    let (strike, synthetic_bold) = font.strike(size, bold);
+    let extra = i32::from(synthetic_bold);
     let mut pen = 0i32;
     let mut previous = None;
     for ch in text.chars() {
@@ -320,8 +384,14 @@ fn measure_with_font(font: &BvfFont, text: &str, size: i32) -> (i32, i32) {
         if let Some(previous) = previous {
             pen += strike.logical_kerning(previous, glyph_ch);
         }
-        pen += strike.logical_advance(glyph);
+        pen += strike.logical_advance(glyph) + extra;
         previous = Some(glyph_ch);
+    }
+    if synthetic_bold && !text.is_empty() {
+        // GDI's synthetic bold reports one pixel of overhang per string
+        // (tmOverhang, see eo-verity client/tools/fontgen/FontGen.cpp:252-260
+        // and platform/src/text/FontLibrary.cpp:46-55).
+        pen += 1;
     }
     (pen, strike.logical_height())
 }
@@ -333,14 +403,16 @@ fn draw_with_font(
     text: &str,
     size: i32,
     color: [u8; 3],
+    bold: bool,
     underline: bool,
     x: i32,
     y: i32,
     clip: Option<[i32; 4]>,
     alpha: u8,
 ) {
-    let strike = font.strike(size);
+    let (strike, synthetic_bold) = font.strike(size, bold);
     let scale = i32::from(strike.scale.max(1));
+    let extra = i32::from(synthetic_bold);
     let mut pen = 0i32;
     let mut previous = None;
     for ch in text.chars() {
@@ -352,11 +424,21 @@ fn draw_with_font(
         }
         let gx = x + pen + logical(i32::from(glyph.left), strike.scale);
         let gy = y + logical(i32::from(glyph.top), strike.scale);
-        let gw = i32::from(glyph.width);
+        let gw = i32::from(glyph.width) + extra * scale;
         let gh = i32::from(glyph.height);
         for py in 0..gh {
             for px in 0..gw {
-                let coverage = strike.coverage(glyph, px as u16, py as u16);
+                let mut coverage = if px < i32::from(glyph.width) {
+                    strike.coverage(glyph, px as u16, py as u16)
+                } else {
+                    0
+                };
+                if synthetic_bold && px >= scale {
+                    let left = (px - scale) as u16;
+                    if i32::from(left) < i32::from(glyph.width) {
+                        coverage = coverage.max(strike.coverage(glyph, left, py as u16));
+                    }
+                }
                 if coverage == 0 {
                     continue;
                 }
@@ -375,11 +457,11 @@ fn draw_with_font(
                 set_pixel(image, dx, dy, color, coverage);
             }
         }
-        pen += strike.logical_advance(glyph);
+        pen += strike.logical_advance(glyph) + extra;
         previous = Some(glyph_ch);
     }
     if underline {
-        let width = measure_with_font(font, text, size).0;
+        let width = measure_with_font(font, text, size, bold).0;
         let line_y = y + strike.logical_ascent() + 1;
         for px in 0..width.max(1) {
             let dx = x + px;
@@ -395,7 +477,11 @@ fn draw_with_font(
 
 impl TextRenderer for BvfFont {
     fn measure(&self, text: &str, _face: &str, size: i32) -> (i32, i32) {
-        measure_with_font(self, text, size)
+        measure_with_font(self, text, size, false)
+    }
+
+    fn measure_weight(&self, text: &str, _face: &str, size: i32, bold: bool) -> (i32, i32) {
+        measure_with_font(self, text, size, bold)
     }
 
     fn draw_line(
@@ -409,7 +495,26 @@ impl TextRenderer for BvfFont {
         x: i32,
         y: i32,
     ) {
-        draw_with_font(self, image, text, size, color, underline, x, y, None, 255)
+        draw_with_font(
+            self, image, text, size, color, false, underline, x, y, None, 255,
+        )
+    }
+
+    fn draw_line_weight(
+        &self,
+        image: &mut Rgba8,
+        text: &str,
+        _face: &str,
+        size: i32,
+        color: [u8; 3],
+        bold: bool,
+        underline: bool,
+        x: i32,
+        y: i32,
+    ) {
+        draw_with_font(
+            self, image, text, size, color, bold, underline, x, y, None, 255,
+        )
     }
 
     fn draw_line_styled(
@@ -425,12 +530,35 @@ impl TextRenderer for BvfFont {
         clip: Option<[i32; 4]>,
         alpha: u8,
     ) {
-        draw_with_font(self, image, text, size, color, underline, x, y, clip, alpha)
+        draw_with_font(
+            self, image, text, size, color, false, underline, x, y, clip, alpha,
+        )
+    }
+
+    fn draw_line_styled_weight(
+        &self,
+        image: &mut Rgba8,
+        text: &str,
+        _face: &str,
+        size: i32,
+        color: [u8; 3],
+        bold: bool,
+        underline: bool,
+        x: i32,
+        y: i32,
+        clip: Option<[i32; 4]>,
+        alpha: u8,
+    ) {
+        draw_with_font(
+            self, image, text, size, color, bold, underline, x, y, clip, alpha,
+        )
     }
 }
 
-/// The client faces: MS Sans Serif uses `wine-ms-sans-serif.bvf`; Arial uses
-/// the closest available strike, `bevel-ui-sans.bvf` (Selawik 9 pt).
+/// The client faces: MS Sans Serif uses `wine-ms-sans-serif.bvf` (with GDI
+/// synthetic bold where it has no bold strike); Arial uses
+/// `bevel-arial-metric.bvf`, Liberation Sans strikes at the client's sizes in
+/// regular and bold.
 #[derive(Debug, Clone)]
 pub struct GuiFonts {
     pub sans: BvfFont,
@@ -456,7 +584,11 @@ impl GuiFonts {
 
 impl TextRenderer for GuiFonts {
     fn measure(&self, text: &str, face: &str, size: i32) -> (i32, i32) {
-        measure_with_font(self.font_for(face), text, size)
+        measure_with_font(self.font_for(face), text, size, false)
+    }
+
+    fn measure_weight(&self, text: &str, face: &str, size: i32, bold: bool) -> (i32, i32) {
+        measure_with_font(self.font_for(face), text, size, bold)
     }
 
     fn draw_line(
@@ -476,6 +608,34 @@ impl TextRenderer for GuiFonts {
             text,
             size,
             color,
+            false,
+            underline,
+            x,
+            y,
+            None,
+            255,
+        );
+    }
+
+    fn draw_line_weight(
+        &self,
+        image: &mut Rgba8,
+        text: &str,
+        face: &str,
+        size: i32,
+        color: [u8; 3],
+        bold: bool,
+        underline: bool,
+        x: i32,
+        y: i32,
+    ) {
+        draw_with_font(
+            self.font_for(face),
+            image,
+            text,
+            size,
+            color,
+            bold,
             underline,
             x,
             y,
@@ -503,6 +663,36 @@ impl TextRenderer for GuiFonts {
             text,
             size,
             color,
+            false,
+            underline,
+            x,
+            y,
+            clip,
+            alpha,
+        );
+    }
+
+    fn draw_line_styled_weight(
+        &self,
+        image: &mut Rgba8,
+        text: &str,
+        face: &str,
+        size: i32,
+        color: [u8; 3],
+        bold: bool,
+        underline: bool,
+        x: i32,
+        y: i32,
+        clip: Option<[i32; 4]>,
+        alpha: u8,
+    ) {
+        draw_with_font(
+            self.font_for(face),
+            image,
+            text,
+            size,
+            color,
+            bold,
             underline,
             x,
             y,
@@ -700,18 +890,19 @@ fn draw_text(
     renderer: &dyn TextRenderer,
     clip: Option<[i32; 4]>,
 ) {
-    let (width, _height) = renderer.measure(&text.text, &text.face, text.size);
+    let (width, _height) = renderer.measure_weight(&text.text, &text.face, text.size, text.bold);
     let left = match text.align {
         Align::Center => text.x - width / 2,
         Align::Right => text.x - width,
         _ => text.x,
     };
-    renderer.draw_line_styled(
+    renderer.draw_line_styled_weight(
         image,
         &text.text,
         &text.face,
         text.size,
         text.color,
+        text.bold,
         text.underline,
         left,
         text.y,
@@ -849,7 +1040,7 @@ mod tests {
     use eostudio_core::gui::{DrawFill, DrawItem, DrawKind, DrawText};
 
     const SANS: &[u8] = include_bytes!("../../../../bevel/assets/fonts/wine-ms-sans-serif.bvf");
-    const ARIAL: &[u8] = include_bytes!("../../../../bevel/assets/fonts/bevel-ui-sans.bvf");
+    const ARIAL: &[u8] = include_bytes!("../../../../bevel/assets/fonts/bevel-arial-metric.bvf");
 
     #[test]
     fn paints_sprite_fill_text_and_alpha_with_client_rules() {
@@ -898,6 +1089,7 @@ mod tests {
                     color: [255, 255, 255],
                     alpha: 255,
                     underline: true,
+                    bold: false,
                     x: 30,
                     y: 5,
                     width: 20,
@@ -959,5 +1151,141 @@ mod tests {
         let (aw, ah) = fonts.measure("Hello", "Arial", 10);
         assert!(aw > 0 && ah > 0);
         assert!(BvfFont::from_bytes(b"nope").is_err());
+    }
+
+    #[test]
+    fn fonts_match_client_metrics_for_made_up_sentences() {
+        let fonts = GuiFonts::new(SANS, ARIAL).expect("fonts");
+        // Expected values are the Windows GDI widths of the client's Arial
+        // (Liberation Sans in the Arial cell) and MS Sans Serif faces, taken
+        // from the eo-verity .eofont metrics used for the reference captures;
+        // heights are this renderer's line cells (Arial's Windows cell is
+        // 1 to 2 px taller at 7-10 and 20 pt).
+        let sentences = [
+            "Sphinx of black quartz, judge my vow.",
+            "Pack my box with five dozen liquor jugs.",
+        ];
+        let arial = [
+            (6, false, [(123, 9), (131, 9)]),
+            (6, true, [(140, 9), (148, 9)]),
+            (7, false, [(161, 11), (170, 11)]),
+            (7, true, [(175, 11), (186, 11)]),
+            (8, false, [(185, 13), (194, 13)]),
+            (8, true, [(207, 13), (221, 13)]),
+            (9, false, [(201, 14), (214, 14)]),
+            (9, true, [(212, 14), (225, 14)]),
+            (10, false, [(219, 15), (232, 15)]),
+            (10, true, [(244, 15), (258, 15)]),
+            (16, false, [(346, 24), (368, 24)]),
+            (16, true, [(383, 24), (405, 24)]),
+            (20, false, [(455, 31), (480, 31)]),
+            (20, true, [(503, 31), (534, 31)]),
+        ];
+        for (size, bold, expected) in arial {
+            for (sentence, want) in sentences.iter().zip(expected) {
+                assert_eq!(
+                    fonts.measure_weight(sentence, "Arial", size, bold),
+                    want,
+                    "Arial {size} pt {}: {sentence:?}",
+                    if bold { "bold" } else { "regular" }
+                );
+            }
+        }
+        let sans = [
+            (8, false, [(179, 13), (188, 13)]),
+            (8, true, [(217, 13), (229, 13)]),
+            (10, false, [(220, 16), (233, 16)]),
+            (10, true, [(258, 16), (274, 16)]),
+            (12, false, [(262, 20), (275, 20)]),
+            (12, true, [(300, 20), (316, 20)]),
+        ];
+        for (size, bold, expected) in sans {
+            for (sentence, want) in sentences.iter().zip(expected) {
+                assert_eq!(
+                    fonts.measure_weight(sentence, "MS Sans Serif", size, bold),
+                    want,
+                    "MS Sans Serif {size} pt {}: {sentence:?}",
+                    if bold { "bold" } else { "regular" }
+                );
+            }
+        }
+        // 0.0.28's 7 pt MS Sans Serif requests Windows' 8 pt bitmap strike.
+        assert_eq!(
+            fonts.measure_weight(sentences[0], "MS Sans Serif", 7, false),
+            (179, 13)
+        );
+        // Bold selection uses the real bold strike for Arial and GDI's
+        // +1 px advance plus +1 px overhang for MS Sans Serif.
+        assert!(
+            fonts.measure_weight("Text", "Arial", 10, true).0
+                > fonts.measure("Text", "Arial", 10).0
+        );
+        let regular = fonts.measure_weight("Text", "MS Sans Serif", 8, false);
+        let bold = fonts.measure_weight("Text", "MS Sans Serif", 8, true);
+        assert_eq!(bold.0, regular.0 + "Text".len() as i32 + 1);
+        assert_eq!(bold.1, regular.1);
+    }
+
+    #[test]
+    fn bold_and_underline_draw_expected_pixels() {
+        let fonts = GuiFonts::new(SANS, ARIAL).expect("fonts");
+        let mut image = Rgba8::filled(64, 32, [0, 0, 0, 255]);
+        fonts.draw_line_weight(
+            &mut image,
+            "AB",
+            "MS Sans Serif",
+            8,
+            [255, 255, 255],
+            true,
+            true,
+            2,
+            2,
+        );
+        let width = fonts.measure_weight("AB", "MS Sans Serif", 8, true).0 as u32;
+        let mut ink = 0;
+        for y in 0..32u32 {
+            for x in 0..64u32 {
+                if let Some(pixel) = image.pixel(x, y)
+                    && pixel[0] == 255
+                {
+                    if y == 14 {
+                        assert!((2..2 + width).contains(&x));
+                    } else {
+                        ink += 1;
+                    }
+                }
+            }
+        }
+        assert!(ink > 0, "bold glyphs draw ink");
+        for x in 2..2 + width {
+            assert_eq!(
+                image.pixel(x, 14),
+                Some([255, 255, 255, 255]),
+                "underline covers bold overhang at x {x}"
+            );
+        }
+        let mut arial = Rgba8::filled(64, 32, [0, 0, 0, 255]);
+        fonts.draw_line_weight(
+            &mut arial,
+            "AB",
+            "Arial",
+            10,
+            [255, 255, 255],
+            true,
+            false,
+            2,
+            2,
+        );
+        let mut arial_ink = 0;
+        for y in 0..32u32 {
+            for x in 0..64u32 {
+                if let Some(pixel) = arial.pixel(x, y)
+                    && pixel[0] == 255
+                {
+                    arial_ink += 1;
+                }
+            }
+        }
+        assert!(arial_ink > 0, "Arial bold draws ink");
     }
 }

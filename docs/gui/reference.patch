@@ -1,7 +1,7 @@
 diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
 --- a/client/adapt/GuiReference.cpp	1970-01-01 00:00:00.000000000 -0500
-+++ b/client/adapt/GuiReference.cpp	2026-12-29 03:41:32.366745000 -0500
-@@ -0,0 +1,5108 @@
++++ b/client/adapt/GuiReference.cpp	2026-12-29 06:15:02.714336085 -0500
+@@ -0,0 +1,5116 @@
 +// GUI reference driver: sets the 0.3.29K client's state directly (no server), renders each screen/state once, and
 +// writes its picture and drawing-call record (docs/gui/reference.md). Built into the 0.3.29K tree only.
 +#include <vcl.h>
@@ -350,6 +350,7 @@ diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
 +    menu.background_id = 130;
 +    menu.artwork_id = 141;
 +    MainForm->gfx->side_artwork_id = 161;
++    MainForm->gfx->LoadMenuGraphics(MainForm->config->GetSkipSoftpad());
 +    if (kind == "main") {
 +        MainForm->gfx->LoadMainMenuScreen(false);
 +    } else if (kind == "create-account") {
@@ -522,8 +523,8 @@ diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
 +    }
 +    MainForm->animation->menu->login_enabled = true;
 +    MainForm->animation->menu->delete_armed_slot = 0;
-+    MenuGraphicsFor("character-select");
 +    MainForm->animation->SetSubState(MenuScreen_CharacterSelect);
++    MenuGraphicsFor("character-select");
 +}
 +
 +void Driver::AddCreateCharacter()
@@ -898,6 +899,7 @@ diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
 +    st.stat_cha = 6;
 +    st.is_low_health = false;
 +    st.flash_ticks = 0;
++    st.blink_phase = 0;
 +    st.MarkDirty();
 +
 +    auto& bars = *MainForm->animation->interface_controller->game_bars;
@@ -964,6 +966,7 @@ diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
 +    anim.game->form_visible = false;
 +    anim.game->amount_box_visible = false;
 +    anim.game->player_menu_visible = false;
++    anim.game->player_menu_hovered_option = -1;
 +    anim.game->message_ok_hovered = false;
 +    anim.game->message_cancel_hovered = false;
 +    anim.game->large_box_ok_hovered = false;
@@ -1003,6 +1006,7 @@ diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
 +    anim.interface_controller->status->is_low_health = false;
 +    anim.interface_controller->status->low_health_ticks = 0;
 +    anim.interface_controller->status->flash_ticks = 0;
++    anim.interface_controller->status->blink_phase = 0;
 +    anim.interface_controller->status->stat_points = 5;
 +    anim.interface_controller->status->skill_points = 3;
 +    anim.interface_controller->status->health = 86;
@@ -1143,6 +1147,7 @@ diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
 +    anim.book->scroll_up_hovered = false;
 +    anim.book->scroll_down_hovered = false;
 +    anim.paperdoll->close_hovered = false;
++    anim.paperdoll->hovered_slot = PaperdollSlot_None;
 +    anim.paperdoll->tooltip->Hide();
 +    anim.captcha->ok_hovered = false;
 +    anim.visual_doc->close_hovered = false;
@@ -1338,12 +1343,13 @@ diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
 +
 +    // ---- Credits ----
 +    ResetMenu();
-+    MenuGraphicsFor("main");
 +    MainForm->animation->SetSubState(MenuScreen_Credits);
++    MainForm->gfx->menu->background_id = 130;
++    MainForm->gfx->LoadMenuBackground();
 +    MainForm->SampleCreditNameColor();
 +    {
 +        auto* credits = MainForm->animation->credits;
-+        credits->is_running = true;
++        credits->Start();
 +        credits->shown_lines->Clear();
 +        credits->shown_styles->Clear();
 +        credits->shown_y->Clear();
@@ -1387,53 +1393,53 @@ diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
 +    // ---- Login layouts ----
 +    {
 +        ResetMenu();
-+        MenuGraphicsFor("login");
 +        AddLoginEdits(true, false);
++        MenuGraphicsFor("login");
 +        Snap("login-plain-empty", "login", "plain-empty", "Account and password boxes, skip softpad on",
 +             "Account name box focused", [&] { RenderMenu(); });
 +    }
 +    {
 +        ResetMenu();
-+        MenuGraphicsFor("login");
 +        AddLoginEdits(true, true);
++        MenuGraphicsFor("login");
 +        Snap("login-plain-filled", "login", "plain-filled", "Account newplayer, password Secret123!",
 +             "Account name box focused", [&] { RenderMenu(); });
 +    }
 +    {
 +        ResetMenu();
-+        MenuGraphicsFor("login");
 +        AddLoginEdits(true, true);
++        MenuGraphicsFor("login");
 +        MainForm->animation->menu->confirm_ok_hover = true;
 +        Snap("login-plain-confirm-hover", "login", "plain-confirm-hover", "Filled login", "OK button",
 +             [&] { RenderMenu(); });
 +    }
 +    {
 +        ResetMenu();
-+        MenuGraphicsFor("login");
 +        AddLoginEdits(true, true);
++        MenuGraphicsFor("login");
 +        MainForm->animation->menu->login_ok_button_hover = true;
 +        Snap("login-plain-login-hover", "login", "plain-login-hover", "Filled login", "Login button",
 +             [&] { RenderMenu(); });
 +    }
 +    {
 +        ResetMenu();
-+        MenuGraphicsFor("login");
 +        AddLoginEdits(true, true);
++        MenuGraphicsFor("login");
 +        MainForm->animation->menu->login_cancel_button_hover = true;
 +        Snap("login-plain-cancel-hover", "login", "plain-cancel-hover", "Filled login", "Cancel checkbox",
 +             [&] { RenderMenu(); });
 +    }
 +    {
 +        ResetMenu();
-+        MenuGraphicsFor("login");
 +        AddLoginEdits(false, false);
++        MenuGraphicsFor("login");
 +        Snap("login-account-grid-empty", "login", "account-grid-empty",
 +             "Lower panel with soft keypad, account name box", "Account name box focused", [&] { RenderMenu(); });
 +    }
 +    {
 +        ResetMenu();
-+        MenuGraphicsFor("login");
 +        AddLoginEdits(false, true);
++        MenuGraphicsFor("login");
 +        Snap("login-account-grid-filled", "login", "account-grid-filled",
 +             "Lower panel with soft keypad, account name newplayer", "Account name box focused",
 +             [&] { RenderMenu(); });
@@ -1484,9 +1490,9 @@ diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
 +    // ---- Password reset steps ----
 +    {
 +        ResetMenu();
-+        MenuGraphicsFor("password-reset-1");
 +        MainForm->animation->SetSubState(MenuScreen_PasswordReset);
 +        MainForm->animation->menu->recover_step = 0;
++        MenuGraphicsFor("password-reset-1");
 +        MainForm->edits->Clear();
 +        MainForm->edits->AddEdit(EditId_AccountName, EditGroup_Menu, ACCOUNT_FORM_EDIT_X, 300, 242, EDIT_LINE_HEIGHT);
 +        MainForm->edits->SetAllowSpaces(EditId_AccountName, true);
@@ -1500,9 +1506,9 @@ diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
 +    }
 +    {
 +        ResetMenu();
-+        MenuGraphicsFor("password-reset-2");
 +        MainForm->animation->SetSubState(MenuScreen_PasswordReset);
 +        MainForm->animation->menu->recover_step = 2;
++        MenuGraphicsFor("password-reset-2");
 +        MainForm->animation->account_name = "Newplayer";
 +        MainForm->edits->Clear();
 +        MainForm->edits->AddEdit(EditId_Code, EditGroup_Menu, ACCOUNT_FORM_EDIT_X, 300, 80, EDIT_LINE_HEIGHT);
@@ -1519,9 +1525,9 @@ diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
 +    }
 +    {
 +        ResetMenu();
-+        MenuGraphicsFor("password-reset-3");
 +        MainForm->animation->SetSubState(MenuScreen_PasswordReset);
 +        MainForm->animation->menu->recover_step = 3;
++        MenuGraphicsFor("password-reset-3");
 +        MainForm->animation->account_name = "Newplayer";
 +        MainForm->edits->Clear();
 +        MainForm->edits->AddEdit(EditId_AccountPassword, EditGroup_Menu, ACCOUNT_FORM_EDIT_X, 300, 242,
@@ -1548,11 +1554,11 @@ diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
 +    // ---- Sign-up code steps ----
 +    {
 +        ResetMenu();
-+        MenuGraphicsFor("signup-0");
 +        MainForm->animation->SetSubState(MenuScreen_SignupCode);
++        MainForm->animation->menu->activation_step = 1;
++        MenuGraphicsFor("signup-0");
 +        MainForm->animation->account_name = "Newplayer";
 +        MainForm->animation->account_email = "alex@example.com";
-+        MainForm->animation->menu->activation_step = 1;
 +        MainForm->gfx->menu->email_text_set = false;
 +        Snap("signup-code-wait", "sign-up code", "wait",
 +             "Notice with account Newplayer and email alex@example.com, no code box yet", "",
@@ -1560,11 +1566,11 @@ diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
 +    }
 +    {
 +        ResetMenu();
-+        MenuGraphicsFor("signup-1");
 +        MainForm->animation->SetSubState(MenuScreen_SignupCode);
++        MainForm->animation->menu->activation_step = 2;
++        MenuGraphicsFor("signup-1");
 +        MainForm->animation->account_name = "Newplayer";
 +        MainForm->animation->account_email = "alex@example.com";
-+        MainForm->animation->menu->activation_step = 2;
 +        MainForm->gfx->menu->email_text_set = false;
 +        MainForm->edits->Clear();
 +        MainForm->edits->AddEdit(EditId_Code, EditGroup_Menu, ACCOUNT_FORM_EDIT_X, 320, 80, EDIT_LINE_HEIGHT);
@@ -1673,6 +1679,8 @@ diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
 +        MainForm->animation->menu->message_shows_image = image;
 +        MainForm->animation->menu->message_close_button_hover = showCloseHover;
 +        MainForm->animation->menu->message_confirm_button_hover = showConfirmHover;
++        if (kind == MessageBoxKind_Progress)
++            MainForm->animation->reply_progress = 142;
 +        Snap("menu-message-" + state, "menu message box", state, contents, hovered, [&] { RenderMenu(); });
 +    };
 +    msgState("plain", MessageBoxKind_Plain, "Information", "Please check the fields and try again.",
@@ -1699,7 +1707,7 @@ diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
 +        MainForm->animation->SetSubState(MenuScreen_Main);
 +        MainForm->animation->menu->ShowMessageBox(MessageBoxKind_Progress, "Creating account",
 +                                                  "Please wait while your account is created.");
-+        MainForm->animation->account_progress = 142;
++        MainForm->animation->reply_progress = 142;
 +        Snap("menu-message-progress-filled", "menu message box", "progress-filled",
 +             "Progress box at 142 of 260 pixels", "", [&] { RenderMenu(); });
 +    }
@@ -1752,7 +1760,7 @@ diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
 +        ResetMenu();
 +        CharacterSelect(3);
 +        MainForm->animation->menu->is_loading_world = true;
-+        MainForm->animation->menu->loading_frame = frame;
++        MainForm->animation->menu->loading_frame = frame % 8;
 +        MainForm->animation->menu->loading_tip = "Tip: press F1 for the game help.";
 +        MainForm->animation->menu->SetEnteringGame(entering);
 +        MainForm->animation->menu->SetMapNeeded(mapNeeded);
@@ -3581,9 +3589,9 @@ diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
 +    }
 +    auto resetStep3 = [&] {
 +        ResetMenu();
-+        MenuGraphicsFor("password-reset-3");
 +        MainForm->animation->SetSubState(MenuScreen_PasswordReset);
 +        MainForm->animation->menu->recover_step = 3;
++        MenuGraphicsFor("password-reset-3");
 +        MainForm->animation->account_name = "Newplayer";
 +        MainForm->edits->Clear();
 +        MainForm->edits->AddEdit(EditId_AccountPassword, EditGroup_Menu, ACCOUNT_FORM_EDIT_X, 300, 242,
@@ -3624,11 +3632,11 @@ diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
 +    }
 +    auto signupEntry = [&] {
 +        ResetMenu();
-+        MenuGraphicsFor("signup-1");
 +        MainForm->animation->SetSubState(MenuScreen_SignupCode);
++        MainForm->animation->menu->activation_step = 2;
++        MenuGraphicsFor("signup-1");
 +        MainForm->animation->account_name = "Newplayer";
 +        MainForm->animation->account_email = "alex@example.com";
-+        MainForm->animation->menu->activation_step = 2;
 +        MainForm->gfx->menu->email_text_set = false;
 +        MainForm->edits->Clear();
 +        MainForm->edits->AddEdit(EditId_Code, EditGroup_Menu, ACCOUNT_FORM_EDIT_X, 320, 80, EDIT_LINE_HEIGHT);
@@ -3674,7 +3682,7 @@ diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
 +        MainForm->animation->SetSubState(MenuScreen_Main);
 +        MainForm->animation->menu->ShowMessageBox(MessageBoxKind_Progress, "Creating account",
 +                                                  "Please wait while your account is created.");
-+        MainForm->animation->account_progress = 142;
++        MainForm->animation->reply_progress = 142;
 +        MainForm->animation->menu->message_close_button_hover = true;
 +        Snap("menu-message-progress-cancel-hover", "menu message box", "progress-cancel-hover",
 +             "Progress box with Cancel hovered", "Cancel button", [&] { RenderMenu(); });
@@ -5112,7 +5120,7 @@ diff --git a/client/adapt/GuiReference.cpp b/client/adapt/GuiReference.cpp
 +#endif // VERITY_GAME_0329K
 diff --git a/client/adapt/GuiReference.h b/client/adapt/GuiReference.h
 --- a/client/adapt/GuiReference.h	1970-01-01 00:00:00.000000000 -0500
-+++ b/client/adapt/GuiReference.h	2026-12-29 02:04:37.686364000 -0500
++++ b/client/adapt/GuiReference.h	2026-12-29 02:04:37.686364328 -0500
 @@ -0,0 +1,4 @@
 +#pragma once
 +namespace verity::gui_reference {
@@ -5120,8 +5128,8 @@ diff --git a/client/adapt/GuiReference.h b/client/adapt/GuiReference.h
 +}
 diff --git a/client/adapt/GuiReference028.cpp b/client/adapt/GuiReference028.cpp
 --- a/client/adapt/GuiReference028.cpp	1970-01-01 00:00:00.000000000 -0500
-+++ b/client/adapt/GuiReference028.cpp	2026-12-29 03:55:48.184424000 -0500
-@@ -0,0 +1,4435 @@
++++ b/client/adapt/GuiReference028.cpp	2026-12-29 06:15:02.715809611 -0500
+@@ -0,0 +1,4440 @@
 +// GUI reference driver for the 0.0.28 client: sets its state directly (no server), renders each screen/state once,
 +// and writes its picture and drawing-call record (docs/gui/reference.md).
 +#include <vcl.h>
@@ -5470,6 +5478,7 @@ diff --git a/client/adapt/GuiReference028.cpp b/client/adapt/GuiReference028.cpp
 +    auto& menu = *MainForm->gfx->menu;
 +    menu.background_id = 130;
 +    menu.artwork_id = 141;
++    MainForm->gfx->LoadMenuGraphics(MainForm->config->GetSkipSoftpad());
 +    if (kind == "main") {
 +        MainForm->gfx->LoadMainMenuScreen(false);
 +    } else if (kind == "create-account") {
@@ -5626,8 +5635,8 @@ diff --git a/client/adapt/GuiReference028.cpp b/client/adapt/GuiReference028.cpp
 +    }
 +    MainForm->animation->menu->login_enabled = true;
 +    MainForm->animation->menu->delete_armed_slot = 0;
-+    MenuGraphicsFor("character-select");
 +    MainForm->animation->SetSubState(MenuScreen_CharacterSelect);
++    MenuGraphicsFor("character-select");
 +}
 +
 +void Driver::AddCreateCharacter()
@@ -6200,6 +6209,7 @@ diff --git a/client/adapt/GuiReference028.cpp b/client/adapt/GuiReference028.cpp
 +    anim.interface_controller->full_redraw_pending = false;
 +    anim.interface_controller->full_redraw_countdown = 0;
 +    anim.interface_controller->chat->ResetChat();
++    anim.interface_controller->status->blink_phase = 0;
 +    anim.interface_controller->status->stat_points = 5;
 +    anim.interface_controller->status->skill_points = 3;
 +    anim.interface_controller->status->health = 86;
@@ -6523,11 +6533,12 @@ diff --git a/client/adapt/GuiReference028.cpp b/client/adapt/GuiReference028.cpp
 +
 +    // ---- Credits ----
 +    ResetMenu();
-+    MenuGraphicsFor("main");
 +    MainForm->animation->SetSubState(MenuScreen_Credits);
++    MainForm->gfx->menu->background_id = 130;
++    MainForm->gfx->LoadMenuBackground();
 +    {
 +        auto* credits = MainForm->animation->credits;
-+        credits->is_running = true;
++        credits->Start();
 +        credits->shown_lines->Clear();
 +        credits->shown_styles->Clear();
 +        credits->shown_y->Clear();
@@ -6571,45 +6582,45 @@ diff --git a/client/adapt/GuiReference028.cpp b/client/adapt/GuiReference028.cpp
 +    // ---- Login layouts ----
 +    {
 +        ResetMenu();
-+        MenuGraphicsFor("login");
 +        AddLoginEdits(true, false);
++        MenuGraphicsFor("login");
 +        Snap("login-plain-empty", "login", "plain-empty", "Account and password boxes, skip softpad on",
 +             "Account name box focused", [&] { RenderMenu(); });
 +    }
 +    {
 +        ResetMenu();
-+        MenuGraphicsFor("login");
 +        AddLoginEdits(true, true);
++        MenuGraphicsFor("login");
 +        Snap("login-plain-filled", "login", "plain-filled", "Account newplayer, password Secret123!",
 +             "Account name box focused", [&] { RenderMenu(); });
 +    }
 +    {
 +        ResetMenu();
-+        MenuGraphicsFor("login");
 +        AddLoginEdits(true, true);
++        MenuGraphicsFor("login");
 +        MainForm->animation->menu->login_ok_button_hover = true;
 +        Snap("login-plain-confirm-hover", "login", "plain-confirm-hover", "Filled login", "OK button",
 +             [&] { RenderMenu(); });
 +    }
 +    {
 +        ResetMenu();
-+        MenuGraphicsFor("login");
 +        AddLoginEdits(true, true);
++        MenuGraphicsFor("login");
 +        MainForm->animation->menu->login_cancel_button_hover = true;
 +        Snap("login-plain-login-hover", "login", "plain-login-hover", "Filled login", "Right button (Cancel)",
 +             [&] { RenderMenu(); });
 +    }
 +    {
 +        ResetMenu();
-+        MenuGraphicsFor("login");
 +        AddLoginEdits(false, false);
++        MenuGraphicsFor("login");
 +        Snap("login-account-grid-empty", "login", "account-grid-empty",
 +             "Lower panel with soft keypad, account name box", "Account name box focused", [&] { RenderMenu(); });
 +    }
 +    {
 +        ResetMenu();
-+        MenuGraphicsFor("login");
 +        AddLoginEdits(false, true);
++        MenuGraphicsFor("login");
 +        Snap("login-account-grid-filled", "login", "account-grid-filled",
 +             "Lower panel with soft keypad, account name newplayer", "Account name box focused",
 +             [&] { RenderMenu(); });
@@ -6748,6 +6759,8 @@ diff --git a/client/adapt/GuiReference028.cpp b/client/adapt/GuiReference028.cpp
 +        MainForm->animation->menu->message_shows_image = image;
 +        MainForm->animation->menu->message_close_button_hover = showCloseHover;
 +        MainForm->animation->menu->message_confirm_button_hover = showConfirmHover;
++        if (kind == MessageBoxKind_Progress)
++            MainForm->animation->account_progress = 142;
 +        Snap("menu-message-" + state, "menu message box", state, contents, hovered, [&] { RenderMenu(); });
 +    };
 +    msgState("plain", MessageBoxKind_Plain, "Information", "Please check the fields and try again.",
@@ -6826,7 +6839,7 @@ diff --git a/client/adapt/GuiReference028.cpp b/client/adapt/GuiReference028.cpp
 +        ResetMenu();
 +        CharacterSelect(3);
 +        MainForm->animation->menu->is_loading_world = true;
-+        MainForm->animation->menu->loading_frame = frame;
++        MainForm->animation->menu->loading_frame = frame % 8;
 +        MainForm->animation->menu->loading_tip = 0;
 +        MainForm->animation->menu->SetEnteringGame(entering);
 +        MainForm->animation->menu->SetMapNeeded(mapNeeded);
@@ -9791,7 +9804,7 @@ diff --git a/platform/CMakeLists.txt b/platform/CMakeLists.txt
  
 diff --git a/platform/include/verity/gfx/GuiRecorder.h b/platform/include/verity/gfx/GuiRecorder.h
 --- a/platform/include/verity/gfx/GuiRecorder.h	1970-01-01 00:00:00.000000000 -0500
-+++ b/platform/include/verity/gfx/GuiRecorder.h	2026-12-29 03:34:00.172462000 -0500
++++ b/platform/include/verity/gfx/GuiRecorder.h	2026-12-29 03:34:00.172461500 -0500
 @@ -0,0 +1,65 @@
 +// Records the drawing calls made onto one chosen offscreen surface, for the GUI reference captures
 +// (docs/gui/reference.md). Only a gui-reference build sets a target surface and turns recording on; every hook is
@@ -9860,7 +9873,7 @@ diff --git a/platform/include/verity/gfx/GuiRecorder.h b/platform/include/verity
 +} // namespace verity::gui
 diff --git a/platform/src/gfx/GuiRecorder.cpp b/platform/src/gfx/GuiRecorder.cpp
 --- a/platform/src/gfx/GuiRecorder.cpp	1970-01-01 00:00:00.000000000 -0500
-+++ b/platform/src/gfx/GuiRecorder.cpp	2026-12-29 03:34:00.172710000 -0500
++++ b/platform/src/gfx/GuiRecorder.cpp	2026-12-29 03:34:00.172710405 -0500
 @@ -0,0 +1,613 @@
 +#include <verity/gfx/GuiRecorder.h>
 +

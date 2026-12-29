@@ -331,6 +331,7 @@ fn appearance_theme_fonts_are_embedded_and_help_lists_licenses() {
         "bevel Vista UI Sans",
         "bevel UI Sans",
         "bevel Caption Sans",
+        "bevel Metric Sans",
     ] {
         assert!(
             families.iter().any(|name| name == needed),
@@ -390,6 +391,7 @@ fn appearance_theme_fonts_are_embedded_and_help_lists_licenses() {
         "Selawik",
         "Fira Sans",
         "Wine",
+        "Liberation Sans",
     ] {
         assert!(
             all.contains(expected),

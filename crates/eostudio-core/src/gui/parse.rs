@@ -280,7 +280,7 @@ pub fn parse_theme(file: &str, text: &str) -> Result<GuiTheme, GuiError> {
             check_keys(
                 &sp,
                 style_table,
-                &["name", "face", "size", "color", "underline"],
+                &["name", "face", "size", "color", "underline", "bold"],
             )?;
             let face = req_str(&sp, style_table, "face")?;
             let size = req_i64(&sp, style_table, "size")? as i32;
@@ -289,6 +289,7 @@ pub fn parse_theme(file: &str, text: &str) -> Result<GuiTheme, GuiError> {
                 check_color(&sp, &color, "color")?;
             }
             let underline = opt_bool(&sp, style_table, "underline")?.unwrap_or(false);
+            let bold = opt_bool(&sp, style_table, "bold")?.unwrap_or(false);
             let display_name = opt_str(&sp, style_table, "name")?;
             theme.styles.insert(
                 name.clone(),
@@ -298,6 +299,7 @@ pub fn parse_theme(file: &str, text: &str) -> Result<GuiTheme, GuiError> {
                     size,
                     color,
                     underline,
+                    bold,
                 },
             );
         }
@@ -955,6 +957,7 @@ fn allowed_fields(kind: ElementKind) -> &'static [&'static str] {
             "style",
             "color",
             "underline",
+            "bold",
             "size",
             "align",
             "wrap",
@@ -1199,6 +1202,9 @@ fn parse_case_fields(p: &P<'_>, raw: &Table, kind: ElementKind) -> Result<CaseFi
     }
     if let Some(value) = raw.get("underline") {
         fields.underline = Some(bool_value(p, value, "underline")?);
+    }
+    if let Some(value) = raw.get("bold") {
+        fields.bold = Some(bool_value(p, value, "bold")?);
     }
     if let Some(value) = raw.get("size") {
         fields.size = Some(i64_value(p, value, "size")? as i32);
@@ -1512,6 +1518,7 @@ fn parse_element(p: &P<'_>, value: &Value) -> Result<Element, GuiError> {
         width,
         height,
         underline: opt_bool(&ep, raw, "underline")?,
+        bold: opt_bool(&ep, raw, "bold")?,
         size: opt_i64(&ep, raw, "size")?.map(|value| value as i32),
         align: match raw.get("align") {
             None => None,

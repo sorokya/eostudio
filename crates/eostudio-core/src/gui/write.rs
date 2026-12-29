@@ -27,6 +27,9 @@ pub fn write_theme(theme: &GuiTheme) -> String {
         if style.underline {
             out.push_str("underline = true\n");
         }
+        if style.bold {
+            out.push_str("bold = true\n");
+        }
     }
     out
 }
@@ -251,6 +254,9 @@ fn write_element(out: &mut String, element: &Element) {
     }
     if let Some(value) = element.underline {
         let _ = writeln!(out, "underline = {value}");
+    }
+    if let Some(value) = element.bold {
+        let _ = writeln!(out, "bold = {value}");
     }
     if let Some(value) = element.size {
         let _ = writeln!(out, "size = {value}");
@@ -511,6 +517,9 @@ fn write_case_fields(out: &mut String, fields: &CaseFields) {
     if let Some(value) = fields.underline {
         let _ = writeln!(out, "underline = {value}");
     }
+    if let Some(value) = fields.bold {
+        let _ = writeln!(out, "bold = {value}");
+    }
     if let Some(value) = fields.size {
         let _ = writeln!(out, "size = {value}");
     }
@@ -628,10 +637,10 @@ fn write_case_fields(out: &mut String, fields: &CaseFields) {
     if let Some(value) = &fields.knob {
         let _ = writeln!(out, "knob = {}", write_slider_knob(value));
     }
-    if let Some(value) = &fields.bar_colors {
-        if !value.is_empty() {
-            let _ = writeln!(out, "colors = {}", write_bar_colors(value));
-        }
+    if let Some(value) = &fields.bar_colors
+        && !value.is_empty()
+    {
+        let _ = writeln!(out, "colors = {}", write_bar_colors(value));
     }
     if let Some(value) = fields.segments {
         let _ = writeln!(out, "segments = {value}");
