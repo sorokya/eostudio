@@ -8,7 +8,7 @@ follow = { what = "pointer", keys = [["pointer.x", "pointer.y"], ["drag.x", "dra
 
 [[element]]
 id = "shadow"
-name = "Menu shadow"
+name = "Menu Shadow"
 kind = "image"
 rect = [4, 4, 88, 129]
 sprite = "player-menu.shadow"
@@ -16,14 +16,14 @@ alpha = 128
 
 [[element]]
 id = "background"
-name = "Player menu"
+name = "Player Menu"
 kind = "image"
 rect = [0, 0, 96, 137]
 sprite = "player-menu.background"
 
 [[element]]
 id = "highlight-0"
-name = "Hovered paperdoll option"
+name = "Hovered Paperdoll Option"
 kind = "image"
 rect = [13, 9, 60, 15]
 when = [{ hovered = "option-0" }]
@@ -31,7 +31,7 @@ sprite = "game.popup-item-0"
 
 [[element]]
 id = "highlight-1"
-name = "Hovered book option"
+name = "Hovered Book Option"
 kind = "image"
 rect = [13, 24, 60, 15]
 when = [{ hovered = "option-1" }]
@@ -39,7 +39,7 @@ sprite = "game.popup-item-1"
 
 [[element]]
 id = "highlight-2"
-name = "Hovered party join option"
+name = "Hovered Party Join Option"
 kind = "image"
 rect = [13, 39, 60, 15]
 when = [{ hovered = "option-2" }]
@@ -47,7 +47,7 @@ sprite = "game.popup-item-2"
 
 [[element]]
 id = "highlight-3"
-name = "Hovered party invite option"
+name = "Hovered Party Invite Option"
 kind = "image"
 rect = [13, 54, 60, 15]
 when = [{ hovered = "option-3" }]
@@ -55,7 +55,7 @@ sprite = "game.popup-item-3"
 
 [[element]]
 id = "highlight-4"
-name = "Hovered trade option"
+name = "Hovered Trade Option"
 kind = "image"
 rect = [13, 69, 60, 15]
 when = [{ hovered = "option-4" }]
@@ -63,7 +63,7 @@ sprite = "game.popup-item-4"
 
 [[element]]
 id = "highlight-5"
-name = "Hovered private message option"
+name = "Hovered Private Message Option"
 kind = "image"
 rect = [13, 84, 60, 15]
 when = [{ hovered = "option-5" }]
@@ -71,7 +71,7 @@ sprite = "game.popup-item-5"
 
 [[element]]
 id = "highlight-6"
-name = "Hovered friend option"
+name = "Hovered Friend Option"
 kind = "image"
 rect = [13, 99, 60, 15]
 when = [{ hovered = "option-6" }]
@@ -79,7 +79,7 @@ sprite = "game.popup-item-6"
 
 [[element]]
 id = "highlight-7"
-name = "Hovered ignore option"
+name = "Hovered Ignore Option"
 kind = "image"
 rect = [13, 114, 60, 15]
 when = [{ hovered = "option-7" }]
@@ -87,7 +87,7 @@ sprite = "game.popup-item-7"
 
 [[element]]
 id = "option-0"
-name = "View paperdoll"
+name = "View Paperdoll"
 kind = "area"
 rect = [13, 14, 79, 18]
 action = "player-menu.paperdoll"
@@ -95,7 +95,7 @@ sound = "dialog-button-click"
 
 [[element]]
 id = "option-1"
-name = "View character book"
+name = "View Character Book"
 kind = "area"
 rect = [13, 32, 79, 15]
 action = "player-menu.book"
@@ -103,7 +103,7 @@ sound = "dialog-button-click"
 
 [[element]]
 id = "option-2"
-name = "Ask to join party"
+name = "Ask To Join Party"
 kind = "area"
 rect = [13, 47, 79, 15]
 action = "player-menu.party-join"
@@ -111,7 +111,7 @@ sound = "dialog-button-click"
 
 [[element]]
 id = "option-3"
-name = "Invite to party"
+name = "Invite To Party"
 kind = "area"
 rect = [13, 62, 79, 15]
 action = "player-menu.party-invite"
@@ -127,7 +127,7 @@ sound = "dialog-button-click"
 
 [[element]]
 id = "option-5"
-name = "Private message"
+name = "Private Message"
 kind = "area"
 rect = [13, 92, 79, 15]
 action = "player-menu.private-message"

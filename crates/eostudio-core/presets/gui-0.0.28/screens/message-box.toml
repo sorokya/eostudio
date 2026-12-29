@@ -8,7 +8,7 @@ behind = ["main", "hud", "bottom-hud", "panel-chat"]
 
 [[element]]
 id = "background"
-name = "Message box"
+name = "Message Box"
 kind = "image"
 rect = [0, 0, 290, 125]
 accept = ["overlapping-click-areas"]
@@ -18,7 +18,7 @@ sprite = "message-box.background"
 
 [[element]]
 id = "title"
-name = "Message title"
+name = "Message Title"
 kind = "label"
 rect = [20, 12, 250, 18]
 text = "{game.message_title}"
@@ -26,7 +26,7 @@ style = "popup-caption"
 
 [[element]]
 id = "line-1"
-name = "Message first line"
+name = "Message First Line"
 kind = "label"
 rect = [20, 40, 250, 16]
 text = "{game.message_line1}"
@@ -36,7 +36,7 @@ max_lines = 2
 
 [[element]]
 id = "line-2"
-name = "Message second line"
+name = "Message Second Line"
 kind = "label"
 rect = [20, 56, 250, 16]
 text = "{game.message_line2}"
@@ -46,7 +46,7 @@ max_lines = 2
 
 [[element]]
 id = "right"
-name = "OK"
+name = "Right Dialog Button"
 kind = "button"
 rect = [183, 83, 90, 28]
 hit = [184, 83, 89, 27]
@@ -72,7 +72,7 @@ sprite = "game.button-1"
 
 [[element]]
 id = "left"
-name = "OK"
+name = "Left Dialog Button"
 kind = "button"
 rect = [90, 83, 90, 28]
 hit = [90, 83, 89, 27]
@@ -91,121 +91,121 @@ sound = "dialog-button-click"
 
 [[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 3 }]
-name = "Accept the party join request"
+name = "Accept The Party Join Request"
 action = "message.accept-party-join"
 
 [[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 4 }]
-name = "Accept the party invitation"
+name = "Accept The Party Invitation"
 action = "message.accept-party-invite"
 
 [[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 5 }]
-name = "Enable sound"
+name = "Enable Sound"
 action = "message.enable-sound"
 sound = "dialog-button-click"
 
 [[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 6 }]
-name = "Enable music"
+name = "Enable Music"
 action = "message.enable-music"
 sound = "dialog-button-click"
 
 [[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 7 }]
-name = "Accept the trade invitation"
+name = "Accept The Trade Invitation"
 action = "message.accept-trade"
 
 [[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 8 }]
-name = "Agree to the deal"
+name = "Agree To The Deal"
 action = "message.trade-agree"
 
 [[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 9 }]
-name = "Confirm buying"
+name = "Confirm Buying"
 action = "message.buy-item"
 
 [[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 10 }]
-name = "Confirm selling"
+name = "Confirm Selling"
 action = "message.sell-item"
 
 [[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 11 }]
-name = "Confirm buying the hairstyle"
+name = "Confirm Buying The Hairstyle"
 action = "message.buy-hairstyle"
 
 [[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 12 }]
-name = "Leave the guild"
+name = "Leave The Guild"
 action = "message.leave-guild"
 sound = "delete"
 
 [[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 13 }]
-name = "Confirm creating the guild"
+name = "Confirm Creating The Guild"
 action = "message.create-guild"
 
 [[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 14 }]
-name = "Disband the guild"
+name = "Disband The Guild"
 action = "message.disband-guild"
 sound = "delete"
 
 [[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 15 }]
-name = "Use the item"
+name = "Use The Item"
 action = "message.use-item"
 
 [[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 16 }]
-name = "Request the song"
+name = "Request The Song"
 action = "message.jukebox-request"
 
 [[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 17 }]
-name = "Confirm training the stat"
+name = "Confirm Training The Stat"
 action = "message.train-stat"
 
 [[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 18 }]
-name = "Confirm training the spell"
+name = "Confirm Training The Spell"
 action = "message.train-spell"
 
 [[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 19 }]
-name = "Confirm training the skill"
+name = "Confirm Training The Skill"
 action = "message.train-skill"
 
 [[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 20 }]
-name = "Accept the wedding request"
+name = "Accept The Wedding Request"
 action = "message.accept-wedding-request"
 
 [[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 21 }]
-name = "Confirm the wedding vow"
+name = "Confirm The Wedding Vow"
 action = "message.confirm-wedding-vow"
 
 [[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 22 }]
-name = "Confirm learning the skill"
+name = "Confirm Learning The Skill"
 action = "message.learn-skill"
 
 [[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 23 }]
-name = "Confirm the skill reset"
+name = "Confirm The Skill Reset"
 action = "message.skill-reset"
 
 [[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 24 }]
-name = "Confirm sleeping at the inn"
+name = "Confirm Sleeping At The Inn"
 action = "message.inn-sleep"
 
 [[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 25 }]
-name = "Confirm the locker upgrade"
+name = "Confirm The Locker Upgrade"
 action = "message.buy-locker-upgrade"
 
 [[preview]]

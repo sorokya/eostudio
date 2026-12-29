@@ -10,7 +10,7 @@ pages = ["progress", "history"]
 
 [[element]]
 id = "background"
-name = "Quest book window"
+name = "Quest Book Window"
 kind = "image"
 rect = [0, 0, 484, 290]
 hit = [0, 0, 485, 291]
@@ -20,7 +20,7 @@ sprite = "msgboard.frame-0"
 
 [[element]]
 id = "title"
-name = "Quest book title"
+name = "Quest Book Title"
 kind = "label"
 rect = [20, 15, 450, 16]
 text = "{quest.title}"
@@ -28,7 +28,7 @@ style = "dialog"
 
 [[element]]
 id = "lines"
-name = "Quest lines"
+name = "Quest Lines"
 kind = "list"
 rect = [16, 47, 430, 192]
 hover_hit = [-5, -3, 438, 199]
@@ -39,7 +39,7 @@ cell = [430, 16]
 
 [[element]]
 id = "row-highlight-left"
-name = "Hovered quest line, left half"
+name = "Hovered Quest Line, Left Half"
 kind = "image"
 parent = "lines"
 rect = [0, 0, 215, 16]
@@ -49,7 +49,7 @@ alpha = 12
 
 [[element]]
 id = "row-highlight-right"
-name = "Hovered quest line, right half"
+name = "Hovered Quest Line, Right Half"
 kind = "image"
 parent = "lines"
 rect = [215, 0, 215, 16]
@@ -59,7 +59,7 @@ alpha = 12
 
 [[element]]
 id = "quest-bullet"
-name = "Quest bullet"
+name = "Quest Bullet"
 kind = "image"
 parent = "lines"
 rect = [6, 0, 15, 15]
@@ -67,7 +67,7 @@ sprite = "iface.list-icon-0-0"
 
 [[element]]
 id = "quest-name"
-name = "Quest name"
+name = "Quest Name"
 kind = "label"
 parent = "lines"
 rect = [26, 1, 150, 14]
@@ -76,7 +76,7 @@ style = "dialog"
 
 [[element]]
 id = "step-icon"
-name = "Quest step icon"
+name = "Quest Step Icon"
 kind = "image"
 parent = "lines"
 rect = [151, 0, 15, 15]
@@ -96,7 +96,7 @@ sprite = "iface.list-icon-0-4"
 
 [[element]]
 id = "quest-detail"
-name = "Quest step text"
+name = "Quest Step Text"
 kind = "label"
 parent = "lines"
 rect = [171, 1, 160, 14]
@@ -105,7 +105,7 @@ style = "dialog"
 
 [[element]]
 id = "quest-end-icon"
-name = "Quest end icon"
+name = "Quest End Icon"
 kind = "image"
 parent = "lines"
 rect = [336, 0, 15, 15]
@@ -113,7 +113,7 @@ sprite = "iface.list-icon-1-0"
 
 [[element]]
 id = "quest-progress"
-name = "Quest progress"
+name = "Quest Progress"
 kind = "label"
 parent = "lines"
 rect = [356, 1, 70, 14]
@@ -122,7 +122,7 @@ style = "dialog"
 
 [[element]]
 id = "empty-progress"
-name = "No quests started message"
+name = "No Quests Started Message"
 kind = "label"
 rect = [24, 48, 420, 14]
 when = [{ value = "quest.page", is = "progress" }, { value = "quest.lines", empty = true }]
@@ -131,7 +131,7 @@ style = "dialog"
 
 [[element]]
 id = "history-lines"
-name = "Quest history lines"
+name = "Quest History Lines"
 kind = "list"
 rect = [16, 47, 430, 192]
 hover_hit = [-5, -3, 438, 199]
@@ -142,7 +142,7 @@ cell = [430, 16]
 
 [[element]]
 id = "history-highlight-left"
-name = "Hovered history line, left half"
+name = "Hovered History Line, Left Half"
 kind = "image"
 parent = "history-lines"
 rect = [0, 0, 215, 16]
@@ -152,7 +152,7 @@ alpha = 12
 
 [[element]]
 id = "history-highlight-right"
-name = "Hovered history line, right half"
+name = "Hovered History Line, Right Half"
 kind = "image"
 parent = "history-lines"
 rect = [215, 0, 215, 16]
@@ -162,7 +162,7 @@ alpha = 12
 
 [[element]]
 id = "history-bullet"
-name = "History bullet"
+name = "History Bullet"
 kind = "image"
 parent = "history-lines"
 rect = [6, 0, 15, 15]
@@ -170,7 +170,7 @@ sprite = "iface.list-icon-0-5"
 
 [[element]]
 id = "history-name"
-name = "Finished quest name"
+name = "Finished Quest Name"
 kind = "label"
 parent = "history-lines"
 rect = [26, 1, 250, 14]
@@ -179,7 +179,7 @@ style = "dialog"
 
 [[element]]
 id = "history-end-icon"
-name = "History end icon"
+name = "History End Icon"
 kind = "image"
 parent = "history-lines"
 rect = [274, 0, 15, 15]
@@ -187,7 +187,7 @@ sprite = "iface.list-icon-1-0"
 
 [[element]]
 id = "history-state"
-name = "Quest completed text"
+name = "Quest Completed Text"
 kind = "label"
 parent = "history-lines"
 rect = [294, 1, 130, 14]
@@ -196,7 +196,7 @@ style = "dialog"
 
 [[element]]
 id = "scrollbar-progress"
-name = "Quest scroll bar"
+name = "Quest Scroll Bar"
 kind = "scrollbar"
 rect = [449, 44, 16, 200]
 when = [{ value = "quest.page", is = "progress" }]
@@ -210,7 +210,7 @@ step = 1
 
 [[element]]
 id = "scrollbar-history"
-name = "Quest history scroll bar"
+name = "Quest History Scroll Bar"
 kind = "scrollbar"
 rect = [449, 44, 16, 200]
 when = [{ value = "quest.page", is = "history" }]
@@ -224,7 +224,7 @@ step = 1
 
 [[element]]
 id = "history-button"
-name = "Quest history button"
+name = "Quest History Button"
 kind = "button"
 rect = [288, 252, 90, 28]
 hit = [288, 253, 91, 27]
@@ -289,7 +289,7 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars",
 
 [[preview]]
 name = "history"
-hover = ["history-lines#1", "history-button"]
+hover = "history-button"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
@@ -303,7 +303,6 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars",
 
 [[preview]]
 name = "long-scrolled-middle"
-hover = "lines#9"
 open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
@@ -331,7 +330,7 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars",
 
 [[preview]]
 name = "history-button-hover"
-hover = ["lines#1", "history-button"]
+hover = "history-button"
 open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
@@ -345,7 +344,7 @@ open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup
 
 [[preview]]
 name = "scroll-up-hover"
-hover = ["lines#9", "scrollbar-progress#up"]
+hover = "scrollbar-progress#up"
 open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
@@ -359,7 +358,7 @@ open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup
 
 [[preview]]
 name = "scroll-down-hover"
-hover = ["lines#9", "scrollbar-progress#down"]
+hover = "scrollbar-progress#down"
 open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]

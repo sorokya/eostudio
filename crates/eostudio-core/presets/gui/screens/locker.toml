@@ -9,7 +9,7 @@ closes = ["crafter", "shop", "guild", "memo", "law", "inn"]
 
 [[element]]
 id = "background"
-name = "Locker window"
+name = "Locker Window"
 kind = "image"
 rect = [0, 0, 284, 290]
 drag = "window"
@@ -17,7 +17,7 @@ sprite = "shop.background"
 
 [[element]]
 id = "title"
-name = "Locker title"
+name = "Locker Title"
 kind = "label"
 rect = [22, 17, 230, 16]
 text = "{locker.title} [{locker.count}]"
@@ -25,7 +25,7 @@ style = "dialog"
 
 [[element]]
 id = "items"
-name = "Locker items"
+name = "Locker Items"
 kind = "list"
 rect = [16, 49, 234, 185]
 right_action = "locker.take-item"
@@ -39,7 +39,7 @@ flow = "inventory"
 
 [[element]]
 id = "slot-highlight"
-name = "Hovered locker slot"
+name = "Hovered Locker Slot"
 kind = "image"
 parent = "items"
 rect = [0, 0, 58, 36]
@@ -50,7 +50,7 @@ alpha = 12
 
 [[element]]
 id = "slot"
-name = "Locker item slot"
+name = "Locker Item Slot"
 kind = "image"
 parent = "items"
 rect = [0, 1, 64, 32]
@@ -59,7 +59,7 @@ sprite = "shop.item-slot"
 
 [[element]]
 id = "item-picture"
-name = "Item picture"
+name = "Item Picture"
 kind = "picture"
 parent = "items"
 rect = [-2, 1, 64, 32]
@@ -86,7 +86,7 @@ style = "locker-item"
 
 [[element.case]]
 when = [{ value = "item.shown_amount", more_than = 1 }, { value = "item.shown_amount", less_than = 10 }, { value = "item.highlight", is = true }]
-name = "Amount, highlighted"
+name = "Amount, Highlighted"
 rect = [45, 24, 12, 14]
 style = "locker-item-highlight"
 
@@ -98,20 +98,20 @@ style = "locker-item"
 
 [[element.case]]
 when = [{ value = "item.shown_amount", more_than = 9 }, { value = "item.highlight", is = true }]
-name = "Amount, highlighted"
+name = "Amount, Highlighted"
 rect = [43, 24, 14, 14]
 style = "locker-item-highlight"
 
 [[element]]
 id = "drop-area"
-name = "Locker drop area"
+name = "Locker Drop Area"
 kind = "area"
 rect = [18, 18, 234, 199]
 drop = [{ item = "locker.add-item" }]
 
 [[element]]
 id = "scrollbar"
-name = "Locker scroll bar"
+name = "Locker Scroll Bar"
 kind = "scrollbar"
 rect = [252, 44, 16, 200]
 target = "items"

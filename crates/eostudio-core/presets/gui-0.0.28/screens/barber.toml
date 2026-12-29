@@ -8,7 +8,7 @@ behind = ["main", "hud", "bottom-hud", "panel-chat"]
 
 [[element]]
 id = "background"
-name = "Barber window"
+name = "Barber Window"
 kind = "image"
 rect = [0, 0, 326, 193]
 accept = ["overlapping-click-areas"]
@@ -18,7 +18,7 @@ sprite = "barber.background"
 
 [[element]]
 id = "row-0-highlight"
-name = "Hovered hairstyle row"
+name = "Hovered Hairstyle Row"
 kind = "image"
 rect = [19, 23, 173, 36]
 when = [{ hovered = "row-style" }]
@@ -27,7 +27,7 @@ alpha = 12
 
 [[element]]
 id = "row-1-highlight"
-name = "Hovered hair color row"
+name = "Hovered Hair Color Row"
 kind = "image"
 rect = [19, 60, 173, 36]
 when = [{ hovered = "row-color" }]
@@ -36,7 +36,7 @@ alpha = 12
 
 [[element]]
 id = "row-2-highlight"
-name = "Hovered buy row"
+name = "Hovered Buy Row"
 kind = "image"
 rect = [19, 97, 173, 36]
 when = [{ hovered = "row-buy" }]
@@ -45,28 +45,28 @@ alpha = 12
 
 [[element]]
 id = "icon-style"
-name = "Change hairstyle icon"
+name = "Change Hairstyle Icon"
 kind = "image"
 rect = [24, 23, 32, 31]
 sprite = "game.icon-6"
 
 [[element]]
 id = "icon-color"
-name = "Change hair color icon"
+name = "Change Hair Color Icon"
 kind = "image"
 rect = [24, 60, 32, 31]
 sprite = "game.icon-7"
 
 [[element]]
 id = "icon-buy"
-name = "Buy hairstyle icon"
+name = "Buy Hairstyle Icon"
 kind = "image"
 rect = [24, 97, 32, 31]
 sprite = "game.icon-8"
 
 [[element]]
 id = "change-style-title"
-name = "Change hairstyle entry"
+name = "Change Hairstyle Entry"
 kind = "label"
 rect = [76, 26, 210, 14]
 text = "{text:game.ChangeModal}"
@@ -75,7 +75,7 @@ size = 7
 
 [[element]]
 id = "current-style"
-name = "Current hairstyle"
+name = "Current Hairstyle"
 kind = "label"
 rect = [76, 40, 210, 14]
 text = "{text:game.Current}: {barber.hair_style}"
@@ -84,7 +84,7 @@ size = 7
 
 [[element]]
 id = "change-color-title"
-name = "Change hair color entry"
+name = "Change Hair Color Entry"
 kind = "label"
 rect = [76, 63, 210, 14]
 text = "{text:game.ChangeColor}"
@@ -93,7 +93,7 @@ size = 7
 
 [[element]]
 id = "current-color"
-name = "Current hair color"
+name = "Current Hair Color"
 kind = "label"
 rect = [76, 77, 210, 14]
 text = "{text:game.Current}: {text:game.167}"
@@ -102,52 +102,52 @@ size = 7
 
 [[element.case]]
 when = [{ value = "barber.hair_color", is = 1 }]
-name = "Current hair color 1"
+name = "Current Hair Color 1"
 text = "{text:game.Current}: {text:game.168}"
 
 [[element.case]]
 when = [{ value = "barber.hair_color", is = 2 }]
-name = "Current hair color 2"
+name = "Current Hair Color 2"
 text = "{text:game.Current}: {text:game.169}"
 
 [[element.case]]
 when = [{ value = "barber.hair_color", is = 3 }]
-name = "Current hair color 3"
+name = "Current Hair Color 3"
 text = "{text:game.Current}: {text:game.170}"
 
 [[element.case]]
 when = [{ value = "barber.hair_color", is = 4 }]
-name = "Current hair color 4"
+name = "Current Hair Color 4"
 text = "{text:game.Current}: {text:game.171}"
 
 [[element.case]]
 when = [{ value = "barber.hair_color", is = 5 }]
-name = "Current hair color 5"
+name = "Current Hair Color 5"
 text = "{text:game.Current}: {text:game.172}"
 
 [[element.case]]
 when = [{ value = "barber.hair_color", is = 6 }]
-name = "Current hair color 6"
+name = "Current Hair Color 6"
 text = "{text:game.Current}: {text:game.173}"
 
 [[element.case]]
 when = [{ value = "barber.hair_color", is = 7 }]
-name = "Current hair color 7"
+name = "Current Hair Color 7"
 text = "{text:game.Current}: {text:game.174}"
 
 [[element.case]]
 when = [{ value = "barber.hair_color", is = 8 }]
-name = "Current hair color 8"
+name = "Current Hair Color 8"
 text = "{text:game.Current}: {text:game.175}"
 
 [[element.case]]
 when = [{ value = "barber.hair_color", is = 9 }]
-name = "Current hair color 9"
+name = "Current Hair Color 9"
 text = "{text:game.Current}: {text:game.176}"
 
 [[element]]
 id = "buy-title"
-name = "Buy hairstyle entry"
+name = "Buy Hairstyle Entry"
 kind = "label"
 rect = [76, 100, 210, 14]
 text = "{text:game.BuyHairstyle}"
@@ -156,7 +156,7 @@ size = 7
 
 [[element]]
 id = "price"
-name = "Hairstyle price"
+name = "Hairstyle Price"
 kind = "label"
 rect = [76, 114, 210, 14]
 text = "{text:game.Current}: {barber.price} {barber.gold_name}"
@@ -165,7 +165,7 @@ size = 7
 
 [[element]]
 id = "row-style"
-name = "Next hairstyle"
+name = "Next Hairstyle"
 kind = "area"
 rect = [18, 21, 172, 39]
 action = "barber.pick-style"
@@ -173,7 +173,7 @@ sound = "select"
 
 [[element]]
 id = "row-color"
-name = "Next hair color"
+name = "Next Hair Color"
 kind = "area"
 rect = [18, 60, 172, 37]
 action = "barber.pick-color"
@@ -181,14 +181,14 @@ sound = "select"
 
 [[element]]
 id = "row-buy"
-name = "Buy the hairstyle"
+name = "Buy The Hairstyle"
 kind = "area"
 rect = [18, 97, 172, 37]
 action = "barber.accept"
 
 [[element]]
 id = "preview-figure"
-name = "Preview figure"
+name = "Preview Figure"
 kind = "figure"
 rect = [216, 32, 68, 84]
 value = "barber.preview"
@@ -196,7 +196,7 @@ direction = { value = "barber.preview_direction" }
 
 [[element]]
 id = "preview-click"
-name = "Turn the preview"
+name = "Turn The Preview"
 kind = "area"
 rect = [210, 15, 98, 122]
 action = "barber.turn-preview"

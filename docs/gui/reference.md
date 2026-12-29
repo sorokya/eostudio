@@ -7,16 +7,19 @@ copy of eo-verity that produce them are in [reference.patch](reference.patch).
 
 The 0.3.29K reference run produced **469 pictures and 469 drawing-call records** (`index.json` lists them all). Two
 runs of the same binary produce byte-identical PNG, JSON and index files (checked with `diff -rq` and SHA-256
-hashes). The captures were regenerated after the recorder state fixes listed below; only those states changed
-relative to the previous run (43 PNG/JSON files changed: `credits-scrolling` PNG, `loading-updating-skills`,
-`login-plain-*`, `menu-message-progress*`, `password-reset-*`, `signup-code-*` and
-`window-paperdoll-close-hover`), and `index.json` is unchanged.
+hashes). The captures were regenerated after the recorder state fixes listed below; the earlier r9-fonts fixes
+changed 43 PNG/JSON files (`credits-scrolling` PNG, `loading-updating-skills`, `login-plain-*`,
+`menu-message-progress*`, `password-reset-*`, `signup-code-*` and `window-paperdoll-close-hover`), and the
+r9-core round 4 fixes changed another **54 PNG/JSON pairs** (listed under [Recorder state fixes
+(r9-core round 4)](#recorder-state-fixes-r9-core-round-4)); `index.json` is unchanged and no other capture file was
+rewritten.
 
 The 0.0.28 reference run produced **405 pictures and 405 drawing-call records** in `target/gui-reference-0.0.28/`
 (two runs are byte-identical, checked with `diff -rq`). It uses the same driver states and names where the 0.0.28
 client has the corresponding screen or control; see [0.0.28 client reference](#0028-client-reference) for what
-differs. Regenerated with the same recorder fixes, only `credits-scrolling` PNG, `loading-updating-skills`,
-`login-plain-*` PNGs and `menu-message-progress` changed (9 files); `index.json` is unchanged.
+differs. The earlier r9-fonts fixes changed `credits-scrolling` PNG, `loading-updating-skills`, `login-plain-*`
+PNGs and `menu-message-progress` (9 files); the r9-core round 4 fixes changed another **33 PNG/JSON pairs** (7
+quest, 6 learn, 11 input-form and 9 message/large-message captures); `index.json` is unchanged.
 
 ## How the reference is made
 
@@ -130,6 +133,44 @@ reset the stale state that caused these capture faults:
   the 0.0.28 driver; these keep the recordings deterministic (no pixel change in the current captures).
 - Password-reset and sign-up set their substate/step before loading the screen background; character select sets
   its substate before composing its backdrop.
+
+### Recorder state fixes (r9-core round 4)
+
+The two drivers now clear remembered hover state between captures and reset the 0.0.28 box positions:
+
+- Remembered rows are cleared before each capture: quest `hovered_line` and scroll arrows, learn `hovered_row` and
+  scroll arrows, barber hover column/row, chest `hovered_row`, memo `hovered_line` and scroll arrows, report
+  `hovered_line` and scroll arrows and trade `hovered_row` and scroll arrows in both drivers. The 0.3.29K driver
+  also resets dialog `hovered_row`, guild/inn/law `hovered_row` and scroll arrows, locker column/row and the six
+  game-form hover flags to match 0.0.28. Per-state explicit hovers stay (for example dialog page rows set by
+  `ClearText`, learn reset text row, guild/inn/law text link rows, the long-scrolled input form's down arrow and
+  `window-learn-skill-info`'s explicit link row). The preset preview `hover` entries that had copied the stale
+  row highlights were removed or reduced to the explicit hover for that state (including the 0.0.28
+  `learn`/`quest` previews and `input-form/guild-rank-names`); `window-learn-skill-info` now has the same
+  `text#4` hover in 0.3.29K as in 0.0.28.
+- `window-barber-close-hover` hair color: the additive menu captures after the first game batch call
+  `CharacterSelect`, which clears the game players. The barber state now restores the intended preview hair style
+  and colour (2/1) and re-renders the hair style sheet when the own player is gone, instead of recording missing
+  player colour 0.
+- `main-screen-status-line` sets its status message in `before_snap`, after the priming frames have ticked the
+  timer, so the ten-tick message is still showing in the recorded frame.
+- In 0.0.28, `message_x,message_y`, `large_box_x,large_box_y` and `form_x,form_y` reset to the client
+  constructor's positions `(190,100)`, `(190,68)` and `(155,32)`; the previous values 170/170/150, 120 shifted
+  the 9 message/large-message captures and all 11 input-form captures.
+- Changed 0.3.29K captures (54 PNG/JSON pairs, no others): `main-screen-status-line`,
+  `box-input-form-guild-rank-names`, barber `accept-hover`/`prev-next-hover`/`close-hover`, chest
+  `empty`/`close-hover`, learn `skill-list-scrolled`/`close-hover`/`menu-close-hover`/`back-hover` and the two
+  scroll hovers, memo `long-scrolled-middle`/`empty`/`close-hover` and the two scroll hovers, quest
+  `empty`/`history`/`long-scrolled`/`close-hover`/`history-button-hover` and the two scroll hovers, report
+  `empty`/`close-hover` and the two scroll hovers, trade `empty`/`scrolled-middle`/`agree-hover`/`cancel-hover`
+  and the four scroll hovers, guild `long-scrolled-middle`/`back-hover`/`main-close-hover`/`back-only-hover`/
+  `close-only-hover`, inn `citizen-menu`/`long-scrolled-middle`/`back-hover`/`main-close-hover`/`back-only-hover`/
+  `close-only-hover`, and law `marriage-menu`/`long-scrolled-middle`/`back-hover`/`main-close-hover`/
+  `back-only-hover`/`close-only-hover`.
+- Changed 0.0.28 captures (33 PNG/JSON pairs, no others): the same 7 quest captures (empty, history,
+  long-scrolled, close-hover, history-button-hover, scroll-up/down), 6 learn captures (`skill-list-scrolled`,
+  `close-hover`, `menu-close-hover`, `back-hover`, scroll-up/down), all 11 `box-input-form-*` captures and all 9
+  `box-message-small-*`/`box-message-large-*` captures.
 
 ## Screens and states captured
 

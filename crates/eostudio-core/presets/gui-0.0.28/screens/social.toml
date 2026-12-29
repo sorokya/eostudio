@@ -1,5 +1,5 @@
 key = "social"
-name = "Friends and Ignore"
+name = "Friends And Ignore"
 kind = "window"
 rect = [333, 13, 284, 290]
 draggable = [10, 8, 346, 19]
@@ -9,7 +9,7 @@ pages = ["friends", "ignored"]
 
 [[element]]
 id = "background"
-name = "Social window"
+name = "Social Window"
 kind = "image"
 rect = [0, 0, 284, 290]
 accept = ["overlapping-click-areas"]
@@ -19,7 +19,7 @@ drag = "window"
 
 [[element]]
 id = "title"
-name = "Social list title"
+name = "Social List Title"
 kind = "label"
 rect = [22, 17, 250, 16]
 text = "{social.title} [{social.count}]"
@@ -28,7 +28,7 @@ size = 7
 
 [[element]]
 id = "friends"
-name = "Friend list"
+name = "Friend List"
 kind = "list"
 rect = [16, 47, 232, 192]
 hover_hit = [2, -3, 234, 199]
@@ -41,7 +41,7 @@ when = [{ value = "social.page", is = "friends" }]
 
 [[element]]
 id = "friends-highlight"
-name = "Hovered friend row"
+name = "Hovered Friend Row"
 kind = "image"
 parent = "friends"
 rect = [0, 0, 232, 16]
@@ -51,7 +51,7 @@ when = [{ value = "item.hovered", is = true }]
 
 [[element]]
 id = "friend-name"
-name = "Friend name"
+name = "Friend Name"
 kind = "label"
 parent = "friends"
 rect = [6, 1, 220, 14]
@@ -65,7 +65,7 @@ color = "#f0f0f0"
 
 [[element]]
 id = "ignored"
-name = "Ignored players"
+name = "Ignored Players"
 kind = "list"
 rect = [16, 47, 232, 192]
 hover_hit = [2, -3, 234, 199]
@@ -77,7 +77,7 @@ when = [{ value = "social.page", is = "ignored" }]
 
 [[element]]
 id = "ignored-highlight"
-name = "Hovered ignored row"
+name = "Hovered Ignored Row"
 kind = "image"
 parent = "ignored"
 rect = [0, 0, 232, 16]
@@ -87,7 +87,7 @@ when = [{ value = "item.hovered", is = true }]
 
 [[element]]
 id = "ignored-name"
-name = "Ignored name"
+name = "Ignored Name"
 kind = "label"
 parent = "ignored"
 rect = [6, 1, 220, 14]
@@ -97,7 +97,7 @@ size = 7
 
 [[element]]
 id = "scrollbar-friends"
-name = "Friend list scroll bar"
+name = "Friend List Scroll Bar"
 kind = "scrollbar"
 rect = [252, 44, 16, 200]
 target = "friends"
@@ -112,7 +112,7 @@ when = [{ value = "social.page", is = "friends" }]
 
 [[element]]
 id = "scrollbar-ignored"
-name = "Ignore list scroll bar"
+name = "Ignore List Scroll Bar"
 kind = "scrollbar"
 rect = [252, 44, 16, 200]
 target = "ignored"
@@ -127,7 +127,7 @@ when = [{ value = "social.page", is = "ignored" }]
 
 [[element]]
 id = "add"
-name = "Add friend or ignored name"
+name = "Add Friend Or Ignored Name"
 kind = "button"
 rect = [48, 252, 90, 28]
 accept = ["overlapping-click-areas"]

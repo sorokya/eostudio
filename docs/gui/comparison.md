@@ -10,77 +10,77 @@ Generated from `gui-compare /home/sorokya/Projects/EO/eostudio/target/gui-refere
 
 - **Content** texts (item names, prices, song names, player names, hover-status sentences and other words computed from a value) are compared by place, face, size, colour, underline and alignment, not by the words. Fixed UI strings include the words. The `content` column counts the matching content texts; they are a subset of Same, not Different.
 
-- **Dynamic records** are reference calls that are not compared as operations: map-view (`map_scene`) records, records outside the model screen bounds, the full-screen black clear and zero-size progress fills, repeated identical calls from dirty-flag redraws, and runtime surfaces without an EGF resource (for example the shared generic tooltip `surface-309` and composed runtime surfaces). Text drawn on such a runtime surface is also part of that surface. The report lists `dynamic model/reference` counts per capture. Dynamic records are *not* a blanket mask: their painted pixels remain in the pixel share unless they fall under the map or text masks below.
+- **Dynamic records** are reference calls that are not compared as operations: map-view (`map_scene`) records, records outside the model screen bounds, the full-screen black clear and zero-size progress fills, repeated identical calls from dirty-flag redraws, and runtime surfaces without an EGF resource. Text drawn on such a runtime surface is also part of that surface. The report lists `dynamic model/reference` counts per capture. Dynamic records are *not* a blanket mask: their painted pixels remain in the pixel share unless they fall under the map or content-text masks below.
 
-- **Pixel share** compares the model painting with the recorded PNG after excluding only: (1) the map view - all `map_scene` reference rectangles, except rectangles cleared by opaque model windows/fills (non-fullscreen, alpha 255), because those windows hide the map and their pixels must match; and (2) text rectangles - every model and reference text box (at least 12 px tall), because the stand-in text faces in `eostudio-render` are being replaced by `r9-fonts` and glyph antialiasing is not part of the screen data. No dynamic tooltip or other UI rectangle is masked. `Compared`/`Equal` in the tables are the counts after those masks.
+- **Pixel share** compares the model painting with the recorded PNG after excluding only: (1) the map view - all `map_scene` reference rectangles, except rectangles cleared by opaque model windows/fills (non-fullscreen, alpha 255), because those windows hide the map and their pixels must match; and (2) content-text rectangles (words computed from values whose style and place match). Fixed UI text pixels are compared. No dynamic tooltip or other UI rectangle is masked. `Compared`/`Equal` in the tables are the counts after those masks.
 
-- The comparison runs source matching and pixel painting from the same evaluated screen state; recordings are authoritative for client behaviour, with the recorder faults listed below documented rather than copied into the screen data.
+- The comparison runs source matching and pixel painting from the same evaluated screen state; recordings are authoritative for client behaviour. Recorder state faults were corrected and the affected files recaptured (see `reference.md`); no recorder fault remains. The only operation or pixel difference is 26 Arial stand-in glyph pixels on `main-screen-loading-map` (the metric-only Liberation Sans strike matches text width and baseline but not the Windows glyph raster).
 
 ## Totals by screen
 
 | Screen | Captures | Matched | Content | Reference-only | Model-only | Equal pixels | Compared pixels | Pixel share | Residual reason |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---|
 | `account-name-grid` | 2 | 19 | 1 | 0 | 0 | 608280 | 608280 | 100.00% | exact |
-| `amount-box` | 4 | 180 | 26 | 0 | 0 | 511828 | 511828 | 100.00% | exact |
-| `bank` | 2 | 103 | 16 | 0 | 0 | 274152 | 274152 | 100.00% | exact |
-| `barber` | 4 | 183 | 23 | 3 | 0 | 671433 | 676378 | 99.27% | row-highlight residue (recorded only) |
-| `book` | 5 | 347 | 103 | 0 | 0 | 830730 | 830730 | 100.00% | exact |
-| `captcha` | 2 | 90 | 12 | 0 | 0 | 240902 | 240902 | 100.00% | exact |
-| `change-password` | 3 | 90 | 24 | 0 | 0 | 828465 | 828465 | 100.00% | exact |
+| `amount-box` | 4 | 180 | 26 | 0 | 0 | 527484 | 527484 | 100.00% | exact |
+| `bank` | 2 | 103 | 16 | 0 | 0 | 293940 | 293940 | 100.00% | exact |
+| `barber` | 4 | 183 | 23 | 0 | 0 | 677314 | 677314 | 100.00% | exact |
+| `book` | 5 | 347 | 103 | 0 | 0 | 831900 | 831900 | 100.00% | exact |
+| `captcha` | 2 | 90 | 12 | 0 | 0 | 253564 | 253564 | 100.00% | exact |
+| `change-password` | 3 | 90 | 24 | 0 | 0 | 853737 | 853737 | 100.00% | exact |
 | `character-select` | 13 | 197 | 56 | 0 | 0 | 3917355 | 3917355 | 100.00% | exact |
-| `chest` | 3 | 154 | 35 | 2 | 0 | 430420 | 441776 | 97.43% | row-highlight residue (recorded only) |
-| `crafter` | 7 | 430 | 65 | 0 | 0 | 1016332 | 1016750 | 99.96% | runtime generic tooltip surface-309 |
-| `create-account` | 5 | 169 | 44 | 0 | 0 | 1319723 | 1319723 | 100.00% | exact |
+| `chest` | 3 | 154 | 35 | 0 | 0 | 442478 | 442478 | 100.00% | exact |
+| `crafter` | 7 | 433 | 67 | 0 | 0 | 1040860 | 1040860 | 100.00% | exact |
+| `create-account` | 5 | 169 | 44 | 0 | 0 | 1319845 | 1319845 | 100.00% | exact |
 | `create-character` | 6 | 270 | 30 | 0 | 0 | 1795650 | 1795650 | 100.00% | exact |
 | `credits` | 1 | 24 | 19 | 0 | 0 | 291744 | 291744 | 100.00% | exact |
-| `dialog` | 8 | 411 | 87 | 0 | 0 | 996528 | 996528 | 100.00% | exact |
-| `drag` | 4 | 126 | 6 | 0 | 0 | 442368 | 442368 | 100.00% | exact |
-| `guild` | 22 | 1172 | 240 | 0 | 0 | 3264754 | 3264754 | 100.00% | exact |
-| `hotkeys` | 4 | 235 | 20 | 0 | 0 | 662090 | 663472 | 99.79% | runtime generic tooltip surface-309 |
-| `inn` | 12 | 624 | 119 | 0 | 0 | 1821514 | 1821514 | 100.00% | exact |
-| `input-box` | 16 | 658 | 108 | 0 | 0 | 1975732 | 1975732 | 100.00% | exact |
-| `input-form` | 11 | 545 | 142 | 0 | 0 | 1469072 | 1469072 | 100.00% | exact |
+| `dialog` | 8 | 411 | 87 | 0 | 0 | 1002240 | 1002240 | 100.00% | exact |
+| `drag` | 4 | 126 | 6 | 0 | 0 | 444344 | 444344 | 100.00% | exact |
+| `guild` | 22 | 1167 | 240 | 0 | 0 | 3405982 | 3405982 | 100.00% | exact |
+| `hotkeys` | 4 | 238 | 22 | 0 | 0 | 655724 | 655724 | 100.00% | exact |
+| `inn` | 12 | 618 | 119 | 0 | 0 | 1884802 | 1884802 | 100.00% | exact |
+| `input-box` | 16 | 658 | 108 | 0 | 0 | 1979476 | 1979476 | 100.00% | exact |
+| `input-form` | 11 | 545 | 142 | 0 | 0 | 1471646 | 1471646 | 100.00% | exact |
 | `intro` | 1 | 1 | 0 | 0 | 0 | 307200 | 307200 | 100.00% | exact |
-| `inventory-tooltip` | 23 | 780 | 84 | 0 | 0 | 2236443 | 2236673 | 99.99% | tooltip/button draw order |
-| `jukebox` | 3 | 145 | 22 | 0 | 0 | 391188 | 391188 | 100.00% | exact |
-| `large-message-box` | 5 | 222 | 48 | 0 | 0 | 628080 | 628080 | 100.00% | exact |
-| `law` | 13 | 668 | 125 | 0 | 0 | 1991456 | 1991456 | 100.00% | exact |
-| `learn` | 10 | 532 | 104 | 8 | 0 | 1485826 | 1505710 | 98.68% | row-highlight residue (recorded only) |
-| `locker` | 6 | 424 | 107 | 0 | 0 | 996630 | 996630 | 100.00% | exact |
+| `inventory-tooltip` | 23 | 780 | 84 | 0 | 0 | 2242055 | 2242055 | 100.00% | exact |
+| `jukebox` | 3 | 145 | 22 | 0 | 0 | 413450 | 413450 | 100.00% | exact |
+| `large-message-box` | 5 | 222 | 48 | 0 | 0 | 629250 | 629250 | 100.00% | exact |
+| `law` | 13 | 662 | 125 | 0 | 0 | 2054978 | 2054978 | 100.00% | exact |
+| `learn` | 10 | 534 | 104 | 0 | 0 | 1577490 | 1577490 | 100.00% | exact |
+| `locker` | 6 | 424 | 107 | 0 | 0 | 998034 | 998034 | 100.00% | exact |
 | `login` | 5 | 68 | 8 | 0 | 0 | 1509400 | 1509400 | 100.00% | exact |
-| `main` | 68 | 4059 | 814 | 0 | 2 | 6648899 | 6694849 | 99.31% | recorder missed status line; runtime generic tooltip surface-309 |
-| `main-menu` | 5 | 30 | 5 | 0 | 0 | 1489600 | 1489600 | 100.00% | exact |
-| `memo` | 9 | 526 | 177 | 1 | 0 | 1288862 | 1292574 | 99.71% | row-highlight residue (recorded only) |
-| `menu-loading` | 8 | 160 | 56 | 0 | 0 | 2271880 | 2271880 | 100.00% | exact |
-| `menu-message-box` | 11 | 123 | 36 | 0 | 0 | 3186720 | 3186720 | 100.00% | exact |
-| `menu-text-window` | 7 | 111 | 41 | 0 | 0 | 1933120 | 1933120 | 100.00% | exact |
-| `message-board` | 12 | 641 | 170 | 0 | 0 | 2125884 | 2125884 | 100.00% | exact |
-| `message-box` | 4 | 166 | 26 | 0 | 0 | 477188 | 477188 | 100.00% | exact |
-| `musician` | 3 | 120 | 14 | 0 | 0 | 373846 | 373846 | 100.00% | exact |
-| `panel-chat` | 10 | 534 | 72 | 0 | 0 | 814720 | 814720 | 100.00% | exact |
-| `panel-group` | 5 | 466 | 54 | 0 | 0 | 493238 | 493238 | 100.00% | exact |
-| `panel-help` | 5 | 195 | 29 | 0 | 0 | 421400 | 421400 | 100.00% | exact |
-| `panel-inventory` | 5 | 162 | 13 | 0 | 0 | 533564 | 533564 | 100.00% | exact |
-| `panel-news` | 5 | 181 | 19 | 0 | 0 | 477300 | 477300 | 100.00% | exact |
-| `panel-playerlist` | 8 | 438 | 160 | 0 | 0 | 691088 | 691088 | 100.00% | exact |
-| `panel-settings` | 12 | 568 | 132 | 0 | 0 | 1208544 | 1208544 | 100.00% | exact |
-| `panel-skills` | 7 | 327 | 16 | 0 | 0 | 769945 | 769945 | 100.00% | exact |
-| `panel-spells` | 6 | 284 | 17 | 0 | 0 | 645131 | 645131 | 100.00% | exact |
-| `panel-status` | 2 | 106 | 46 | 0 | 0 | 178544 | 178544 | 100.00% | exact |
-| `paperdoll` | 4 | 193 | 45 | 0 | 0 | 790566 | 792762 | 99.72% | runtime generic tooltip surface-309 |
+| `main` | 68 | 4127 | 865 | 0 | 0 | 6757261 | 6757287 | 99.9996% | 26 Arial stand-in glyph pixels on `main-screen-loading-map` (font metric-only strike; same words and width) |
+| `main-menu` | 5 | 30 | 5 | 0 | 0 | 1495400 | 1495400 | 100.00% | exact |
+| `memo` | 9 | 522 | 177 | 0 | 0 | 1294680 | 1294680 | 100.00% | exact |
+| `menu-loading` | 8 | 160 | 56 | 0 | 0 | 2300040 | 2300040 | 100.00% | exact |
+| `menu-message-box` | 11 | 123 | 36 | 0 | 0 | 3199480 | 3199480 | 100.00% | exact |
+| `menu-text-window` | 7 | 111 | 41 | 0 | 0 | 1941240 | 1941240 | 100.00% | exact |
+| `message-board` | 12 | 641 | 170 | 0 | 0 | 2156852 | 2156852 | 100.00% | exact |
+| `message-box` | 4 | 166 | 26 | 0 | 0 | 478124 | 478124 | 100.00% | exact |
+| `musician` | 3 | 120 | 14 | 0 | 0 | 374548 | 374548 | 100.00% | exact |
+| `panel-chat` | 10 | 534 | 72 | 0 | 0 | 832660 | 832660 | 100.00% | exact |
+| `panel-group` | 5 | 466 | 54 | 0 | 0 | 501844 | 501844 | 100.00% | exact |
+| `panel-help` | 5 | 195 | 29 | 0 | 0 | 422570 | 422570 | 100.00% | exact |
+| `panel-inventory` | 5 | 162 | 13 | 0 | 0 | 534734 | 534734 | 100.00% | exact |
+| `panel-news` | 5 | 181 | 19 | 0 | 0 | 478470 | 478470 | 100.00% | exact |
+| `panel-playerlist` | 8 | 438 | 160 | 0 | 0 | 692960 | 692960 | 100.00% | exact |
+| `panel-settings` | 12 | 568 | 132 | 0 | 0 | 1211352 | 1211352 | 100.00% | exact |
+| `panel-skills` | 7 | 327 | 16 | 0 | 0 | 774703 | 774703 | 100.00% | exact |
+| `panel-spells` | 6 | 284 | 17 | 0 | 0 | 649135 | 649135 | 100.00% | exact |
+| `panel-status` | 2 | 106 | 46 | 0 | 0 | 179012 | 179012 | 100.00% | exact |
+| `paperdoll` | 4 | 197 | 48 | 0 | 0 | 785020 | 785020 | 100.00% | exact |
 | `password-grid` | 3 | 34 | 6 | 0 | 0 | 909000 | 909000 | 100.00% | exact |
-| `password-reset` | 6 | 105 | 14 | 0 | 0 | 1694544 | 1694544 | 100.00% | exact |
-| `player-menu` | 9 | 346 | 37 | 0 | 0 | 843488 | 843488 | 100.00% | exact |
-| `quest` | 9 | 705 | 191 | 4 | 0 | 1731488 | 1745248 | 99.21% | row-highlight residue (recorded only) |
-| `report` | 6 | 321 | 90 | 2 | 0 | 846004 | 853428 | 99.13% | row-highlight residue (recorded only) |
-| `shop` | 11 | 628 | 149 | 0 | 0 | 1657462 | 1657462 | 100.00% | exact |
-| `signup-code` | 5 | 66 | 14 | 0 | 0 | 1444140 | 1444140 | 100.00% | exact |
-| `social` | 8 | 403 | 91 | 0 | 0 | 1211986 | 1211986 | 100.00% | exact |
-| `spell-tooltip` | 3 | 111 | 15 | 0 | 0 | 285990 | 285990 | 100.00% | exact |
-| `stat` | 2 | 138 | 42 | 0 | 0 | 267344 | 267344 | 100.00% | exact |
-| `trade` | 9 | 651 | 209 | 8 | 0 | 1859218 | 1888948 | 98.43% | row-highlight residue (recorded only) |
-| `visual-doc` | 2 | 82 | 10 | 0 | 0 | 412404 | 412404 | 100.00% | exact |
-| **Total** | **469** | **21847** | **4484** | **28** | **2** | **72898402** | **73039389** | **99.81%** | **28 reference-only + 2 model-only ops explained** |
+| `password-reset` | 6 | 105 | 14 | 0 | 0 | 1782140 | 1782140 | 100.00% | exact |
+| `player-menu` | 9 | 346 | 37 | 0 | 0 | 845594 | 845594 | 100.00% | exact |
+| `quest` | 9 | 695 | 191 | 0 | 0 | 1762334 | 1762334 | 100.00% | exact |
+| `report` | 6 | 319 | 90 | 0 | 0 | 854832 | 854832 | 100.00% | exact |
+| `shop` | 11 | 628 | 149 | 0 | 0 | 1674316 | 1674316 | 100.00% | exact |
+| `signup-code` | 5 | 66 | 14 | 0 | 0 | 1499440 | 1499440 | 100.00% | exact |
+| `social` | 8 | 403 | 91 | 0 | 0 | 1213858 | 1213858 | 100.00% | exact |
+| `spell-tooltip` | 3 | 111 | 15 | 0 | 0 | 288252 | 288252 | 100.00% | exact |
+| `stat` | 2 | 138 | 42 | 0 | 0 | 275172 | 275172 | 100.00% | exact |
+| `trade` | 9 | 651 | 209 | 0 | 0 | 1891054 | 1891054 | 100.00% | exact |
+| `visual-doc` | 2 | 82 | 10 | 0 | 0 | 412872 | 412872 | 100.00% | exact |
+| **Total** | **469** | **21894** | **4542** | **0** | **0** | **73899171** | **73899197** | **99.999965%** | **0 reference-only + 0 model-only operations; 26 Arial stand-in glyph pixels** |
 
 ## Per recording
 
@@ -153,7 +153,7 @@ Recording names are the reference JSON/image file stems; every entry in `target/
 | `loading-updating-guilds` | 27 | 27 | 0 | 100.00% | exact |
 | `loading-loading-game` | 27 | 27 | 0 | 100.00% | exact |
 | `main-screen-base` | 69 | 69 | 0 | 100.00% | exact |
-| `main-screen-status-line` | 71 | 69 | 2 | 98.17% | recorder missed the timed status line; the model draws the state's status message |
+| `main-screen-status-line` | 72 | 72 | 0 | 100.00% | exact |
 | `main-screen-chat-line` | 71 | 71 | 0 | 100.00% | exact |
 | `main-screen-bar-texts` | 81 | 81 | 0 | 100.00% | exact |
 | `main-screen-clock` | 69 | 69 | 0 | 100.00% | exact |
@@ -180,7 +180,7 @@ Recording names are the reference JSON/image file stems; every entry in `target/
 | `main-screen-speech-balloon` | 69 | 69 | 0 | 100.00% | exact |
 | `main-screen-weakness-popup` | 73 | 73 | 0 | 100.00% | exact |
 | `main-screen-timed-text` | 12 | 12 | 0 | 100.00% | exact |
-| `main-screen-loading-map` | 14 | 14 | 0 | 100.00% | exact |
+| `main-screen-loading-map` | 14 | 14 | 0 | 99.9914% | 26 Arial stand-in glyph pixels (metric-only Arial strike; same words and width) |
 | `panel-chat-private-1` | 57 | 57 | 0 | 100.00% | exact |
 | `panel-chat-private-2` | 60 | 60 | 0 | 100.00% | exact |
 | `panel-chat-local` | 66 | 66 | 0 | 100.00% | exact |
@@ -229,54 +229,54 @@ Recording names are the reference JSON/image file stems; every entry in `target/
 | `panel-news-scroll-hover` | 44 | 44 | 0 | 100.00% | exact |
 | `window-quest-list` | 79 | 79 | 0 | 100.00% | exact |
 | `window-quest-selected` | 81 | 81 | 0 | 100.00% | exact |
-| `window-quest-empty` | 55 | 53 | 2 | 96.82% | reference-only row highlight (gfx002#127 level 12) left by the recorder |
-| `window-quest-history` | 79 | 79 | 0 | 100.00% | exact |
-| `window-quest-long-scrolled` | 162 | 162 | 0 | 100.00% | exact |
-| `window-quest-close-hover` | 63 | 61 | 2 | 96.82% | reference-only row highlight (gfx002#127 level 12) left by the recorder |
+| `window-quest-empty` | 53 | 53 | 0 | 100.00% | exact |
+| `window-quest-history` | 77 | 77 | 0 | 100.00% | exact |
+| `window-quest-long-scrolled` | 160 | 160 | 0 | 100.00% | exact |
+| `window-quest-close-hover` | 61 | 61 | 0 | 100.00% | exact |
 | `window-learn-menu` | 62 | 62 | 0 | 100.00% | exact |
 | `window-learn-skill-list` | 68 | 68 | 0 | 100.00% | exact |
-| `window-learn-skill-list-scrolled` | 68 | 67 | 1 | 97.82% | reference-only row highlight (gfx002#127 level 12) left by the recorder |
-| `window-learn-skill-info` | 63 | 62 | 1 | 99.58% | reference-only row highlight (gfx002#127 level 12) left by the recorder |
-| `window-learn-reset` | 73 | 72 | 1 | 99.54% | reference-only row highlight (gfx002#127 level 12) left by the recorder |
+| `window-learn-skill-list-scrolled` | 67 | 67 | 0 | 100.00% | exact |
+| `window-learn-skill-info` | 63 | 63 | 0 | 100.00% | exact |
+| `window-learn-reset` | 73 | 73 | 0 | 100.00% | exact |
 | `window-stat` | 90 | 90 | 0 | 100.00% | exact |
 | `window-stat-close-hover` | 90 | 90 | 0 | 100.00% | exact |
 | `window-barber` | 53 | 53 | 0 | 100.00% | exact |
-| `window-barber-accept-hover` | 53 | 52 | 1 | 99.61% | reference-only row highlight (gfx002#127 level 12) left by the recorder |
-| `window-barber-prev-next-hover` | 55 | 54 | 1 | 99.61% | reference-only row highlight (gfx002#127 level 12) left by the recorder |
+| `window-barber-accept-hover` | 52 | 52 | 0 | 100.00% | exact |
+| `window-barber-prev-next-hover` | 54 | 54 | 0 | 100.00% | exact |
 | `window-chest` | 72 | 72 | 0 | 100.00% | exact |
-| `window-chest-empty` | 47 | 46 | 1 | 94.85% | reference-only row highlight (gfx002#127 level 12) left by the recorder |
-| `window-chest-close-hover` | 72 | 71 | 1 | 97.85% | reference-only row highlight (gfx002#127 level 12) left by the recorder |
+| `window-chest-empty` | 46 | 46 | 0 | 100.00% | exact |
+| `window-chest-close-hover` | 71 | 71 | 0 | 100.00% | exact |
 | `window-memo` | 79 | 79 | 0 | 100.00% | exact |
 | `window-memo-hover` | 100 | 100 | 0 | 100.00% | exact |
-| `window-memo-long-scrolled` | 100 | 100 | 0 | 100.00% | exact |
+| `window-memo-long-scrolled` | 99 | 99 | 0 | 100.00% | exact |
 | `window-memo-item` | 60 | 60 | 0 | 100.00% | exact |
 | `window-memo-npc` | 68 | 68 | 0 | 100.00% | exact |
-| `window-memo-empty` | 52 | 51 | 1 | 97.78% | reference-only row highlight (gfx002#127 level 12) left by the recorder |
+| `window-memo-empty` | 51 | 51 | 0 | 100.00% | exact |
 | `window-dialog-page-1` | 58 | 58 | 0 | 100.00% | exact |
 | `window-dialog-page-2` | 64 | 64 | 0 | 100.00% | exact |
 | `window-dialog-quest-list` | 58 | 58 | 0 | 100.00% | exact |
 | `window-dialog-long-scrolled` | 70 | 70 | 0 | 100.00% | exact |
 | `window-report` | 71 | 71 | 0 | 100.00% | exact |
 | `window-report-long-scrolled` | 82 | 82 | 0 | 100.00% | exact |
-| `window-report-empty` | 52 | 51 | 1 | 97.78% | reference-only row highlight (gfx002#127 level 12) left by the recorder |
-| `window-report-close-hover` | 54 | 53 | 1 | 97.73% | reference-only row highlight (gfx002#127 level 12) left by the recorder |
+| `window-report-empty` | 51 | 51 | 0 | 100.00% | exact |
+| `window-report-close-hover` | 53 | 53 | 0 | 100.00% | exact |
 | `window-guild-main` | 64 | 64 | 0 | 100.00% | exact |
 | `window-guild-membership` | 61 | 61 | 0 | 100.00% | exact |
 | `window-guild-manage` | 67 | 67 | 0 | 100.00% | exact |
 | `window-guild-lookup` | 58 | 58 | 0 | 100.00% | exact |
 | `window-guild-join-page` | 63 | 63 | 0 | 100.00% | exact |
-| `window-guild-long-scrolled` | 77 | 77 | 0 | 100.00% | exact |
-| `window-guild-back-hover` | 62 | 62 | 0 | 100.00% | exact |
+| `window-guild-long-scrolled` | 76 | 76 | 0 | 100.00% | exact |
+| `window-guild-back-hover` | 61 | 61 | 0 | 100.00% | exact |
 | `window-inn-menu` | 58 | 58 | 0 | 100.00% | exact |
-| `window-inn-citizen-menu` | 59 | 59 | 0 | 100.00% | exact |
+| `window-inn-citizen-menu` | 58 | 58 | 0 | 100.00% | exact |
 | `window-inn-question` | 63 | 63 | 0 | 100.00% | exact |
-| `window-inn-long-scrolled` | 77 | 77 | 0 | 100.00% | exact |
-| `window-inn-back-hover` | 59 | 59 | 0 | 100.00% | exact |
+| `window-inn-long-scrolled` | 76 | 76 | 0 | 100.00% | exact |
+| `window-inn-back-hover` | 58 | 58 | 0 | 100.00% | exact |
 | `window-law-menu` | 55 | 55 | 0 | 100.00% | exact |
-| `window-law-marriage-menu` | 59 | 59 | 0 | 100.00% | exact |
+| `window-law-marriage-menu` | 58 | 58 | 0 | 100.00% | exact |
 | `window-law-text` | 61 | 61 | 0 | 100.00% | exact |
-| `window-law-long-scrolled` | 77 | 77 | 0 | 100.00% | exact |
-| `window-law-back-hover` | 59 | 59 | 0 | 100.00% | exact |
+| `window-law-long-scrolled` | 76 | 76 | 0 | 100.00% | exact |
+| `window-law-back-hover` | 58 | 58 | 0 | 100.00% | exact |
 | `window-locker-full` | 106 | 106 | 0 | 100.00% | exact |
 | `window-locker-empty` | 51 | 51 | 0 | 100.00% | exact |
 | `window-locker-scrolled` | 105 | 105 | 0 | 100.00% | exact |
@@ -293,7 +293,7 @@ Recording names are the reference JSON/image file stems; every entry in `target/
 | `window-crafter-3-ingredient` | 75 | 75 | 0 | 100.00% | exact |
 | `window-crafter-4-ingredient` | 79 | 79 | 0 | 100.00% | exact |
 | `window-crafter-blocked` | 73 | 73 | 0 | 100.00% | exact |
-| `window-crafter-hover` | 75 | 75 | 0 | 99.73% | runtime generic tooltip (surface-309) recorded on hover; it has no screen data/model op (frame pixels are counted in the pixel share) |
+| `window-crafter-hover` | 80 | 80 | 0 | 100.00% | exact |
 | `window-jukebox-playing` | 57 | 57 | 0 | 100.00% | exact |
 | `window-jukebox-ready` | 55 | 55 | 0 | 100.00% | exact |
 | `window-jukebox-close-hover` | 55 | 55 | 0 | 100.00% | exact |
@@ -306,7 +306,7 @@ Recording names are the reference JSON/image file stems; every entry in `target/
 | `window-book-close-hover` | 65 | 65 | 0 | 100.00% | exact |
 | `window-paperdoll` | 61 | 61 | 0 | 100.00% | exact |
 | `window-paperdoll-other` | 55 | 55 | 0 | 100.00% | exact |
-| `window-paperdoll-hover` | 61 | 61 | 0 | 98.88% | runtime generic tooltip (surface-309) recorded on hover; it has no screen data/model op (frame pixels are counted in the pixel share) |
+| `window-paperdoll-hover` | 68 | 68 | 0 | 100.00% | exact |
 | `window-paperdoll-close-hover` | 61 | 61 | 0 | 100.00% | exact |
 | `window-captcha` | 51 | 51 | 0 | 100.00% | exact |
 | `window-captcha-ok-hover` | 51 | 51 | 0 | 100.00% | exact |
@@ -314,13 +314,13 @@ Recording names are the reference JSON/image file stems; every entry in `target/
 | `window-visualdoc-close-hover` | 46 | 46 | 0 | 100.00% | exact |
 | `window-hotkeys-empty` | 62 | 62 | 0 | 100.00% | exact |
 | `window-hotkeys` | 64 | 64 | 0 | 100.00% | exact |
-| `window-hotkeys-hover` | 65 | 65 | 0 | 99.16% | runtime generic tooltip (surface-309) recorded on hover; it has no screen data/model op (frame pixels are counted in the pixel share) |
+| `window-hotkeys-hover` | 70 | 70 | 0 | 100.00% | exact |
 | `window-hotkeys-close-hover` | 64 | 64 | 0 | 100.00% | exact |
 | `window-trade` | 102 | 102 | 0 | 100.00% | exact |
-| `window-trade-empty` | 62 | 61 | 1 | 96.52% | reference-only row highlight (gfx002#127 level 12) left by the recorder |
-| `window-trade-scrolled` | 112 | 111 | 1 | 98.45% | reference-only row highlight (gfx002#127 level 12) left by the recorder |
-| `window-trade-agree-hover` | 82 | 81 | 1 | 98.59% | reference-only row highlight (gfx002#127 level 12) left by the recorder |
-| `window-trade-cancel-hover` | 82 | 81 | 1 | 98.59% | reference-only row highlight (gfx002#127 level 12) left by the recorder |
+| `window-trade-empty` | 61 | 61 | 0 | 100.00% | exact |
+| `window-trade-scrolled` | 111 | 111 | 0 | 100.00% | exact |
+| `window-trade-agree-hover` | 81 | 81 | 0 | 100.00% | exact |
+| `window-trade-cancel-hover` | 81 | 81 | 0 | 100.00% | exact |
 | `window-msgboard-list` | 69 | 69 | 0 | 100.00% | exact |
 | `window-msgboard-read` | 55 | 55 | 0 | 100.00% | exact |
 | `window-msgboard-compose` | 56 | 56 | 0 | 100.00% | exact |
@@ -380,24 +380,24 @@ Recording names are the reference JSON/image file stems; every entry in `target/
 | `panel-settings-hover-game-help` | 58 | 58 | 0 | 100.00% | exact |
 | `panel-help-scroll-down-hover` | 51 | 51 | 0 | 100.00% | exact |
 | `panel-news-scroll-up-hover` | 39 | 39 | 0 | 100.00% | exact |
-| `window-quest-history-button-hover` | 67 | 67 | 0 | 100.00% | exact |
-| `window-quest-scroll-up-hover` | 157 | 157 | 0 | 100.00% | exact |
-| `window-quest-scroll-down-hover` | 157 | 157 | 0 | 100.00% | exact |
-| `window-learn-close-hover` | 63 | 62 | 1 | 97.90% | reference-only row highlight (gfx002#127 level 12) left by the recorder |
-| `window-learn-menu-close-hover` | 58 | 57 | 1 | 98.36% | reference-only row highlight (gfx002#127 level 12) left by the recorder |
-| `window-learn-back-hover` | 63 | 62 | 1 | 97.90% | reference-only row highlight (gfx002#127 level 12) left by the recorder |
-| `window-learn-scroll-up-hover` | 63 | 62 | 1 | 97.90% | reference-only row highlight (gfx002#127 level 12) left by the recorder |
-| `window-learn-scroll-down-hover` | 63 | 62 | 1 | 97.90% | reference-only row highlight (gfx002#127 level 12) left by the recorder |
-| `window-barber-close-hover` | 48 | 47 | 1 | 97.91% | reference-only row highlight (gfx002#127 level 12) left by the recorder; plus the recording used hair colour 2 while the other barber states and the preset use colour 1 |
-| `window-memo-close-hover` | 55 | 55 | 0 | 100.00% | exact |
-| `window-memo-scroll-up-hover` | 95 | 95 | 0 | 100.00% | exact |
-| `window-memo-scroll-down-hover` | 95 | 95 | 0 | 100.00% | exact |
+| `window-quest-history-button-hover` | 65 | 65 | 0 | 100.00% | exact |
+| `window-quest-scroll-up-hover` | 155 | 155 | 0 | 100.00% | exact |
+| `window-quest-scroll-down-hover` | 155 | 155 | 0 | 100.00% | exact |
+| `window-learn-close-hover` | 62 | 62 | 0 | 100.00% | exact |
+| `window-learn-menu-close-hover` | 57 | 57 | 0 | 100.00% | exact |
+| `window-learn-back-hover` | 62 | 62 | 0 | 100.00% | exact |
+| `window-learn-scroll-up-hover` | 62 | 62 | 0 | 100.00% | exact |
+| `window-learn-scroll-down-hover` | 62 | 62 | 0 | 100.00% | exact |
+| `window-barber-close-hover` | 47 | 47 | 0 | 100.00% | exact |
+| `window-memo-close-hover` | 54 | 54 | 0 | 100.00% | exact |
+| `window-memo-scroll-up-hover` | 94 | 94 | 0 | 100.00% | exact |
+| `window-memo-scroll-down-hover` | 94 | 94 | 0 | 100.00% | exact |
 | `window-dialog-prev-hover` | 59 | 59 | 0 | 100.00% | exact |
 | `window-dialog-next-hover` | 59 | 59 | 0 | 100.00% | exact |
 | `window-dialog-scroll-up-hover` | 65 | 65 | 0 | 100.00% | exact |
 | `window-dialog-scroll-down-hover` | 65 | 65 | 0 | 100.00% | exact |
-| `window-report-scroll-up-hover` | 77 | 77 | 0 | 100.00% | exact |
-| `window-report-scroll-down-hover` | 77 | 77 | 0 | 100.00% | exact |
+| `window-report-scroll-up-hover` | 76 | 76 | 0 | 100.00% | exact |
+| `window-report-scroll-down-hover` | 76 | 76 | 0 | 100.00% | exact |
 | `window-guild-join` | 70 | 70 | 0 | 100.00% | exact |
 | `window-guild-leave` | 64 | 64 | 0 | 100.00% | exact |
 | `window-guild-create` | 70 | 70 | 0 | 100.00% | exact |
@@ -408,24 +408,24 @@ Recording names are the reference JSON/image file stems; every entry in `target/
 | `window-guild-bank` | 62 | 62 | 0 | 100.00% | exact |
 | `window-guild-rank` | 64 | 64 | 0 | 100.00% | exact |
 | `window-guild-member-list` | 64 | 64 | 0 | 100.00% | exact |
-| `window-guild-main-close-hover` | 59 | 59 | 0 | 100.00% | exact |
-| `window-guild-back-only-hover` | 57 | 57 | 0 | 100.00% | exact |
-| `window-guild-close-only-hover` | 57 | 57 | 0 | 100.00% | exact |
+| `window-guild-main-close-hover` | 58 | 58 | 0 | 100.00% | exact |
+| `window-guild-back-only-hover` | 56 | 56 | 0 | 100.00% | exact |
+| `window-guild-close-only-hover` | 56 | 56 | 0 | 100.00% | exact |
 | `window-guild-scroll-up-hover` | 72 | 72 | 0 | 100.00% | exact |
 | `window-guild-scroll-down-hover` | 72 | 72 | 0 | 100.00% | exact |
 | `window-inn-sign-up` | 64 | 64 | 0 | 100.00% | exact |
 | `window-inn-unsubscribe` | 58 | 58 | 0 | 100.00% | exact |
-| `window-inn-main-close-hover` | 53 | 53 | 0 | 100.00% | exact |
-| `window-inn-back-only-hover` | 54 | 54 | 0 | 100.00% | exact |
-| `window-inn-close-only-hover` | 54 | 54 | 0 | 100.00% | exact |
+| `window-inn-main-close-hover` | 52 | 52 | 0 | 100.00% | exact |
+| `window-inn-back-only-hover` | 53 | 53 | 0 | 100.00% | exact |
+| `window-inn-close-only-hover` | 53 | 53 | 0 | 100.00% | exact |
 | `window-inn-scroll-up-hover` | 72 | 72 | 0 | 100.00% | exact |
 | `window-inn-scroll-down-hover` | 72 | 72 | 0 | 100.00% | exact |
 | `window-law-services` | 54 | 54 | 0 | 100.00% | exact |
 | `window-law-marriage` | 64 | 64 | 0 | 100.00% | exact |
 | `window-law-divorce` | 62 | 62 | 0 | 100.00% | exact |
-| `window-law-main-close-hover` | 50 | 50 | 0 | 100.00% | exact |
-| `window-law-back-only-hover` | 54 | 54 | 0 | 100.00% | exact |
-| `window-law-close-only-hover` | 54 | 54 | 0 | 100.00% | exact |
+| `window-law-main-close-hover` | 49 | 49 | 0 | 100.00% | exact |
+| `window-law-back-only-hover` | 53 | 53 | 0 | 100.00% | exact |
+| `window-law-close-only-hover` | 53 | 53 | 0 | 100.00% | exact |
 | `window-law-scroll-up-hover` | 72 | 72 | 0 | 100.00% | exact |
 | `window-law-scroll-down-hover` | 72 | 72 | 0 | 100.00% | exact |
 | `window-locker-scroll-down-hover` | 100 | 100 | 0 | 100.00% | exact |
@@ -438,10 +438,10 @@ Recording names are the reference JSON/image file stems; every entry in `target/
 | `window-musician-close-hover` | 41 | 41 | 0 | 100.00% | exact |
 | `window-book-scroll-up-hover` | 102 | 102 | 0 | 100.00% | exact |
 | `window-book-scroll-down-hover` | 102 | 102 | 0 | 100.00% | exact |
-| `window-trade-partner-scroll-up-hover` | 107 | 106 | 1 | 98.49% | reference-only row highlight (gfx002#127 level 12) left by the recorder |
-| `window-trade-partner-scroll-down-hover` | 107 | 106 | 1 | 98.49% | reference-only row highlight (gfx002#127 level 12) left by the recorder |
-| `window-trade-own-scroll-up-hover` | 107 | 106 | 1 | 98.49% | reference-only row highlight (gfx002#127 level 12) left by the recorder |
-| `window-trade-own-scroll-down-hover` | 107 | 106 | 1 | 98.49% | reference-only row highlight (gfx002#127 level 12) left by the recorder |
+| `window-trade-partner-scroll-up-hover` | 106 | 106 | 0 | 100.00% | exact |
+| `window-trade-partner-scroll-down-hover` | 106 | 106 | 0 | 100.00% | exact |
+| `window-trade-own-scroll-up-hover` | 106 | 106 | 0 | 100.00% | exact |
+| `window-trade-own-scroll-down-hover` | 106 | 106 | 0 | 100.00% | exact |
 | `window-msgboard-action-new-hover` | 62 | 62 | 0 | 100.00% | exact |
 | `window-msgboard-close-only-hover` | 62 | 62 | 0 | 100.00% | exact |
 | `window-msgboard-compose-submit-hover` | 51 | 51 | 0 | 100.00% | exact |
@@ -510,7 +510,7 @@ Recording names are the reference JSON/image file stems; every entry in `target/
 | `tip-item-type-24-hair-dye` | 36 | 36 | 0 | 100.00% | exact |
 | `tip-item-type-25-cure-curse` | 36 | 36 | 0 | 100.00% | exact |
 | `tip-item-extended-off` | 34 | 34 | 0 | 100.00% | exact |
-| `tip-item-flip-edge` | 38 | 38 | 0 | 99.78% | tooltip/button draw order: the reference paints the two inventory arrow buttons after the tooltip; the model layer order paints the tooltip after the panel buttons (all ops match) |
+| `tip-item-flip-edge` | 38 | 38 | 0 | 100.00% | exact |
 | `tip-item-bottom-limit` | 34 | 34 | 0 | 100.00% | exact |
 | `tip-spell` | 44 | 44 | 0 | 100.00% | exact |
 | `tip-spell-heal` | 42 | 42 | 0 | 100.00% | exact |
@@ -539,44 +539,32 @@ Recording names are the reference JSON/image file stems; every entry in `target/
 | `status-spell` | 60 | 60 | 0 | 100.00% | exact |
 | `status-skill` | 38 | 38 | 0 | 100.00% | exact |
 | `status-shop-item` | 104 | 104 | 0 | 100.00% | exact |
-| `status-locker-item` | 132 | 132 | 0 | 99.03% | runtime generic tooltip (surface-309) recorded on hover; it has no screen data/model op (frame pixels are counted in the pixel share) |
+| `status-locker-item` | 137 | 137 | 0 | 100.00% | exact |
 | `status-learn-skill` | 94 | 94 | 0 | 100.00% | exact |
 | `status-settings-help` | 61 | 61 | 0 | 100.00% | exact |
-| `status-paperdoll-head` | 87 | 87 | 0 | 98.80% | runtime generic tooltip (surface-309) recorded on hover; it has no screen data/model op (frame pixels are counted in the pixel share) |
-| `status-paperdoll-necklace` | 87 | 87 | 0 | 97.55% | runtime generic tooltip (surface-309) recorded on hover; it has no screen data/model op (frame pixels are counted in the pixel share) |
-| `status-paperdoll-weapon` | 87 | 87 | 0 | 97.44% | runtime generic tooltip (surface-309) recorded on hover; it has no screen data/model op (frame pixels are counted in the pixel share) |
-| `status-paperdoll-armor` | 87 | 87 | 0 | 98.67% | runtime generic tooltip (surface-309) recorded on hover; it has no screen data/model op (frame pixels are counted in the pixel share) |
-| `status-paperdoll-shield` | 87 | 87 | 0 | 98.84% | runtime generic tooltip (surface-309) recorded on hover; it has no screen data/model op (frame pixels are counted in the pixel share) |
-| `status-paperdoll-gloves` | 87 | 87 | 0 | 98.37% | runtime generic tooltip (surface-309) recorded on hover; it has no screen data/model op (frame pixels are counted in the pixel share) |
-| `status-paperdoll-belt` | 87 | 87 | 0 | 97.01% | runtime generic tooltip (surface-309) recorded on hover; it has no screen data/model op (frame pixels are counted in the pixel share) |
-| `status-paperdoll-ring1` | 87 | 87 | 0 | 98.64% | runtime generic tooltip (surface-309) recorded on hover; it has no screen data/model op (frame pixels are counted in the pixel share) |
-| `status-paperdoll-ring2` | 87 | 87 | 0 | 98.64% | runtime generic tooltip (surface-309) recorded on hover; it has no screen data/model op (frame pixels are counted in the pixel share) |
-| `status-paperdoll-boots` | 87 | 87 | 0 | 98.86% | runtime generic tooltip (surface-309) recorded on hover; it has no screen data/model op (frame pixels are counted in the pixel share) |
-| `status-paperdoll-armlet1` | 87 | 87 | 0 | 97.71% | runtime generic tooltip (surface-309) recorded on hover; it has no screen data/model op (frame pixels are counted in the pixel share) |
-| `status-paperdoll-armlet2` | 87 | 87 | 0 | 97.71% | runtime generic tooltip (surface-309) recorded on hover; it has no screen data/model op (frame pixels are counted in the pixel share) |
-| `status-paperdoll-bracer1` | 87 | 87 | 0 | 98.38% | runtime generic tooltip (surface-309) recorded on hover; it has no screen data/model op (frame pixels are counted in the pixel share) |
-| `status-paperdoll-bracer2` | 87 | 87 | 0 | 98.38% | runtime generic tooltip (surface-309) recorded on hover; it has no screen data/model op (frame pixels are counted in the pixel share) |
-| `status-paperdoll-accessory` | 87 | 87 | 0 | 98.62% | runtime generic tooltip (surface-309) recorded on hover; it has no screen data/model op (frame pixels are counted in the pixel share) |
+| `status-paperdoll-head` | 92 | 92 | 0 | 100.00% | exact |
+| `status-paperdoll-necklace` | 96 | 96 | 0 | 100.00% | exact |
+| `status-paperdoll-weapon` | 96 | 96 | 0 | 100.00% | exact |
+| `status-paperdoll-armor` | 94 | 94 | 0 | 100.00% | exact |
+| `status-paperdoll-shield` | 92 | 92 | 0 | 100.00% | exact |
+| `status-paperdoll-gloves` | 94 | 94 | 0 | 100.00% | exact |
+| `status-paperdoll-belt` | 100 | 100 | 0 | 100.00% | exact |
+| `status-paperdoll-ring1` | 94 | 94 | 0 | 100.00% | exact |
+| `status-paperdoll-ring2` | 94 | 94 | 0 | 100.00% | exact |
+| `status-paperdoll-boots` | 92 | 92 | 0 | 100.00% | exact |
+| `status-paperdoll-armlet1` | 96 | 96 | 0 | 100.00% | exact |
+| `status-paperdoll-armlet2` | 96 | 96 | 0 | 100.00% | exact |
+| `status-paperdoll-bracer1` | 94 | 94 | 0 | 100.00% | exact |
+| `status-paperdoll-bracer2` | 94 | 94 | 0 | 100.00% | exact |
+| `status-paperdoll-accessory` | 92 | 92 | 0 | 100.00% | exact |
 
-## Residual categories and recorder faults
+## Residual categories and outcomes
 
-- **Reference-only row highlight residue (26 captures, 28 records).** `quest empty/close-hover` (2 each), `learn skill-list-scrolled/skill-info/reset/close-hover/menu-close-hover/back-hover/scroll-up-hover/scroll-down-hover` (1 each), `barber accept-hover/arrows-hover/close-hover` (1 each), `chest empty/close-hover` (1 each), `memo empty` (1), `report empty/close-hover` (1 each), and `trade empty/scrolled-middle/agree-hover/cancel-hover/partner-scroll-up/down-hover/own-scroll-up/down-hover` (1 each). Each extra record is `alpha gfx002#127 dst=... level=12`, the client row highlight at row 0. The controller constructor sets its hover row to -1, but the recorder reuses controller objects across captures and does not reset the remembered hover row on open/close, so a later capture can retain a highlight from an earlier hover; the screen preset semantic state has no hovered row (and some have an empty list), so the model correctly draws none. The corresponding pixels are the residual pixel-share loss (232x36 or 232x16/215x16 highlight rectangles).
+- **Operations:** 0 reference-only and 0 model-only operations across all 469 captures. Tooltip operations (including the shared frame over locker, paperdoll, crafter, hotkeys and trade), the inventory tooltip button order (`in_front`), fixed text properties and every window/panel/box operation match.
 
-- **Barber close-hover recorder state (also within the row-highlight capture).** The reference screenshot also renders the hair-style sheet and preview with hair colour 2 (reddish) while `window-barber`/`accept-hover`/`arrows-hover` and the preset use hair colour 1 (greenish). The recorder appends the close-hover state in a later block; this is a recording-state difference, not a screen-data difference.
+- **Pixels:** 468 captures match 100.00%. `main-screen-loading-map` matches 303574 of 303600 compared pixels; the remaining 26 pixels are fixed Arial text drawn by the metric-only Liberation Sans stand-in, not missing screen data (`r9-fonts` faces).
 
-- **Main status-line recorder timing.** `main-screen-status-line` (model-only 2 ops) has the status-line state in the recorder metadata and contents `[ Information ] Welcome to Endless Online.`, but the capture was taken after the 10-tick client timer had erased the line: the JSON has no graphic 126 background or text and the PNG lacks them. The model draws the stated state; the pixel difference is the status-line rectangle (1076 compared pixels).
-
-- **Runtime generic tooltips (19 captures; all operations match).** `main` `locker-item` and 15 `paperdoll-*` states, `paperdoll slot-hover`, `crafter craft-hover`, `hotkeys item-hover` record the shared `Ctrl_tooltip.cpp` runtime surface `surface-309` (alpha, no EGF resource) and its text on hover. No tooltip screen exists in the data for these windows (the shared tooltip format gap in `docs/gui/client/windows-a.md` §4); the comparator classifies the runtime surface as dynamic for operation matching, but its frame pixels are still counted in the pixel share. Its text rectangles are excluded by the normal text mask; the remaining frame pixels produce the 0.0-3.0% residual. This is a known model/data gap, not hidden by a mask.
-
-- **Inventory tooltip button order (1 capture, all ops match).** In `tip-item-flip-edge` the reference paints the two inventory arrow buttons (`gfx002#123`, 558x y391 and y418) after the shared tooltip surface, so the tooltip is underneath those buttons. The model has the tooltip as layer 205 above `panel-inventory` layer 200, so its buttons are under the tooltip. The residual is 230 pixels (two 23x26 button overlaps). `panel-inventory` has no element-level layer in the format; documented as an ordering gap.
-
-- **Historical recorder faults fixed by `r9-fonts` and now exact.** Earlier recordings composed the menu background before the softpad state (`login-plain-*`, `password-reset-*`, `signup-*`, `credits`, `change-password`, `menu-loading`), leaked the paperdoll close-hover text (`window-paperdoll-close-hover`) and recorded a zero-width account-progress fill (`menu-message-progress*`). The recaptured files at 06:15-06:16 match exactly; the `menu-message-box` progress fill value is modelled as width 142 from the new recording, not as a zero-size reference call.
-
-- **Not residual: panel-group health-bar corners.** The reference `Polyline` outline has four diagonal corner pixels per member row; the model now contains the four 1x1 corner fills, so `panel-group` is exact. Change-password background character now uses the recorded character attributes, so its three captures are exact.
-
-- **Text/font note.** Pixel text rectangles are excluded as described above; operation comparison still checks the text box origin, face name (`Arial`/`MS Sans Serif`), size, colour, underline and alignment, and for content text checks only those properties. `r9-fonts` replaces the Arial stand-in; no screen data is bent to font metrics.
-
-
+- **Fixed gaps recorded in earlier rounds:** the shared tooltip now has a `tooltip` screen and matches all its captures; `panel-inventory`'s drop/junk buttons draw in front of the tooltip; text widths come from the caller's real strikes (no duplicate table); edit looks (including 0.0.28 rounded `RoundRect`) and picture kinds are data; and the recorder resets remembered hover rows, barber preview hair colour and status-line timing.
 
 # GUI comparison against the 0.0.28 reference recordings
 
@@ -590,67 +578,67 @@ Generated from `gui-compare --preset 0.0.28 --gfx /home/sorokya/Projects/EO/eost
 
 - **Dynamic records** are the same exclusions as the 0.3.29K chapter: `map_scene` records, records outside the model screen bounds, the full-screen black clear, zero-size progress fills, repeated identical dirty-flag calls, and runtime surfaces without an EGF resource. Text drawn on such a runtime surface belongs to that surface. The report lists `dynamic model/reference` counts for every capture. Dynamic records are not a blanket pixel mask.
 
-- **Pixel share** uses exactly two masks: (1) `map_scene` reference rectangles, except rectangles cleared by opaque model windows/fills (non-fullscreen, alpha 255), because those windows hide the map and must match; and (2) every model and reference text box, extended to at least 12 px tall, because the stand-in text faces are outside the screen data until `r9-fonts`. No tooltip, window or other UI rectangle is masked. `Compared` and `Equal` are counts after those masks.
+- **Pixel share** uses the same masks as 0.3.29K: (1) `map_scene` reference rectangles, except rectangles cleared by opaque model windows/fills (non-fullscreen, alpha 255), because those windows hide the map and must match; and (2) content-text rectangles (words computed from values whose style and place match). Fixed UI text pixels are compared. No tooltip, window or other UI rectangle is masked. `Compared` and `Equal` are counts after those masks.
 
-- Every recorded state has a preview: missing previews = 0. Recordings are authoritative for client behaviour; the recorder faults and format gap below are documented, not copied into the preset data.
+- Every recorded state has a preview: missing previews = 0. Recordings are authoritative for client behaviour; the recorder state fixes are documented in `reference.md`, and no recorder fault or format gap remains.
 
 ## Totals by screen
 
 | Screen | Captures | Matched | Content | Reference-only | Model-only | Equal pixels | Compared pixels | Pixel share | Residual reason |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| `account-name-grid` | 2 | 15 | 1 | 0 | 4 | 607048 | 608280 | 99.80% | edit shape format gap |
-| `amount-box` | 4 | 192 | 26 | 0 | 0 | 511188 | 511188 | 100.00% | exact |
-| `bank` | 2 | 109 | 16 | 0 | 0 | 273832 | 273832 | 100.00% | exact |
-| `barber` | 2 | 105 | 14 | 0 | 0 | 267740 | 267740 | 100.00% | exact |
-| `book` | 5 | 362 | 103 | 0 | 0 | 775360 | 775360 | 100.00% | exact |
+| `account-name-grid` | 2 | 135 | 1 | 0 | 0 | 608280 | 608280 | 100.00% | exact |
+| `amount-box` | 4 | 192 | 26 | 0 | 0 | 527028 | 527028 | 100.00% | exact |
+| `bank` | 2 | 109 | 16 | 0 | 0 | 293712 | 293712 | 100.00% | exact |
+| `barber` | 2 | 105 | 14 | 0 | 0 | 291820 | 291820 | 100.00% | exact |
+| `book` | 5 | 362 | 103 | 0 | 0 | 776760 | 776760 | 100.00% | exact |
 | `change-password` | 3 | 66 | 24 | 0 | 0 | 877305 | 877305 | 100.00% | exact |
 | `character-select` | 13 | 197 | 56 | 0 | 0 | 3921555 | 3921555 | 100.00% | exact |
-| `chest` | 3 | 163 | 35 | 0 | 0 | 441296 | 441296 | 100.00% | exact |
-| `create-account` | 5 | 89 | 44 | 0 | 60 | 1304590 | 1319845 | 98.84% | edit shape format gap |
+| `chest` | 3 | 163 | 35 | 0 | 0 | 442136 | 442136 | 100.00% | exact |
+| `create-account` | 5 | 1889 | 44 | 0 | 0 | 1319845 | 1319845 | 100.00% | exact |
 | `create-character` | 7 | 189 | 35 | 0 | 0 | 2097025 | 2097025 | 100.00% | exact |
 | `credits` | 1 | 31 | 21 | 0 | 0 | 268856 | 268856 | 100.00% | exact |
-| `dialog` | 8 | 435 | 87 | 0 | 0 | 995248 | 995248 | 100.00% | exact |
-| `drag` | 4 | 158 | 8 | 0 | 0 | 440636 | 440636 | 100.00% | exact |
-| `guild` | 22 | 1210 | 217 | 0 | 0 | 3332074 | 3332074 | 100.00% | exact |
-| `inn` | 12 | 650 | 115 | 0 | 0 | 1831914 | 1831914 | 100.00% | exact |
-| `input-box` | 16 | 704 | 106 | 0 | 0 | 1980532 | 1980532 | 100.00% | exact |
-| `input-form` | 11 | 426 | 46 | 152 | 152 | 1028631 | 1410957 | 72.90% | input-form recorder position fault |
+| `dialog` | 8 | 435 | 87 | 0 | 0 | 1001328 | 1001328 | 100.00% | exact |
+| `drag` | 4 | 158 | 8 | 0 | 0 | 442796 | 442796 | 100.00% | exact |
+| `guild` | 22 | 1210 | 217 | 0 | 0 | 3474314 | 3474314 | 100.00% | exact |
+| `inn` | 12 | 650 | 115 | 0 | 0 | 1895754 | 1895754 | 100.00% | exact |
+| `input-box` | 16 | 704 | 106 | 0 | 0 | 1985012 | 1985012 | 100.00% | exact |
+| `input-form` | 11 | 578 | 142 | 0 | 0 | 1470392 | 1470392 | 100.00% | exact |
 | `intro` | 1 | 1 | 0 | 0 | 0 | 307200 | 307200 | 100.00% | exact |
-| `jukebox` | 3 | 154 | 22 | 0 | 0 | 390708 | 390708 | 100.00% | exact |
-| `large-message-box` | 5 | 198 | 22 | 39 | 39 | 478663 | 618960 | 77.33% | message-box recorder baseline fault (x-20) |
-| `law` | 13 | 694 | 118 | 0 | 0 | 2010936 | 2010936 | 100.00% | exact |
-| `learn` | 10 | 570 | 104 | 0 | 0 | 1504110 | 1504110 | 100.00% | exact |
-| `locker` | 6 | 360 | 85 | 0 | 0 | 897222 | 897222 | 100.00% | exact |
-| `login` | 4 | 34 | 6 | 0 | 16 | 1203072 | 1207520 | 99.63% | edit shape format gap |
-| `main` | 61 | 3871 | 734 | 0 | 0 | 5888490 | 5888490 | 100.00% | exact |
-| `main-menu` | 5 | 30 | 5 | 0 | 0 | 1489600 | 1489600 | 100.00% | exact |
-| `memo` | 7 | 439 | 153 | 0 | 0 | 978598 | 978598 | 100.00% | exact |
-| `menu-loading` | 8 | 176 | 72 | 0 | 0 | 2244120 | 2244120 | 100.00% | exact |
-| `menu-message-box` | 11 | 123 | 36 | 0 | 0 | 3186720 | 3186720 | 100.00% | exact |
-| `menu-text-window` | 7 | 111 | 41 | 0 | 0 | 1933120 | 1933120 | 100.00% | exact |
-| `message-board` | 12 | 677 | 170 | 0 | 0 | 2123964 | 2123964 | 100.00% | exact |
-| `message-box` | 4 | 160 | 18 | 18 | 18 | 383952 | 473988 | 81.00% | message-box recorder baseline fault (x-20) |
-| `musician` | 3 | 129 | 14 | 0 | 0 | 373366 | 373366 | 100.00% | exact |
-| `panel-chat` | 10 | 562 | 71 | 0 | 0 | 818970 | 818970 | 100.00% | exact |
-| `panel-group` | 5 | 481 | 54 | 0 | 0 | 498158 | 498158 | 100.00% | exact |
-| `panel-help` | 5 | 210 | 29 | 0 | 0 | 420600 | 420600 | 100.00% | exact |
-| `panel-inventory` | 5 | 184 | 15 | 0 | 0 | 546531 | 546531 | 100.00% | exact |
-| `panel-news` | 5 | 196 | 19 | 0 | 0 | 476500 | 476500 | 100.00% | exact |
-| `panel-playerlist` | 8 | 462 | 160 | 0 | 0 | 684660 | 684660 | 100.00% | exact |
-| `panel-settings` | 11 | 543 | 121 | 0 | 0 | 1106072 | 1106072 | 100.00% | exact |
-| `panel-skills` | 7 | 348 | 16 | 0 | 0 | 768825 | 768825 | 100.00% | exact |
-| `panel-spells` | 6 | 386 | 14 | 0 | 0 | 658913 | 658913 | 100.00% | exact |
-| `panel-status` | 2 | 112 | 46 | 0 | 0 | 178224 | 178224 | 100.00% | exact |
-| `paperdoll` | 4 | 207 | 46 | 0 | 0 | 728480 | 728480 | 100.00% | exact |
+| `jukebox` | 3 | 154 | 22 | 0 | 0 | 413108 | 413108 | 100.00% | exact |
+| `large-message-box` | 5 | 237 | 48 | 0 | 0 | 628680 | 628680 | 100.00% | exact |
+| `law` | 13 | 694 | 118 | 0 | 0 | 2075056 | 2075056 | 100.00% | exact |
+| `learn` | 10 | 564 | 104 | 0 | 0 | 1576350 | 1576350 | 100.00% | exact |
+| `locker` | 6 | 360 | 85 | 0 | 0 | 898902 | 898902 | 100.00% | exact |
+| `login` | 4 | 514 | 6 | 0 | 0 | 1207520 | 1207520 | 100.00% | exact |
+| `main` | 61 | 3871 | 734 | 0 | 0 | 6037589 | 6037615 | 99.9996% | 26 Arial stand-in glyph pixels on `main-screen-loading-map` (font metric-only strike; same words and width) |
+| `main-menu` | 5 | 30 | 5 | 0 | 0 | 1495400 | 1495400 | 100.00% | exact |
+| `memo` | 7 | 439 | 153 | 0 | 0 | 980558 | 980558 | 100.00% | exact |
+| `menu-loading` | 8 | 176 | 72 | 0 | 0 | 2272280 | 2272280 | 100.00% | exact |
+| `menu-message-box` | 11 | 123 | 36 | 0 | 0 | 3199480 | 3199480 | 100.00% | exact |
+| `menu-text-window` | 7 | 111 | 41 | 0 | 0 | 1941240 | 1941240 | 100.00% | exact |
+| `message-board` | 12 | 677 | 170 | 0 | 0 | 2155484 | 2155484 | 100.00% | exact |
+| `message-box` | 4 | 178 | 26 | 0 | 0 | 477668 | 477668 | 100.00% | exact |
+| `musician` | 3 | 129 | 14 | 0 | 0 | 374206 | 374206 | 100.00% | exact |
+| `panel-chat` | 10 | 562 | 71 | 0 | 0 | 837370 | 837370 | 100.00% | exact |
+| `panel-group` | 5 | 481 | 54 | 0 | 0 | 506994 | 506994 | 100.00% | exact |
+| `panel-help` | 5 | 210 | 29 | 0 | 0 | 422000 | 422000 | 100.00% | exact |
+| `panel-inventory` | 5 | 184 | 15 | 0 | 0 | 547931 | 547931 | 100.00% | exact |
+| `panel-news` | 5 | 196 | 19 | 0 | 0 | 477900 | 477900 | 100.00% | exact |
+| `panel-playerlist` | 8 | 462 | 160 | 0 | 0 | 686900 | 686900 | 100.00% | exact |
+| `panel-settings` | 11 | 543 | 121 | 0 | 0 | 1109152 | 1109152 | 100.00% | exact |
+| `panel-skills` | 7 | 348 | 16 | 0 | 0 | 773905 | 773905 | 100.00% | exact |
+| `panel-spells` | 6 | 386 | 14 | 0 | 0 | 663193 | 663193 | 100.00% | exact |
+| `panel-status` | 2 | 112 | 46 | 0 | 0 | 178784 | 178784 | 100.00% | exact |
+| `paperdoll` | 4 | 207 | 46 | 0 | 0 | 730486 | 730486 | 100.00% | exact |
 | `password-grid` | 3 | 34 | 6 | 0 | 0 | 909000 | 909000 | 100.00% | exact |
-| `player-menu` | 9 | 373 | 37 | 0 | 0 | 842048 | 842048 | 100.00% | exact |
-| `quest` | 9 | 732 | 191 | 4 | 0 | 1730048 | 1743808 | 99.21% | stale quest row highlight (recorder) |
-| `report` | 6 | 337 | 90 | 0 | 0 | 854316 | 854316 | 100.00% | exact |
-| `shop` | 11 | 661 | 149 | 0 | 0 | 1655702 | 1655702 | 100.00% | exact |
-| `social` | 8 | 427 | 91 | 0 | 0 | 1210706 | 1210706 | 100.00% | exact |
-| `stat` | 2 | 144 | 42 | 0 | 0 | 267024 | 267024 | 100.00% | exact |
-| `trade` | 9 | 678 | 209 | 0 | 0 | 1887508 | 1887508 | 100.00% | exact |
-| **Total** | **405** | **19905** | **3960** | **213** | **289** | **62590956** | **63238310** | **98.98%** | **213 reference-only + 289 model-only ops explained** |
+| `player-menu` | 9 | 373 | 37 | 0 | 0 | 844568 | 844568 | 100.00% | exact |
+| `quest` | 9 | 722 | 191 | 0 | 0 | 1761308 | 1761308 | 100.00% | exact |
+| `report` | 6 | 337 | 90 | 0 | 0 | 855996 | 855996 | 100.00% | exact |
+| `shop` | 11 | 661 | 149 | 0 | 0 | 1673062 | 1673062 | 100.00% | exact |
+| `social` | 8 | 427 | 91 | 0 | 0 | 1212946 | 1212946 | 100.00% | exact |
+| `stat` | 2 | 144 | 42 | 0 | 0 | 274944 | 274944 | 100.00% | exact |
+| `trade` | 9 | 678 | 209 | 0 | 0 | 1890028 | 1890028 | 100.00% | exact |
+| **Total** | **405** | **22498** | **4090** | **0** | **0** | **64091106** | **64091132** | **99.999959%** | **0 reference-only + 0 model-only operations; 26 Arial stand-in glyph pixels** |
 
 ## Per recording
 
@@ -665,17 +653,17 @@ Recording names are the reference JSON/image file stems; every entry in `target/
 | `main-menu-credits-hover` | 7 | 7 | 0 | 100.00% | exact |
 | `main-menu-exit-hover` | 7 | 7 | 0 | 100.00% | exact |
 | `credits-scrolling` | 52 | 52 | 0 | 100.00% | exact |
-| `create-account-empty` | 29 | 17 | 12 | 98.84% | VCL edit RoundRect shape format gap: reference records shape roundrect (dynamic), model draws gfx002#173 edit backgrounds |
-| `create-account-filled` | 41 | 29 | 12 | 98.84% | VCL edit RoundRect shape format gap: reference records shape roundrect (dynamic), model draws gfx002#173 edit backgrounds |
-| `create-account-create-hover` | 41 | 29 | 12 | 98.84% | VCL edit RoundRect shape format gap: reference records shape roundrect (dynamic), model draws gfx002#173 edit backgrounds |
-| `create-account-cancel-hover` | 41 | 29 | 12 | 98.84% | VCL edit RoundRect shape format gap: reference records shape roundrect (dynamic), model draws gfx002#173 edit backgrounds |
-| `create-account-close-hover` | 41 | 29 | 12 | 98.84% | VCL edit RoundRect shape format gap: reference records shape roundrect (dynamic), model draws gfx002#173 edit backgrounds |
-| `login-plain-empty` | 11 | 7 | 4 | 99.63% | VCL edit RoundRect shape format gap: reference records shape roundrect (dynamic), model draws gfx002#173 edit backgrounds |
-| `login-plain-filled` | 15 | 11 | 4 | 99.63% | VCL edit RoundRect shape format gap: reference records shape roundrect (dynamic), model draws gfx002#173 edit backgrounds |
-| `login-plain-confirm-hover` | 15 | 11 | 4 | 99.63% | VCL edit RoundRect shape format gap: reference records shape roundrect (dynamic), model draws gfx002#173 edit backgrounds |
-| `login-plain-login-hover` | 15 | 11 | 4 | 99.63% | VCL edit RoundRect shape format gap: reference records shape roundrect (dynamic), model draws gfx002#173 edit backgrounds |
-| `login-account-grid-empty` | 9 | 7 | 2 | 99.80% | VCL edit RoundRect shape format gap: reference records shape roundrect (dynamic), model draws gfx002#173 edit backgrounds |
-| `login-account-grid-filled` | 11 | 9 | 2 | 99.80% | VCL edit RoundRect shape format gap: reference records shape roundrect (dynamic), model draws gfx002#173 edit backgrounds |
+| `create-account-empty` | 377 | 377 | 0 | 100.00% | exact |
+| `create-account-filled` | 389 | 389 | 0 | 100.00% | exact |
+| `create-account-create-hover` | 389 | 389 | 0 | 100.00% | exact |
+| `create-account-cancel-hover` | 389 | 389 | 0 | 100.00% | exact |
+| `create-account-close-hover` | 389 | 389 | 0 | 100.00% | exact |
+| `login-plain-empty` | 127 | 127 | 0 | 100.00% | exact |
+| `login-plain-filled` | 131 | 131 | 0 | 100.00% | exact |
+| `login-plain-confirm-hover` | 131 | 131 | 0 | 100.00% | exact |
+| `login-plain-login-hover` | 131 | 131 | 0 | 100.00% | exact |
+| `login-account-grid-empty` | 67 | 67 | 0 | 100.00% | exact |
+| `login-account-grid-filled` | 69 | 69 | 0 | 100.00% | exact |
 | `login-password-grid` | 12 | 12 | 0 | 100.00% | exact |
 | `login-password-grid-keys` | 17 | 17 | 0 | 100.00% | exact |
 | `login-password-grid-login-hover` | 11 | 11 | 0 | 100.00% | exact |
@@ -738,7 +726,7 @@ Recording names are the reference JSON/image file stems; every entry in `target/
 | `main-screen-name-label` | 73 | 73 | 0 | 100.00% | exact |
 | `main-screen-speech-balloon` | 72 | 72 | 0 | 100.00% | exact |
 | `main-screen-timed-text` | 73 | 73 | 0 | 100.00% | exact |
-| `main-screen-loading-map` | 75 | 75 | 0 | 100.00% | exact |
+| `main-screen-loading-map` | 75 | 75 | 0 | 99.9896% | 26 Arial stand-in glyph pixels (metric-only Arial strike; same words and width) |
 | `panel-chat-private-1` | 60 | 60 | 0 | 100.00% | exact |
 | `panel-chat-private-2` | 60 | 60 | 0 | 100.00% | exact |
 | `panel-chat-local` | 69 | 69 | 0 | 100.00% | exact |
@@ -787,13 +775,13 @@ Recording names are the reference JSON/image file stems; every entry in `target/
 | `panel-news-scroll-hover` | 47 | 47 | 0 | 100.00% | exact |
 | `window-quest-list` | 82 | 82 | 0 | 100.00% | exact |
 | `window-quest-selected` | 84 | 84 | 0 | 100.00% | exact |
-| `window-quest-empty` | 58 | 56 | 2 | 96.81% | reference-only stale row highlight (two gfx002#127 level 12 rows at y=79) left by the recorder (hovered_line=1) |
-| `window-quest-history` | 82 | 82 | 0 | 100.00% | exact |
-| `window-quest-long-scrolled` | 165 | 165 | 0 | 100.00% | exact |
-| `window-quest-close-hover` | 66 | 64 | 2 | 96.82% | reference-only stale row highlight (two gfx002#127 level 12 rows at y=79) left by the recorder (hovered_line=1) |
+| `window-quest-empty` | 56 | 56 | 0 | 100.00% | exact |
+| `window-quest-history` | 80 | 80 | 0 | 100.00% | exact |
+| `window-quest-long-scrolled` | 163 | 163 | 0 | 100.00% | exact |
+| `window-quest-close-hover` | 64 | 64 | 0 | 100.00% | exact |
 | `window-learn-menu` | 65 | 65 | 0 | 100.00% | exact |
 | `window-learn-skill-list` | 71 | 71 | 0 | 100.00% | exact |
-| `window-learn-skill-list-scrolled` | 71 | 71 | 0 | 100.00% | exact |
+| `window-learn-skill-list-scrolled` | 70 | 70 | 0 | 100.00% | exact |
 | `window-learn-skill-info` | 66 | 66 | 0 | 100.00% | exact |
 | `window-learn-reset` | 76 | 76 | 0 | 100.00% | exact |
 | `window-stat` | 93 | 93 | 0 | 100.00% | exact |
@@ -873,14 +861,14 @@ Recording names are the reference JSON/image file stems; every entry in `target/
 | `window-social-long-scrolled` | 79 | 79 | 0 | 100.00% | exact |
 | `window-social-empty` | 55 | 55 | 0 | 100.00% | exact |
 | `window-social-buttons-hover` | 61 | 61 | 0 | 100.00% | exact |
-| `box-message-small` | 55 | 47 | 8 | 80.68% | recorder message-box baseline fault: recording x=170 vs source default x=190 (box/text/button ops shifted 20 px left) |
-| `box-message-small-cancel-hover` | 57 | 47 | 10 | 80.43% | recorder message-box baseline fault: recording x=170 vs source default x=190 (box/text/button ops shifted 20 px left) |
-| `box-message-large` | 65 | 47 | 18 | 81.13% | recorder message-box baseline fault: recording x=170 vs source default x=190 (box/text/button ops shifted 20 px left) |
-| `box-message-large-cancel-hover` | 61 | 47 | 14 | 74.07% | recorder message-box baseline fault: recording x=170 vs source default x=190 (box/text/button ops shifted 20 px left) |
+| `box-message-small` | 53 | 53 | 0 | 100.00% | exact |
+| `box-message-small-cancel-hover` | 54 | 54 | 0 | 100.00% | exact |
+| `box-message-large` | 63 | 63 | 0 | 100.00% | exact |
+| `box-message-large-cancel-hover` | 58 | 58 | 0 | 100.00% | exact |
 | `box-input` | 54 | 54 | 0 | 100.00% | exact |
 | `box-input-ok-hover` | 54 | 54 | 0 | 100.00% | exact |
-| `box-input-form` | 71 | 47 | 24 | 72.20% | recorder form position fault: recording at x=150 with reset y (115 for 3 rows, 120 for 2, 69 for 5+); source default is 155,32 so body/text/button ops are shifted pairs |
-| `box-input-form-long` | 85 | 47 | 38 | 69.53% | recorder form position fault: recording at x=150 with reset y (115 for 3 rows, 120 for 2, 69 for 5+); source default is 155,32 so body/text/button ops are shifted pairs |
+| `box-input-form` | 67 | 67 | 0 | 100.00% | exact |
+| `box-input-form-long` | 78 | 78 | 0 | 100.00% | exact |
 | `box-amount` | 57 | 57 | 0 | 100.00% | exact |
 | `box-amount-junk` | 57 | 57 | 0 | 100.00% | exact |
 | `box-player-menu` | 50 | 50 | 0 | 100.00% | exact |
@@ -915,14 +903,14 @@ Recording names are the reference JSON/image file stems; every entry in `target/
 | `panel-settings-hover-requests` | 60 | 60 | 0 | 100.00% | exact |
 | `panel-help-scroll-down-hover` | 54 | 54 | 0 | 100.00% | exact |
 | `panel-news-scroll-up-hover` | 42 | 42 | 0 | 100.00% | exact |
-| `window-quest-history-button-hover` | 70 | 70 | 0 | 100.00% | exact |
-| `window-quest-scroll-up-hover` | 160 | 160 | 0 | 100.00% | exact |
-| `window-quest-scroll-down-hover` | 160 | 160 | 0 | 100.00% | exact |
-| `window-learn-close-hover` | 66 | 66 | 0 | 100.00% | exact |
-| `window-learn-menu-close-hover` | 61 | 61 | 0 | 100.00% | exact |
-| `window-learn-back-hover` | 66 | 66 | 0 | 100.00% | exact |
-| `window-learn-scroll-up-hover` | 66 | 66 | 0 | 100.00% | exact |
-| `window-learn-scroll-down-hover` | 66 | 66 | 0 | 100.00% | exact |
+| `window-quest-history-button-hover` | 68 | 68 | 0 | 100.00% | exact |
+| `window-quest-scroll-up-hover` | 158 | 158 | 0 | 100.00% | exact |
+| `window-quest-scroll-down-hover` | 158 | 158 | 0 | 100.00% | exact |
+| `window-learn-close-hover` | 65 | 65 | 0 | 100.00% | exact |
+| `window-learn-menu-close-hover` | 60 | 60 | 0 | 100.00% | exact |
+| `window-learn-back-hover` | 65 | 65 | 0 | 100.00% | exact |
+| `window-learn-scroll-up-hover` | 65 | 65 | 0 | 100.00% | exact |
+| `window-learn-scroll-down-hover` | 65 | 65 | 0 | 100.00% | exact |
 | `window-memo-close-hover` | 57 | 57 | 0 | 100.00% | exact |
 | `window-memo-scroll-up-hover` | 97 | 97 | 0 | 100.00% | exact |
 | `window-memo-scroll-down-hover` | 97 | 97 | 0 | 100.00% | exact |
@@ -984,11 +972,11 @@ Recording names are the reference JSON/image file stems; every entry in `target/
 | `window-social-add-hover` | 58 | 58 | 0 | 100.00% | exact |
 | `window-social-close-hover` | 58 | 58 | 0 | 100.00% | exact |
 | `window-social-scroll-down-hover` | 74 | 74 | 0 | 100.00% | exact |
-| `box-message-small-ok-hover` | 50 | 42 | 8 | 81.53% | recorder message-box baseline fault: recording x=170 vs source default x=190 (box/text/button ops shifted 20 px left) |
-| `box-message-small-ok-cancel-cancel-hover` | 52 | 42 | 10 | 81.34% | recorder message-box baseline fault: recording x=170 vs source default x=190 (box/text/button ops shifted 20 px left) |
-| `box-message-large-ok-hover` | 60 | 42 | 18 | 81.98% | recorder message-box baseline fault: recording x=170 vs source default x=190 (box/text/button ops shifted 20 px left) |
-| `box-message-large-ok-cancel-ok-hover` | 56 | 42 | 14 | 75.17% | recorder message-box baseline fault: recording x=170 vs source default x=190 (box/text/button ops shifted 20 px left) |
-| `box-message-large-ok-cancel-cancel-hover` | 56 | 42 | 14 | 75.18% | recorder message-box baseline fault: recording x=170 vs source default x=190 (box/text/button ops shifted 20 px left) |
+| `box-message-small-ok-hover` | 48 | 48 | 0 | 100.00% | exact |
+| `box-message-small-ok-cancel-cancel-hover` | 49 | 49 | 0 | 100.00% | exact |
+| `box-message-large-ok-hover` | 58 | 58 | 0 | 100.00% | exact |
+| `box-message-large-ok-cancel-ok-hover` | 53 | 53 | 0 | 100.00% | exact |
+| `box-message-large-ok-cancel-cancel-hover` | 53 | 53 | 0 | 100.00% | exact |
 | `box-input-add-friend` | 51 | 51 | 0 | 100.00% | exact |
 | `box-input-add-ignore` | 51 | 51 | 0 | 100.00% | exact |
 | `box-input-guild-info` | 49 | 49 | 0 | 100.00% | exact |
@@ -1003,15 +991,15 @@ Recording names are the reference JSON/image file stems; every entry in `target/
 | `box-input-inn-answer` | 49 | 49 | 0 | 100.00% | exact |
 | `box-input-choose-title` | 51 | 51 | 0 | 100.00% | exact |
 | `box-input-cancel-hover` | 51 | 51 | 0 | 100.00% | exact |
-| `box-input-form-guild-create` | 66 | 42 | 24 | 73.35% | recorder form position fault: recording at x=150 with reset y (115 for 3 rows, 120 for 2, 69 for 5+); source default is 155,32 so body/text/button ops are shifted pairs |
-| `box-input-form-guild-join` | 62 | 42 | 20 | 75.93% | recorder form position fault: recording at x=150 with reset y (115 for 3 rows, 120 for 2, 69 for 5+); source default is 155,32 so body/text/button ops are shifted pairs |
-| `box-input-form-guild-rank-names` | 80 | 42 | 38 | 70.10% | recorder form position fault: recording at x=150 with reset y (115 for 3 rows, 120 for 2, 69 for 5+); source default is 155,32 so body/text/button ops are shifted pairs |
-| `box-input-form-guild-member-rank` | 62 | 42 | 20 | 74.90% | recorder form position fault: recording at x=150 with reset y (115 for 3 rows, 120 for 2, 69 for 5+); source default is 155,32 so body/text/button ops are shifted pairs |
-| `box-input-form-report-player` | 62 | 42 | 20 | 75.59% | recorder form position fault: recording at x=150 with reset y (115 for 3 rows, 120 for 2, 69 for 5+); source default is 155,32 so body/text/button ops are shifted pairs |
-| `box-input-form-ok-hover` | 66 | 42 | 24 | 73.35% | recorder form position fault: recording at x=150 with reset y (115 for 3 rows, 120 for 2, 69 for 5+); source default is 155,32 so body/text/button ops are shifted pairs |
-| `box-input-form-cancel-hover` | 62 | 42 | 20 | 75.93% | recorder form position fault: recording at x=150 with reset y (115 for 3 rows, 120 for 2, 69 for 5+); source default is 155,32 so body/text/button ops are shifted pairs |
-| `box-input-form-scroll-up-hover` | 80 | 42 | 38 | 70.80% | recorder form position fault: recording at x=150 with reset y (115 for 3 rows, 120 for 2, 69 for 5+); source default is 155,32 so body/text/button ops are shifted pairs |
-| `box-input-form-scroll-down-hover` | 80 | 42 | 38 | 70.80% | recorder form position fault: recording at x=150 with reset y (115 for 3 rows, 120 for 2, 69 for 5+); source default is 155,32 so body/text/button ops are shifted pairs |
+| `box-input-form-guild-create` | 62 | 62 | 0 | 100.00% | exact |
+| `box-input-form-guild-join` | 58 | 58 | 0 | 100.00% | exact |
+| `box-input-form-guild-rank-names` | 73 | 73 | 0 | 100.00% | exact |
+| `box-input-form-guild-member-rank` | 58 | 58 | 0 | 100.00% | exact |
+| `box-input-form-report-player` | 58 | 58 | 0 | 100.00% | exact |
+| `box-input-form-ok-hover` | 62 | 62 | 0 | 100.00% | exact |
+| `box-input-form-cancel-hover` | 58 | 58 | 0 | 100.00% | exact |
+| `box-input-form-scroll-up-hover` | 73 | 73 | 0 | 100.00% | exact |
+| `box-input-form-scroll-down-hover` | 73 | 73 | 0 | 100.00% | exact |
 | `box-amount-cancel-hover` | 52 | 52 | 0 | 100.00% | exact |
 | `box-amount-slider-hover` | 52 | 52 | 0 | 100.00% | exact |
 | `box-player-menu-option-0` | 45 | 45 | 0 | 100.00% | exact |
@@ -1064,15 +1052,10 @@ Recording names are the reference JSON/image file stems; every entry in `target/
 | `status-paperdoll-bracer2` | 90 | 90 | 0 | 100.00% | exact |
 | `status-paperdoll-accessory` | 90 | 90 | 0 | 100.00% | exact |
 
-## Residual categories, recorder faults and format gap
+## Residual categories and outcomes
 
-- **VCL edit RoundRect shape format gap (11 captures, 80 model-only operations).** `create-account` (5 captures, 12 ops each: account name, password and confirm-password edit backgrounds), `login` (4 captures, 4 ops each: account-name and password), and `account-name-grid` (2 captures, 2 ops each: account name). The 0.0.28 client draws edit boxes with VCL `RoundRect` shape records; the format has no `shape` element kind, so the model uses the recorded `gfx002#173` edit background sprites. The reference `shape` records are classified as dynamic (roundrect shapes are not comparable operations), so the model blits are listed as model-only and the pixel shares differ where the sprite background does not match the drawn RoundRect (`create-account` 98.84%, `login` 99.63%, `account-name-grid` 99.80%). This is a format/model gap, not hidden by a mask.
+- **Operations:** 0 reference-only and 0 model-only operations across all 405 captures. The 11 rounded edit boxes are drawn by `[edit_look.rounded]` with the exact GDI `RoundRect` fill; input-form and message/large-message captures use the client constructor positions after the recorder reset fix; quest and learn remembered rows and stale preview hovers were cleared.
 
-- **Input-form recorder position fault (11 captures, 152 reference-only + 152 model-only operations).** The recorder driver resets the form to `form_x=150` and records `form_y=115` for three rows, `120` for two rows, `69` for five or more rows (e.g. `box-input-form-guild-create` at 150,115), whereas the 0.0.28 source default and preset layout are `[155,32]` with the per-row layout rects. Every body/footer/scrollbar/text/button call is the same operation shifted left 5 px and down by the driver reset y, so both sides report the moved operations; pixel shares are 0.6953-0.7593. The preset keeps the source positions.
+- **Pixels:** 404 captures match 100.00%. `main-screen-loading-map` matches 250056 of 250082 compared pixels; the remaining 26 pixels are fixed Arial text drawn by the metric-only Liberation Sans stand-in, not missing screen data.
 
-- **Message-box recorder baseline fault (9 captures, 57 reference-only + 57 model-only operations).** `message-box` (4 captures, 18 ops total) and `large-message-box` (5 captures, 39 ops total) are recorded at `x=170` instead of the source default `x=190` (the driver reset `large_box_x`/`message_x` to 170). Box, text and button calls are shifted 20 px left; pixel shares are 0.7407-0.8198. The preset keeps the source default x=190.
-
-- **Quest stale row-highlight recorder fault (2 captures, 4 reference-only operations).** `window-quest-empty` and `window-quest-close-hover` each record two `alpha gfx002#127 dst=(93,79,215,16)` / `(308,79,215,16)` level-12 row highlights at y=79, left over because the recorder did not reset `quests.hovered_line=1`. The preset has no hovered row, so the model draws none; the remaining pixel difference is the two 215x16 highlight rectangles (pixel share 96.81%/96.82%).
-
-- **Format-gap and recorder-fault status.** All other 372 of 405 captures are exact in operations and pixels (100.00%); the 33 non-exact captures are the 11 edit-shape captures, 11 input-form captures, 9 message-box captures, and 2 quest captures above. No recording is bent into the 0.0.28 preset.
-
+- **No remaining format or recorder gaps:** the VCL `RoundRect` edit look, box-position resets and stale row highlights recorded in earlier reports are resolved; no recording is bent into the 0.0.28 preset.

@@ -8,7 +8,7 @@ behind = ["main", "hud", "bottom-hud", "panel-chat"]
 
 [[element]]
 id = "background"
-name = "Hotkey bar"
+name = "Hotkey Bar"
 kind = "image"
 rect = [0, 0, 455, 170]
 drag = "window"
@@ -16,7 +16,7 @@ sprite = "hotkeys.background"
 
 [[element]]
 id = "left-slots"
-name = "Left hotkey grid"
+name = "Left Hotkey Grid"
 kind = "list"
 rect = [18, 25, 204, 92]
 hit = [18, 25, 204, 92]
@@ -32,7 +32,7 @@ flow = "inventory"
 
 [[element]]
 id = "left-highlight"
-name = "Hovered left slot"
+name = "Hovered Left Slot"
 kind = "image"
 parent = "left-slots"
 rect = [3, 1, 48, 42]
@@ -42,7 +42,7 @@ alpha = 25
 
 [[element]]
 id = "left-slot-frame"
-name = "Left item slot frame"
+name = "Left Item Slot Frame"
 kind = "image"
 parent = "left-slots"
 rect = [-3, 7, 64, 32]
@@ -52,7 +52,7 @@ sprite = "shop.item-slot"
 
 [[element]]
 id = "left-item-picture"
-name = "Left item picture"
+name = "Left Slot Item Picture"
 kind = "picture"
 parent = "left-slots"
 rect = [-4, 7, 64, 32]
@@ -64,7 +64,7 @@ picture_kind = "item-ground"
 
 [[element]]
 id = "left-sub-item"
-name = "Left item picture"
+name = "Left Sub-Item Picture"
 kind = "picture"
 parent = "left-slots"
 rect = [16, 9, 0, 0]
@@ -82,7 +82,7 @@ rect = [3, 9, 0, 0]
 
 [[element]]
 id = "left-spell-picture"
-name = "Left spell picture"
+name = "Left Spell Picture"
 kind = "picture"
 parent = "left-slots"
 rect = [10, 6, 34, 32]
@@ -92,7 +92,7 @@ picture_kind = "spell-icon"
 
 [[element]]
 id = "right-slots"
-name = "Right hotkey grid"
+name = "Right Hotkey Grid"
 kind = "list"
 rect = [230, 25, 204, 92]
 hit = [232, 25, 204, 92]
@@ -108,7 +108,7 @@ flow = "inventory"
 
 [[element]]
 id = "right-highlight"
-name = "Hovered right slot"
+name = "Hovered Right Slot"
 kind = "image"
 parent = "right-slots"
 rect = [3, 1, 48, 42]
@@ -118,7 +118,7 @@ alpha = 25
 
 [[element]]
 id = "right-slot-frame"
-name = "Right item slot frame"
+name = "Right Item Slot Frame"
 kind = "image"
 parent = "right-slots"
 rect = [-3, 7, 64, 32]
@@ -128,7 +128,7 @@ sprite = "shop.item-slot"
 
 [[element]]
 id = "right-item-picture"
-name = "Right item picture"
+name = "Right Slot Item Picture"
 kind = "picture"
 parent = "right-slots"
 rect = [-4, 7, 64, 32]
@@ -140,7 +140,7 @@ picture_kind = "item-ground"
 
 [[element]]
 id = "right-sub-item"
-name = "Right item picture"
+name = "Right Sub-Item Picture"
 kind = "picture"
 parent = "right-slots"
 rect = [16, 9, 0, 0]
@@ -158,7 +158,7 @@ rect = [3, 9, 0, 0]
 
 [[element]]
 id = "right-spell-picture"
-name = "Right spell picture"
+name = "Right Spell Picture"
 kind = "picture"
 parent = "right-slots"
 rect = [10, 6, 34, 32]
@@ -168,112 +168,112 @@ picture_kind = "spell-icon"
 
 [[element]]
 id = "label-0"
-name = "Hotkey label 1"
+name = "Hotkey Label 1"
 kind = "image"
 rect = [21, 25, 18, 13]
 sprite = "iface.spell-slot-label-0"
 
 [[element]]
 id = "label-1"
-name = "Hotkey label 2"
+name = "Hotkey Label 2"
 kind = "image"
 rect = [72, 25, 18, 13]
 sprite = "iface.spell-slot-label-1"
 
 [[element]]
 id = "label-2"
-name = "Hotkey label 3"
+name = "Hotkey Label 3"
 kind = "image"
 rect = [123, 25, 18, 13]
 sprite = "iface.spell-slot-label-2"
 
 [[element]]
 id = "label-3"
-name = "Hotkey label 4"
+name = "Hotkey Label 4"
 kind = "image"
 rect = [174, 25, 18, 13]
 sprite = "iface.spell-slot-label-3"
 
 [[element]]
 id = "label-4"
-name = "Hotkey label 5"
+name = "Hotkey Label 5"
 kind = "image"
 rect = [233, 25, 18, 13]
 sprite = "iface.spell-slot-label-4"
 
 [[element]]
 id = "label-5"
-name = "Hotkey label 6"
+name = "Hotkey Label 6"
 kind = "image"
 rect = [284, 25, 18, 13]
 sprite = "iface.spell-slot-label-5"
 
 [[element]]
 id = "label-6"
-name = "Hotkey label 7"
+name = "Hotkey Label 7"
 kind = "image"
 rect = [335, 25, 18, 13]
 sprite = "iface.spell-slot-label-6"
 
 [[element]]
 id = "label-7"
-name = "Hotkey label 8"
+name = "Hotkey Label 8"
 kind = "image"
 rect = [386, 25, 18, 13]
 sprite = "iface.spell-slot-label-7"
 
 [[element]]
 id = "label-8"
-name = "Hotkey label 9"
+name = "Hotkey Label 9"
 kind = "image"
 rect = [21, 71, 18, 13]
 sprite = "iface.spell-slot-label-8"
 
 [[element]]
 id = "label-9"
-name = "Hotkey label 10"
+name = "Hotkey Label 10"
 kind = "image"
 rect = [72, 71, 18, 13]
 sprite = "iface.spell-slot-label-9"
 
 [[element]]
 id = "label-10"
-name = "Hotkey label 11"
+name = "Hotkey Label 11"
 kind = "image"
 rect = [123, 71, 18, 13]
 sprite = "iface.spell-slot-label-10"
 
 [[element]]
 id = "label-11"
-name = "Hotkey label 12"
+name = "Hotkey Label 12"
 kind = "image"
 rect = [174, 71, 18, 13]
 sprite = "iface.spell-slot-label-11"
 
 [[element]]
 id = "label-12"
-name = "Hotkey label 13"
+name = "Hotkey Label 13"
 kind = "image"
 rect = [233, 71, 18, 13]
 sprite = "iface.spell-slot-label-12"
 
 [[element]]
 id = "label-13"
-name = "Hotkey label 14"
+name = "Hotkey Label 14"
 kind = "image"
 rect = [284, 71, 18, 13]
 sprite = "iface.spell-slot-label-13"
 
 [[element]]
 id = "label-14"
-name = "Hotkey label 15"
+name = "Hotkey Label 15"
 kind = "image"
 rect = [335, 71, 18, 13]
 sprite = "iface.spell-slot-label-14"
 
 [[element]]
 id = "label-15"
-name = "Hotkey label 16"
+name = "Hotkey Label 16"
 kind = "image"
 rect = [386, 71, 18, 13]
 sprite = "iface.spell-slot-label-15"

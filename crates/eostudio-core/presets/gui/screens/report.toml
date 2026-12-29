@@ -9,7 +9,7 @@ closes = ["crafter", "shop", "locker", "law", "learn", "inn"]
 
 [[element]]
 id = "background"
-name = "Help report window"
+name = "Help Report Window"
 kind = "image"
 rect = [0, 0, 284, 290]
 drag = "window"
@@ -17,7 +17,7 @@ sprite = "report.background"
 
 [[element]]
 id = "title"
-name = "Help report title"
+name = "Help Report Title"
 kind = "label"
 rect = [22, 17, 230, 16]
 text = "{report.title}"
@@ -25,7 +25,7 @@ style = "dialog"
 
 [[element]]
 id = "lines"
-name = "Help lines"
+name = "Help Lines"
 kind = "list"
 rect = [16, 47, 232, 192]
 hover_hit = [2, -3, 234, 199]
@@ -35,7 +35,7 @@ cell = [232, 16]
 
 [[element]]
 id = "row-highlight"
-name = "Hovered help line"
+name = "Hovered Help Line"
 kind = "image"
 parent = "lines"
 rect = [0, 0, 232, 16]
@@ -45,7 +45,7 @@ alpha = 12
 
 [[element]]
 id = "line-text"
-name = "Help line"
+name = "Help Line"
 kind = "label"
 parent = "lines"
 rect = [6, 1, 260, 14]
@@ -65,7 +65,7 @@ underline = true
 
 [[element]]
 id = "line-value"
-name = "Help line value"
+name = "Help Line Value"
 kind = "label"
 parent = "lines"
 rect = [226, 1, 200, 14]
@@ -75,7 +75,7 @@ align = "right"
 
 [[element]]
 id = "link-web"
-name = "Password recovery link"
+name = "Password Recovery Link"
 kind = "area"
 parent = "lines"
 rect = [2, 0, 234, 16]
@@ -86,7 +86,7 @@ accept = ["outside-parent"]
 
 [[element]]
 id = "link-report-player"
-name = "Report a player link"
+name = "Report A Player Link"
 kind = "area"
 parent = "lines"
 rect = [2, 0, 234, 16]
@@ -97,7 +97,7 @@ accept = ["outside-parent"]
 
 [[element]]
 id = "link-question"
-name = "Ask a question link"
+name = "Ask A Question Link"
 kind = "area"
 parent = "lines"
 rect = [2, 0, 234, 16]
@@ -108,7 +108,7 @@ accept = ["outside-parent"]
 
 [[element]]
 id = "scrollbar"
-name = "Report scroll bar"
+name = "Report Scroll Bar"
 kind = "scrollbar"
 rect = [252, 44, 16, 200]
 target = "lines"
@@ -183,7 +183,7 @@ open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars",
 
 [[preview]]
 name = "scroll-up-hover"
-hover = ["lines#10", "scrollbar#up"]
+hover = "scrollbar#up"
 open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
@@ -196,7 +196,7 @@ open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup
 
 [[preview]]
 name = "scroll-down-hover"
-hover = ["lines#10", "scrollbar#down"]
+hover = "scrollbar#down"
 open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
 "news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
