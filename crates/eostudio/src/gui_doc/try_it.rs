@@ -314,10 +314,23 @@ impl TryItState {
     /// The canvas-local point of a client coordinate (640x480).
     #[cfg(test)]
     pub fn canvas_point(&self, x: i32, y: i32) -> Point {
-        Point::new(
-            self.origin.x + (f64::from(x) * self.scale).round() as i32,
-            self.origin.y + (f64::from(y) * self.scale).round() as i32,
-        )
+        let scale = self.scale.max(0.001);
+        let local = |value: i32| {
+            let mut point = (f64::from(value) * scale).ceil() as i32;
+            for _ in 0..4 {
+                let mapped = (f64::from(point) / scale).floor() as i32;
+                if mapped == value {
+                    break;
+                }
+                if mapped > value {
+                    point -= 1;
+                } else {
+                    point += 1;
+                }
+            }
+            point
+        };
+        Point::new(self.origin.x + local(x), self.origin.y + local(y))
     }
 }
 
@@ -520,6 +533,18 @@ fn game_data(project: &Project) -> GuiData {
     // owning screen by element id, so keep those ids unique per screen without
     // touching the project data.
     for (key, screen) in data.screens.iter_mut() {
+        // The player menu preset follows the pointer at screen level, which
+        // would move every option away from the cursor under a mouse press.
+        // The client opens it at a fixed placed point (`Ctrl_game.cpp:729-745`),
+        // so keep popup menus at their placed position.
+        if screen.kind == ScreenKind::Popup
+            && screen
+                .follow
+                .as_ref()
+                .is_some_and(|follow| follow.what == "pointer")
+        {
+            screen.follow = None;
+        }
         let old = "background".to_owned();
         let new = format!("background@{key}");
         let mut renamed = false;
@@ -1570,6 +1595,24 @@ fn past_tense_action(name: &str) -> String {
         "Boss Bars Scan" => return "Scanned Boss Bars".to_owned(),
         "Chat Log Switch" => return "Toggled Chat Log".to_owned(),
         "Credits" => return "Opened Credits".to_owned(),
+        "Drop Item Button" => return "Clicked Drop Item Button".to_owned(),
+        "Junk Item Button" => return "Clicked Junk Item Button".to_owned(),
+        "Pick Up Or Place Item" => return "Picked Up Or Placed Item".to_owned(),
+        "Use Or Equip Item" => return "Used Or Equipped Item".to_owned(),
+        "Pick Or Place Skill" => return "Picked Or Placed Skill".to_owned(),
+        "Select Or Place Spell" => return "Selected Or Placed Spell".to_owned(),
+        "Add or remove a friend" => return "Added or removed a friend".to_owned(),
+        "Remove or add a friend" => return "Removed or added a friend".to_owned(),
+        "Add or remove an ignored player" => {
+            return "Added or removed an ignored player".to_owned();
+        }
+        "Ignore or unignore a name" => return "Ignored or unignored a name".to_owned(),
+        "Show or hide the quest list" => return "Showed or hid the quest list".to_owned(),
+        "Show or Hide Preview Hair" => return "Showed or Hid Preview Hair".to_owned(),
+        "Close or leave the message board" => {
+            return "Closed or left the message board".to_owned();
+        }
+        "Password Reset at Sign" => return "Pressed At Sign on Password Reset".to_owned(),
         "Escape Key" => return "Pressed Escape".to_owned(),
         "Game Help Button" => return "Clicked Game Help Button".to_owned(),
         "Hotkey Notification Rule" => return "Changed Notification Rule".to_owned(),
@@ -1582,7 +1625,6 @@ fn past_tense_action(name: &str) -> String {
         "Next dialog page" => return "Went to Next Dialog Page".to_owned(),
         "Next style page" => return "Went to Next Style Page".to_owned(),
         "Panel Button Click Gate" => return "Clicked Panel Button".to_owned(),
-        "Password Reset at Sign" => return "Opened Password Reset".to_owned(),
         "Player Requests Switch" => return "Switched Player Requests".to_owned(),
         "Previous Hair Page" => return "Went to Previous Hair Page".to_owned(),
         "Previous dialog page" => return "Went to Previous Dialog Page".to_owned(),
@@ -2927,6 +2969,16 @@ fn hit_at_point(run: &mut GuiRun, x: i32, y: i32) -> Option<(String, gui::HitAre
     let point = Point::new(x, y);
     let evaluation = gui::evaluate_with_hits(data, state);
     for mut hit in evaluation.hits.into_iter().rev() {
+        if !hit.drop.is_empty()
+            && hit.action.is_none()
+            && hit.right_action.is_none()
+            && hit.double_action.is_none()
+            && hit.drag.is_none()
+            && hit.hint.is_none()
+            && hit.tooltip.is_none()
+        {
+            continue;
+        }
         let Some(screen) = screens.iter().rev().copied().find(|key| {
             data.screens
                 .get(*key)

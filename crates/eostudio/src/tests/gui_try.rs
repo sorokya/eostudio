@@ -4,7 +4,10 @@ use super::harness::*;
 
 use crate::gui_doc::try_it::{TryItAction, TryItDoc, TryItMsg};
 use crate::msg::{DocumentMsg, GuiMsg, MenuMsg, Msg, TreeAction, TreeMsg};
-use bevel::{CheckBox, Key as InputKey, Modifiers, Point, Value as PropValue};
+use bevel::{
+    CheckBox, Key as InputKey, KeyEvent, Modifiers, MouseButton, MouseButtons, MouseEvent,
+    MouseKind, Point, Value as PropValue,
+};
 
 fn settle(h: &mut Harness<App>) {
     let _ = h.render();
@@ -2277,4 +2280,666 @@ fn gui_try_review_screenshots() {
             let _ = &hooks;
         }
     }
+}
+
+#[derive(Default)]
+struct WalkReport {
+    screens: usize,
+    hovered: usize,
+    clicked: usize,
+    typed: usize,
+    scrolled: usize,
+    escaped: usize,
+    only_log: BTreeMap<String, BTreeSet<String>>,
+    errors: Vec<String>,
+}
+
+fn walk_mouse(h: &mut Harness<App>, doc: &DocKey, point: (i32, i32), kind: MouseKind) {
+    let position = {
+        let state = &try_it_doc(h, doc).state;
+        state.canvas_point(point.0, point.1)
+    };
+    h.send(Msg::Gui(GuiMsg::TryIt(TryItMsg::Mouse {
+        doc: doc.clone(),
+        event: MouseEvent {
+            kind,
+            position,
+            buttons: MouseButtons::default(),
+            modifiers: Modifiers::NONE,
+            clicks: 1,
+        },
+    })));
+}
+
+fn walk_wheel(h: &mut Harness<App>, doc: &DocKey, point: (i32, i32), delta: i32) {
+    walk_mouse(h, doc, point, MouseKind::Wheel(delta));
+}
+
+fn walk_key(h: &mut Harness<App>, doc: &DocKey, key: InputKey) {
+    h.send(Msg::Gui(GuiMsg::TryIt(TryItMsg::Key {
+        doc: doc.clone(),
+        event: KeyEvent::press(key, Modifiers::NONE),
+    })));
+}
+
+fn point_in_shape(x: i32, y: i32, shape: &[[i32; 2]]) -> bool {
+    let mut inside = false;
+    let mut j = shape.len().saturating_sub(1);
+    for i in 0..shape.len() {
+        let (xi, yi) = (shape[i][0], shape[i][1]);
+        let (xj, yj) = (shape[j][0], shape[j][1]);
+        if ((yi > y) != (yj > y))
+            && (f64::from(x)
+                < f64::from(xj - xi) * f64::from(y - yi) / f64::from(yj - yi) + f64::from(xi))
+        {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
+fn walk_hit_point(hit: &eostudio_core::gui::HitArea) -> (i32, i32) {
+    let rect = hit.rect;
+    let rect_center = (rect[0] + rect[2] / 2, rect[1] + rect[3] / 2);
+    if let Some(shape) = &hit.shape
+        && !shape.is_empty()
+    {
+        let count = shape.len() as i32;
+        let centroid = (
+            shape.iter().map(|point| point[0]).sum::<i32>() / count,
+            shape.iter().map(|point| point[1]).sum::<i32>() / count,
+        );
+        for point in [centroid, rect_center, (shape[0][0], shape[0][1])] {
+            if point_in_shape(point.0, point.1, shape) {
+                return point;
+            }
+        }
+    }
+    rect_center
+}
+
+fn walk_exposed_point(
+    h: &Harness<App>,
+    doc: &DocKey,
+    screen: &str,
+    hit: &eostudio_core::gui::HitArea,
+) -> (i32, i32) {
+    let state = &try_it_doc(h, doc).state;
+    let run = &state.run;
+    let data = run.data();
+    let evaluation = eostudio_core::gui::evaluate_with_hits(data, run.state());
+    let mut screens: Vec<&str> = run.open_screens().iter().map(String::as_str).collect();
+    screens.sort_by_key(|key| {
+        data.screens
+            .get(*key)
+            .map(|definition| definition.layer)
+            .unwrap_or(i32::MAX)
+    });
+    let page = run.page(screen).unwrap_or_default();
+    let target = walk_hit_key(hit, screen, &page);
+    let rect = hit.rect;
+    let center = walk_hit_point(hit);
+    let mut points: Vec<(i32, i32)> = [
+        (rect[0], rect[1]),
+        (rect[0] + rect[2] - 1, rect[1]),
+        (rect[0], rect[1] + rect[3] - 1),
+        (rect[0] + rect[2] - 1, rect[1] + rect[3] - 1),
+        (rect[0] + rect[2] / 2, rect[1]),
+        (rect[0] + rect[2] / 2, rect[1] + rect[3] - 1),
+        (rect[0], rect[1] + rect[3] / 2),
+        (rect[0] + rect[2] - 1, rect[1] + rect[3] / 2),
+    ]
+    .into_iter()
+    .collect();
+    points.push(center);
+    for step_y in 1..8 {
+        let y = rect[1] + rect[3] * step_y / 8;
+        for step_x in 1..8 {
+            let x = rect[0] + rect[2] * step_x / 8;
+            points.push((x, y));
+        }
+    }
+    for point in points {
+        if rect[2] <= 0 || rect[3] <= 0 {
+            break;
+        }
+        let inside = match &hit.shape {
+            Some(shape) => point_in_shape(point.0, point.1, shape),
+            None => {
+                point.0 >= rect[0]
+                    && point.0 < rect[0] + rect[2]
+                    && point.1 >= rect[1]
+                    && point.1 < rect[1] + rect[3]
+            }
+        };
+        if !inside {
+            continue;
+        }
+        let mut top = None;
+        for candidate in evaluation.hits.iter().rev() {
+            let Some(owner) = screens.iter().rev().copied().find(|key| {
+                data.screens.get(*key).is_some_and(|definition| {
+                    definition
+                        .elements
+                        .iter()
+                        .any(|item| item.id == candidate.element)
+                })
+            }) else {
+                continue;
+            };
+            let contains = match &candidate.shape {
+                Some(shape) => point_in_shape(point.0, point.1, shape),
+                None => {
+                    let r = candidate.rect;
+                    point.0 >= r[0]
+                        && point.0 < r[0] + r[2]
+                        && point.1 >= r[1]
+                        && point.1 < r[1] + r[3]
+                }
+            };
+            if contains {
+                top = Some((owner.to_owned(), candidate.clone()));
+                break;
+            }
+        }
+        if let Some((owner, top_hit)) = top
+            && owner == screen
+            && walk_hit_key(&top_hit, &owner, &page) == target
+        {
+            return point;
+        }
+    }
+    center
+}
+
+fn hit_owner_screen(
+    data: &eostudio_core::gui::GuiData,
+    open: &[String],
+    element: &str,
+) -> Option<String> {
+    let mut screens: Vec<&str> = open.iter().map(String::as_str).collect();
+    screens.sort_by_key(|key| {
+        data.screens
+            .get(*key)
+            .map(|screen| screen.layer)
+            .unwrap_or(i32::MAX)
+    });
+    screens
+        .iter()
+        .rev()
+        .find(|key| {
+            data.screens
+                .get(**key)
+                .is_some_and(|screen| screen.elements.iter().any(|item| item.id == element))
+        })
+        .map(|screen| (*screen).to_owned())
+}
+
+fn walk_snapshot(
+    h: &Harness<App>,
+    doc: &DocKey,
+) -> (Vec<eostudio_core::gui::DrawItem>, Vec<String>) {
+    let state = &try_it_doc(h, doc).state;
+    let items = eostudio_core::gui::evaluate_with_hits(state.run.data(), state.run.state()).items;
+    (items, state.log.clone())
+}
+
+fn check_walk_state(state: &TryItDoc, label: &str) {
+    let run = &state.state.run;
+    let data = run.data();
+    for screen in run.open_screens() {
+        assert!(
+            data.screens.contains_key(screen),
+            "{label}: open screen {screen} does not exist"
+        );
+        if let Some(definition) = data.screens.get(screen)
+            && !definition.pages.is_empty()
+        {
+            let page = run.page(screen).unwrap_or_default();
+            assert!(
+                definition.pages.iter().any(|candidate| candidate == &page),
+                "{label}: {screen} has invalid page {page:?}"
+            );
+        }
+    }
+    if let Some(focused) = run.focused() {
+        let visible = run.open_screens().iter().any(|screen| {
+            data.screens.get(screen).is_some_and(|definition| {
+                definition
+                    .elements
+                    .iter()
+                    .any(|element| element.id == focused)
+            })
+        });
+        assert!(
+            visible,
+            "{label}: focused element {focused} is not on an open screen"
+        );
+    }
+    assert!(
+        state.state.log.len() <= 100,
+        "{label}: What Happened is longer than the log limit"
+    );
+}
+
+fn walk_hit_present(h: &Harness<App>, doc: &DocKey, screen: &str, key: &str) -> bool {
+    let state = &try_it_doc(h, doc).state;
+    let run = &state.run;
+    let page = run.page(screen).unwrap_or_default();
+    let evaluation = eostudio_core::gui::evaluate_with_hits(run.data(), run.state());
+    evaluation.hits.iter().any(|hit| {
+        hit_owner_screen(run.data(), run.open_screens(), &hit.element).as_deref() == Some(screen)
+            && walk_hit_key(hit, screen, &page) == key
+    })
+}
+
+fn walk_hit_key(hit: &eostudio_core::gui::HitArea, screen: &str, page: &str) -> String {
+    format!(
+        "{}|{}|{}|{}|{:?}|{}|{}",
+        screen,
+        page,
+        hit.element,
+        hit.list_entry
+            .map_or(String::new(), |entry| entry.to_string()),
+        hit.part,
+        hit.action.as_deref().unwrap_or(""),
+        hit.right_action.as_deref().unwrap_or("")
+    )
+}
+
+fn walk_restore(
+    h: &mut Harness<App>,
+    doc: &DocKey,
+    screen: &str,
+    baseline: &BTreeSet<String>,
+    label: &str,
+    report: &mut WalkReport,
+) {
+    for _ in 0..12 {
+        let (open, target_open) = {
+            let run = &try_it_doc(h, doc).state.run;
+            (run.open_screens().to_vec(), run.is_open(screen))
+        };
+        if !target_open {
+            send_action(h, doc, TryItAction::Restart);
+            check_walk_state(try_it_doc(h, doc), label);
+            return;
+        }
+        let extra: Vec<String> = open
+            .into_iter()
+            .filter(|key| !baseline.contains(key))
+            .collect();
+        if extra.is_empty() {
+            return;
+        }
+        walk_key(h, doc, InputKey::Escape);
+        report.escaped += 1;
+        check_walk_state(try_it_doc(h, doc), label);
+    }
+    let target_open = try_it_doc(h, doc).state.run.is_open(screen);
+    assert!(target_open, "{label}: could not close overlay windows");
+}
+
+#[allow(clippy::too_many_arguments)]
+fn walk_operation(
+    h: &mut Harness<App>,
+    doc: &DocKey,
+    screen: &str,
+    baseline: &BTreeSet<String>,
+    hit: &eostudio_core::gui::HitArea,
+    point: (i32, i32),
+    operation: &str,
+    label: &str,
+    report: &mut WalkReport,
+) {
+    walk_mouse(h, doc, point, MouseKind::Move);
+    let (before_items, before_log) = walk_snapshot(h, doc);
+    match operation {
+        "left" => {
+            walk_mouse(h, doc, point, MouseKind::Down(MouseButton::Left));
+            walk_mouse(h, doc, point, MouseKind::Up(MouseButton::Left));
+        }
+        "right" => {
+            walk_mouse(h, doc, point, MouseKind::Down(MouseButton::Right));
+            walk_mouse(h, doc, point, MouseKind::Up(MouseButton::Right));
+        }
+        "drag" => {
+            let end = match hit.part.as_deref() {
+                Some("knob") => (point.0 + 12, point.1),
+                Some("thumb") => (point.0, point.1 + 8),
+                _ => (point.0 + 10, point.1 + 6),
+            };
+            walk_mouse(h, doc, point, MouseKind::Down(MouseButton::Left));
+            walk_mouse(h, doc, end, MouseKind::Move);
+            walk_mouse(h, doc, end, MouseKind::Up(MouseButton::Left));
+        }
+        "edit" => {
+            walk_mouse(h, doc, point, MouseKind::Down(MouseButton::Left));
+            walk_mouse(h, doc, point, MouseKind::Up(MouseButton::Left));
+            walk_key(h, doc, InputKey::Char('a'));
+            walk_key(h, doc, InputKey::Char('5'));
+        }
+        other => panic!("unknown walk operation {other}"),
+    }
+    let (after_items, after_log) = walk_snapshot(h, doc);
+    check_walk_state(
+        try_it_doc(h, doc),
+        &format!("{label} {screen} {operation} {}", hit.element),
+    );
+    match operation {
+        "edit" => report.typed += 1,
+        "drag" => report.clicked += 1,
+        "left" => report.clicked += 1,
+        "right" => report.clicked += 1,
+        _ => {}
+    }
+    let visible = after_items != before_items;
+    let logged = after_log != before_log;
+    if !visible && !logged {
+        report.errors.push(format!(
+            "{label} {screen}: {operation} on {} ({:?}/{:?}) gave no visible change or What Happened line",
+            hit.element,
+            if operation == "right" {
+                hit.right_action.as_deref()
+            } else {
+                hit.action.as_deref()
+            },
+            hit.part
+        ));
+    } else if !visible && logged && (operation == "left" || operation == "right") {
+        let action = if operation == "right" {
+            hit.right_action.clone()
+        } else {
+            hit.action.clone()
+        }
+        .unwrap_or_else(|| hit.element.clone());
+        let line = after_log.first().cloned().unwrap_or_default();
+        report
+            .only_log
+            .entry(action)
+            .or_default()
+            .insert(format!("{screen}: {line}"));
+    }
+    if operation == "edit" {
+        // Clearing the focused text box keeps the rest of the screen walk clean.
+        walk_key(h, doc, InputKey::Escape);
+        report.escaped += 1;
+        check_walk_state(try_it_doc(h, doc), &format!("{label} {screen} edit clear"));
+    }
+    walk_restore(h, doc, screen, baseline, label, report);
+}
+
+fn walk_every_screen_for(label: &str, h: &mut Harness<App>, report: &mut WalkReport) {
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let screens: Vec<(String, String)> = {
+        let data = project.gui_data();
+        let mut list: Vec<(String, String)> = data
+            .screens
+            .iter()
+            .map(|(key, screen)| (key.clone(), screen.name.clone()))
+            .collect();
+        list.sort_by(|left, right| left.0.cmp(&right.0));
+        list
+    };
+    assert!(
+        screens.len() >= 50,
+        "{label}: every preset screen is present"
+    );
+    for (screen, screen_title) in screens {
+        let doc = open_try_it(h, &screen);
+        report.screens += 1;
+        {
+            let doc_ref = try_it_doc(h, &doc);
+            assert!(
+                doc_ref.state.run.is_open(&screen),
+                "{label}: Try It opened {screen}"
+            );
+            let opened = format!("Opened {screen_title}");
+            assert!(
+                doc_ref.state.log.iter().any(|line| line == &opened),
+                "{label}: {screen} starts with {opened:?}: {:?}",
+                doc_ref.state.log
+            );
+            check_walk_state(doc_ref, &format!("{label} open {screen}"));
+        }
+        let baseline: BTreeSet<String> = try_it_doc(h, &doc)
+            .state
+            .run
+            .open_screens()
+            .iter()
+            .cloned()
+            .collect();
+        let baseline_page = try_it_doc(h, &doc)
+            .state
+            .run
+            .page(&screen)
+            .unwrap_or_default();
+
+        // Scroll every visible list and scroll bar, then restore the starting scroll.
+        let scroll_targets: Vec<(String, (i32, i32))> = {
+            let doc_ref = try_it_doc(h, &doc);
+            let run = &doc_ref.state.run;
+            let data = run.data();
+            let evaluation = eostudio_core::gui::evaluate_with_hits(data, run.state());
+            let mut seen = BTreeSet::new();
+            let mut targets = Vec::new();
+            for hit in &evaluation.hits {
+                if hit_owner_screen(data, run.open_screens(), &hit.element).as_deref()
+                    != Some(screen.as_str())
+                {
+                    continue;
+                }
+                let Some(definition) = data.screens.get(&screen).and_then(|definition| {
+                    definition
+                        .elements
+                        .iter()
+                        .find(|item| item.id == hit.element)
+                }) else {
+                    continue;
+                };
+                if matches!(
+                    definition.kind,
+                    eostudio_core::gui::ElementKind::List
+                        | eostudio_core::gui::ElementKind::Scrollbar
+                ) && seen.insert(hit.element.clone())
+                {
+                    targets.push((hit.element.clone(), walk_hit_point(hit)));
+                }
+            }
+            targets
+        };
+        for (_element, point) in scroll_targets {
+            walk_wheel(h, &doc, point, 1);
+            report.scrolled += 1;
+            check_walk_state(
+                try_it_doc(h, &doc),
+                &format!("{label} {screen} scroll down"),
+            );
+            walk_wheel(h, &doc, point, -1);
+            report.scrolled += 1;
+            check_walk_state(try_it_doc(h, &doc), &format!("{label} {screen} scroll up"));
+        }
+
+        let mut visited = BTreeSet::new();
+        let mut steps = 0usize;
+        loop {
+            steps += 1;
+            assert!(
+                steps < 1000,
+                "{label}: walking {screen} did not finish after {steps} steps"
+            );
+            let target_hits: Vec<eostudio_core::gui::HitArea> = {
+                let doc_ref = try_it_doc(h, &doc);
+                let run = &doc_ref.state.run;
+                if !run.is_open(&screen) {
+                    Vec::new()
+                } else {
+                    let evaluation =
+                        eostudio_core::gui::evaluate_with_hits(run.data(), run.state());
+                    evaluation
+                        .hits
+                        .into_iter()
+                        .filter(|hit| {
+                            hit_owner_screen(run.data(), run.open_screens(), &hit.element)
+                                .as_deref()
+                                == Some(screen.as_str())
+                        })
+                        .collect()
+                }
+            };
+            let current_page = try_it_doc(h, &doc)
+                .state
+                .run
+                .page(&screen)
+                .unwrap_or_default();
+            let next = target_hits
+                .iter()
+                .find(|hit| !visited.contains(&walk_hit_key(hit, &screen, &current_page)))
+                .cloned();
+            let Some(hit) = next else {
+                let (target_open, page) = {
+                    let run = &try_it_doc(h, &doc).state.run;
+                    (run.is_open(&screen), run.page(&screen).unwrap_or_default())
+                };
+                if !target_open {
+                    walk_restore(h, &doc, &screen, &baseline, label, report);
+                    continue;
+                }
+                if page != baseline_page {
+                    send_action(h, &doc, TryItAction::Restart);
+                    check_walk_state(try_it_doc(h, &doc), &format!("{label} {screen} restart"));
+                    continue;
+                }
+                break;
+            };
+            let key = walk_hit_key(&hit, &screen, &current_page);
+            visited.insert(key.clone());
+            let point = walk_exposed_point(h, &doc, &screen, &hit);
+            walk_mouse(h, &doc, point, MouseKind::Move);
+            report.hovered += 1;
+            check_walk_state(
+                try_it_doc(h, &doc),
+                &format!("{label} {screen} hover {}", hit.element),
+            );
+
+            let element = {
+                let data = try_it_doc(h, &doc).state.run.data();
+                data.screens
+                    .get(&screen)
+                    .and_then(|definition| {
+                        definition
+                            .elements
+                            .iter()
+                            .find(|item| item.id == hit.element)
+                    })
+                    .cloned()
+            };
+            let is_edit = element
+                .as_ref()
+                .is_some_and(|item| item.kind == eostudio_core::gui::ElementKind::Edit);
+            if is_edit {
+                let editable = element
+                    .as_ref()
+                    .is_some_and(|item| item.editable != Some(false))
+                    && !(screen == "message-board"
+                        && try_it_doc(h, &doc)
+                            .state
+                            .run
+                            .page("message-board")
+                            .as_deref()
+                            != Some("write"));
+                if editable {
+                    walk_operation(
+                        h, &doc, &screen, &baseline, &hit, point, "edit", label, report,
+                    );
+                }
+                continue;
+            }
+            let part = hit.part.as_deref();
+            let is_knob = part == Some("knob");
+            let is_thumb = part == Some("thumb");
+            let drag_direct = hit.action.is_none()
+                && hit.right_action.is_none()
+                && hit.part.is_none()
+                && hit.drag.is_some()
+                && hit.drag != Some(eostudio_core::gui::DragKind::Scroll);
+            let has_left = hit.action.is_some() || is_knob || (is_thumb && hit.action.is_some());
+            if has_left || drag_direct {
+                let operation = if is_knob || (is_thumb && hit.action.is_some()) || drag_direct {
+                    "drag"
+                } else {
+                    "left"
+                };
+                walk_operation(
+                    h, &doc, &screen, &baseline, &hit, point, operation, label, report,
+                );
+            }
+            if hit.right_action.is_some() && walk_hit_present(h, &doc, &screen, &key) {
+                walk_operation(
+                    h, &doc, &screen, &baseline, &hit, point, "right", label, report,
+                );
+            }
+        }
+
+        // Esc leaves the walked screen on every pass.
+        walk_key(h, &doc, InputKey::Escape);
+        report.escaped += 1;
+        check_walk_state(try_it_doc(h, &doc), &format!("{label} {screen} escape"));
+        h.send(Msg::Document(DocumentMsg::CloseAll));
+    }
+    h.send(Msg::Document(DocumentMsg::CloseAll));
+}
+
+fn report_walk(label: &str, report: &WalkReport) {
+    eprintln!(
+        "TRYIT WALK {label}: screens={} hovered={} clicked={} typed={} scrolled={} escaped={} only_log_actions={} errors={}",
+        report.screens,
+        report.hovered,
+        report.clicked,
+        report.typed,
+        report.scrolled,
+        report.escaped,
+        report.only_log.len(),
+        report.errors.len()
+    );
+    for (action, lines) in &report.only_log {
+        eprintln!(
+            "TRYIT ONLY-LOG {label} {action}: {}",
+            lines.iter().next().cloned().unwrap_or_default()
+        );
+    }
+    assert!(
+        report.errors.is_empty(),
+        "{label}: unresponsive click areas:\n{}",
+        report.errors.join("\n")
+    );
+}
+
+#[test]
+fn automatic_walk_every_screen_of_0028() {
+    let Some((mut h, _temp, _hooks)) = open_project("gui-try-walk-0028", 1280, 900) else {
+        return;
+    };
+    let mut report = WalkReport::default();
+    walk_every_screen_for("0.0.28", &mut h, &mut report);
+    report_walk("0.0.28", &report);
+}
+
+#[test]
+fn automatic_walk_every_screen_of_0329() {
+    let temp = TempDir::new("gui-try-walk-0329");
+    let project_dir = temp.path.join("project");
+    if !import_0329_project(&project_dir) {
+        eprintln!("skipping automatic_walk_every_screen_of_0329: test data missing");
+        return;
+    }
+    let Some((mut h, _temp, _hooks)) =
+        open_project_dir("gui-try-walk-0329-open", &project_dir, 1280, 900)
+    else {
+        return;
+    };
+    let mut report = WalkReport::default();
+    walk_every_screen_for("0.3.x", &mut h, &mut report);
+    report_walk("0.3.x", &report);
 }
