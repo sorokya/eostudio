@@ -64,13 +64,17 @@ fn gui_export_builtin_json_writes_the_export_folder() {
     let value: serde_json::Value =
         serde_json::from_slice(&fs::read(out.join("gui.json")).expect("read gui.json"))
             .expect("parse gui.json");
-    for picture in value["pictures"].as_object().expect("pictures").values() {
-        assert_eq!(
-            picture["kind"].as_str(),
-            Some("figure"),
-            "item, spell and NPC pictures are off by default"
-        );
-    }
+    let kinds: Vec<&str> = value["pictures"]
+        .as_object()
+        .expect("pictures")
+        .values()
+        .filter_map(|picture| picture["kind"].as_str())
+        .collect();
+    assert!(kinds.contains(&"figure"), "figures are exported");
+    assert!(
+        kinds.contains(&"item-icon"),
+        "sample item pictures are always exported"
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 

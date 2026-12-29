@@ -7,7 +7,7 @@
 
 pub mod model;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use eostudio_core::gui::GuiData;
 use eostudio_core::project::Project;
@@ -19,7 +19,8 @@ pub use model::{
     ExportEditRounded, ExportEditStrength, ExportElement, ExportElementKind,
     ExportFigureAppearance, ExportMessages, ExportOperand, ExportPicture, ExportPictureKindRule,
     ExportPreview, ExportScreen, ExportScreenSample, ExportTheme, ExportValue, GuiExport,
-    build_export, picture_defs, picture_sources,
+    build_export, picture_defs, picture_defs_for_records, picture_sources, record_picture_sources,
+    record_picture_values,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,9 +97,13 @@ pub struct GuiExportOptions {
     pub include_guide: bool,
     pub include_previews: bool,
     pub all_sprites: bool,
-    /// Include the sample item, spell, NPC and other `picture_kind` pictures
-    /// used by the example data (off by default; figures are always exported).
+    /// Include every item, spell and NPC picture from the project records in
+    /// addition to the sample pictures always exported for the example data
+    /// (off by default).
     pub include_pictures: bool,
+    /// `(graphics library, graphic number)` pairs from project records; used
+    /// when `include_pictures` is true.
+    pub record_pictures: BTreeSet<(u32, i64)>,
     /// The GUI preset the data belongs to (`0.3.x` or `0.0.28`); used to pick
     /// the matching effect files. When absent the export detects it from data.
     pub preset: Option<String>,
@@ -114,6 +119,7 @@ impl Default for GuiExportOptions {
             include_previews: false,
             all_sprites: false,
             include_pictures: false,
+            record_pictures: BTreeSet::new(),
             preset: None,
         }
     }
@@ -142,18 +148,16 @@ pub fn file_size_label(bytes: usize) -> String {
     }
 }
 
-/// Encodes the sample item, spell and NPC pictures without writing a full
-/// export; used to tell the user how many files and bytes the option adds.
-pub fn sample_picture_stats(
+/// Encodes the project record pictures without writing a full export; used
+/// to tell the user how many files and bytes the option adds.
+pub fn record_picture_stats(
     data: &GuiData,
+    records: &BTreeSet<(u32, i64)>,
     images: &SpriteImages,
     figures: &crate::gui_export::pictures::FigureImages,
 ) -> Result<PictureFileStats, GuiExportError> {
     let theme = model::export_theme(&data.theme);
-    let mut defs: BTreeMap<String, ExportPicture> = picture_defs(data)
-        .into_iter()
-        .filter(|(_, picture)| picture.figure.is_none())
-        .collect();
+    let mut defs = picture_defs_for_records(data, records);
     let mut missing = 0usize;
     let files =
         pictures::build_picture_files_for(&theme, &mut defs, images, figures, &mut missing)?;
@@ -275,8 +279,10 @@ pub fn render_gui_export_with_figures(
         options.include_previews,
         options.preset.as_deref(),
     )?;
-    if !options.include_pictures {
-        model.pictures.retain(|_, picture| picture.figure.is_some());
+    if options.include_pictures && !options.record_pictures.is_empty() {
+        for (key, picture) in picture_defs_for_records(data, &options.record_pictures) {
+            model.pictures.entry(key).or_insert(picture);
+        }
     }
     let mut files = BTreeMap::new();
     let mut missing_pictures = 0usize;

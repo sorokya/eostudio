@@ -17,7 +17,8 @@ use eostudio_formats::gui_export::model::{ExportPicture, used_sprites};
 use eostudio_formats::gui_export::pictures::FigureImages;
 use eostudio_formats::gui_export::{
     GuiExportFormat, GuiExportOptions, GuiPictures, SpriteImages, file_size_label, picture_defs,
-    picture_sources, project_texts, render_gui_export_with_figures, sample_picture_stats,
+    picture_sources, project_texts, record_picture_sources, record_picture_stats,
+    record_picture_values, render_gui_export_with_figures,
 };
 use eostudio_render::types::BitmapSource;
 use eostudio_render::{
@@ -386,7 +387,7 @@ impl App {
         let Some(dialog) = self.gui_export_dialog.as_ref() else {
             return;
         };
-        let options = GuiExportOptions {
+        let mut options = GuiExportOptions {
             format: GuiExportFormat::from_index(dialog.format_index),
             pictures: GuiPictures::from_index(dialog.pictures_index),
             include_example: dialog.include_example,
@@ -394,10 +395,7 @@ impl App {
             include_previews: dialog.include_previews,
             all_sprites: false,
             include_pictures: dialog.include_pictures,
-            preset: self
-                .open
-                .as_ref()
-                .map(|open| open.project.manifest.preset.clone()),
+            ..GuiExportOptions::default()
         };
         let output = dialog.output.trim().to_owned();
         if output.is_empty() {
@@ -431,9 +429,12 @@ impl App {
                 .filter_map(|key| data.sprites.get(&key))
                 .map(|sprite| (sprite.file, sprite.graphic))
                 .collect();
+            needed.extend(picture_sources(&data));
             if options.include_pictures {
-                needed.extend(picture_sources(&data));
+                options.record_pictures = record_picture_values(&open.project);
+                needed.extend(record_picture_sources(&data, &options.record_pictures));
             }
+            options.preset = Some(open.project.manifest.preset.clone());
             for (file, graphic) in needed {
                 let name = format!("gfx{file:03}");
                 if let Ok(image) = open
@@ -546,14 +547,15 @@ impl App {
 }
 
 fn picture_option_summary(project: &Project, root: &str, data: &GuiData) -> String {
+    let records = record_picture_values(project);
     let mut images = SpriteImages::new();
-    for (file, graphic) in picture_sources(data) {
+    for (file, graphic) in record_picture_sources(data, &records) {
         let name = format!("gfx{file:03}");
         if let Ok(image) = project.gfx_load_image(&NativeFs, root, &name, graphic) {
             images.insert((file, graphic), image);
         }
     }
-    match sample_picture_stats(data, &images, &FigureImages::new()) {
+    match record_picture_stats(data, &records, &images, &FigureImages::new()) {
         Ok(stats) if stats.files > 0 => {
             format!("{} files, {}", stats.files, file_size_label(stats.bytes))
         }

@@ -18,7 +18,8 @@ use eostudio_formats::gui_export::model::{ExportPicture, used_sprites};
 use eostudio_formats::gui_export::pictures::FigureImages;
 use eostudio_formats::gui_export::{
     GuiExportFormat, GuiExportOptions, GuiPictures, SpriteImages, file_size_label, picture_defs,
-    picture_sources, project_texts, render_gui_export_with_figures, texts_from_tables,
+    picture_sources, project_texts, record_picture_sources, record_picture_values,
+    render_gui_export_with_figures, texts_from_tables,
 };
 use eostudio_render::types::{BitmapRef, BitmapSource, ComposeCache, ComposeLayer, Rgba8};
 use eostudio_render::{
@@ -102,8 +103,10 @@ pub fn gui_export(args: &[String]) -> Result<()> {
         let data = project.gui_data();
         let words = project_texts(&project, &data)?;
         let mut needed = sprite_sources(&data, options.all_sprites);
+        needed.extend(picture_sources(&data));
         if options.include_pictures {
-            needed.extend(picture_sources(&data));
+            options.record_pictures = record_picture_values(&project);
+            needed.extend(record_picture_sources(&data, &options.record_pictures));
         }
         let mut images = SpriteImages::new();
         let mut client_cache = BTreeMap::new();
@@ -134,9 +137,7 @@ pub fn gui_export(args: &[String]) -> Result<()> {
         };
         let words = texts_from_tables(&data, &tables);
         let mut needed = sprite_sources(&data, options.all_sprites);
-        if options.include_pictures {
-            needed.extend(picture_sources(&data));
-        }
+        needed.extend(picture_sources(&data));
         let mut images = SpriteImages::new();
         let mut figures = FigureImages::new();
         if let Some(gfx_dir) = &client_gfx {

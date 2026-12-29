@@ -305,10 +305,12 @@ var root = export.RootElement;
   In the one-file-per-part mode each state is its own PNG and a sprite with frames is a strip;
   in the one-sheet-per-graphic mode there is one PNG per source graphic and the data holds the
   crop rectangles.
-- `pictures/*.png` — sample item, spell, NPC and figure pictures used by the sample values and
-  previews. Figures are always included; the other sample pictures are optional. `pictures`
-  in the model lists each one with its picture kind, graphics library and frame rectangle.
-  You can resolve any other picture number with `theme.picture_kind` as described below.
+- `pictures/*.png` — item, spell, NPC and figure pictures used by the sample values and
+  previews, so the example page works on its own. `pictures` in the model lists each one with
+  its picture kind, graphics library and frame rectangle. If the export was made with the
+  "Include item, spell and NPC pictures" option, this folder also holds every item, spell and
+  NPC picture from the project records, named `<kind>-<number>.png`. You can resolve any other
+  picture number with `theme.picture_kind` as described below.
 - `gui.schema.json` — JSON Schema (draft 2020-12) for `gui.json`.
 - `gui.xsd` — XML Schema for `gui/shared.xml` and `gui/<screen>.xml`.
 - `GUIDE.md` — this guide.
@@ -675,11 +677,14 @@ gives `graphic` (game library `gfxNNN`), the resource formula
 `crop = [x, y, width, height]`, and optional `anchor`, `view`, `fit`, `trim_step`, `trim_every`
 and `trim_steps` for anchored previews.
 
-To draw a numeric picture number not included in `pictures`: find its rule, load `gfxNNN`
-resource `value * multiply + add` from the player's game graphics, skip pure black as
-transparent, and take frame `frame` (element `frame`, default 0; out of `0..frames` draws
-nothing) from the rule's source crop at x `crop.x + frame * frame_width` (default frame width is
-the crop width or bitmap width). Place it with `align` (`top-left`, or `center` inside `rect`).
+The export always writes the pictures used by the sample values and previews to `pictures/`.
+To draw any other numeric picture number: find its rule, load `gfxNNN` resource
+`value * multiply + add` from the player's game graphics, skip pure black as transparent, and
+take frame `frame` (element `frame`, default 0; out of `0..frames` draws nothing) from the
+rule's source crop at x `crop.x + frame * frame_width` (default frame width is the crop width or
+bitmap width). Alternatively, make an export with the "Include item, spell and NPC pictures"
+option checked: the project's item, spell and NPC pictures are then written to `pictures/` as
+`<picture-kind>-<number>.png` and listed in `pictures`. Place it with `align` (`top-left`, or `center` inside `rect`).
 If the rule has `anchor`, place the frame centered at `anchor` relative to the element rect's
 top-left; with `fit = [max_width, max_height]`, clamp the top at 0, crop a taller frame to
 `max_height` starting `trim_step` lower for each full `trim_every` pixels of excess up to
@@ -739,16 +744,17 @@ graphics (the client's doll and head sprites) as one 68x84 transparent frame at 
 rect, using `direction` (number or value) and `pose`. A sample figure entry in `pictures` has \
 `value` naming the figure value and `figure` giving the sample appearance: `gender` 0 male or 1 \
 female, `skin`, `hair_style`, `hair_color` and `direction` 0 down, 1 left, 2 up, 3 right.\n\n\
-Sample pictures used by the example data may be included in `pictures` (`gui.json` key \
-`pictures`, XML `pictures` entries) and `pictures/*.png`. Each entry has `key`, `kind` (the \
-`picture_kind` rule key, or `figure`), `number`, `name`, `value` (figure value key or null), \
-`file`, `resource`, `image`, `rect` (first frame in `image`), `frame_step` (next frame offset in \
+The pictures used by the sample values and previews are always listed in `pictures` \
+(`gui.json` key `pictures`, XML `pictures` entries) and written to `pictures/*.png`; with the \
+\"Include item, spell and NPC pictures\" option, every item, spell and NPC picture from the \
+project records is listed and written too. Each entry has `key`, `kind` (the `picture_kind` \
+rule key, or `figure`), `number`, `name`, `value` (figure value key or null), `file`, \
+`resource`, `image`, `rect` (first frame in `image`), `frame_step` (next frame offset in \
 `image`), `frame_count`, `transparent` and `figure`. `image` is null when the source graphic was \
-unavailable. These sample files are a convenience for the example data; resolve any other \
-picture number with the rule above.\n\n",
+unavailable. Resolve any picture number that is not listed with the rule above.\n\n",
     );
     if !model.pictures.is_empty() {
-        out.push_str("Exported sample pictures in this folder:\n\n");
+        out.push_str("Exported pictures in this folder:\n\n");
         let mut rows = Vec::new();
         for picture in model.pictures.values() {
             let source = match (picture.file, picture.resource) {

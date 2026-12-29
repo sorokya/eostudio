@@ -17,6 +17,9 @@ use eostudio_core::gui::{
     StateRef, Subject, TextCase, TextDef, TextStyle, TooltipRef, Transparent, ValueDef, ValueField,
     ValueType, evaluate,
 };
+use eostudio_core::project::Project;
+use eostudio_core::record::Value as RecordValue;
+use eostudio_core::schema::Role;
 use serde::{Deserialize, Serialize};
 
 use super::GuiExportError;
@@ -2702,6 +2705,42 @@ fn figure_appearance(data: &GuiData, key: &str) -> ExportFigureAppearance {
     }
 }
 
+fn picture_rule_def(kind_name: &str, rule: &PictureKind, number: i64) -> Option<ExportPicture> {
+    if rule.graphic == 0 || number <= 0 {
+        return None;
+    }
+    let resource = number
+        .checked_mul(i64::from(rule.multiply))
+        .and_then(|value| value.checked_add(i64::from(rule.add)))?;
+    let resource = u32::try_from(resource).ok()?;
+    let key = format!("{kind_name}-{number}");
+    let frames = rule.frames.max(1);
+    let frame_step = if frames > 1 {
+        let width = rule
+            .frame_width
+            .or_else(|| rule.crop.map(|crop| crop[2]))
+            .unwrap_or(0);
+        [width, 0]
+    } else {
+        [0, 0]
+    };
+    Some(ExportPicture {
+        key,
+        kind: kind_name.to_owned(),
+        number,
+        name: format!("{kind_name} picture {number}"),
+        value: None,
+        file: Some(rule.graphic),
+        resource: Some(resource),
+        image: None,
+        rect: rule.crop.unwrap_or([0, 0, 0, 0]),
+        frame_step,
+        frame_count: frames,
+        transparent: ExportTransparent::Black,
+        figure: None,
+    })
+}
+
 /// Collects the sample pictures used by the example values and previews from
 /// their `theme.picture_kind` rules, plus the rendered sample figures.
 pub fn picture_defs(data: &GuiData) -> BTreeMap<String, ExportPicture> {
@@ -2763,42 +2802,9 @@ pub fn picture_defs(data: &GuiData) -> BTreeMap<String, ExportPicture> {
                 } else {
                     continue;
                 };
-                if rule.graphic == 0 {
-                    continue;
+                if let Some(picture) = picture_rule_def(&kind_name, &rule, number) {
+                    out.entry(picture.key.clone()).or_insert(picture);
                 }
-                let resource = number
-                    .checked_mul(i64::from(rule.multiply))
-                    .and_then(|value| value.checked_add(i64::from(rule.add)));
-                let Some(resource) = resource.and_then(|value| u32::try_from(value).ok()) else {
-                    continue;
-                };
-                let key = format!("{kind_name}-{number}");
-                let frames = rule.frames.max(1);
-                let frame_step = if frames > 1 {
-                    let width = rule
-                        .frame_width
-                        .or_else(|| rule.crop.map(|crop| crop[2]))
-                        .unwrap_or(0);
-                    [width, 0]
-                } else {
-                    [0, 0]
-                };
-                let name = format!("{kind_name} picture {number}");
-                out.entry(key.clone()).or_insert_with(|| ExportPicture {
-                    key,
-                    kind: kind_name,
-                    number,
-                    name,
-                    value: None,
-                    file: Some(rule.graphic),
-                    resource: Some(resource),
-                    image: None,
-                    rect: rule.crop.unwrap_or([0, 0, 0, 0]),
-                    frame_step,
-                    frame_count: frames,
-                    transparent: ExportTransparent::Black,
-                    figure: None,
-                });
             }
         }
     }
@@ -2835,6 +2841,78 @@ pub fn picture_defs(data: &GuiData) -> BTreeMap<String, ExportPicture> {
 /// Graphics resources needed to render the exported sample pictures.
 pub fn picture_sources(data: &GuiData) -> BTreeSet<(u32, u32)> {
     picture_defs(data)
+        .values()
+        .filter_map(|picture| picture.file.zip(picture.resource))
+        .collect()
+}
+
+/// `(graphics library, graphic number)` pairs for every item, spell-icon and
+/// NPC graphic used by project records. These are the pictures added by the
+/// "Include item, spell and NPC pictures" option.
+pub fn record_picture_values(project: &Project) -> BTreeSet<(u32, i64)> {
+    let mut out = BTreeSet::new();
+    for (table, records) in &project.tables {
+        let Some(schema) = project.schema(table) else {
+            continue;
+        };
+        for record in records.values() {
+            for field in &schema.fields {
+                let Some(RecordValue::Int(number)) = record.get(&field.name) else {
+                    continue;
+                };
+                if *number <= 0 {
+                    continue;
+                }
+                for role in field.roles_for(record) {
+                    let Role::Graphic(Some(file)) = role else {
+                        continue;
+                    };
+                    if !matches!(file.as_str(), "gfx021" | "gfx023" | "gfx025") {
+                        continue;
+                    }
+                    let Some(library) = file
+                        .strip_prefix("gfx")
+                        .and_then(|rest| rest.parse::<u32>().ok())
+                    else {
+                        continue;
+                    };
+                    out.insert((library, *number));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Builds the picture entries for project records under every matching
+/// `theme.picture_kind` rule (`pictures/<kind>-<number>.png`).
+pub fn picture_defs_for_records(
+    data: &GuiData,
+    records: &BTreeSet<(u32, i64)>,
+) -> BTreeMap<String, ExportPicture> {
+    let mut out = BTreeMap::new();
+    for &(library, number) in records {
+        if number <= 0 {
+            continue;
+        }
+        for (kind_name, rule) in &data.theme.picture_kinds {
+            if rule.graphic != library {
+                continue;
+            }
+            if let Some(picture) = picture_rule_def(kind_name, rule, number) {
+                out.entry(picture.key.clone()).or_insert(picture);
+            }
+        }
+    }
+    out
+}
+
+/// Graphics resources needed to render record pictures.
+pub fn record_picture_sources(
+    data: &GuiData,
+    records: &BTreeSet<(u32, i64)>,
+) -> BTreeSet<(u32, u32)> {
+    picture_defs_for_records(data, records)
         .values()
         .filter_map(|picture| picture.file.zip(picture.resource))
         .collect()

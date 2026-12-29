@@ -1124,10 +1124,6 @@ fn sample_game_and_figure_pictures_export_with_resource_formulas() {
             .contains_key("pictures/figure-barber.preview.png")
     );
 
-    let stats = sample_picture_stats(data, &images, &figures).expect("picture stats");
-    assert!(stats.files > 1, "sample picture stats count files");
-    assert!(stats.bytes > 0, "sample picture stats count bytes");
-
     let default_options = GuiExportOptions {
         format: GuiExportFormat::Json,
         include_previews: true,
@@ -1137,14 +1133,14 @@ fn sample_game_and_figure_pictures_export_with_resource_formulas() {
         render_gui_export_with_figures(data, &BTreeMap::new(), &images, &figures, &default_options)
             .expect("default export");
     assert!(
-        !default_rendered.model.pictures.contains_key("item-icon-36"),
-        "item pictures are off by default"
+        default_rendered.model.pictures.contains_key("item-icon-36"),
+        "sample item pictures are always exported"
     );
     assert!(
-        !default_rendered
+        default_rendered
             .files
             .contains_key("pictures/item-icon-36.png"),
-        "item picture files are off by default"
+        "sample item picture files are always exported"
     );
     assert!(
         default_rendered
@@ -1158,6 +1154,56 @@ fn sample_game_and_figure_pictures_export_with_resource_formulas() {
             .files
             .contains_key("pictures/figure-barber.preview.png"),
         "figure files stay in the default export"
+    );
+
+    // Project records add all matching rule pictures only when requested.
+    let mut record_images = images.clone();
+    for resource in [1047u32, 1048] {
+        record_images.insert(
+            (23, resource),
+            eostudio_egf::bitmap::Rgba8Image::new(2, 2, [90, 80, 70, 255].repeat(4))
+                .expect("record item image"),
+        );
+    }
+    let records: std::collections::BTreeSet<(u32, i64)> = [(23u32, 474i64)].into_iter().collect();
+    let defs = picture_defs_for_records(data, &records);
+    assert!(defs.contains_key("item-icon-474"));
+    assert!(defs.contains_key("item-ground-474"));
+    assert!(defs.contains_key("memo-item-474"));
+    assert_eq!(defs["item-icon-474"].resource, Some(1048));
+    let stats =
+        record_picture_stats(data, &records, &record_images, &figures).expect("picture stats");
+    assert_eq!(stats.files, 3);
+    assert!(stats.bytes > 0, "picture stats count bytes");
+    assert!(
+        !default_rendered
+            .model
+            .pictures
+            .contains_key("item-icon-474"),
+        "record pictures are off by default"
+    );
+    let with_records = GuiExportOptions {
+        include_pictures: true,
+        record_pictures: records,
+        ..default_options
+    };
+    let all_rendered = render_gui_export_with_figures(
+        data,
+        &BTreeMap::new(),
+        &record_images,
+        &figures,
+        &with_records,
+    )
+    .expect("export with record pictures");
+    assert!(all_rendered.model.pictures.contains_key("item-icon-474"));
+    assert!(
+        all_rendered
+            .files
+            .contains_key("pictures/item-icon-474.png")
+    );
+    assert!(
+        all_rendered.files.contains_key("pictures/item-icon-36.png"),
+        "sample pictures remain in the option export"
     );
 }
 
