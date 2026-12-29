@@ -33,9 +33,9 @@
 //! message and reported in Problems for existing project files.
 
 use bevel::{
-    Align, Alignment, Anchors, Bevel, Button, Canvas, CheckBox, Color, ColorRole, ComboBox,
-    ComboStyle, DockPanel, Edit, Grid, GridColumn, GroupBox, Handle, Label, LinkLabel, Memo, Menu,
-    MenuItem, Panel, Point, ScrollBars, Splitter, Ui,
+    Align, Alignment, Anchors, Bevel, Button, Canvas, CheckBox, ColorRole, ComboBox, ComboStyle,
+    DockPanel, Edit, Grid, GridColumn, GroupBox, Handle, Label, LinkLabel, Memo, Menu, MenuItem,
+    Panel, Point, ScrollBars, Splitter, Ui,
 };
 use eostudio_core::edit::Command;
 use eostudio_core::project::Project;
@@ -45,6 +45,7 @@ use eostudio_formats::client::{edf_project_from_toml, edf_project_to_toml};
 use eostudio_formats::edf::{self, EdfEncoding, EdfFile};
 
 use crate::app::App;
+use crate::app_colors::AppColors;
 use crate::documents::{DocKey, Document};
 use crate::msg::{DocumentMsg, Msg, StringsMsg};
 use crate::shell::status;
@@ -1476,7 +1477,7 @@ pub fn build_strings_document(
             .show_accel_char(false)
             .auto_size(false)
             .word_wrap(true)
-            .text_color(Color::rgb(0x9a_5a_00))
+            .text_color(AppColors::from_scheme(ui.scheme()).warning)
             .bounds(6, 178, 400, 20)
             .visible(false),
     );
@@ -1870,6 +1871,12 @@ fn update_strings_hint(ui: &mut Ui<Msg>, doc: &StringsDoc) {
 }
 
 /// Re-reads the EDF table from the project and updates the grid and labels.
+/// Applies the active scheme's warning color after a theme or color scheme change.
+pub(crate) fn refresh_theme(ui: &mut Ui<Msg>, doc: &StringsDoc) {
+    let warning = AppColors::from_scheme(ui.scheme()).warning;
+    ui[doc.detail_warning].set_text_color(Some(warning.into()));
+}
+
 pub fn refresh_strings_doc(ui: &mut Ui<Msg>, doc: &mut StringsDoc, project: &Project) {
     let old_selected = doc.selected;
     let old_col = if doc.selected_col > 0 {

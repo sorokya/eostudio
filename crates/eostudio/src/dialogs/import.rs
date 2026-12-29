@@ -7,9 +7,9 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use bevel::{
-    BorderStyle, Button, Canvas, Color, Column, ComboBox, ComboStyle, Edit, FileDialog,
-    FileDialogOptions, FileFilter, FileView, FormId, Handle, Label, ListItem, ListView,
-    ModalResult, Point, ProgressBar, RadioButton, Rect, Ui,
+    BorderStyle, Button, Canvas, Column, ComboBox, ComboStyle, Edit, FileDialog, FileDialogOptions,
+    FileFilter, FileView, FormId, Handle, Label, ListItem, ListView, ModalResult, Point,
+    ProgressBar, RadioButton, Rect, Ui,
 };
 use eostudio_core::project::Project;
 use eostudio_core::schema::presets;
@@ -19,6 +19,7 @@ use eostudio_formats::import_flow::{
 };
 
 use crate::app::App;
+use crate::app_colors::AppColors;
 use crate::dialogs::messages::{FolderTarget, WorkMsg};
 use crate::import_report::ImportSkippedItem;
 use crate::msg::Msg;
@@ -151,6 +152,8 @@ pub fn show_import_dialog(
     let buttons_y = y + 8;
     let height = buttons_y + 23 + 12;
 
+    let scheme = ui.scheme().clone();
+    let colors = AppColors::from_scheme(&scheme);
     let mut form = ui
         .form()
         .caption("Import Project Data")
@@ -195,10 +198,10 @@ pub fn show_import_dialog(
         let h = list_height;
         let w = list_w;
         form.ui()[empty_drop].draw(move |d| {
-            d.fill_rect(Rect::new(0, 0, w, h), Color::rgb(0xffffff));
-            d.frame_rect(Rect::new(0, 0, w, h), Color::rgb(0x808080));
-            let ink = Color::rgb(0x404040);
-            let gray = Color::rgb(0x606060);
+            d.fill_rect(Rect::new(0, 0, w, h), scheme.window);
+            d.frame_rect(Rect::new(0, 0, w, h), scheme.button_shadow);
+            let ink = scheme.window_text;
+            let gray = colors.code_comment;
             d.text(
                 Point::new(24, h / 2 - 26),
                 "Drop files or folders here",

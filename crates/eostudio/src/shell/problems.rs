@@ -179,6 +179,14 @@ impl ProblemsState {
         }
     }
 
+    /// Rebuilds the severity icons for a new light/dark face.
+    pub(crate) fn refresh_theme(&self, ui: &mut Ui<Msg>) {
+        ui[self.error_button].set_image(Some(severity_image(Severity::Error)));
+        ui[self.warning_button].set_image(Some(severity_image(Severity::Warning)));
+        ui[self.info_button].set_image(Some(severity_image(Severity::Info)));
+        ui[self.list].set_small_images(severity_images());
+    }
+
     /// Every current problem before filtering or sorting.
     pub fn all(&self) -> &[Problem] {
         &self.all

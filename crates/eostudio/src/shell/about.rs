@@ -129,6 +129,20 @@ pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
     let right_width = width - 530 - 24;
     let line_h = ui.text_size("Ag", false).height.max(12) + 2;
     let shortcut_row = line_h + 4;
+    let license_x = 16;
+    let license_width = (width - 32 - 16).max(200);
+    let license_layout: Vec<(&str, i32, &str, i32)> = crate::fonts::LICENSES
+        .iter()
+        .map(|(heading, text)| {
+            let heading_h = wrapped_line_count(ui, heading, license_width) * line_h + 4;
+            let line_count: i32 = text
+                .lines()
+                .map(|line| wrapped_line_count(ui, line, license_width).max(1))
+                .sum();
+            let text_height = (line_count + 1) * line_h + 8;
+            (*heading, heading_h, *text, text_height)
+        })
+        .collect();
     let editors = [
         (
             "Map Editor",
@@ -274,6 +288,7 @@ pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
         .text_color(ColorRole::GrayText)
         .bounds(16, y + 12, 480, 32),
     );
+    let left_bottom = y + 12 + 32;
 
     form.add_to(
         content,
@@ -313,6 +328,51 @@ pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
         .text_color(ColorRole::GrayText)
         .bounds(530, y + 6, right_width, 32),
     );
+    let right_bottom = y + 6 + 32;
+    let mut license_y = left_bottom.max(right_bottom) + 20;
+    form.add_to(
+        content,
+        Label::new("Font Licenses")
+            .show_accel_char(false)
+            .bold(true)
+            .font_size(12)
+            .bounds(license_x, license_y, license_width, 20),
+    );
+    license_y += 26;
+    form.add_to(
+        content,
+        Label::new(
+            "The bundled UI faces are separate works under the licenses below; \
+             bevel and EO Studio's own code remain MIT licensed.",
+        )
+        .show_accel_char(false)
+        .word_wrap(true)
+        .auto_size(false)
+        .text_color(ColorRole::GrayText)
+        .bounds(license_x, license_y, license_width, 32),
+    );
+    license_y += 40;
+    for (heading, heading_h, text, text_height) in &license_layout {
+        form.add_to(
+            content,
+            Label::new(*heading)
+                .show_accel_char(false)
+                .bold(true)
+                .word_wrap(true)
+                .auto_size(false)
+                .bounds(license_x, license_y, license_width, *heading_h),
+        );
+        license_y += *heading_h + 4;
+        form.add_to(
+            content,
+            Label::new(*text)
+                .show_accel_char(false)
+                .word_wrap(true)
+                .auto_size(false)
+                .bounds(license_x, license_y, license_width, *text_height),
+        );
+        license_y += *text_height + 16;
+    }
     form.add(
         Button::new("&Close")
             .default(true)

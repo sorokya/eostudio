@@ -949,6 +949,7 @@ pub fn refresh_help_preview(ui: &mut Ui<Msg>, doc: &mut HelpDoc) {
     let height = ((lines.len() as i32) * HELP_LINE_HEIGHT + 8).max(80);
     ui[doc.canvas].set_bounds(0, 0, canvas_width, height);
     let scheme = ui.scheme().clone();
+    ui[doc.canvas].set_color(Some(scheme.window));
     let text_color = scheme.window_text;
     let link_color = scheme.link;
     let icon = doc.icon.clone();

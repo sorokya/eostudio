@@ -216,6 +216,12 @@ pub struct Settings {
     /// changes, for the Start page's cheap change check. Not saved.
     #[serde(skip)]
     pub recent_documents_revision: u64,
+    /// Name of the bevel theme the user chose (Classic, XP or Vista).
+    #[serde(default = "default_theme_name")]
+    pub theme: String,
+    /// Name of the active theme's color scheme.
+    #[serde(default = "default_color_scheme_name")]
+    pub color_scheme: String,
     /// Reopen the last project when the app starts.
     #[serde(default = "default_true")]
     pub reopen_last_project: bool,
@@ -231,6 +237,14 @@ pub struct Settings {
 
 fn is_false(value: &bool) -> bool {
     !*value
+}
+
+fn default_theme_name() -> String {
+    crate::appearance::DEFAULT_THEME.to_owned()
+}
+
+fn default_color_scheme_name() -> String {
+    crate::appearance::DEFAULT_SCHEME.to_owned()
 }
 
 impl Default for Settings {
@@ -267,6 +281,8 @@ impl Default for Settings {
             default_export_folder: String::new(),
             project_recent_documents: BTreeMap::new(),
             recent_documents_revision: 0,
+            theme: default_theme_name(),
+            color_scheme: default_color_scheme_name(),
             reopen_last_project: true,
             show_start_page_on_open: true,
             auto_open_in_progress: false,

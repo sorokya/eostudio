@@ -763,3 +763,256 @@ fn r7_map_spec_icons_on_grass_stone_and_wood_sheets() {
         std::fs::write(dir.join(filename), png).expect("write sheet PNG");
     }
 }
+
+fn icon_luma(pixel: &[u8]) -> u32 {
+    (299 * u32::from(pixel[0]) + 587 * u32::from(pixel[1]) + 114 * u32::from(pixel[2])) / 1000
+}
+
+fn icon_contrast(a: [u8; 3], b: [u8; 3]) -> f32 {
+    fn luminance(c: [u8; 3]) -> f32 {
+        fn channel(v: u8) -> f32 {
+            let v = f32::from(v) / 255.0;
+            if v <= 0.03928 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        }
+        0.2126 * channel(c[0]) + 0.7152 * channel(c[1]) + 0.0722 * channel(c[2])
+    }
+    let la = luminance(a);
+    let lb = luminance(b);
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+/// Icons whose colours are kept as drawn on a dark face: status signs and the
+/// small category pictures of game data.
+fn icon_kept_on_dark(icon: eostudio::icons::Icon) -> bool {
+    use eostudio::icons::Icon::*;
+    matches!(
+        icon,
+        Error
+            | Warning
+            | Info
+            | Items
+            | Npcs
+            | Spells
+            | Classes
+            | Shops
+            | Inns
+            | SkillMasters
+            | Drops
+            | Talk
+            | Maps
+            | Quests
+            | Graphics
+            | Strings
+            | HelpPages
+            | Schemas
+            | Formulas
+            | Default
+    )
+}
+
+fn icon_is_pure_lines(light: &[u8]) -> bool {
+    let chunks = light.as_chunks::<4>().0;
+    let mut opaque = 0;
+    for (index, pixel) in chunks.iter().enumerate() {
+        if pixel[3] == 0 {
+            continue;
+        }
+        opaque += 1;
+        if icon_luma(pixel) >= 115 {
+            return false;
+        }
+        let _ = index;
+    }
+    opaque > 0
+}
+
+fn icon_touches_outside(light: &[u8], x: usize, y: usize) -> bool {
+    let chunks = light.as_chunks::<4>().0;
+    for dy in -1i32..=1 {
+        for dx in -1i32..=1 {
+            if dx == 0 && dy == 0 {
+                continue;
+            }
+            let nx = x as i32 + dx;
+            let ny = y as i32 + dy;
+            if nx < 0 || ny < 0 || nx >= 16 || ny >= 16 {
+                return true;
+            }
+            if chunks[ny as usize * 16 + nx as usize][3] == 0 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[test]
+fn icons_have_light_edge_variant_for_dark_faces() {
+    use eostudio::icons::{Icon, disabled_image_for, image_for, image_list_for};
+    let light_list = image_list_for(false);
+    let dark_list = image_list_for(true);
+    assert_eq!(light_list.len(), Icon::ALL.len());
+    assert_eq!(dark_list.len(), Icon::ALL.len());
+    const DARK_FACES: [[u8; 3]; 4] = [
+        [0x3c, 0x3c, 0x3c],
+        [0x2a, 0x2a, 0x2a],
+        [0x34, 0x36, 0x3a],
+        [0x32, 0x36, 0x3a],
+    ];
+    for &icon in Icon::ALL {
+        let name = icon.name();
+        let light = image_for(icon, false);
+        let dark = image_for(icon, true);
+        assert_eq!((dark.width(), dark.height()), (16, 16), "{name}");
+        let light_px = light.rgba();
+        let dark_px = dark.rgba();
+        assert_eq!(light_px.len(), dark_px.len());
+        let lchunks = light_px.as_chunks::<4>().0;
+        let dchunks = dark_px.as_chunks::<4>().0;
+        if icon_kept_on_dark(icon) {
+            assert_eq!(light_px, dark_px, "{name} keeps its colors on a dark face");
+        } else if icon_is_pure_lines(light_px) {
+            for (index, (l, d)) in lchunks.iter().zip(dchunks.iter()).enumerate() {
+                assert_eq!(l[3], d[3], "{name} keeps its silhouette");
+                if l[3] == 0 {
+                    continue;
+                }
+                assert_ne!(l, d, "{name} line pixel {index} becomes light");
+                for face in DARK_FACES {
+                    let ratio = icon_contrast([d[0], d[1], d[2]], face);
+                    assert!(
+                        ratio >= 3.0,
+                        "{name} line pixel {index} is {ratio:.2}:1 on {face:?}: {d:?}"
+                    );
+                }
+            }
+        } else {
+            for y in 0..16usize {
+                for x in 0..16usize {
+                    let index = y * 16 + x;
+                    let l = lchunks[index];
+                    let d = dchunks[index];
+                    assert_eq!(l[3], d[3], "{name} keeps its silhouette at {x},{y}");
+                    let touches = icon_touches_outside(light_px, x, y);
+                    let dark_pixel = l[3] != 0 && icon_luma(&l) < 115;
+                    if !touches {
+                        assert_eq!(
+                            l, d,
+                            "{name} interior pixel at {x},{y} stays as drawn: {l:?} -> {d:?}"
+                        );
+                    } else if dark_pixel {
+                        assert_ne!(l, d, "{name} dark outline pixel at {x},{y} lightens");
+                        for face in DARK_FACES {
+                            let ratio = icon_contrast([d[0], d[1], d[2]], face);
+                            assert!(
+                                ratio >= 3.0,
+                                "{name} outline pixel at {x},{y} is {ratio:.2}:1 on {face:?}: {d:?}"
+                            );
+                        }
+                    } else {
+                        assert_eq!(
+                            l, d,
+                            "{name} non-dark edge pixel at {x},{y} stays as drawn: {l:?} -> {d:?}"
+                        );
+                    }
+                }
+            }
+        }
+
+        let disabled = disabled_image_for(icon, true);
+        let disabled_px = disabled.rgba();
+        assert_eq!((disabled.width(), disabled.height()), (16, 16));
+        let mut gray: Option<[u8; 4]> = None;
+        let mut max_disabled = 0.0f32;
+        for p in disabled_px.as_chunks::<4>().0 {
+            if p[3] == 0 {
+                continue;
+            }
+            if let Some(first) = gray {
+                assert_eq!(
+                    *p, first,
+                    "{name} disabled icon on dark is a flat gray, got {p:?} and {first:?}"
+                );
+            } else {
+                gray = Some(*p);
+            }
+            let ratio = icon_contrast([p[0], p[1], p[2]], [0x3c, 0x3c, 0x3c]);
+            max_disabled = max_disabled.max(ratio);
+        }
+        assert!(gray.is_some(), "{name} disabled icon is not empty");
+        let mut max_enabled = 0.0f32;
+        for p in dchunks.iter().filter(|p| p[3] != 0) {
+            let ratio = icon_contrast([p[0], p[1], p[2]], [0x3c, 0x3c, 0x3c]);
+            max_enabled = max_enabled.max(ratio);
+        }
+        assert!(
+            max_disabled < 3.0 && max_disabled + 1.5 < max_enabled,
+            "{name} disabled is weaker than enabled: disabled {max_disabled:.2}, enabled {max_enabled:.2}"
+        );
+    }
+}
+
+#[test]
+fn client_view_glyphs_get_light_lines_on_dark() {
+    use crate::gfx_paint_doc::{ClientGlyph, client_glyph_image};
+    fn contrast(a: [u8; 3], b: [u8; 3]) -> f32 {
+        fn channel(v: u8) -> f32 {
+            let v = f32::from(v) / 255.0;
+            if v <= 0.03928 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        }
+        let lum =
+            |c: [u8; 3]| 0.2126 * channel(c[0]) + 0.7152 * channel(c[1]) + 0.0722 * channel(c[2]);
+        let (a, b) = (lum(a), lum(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+    let glyphs = [
+        ClientGlyph::Down,
+        ClientGlyph::Left,
+        ClientGlyph::Up,
+        ClientGlyph::Right,
+        ClientGlyph::Dice,
+        ClientGlyph::EditOffsets,
+    ];
+    eostudio::icons::set_dark_face(false);
+    let light: Vec<Vec<u8>> = glyphs
+        .iter()
+        .map(|glyph| client_glyph_image(*glyph).rgba().to_vec())
+        .collect();
+    eostudio::icons::set_dark_face(true);
+    for (index, glyph) in glyphs.iter().enumerate() {
+        let dark = client_glyph_image(*glyph);
+        let dark_px = dark.rgba();
+        let light_px = &light[index];
+        assert_ne!(dark_px, light_px.as_slice(), "{glyph:?} changes on dark");
+        let mut changed = 0;
+        for (l, d) in light_px
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(dark_px.as_chunks::<4>().0.iter())
+        {
+            if l == d {
+                continue;
+            }
+            changed += 1;
+            assert_eq!(l[3], d[3]);
+            for face in [[0x3c, 0x3c, 0x3c], [0x34, 0x36, 0x3a], [0x32, 0x36, 0x3a]] {
+                let ratio = contrast([d[0], d[1], d[2]], face);
+                assert!(
+                    ratio >= 3.0,
+                    "{glyph:?} dark changed pixel is {ratio:.2}:1 on {face:?}: {d:?}"
+                );
+            }
+        }
+        assert!(changed > 0, "{glyph:?} has light-edge pixels on dark");
+    }
+    eostudio::icons::set_dark_face(false);
+}

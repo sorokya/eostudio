@@ -29,6 +29,7 @@ use eostudio_render::map::{
 use eostudio_render::{Camera, Clock, IRect, Line, Scene};
 
 use crate::app::App;
+use crate::app_colors::AppColors;
 use crate::documents::{DocKey, Document, document_title};
 use crate::map_doc::{
     ZOOM_DEFAULT, camera_for_center, next_zoom_in, next_zoom_out, normalize_zoom,
@@ -558,6 +559,8 @@ fn build_record_diff(
 
 fn redraw_record_diff(ui: &mut Ui<Msg>, state: &RecordDiffDoc) {
     let scheme = ui.scheme().clone();
+    let colors = AppColors::from_scheme(&scheme);
+    ui[state.canvas].set_color(Some(scheme.window));
     let draw = RecordDraw {
         rows: state.display_rows.clone(),
         scroll: state.scroll,
@@ -566,11 +569,19 @@ fn redraw_record_diff(ui: &mut Ui<Msg>, state: &RecordDiffDoc) {
         text: scheme.window_text,
         gray: scheme.gray_text,
         header: scheme.button_face,
-        changed: Color::rgb(0xfff4cc),
-        before_color: Color::rgb(0x9a2a2a),
-        after_color: Color::rgb(0x1f6a2a),
+        changed: colors.diff_changed,
+        before_color: colors.diff_before,
+        after_color: colors.diff_after,
+        line: colors.diff_line,
     };
     ui[state.canvas].draw(move |d| draw.paint(d));
+}
+
+/// Redraws an open semantic diff after a theme or color scheme change.
+pub(crate) fn refresh_theme(ui: &mut Ui<Msg>, git: &GitDoc) {
+    if let GitDoc::Record(state) = git {
+        redraw_record_diff(ui, state);
+    }
 }
 
 struct RecordDraw {
@@ -584,6 +595,7 @@ struct RecordDraw {
     changed: Color,
     before_color: Color,
     after_color: Color,
+    line: Color,
 }
 
 impl RecordDraw {
@@ -649,7 +661,7 @@ impl RecordDraw {
             d.line(
                 bevel::Point::new(0, y + RECORD_ROW_HEIGHT - 1),
                 bevel::Point::new(width, y + RECORD_ROW_HEIGHT - 1),
-                Color::rgb(0xe8d9a0),
+                self.line,
             );
             d.push_clip(bevel::Rect::new(0, y, label_w, RECORD_ROW_HEIGHT));
             d.bold_text(bevel::Point::new(8, y + 5), row.label.clone(), self.text);

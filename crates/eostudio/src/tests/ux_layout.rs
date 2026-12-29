@@ -1249,3 +1249,499 @@ fn fb4_int_record_layout_screenshots() {
         }
     }
 }
+
+#[derive(Clone)]
+struct AuditItem {
+    kind: &'static str,
+    rect: bevel::Rect,
+    caption: String,
+    form: bevel::FormId,
+}
+
+fn collect_audit_items(h: &mut Harness<App>) -> Vec<AuditItem> {
+    use bevel::{Button, CheckBox, ComboBox, GroupBox, Label, LinkLabel, RadioButton};
+
+    let mut out = Vec::new();
+    macro_rules! collect {
+        ($ty:ty, $kind:expr, |$w:ident| $caption:expr) => {
+            for handle in h.widgets::<$ty>() {
+                let Some(rect) = h.widget_rect(handle) else {
+                    continue;
+                };
+                let Some(form) = h.ui().form_of(handle) else {
+                    continue;
+                };
+                let caption = match h.ui().get(handle) {
+                    Some($w) => $caption,
+                    None => continue,
+                };
+                out.push(AuditItem {
+                    kind: $kind,
+                    rect,
+                    caption,
+                    form,
+                });
+            }
+        };
+    }
+    collect!(Button<Msg>, "button", |w| w.caption().replace('&', ""));
+    collect!(CheckBox<Msg>, "check", |w| w.caption().replace('&', ""));
+    collect!(RadioButton<Msg>, "radio", |w| w.caption().replace('&', ""));
+    collect!(Label, "label", |w| w.caption().replace('&', ""));
+    collect!(LinkLabel<Msg>, "link", |w| w.caption().to_owned());
+    collect!(ComboBox<Msg>, "combo", |w| w.text());
+    collect!(GroupBox, "group", |w| w.caption().replace('&', ""));
+    out
+}
+
+fn audit_form_layout(
+    h: &mut Harness<App>,
+    label: &str,
+    form: bevel::FormId,
+    failures: &mut Vec<String>,
+) {
+    let scroll_boxes: Vec<bevel::Rect> = h
+        .widgets::<ScrollBox>()
+        .into_iter()
+        .filter_map(|scroll| {
+            (h.ui().form_of(scroll) == Some(form))
+                .then(|| h.widget_rect(scroll))
+                .flatten()
+        })
+        .collect();
+    let items: Vec<AuditItem> = collect_audit_items(h)
+        .into_iter()
+        .filter(|item| item.form == form)
+        .filter(|item| {
+            // Content scrolled out of a ScrollBox keeps its layout rectangle in
+            // the widget tree but is clipped when painted. Ignore those items.
+            !matches!(
+                item.kind,
+                "label" | "link" | "combo" | "edit" | "check" | "radio"
+            ) || !scroll_boxes.iter().any(|scroll| {
+                item.rect.x >= scroll.x
+                    && item.rect.right() <= scroll.right()
+                    && (item.rect.y < scroll.y || item.rect.bottom() > scroll.bottom())
+            })
+        })
+        .collect();
+    for (index, a) in items.iter().enumerate() {
+        for b in items.iter().skip(index + 1) {
+            let overlap_w = a.rect.right().min(b.rect.right()) - a.rect.x.max(b.rect.x);
+            let overlap_h = a.rect.bottom().min(b.rect.bottom()) - a.rect.y.max(b.rect.y);
+            if overlap_w > 0 && overlap_h > 0 {
+                // A group box surrounds its children; only compare non-container controls.
+                if a.kind == "group" || b.kind == "group" {
+                    continue;
+                }
+                failures.push(format!(
+                    "{label}: {} {:?} {:?} overlaps {} {:?} {:?}",
+                    a.kind, a.caption, a.rect, b.kind, b.caption, b.rect
+                ));
+            }
+        }
+    }
+    let line_h = h.ui().text_size("Ag", false).height.max(10);
+    for item in &items {
+        if item.caption.is_empty() || item.kind == "group" {
+            continue;
+        }
+        let text = item.caption.lines().next().unwrap_or("");
+        let measured = h.ui().text_size(text, false).width;
+        let (available, wrapped) = match item.kind {
+            "button" => (item.rect.width - 2, false),
+            "check" | "radio" => (item.rect.width - 18, false),
+            "combo" => (item.rect.width - 18, false),
+            "label" | "link" => (item.rect.width, item.rect.height >= line_h * 2),
+            _ => (item.rect.width, false),
+        };
+        if measured > available + 1 {
+            let longest_word = item
+                .caption
+                .split_whitespace()
+                .map(|word| h.ui().text_size(word, false).width)
+                .max()
+                .unwrap_or(0);
+            if wrapped && longest_word <= available {
+                continue;
+            }
+            failures.push(format!(
+                "{label}: {} caption {:?} needs {} px but has {} px ({:?})",
+                item.kind, item.caption, measured, available, item.rect
+            ));
+        }
+    }
+}
+
+fn seed_theme(theme: &str, scheme: &str) {
+    let settings = Settings {
+        theme: theme.to_owned(),
+        color_scheme: scheme.to_owned(),
+        reopen_last_project: false,
+        ..Settings::default()
+    };
+    settings.save().expect("seed theme settings");
+}
+
+#[test]
+fn ux_layout_theme_screens_have_no_overlap_or_cut_captions() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping ux_layout_theme_screens: test data missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping ux_layout_theme_screens: client test data missing");
+        return;
+    };
+    let mut failures = Vec::new();
+    let mut schemes = Vec::new();
+    for builtin in bevel::builtin_themes() {
+        let theme = builtin.load().expect("built-in theme loads");
+        for scheme in theme.schemes() {
+            schemes.push((builtin.name().to_owned(), scheme.name.clone()));
+        }
+    }
+    for (theme, scheme) in &schemes {
+        let slug: String = format!("{theme}-{scheme}")
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect();
+        for (width, height) in [(1024, 768), (1920, 1080)] {
+            let temp = TempDir::new(&format!("theme-layout-{slug}-{width}"));
+            let config = temp.path.join("config");
+            let project_dir = temp.path.join("project");
+            fs::create_dir_all(&config).expect("config dir");
+            let hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+            seed_theme(theme, scheme);
+            import_test_project_with_client(&server, &client_dir, &project_dir);
+            let mut h = Harness::<App>::new(width as u32, height as u32).expect("a GPU adapter");
+            let deadline = Instant::now() + Duration::from_secs(60);
+            while h.app().open.is_none() {
+                assert!(Instant::now() < deadline, "project load timed out");
+                let _ = h.wait_for_message(Duration::from_millis(100));
+            }
+            let form = h.app().form;
+            h.ui().set_form_size(form, width, height);
+            settle(&mut h);
+            let prefix = format!("{theme} {scheme} {width}x{height}");
+            audit_form_layout(&mut h, &format!("{prefix} start"), form, &mut failures);
+
+            // Options dialog.
+            h.send(Msg::Menu(MenuMsg::Options));
+            settle(&mut h);
+            let dialog = h
+                .app()
+                .settings_dialog
+                .as_ref()
+                .expect("Options dialog")
+                .form;
+            audit_form_layout(&mut h, &format!("{prefix} options"), dialog, &mut failures);
+            h.press_key(InputKey::Escape, Modifiers::NONE);
+            settle(&mut h);
+
+            // Dialogs: every workflow dialog fits and has no clipped captions in every theme.
+            let dialog_buttons = |h: &mut Harness<App>| -> Vec<(String, bevel::FormId)> {
+                let main = h.app().form;
+                let mut out = Vec::new();
+                for button in h.widgets::<bevel::Button<Msg>>() {
+                    let Some(candidate) = h.ui().form_of(button) else {
+                        continue;
+                    };
+                    if candidate == main || h.widget_rect(button).is_none() {
+                        continue;
+                    }
+                    let caption = h
+                        .ui()
+                        .get(button)
+                        .map(|b| b.caption().replace('&', ""))
+                        .unwrap_or_default();
+                    if !out.iter().any(|(_, form)| *form == candidate) {
+                        out.push((caption, candidate));
+                    }
+                }
+                out
+            };
+            let open_and_audit = |h: &mut Harness<App>, label: &str, failures: &mut Vec<String>| {
+                settle(h);
+                let forms: Vec<(String, bevel::FormId)> = dialog_buttons(h);
+                for (button_caption, dialog_form) in forms {
+                    let name = h
+                        .ui()
+                        .form_caption(dialog_form)
+                        .unwrap_or("dialog")
+                        .to_owned();
+                    if let Some(rect) = h.form_rect(dialog_form)
+                        && (rect.width > width || rect.height > height)
+                    {
+                        failures.push(format!(
+                            "{label}: {name} dialog {rect:?} does not fit {width}x{height}"
+                        ));
+                    }
+                    if let Some(client) = h.form_client_rect(dialog_form) {
+                        for (child, rect) in h.ui().form_child_rects(dialog_form) {
+                            if rect.x < 0
+                                || rect.y < 0
+                                || rect.right() > client.width
+                                || rect.bottom() > client.height
+                            {
+                                failures.push(format!(
+                                        "{label}: {name} child {child:?} outside client {client:?}: {rect:?}"
+                                    ));
+                            }
+                        }
+                    }
+                    if name == "EO Studio Help" {
+                        let client = h
+                            .form_client_rect(dialog_form)
+                            .expect("Help dialog client rect");
+                        for (child, rect) in h.ui().form_child_rects(dialog_form) {
+                            if rect.x < 0
+                                || rect.y < 0
+                                || rect.right() > client.width
+                                || rect.bottom() > client.height
+                            {
+                                failures.push(format!(
+                                    "{label}: Help {child:?} outside client: {rect:?}"
+                                ));
+                            }
+                        }
+                    } else {
+                        audit_form_layout(h, &format!("{label} {name}"), dialog_form, failures);
+                    }
+                    h.press_key(InputKey::Escape, Modifiers::NONE);
+                    settle(h);
+                    if dialog_buttons(h)
+                        .iter()
+                        .any(|(_, form)| *form == dialog_form)
+                    {
+                        failures.push(format!(
+                            "{label}: {name} stayed open after Escape ({button_caption})"
+                        ));
+                    }
+                }
+            };
+            for (name, message) in [
+                ("about", crate::msg::HelpMsg::About),
+                ("help", crate::msg::HelpMsg::Help),
+            ] {
+                h.send(Msg::Help(message));
+                open_and_audit(&mut h, &format!("{prefix} {name}"), &mut failures);
+            }
+            let dialogs = [
+                ("open project", MenuMsg::OpenProject),
+                ("new project", MenuMsg::NewProject),
+                ("import", MenuMsg::ImportProject),
+                ("export", MenuMsg::ExportProject(0)),
+                ("build", MenuMsg::BuildProject),
+                ("targets", MenuMsg::ManageTargets),
+                ("update schemas", MenuMsg::UpdateSchemas),
+                ("bulk edit", MenuMsg::BulkEdit("items".to_owned())),
+            ];
+            for (name, message) in dialogs {
+                h.send(Msg::Menu(message));
+                open_and_audit(&mut h, &format!("{prefix} {name}"), &mut failures);
+            }
+
+            // Start page main screens and dialogs.
+            let project = h.app().open.as_ref().expect("project").project.clone();
+            if let Some(key) = m47_v1_sorted_keys(&project, "items").first().cloned() {
+                m47_v1_close_all_docs(&mut h);
+                let doc = m47_v1_open_record(&mut h, "items", &key);
+                w2_settle_thumbs(&mut h);
+                w2_scroll_top(&mut h, &doc);
+                let violations = w2_editor(&h, &doc).layout_violations(h.ui(), 4);
+                for violation in violations {
+                    failures.push(format!("{prefix} item editor: {violation:?}"));
+                }
+            }
+            if let Some(key) = m47_v1_sorted_keys(&project, "classes").first().cloned() {
+                m47_v1_close_all_docs(&mut h);
+                let doc = m47_v1_open_record(&mut h, "classes", &key);
+                w2_settle_thumbs(&mut h);
+                m47_v1_select_tab(&mut h, &doc, "Stat Curve");
+                settle(&mut h);
+                let violations = w2_editor(&h, &doc).layout_violations(h.ui(), 4);
+                for violation in violations {
+                    failures.push(format!("{prefix} class curve: {violation:?}"));
+                }
+            }
+            for (table, tab) in [
+                ("npcs", "General"),
+                ("spells", "General"),
+                ("shops", "Trades"),
+                ("inns", "General"),
+                ("skill_masters", "General"),
+            ] {
+                let Some(key) = m47_v1_sorted_keys(&project, table).first().cloned() else {
+                    continue;
+                };
+                m47_v1_close_all_docs(&mut h);
+                let doc = m47_v1_open_record(&mut h, table, &key);
+                w2_settle_thumbs(&mut h);
+                if tab != "General" {
+                    m47_v1_select_tab(&mut h, &doc, tab);
+                }
+                w2_scroll_top(&mut h, &doc);
+                settle(&mut h);
+                let violations = w2_editor(&h, &doc).layout_violations(h.ui(), 4);
+                for violation in violations {
+                    failures.push(format!("{prefix} {table} editor: {violation:?}"));
+                }
+            }
+            if let Some(key) = find_quest(&project, "Ayla's Quest") {
+                m47_v1_close_all_docs(&mut h);
+                let _doc = open_quest_graph(&mut h, &key);
+                audit_form_layout(
+                    &mut h,
+                    &format!("{prefix} quest graph"),
+                    form,
+                    &mut failures,
+                );
+            }
+            if let Some(map_key) = project.map_documents.keys().next().cloned() {
+                m47_v1_close_all_docs(&mut h);
+                let _doc = m47_v1_open_map(&mut h, &map_key);
+                w2_settle_thumbs(&mut h);
+                settle(&mut h);
+                audit_form_layout(&mut h, &format!("{prefix} map"), form, &mut failures);
+            }
+            // Further main screens.
+            m47_v1_close_all_docs(&mut h);
+            h.send(Msg::Document(DocumentMsg::Open(DocKey::Formulas)));
+            settle(&mut h);
+            audit_form_layout(&mut h, &format!("{prefix} formulas"), form, &mut failures);
+
+            m47_v1_close_all_docs(&mut h);
+            let schema_doc = DocKey::Schema("items".to_owned());
+            h.send(Msg::Document(DocumentMsg::Open(schema_doc.clone())));
+            settle(&mut h);
+            h.send(Msg::Schema(SchemaMsg::TabSelected {
+                doc: schema_doc.clone(),
+                index: 4,
+            }));
+            settle(&mut h);
+            audit_form_layout(
+                &mut h,
+                &format!("{prefix} schema sample"),
+                form,
+                &mut failures,
+            );
+
+            if let Some(key) = find_quest(&project, "Ayla's Quest") {
+                m47_v1_close_all_docs(&mut h);
+                let doc = DocKey::Quest(key.clone());
+                h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+                settle(&mut h);
+                h.send(Msg::Quest(crate::msg::QuestMsg::TabSelected {
+                    doc: doc.clone(),
+                    index: 0,
+                }));
+                settle(&mut h);
+                audit_form_layout(
+                    &mut h,
+                    &format!("{prefix} quest source"),
+                    form,
+                    &mut failures,
+                );
+            }
+
+            if let Some(file) = project.graphics.files.keys().next().cloned() {
+                m47_v1_close_all_docs(&mut h);
+                let _doc = m47_v1_open_gfx(&mut h, &file);
+                w2_settle_thumbs(&mut h);
+                audit_form_layout(
+                    &mut h,
+                    &format!("{prefix} graphics library"),
+                    form,
+                    &mut failures,
+                );
+            }
+
+            if project.graphics.files.contains_key("gfx021") {
+                m47_v1_close_all_docs(&mut h);
+                let ids = project.gfx_ids("gfx021");
+                let paint_id = if ids.contains(&7) {
+                    7
+                } else {
+                    ids.into_iter().next().unwrap_or(1)
+                };
+                let paint_doc = DocKey::GfxPaint {
+                    file: "gfx021".to_owned(),
+                    id: paint_id,
+                };
+                h.send(Msg::Document(DocumentMsg::Open(paint_doc)));
+                w2_settle_thumbs(&mut h);
+                settle(&mut h);
+                audit_form_layout(&mut h, &format!("{prefix} paint"), form, &mut failures);
+            }
+
+            if let Some(key) = project
+                .client_files
+                .keys()
+                .find(|relative| relative.starts_with("strings/") && relative.ends_with(".toml"))
+                .cloned()
+            {
+                m47_v1_close_all_docs(&mut h);
+                h.send(Msg::Document(DocumentMsg::Open(DocKey::Text(key))));
+                settle(&mut h);
+                audit_form_layout(&mut h, &format!("{prefix} strings"), form, &mut failures);
+            }
+            if let Some(key) = project
+                .client_files
+                .keys()
+                .find(|relative| relative.starts_with("help/") && relative.ends_with(".txt"))
+                .cloned()
+            {
+                m47_v1_close_all_docs(&mut h);
+                h.send(Msg::Document(DocumentMsg::Open(DocKey::Text(key))));
+                settle(&mut h);
+                audit_form_layout(&mut h, &format!("{prefix} help page"), form, &mut failures);
+            }
+
+            // Help dialog.
+            h.send(Msg::Help(crate::msg::HelpMsg::Help));
+            settle(&mut h);
+            let buttons = h.widgets::<bevel::Button<Msg>>();
+            let mut help_form = None;
+            for button in buttons {
+                let Some(candidate) = h.ui().form_of(button) else {
+                    continue;
+                };
+                if candidate != form
+                    && h.widget_rect(button).is_some()
+                    && h.ui()
+                        .get(button)
+                        .is_some_and(|b| b.caption().replace('&', "") == "Close")
+                    && h.ui().form_caption(candidate) == Some("EO Studio Help")
+                {
+                    help_form = Some(candidate);
+                    break;
+                }
+            }
+            if let Some(help_form) = help_form {
+                let client = h
+                    .form_client_rect(help_form)
+                    .expect("Help dialog client rect");
+                for (name, rect) in h.ui().form_child_rects(help_form) {
+                    if rect.x < 0
+                        || rect.y < 0
+                        || rect.right() > client.width
+                        || rect.bottom() > client.height
+                    {
+                        failures.push(format!(
+                            "{prefix} help: {name:?} outside client {client:?}: {rect:?}"
+                        ));
+                    }
+                }
+            }
+            drop(h);
+            drop(hooks);
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "theme layout audit found {} problem(s):\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}

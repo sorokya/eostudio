@@ -86,6 +86,13 @@ pub struct WelcomeLayout {
     shortcut_descs: Vec<Handle<Label>>,
 }
 
+/// Rebuilds the Welcome buttons' icons for a new light/dark face.
+pub fn refresh_theme(ui: &mut Ui<Msg>, layout: &WelcomeLayout) {
+    ui[layout.new_button].set_image(Some(icons::image(Icon::New)));
+    ui[layout.open_button].set_image(Some(icons::image(Icon::Open)));
+    ui[layout.import_button].set_image(Some(icons::image(Icon::Import)));
+}
+
 /// Adds the welcome document to `host` and returns its layout handles.
 pub fn show_welcome(
     ui: &mut Ui<Msg>,

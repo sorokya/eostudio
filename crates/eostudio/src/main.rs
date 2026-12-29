@@ -1,6 +1,8 @@
 //! The bevel application (DESIGN.md §3.1).
 
 mod app;
+mod app_colors;
+mod appearance;
 mod art;
 mod bitmap_source;
 mod client_drawing;
@@ -12,6 +14,7 @@ mod display;
 mod documents;
 mod editor;
 mod external_open;
+mod fonts;
 mod formula_doc;
 mod gfx_doc;
 mod gfx_paint_doc;

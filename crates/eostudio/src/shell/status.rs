@@ -16,10 +16,10 @@ pub const PROJECT: usize = 4;
 pub fn build() -> StatusBar<Msg> {
     StatusBar::new()
         .panel(StatusPanel::new("Ready").spring())
-        .panel(StatusPanel::new("").link(true).visible(false))
-        .panel(StatusPanel::new("").link(true).visible(false))
-        .panel(StatusPanel::new("No problems").width(190))
-        .panel(StatusPanel::new("No project").width(220))
+        .panel(StatusPanel::new("").link(true).auto_width().visible(false))
+        .panel(StatusPanel::new("").link(true).auto_width().visible(false))
+        .panel(StatusPanel::new("No problems").auto_width())
+        .panel(StatusPanel::new("No project").auto_width())
         .on_panel_click(|panel| Msg::Status(StatusMsg::PanelClick(panel)))
 }
 
@@ -39,13 +39,7 @@ fn set_link_panel(
 ) {
     match caption {
         Some(caption) => {
-            let width = match caption {
-                "Show Report" => 96,
-                "Open Folder" => 92,
-                _ => 100,
-            };
             ui[status].set_text(panel, caption);
-            ui[status].set_panel_width(panel, width);
             ui[status].set_panel_visible(panel, true);
         }
         None => {

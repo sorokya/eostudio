@@ -1517,7 +1517,8 @@ pub fn refresh_panel(
         }
         let reset_w = 46;
         let control_w = match &def.kind {
-            FieldKind::Int { .. } | FieldKind::Bool => 54,
+            FieldKind::Int { .. } => 54,
+            FieldKind::Bool => 17,
             FieldKind::Choice(_) => 100,
             FieldKind::Graphic { .. } => 48,
             FieldKind::PictureChoice(_) => 56,
@@ -2317,6 +2318,13 @@ pub fn build_document(
     layout_document(ui, &mut doc, 900, 560);
     refresh_document(ui, &mut doc, project, source);
     doc
+}
+
+/// Rebuilds the Client View toolbar icons after a light/dark icon change.
+pub(crate) fn refresh_theme(ui: &mut Ui<Msg>, doc: &ClientDrawingDoc) {
+    if let Some(ref toolbar) = doc.client_toolbar {
+        client_view::refresh_toolbar_theme(ui, toolbar);
+    }
 }
 
 /// Lays out the Client Drawing document for a host size.

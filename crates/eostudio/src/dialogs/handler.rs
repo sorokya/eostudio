@@ -89,7 +89,13 @@ impl App {
             | WorkMsg::TargetsRestoreDefaults
             | WorkMsg::TargetsCommit
             | WorkMsg::TargetsResult(_) => self.handle_targets_message(ui, message),
-            WorkMsg::SettingsProjectsFolder(_)
+            #[cfg(test)]
+            WorkMsg::TestSetScheme(_) | WorkMsg::TestOpenLossReport => {
+                self.handle_settings_message(ui, message)
+            }
+            WorkMsg::SettingsTheme(_)
+            | WorkMsg::SettingsScheme(_)
+            | WorkMsg::SettingsProjectsFolder(_)
             | WorkMsg::SettingsImportFolder(_)
             | WorkMsg::SettingsExportFolder(_)
             | WorkMsg::SettingsResetLayout

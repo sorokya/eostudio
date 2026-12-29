@@ -1,3 +1,4 @@
+mod appearance;
 mod associations;
 mod broken_files;
 mod build_ui;

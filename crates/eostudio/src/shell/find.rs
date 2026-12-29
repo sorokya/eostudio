@@ -209,6 +209,29 @@ impl FindState {
         }
     }
 
+    /// Rebuilds the table icons for a new light/dark face, keeping cached
+    /// thumbnails, and redraws the result rows.
+    pub(crate) fn refresh_theme(&mut self, ui: &mut Ui<Msg>, project: Option<&Project>) {
+        let (mut images, generics) = base_images();
+        let mut old: Vec<(usize, ThumbKey)> = self
+            .thumb_indices
+            .iter()
+            .map(|(key, index)| (*index, key.clone()))
+            .collect();
+        old.sort_by_key(|(index, _)| *index);
+        let mut new_indices = HashMap::new();
+        for (old_index, key) in old {
+            if let Some(image) = self.images.get(old_index) {
+                let index = images.push(image.clone());
+                new_indices.insert(key, index);
+            }
+        }
+        self.images = images;
+        self.generics = generics;
+        self.thumb_indices = new_indices;
+        self.refresh_results(ui, project);
+    }
+
     /// Updates the thumbnail service with new project client drawing tables.
     pub(crate) fn set_client_tables(
         &mut self,

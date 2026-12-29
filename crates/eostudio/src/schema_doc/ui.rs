@@ -1,9 +1,9 @@
 //! Widgets, refresh and layout for the schema editor document.
 
 use bevel::{
-    Button, Canvas, Color, ColorRole, Column, ComboBox, ComboStyle, Edit, Grid, GridColumn, Handle,
-    Image, ImageList, Label, ListBox, ListItem, ListView, ListViewStyle, Memo, PageControl, Panel,
-    Point, Rect, ScrollBars, ScrollBox, TabSheet, TextColor, Ui,
+    Button, Canvas, ColorRole, Column, ComboBox, ComboStyle, Edit, Grid, GridColumn, Handle, Image,
+    ImageList, Label, ListBox, ListItem, ListView, ListViewStyle, Memo, PageControl, Panel, Point,
+    Rect, ScrollBars, ScrollBox, TabSheet, TextColor, Ui,
 };
 use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{ThumbKey, ThumbService, record_icon};
@@ -22,6 +22,7 @@ use super::{
     format_ref, format_roles, header_role_plain, locate_field, scalar_encoding_plain,
     stored_layout_label,
 };
+use crate::app_colors::AppColors;
 use crate::msg::{Msg, SchemaMsg};
 
 fn fields_columns(project: &Project, schema: Option<&Schema>) -> Vec<GridColumn> {
@@ -896,7 +897,7 @@ pub(super) fn build(
     let sample_hex = ui.add(
         scrolls[TAB_SAMPLE],
         Canvas::new()
-            .color(Color::rgb(0xffffff))
+            .color(AppColors::from_scheme(ui.scheme()).surface)
             .bounds(0, 0, 300, 200),
     );
     let sample_fields_grid = ui.add(
@@ -1978,11 +1979,19 @@ fn draw_hex(ui: &mut Ui<Msg>, state: &SchemaDoc) {
     let highlight = state.sample_highlight.clone();
     let width = state.sample_hex_width.max(160);
     let height = state.sample_hex_height.max(80);
+    let colors = AppColors::from_scheme(ui.scheme());
+    ui[state.sample_hex].set_color(Some(colors.surface));
     ui[state.sample_hex].draw(move |d| {
-        d.fill_rect(Rect::new(0, 0, width, height), Color::rgb(0xffffff));
-        d.frame_rect(Rect::new(0, 0, width, height), Color::rgb(0x9a9a9a));
+        let background = colors.surface;
+        let frame = colors.chip_border;
+        let muted = colors.code_comment;
+        let ink = colors.node_title;
+        let marked_bg = colors.chosen_background;
+        let marked_ink = colors.chosen_text;
+        d.fill_rect(Rect::new(0, 0, width, height), background);
+        d.frame_rect(Rect::new(0, 0, width, height), frame);
         if bytes.is_empty() {
-            d.text(Point::new(8, 8), "(no encoded bytes)", Color::rgb(0x707070));
+            d.text(Point::new(8, 8), "(no encoded bytes)", muted);
             return;
         }
         let left = 8;
@@ -1996,17 +2005,13 @@ fn draw_hex(ui: &mut Ui<Msg>, state: &SchemaDoc) {
                 d.text(
                     Point::new(left, 6 + row as i32 * line_h),
                     format!("… {} more bytes", bytes.len() - row * per_line),
-                    Color::rgb(0x707070),
+                    muted,
                 );
                 break;
             }
             let y = 6 + row as i32 * line_h;
             let offset = row * per_line;
-            d.text(
-                Point::new(left, y),
-                format!("{offset:04X}"),
-                Color::rgb(0x707070),
-            );
+            d.text(Point::new(left, y), format!("{offset:04X}"), muted);
             for (index_in_row, byte) in chunk.iter().enumerate() {
                 let index = offset + index_in_row;
                 let x = left + offset_w + index_in_row as i32 * cell_w;
@@ -2014,16 +2019,9 @@ fn draw_hex(ui: &mut Ui<Msg>, state: &SchemaDoc) {
                     .as_ref()
                     .is_some_and(|range| range.contains(&index));
                 if in_range {
-                    d.fill_rect(
-                        Rect::new(x - 2, y - 1, cell_w - 2, line_h - 4),
-                        Color::rgb(0xffe6a0),
-                    );
+                    d.fill_rect(Rect::new(x - 2, y - 1, cell_w - 2, line_h - 4), marked_bg);
                 }
-                let color = if in_range {
-                    Color::rgb(0x8a4a00)
-                } else {
-                    Color::rgb(0x202020)
-                };
+                let color = if in_range { marked_ink } else { ink };
                 d.text(Point::new(x, y), format!("{byte:02X}"), color);
             }
         }
@@ -2636,9 +2634,41 @@ fn layout_sample(ui: &mut Ui<Msg>, state: &mut SchemaDoc, content_w: i32, h: i32
             fields_w,
             avail_h,
         );
-        let inner = (fields_w - 4).max(120);
-        let field_w = (inner * 38 / 100).clamp(80, 200);
-        let range_w = 54.min(inner.saturating_sub(field_w + 50));
+        let metrics = ui.theme_metrics();
+        // Leave room for the field border and vertical scroll bar so the grid
+        // never shows a horizontal scroll bar; size the name column to fit
+        // the longest field path and let the bytes column take the rest.
+        let inner =
+            (fields_w - 2 * metrics.field_border.max(0) - metrics.scrollbar_size.max(0) - 4)
+                .max(120);
+        let range_text_w = state
+            .sample_field_ranges
+            .iter()
+            .map(|range| {
+                ui.text_size(
+                    &format!("{}..{}", range.range.start, range.range.end),
+                    false,
+                )
+                .width
+            })
+            .max()
+            .unwrap_or(0)
+            .max(ui.text_size("Range", false).width)
+            + 14;
+        let range_w = range_text_w.clamp(54, 110);
+        let bytes_w = (ui.text_size("Bytes", false).width + 14).max(64);
+        let field_text_w = state
+            .sample_field_ranges
+            .iter()
+            .map(|range| ui.text_size(&range.path, false).width)
+            .max()
+            .unwrap_or(0)
+            .max(ui.text_size("Field", false).width)
+            + 14;
+        let field_w = field_text_w
+            .max(80)
+            .min((inner - range_w - bytes_w).max(80));
+        let range_w = range_w.min((inner - field_w - bytes_w.min(inner / 3)).max(54));
         let bytes_w = (inner - field_w - range_w).max(50);
         ui[state.sample_fields_grid].set_column_width(0, field_w);
         ui[state.sample_fields_grid].set_column_width(1, range_w);
@@ -2688,4 +2718,9 @@ fn reveal_sample_field(ui: &mut Ui<Msg>, state: &SchemaDoc) {
         ui[state.sample_fields_grid].select(Some((row, 0)));
         ui[state.sample_fields_grid].ensure_visible((row, 0));
     }
+}
+
+/// Redraws the sample byte view after a theme or color scheme change.
+pub(super) fn refresh_theme(ui: &mut Ui<Msg>, state: &SchemaDoc) {
+    draw_hex(ui, state);
 }

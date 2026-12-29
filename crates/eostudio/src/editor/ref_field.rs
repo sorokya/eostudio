@@ -760,6 +760,11 @@ fn record_display_name(
     crate::display::record_name(project, table, key)
 }
 
+/// Rebuilds the drop-arrow image after a light/dark icon change.
+pub(crate) fn refresh_theme(ui: &mut Ui<Msg>, field: &RefField) {
+    ui[field.drop].set_image(Some(crate::art::drop_arrow()));
+}
+
 fn update_icon(
     ui: &mut Ui<Msg>,
     field: &RefField,

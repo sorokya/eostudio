@@ -1089,6 +1089,7 @@ fn ux_fix2_all_real_quest_graphs_fit_at_1024_and_zoom_pan() {
                 None,
                 (canvas_w, canvas_h),
                 &measure,
+                &crate::app_colors::AppColors::from_scheme(&bevel::Scheme::windows_standard()),
             )
         };
         assert!(

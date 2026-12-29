@@ -36,6 +36,7 @@ use eostudio_render::{
 };
 
 use crate::app::App;
+use crate::app_colors::AppColors;
 use crate::bitmap_source::AppBitmapSource;
 use crate::client_view::{self, ClientSubject, ClientView, ClientViewEvent};
 use crate::display;
@@ -1555,6 +1556,7 @@ fn compute_header_groups(ui: &Ui<Msg>, doc: &GfxPaintDocument) -> Vec<HeaderGrou
 
 fn draw_frame_grid(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
     let scheme = ui.scheme().clone();
+    let colors = AppColors::from_scheme(&scheme);
     let (width, height) = doc.frame_grid_size;
     let grid_cells = doc.frame_grid_cells.clone();
     let thumbnails: Vec<Option<Image>> = doc.frames.iter().map(|f| f.thumb.clone()).collect();
@@ -1703,8 +1705,8 @@ fn draw_frame_grid(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
                 && unsaved.contains(&(resource, slice))
             {
                 let mark = Rect::new(cell.x + cell.width - 8, cell.y + 3, 5, 5);
-                d.fill_rect(mark, Color::rgb(0xd02020));
-                d.frame_rect(mark, Color::rgb(0xffffff));
+                d.fill_rect(mark, colors.error);
+                d.frame_rect(mark, colors.surface);
             }
         }
     });
@@ -1989,6 +1991,7 @@ fn palette_height(doc: &GfxPaintDocument) -> i32 {
 
 fn draw_palette(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
     let scheme = ui.scheme().clone();
+    let colors = AppColors::from_scheme(&scheme);
     let color = doc.color;
     let recent = doc.recent.clone();
     let width = doc.palette_width.max(180);
@@ -2007,7 +2010,7 @@ fn draw_palette(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
                 SWATCH,
             );
             d.fill_rect(rect, Color::new(swatch[0], swatch[1], swatch[2], 255));
-            d.frame_rect(rect, Color::rgb(0x404040));
+            d.frame_rect(rect, colors.chip_border);
             if *swatch == color {
                 d.frame_rect(rect.inset(-1), scheme.highlight);
                 d.frame_rect(rect, scheme.highlight);
@@ -2027,7 +2030,7 @@ fn draw_palette(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
                     SWATCH,
                 );
                 d.fill_rect(rect, Color::new(swatch[0], swatch[1], swatch[2], 255));
-                d.frame_rect(rect, Color::rgb(0x404040));
+                d.frame_rect(rect, colors.chip_border);
                 if *swatch == color {
                     d.frame_rect(rect, scheme.highlight);
                 }
@@ -3363,6 +3366,17 @@ pub(crate) enum ClientGlyph {
 
 pub(crate) fn client_glyph_image(glyph: ClientGlyph) -> Image {
     let palette = eostudio::icons::palette;
+    let dark = eostudio::icons::dark_face();
+    let edge = if dark {
+        [176, 196, 220, 255]
+    } else {
+        palette(b'#')
+    };
+    let blue = if dark {
+        [127, 176, 232, 255]
+    } else {
+        palette(b'B')
+    };
     let mut pixels = vec![0u8; 16 * 16 * 4];
     let put = |pixels: &mut Vec<u8>, x: i32, y: i32, color: [u8; 4]| {
         if (0..16).contains(&x) && (0..16).contains(&y) {
@@ -3401,8 +3415,8 @@ pub(crate) fn client_glyph_image(glyph: ClientGlyph) -> Image {
                     };
                     let ch = UP[sy as usize].as_bytes()[sx as usize];
                     let color = match ch {
-                        b'#' => palette(b'#'),
-                        b'B' => palette(b'B'),
+                        b'#' => edge,
+                        b'B' => blue,
                         _ => continue,
                     };
                     put(&mut pixels, x, y, color);
@@ -3431,8 +3445,8 @@ pub(crate) fn client_glyph_image(glyph: ClientGlyph) -> Image {
             for (y, row) in OFFSETS.iter().enumerate() {
                 for (x, ch) in row.bytes().enumerate() {
                     let color = match ch {
-                        b'#' => palette(b'#'),
-                        b'B' => palette(b'B'),
+                        b'#' => edge,
+                        b'B' => blue,
                         b'Y' => palette(b'Y'),
                         _ => continue,
                     };
@@ -3448,7 +3462,7 @@ pub(crate) fn client_glyph_image(glyph: ClientGlyph) -> Image {
                         continue;
                     }
                     let border = x == 2 || x == 13 || y == 2 || y == 13;
-                    let color = if border { palette(b'#') } else { palette(b'l') };
+                    let color = if border { edge } else { palette(b'l') };
                     put(&mut pixels, x, y, color);
                 }
             }
@@ -4281,6 +4295,38 @@ pub fn build_gfx_paint_document(
     };
     reload_paint_document(ui, &mut document, project, root, source);
     (panel, document)
+}
+
+/// Replaces the paint document's toolbar and tool icons after an icon face change.
+fn refresh_paint_icons(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
+    use eostudio::icons::{Icon, image};
+    for (tool, handle) in &doc.buttons.tools {
+        ui[*handle].set_image(Some(icons::image(tool_icon(*tool))));
+    }
+    ui[doc.buttons.zoom_out].set_image(Some(image(Icon::ZoomOut)));
+    ui[doc.buttons.zoom_in].set_image(Some(image(Icon::ZoomIn)));
+    ui[doc.buttons.zoom_fit].set_image(Some(image(Icon::Fit)));
+    ui[doc.buttons.flip_h].set_image(Some(image(Icon::FlipHorizontal)));
+    ui[doc.buttons.flip_v].set_image(Some(image(Icon::FlipVertical)));
+    ui[doc.buttons.layer_add].set_image(Some(image(Icon::LayerAdd)));
+    ui[doc.buttons.layer_duplicate].set_image(Some(image(Icon::Copy)));
+    ui[doc.buttons.layer_delete].set_image(Some(image(Icon::Delete)));
+    ui[doc.buttons.layer_up].set_image(Some(image(Icon::LayerUp)));
+    ui[doc.buttons.layer_down].set_image(Some(image(Icon::LayerDown)));
+    ui[doc.buttons.layer_merge].set_image(Some(image(Icon::LayerMergeDown)));
+    client_view::refresh_toolbar_theme(ui, &doc.client_toolbar);
+}
+
+/// Redraws the paint document's scheme-colored panels after a theme or color
+/// scheme change (cached textures and pixel content stay untouched).
+pub(crate) fn refresh_theme(ui: &mut Ui<Msg>, doc: &mut GfxPaintDocument) {
+    refresh_paint_icons(ui, doc);
+    draw_frame_grid(ui, doc);
+    draw_checker_and_canvas(ui, doc);
+    draw_layers_canvas(ui, doc);
+    draw_palette(ui, doc);
+    draw_current_swatch(ui, doc);
+    draw_client_divider(ui, doc);
 }
 
 /// Redraws the save marks in a paint document's frame strip.

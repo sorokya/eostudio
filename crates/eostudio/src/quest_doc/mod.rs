@@ -36,6 +36,7 @@ use eostudio_quest::{
 };
 
 use crate::app::App;
+use crate::app_colors::AppColors;
 use crate::documents::{DocKey, Document, document_title};
 use crate::msg::{Msg, QuestMsg};
 use crate::shell::status;
@@ -170,6 +171,9 @@ pub struct QuestDoc {
     pub graph_hbar: Handle<ScrollBar<Msg>>,
     pub graph_vbar: Handle<ScrollBar<Msg>>,
     pub graph_zoom_label: Handle<Label>,
+    pub graph_zoom_out: Handle<Button<Msg>>,
+    pub graph_zoom_in: Handle<Button<Msg>>,
+    pub graph_zoom_fit: Handle<Button<Msg>>,
     pub graph: QuestGraph,
     pub graph_pan: (f32, f32),
     pub graph_zoom: f32,
@@ -337,9 +341,10 @@ fn refresh_presentation(ui: &mut Ui<Msg>, doc: &mut QuestDoc) {
     let analysis = analyze(&doc.current, doc.dialect, env.catalog(), Some(&env));
     let occurrences = refs::occurrences(&analysis, &env);
     let issues = issues::build(&analysis, &env, &occurrences);
-    let highlighter = highlight::highlighter(&analysis, &env);
-    let decorations = highlight::decorations_for_source(&issues, analysis.source());
-    let (chips, chip_refs) = highlight::chips(&analysis, &env, &occurrences);
+    let colors = AppColors::from_scheme(ui.scheme());
+    let highlighter = highlight::highlighter(&analysis, &env, colors);
+    let decorations = highlight::decorations_for_source(&issues, analysis.source(), &colors);
+    let (chips, chip_refs) = highlight::chips(&analysis, &env, &occurrences, &colors);
     side::sync(
         ui,
         &mut doc.side,
@@ -418,6 +423,7 @@ fn redraw_graph(ui: &mut Ui<Msg>, doc: &mut QuestDoc) {
     let hover = doc.hover_state;
     let hover_edge = doc.hover_edge;
     let canvas_size = doc.graph_size;
+    let colors = AppColors::from_scheme(ui.scheme());
     let measure = |text: &str, bold: bool| ui.text_size(text, bold).width;
     let paint = graph::prepare(
         graph,
@@ -428,13 +434,26 @@ fn redraw_graph(ui: &mut Ui<Msg>, doc: &mut QuestDoc) {
         hover_edge,
         canvas_size,
         &measure,
+        &colors,
     );
     let links = paint.links.clone();
+    ui[canvas].set_color(Some(colors.graph_background));
     ui[canvas].draw(move |drawing| {
         graph::draw_prepared(drawing, &paint);
     });
     doc.graph_links = links;
     sync_graph_scrollbars(ui, doc);
+}
+
+/// Rebuilds the quest editor's scheme-colored highlighter, decorations, chips
+/// and graph after a theme or color scheme change.
+pub(crate) fn refresh_theme(ui: &mut Ui<Msg>, doc: &mut QuestDoc) {
+    use eostudio::icons::{Icon, image};
+    ui[doc.graph_zoom_out].set_image(Some(image(Icon::ZoomOut)));
+    ui[doc.graph_zoom_in].set_image(Some(image(Icon::ZoomIn)));
+    ui[doc.graph_zoom_fit].set_image(Some(image(Icon::ZoomActual)));
+    refresh_presentation(ui, doc);
+    redraw_graph(ui, doc);
 }
 
 const GRAPH_SCROLL_MARGIN: f32 = 24.0;
@@ -1104,7 +1123,7 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         graph_sheet,
         Panel::new().align(Align::Top).bounds(0, 0, 640, 28),
     );
-    ui.add(
+    let graph_zoom_out = ui.add(
         graph_toolbar,
         Button::new("")
             .image(eostudio::icons::image(eostudio::icons::Icon::ZoomOut))
@@ -1116,7 +1135,7 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
                 factor: 1.0 / 1.25,
             })),
     );
-    ui.add(
+    let graph_zoom_in = ui.add(
         graph_toolbar,
         Button::new("")
             .image(eostudio::icons::image(eostudio::icons::Icon::ZoomIn))
@@ -1128,7 +1147,7 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
                 factor: 1.25,
             })),
     );
-    ui.add(
+    let graph_zoom_fit = ui.add(
         graph_toolbar,
         Button::new("")
             .image(eostudio::icons::image(eostudio::icons::Icon::ZoomActual))
@@ -1166,7 +1185,7 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
             .accessible_name("Quest state graph")
             .focusable(true)
             .align(Align::Client)
-            .color(graph::BACKGROUND)
+            .color(AppColors::from_scheme(ui.scheme()).graph_background)
             .bounds(0, 0, 640, 200)
             .on_mouse({
                 let doc = doc_key.clone();
@@ -1343,6 +1362,9 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         graph_hbar,
         graph_vbar,
         graph_zoom_label,
+        graph_zoom_out,
+        graph_zoom_in,
+        graph_zoom_fit,
         graph,
         graph_pan: (24.0, 24.0),
         graph_zoom: 1.0,
@@ -2187,7 +2209,8 @@ pub fn apply_thumb_ready(app: &mut App, ui: &mut Ui<Msg>, ready: &eostudio::thum
             && let Some(env) = snapshot.env()
         {
             let occurrences = refs::occurrences(&quest.analysis, &env);
-            let (chips, chip_refs) = highlight::chips(&quest.analysis, &env, &occurrences);
+            let colors = AppColors::from_scheme(ui.scheme());
+            let (chips, chip_refs) = highlight::chips(&quest.analysis, &env, &occurrences, &colors);
             quest.chip_refs = chip_refs;
             *quest
                 .chip_meta

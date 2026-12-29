@@ -49,8 +49,6 @@ use crate::shell::git_panel::{self, GitPanelState};
 use crate::shell::project_tree::{self, ProjectTreeState};
 use crate::shell::{dock, find, menus, problems, search, start, status, toolbar, welcome};
 
-const FONT: &[u8] = include_bytes!("../../../../bevel/assets/fonts/wine-ms-sans-serif.bvf");
-
 const WINDOW_WIDTH: i32 = 1100;
 const WINDOW_HEIGHT: i32 = 720;
 
@@ -460,6 +458,8 @@ pub struct App {
     /// dock that is still at the default instead of overriding a user drag.
     last_default_bottom: i32,
     pub(crate) settings: Settings,
+    /// The theme and color scheme currently applied to the UI.
+    pub(crate) appearance: crate::appearance::Appearance,
     pub(crate) open: Option<OpenProject>,
     pub(crate) documents: Vec<Document>,
     pub(crate) output_lines: Vec<String>,
@@ -711,16 +711,18 @@ impl Application for App {
 
     fn init(ui: &mut Ui<Msg>) -> Self {
         ui.set_font(
-            Font::from_bytes(FONT)
+            Font::from_bytes(crate::fonts::FALLBACK)
                 .expect("the bundled font is valid")
                 .with_fallback_symbols(),
         );
-        ui.set_theme(bevel::Theme::classic());
+        crate::fonts::register(ui);
+        let settings = Settings::load();
+        let appearance =
+            crate::appearance::apply(ui, &settings.theme, &settings.color_scheme, None);
+        crate::appearance::sync_icons(ui.scheme());
         ui.set_command_bar_style(CommandBarStyle::Flat);
         let images = art::images();
         ui.set_menu_images(images.clone());
-
-        let settings = Settings::load();
         let interrupted_auto_open = settings.auto_open_in_progress;
         let auto_recent = settings
             .reopen_last_project
@@ -811,6 +813,7 @@ impl Application for App {
             default_layout,
             last_default_bottom,
             settings,
+            appearance,
             open: None,
             documents: Vec::new(),
             output_lines: Vec::new(),
@@ -1249,6 +1252,94 @@ impl App {
             state.edit.ensure_defaults(&open.project, schema);
         }
         self.refresh_map_after_change(ui, index, true);
+        self.refresh_commands(ui);
+    }
+
+    /// Rebuilds every cached picture and prepared text that contains scheme
+    /// colors after a theme or color scheme change.
+    pub(crate) fn refresh_after_appearance(&mut self, ui: &mut Ui<Msg>) {
+        crate::appearance::sync_icons(ui.scheme());
+        let images = art::images();
+        ui.set_menu_images(images.clone());
+        ui[self.toolbar].set_images(images);
+        self.tree.refresh_theme(ui, self.project_tree);
+        let project = self.open.as_ref().map(|open| open.project.clone());
+        self.find.refresh_theme(ui, project.as_deref());
+        self.problem_state.refresh_theme(ui);
+        crate::shell::git_panel::refresh_theme(ui, &self.git.widgets);
+        if let Some(layout) = self.welcome_layout.as_ref() {
+            crate::shell::welcome::refresh_theme(ui, layout);
+        }
+        if let Some(page) = self.start_page.clone() {
+            crate::shell::start::apply_model(
+                ui,
+                &page,
+                &self.start_state.model,
+                &self.start_state.geometry,
+            );
+        }
+        for document in &mut self.documents {
+            if let Some(editor) = document.editor.as_mut() {
+                record_editor::refresh_theme(ui, editor);
+            }
+            if let Some(quest) = document.quest.as_mut() {
+                crate::quest_doc::refresh_theme(ui, quest);
+            }
+            if let Some(drawing) = document.client_drawing.as_ref() {
+                crate::client_drawing::refresh_theme(ui, drawing);
+            }
+            if let Some(gfx) = document.gfx.as_ref() {
+                crate::gfx_doc::refresh_theme(ui, gfx);
+            }
+            if let Some(sheet) = document.sheet.as_mut() {
+                crate::gfx_sheet_doc::refresh_theme(ui, sheet);
+            }
+            if let Some(paint) = document.paint.as_mut() {
+                crate::gfx_paint_doc::refresh_theme(ui, paint);
+            }
+            if let Some(help) = document.help.as_mut() {
+                crate::help_doc::refresh_help_preview(ui, help);
+            }
+            if let Some(strings) = document.strings.as_ref() {
+                crate::strings_doc::refresh_theme(ui, strings);
+            }
+            if let Some(git) = document.git.as_ref() {
+                crate::git_diff_doc::refresh_theme(ui, git);
+            }
+            if let Some(schema_doc) = document.schema_doc.as_mut() {
+                crate::schema_doc::refresh_theme(ui, schema_doc);
+            }
+            if let Some(formula) = document.formula.as_mut()
+                && let Some(project) = project.as_ref()
+            {
+                crate::formula_doc::refresh_formula_doc(ui, formula, project);
+            }
+            if let Some(map) = document.map.as_mut() {
+                crate::map_doc::refresh_theme(ui, map, project.as_deref());
+            }
+        }
+        if let Some(dock) = self.properties_dock.as_ref() {
+            crate::map_edit::properties::refresh_theme(ui, dock);
+        }
+        if let Some(dock) = self.entity_list_dock.as_mut() {
+            dock.revision = u64::MAX;
+        }
+        if let (Some(map_key), Some(open)) = (self.last_map_key.clone(), self.open.as_ref()) {
+            let revision = open.project.revision();
+            self.rebuild_properties_dock(ui, &map_key, revision);
+        }
+        let compare_keys: Vec<DocKey> = self
+            .documents
+            .iter()
+            .filter(|document| document.compare.is_some())
+            .map(|document| document.key.clone())
+            .collect();
+        for key in compare_keys {
+            crate::compare_doc::refresh_compare_document(self, ui, &key);
+        }
+        if self.open.is_some() {
+            self.refresh_map_docks(ui);
+        }
         self.refresh_commands(ui);
     }
 

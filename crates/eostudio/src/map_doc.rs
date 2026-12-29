@@ -395,6 +395,10 @@ pub struct MapDocument {
     last_tool_status: String,
     last_specials_status: String,
     last_zoom_status: String,
+    /// Text widths available in the fixed map status panels: tile, layer,
+    /// tool and zoom, measured from each panel's widest text for the active
+    /// theme.
+    status_content_widths: [i32; 4],
     /// Full context text for the main status bar when the strip uses a short form.
     pub(crate) status_full_context: String,
     /// Whether the map status strip is showing a short form of the context.
@@ -2143,6 +2147,18 @@ fn draw_walkability_legend(ui: &mut Ui<Msg>, doc: &MapDocument) {
     });
 }
 
+/// Redraws the map document's scheme-colored controls after a theme or color
+/// scheme change. The map canvas itself keeps its content colors.
+pub(crate) fn refresh_theme(ui: &mut Ui<Msg>, doc: &mut MapDocument, project: Option<&Project>) {
+    if let Some(project) = project {
+        sync_status_panel_widths(ui, doc, project);
+        refit_status_panel_texts(ui, doc);
+    }
+    sync_controls(ui, doc);
+    draw_warp_picture(ui, doc);
+    crate::map_edit::layers::refresh_rows(ui, doc);
+}
+
 fn sync_controls(ui: &mut Ui<Msg>, doc: &MapDocument) {
     layers::sync(ui, doc);
     if let Some(legend) = doc.walkability_legend {
@@ -2944,12 +2960,15 @@ fn update_status(
     project: &Project,
     map: &CoreMapDocument,
 ) {
+    let widths = doc.status_content_widths;
     let tile_text = match doc.hover_tile {
         Some((x, y)) => format!("Tile ({x}, {y})"),
         None => format!("Center ({}, {})", doc.center.0, doc.center.1),
     };
-    let layer_text = active_layer_status(project, map, doc);
-    let tool_text = tool_status_text(doc);
+    let tile_text = fit_status_text(ui, tile_text, widths[0]);
+    let layer_text = fit_status_text(ui, active_layer_status(project, map, doc), widths[1]);
+    let tool_text = fit_status_text(ui, tool_status_text(doc), widths[2]);
+    let zoom_text = fit_status_text(ui, format!("Zoom {}%", doc.zoom), widths[3]);
     let warp_groups = doc.warp_groups_cached(project, project.map_schema(), map);
     let (context_full, context_variants) = context_status_variants(project, map, doc, &warp_groups);
     let available = status_specials_text_width(ui, doc);
@@ -2967,7 +2986,6 @@ fn update_status(
     let compact = context != context_full;
     doc.status_full_context = context_full;
     doc.status_context_compact = compact;
-    let zoom_text = format!("Zoom {}%", doc.zoom);
     if doc.last_tile_status != tile_text {
         ui[doc.status].set_text(PANEL_TILE, tile_text.clone());
         doc.last_tile_status = tile_text;
@@ -3066,6 +3084,161 @@ fn active_layer_status(project: &Project, map: &CoreMapDocument, doc: &MapDocume
     value.unwrap_or_else(|| format!("Layer: {label}"))
 }
 
+/// The widest of the candidate texts in the active theme's UI font.
+fn widest_status_text(ui: &Ui<Msg>, candidates: impl IntoIterator<Item = String>) -> String {
+    let mut best = String::new();
+    let mut best_width = -1;
+    for candidate in candidates {
+        let width = ui.text_size(&candidate, false).width;
+        if width > best_width {
+            best = candidate;
+            best_width = width;
+        }
+    }
+    best
+}
+
+/// The widest text each fixed map status panel can show: the largest tile or
+/// centre coordinate, the longest layer label with its longest value, the
+/// widest tool and brush shape, and the largest zoom level.
+fn map_status_widest_texts(ui: &Ui<Msg>, project: &Project) -> [String; 4] {
+    let max = eostudio_core::schema::EO_CHAR_MAX;
+    let tile = widest_status_text(
+        ui,
+        [
+            format!("Center ({max}, {max})"),
+            format!("Tile ({max}, {max})"),
+        ],
+    );
+    let mut layer_candidates = vec!["Layer".to_owned()];
+    if let Some(schema) = project.map_schema()
+        && let Some(map_schema) = schema.map.as_ref()
+    {
+        for def in &map_schema.graphic_layers {
+            let label = if def.label.trim().is_empty() {
+                def.key.as_str()
+            } else {
+                def.label.as_str()
+            };
+            layer_candidates.push(format!("Layer: {label}"));
+            layer_candidates.push(format!("{label}: 64008"));
+            layer_candidates.push(format!("{label}: empty"));
+        }
+        for def in &map_schema.grid_layers {
+            let label = if def.label.trim().is_empty() {
+                def.key.as_str()
+            } else {
+                def.label.as_str()
+            };
+            layer_candidates.push(format!("Layer: {label}"));
+            layer_candidates.push(format!("{label}: empty"));
+            layer_candidates.push(format!("{label}: spec 64008"));
+            let variants = crate::display::enum_variants(schema, &def.enum_name);
+            for variant in crate::display::enum_display_labels(schema, &def.enum_name, &variants) {
+                layer_candidates.push(format!("{label}: {variant}"));
+            }
+        }
+        for def in &map_schema.entity_layers {
+            let label = crate::display::entity_layer_label(def);
+            layer_candidates.push(format!("Layer: {label}"));
+            layer_candidates.push(format!("{label}: 64008"));
+            layer_candidates.push(format!("{label}: none"));
+        }
+    }
+    let layer = widest_status_text(ui, layer_candidates);
+    let tool = widest_status_text(
+        ui,
+        tools::Tool::ALL.into_iter().flat_map(|tool| {
+            ["1×1", "2×2", "3×3", "5×5", "Custom"]
+                .into_iter()
+                .map(move |shape| format!("{} {shape}", tool.label()))
+        }),
+    );
+    let zoom = format!(
+        "Zoom {}%",
+        ZOOM_LEVELS.last().copied().unwrap_or(ZOOM_DEFAULT)
+    );
+    [tile, layer, tool, zoom]
+}
+
+/// Sizes the fixed map status panels from their widest measured text plus the
+/// active theme's panel padding, keeping the configured width convention
+/// where every non-first panel includes the gap before it. Widths are
+/// recomputed on a theme switch as well as at document build.
+fn sync_status_panel_widths(ui: &mut Ui<Msg>, doc: &mut MapDocument, project: &Project) {
+    let widest = map_status_widest_texts(ui, project);
+    let metrics = ui.theme_metrics();
+    let mut content_widths = [0; 4];
+    let mut targets = Vec::with_capacity(4);
+    for (slot, (panel, interior)) in [
+        (PANEL_TILE, false),
+        (PANEL_LAYER, true),
+        (PANEL_TOOL, true),
+        (PANEL_ZOOM, true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let text_width = ui.text_size(&widest[slot], false).width;
+        content_widths[slot] = text_width;
+        let configured = text_width
+            + 2 * metrics.status_text_left
+            + if interior { metrics.status_gap } else { 0 };
+        targets.push((panel, configured));
+    }
+    for (panel, width) in targets {
+        if ui[doc.status].panel_width(panel) != Some(width) {
+            ui[doc.status].set_panel_width(panel, width);
+        }
+    }
+    doc.status_content_widths = content_widths;
+}
+
+/// Shortens text with an ellipsis until it fits `max_width` in the active UI
+/// font.
+fn fit_status_text(ui: &Ui<Msg>, text: String, max_width: i32) -> String {
+    if max_width <= 0 {
+        return String::new();
+    }
+    if ui.text_size(&text, false).width <= max_width {
+        return text;
+    }
+    let mut chars: Vec<char> = text.chars().collect();
+    while !chars.is_empty() {
+        chars.pop();
+        let candidate: String = chars.iter().collect::<String>() + "\u{2026}";
+        if ui.text_size(&candidate, false).width <= max_width {
+            return candidate;
+        }
+    }
+    String::new()
+}
+
+/// Re-fits the currently shown fixed panel texts after a theme switch changes
+/// the measured panel widths.
+fn refit_status_panel_texts(ui: &mut Ui<Msg>, doc: &mut MapDocument) {
+    let widths = doc.status_content_widths;
+    for (slot, panel) in [
+        (0, PANEL_TILE),
+        (1, PANEL_LAYER),
+        (2, PANEL_TOOL),
+        (3, PANEL_ZOOM),
+    ] {
+        let current = ui[doc.status].text(panel).unwrap_or("").to_owned();
+        let fitted = fit_status_text(ui, current.clone(), widths[slot]);
+        if fitted != current {
+            ui[doc.status].set_text(panel, fitted);
+            match panel {
+                PANEL_TILE => doc.last_tile_status.clear(),
+                PANEL_LAYER => doc.last_layer_status.clear(),
+                PANEL_TOOL => doc.last_tool_status.clear(),
+                PANEL_ZOOM => doc.last_zoom_status.clear(),
+                _ => {}
+            }
+        }
+    }
+}
+
 /// Width available to the context panel's text inside the map status strip.
 fn status_specials_text_width(ui: &Ui<Msg>, doc: &MapDocument) -> i32 {
     let Some(rect) = ui.widget_rect(doc.status) else {
@@ -3075,9 +3248,10 @@ fn status_specials_text_width(ui: &Ui<Msg>, doc: &MapDocument) -> i32 {
         return i32::MAX;
     }
     let metrics = ui.theme_metrics();
-    // Tile 96 + Layer 136 + Tool 102 + Zoom 64, with one gap shared by the
-    // five panels when the spring context panel takes the remainder.
-    let fixed = 96 + 136 + 102 + 64;
+    let fixed: i32 = [PANEL_TILE, PANEL_LAYER, PANEL_TOOL, PANEL_ZOOM]
+        .iter()
+        .filter_map(|&panel| ui[doc.status].panel_width(panel))
+        .sum();
     let specials = (rect.width - fixed - metrics.status_gap).max(0);
     (specials - 2 * metrics.status_text_left).max(0)
 }
@@ -4013,6 +4187,7 @@ pub(crate) fn build_map_view_inner(
         last_tool_status: String::new(),
         last_specials_status: String::new(),
         last_zoom_status: String::new(),
+        status_content_widths: [0; 4],
         status_full_context: String::new(),
         status_context_compact: false,
         last_cursor: Cursor::Arrow,
@@ -4037,6 +4212,7 @@ pub(crate) fn build_map_view_inner(
         }
         prefetch_map_bitmaps(source, map, schema);
         rebuild_scene(ui, &mut document, map, project, source);
+        sync_status_panel_widths(ui, &mut document, project);
         update_status(ui, &mut document, project, map);
     }
     layers::sync(ui, &document);
