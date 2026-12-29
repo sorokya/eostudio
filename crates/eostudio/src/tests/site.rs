@@ -2876,10 +2876,6 @@ fn capture_gui_try(out: &Path) {
     );
     let item_point = try_it_point(&mut h, &doc, item_point_client.0, item_point_client.1);
     let items_center_point = try_it_point(&mut h, &doc, items_center.0, items_center.1);
-    let back_point = {
-        let back = gui_client_point(&project, "shop", "back");
-        try_it_point(&mut h, &doc, back.0, back.1)
-    };
     let mut d = Director::new(h, "gui-try", Some(out), None);
     d.begin();
     d.move_to(buy_point, Duration::from_millis(520));
@@ -2902,7 +2898,7 @@ fn capture_gui_try(out: &Path) {
     d.wheel_notches(3, 160);
     d.wait(Duration::from_millis(450));
     d.move_to(item_point, Duration::from_millis(440));
-    d.wait(Duration::from_millis(900));
+    d.wait(Duration::from_millis(150));
     {
         let state = &try_it_doc_handle(&d.h, &doc).state.run;
         let status = state
@@ -2934,20 +2930,25 @@ fn capture_gui_try(out: &Path) {
             "status names the Lance: {status:?}"
         );
     }
-    d.move_to(back_point, Duration::from_millis(520));
-    d.wait(Duration::from_millis(300));
-    d.click();
-    d.wait(Duration::from_millis(750));
+    // Hold the Lance tip for a second and a half and end on the shop list.
+    d.hold_end(Duration::from_millis(1500));
     assert_eq!(
         try_it_doc_handle(&d.h, &doc)
             .state
             .run
             .page("shop")
             .as_deref(),
-        Some("menu"),
-        "Back returns to the shop menu"
+        Some("buy"),
+        "the recording ends on the shop list, not the menu"
     );
-    d.hold_end(Duration::from_millis(1500));
+    assert!(
+        try_it_doc_handle(&d.h, &doc)
+            .state
+            .run
+            .active_tooltip()
+            .is_some(),
+        "the Lance tooltip stays up to the end"
+    );
     d.finish_recording();
     let _hooks = hooks;
 }
