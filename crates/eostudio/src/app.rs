@@ -826,6 +826,7 @@ impl Application for App {
             .form()
             .caption("EO Studio")
             .icon(art::app_icon_16())
+            .taskbar_icon(art::app_icon_256())
             .size(WINDOW_WIDTH, WINDOW_HEIGHT)
             .menu(menus::main_menu(&settings.recent_projects, &[]))
             .accelerators_first(true)

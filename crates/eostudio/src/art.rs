@@ -121,7 +121,6 @@ pub fn app_icon_64() -> Image {
 /// Alt+Tab. Windows' large (ICON_BIG) icons go up to 256 pixels, and Wayland's
 /// xdg-toplevel-icon and X11's _NET_WM_ICON are given this one picture and scale it;
 /// `assets/eostudio.ico` carries the smaller sizes for the Windows executable.
-#[allow(dead_code)]
 pub fn app_icon_256() -> Image {
     app_icon_image(APP_ICON_256_PNG)
 }
