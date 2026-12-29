@@ -167,4 +167,4 @@ description = "When the hovered equipment slot holds an item: ', ' + item name +
 key = "message.locker_full_text"
 name = "Locker Full Text"
 type = "text"
-description = "DialogText_LockerFullHold body with the literal '25' replaced by 5 * locker upgrade level + 25 (Packetproces.cpp:3999-4004)."
+description = "DialogText_LockerFullHold body with the literal '25' replaced by 5 * the packet capacity field + 25 (Packetproces.cpp:3998-4004)."
