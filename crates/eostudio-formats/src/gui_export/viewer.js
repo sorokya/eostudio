@@ -1907,6 +1907,49 @@
       if (resolved.kind === "list") {
         const entries = listEntries(resolved, rootCtx);
         const cell = resolved.cell || [resolved.rect[2], resolved.rect[3]];
+        if (typeof resolved.sprite === "string" && resolved.sprite !== "") {
+          const chosenCell = chooseSprite(data, resolved.sprite, null);
+          if (chosenCell) {
+            const { sprite, rect } = chosenCell;
+            const pushCell = (px, py) => {
+              output.push({
+                kind: "sprite",
+                element: element.id,
+                list_entry: null,
+                clip: null,
+                file: sprite.file,
+                graphic: sprite.graphic,
+                src: rect.slice(),
+                x: px,
+                y: py,
+                width: rect[2],
+                height: rect[3],
+                transparent: sprite.transparent,
+                alpha: alphaValue(rootCtx, resolved),
+                sprite_key: resolved.sprite,
+                state: null,
+                frame: 0,
+                slices: null,
+              });
+            };
+            if (resolved.tile) {
+              const columns = Math.max(0, resolved.columns !== undefined && resolved.columns !== null
+                ? resolved.columns : 1);
+              const rows = Math.max(0, resolved.rows !== undefined && resolved.rows !== null
+                ? resolved.rows : 0);
+              for (let row = 0; row < rows; row++) {
+                for (let column = 0; column < columns; column++) {
+                  pushCell(
+                    absX + column * cell[0] + Math.floor((cell[0] - rect[2]) / 2),
+                    absY + row * cell[1] + Math.floor((cell[1] - rect[3]) / 2),
+                  );
+                }
+              }
+            } else {
+              pushCell(absX, absY);
+            }
+          }
+        }
         const children = (screen.elements || []).filter((child) => child.parent === element.id);
         for (const entry of entries) {
           const entryX = parentOrigin[0] + resolved.rect[0] + entry.place[0] + sx;
