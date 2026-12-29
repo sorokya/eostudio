@@ -172,6 +172,13 @@ struct MapCache {
     pixels: Arc<Rgba8>,
 }
 
+struct ScaledCanvas {
+    source: Image,
+    scaled: Image,
+    width: i32,
+    height: i32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct MapCacheKey {
     map: Option<Key>,
@@ -218,6 +225,7 @@ pub struct TryItState {
     last_click: Option<LastClick>,
     shop_lists: ShopLists,
     map_cache: Option<MapCache>,
+    scaled_canvas: Option<ScaledCanvas>,
     side_collapsed: bool,
     side_pref: Option<bool>,
     log_height: i32,
@@ -1577,6 +1585,7 @@ pub(crate) fn build_document(
         last_click: None,
         shop_lists: lists,
         map_cache: None,
+        scaled_canvas: None,
         side_collapsed: false,
         side_pref: None,
         log_height: BOTTOM_HEIGHT,
@@ -2173,14 +2182,41 @@ pub(crate) fn fit_game_image(image: &Image, dest_w: i32, dest_h: i32) -> Option<
     }
 }
 
-fn draw_canvas(ui: &mut Ui<Msg>, doc: &TryItDoc, image: Option<&Image>, hits: &[gui::HitArea]) {
+fn draw_canvas(ui: &mut Ui<Msg>, doc: &mut TryItDoc, image: Option<&Image>, hits: &[gui::HitArea]) {
     let scale = doc.state.scale.max(0.001);
     let origin = doc.state.origin;
     let show_areas = doc.state.show_areas;
     let scheme = ui.scheme().clone();
     let dest_w = (f64::from(SCREEN_WIDTH) * scale).round() as i32;
     let dest_h = (f64::from(SCREEN_HEIGHT) * scale).round() as i32;
-    let drawn = image.and_then(|image| fit_game_image(image, dest_w, dest_h));
+    let drawn = match image {
+        Some(image) if dest_w < SCREEN_WIDTH || dest_h < SCREEN_HEIGHT => {
+            let cached = doc.state.scaled_canvas.as_ref().is_some_and(|cache| {
+                cache.width == dest_w
+                    && cache.height == dest_h
+                    && cache.source.rgba() == image.rgba()
+            });
+            if cached {
+                doc.state
+                    .scaled_canvas
+                    .as_ref()
+                    .map(|cache| cache.scaled.clone())
+            } else {
+                let scaled = fit_game_image(image, dest_w, dest_h);
+                if let Some(scaled) = &scaled {
+                    doc.state.scaled_canvas = Some(ScaledCanvas {
+                        source: image.clone(),
+                        scaled: scaled.clone(),
+                        width: dest_w,
+                        height: dest_h,
+                    });
+                }
+                scaled
+            }
+        }
+        Some(image) => Some(image.clone()),
+        None => None,
+    };
     let hits: Vec<gui::HitArea> = if show_areas {
         hits.to_vec()
     } else {
