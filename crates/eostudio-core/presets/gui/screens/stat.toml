@@ -10,8 +10,8 @@ id = "background"
 name = "Experience window"
 kind = "image"
 rect = [0, 0, 284, 250]
-sprite = "stat.background"
 drag = "window"
+sprite = "stat.background"
 
 [[element]]
 id = "title"
@@ -46,8 +46,8 @@ name = "Value bullet"
 kind = "image"
 parent = "metrics"
 rect = [120, 0, 15, 15]
-sprite = "iface.list-icon-1-0"
 when = [{ value = "item.second", is = true }]
+sprite = "iface.list-icon-1-0"
 
 [[element]]
 id = "row-label"
@@ -73,6 +73,6 @@ name = "Close"
 kind = "button"
 rect = [96, 212, 90, 28]
 hit = [92, 213, 91, 27]
-sprite = "game.button-4"
 action = "stat.close"
 sound = "dialog-button-click"
+sprite = "game.button-4"

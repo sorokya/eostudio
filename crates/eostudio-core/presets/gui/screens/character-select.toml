@@ -5,60 +5,11 @@ rect = [0, 0, 640, 480]
 layer = 100
 
 [[element]]
-id = "background-130"
-name = "Menu Backdrop 1"
-kind = "image"
+id = "background"
+name = "Menu Backdrop"
+kind = "picture"
 rect = [0, 0, 640, 480]
-sprite = "menu.background-130"
-when = [{ value = "menu.background-id", is = 130 }]
-
-[[element]]
-id = "background-131"
-name = "Menu Backdrop 2"
-kind = "image"
-rect = [0, 0, 640, 480]
-sprite = "menu.background-131"
-when = [{ value = "menu.background-id", is = 131 }]
-
-[[element]]
-id = "background-132"
-name = "Menu Backdrop 3"
-kind = "image"
-rect = [0, 0, 640, 480]
-sprite = "menu.background-132"
-when = [{ value = "menu.background-id", is = 132 }]
-
-[[element]]
-id = "background-133"
-name = "Menu Backdrop 4"
-kind = "image"
-rect = [0, 0, 640, 480]
-sprite = "menu.background-133"
-when = [{ value = "menu.background-id", is = 133 }]
-
-[[element]]
-id = "background-134"
-name = "Menu Backdrop 5"
-kind = "image"
-rect = [0, 0, 640, 480]
-sprite = "menu.background-134"
-when = [{ value = "menu.background-id", is = 134 }]
-
-[[element]]
-id = "background-135"
-name = "Menu Backdrop 6"
-kind = "image"
-rect = [0, 0, 640, 480]
-sprite = "menu.background-135"
-when = [{ value = "menu.background-id", is = 135 }]
-
-[[element]]
-id = "background-136"
-name = "Menu Backdrop 7"
-kind = "image"
-rect = [0, 0, 640, 480]
-sprite = "menu.background-136"
-when = [{ value = "menu.background-id", is = 136 }]
+value = "menu.background"
 
 [[element]]
 id = "slot-frame-1"
@@ -84,10 +35,9 @@ sprite = "menu.slot-frame"
 [[element]]
 id = "artwork"
 name = "Side Artwork"
-kind = "special"
+kind = "picture"
 rect = [42, 140, 254, 330]
-special = "graphic-at"
-settings = { file = 1, value = "menu.side-artwork-id", graphics = [161, 162, 163, 164, 165, 166, 167, 168], x = 42, y = 140, transparent = "black" }
+value = "menu.side_artwork"
 
 [[element]]
 id = "corner-close"
@@ -95,8 +45,8 @@ name = "Close"
 kind = "button"
 rect = [589, 0, 50, 53]
 hit = [594, 11, 31, 20]
-sprite = "menu.corner-button"
 action = "menu.character-close"
+sprite = "menu.corner-button"
 
 [[element]]
 id = "change-password"
@@ -104,9 +54,9 @@ name = "Change Password"
 kind = "button"
 rect = [452, 416, 119, 39]
 hit = [452, 416, 119, 41]
-sprite = "menu.wide-button-3"
 action = "menu.open-change-password"
-sound = "click"
+sound = "button-click"
+sprite = "menu.wide-button-3"
 
 [[element]]
 id = "new-character"
@@ -114,9 +64,9 @@ name = "New Character"
 kind = "button"
 rect = [332, 416, 119, 39]
 hit = [332, 416, 119, 41]
-sprite = "menu.wide-button-0"
 action = "menu.new-character"
-sound = "click"
+sound = "button-click"
+sprite = "menu.wide-button-0"
 
 [[element]]
 id = "login-1"
@@ -124,9 +74,9 @@ name = "Log In First Character"
 kind = "button"
 rect = [485, 93, 90, 28]
 hit = [485, 93, 101, 28]
-sprite = "menu.small-button-2"
 action = "menu.login-character-1"
-sound = "click"
+sound = "button-click"
+sprite = "menu.small-button-2"
 
 [[element]]
 id = "login-2"
@@ -134,9 +84,9 @@ name = "Log In Second Character"
 kind = "button"
 rect = [485, 217, 90, 28]
 hit = [485, 217, 101, 28]
-sprite = "menu.small-button-2"
 action = "menu.login-character-2"
-sound = "click"
+sound = "button-click"
+sprite = "menu.small-button-2"
 
 [[element]]
 id = "login-3"
@@ -144,9 +94,9 @@ name = "Log In Third Character"
 kind = "button"
 rect = [485, 341, 90, 28]
 hit = [485, 341, 101, 28]
-sprite = "menu.small-button-2"
 action = "menu.login-character-3"
-sound = "click"
+sound = "button-click"
+sprite = "menu.small-button-2"
 
 [[element]]
 id = "delete-1"
@@ -154,9 +104,9 @@ name = "Delete First Character"
 kind = "button"
 rect = [485, 121, 90, 28]
 hit = [485, 121, 101, 28]
-sprite = "menu.small-button-3"
 action = "menu.delete-character-1"
-sound = "click"
+sound = "button-click"
+sprite = "menu.small-button-3"
 
 [[element]]
 id = "delete-2"
@@ -164,9 +114,9 @@ name = "Delete Second Character"
 kind = "button"
 rect = [485, 245, 90, 28]
 hit = [485, 245, 101, 28]
-sprite = "menu.small-button-3"
 action = "menu.delete-character-2"
-sound = "click"
+sound = "button-click"
+sprite = "menu.small-button-3"
 
 [[element]]
 id = "delete-3"
@@ -174,144 +124,147 @@ name = "Delete Third Character"
 kind = "button"
 rect = [485, 369, 90, 28]
 hit = [485, 369, 101, 28]
-sprite = "menu.small-button-3"
 action = "menu.delete-character-3"
-sound = "click"
+sound = "button-click"
+sprite = "menu.small-button-3"
 
 [[element]]
-id = "badge-1-single"
+id = "badge-1"
 name = "First Character Single Badge"
 kind = "image"
 rect = [430, 133, 17, 16]
+when = [{ any = [{ all = [{ value = "menu.character_1.occupied", is = true }, { value = "menu.character_1.badge", is = 1 }] }, { all = [{ value = "menu.character_1.occupied", is = true }, { value = "menu.character_1.badge", more_than = 1 }] }] }]
+
+[[element.case]]
+when = [{ value = "menu.character_1.occupied", is = true }, { value = "menu.character_1.badge", is = 1 }]
+name = "First Character Single Badge"
 sprite = "menu.badge-single"
-when = [{ value = "menu.character-1.occupied", is = true }, { value = "menu.character-1.badge", is = 1 }]
 
-[[element]]
-id = "badge-1-multi"
+[[element.case]]
+when = [{ value = "menu.character_1.occupied", is = true }, { value = "menu.character_1.badge", more_than = 1 }]
 name = "First Character Higher Badge"
-kind = "image"
-rect = [430, 133, 17, 16]
 sprite = "menu.badge-multi"
-when = [{ value = "menu.character-1.occupied", is = true }, { value = "menu.character-1.badge", more_than = 1 }]
 
 [[element]]
-id = "badge-2-single"
+id = "badge-2"
 name = "Second Character Single Badge"
 kind = "image"
 rect = [430, 257, 17, 16]
+when = [{ any = [{ all = [{ value = "menu.character_2.occupied", is = true }, { value = "menu.character_2.badge", is = 1 }] }, { all = [{ value = "menu.character_2.occupied", is = true }, { value = "menu.character_2.badge", more_than = 1 }] }] }]
+
+[[element.case]]
+when = [{ value = "menu.character_2.occupied", is = true }, { value = "menu.character_2.badge", is = 1 }]
+name = "Second Character Single Badge"
 sprite = "menu.badge-single"
-when = [{ value = "menu.character-2.occupied", is = true }, { value = "menu.character-2.badge", is = 1 }]
 
-[[element]]
-id = "badge-2-multi"
+[[element.case]]
+when = [{ value = "menu.character_2.occupied", is = true }, { value = "menu.character_2.badge", more_than = 1 }]
 name = "Second Character Higher Badge"
-kind = "image"
-rect = [430, 257, 17, 16]
 sprite = "menu.badge-multi"
-when = [{ value = "menu.character-2.occupied", is = true }, { value = "menu.character-2.badge", more_than = 1 }]
 
 [[element]]
-id = "badge-3-single"
+id = "badge-3"
 name = "Third Character Single Badge"
 kind = "image"
 rect = [430, 381, 17, 16]
-sprite = "menu.badge-single"
-when = [{ value = "menu.character-3.occupied", is = true }, { value = "menu.character-3.badge", is = 1 }]
+when = [{ any = [{ all = [{ value = "menu.character_3.occupied", is = true }, { value = "menu.character_3.badge", is = 1 }] }, { all = [{ value = "menu.character_3.occupied", is = true }, { value = "menu.character_3.badge", more_than = 1 }] }] }]
 
-[[element]]
-id = "badge-3-multi"
+[[element.case]]
+when = [{ value = "menu.character_3.occupied", is = true }, { value = "menu.character_3.badge", is = 1 }]
+name = "Third Character Single Badge"
+sprite = "menu.badge-single"
+
+[[element.case]]
+when = [{ value = "menu.character_3.occupied", is = true }, { value = "menu.character_3.badge", more_than = 1 }]
 name = "Third Character Higher Badge"
-kind = "image"
-rect = [430, 381, 17, 16]
 sprite = "menu.badge-multi"
-when = [{ value = "menu.character-3.occupied", is = true }, { value = "menu.character-3.badge", more_than = 1 }]
 
 [[element]]
 id = "figure-1"
 name = "First Character Figure"
 kind = "figure"
 rect = [356, 53, 68, 84]
-value = "menu.character-1"
-direction = "menu.character-1.direction"
+when = [{ value = "menu.character_1.occupied", is = true }]
+value = "menu.character_1"
+direction = { value = "menu.character_1.direction" }
 pose = "standing"
-when = [{ value = "menu.character-1.occupied", is = true }]
 
 [[element]]
 id = "figure-2"
 name = "Second Character Figure"
 kind = "figure"
 rect = [356, 177, 68, 84]
-value = "menu.character-2"
-direction = "menu.character-2.direction"
+when = [{ value = "menu.character_2.occupied", is = true }]
+value = "menu.character_2"
+direction = { value = "menu.character_2.direction" }
 pose = "standing"
-when = [{ value = "menu.character-2.occupied", is = true }]
 
 [[element]]
 id = "figure-3"
 name = "Third Character Figure"
 kind = "figure"
 rect = [356, 301, 68, 84]
-value = "menu.character-3"
-direction = "menu.character-3.direction"
+when = [{ value = "menu.character_3.occupied", is = true }]
+value = "menu.character_3"
+direction = { value = "menu.character_3.direction" }
 pose = "standing"
-when = [{ value = "menu.character-3.occupied", is = true }]
 
 [[element]]
 id = "name-1"
 name = "First Character Name"
 kind = "label"
 rect = [529, 66, 180, 15]
-text = "{menu.character-1.name}"
+when = [{ value = "menu.character_1.occupied", is = true }]
+text = "{menu.character_1.name}"
 style = "dialog-soft"
 align = "center"
-when = [{ value = "menu.character-1.occupied", is = true }]
 
 [[element]]
 id = "number-1"
 name = "First Character Number"
 kind = "label"
 rect = [356, 136, 60, 15]
-text = "{menu.character-1.number}"
+when = [{ value = "menu.character_1.occupied", is = true }]
+text = "{menu.character_1.number}"
 style = "dialog-soft"
-when = [{ value = "menu.character-1.occupied", is = true }]
 
 [[element]]
 id = "name-2"
 name = "Second Character Name"
 kind = "label"
 rect = [529, 190, 180, 15]
-text = "{menu.character-2.name}"
+when = [{ value = "menu.character_2.occupied", is = true }]
+text = "{menu.character_2.name}"
 style = "dialog-soft"
 align = "center"
-when = [{ value = "menu.character-2.occupied", is = true }]
 
 [[element]]
 id = "number-2"
 name = "Second Character Number"
 kind = "label"
 rect = [356, 260, 60, 15]
-text = "{menu.character-2.number}"
+when = [{ value = "menu.character_2.occupied", is = true }]
+text = "{menu.character_2.number}"
 style = "dialog-soft"
-when = [{ value = "menu.character-2.occupied", is = true }]
 
 [[element]]
 id = "name-3"
 name = "Third Character Name"
 kind = "label"
 rect = [529, 313, 180, 15]
-text = "{menu.character-3.name}"
+when = [{ value = "menu.character_3.occupied", is = true }]
+text = "{menu.character_3.name}"
 style = "dialog-soft"
 align = "center"
-when = [{ value = "menu.character-3.occupied", is = true }]
 
 [[element]]
 id = "number-3"
 name = "Third Character Number"
 kind = "label"
 rect = [356, 384, 60, 15]
-text = "{menu.character-3.number}"
+when = [{ value = "menu.character_3.occupied", is = true }]
+text = "{menu.character_3.number}"
 style = "dialog-soft"
-when = [{ value = "menu.character-3.occupied", is = true }]
 
 [[element]]
 id = "rotate-1"

@@ -162,6 +162,7 @@ pub struct ValueField {
     pub key: String,
     pub name: String,
     pub kind: ValueType,
+    pub description: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -649,6 +650,7 @@ pub type Places = BTreeMap<u32, Vec<[i32; 2]>>;
 /// Fields that a `[[element.case]]` may override.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CaseFields {
+    pub name: Option<String>,
     pub rect: Option<Rect>,
     pub hit: Option<Option<Rect>>,
     pub hover_hit: Option<Option<Rect>>,
@@ -796,6 +798,7 @@ impl Element {
     /// The fields before any case is applied (all optional case fields copied).
     pub fn base_case_fields(&self) -> CaseFields {
         CaseFields {
+            name: Some(self.name.clone()),
             rect: Some(self.rect),
             hit: Some(self.hit),
             hover_hit: Some(self.hover_hit),
@@ -863,6 +866,9 @@ impl Element {
 
     /// Applies one case's overrides to a resolved copy of the element fields.
     pub fn apply_case(&mut self, patch: &CaseFields) {
+        if let Some(value) = &patch.name {
+            self.name = value.clone();
+        }
         if let Some(value) = patch.rect {
             self.rect = value;
         }

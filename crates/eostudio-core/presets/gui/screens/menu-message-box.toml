@@ -26,131 +26,109 @@ id = "line-1"
 name = "First Message Line"
 kind = "label"
 rect = [20, 61, 250, 15]
-text = "{menu.message.line-1}"
+when = [{ any = [{ value = "menu.message.shows_image", is = false }, { value = "menu.message.shows_image", is = true }] }]
+text = "{menu.message.line_1}"
 style = "popup"
-wrap = 250
 line_height = 16
 max_lines = 1
-when = [{ value = "menu.message.shows-image", is = false }]
+
+[[element.case]]
+when = [{ value = "menu.message.shows_image", is = false }]
+name = "First Message Line"
+rect = [20, 61, 250, 15]
+wrap = 250
+
+[[element.case]]
+when = [{ value = "menu.message.shows_image", is = true }]
+name = "First Message Line Beside Picture"
+rect = [100, 61, 170, 15]
+wrap = 170
 
 [[element]]
 id = "line-2"
 name = "Second Message Line"
 kind = "label"
 rect = [20, 77, 250, 15]
-text = "{menu.message.line-2}"
+when = [{ any = [{ value = "menu.message.shows_image", is = false }, { value = "menu.message.shows_image", is = true }] }]
+text = "{menu.message.line_2}"
 style = "popup"
+line_height = 16
+max_lines = 1
+
+[[element.case]]
+when = [{ value = "menu.message.shows_image", is = false }]
+name = "Second Message Line"
+rect = [20, 77, 250, 15]
 wrap = 250
-line_height = 16
-max_lines = 1
-when = [{ value = "menu.message.shows-image", is = false }]
 
-[[element]]
-id = "line-1-image"
-name = "First Message Line Beside Picture"
-kind = "label"
-rect = [100, 61, 170, 15]
-text = "{menu.message.line-1}"
-style = "popup"
-wrap = 170
-line_height = 16
-max_lines = 1
-when = [{ value = "menu.message.shows-image", is = true }]
-
-[[element]]
-id = "line-2-image"
+[[element.case]]
+when = [{ value = "menu.message.shows_image", is = true }]
 name = "Second Message Line Beside Picture"
-kind = "label"
 rect = [100, 77, 170, 15]
-text = "{menu.message.line-2}"
-style = "popup"
 wrap = 170
-line_height = 16
-max_lines = 1
-when = [{ value = "menu.message.shows-image", is = true }]
 
 [[element]]
 id = "progress-track"
 name = "Account Progress Bar Frame"
 kind = "image"
 rect = [14, 91, 260, 12]
-sprite = "menu.progress-bar"
 when = [{ value = "menu-message-box.page", is = "progress" }]
+sprite = "menu.progress-bar"
 
 [[element]]
 id = "progress-fill"
 name = "Account Progress Fill"
 kind = "bar"
 rect = [16, 93, 256, 8]
-value = "menu.account-progress"
-max = 256
-color = "#b4dcdc"
-direction = "right"
-length = 256
 when = [{ value = "menu-message-box.page", is = "progress" }]
+color = "#b4dcdc"
+value = "menu.account_progress"
+max = 256
+length = 256
+direction = { value = "right" }
 
 [[element]]
 id = "picture"
 name = "Information Picture"
 kind = "image"
 rect = [16, 56, 71, 58]
+when = [{ value = "menu.message.shows_image", is = true }]
 sprite = "menu.message-icon"
-when = [{ value = "menu.message.shows-image", is = true }]
 
 [[element]]
-id = "close-plain"
+id = "close"
 name = "OK"
 kind = "button"
 rect = [181, 113, 90, 28]
 hit = [182, 114, 89, 27]
-sprite = "menu.small-button-4"
+when = [{ any = [{ value = "menu-message-box.page", is = "plain" }, { value = "menu-message-box.page", is = "recover-notice" }, { value = "menu-message-box.page", is = "recover-accepted" }, { value = "menu-message-box.page", is = "progress" }, { value = "menu-message-box.page", is = "confirm" }] }]
 action = "menu.message-close"
-sound = "dialog-click"
+sound = "dialog-button-click"
+
+[[element.case]]
 when = [{ value = "menu-message-box.page", is = "plain" }]
-
-[[element]]
-id = "close-recover-notice"
 name = "OK"
-kind = "button"
-rect = [181, 113, 90, 28]
-hit = [182, 114, 89, 27]
 sprite = "menu.small-button-4"
-action = "menu.message-close"
-sound = "dialog-click"
+
+[[element.case]]
 when = [{ value = "menu-message-box.page", is = "recover-notice" }]
-
-[[element]]
-id = "close-recover-accepted"
 name = "OK"
-kind = "button"
-rect = [181, 113, 90, 28]
-hit = [182, 114, 89, 27]
 sprite = "menu.small-button-4"
-action = "menu.message-close"
-sound = "dialog-click"
+
+[[element.case]]
 when = [{ value = "menu-message-box.page", is = "recover-accepted" }]
+name = "OK"
+sprite = "menu.small-button-4"
 
-[[element]]
-id = "close-progress"
-name = "Cancel Progress"
-kind = "button"
-rect = [181, 113, 90, 28]
-hit = [182, 114, 89, 27]
-sprite = "menu.small-button-1"
-action = "menu.message-close"
-sound = "dialog-click"
+[[element.case]]
 when = [{ value = "menu-message-box.page", is = "progress" }]
-
-[[element]]
-id = "close-confirm"
-name = "Cancel Delete"
-kind = "button"
-rect = [181, 113, 90, 28]
-hit = [182, 114, 89, 27]
+name = "Cancel Progress"
 sprite = "menu.small-button-1"
-action = "menu.message-close"
-sound = "dialog-click"
+
+[[element.case]]
 when = [{ value = "menu-message-box.page", is = "confirm" }]
+name = "Cancel Delete"
+sprite = "menu.small-button-1"
 
 [[element]]
 id = "confirm"
@@ -158,6 +136,6 @@ name = "Confirm Delete"
 kind = "button"
 rect = [88, 113, 90, 28]
 hit = [89, 114, 89, 27]
-sprite = "menu.small-button-4"
-action = "menu.message-confirm"
 when = [{ value = "menu-message-box.page", is = "confirm" }]
+action = "menu.message-confirm"
+sprite = "menu.small-button-4"

@@ -10,26 +10,26 @@ id = "background"
 name = "Jukebox window"
 kind = "image"
 rect = [0, 0, 272, 202]
-sprite = "jukebox.background"
 drag = "window"
+sprite = "jukebox.background"
 
 [[element]]
 id = "row-0-highlight"
 name = "Hovered song row"
 kind = "image"
 rect = [19, 58, 232, 36]
+when = [{ hovered = "row-song" }]
 sprite = "control.tall-row-highlight"
-opacity = 5
-when = [{ value = "jukebox.hovered_row", is = 0 }]
+alpha = 12
 
 [[element]]
 id = "row-1-highlight"
 name = "Hovered play row"
 kind = "image"
 rect = [19, 95, 232, 36]
+when = [{ hovered = "row-play" }]
 sprite = "control.tall-row-highlight"
-opacity = 5
-when = [{ value = "jukebox.hovered_row", is = 1 }]
+alpha = 12
 
 [[element]]
 id = "browse-icon"
@@ -60,31 +60,27 @@ rect = [18, 89, 234, 37]
 action = "jukebox.request-song"
 
 [[element]]
-id = "status-ready"
+id = "status"
 name = "Jukebox ready"
 kind = "label"
 rect = [24, 22, 230, 14]
-text = "{text:game.JukeboxIsReady}"
+when = [{ any = [{ value = "jukebox.is_playing", is = false }, { all = [{ value = "jukebox.is_playing", is = true }, { value = "jukebox.requester_shown", is = false }] }, { all = [{ value = "jukebox.is_playing", is = true }, { value = "jukebox.requester_shown", is = true }] }] }]
 style = "dialog"
+
+[[element.case]]
 when = [{ value = "jukebox.is_playing", is = false }]
+name = "Jukebox ready"
+text = "{text:game.JukeboxIsReady}"
 
-[[element]]
-id = "status-playing"
-name = "Playing request"
-kind = "label"
-rect = [24, 22, 230, 14]
-text = "{text:game.PlayingRequest}"
-style = "dialog"
+[[element.case]]
 when = [{ value = "jukebox.is_playing", is = true }, { value = "jukebox.requester_shown", is = false }]
+name = "Playing request"
+text = "{text:game.PlayingRequest}"
 
-[[element]]
-id = "status-playing-name"
-name = "Playing request with requester"
-kind = "label"
-rect = [24, 22, 230, 14]
-text = "{text:game.PlayingRequest} ({jukebox.requester_name})"
-style = "dialog"
+[[element.case]]
 when = [{ value = "jukebox.is_playing", is = true }, { value = "jukebox.requester_shown", is = true }]
+name = "Playing request with requester"
+text = "{text:game.PlayingRequest} ({jukebox.requester_name})"
 
 [[element]]
 id = "browse-text"
@@ -124,6 +120,6 @@ name = "Close"
 kind = "button"
 rect = [92, 158, 90, 28]
 hit = [93, 155, 89, 27]
-sprite = "game.button-1"
 action = "jukebox.close"
 sound = "dialog-button-click"
+sprite = "game.button-1"

@@ -331,6 +331,9 @@ fn write_element(out: &mut String, element: &Element) {
 }
 
 fn write_case_fields(out: &mut String, fields: &CaseFields) {
+    if let Some(value) = &fields.name {
+        let _ = writeln!(out, "name = {}", toml_string(value));
+    }
     if let Some(value) = &fields.parent {
         match value {
             Some(parent) => {
@@ -566,13 +569,24 @@ pub fn write_values(values: &[ValueDef]) -> String {
         if !value.fields.is_empty() {
             out.push_str("fields = [\n");
             for (field_index, field) in value.fields.iter().enumerate() {
-                let _ = writeln!(
-                    out,
-                    "  {{ key = {}, name = {}, type = {} }},",
-                    toml_string(&field.key),
-                    toml_string(&field.name),
-                    toml_string(field.kind.as_str())
-                );
+                if field.description.is_empty() {
+                    let _ = writeln!(
+                        out,
+                        "  {{ key = {}, name = {}, type = {} }},",
+                        toml_string(&field.key),
+                        toml_string(&field.name),
+                        toml_string(field.kind.as_str())
+                    );
+                } else {
+                    let _ = writeln!(
+                        out,
+                        "  {{ key = {}, name = {}, type = {}, description = {} }},",
+                        toml_string(&field.key),
+                        toml_string(&field.name),
+                        toml_string(field.kind.as_str()),
+                        toml_string(&field.description)
+                    );
+                }
                 if field_index + 1 == value.fields.len() {
                     // trailing comma is valid in TOML arrays
                 }
@@ -846,6 +860,14 @@ fn write_condition(condition: &Condition) -> String {
                 Subject::Pressed(id) => format!("pressed = {}", toml_string(id)),
                 Subject::Focused(id) => format!("focused = {}", toml_string(id)),
             };
+            if !matches!(test.subject, Subject::Value(_))
+                && matches!(
+                    test.op,
+                    ConditionOp::Is(Operand::Literal(OperandValue::Flag(true)))
+                )
+            {
+                return format!("{{ {subject} }}");
+            }
             let op = match &test.op {
                 ConditionOp::Is(operand) => format!("is = {}", write_operand(operand)),
                 ConditionOp::Not(operand) => format!("not = {}", write_operand(operand)),

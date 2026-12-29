@@ -11,8 +11,8 @@ id = "background"
 name = "Locker window"
 kind = "image"
 rect = [0, 0, 284, 290]
-sprite = "shop.background"
 drag = "window"
+sprite = "shop.background"
 
 [[element]]
 id = "title"
@@ -27,14 +27,14 @@ id = "items"
 name = "Locker items"
 kind = "list"
 rect = [16, 49, 234, 185]
+right_action = "locker.take-item"
+hint = "{item.name}, {item.amount}"
+tooltip = { screen = "tooltip" }
 source = "locker.items"
 rows = 5
 columns = 4
 cell = [57, 37]
 flow = "inventory"
-right_action = "locker.take-item"
-hint = "{item.name}, {item.amount}"
-tooltip = "tooltip"
 
 [[element]]
 id = "slot-highlight"
@@ -42,9 +42,9 @@ name = "Hovered locker slot"
 kind = "image"
 parent = "items"
 rect = [0, 0, 58, 36]
-sprite = "control.cell-highlight"
-opacity = 5
 when = [{ value = "item.hovered", is = true }]
+sprite = "control.cell-highlight"
+alpha = 12
 
 [[element]]
 id = "slot"
@@ -60,55 +60,48 @@ name = "Item picture"
 kind = "picture"
 parent = "items"
 rect = [-11, -7, 64, 32]
-value = "item.icon"
 align = "center"
+value = "item.icon"
 
 [[element]]
-id = "amount-one-normal"
+id = "amount"
 name = "Amount"
 kind = "label"
 parent = "items"
 rect = [45, 24, 12, 14]
+when = [{ any = [{ all = [{ value = "item.shown_amount", more_than = 1 }, { value = "item.shown_amount", less_than = 10 }, { value = "item.highlight", is = false }] }, { all = [{ value = "item.shown_amount", more_than = 1 }, { value = "item.shown_amount", less_than = 10 }, { value = "item.highlight", is = true }] }, { all = [{ value = "item.shown_amount", more_than = 9 }, { value = "item.highlight", is = false }] }, { all = [{ value = "item.shown_amount", more_than = 9 }, { value = "item.highlight", is = true }] }] }]
 text = "{item.shown_amount}"
-style = "locker-item"
+
+[[element.case]]
 when = [{ value = "item.shown_amount", more_than = 1 }, { value = "item.shown_amount", less_than = 10 }, { value = "item.highlight", is = false }]
-
-[[element]]
-id = "amount-one-highlight"
-name = "Amount, highlighted"
-kind = "label"
-parent = "items"
-rect = [45, 24, 12, 14]
-text = "{item.shown_amount}"
-style = "locker-item-highlight"
-when = [{ value = "item.shown_amount", more_than = 1 }, { value = "item.shown_amount", less_than = 10 }, { value = "item.highlight", is = true }]
-
-[[element]]
-id = "amount-many-normal"
 name = "Amount"
-kind = "label"
-parent = "items"
-rect = [43, 24, 14, 14]
-text = "{item.shown_amount}"
+rect = [45, 24, 12, 14]
 style = "locker-item"
-when = [{ value = "item.shown_amount", more_than = 9 }, { value = "item.highlight", is = false }]
 
-[[element]]
-id = "amount-many-highlight"
+[[element.case]]
+when = [{ value = "item.shown_amount", more_than = 1 }, { value = "item.shown_amount", less_than = 10 }, { value = "item.highlight", is = true }]
 name = "Amount, highlighted"
-kind = "label"
-parent = "items"
-rect = [43, 24, 14, 14]
-text = "{item.shown_amount}"
+rect = [45, 24, 12, 14]
 style = "locker-item-highlight"
+
+[[element.case]]
+when = [{ value = "item.shown_amount", more_than = 9 }, { value = "item.highlight", is = false }]
+name = "Amount"
+rect = [43, 24, 14, 14]
+style = "locker-item"
+
+[[element.case]]
 when = [{ value = "item.shown_amount", more_than = 9 }, { value = "item.highlight", is = true }]
+name = "Amount, highlighted"
+rect = [43, 24, 14, 14]
+style = "locker-item-highlight"
 
 [[element]]
 id = "drop-area"
 name = "Locker drop area"
 kind = "area"
 rect = [18, 18, 234, 199]
-drop = "inventory-item"
+drop = [{ item = "locker.add-item" }]
 
 [[element]]
 id = "scrollbar"
@@ -116,10 +109,12 @@ name = "Locker scroll bar"
 kind = "scrollbar"
 rect = [252, 44, 16, 200]
 target = "items"
+up = { rect = [252, 44, 16, 15], hit = [252, 44, 16, 16], sprite = "shop.scroll-up", action = "locker.scroll-up" }
+down = { rect = [252, 228, 16, 15], hit = [252, 228, 16, 16], sprite = "shop.scroll-down", action = "locker.scroll-down" }
+thumb = { rect = [252, 60, 16, 15], hit = [252, 58, 16, 16], sprite = "shop.scroll-thumb" }
 travel = 152
-up = { rect = [252, 44, 16, 15], sprite = "shop.scroll-up" }
-down = { rect = [252, 228, 16, 15], sprite = "shop.scroll-down" }
-thumb = { rect = [252, 60, 16, 15], sprite = "shop.scroll-thumb" }
+step = 1
+repeat = 4
 
 [[element]]
 id = "close"
@@ -127,6 +122,6 @@ name = "Close"
 kind = "button"
 rect = [96, 252, 90, 28]
 hit = [92, 253, 91, 27]
-sprite = "game.button-1"
 action = "locker.close"
 sound = "dialog-button-click"
+sprite = "game.button-1"

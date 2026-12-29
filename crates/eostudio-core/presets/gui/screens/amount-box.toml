@@ -10,48 +10,40 @@ id = "background"
 name = "Amount box"
 kind = "image"
 rect = [0, 0, 265, 170]
-sprite = "amount-box.background"
 drag = "window"
+sprite = "amount-box.background"
 
 [[element]]
-id = "title-junk"
+id = "title"
 name = "Junk title strip"
 kind = "image"
 rect = [11, 10, 242, 21]
-sprite = "amount-box.title-junk"
+when = [{ any = [{ value = "game.amount_box_kind", is = 2 }, { value = "game.amount_box_kind", is = 3 }, { value = "game.amount_box_kind", is = 4 }, { any = [{ value = "game.amount_box_kind", is = 6 }, { value = "game.amount_box_kind", is = 7 }] }, { any = [{ value = "game.amount_box_kind", is = 8 }, { value = "game.amount_box_kind", is = 9 }, { value = "game.amount_box_kind", is = 10 }] }] }]
+
+[[element.case]]
 when = [{ value = "game.amount_box_kind", is = 2 }]
+name = "Junk title strip"
+sprite = "amount-box.title-junk"
 
-[[element]]
-id = "title-amount"
-name = "Amount title strip"
-kind = "image"
-rect = [11, 10, 242, 21]
-sprite = "amount-box.title-amount"
+[[element.case]]
 when = [{ value = "game.amount_box_kind", is = 3 }]
+name = "Amount title strip"
+sprite = "amount-box.title-amount"
 
-[[element]]
-id = "title-trade"
-name = "Trade title strip"
-kind = "image"
-rect = [11, 10, 242, 21]
-sprite = "amount-box.title-trade"
+[[element.case]]
 when = [{ value = "game.amount_box_kind", is = 4 }]
+name = "Trade title strip"
+sprite = "amount-box.title-trade"
 
-[[element]]
-id = "title-bank"
-name = "Bank title strip"
-kind = "image"
-rect = [11, 10, 242, 21]
-sprite = "amount-box.title-bank"
+[[element.case]]
 when = [{ any = [{ value = "game.amount_box_kind", is = 6 }, { value = "game.amount_box_kind", is = 7 }] }]
+name = "Bank title strip"
+sprite = "amount-box.title-bank"
 
-[[element]]
-id = "title-shop"
-name = "Shop title strip"
-kind = "image"
-rect = [11, 10, 242, 21]
-sprite = "amount-box.title-shop"
+[[element.case]]
 when = [{ any = [{ value = "game.amount_box_kind", is = 8 }, { value = "game.amount_box_kind", is = 9 }, { value = "game.amount_box_kind", is = 10 }] }]
+name = "Shop title strip"
+sprite = "amount-box.title-shop"
 
 [[element]]
 id = "amount-title"
@@ -62,233 +54,144 @@ text = "{text:game.HowMuch} {game.amount_item_name}"
 style = "popup"
 
 [[element]]
-id = "prompt-drop-or-chest"
+id = "prompt"
 name = "Drop or chest prompt"
 kind = "label"
 rect = [20, 56, 230, 16]
-text = "{text:game.57}"
+when = [{ any = [{ any = [{ value = "game.amount_box_kind", is = 1 }, { value = "game.amount_box_kind", is = 5 }] }, { value = "game.amount_box_kind", is = 2 }, { value = "game.amount_box_kind", is = 3 }, { value = "game.amount_box_kind", is = 4 }, { any = [{ value = "game.amount_box_kind", is = 6 }, { value = "game.amount_box_kind", is = 11 }] }, { value = "game.amount_box_kind", is = 7 }, { value = "game.amount_box_kind", is = 8 }, { value = "game.amount_box_kind", is = 9 }, { value = "game.amount_box_kind", is = 10 }] }]
 style = "popup"
+
+[[element.case]]
 when = [{ any = [{ value = "game.amount_box_kind", is = 1 }, { value = "game.amount_box_kind", is = 5 }] }]
+name = "Drop or chest prompt"
+text = "{text:game.57}"
 
-[[element]]
-id = "prompt-junk"
-name = "Junk prompt"
-kind = "label"
-rect = [20, 56, 230, 16]
-text = "{text:game.58}"
-style = "popup"
+[[element.case]]
 when = [{ value = "game.amount_box_kind", is = 2 }]
+name = "Junk prompt"
+text = "{text:game.58}"
 
-[[element]]
-id = "prompt-amount"
-name = "Amount prompt"
-kind = "label"
-rect = [20, 56, 230, 16]
-text = "{text:game.59}"
-style = "popup"
+[[element.case]]
 when = [{ value = "game.amount_box_kind", is = 3 }]
+name = "Amount prompt"
+text = "{text:game.59}"
 
-[[element]]
-id = "prompt-trade"
-name = "Trade prompt"
-kind = "label"
-rect = [20, 56, 230, 16]
-text = "{text:game.107}"
-style = "popup"
+[[element.case]]
 when = [{ value = "game.amount_box_kind", is = 4 }]
+name = "Trade prompt"
+text = "{text:game.107}"
 
-[[element]]
-id = "prompt-bank-deposit"
-name = "Bank deposit prompt"
-kind = "label"
-rect = [20, 56, 230, 16]
-text = "{text:game.134}"
-style = "popup"
+[[element.case]]
 when = [{ any = [{ value = "game.amount_box_kind", is = 6 }, { value = "game.amount_box_kind", is = 11 }] }]
+name = "Bank deposit prompt"
+text = "{text:game.134}"
 
-[[element]]
-id = "prompt-bank-withdraw"
-name = "Bank withdraw prompt"
-kind = "label"
-rect = [20, 56, 230, 16]
-text = "{text:game.133}"
-style = "popup"
+[[element.case]]
 when = [{ value = "game.amount_box_kind", is = 7 }]
+name = "Bank withdraw prompt"
+text = "{text:game.133}"
 
-[[element]]
-id = "prompt-shop-buy"
-name = "Shop buy prompt"
-kind = "label"
-rect = [20, 56, 230, 16]
-text = "{text:game.131}"
-style = "popup"
+[[element.case]]
 when = [{ value = "game.amount_box_kind", is = 8 }]
+name = "Shop buy prompt"
+text = "{text:game.131}"
 
-[[element]]
-id = "prompt-shop-sell"
-name = "Shop sell prompt"
-kind = "label"
-rect = [20, 56, 230, 16]
-text = "{text:game.132}"
-style = "popup"
+[[element.case]]
 when = [{ value = "game.amount_box_kind", is = 9 }]
+name = "Shop sell prompt"
+text = "{text:game.132}"
 
-[[element]]
-id = "prompt-locker"
-name = "Locker prompt"
-kind = "label"
-rect = [20, 56, 230, 16]
-text = "{text:game.177}"
-style = "popup"
+[[element.case]]
 when = [{ value = "game.amount_box_kind", is = 10 }]
+name = "Locker prompt"
+text = "{text:game.177}"
 
 [[element]]
 id = "amount-edit"
 name = "Amount to use"
 kind = "edit"
 rect = [158, 94, 72, 20]
-value = "game.amount_text"
-style = "popup-edits"
-max_length = 8
-filter = "number"
-min = 1
-max = "game.amount_max"
-border = false
-background = false
 when = [{ value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }, { value = "game.social_is_open", is = false }]
+style = "popup-edits"
+value = "game.amount_text"
+max_length = 8
+filter = "amount"
+spaces = "none"
+min = 1
+max = { value = "game.amount_max" }
 
 [[element]]
 id = "amount-text-over"
 name = "Amount text shown over a box"
 kind = "label"
 rect = [163, 97, 70, 16]
+when = [{ any = [{ value = "game.message_visible", is = true }, { value = "game.social_is_open", is = true }] }]
 text = "{game.amount_text}"
 style = "popup-edits"
-when = [{ any = [{ value = "game.message_visible", is = true }, { value = "game.social_is_open", is = true }] }]
 
 [[element]]
-id = "slider-knob"
+id = "slider"
 name = "Amount slider"
-kind = "image"
-rect = [25, 96, 16, 15]
-sprite = "amount.knob"
+kind = "slider"
+rect = [25, 96, 107, 16]
+value = "game.amount_slider_offset"
+min = 0
+max = 107
+travel = 107
+knob = { rect = [25, 96, 16, 15], hit = [25, 97, 16, 15], sprite = "amount.knob" }
 
 [[element]]
-id = "slider-drag"
-name = "Amount slider track"
-kind = "area"
-rect = [25, 97, 16, 15]
-drag = "amount-slider"
-
-[[element]]
-id = "ok-drop"
+id = "ok"
 name = "OK"
 kind = "button"
 rect = [60, 125, 90, 28]
 hit = [60, 125, 89, 27]
+when = [{ any = [{ value = "game.amount_box_kind", is = 1 }, { value = "game.amount_box_kind", is = 2 }, { value = "game.amount_box_kind", is = 3 }, { value = "game.amount_box_kind", is = 4 }, { value = "game.amount_box_kind", is = 5 }, { value = "game.amount_box_kind", is = 6 }, { value = "game.amount_box_kind", is = 7 }, { value = "game.amount_box_kind", is = 8 }, { value = "game.amount_box_kind", is = 9 }, { value = "game.amount_box_kind", is = 10 }, { value = "game.amount_box_kind", is = 11 }] }]
 sprite = "game.button-4"
-action = "amount.confirm-drop-item"
+
+[[element.case]]
 when = [{ value = "game.amount_box_kind", is = 1 }]
+action = "amount.confirm-drop-item"
 
-[[element]]
-id = "ok-junk"
-name = "OK"
-kind = "button"
-rect = [60, 125, 90, 28]
-hit = [60, 125, 89, 27]
-sprite = "game.button-4"
-action = "amount.confirm-junk-item"
+[[element.case]]
 when = [{ value = "game.amount_box_kind", is = 2 }]
+action = "amount.confirm-junk-item"
 
-[[element]]
-id = "ok-amount"
-name = "OK"
-kind = "button"
-rect = [60, 125, 90, 28]
-hit = [60, 125, 89, 27]
-sprite = "game.button-4"
-action = "amount.confirm-amount"
+[[element.case]]
 when = [{ value = "game.amount_box_kind", is = 3 }]
+action = "amount.confirm-amount"
 
-[[element]]
-id = "ok-trade"
-name = "OK"
-kind = "button"
-rect = [60, 125, 90, 28]
-hit = [60, 125, 89, 27]
-sprite = "game.button-4"
-action = "amount.confirm-trade-add"
+[[element.case]]
 when = [{ value = "game.amount_box_kind", is = 4 }]
+action = "amount.confirm-trade-add"
 
-[[element]]
-id = "ok-chest"
-name = "OK"
-kind = "button"
-rect = [60, 125, 90, 28]
-hit = [60, 125, 89, 27]
-sprite = "game.button-4"
-action = "amount.confirm-chest-add"
+[[element.case]]
 when = [{ value = "game.amount_box_kind", is = 5 }]
+action = "amount.confirm-chest-add"
 
-[[element]]
-id = "ok-bank-deposit"
-name = "OK"
-kind = "button"
-rect = [60, 125, 90, 28]
-hit = [60, 125, 89, 27]
-sprite = "game.button-4"
-action = "amount.confirm-bank-deposit"
+[[element.case]]
 when = [{ value = "game.amount_box_kind", is = 6 }]
+action = "amount.confirm-bank-deposit"
 
-[[element]]
-id = "ok-bank-withdraw"
-name = "OK"
-kind = "button"
-rect = [60, 125, 90, 28]
-hit = [60, 125, 89, 27]
-sprite = "game.button-4"
-action = "amount.confirm-bank-withdraw"
+[[element.case]]
 when = [{ value = "game.amount_box_kind", is = 7 }]
+action = "amount.confirm-bank-withdraw"
 
-[[element]]
-id = "ok-shop-buy"
-name = "OK"
-kind = "button"
-rect = [60, 125, 90, 28]
-hit = [60, 125, 89, 27]
-sprite = "game.button-4"
-action = "amount.confirm-shop-buy"
+[[element.case]]
 when = [{ value = "game.amount_box_kind", is = 8 }]
+action = "amount.confirm-shop-buy"
 
-[[element]]
-id = "ok-shop-sell"
-name = "OK"
-kind = "button"
-rect = [60, 125, 90, 28]
-hit = [60, 125, 89, 27]
-sprite = "game.button-4"
-action = "amount.confirm-shop-sell"
+[[element.case]]
 when = [{ value = "game.amount_box_kind", is = 9 }]
+action = "amount.confirm-shop-sell"
 
-[[element]]
-id = "ok-locker"
-name = "OK"
-kind = "button"
-rect = [60, 125, 90, 28]
-hit = [60, 125, 89, 27]
-sprite = "game.button-4"
-action = "amount.confirm-locker-add"
+[[element.case]]
 when = [{ value = "game.amount_box_kind", is = 10 }]
+action = "amount.confirm-locker-add"
 
-[[element]]
-id = "ok-guild"
-name = "OK"
-kind = "button"
-rect = [60, 125, 90, 28]
-hit = [60, 125, 89, 27]
-sprite = "game.button-4"
-action = "amount.confirm-guild-deposit"
+[[element.case]]
 when = [{ value = "game.amount_box_kind", is = 11 }]
+action = "amount.confirm-guild-deposit"
 
 [[element]]
 id = "cancel"
@@ -296,6 +199,6 @@ name = "Cancel"
 kind = "button"
 rect = [153, 125, 90, 28]
 hit = [153, 125, 89, 27]
-sprite = "game.button-1"
 action = "amount.cancel"
 sound = "dialog-button-click"
+sprite = "game.button-1"

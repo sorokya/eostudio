@@ -10,8 +10,8 @@ id = "background"
 name = "Input box"
 kind = "image"
 rect = [0, 0, 265, 148]
-sprite = "input-box.background"
 drag = "window"
+sprite = "input-box.background"
 
 [[element]]
 id = "prompt-line-1"
@@ -30,338 +30,188 @@ text = "{game.input_prompt2}"
 style = "popup"
 
 [[element]]
-id = "edit-add-friend"
+id = "edit"
 name = "Friend name"
 kind = "edit"
 rect = [43, 73, 178, 20]
-value = "game.input_text"
+when = [{ any = [{ all = [{ value = "game.input_box_kind", is = 0 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }] }, { all = [{ value = "game.input_box_kind", is = 1 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }] }, { all = [{ value = "game.input_box_kind", is = 2 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }] }, { all = [{ value = "game.input_box_kind", is = 3 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }] }, { all = [{ value = "game.input_box_kind", is = 4 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }] }, { all = [{ value = "game.input_box_kind", is = 5 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }] }, { all = [{ value = "game.input_box_kind", is = 6 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }] }, { all = [{ value = "game.input_box_kind", is = 7 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }] }, { all = [{ value = "game.input_box_kind", is = 8 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }] }, { all = [{ value = "game.input_box_kind", is = 9 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }] }, { all = [{ value = "game.input_box_kind", is = 10 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }] }, { all = [{ value = "game.input_box_kind", is = 11 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }] }, { all = [{ value = "game.input_box_kind", is = 12 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }] }] }]
 style = "popup-edits"
-max_length = 14
-filter = "letters"
-case = "none"
-border = false
-background = false
+value = "game.input_text"
+
+[[element.case]]
 when = [{ value = "game.input_box_kind", is = 0 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
-
-[[element]]
-id = "edit-add-ignore"
-name = "Ignored player name"
-kind = "edit"
-rect = [43, 73, 178, 20]
-value = "game.input_text"
-style = "popup-edits"
+name = "Friend name"
 max_length = 14
 filter = "letters"
-case = "none"
-border = false
-background = false
+letter_case = "as-typed"
+spaces = "single"
+
+[[element.case]]
 when = [{ value = "game.input_box_kind", is = 1 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
-
-[[element]]
-id = "edit-guild-info"
-name = "Guild tag"
-kind = "edit"
-rect = [43, 73, 178, 20]
-value = "game.input_text"
-style = "popup-edits"
-max_length = 3
+name = "Ignored player name"
+max_length = 14
 filter = "letters"
-case = "upper"
-border = false
-background = false
+letter_case = "as-typed"
+spaces = "single"
+
+[[element.case]]
 when = [{ value = "game.input_box_kind", is = 2 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
-
-[[element]]
-id = "edit-guild-description"
-name = "Guild description"
-kind = "edit"
-rect = [43, 73, 178, 20]
-value = "game.input_text"
-style = "popup-edits"
-max_length = 14
-filter = "letters"
-case = "name"
-border = false
-background = false
-when = [{ value = "game.input_box_kind", is = 3 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
-
-[[element]]
-id = "edit-remove-member"
-name = "Member name"
-kind = "edit"
-rect = [43, 73, 178, 20]
-value = "game.input_text"
-style = "popup-edits"
-max_length = 14
-filter = "letters"
-case = "none"
-border = false
-background = false
-when = [{ value = "game.input_box_kind", is = 4 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
-
-[[element]]
-id = "edit-member-list"
 name = "Guild tag"
-kind = "edit"
-rect = [43, 73, 178, 20]
-value = "game.input_text"
-style = "popup-edits"
 max_length = 3
 filter = "letters"
-case = "upper"
-border = false
-background = false
+letter_case = "upper"
+spaces = "single"
+
+[[element.case]]
+when = [{ value = "game.input_box_kind", is = 3 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
+name = "Guild description"
+max_length = 14
+filter = "letters"
+letter_case = "first-upper"
+spaces = "single"
+
+[[element.case]]
+when = [{ value = "game.input_box_kind", is = 4 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
+name = "Member name"
+max_length = 14
+filter = "letters"
+letter_case = "as-typed"
+spaces = "single"
+
+[[element.case]]
 when = [{ value = "game.input_box_kind", is = 5 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
-
-[[element]]
-id = "edit-wedding-partner"
-name = "Partner name"
-kind = "edit"
-rect = [43, 73, 178, 20]
-value = "game.input_text"
-style = "popup-edits"
-max_length = 14
+name = "Guild tag"
+max_length = 3
 filter = "letters"
-case = "none"
-border = false
-background = false
+letter_case = "upper"
+spaces = "single"
+
+[[element.case]]
 when = [{ value = "game.input_box_kind", is = 6 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
-
-[[element]]
-id = "edit-law-option-1"
-name = "Person to marry"
-kind = "edit"
-rect = [43, 73, 178, 20]
-value = "game.input_text"
-style = "popup-edits"
+name = "Partner name"
 max_length = 14
 filter = "letters"
-case = "none"
-border = false
-background = false
+letter_case = "as-typed"
+spaces = "single"
+
+[[element.case]]
 when = [{ value = "game.input_box_kind", is = 7 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
-
-[[element]]
-id = "edit-law-option-2"
-name = "Partner to divorce"
-kind = "edit"
-rect = [43, 73, 178, 20]
-value = "game.input_text"
-style = "popup-edits"
+name = "Person to marry"
 max_length = 14
 filter = "letters"
-case = "none"
-border = false
-background = false
-when = [{ value = "game.input_box_kind", is = 8 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
+letter_case = "as-typed"
+spaces = "single"
 
-[[element]]
-id = "edit-find-skill"
+[[element.case]]
+when = [{ value = "game.input_box_kind", is = 8 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
+name = "Partner to divorce"
+max_length = 14
+filter = "letters"
+letter_case = "as-typed"
+spaces = "single"
+
+[[element.case]]
+when = [{ value = "game.input_box_kind", is = 9 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
 name = "Skill name"
-kind = "edit"
-rect = [43, 73, 178, 20]
-value = "game.input_text"
-style = "popup-edits"
 max_length = 32
 filter = "password"
-case = "none"
-border = false
-background = false
-when = [{ value = "game.input_box_kind", is = 9 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
+letter_case = "as-typed"
+spaces = "none"
 
-[[element]]
-id = "edit-help-question"
-name = "Help question"
-kind = "edit"
-rect = [43, 73, 178, 20]
-value = "game.input_text"
-style = "popup-edits"
-max_length = 48
-filter = "printable"
-case = "none"
-border = false
-background = false
+[[element.case]]
 when = [{ value = "game.input_box_kind", is = 10 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
+name = "Help question"
+max_length = 48
+filter = "any"
+letter_case = "as-typed"
+spaces = "none"
 
-[[element]]
-id = "edit-inn-answer"
+[[element.case]]
+when = [{ value = "game.input_box_kind", is = 11 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
 name = "Citizenship answer"
-kind = "edit"
-rect = [43, 73, 178, 20]
-value = "game.input_text"
-style = "popup-edits"
 max_length = 12
 filter = "email"
-case = "none"
-border = false
-background = false
-when = [{ value = "game.input_box_kind", is = 11 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
+letter_case = "as-typed"
+spaces = "none"
 
-[[element]]
-id = "edit-choose-title"
-name = "Title"
-kind = "edit"
-rect = [43, 73, 178, 20]
-value = "game.input_text"
-style = "popup-edits"
-max_length = 12
-filter = "printable"
-case = "none"
-border = false
-background = false
+[[element.case]]
 when = [{ value = "game.input_box_kind", is = 12 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
+name = "Title"
+max_length = 12
+filter = "any"
+letter_case = "as-typed"
+spaces = "none"
 
 [[element]]
 id = "input-text-over"
 name = "Typed text shown over a message box"
 kind = "label"
 rect = [46, 77, 178, 16]
+when = [{ value = "game.message_visible", is = true }]
 text = "{game.input_text}"
 style = "popup-edits"
-when = [{ value = "game.message_visible", is = true }]
 
 [[element]]
-id = "ok-add-friend"
+id = "ok"
 name = "OK"
 kind = "button"
 rect = [41, 103, 90, 28]
 hit = [41, 103, 89, 27]
-sprite = "game.button-4"
-action = "input-box.confirm-add-friend"
+when = [{ any = [{ all = [{ value = "game.input_box_kind", is = 0 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }] }, { all = [{ value = "game.input_box_kind", is = 1 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }] }, { all = [{ value = "game.input_box_kind", is = 2 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }] }, { all = [{ value = "game.input_box_kind", is = 3 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }] }, { all = [{ value = "game.input_box_kind", is = 4 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }] }, { all = [{ value = "game.input_box_kind", is = 5 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }] }, { all = [{ value = "game.input_box_kind", is = 6 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }] }, { all = [{ value = "game.input_box_kind", is = 7 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }] }, { all = [{ value = "game.input_box_kind", is = 8 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }] }, { all = [{ value = "game.input_box_kind", is = 9 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }] }, { all = [{ value = "game.input_box_kind", is = 10 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }] }, { all = [{ value = "game.input_box_kind", is = 11 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }] }, { all = [{ value = "game.input_box_kind", is = 12 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }] }] }]
 sound = "dialog-button-click"
+sprite = "game.button-4"
+
+[[element.case]]
 when = [{ value = "game.input_box_kind", is = 0 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
+action = "input-box.confirm-add-friend"
 
-[[element]]
-id = "ok-add-ignore"
-name = "OK"
-kind = "button"
-rect = [41, 103, 90, 28]
-hit = [41, 103, 89, 27]
-sprite = "game.button-4"
-action = "input-box.confirm-add-ignore"
-sound = "dialog-button-click"
+[[element.case]]
 when = [{ value = "game.input_box_kind", is = 1 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
+action = "input-box.confirm-add-ignore"
 
-[[element]]
-id = "ok-guild-info"
-name = "OK"
-kind = "button"
-rect = [41, 103, 90, 28]
-hit = [41, 103, 89, 27]
-sprite = "game.button-4"
-action = "input-box.confirm-guild-info"
-sound = "dialog-button-click"
+[[element.case]]
 when = [{ value = "game.input_box_kind", is = 2 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
+action = "input-box.confirm-guild-info"
 
-[[element]]
-id = "ok-guild-description"
-name = "OK"
-kind = "button"
-rect = [41, 103, 90, 28]
-hit = [41, 103, 89, 27]
-sprite = "game.button-4"
-action = "input-box.confirm-guild-description"
-sound = "dialog-button-click"
+[[element.case]]
 when = [{ value = "game.input_box_kind", is = 3 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
+action = "input-box.confirm-guild-description"
 
-[[element]]
-id = "ok-remove-member"
-name = "OK"
-kind = "button"
-rect = [41, 103, 90, 28]
-hit = [41, 103, 89, 27]
-sprite = "game.button-4"
-action = "input-box.confirm-remove-guild-member"
-sound = "dialog-button-click"
+[[element.case]]
 when = [{ value = "game.input_box_kind", is = 4 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
+action = "input-box.confirm-remove-guild-member"
 
-[[element]]
-id = "ok-member-list"
-name = "OK"
-kind = "button"
-rect = [41, 103, 90, 28]
-hit = [41, 103, 89, 27]
-sprite = "game.button-4"
-action = "input-box.confirm-guild-member-list"
-sound = "dialog-button-click"
+[[element.case]]
 when = [{ value = "game.input_box_kind", is = 5 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
+action = "input-box.confirm-guild-member-list"
 
-[[element]]
-id = "ok-wedding-partner"
-name = "OK"
-kind = "button"
-rect = [41, 103, 90, 28]
-hit = [41, 103, 89, 27]
-sprite = "game.button-4"
-action = "input-box.confirm-wedding-partner"
-sound = "dialog-button-click"
+[[element.case]]
 when = [{ value = "game.input_box_kind", is = 6 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
+action = "input-box.confirm-wedding-partner"
 
-[[element]]
-id = "ok-law-option-1"
-name = "OK"
-kind = "button"
-rect = [41, 103, 90, 28]
-hit = [41, 103, 89, 27]
-sprite = "game.button-4"
-action = "input-box.confirm-law-option-1"
-sound = "dialog-button-click"
+[[element.case]]
 when = [{ value = "game.input_box_kind", is = 7 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
+action = "input-box.confirm-law-option-1"
 
-[[element]]
-id = "ok-law-option-2"
-name = "OK"
-kind = "button"
-rect = [41, 103, 90, 28]
-hit = [41, 103, 89, 27]
-sprite = "game.button-4"
-action = "input-box.confirm-law-option-2"
-sound = "dialog-button-click"
+[[element.case]]
 when = [{ value = "game.input_box_kind", is = 8 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
+action = "input-box.confirm-law-option-2"
 
-[[element]]
-id = "ok-find-skill"
-name = "OK"
-kind = "button"
-rect = [41, 103, 90, 28]
-hit = [41, 103, 89, 27]
-sprite = "game.button-4"
-action = "input-box.confirm-find-skill"
-sound = "dialog-button-click"
+[[element.case]]
 when = [{ value = "game.input_box_kind", is = 9 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
+action = "input-box.confirm-find-skill"
 
-[[element]]
-id = "ok-help-question"
-name = "OK"
-kind = "button"
-rect = [41, 103, 90, 28]
-hit = [41, 103, 89, 27]
-sprite = "game.button-4"
-action = "input-box.confirm-help-question"
-sound = "dialog-button-click"
+[[element.case]]
 when = [{ value = "game.input_box_kind", is = 10 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
+action = "input-box.confirm-help-question"
 
-[[element]]
-id = "ok-inn-answer"
-name = "OK"
-kind = "button"
-rect = [41, 103, 90, 28]
-hit = [41, 103, 89, 27]
-sprite = "game.button-4"
-action = "input-box.confirm-inn-answer"
-sound = "dialog-button-click"
+[[element.case]]
 when = [{ value = "game.input_box_kind", is = 11 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
+action = "input-box.confirm-inn-answer"
 
-[[element]]
-id = "ok-choose-title"
-name = "OK"
-kind = "button"
-rect = [41, 103, 90, 28]
-hit = [41, 103, 89, 27]
-sprite = "game.button-4"
-action = "input-box.confirm-choose-title"
-sound = "dialog-button-click"
+[[element.case]]
 when = [{ value = "game.input_box_kind", is = 12 }, { value = "game.message_visible", is = false }, { value = "game.large_box_visible", is = false }]
+action = "input-box.confirm-choose-title"
 
 [[element]]
 id = "cancel"
@@ -369,6 +219,6 @@ name = "Cancel"
 kind = "button"
 rect = [134, 103, 90, 28]
 hit = [134, 103, 89, 27]
-sprite = "game.button-1"
 action = "input-box.cancel"
 sound = "dialog-button-click"
+sprite = "game.button-1"

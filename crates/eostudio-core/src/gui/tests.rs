@@ -77,3 +77,69 @@ open = ["background"]
     assert_eq!(parse_screen("gui/screens/demo.toml", &text).unwrap(), screen);
     assert_eq!(write_screen(&parse_screen("gui/screens/demo.toml", &text).unwrap()), text);
 }
+
+#[test]
+fn builtin_data_parses() {
+    match builtin_result() {
+        Ok(data) => {
+            assert!(data.screens.len() >= 34);
+            assert!(data.sprites.len() > 1000);
+            assert!(data.values.len() > 200);
+            assert!(data.actions.len() > 100);
+            assert!(!data.texts.is_empty());
+            assert!(!data.sounds.is_empty());
+        }
+        Err(error) => panic!("built-in GUI data failed: {error}"),
+    }
+}
+
+#[test]
+fn every_builtin_file_round_trips() {
+    for (path, text) in super::builtin::builtin_sources() {
+        let file = format!("gui/{path}");
+        let written = if path.starts_with("screens/") {
+            let parsed = parse_screen(&file, text).unwrap_or_else(|e| panic!("{file}: {e}"));
+            let written = write_screen(&parsed);
+            assert_eq!(parse_screen(&file, &written).unwrap(), parsed, "{file}");
+            written
+        } else if path.starts_with("theme") {
+            let parsed = parse_theme(&file, text).unwrap_or_else(|e| panic!("{file}: {e}"));
+            let written = write_theme(&parsed);
+            assert_eq!(parse_theme(&file, &written).unwrap(), parsed, "{file}");
+            written
+        } else if path.starts_with("sprites") {
+            let parsed = parse_sprites(&file, text).unwrap_or_else(|e| panic!("{file}: {e}"));
+            let written = write_sprites(&parsed);
+            assert_eq!(parse_sprites(&file, &written).unwrap(), parsed, "{file}");
+            written
+        } else if path.starts_with("values") {
+            let parsed = parse_values(&file, text).unwrap_or_else(|e| panic!("{file}: {e}"));
+            let written = write_values(&parsed);
+            assert_eq!(parse_values(&file, &written).unwrap(), parsed, "{file}");
+            written
+        } else if path.starts_with("actions") {
+            let parsed = parse_actions(&file, text).unwrap_or_else(|e| panic!("{file}: {e}"));
+            let written = write_actions(&parsed);
+            assert_eq!(parse_actions(&file, &written).unwrap(), parsed, "{file}");
+            written
+        } else if path == "messages.toml" {
+            let parsed = parse_messages(&file, text).unwrap_or_else(|e| panic!("{file}: {e}"));
+            let written = write_messages(&parsed);
+            assert_eq!(parse_messages(&file, &written).unwrap(), parsed, "{file}");
+            written
+        } else if path == "texts.toml" {
+            let parsed = parse_texts(&file, text).unwrap_or_else(|e| panic!("{file}: {e}"));
+            let written = write_texts(&parsed);
+            assert_eq!(parse_texts(&file, &written).unwrap(), parsed, "{file}");
+            written
+        } else if path == "sounds.toml" {
+            let parsed = parse_sounds(&file, text).unwrap_or_else(|e| panic!("{file}: {e}"));
+            let written = write_sounds(&parsed);
+            assert_eq!(parse_sounds(&file, &written).unwrap(), parsed, "{file}");
+            written
+        } else {
+            continue;
+        };
+        assert_eq!(written, text, "{file} is not canonical");
+    }
+}

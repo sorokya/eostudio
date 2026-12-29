@@ -10,8 +10,8 @@ id = "background"
 name = "Bank window"
 kind = "image"
 rect = [0, 0, 272, 235]
-sprite = "bank.background"
 drag = "window"
+sprite = "bank.background"
 
 [[element]]
 id = "balance-label"
@@ -27,27 +27,27 @@ id = "deposit-highlight"
 name = "Hovered deposit row"
 kind = "image"
 rect = [19, 55, 232, 36]
+when = [{ hovered = "deposit-row" }]
 sprite = "control.tall-row-highlight"
-opacity = 5
-when = [{ value = "bank.hovered_row", is = 0 }]
+alpha = 12
 
 [[element]]
 id = "withdraw-highlight"
 name = "Hovered withdraw row"
 kind = "image"
 rect = [19, 92, 232, 36]
+when = [{ hovered = "withdraw-row" }]
 sprite = "control.tall-row-highlight"
-opacity = 5
-when = [{ value = "bank.hovered_row", is = 1 }]
+alpha = 12
 
 [[element]]
 id = "upgrade-highlight"
 name = "Hovered locker upgrade row"
 kind = "image"
 rect = [19, 129, 232, 36]
+when = [{ hovered = "upgrade-row" }]
 sprite = "control.tall-row-highlight"
-opacity = 5
-when = [{ value = "bank.hovered_row", is = 2 }]
+alpha = 12
 
 [[element]]
 id = "icon-deposit"
@@ -124,7 +124,7 @@ name = "Deposit row"
 kind = "area"
 rect = [18, 51, 234, 38]
 action = "bank.deposit"
-drop = "gold"
+drop = [{ gold = "bank.deposit" }]
 
 [[element]]
 id = "withdraw-row"
@@ -146,6 +146,6 @@ name = "Close"
 kind = "button"
 rect = [92, 191, 90, 28]
 hit = [93, 192, 89, 27]
-sprite = "game.button-1"
 action = "bank.close"
 sound = "dialog-button-click"
+sprite = "game.button-1"

@@ -8,16 +8,15 @@ pages = ["clear", "logo"]
 [[element]]
 id = "clear-screen"
 name = "White Clear Screen"
-kind = "special"
+kind = "fill"
 rect = [0, 0, 640, 480]
-special = "fill-color"
-settings = { color = "#ffffff" }
 when = [{ value = "intro.page", is = "clear" }]
+color = "#ffffff"
 
 [[element]]
 id = "logo"
 name = "Endless Online Logo"
 kind = "image"
 rect = [141, 125, 358, 187]
-sprite = "intro.logo"
 when = [{ value = "intro.page", is = "logo" }]
+sprite = "intro.logo"

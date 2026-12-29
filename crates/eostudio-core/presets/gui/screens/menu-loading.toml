@@ -10,78 +10,55 @@ name = "Loading Spinner"
 kind = "image"
 rect = [397, 333, 220, 127]
 sprite = "menu.loading-spinner"
+frame = { value = "menu.loading.frame" }
 
 [[element]]
-id = "updating-map"
+id = "status"
 name = "Updating Map"
 kind = "label"
 rect = [410, 341, 220, 15]
+when = [{ any = [{ all = [{ value = "menu.loading.entering_game", is = true }, { value = "menu.loading.map_needed", is = true }] }, { all = [{ value = "menu.loading.entering_game", is = true }, { value = "menu.loading.map_needed", is = false }, { value = "menu.loading.item_file_needed", is = true }] }, { all = [{ value = "menu.loading.entering_game", is = true }, { value = "menu.loading.map_needed", is = false }, { value = "menu.loading.item_file_needed", is = false }, { value = "menu.loading.npc_file_needed", is = true }] }, { all = [{ value = "menu.loading.entering_game", is = true }, { value = "menu.loading.map_needed", is = false }, { value = "menu.loading.item_file_needed", is = false }, { value = "menu.loading.npc_file_needed", is = false }, { value = "menu.loading.skill_file_needed", is = true }] }, { all = [{ value = "menu.loading.entering_game", is = true }, { value = "menu.loading.map_needed", is = false }, { value = "menu.loading.item_file_needed", is = false }, { value = "menu.loading.npc_file_needed", is = false }, { value = "menu.loading.skill_file_needed", is = false }, { value = "menu.loading.class_file_needed", is = true }] }, { all = [{ value = "menu.loading.entering_game", is = true }, { value = "menu.loading.map_needed", is = false }, { value = "menu.loading.item_file_needed", is = false }, { value = "menu.loading.npc_file_needed", is = false }, { value = "menu.loading.skill_file_needed", is = false }, { value = "menu.loading.class_file_needed", is = false }, { value = "menu.loading.guild_file_needed", is = true }] }, { all = [{ value = "menu.loading.entering_game", is = true }, { value = "menu.loading.map_needed", is = false }, { value = "menu.loading.item_file_needed", is = false }, { value = "menu.loading.npc_file_needed", is = false }, { value = "menu.loading.skill_file_needed", is = false }, { value = "menu.loading.class_file_needed", is = false }, { value = "menu.loading.guild_file_needed", is = false }] }, { value = "menu.loading.entering_game", is = false }] }]
+style = "dialog-caption"
+
+[[element.case]]
+when = [{ value = "menu.loading.entering_game", is = true }, { value = "menu.loading.map_needed", is = true }]
+name = "Updating Map"
 text = "{text:game.UpdatingMap}"
-style = "dialog-caption"
-when = [{ value = "menu.loading.entering-game", is = true }, { value = "menu.loading.map-needed", is = true }]
 
-[[element]]
-id = "updating-items"
+[[element.case]]
+when = [{ value = "menu.loading.entering_game", is = true }, { value = "menu.loading.map_needed", is = false }, { value = "menu.loading.item_file_needed", is = true }]
 name = "Updating Items"
-kind = "label"
-rect = [410, 341, 220, 15]
 text = "{text:game.UpdatingItems}"
-style = "dialog-caption"
-when = [{ value = "menu.loading.entering-game", is = true }, { value = "menu.loading.map-needed", is = false }, { value = "menu.loading.item-file-needed", is = true }]
 
-[[element]]
-id = "updating-npcs"
+[[element.case]]
+when = [{ value = "menu.loading.entering_game", is = true }, { value = "menu.loading.map_needed", is = false }, { value = "menu.loading.item_file_needed", is = false }, { value = "menu.loading.npc_file_needed", is = true }]
 name = "Updating NPCs"
-kind = "label"
-rect = [410, 341, 220, 15]
 text = "{text:game.UpdatingNpcs}"
-style = "dialog-caption"
-when = [{ value = "menu.loading.entering-game", is = true }, { value = "menu.loading.map-needed", is = false }, { value = "menu.loading.item-file-needed", is = false }, { value = "menu.loading.npc-file-needed", is = true }]
 
-[[element]]
-id = "updating-skills"
+[[element.case]]
+when = [{ value = "menu.loading.entering_game", is = true }, { value = "menu.loading.map_needed", is = false }, { value = "menu.loading.item_file_needed", is = false }, { value = "menu.loading.npc_file_needed", is = false }, { value = "menu.loading.skill_file_needed", is = true }]
 name = "Updating Skills"
-kind = "label"
-rect = [410, 341, 220, 15]
 text = "{text:game.UpdatingSkills}"
-style = "dialog-caption"
-when = [{ value = "menu.loading.entering-game", is = true }, { value = "menu.loading.map-needed", is = false }, { value = "menu.loading.item-file-needed", is = false }, { value = "menu.loading.npc-file-needed", is = false }, { value = "menu.loading.skill-file-needed", is = true }]
 
-[[element]]
-id = "updating-classes"
+[[element.case]]
+when = [{ value = "menu.loading.entering_game", is = true }, { value = "menu.loading.map_needed", is = false }, { value = "menu.loading.item_file_needed", is = false }, { value = "menu.loading.npc_file_needed", is = false }, { value = "menu.loading.skill_file_needed", is = false }, { value = "menu.loading.class_file_needed", is = true }]
 name = "Updating Classes"
-kind = "label"
-rect = [410, 341, 220, 15]
 text = "{text:game.UpdatingClasses}"
-style = "dialog-caption"
-when = [{ value = "menu.loading.entering-game", is = true }, { value = "menu.loading.map-needed", is = false }, { value = "menu.loading.item-file-needed", is = false }, { value = "menu.loading.npc-file-needed", is = false }, { value = "menu.loading.skill-file-needed", is = false }, { value = "menu.loading.class-file-needed", is = true }]
 
-[[element]]
-id = "updating-guilds"
+[[element.case]]
+when = [{ value = "menu.loading.entering_game", is = true }, { value = "menu.loading.map_needed", is = false }, { value = "menu.loading.item_file_needed", is = false }, { value = "menu.loading.npc_file_needed", is = false }, { value = "menu.loading.skill_file_needed", is = false }, { value = "menu.loading.class_file_needed", is = false }, { value = "menu.loading.guild_file_needed", is = true }]
 name = "Updating Guilds"
-kind = "label"
-rect = [410, 341, 220, 15]
 text = "{text:game.UpdatingGuilds}"
-style = "dialog-caption"
-when = [{ value = "menu.loading.entering-game", is = true }, { value = "menu.loading.map-needed", is = false }, { value = "menu.loading.item-file-needed", is = false }, { value = "menu.loading.npc-file-needed", is = false }, { value = "menu.loading.skill-file-needed", is = false }, { value = "menu.loading.class-file-needed", is = false }, { value = "menu.loading.guild-file-needed", is = true }]
 
-[[element]]
-id = "loading-game"
+[[element.case]]
+when = [{ value = "menu.loading.entering_game", is = true }, { value = "menu.loading.map_needed", is = false }, { value = "menu.loading.item_file_needed", is = false }, { value = "menu.loading.npc_file_needed", is = false }, { value = "menu.loading.skill_file_needed", is = false }, { value = "menu.loading.class_file_needed", is = false }, { value = "menu.loading.guild_file_needed", is = false }]
 name = "Loading Game"
-kind = "label"
-rect = [410, 341, 220, 15]
 text = "{text:game.LoadingGame}"
-style = "dialog-caption"
-when = [{ value = "menu.loading.entering-game", is = true }, { value = "menu.loading.map-needed", is = false }, { value = "menu.loading.item-file-needed", is = false }, { value = "menu.loading.npc-file-needed", is = false }, { value = "menu.loading.skill-file-needed", is = false }, { value = "menu.loading.class-file-needed", is = false }, { value = "menu.loading.guild-file-needed", is = false }]
 
-[[element]]
-id = "wait"
+[[element.case]]
+when = [{ value = "menu.loading.entering_game", is = false }]
 name = "Please Wait"
-kind = "label"
-rect = [410, 341, 220, 15]
 text = "{text:game.Wait}"
-style = "dialog-caption"
-when = [{ value = "menu.loading.entering-game", is = false }]
 
 [[element]]
 id = "tip"

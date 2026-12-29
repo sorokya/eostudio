@@ -523,7 +523,10 @@ fn parse_condition(p: &P<'_>, value: &Value) -> Result<Condition, GuiError> {
         p.err("condition needs a subject (`value`, `hovered`, `pressed` or `focused`)")
     })?;
     if ops.is_empty() {
-        return Err(p.err("condition needs a test (`is`, `not`, `more_than`, `less_than` or `empty`)"));
+        if matches!(subject, Subject::Value(_)) {
+            return Err(p.err("condition needs a test (`is`, `not`, `more_than`, `less_than` or `empty`)"));
+        }
+        ops.push(ConditionOp::Is(Operand::Literal(OperandValue::Flag(true))));
     }
     if ops.len() == 1 {
         Ok(Condition::Test(ConditionTest {
@@ -843,7 +846,7 @@ fn check_common_and_kind(
             if !is_case && key == "case" {
                 continue;
             }
-            if is_case && matches!(key.as_str(), "id" | "name" | "kind" | "case") {
+            if is_case && matches!(key.as_str(), "id" | "kind" | "case") {
                 return Err(p.err(format!("`{key}` is not allowed in an element case")));
             }
             continue;
@@ -865,6 +868,9 @@ fn check_common_and_kind(
 fn parse_case_fields(p: &P<'_>, raw: &Table, kind: ElementKind) -> Result<CaseFields, GuiError> {
     check_common_and_kind(p, raw, Some(kind), true)?;
     let mut fields = CaseFields::default();
+    if let Some(value) = raw.get("name") {
+        fields.name = Some(str_value(p, value, "name")?.to_owned());
+    }
     if let Some(value) = raw.get("parent") {
         fields.parent = Some(match value {
             Value::String(text) => Some(text.clone()),
@@ -1547,7 +1553,7 @@ pub fn parse_values(file: &str, text: &str) -> Result<Vec<ValueDef>, GuiError> {
                     file,
                     context: &format!("value `{key}` field `{field_key}`"),
                 };
-                check_keys(&fp, field_table, &["key", "name", "type"])?;
+                check_keys(&fp, field_table, &["key", "name", "type", "description"])?;
                 let field_name = opt_str(&fp, field_table, "name")?.unwrap_or_default();
                 let field_type_text = req_str(&fp, field_table, "type")?;
                 let field_type = ValueType::parse(&field_type_text)
@@ -1556,6 +1562,7 @@ pub fn parse_values(file: &str, text: &str) -> Result<Vec<ValueDef>, GuiError> {
                     key: field_key,
                     name: field_name,
                     kind: field_type,
+                    description: opt_str(&fp, field_table, "description")?.unwrap_or_default(),
                 });
             }
         }

@@ -10,8 +10,8 @@ id = "background"
 name = "Hotkey bar"
 kind = "image"
 rect = [0, 0, 455, 170]
-sprite = "hotkeys.background"
 drag = "window"
+sprite = "hotkeys.background"
 
 [[element]]
 id = "left-slots"
@@ -19,15 +19,15 @@ name = "Left hotkey grid"
 kind = "list"
 rect = [18, 25, 204, 92]
 hit = [18, 25, 204, 92]
+action = "hotkeys.slot-click"
+right_action = "hotkeys.clear-slot"
+tooltip = { screen = "tooltip" }
+drop = [{ item = "hotkeys.drop-item" }, { spell = "hotkeys.drop-spell" }]
 source = "hotkeys.left_slots"
 rows = 2
 columns = 4
 cell = [51, 46]
 flow = "inventory"
-action = "hotkeys.slot-click"
-right_action = "hotkeys.clear-slot"
-drop = "inventory-or-spell"
-tooltip = "tooltip"
 
 [[element]]
 id = "left-highlight"
@@ -35,9 +35,9 @@ name = "Hovered left slot"
 kind = "image"
 parent = "left-slots"
 rect = [-6, -7, 48, 42]
+when = [{ value = "item.hovered", is = true }]
 sprite = "hotkeys.highlight"
-opacity = 10
-when = [{ value = "item.last_hovered", is = true }]
+alpha = 25
 
 [[element]]
 id = "left-slot-frame"
@@ -45,8 +45,8 @@ name = "Left item slot frame"
 kind = "image"
 parent = "left-slots"
 rect = [-3, 7, 64, 32]
-sprite = "shop.item-slot"
 when = [{ value = "item.kind", is = 1 }, { value = "item.slot_frame", is = true }]
+sprite = "shop.item-slot"
 
 [[element]]
 id = "left-item-picture"
@@ -54,19 +54,26 @@ name = "Left item picture"
 kind = "picture"
 parent = "left-slots"
 rect = [-4, 7, 64, 32]
-value = "item.graphic"
-align = "center"
 when = [{ value = "item.kind", is = 1 }, { value = "item.slot_frame", is = true }]
+align = "center"
+value = "item.graphic"
 
 [[element]]
 id = "left-sub-item"
 name = "Left item picture"
-kind = "special"
+kind = "picture"
 parent = "left-slots"
 rect = [16, 9, 0, 0]
-special = "hotkeys-sub-item"
-settings = { graphic = "item.sub_graphic", type = "item.type", base_x = 16, base_y = 9 }
 when = [{ value = "item.kind", is = 1 }, { value = "item.slot_frame", is = false }]
+value = "item.sub_graphic"
+
+[[element.case]]
+when = [{ any = [{ value = "item.type", is = 1 }, { value = "item.type", is = 5 }] }]
+rect = [3, -2, 0, 0]
+
+[[element.case]]
+when = [{ value = "item.type", is = 4 }]
+rect = [3, 9, 0, 0]
 
 [[element]]
 id = "left-spell-picture"
@@ -74,8 +81,8 @@ name = "Left spell picture"
 kind = "picture"
 parent = "left-slots"
 rect = [10, 6, 34, 32]
-value = "item.icon"
 when = [{ value = "item.kind", is = 2 }]
+value = "item.icon"
 
 [[element]]
 id = "right-slots"
@@ -83,15 +90,15 @@ name = "Right hotkey grid"
 kind = "list"
 rect = [230, 25, 204, 92]
 hit = [232, 25, 204, 92]
+action = "hotkeys.slot-click"
+right_action = "hotkeys.clear-slot"
+tooltip = { screen = "tooltip" }
+drop = [{ item = "hotkeys.drop-item" }, { spell = "hotkeys.drop-spell" }]
 source = "hotkeys.right_slots"
 rows = 2
 columns = 4
 cell = [51, 46]
 flow = "inventory"
-action = "hotkeys.slot-click"
-right_action = "hotkeys.clear-slot"
-drop = "inventory-or-spell"
-tooltip = "tooltip"
 
 [[element]]
 id = "right-highlight"
@@ -99,9 +106,9 @@ name = "Hovered right slot"
 kind = "image"
 parent = "right-slots"
 rect = [-6, -7, 48, 42]
+when = [{ value = "item.hovered", is = true }]
 sprite = "hotkeys.highlight"
-opacity = 10
-when = [{ value = "item.last_hovered", is = true }]
+alpha = 25
 
 [[element]]
 id = "right-slot-frame"
@@ -109,8 +116,8 @@ name = "Right item slot frame"
 kind = "image"
 parent = "right-slots"
 rect = [-3, 7, 64, 32]
-sprite = "shop.item-slot"
 when = [{ value = "item.kind", is = 1 }, { value = "item.slot_frame", is = true }]
+sprite = "shop.item-slot"
 
 [[element]]
 id = "right-item-picture"
@@ -118,19 +125,26 @@ name = "Right item picture"
 kind = "picture"
 parent = "right-slots"
 rect = [-4, 7, 64, 32]
-value = "item.graphic"
-align = "center"
 when = [{ value = "item.kind", is = 1 }, { value = "item.slot_frame", is = true }]
+align = "center"
+value = "item.graphic"
 
 [[element]]
 id = "right-sub-item"
 name = "Right item picture"
-kind = "special"
+kind = "picture"
 parent = "right-slots"
 rect = [16, 9, 0, 0]
-special = "hotkeys-sub-item"
-settings = { graphic = "item.sub_graphic", type = "item.type", base_x = 16, base_y = 9 }
 when = [{ value = "item.kind", is = 1 }, { value = "item.slot_frame", is = false }]
+value = "item.sub_graphic"
+
+[[element.case]]
+when = [{ any = [{ value = "item.type", is = 1 }, { value = "item.type", is = 5 }] }]
+rect = [3, -2, 0, 0]
+
+[[element.case]]
+when = [{ value = "item.type", is = 4 }]
+rect = [3, 9, 0, 0]
 
 [[element]]
 id = "right-spell-picture"
@@ -138,8 +152,8 @@ name = "Right spell picture"
 kind = "picture"
 parent = "right-slots"
 rect = [10, 6, 34, 32]
-value = "item.icon"
 when = [{ value = "item.kind", is = 2 }]
+value = "item.icon"
 
 [[element]]
 id = "label-0"
@@ -259,6 +273,6 @@ name = "Close"
 kind = "button"
 rect = [182, 132, 90, 28]
 hit = [182, 132, 91, 34]
-sprite = "game.button-4"
 action = "hotkeys.close"
 sound = "dialog-button-click"
+sprite = "game.button-4"

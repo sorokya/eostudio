@@ -1,0 +1,314 @@
+[[text]]
+key = "game.107"
+table = 6
+line = 107
+
+[[text]]
+key = "game.131"
+table = 6
+line = 131
+
+[[text]]
+key = "game.132"
+table = 6
+line = 132
+
+[[text]]
+key = "game.133"
+table = 6
+line = 133
+
+[[text]]
+key = "game.134"
+table = 6
+line = 134
+
+[[text]]
+key = "game.177"
+table = 6
+line = 177
+
+[[text]]
+key = "game.57"
+table = 6
+line = 57
+
+[[text]]
+key = "game.58"
+table = 6
+line = 58
+
+[[text]]
+key = "game.59"
+table = 6
+line = 59
+
+[[text]]
+key = "game.ArmletEquipment"
+table = 6
+line = 72
+
+[[text]]
+key = "game.ArmorEquipment"
+table = 6
+line = 67
+
+[[text]]
+key = "game.BeltEquipment"
+table = 6
+line = 70
+
+[[text]]
+key = "game.BootsEquipment"
+table = 6
+line = 75
+
+[[text]]
+key = "game.BracerEquipment"
+table = 6
+line = 73
+
+[[text]]
+key = "game.BrowseThroughSongs"
+table = 6
+line = 281
+
+[[text]]
+key = "game.BuyHairstyle"
+table = 6
+line = 163
+
+[[text]]
+key = "game.BuyItemS"
+table = 6
+line = 123
+
+[[text]]
+key = "game.BuyMoreLockerSpace"
+table = 6
+line = 433
+
+[[text]]
+key = "game.CraftItemS"
+table = 6
+line = 125
+
+[[text]]
+key = "game.Current"
+table = 6
+line = 164
+
+[[text]]
+key = "game.Deposit"
+table = 6
+line = 127
+
+[[text]]
+key = "game.Female"
+table = 6
+line = 130
+
+[[text]]
+key = "game.Forget"
+table = 6
+line = 337
+
+[[text]]
+key = "game.ForgetAll"
+table = 6
+line = 348
+
+[[text]]
+key = "game.FromBackAccount"
+table = 6
+line = 138
+
+[[text]]
+key = "game.GlovesEquipment"
+table = 6
+line = 74
+
+[[text]]
+key = "game.HatEquipment"
+table = 6
+line = 65
+
+[[text]]
+key = "game.HowMuch"
+table = 6
+line = 56
+
+[[text]]
+key = "game.Ingredients"
+table = 6
+line = 158
+
+[[text]]
+key = "game.ItemsAccepted"
+table = 6
+line = 136
+
+[[text]]
+key = "game.ItemsInStore"
+table = 6
+line = 135
+
+[[text]]
+key = "game.ItemsLearned"
+table = 6
+line = 338
+
+[[text]]
+key = "game.ItemsToLearn"
+table = 6
+line = 336
+
+[[text]]
+key = "game.JukeboxIsReady"
+table = 6
+line = 286
+
+[[text]]
+key = "game.Learn"
+table = 6
+line = 335
+
+[[text]]
+key = "game.LoadingGame"
+table = 6
+line = 367
+
+[[text]]
+key = "game.LockerUpgrade"
+table = 6
+line = 432
+
+[[text]]
+key = "game.Male"
+table = 6
+line = 129
+
+[[text]]
+key = "game.MiscellaneousEquipment"
+table = 6
+line = 76
+
+[[text]]
+key = "game.NecklaceEquipment"
+table = 6
+line = 66
+
+[[text]]
+key = "game.Performance"
+table = 6
+line = 287
+
+[[text]]
+key = "game.PlaySelectedSong"
+table = 6
+line = 282
+
+[[text]]
+key = "game.PlayingRequest"
+table = 6
+line = 285
+
+[[text]]
+key = "game.Price"
+table = 6
+line = 128
+
+[[text]]
+key = "game.PutIngredientsTogether"
+table = 6
+line = 160
+
+[[text]]
+key = "game.Requirements"
+table = 6
+line = 339
+
+[[text]]
+key = "game.ResetYourCharacter"
+table = 6
+line = 353
+
+[[text]]
+key = "game.RingEquipment"
+table = 6
+line = 71
+
+[[text]]
+key = "game.SellItemsS"
+table = 6
+line = 124
+
+[[text]]
+key = "game.ShieldEquipment"
+table = 6
+line = 69
+
+[[text]]
+key = "game.Take"
+table = 6
+line = 137
+
+[[text]]
+key = "game.ToBankAccount"
+table = 6
+line = 140
+
+[[text]]
+key = "game.Transfer"
+table = 6
+line = 139
+
+[[text]]
+key = "game.UpdatingClasses"
+table = 6
+line = 365
+
+[[text]]
+key = "game.UpdatingGuilds"
+table = 6
+line = 366
+
+[[text]]
+key = "game.UpdatingItems"
+table = 6
+line = 362
+
+[[text]]
+key = "game.UpdatingMap"
+table = 6
+line = 361
+
+[[text]]
+key = "game.UpdatingNpcs"
+table = 6
+line = 363
+
+[[text]]
+key = "game.UpdatingSkills"
+table = 6
+line = 364
+
+[[text]]
+key = "game.Wait"
+table = 6
+line = 368
+
+[[text]]
+key = "game.WeaponEquipment"
+table = 6
+line = 68
+
+[[text]]
+key = "game.Withdraw"
+table = 6
+line = 126
+
+[[text]]
+key = "game.YouDontHaveAll"
+table = 6
+line = 159

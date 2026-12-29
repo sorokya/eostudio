@@ -10,8 +10,8 @@ id = "background"
 name = "Message box"
 kind = "image"
 rect = [0, 0, 290, 125]
-sprite = "message-box.background"
 drag = "window"
+sprite = "message-box.background"
 
 [[element]]
 id = "title"
@@ -42,308 +42,176 @@ wrap = 250
 max_lines = 2
 
 [[element]]
-id = "right-ok-connection-lost"
+id = "right"
 name = "OK"
 kind = "button"
 rect = [183, 83, 90, 28]
 hit = [184, 83, 89, 27]
-sprite = "game.button-4"
-action = "message.connection-lost"
+when = [{ any = [{ all = [{ value = "game.message_buttons", not = 2 }, { value = "game.message_buttons", not = 3 }, { value = "game.message_kind", is = 1 }] }, { all = [{ value = "game.message_buttons", not = 2 }, { value = "game.message_buttons", not = 3 }, { value = "game.message_kind", not = 1 }] }, { any = [{ value = "game.message_buttons", is = 2 }, { value = "game.message_buttons", is = 3 }] }] }]
 sound = "dialog-button-click"
+
+[[element.case]]
 when = [{ value = "game.message_buttons", not = 2 }, { value = "game.message_buttons", not = 3 }, { value = "game.message_kind", is = 1 }]
-
-[[element]]
-id = "right-ok"
 name = "OK"
-kind = "button"
-rect = [183, 83, 90, 28]
-hit = [184, 83, 89, 27]
+action = "message.connection-lost"
 sprite = "game.button-4"
-action = "message.close"
-sound = "dialog-button-click"
+
+[[element.case]]
 when = [{ value = "game.message_buttons", not = 2 }, { value = "game.message_buttons", not = 3 }, { value = "game.message_kind", not = 1 }]
-
-[[element]]
-id = "right-cancel"
-name = "Cancel"
-kind = "button"
-rect = [183, 83, 90, 28]
-hit = [184, 83, 89, 27]
-sprite = "game.button-1"
+name = "OK"
 action = "message.close"
-sound = "dialog-button-click"
+sprite = "game.button-4"
+
+[[element.case]]
 when = [{ any = [{ value = "game.message_buttons", is = 2 }, { value = "game.message_buttons", is = 3 }] }]
+name = "Cancel"
+action = "message.close"
+sprite = "game.button-1"
 
 [[element]]
-id = "left-ok"
+id = "left"
 name = "OK"
 kind = "button"
 rect = [90, 83, 90, 28]
 hit = [90, 83, 89, 27]
+when = [{ any = [{ all = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 0 }] }, { all = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 2 }] }, { all = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 3 }] }, { all = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 4 }] }, { all = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 5 }] }, { all = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 6 }] }, { all = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 7 }] }, { all = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 8 }] }, { all = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 9 }] }, { all = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 10 }] }, { all = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 11 }] }, { all = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 12 }] }, { all = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 13 }] }, { all = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 14 }] }, { all = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 15 }] }, { all = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 16 }] }, { all = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 17 }] }, { all = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 18 }] }, { all = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 19 }] }, { all = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 20 }] }, { all = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 21 }] }, { all = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 22 }] }, { all = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 23 }] }, { all = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 24 }] }, { all = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 25 }] }, { all = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 26 }] }, { all = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 27 }] }] }]
 sprite = "game.button-4"
-when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 0 }]
 
-[[element]]
-id = "ok-logout"
+[[element.case]]
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 0 }]
+name = "OK"
+
+[[element.case]]
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 2 }]
 name = "Logout"
-kind = "button"
-rect = [90, 83, 90, 28]
-hit = [90, 83, 89, 27]
-sprite = "game.button-4"
 action = "message.logout"
 sound = "dialog-button-click"
-when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 2 }]
 
-[[element]]
-id = "ok-accept-party-join"
-name = "Accept the party join request"
-kind = "button"
-rect = [90, 83, 90, 28]
-hit = [90, 83, 89, 27]
-sprite = "game.button-4"
-action = "message.accept-party-join"
+[[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 3 }]
+name = "Accept the party join request"
+action = "message.accept-party-join"
 
-[[element]]
-id = "ok-accept-party-invite"
-name = "Accept the party invitation"
-kind = "button"
-rect = [90, 83, 90, 28]
-hit = [90, 83, 89, 27]
-sprite = "game.button-4"
-action = "message.accept-party-invite"
+[[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 4 }]
+name = "Accept the party invitation"
+action = "message.accept-party-invite"
 
-[[element]]
-id = "ok-enable-sound"
+[[element.case]]
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 5 }]
 name = "Enable sound"
-kind = "button"
-rect = [90, 83, 90, 28]
-hit = [90, 83, 89, 27]
-sprite = "game.button-4"
 action = "message.enable-sound"
 sound = "dialog-button-click"
-when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 5 }]
 
-[[element]]
-id = "ok-enable-music"
+[[element.case]]
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 6 }]
 name = "Enable music"
-kind = "button"
-rect = [90, 83, 90, 28]
-hit = [90, 83, 89, 27]
-sprite = "game.button-4"
 action = "message.enable-music"
 sound = "dialog-button-click"
-when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 6 }]
 
-[[element]]
-id = "ok-accept-trade"
-name = "Accept the trade invitation"
-kind = "button"
-rect = [90, 83, 90, 28]
-hit = [90, 83, 89, 27]
-sprite = "game.button-4"
-action = "message.accept-trade"
+[[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 7 }]
+name = "Accept the trade invitation"
+action = "message.accept-trade"
 
-[[element]]
-id = "ok-trade-agree"
-name = "Agree to the deal"
-kind = "button"
-rect = [90, 83, 90, 28]
-hit = [90, 83, 89, 27]
-sprite = "game.button-4"
-action = "message.trade-agree"
+[[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 8 }]
+name = "Agree to the deal"
+action = "message.trade-agree"
 
-[[element]]
-id = "ok-buy-item"
-name = "Confirm buying"
-kind = "button"
-rect = [90, 83, 90, 28]
-hit = [90, 83, 89, 27]
-sprite = "game.button-4"
-action = "message.buy-item"
+[[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 9 }]
+name = "Confirm buying"
+action = "message.buy-item"
 
-[[element]]
-id = "ok-sell-item"
-name = "Confirm selling"
-kind = "button"
-rect = [90, 83, 90, 28]
-hit = [90, 83, 89, 27]
-sprite = "game.button-4"
-action = "message.sell-item"
+[[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 10 }]
+name = "Confirm selling"
+action = "message.sell-item"
 
-[[element]]
-id = "ok-buy-hairstyle"
-name = "Confirm buying the hairstyle"
-kind = "button"
-rect = [90, 83, 90, 28]
-hit = [90, 83, 89, 27]
-sprite = "game.button-4"
-action = "message.buy-hairstyle"
+[[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 11 }]
+name = "Confirm buying the hairstyle"
+action = "message.buy-hairstyle"
 
-[[element]]
-id = "ok-leave-guild"
+[[element.case]]
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 12 }]
 name = "Leave the guild"
-kind = "button"
-rect = [90, 83, 90, 28]
-hit = [90, 83, 89, 27]
-sprite = "game.button-4"
 action = "message.leave-guild"
 sound = "delete"
-when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 12 }]
 
-[[element]]
-id = "ok-create-guild"
-name = "Confirm creating the guild"
-kind = "button"
-rect = [90, 83, 90, 28]
-hit = [90, 83, 89, 27]
-sprite = "game.button-4"
-action = "message.create-guild"
+[[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 13 }]
+name = "Confirm creating the guild"
+action = "message.create-guild"
 
-[[element]]
-id = "ok-disband-guild"
+[[element.case]]
+when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 14 }]
 name = "Disband the guild"
-kind = "button"
-rect = [90, 83, 90, 28]
-hit = [90, 83, 89, 27]
-sprite = "game.button-4"
 action = "message.disband-guild"
 sound = "delete"
-when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 14 }]
 
-[[element]]
-id = "ok-use-item"
-name = "Use the item"
-kind = "button"
-rect = [90, 83, 90, 28]
-hit = [90, 83, 89, 27]
-sprite = "game.button-4"
-action = "message.use-item"
+[[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 15 }]
+name = "Use the item"
+action = "message.use-item"
 
-[[element]]
-id = "ok-jukebox-request"
-name = "Request the song"
-kind = "button"
-rect = [90, 83, 90, 28]
-hit = [90, 83, 89, 27]
-sprite = "game.button-4"
-action = "message.jukebox-request"
+[[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 16 }]
+name = "Request the song"
+action = "message.jukebox-request"
 
-[[element]]
-id = "ok-train-stat"
-name = "Confirm training the stat"
-kind = "button"
-rect = [90, 83, 90, 28]
-hit = [90, 83, 89, 27]
-sprite = "game.button-4"
-action = "message.train-stat"
+[[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 17 }]
+name = "Confirm training the stat"
+action = "message.train-stat"
 
-[[element]]
-id = "ok-train-spell"
-name = "Confirm training the spell"
-kind = "button"
-rect = [90, 83, 90, 28]
-hit = [90, 83, 89, 27]
-sprite = "game.button-4"
-action = "message.train-spell"
+[[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 18 }]
+name = "Confirm training the spell"
+action = "message.train-spell"
 
-[[element]]
-id = "ok-train-skill"
-name = "Confirm training the skill"
-kind = "button"
-rect = [90, 83, 90, 28]
-hit = [90, 83, 89, 27]
-sprite = "game.button-4"
-action = "message.train-skill"
+[[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 19 }]
+name = "Confirm training the skill"
+action = "message.train-skill"
 
-[[element]]
-id = "ok-accept-wedding-request"
-name = "Accept the wedding request"
-kind = "button"
-rect = [90, 83, 90, 28]
-hit = [90, 83, 89, 27]
-sprite = "game.button-4"
-action = "message.accept-wedding-request"
+[[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 20 }]
+name = "Accept the wedding request"
+action = "message.accept-wedding-request"
 
-[[element]]
-id = "ok-confirm-wedding-vow"
-name = "Confirm the wedding vow"
-kind = "button"
-rect = [90, 83, 90, 28]
-hit = [90, 83, 89, 27]
-sprite = "game.button-4"
-action = "message.confirm-wedding-vow"
+[[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 21 }]
+name = "Confirm the wedding vow"
+action = "message.confirm-wedding-vow"
 
-[[element]]
-id = "ok-learn-skill"
-name = "Confirm learning the skill"
-kind = "button"
-rect = [90, 83, 90, 28]
-hit = [90, 83, 89, 27]
-sprite = "game.button-4"
-action = "message.learn-skill"
+[[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 22 }]
+name = "Confirm learning the skill"
+action = "message.learn-skill"
 
-[[element]]
-id = "ok-skill-reset"
-name = "Confirm the skill reset"
-kind = "button"
-rect = [90, 83, 90, 28]
-hit = [90, 83, 89, 27]
-sprite = "game.button-4"
-action = "message.skill-reset"
+[[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 23 }]
+name = "Confirm the skill reset"
+action = "message.skill-reset"
 
-[[element]]
-id = "ok-inn-sleep"
-name = "Confirm sleeping at the inn"
-kind = "button"
-rect = [90, 83, 90, 28]
-hit = [90, 83, 89, 27]
-sprite = "game.button-4"
-action = "message.inn-sleep"
+[[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 24 }]
+name = "Confirm sleeping at the inn"
+action = "message.inn-sleep"
 
-[[element]]
-id = "ok-buy-locker-upgrade"
-name = "Confirm the locker upgrade"
-kind = "button"
-rect = [90, 83, 90, 28]
-hit = [90, 83, 89, 27]
-sprite = "game.button-4"
-action = "message.buy-locker-upgrade"
+[[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 25 }]
+name = "Confirm the locker upgrade"
+action = "message.buy-locker-upgrade"
 
-[[element]]
-id = "ok-destroy-item"
-name = "Confirm destroying the item"
-kind = "button"
-rect = [90, 83, 90, 28]
-hit = [90, 83, 89, 27]
-sprite = "game.button-4"
-action = "message.destroy-item"
+[[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 26 }]
+name = "Confirm destroying the item"
+action = "message.destroy-item"
 
-[[element]]
-id = "ok-craft-item"
-name = "Confirm crafting"
-kind = "button"
-rect = [90, 83, 90, 28]
-hit = [90, 83, 89, 27]
-sprite = "game.button-4"
-action = "message.craft-item"
+[[element.case]]
 when = [{ value = "game.message_buttons", is = 3 }, { value = "game.message_kind", is = 27 }]
+name = "Confirm crafting"
+action = "message.craft-item"
