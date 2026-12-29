@@ -114,6 +114,63 @@ fn screen_and_part_names_are_title_case_and_unique() {
 }
 
 #[test]
+fn value_and_action_names_are_title_case_and_descriptions_are_plain() {
+    for (label, data) in [
+        ("0.3.29K", builtin()),
+        ("0.0.28", builtin_for_preset("0.0.28")),
+    ] {
+        let mut names: BTreeMap<String, String> = BTreeMap::new();
+        let mut seen = |key: &str, name: &str, context: &str| {
+            assert_title_case(name, context);
+            let lower = name.to_lowercase();
+            assert!(
+                names.insert(lower, format!("{context} ({key})")).is_none(),
+                "{context}: duplicate value or action name {name:?} (also {})",
+                names.get(&name.to_lowercase()).cloned().unwrap_or_default()
+            );
+        };
+        for (key, value) in &data.values {
+            seen(key, &value.name, &format!("{label} value {key}"));
+            let description = &value.description;
+            assert!(
+                !description.is_empty(),
+                "{label} value {key} has no description"
+            );
+            assert!(
+                !["::", "_", ".cpp", "->"]
+                    .iter()
+                    .any(|token| description.contains(token)),
+                "{label} value {key} description is not plain: {description:?}"
+            );
+            assert!(
+                description.chars().count() <= 120,
+                "{label} value {key} description is too long ({} chars): {description:?}",
+                description.chars().count()
+            );
+        }
+        for (key, action) in &data.actions {
+            seen(key, &action.name, &format!("{label} action {key}"));
+            let description = &action.description;
+            assert!(
+                !description.is_empty(),
+                "{label} action {key} has no description"
+            );
+            assert!(
+                !["::", "_", ".cpp", "->"]
+                    .iter()
+                    .any(|token| description.contains(token)),
+                "{label} action {key} description is not plain: {description:?}"
+            );
+            assert!(
+                description.chars().count() <= 120,
+                "{label} action {key} description is too long ({} chars): {description:?}",
+                description.chars().count()
+            );
+        }
+    }
+}
+
+#[test]
 fn coverage_lists_every_screen_element_source_message_and_special() {
     let data = builtin();
     let text = coverage_text();

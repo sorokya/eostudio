@@ -1,137 +1,171 @@
-# Values shown by the main game screen, its panels and its tips.
-
 [[value]]
-key = "main.page"
-name = "Screen State"
-type = "choice"
-description = "Which part of the game screen is drawn: the play view or the map loading view. Screen pages and map loading switch it."
-choices = ["play", "loading"]
-sample = "play"
-
-[[value]]
-key = "main.show_frame_rate"
-name = "Show Frame Rate"
-type = "flag"
-description = "Whether the frame-rate number is drawn at the top-left after the hud_frame redraw (0.0.28 TMainForm.cpp:3276-3301, Arial 7 white at 2,2). Always false: set false in the constructor (TMainForm.cpp:83) and never turned on."
-sample = false
-
-[[value]]
-key = "main.frame_rate"
-name = "Frame Rate"
+key = "actor.balloon_height"
+name = "Speech Balloon Height"
 type = "number"
-description = "Frames drawn in the last two hundred fast-timer ticks."
+description = "Height of the speech balloon bubble."
+details = "Height of the filled bubble surface: text_height + 12 (0.0.28 Gfx_balloon.cpp:31), where text_height sums TextHeight + 1 for each line. The stored balloon_height used for positioning is text_height itself. Sample 40."
+sample = 41
+
+[[value]]
+key = "actor.balloon_style"
+name = "Speech Balloon Name Style"
+type = "number"
+description = "Color style used for a speech balloon."
+details = "Balloon fill style: 0 white (#ffffff), 1 group tinted #dcc8aa (TColor 0xAAC8DC); body text and pen outline #101010; fill alpha level 160, text surface black color key; tail polyline points (text_width+15)/2-1,+1 and +2 at text_height+8..12. 0.0.28 has no sender name. Lifetime text length / 3 + 24 ticks."
 sample = 0
 
 [[value]]
-key = "main.map_downloading"
-name = "Downloading Map"
-type = "flag"
-description = "True while the map file is being downloaded: shows the loading box, the size text and the wait text."
-sample = false
-
-[[value]]
-key = "main.map_size_kb"
-name = "Map Size In Kilobytes"
-type = "number"
-description = "map_file_size / 1024 + 1, shown in the loading box text. 3000 bytes gives 3, as recorded in main-screen-loading-map."
-sample = 3
-
-[[value]]
-key = "main.timed_text"
-name = "Timed Text"
+key = "actor.balloon_text"
+name = "Speech Balloon Text"
 type = "text"
-description = "Short centered text of ShowTimedText (for example the sleep text)."
-sample = "The map is loading..."
+description = "Text shown inside a character's speech balloon."
+details = "Wrapped balloon text; 0.0.28 Gfx_sprites.cpp:1706-1782 and Gfx_npcs.cpp:546-622: max width 150, at most 6 lines, break at a space when the prefix reaches 100 px, hyphen when the width reaches 150 px. String trimmed_text = text.Trim() is computed but unused, so leading and trailing spaces are measured and drawn."
+sample = "Hello, traveler!"
 
 [[value]]
-key = "main.timed_text_visible"
-name = "Timed Text Visible"
+key = "actor.balloon_visible"
+name = "Speech Balloon Visible"
 type = "flag"
-description = "Whether timed text is running. ShowTimedText(text, duration) sets the text and duration; the sleep text uses 40 ticks (Packetproces.cpp:2564). 0.0.28 draws frames, top bars, corner and then Arial 9 white centered at x 320, y 156 while map warp/loading or timed text is active (TMainForm.cpp:944-996)."
+description = "Whether a speech balloon is shown above a character."
+details = "Whether a speech balloon is shown over a figure."
 sample = false
 
 [[value]]
-key = "main.shaking"
-name = "Screen Shake Running"
-type = "flag"
-description = "Whether the map view is shaking from a quake packet. The map view, items, figures, effects, name labels and balloons move by a random horizontal offset each screen effect tick; the interface and panels do not move. Duration = 3 * strength + 10 ticks; amplitude = 4 * strength + 10; offset = random(amplitude), optionally negated by random(2) >= 1; when duration <= 0 the offset becomes 0."
-sample = false
+key = "actor.balloon_width"
+name = "Speech Balloon Width"
+type = "number"
+description = "Width of the speech balloon bubble."
+details = "Width of the filled bubble surface: text_width + 16 (0.0.28 Gfx_balloon.cpp:30), where text_width is the widest wrapped line width + 4 (Gfx_sprites.cpp:1753-1768). The stored balloon_width used for centering is text_width itself. Sample 86 for the 86x40 preview bubble."
+sample = 86
 
 [[value]]
-key = "main.status_line"
-name = "Status Line Text"
+key = "actor.balloon_x"
+name = "Speech Balloon X"
+type = "number"
+description = "Horizontal position of the speech balloon."
+details = "Screen x of the balloon: 32*x - 32*y + scroll_x + 302 - balloon_width / 2 where Player/Npc store balloon_width = text_width (widest wrapped line + 4); y uses 16*x + 16*y + scroll_y + 76 - balloon_height - 2 * gender for players (balloon_height = text_height) and + 112 - balloon_height - head_heights[graphic - 1] for npcs; shake adds to x, BlitClipped adds view offset (9, 8); recorded 276."
+sample = 276
+
+[[value]]
+key = "actor.balloon_y"
+name = "Speech Balloon Y"
+type = "number"
+description = "Vertical position of the speech balloon."
+details = "Screen y as described in actor.balloon_x; recorded 56."
+sample = 56
+
+[[value]]
+key = "actor.emotes"
+name = "Emote Bubbles"
+type = "list"
+description = "Emote faces shown above players."
+details = "A 50x50 emote face above a player from the emote sheet graphic 138, frame rect GetWideIconRect(frame) = [50 * frame, 0, 50, 50]; position x = 32*x - 32*y + scroll_x + 306 - 22, y = 16*x + 16*y + scroll_y + 90 - 48, plus animated step position and screen shake, clipped. Alpha by step: 0..1 level 170, step 2 level 150, step 3 level 130."
+sample = []
+fields = [
+  { key = "item.x", name = "Screen X", type = "number" },
+  { key = "item.y", name = "Screen Y", type = "number" },
+  { key = "item.frame", name = "Frame", type = "number" },
+  { key = "item.alpha", name = "Alpha Level", type = "number" },
+]
+
+[[value]]
+key = "actor.health_bars"
+name = "Overhead Health Bars"
+type = "list"
+description = "Health bars shown above players and NPCs."
+details = "Overhead health bars for players and npcs from the HUD sheet graphic 158 (0.0.28 Gfx_interface.cpp:206-217, 280-299; Gfx_npcs.cpp:130-455; Gfx_sprites.cpp:630-1395). Shadow rect [0,56,40,7] at half blend alpha 128, frame [0,28,40,7], fill rect from GetHealthBarRect(color,length) = [2, 7*color+37, length, 3] drawn at anchor +2,+2 (0..2 color rows: 0 green, 1 yellow, 2 red; no styles or second/third bars). Thresholds on the bar width: <= 5 red (row 2), 6..12 yellow (row 1), > 12 green (row 0); width = percent * 0.36 truncated, max 36. Player anchor: shadow/frame at screen_x - 18, screen_y - 25 - 2 * gender; fill at screen_x - 16, screen_y - 23 - 2 * gender; attack and walk poses add the frame offsets; floor and chair poses use screen_y - 7 and screen_y - 12 for shadow/frame (fill - 5 and - 10). NPC anchor: stand shadow/frame at screen_x - 26, stand_bar_y - 60 and fill at screen_x - 24, stand_bar_y - 58 where stand_bar_y = screen_y - head_heights[graphic - 1]; attack and walk poses use screen_x, attack_frame_offsets and the same -60/-58 offsets. All clipped to the map view (view offset 9, 8)."
+sample = []
+fields = [
+  { key = "item.x", name = "Screen X", type = "number" },
+  { key = "item.y", name = "Screen Y", type = "number" },
+  { key = "item.width", name = "Fill Width", type = "number" },
+  { key = "item.color", name = "Fill Color", type = "color" },
+]
+
+[[value]]
+key = "actor.name_labels"
+name = "Name Labels"
+type = "list"
+description = "Name and hover labels shown over characters and items."
+details = "Hover/name labels over figures inside the map view, drawn after minimap and before status icons (Gfx_sprites.cpp:1574-1704). One label per visible entry: text is MS Sans Serif 8, capitalized, drawn at (1,0) of a surface whose width is text width + 8 and height 20 (ShowNameLabel sets label_height 20). Color palette from Gfx_playername.cpp:10-104: #ffffff default, #b9b9b9 gray, #e1e1e1 silver, #f5c89c light blue, #f5c89c violet (both use the same 0x9CC8F5 TColor in 0.0.28), #fff0a5 gold, #fafad2 cream. There are no element icons or element fields in 0.0.28. Player hover label x = 32*x - 32*y + scroll_x + 306 - (text_width - 4) / 2, y = 16*x + 16*y + scroll_y + 90 - text_height - 2 * gender, plus screen shake and view clip; player text label x = 32*x - 32*y + scroll_x + 308 - (name_tag_text_rect.right - 4) / 2, y = 16*x + 16*y + scroll_y + 84 - name_tag_text_rect.bottom - 2 * gender; npc label x = 32*x - 32*y + scroll_x + 306 - (text_width - 4) / 2, y = 16*x + 16*y + scroll_y + 135 - text_height - head_heights[graphic - 1] when label_shown and not walking/attacking; item hover label x = same 306 - (text_width - 4) / 2, y = + 135 - text_height. Players with health bar/damage state show none; otherwise emote > balloon > hover label > text label. Npcs with health/damage state show none; otherwise balloon > hover label. View clip adds (9, 8)."
+sample = []
+fields = [
+  { key = "item.text", name = "Label Text", type = "text" },
+  { key = "item.color", name = "Label Color", type = "color" },
+  { key = "item.x", name = "X", type = "number" },
+  { key = "item.y", name = "Y", type = "number" },
+]
+
+[[value]]
+key = "chat.auto_scroll"
+name = "Chat Auto Scroll"
+type = "flag"
+description = "Whether the chat follows new messages."
+details = "Whether the chat follows new lines. main-screen-base shows auto scroll on (tab sprite 5); panel-chat-scrolled-middle records it off (tab sprite 6)."
+sample = true
+
+[[value]]
+key = "chat.first_private_name"
+name = "First Private Talk Name"
 type = "text"
-description = "Status line text including its bracketed category prefix, built by ShowStatusMessage (Ctrl_interface.cpp:536-559): [ Button ], [ Action ], [ Warning ], [ Information ], [ Item ], [ Spell ], [ Skill ] and literal [ Npc ]; shown for 10 ticks. 0.0.28 supports only these categories and has no hold or Hotkey/Locker prefix."
-sample = "[ Information ] Welcome to Endless Online."
+description = "Name of the player in the first private chat tab."
+details = "Name of the player in the first private chat tab, empty when closed."
+sample = "Mira"
 
 [[value]]
-key = "main.status_message_visible"
-name = "Status Line Visible"
+key = "chat.first_private_unread"
+name = "First Private Unread"
 type = "flag"
-description = "Whether a status message is currently shown. The tooltip_background strip is drawn at 99,452 (443x18) and text at 99,455 in Arial 7 black (#000000) while visible."
+description = "Whether the first private chat tab has unread messages."
+details = "A tab that is not open is marked unread when it gets a line and the line is not silent; opening the tab clears the mark. Unread labels use theme color chat-tab-highlight #dcc8aa; the active tab label is #ffffff, other labels #000000."
 sample = false
 
 [[value]]
-key = "main.clock_text"
-name = "Clock Widget Text"
+key = "chat.global_unread"
+name = "Global Unread"
+type = "flag"
+description = "Whether the global chat tab has unread messages."
+details = "A tab that is not open is marked unread when it gets a line and the line is not silent; opening the tab clears the mark. Unread labels use theme color chat-tab-highlight #dcc8aa; the active tab label is #ffffff, other labels #000000."
+sample = false
+
+[[value]]
+key = "chat.group_unread"
+name = "Group Unread"
+type = "flag"
+description = "Whether the group chat tab has unread messages."
+details = "A tab that is not open is marked unread when it gets a line and the line is not silent; opening the tab clears the mark. Unread labels use theme color chat-tab-highlight #dcc8aa; the active tab label is #ffffff, other labels #000000."
+sample = false
+
+[[value]]
+key = "chat.input"
+name = "Chat Input Text"
 type = "text"
-description = "Current time text from TimeToStr(Time()), redrawn only when it changes. Centered in the 86x18 clock background at 543,452, text at y 455 in Arial 7 black (#000000). 0.0.28 has only this clock mode; no elapsed, weight or position modes."
-sample = "12:00:00 PM"
+description = "Text typed into the chat input box."
+details = "The text typed into the chat input box, at most 128 characters, no border, drawn at edit x + 5, y + 3 (125,312); caret at text width + x + 7, y + 5; single line scrolls to the end when wider than width - 18 = 452. Clicking focuses it and plays the select sound. Tab only moves to the next edit when at least two text boxes exist (Sys_keyboard.cpp:541-546); there is no Tab minimap toggle in 0.0.28."
+sample = ""
 
 [[value]]
-key = "hud.health_segments"
-name = "Health Bar Segments"
-type = "number"
-description = "0 to 20 filled segments of the 5-percent health bar. Each segment is 5 percent; percent / 5, rounded down, 0 below 5%, full 20 above 98%. Recorded main-screen-base shows 17, 14, 15 and 16 segments."
-sample = 17
+key = "chat.lines"
+name = "Chat Lines"
+type = "list"
+description = "Messages shown in the open chat tab."
+details = "The seven visible lines of the open chat tab with icon, color, indent and sender. 0.0.28 color codes (Gfx_interface.cpp:1791-1902): 0 #000000, 1 #5a3c00, 2 #e6d2c8, 3 #7d0a0a, 4 #f0f0c8, 5 #c8aa96 (private lines only use 0..4); otherwise default #000000. Icon is iface.small-icon-N: 0 speech, 1 server, 2 error, 3 map notice, 4 announce, 5 experience, 6 warning, 7 lookup, 10 party joined, 11 party, 12 admin, 16 item dropped, 17 item picked up, 18 out of range, 19 guild, 20 arena kill, 21 arena winner, 22 help request, 23 system notice. Indent in pixels is added to text x 124 (private later lines use sender width, local/global/group their stored indents, system none). Limits: private 100 lines, local/global/group 300, system 100; wrap at 420 pixels into at most 6 lines with a hyphen past width. Only 7 rows are visible; scroll clamps to count - 7."
+sample = [{ "item.color" = "#e6d2c8", "item.icon" = "iface.small-icon-1", "item.indent" = 0, "item.sender" = "Guard", "item.text" = "Guard  Move along now.", "item.unread" = false }, { "item.color" = "#000000", "item.icon" = "iface.small-icon-0", "item.indent" = 0, "item.sender" = "Bram", "item.text" = "Bram  Want to hunt together?", "item.unread" = false }, { "item.color" = "#000000", "item.icon" = "iface.small-icon-0", "item.indent" = 0, "item.sender" = "Aria", "item.text" = "Aria  Sure, give me a minute.", "item.unread" = false }, { "item.color" = "#000000", "item.icon" = "iface.small-icon-0", "item.indent" = 0, "item.sender" = "Cora", "item.text" = "Cora  I will join too.", "item.unread" = false }, { "item.color" = "#000000", "item.icon" = "iface.small-icon-0", "item.indent" = 0, "item.sender" = "Bram", "item.text" = "Bram  Great!", "item.unread" = false }, { "item.color" = "#000000", "item.icon" = "iface.small-icon-0", "item.indent" = 0, "item.sender" = "Aria", "item.text" = "Aria  Where should we meet?", "item.unread" = false }, { "item.color" = "#000000", "item.icon" = "iface.small-icon-0", "item.indent" = 0, "item.sender" = "Bram", "item.text" = "Bram  By the fountain.", "item.unread" = false }]
+fields = [
+  { key = "item.icon", name = "Line Icon", type = "graphic" },
+  { key = "item.text", name = "Line Text", type = "text" },
+  { key = "item.color", name = "Line Color", type = "color" },
+  { key = "item.indent", name = "Indent", type = "number" },
+  { key = "item.sender", name = "Sender", type = "text" },
+  { key = "item.unread", name = "Unread", type = "flag" },
+]
 
 [[value]]
-key = "hud.mana_segments"
-name = "Mana Bar Segments"
-type = "number"
-description = "0 to 20 filled segments of the mana bar. Each segment is 5 percent; percent / 5, rounded down, 0 below 5%, full 20 above 98%. Recorded main-screen-base shows 17, 14, 15 and 16 segments."
-sample = 14
-
-[[value]]
-key = "hud.stamina_segments"
-name = "Stamina Bar Segments"
-type = "number"
-description = "0 to 20 filled segments of the stamina bar. Each segment is 5 percent; percent / 5, rounded down, 0 below 5%, full 20 above 98%. Recorded main-screen-base shows 17, 14, 15 and 16 segments."
-sample = 15
-
-[[value]]
-key = "hud.experience_segments"
-name = "Experience Bar Segments"
-type = "number"
-description = "0 to 20 filled segments of the experience bar. Each segment is 5 percent; percent / 5, rounded down, 0 below 5%, full 20 above 98%. Recorded main-screen-base shows 17, 14, 15 and 16 segments."
-sample = 16
-
-[[value]]
-key = "hud.show_health_text"
-name = "Show Health Numbers"
+key = "chat.local_unread"
+name = "Local Unread"
 type = "flag"
-description = "Shows the health / maximum text under the health bar. Shown for 40 ticks after a click on its top-bar region; hides when the timer reaches 0. 0.0.28 has no automatic 14-tick show."
-sample = false
-
-[[value]]
-key = "hud.show_mana_text"
-name = "Show Mana Numbers"
-type = "flag"
-description = "Shows the mana / maximum text under the mana bar. Shown for 40 ticks after a click on its top-bar region; hides when the timer reaches 0. 0.0.28 has no automatic 14-tick show."
-sample = false
-
-[[value]]
-key = "hud.show_stamina_text"
-name = "Show Stamina Numbers"
-type = "flag"
-description = "Shows the stamina / maximum text under the stamina bar. Shown for 40 ticks after a click on its top-bar region; hides when the timer reaches 0. 0.0.28 has no automatic 14-tick show."
-sample = false
-
-[[value]]
-key = "hud.show_experience_text"
-name = "Show Experience Numbers"
-type = "flag"
-description = "Shows the experience needed to the next level under the experience bar. Shown for 40 ticks after a click on its top-bar region; hides when the timer reaches 0. 0.0.28 has no automatic 14-tick show."
+description = "Whether the local chat tab has unread messages."
+details = "A tab that is not open is marked unread when it gets a line and the line is not silent; opening the tab clears the mark. Unread labels use theme color chat-tab-highlight #dcc8aa; the active tab label is #ffffff, other labels #000000."
 sample = false
 
 [[value]]
@@ -145,255 +179,246 @@ sample = false
 key = "chat.mode"
 name = "Chat Mode"
 type = "number"
-description = "Chat mode icon from the first character of the chat input: 0 blank, 1 local/normal, 2 private (!), 3 global or announce (~ or @ with admin level > 1), 4 party (double quote or apostrophe), 5 admin talk (+), 6 locked, 7 guild (& with a guild). An unusable prefix (for example @ below admin level 2, + with no admin, & with no guild) falls through to 1; $ has no special mode in 0.0.28 and also falls to 1. Global on a restricted map warns and clears the input; global when not allowed clears it. The icon is drawn again only when the mode changes; locked draws icon 6 and sets last mode to 10 so unlocking redraws. 0.0.28 has no mode 8 admin command."
+description = "Chat channel chosen by the start of the chat text."
+details = "Chat mode icon from the first character of the chat input: 0 blank, 1 local/normal, 2 private (!), 3 global or announce (~ or @ with admin level > 1), 4 party (double quote or apostrophe), 5 admin talk (+), 6 locked, 7 guild (& with a guild). An unusable prefix (for example @ below admin level 2, + with no admin, & with no guild) falls through to 1; $ has no special mode in 0.0.28 and also falls to 1. Global on a restricted map warns and clears the input; global when not allowed clears it. The icon is drawn again only when the mode changes; locked draws icon 6 and sets last mode to 10 so unlocking redraws. 0.0.28 has no mode 8 admin command."
 sample = 0
 
 [[value]]
-key = "chat.auto_scroll"
-name = "Chat Auto Scroll"
-type = "flag"
-description = "Whether the chat follows new lines. main-screen-base shows auto scroll on (tab sprite 5); panel-chat-scrolled-middle records it off (tab sprite 6)."
-sample = true
-
-[[value]]
-key = "chat.input"
-name = "Chat Input Text"
-type = "text"
-description = "The text typed into the chat input box, at most 128 characters, no border, drawn at edit x + 5, y + 3 (125,312); caret at text width + x + 7, y + 5; single line scrolls to the end when wider than width - 18 = 452. Clicking focuses it and plays the select sound. Tab only moves to the next edit when at least two text boxes exist (Sys_keyboard.cpp:541-546); there is no Tab minimap toggle in 0.0.28."
-sample = ""
-
-[[value]]
-key = "chat.first_private_name"
-name = "First Private Talk Name"
-type = "text"
-description = "Name of the player in the first private chat tab, empty when closed."
-sample = "Mira"
+key = "chat.scrollbar_position"
+name = "Chat Scroll Thumb Position"
+type = "number"
+description = "Position of the chat scroll thumb."
+details = "Thumb offset in pixels from the 348 top of the chat track; the client starts every tab at 50 and updates it from the scroll ratio."
+sample = 50
 
 [[value]]
 key = "chat.second_private_name"
 name = "Second Private Talk Name"
 type = "text"
-description = "Name of the player in the second private chat tab, empty when closed."
+description = "Name of the player in the second private chat tab."
+details = "Name of the player in the second private chat tab, empty when closed."
 sample = "Tobin"
 
 [[value]]
-key = "chat.lines"
-name = "Chat Lines"
-type = "list"
-description = "The seven visible lines of the open chat tab with icon, color, indent and sender. 0.0.28 color codes (Gfx_interface.cpp:1791-1902): 0 #000000, 1 #5a3c00, 2 #e6d2c8, 3 #7d0a0a, 4 #f0f0c8, 5 #c8aa96 (private lines only use 0..4); otherwise default #000000. Icon is iface.small-icon-N: 0 speech, 1 server, 2 error, 3 map notice, 4 announce, 5 experience, 6 warning, 7 lookup, 10 party joined, 11 party, 12 admin, 16 item dropped, 17 item picked up, 18 out of range, 19 guild, 20 arena kill, 21 arena winner, 22 help request, 23 system notice. Indent in pixels is added to text x 124 (private later lines use sender width, local/global/group their stored indents, system none). Limits: private 100 lines, local/global/group 300, system 100; wrap at 420 pixels into at most 6 lines with a hyphen past width. Only 7 rows are visible; scroll clamps to count - 7."
-sample = [{ "item.icon" = "iface.small-icon-1", "item.text" = "Guard  Move along now.", "item.color" = "#e6d2c8", "item.indent" = 0, "item.sender" = "Guard", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Bram  Want to hunt together?", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Bram", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Aria  Sure, give me a minute.", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Aria", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Cora  I will join too.", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Cora", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Bram  Great!", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Bram", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Aria  Where should we meet?", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Aria", "item.unread" = false }, { "item.icon" = "iface.small-icon-0", "item.text" = "Bram  By the fountain.", "item.color" = "#000000", "item.indent" = 0, "item.sender" = "Bram", "item.unread" = false }]
-fields = [
-  { key = "item.icon", name = "Line Icon", type = "graphic" },
-  { key = "item.text", name = "Line Text", type = "text" },
-  { key = "item.color", name = "Line Color", type = "color" },
-  { key = "item.indent", name = "Indent", type = "number" },
-  { key = "item.sender", name = "Sender", type = "text" },
-  { key = "item.unread", name = "Unread", type = "flag" },
-]
+key = "chat.second_private_unread"
+name = "Second Private Unread"
+type = "flag"
+description = "Whether the second private chat tab has unread messages."
+details = "A tab that is not open is marked unread when it gets a line and the line is not silent; opening the tab clears the mark. Unread labels use theme color chat-tab-highlight #dcc8aa; the active tab label is #ffffff, other labels #000000."
+sample = false
 
 [[value]]
-key = "status.character_name"
-name = "Character Name"
-type = "text"
-description = "The own character's name, capitalized."
-sample = "Aria"
+key = "chat.system_unread"
+name = "System Unread"
+type = "flag"
+description = "Whether the system chat tab has unread messages."
+details = "A tab that is not open is marked unread when it gets a line and the line is not silent; opening the tab clears the mark. Unread labels use theme color chat-tab-highlight #dcc8aa; the active tab label is #ffffff, other labels #000000."
+sample = false
 
 [[value]]
-key = "status.guild_name"
-name = "Guild Name"
-type = "text"
-description = "The own guild's name, capitalized."
-sample = "Night Watch"
-
-[[value]]
-key = "status.level"
-name = "Level"
+key = "drag.item_offset_x"
+name = "Dragged Item Offset X"
 type = "number"
-description = "Character level."
-sample = 7
+description = "Horizontal offset of a dragged item from the pointer."
+details = "Draw offset x from the pointer: -12 for narrow items (size <= 3), -24 for wide items; clipped to screen; alpha level 128 (half blend)."
+sample = -12
 
 [[value]]
-key = "status.health"
-name = "Health"
+key = "drag.item_offset_y"
+name = "Dragged Item Offset Y"
 type = "number"
-description = "Current health."
-sample = 86
+description = "Vertical offset of a dragged item from the pointer."
+details = "Draw offset y from the pointer: -(12 * size + 12) for narrow items, -(12 * size - 36) for wide items; clipped to screen; alpha level 128."
+sample = -24
 
 [[value]]
-key = "status.max_health"
-name = "Maximum Health"
+key = "group.count"
+name = "Group Member Count"
 type = "number"
-description = "Maximum health."
-sample = 100
-
-[[value]]
-key = "status.mana"
-name = "Mana"
-type = "number"
-description = "Current mana (tech points)."
-sample = 42
-
-[[value]]
-key = "status.max_mana"
-name = "Maximum Mana"
-type = "number"
-description = "Maximum mana (tech points)."
-sample = 60
-
-[[value]]
-key = "status.stamina"
-name = "Stamina"
-type = "number"
-description = "Current stamina."
-sample = 75
-
-[[value]]
-key = "status.max_stamina"
-name = "Maximum Stamina"
-type = "number"
-description = "Maximum stamina."
-sample = 100
-
-[[value]]
-key = "status.weight"
-name = "Weight Carried"
-type = "number"
-description = "Weight of carried and worn items."
-sample = 37
-
-[[value]]
-key = "status.max_weight"
-name = "Maximum Weight"
-type = "number"
-description = "Maximum weight the character can carry."
-sample = 100
-
-[[value]]
-key = "status.experience"
-name = "Experience"
-type = "number"
-description = "Total experience."
-sample = 1250
-
-[[value]]
-key = "status.experience_to_next_level"
-name = "Experience To Next Level"
-type = "number"
-description = "Experience left to the next level."
-sample = 300
-
-[[value]]
-key = "status.gold"
-name = "Gold"
-type = "number"
-description = "Gold carried."
-sample = 1234
-
-[[value]]
-key = "status.alignment_word"
-name = "Karma Word"
-type = "choice"
-description = "Alignment band word by karma: below -900 Demonic, -899..-500 Doomed, -499..-250 Cursed, -249..-100 Evil, -99..99 Neutral, 100..249 Good, 250..499 Blessed, 500..899 Saint, 900 and up Pure."
-choices = ["Demonic", "Doomed", "Cursed", "Evil", "Neutral", "Good", "Blessed", "Saint", "Pure"]
-sample = "Good"
-
-[[value]]
-key = "status.stat_str"
-name = "Strength"
-type = "number"
-description = "Strength stat."
-sample = 12
-
-[[value]]
-key = "status.stat_int"
-name = "Intelligence"
-type = "number"
-description = "Intelligence stat."
-sample = 7
-
-[[value]]
-key = "status.stat_wis"
-name = "Wisdom"
-type = "number"
-description = "Wisdom stat."
-sample = 9
-
-[[value]]
-key = "status.stat_agi"
-name = "Agility"
-type = "number"
-description = "Agility stat."
-sample = 14
-
-[[value]]
-key = "status.stat_con"
-name = "Constitution"
-type = "number"
-description = "Constitution stat."
-sample = 11
-
-[[value]]
-key = "status.stat_cha"
-name = "Charisma"
-type = "number"
-description = "Charisma stat."
-sample = 6
-
-[[value]]
-key = "status.damage_min"
-name = "Minimum Damage"
-type = "number"
-description = "Minimum attack damage."
-sample = 4
-
-[[value]]
-key = "status.damage_max"
-name = "Maximum Damage"
-type = "number"
-description = "Maximum attack damage."
-sample = 9
-
-[[value]]
-key = "status.hitrate"
-name = "Hit Rate"
-type = "number"
-description = "Attack hit rate."
-sample = 80
-
-[[value]]
-key = "status.armor"
-name = "Armor"
-type = "number"
-description = "Armor value."
-sample = 18
-
-[[value]]
-key = "status.dodge"
-name = "Dodge"
-type = "number"
-description = "Dodge value."
-sample = 25
-
-[[value]]
-key = "status.stat_points"
-name = "Stat Points"
-type = "number"
-description = "Unspent stat points. The six raise buttons are shown while this is more than 0 and blink with the 0..10 phase (lit on even phases past 5)."
+description = "Number of members in the group."
+details = "Number of group members."
 sample = 5
 
 [[value]]
-key = "status.skill_points"
-name = "Skill Points"
+key = "group.members"
+name = "Group Members"
+type = "list"
+description = "Members of the player's group."
+details = "Members of the own group. Leader icon is small icon 5 for the leader (is_leader >= 1), else small icon 9. Remove icon is group graphic 143: iface.group-icon-0 normal, 1 not removable (leader), 2 hovered; 56x10 at x 440, y 14 * row + 351. Columns: name x 124, level x 246, HP label x 305. Health bar fill starts at x 331, width equals health percent (not clamped, may pass 431), top 14 * row + 352, height 8; colors #3c8200 above 40, #caa400 from 21 to 40, #ff6432 at 20 or less; outline polyline screen (330,353),(332,351),(429,351),(431,353),(431,358),(429,360),(332,360),(330,358). Count color #e6e6e6."
+sample = [{ "item.health" = 82, "item.icon" = "iface.small-icon-5", "item.level" = 5, "item.name" = "Aria", "item.removable" = false, "item.remove_icon" = "iface.group-icon-1" }, { "item.health" = 35, "item.icon" = "iface.small-icon-9", "item.level" = 6, "item.name" = "Bram", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }, { "item.health" = 12, "item.icon" = "iface.small-icon-9", "item.level" = 7, "item.name" = "Cora", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }, { "item.health" = 64, "item.icon" = "iface.small-icon-9", "item.level" = 8, "item.name" = "Dax", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }, { "item.health" = 48, "item.icon" = "iface.small-icon-9", "item.level" = 9, "item.name" = "Elowen", "item.removable" = true, "item.remove_icon" = "iface.group-icon-0" }]
+fields = [
+  { key = "item.icon", name = "Leader Icon", type = "graphic" },
+  { key = "item.name", name = "Member Name", type = "text" },
+  { key = "item.level", name = "Member Level", type = "number" },
+  { key = "item.health", name = "Health Percent", type = "number" },
+  { key = "item.remove_icon", name = "Remove Icon", type = "graphic" },
+  { key = "item.removable", name = "Removable", type = "flag" },
+]
+
+[[value]]
+key = "group.thumb_offset"
+name = "Group Scroll Thumb Offset"
 type = "number"
-description = "Unspent skill points. Raise buttons are shown while this is more than 0 and a spell or skill is selected; in the spell panel the tooltip draw leaves the points text in the tooltip title color #e1e1e1."
-sample = 3
+description = "Position of the group scroll thumb."
+details = "Preview thumb offset in pixels for the group scroll bar."
+sample = 0
+
+[[value]]
+key = "help.lines"
+name = "Help Lines"
+type = "list"
+description = "Lines of the open help page."
+details = "The wrapped lines of the open help page, seven visible rows 14 pixels apart at x 108 (icon) and x 124 (text), MS Sans Serif 8 black (#000000). Lines come from ./help/<page>.ehf: only <tag> or <tag value> lines are read; tag bold sets line_flag 1 and draws the line bold (title lines use bold, not underline); link value sets the link target and draws the line underlined; newline inserts a blank line; <noicon> hides the icon; plain lines wrap at 420 px into at most 13 pieces with a hyphen past width. The first piece of a plain line without a link and not noicon gets small icon 1 (iface.small-icon-1, 13x13); blank lines have no icon. Clicking x 124..568, y 350..447 maps row = (y - 350) / 14, adds top_line, and follows the target when nonempty (plays select sound); the clicked link text becomes the new title line with line_flag true."
+sample = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.link" = "", "item.text" = "Endless help topics", "item.title" = true, "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.link" = "", "item.text" = "", "item.title" = false, "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.link" = "", "item.text" = "Click on a topic to read more..", "item.title" = false, "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.link" = "", "item.text" = "", "item.title" = false, "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.link" = "using", "item.text" = "1. Using the endless client", "item.title" = true, "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.link" = "buttons", "item.text" = "1.1 Buttons", "item.title" = false, "item.underlined" = true }, { "item.has_icon" = false, "item.icon" = "", "item.link" = "chat", "item.text" = "1.2 Chat Manual", "item.title" = false, "item.underlined" = true }]
+fields = [
+  { key = "item.icon", name = "Line Icon", type = "graphic" },
+  { key = "item.has_icon", name = "Has Icon", type = "flag" },
+  { key = "item.text", name = "Line Text", type = "text" },
+  { key = "item.link", name = "Link Target", type = "text" },
+  { key = "item.title", name = "Title Line", type = "flag" },
+  { key = "item.underlined", name = "Underlined", type = "flag" },
+]
+
+[[value]]
+key = "help.thumb_offset"
+name = "Help Scroll Thumb Offset"
+type = "number"
+description = "Position of the help scroll thumb."
+details = "Preview thumb offset in pixels for the help scroll bar."
+sample = 0
+
+[[value]]
+key = "hud.experience_segments"
+name = "Experience Bar Segments"
+type = "number"
+description = "Number of filled segments on the experience bar."
+details = "0 to 20 filled segments of the experience bar. Each segment is 5 percent; percent / 5, rounded down, 0 below 5%, full 20 above 98%. Recorded main-screen-base shows 17, 14, 15 and 16 segments."
+sample = 16
+
+[[value]]
+key = "hud.health_segments"
+name = "Health Bar Segments"
+type = "number"
+description = "Number of filled segments on the health bar."
+details = "0 to 20 filled segments of the 5-percent health bar. Each segment is 5 percent; percent / 5, rounded down, 0 below 5%, full 20 above 98%. Recorded main-screen-base shows 17, 14, 15 and 16 segments."
+sample = 17
+
+[[value]]
+key = "hud.mana_segments"
+name = "Mana Bar Segments"
+type = "number"
+description = "Number of filled segments on the mana bar."
+details = "0 to 20 filled segments of the mana bar. Each segment is 5 percent; percent / 5, rounded down, 0 below 5%, full 20 above 98%. Recorded main-screen-base shows 17, 14, 15 and 16 segments."
+sample = 14
+
+[[value]]
+key = "hud.show_experience_text"
+name = "Experience Numbers Shown"
+type = "flag"
+description = "Whether experience numbers are shown under the experience bar."
+details = "Shows the experience needed to the next level under the experience bar. Shown for 40 ticks after a click on its top-bar region; hides when the timer reaches 0. 0.0.28 has no automatic 14-tick show."
+sample = false
+
+[[value]]
+key = "hud.show_health_text"
+name = "Health Numbers Shown"
+type = "flag"
+description = "Whether health numbers are shown under the health bar."
+details = "Shows the health / maximum text under the health bar. Shown for 40 ticks after a click on its top-bar region; hides when the timer reaches 0. 0.0.28 has no automatic 14-tick show."
+sample = false
+
+[[value]]
+key = "hud.show_mana_text"
+name = "Mana Numbers Shown"
+type = "flag"
+description = "Whether mana numbers are shown under the mana bar."
+details = "Shows the mana / maximum text under the mana bar. Shown for 40 ticks after a click on its top-bar region; hides when the timer reaches 0. 0.0.28 has no automatic 14-tick show."
+sample = false
+
+[[value]]
+key = "hud.show_stamina_text"
+name = "Stamina Numbers Shown"
+type = "flag"
+description = "Whether stamina numbers are shown under the stamina bar."
+details = "Shows the stamina / maximum text under the stamina bar. Shown for 40 ticks after a click on its top-bar region; hides when the timer reaches 0. 0.0.28 has no automatic 14-tick show."
+sample = false
+
+[[value]]
+key = "hud.stamina_segments"
+name = "Stamina Bar Segments"
+type = "number"
+description = "Number of filled segments on the stamina bar."
+details = "0 to 20 filled segments of the stamina bar. Each segment is 5 percent; percent / 5, rounded down, 0 below 5%, full 20 above 98%. Recorded main-screen-base shows 17, 14, 15 and 16 segments."
+sample = 15
+
+[[value]]
+key = "inventory.drag_icon"
+name = "Dragged Item Picture"
+type = "graphic"
+description = "Picture of the item being dragged."
+details = "Item picture graphic dragged from inventory (gfx023 subitem resource 2 * graphic + 102); drawn at the pointer with alpha level 128 (half blend) and clipped to the screen. The background rectangle under it is saved before the draw and restored right after the flip."
+sample = 35
+
+[[value]]
+key = "inventory.dragging"
+name = "Dragging Inventory Item"
+type = "flag"
+description = "Whether an inventory item is being dragged."
+details = "Whether an item is picked up from the inventory or paperdoll. A left click in the 14x4 grid hit area x 110..477, y 334..442 picks up; drag starts at once and drag_started after the drag delay timer > 1."
+sample = false
+
+[[value]]
+key = "inventory.drop_blocked"
+name = "Inventory Drop Blocked"
+type = "flag"
+description = "Whether the dragged item cannot be dropped at the cursor."
+details = "True while dragging when two or more visible items overlap the target footprint; the highlight shows iface.slot-highlight-2 and the drop is refused."
+sample = false
+
+[[value]]
+key = "inventory.highlights"
+name = "Inventory Slot Highlights"
+type = "list"
+description = "Highlighted cells in the inventory grid."
+details = "The 23x23 slot highlight cells drawn in DrawInventoryGrid whenever has_hover is set (including the drop target while dragging) inside the 14x4 grid. Normal sprite is iface.slot-highlight-1 at cell x + 1, y; blocked sprite is iface.slot-highlight-2 when drop_blocked. An item covers all cells of its span: size <= 3 one column and size + 1 rows, size > 3 two columns and size - 3 rows."
+sample = []
+fields = [
+  { key = "item.column", name = "Column", type = "number" },
+  { key = "item.row", name = "Row", type = "number" },
+  { key = "item.blocked", name = "Blocked", type = "flag" },
+]
+
+[[value]]
+key = "inventory.hover_status"
+name = "Inventory Item Status Text"
+type = "text"
+description = "Status line text describing the hovered inventory item."
+details = "Display text for the hovered item: when amount > 1, Gold shows \"<amount> <Gold name>\" and other stacks show \"<name> x<amount>\"; gold with amount 1 shows \"1 <Gold name>\"; other single items show their name. Empty when nothing is hovered. It is both the Item status message body (the category prefix is added by ShowStatusMessage) and the single-line tooltip text. 0.0.28 has no weight/carried summary."
+sample = "Broadsword x5"
+
+[[value]]
+key = "inventory.item_icon_x"
+name = "Dragged Item Icon X"
+type = "number"
+description = "Horizontal position of the dragged item picture."
+details = "Draw x = drag x - half width: 12 for narrow items (size <= 3), else 24; the picture source rect is clipped to the screen."
+sample = 0
+
+[[value]]
+key = "inventory.item_icon_y"
+name = "Dragged Item Icon Y"
+type = "number"
+description = "Vertical position of the dragged item picture."
+details = "Draw y = drag y - half height: 12 * size + 12 for narrow items (size <= 3), else 12 * size - 36; the picture source rect is clipped to the screen."
+sample = 0
 
 [[value]]
 key = "inventory.items"
 name = "Inventory Items"
 type = "list"
-description = "The items on the 0.0.28 14-column by 4-row inventory grid (56 slots). An item of size <= 3 spans 1 column and size + 1 rows; size > 3 spans 2 columns and size - 3 rows. Column and row are the top-left cell; columns 0..13 and rows 0..3. Loaded items restore their saved layout slots, then the rest fill free cells; SaveLayout writes all 56 slots to LayoutKey_Inventory."
-sample = [{ "item.name" = "Gold", "item.icon" = 35, "item.amount" = 1234, "item.size" = 2, "item.column" = 0, "item.row" = 0, "item.columns" = 1, "item.rows" = 3, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 2", "item.icon" = 37, "item.amount" = 1, "item.size" = 1, "item.column" = 1, "item.row" = 0, "item.columns" = 1, "item.rows" = 2, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 3", "item.icon" = 39, "item.amount" = 1, "item.size" = 2, "item.column" = 2, "item.row" = 0, "item.columns" = 1, "item.rows" = 3, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 4", "item.icon" = 40, "item.amount" = 1, "item.size" = 2, "item.column" = 3, "item.row" = 0, "item.columns" = 1, "item.rows" = 3, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 5", "item.icon" = 41, "item.amount" = 1, "item.size" = 1, "item.column" = 4, "item.row" = 0, "item.columns" = 1, "item.rows" = 2, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 6", "item.icon" = 42, "item.amount" = 1, "item.size" = 1, "item.column" = 5, "item.row" = 0, "item.columns" = 1, "item.rows" = 2, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 7", "item.icon" = 43, "item.amount" = 1, "item.size" = 1, "item.column" = 6, "item.row" = 0, "item.columns" = 1, "item.rows" = 2, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 8", "item.icon" = 44, "item.amount" = 1, "item.size" = 2, "item.column" = 7, "item.row" = 0, "item.columns" = 1, "item.rows" = 3, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 9", "item.icon" = 45, "item.amount" = 1, "item.size" = 2, "item.column" = 8, "item.row" = 0, "item.columns" = 1, "item.rows" = 3, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 10", "item.icon" = 47, "item.amount" = 1, "item.size" = 1, "item.column" = 9, "item.row" = 0, "item.columns" = 1, "item.rows" = 2, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 11", "item.icon" = 49, "item.amount" = 1, "item.size" = 1, "item.column" = 10, "item.row" = 0, "item.columns" = 1, "item.rows" = 2, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 12", "item.icon" = 50, "item.amount" = 1, "item.size" = 2, "item.column" = 11, "item.row" = 0, "item.columns" = 1, "item.rows" = 3, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 13", "item.icon" = 212, "item.amount" = 1, "item.size" = 2, "item.column" = 12, "item.row" = 0, "item.columns" = 1, "item.rows" = 3, "item.weight" = 1, "item.visible" = true }, { "item.name" = "Item 14", "item.icon" = 213, "item.amount" = 1, "item.size" = 2, "item.column" = 13, "item.row" = 0, "item.columns" = 1, "item.rows" = 3, "item.weight" = 1, "item.visible" = true }]
+description = "Items in the inventory grid."
+details = "The items on the 0.0.28 14-column by 4-row inventory grid (56 slots). An item of size <= 3 spans 1 column and size + 1 rows; size > 3 spans 2 columns and size - 3 rows. Column and row are the top-left cell; columns 0..13 and rows 0..3. Loaded items restore their saved layout slots, then the rest fill free cells; SaveLayout writes all 56 slots to LayoutKey_Inventory."
+sample = [{ "item.amount" = 1234, "item.column" = 0, "item.columns" = 1, "item.icon" = 35, "item.name" = "Gold", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 1, "item.columns" = 1, "item.icon" = 37, "item.name" = "Item 2", "item.row" = 0, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 2, "item.columns" = 1, "item.icon" = 39, "item.name" = "Item 3", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 3, "item.columns" = 1, "item.icon" = 40, "item.name" = "Item 4", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 4, "item.columns" = 1, "item.icon" = 41, "item.name" = "Item 5", "item.row" = 0, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 5, "item.columns" = 1, "item.icon" = 42, "item.name" = "Item 6", "item.row" = 0, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 6, "item.columns" = 1, "item.icon" = 43, "item.name" = "Item 7", "item.row" = 0, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 7, "item.columns" = 1, "item.icon" = 44, "item.name" = "Item 8", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 8, "item.columns" = 1, "item.icon" = 45, "item.name" = "Item 9", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 9, "item.columns" = 1, "item.icon" = 47, "item.name" = "Item 10", "item.row" = 0, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 10, "item.columns" = 1, "item.icon" = 49, "item.name" = "Item 11", "item.row" = 0, "item.rows" = 2, "item.size" = 1, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 11, "item.columns" = 1, "item.icon" = 50, "item.name" = "Item 12", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 12, "item.columns" = 1, "item.icon" = 212, "item.name" = "Item 13", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }, { "item.amount" = 1, "item.column" = 13, "item.columns" = 1, "item.icon" = 213, "item.name" = "Item 14", "item.row" = 0, "item.rows" = 3, "item.size" = 2, "item.visible" = true, "item.weight" = 1 }]
 fields = [
   { key = "item.name", name = "Item Name", type = "text" },
   { key = "item.icon", name = "Item Picture", type = "graphic" },
@@ -408,97 +433,419 @@ fields = [
 ]
 
 [[value]]
-key = "inventory.hover_status"
-name = "Inventory Item Status Text"
-type = "text"
-description = "Display text for the hovered item: when amount > 1, Gold shows \"<amount> <Gold name>\" and other stacks show \"<name> x<amount>\"; gold with amount 1 shows \"1 <Gold name>\"; other single items show their name. Empty when nothing is hovered. It is both the Item status message body (the category prefix is added by ShowStatusMessage) and the single-line tooltip text. 0.0.28 has no weight/carried summary."
-sample = "Broadsword x5"
-
-[[value]]
 key = "inventory.tooltip_visible"
 name = "Inventory Tooltip Visible"
 type = "flag"
-description = "Whether the single-line hovered item tooltip is shown while hovering the inventory grid, not dragging, with a hovered item text width > 0."
+description = "Whether the item tooltip is shown over the inventory."
+details = "Whether the single-line hovered item tooltip is shown while hovering the inventory grid, not dragging, with a hovered item text width > 0."
 sample = false
 
 [[value]]
-key = "inventory.dragging"
-name = "Dragging Inventory Item"
+key = "item_tooltip.color"
+name = "Item Tooltip Text Color"
+type = "color"
+description = "Text color of the single-line item tooltip by item type."
+details = "Text color of the single-line item tooltip by item special: 0 and 5 #e1e1e1, 1 and 2 #f5c89c, 3 and 4 #fff0a5 (0.0.28 Gfx_interface.cpp:2736-2755 TColor literals 0xE1E1E1, 0x9CC8F5, 0xA5F0FF)."
+sample = "#e1e1e1"
+choices = ["#e1e1e1", "#f5c89c", "#fff0a5"]
+
+[[value]]
+key = "item_tooltip.height"
+name = "Item Tooltip Height"
+type = "number"
+description = "Height of the item tooltip."
+details = "Height is fixed at 18 pixels in 0.0.28 (one line only; no line list or scrolling). Sample 18."
+sample = 18
+
+[[value]]
+key = "item_tooltip.left"
+name = "Item Tooltip Left"
+type = "number"
+description = "Horizontal position of the item tooltip."
+details = "Screen x of the single-line item tooltip background: normally 26 * hover_col_end + 145 where hover_col_end = column + (1 when item size > 3); when 26 * hover_col_end + text_width + 165 >= 474 the tooltip goes left: if 26 * hover_col + 87 - text_width >= 145 it is drawn at that x. Text is at frame x + 10, y + 2. Sample 145."
+sample = 145
+
+[[value]]
+key = "item_tooltip.top"
+name = "Item Tooltip Top"
+type = "number"
+description = "Vertical position of the item tooltip."
+details = "Screen y of the single-line item tooltip background: 26 * hover_row_end + 342 (hover_row_end = row + extra_rows; extra_rows = size for narrow items, size - 4 for size > 3); text at frame y + 2. Sample 342."
+sample = 342
+
+[[value]]
+key = "item_tooltip.width"
+name = "Item Tooltip Width"
+type = "number"
+description = "Width of the item tooltip."
+details = "Width of the tooltip background in 0.0.28: text_width + 20 (GetTooltipRect(width, 18) takes source [0,19,width,18] from graphic 126). Sample 104."
+sample = 104
+
+[[value]]
+key = "main.clock_text"
+name = "Clock Widget Text"
+type = "text"
+description = "Text shown in the clock widget at the bottom right."
+details = "Current time text from TimeToStr(Time()), redrawn only when it changes. Centered in the 86x18 clock background at 543,452, text at y 455 in Arial 7 black (#000000). 0.0.28 has only this clock mode; no elapsed, weight or position modes."
+sample = "12:00:00 PM"
+
+[[value]]
+key = "main.frame_rate"
+name = "Frame Rate"
+type = "number"
+description = "Number of frames drawn in the last short interval."
+details = "Frames drawn in the last two hundred fast-timer ticks."
+sample = 0
+
+[[value]]
+key = "main.map_downloading"
+name = "Downloading Map"
 type = "flag"
-description = "Whether an item is picked up from the inventory or paperdoll. A left click in the 14x4 grid hit area x 110..477, y 334..442 picks up; drag starts at once and drag_started after the drag delay timer > 1."
+description = "Whether the map is being downloaded."
+details = "True while the map file is being downloaded: shows the loading box, the size text and the wait text."
 sample = false
 
 [[value]]
-key = "inventory.drop_blocked"
-name = "Inventory Drop Blocked"
+key = "main.map_size_kb"
+name = "Map Size In Kilobytes"
+type = "number"
+description = "Map size shown in the loading box."
+details = "map_file_size / 1024 + 1, shown in the loading box text. 3000 bytes gives 3, as recorded in main-screen-loading-map."
+sample = 3
+
+[[value]]
+key = "main.page"
+name = "Screen State"
+type = "choice"
+description = "Which part of the game screen is shown."
+details = "Which part of the game screen is drawn: the play view or the map loading view. Screen pages and map loading switch it."
+sample = "play"
+choices = ["play", "loading"]
+
+[[value]]
+key = "main.path_marker_alpha"
+name = "Path Marker Alpha Level"
+type = "number"
+description = "Transparency of the path marker."
+details = "24 * path marker timer + 12 (36, 60, 84, 108, 132, 156, 180 for timers 1 to 7)."
+sample = 180
+
+[[value]]
+key = "main.path_marker_frame"
+name = "Path Marker Frame"
+type = "number"
+description = "Picture frame of the path marker."
+details = "Frame 3 while path marker timer > 4, else frame 4."
+sample = 3
+
+[[value]]
+key = "main.path_marker_visible"
+name = "Path Marker Visible"
 type = "flag"
-description = "True while dragging when two or more visible items overlap the target footprint; the highlight shows iface.slot-highlight-2 and the drop is refused."
+description = "Whether the path marker is shown."
+details = "True when the map has a path marker and its 7-tick timer is running."
 sample = false
 
 [[value]]
-key = "spells.slots"
-name = "Spell Grid Slots"
+key = "main.path_marker_x"
+name = "Path Marker X"
+type = "number"
+description = "Horizontal position of the path marker."
+details = "Screen x of the path marker tile: map scroll offset x + 32 * tile_x - 32 * tile_y + 278, clipped to the map view; the BlitClippedAlpha view offset adds 9."
+sample = 278
+
+[[value]]
+key = "main.path_marker_y"
+name = "Path Marker Y"
+type = "number"
+description = "Vertical position of the path marker."
+details = "Screen y of the path marker tile: map scroll offset y + 16 * tile_x + 16 * tile_y + 134, clipped to the map view; the BlitClippedAlpha view offset adds 8."
+sample = 134
+
+[[value]]
+key = "main.shaking"
+name = "Screen Shake Running"
+type = "flag"
+description = "Whether a map quake is shaking the screen."
+details = "Whether the map view is shaking from a quake packet. The map view, items, figures, effects, name labels and balloons move by a random horizontal offset each screen effect tick; the interface and panels do not move. Duration = 3 * strength + 10 ticks; amplitude = 4 * strength + 10; offset = random(amplitude), optionally negated by random(2) >= 1; when duration <= 0 the offset becomes 0."
+sample = false
+
+[[value]]
+key = "main.show_frame_rate"
+name = "Show Frame Rate"
+type = "flag"
+description = "Whether the frame rate overlay is shown."
+details = "Whether the frame-rate number is drawn at the top-left after the hud_frame redraw (0.0.28 TMainForm.cpp:3276-3301, Arial 7 white at 2,2). Always false: set false in the constructor (TMainForm.cpp:83) and never turned on."
+sample = false
+
+[[value]]
+key = "main.status_line"
+name = "Status Line Text"
+type = "text"
+description = "Text shown on the bottom status line."
+details = "Status line text including its bracketed category prefix, built by ShowStatusMessage (Ctrl_interface.cpp:536-559): [ Button ], [ Action ], [ Warning ], [ Information ], [ Item ], [ Spell ], [ Skill ] and literal [ Npc ]; shown for 10 ticks. 0.0.28 supports only these categories and has no hold or Hotkey/Locker prefix."
+sample = "[ Information ] Welcome to Endless Online."
+
+[[value]]
+key = "main.status_message_visible"
+name = "Status Line Visible"
+type = "flag"
+description = "Whether the bottom status line is shown."
+details = "Whether a status message is currently shown. The tooltip_background strip is drawn at 99,452 (443x18) and text at 99,455 in Arial 7 black (#000000) while visible."
+sample = false
+
+[[value]]
+key = "main.tile_cursor_frame"
+name = "Tile Cursor Frame"
+type = "number"
+description = "Picture frame of the tile cursor."
+details = "Tile cursor frame from GetWideCellRect: 2 when a map item lies on the cursor tile; else 1 when the tile has a tile spec, a visible player or an npc; else 0. 3 and 4 are the path marker frames."
+sample = 0
+
+[[value]]
+key = "main.tile_cursor_visible"
+name = "Tile Cursor Visible"
+type = "flag"
+description = "Whether the tile cursor is shown."
+details = "True when the grid cursor setting is on, the cursor tile is inside the map, is not blocked, and its spec is not 18, and no player menu hover covers it."
+sample = false
+
+[[value]]
+key = "main.timed_text"
+name = "Timed Text"
+type = "text"
+description = "Short message shown in the center of the game screen."
+details = "Short centered text of ShowTimedText (for example the sleep text)."
+sample = "The map is loading..."
+
+[[value]]
+key = "main.timed_text_visible"
+name = "Timed Text Visible"
+type = "flag"
+description = "Whether the centered timed message is shown."
+details = "Whether timed text is running. ShowTimedText(text, duration) sets the text and duration; the sleep text uses 40 ticks (Packetproces.cpp:2564). 0.0.28 draws frames, top bars, corner and then Arial 9 white centered at x 320, y 156 while map warp/loading or timed text is active (TMainForm.cpp:944-996)."
+sample = false
+
+[[value]]
+key = "news.lines"
+name = "News Lines"
 type = "list"
-description = "The two visible rows of eight spell slots, 45x52 cells at 203,339; top row 0 to 2 (4 rows total). Each level bar is 36 px wide, 6 px high and drawn at half blend (alpha 128); its width is floor(36 * level / 100)."
-sample = [{ "item.icon" = 1, "item.name" = "Heal Self", "item.level" = 10, "item.column" = 0, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 2, "item.name" = "Spell 2", "item.level" = 27, "item.column" = 1, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 3, "item.name" = "Spell 3", "item.level" = 44, "item.column" = 2, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 4, "item.name" = "Spell 4", "item.level" = 61, "item.column" = 3, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 5, "item.name" = "Spell 5", "item.level" = 78, "item.column" = 4, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 3, "item.name" = "Spell 6", "item.level" = 15, "item.column" = 5, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 2, "item.name" = "Spell 7", "item.level" = 32, "item.column" = 6, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 2, "item.name" = "Spell 8", "item.level" = 49, "item.column" = 7, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 11, "item.name" = "Spell 9", "item.level" = 66, "item.column" = 0, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 12, "item.name" = "Spell 10", "item.level" = 83, "item.column" = 1, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 7, "item.name" = "Spell 11", "item.level" = 20, "item.column" = 2, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 7, "item.name" = "Spell 12", "item.level" = 37, "item.column" = 3, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 4, "item.name" = "Spell 13", "item.level" = 54, "item.column" = 4, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 13, "item.name" = "Spell 14", "item.level" = 71, "item.column" = 5, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 8, "item.name" = "Spell 15", "item.level" = 88, "item.column" = 6, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 9, "item.name" = "Spell 16", "item.level" = 25, "item.column" = 7, "item.row" = 1, "item.visible" = true, "item.selected" = false }]
+description = "Lines shown in the news panel."
+details = "The wrapped lines of the server's welcome news, seven visible rows 14 pixels apart at x 108 (marker) and x 124 (text). Up to eight news items are added; a blank line separates items; the first wrapped line of each item gets small icon 1 (iface.small-icon-1, 13x13) at 108, 14 * row + 350; lines wrap at 420 px in MS Sans Serif 8 into at most 13 pieces with a hyphen past width."
+sample = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
 fields = [
-  { key = "item.icon", name = "Icon", type = "graphic" },
-  { key = "item.name", name = "Spell Name", type = "text" },
-  { key = "item.level", name = "Spell Level", type = "number" },
-  { key = "item.column", name = "Column", type = "number" },
-  { key = "item.row", name = "Row", type = "number" },
-  { key = "item.visible", name = "Visible", type = "flag" },
-  { key = "item.selected", name = "Selected", type = "flag" },
+  { key = "item.icon", name = "Bullet Marker", type = "graphic" },
+  { key = "item.has_icon", name = "Has Marker", type = "flag" },
+  { key = "item.text", name = "Line Text", type = "text" },
+  { key = "item.marked", name = "First Line Of Item", type = "flag" },
+  { key = "item.underlined", name = "Underlined", type = "flag" },
 ]
 
 [[value]]
-key = "spells.selected_id"
-name = "Selected Spell Id"
-type = "number"
-description = "Id of the selected spell, -1 when none. A first left click on a spell slot selects it and immediately picks it up to drag; a quick second click uses it. Casting or using a spell during a cast can clear selection."
-sample = -1
+key = "news.scroll_hint_on"
+name = "News Scroll Hint Blinking"
+type = "flag"
+description = "Whether the news scroll hint arrow is blinking."
+details = "StartScrollHint activates when there are more than seven news lines: scroll_hint_frame cycles 0,1,2,3,-1,...; the down arrow draws lit (icon 2, panels.scroll-down state hover) when scroll_hint_frame > 1 or the arrow is hovered. Any scroll click or hover clears the hint."
+sample = false
 
 [[value]]
-key = "spells.selected_icon"
-name = "Selected Spell Icon"
+key = "news.thumb_offset"
+name = "News Scroll Thumb Offset"
+type = "number"
+description = "Preview thumb offset in pixels for the news scroll bar."
+sample = 0
+
+[[value]]
+key = "playerlist.count"
+name = "Shown Player Count"
+type = "number"
+description = "Number of players shown in the player list."
+details = "Number of players in the shown list."
+sample = 14
+
+[[value]]
+key = "playerlist.filter"
+name = "Player Filter"
+type = "choice"
+description = "Filter applied to the player list."
+details = "Filter of the online list."
+sample = "all"
+choices = ["all", "friends", "marked", "guild"]
+
+[[value]]
+key = "playerlist.shown"
+name = "Online Players"
+type = "list"
+description = "Players shown in the online player list."
+details = "The shown online players after the filter, sorted by name. Icon is small icon 12 for type 4, 13 for 9, 14 for 5, 15 for 10, 10 for 6, otherwise 9. Filter cycles all, friends (social friends), marked (types 4, 5, 9, 10), guild (only in a guild; own guild tag matching case-insensitively, dropping a trailing space in three-character tags). Names, second text, guild tag and class are capitalized; empty title/guild/class show -. 0.0.28 columns: name x 124, second x 236, guild x 348, class x 460; count text color #e6e6e6; rows black; row = top + (y - 347) / 14 for right click."
+sample = [{ "item.class" = "Warrior", "item.guild" = "NW", "item.icon" = "iface.small-icon-9", "item.name" = "Aria", "item.title" = "The Brave" }, { "item.class" = "Rogue", "item.guild" = "-", "item.icon" = "iface.small-icon-12", "item.name" = "Bram", "item.title" = "The Quiet" }, { "item.class" = "Mage", "item.guild" = "Sun", "item.icon" = "iface.small-icon-9", "item.name" = "Cora", "item.title" = "The Swift" }, { "item.class" = "Priest", "item.guild" = "-", "item.icon" = "iface.small-icon-13", "item.name" = "Dax", "item.title" = "The Kind" }, { "item.class" = "Archer", "item.guild" = "NW", "item.icon" = "iface.small-icon-14", "item.name" = "Elowen", "item.title" = "The Bold" }, { "item.class" = "Bard", "item.guild" = "Moon", "item.icon" = "iface.small-icon-9", "item.name" = "Finn", "item.title" = "The Wise" }, { "item.class" = "Warrior", "item.guild" = "-", "item.icon" = "iface.small-icon-15", "item.name" = "Gwen", "item.title" = "The Lost" }, { "item.class" = "Rogue", "item.guild" = "NW", "item.icon" = "iface.small-icon-10", "item.name" = "Hale", "item.title" = "The Brave" }, { "item.class" = "Mage", "item.guild" = "-", "item.icon" = "iface.small-icon-9", "item.name" = "Iris", "item.title" = "The Quiet" }, { "item.class" = "Priest", "item.guild" = "Sun", "item.icon" = "iface.small-icon-12", "item.name" = "Jory", "item.title" = "The Swift" }, { "item.class" = "Archer", "item.guild" = "-", "item.icon" = "iface.small-icon-9", "item.name" = "Kira", "item.title" = "The Kind" }, { "item.class" = "Bard", "item.guild" = "NW", "item.icon" = "iface.small-icon-13", "item.name" = "Lark", "item.title" = "The Bold" }, { "item.class" = "Warrior", "item.guild" = "Moon", "item.icon" = "iface.small-icon-14", "item.name" = "Mira", "item.title" = "The Wise" }, { "item.class" = "Rogue", "item.guild" = "-", "item.icon" = "iface.small-icon-15", "item.name" = "Nora", "item.title" = "The Lost" }]
+fields = [
+  { key = "item.icon", name = "Player Icon", type = "graphic" },
+  { key = "item.name", name = "Player Name", type = "text" },
+  { key = "item.title", name = "Second Column", type = "text" },
+  { key = "item.guild", name = "Guild Tag", type = "text" },
+  { key = "item.class", name = "Class", type = "text" },
+]
+
+[[value]]
+key = "playerlist.thumb_offset"
+name = "Player List Scroll Thumb Offset"
+type = "number"
+description = "Position of the player list scroll thumb."
+details = "Preview thumb offset in pixels for the player list scroll bar."
+sample = 0
+
+[[value]]
+key = "settings.balloons_text"
+name = "Speech Balloons Setting Text"
+type = "text"
+description = "Text shown for the speech balloons setting."
+details = "Enabled or Disabled, drawn lowercase in panel-settings."
+sample = "enabled"
+
+[[value]]
+key = "settings.filter_text"
+name = "Word Filter Setting Text"
+type = "text"
+description = "Text shown for the word filter setting."
+details = "Disabled, Normal or Exclusive, drawn lowercase in panel-settings."
+sample = "normal"
+
+[[value]]
+key = "settings.keyboard_text"
+name = "Keyboard Layout Text"
+type = "text"
+description = "Name of the selected keyboard layout."
+details = "Name of the selected keyboard layout from the client string table ids 254 to 257 (default English, Dutch, Swedish, French), drawn lowercase in panel-settings."
+sample = "english"
+
+[[value]]
+key = "settings.language_text"
+name = "Language Text"
+type = "text"
+description = "Language name shown in the settings panel."
+details = "Always the English word from the client's string table (GameText_English), drawn lowercase in panel-settings."
+sample = "english"
+
+[[value]]
+key = "settings.log_text"
+name = "Chat Log Setting Text"
+type = "text"
+description = "Text shown for the chat log setting."
+details = "Enabled or Disabled, drawn lowercase in panel-settings."
+sample = "disabled"
+
+[[value]]
+key = "settings.music_text"
+name = "Music Setting Text"
+type = "text"
+description = "Text shown for the music volume setting."
+details = "Enabled or Disabled only (drawn lowercase in panel-settings); 0.0.28 has no volume percentage state."
+sample = "disabled"
+
+[[value]]
+key = "settings.private_text"
+name = "Private Messages Setting Text"
+type = "text"
+description = "Text shown for the private messages setting."
+details = "Enabled or Disabled, drawn lowercase in panel-settings."
+sample = "enabled"
+
+[[value]]
+key = "settings.requests_text"
+name = "Player Requests Setting Text"
+type = "text"
+description = "Text shown for the player requests setting."
+details = "Enabled or Disabled, drawn lowercase in panel-settings."
+sample = "enabled"
+
+[[value]]
+key = "settings.shadows_text"
+name = "Shadows Setting Text"
+type = "text"
+description = "Enabled or Disabled, drawn lowercase in panel-settings."
+sample = "enabled"
+
+[[value]]
+key = "settings.sound_text"
+name = "Sound Setting Text"
+type = "text"
+description = "Text shown for the sound volume setting."
+details = "Enabled or Disabled only (drawn lowercase in panel-settings); 0.0.28 has no volume percentage state."
+sample = "enabled"
+
+[[value]]
+key = "skills.drag_icon"
+name = "Dragged Skill Icon"
 type = "graphic"
-description = "Icon number of the selected spell; resource icon + 100 in gfx025, frame 0."
+description = "Picture of the skill being dragged."
+details = "Skill icon number dragged from the skill grid (gfx025 resource icon + 100, frame 1 rect [34,0,68,32]); drawn at the pointer offset -16,-16 with alpha level 128 and clipped."
 sample = 1
 
 [[value]]
-key = "spells.selected_name"
-name = "Selected Spell Name"
-type = "text"
-description = "Selected spell name, cut to 68 pixels with two dots when too wide, centered at x 150, y 378."
-sample = "Heal Self"
+key = "skills.dragging"
+name = "Dragging Skill"
+type = "flag"
+description = "Whether a skill is being dragged."
+details = "Whether a skill is being dragged; right click or leaving the grid cancels."
+sample = false
 
 [[value]]
-key = "spells.selected_level"
-name = "Selected Spell Level"
+key = "skills.hover_status"
+name = "Skill Hover Status Text"
+type = "text"
+description = "Status line text for the hovered skill."
+details = "Status line text for the hovered skill: its category name and name."
+sample = "[ Skill ] Heal Self"
+
+[[value]]
+key = "skills.raise_lit"
+name = "Skill Raise Buttons Lit"
+type = "flag"
+description = "Whether the skill raise buttons are lit."
+details = "True during the blink phase of the raise buttons when skill points are left: blink phase > 5, lit on even phases 0..10."
+sample = false
+
+[[value]]
+key = "skills.selected_icon"
+name = "Selected Skill Icon"
+type = "graphic"
+description = "Icon of the selected skill."
+details = "Icon number of the selected skill; resource icon + 100 in gfx025, frame 0."
+sample = 1
+
+[[value]]
+key = "skills.selected_id"
+name = "Selected Skill Id"
 type = "number"
-description = "Level of the selected spell, 0 to 100, drawn at 134,408 when selected; otherwise 0."
+description = "Id of the selected skill."
+details = "Id of the selected skill, -1 when none. A left click selects the skill and starts dragging it at once."
+sample = -1
+
+[[value]]
+key = "skills.selected_level"
+name = "Selected Skill Level"
+type = "number"
+description = "Level of the selected skill."
+details = "Level of the selected skill, 0 to 100, drawn at 134,408 when selected; otherwise 0."
 sample = 10
 
 [[value]]
-key = "spells.hover_status"
-name = "Spell Hover Status Text"
+key = "skills.selected_name"
+name = "Selected Skill Name"
 type = "text"
-description = "Status line text for the hovered spell: its category name and name."
-sample = "[ Spell ] Heal Self"
-
-[[value]]
-key = "spells.dragging"
-name = "Dragging Spell"
-type = "flag"
-description = "Whether a spell is being dragged; right click or leaving the grid cancels."
-sample = false
+description = "Name of the selected skill."
+details = "Selected skill name, cut to 68 pixels with two dots when too wide, centered at x 150, y 378."
+sample = "Heal Self"
 
 [[value]]
 key = "skills.slots"
 name = "Skill Grid Slots"
 type = "list"
-description = "The two visible rows of eight skill slots, 45x52 cells at 203,339; top row 0 to 2 (4 rows total). Each level bar is 36 px wide, 6 px high and drawn at half blend (alpha 128); its width is floor(36 * level / 100)."
-sample = [{ "item.icon" = 1, "item.name" = "Heal Self", "item.level" = 10, "item.column" = 0, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 2, "item.name" = "Skill 2", "item.level" = 23, "item.column" = 1, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 3, "item.name" = "Skill 3", "item.level" = 36, "item.column" = 2, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 4, "item.name" = "Skill 4", "item.level" = 49, "item.column" = 3, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 5, "item.name" = "Skill 5", "item.level" = 62, "item.column" = 4, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 3, "item.name" = "Skill 6", "item.level" = 75, "item.column" = 5, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 2, "item.name" = "Skill 7", "item.level" = 88, "item.column" = 6, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 2, "item.name" = "Skill 8", "item.level" = 21, "item.column" = 7, "item.row" = 0, "item.visible" = true, "item.selected" = false }, { "item.icon" = 11, "item.name" = "Skill 9", "item.level" = 34, "item.column" = 0, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 12, "item.name" = "Skill 10", "item.level" = 47, "item.column" = 1, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 7, "item.name" = "Skill 11", "item.level" = 60, "item.column" = 2, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 7, "item.name" = "Skill 12", "item.level" = 73, "item.column" = 3, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 4, "item.name" = "Skill 13", "item.level" = 86, "item.column" = 4, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 13, "item.name" = "Skill 14", "item.level" = 19, "item.column" = 5, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 8, "item.name" = "Skill 15", "item.level" = 32, "item.column" = 6, "item.row" = 1, "item.visible" = true, "item.selected" = false }, { "item.icon" = 9, "item.name" = "Skill 16", "item.level" = 45, "item.column" = 7, "item.row" = 1, "item.visible" = true, "item.selected" = false }]
+description = "Skill slots shown in the skill grid."
+details = "The two visible rows of eight skill slots, 45x52 cells at 203,339; top row 0 to 2 (4 rows total). Each level bar is 36 px wide, 6 px high and drawn at half blend (alpha 128); its width is floor(36 * level / 100)."
+sample = [{ "item.column" = 0, "item.icon" = 1, "item.level" = 10, "item.name" = "Heal Self", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 1, "item.icon" = 2, "item.level" = 23, "item.name" = "Skill 2", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 2, "item.icon" = 3, "item.level" = 36, "item.name" = "Skill 3", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 3, "item.icon" = 4, "item.level" = 49, "item.name" = "Skill 4", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 4, "item.icon" = 5, "item.level" = 62, "item.name" = "Skill 5", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 5, "item.icon" = 3, "item.level" = 75, "item.name" = "Skill 6", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 6, "item.icon" = 2, "item.level" = 88, "item.name" = "Skill 7", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 7, "item.icon" = 2, "item.level" = 21, "item.name" = "Skill 8", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 0, "item.icon" = 11, "item.level" = 34, "item.name" = "Skill 9", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 1, "item.icon" = 12, "item.level" = 47, "item.name" = "Skill 10", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 2, "item.icon" = 7, "item.level" = 60, "item.name" = "Skill 11", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 3, "item.icon" = 7, "item.level" = 73, "item.name" = "Skill 12", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 4, "item.icon" = 4, "item.level" = 86, "item.name" = "Skill 13", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 5, "item.icon" = 13, "item.level" = 19, "item.name" = "Skill 14", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 6, "item.icon" = 8, "item.level" = 32, "item.name" = "Skill 15", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 7, "item.icon" = 9, "item.level" = 45, "item.name" = "Skill 16", "item.row" = 1, "item.selected" = false, "item.visible" = true }]
 fields = [
   { key = "item.icon", name = "Icon", type = "graphic" },
   { key = "item.name", name = "Skill Name", type = "text" },
@@ -510,293 +857,202 @@ fields = [
 ]
 
 [[value]]
-key = "skills.selected_id"
-name = "Selected Skill Id"
+key = "skills.thumb_offset"
+name = "Skills Scroll Thumb Offset"
 type = "number"
-description = "Id of the selected skill, -1 when none. A left click selects the skill and starts dragging it at once."
-sample = -1
-
-[[value]]
-key = "skills.selected_icon"
-name = "Selected Skill Icon"
-type = "graphic"
-description = "Icon number of the selected skill; resource icon + 100 in gfx025, frame 0."
-sample = 1
-
-[[value]]
-key = "skills.selected_name"
-name = "Selected Skill Name"
-type = "text"
-description = "Selected skill name, cut to 68 pixels with two dots when too wide, centered at x 150, y 378."
-sample = "Heal Self"
-
-[[value]]
-key = "skills.selected_level"
-name = "Selected Skill Level"
-type = "number"
-description = "Level of the selected skill, 0 to 100, drawn at 134,408 when selected; otherwise 0."
-sample = 10
-
-[[value]]
-key = "skills.hover_status"
-name = "Skill Hover Status Text"
-type = "text"
-description = "Status line text for the hovered skill: its category name and name."
-sample = "[ Skill ] Heal Self"
-
-[[value]]
-key = "skills.dragging"
-name = "Dragging Skill"
-type = "flag"
-description = "Whether a skill is being dragged; right click or leaving the grid cancels."
-sample = false
-
-[[value]]
-key = "playerlist.shown"
-name = "Online Players"
-type = "list"
-description = "The shown online players after the filter, sorted by name. Icon is small icon 12 for type 4, 13 for 9, 14 for 5, 15 for 10, 10 for 6, otherwise 9. Filter cycles all, friends (social friends), marked (types 4, 5, 9, 10), guild (only in a guild; own guild tag matching case-insensitively, dropping a trailing space in three-character tags). Names, second text, guild tag and class are capitalized; empty title/guild/class show -. 0.0.28 columns: name x 124, second x 236, guild x 348, class x 460; count text color #e6e6e6; rows black; row = top + (y - 347) / 14 for right click."
-sample = [{ "item.icon" = "iface.small-icon-9", "item.name" = "Aria", "item.title" = "The Brave", "item.guild" = "NW", "item.class" = "Warrior" }, { "item.icon" = "iface.small-icon-12", "item.name" = "Bram", "item.title" = "The Quiet", "item.guild" = "-", "item.class" = "Rogue" }, { "item.icon" = "iface.small-icon-9", "item.name" = "Cora", "item.title" = "The Swift", "item.guild" = "Sun", "item.class" = "Mage" }, { "item.icon" = "iface.small-icon-13", "item.name" = "Dax", "item.title" = "The Kind", "item.guild" = "-", "item.class" = "Priest" }, { "item.icon" = "iface.small-icon-14", "item.name" = "Elowen", "item.title" = "The Bold", "item.guild" = "NW", "item.class" = "Archer" }, { "item.icon" = "iface.small-icon-9", "item.name" = "Finn", "item.title" = "The Wise", "item.guild" = "Moon", "item.class" = "Bard" }, { "item.icon" = "iface.small-icon-15", "item.name" = "Gwen", "item.title" = "The Lost", "item.guild" = "-", "item.class" = "Warrior" }, { "item.icon" = "iface.small-icon-10", "item.name" = "Hale", "item.title" = "The Brave", "item.guild" = "NW", "item.class" = "Rogue" }, { "item.icon" = "iface.small-icon-9", "item.name" = "Iris", "item.title" = "The Quiet", "item.guild" = "-", "item.class" = "Mage" }, { "item.icon" = "iface.small-icon-12", "item.name" = "Jory", "item.title" = "The Swift", "item.guild" = "Sun", "item.class" = "Priest" }, { "item.icon" = "iface.small-icon-9", "item.name" = "Kira", "item.title" = "The Kind", "item.guild" = "-", "item.class" = "Archer" }, { "item.icon" = "iface.small-icon-13", "item.name" = "Lark", "item.title" = "The Bold", "item.guild" = "NW", "item.class" = "Bard" }, { "item.icon" = "iface.small-icon-14", "item.name" = "Mira", "item.title" = "The Wise", "item.guild" = "Moon", "item.class" = "Warrior" }, { "item.icon" = "iface.small-icon-15", "item.name" = "Nora", "item.title" = "The Lost", "item.guild" = "-", "item.class" = "Rogue" }]
-fields = [
-  { key = "item.icon", name = "Player Icon", type = "graphic" },
-  { key = "item.name", name = "Player Name", type = "text" },
-  { key = "item.title", name = "Second Column", type = "text" },
-  { key = "item.guild", name = "Guild Tag", type = "text" },
-  { key = "item.class", name = "Class", type = "text" },
-]
-
-[[value]]
-key = "playerlist.count"
-name = "Shown Player Count"
-type = "number"
-description = "Number of players in the shown list."
-sample = 14
-
-[[value]]
-key = "playerlist.filter"
-name = "Player Filter"
-type = "choice"
-description = "Filter of the online list."
-choices = ["all", "friends", "marked", "guild"]
-sample = "all"
-
-[[value]]
-key = "group.members"
-name = "Group Members"
-type = "list"
-description = "Members of the own group. Leader icon is small icon 5 for the leader (is_leader >= 1), else small icon 9. Remove icon is group graphic 143: iface.group-icon-0 normal, 1 not removable (leader), 2 hovered; 56x10 at x 440, y 14 * row + 351. Columns: name x 124, level x 246, HP label x 305. Health bar fill starts at x 331, width equals health percent (not clamped, may pass 431), top 14 * row + 352, height 8; colors #3c8200 above 40, #caa400 from 21 to 40, #ff6432 at 20 or less; outline polyline screen (330,353),(332,351),(429,351),(431,353),(431,358),(429,360),(332,360),(330,358). Count color #e6e6e6."
-sample = [{ "item.icon" = "iface.small-icon-5", "item.name" = "Aria", "item.level" = 5, "item.health" = 82, "item.remove_icon" = "iface.group-icon-1", "item.removable" = false }, { "item.icon" = "iface.small-icon-9", "item.name" = "Bram", "item.level" = 6, "item.health" = 35, "item.remove_icon" = "iface.group-icon-0", "item.removable" = true }, { "item.icon" = "iface.small-icon-9", "item.name" = "Cora", "item.level" = 7, "item.health" = 12, "item.remove_icon" = "iface.group-icon-0", "item.removable" = true }, { "item.icon" = "iface.small-icon-9", "item.name" = "Dax", "item.level" = 8, "item.health" = 64, "item.remove_icon" = "iface.group-icon-0", "item.removable" = true }, { "item.icon" = "iface.small-icon-9", "item.name" = "Elowen", "item.level" = 9, "item.health" = 48, "item.remove_icon" = "iface.group-icon-0", "item.removable" = true }]
-fields = [
-  { key = "item.icon", name = "Leader Icon", type = "graphic" },
-  { key = "item.name", name = "Member Name", type = "text" },
-  { key = "item.level", name = "Member Level", type = "number" },
-  { key = "item.health", name = "Health Percent", type = "number" },
-  { key = "item.remove_icon", name = "Remove Icon", type = "graphic" },
-  { key = "item.removable", name = "Removable", type = "flag" },
-]
-
-[[value]]
-key = "group.count"
-name = "Group Member Count"
-type = "number"
-description = "Number of group members."
-sample = 5
-
-[[value]]
-key = "settings.sound_text"
-name = "Sound Setting Text"
-type = "text"
-description = "Enabled or Disabled only (drawn lowercase in panel-settings); 0.0.28 has no volume percentage state."
-sample = "enabled"
-
-[[value]]
-key = "settings.music_text"
-name = "Music Setting Text"
-type = "text"
-description = "Enabled or Disabled only (drawn lowercase in panel-settings); 0.0.28 has no volume percentage state."
-sample = "disabled"
-
-[[value]]
-key = "settings.keyboard_text"
-name = "Keyboard Layout Text"
-type = "text"
-description = "Name of the selected keyboard layout from the client string table ids 254 to 257 (default English, Dutch, Swedish, French), drawn lowercase in panel-settings."
-sample = "english"
-
-[[value]]
-key = "settings.language_text"
-name = "Language Text"
-type = "text"
-description = "Always the English word from the client's string table (GameText_English), drawn lowercase in panel-settings."
-sample = "english"
-
-[[value]]
-key = "settings.private_text"
-name = "Private Messages Setting Text"
-type = "text"
-description = "Enabled or Disabled, drawn lowercase in panel-settings."
-sample = "enabled"
-
-[[value]]
-key = "settings.balloons_text"
-name = "Speech Balloons Setting Text"
-type = "text"
-description = "Enabled or Disabled, drawn lowercase in panel-settings."
-sample = "enabled"
-
-[[value]]
-key = "settings.shadows_text"
-name = "Shadows Setting Text"
-type = "text"
-description = "Enabled or Disabled, drawn lowercase in panel-settings."
-sample = "enabled"
-
-[[value]]
-key = "settings.filter_text"
-name = "Word Filter Setting Text"
-type = "text"
-description = "Disabled, Normal or Exclusive, drawn lowercase in panel-settings."
-sample = "normal"
-
-[[value]]
-key = "settings.log_text"
-name = "Chat Log Setting Text"
-type = "text"
-description = "Enabled or Disabled, drawn lowercase in panel-settings."
-sample = "disabled"
-
-[[value]]
-key = "settings.requests_text"
-name = "Player Requests Setting Text"
-type = "text"
-description = "Enabled or Disabled, drawn lowercase in panel-settings."
-sample = "enabled"
-
-[[value]]
-key = "help.lines"
-name = "Help Lines"
-type = "list"
-description = "The wrapped lines of the open help page, seven visible rows 14 pixels apart at x 108 (icon) and x 124 (text), MS Sans Serif 8 black (#000000). Lines come from ./help/<page>.ehf: only <tag> or <tag value> lines are read; tag bold sets line_flag 1 and draws the line bold (title lines use bold, not underline); link value sets the link target and draws the line underlined; newline inserts a blank line; <noicon> hides the icon; plain lines wrap at 420 px into at most 13 pieces with a hyphen past width. The first piece of a plain line without a link and not noicon gets small icon 1 (iface.small-icon-1, 13x13); blank lines have no icon. Clicking x 124..568, y 350..447 maps row = (y - 350) / 14, adds top_line, and follows the target when nonempty (plays select sound); the clicked link text becomes the new title line with line_flag true."
-sample = [{ "item.icon" = "iface.small-icon-1", "item.has_icon" = true, "item.text" = "Endless help topics", "item.link" = "", "item.title" = true, "item.underlined" = false }, { "item.icon" = "", "item.has_icon" = false, "item.text" = "", "item.link" = "", "item.title" = false, "item.underlined" = false }, { "item.icon" = "", "item.has_icon" = false, "item.text" = "Click on a topic to read more..", "item.link" = "", "item.title" = false, "item.underlined" = false }, { "item.icon" = "", "item.has_icon" = false, "item.text" = "", "item.link" = "", "item.title" = false, "item.underlined" = false }, { "item.icon" = "iface.small-icon-1", "item.has_icon" = true, "item.text" = "1. Using the endless client", "item.link" = "using", "item.title" = true, "item.underlined" = false }, { "item.icon" = "", "item.has_icon" = false, "item.text" = "1.1 Buttons", "item.link" = "buttons", "item.title" = false, "item.underlined" = true }, { "item.icon" = "", "item.has_icon" = false, "item.text" = "1.2 Chat Manual", "item.link" = "chat", "item.title" = false, "item.underlined" = true }]
-fields = [
-  { key = "item.icon", name = "Line Icon", type = "graphic" },
-  { key = "item.has_icon", name = "Has Icon", type = "flag" },
-  { key = "item.text", name = "Line Text", type = "text" },
-  { key = "item.link", name = "Link Target", type = "text" },
-  { key = "item.title", name = "Title Line", type = "flag" },
-  { key = "item.underlined", name = "Underlined", type = "flag" },
-]
-
-[[value]]
-key = "news.lines"
-name = "News Lines"
-type = "list"
-description = "The wrapped lines of the server's welcome news, seven visible rows 14 pixels apart at x 108 (marker) and x 124 (text). Up to eight news items are added; a blank line separates items; the first wrapped line of each item gets small icon 1 (iface.small-icon-1, 13x13) at 108, 14 * row + 350; lines wrap at 420 px in MS Sans Serif 8 into at most 13 pieces with a hyphen past width."
-sample = [{ "item.icon" = "iface.small-icon-1", "item.has_icon" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.marked" = true, "item.underlined" = false }, { "item.icon" = "", "item.has_icon" = false, "item.text" = "", "item.marked" = false, "item.underlined" = false }, { "item.icon" = "iface.small-icon-1", "item.has_icon" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.marked" = true, "item.underlined" = false }, { "item.icon" = "", "item.has_icon" = false, "item.text" = "", "item.marked" = false, "item.underlined" = false }, { "item.icon" = "iface.small-icon-1", "item.has_icon" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.marked" = true, "item.underlined" = false }, { "item.icon" = "", "item.has_icon" = false, "item.text" = "", "item.marked" = false, "item.underlined" = false }, { "item.icon" = "iface.small-icon-1", "item.has_icon" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.marked" = true, "item.underlined" = false }]
-fields = [
-  { key = "item.icon", name = "Bullet Marker", type = "graphic" },
-  { key = "item.has_icon", name = "Has Marker", type = "flag" },
-  { key = "item.text", name = "Line Text", type = "text" },
-  { key = "item.marked", name = "First Line Of Item", type = "flag" },
-  { key = "item.underlined", name = "Underlined", type = "flag" },
-]
-
-[[value]]
-key = "main.tile_cursor_visible"
-name = "Tile Cursor Visible"
-type = "flag"
-description = "True when the grid cursor setting is on, the cursor tile is inside the map, is not blocked, and its spec is not 18, and no player menu hover covers it."
-sample = false
-
-[[value]]
-key = "main.tile_cursor_frame"
-name = "Tile Cursor Frame"
-type = "number"
-description = "Tile cursor frame from GetWideCellRect: 2 when a map item lies on the cursor tile; else 1 when the tile has a tile spec, a visible player or an npc; else 0. 3 and 4 are the path marker frames."
+description = "Position of the skill scroll thumb."
+details = "Preview thumb offset in pixels for the skills scroll bar."
 sample = 0
 
 [[value]]
-key = "main.path_marker_visible"
-name = "Path Marker Visible"
+key = "spells.drag_icon"
+name = "Dragged Spell Icon"
+type = "graphic"
+description = "Picture of the spell being dragged."
+details = "Spell icon number dragged from the spell grid (gfx025 resource icon + 100, frame 1 rect [34,0,68,32]); drawn at the pointer offset -16,-16 with alpha level 128 and clipped."
+sample = 1
+
+[[value]]
+key = "spells.dragging"
+name = "Dragging Spell"
 type = "flag"
-description = "True when the map has a path marker and its 7-tick timer is running."
+description = "Whether a spell is being dragged."
+details = "Whether a spell is being dragged; right click or leaving the grid cancels."
 sample = false
 
 [[value]]
-key = "main.path_marker_frame"
-name = "Path Marker Frame"
+key = "spells.hover_status"
+name = "Spell Hover Status Text"
+type = "text"
+description = "Status line text for the hovered spell."
+details = "Status line text for the hovered spell: its category name and name."
+sample = "[ Spell ] Heal Self"
+
+[[value]]
+key = "spells.raise_lit"
+name = "Spell Raise Buttons Lit"
+type = "flag"
+description = "Whether the spell raise buttons are lit."
+details = "True during the blink phase of the raise buttons when skill points are left: blink phase > 5, lit on even phases 0..10."
+sample = false
+
+[[value]]
+key = "spells.selected_icon"
+name = "Selected Spell Icon"
+type = "graphic"
+description = "Icon of the selected spell."
+details = "Icon number of the selected spell; resource icon + 100 in gfx025, frame 0."
+sample = 1
+
+[[value]]
+key = "spells.selected_id"
+name = "Selected Spell Id"
 type = "number"
-description = "Frame 3 while path marker timer > 4, else frame 4."
-sample = 3
+description = "Id of the selected spell."
+details = "Id of the selected spell, -1 when none. A first left click on a spell slot selects it and immediately picks it up to drag; a quick second click uses it. Casting or using a spell during a cast can clear selection."
+sample = -1
 
 [[value]]
-key = "main.path_marker_alpha"
-name = "Path Marker Alpha Level"
+key = "spells.selected_level"
+name = "Selected Spell Level"
 type = "number"
-description = "24 * path marker timer + 12 (36, 60, 84, 108, 132, 156, 180 for timers 1 to 7)."
-sample = 180
+description = "Level of the selected spell."
+details = "Level of the selected spell, 0 to 100, drawn at 134,408 when selected; otherwise 0."
+sample = 10
 
 [[value]]
-key = "main.path_marker_x"
-name = "Path Marker X"
+key = "spells.selected_name"
+name = "Selected Spell Name"
+type = "text"
+description = "Name of the selected spell."
+details = "Selected spell name, cut to 68 pixels with two dots when too wide, centered at x 150, y 378."
+sample = "Heal Self"
+
+[[value]]
+key = "spells.slots"
+name = "Spell Grid Slots"
+type = "list"
+description = "Spell slots shown in the spell grid."
+details = "The two visible rows of eight spell slots, 45x52 cells at 203,339; top row 0 to 2 (4 rows total). Each level bar is 36 px wide, 6 px high and drawn at half blend (alpha 128); its width is floor(36 * level / 100)."
+sample = [{ "item.column" = 0, "item.icon" = 1, "item.level" = 10, "item.name" = "Heal Self", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 1, "item.icon" = 2, "item.level" = 27, "item.name" = "Spell 2", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 2, "item.icon" = 3, "item.level" = 44, "item.name" = "Spell 3", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 3, "item.icon" = 4, "item.level" = 61, "item.name" = "Spell 4", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 4, "item.icon" = 5, "item.level" = 78, "item.name" = "Spell 5", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 5, "item.icon" = 3, "item.level" = 15, "item.name" = "Spell 6", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 6, "item.icon" = 2, "item.level" = 32, "item.name" = "Spell 7", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 7, "item.icon" = 2, "item.level" = 49, "item.name" = "Spell 8", "item.row" = 0, "item.selected" = false, "item.visible" = true }, { "item.column" = 0, "item.icon" = 11, "item.level" = 66, "item.name" = "Spell 9", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 1, "item.icon" = 12, "item.level" = 83, "item.name" = "Spell 10", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 2, "item.icon" = 7, "item.level" = 20, "item.name" = "Spell 11", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 3, "item.icon" = 7, "item.level" = 37, "item.name" = "Spell 12", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 4, "item.icon" = 4, "item.level" = 54, "item.name" = "Spell 13", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 5, "item.icon" = 13, "item.level" = 71, "item.name" = "Spell 14", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 6, "item.icon" = 8, "item.level" = 88, "item.name" = "Spell 15", "item.row" = 1, "item.selected" = false, "item.visible" = true }, { "item.column" = 7, "item.icon" = 9, "item.level" = 25, "item.name" = "Spell 16", "item.row" = 1, "item.selected" = false, "item.visible" = true }]
+fields = [
+  { key = "item.icon", name = "Icon", type = "graphic" },
+  { key = "item.name", name = "Spell Name", type = "text" },
+  { key = "item.level", name = "Spell Level", type = "number" },
+  { key = "item.column", name = "Column", type = "number" },
+  { key = "item.row", name = "Row", type = "number" },
+  { key = "item.visible", name = "Visible", type = "flag" },
+  { key = "item.selected", name = "Selected", type = "flag" },
+]
+
+[[value]]
+key = "spells.thumb_offset"
+name = "Spells Scroll Thumb Offset"
 type = "number"
-description = "Screen x of the path marker tile: map scroll offset x + 32 * tile_x - 32 * tile_y + 278, clipped to the map view; the BlitClippedAlpha view offset adds 9."
-sample = 278
+description = "Position of the spell scroll thumb."
+details = "Preview thumb offset in pixels for the spells scroll bar."
+sample = 0
 
 [[value]]
-key = "main.path_marker_y"
-name = "Path Marker Y"
+key = "status.alignment_word"
+name = "Karma Word"
+type = "choice"
+description = "Karma description word for the character's alignment."
+details = "Alignment band word by karma: below -900 Demonic, -899..-500 Doomed, -499..-250 Cursed, -249..-100 Evil, -99..99 Neutral, 100..249 Good, 250..499 Blessed, 500..899 Saint, 900 and up Pure."
+sample = "Good"
+choices = ["Demonic", "Doomed", "Cursed", "Evil", "Neutral", "Good", "Blessed", "Saint", "Pure"]
+
+[[value]]
+key = "status.armor"
+name = "Armor"
 type = "number"
-description = "Screen y of the path marker tile: map scroll offset y + 16 * tile_x + 16 * tile_y + 134, clipped to the map view; the BlitClippedAlpha view offset adds 8."
-sample = 134
+description = "Armor value shown on the status panel."
+details = "Armor value."
+sample = 18
 
 [[value]]
-key = "chat.first_private_unread"
-name = "First Private Unread"
-type = "flag"
-description = "A tab that is not open is marked unread when it gets a line and the line is not silent; opening the tab clears the mark. Unread labels use theme color chat-tab-highlight #dcc8aa; the active tab label is #ffffff, other labels #000000."
-sample = false
+key = "status.character_name"
+name = "Status Character Name"
+type = "text"
+description = "The character's name, capitalized."
+details = "The own character's name, capitalized."
+sample = "Aria"
 
 [[value]]
-key = "chat.second_private_unread"
-name = "Second Private Unread"
-type = "flag"
-description = "A tab that is not open is marked unread when it gets a line and the line is not silent; opening the tab clears the mark. Unread labels use theme color chat-tab-highlight #dcc8aa; the active tab label is #ffffff, other labels #000000."
-sample = false
+key = "status.damage_max"
+name = "Maximum Damage"
+type = "number"
+description = "Maximum attack damage."
+sample = 9
 
 [[value]]
-key = "chat.local_unread"
-name = "Local Unread"
-type = "flag"
-description = "A tab that is not open is marked unread when it gets a line and the line is not silent; opening the tab clears the mark. Unread labels use theme color chat-tab-highlight #dcc8aa; the active tab label is #ffffff, other labels #000000."
-sample = false
+key = "status.damage_min"
+name = "Minimum Damage"
+type = "number"
+description = "Minimum attack damage."
+sample = 4
 
 [[value]]
-key = "chat.global_unread"
-name = "Global Unread"
-type = "flag"
-description = "A tab that is not open is marked unread when it gets a line and the line is not silent; opening the tab clears the mark. Unread labels use theme color chat-tab-highlight #dcc8aa; the active tab label is #ffffff, other labels #000000."
-sample = false
+key = "status.dodge"
+name = "Dodge"
+type = "number"
+description = "Dodge value shown on the status panel."
+details = "Dodge value."
+sample = 25
 
 [[value]]
-key = "chat.group_unread"
-name = "Group Unread"
-type = "flag"
-description = "A tab that is not open is marked unread when it gets a line and the line is not silent; opening the tab clears the mark. Unread labels use theme color chat-tab-highlight #dcc8aa; the active tab label is #ffffff, other labels #000000."
-sample = false
+key = "status.experience"
+name = "Experience"
+type = "number"
+description = "Total experience points."
+details = "Total experience."
+sample = 1250
 
 [[value]]
-key = "chat.system_unread"
-name = "System Unread"
-type = "flag"
-description = "A tab that is not open is marked unread when it gets a line and the line is not silent; opening the tab clears the mark. Unread labels use theme color chat-tab-highlight #dcc8aa; the active tab label is #ffffff, other labels #000000."
-sample = false
+key = "status.experience_to_next_level"
+name = "Experience To Next Level"
+type = "number"
+description = "Experience points left to the next level."
+details = "Experience left to the next level."
+sample = 300
+
+[[value]]
+key = "status.gold"
+name = "Gold"
+type = "number"
+description = "Gold carried by the character."
+details = "Gold carried."
+sample = 1234
+
+[[value]]
+key = "status.guild_name"
+name = "Status Guild Name"
+type = "text"
+description = "The character's guild name, capitalized."
+details = "The own guild's name, capitalized."
+sample = "Night Watch"
+
+[[value]]
+key = "status.health"
+name = "Health"
+type = "number"
+description = "Current health points."
+details = "Current health."
+sample = 86
+
+[[value]]
+key = "status.hitrate"
+name = "Hit Rate"
+type = "number"
+description = "Attack hit rate."
+sample = 80
 
 [[value]]
 key = "status.icons"
 name = "Map And Equipment Status Icons"
 type = "list"
-description = "The status icons drawn from left to right at y 285, each 20x20 with alpha level 140, starting x = 14 and advancing 24 after each drawn icon. 0.0.28 order: PvP (when map type is PVP), SpellTarget (when spells->awaiting_target only), Weapon (when the own player has a weapon), Shield (when the own player has a shield). Sprite keys: panels.status-icon-pvp, panels.status-icon-target, panels.status-icon-weapon, panels.status-icon-shield from status icons graphic 146 GetStatusIconRect(icon, false) = [20 * icon, 0, 20, 20]. No boss/drain icons and no separate 602 target icon in 0.0.28. The status icons are followed by the view frame pieces in status-icons.toml."
+description = "Status icons for map effects and worn equipment."
+details = "The status icons drawn from left to right at y 285, each 20x20 with alpha level 140, starting x = 14 and advancing 24 after each drawn icon. 0.0.28 order: PvP (when map type is PVP), SpellTarget (when spells->awaiting_target only), Weapon (when the own player has a weapon), Shield (when the own player has a shield). Sprite keys: panels.status-icon-pvp, panels.status-icon-target, panels.status-icon-weapon, panels.status-icon-shield from status icons graphic 146 GetStatusIconRect(icon, false) = [20 * icon, 0, 20, 20]. No boss/drain icons and no separate 602 target icon in 0.0.28. The status icons are followed by the view frame pieces in status-icons.toml."
 sample = [{ "item.icon" = "panels.status-icon-weapon", "item.x" = 14, "item.y" = 285 }, { "item.icon" = "panels.status-icon-shield", "item.x" = 38, "item.y" = 285 }]
 fields = [
   { key = "item.icon", name = "Icon Sprite", type = "graphic" },
@@ -805,263 +1061,134 @@ fields = [
 ]
 
 [[value]]
-key = "inventory.item_icon_x"
-name = "Dragged Item Icon X"
+key = "status.level"
+name = "Level"
 type = "number"
-description = "Draw x = drag x - half width: 12 for narrow items (size <= 3), else 24; the picture source rect is clipped to the screen."
-sample = 0
+description = "Character level."
+sample = 7
 
 [[value]]
-key = "inventory.item_icon_y"
-name = "Dragged Item Icon Y"
+key = "status.mana"
+name = "Mana"
 type = "number"
-description = "Draw y = drag y - half height: 12 * size + 12 for narrow items (size <= 3), else 12 * size - 36; the picture source rect is clipped to the screen."
-sample = 0
+description = "Current mana points."
+details = "Current mana (tech points)."
+sample = 42
 
 [[value]]
-key = "inventory.highlights"
-name = "Inventory Slot Highlights"
-type = "list"
-description = "The 23x23 slot highlight cells drawn in DrawInventoryGrid whenever has_hover is set (including the drop target while dragging) inside the 14x4 grid. Normal sprite is iface.slot-highlight-1 at cell x + 1, y; blocked sprite is iface.slot-highlight-2 when drop_blocked. An item covers all cells of its span: size <= 3 one column and size + 1 rows, size > 3 two columns and size - 3 rows."
-sample = []
-fields = [
-  { key = "item.column", name = "Column", type = "number" },
-  { key = "item.row", name = "Row", type = "number" },
-  { key = "item.blocked", name = "Blocked", type = "flag" },
-]
-
-[[value]]
-key = "spells.raise_lit"
-name = "Spell Raise Buttons Lit"
-type = "flag"
-description = "True during the blink phase of the raise buttons when skill points are left: blink phase > 5, lit on even phases 0..10."
-sample = false
-
-[[value]]
-key = "skills.raise_lit"
-name = "Skill Raise Buttons Lit"
-type = "flag"
-description = "True during the blink phase of the raise buttons when skill points are left: blink phase > 5, lit on even phases 0..10."
-sample = false
-
-[[value]]
-key = "news.scroll_hint_on"
-name = "News Scroll Hint Blinking"
-type = "flag"
-description = "StartScrollHint activates when there are more than seven news lines: scroll_hint_frame cycles 0,1,2,3,-1,...; the down arrow draws lit (icon 2, panels.scroll-down state hover) when scroll_hint_frame > 1 or the arrow is hovered. Any scroll click or hover clears the hint."
-sample = false
-
-[[value]]
-key = "item_tooltip.left"
-name = "Item Tooltip Left"
+key = "status.max_health"
+name = "Maximum Health"
 type = "number"
-description = "Screen x of the single-line item tooltip background: normally 26 * hover_col_end + 145 where hover_col_end = column + (1 when item size > 3); when 26 * hover_col_end + text_width + 165 >= 474 the tooltip goes left: if 26 * hover_col + 87 - text_width >= 145 it is drawn at that x. Text is at frame x + 10, y + 2. Sample 145."
-sample = 145
+description = "Maximum health points."
+details = "Maximum health."
+sample = 100
 
 [[value]]
-key = "item_tooltip.top"
-name = "Item Tooltip Top"
+key = "status.max_mana"
+name = "Maximum Mana"
 type = "number"
-description = "Screen y of the single-line item tooltip background: 26 * hover_row_end + 342 (hover_row_end = row + extra_rows; extra_rows = size for narrow items, size - 4 for size > 3); text at frame y + 2. Sample 342."
-sample = 342
+description = "Maximum mana points."
+details = "Maximum mana (tech points)."
+sample = 60
 
 [[value]]
-key = "item_tooltip.width"
-name = "Item Tooltip Width"
+key = "status.max_stamina"
+name = "Maximum Stamina"
 type = "number"
-description = "Width of the tooltip background in 0.0.28: text_width + 20 (GetTooltipRect(width, 18) takes source [0,19,width,18] from graphic 126). Sample 104."
-sample = 104
+description = "Maximum stamina points."
+details = "Maximum stamina."
+sample = 100
 
 [[value]]
-key = "item_tooltip.height"
-name = "Item Tooltip Height"
+key = "status.max_weight"
+name = "Maximum Weight"
 type = "number"
-description = "Height is fixed at 18 pixels in 0.0.28 (one line only; no line list or scrolling). Sample 18."
-sample = 18
-
-[[value]]
-key = "actor.name_labels"
-name = "Name Labels"
-type = "list"
-description = "Hover/name labels over figures inside the map view, drawn after minimap and before status icons (Gfx_sprites.cpp:1574-1704). One label per visible entry: text is MS Sans Serif 8, capitalized, drawn at (1,0) of a surface whose width is text width + 8 and height 20 (ShowNameLabel sets label_height 20). Color palette from Gfx_playername.cpp:10-104: #ffffff default, #b9b9b9 gray, #e1e1e1 silver, #f5c89c light blue, #f5c89c violet (both use the same 0x9CC8F5 TColor in 0.0.28), #fff0a5 gold, #fafad2 cream. There are no element icons or element fields in 0.0.28. Player hover label x = 32*x - 32*y + scroll_x + 306 - (text_width - 4) / 2, y = 16*x + 16*y + scroll_y + 90 - text_height - 2 * gender, plus screen shake and view clip; player text label x = 32*x - 32*y + scroll_x + 308 - (name_tag_text_rect.right - 4) / 2, y = 16*x + 16*y + scroll_y + 84 - name_tag_text_rect.bottom - 2 * gender; npc label x = 32*x - 32*y + scroll_x + 306 - (text_width - 4) / 2, y = 16*x + 16*y + scroll_y + 135 - text_height - head_heights[graphic - 1] when label_shown and not walking/attacking; item hover label x = same 306 - (text_width - 4) / 2, y = + 135 - text_height. Players with health bar/damage state show none; otherwise emote > balloon > hover label > text label. Npcs with health/damage state show none; otherwise balloon > hover label. View clip adds (9, 8)."
-sample = []
-fields = [
-  { key = "item.text", name = "Label Text", type = "text" },
-  { key = "item.color", name = "Label Color", type = "color" },
-  { key = "item.x", name = "X", type = "number" },
-  { key = "item.y", name = "Y", type = "number" },
-]
-
-[[value]]
-key = "actor.health_bars"
-name = "Overhead Health Bars"
-type = "list"
-description = "Overhead health bars for players and npcs from the HUD sheet graphic 158 (0.0.28 Gfx_interface.cpp:206-217, 280-299; Gfx_npcs.cpp:130-455; Gfx_sprites.cpp:630-1395). Shadow rect [0,56,40,7] at half blend alpha 128, frame [0,28,40,7], fill rect from GetHealthBarRect(color,length) = [2, 7*color+37, length, 3] drawn at anchor +2,+2 (0..2 color rows: 0 green, 1 yellow, 2 red; no styles or second/third bars). Thresholds on the bar width: <= 5 red (row 2), 6..12 yellow (row 1), > 12 green (row 0); width = percent * 0.36 truncated, max 36. Player anchor: shadow/frame at screen_x - 18, screen_y - 25 - 2 * gender; fill at screen_x - 16, screen_y - 23 - 2 * gender; attack and walk poses add the frame offsets; floor and chair poses use screen_y - 7 and screen_y - 12 for shadow/frame (fill - 5 and - 10). NPC anchor: stand shadow/frame at screen_x - 26, stand_bar_y - 60 and fill at screen_x - 24, stand_bar_y - 58 where stand_bar_y = screen_y - head_heights[graphic - 1]; attack and walk poses use screen_x, attack_frame_offsets and the same -60/-58 offsets. All clipped to the map view (view offset 9, 8)."
-sample = []
-fields = [
-  { key = "item.x", name = "Screen X", type = "number" },
-  { key = "item.y", name = "Screen Y", type = "number" },
-  { key = "item.width", name = "Fill Width", type = "number" },
-  { key = "item.color", name = "Fill Color", type = "color" },
-]
-
-[[value]]
-key = "actor.emotes"
-name = "Emote Bubbles"
-type = "list"
-description = "A 50x50 emote face above a player from the emote sheet graphic 138, frame rect GetWideIconRect(frame) = [50 * frame, 0, 50, 50]; position x = 32*x - 32*y + scroll_x + 306 - 22, y = 16*x + 16*y + scroll_y + 90 - 48, plus animated step position and screen shake, clipped. Alpha by step: 0..1 level 170, step 2 level 150, step 3 level 130."
-sample = []
-fields = [
-  { key = "item.x", name = "Screen X", type = "number" },
-  { key = "item.y", name = "Screen Y", type = "number" },
-  { key = "item.frame", name = "Frame", type = "number" },
-  { key = "item.alpha", name = "Alpha Level", type = "number" },
-]
-
-[[value]]
-key = "actor.balloon_visible"
-name = "Speech Balloon Visible"
-type = "flag"
-description = "Whether a speech balloon is shown over a figure."
-sample = false
-
-[[value]]
-key = "actor.balloon_text"
-name = "Speech Balloon Text"
-type = "text"
-description = "Wrapped balloon text; 0.0.28 Gfx_sprites.cpp:1706-1782 and Gfx_npcs.cpp:546-622: max width 150, at most 6 lines, break at a space when the prefix reaches 100 px, hyphen when the width reaches 150 px. String trimmed_text = text.Trim() is computed but unused, so leading and trailing spaces are measured and drawn."
-sample = "Hello, traveler!"
-
-[[value]]
-key = "actor.balloon_style"
-name = "Speech Balloon Name Style"
-type = "number"
-description = "Balloon fill style: 0 white (#ffffff), 1 group tinted #dcc8aa (TColor 0xAAC8DC); body text and pen outline #101010; fill alpha level 160, text surface black color key; tail polyline points (text_width+15)/2-1,+1 and +2 at text_height+8..12. 0.0.28 has no sender name. Lifetime text length / 3 + 24 ticks."
-sample = 0
-
-[[value]]
-key = "actor.balloon_x"
-name = "Speech Balloon X"
-type = "number"
-description = "Screen x of the balloon: 32*x - 32*y + scroll_x + 302 - balloon_width / 2 where Player/Npc store balloon_width = text_width (widest wrapped line + 4); y uses 16*x + 16*y + scroll_y + 76 - balloon_height - 2 * gender for players (balloon_height = text_height) and + 112 - balloon_height - head_heights[graphic - 1] for npcs; shake adds to x, BlitClipped adds view offset (9, 8); recorded 276."
-sample = 276
-
-[[value]]
-key = "actor.balloon_y"
-name = "Speech Balloon Y"
-type = "number"
-description = "Screen y as described in actor.balloon_x; recorded 56."
-sample = 56
-
-[[value]]
-key = "actor.balloon_width"
-name = "Speech Balloon Width"
-type = "number"
-description = "Width of the filled bubble surface: text_width + 16 (0.0.28 Gfx_balloon.cpp:30), where text_width is the widest wrapped line width + 4 (Gfx_sprites.cpp:1753-1768). The stored balloon_width used for centering is text_width itself. Sample 86 for the 86x40 preview bubble."
-sample = 86
-
-[[value]]
-key = "actor.balloon_height"
-name = "Speech Balloon Height"
-type = "number"
-description = "Height of the filled bubble surface: text_height + 12 (0.0.28 Gfx_balloon.cpp:31), where text_height sums TextHeight + 1 for each line. The stored balloon_height used for positioning is text_height itself. Sample 40."
-sample = 41
-
-[[value]]
-key = "drag.item_offset_x"
-name = "Dragged Item Offset X"
-type = "number"
-description = "Draw offset x from the pointer: -12 for narrow items (size <= 3), -24 for wide items; clipped to screen; alpha level 128 (half blend)."
-sample = -12
-
-[[value]]
-key = "drag.item_offset_y"
-name = "Dragged Item Offset Y"
-type = "number"
-description = "Draw offset y from the pointer: -(12 * size + 12) for narrow items, -(12 * size - 36) for wide items; clipped to screen; alpha level 128."
-sample = -24
+description = "Maximum weight the character can carry."
+sample = 100
 
 [[value]]
 key = "status.raise_lit"
 name = "Status Raise Buttons Lit"
 type = "flag"
-description = "True during the blink phase of the six stat raise buttons when stat points are left: blink phase > 5, lit on even phases 0..10."
+description = "Whether the stat raise buttons are lit."
+details = "True during the blink phase of the six stat raise buttons when stat points are left: blink phase > 5, lit on even phases 0..10."
 sample = false
 
 [[value]]
-key = "inventory.drag_icon"
-name = "Dragged Item Picture"
-type = "graphic"
-description = "Item picture graphic dragged from inventory (gfx023 subitem resource 2 * graphic + 102); drawn at the pointer with alpha level 128 (half blend) and clipped to the screen. The background rectangle under it is saved before the draw and restored right after the flip."
-sample = 35
-
-[[value]]
-key = "spells.drag_icon"
-name = "Dragged Spell Icon"
-type = "graphic"
-description = "Spell icon number dragged from the spell grid (gfx025 resource icon + 100, frame 1 rect [34,0,68,32]); drawn at the pointer offset -16,-16 with alpha level 128 and clipped."
-sample = 1
-
-[[value]]
-key = "skills.drag_icon"
-name = "Dragged Skill Icon"
-type = "graphic"
-description = "Skill icon number dragged from the skill grid (gfx025 resource icon + 100, frame 1 rect [34,0,68,32]); drawn at the pointer offset -16,-16 with alpha level 128 and clipped."
-sample = 1
-
-[[value]]
-key = "item_tooltip.color"
-name = "Item Tooltip Text Color"
-type = "color"
-description = "Text color of the single-line item tooltip by item special: 0 and 5 #e1e1e1, 1 and 2 #f5c89c, 3 and 4 #fff0a5 (0.0.28 Gfx_interface.cpp:2736-2755 TColor literals 0xE1E1E1, 0x9CC8F5, 0xA5F0FF)."
-choices = ["#e1e1e1", "#f5c89c", "#fff0a5"]
-sample = "#e1e1e1"
-
-[[value]]
-key = "chat.scrollbar_position"
-name = "Chat Scroll Thumb Position"
+key = "status.skill_points"
+name = "Skill Points"
 type = "number"
-description = "Thumb offset in pixels from the 348 top of the chat track; the client starts every tab at 50 and updates it from the scroll ratio."
-sample = 50
+description = "Unspent skill points."
+details = "Unspent skill points. Raise buttons are shown while this is more than 0 and a spell or skill is selected; in the spell panel the tooltip draw leaves the points text in the tooltip title color #e1e1e1."
+sample = 3
 
 [[value]]
-key = "group.thumb_offset"
-name = "Group Scroll Thumb Offset"
+key = "status.stamina"
+name = "Stamina"
 type = "number"
-description = "Preview thumb offset in pixels for the group scroll bar."
-sample = 0
+description = "Current stamina points."
+details = "Current stamina."
+sample = 75
 
 [[value]]
-key = "help.thumb_offset"
-name = "Help Scroll Thumb Offset"
+key = "status.stat_agi"
+name = "Agility"
 type = "number"
-description = "Preview thumb offset in pixels for the help scroll bar."
-sample = 0
+description = "Agility stat value."
+details = "Agility stat."
+sample = 14
 
 [[value]]
-key = "news.thumb_offset"
-name = "News Scroll Thumb Offset"
+key = "status.stat_cha"
+name = "Charisma"
 type = "number"
-description = "Preview thumb offset in pixels for the news scroll bar."
-sample = 0
+description = "Charisma stat value."
+details = "Charisma stat."
+sample = 6
 
 [[value]]
-key = "playerlist.thumb_offset"
-name = "Player List Scroll Thumb Offset"
+key = "status.stat_con"
+name = "Constitution"
 type = "number"
-description = "Preview thumb offset in pixels for the player list scroll bar."
-sample = 0
+description = "Constitution stat value."
+details = "Constitution stat."
+sample = 11
 
 [[value]]
-key = "skills.thumb_offset"
-name = "Skills Scroll Thumb Offset"
+key = "status.stat_int"
+name = "Intelligence"
 type = "number"
-description = "Preview thumb offset in pixels for the skills scroll bar."
-sample = 0
+description = "Intelligence stat value."
+details = "Intelligence stat."
+sample = 7
 
 [[value]]
-key = "spells.thumb_offset"
-name = "Spells Scroll Thumb Offset"
+key = "status.stat_points"
+name = "Stat Points"
 type = "number"
-description = "Preview thumb offset in pixels for the spells scroll bar."
-sample = 0
+description = "Unspent stat points."
+details = "Unspent stat points. The six raise buttons are shown while this is more than 0 and blink with the 0..10 phase (lit on even phases past 5)."
+sample = 5
+
+[[value]]
+key = "status.stat_str"
+name = "Strength"
+type = "number"
+description = "Strength stat value."
+details = "Strength stat."
+sample = 12
+
+[[value]]
+key = "status.stat_wis"
+name = "Wisdom"
+type = "number"
+description = "Wisdom stat value."
+details = "Wisdom stat."
+sample = 9
+
+[[value]]
+key = "status.weight"
+name = "Weight Carried"
+type = "number"
+description = "Weight of carried and worn items."
+sample = 37

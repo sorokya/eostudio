@@ -6,6 +6,63 @@ use std::collections::BTreeMap;
 use super::*;
 
 #[test]
+fn values_and_actions_round_trip_details_canonically() {
+    let values_source = r##"[[value]]
+key = "demo.plain"
+name = "Demo Plain"
+type = "text"
+description = "Plain text shown to people."
+
+[[value]]
+key = "demo.value"
+name = "Demo Value"
+type = "number"
+description = "A readable sentence."
+details = "The exact rule from TMainForm.cpp:12-20."
+sample = 7
+"##;
+    let values = parse_values("gui/values.toml", values_source).expect("values parse");
+    assert_eq!(values[0].details, "");
+    assert_eq!(
+        values[1].details,
+        "The exact rule from TMainForm.cpp:12-20."
+    );
+    let written = write_values(&values);
+    assert_eq!(parse_values("gui/values.toml", &written).unwrap(), values);
+    assert_eq!(
+        write_values(&parse_values("gui/values.toml", &written).unwrap()),
+        written
+    );
+
+    let actions_source = r##"[[action]]
+key = "demo.close"
+name = "Close Demo"
+description = "Closes the demo screen."
+
+[[action]]
+key = "demo.open"
+name = "Open Demo"
+description = "Opens the demo screen."
+details = "Click region x10..20; plays the click sound."
+"##;
+    let actions = parse_actions("gui/actions.toml", actions_source).expect("actions parse");
+    assert_eq!(actions[0].details, "");
+    assert_eq!(
+        actions[1].details,
+        "Click region x10..20; plays the click sound."
+    );
+    let written = write_actions(&actions);
+    assert_eq!(
+        parse_actions("gui/actions.toml", &written).unwrap(),
+        actions
+    );
+    assert_eq!(
+        write_actions(&parse_actions("gui/actions.toml", &written).unwrap()),
+        written
+    );
+}
+
+#[test]
 fn theme_round_trips_canonically() {
     let source = r##"
 [colors]
@@ -902,6 +959,7 @@ fn checks_find_missing_refs_geometry_and_overlaps() {
             name: "List".to_owned(),
             kind: ValueType::List,
             description: String::new(),
+            details: String::new(),
             sample: Some(GuiValue::List(Vec::new())),
             fields: Vec::new(),
             choices: Vec::new(),

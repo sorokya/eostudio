@@ -2,49 +2,57 @@
 key = "menu.account_form.account_name"
 name = "New Account Name"
 type = "text"
-description = "Account name box on the create account screen."
+description = "Account name box on the Create Account screen."
+details = "Account name box on the create account screen."
 
 [[value]]
 key = "menu.account_form.confirm_password"
-name = "Confirm New Password"
+name = "Create Account Confirm Password"
 type = "text"
-description = "Confirmation box on the create account screen; shown as stars."
+description = "Confirmation box for the new password on the Create Account screen."
+details = "Confirmation box on the create account screen; shown as stars."
 
 [[value]]
 key = "menu.account_form.detail_a"
 name = "Account Detail A"
 type = "text"
-description = "First detail box on the create account screen (letters and spaces, 64 characters)."
+description = "First detail box on the Create Account screen."
+details = "First detail box on the create account screen (letters and spaces, 64 characters)."
 
 [[value]]
 key = "menu.account_form.detail_b"
 name = "Account Detail B"
 type = "text"
-description = "Second detail box on the create account screen (letters and spaces, 64 characters)."
+description = "Second detail box on the Create Account screen."
+details = "Second detail box on the create account screen (letters and spaces, 64 characters)."
 
 [[value]]
 key = "menu.account_form.email"
-name = "Email Address"
+name = "Create Account Email"
 type = "text"
-description = "Email box on the create account screen; the @ button types an at sign."
+description = "Email box on the Create Account screen; the at-sign button fills in @."
+details = "Email box on the create account screen; the @ button types an at sign."
 
 [[value]]
 key = "menu.account_form.password"
-name = "New Password"
+name = "Create Account Password"
 type = "text"
-description = "Password box on the create account screen; shown as stars."
+description = "Password box on the Create Account screen, shown as stars."
+details = "Password box on the create account screen; shown as stars."
 
 [[value]]
 key = "menu.account_progress"
 name = "Account Creation Progress"
 type = "number"
-description = "Reply progress 0 to 256 shown as the fill of the progress message box."
+description = "Progress of the account name check shown in the progress box."
+details = "Reply progress 0 to 256 shown as the fill of the progress message box."
 
 [[value]]
 key = "menu.artwork"
 name = "Main Menu Artwork"
 type = "graphic"
-description = "One of graphics 141 to 144, chosen at random for the main menu and login and character selection screens."
+description = "Random artwork shown behind the main menu, login and character selection screens."
+details = "One of graphics 141 to 144, chosen at random for the main menu and login and character selection screens."
 sample = "menu.artwork-141"
 choices = ["menu.artwork-141", "menu.artwork-142", "menu.artwork-143", "menu.artwork-144"]
 
@@ -52,39 +60,45 @@ choices = ["menu.artwork-141", "menu.artwork-142", "menu.artwork-143", "menu.art
 key = "menu.background"
 name = "Menu Background"
 type = "graphic"
-description = "One of the seven menu backdrops, graphics 130 to 136, chosen at random when the menu starts and advanced by the idle timer or the credits."
+description = "Random backdrop shown behind the menu screens."
+details = "One of the seven menu backdrops, graphics 130 to 136, chosen at random when the menu starts and advanced by the idle timer or the credits."
 sample = "menu.background-130"
 choices = ["menu.background-130", "menu.background-131", "menu.background-132", "menu.background-133", "menu.background-134", "menu.background-135", "menu.background-136"]
 
 [[value]]
 key = "menu.change_password.account_name"
-name = "Account Name"
+name = "Change Password Account Name"
 type = "text"
-description = "Account name box on the change password form."
+description = "Account name box on the Change Password form."
+details = "Account name box on the change password form."
 
 [[value]]
 key = "menu.change_password.confirm_password"
-name = "Confirm New Password"
+name = "Change Password Confirmation"
 type = "text"
-description = "Confirmation box on the change password form; shown as stars."
+description = "Confirmation box for the new password on the Change Password form."
+details = "Confirmation box on the change password form; shown as stars."
 
 [[value]]
 key = "menu.change_password.new_password"
-name = "New Password"
+name = "Change Password New Password"
 type = "text"
-description = "New password box on the change password form; shown as stars with strength."
+description = "New password box on the Change Password form, shown as stars."
+details = "New password box on the change password form; shown as stars with strength."
 
 [[value]]
 key = "menu.change_password.old_password"
 name = "Current Password"
 type = "text"
-description = "Current password box on the change password form; shown as stars."
+description = "Current password box on the Change Password form, shown as stars."
+details = "Current password box on the change password form; shown as stars."
 
 [[value]]
 key = "menu.character_1"
 name = "First Character"
 type = "figure"
-description = "Top character slot; the figure shows the server's hair, skin, gender and equipment."
+description = "Top character slot showing the character's hair, skin, gender and equipment."
+details = "Top character slot; the figure shows the server's hair, skin, gender and equipment."
 fields = [
   { key = "menu.character_1.name", name = "Name", type = "text" },
   { key = "menu.character_1.number", name = "Display number", type = "number" },
@@ -97,7 +111,8 @@ fields = [
 key = "menu.character_2"
 name = "Second Character"
 type = "figure"
-description = "Middle character slot."
+description = "Middle character slot showing the character's hair, skin, gender and equipment."
+details = "Middle character slot."
 fields = [
   { key = "menu.character_2.name", name = "Name", type = "text" },
   { key = "menu.character_2.number", name = "Display number", type = "number" },
@@ -110,7 +125,8 @@ fields = [
 key = "menu.character_3"
 name = "Third Character"
 type = "figure"
-description = "Bottom character slot."
+description = "Bottom character slot showing the character's hair, skin, gender and equipment."
+details = "Bottom character slot."
 fields = [
   { key = "menu.character_3.name", name = "Name", type = "text" },
   { key = "menu.character_3.number", name = "Display number", type = "number" },
@@ -121,15 +137,17 @@ fields = [
 
 [[value]]
 key = "menu.create_character.name"
-name = "Character Name"
+name = "Create Character Name"
 type = "text"
-description = "Character name box on the create character form (letters only, no spaces, case mode Name)."
+description = "Character name box on the Create Character form."
+details = "Character name box on the create character form (letters only, no spaces, case mode Name)."
 
 [[value]]
 key = "menu.credits_lines"
 name = "Credit Lines"
 type = "list"
-description = "The built-in credit list from Ctrl_credits.cpp: title, heading and name lines with their style letter (h, t, n), including theme author and co-authors when a theme is loaded."
+description = "Lines of credits scrolled on the Credits screen."
+details = "The built-in credit list from Ctrl_credits.cpp: title, heading and name lines with their style letter (h, t, n), including theme author and co-authors when a theme is loaded."
 fields = [
   { key = "item.text", name = "Credit line", type = "text" },
   { key = "item.style", name = "Line style", type = "text" },
@@ -140,96 +158,111 @@ fields = [
 key = "menu.credits_running"
 name = "Credits Running"
 type = "flag"
-description = "True while the credits lines scroll; when false the main-menu artwork is shown again on the credits screen."
+description = "Whether the credits lines are scrolling."
+details = "True while the credits lines scroll; when false the main-menu artwork is shown again on the credits screen."
 
 [[value]]
 key = "menu.grid_account.account_name"
-name = "Account Name"
+name = "Account Grid Account Name"
 type = "text"
-description = "Account name box on the account-name grid screen."
+description = "Account name box on the Account Name Grid screen."
+details = "Account name box on the account-name grid screen."
 
 [[value]]
 key = "menu.loading.class_file_needed"
 name = "Class File Needed"
 type = "flag"
-description = "The class data file is being downloaded."
+description = "Whether the class data file is being downloaded."
+details = "The class data file is being downloaded."
 
 [[value]]
 key = "menu.loading.entering_game"
 name = "Entering Game"
 type = "flag"
-description = "Set true on the twelfth loading pass once a character has been selected."
+description = "Whether loading has finished and the game is about to start."
+details = "Set true on the twelfth loading pass once a character has been selected."
 
 [[value]]
 key = "menu.loading.frame"
 name = "Loading Spinner Frame"
 type = "number"
-description = "Animation frame 0 to 3 of the loading spinner, loading frame divided by 2."
+description = "Which frame of the loading spinner is shown."
+details = "Animation frame 0 to 3 of the loading spinner, loading frame divided by 2."
 sample = 0
 
 [[value]]
 key = "menu.loading.guild_file_needed"
 name = "Guild File Needed"
 type = "flag"
-description = "The reserved guild data file is being downloaded."
+description = "Whether the guild data file is being downloaded."
+details = "The reserved guild data file is being downloaded."
 
 [[value]]
 key = "menu.loading.item_file_needed"
 name = "Item File Needed"
 type = "flag"
-description = "The item data file is being downloaded."
+description = "Whether the item data file is being downloaded."
+details = "The item data file is being downloaded."
 
 [[value]]
 key = "menu.loading.map_needed"
 name = "Map File Needed"
 type = "flag"
-description = "The server's map checksum differs and the map is being downloaded."
+description = "Whether the map is being downloaded because it differs from the server's copy."
+details = "The server's map checksum differs and the map is being downloaded."
 
 [[value]]
 key = "menu.loading.npc_file_needed"
 name = "NPC File Needed"
 type = "flag"
-description = "The NPC data file is being downloaded."
+description = "Whether the NPC data file is being downloaded."
+details = "The NPC data file is being downloaded."
 
 [[value]]
 key = "menu.loading.skill_file_needed"
 name = "Skill File Needed"
 type = "flag"
-description = "The skill data file is being downloaded."
+description = "Whether the skill data file is being downloaded."
+details = "The skill data file is being downloaded."
 
 [[value]]
 key = "menu.loading.tip"
 name = "Loading Tip"
 type = "text"
-description = "Loading tip chosen at random from nine client strings, wrapped at spaces to 180 pixels under the spinner."
+description = "The game tip shown below the loading spinner."
+details = "Loading tip chosen at random from nine client strings, wrapped at spaces to 180 pixels under the spinner."
 
 [[value]]
 key = "menu.login.account_name"
-name = "Account Name"
+name = "Login Account Name"
 type = "text"
-description = "Account name box on the two-box login screen (shown when the soft keypad is skipped)."
+description = "Account name box on the two-box login screen."
+details = "Account name box on the two-box login screen (shown when the soft keypad is skipped)."
 
 [[value]]
 key = "menu.login.password"
 name = "Password"
 type = "text"
-description = "Password box on the two-box login screen; shown as stars."
+description = "Password box on the two-box login screen, shown as stars."
+details = "Password box on the two-box login screen; shown as stars."
 
 [[value]]
 key = "menu.message.line_1"
 name = "First Message Line"
 type = "text"
-description = "First message line; wrapped at spaces into the two lines when wider than the wrap width."
+description = "First line of text in the menu message box."
+details = "First message line; wrapped at spaces into the two lines when wider than the wrap width."
 
 [[value]]
 key = "menu.message.shows_image"
 name = "Shows Information Picture"
 type = "flag"
-description = "True for the keypad information box: draws the key picture at 16, 56 and moves the text to x 100 with wrap 170."
+description = "Whether the keypad help message shows the keyboard picture."
+details = "True for the keypad information box: draws the key picture at 16, 56 and moves the text to x 100 with wrap 170."
 
 [[value]]
 key = "menu.message.title"
-name = "Message Title"
+name = "Menu Message Title"
 type = "text"
 description = "Title of the open menu message box."
 
@@ -237,36 +270,41 @@ description = "Title of the open menu message box."
 key = "menu.password_grid.account_name"
 name = "Account Name Shown"
 type = "text"
-description = "Capitalized account name drawn at 450, 261 above the soft keypad."
+description = "Account name shown above the password keypad."
+details = "Capitalized account name drawn at 450, 261 above the soft keypad."
 
 [[value]]
 key = "menu.password_grid.cursor_key"
 name = "Keypad Cursor Key"
 type = "graphic"
-description = "Sprite key menu.key-<column>-<row> of the key under the soft keypad cursor."
+description = "The key picture under the password keypad cursor."
+details = "Sprite key menu.key-<column>-<row> of the key under the soft keypad cursor."
 sample = "menu.key-0-0"
 
 [[value]]
 key = "menu.password_grid.grid_column"
 name = "Keypad Column"
 type = "number"
-description = "Blinking cursor column on the 6 by 6 letter pad, 0 to 5."
+description = "Column of the blinking cursor on the password keypad."
+details = "Blinking cursor column on the 6 by 6 letter pad, 0 to 5."
 
 [[value]]
 key = "menu.password_grid.grid_row"
 name = "Keypad Row"
 type = "number"
-description = "Blinking cursor row on the 6 by 6 letter pad, 0 to 5."
+description = "Row of the blinking cursor on the password keypad."
+details = "Blinking cursor row on the 6 by 6 letter pad, 0 to 5."
 
 [[value]]
 key = "menu.password_grid.password_masked"
 name = "Password Shown"
 type = "text"
-description = "Password drawn at 450, 305 as one star for each character."
+description = "The password shown as stars above the password keypad."
+details = "Password drawn at 450, 305 as one star for each character."
 
 [[value]]
 key = "menu.password_reset.account_name"
-name = "Account Name"
+name = "Password Reset Account Name"
 type = "text"
 description = "Account name entered in the first password reset step."
 
@@ -274,144 +312,167 @@ description = "Account name entered in the first password reset step."
 key = "menu.password_reset.code"
 name = "Reset Code"
 type = "text"
-description = "Seven-character code entered in the password reset email step."
+description = "Email reset code entered in the second password reset step."
+details = "Seven-character code entered in the password reset email step."
 
 [[value]]
 key = "menu.password_reset.confirm_password"
-name = "Confirm New Password"
+name = "Password Reset Confirmation"
 type = "text"
-description = "Confirmation box of the final reset step."
+description = "Confirmation box for the new password in the final reset step."
+details = "Confirmation box of the final reset step."
 
 [[value]]
 key = "menu.password_reset.cursor_x"
 name = "Password Reset Cursor Offset"
 type = "number"
-description = "Horizontal offset 0 to 3 of the step arrow from the 20/60 render tick counter."
+description = "Position of the animated step arrow on the password reset screen."
+details = "Horizontal offset 0 to 3 of the step arrow from the 20/60 render tick counter."
 sample = 0
 
 [[value]]
 key = "menu.password_reset.new_password"
-name = "New Password"
+name = "Password Reset New Password"
 type = "text"
-description = "New password box of the final reset step."
+description = "New password box in the final password reset step."
+details = "New password box of the final reset step."
 
 [[value]]
 key = "menu.preview.direction"
-name = "Preview Facing"
+name = "Chosen Preview Facing"
 type = "number"
-description = "0 down, 1 left, 2 up, 3 right; clicking the preview turns it."
+description = "Facing direction of the Create Character preview figure."
+details = "0 down, 1 left, 2 up, 3 right; clicking the preview turns it."
 
 [[value]]
 key = "menu.preview.gender"
 name = "Chosen Gender"
 type = "number"
-description = "0 male, 1 female."
+description = "Gender chosen for the Create Character preview."
+details = "0 male, 1 female."
 
 [[value]]
 key = "menu.preview.hair_color"
 name = "Chosen Hair Color"
 type = "number"
-description = "0 to 9."
+description = "Hair color chosen for the Create Character preview."
+details = "0 to 9."
 
 [[value]]
 key = "menu.preview.hair_page"
 name = "Hair Style Page"
 type = "number"
-description = "0 to last page; eight hair styles to a page."
+description = "Current page of hair styles on the Create Character form."
+details = "0 to last page; eight hair styles to a page."
 
 [[value]]
 key = "menu.preview.hair_style"
 name = "Chosen Hair Style"
 type = "number"
-description = "1 to hair style count (20 by default)."
+description = "Hair style chosen for the Create Character preview."
+details = "1 to hair style count (20 by default)."
 
 [[value]]
 key = "menu.preview.hair_style_column"
 name = "Hair Style Marker Column"
 type = "number"
-description = "Column 1 to 8 of the chosen hair style on its page: ((hair style - 1) mod 8) + 1."
+description = "Position of the chosen hair style marker on its page."
+details = "Column 1 to 8 of the chosen hair style on its page: ((hair style - 1) mod 8) + 1."
 sample = 1
 
 [[value]]
 key = "menu.preview.hair_style_count"
 name = "Hair Style Count"
 type = "number"
-description = "Number of hair styles the server allows (20 until the login configure reply)."
+description = "Number of hair styles the server allows."
+details = "Number of hair styles the server allows (20 until the login configure reply)."
 
 [[value]]
 key = "menu.preview.hair_style_visible"
 name = "Hair Style Marker Shown"
 type = "flag"
-description = "True when 8 * hair-page < hair-style <= 8 * hair-page + 8 and hair-style <= hair-style-count."
+description = "Whether the chosen hair style marker is shown on the current page."
+details = "True when 8 * hair-page < hair-style <= 8 * hair-page + 8 and hair-style <= hair-style-count."
 
 [[value]]
 key = "menu.preview.name_max_length"
 name = "Name Length Limit"
 type = "number"
-description = "Server name length from the login configure reply, clamped to 12 to 14 (12 by default)."
+description = "Maximum character name length allowed by the server."
+details = "Server name length from the login configure reply, clamped to 12 to 14 (12 by default)."
 
 [[value]]
 key = "menu.preview.next_hair_page"
 name = "Next Hair Page Exists"
 type = "flag"
-description = "True when 8 * hair-page + 8 < hair-style-count; draws the right hair arrow."
+description = "Whether a next page of hair styles exists."
+details = "True when 8 * hair-page + 8 < hair-style-count; draws the right hair arrow."
 
 [[value]]
 key = "menu.preview.skin"
 name = "Chosen Skin"
 type = "number"
-description = "0 to 11, capped by the server's skin count."
+description = "Skin tone chosen for the Create Character preview."
+details = "0 to 11, capped by the server's skin count."
 
 [[value]]
 key = "menu.preview.skin_count"
 name = "Skin Count"
 type = "number"
-description = "Number of skins the server allows (4 until the login configure reply)."
+description = "Number of skin tones the server allows."
+details = "Number of skins the server allows (4 until the login configure reply)."
 
 [[value]]
 key = "menu.preview.skin_locked"
 name = "Selected Skin Locked"
 type = "flag"
-description = "True when menu.preview.skin is at or above menu.preview.skin_count; draws the lock at 410, 90."
+description = "Whether the chosen skin tone is locked for this account."
+details = "True when menu.preview.skin is at or above menu.preview.skin_count; draws the lock at 410, 90."
 
 [[value]]
 key = "menu.preview_character"
 name = "Character Preview"
 type = "figure"
-description = "Preview figure drawn on the create character form, at the form's 385, 94 spot."
+description = "The preview figure shown on the Create Character form."
+details = "Preview figure drawn on the create character form, at the form's 385, 94 spot."
 
 [[value]]
 key = "menu.side_artwork"
 name = "Side Artwork"
 type = "graphic"
-description = "One of graphics 161 to 168, chosen at random for the account, password, signup and character selection screens."
+description = "Random artwork shown beside the menu screens."
+details = "One of graphics 161 to 168, chosen at random for the account, password, signup and character selection screens."
 sample = "menu.side-artwork-161"
 choices = ["menu.side-artwork-161", "menu.side-artwork-162", "menu.side-artwork-163", "menu.side-artwork-164", "menu.side-artwork-165", "menu.side-artwork-166", "menu.side-artwork-167", "menu.side-artwork-168"]
 
 [[value]]
 key = "menu.signup_code.account_name"
-name = "Account Name"
+name = "Signup Code Account Name"
 type = "text"
-description = "Account name shown on the signup code screen."
+description = "Account name shown on the Signup Code screen."
+details = "Account name shown on the signup code screen."
 
 [[value]]
 key = "menu.signup_code.code"
 name = "Signup Code"
 type = "text"
-description = "Seven-character signup code entered in the second signup step."
+description = "Email signup code entered on the Signup Code screen."
+details = "Seven-character signup code entered in the second signup step."
 
 [[value]]
 key = "menu.signup_code.cursor_x"
 name = "Signup Code Cursor Offset"
 type = "number"
-description = "Horizontal offset 0 to 3 of the step arrow from the 20/60 render tick counter."
+description = "Position of the animated step arrow on the Signup Code screen."
+details = "Horizontal offset 0 to 3 of the step arrow from the 20/60 render tick counter."
 sample = 0
 
 [[value]]
 key = "menu.signup_code.email"
-name = "Email Address"
+name = "Signup Code Email"
 type = "text"
-description = "Email address shown (scrolling when wider than 175 pixels, 26 characters at a time)."
+description = "Email address shown on the Signup Code screen."
+details = "Email address shown (scrolling when wider than 175 pixels, 26 characters at a time)."
 
 [[value]]
 key = "menu.text.scroll_offset"
@@ -423,13 +484,15 @@ description = "First visible line of the menu text window."
 key = "menu.text.scrollbar_position"
 name = "Text Scroll Thumb Position"
 type = "number"
-description = "Thumb offset 0 to 72 pixels from the top of its 72 pixel track."
+description = "Position of the menu text scroll thumb."
+details = "Thumb offset 0 to 72 pixels from the top of its 72 pixel track."
 
 [[value]]
 key = "menu.text_lines"
 name = "Text Window Lines"
 type = "list"
-description = "Lines of the menu text window, wrapped at spaces to 280 pixels. Up to seven lines are visible at once."
+description = "Lines of text shown in the menu text window."
+details = "Lines of the menu text window, wrapped at spaces to 280 pixels. Up to seven lines are visible at once."
 fields = [
   { key = "item.text", name = "Line text", type = "text" },
 ]
@@ -438,4 +501,5 @@ fields = [
 key = "menu.version_line"
 name = "Version Line"
 type = "text"
-description = "VersionString(major, minor, build, letter) + \" -h: \" + host, followed by \" -t: \" + theme name when a theme is loaded. Drawn at 28, 456 in Arial 7."
+description = "Version and server line shown in the corner of the menu."
+details = "VersionString(major, minor, build, letter) + \" -h: \" + host, followed by \" -t: \" + theme name when a theme is loaded. Drawn at 28, 456 in Arial 7."

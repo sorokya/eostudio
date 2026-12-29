@@ -2,49 +2,57 @@
 key = "menu.account_form.account_name"
 name = "New Account Name"
 type = "text"
-description = "Account name box on the create account screen (AlphanumericSpaces filter, spaces anywhere, 16 characters)."
+description = "Account name box on the Create Account screen."
+details = "Account name box on the create account screen (AlphanumericSpaces filter, spaces anywhere, 16 characters)."
 
 [[value]]
 key = "menu.account_form.confirm_password"
-name = "Confirm New Password"
+name = "Create Account Confirm Password"
 type = "text"
-description = "Confirmation box on the create account screen; 12 characters, AlphanumericSpaces filter, shown as stars, no strength meter."
+description = "Confirmation box for the new password on the Create Account screen."
+details = "Confirmation box on the create account screen; 12 characters, AlphanumericSpaces filter, shown as stars, no strength meter."
 
 [[value]]
 key = "menu.account_form.detail_a"
 name = "Account Detail A"
 type = "text"
-description = "First detail box on the create account screen (LettersSpaces filter, spaces anywhere, 64 characters)."
+description = "First detail box on the Create Account screen."
+details = "First detail box on the create account screen (LettersSpaces filter, spaces anywhere, 64 characters)."
 
 [[value]]
 key = "menu.account_form.detail_b"
 name = "Account Detail B"
 type = "text"
-description = "Second detail box on the create account screen (LettersSpaces filter, spaces anywhere, 64 characters)."
+description = "Second detail box on the Create Account screen."
+details = "Second detail box on the create account screen (LettersSpaces filter, spaces anywhere, 64 characters)."
 
 [[value]]
 key = "menu.account_form.email"
-name = "Email Address"
+name = "Create Account Email"
 type = "text"
-description = "Email box on the create account screen (NoPunctuation filter, spaces allowed, 64 characters); the @ button types an at sign."
+description = "Email box on the Create Account screen; the at-sign button fills in @."
+details = "Email box on the create account screen (NoPunctuation filter, spaces allowed, 64 characters); the @ button types an at sign."
 
 [[value]]
 key = "menu.account_form.password"
-name = "New Password"
+name = "Create Account Password"
 type = "text"
-description = "Password box on the create account screen; 12 characters, AlphanumericSpaces filter (letters, digits and spaces), shown as stars, no strength meter."
+description = "Password box on the Create Account screen, shown as stars."
+details = "Password box on the create account screen; 12 characters, AlphanumericSpaces filter (letters, digits and spaces), shown as stars, no strength meter."
 
 [[value]]
 key = "menu.account_progress"
 name = "Account Creation Progress"
 type = "number"
-description = "Account creation timer ticks 1 to 512; the progress box fill is account_progress / 2 pixels wide (0 to 256)."
+description = "Progress of the account name check shown in the progress box."
+details = "Account creation timer ticks 1 to 512; the progress box fill is account_progress / 2 pixels wide (0 to 256)."
 
 [[value]]
 key = "menu.artwork"
 name = "Main Menu Artwork"
 type = "graphic"
-description = "One of graphics 141 to 144, chosen at random for the main menu, login and password screens and again when the credits finish."
+description = "Random artwork shown behind the main menu, login and character selection screens."
+details = "One of graphics 141 to 144, chosen at random for the main menu, login and password screens and again when the credits finish."
 sample = "menu.artwork-141"
 choices = ["menu.artwork-141", "menu.artwork-142", "menu.artwork-143", "menu.artwork-144"]
 
@@ -52,39 +60,45 @@ choices = ["menu.artwork-141", "menu.artwork-142", "menu.artwork-143", "menu.art
 key = "menu.background"
 name = "Menu Background"
 type = "graphic"
-description = "One of the seven menu backdrops, graphics 130 to 136, chosen at random once when the menu starts; 0.0.28 never advances it (there is no idle-timer background change)."
+description = "Random backdrop shown behind the menu screens."
+details = "One of the seven menu backdrops, graphics 130 to 136, chosen at random once when the menu starts; 0.0.28 never advances it (there is no idle-timer background change)."
 sample = "menu.background-130"
 choices = ["menu.background-130", "menu.background-131", "menu.background-132", "menu.background-133", "menu.background-134", "menu.background-135", "menu.background-136"]
 
 [[value]]
 key = "menu.change_password.account_name"
-name = "Account Name"
+name = "Change Password Account Name"
 type = "text"
-description = "Account name box on the change password form (16 characters, AlphanumericSpaces filter, spaces allowed)."
+description = "Account name box on the Change Password form."
+details = "Account name box on the change password form (16 characters, AlphanumericSpaces filter, spaces allowed)."
 
 [[value]]
 key = "menu.change_password.confirm_password"
-name = "Confirm New Password"
+name = "Change Password Confirmation"
 type = "text"
-description = "Confirmation box on the change password form; 12 characters, AlphanumericSpaces filter, shown as stars, no strength meter."
+description = "Confirmation box for the new password on the Change Password form."
+details = "Confirmation box on the change password form; 12 characters, AlphanumericSpaces filter, shown as stars, no strength meter."
 
 [[value]]
 key = "menu.change_password.new_password"
-name = "New Password"
+name = "Change Password New Password"
 type = "text"
-description = "New password box on the change password form; 12 characters, AlphanumericSpaces filter, shown as stars, no strength meter."
+description = "New password box on the Change Password form, shown as stars."
+details = "New password box on the change password form; 12 characters, AlphanumericSpaces filter, shown as stars, no strength meter."
 
 [[value]]
 key = "menu.change_password.old_password"
 name = "Current Password"
 type = "text"
-description = "Current password box on the change password form; 12 characters, AlphanumericSpaces filter, shown as plain text (password mode is not set)."
+description = "Current password box on the Change Password form, shown as stars."
+details = "Current password box on the change password form; 12 characters, AlphanumericSpaces filter, shown as plain text (password mode is not set)."
 
 [[value]]
 key = "menu.character_1"
 name = "First Character"
 type = "figure"
-description = "Top character slot; the figure shows the server's hair, skin, gender and equipment."
+description = "Top character slot showing the character's hair, skin, gender and equipment."
+details = "Top character slot; the figure shows the server's hair, skin, gender and equipment."
 fields = [
   { key = "menu.character_1.name", name = "Name", type = "text" },
   { key = "menu.character_1.number", name = "Display number", type = "number" },
@@ -97,7 +111,8 @@ fields = [
 key = "menu.character_2"
 name = "Second Character"
 type = "figure"
-description = "Middle character slot."
+description = "Middle character slot showing the character's hair, skin, gender and equipment."
+details = "Middle character slot."
 fields = [
   { key = "menu.character_2.name", name = "Name", type = "text" },
   { key = "menu.character_2.number", name = "Display number", type = "number" },
@@ -110,7 +125,8 @@ fields = [
 key = "menu.character_3"
 name = "Third Character"
 type = "figure"
-description = "Bottom character slot."
+description = "Bottom character slot showing the character's hair, skin, gender and equipment."
+details = "Bottom character slot."
 fields = [
   { key = "menu.character_3.name", name = "Name", type = "text" },
   { key = "menu.character_3.number", name = "Display number", type = "number" },
@@ -121,15 +137,17 @@ fields = [
 
 [[value]]
 key = "menu.create_character.name"
-name = "Character Name"
+name = "Create Character Name"
 type = "text"
-description = "Character name box on the create character form (Letters filter, no spaces, 12 characters, typed as-is; no case mode)."
+description = "Character name box on the Create Character form."
+details = "Character name box on the create character form (Letters filter, no spaces, 12 characters, typed as-is; no case mode)."
 
 [[value]]
 key = "menu.credits_lines"
 name = "Credit Lines"
 type = "list"
-description = "Credit lines read from data/dat001.edf (verified against dat002.edf); fallback list when invalid. Styles are head, title and name (renderer also knows small)."
+description = "Lines of credits scrolled on the Credits screen."
+details = "Credit lines read from data/dat001.edf (verified against dat002.edf); fallback list when invalid. Styles are head, title and name (renderer also knows small)."
 fields = [
   { key = "item.text", name = "Credit line", type = "text" },
   { key = "item.style", name = "Line style", type = "text" },
@@ -140,102 +158,118 @@ fields = [
 key = "menu.credits_running"
 name = "Credits Running"
 type = "flag"
-description = "True while the credits lines scroll; when false the credits screen shows the main-menu artwork loaded when the credits finish."
+description = "Whether the credits lines are scrolling."
+details = "True while the credits lines scroll; when false the credits screen shows the main-menu artwork loaded when the credits finish."
 
 [[value]]
 key = "menu.grid_account.account_name"
-name = "Account Name"
+name = "Account Grid Account Name"
 type = "text"
-description = "Account name box on the account-name grid screen (16 characters, AlphanumericSpaces filter, spaces allowed; the same filter is used after a login failure)."
+description = "Account name box on the Account Name Grid screen."
+details = "Account name box on the account-name grid screen (16 characters, AlphanumericSpaces filter, spaces allowed; the same filter is used after a login failure)."
 
 [[value]]
 key = "menu.loading.class_file_needed"
 name = "Class File Needed"
 type = "flag"
-description = "The class data file is being downloaded."
+description = "Whether the class data file is being downloaded."
+details = "The class data file is being downloaded."
 
 [[value]]
 key = "menu.loading.entering_game"
 name = "Entering Game"
 type = "flag"
-description = "Set true when reply_timeout reaches 50 in UpdateIntroAndDelays (the reply wait then resets reply_timeout to 0)."
+description = "Whether loading has finished and the game is about to start."
+details = "Set true when reply_timeout reaches 50 in UpdateIntroAndDelays (the reply wait then resets reply_timeout to 0)."
 
 [[value]]
 key = "menu.loading.frame"
 name = "Loading Spinner Frame"
 type = "number"
-description = "Animation frame 0 to 3 of the loading spinner: loading_frame / 2; loading_frame advances every UpdateIntroAndDelays (20 fast ticks) and wraps at 8."
+description = "Which frame of the loading spinner is shown."
+details = "Animation frame 0 to 3 of the loading spinner: loading_frame / 2; loading_frame advances every UpdateIntroAndDelays (20 fast ticks) and wraps at 8."
 sample = 0
 
 [[value]]
 key = "menu.loading.guild_file_needed"
 name = "Guild File Needed"
 type = "flag"
-description = "The reserved guild data file is being downloaded."
+description = "Whether the guild data file is being downloaded."
+details = "The reserved guild data file is being downloaded."
 
 [[value]]
 key = "menu.loading.item_file_needed"
 name = "Item File Needed"
 type = "flag"
-description = "The item data file is being downloaded."
+description = "Whether the item data file is being downloaded."
+details = "The item data file is being downloaded."
 
 [[value]]
 key = "menu.loading.map_needed"
 name = "Map File Needed"
 type = "flag"
-description = "The server's map checksum differs and the map is being downloaded."
+description = "Whether the map is being downloaded because it differs from the server's copy."
+details = "The server's map checksum differs and the map is being downloaded."
 
 [[value]]
 key = "menu.loading.npc_file_needed"
 name = "NPC File Needed"
 type = "flag"
-description = "The NPC data file is being downloaded."
+description = "Whether the NPC data file is being downloaded."
+details = "The NPC data file is being downloaded."
 
 [[value]]
 key = "menu.loading.skill_file_needed"
 name = "Skill File Needed"
 type = "flag"
-description = "The skill data file is being downloaded."
+description = "Whether the skill data file is being downloaded."
+details = "The skill data file is being downloaded."
 
 [[value]]
 key = "menu.loading.tip"
 name = "Loading Tip"
 type = "text"
-description = "Loading tip chosen at random from nine client strings (MS Sans Serif 8, #b9b9b9), wrapped at spaces to 180 pixels under the spinner."
+description = "The game tip shown below the loading spinner."
+details = "Loading tip chosen at random from nine client strings (MS Sans Serif 8, #b9b9b9), wrapped at spaces to 180 pixels under the spinner."
 
 [[value]]
 key = "menu.login.account_name"
-name = "Account Name"
+name = "Login Account Name"
 type = "text"
-description = "Account name box on the two-box login screen at 402, 315 (shown when the soft keypad is skipped; 16 characters, AlphanumericSpaces filter, spaces allowed)."
+description = "Account name box on the two-box login screen."
+details = "Account name box on the two-box login screen at 402, 315 (shown when the soft keypad is skipped; 16 characters, AlphanumericSpaces filter, spaces allowed)."
 
 [[value]]
 key = "menu.login.password"
 name = "Password"
 type = "text"
-description = "Password box on the two-box login screen at 402, 351; 12 characters, NoPunctuation filter (spaces allowed), shown as stars."
+description = "Password box on the two-box login screen, shown as stars."
+details = "Password box on the two-box login screen at 402, 351; 12 characters, NoPunctuation filter (spaces allowed), shown as stars."
 
 [[value]]
 key = "menu.message.line_1"
 name = "First Message Line"
 type = "text"
-description = "First message line; wrapped at spaces into the two lines when wider than the wrap width. Body text uses popup size 10 with the caption color #f0f0c8."
+description = "First line of text in the menu message box."
+details = "First message line; wrapped at spaces into the two lines when wider than the wrap width. Body text uses popup size 10 with the caption color #f0f0c8."
 
 [[value]]
 key = "menu.message.line_2"
 name = "Second Message Line"
 type = "text"
-description = "Second message line; long first lines are split into it."
+description = "Second line of text in the menu message box."
+details = "Second message line; long first lines are split into it."
 
 [[value]]
 key = "menu.message.shows_image"
 name = "Shows Information Picture"
 type = "flag"
-description = "True for the keypad information box: draws the key picture at 16, 56 and moves the text to x 100 with wrap 170."
+description = "Whether the keypad help message shows the keyboard picture."
+details = "True for the keypad information box: draws the key picture at 16, 56 and moves the text to x 100 with wrap 170."
 
 [[value]]
 key = "menu.message.title"
-name = "Message Title"
+name = "Menu Message Title"
 type = "text"
 description = "Title of the open menu message box."
 
@@ -243,74 +277,86 @@ description = "Title of the open menu message box."
 key = "menu.password_grid.account_name"
 name = "Account Name Shown"
 type = "text"
-description = "Capitalized account name drawn at 450, 261 in MS Sans Serif 8, #b4a08c above the soft keypad."
+description = "Account name shown above the password keypad."
+details = "Capitalized account name drawn at 450, 261 in MS Sans Serif 8, #b4a08c above the soft keypad."
 
 [[value]]
 key = "menu.password_grid.cursor_key"
 name = "Keypad Cursor Key"
 type = "graphic"
-description = "Sprite key menu.key-<column>-<row> of the key under the soft keypad cursor."
+description = "The key picture under the password keypad cursor."
+details = "Sprite key menu.key-<column>-<row> of the key under the soft keypad cursor."
 sample = "menu.key-0-0"
 
 [[value]]
 key = "menu.password_grid.grid_column"
 name = "Keypad Column"
 type = "number"
-description = "Blinking cursor column on the 6 by 6 letter pad, 0 to 5."
+description = "Column of the blinking cursor on the password keypad."
+details = "Blinking cursor column on the 6 by 6 letter pad, 0 to 5."
 
 [[value]]
 key = "menu.password_grid.grid_row"
 name = "Keypad Row"
 type = "number"
-description = "Blinking cursor row on the 6 by 6 letter pad, 0 to 5."
+description = "Row of the blinking cursor on the password keypad."
+details = "Blinking cursor row on the 6 by 6 letter pad, 0 to 5."
 
 [[value]]
 key = "menu.password_grid.password_masked"
 name = "Password Shown"
 type = "text"
-description = "Password drawn at 450, 305 as one star for each character in MS Sans Serif 8, #b4a08c; drawn only when non-empty."
+description = "The password shown as stars above the password keypad."
+details = "Password drawn at 450, 305 as one star for each character in MS Sans Serif 8, #b4a08c; drawn only when non-empty."
 
 [[value]]
 key = "menu.preview.direction"
-name = "Preview Facing"
+name = "Chosen Preview Facing"
 type = "number"
-description = "0 down, 1 left, 2 up, 3 right; clicking the preview area at form 244..325, 75..159 turns it."
+description = "Facing direction of the Create Character preview figure."
+details = "0 down, 1 left, 2 up, 3 right; clicking the preview area at form 244..325, 75..159 turns it."
 
 [[value]]
 key = "menu.preview.gender"
 name = "Chosen Gender"
 type = "number"
-description = "0 male, 1 female."
+description = "Gender chosen for the Create Character preview."
+details = "0 male, 1 female."
 
 [[value]]
 key = "menu.preview.hair_color"
 name = "Chosen Hair Color"
 type = "number"
-description = "0 to 9; clicking the hair color row cycles it and reloads the preview."
+description = "Hair color chosen for the Create Character preview."
+details = "0 to 9; clicking the hair color row cycles it and reloads the preview."
 
 [[value]]
 key = "menu.preview.hair_style"
 name = "Chosen Hair Style"
 type = "number"
-description = "1 to 20; clicking the hair style row cycles it (20 wraps to 1) and reloads the preview."
+description = "Hair style chosen for the Create Character preview."
+details = "1 to 20; clicking the hair style row cycles it (20 wraps to 1) and reloads the preview."
 
 [[value]]
 key = "menu.preview.skin"
 name = "Chosen Skin"
 type = "number"
-description = "0 to 3; clicking the skin row cycles it (3 wraps to 0) and reloads the preview."
+description = "Skin tone chosen for the Create Character preview."
+details = "0 to 3; clicking the skin row cycles it (3 wraps to 0) and reloads the preview."
 
 [[value]]
 key = "menu.preview_character"
 name = "Character Preview"
 type = "figure"
-description = "Preview figure drawn on the create character form, at the form's 275, 94 spot (box 241, 76, 68x84)."
+description = "The preview figure shown on the Create Character form."
+details = "Preview figure drawn on the create character form, at the form's 275, 94 spot (box 241, 76, 68x84)."
 
 [[value]]
 key = "menu.side_artwork"
 name = "Side Artwork"
 type = "graphic"
-description = "One of graphics 161 to 168, chosen at random for the create account and character selection screens."
+description = "Random artwork shown beside the menu screens."
+details = "One of graphics 161 to 168, chosen at random for the create account and character selection screens."
 sample = "menu.side-artwork-161"
 choices = ["menu.side-artwork-161", "menu.side-artwork-162", "menu.side-artwork-163", "menu.side-artwork-164", "menu.side-artwork-165", "menu.side-artwork-166", "menu.side-artwork-167", "menu.side-artwork-168"]
 
@@ -318,19 +364,22 @@ choices = ["menu.side-artwork-161", "menu.side-artwork-162", "menu.side-artwork-
 key = "menu.text.scroll_offset"
 name = "Text Scroll Offset"
 type = "number"
-description = "First visible line of the menu text window (lines are wrapped at spaces to 280 pixels in MS Sans Serif 7)."
+description = "First visible line of the menu text window."
+details = "First visible line of the menu text window (lines are wrapped at spaces to 280 pixels in MS Sans Serif 7)."
 
 [[value]]
 key = "menu.text.scrollbar_position"
 name = "Text Scroll Thumb Position"
 type = "number"
-description = "Thumb offset 0 to 72 pixels from the top of its 72 pixel track."
+description = "Position of the menu text scroll thumb."
+details = "Thumb offset 0 to 72 pixels from the top of its 72 pixel track."
 
 [[value]]
 key = "menu.text_lines"
 name = "Text Window Lines"
 type = "list"
-description = "Lines of the menu text window, wrapped at spaces to 280 pixels in MS Sans Serif 7. Up to seven lines are visible at once (MS Sans Serif 7, #c8c8c8)."
+description = "Lines of text shown in the menu text window."
+details = "Lines of the menu text window, wrapped at spaces to 280 pixels in MS Sans Serif 7. Up to seven lines are visible at once (MS Sans Serif 7, #c8c8c8)."
 fields = [
   { key = "item.text", name = "Line text", type = "text" },
 ]
@@ -339,4 +388,5 @@ fields = [
 key = "menu.version_line"
 name = "Version Line"
 type = "text"
-description = "VersionString(0, 0, 28) = \"0.000.028\" + \" - \" + host (no \"-h:\" prefix and no theme suffix). Drawn at 28, 456 in Arial 7, #beaa96."
+description = "Version and server line shown in the corner of the menu."
+details = "VersionString(0, 0, 28) = \"0.000.028\" + \" - \" + host (no \"-h:\" prefix and no theme suffix). Drawn at 28, 456 in Arial 7, #beaa96."
