@@ -2609,7 +2609,7 @@ fn pose_layer_entries(
 
 type LabelBox = (PlaceId, (i32, i32, i32, i32), String);
 
-const NPC_LABEL_GRAPHIC: i64 = 1;
+const NPC_LABEL_GRAPHIC: i64 = 4;
 const NPC_SAMPLE_NAME: &str = "Guard";
 const PLAYER_SAMPLE_NAME: &str = "Hero";
 const PLAYER_SAMPLE_TEXT: &str = "AFK";
