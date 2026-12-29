@@ -5,6 +5,37 @@ use std::collections::BTreeMap;
 use super::*;
 
 #[test]
+fn parts_file_round_trips_and_validates_its_elements() {
+    let source = r##"
+[[part]]
+key = "custom.card"
+name = "Card"
+group = "Project Parts"
+width = 120
+height = 40
+
+[[part.element]]
+id = "card-title"
+name = "Card title"
+kind = "label"
+rect = [6, 4, 108, 14]
+text = "Card"
+style = "dialog"
+"##;
+    let parsed = parse_parts("gui/parts.toml", source).expect("parts parse");
+    assert_eq!(parsed.len(), 1);
+    assert_eq!(parsed[0].key, "custom.card");
+    assert_eq!(parsed[0].elements[0].id, "card-title");
+    let written = write_parts(&parsed);
+    assert!(written.contains("[[part.element]]"), "{written}");
+    assert_eq!(parse_parts("gui/parts.toml", &written).unwrap(), parsed);
+    assert_eq!(
+        write_parts(&parse_parts("gui/parts.toml", &written).unwrap()),
+        written
+    );
+}
+
+#[test]
 fn sprite_nine_part_slices_parse_and_round_trip() {
     let source = r##"
 [[sprite]]

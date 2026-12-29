@@ -97,7 +97,9 @@ pub fn write_parts(parts: &[SavedPart]) -> String {
         let _ = writeln!(out, "height = {}", part.height);
         for element in &part.elements {
             out.push('\n');
-            write_element(&mut out, element);
+            let mut block = String::new();
+            write_element(&mut block, element);
+            out.push_str(&block.replace("[[element", "[[part.element"));
         }
     }
     out
