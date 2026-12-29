@@ -438,6 +438,9 @@ fn exercise_project_dialogs(label: &str, font: Option<bevel::Font>) -> bool {
     open_with_menu(&mut h, "Export Project", MenuMsg::ExportProject(0), |app| {
         app.export_dialog.as_ref().map(|dialog| dialog.form)
     });
+    open_with_menu(&mut h, "Export Interface", MenuMsg::ExportGui, |app| {
+        app.gui_export_dialog.as_ref().map(|dialog| dialog.form)
+    });
     open_with_menu(&mut h, "Build Project", MenuMsg::BuildProject, |app| {
         app.build_dialog.as_ref().map(|dialog| dialog.form)
     });

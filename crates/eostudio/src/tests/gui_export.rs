@@ -1,0 +1,174 @@
+//! Export Interface dialog regression tests.
+
+use super::harness::*;
+use crate::msg::{GuiExportMsg, MenuMsg, Msg};
+use crate::settings::Settings;
+
+#[test]
+fn gui_export_dialog_writes_json_xml_and_remembers_choices() {
+    let Some((mut h, temp, _hooks, _project)) =
+        open_review_project("r11-gui-export-dialog", 1024, 768)
+    else {
+        eprintln!("skipping gui_export_dialog: test data is missing");
+        return;
+    };
+    let output_dir = temp.path.join("interface-out");
+    let output_text = output_dir.to_string_lossy().into_owned();
+    let xml_dir = temp.path.join("interface-xml");
+    let xml_text = xml_dir.to_string_lossy().into_owned();
+
+    h.send(Msg::Menu(MenuMsg::ExportGui));
+    let _ = h.render();
+    let _ = h.render();
+    assert!(h.app().gui_export_dialog.is_some());
+    let (
+        dialog_form,
+        export_button,
+        format_combo,
+        pictures_combo,
+        example_check,
+        previews_check,
+        output_edit,
+        status_label,
+    ) = {
+        let dialog = h.app().gui_export_dialog.as_ref().expect("dialog");
+        (
+            dialog.form,
+            dialog.export_button,
+            dialog.format_combo,
+            dialog.pictures_combo,
+            dialog.example_check,
+            dialog.previews_check,
+            dialog.output_edit,
+            dialog.status_label,
+        )
+    };
+    assert_eq!(h.ui()[output_edit].selection(), (0, 0));
+    assert_eq!(h.ui()[output_edit].caret(), 0);
+    assert!(!h.ui()[status_label].caption().contains("sprites"));
+    let form_rect = h.form_rect(dialog_form).expect("dialog form rect");
+    assert!(
+        form_rect.width <= 1024 && form_rect.height <= 768,
+        "dialog fits 1024x768: {form_rect:?}"
+    );
+    assert_eq!(h.ui()[format_combo].selection(), Some(0));
+    assert_eq!(h.ui()[pictures_combo].selection(), Some(0));
+    assert!(h.ui()[example_check].is_checked());
+    assert!(!h.ui()[previews_check].is_checked());
+    assert!(h.ui()[export_button].is_enabled());
+    save_app_screenshot(&mut h, "r11-gui-export-dialog-1024.png");
+
+    h.send(Msg::GuiExport(GuiExportMsg::Output(output_text.clone())));
+    h.send(Msg::GuiExport(GuiExportMsg::Pictures(1)));
+    h.send(Msg::GuiExport(GuiExportMsg::Previews(true)));
+    let _ = h.render();
+    assert_eq!(h.ui()[pictures_combo].selection(), Some(1));
+    assert!(h.ui()[previews_check].is_checked());
+    let button = h
+        .app()
+        .gui_export_dialog
+        .as_ref()
+        .expect("dialog")
+        .export_button;
+    h.click_widget(button);
+    let _ = h.render();
+    let error = h
+        .app()
+        .gui_export_dialog
+        .as_ref()
+        .map(|dialog| dialog.last_error.clone());
+    assert!(
+        h.app().gui_export_dialog.is_none(),
+        "dialog stayed open: {error:?}"
+    );
+    for name in [
+        "gui.json",
+        "gui.schema.json",
+        "gui.xsd",
+        "GUIDE.md",
+        "example/index.html",
+        "example/viewer.js",
+        "example/gui.js",
+    ] {
+        assert!(output_dir.join(name).is_file(), "missing {name}");
+    }
+    let json = fs::read_to_string(output_dir.join("gui.json")).expect("read gui.json");
+    assert!(json.contains("\"previews\""));
+    let output_handle = h.app().output;
+    let output_log = h.ui()[output_handle].text().to_owned();
+    assert!(
+        output_log.contains("Exported Interface to")
+            && output_log.contains("screens")
+            && output_log.contains("pictures"),
+        "output log: {output_log}"
+    );
+    let project_key = Settings::project_key(&h.app().open.as_ref().expect("open project").path);
+    let saved = h.app().settings.gui_export_for(&project_key);
+    assert_eq!(saved.format, 0);
+    assert_eq!(saved.pictures, 1);
+    assert!(saved.include_example);
+    assert!(saved.include_previews);
+    assert_eq!(saved.output, output_text);
+
+    // Reopen: choices remembered; export XML with the example page left out.
+    h.send(Msg::Menu(MenuMsg::ExportGui));
+    let _ = h.render();
+    let (format_combo, pictures_combo, example_check, previews_check, output_edit) = {
+        let dialog = h.app().gui_export_dialog.as_ref().expect("dialog");
+        (
+            dialog.format_combo,
+            dialog.pictures_combo,
+            dialog.example_check,
+            dialog.previews_check,
+            dialog.output_edit,
+        )
+    };
+    assert_eq!(h.ui()[format_combo].selection(), Some(0));
+    assert_eq!(h.ui()[pictures_combo].selection(), Some(1));
+    assert!(h.ui()[example_check].is_checked());
+    assert!(h.ui()[previews_check].is_checked());
+    assert_eq!(h.ui()[output_edit].text(), output_text);
+    h.send(Msg::GuiExport(GuiExportMsg::Format(1)));
+    h.send(Msg::GuiExport(GuiExportMsg::Example(false)));
+    h.send(Msg::GuiExport(GuiExportMsg::Output(xml_text.clone())));
+    let _ = h.render();
+    let button = h
+        .app()
+        .gui_export_dialog
+        .as_ref()
+        .expect("dialog")
+        .export_button;
+    h.click_widget(button);
+    let _ = h.render();
+    assert!(xml_dir.join("gui/shared.xml").is_file());
+    assert!(xml_dir.join("gui/shop.xml").is_file());
+    assert!(!xml_dir.join("gui.json").exists());
+    assert!(!xml_dir.join("GUIDE.md").exists());
+    assert!(!xml_dir.join("example/index.html").exists());
+    let saved = h.app().settings.gui_export_for(&project_key);
+    assert_eq!(saved.format, 1);
+    assert!(!saved.include_example);
+    assert_eq!(saved.output, xml_text);
+}
+
+#[test]
+fn gui_export_dialog_fits_a_large_window() {
+    let Some((mut h, _temp, _hooks, _project)) =
+        open_review_project("r11-gui-export-dialog-large", 1920, 1080)
+    else {
+        eprintln!("skipping gui_export_dialog large: test data is missing");
+        return;
+    };
+    h.send(Msg::Menu(MenuMsg::ExportGui));
+    let _ = h.render();
+    let _ = h.render();
+    let form = h
+        .app()
+        .gui_export_dialog
+        .as_ref()
+        .map(|dialog| dialog.form)
+        .expect("dialog");
+    let rect = h.form_rect(form).expect("dialog rect");
+    assert!(rect.width <= 1920 && rect.height <= 1080);
+    save_app_screenshot(&mut h, "r11-gui-export-dialog-1920.png");
+}
