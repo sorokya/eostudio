@@ -1,0 +1,26 @@
+# Menu text styles with fixed colours that are not theme colours.
+
+[styles.credits]
+face = "Arial"
+size = 10
+color = "#ffffff"
+
+[styles.credits-heading]
+face = "Arial"
+size = 10
+color = "#fae628"
+
+[styles.credits-name-light]
+face = "Arial"
+size = 10
+color = "#28140a"
+
+[styles.credits-name-dark]
+face = "Arial"
+size = 10
+color = "#8c8278"
+
+[styles.credits-subtitle]
+face = "Arial"
+size = 10
+color = "#808080"

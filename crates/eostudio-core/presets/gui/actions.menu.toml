@@ -1,0 +1,291 @@
+# Actions of the menu screens (menu area).
+
+[[action]]
+key = "menu.create-account"
+name = "Create an Account"
+description = "Closes the current menu screens, clears the edit boxes and opens the Create Account screen; connects to the server first when no session exists. Plays a click."
+
+[[action]]
+key = "menu.play"
+name = "Play"
+description = "Closes the current menu screens, clears the edit boxes and opens the login screen (two boxes when the soft keypad is skipped, account-name grid otherwise); connects to the server first when no session exists. Plays a click."
+
+[[action]]
+key = "menu.credits"
+name = "Credits"
+description = "Clears the edit boxes and opens the credits screen, reloads the plain backdrop, starts the scrolling credits and samples the credit name colour. Plays a click."
+
+[[action]]
+key = "menu.exit"
+name = "Exit"
+description = "Stops the timer and connection, clears the edits, players, effects and map graphics, frees the menu and game graphics, destroys DirectX and terminates the application."
+
+[[action]]
+key = "menu.corner-close"
+name = "Close Account Form"
+description = "Stops the account progress, clears the edits, loads the main menu and returns to it. Plays a click."
+
+[[action]]
+key = "menu.account-create"
+name = "Create Account"
+description = "Checks the six account boxes; shows a message box for a missing or invalid field, duplicate or too-simple name or password, or email; otherwise asks the server to check the account name and shows the progress box. Plays a click."
+
+[[action]]
+key = "menu.account-cancel"
+name = "Cancel Account Creation"
+description = "Stops account progress, clears the edits, loads the main menu and returns to it. Plays a click."
+
+[[action]]
+key = "menu.at-sign"
+name = "Type at Sign"
+description = "Focuses the Email box and types an at sign into it. Plays a click."
+
+[[action]]
+key = "menu.login"
+name = "Log In"
+description = "Focuses the edit boxes check: when login is enabled and both account name and password are filled, sends the login request with the configured host and port and stores the account name. Plays a click."
+
+[[action]]
+key = "menu.login-cancel"
+name = "Cancel Login"
+description = "Clears the edits, loads the main menu and returns to it. Does not play a sound."
+
+[[action]]
+key = "menu.recover-password"
+name = "Recover Password"
+description = "When no recover request is pending, starts the recover timeout and sends the password recover request packet; the reply opens the password reset screen. Does not play a sound."
+
+[[action]]
+key = "menu.account-next"
+name = "Continue to Password"
+description = "Reads the account name box, stores the capitalised name, picks a random keypad cell, clears the password and edits, loads the password keypad screen and moves to it. Triggered by any click on the account-name grid screen when the box is not empty (not only its button)."
+
+[[action]]
+key = "menu.password-login"
+name = "Log In with Keypad Password"
+description = "When login is enabled and the stored account name and keypad password are both non-empty, sends the login request in lower case. Plays a click."
+
+[[action]]
+key = "menu.password-grid-info"
+name = "Keypad Help"
+description = "Opens the plain message box with the Information title, the Use Your Arrowkeys text and the key picture, and turns the caret off. Does not play a sound."
+
+[[action]]
+key = "menu.password-up"
+name = "Move Keypad Cursor Up"
+description = "Moves the letter-pad cursor up one row when it is not on row 0, resets the cursor blink and plays the item pickup sound."
+
+[[action]]
+key = "menu.password-down"
+name = "Move Keypad Cursor Down"
+description = "Moves the letter-pad cursor down one row when it is not on row 5, resets the cursor blink and plays the item pickup sound."
+
+[[action]]
+key = "menu.password-left"
+name = "Move Keypad Cursor Left"
+description = "Moves the letter-pad cursor left one column when it is not on column 0, resets the cursor blink and plays the item pickup sound."
+
+[[action]]
+key = "menu.password-right"
+name = "Move Keypad Cursor Right"
+description = "Moves the letter-pad cursor right one column when it is not on column 5, resets the cursor blink and plays the item pickup sound."
+
+[[action]]
+key = "menu.password-space"
+name = "Type a Space"
+description = "Adds a space to the password (up to 16 characters) and plays a click."
+
+[[action]]
+key = "menu.password-select"
+name = "Pick Keypad Letter"
+description = "Adds the letter or digit under the cursor to the password if shorter than 16; plays the dialog click sound when the length becomes even (and jumps the cursor to random column and row 1 to 4) or the normal click sound when odd."
+
+[[action]]
+key = "menu.password-delete"
+name = "Delete Last Password Character"
+description = "Removes the last keypad password character and plays the send sound."
+
+[[action]]
+key = "menu.character-close"
+name = "Close Character Select"
+description = "Closes the server connection if active and stops the loading spinner. Does not return to the main menu and plays no sound."
+
+[[action]]
+key = "menu.open-change-password"
+name = "Change Password"
+description = "Loads the change password background, creates the four password boxes, clears the edits, plays a click and opens the Change Password form."
+
+[[action]]
+key = "menu.new-character"
+name = "New Character"
+description = "Clears the edits, plays a click, starts the character select cooldown and asks the server to create a character; the reply opens the Create Character form."
+
+[[action]]
+key = "menu.login-character-1"
+name = "Log In First Character"
+description = "When the cooldown has ended and the first slot is occupied, stores the character name, plays a click, starts the cooldown, clears the file flags, asks the server to select that character and stores its id."
+
+[[action]]
+key = "menu.login-character-2"
+name = "Log In Second Character"
+description = "Same as first slot for the second character slot."
+
+[[action]]
+key = "menu.login-character-3"
+name = "Log In Third Character"
+description = "Same as first slot for the third character slot."
+
+[[action]]
+key = "menu.delete-character-1"
+name = "Delete First Character"
+description = "When the cooldown has ended and the slot is occupied: a first click arms slot 1 and opens the plain Delete Character Confirm message box; a second click plays a click, starts the cooldown and asks the server to delete the character. The server confirms with a Confirm message box whose second button sends the delete confirmation."
+
+[[action]]
+key = "menu.delete-character-2"
+name = "Delete Second Character"
+description = "Same as first slot for the second character slot."
+
+[[action]]
+key = "menu.delete-character-3"
+name = "Delete Third Character"
+description = "Same as first slot for the third character slot."
+
+[[action]]
+key = "menu.rotate-character-1"
+name = "Turn First Character"
+description = "Turns the first slot figure a quarter to the next facing and plays the select sound."
+
+[[action]]
+key = "menu.rotate-character-2"
+name = "Turn Second Character"
+description = "Turns the second slot figure a quarter to the next facing and plays the select sound."
+
+[[action]]
+key = "menu.rotate-character-3"
+name = "Turn Third Character"
+description = "Turns the third slot figure a quarter to the next facing and plays the select sound."
+
+[[action]]
+key = "menu.password-reset-close"
+name = "Close Password Reset"
+description = "Stops account progress, clears the edits, loads the main menu and returns to it. Plays a click."
+
+[[action]]
+key = "menu.password-reset-confirm"
+name = "Continue Password Reset"
+description = "Step 1 (enter account): requires a non-empty name of at least 4 characters, then sends the password reset request and cancels the edits. Step 2 (enter code): requires a 7-character code, then sends the reset code. Step 3 (new password): checks both boxes match and pass the password rules, then asks the server to set the new password. Plays a click."
+
+[[action]]
+key = "menu.password-reset-cancel"
+name = "Cancel Password Reset"
+description = "Stops account progress, clears the edits, loads the main menu and returns to it. Plays a click."
+
+[[action]]
+key = "menu.password-reset-at-sign"
+name = "Password Reset at Sign"
+description = "Focuses the Email edit and types an at sign. On this screen no Email edit exists, so nothing is typed. Plays a click."
+
+[[action]]
+key = "menu.signup-close"
+name = "Close Signup Code"
+description = "Stops account progress, clears the edits, loads the main menu and returns to it. Plays a click."
+
+[[action]]
+key = "menu.signup-confirm"
+name = "Enter Signup Code"
+description = "When the second signup step is shown and account creation is enabled: a code shorter than 7 characters opens the Wrong PIN message box and clears the code box; otherwise sends the account create packet with the stored account data and the code. Plays a click."
+
+[[action]]
+key = "menu.signup-cancel"
+name = "Cancel Signup Code"
+description = "Stops account progress, clears the edits, loads the main menu and returns to it. Plays a click."
+
+[[action]]
+key = "menu.preview-toggle"
+name = "Show or Hide Preview Hair"
+description = "Clears the preview's hair style if one is shown and reloads its graphics; plays the arrow button sound."
+
+[[action]]
+key = "menu.toggle-gender"
+name = "Switch Gender"
+description = "Toggles the preview gender between 0 and 1, reloads the preview graphics and plays the select sound."
+
+[[action]]
+key = "menu.pick-skin"
+name = "Pick Skin"
+description = "Sets the preview skin to the clicked skin slot (0 to 11), reloads the preview and plays the select sound. Locked skins may be picked and are refused only when OK is pressed."
+
+[[action]]
+key = "menu.pick-hair-style"
+name = "Pick Hair Style"
+description = "Sets the preview hair style to the clicked style on the current page when it is below the server's hair style count, reloads the preview and plays the select sound."
+
+[[action]]
+key = "menu.pick-hair-color"
+name = "Pick Hair Colour"
+description = "Sets the preview hair colour to the clicked swatch (0 to 9), reloads the preview and plays the select sound."
+
+[[action]]
+key = "menu.hair-page-prev"
+name = "Previous Hair Page"
+description = "Moves the hair style page back one when it is above 0 and plays the select sound."
+
+[[action]]
+key = "menu.hair-page-next"
+name = "Next Hair Page"
+description = "Moves the hair style page forward one while below the last page and plays the select sound."
+
+[[action]]
+key = "menu.rotate-preview"
+name = "Turn Preview"
+description = "Turns the preview figure a quarter to the next facing and plays the select sound."
+
+[[action]]
+key = "menu.create-character-ok"
+name = "Create Character"
+description = "When character creation is enabled: plays a click; with a name shorter than 4 characters opens the Wrong Name message box and clears the box; when the chosen skin is locked opens the Skin Lock message box; otherwise sends the character create packet with the name, gender, hair style, hair colour and skin."
+
+[[action]]
+key = "menu.create-character-cancel"
+name = "Cancel Character Creation"
+description = "Closes the form, removes the preview player, clears the edits and plays the dialog click sound."
+
+[[action]]
+key = "menu.change-password-ok"
+name = "Change Password"
+description = "When change password is enabled and all four boxes are filled: checks the new and confirm boxes match and pass the password rules, showing a message box otherwise, then asks the server to change the password. Plays a click."
+
+[[action]]
+key = "menu.change-password-cancel"
+name = "Cancel Change Password"
+description = "Closes the form, removes the preview player, clears the edits and plays the dialog click sound."
+
+[[action]]
+key = "menu.message-close"
+name = "Close Message Box"
+description = "Closes the message box and turns the caret back on; plays the dialog click sound. A recover notice opened over password reset also clears edits, loads the main menu and returns to it; a recover accepted box starts the reset waiting step, clears edits and loads the waiting password reset background."
+
+[[action]]
+key = "menu.message-confirm"
+name = "Confirm Delete Character"
+description = "Sends the character delete confirmation to the server, closes the message box and turns the caret back on. Does not play a sound."
+
+[[action]]
+key = "menu.text-window-ok"
+name = "Close Text Window"
+description = "Closes the menu text window, turns the caret back on and plays the dialog click sound."
+
+[[action]]
+key = "menu.text-scroll-up"
+name = "Scroll Text Up"
+description = "Scrolls the text window up one line; holding the button repeats after 4 ticks and each tick after that."
+
+[[action]]
+key = "menu.text-scroll-down"
+name = "Scroll Text Down"
+description = "Scrolls the text window down one line; holding the button repeats after 4 ticks and each tick after that."
+
+[[action]]
+key = "menu.text-thumb-drag"
+name = "Drag Text Scroll Thumb"
+description = "Drags the scroll thumb between 0 and 72 pixels; the first visible line is (line count - 7) * position / 72 rounded down."
