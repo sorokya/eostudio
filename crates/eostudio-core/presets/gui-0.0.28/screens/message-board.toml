@@ -1,0 +1,267 @@
+key = "message-board"
+name = "Message Board"
+kind = "window"
+rect = [77, 16, 484, 290]
+draggable = [10, 8, 146, 19]
+layer = 295
+closes = ["quest"]
+pages = ["list", "read", "write"]
+
+[[element]]
+id = "background"
+name = "Message board window"
+kind = "image"
+rect = [0, 0, 484, 290]
+hit = [0, 0, 485, 291]
+sprite = "msgboard.frame-0"
+drag = "window"
+[[element.case]]
+when = [{ value = "message-board.page", not = "list" }]
+sprite = "msgboard.frame-1"
+
+[[element]]
+id = "list-title"
+name = "Town board title"
+kind = "label"
+rect = [18, 15, 220, 16]
+text = "{text:game.TownBoard}"
+style = "dialog"
+size = 7
+when = [{ value = "message-board.page", is = "list" }]
+
+[[element]]
+id = "post-author"
+name = "Post author"
+kind = "label"
+rect = [149, 15, 300, 16]
+text = "{message-board.author_shown}"
+style = "dialog"
+size = 7
+when = [{ value = "message-board.page", not = "list" }]
+
+[[element]]
+id = "posts"
+name = "Board posts"
+kind = "list"
+rect = [16, 47, 430, 192]
+hover_hit = [2, -3, 449, 199]
+source = "message-board.posts"
+rows = 12
+cell = [430, 16]
+when = [{ value = "message-board.page", is = "list" }]
+
+[[element]]
+id = "row-highlight-left"
+name = "Hovered post row, left half"
+kind = "image"
+parent = "posts"
+rect = [0, 0, 215, 16]
+sprite = "window.narrow-row-highlight"
+alpha = 12
+when = [{ value = "item.hovered", is = true }]
+
+[[element]]
+id = "row-highlight-right"
+name = "Hovered post row, right half"
+kind = "image"
+parent = "posts"
+rect = [215, 0, 215, 16]
+sprite = "window.narrow-row-highlight"
+alpha = 12
+when = [{ value = "item.hovered", is = true }]
+
+[[element]]
+id = "post-row-author"
+name = "Post author"
+kind = "label"
+parent = "posts"
+rect = [6, 1, 110, 14]
+text = "{item.author|capitalize}"
+style = "dialog"
+size = 7
+
+[[element]]
+id = "post-row-subject"
+name = "Post subject"
+kind = "label"
+parent = "posts"
+rect = [122, 1, 300, 14]
+text = "{item.subject}"
+style = "dialog"
+size = 7
+
+[[element]]
+id = "post-area"
+name = "Open post row"
+kind = "area"
+parent = "posts"
+rect = [-16, 0, 283, 16]
+action = "message-board.read-post"
+right_action = "message-board.read-post"
+
+[[element]]
+id = "header-hit"
+name = "Post list header hit area"
+kind = "area"
+rect = [0, 32, 283, 15]
+action = "message-board.read-post"
+right_action = "message-board.read-post"
+when = [{ value = "message-board.page", is = "list" }]
+
+[[element]]
+id = "subject-edit"
+name = "Post subject"
+kind = "edit"
+rect = [144, 43, 302, 20]
+value = "message-board.subject"
+style = "dialog-edit"
+max_length = 32
+filter = "email"
+border = false
+background = false
+editable = true
+when = [{ value = "message-board.page", not = "list" }]
+[[element.case]]
+when = [{ value = "message-board.page", is = "read" }]
+editable = false
+
+[[element]]
+id = "body-edit"
+name = "Post message"
+kind = "edit"
+rect = [14, 74, 431, 170]
+value = "message-board.body"
+style = "dialog-edit-small"
+max_length = 1200
+multiline = true
+border = false
+background = false
+editable = true
+when = [{ value = "message-board.page", not = "list" }]
+[[element.case]]
+when = [{ value = "message-board.page", is = "read" }]
+editable = false
+
+[[element]]
+id = "action-new-post"
+name = "Write a new post"
+kind = "button"
+rect = [284, 252, 90, 28]
+hit = [284, 253, 91, 27]
+sprite = "game.button-6"
+action = "message-board.new-post"
+sound = "click"
+when = [{ value = "message-board.page", is = "list" }]
+
+[[element]]
+id = "action-delete-post"
+name = "Delete this post"
+kind = "button"
+rect = [284, 252, 90, 28]
+hit = [284, 253, 91, 27]
+sprite = "game.button-3"
+action = "message-board.delete-post"
+sound = "click"
+when = [{ value = "message-board.page", is = "read" }, { value = "message-board.is_admin", is = true }]
+
+[[element]]
+id = "action-submit-post"
+name = "Post this message"
+kind = "button"
+rect = [284, 252, 90, 28]
+hit = [284, 253, 91, 27]
+sprite = "game.button-4"
+action = "message-board.submit-post"
+sound = "click"
+when = [{ value = "message-board.page", is = "write" }]
+
+[[element]]
+id = "close"
+name = "Close or back to the list"
+kind = "button"
+rect = [380, 252, 90, 28]
+hit = [380, 253, 91, 27]
+sprite = "game.button-1"
+action = "message-board.close"
+sound = "dialog-button-click"
+
+[[element]]
+id = "scrollbar-list"
+name = "Post list scroll bar"
+kind = "scrollbar"
+rect = [449, 44, 16, 200]
+target = "posts"
+travel = 152
+step = 1
+repeat = 4
+up = { rect = [449, 44, 16, 15], hit = [449, 44, 16, 16], sprite = "window.scroll-up" }
+down = { rect = [449, 228, 16, 15], hit = [449, 228, 16, 16], sprite = "window.scroll-down" }
+thumb = { rect = [449, 60, 16, 15], hit = [449, 58, 16, 16], sprite = "window.scroll-thumb" }
+when = [{ value = "message-board.page", is = "list" }]
+
+[[element]]
+id = "scrollbar-post"
+name = "Post body scroll bar"
+kind = "scrollbar"
+rect = [449, 74, 16, 170]
+target = "body-edit"
+travel = 122
+step = 1
+repeat = 4
+up = { rect = [449, 74, 16, 15], hit = [449, 74, 16, 16], sprite = "window.scroll-up" }
+down = { rect = [449, 228, 16, 15], hit = [449, 228, 16, 16], sprite = "window.scroll-down" }
+thumb = { rect = [449, 90, 16, 15], hit = [449, 88, 16, 16], sprite = "window.scroll-thumb" }
+when = [{ value = "message-board.page", not = "list" }]
+
+[[preview]]
+name = "Board list"
+
+[[preview]]
+name = "Board list, empty"
+[preview.values]
+"message-board.posts" = []
+
+[[preview]]
+name = "Board list, long list"
+[preview.values]
+"message-board.posts" = [
+  { "item.author" = "Alice", "item.subject" = "Post 1", "item.hovered" = false },
+  { "item.author" = "Bob", "item.subject" = "Post 2", "item.hovered" = false },
+  { "item.author" = "Carol", "item.subject" = "Post 3", "item.hovered" = false },
+  { "item.author" = "Dan", "item.subject" = "Post 4", "item.hovered" = false },
+  { "item.author" = "Eve", "item.subject" = "Post 5", "item.hovered" = false },
+  { "item.author" = "Frank", "item.subject" = "Post 6", "item.hovered" = false },
+  { "item.author" = "Grace", "item.subject" = "Post 7", "item.hovered" = false },
+  { "item.author" = "Heidi", "item.subject" = "Post 8", "item.hovered" = false },
+  { "item.author" = "Ivan", "item.subject" = "Post 9", "item.hovered" = false },
+  { "item.author" = "Judy", "item.subject" = "Post 10", "item.hovered" = false },
+  { "item.author" = "Karl", "item.subject" = "Post 11", "item.hovered" = false },
+  { "item.author" = "Liam", "item.subject" = "Post 12", "item.hovered" = false },
+  { "item.author" = "Mallory", "item.subject" = "Post 13", "item.hovered" = false },
+]
+"message-board.scroll" = 1
+
+[[preview]]
+name = "Read a post"
+[preview.values]
+"message-board.page" = "read"
+"message-board.author_shown" = "Alice"
+"message-board.subject" = "Welcome to the town board"
+"message-board.body" = "Hello everyone, this is a long post body that fills the read-only text box."
+"message-board.is_admin" = false
+
+[[preview]]
+name = "Read a post as admin"
+[preview.values]
+"message-board.page" = "read"
+"message-board.author_shown" = "Alice"
+"message-board.subject" = "Welcome to the town board"
+"message-board.is_admin" = true
+
+[[preview]]
+name = "Write a new post"
+[preview.values]
+"message-board.page" = "write"
+"message-board.author_shown" = "Posting New Message"
+"message-board.subject" = ""
+"message-board.body" = ""

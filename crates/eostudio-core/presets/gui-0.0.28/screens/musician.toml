@@ -1,0 +1,47 @@
+key = "musician"
+name = "Musician"
+kind = "window"
+rect = [15, 176, 272, 125]
+draggable = [10, 8, 358, 184]
+layer = 220
+
+[[element]]
+id = "background"
+name = "Musician window"
+kind = "image"
+rect = [0, 0, 272, 125]
+hit = [0, 0, 271, 126]
+drag = "window"
+sprite = "musician.background"
+
+[[element]]
+id = "notes"
+name = "Note grid"
+kind = "list"
+rect = [15, 15, 240, 60]
+hit = [16, 15, 238, 59]
+action = "musician.play-note"
+source = "musician.notes"
+rows = 3
+columns = 12
+cell = [20, 20]
+flow = "inventory"
+
+[[element]]
+id = "note-hover"
+name = "Hovered note cell"
+kind = "image"
+parent = "notes"
+rect = [0, 0, 20, 20]
+when = [{ value = "item.hovered", is = true }]
+sprite = "musician.cell"
+
+[[element]]
+id = "close"
+name = "Close"
+kind = "button"
+rect = [92, 82, 90, 28]
+hit = [93, 82, 89, 27]
+action = "musician.close"
+sound = "dialog-button-click"
+sprite = "game.button-1"

@@ -1,0 +1,4907 @@
+[[sprite]]
+key = "game.button-1"
+name = "Button Sheet Button 1"
+file = 1
+graphic = 115
+rect = [0, 29, 90, 28]
+transparent = "black"
+[sprite.states]
+hover = [91, 29, 90, 28]
+
+[[sprite]]
+key = "game.button-3"
+name = "Button Sheet Button 3"
+file = 1
+graphic = 115
+rect = [0, 87, 90, 28]
+transparent = "black"
+[sprite.states]
+hover = [91, 87, 90, 28]
+
+[[sprite]]
+key = "game.button-4"
+name = "Button Sheet Button 4"
+file = 1
+graphic = 115
+rect = [0, 116, 90, 28]
+transparent = "black"
+[sprite.states]
+hover = [91, 116, 90, 28]
+
+[[sprite]]
+key = "game.button-5"
+name = "Button Sheet Button 5"
+file = 1
+graphic = 115
+rect = [0, 145, 90, 28]
+transparent = "black"
+[sprite.states]
+hover = [91, 145, 90, 28]
+
+[[sprite]]
+key = "game.button-6"
+name = "Button Sheet Button 6"
+file = 1
+graphic = 115
+rect = [0, 174, 90, 28]
+transparent = "black"
+[sprite.states]
+hover = [91, 174, 90, 28]
+
+[[sprite]]
+key = "game.button-7"
+name = "Button Sheet Button 7"
+file = 1
+graphic = 115
+rect = [0, 203, 90, 28]
+transparent = "black"
+[sprite.states]
+hover = [91, 203, 90, 28]
+
+[[sprite]]
+key = "game.button-8"
+name = "Button Sheet Button 8"
+file = 1
+graphic = 115
+rect = [0, 232, 90, 28]
+transparent = "black"
+[sprite.states]
+hover = [91, 232, 90, 28]
+
+[[sprite]]
+key = "game.button-9"
+name = "Button Sheet Button 9"
+file = 1
+graphic = 115
+rect = [0, 261, 90, 28]
+transparent = "black"
+[sprite.states]
+hover = [91, 261, 90, 28]
+
+[[sprite]]
+key = "game.icon-0"
+name = "Window Icon 0"
+file = 2
+graphic = 127
+rect = [0, 291, 32, 31]
+
+[[sprite]]
+key = "game.icon-1"
+name = "Window Icon 1"
+file = 2
+graphic = 127
+rect = [31, 291, 32, 31]
+
+[[sprite]]
+key = "game.icon-10"
+name = "Window Icon 10"
+file = 2
+graphic = 127
+rect = [31, 322, 32, 31]
+
+[[sprite]]
+key = "game.icon-11"
+name = "Window Icon 11"
+file = 2
+graphic = 127
+rect = [62, 322, 32, 31]
+
+[[sprite]]
+key = "game.icon-12"
+name = "Window Icon 12"
+file = 2
+graphic = 127
+rect = [93, 322, 32, 31]
+
+[[sprite]]
+key = "game.icon-13"
+name = "Window Icon 13"
+file = 2
+graphic = 127
+rect = [124, 322, 32, 31]
+
+[[sprite]]
+key = "game.icon-14"
+name = "Window Icon 14"
+file = 2
+graphic = 127
+rect = [155, 322, 32, 31]
+
+[[sprite]]
+key = "game.icon-15"
+name = "Window Icon 15"
+file = 2
+graphic = 127
+rect = [186, 322, 32, 31]
+
+[[sprite]]
+key = "game.icon-16"
+name = "Window Icon 16"
+file = 2
+graphic = 127
+rect = [217, 322, 32, 31]
+
+[[sprite]]
+key = "game.icon-17"
+name = "Window Icon 17"
+file = 2
+graphic = 127
+rect = [248, 322, 32, 31]
+
+[[sprite]]
+key = "game.icon-18"
+name = "Window Icon 18"
+file = 2
+graphic = 127
+rect = [0, 353, 32, 31]
+
+[[sprite]]
+key = "game.icon-19"
+name = "Window Icon 19"
+file = 2
+graphic = 127
+rect = [31, 353, 32, 31]
+
+[[sprite]]
+key = "game.icon-2"
+name = "Window Icon 2"
+file = 2
+graphic = 127
+rect = [62, 291, 32, 31]
+
+[[sprite]]
+key = "game.icon-20"
+name = "Window Icon 20"
+file = 2
+graphic = 127
+rect = [62, 353, 32, 31]
+
+[[sprite]]
+key = "game.icon-21"
+name = "Window Icon 21"
+file = 2
+graphic = 127
+rect = [93, 353, 32, 31]
+
+[[sprite]]
+key = "game.icon-22"
+name = "Window Icon 22"
+file = 2
+graphic = 127
+rect = [124, 353, 32, 31]
+
+[[sprite]]
+key = "game.icon-23"
+name = "Window Icon 23"
+file = 2
+graphic = 127
+rect = [155, 353, 32, 31]
+
+[[sprite]]
+key = "game.icon-24"
+name = "Window Icon 24"
+file = 2
+graphic = 127
+rect = [186, 353, 32, 31]
+
+[[sprite]]
+key = "game.icon-3"
+name = "Window Icon 3"
+file = 2
+graphic = 127
+rect = [93, 291, 32, 31]
+
+[[sprite]]
+key = "game.icon-4"
+name = "Window Icon 4"
+file = 2
+graphic = 127
+rect = [124, 291, 32, 31]
+
+[[sprite]]
+key = "game.icon-5"
+name = "Window Icon 5"
+file = 2
+graphic = 127
+rect = [155, 291, 32, 31]
+
+[[sprite]]
+key = "game.icon-6"
+name = "Window Icon 6"
+file = 2
+graphic = 127
+rect = [186, 291, 32, 31]
+
+[[sprite]]
+key = "game.icon-7"
+name = "Window Icon 7"
+file = 2
+graphic = 127
+rect = [217, 291, 32, 31]
+
+[[sprite]]
+key = "game.icon-8"
+name = "Window Icon 8"
+file = 2
+graphic = 127
+rect = [248, 291, 32, 31]
+
+[[sprite]]
+key = "game.icon-9"
+name = "Window Icon 9"
+file = 2
+graphic = 127
+rect = [0, 322, 32, 31]
+
+[[sprite]]
+key = "game.list-box-body-2"
+name = "Input Form Body for 2 Rows"
+file = 2
+graphic = 157
+rect = [0, 0, 330, 171]
+
+[[sprite]]
+key = "game.list-box-body-3"
+name = "Input Form Body for 3 Rows"
+file = 2
+graphic = 157
+rect = [0, 0, 330, 194]
+
+[[sprite]]
+key = "game.list-box-body-4"
+name = "Input Form Body for 4 Rows"
+file = 2
+graphic = 157
+rect = [0, 0, 330, 217]
+
+[[sprite]]
+key = "game.list-box-body-5"
+name = "Input Form Body for 5 Rows"
+file = 2
+graphic = 157
+rect = [0, 0, 330, 240]
+
+[[sprite]]
+key = "game.list-box-body-9"
+name = "Input Form Body for 9 Rows"
+file = 2
+graphic = 157
+rect = [0, 0, 330, 240]
+
+[[sprite]]
+key = "game.list-box-footer-0"
+name = "Input Form Footer 0"
+file = 2
+graphic = 157
+rect = [0, 240, 330, 60]
+
+[[sprite]]
+key = "game.list-box-footer-1"
+name = "Input Form Footer 1"
+file = 2
+graphic = 157
+rect = [0, 300, 330, 60]
+
+[[sprite]]
+key = "game.list-box-footer-2"
+name = "Input Form Footer 2"
+file = 2
+graphic = 157
+rect = [0, 360, 330, 60]
+
+[[sprite]]
+key = "game.paperdoll-frame-0"
+name = "Paperdoll Background Frame 0"
+file = 2
+graphic = 149
+rect = [0, 0, 380, 290]
+
+[[sprite]]
+key = "game.paperdoll-frame-1"
+name = "Paperdoll Background Frame 1"
+file = 2
+graphic = 149
+rect = [0, 290, 380, 290]
+
+[[sprite]]
+key = "game.popup-item-0"
+name = "Player Menu Row 0"
+file = 2
+graphic = 141
+rect = [109, 9, 60, 15]
+transparent = "black"
+
+[[sprite]]
+key = "game.popup-item-1"
+name = "Player Menu Row 1"
+file = 2
+graphic = 141
+rect = [109, 24, 60, 15]
+transparent = "black"
+
+[[sprite]]
+key = "game.popup-item-2"
+name = "Player Menu Row 2"
+file = 2
+graphic = 141
+rect = [109, 39, 60, 15]
+transparent = "black"
+
+[[sprite]]
+key = "game.popup-item-3"
+name = "Player Menu Row 3"
+file = 2
+graphic = 141
+rect = [109, 54, 60, 15]
+transparent = "black"
+
+[[sprite]]
+key = "game.popup-item-4"
+name = "Player Menu Row 4"
+file = 2
+graphic = 141
+rect = [109, 69, 60, 15]
+transparent = "black"
+
+[[sprite]]
+key = "game.popup-item-5"
+name = "Player Menu Row 5"
+file = 2
+graphic = 141
+rect = [109, 84, 60, 15]
+transparent = "black"
+
+[[sprite]]
+key = "game.popup-item-6"
+name = "Player Menu Row 6"
+file = 2
+graphic = 141
+rect = [109, 99, 60, 15]
+transparent = "black"
+
+[[sprite]]
+key = "game.popup-item-7"
+name = "Player Menu Row 7"
+file = 2
+graphic = 141
+rect = [109, 114, 60, 15]
+transparent = "black"
+
+[[sprite]]
+key = "iface.cell-0-0"
+name = "Weapon Effect 0, Direction 0"
+file = 2
+graphic = 140
+rect = [0, 0, 58, 58]
+transparent = "black"
+
+[[sprite]]
+key = "iface.cell-0-1"
+name = "Weapon Effect 0, Direction 1"
+file = 2
+graphic = 140
+rect = [58, 0, 58, 58]
+transparent = "black"
+
+[[sprite]]
+key = "iface.cell-0-2"
+name = "Weapon Effect 0, Direction 2"
+file = 2
+graphic = 140
+rect = [116, 0, 58, 58]
+transparent = "black"
+
+[[sprite]]
+key = "iface.cell-0-3"
+name = "Weapon Effect 0, Direction 3"
+file = 2
+graphic = 140
+rect = [174, 0, 58, 58]
+transparent = "black"
+
+[[sprite]]
+key = "iface.cell-1-0"
+name = "Weapon Effect 1, Direction 0"
+file = 2
+graphic = 140
+rect = [0, 58, 58, 58]
+transparent = "black"
+
+[[sprite]]
+key = "iface.cell-1-1"
+name = "Weapon Effect 1, Direction 1"
+file = 2
+graphic = 140
+rect = [58, 58, 58, 58]
+transparent = "black"
+
+[[sprite]]
+key = "iface.cell-1-2"
+name = "Weapon Effect 1, Direction 2"
+file = 2
+graphic = 140
+rect = [116, 58, 58, 58]
+transparent = "black"
+
+[[sprite]]
+key = "iface.cell-1-3"
+name = "Weapon Effect 1, Direction 3"
+file = 2
+graphic = 140
+rect = [174, 58, 58, 58]
+transparent = "black"
+
+[[sprite]]
+key = "iface.cell-2-0"
+name = "Weapon Effect 2, Direction 0"
+file = 2
+graphic = 140
+rect = [0, 116, 58, 58]
+transparent = "black"
+
+[[sprite]]
+key = "iface.cell-2-1"
+name = "Weapon Effect 2, Direction 1"
+file = 2
+graphic = 140
+rect = [58, 116, 58, 58]
+transparent = "black"
+
+[[sprite]]
+key = "iface.cell-2-2"
+name = "Weapon Effect 2, Direction 2"
+file = 2
+graphic = 140
+rect = [116, 116, 58, 58]
+transparent = "black"
+
+[[sprite]]
+key = "iface.cell-2-3"
+name = "Weapon Effect 2, Direction 3"
+file = 2
+graphic = 140
+rect = [174, 116, 58, 58]
+transparent = "black"
+
+[[sprite]]
+key = "iface.cell-3-0"
+name = "Weapon Effect 3, Direction 0"
+file = 2
+graphic = 140
+rect = [0, 174, 58, 58]
+transparent = "black"
+
+[[sprite]]
+key = "iface.cell-3-1"
+name = "Weapon Effect 3, Direction 1"
+file = 2
+graphic = 140
+rect = [58, 174, 58, 58]
+transparent = "black"
+
+[[sprite]]
+key = "iface.cell-3-2"
+name = "Weapon Effect 3, Direction 2"
+file = 2
+graphic = 140
+rect = [116, 174, 58, 58]
+transparent = "black"
+
+[[sprite]]
+key = "iface.cell-3-3"
+name = "Weapon Effect 3, Direction 3"
+file = 2
+graphic = 140
+rect = [174, 174, 58, 58]
+transparent = "black"
+
+[[sprite]]
+key = "iface.cell-4-0"
+name = "Weapon Effect 4, Direction 0"
+file = 2
+graphic = 140
+rect = [0, 232, 58, 58]
+transparent = "black"
+
+[[sprite]]
+key = "iface.cell-4-1"
+name = "Weapon Effect 4, Direction 1"
+file = 2
+graphic = 140
+rect = [58, 232, 58, 58]
+transparent = "black"
+
+[[sprite]]
+key = "iface.cell-4-2"
+name = "Weapon Effect 4, Direction 2"
+file = 2
+graphic = 140
+rect = [116, 232, 58, 58]
+transparent = "black"
+
+[[sprite]]
+key = "iface.cell-4-3"
+name = "Weapon Effect 4, Direction 3"
+file = 2
+graphic = 140
+rect = [174, 232, 58, 58]
+transparent = "black"
+
+[[sprite]]
+key = "iface.cell-5-0"
+name = "Weapon Effect 5, Direction 0"
+file = 2
+graphic = 140
+rect = [0, 290, 58, 58]
+transparent = "black"
+
+[[sprite]]
+key = "iface.cell-5-1"
+name = "Weapon Effect 5, Direction 1"
+file = 2
+graphic = 140
+rect = [58, 290, 58, 58]
+transparent = "black"
+
+[[sprite]]
+key = "iface.cell-5-2"
+name = "Weapon Effect 5, Direction 2"
+file = 2
+graphic = 140
+rect = [116, 290, 58, 58]
+transparent = "black"
+
+[[sprite]]
+key = "iface.cell-5-3"
+name = "Weapon Effect 5, Direction 3"
+file = 2
+graphic = 140
+rect = [174, 290, 58, 58]
+transparent = "black"
+
+[[sprite]]
+key = "iface.cell-7-0"
+name = "Weapon Effect 7, Direction 0"
+file = 2
+graphic = 140
+rect = [0, 406, 58, 58]
+transparent = "black"
+
+[[sprite]]
+key = "iface.cell-7-1"
+name = "Weapon Effect 7, Direction 1"
+file = 2
+graphic = 140
+rect = [58, 406, 58, 58]
+transparent = "black"
+
+[[sprite]]
+key = "iface.cell-7-2"
+name = "Weapon Effect 7, Direction 2"
+file = 2
+graphic = 140
+rect = [116, 406, 58, 58]
+transparent = "black"
+
+[[sprite]]
+key = "iface.cell-7-3"
+name = "Weapon Effect 7, Direction 3"
+file = 2
+graphic = 140
+rect = [174, 406, 58, 58]
+transparent = "black"
+
+[[sprite]]
+key = "iface.cell-8-0"
+name = "Weapon Effect 8, Direction 0"
+file = 2
+graphic = 140
+rect = [0, 464, 58, 58]
+transparent = "black"
+
+[[sprite]]
+key = "iface.cell-8-1"
+name = "Weapon Effect 8, Direction 1"
+file = 2
+graphic = 140
+rect = [58, 464, 58, 58]
+transparent = "black"
+
+[[sprite]]
+key = "iface.cell-8-2"
+name = "Weapon Effect 8, Direction 2"
+file = 2
+graphic = 140
+rect = [116, 464, 58, 58]
+transparent = "black"
+
+[[sprite]]
+key = "iface.cell-8-3"
+name = "Weapon Effect 8, Direction 3"
+file = 2
+graphic = 140
+rect = [174, 464, 58, 58]
+transparent = "black"
+
+[[sprite]]
+key = "iface.chat-mode-icon-0"
+name = "Chat Mode Icon 0"
+file = 2
+graphic = 131
+rect = [0, 0, 83, 21]
+
+[[sprite]]
+key = "iface.chat-mode-icon-1"
+name = "Chat Mode Icon 1"
+file = 2
+graphic = 131
+rect = [0, 21, 83, 21]
+
+[[sprite]]
+key = "iface.chat-mode-icon-2"
+name = "Chat Mode Icon 2"
+file = 2
+graphic = 131
+rect = [0, 42, 83, 21]
+
+[[sprite]]
+key = "iface.chat-mode-icon-3"
+name = "Chat Mode Icon 3"
+file = 2
+graphic = 131
+rect = [0, 63, 83, 21]
+
+[[sprite]]
+key = "iface.chat-mode-icon-4"
+name = "Chat Mode Icon 4"
+file = 2
+graphic = 131
+rect = [0, 84, 83, 21]
+
+[[sprite]]
+key = "iface.chat-mode-icon-5"
+name = "Chat Mode Icon 5"
+file = 2
+graphic = 131
+rect = [0, 105, 83, 21]
+
+[[sprite]]
+key = "iface.chat-mode-icon-6"
+name = "Chat Mode Icon 6"
+file = 2
+graphic = 131
+rect = [0, 126, 83, 21]
+
+[[sprite]]
+key = "iface.chat-mode-icon-7"
+name = "Chat Mode Icon 7"
+file = 2
+graphic = 131
+rect = [0, 147, 83, 21]
+
+[[sprite]]
+key = "iface.chat-tab-0"
+name = "Chat Tab Strip Background"
+file = 2
+graphic = 135
+rect = [0, 0, 441, 15]
+
+[[sprite]]
+key = "iface.chat-tab-1"
+name = "Chat Wide Tab 1"
+file = 2
+graphic = 135
+rect = [0, 16, 132, 15]
+
+[[sprite]]
+key = "iface.chat-tab-2"
+name = "Chat Wide Tab 2"
+file = 2
+graphic = 135
+rect = [132, 16, 132, 15]
+
+[[sprite]]
+key = "iface.chat-tab-3"
+name = "Chat Medium Tab 3"
+file = 2
+graphic = 135
+rect = [264, 16, 43, 15]
+
+[[sprite]]
+key = "iface.chat-tab-4"
+name = "Chat Medium Tab 4"
+file = 2
+graphic = 135
+rect = [307, 16, 43, 15]
+
+[[sprite]]
+key = "iface.chat-tab-5"
+name = "Chat Small Tab 5"
+file = 2
+graphic = 135
+rect = [440, 16, 18, 15]
+
+[[sprite]]
+key = "iface.chat-tab-6"
+name = "Chat Small Tab 6"
+file = 2
+graphic = 135
+rect = [459, 16, 18, 15]
+
+[[sprite]]
+key = "iface.corner-button"
+name = "Interface Corner Button"
+file = 2
+graphic = 139
+rect = [0, 0, 50, 53]
+transparent = "black"
+[sprite.states]
+hover = [0, 53, 50, 53]
+
+[[sprite]]
+key = "iface.damage-digit-0-0"
+name = "Damage Digit 0 Style 0"
+file = 2
+graphic = 158
+rect = [40, 28, 9, 11]
+transparent = "black"
+
+[[sprite]]
+key = "iface.damage-digit-0-1"
+name = "Damage Digit 1 Style 0"
+file = 2
+graphic = 158
+rect = [49, 28, 9, 11]
+transparent = "black"
+
+[[sprite]]
+key = "iface.damage-digit-0-2"
+name = "Damage Digit 2 Style 0"
+file = 2
+graphic = 158
+rect = [58, 28, 9, 11]
+transparent = "black"
+
+[[sprite]]
+key = "iface.damage-digit-0-3"
+name = "Damage Digit 3 Style 0"
+file = 2
+graphic = 158
+rect = [67, 28, 9, 11]
+transparent = "black"
+
+[[sprite]]
+key = "iface.damage-digit-0-4"
+name = "Damage Digit 4 Style 0"
+file = 2
+graphic = 158
+rect = [76, 28, 9, 11]
+transparent = "black"
+
+[[sprite]]
+key = "iface.damage-digit-0-5"
+name = "Damage Digit 5 Style 0"
+file = 2
+graphic = 158
+rect = [85, 28, 9, 11]
+transparent = "black"
+
+[[sprite]]
+key = "iface.damage-digit-0-6"
+name = "Damage Digit 6 Style 0"
+file = 2
+graphic = 158
+rect = [94, 28, 9, 11]
+transparent = "black"
+
+[[sprite]]
+key = "iface.damage-digit-0-7"
+name = "Damage Digit 7 Style 0"
+file = 2
+graphic = 158
+rect = [103, 28, 9, 11]
+transparent = "black"
+
+[[sprite]]
+key = "iface.damage-digit-0-8"
+name = "Damage Digit 8 Style 0"
+file = 2
+graphic = 158
+rect = [112, 28, 9, 11]
+transparent = "black"
+
+[[sprite]]
+key = "iface.damage-digit-0-9"
+name = "Damage Digit 9 Style 0"
+file = 2
+graphic = 158
+rect = [121, 28, 9, 11]
+transparent = "black"
+
+[[sprite]]
+key = "iface.damage-digit-1-0"
+name = "Damage Digit 0 Style 1"
+file = 2
+graphic = 158
+rect = [40, 38, 9, 11]
+transparent = "black"
+
+[[sprite]]
+key = "iface.damage-digit-1-1"
+name = "Damage Digit 1 Style 1"
+file = 2
+graphic = 158
+rect = [49, 38, 9, 11]
+transparent = "black"
+
+[[sprite]]
+key = "iface.damage-digit-1-2"
+name = "Damage Digit 2 Style 1"
+file = 2
+graphic = 158
+rect = [58, 38, 9, 11]
+transparent = "black"
+
+[[sprite]]
+key = "iface.damage-digit-1-3"
+name = "Damage Digit 3 Style 1"
+file = 2
+graphic = 158
+rect = [67, 38, 9, 11]
+transparent = "black"
+
+[[sprite]]
+key = "iface.damage-digit-1-4"
+name = "Damage Digit 4 Style 1"
+file = 2
+graphic = 158
+rect = [76, 38, 9, 11]
+transparent = "black"
+
+[[sprite]]
+key = "iface.damage-digit-1-5"
+name = "Damage Digit 5 Style 1"
+file = 2
+graphic = 158
+rect = [85, 38, 9, 11]
+transparent = "black"
+
+[[sprite]]
+key = "iface.damage-digit-1-6"
+name = "Damage Digit 6 Style 1"
+file = 2
+graphic = 158
+rect = [94, 38, 9, 11]
+transparent = "black"
+
+[[sprite]]
+key = "iface.damage-digit-1-7"
+name = "Damage Digit 7 Style 1"
+file = 2
+graphic = 158
+rect = [103, 38, 9, 11]
+transparent = "black"
+
+[[sprite]]
+key = "iface.damage-digit-1-8"
+name = "Damage Digit 8 Style 1"
+file = 2
+graphic = 158
+rect = [112, 38, 9, 11]
+transparent = "black"
+
+[[sprite]]
+key = "iface.damage-digit-1-9"
+name = "Damage Digit 9 Style 1"
+file = 2
+graphic = 158
+rect = [121, 38, 9, 11]
+transparent = "black"
+
+[[sprite]]
+key = "iface.group-icon-0"
+name = "Group Member Icon 0"
+file = 2
+graphic = 143
+rect = [0, 0, 56, 10]
+
+[[sprite]]
+key = "iface.group-icon-1"
+name = "Group Member Icon 1"
+file = 2
+graphic = 143
+rect = [0, 10, 56, 10]
+
+[[sprite]]
+key = "iface.group-icon-2"
+name = "Group Member Icon 2"
+file = 2
+graphic = 143
+rect = [0, 20, 56, 10]
+
+[[sprite]]
+key = "iface.health-bar-fill-0-0"
+name = "Health Bar Fill Colour 0 Length 0"
+file = 2
+graphic = 158
+rect = [2, 37, 0, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-0-1"
+name = "Health Bar Fill Colour 0 Length 1"
+file = 2
+graphic = 158
+rect = [2, 37, 1, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-0-10"
+name = "Health Bar Fill Colour 0 Length 10"
+file = 2
+graphic = 158
+rect = [2, 37, 10, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-0-11"
+name = "Health Bar Fill Colour 0 Length 11"
+file = 2
+graphic = 158
+rect = [2, 37, 11, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-0-12"
+name = "Health Bar Fill Colour 0 Length 12"
+file = 2
+graphic = 158
+rect = [2, 37, 12, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-0-13"
+name = "Health Bar Fill Colour 0 Length 13"
+file = 2
+graphic = 158
+rect = [2, 37, 13, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-0-14"
+name = "Health Bar Fill Colour 0 Length 14"
+file = 2
+graphic = 158
+rect = [2, 37, 14, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-0-15"
+name = "Health Bar Fill Colour 0 Length 15"
+file = 2
+graphic = 158
+rect = [2, 37, 15, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-0-16"
+name = "Health Bar Fill Colour 0 Length 16"
+file = 2
+graphic = 158
+rect = [2, 37, 16, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-0-17"
+name = "Health Bar Fill Colour 0 Length 17"
+file = 2
+graphic = 158
+rect = [2, 37, 17, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-0-18"
+name = "Health Bar Fill Colour 0 Length 18"
+file = 2
+graphic = 158
+rect = [2, 37, 18, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-0-19"
+name = "Health Bar Fill Colour 0 Length 19"
+file = 2
+graphic = 158
+rect = [2, 37, 19, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-0-2"
+name = "Health Bar Fill Colour 0 Length 2"
+file = 2
+graphic = 158
+rect = [2, 37, 2, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-0-20"
+name = "Health Bar Fill Colour 0 Length 20"
+file = 2
+graphic = 158
+rect = [2, 37, 20, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-0-21"
+name = "Health Bar Fill Colour 0 Length 21"
+file = 2
+graphic = 158
+rect = [2, 37, 21, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-0-22"
+name = "Health Bar Fill Colour 0 Length 22"
+file = 2
+graphic = 158
+rect = [2, 37, 22, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-0-23"
+name = "Health Bar Fill Colour 0 Length 23"
+file = 2
+graphic = 158
+rect = [2, 37, 23, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-0-24"
+name = "Health Bar Fill Colour 0 Length 24"
+file = 2
+graphic = 158
+rect = [2, 37, 24, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-0-25"
+name = "Health Bar Fill Colour 0 Length 25"
+file = 2
+graphic = 158
+rect = [2, 37, 25, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-0-26"
+name = "Health Bar Fill Colour 0 Length 26"
+file = 2
+graphic = 158
+rect = [2, 37, 26, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-0-27"
+name = "Health Bar Fill Colour 0 Length 27"
+file = 2
+graphic = 158
+rect = [2, 37, 27, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-0-28"
+name = "Health Bar Fill Colour 0 Length 28"
+file = 2
+graphic = 158
+rect = [2, 37, 28, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-0-29"
+name = "Health Bar Fill Colour 0 Length 29"
+file = 2
+graphic = 158
+rect = [2, 37, 29, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-0-3"
+name = "Health Bar Fill Colour 0 Length 3"
+file = 2
+graphic = 158
+rect = [2, 37, 3, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-0-30"
+name = "Health Bar Fill Colour 0 Length 30"
+file = 2
+graphic = 158
+rect = [2, 37, 30, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-0-31"
+name = "Health Bar Fill Colour 0 Length 31"
+file = 2
+graphic = 158
+rect = [2, 37, 31, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-0-32"
+name = "Health Bar Fill Colour 0 Length 32"
+file = 2
+graphic = 158
+rect = [2, 37, 32, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-0-33"
+name = "Health Bar Fill Colour 0 Length 33"
+file = 2
+graphic = 158
+rect = [2, 37, 33, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-0-34"
+name = "Health Bar Fill Colour 0 Length 34"
+file = 2
+graphic = 158
+rect = [2, 37, 34, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-0-35"
+name = "Health Bar Fill Colour 0 Length 35"
+file = 2
+graphic = 158
+rect = [2, 37, 35, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-0-36"
+name = "Health Bar Fill Colour 0 Length 36"
+file = 2
+graphic = 158
+rect = [2, 37, 36, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-0-4"
+name = "Health Bar Fill Colour 0 Length 4"
+file = 2
+graphic = 158
+rect = [2, 37, 4, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-0-5"
+name = "Health Bar Fill Colour 0 Length 5"
+file = 2
+graphic = 158
+rect = [2, 37, 5, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-0-6"
+name = "Health Bar Fill Colour 0 Length 6"
+file = 2
+graphic = 158
+rect = [2, 37, 6, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-0-7"
+name = "Health Bar Fill Colour 0 Length 7"
+file = 2
+graphic = 158
+rect = [2, 37, 7, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-0-8"
+name = "Health Bar Fill Colour 0 Length 8"
+file = 2
+graphic = 158
+rect = [2, 37, 8, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-0-9"
+name = "Health Bar Fill Colour 0 Length 9"
+file = 2
+graphic = 158
+rect = [2, 37, 9, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-1-0"
+name = "Health Bar Fill Colour 1 Length 0"
+file = 2
+graphic = 158
+rect = [2, 44, 0, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-1-1"
+name = "Health Bar Fill Colour 1 Length 1"
+file = 2
+graphic = 158
+rect = [2, 44, 1, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-1-10"
+name = "Health Bar Fill Colour 1 Length 10"
+file = 2
+graphic = 158
+rect = [2, 44, 10, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-1-11"
+name = "Health Bar Fill Colour 1 Length 11"
+file = 2
+graphic = 158
+rect = [2, 44, 11, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-1-12"
+name = "Health Bar Fill Colour 1 Length 12"
+file = 2
+graphic = 158
+rect = [2, 44, 12, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-1-13"
+name = "Health Bar Fill Colour 1 Length 13"
+file = 2
+graphic = 158
+rect = [2, 44, 13, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-1-14"
+name = "Health Bar Fill Colour 1 Length 14"
+file = 2
+graphic = 158
+rect = [2, 44, 14, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-1-15"
+name = "Health Bar Fill Colour 1 Length 15"
+file = 2
+graphic = 158
+rect = [2, 44, 15, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-1-16"
+name = "Health Bar Fill Colour 1 Length 16"
+file = 2
+graphic = 158
+rect = [2, 44, 16, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-1-17"
+name = "Health Bar Fill Colour 1 Length 17"
+file = 2
+graphic = 158
+rect = [2, 44, 17, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-1-18"
+name = "Health Bar Fill Colour 1 Length 18"
+file = 2
+graphic = 158
+rect = [2, 44, 18, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-1-19"
+name = "Health Bar Fill Colour 1 Length 19"
+file = 2
+graphic = 158
+rect = [2, 44, 19, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-1-2"
+name = "Health Bar Fill Colour 1 Length 2"
+file = 2
+graphic = 158
+rect = [2, 44, 2, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-1-20"
+name = "Health Bar Fill Colour 1 Length 20"
+file = 2
+graphic = 158
+rect = [2, 44, 20, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-1-21"
+name = "Health Bar Fill Colour 1 Length 21"
+file = 2
+graphic = 158
+rect = [2, 44, 21, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-1-22"
+name = "Health Bar Fill Colour 1 Length 22"
+file = 2
+graphic = 158
+rect = [2, 44, 22, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-1-23"
+name = "Health Bar Fill Colour 1 Length 23"
+file = 2
+graphic = 158
+rect = [2, 44, 23, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-1-24"
+name = "Health Bar Fill Colour 1 Length 24"
+file = 2
+graphic = 158
+rect = [2, 44, 24, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-1-25"
+name = "Health Bar Fill Colour 1 Length 25"
+file = 2
+graphic = 158
+rect = [2, 44, 25, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-1-26"
+name = "Health Bar Fill Colour 1 Length 26"
+file = 2
+graphic = 158
+rect = [2, 44, 26, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-1-27"
+name = "Health Bar Fill Colour 1 Length 27"
+file = 2
+graphic = 158
+rect = [2, 44, 27, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-1-28"
+name = "Health Bar Fill Colour 1 Length 28"
+file = 2
+graphic = 158
+rect = [2, 44, 28, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-1-29"
+name = "Health Bar Fill Colour 1 Length 29"
+file = 2
+graphic = 158
+rect = [2, 44, 29, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-1-3"
+name = "Health Bar Fill Colour 1 Length 3"
+file = 2
+graphic = 158
+rect = [2, 44, 3, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-1-30"
+name = "Health Bar Fill Colour 1 Length 30"
+file = 2
+graphic = 158
+rect = [2, 44, 30, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-1-31"
+name = "Health Bar Fill Colour 1 Length 31"
+file = 2
+graphic = 158
+rect = [2, 44, 31, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-1-32"
+name = "Health Bar Fill Colour 1 Length 32"
+file = 2
+graphic = 158
+rect = [2, 44, 32, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-1-33"
+name = "Health Bar Fill Colour 1 Length 33"
+file = 2
+graphic = 158
+rect = [2, 44, 33, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-1-34"
+name = "Health Bar Fill Colour 1 Length 34"
+file = 2
+graphic = 158
+rect = [2, 44, 34, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-1-35"
+name = "Health Bar Fill Colour 1 Length 35"
+file = 2
+graphic = 158
+rect = [2, 44, 35, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-1-36"
+name = "Health Bar Fill Colour 1 Length 36"
+file = 2
+graphic = 158
+rect = [2, 44, 36, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-1-4"
+name = "Health Bar Fill Colour 1 Length 4"
+file = 2
+graphic = 158
+rect = [2, 44, 4, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-1-5"
+name = "Health Bar Fill Colour 1 Length 5"
+file = 2
+graphic = 158
+rect = [2, 44, 5, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-1-6"
+name = "Health Bar Fill Colour 1 Length 6"
+file = 2
+graphic = 158
+rect = [2, 44, 6, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-1-7"
+name = "Health Bar Fill Colour 1 Length 7"
+file = 2
+graphic = 158
+rect = [2, 44, 7, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-1-8"
+name = "Health Bar Fill Colour 1 Length 8"
+file = 2
+graphic = 158
+rect = [2, 44, 8, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-1-9"
+name = "Health Bar Fill Colour 1 Length 9"
+file = 2
+graphic = 158
+rect = [2, 44, 9, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-2-0"
+name = "Health Bar Fill Colour 2 Length 0"
+file = 2
+graphic = 158
+rect = [2, 51, 0, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-2-1"
+name = "Health Bar Fill Colour 2 Length 1"
+file = 2
+graphic = 158
+rect = [2, 51, 1, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-2-10"
+name = "Health Bar Fill Colour 2 Length 10"
+file = 2
+graphic = 158
+rect = [2, 51, 10, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-2-11"
+name = "Health Bar Fill Colour 2 Length 11"
+file = 2
+graphic = 158
+rect = [2, 51, 11, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-2-12"
+name = "Health Bar Fill Colour 2 Length 12"
+file = 2
+graphic = 158
+rect = [2, 51, 12, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-2-13"
+name = "Health Bar Fill Colour 2 Length 13"
+file = 2
+graphic = 158
+rect = [2, 51, 13, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-2-14"
+name = "Health Bar Fill Colour 2 Length 14"
+file = 2
+graphic = 158
+rect = [2, 51, 14, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-2-15"
+name = "Health Bar Fill Colour 2 Length 15"
+file = 2
+graphic = 158
+rect = [2, 51, 15, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-2-16"
+name = "Health Bar Fill Colour 2 Length 16"
+file = 2
+graphic = 158
+rect = [2, 51, 16, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-2-17"
+name = "Health Bar Fill Colour 2 Length 17"
+file = 2
+graphic = 158
+rect = [2, 51, 17, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-2-18"
+name = "Health Bar Fill Colour 2 Length 18"
+file = 2
+graphic = 158
+rect = [2, 51, 18, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-2-19"
+name = "Health Bar Fill Colour 2 Length 19"
+file = 2
+graphic = 158
+rect = [2, 51, 19, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-2-2"
+name = "Health Bar Fill Colour 2 Length 2"
+file = 2
+graphic = 158
+rect = [2, 51, 2, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-2-20"
+name = "Health Bar Fill Colour 2 Length 20"
+file = 2
+graphic = 158
+rect = [2, 51, 20, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-2-21"
+name = "Health Bar Fill Colour 2 Length 21"
+file = 2
+graphic = 158
+rect = [2, 51, 21, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-2-22"
+name = "Health Bar Fill Colour 2 Length 22"
+file = 2
+graphic = 158
+rect = [2, 51, 22, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-2-23"
+name = "Health Bar Fill Colour 2 Length 23"
+file = 2
+graphic = 158
+rect = [2, 51, 23, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-2-24"
+name = "Health Bar Fill Colour 2 Length 24"
+file = 2
+graphic = 158
+rect = [2, 51, 24, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-2-25"
+name = "Health Bar Fill Colour 2 Length 25"
+file = 2
+graphic = 158
+rect = [2, 51, 25, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-2-26"
+name = "Health Bar Fill Colour 2 Length 26"
+file = 2
+graphic = 158
+rect = [2, 51, 26, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-2-27"
+name = "Health Bar Fill Colour 2 Length 27"
+file = 2
+graphic = 158
+rect = [2, 51, 27, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-2-28"
+name = "Health Bar Fill Colour 2 Length 28"
+file = 2
+graphic = 158
+rect = [2, 51, 28, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-2-29"
+name = "Health Bar Fill Colour 2 Length 29"
+file = 2
+graphic = 158
+rect = [2, 51, 29, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-2-3"
+name = "Health Bar Fill Colour 2 Length 3"
+file = 2
+graphic = 158
+rect = [2, 51, 3, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-2-30"
+name = "Health Bar Fill Colour 2 Length 30"
+file = 2
+graphic = 158
+rect = [2, 51, 30, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-2-31"
+name = "Health Bar Fill Colour 2 Length 31"
+file = 2
+graphic = 158
+rect = [2, 51, 31, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-2-32"
+name = "Health Bar Fill Colour 2 Length 32"
+file = 2
+graphic = 158
+rect = [2, 51, 32, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-2-33"
+name = "Health Bar Fill Colour 2 Length 33"
+file = 2
+graphic = 158
+rect = [2, 51, 33, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-2-34"
+name = "Health Bar Fill Colour 2 Length 34"
+file = 2
+graphic = 158
+rect = [2, 51, 34, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-2-35"
+name = "Health Bar Fill Colour 2 Length 35"
+file = 2
+graphic = 158
+rect = [2, 51, 35, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-2-36"
+name = "Health Bar Fill Colour 2 Length 36"
+file = 2
+graphic = 158
+rect = [2, 51, 36, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-2-4"
+name = "Health Bar Fill Colour 2 Length 4"
+file = 2
+graphic = 158
+rect = [2, 51, 4, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-2-5"
+name = "Health Bar Fill Colour 2 Length 5"
+file = 2
+graphic = 158
+rect = [2, 51, 5, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-2-6"
+name = "Health Bar Fill Colour 2 Length 6"
+file = 2
+graphic = 158
+rect = [2, 51, 6, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-2-7"
+name = "Health Bar Fill Colour 2 Length 7"
+file = 2
+graphic = 158
+rect = [2, 51, 7, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-2-8"
+name = "Health Bar Fill Colour 2 Length 8"
+file = 2
+graphic = 158
+rect = [2, 51, 8, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.health-bar-fill-2-9"
+name = "Health Bar Fill Colour 2 Length 9"
+file = 2
+graphic = 158
+rect = [2, 51, 9, 3]
+transparent = "black"
+
+[[sprite]]
+key = "iface.inventory-button-2"
+name = "Inventory Arrow Button 2"
+file = 2
+graphic = 127
+rect = [0, 15, 38, 37]
+[sprite.states]
+hover = [0, 52, 38, 37]
+
+[[sprite]]
+key = "iface.inventory-button-3"
+name = "Inventory Arrow Button 3"
+file = 2
+graphic = 127
+rect = [0, 89, 38, 37]
+[sprite.states]
+hover = [0, 126, 38, 37]
+
+[[sprite]]
+key = "iface.inventory-wide-button"
+name = "Inventory Paperdoll Button"
+file = 2
+graphic = 127
+rect = [39, 385, 87, 20]
+[sprite.states]
+hover = [127, 385, 87, 20]
+
+[[sprite]]
+key = "iface.list-icon-0-0"
+name = "List Icon Row 0, Column 0"
+file = 2
+graphic = 168
+rect = [0, 0, 15, 15]
+transparent = "black"
+
+[[sprite]]
+key = "iface.list-icon-0-1"
+name = "List Icon Row 0, Column 1"
+file = 2
+graphic = 168
+rect = [15, 0, 15, 15]
+transparent = "black"
+
+[[sprite]]
+key = "iface.list-icon-0-2"
+name = "List Icon Row 0, Column 2"
+file = 2
+graphic = 168
+rect = [30, 0, 15, 15]
+transparent = "black"
+
+[[sprite]]
+key = "iface.list-icon-0-3"
+name = "List Icon Row 0, Column 3"
+file = 2
+graphic = 168
+rect = [45, 0, 15, 15]
+transparent = "black"
+
+[[sprite]]
+key = "iface.list-icon-0-4"
+name = "List Icon Row 0, Column 4"
+file = 2
+graphic = 168
+rect = [60, 0, 15, 15]
+transparent = "black"
+
+[[sprite]]
+key = "iface.list-icon-0-5"
+name = "List Icon Row 0, Column 5"
+file = 2
+graphic = 168
+rect = [75, 0, 15, 15]
+transparent = "black"
+
+[[sprite]]
+key = "iface.list-icon-1-0"
+name = "List Icon Row 1, Column 0"
+file = 2
+graphic = 168
+rect = [0, 15, 15, 15]
+transparent = "black"
+
+[[sprite]]
+key = "iface.list-mode-icon-0"
+name = "Player List Filter Icon 0"
+file = 2
+graphic = 127
+rect = [0, 233, 12, 12]
+
+[[sprite]]
+key = "iface.list-mode-icon-1"
+name = "Player List Filter Icon 1"
+file = 2
+graphic = 127
+rect = [12, 233, 12, 12]
+
+[[sprite]]
+key = "iface.list-mode-icon-2"
+name = "Player List Filter Icon 2"
+file = 2
+graphic = 127
+rect = [0, 246, 12, 12]
+
+[[sprite]]
+key = "iface.list-mode-icon-3"
+name = "Player List Filter Icon 3"
+file = 2
+graphic = 127
+rect = [12, 246, 12, 12]
+
+[[sprite]]
+key = "iface.minimap-tile-0-0"
+name = "Minimap Tile Row 0, Edge 0"
+file = 2
+graphic = 145
+rect = [0, 0, 27, 14]
+
+[[sprite]]
+key = "iface.minimap-tile-0-1"
+name = "Minimap Tile Row 0, Edge 1"
+file = 2
+graphic = 145
+rect = [27, 0, 27, 14]
+
+[[sprite]]
+key = "iface.minimap-tile-0-2"
+name = "Minimap Tile Row 0, Edge 2"
+file = 2
+graphic = 145
+rect = [54, 0, 27, 14]
+
+[[sprite]]
+key = "iface.minimap-tile-0-3"
+name = "Minimap Tile Row 0, Edge 3"
+file = 2
+graphic = 145
+rect = [81, 0, 27, 14]
+
+[[sprite]]
+key = "iface.minimap-tile-0-4"
+name = "Minimap Tile Row 0, Edge 4"
+file = 2
+graphic = 145
+rect = [108, 0, 27, 14]
+
+[[sprite]]
+key = "iface.minimap-tile-0-5"
+name = "Minimap Tile Row 0, Edge 5"
+file = 2
+graphic = 145
+rect = [135, 0, 27, 14]
+
+[[sprite]]
+key = "iface.minimap-tile-0-6"
+name = "Minimap Tile Row 0, Edge 6"
+file = 2
+graphic = 145
+rect = [162, 0, 27, 14]
+
+[[sprite]]
+key = "iface.minimap-tile-0-7"
+name = "Minimap Tile Row 0, Edge 7"
+file = 2
+graphic = 145
+rect = [189, 0, 27, 14]
+
+[[sprite]]
+key = "iface.minimap-tile-0-8"
+name = "Minimap Tile Row 0, Edge 8"
+file = 2
+graphic = 145
+rect = [216, 0, 27, 14]
+
+[[sprite]]
+key = "iface.miss-0"
+name = "Miss Label Style 0"
+file = 2
+graphic = 158
+rect = [132, 28, 29, 10]
+transparent = "black"
+
+[[sprite]]
+key = "iface.raise-button-0"
+name = "Stat Raise Button 0"
+file = 2
+graphic = 127
+rect = [215, 386, 19, 15]
+
+[[sprite]]
+key = "iface.raise-button-1"
+name = "Stat Raise Button 1"
+file = 2
+graphic = 127
+rect = [234, 386, 19, 15]
+
+[[sprite]]
+key = "iface.setting-marker"
+name = "Settings Row Marker"
+file = 2
+graphic = 127
+rect = [0, 0, 19, 15]
+[sprite.states]
+hover = [19, 0, 19, 15]
+
+[[sprite]]
+key = "iface.skill-slot-frame-1"
+name = "Skill Slot Hover Frame 1"
+file = 2
+graphic = 127
+rect = [49, 442, 42, 36]
+
+[[sprite]]
+key = "iface.skill-slot-frame-2"
+name = "Skill Slot Hover Frame 2"
+file = 2
+graphic = 127
+rect = [98, 442, 42, 36]
+
+[[sprite]]
+key = "iface.slot-highlight-1"
+name = "Inventory Slot Highlight 1"
+file = 2
+graphic = 127
+rect = [0, 186, 23, 23]
+
+[[sprite]]
+key = "iface.slot-highlight-2"
+name = "Inventory Slot Highlight 2"
+file = 2
+graphic = 127
+rect = [0, 209, 23, 23]
+
+[[sprite]]
+key = "iface.small-icon-0"
+name = "Small Icon 0"
+file = 2
+graphic = 132
+rect = [0, 0, 13, 13]
+transparent = "black"
+
+[[sprite]]
+key = "iface.small-icon-1"
+name = "Small Icon 1"
+file = 2
+graphic = 132
+rect = [0, 13, 13, 13]
+transparent = "black"
+
+[[sprite]]
+key = "iface.small-icon-10"
+name = "Small Icon 10"
+file = 2
+graphic = 132
+rect = [0, 130, 13, 13]
+transparent = "black"
+
+[[sprite]]
+key = "iface.small-icon-11"
+name = "Small Icon 11"
+file = 2
+graphic = 132
+rect = [0, 143, 13, 13]
+transparent = "black"
+
+[[sprite]]
+key = "iface.small-icon-12"
+name = "Small Icon 12"
+file = 2
+graphic = 132
+rect = [0, 156, 13, 13]
+transparent = "black"
+
+[[sprite]]
+key = "iface.small-icon-13"
+name = "Small Icon 13"
+file = 2
+graphic = 132
+rect = [0, 169, 13, 13]
+transparent = "black"
+
+[[sprite]]
+key = "iface.small-icon-14"
+name = "Small Icon 14"
+file = 2
+graphic = 132
+rect = [0, 182, 13, 13]
+transparent = "black"
+
+[[sprite]]
+key = "iface.small-icon-15"
+name = "Small Icon 15"
+file = 2
+graphic = 132
+rect = [0, 195, 13, 13]
+transparent = "black"
+
+[[sprite]]
+key = "iface.small-icon-16"
+name = "Small Icon 16"
+file = 2
+graphic = 132
+rect = [0, 208, 13, 13]
+transparent = "black"
+
+[[sprite]]
+key = "iface.small-icon-17"
+name = "Small Icon 17"
+file = 2
+graphic = 132
+rect = [0, 221, 13, 13]
+transparent = "black"
+
+[[sprite]]
+key = "iface.small-icon-18"
+name = "Small Icon 18"
+file = 2
+graphic = 132
+rect = [0, 234, 13, 13]
+transparent = "black"
+
+[[sprite]]
+key = "iface.small-icon-19"
+name = "Small Icon 19"
+file = 2
+graphic = 132
+rect = [0, 247, 13, 13]
+transparent = "black"
+
+[[sprite]]
+key = "iface.small-icon-2"
+name = "Small Icon 2"
+file = 2
+graphic = 132
+rect = [0, 26, 13, 13]
+transparent = "black"
+
+[[sprite]]
+key = "iface.small-icon-20"
+name = "Small Icon 20"
+file = 2
+graphic = 132
+rect = [0, 260, 13, 13]
+transparent = "black"
+
+[[sprite]]
+key = "iface.small-icon-21"
+name = "Small Icon 21"
+file = 2
+graphic = 132
+rect = [0, 273, 13, 13]
+transparent = "black"
+
+[[sprite]]
+key = "iface.small-icon-22"
+name = "Small Icon 22"
+file = 2
+graphic = 132
+rect = [0, 286, 13, 13]
+transparent = "black"
+
+[[sprite]]
+key = "iface.small-icon-23"
+name = "Small Icon 23"
+file = 2
+graphic = 132
+rect = [0, 299, 13, 13]
+transparent = "black"
+
+[[sprite]]
+key = "iface.small-icon-3"
+name = "Small Icon 3"
+file = 2
+graphic = 132
+rect = [0, 39, 13, 13]
+transparent = "black"
+
+[[sprite]]
+key = "iface.small-icon-4"
+name = "Small Icon 4"
+file = 2
+graphic = 132
+rect = [0, 52, 13, 13]
+transparent = "black"
+
+[[sprite]]
+key = "iface.small-icon-5"
+name = "Small Icon 5"
+file = 2
+graphic = 132
+rect = [0, 65, 13, 13]
+transparent = "black"
+
+[[sprite]]
+key = "iface.small-icon-6"
+name = "Small Icon 6"
+file = 2
+graphic = 132
+rect = [0, 78, 13, 13]
+transparent = "black"
+
+[[sprite]]
+key = "iface.small-icon-7"
+name = "Small Icon 7"
+file = 2
+graphic = 132
+rect = [0, 91, 13, 13]
+transparent = "black"
+
+[[sprite]]
+key = "iface.small-icon-9"
+name = "Small Icon 9"
+file = 2
+graphic = 132
+rect = [0, 117, 13, 13]
+transparent = "black"
+
+[[sprite]]
+key = "iface.small-tab-button-0"
+name = "Player List Small Tab 0"
+file = 2
+graphic = 127
+rect = [0, 259, 17, 16]
+[sprite.states]
+hover = [0, 275, 17, 16]
+
+[[sprite]]
+key = "iface.small-tab-button-1"
+name = "Player List Small Tab 1"
+file = 2
+graphic = 127
+rect = [17, 259, 17, 16]
+[sprite.states]
+hover = [17, 275, 17, 16]
+
+[[sprite]]
+key = "iface.spell-progress-1"
+name = "Spell Progress 1"
+file = 2
+graphic = 127
+rect = [0, 405, 0, 6]
+
+[[sprite]]
+key = "iface.spell-progress-10"
+name = "Spell Progress 10"
+file = 2
+graphic = 127
+rect = [0, 405, 3, 6]
+
+[[sprite]]
+key = "iface.spell-progress-100"
+name = "Spell Progress 100"
+file = 2
+graphic = 127
+rect = [0, 405, 36, 6]
+
+[[sprite]]
+key = "iface.spell-progress-11"
+name = "Spell Progress 11"
+file = 2
+graphic = 127
+rect = [0, 405, 3, 6]
+
+[[sprite]]
+key = "iface.spell-progress-12"
+name = "Spell Progress 12"
+file = 2
+graphic = 127
+rect = [0, 405, 4, 6]
+
+[[sprite]]
+key = "iface.spell-progress-13"
+name = "Spell Progress 13"
+file = 2
+graphic = 127
+rect = [0, 405, 4, 6]
+
+[[sprite]]
+key = "iface.spell-progress-14"
+name = "Spell Progress 14"
+file = 2
+graphic = 127
+rect = [0, 405, 5, 6]
+
+[[sprite]]
+key = "iface.spell-progress-15"
+name = "Spell Progress 15"
+file = 2
+graphic = 127
+rect = [0, 405, 5, 6]
+
+[[sprite]]
+key = "iface.spell-progress-16"
+name = "Spell Progress 16"
+file = 2
+graphic = 127
+rect = [0, 405, 5, 6]
+
+[[sprite]]
+key = "iface.spell-progress-17"
+name = "Spell Progress 17"
+file = 2
+graphic = 127
+rect = [0, 405, 6, 6]
+
+[[sprite]]
+key = "iface.spell-progress-18"
+name = "Spell Progress 18"
+file = 2
+graphic = 127
+rect = [0, 405, 6, 6]
+
+[[sprite]]
+key = "iface.spell-progress-19"
+name = "Spell Progress 19"
+file = 2
+graphic = 127
+rect = [0, 405, 6, 6]
+
+[[sprite]]
+key = "iface.spell-progress-2"
+name = "Spell Progress 2"
+file = 2
+graphic = 127
+rect = [0, 405, 0, 6]
+
+[[sprite]]
+key = "iface.spell-progress-20"
+name = "Spell Progress 20"
+file = 2
+graphic = 127
+rect = [0, 405, 7, 6]
+
+[[sprite]]
+key = "iface.spell-progress-21"
+name = "Spell Progress 21"
+file = 2
+graphic = 127
+rect = [0, 405, 7, 6]
+
+[[sprite]]
+key = "iface.spell-progress-22"
+name = "Spell Progress 22"
+file = 2
+graphic = 127
+rect = [0, 405, 7, 6]
+
+[[sprite]]
+key = "iface.spell-progress-23"
+name = "Spell Progress 23"
+file = 2
+graphic = 127
+rect = [0, 405, 8, 6]
+
+[[sprite]]
+key = "iface.spell-progress-24"
+name = "Spell Progress 24"
+file = 2
+graphic = 127
+rect = [0, 405, 8, 6]
+
+[[sprite]]
+key = "iface.spell-progress-25"
+name = "Spell Progress 25"
+file = 2
+graphic = 127
+rect = [0, 405, 9, 6]
+
+[[sprite]]
+key = "iface.spell-progress-26"
+name = "Spell Progress 26"
+file = 2
+graphic = 127
+rect = [0, 405, 9, 6]
+
+[[sprite]]
+key = "iface.spell-progress-27"
+name = "Spell Progress 27"
+file = 2
+graphic = 127
+rect = [0, 405, 9, 6]
+
+[[sprite]]
+key = "iface.spell-progress-28"
+name = "Spell Progress 28"
+file = 2
+graphic = 127
+rect = [0, 405, 10, 6]
+
+[[sprite]]
+key = "iface.spell-progress-29"
+name = "Spell Progress 29"
+file = 2
+graphic = 127
+rect = [0, 405, 10, 6]
+
+[[sprite]]
+key = "iface.spell-progress-3"
+name = "Spell Progress 3"
+file = 2
+graphic = 127
+rect = [0, 405, 1, 6]
+
+[[sprite]]
+key = "iface.spell-progress-30"
+name = "Spell Progress 30"
+file = 2
+graphic = 127
+rect = [0, 405, 10, 6]
+
+[[sprite]]
+key = "iface.spell-progress-31"
+name = "Spell Progress 31"
+file = 2
+graphic = 127
+rect = [0, 405, 11, 6]
+
+[[sprite]]
+key = "iface.spell-progress-32"
+name = "Spell Progress 32"
+file = 2
+graphic = 127
+rect = [0, 405, 11, 6]
+
+[[sprite]]
+key = "iface.spell-progress-33"
+name = "Spell Progress 33"
+file = 2
+graphic = 127
+rect = [0, 405, 11, 6]
+
+[[sprite]]
+key = "iface.spell-progress-34"
+name = "Spell Progress 34"
+file = 2
+graphic = 127
+rect = [0, 405, 12, 6]
+
+[[sprite]]
+key = "iface.spell-progress-35"
+name = "Spell Progress 35"
+file = 2
+graphic = 127
+rect = [0, 405, 12, 6]
+
+[[sprite]]
+key = "iface.spell-progress-36"
+name = "Spell Progress 36"
+file = 2
+graphic = 127
+rect = [0, 405, 12, 6]
+
+[[sprite]]
+key = "iface.spell-progress-37"
+name = "Spell Progress 37"
+file = 2
+graphic = 127
+rect = [0, 405, 13, 6]
+
+[[sprite]]
+key = "iface.spell-progress-38"
+name = "Spell Progress 38"
+file = 2
+graphic = 127
+rect = [0, 405, 13, 6]
+
+[[sprite]]
+key = "iface.spell-progress-39"
+name = "Spell Progress 39"
+file = 2
+graphic = 127
+rect = [0, 405, 14, 6]
+
+[[sprite]]
+key = "iface.spell-progress-4"
+name = "Spell Progress 4"
+file = 2
+graphic = 127
+rect = [0, 405, 1, 6]
+
+[[sprite]]
+key = "iface.spell-progress-40"
+name = "Spell Progress 40"
+file = 2
+graphic = 127
+rect = [0, 405, 14, 6]
+
+[[sprite]]
+key = "iface.spell-progress-41"
+name = "Spell Progress 41"
+file = 2
+graphic = 127
+rect = [0, 405, 14, 6]
+
+[[sprite]]
+key = "iface.spell-progress-42"
+name = "Spell Progress 42"
+file = 2
+graphic = 127
+rect = [0, 405, 15, 6]
+
+[[sprite]]
+key = "iface.spell-progress-43"
+name = "Spell Progress 43"
+file = 2
+graphic = 127
+rect = [0, 405, 15, 6]
+
+[[sprite]]
+key = "iface.spell-progress-44"
+name = "Spell Progress 44"
+file = 2
+graphic = 127
+rect = [0, 405, 15, 6]
+
+[[sprite]]
+key = "iface.spell-progress-45"
+name = "Spell Progress 45"
+file = 2
+graphic = 127
+rect = [0, 405, 16, 6]
+
+[[sprite]]
+key = "iface.spell-progress-46"
+name = "Spell Progress 46"
+file = 2
+graphic = 127
+rect = [0, 405, 16, 6]
+
+[[sprite]]
+key = "iface.spell-progress-47"
+name = "Spell Progress 47"
+file = 2
+graphic = 127
+rect = [0, 405, 16, 6]
+
+[[sprite]]
+key = "iface.spell-progress-48"
+name = "Spell Progress 48"
+file = 2
+graphic = 127
+rect = [0, 405, 17, 6]
+
+[[sprite]]
+key = "iface.spell-progress-49"
+name = "Spell Progress 49"
+file = 2
+graphic = 127
+rect = [0, 405, 17, 6]
+
+[[sprite]]
+key = "iface.spell-progress-5"
+name = "Spell Progress 5"
+file = 2
+graphic = 127
+rect = [0, 405, 1, 6]
+
+[[sprite]]
+key = "iface.spell-progress-50"
+name = "Spell Progress 50"
+file = 2
+graphic = 127
+rect = [0, 405, 18, 6]
+
+[[sprite]]
+key = "iface.spell-progress-51"
+name = "Spell Progress 51"
+file = 2
+graphic = 127
+rect = [0, 405, 18, 6]
+
+[[sprite]]
+key = "iface.spell-progress-52"
+name = "Spell Progress 52"
+file = 2
+graphic = 127
+rect = [0, 405, 18, 6]
+
+[[sprite]]
+key = "iface.spell-progress-53"
+name = "Spell Progress 53"
+file = 2
+graphic = 127
+rect = [0, 405, 19, 6]
+
+[[sprite]]
+key = "iface.spell-progress-54"
+name = "Spell Progress 54"
+file = 2
+graphic = 127
+rect = [0, 405, 19, 6]
+
+[[sprite]]
+key = "iface.spell-progress-55"
+name = "Spell Progress 55"
+file = 2
+graphic = 127
+rect = [0, 405, 19, 6]
+
+[[sprite]]
+key = "iface.spell-progress-56"
+name = "Spell Progress 56"
+file = 2
+graphic = 127
+rect = [0, 405, 20, 6]
+
+[[sprite]]
+key = "iface.spell-progress-57"
+name = "Spell Progress 57"
+file = 2
+graphic = 127
+rect = [0, 405, 20, 6]
+
+[[sprite]]
+key = "iface.spell-progress-58"
+name = "Spell Progress 58"
+file = 2
+graphic = 127
+rect = [0, 405, 20, 6]
+
+[[sprite]]
+key = "iface.spell-progress-59"
+name = "Spell Progress 59"
+file = 2
+graphic = 127
+rect = [0, 405, 21, 6]
+
+[[sprite]]
+key = "iface.spell-progress-6"
+name = "Spell Progress 6"
+file = 2
+graphic = 127
+rect = [0, 405, 2, 6]
+
+[[sprite]]
+key = "iface.spell-progress-60"
+name = "Spell Progress 60"
+file = 2
+graphic = 127
+rect = [0, 405, 21, 6]
+
+[[sprite]]
+key = "iface.spell-progress-61"
+name = "Spell Progress 61"
+file = 2
+graphic = 127
+rect = [0, 405, 21, 6]
+
+[[sprite]]
+key = "iface.spell-progress-62"
+name = "Spell Progress 62"
+file = 2
+graphic = 127
+rect = [0, 405, 22, 6]
+
+[[sprite]]
+key = "iface.spell-progress-63"
+name = "Spell Progress 63"
+file = 2
+graphic = 127
+rect = [0, 405, 22, 6]
+
+[[sprite]]
+key = "iface.spell-progress-64"
+name = "Spell Progress 64"
+file = 2
+graphic = 127
+rect = [0, 405, 23, 6]
+
+[[sprite]]
+key = "iface.spell-progress-65"
+name = "Spell Progress 65"
+file = 2
+graphic = 127
+rect = [0, 405, 23, 6]
+
+[[sprite]]
+key = "iface.spell-progress-66"
+name = "Spell Progress 66"
+file = 2
+graphic = 127
+rect = [0, 405, 23, 6]
+
+[[sprite]]
+key = "iface.spell-progress-67"
+name = "Spell Progress 67"
+file = 2
+graphic = 127
+rect = [0, 405, 24, 6]
+
+[[sprite]]
+key = "iface.spell-progress-68"
+name = "Spell Progress 68"
+file = 2
+graphic = 127
+rect = [0, 405, 24, 6]
+
+[[sprite]]
+key = "iface.spell-progress-69"
+name = "Spell Progress 69"
+file = 2
+graphic = 127
+rect = [0, 405, 24, 6]
+
+[[sprite]]
+key = "iface.spell-progress-7"
+name = "Spell Progress 7"
+file = 2
+graphic = 127
+rect = [0, 405, 2, 6]
+
+[[sprite]]
+key = "iface.spell-progress-70"
+name = "Spell Progress 70"
+file = 2
+graphic = 127
+rect = [0, 405, 25, 6]
+
+[[sprite]]
+key = "iface.spell-progress-71"
+name = "Spell Progress 71"
+file = 2
+graphic = 127
+rect = [0, 405, 25, 6]
+
+[[sprite]]
+key = "iface.spell-progress-72"
+name = "Spell Progress 72"
+file = 2
+graphic = 127
+rect = [0, 405, 25, 6]
+
+[[sprite]]
+key = "iface.spell-progress-73"
+name = "Spell Progress 73"
+file = 2
+graphic = 127
+rect = [0, 405, 26, 6]
+
+[[sprite]]
+key = "iface.spell-progress-74"
+name = "Spell Progress 74"
+file = 2
+graphic = 127
+rect = [0, 405, 26, 6]
+
+[[sprite]]
+key = "iface.spell-progress-75"
+name = "Spell Progress 75"
+file = 2
+graphic = 127
+rect = [0, 405, 27, 6]
+
+[[sprite]]
+key = "iface.spell-progress-76"
+name = "Spell Progress 76"
+file = 2
+graphic = 127
+rect = [0, 405, 27, 6]
+
+[[sprite]]
+key = "iface.spell-progress-77"
+name = "Spell Progress 77"
+file = 2
+graphic = 127
+rect = [0, 405, 27, 6]
+
+[[sprite]]
+key = "iface.spell-progress-78"
+name = "Spell Progress 78"
+file = 2
+graphic = 127
+rect = [0, 405, 28, 6]
+
+[[sprite]]
+key = "iface.spell-progress-79"
+name = "Spell Progress 79"
+file = 2
+graphic = 127
+rect = [0, 405, 28, 6]
+
+[[sprite]]
+key = "iface.spell-progress-8"
+name = "Spell Progress 8"
+file = 2
+graphic = 127
+rect = [0, 405, 2, 6]
+
+[[sprite]]
+key = "iface.spell-progress-80"
+name = "Spell Progress 80"
+file = 2
+graphic = 127
+rect = [0, 405, 28, 6]
+
+[[sprite]]
+key = "iface.spell-progress-81"
+name = "Spell Progress 81"
+file = 2
+graphic = 127
+rect = [0, 405, 29, 6]
+
+[[sprite]]
+key = "iface.spell-progress-82"
+name = "Spell Progress 82"
+file = 2
+graphic = 127
+rect = [0, 405, 29, 6]
+
+[[sprite]]
+key = "iface.spell-progress-83"
+name = "Spell Progress 83"
+file = 2
+graphic = 127
+rect = [0, 405, 29, 6]
+
+[[sprite]]
+key = "iface.spell-progress-84"
+name = "Spell Progress 84"
+file = 2
+graphic = 127
+rect = [0, 405, 30, 6]
+
+[[sprite]]
+key = "iface.spell-progress-85"
+name = "Spell Progress 85"
+file = 2
+graphic = 127
+rect = [0, 405, 30, 6]
+
+[[sprite]]
+key = "iface.spell-progress-86"
+name = "Spell Progress 86"
+file = 2
+graphic = 127
+rect = [0, 405, 30, 6]
+
+[[sprite]]
+key = "iface.spell-progress-87"
+name = "Spell Progress 87"
+file = 2
+graphic = 127
+rect = [0, 405, 31, 6]
+
+[[sprite]]
+key = "iface.spell-progress-88"
+name = "Spell Progress 88"
+file = 2
+graphic = 127
+rect = [0, 405, 31, 6]
+
+[[sprite]]
+key = "iface.spell-progress-89"
+name = "Spell Progress 89"
+file = 2
+graphic = 127
+rect = [0, 405, 32, 6]
+
+[[sprite]]
+key = "iface.spell-progress-9"
+name = "Spell Progress 9"
+file = 2
+graphic = 127
+rect = [0, 405, 3, 6]
+
+[[sprite]]
+key = "iface.spell-progress-90"
+name = "Spell Progress 90"
+file = 2
+graphic = 127
+rect = [0, 405, 32, 6]
+
+[[sprite]]
+key = "iface.spell-progress-91"
+name = "Spell Progress 91"
+file = 2
+graphic = 127
+rect = [0, 405, 32, 6]
+
+[[sprite]]
+key = "iface.spell-progress-92"
+name = "Spell Progress 92"
+file = 2
+graphic = 127
+rect = [0, 405, 33, 6]
+
+[[sprite]]
+key = "iface.spell-progress-93"
+name = "Spell Progress 93"
+file = 2
+graphic = 127
+rect = [0, 405, 33, 6]
+
+[[sprite]]
+key = "iface.spell-progress-94"
+name = "Spell Progress 94"
+file = 2
+graphic = 127
+rect = [0, 405, 33, 6]
+
+[[sprite]]
+key = "iface.spell-progress-95"
+name = "Spell Progress 95"
+file = 2
+graphic = 127
+rect = [0, 405, 34, 6]
+
+[[sprite]]
+key = "iface.spell-progress-96"
+name = "Spell Progress 96"
+file = 2
+graphic = 127
+rect = [0, 405, 34, 6]
+
+[[sprite]]
+key = "iface.spell-progress-97"
+name = "Spell Progress 97"
+file = 2
+graphic = 127
+rect = [0, 405, 34, 6]
+
+[[sprite]]
+key = "iface.spell-progress-98"
+name = "Spell Progress 98"
+file = 2
+graphic = 127
+rect = [0, 405, 35, 6]
+
+[[sprite]]
+key = "iface.spell-progress-99"
+name = "Spell Progress 99"
+file = 2
+graphic = 127
+rect = [0, 405, 35, 6]
+
+[[sprite]]
+key = "iface.spell-slot-frame-1"
+name = "Spell Slot Hover Frame 1"
+file = 2
+graphic = 127
+rect = [49, 442, 42, 36]
+
+[[sprite]]
+key = "iface.spell-slot-frame-2"
+name = "Spell Slot Hover Frame 2"
+file = 2
+graphic = 127
+rect = [98, 442, 42, 36]
+
+[[sprite]]
+key = "iface.spell-slot-label-0"
+name = "Spell Slot Number Label 0"
+file = 2
+graphic = 158
+rect = [148, 51, 18, 13]
+transparent = "black"
+
+[[sprite]]
+key = "iface.spell-slot-label-1"
+name = "Spell Slot Number Label 1"
+file = 2
+graphic = 158
+rect = [166, 51, 18, 13]
+transparent = "black"
+
+[[sprite]]
+key = "iface.spell-slot-label-10"
+name = "Spell Slot Number Label 10"
+file = 2
+graphic = 158
+rect = [328, 51, 18, 13]
+transparent = "black"
+
+[[sprite]]
+key = "iface.spell-slot-label-11"
+name = "Spell Slot Number Label 11"
+file = 2
+graphic = 158
+rect = [346, 51, 18, 13]
+transparent = "black"
+
+[[sprite]]
+key = "iface.spell-slot-label-12"
+name = "Spell Slot Number Label 12"
+file = 2
+graphic = 158
+rect = [364, 51, 18, 13]
+transparent = "black"
+
+[[sprite]]
+key = "iface.spell-slot-label-13"
+name = "Spell Slot Number Label 13"
+file = 2
+graphic = 158
+rect = [382, 51, 18, 13]
+transparent = "black"
+
+[[sprite]]
+key = "iface.spell-slot-label-14"
+name = "Spell Slot Number Label 14"
+file = 2
+graphic = 158
+rect = [400, 51, 18, 13]
+transparent = "black"
+
+[[sprite]]
+key = "iface.spell-slot-label-15"
+name = "Spell Slot Number Label 15"
+file = 2
+graphic = 158
+rect = [418, 51, 18, 13]
+transparent = "black"
+
+[[sprite]]
+key = "iface.spell-slot-label-2"
+name = "Spell Slot Number Label 2"
+file = 2
+graphic = 158
+rect = [184, 51, 18, 13]
+transparent = "black"
+
+[[sprite]]
+key = "iface.spell-slot-label-3"
+name = "Spell Slot Number Label 3"
+file = 2
+graphic = 158
+rect = [202, 51, 18, 13]
+transparent = "black"
+
+[[sprite]]
+key = "iface.spell-slot-label-4"
+name = "Spell Slot Number Label 4"
+file = 2
+graphic = 158
+rect = [220, 51, 18, 13]
+transparent = "black"
+
+[[sprite]]
+key = "iface.spell-slot-label-5"
+name = "Spell Slot Number Label 5"
+file = 2
+graphic = 158
+rect = [238, 51, 18, 13]
+transparent = "black"
+
+[[sprite]]
+key = "iface.spell-slot-label-6"
+name = "Spell Slot Number Label 6"
+file = 2
+graphic = 158
+rect = [256, 51, 18, 13]
+transparent = "black"
+
+[[sprite]]
+key = "iface.spell-slot-label-7"
+name = "Spell Slot Number Label 7"
+file = 2
+graphic = 158
+rect = [274, 51, 18, 13]
+transparent = "black"
+
+[[sprite]]
+key = "iface.spell-slot-label-8"
+name = "Spell Slot Number Label 8"
+file = 2
+graphic = 158
+rect = [292, 51, 18, 13]
+transparent = "black"
+
+[[sprite]]
+key = "iface.spell-slot-label-9"
+name = "Spell Slot Number Label 9"
+file = 2
+graphic = 158
+rect = [310, 51, 18, 13]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-0-0"
+name = "Status Bar 0 Fill 0 Segments"
+file = 2
+graphic = 158
+rect = [24, 18, 0, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-0-1"
+name = "Status Bar 0 Fill 1 Segments"
+file = 2
+graphic = 158
+rect = [24, 18, 4, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-0-10"
+name = "Status Bar 0 Fill 10 Segments"
+file = 2
+graphic = 158
+rect = [24, 18, 40, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-0-11"
+name = "Status Bar 0 Fill 11 Segments"
+file = 2
+graphic = 158
+rect = [24, 18, 44, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-0-12"
+name = "Status Bar 0 Fill 12 Segments"
+file = 2
+graphic = 158
+rect = [24, 18, 48, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-0-13"
+name = "Status Bar 0 Fill 13 Segments"
+file = 2
+graphic = 158
+rect = [24, 18, 52, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-0-14"
+name = "Status Bar 0 Fill 14 Segments"
+file = 2
+graphic = 158
+rect = [24, 18, 56, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-0-15"
+name = "Status Bar 0 Fill 15 Segments"
+file = 2
+graphic = 158
+rect = [24, 18, 60, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-0-16"
+name = "Status Bar 0 Fill 16 Segments"
+file = 2
+graphic = 158
+rect = [24, 18, 64, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-0-17"
+name = "Status Bar 0 Fill 17 Segments"
+file = 2
+graphic = 158
+rect = [24, 18, 68, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-0-18"
+name = "Status Bar 0 Fill 18 Segments"
+file = 2
+graphic = 158
+rect = [24, 18, 72, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-0-19"
+name = "Status Bar 0 Fill 19 Segments"
+file = 2
+graphic = 158
+rect = [24, 18, 76, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-0-2"
+name = "Status Bar 0 Fill 2 Segments"
+file = 2
+graphic = 158
+rect = [24, 18, 8, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-0-20"
+name = "Status Bar 0 Fill 20 Segments"
+file = 2
+graphic = 158
+rect = [24, 18, 80, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-0-3"
+name = "Status Bar 0 Fill 3 Segments"
+file = 2
+graphic = 158
+rect = [24, 18, 12, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-0-4"
+name = "Status Bar 0 Fill 4 Segments"
+file = 2
+graphic = 158
+rect = [24, 18, 16, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-0-5"
+name = "Status Bar 0 Fill 5 Segments"
+file = 2
+graphic = 158
+rect = [24, 18, 20, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-0-6"
+name = "Status Bar 0 Fill 6 Segments"
+file = 2
+graphic = 158
+rect = [24, 18, 24, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-0-7"
+name = "Status Bar 0 Fill 7 Segments"
+file = 2
+graphic = 158
+rect = [24, 18, 28, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-0-8"
+name = "Status Bar 0 Fill 8 Segments"
+file = 2
+graphic = 158
+rect = [24, 18, 32, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-0-9"
+name = "Status Bar 0 Fill 9 Segments"
+file = 2
+graphic = 158
+rect = [24, 18, 36, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-1-0"
+name = "Status Bar 1 Fill 0 Segments"
+file = 2
+graphic = 158
+rect = [133, 18, 0, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-1-1"
+name = "Status Bar 1 Fill 1 Segments"
+file = 2
+graphic = 158
+rect = [133, 18, 4, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-1-10"
+name = "Status Bar 1 Fill 10 Segments"
+file = 2
+graphic = 158
+rect = [133, 18, 40, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-1-11"
+name = "Status Bar 1 Fill 11 Segments"
+file = 2
+graphic = 158
+rect = [133, 18, 44, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-1-12"
+name = "Status Bar 1 Fill 12 Segments"
+file = 2
+graphic = 158
+rect = [133, 18, 48, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-1-13"
+name = "Status Bar 1 Fill 13 Segments"
+file = 2
+graphic = 158
+rect = [133, 18, 52, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-1-14"
+name = "Status Bar 1 Fill 14 Segments"
+file = 2
+graphic = 158
+rect = [133, 18, 56, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-1-15"
+name = "Status Bar 1 Fill 15 Segments"
+file = 2
+graphic = 158
+rect = [133, 18, 60, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-1-16"
+name = "Status Bar 1 Fill 16 Segments"
+file = 2
+graphic = 158
+rect = [133, 18, 64, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-1-17"
+name = "Status Bar 1 Fill 17 Segments"
+file = 2
+graphic = 158
+rect = [133, 18, 68, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-1-18"
+name = "Status Bar 1 Fill 18 Segments"
+file = 2
+graphic = 158
+rect = [133, 18, 72, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-1-19"
+name = "Status Bar 1 Fill 19 Segments"
+file = 2
+graphic = 158
+rect = [133, 18, 76, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-1-2"
+name = "Status Bar 1 Fill 2 Segments"
+file = 2
+graphic = 158
+rect = [133, 18, 8, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-1-20"
+name = "Status Bar 1 Fill 20 Segments"
+file = 2
+graphic = 158
+rect = [133, 18, 80, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-1-3"
+name = "Status Bar 1 Fill 3 Segments"
+file = 2
+graphic = 158
+rect = [133, 18, 12, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-1-4"
+name = "Status Bar 1 Fill 4 Segments"
+file = 2
+graphic = 158
+rect = [133, 18, 16, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-1-5"
+name = "Status Bar 1 Fill 5 Segments"
+file = 2
+graphic = 158
+rect = [133, 18, 20, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-1-6"
+name = "Status Bar 1 Fill 6 Segments"
+file = 2
+graphic = 158
+rect = [133, 18, 24, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-1-7"
+name = "Status Bar 1 Fill 7 Segments"
+file = 2
+graphic = 158
+rect = [133, 18, 28, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-1-8"
+name = "Status Bar 1 Fill 8 Segments"
+file = 2
+graphic = 158
+rect = [133, 18, 32, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-1-9"
+name = "Status Bar 1 Fill 9 Segments"
+file = 2
+graphic = 158
+rect = [133, 18, 36, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-2-0"
+name = "Status Bar 2 Fill 0 Segments"
+file = 2
+graphic = 158
+rect = [244, 18, 0, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-2-1"
+name = "Status Bar 2 Fill 1 Segments"
+file = 2
+graphic = 158
+rect = [244, 18, 4, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-2-10"
+name = "Status Bar 2 Fill 10 Segments"
+file = 2
+graphic = 158
+rect = [244, 18, 40, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-2-11"
+name = "Status Bar 2 Fill 11 Segments"
+file = 2
+graphic = 158
+rect = [244, 18, 44, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-2-12"
+name = "Status Bar 2 Fill 12 Segments"
+file = 2
+graphic = 158
+rect = [244, 18, 48, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-2-13"
+name = "Status Bar 2 Fill 13 Segments"
+file = 2
+graphic = 158
+rect = [244, 18, 52, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-2-14"
+name = "Status Bar 2 Fill 14 Segments"
+file = 2
+graphic = 158
+rect = [244, 18, 56, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-2-15"
+name = "Status Bar 2 Fill 15 Segments"
+file = 2
+graphic = 158
+rect = [244, 18, 60, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-2-16"
+name = "Status Bar 2 Fill 16 Segments"
+file = 2
+graphic = 158
+rect = [244, 18, 64, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-2-17"
+name = "Status Bar 2 Fill 17 Segments"
+file = 2
+graphic = 158
+rect = [244, 18, 68, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-2-18"
+name = "Status Bar 2 Fill 18 Segments"
+file = 2
+graphic = 158
+rect = [244, 18, 72, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-2-19"
+name = "Status Bar 2 Fill 19 Segments"
+file = 2
+graphic = 158
+rect = [244, 18, 76, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-2-2"
+name = "Status Bar 2 Fill 2 Segments"
+file = 2
+graphic = 158
+rect = [244, 18, 8, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-2-20"
+name = "Status Bar 2 Fill 20 Segments"
+file = 2
+graphic = 158
+rect = [244, 18, 80, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-2-3"
+name = "Status Bar 2 Fill 3 Segments"
+file = 2
+graphic = 158
+rect = [244, 18, 12, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-2-4"
+name = "Status Bar 2 Fill 4 Segments"
+file = 2
+graphic = 158
+rect = [244, 18, 16, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-2-5"
+name = "Status Bar 2 Fill 5 Segments"
+file = 2
+graphic = 158
+rect = [244, 18, 20, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-2-6"
+name = "Status Bar 2 Fill 6 Segments"
+file = 2
+graphic = 158
+rect = [244, 18, 24, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-2-7"
+name = "Status Bar 2 Fill 7 Segments"
+file = 2
+graphic = 158
+rect = [244, 18, 28, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-2-8"
+name = "Status Bar 2 Fill 8 Segments"
+file = 2
+graphic = 158
+rect = [244, 18, 32, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-2-9"
+name = "Status Bar 2 Fill 9 Segments"
+file = 2
+graphic = 158
+rect = [244, 18, 36, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-3-0"
+name = "Status Bar 3 Fill 0 Segments"
+file = 2
+graphic = 158
+rect = [353, 18, 0, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-3-1"
+name = "Status Bar 3 Fill 1 Segments"
+file = 2
+graphic = 158
+rect = [353, 18, 4, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-3-10"
+name = "Status Bar 3 Fill 10 Segments"
+file = 2
+graphic = 158
+rect = [353, 18, 40, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-3-11"
+name = "Status Bar 3 Fill 11 Segments"
+file = 2
+graphic = 158
+rect = [353, 18, 44, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-3-12"
+name = "Status Bar 3 Fill 12 Segments"
+file = 2
+graphic = 158
+rect = [353, 18, 48, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-3-13"
+name = "Status Bar 3 Fill 13 Segments"
+file = 2
+graphic = 158
+rect = [353, 18, 52, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-3-14"
+name = "Status Bar 3 Fill 14 Segments"
+file = 2
+graphic = 158
+rect = [353, 18, 56, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-3-15"
+name = "Status Bar 3 Fill 15 Segments"
+file = 2
+graphic = 158
+rect = [353, 18, 60, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-3-16"
+name = "Status Bar 3 Fill 16 Segments"
+file = 2
+graphic = 158
+rect = [353, 18, 64, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-3-17"
+name = "Status Bar 3 Fill 17 Segments"
+file = 2
+graphic = 158
+rect = [353, 18, 68, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-3-18"
+name = "Status Bar 3 Fill 18 Segments"
+file = 2
+graphic = 158
+rect = [353, 18, 72, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-3-19"
+name = "Status Bar 3 Fill 19 Segments"
+file = 2
+graphic = 158
+rect = [353, 18, 76, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-3-2"
+name = "Status Bar 3 Fill 2 Segments"
+file = 2
+graphic = 158
+rect = [353, 18, 8, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-3-20"
+name = "Status Bar 3 Fill 20 Segments"
+file = 2
+graphic = 158
+rect = [353, 18, 80, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-3-3"
+name = "Status Bar 3 Fill 3 Segments"
+file = 2
+graphic = 158
+rect = [353, 18, 12, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-3-4"
+name = "Status Bar 3 Fill 4 Segments"
+file = 2
+graphic = 158
+rect = [353, 18, 16, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-3-5"
+name = "Status Bar 3 Fill 5 Segments"
+file = 2
+graphic = 158
+rect = [353, 18, 20, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-3-6"
+name = "Status Bar 3 Fill 6 Segments"
+file = 2
+graphic = 158
+rect = [353, 18, 24, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-3-7"
+name = "Status Bar 3 Fill 7 Segments"
+file = 2
+graphic = 158
+rect = [353, 18, 28, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-3-8"
+name = "Status Bar 3 Fill 8 Segments"
+file = 2
+graphic = 158
+rect = [353, 18, 32, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-bar-fill-3-9"
+name = "Status Bar 3 Fill 9 Segments"
+file = 2
+graphic = 158
+rect = [353, 18, 36, 5]
+transparent = "black"
+
+[[sprite]]
+key = "iface.status-icon-0"
+name = "Status Icon 0 Normal Size"
+file = 2
+graphic = 146
+rect = [0, 0, 20, 20]
+
+[[sprite]]
+key = "iface.status-icon-0-0"
+name = "Status Icon 0 Normal Size"
+file = 2
+graphic = 146
+rect = [0, 0, 20, 20]
+
+[[sprite]]
+key = "iface.status-icon-0-false"
+name = "Status Icon 0 Normal Size"
+file = 2
+graphic = 146
+rect = [0, 0, 20, 20]
+
+[[sprite]]
+key = "iface.status-icon-1"
+name = "Status Icon 1 Normal Size"
+file = 2
+graphic = 146
+rect = [20, 0, 20, 20]
+
+[[sprite]]
+key = "iface.status-icon-1-0"
+name = "Status Icon 1 Normal Size"
+file = 2
+graphic = 146
+rect = [20, 0, 20, 20]
+
+[[sprite]]
+key = "iface.status-icon-1-false"
+name = "Status Icon 1 Normal Size"
+file = 2
+graphic = 146
+rect = [20, 0, 20, 20]
+
+[[sprite]]
+key = "iface.status-icon-2"
+name = "Status Icon 2 Normal Size"
+file = 2
+graphic = 146
+rect = [40, 0, 20, 20]
+
+[[sprite]]
+key = "iface.status-icon-2-0"
+name = "Status Icon 2 Normal Size"
+file = 2
+graphic = 146
+rect = [40, 0, 20, 20]
+
+[[sprite]]
+key = "iface.status-icon-2-false"
+name = "Status Icon 2 Normal Size"
+file = 2
+graphic = 146
+rect = [40, 0, 20, 20]
+
+[[sprite]]
+key = "iface.status-icon-3"
+name = "Status Icon 3 Normal Size"
+file = 2
+graphic = 146
+rect = [60, 0, 20, 20]
+
+[[sprite]]
+key = "iface.status-icon-3-0"
+name = "Status Icon 3 Normal Size"
+file = 2
+graphic = 146
+rect = [60, 0, 20, 20]
+
+[[sprite]]
+key = "iface.status-icon-3-false"
+name = "Status Icon 3 Normal Size"
+file = 2
+graphic = 146
+rect = [60, 0, 20, 20]
+
+[[sprite]]
+key = "iface.tab-button-0"
+name = "Side Tab Button 0"
+file = 2
+graphic = 125
+rect = [0, 0, 35, 18]
+[sprite.states]
+hover = [36, 0, 35, 18]
+
+[[sprite]]
+key = "iface.tab-button-1"
+name = "Side Tab Button 1"
+file = 2
+graphic = 125
+rect = [0, 19, 35, 18]
+[sprite.states]
+hover = [36, 19, 35, 18]
+
+[[sprite]]
+key = "iface.tab-button-10"
+name = "Side Tab Button 10"
+file = 2
+graphic = 125
+rect = [0, 190, 35, 18]
+[sprite.states]
+hover = [36, 190, 35, 18]
+
+[[sprite]]
+key = "iface.tab-button-2"
+name = "Side Tab Button 2"
+file = 2
+graphic = 125
+rect = [0, 38, 35, 18]
+[sprite.states]
+hover = [36, 38, 35, 18]
+
+[[sprite]]
+key = "iface.tab-button-3"
+name = "Side Tab Button 3"
+file = 2
+graphic = 125
+rect = [0, 57, 35, 18]
+[sprite.states]
+hover = [36, 57, 35, 18]
+
+[[sprite]]
+key = "iface.tab-button-4"
+name = "Side Tab Button 4"
+file = 2
+graphic = 125
+rect = [0, 76, 35, 18]
+[sprite.states]
+hover = [36, 76, 35, 18]
+
+[[sprite]]
+key = "iface.tab-button-5"
+name = "Side Tab Button 5"
+file = 2
+graphic = 125
+rect = [0, 95, 35, 18]
+[sprite.states]
+hover = [36, 95, 35, 18]
+
+[[sprite]]
+key = "iface.tab-button-6"
+name = "Side Tab Button 6"
+file = 2
+graphic = 125
+rect = [0, 114, 35, 18]
+[sprite.states]
+hover = [36, 114, 35, 18]
+
+[[sprite]]
+key = "iface.tab-button-7"
+name = "Side Tab Button 7"
+file = 2
+graphic = 125
+rect = [0, 133, 35, 18]
+[sprite.states]
+hover = [36, 133, 35, 18]
+
+[[sprite]]
+key = "iface.tab-button-8"
+name = "Side Tab Button 8"
+file = 2
+graphic = 125
+rect = [0, 152, 35, 18]
+[sprite.states]
+hover = [36, 152, 35, 18]
+
+[[sprite]]
+key = "iface.tab-button-9"
+name = "Side Tab Button 9"
+file = 2
+graphic = 125
+rect = [0, 171, 35, 18]
+[sprite.states]
+hover = [36, 171, 35, 18]
+
+[[sprite]]
+key = "iface.wide-cell-0"
+name = "Tile Cursor Frame 0"
+file = 2
+graphic = 124
+rect = [0, 0, 64, 32]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-cell-1"
+name = "Tile Cursor Frame 1"
+file = 2
+graphic = 124
+rect = [64, 0, 64, 32]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-cell-2"
+name = "Tile Cursor Frame 2"
+file = 2
+graphic = 124
+rect = [128, 0, 64, 32]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-cell-3"
+name = "Tile Cursor Frame 3"
+file = 2
+graphic = 124
+rect = [192, 0, 64, 32]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-cell-4"
+name = "Tile Cursor Frame 4"
+file = 2
+graphic = 124
+rect = [256, 0, 64, 32]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-0"
+name = "Emote Frame 0"
+file = 2
+graphic = 138
+rect = [0, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-1"
+name = "Emote Frame 1"
+file = 2
+graphic = 138
+rect = [50, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-10"
+name = "Emote Frame 10"
+file = 2
+graphic = 138
+rect = [500, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-11"
+name = "Emote Frame 12"
+file = 2
+graphic = 138
+rect = [550, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-12"
+name = "Emote Frame 12"
+file = 2
+graphic = 138
+rect = [600, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-13"
+name = "Emote Frame 13"
+file = 2
+graphic = 138
+rect = [650, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-14"
+name = "Emote Frame 14"
+file = 2
+graphic = 138
+rect = [700, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-15"
+name = "Emote Frame 16"
+file = 2
+graphic = 138
+rect = [750, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-16"
+name = "Emote Frame 16"
+file = 2
+graphic = 138
+rect = [800, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-17"
+name = "Emote Frame 17"
+file = 2
+graphic = 138
+rect = [850, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-18"
+name = "Emote Frame 18"
+file = 2
+graphic = 138
+rect = [900, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-19"
+name = "Emote Frame 20"
+file = 2
+graphic = 138
+rect = [950, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-2"
+name = "Emote Frame 2"
+file = 2
+graphic = 138
+rect = [100, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-20"
+name = "Emote Frame 20"
+file = 2
+graphic = 138
+rect = [1000, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-21"
+name = "Emote Frame 21"
+file = 2
+graphic = 138
+rect = [1050, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-22"
+name = "Emote Frame 22"
+file = 2
+graphic = 138
+rect = [1100, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-23"
+name = "Emote Frame 24"
+file = 2
+graphic = 138
+rect = [1150, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-24"
+name = "Emote Frame 24"
+file = 2
+graphic = 138
+rect = [1200, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-25"
+name = "Emote Frame 25"
+file = 2
+graphic = 138
+rect = [1250, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-26"
+name = "Emote Frame 26"
+file = 2
+graphic = 138
+rect = [1300, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-27"
+name = "Emote Frame 28"
+file = 2
+graphic = 138
+rect = [1350, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-28"
+name = "Emote Frame 28"
+file = 2
+graphic = 138
+rect = [1400, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-29"
+name = "Emote Frame 29"
+file = 2
+graphic = 138
+rect = [1450, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-3"
+name = "Emote Frame 4"
+file = 2
+graphic = 138
+rect = [150, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-30"
+name = "Emote Frame 30"
+file = 2
+graphic = 138
+rect = [1500, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-31"
+name = "Emote Frame 32"
+file = 2
+graphic = 138
+rect = [1550, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-32"
+name = "Emote Frame 32"
+file = 2
+graphic = 138
+rect = [1600, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-33"
+name = "Emote Frame 33"
+file = 2
+graphic = 138
+rect = [1650, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-34"
+name = "Emote Frame 34"
+file = 2
+graphic = 138
+rect = [1700, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-35"
+name = "Emote Frame 36"
+file = 2
+graphic = 138
+rect = [1750, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-36"
+name = "Emote Frame 36"
+file = 2
+graphic = 138
+rect = [1800, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-37"
+name = "Emote Frame 37"
+file = 2
+graphic = 138
+rect = [1850, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-38"
+name = "Emote Frame 38"
+file = 2
+graphic = 138
+rect = [1900, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-39"
+name = "Emote Frame 40"
+file = 2
+graphic = 138
+rect = [1950, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-4"
+name = "Emote Frame 4"
+file = 2
+graphic = 138
+rect = [200, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-40"
+name = "Emote Frame 40"
+file = 2
+graphic = 138
+rect = [2000, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-41"
+name = "Emote Frame 41"
+file = 2
+graphic = 138
+rect = [2050, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-42"
+name = "Emote Frame 42"
+file = 2
+graphic = 138
+rect = [2100, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-43"
+name = "Emote Frame 44"
+file = 2
+graphic = 138
+rect = [2150, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-44"
+name = "Emote Frame 44"
+file = 2
+graphic = 138
+rect = [2200, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-45"
+name = "Emote Frame 45"
+file = 2
+graphic = 138
+rect = [2250, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-46"
+name = "Emote Frame 46"
+file = 2
+graphic = 138
+rect = [2300, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-47"
+name = "Emote Frame 48"
+file = 2
+graphic = 138
+rect = [2350, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-48"
+name = "Emote Frame 48"
+file = 2
+graphic = 138
+rect = [2400, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-49"
+name = "Emote Frame 49"
+file = 2
+graphic = 138
+rect = [2450, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-5"
+name = "Emote Frame 5"
+file = 2
+graphic = 138
+rect = [250, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-50"
+name = "Emote Frame 50"
+file = 2
+graphic = 138
+rect = [2500, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-51"
+name = "Emote Frame 52"
+file = 2
+graphic = 138
+rect = [2550, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-52"
+name = "Emote Frame 52"
+file = 2
+graphic = 138
+rect = [2600, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-53"
+name = "Emote Frame 53"
+file = 2
+graphic = 138
+rect = [2650, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-54"
+name = "Emote Frame 54"
+file = 2
+graphic = 138
+rect = [2700, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-55"
+name = "Emote Frame 56"
+file = 2
+graphic = 138
+rect = [2750, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-56"
+name = "Emote Frame 56"
+file = 2
+graphic = 138
+rect = [2800, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-57"
+name = "Emote Frame 57"
+file = 2
+graphic = 138
+rect = [2850, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-58"
+name = "Emote Frame 58"
+file = 2
+graphic = 138
+rect = [2900, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-59"
+name = "Emote Frame 60"
+file = 2
+graphic = 138
+rect = [2950, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-6"
+name = "Emote Frame 6"
+file = 2
+graphic = 138
+rect = [300, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-7"
+name = "Emote Frame 8"
+file = 2
+graphic = 138
+rect = [350, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-8"
+name = "Emote Frame 8"
+file = 2
+graphic = 138
+rect = [400, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "iface.wide-icon-9"
+name = "Emote Frame 9"
+file = 2
+graphic = 138
+rect = [450, 0, 50, 50]
+transparent = "black"
+
+[[sprite]]
+key = "menu.arrow"
+name = "Menu Choice Arrow"
+file = 1
+graphic = 122
+rect = [184, 38, 20, 18]
+[sprite.states]
+hover = [205, 38, 20, 18]
+
+[[sprite]]
+key = "menu.corner-button"
+name = "Menu Corner Close Button"
+file = 1
+graphic = 124
+rect = [0, 0, 50, 53]
+transparent = "black"
+[sprite.states]
+hover = [0, 53, 50, 53]
+
+[[sprite]]
+key = "menu.key-0-0"
+name = "Keypad Key at Column 1, Row 1"
+file = 1
+graphic = 202
+rect = [0, 0, 21, 19]
+
+[[sprite]]
+key = "menu.key-0-1"
+name = "Keypad Key at Column 1, Row 2"
+file = 1
+graphic = 202
+rect = [0, 20, 21, 19]
+
+[[sprite]]
+key = "menu.key-0-2"
+name = "Keypad Key at Column 1, Row 3"
+file = 1
+graphic = 202
+rect = [0, 40, 21, 19]
+
+[[sprite]]
+key = "menu.key-0-3"
+name = "Keypad Key at Column 1, Row 4"
+file = 1
+graphic = 202
+rect = [0, 60, 21, 19]
+
+[[sprite]]
+key = "menu.key-0-4"
+name = "Keypad Key at Column 1, Row 5"
+file = 1
+graphic = 202
+rect = [0, 80, 21, 19]
+
+[[sprite]]
+key = "menu.key-0-5"
+name = "Keypad Key at Column 1, Row 6"
+file = 1
+graphic = 202
+rect = [0, 100, 21, 19]
+
+[[sprite]]
+key = "menu.key-1-0"
+name = "Keypad Key at Column 2, Row 1"
+file = 1
+graphic = 202
+rect = [22, 0, 21, 19]
+
+[[sprite]]
+key = "menu.key-1-1"
+name = "Keypad Key at Column 2, Row 2"
+file = 1
+graphic = 202
+rect = [22, 20, 21, 19]
+
+[[sprite]]
+key = "menu.key-1-2"
+name = "Keypad Key at Column 2, Row 3"
+file = 1
+graphic = 202
+rect = [22, 40, 21, 19]
+
+[[sprite]]
+key = "menu.key-1-3"
+name = "Keypad Key at Column 2, Row 4"
+file = 1
+graphic = 202
+rect = [22, 60, 21, 19]
+
+[[sprite]]
+key = "menu.key-1-4"
+name = "Keypad Key at Column 2, Row 5"
+file = 1
+graphic = 202
+rect = [22, 80, 21, 19]
+
+[[sprite]]
+key = "menu.key-1-5"
+name = "Keypad Key at Column 2, Row 6"
+file = 1
+graphic = 202
+rect = [22, 100, 21, 19]
+
+[[sprite]]
+key = "menu.key-2-0"
+name = "Keypad Key at Column 3, Row 1"
+file = 1
+graphic = 202
+rect = [44, 0, 21, 19]
+
+[[sprite]]
+key = "menu.key-2-1"
+name = "Keypad Key at Column 3, Row 2"
+file = 1
+graphic = 202
+rect = [44, 20, 21, 19]
+
+[[sprite]]
+key = "menu.key-2-2"
+name = "Keypad Key at Column 3, Row 3"
+file = 1
+graphic = 202
+rect = [44, 40, 21, 19]
+
+[[sprite]]
+key = "menu.key-2-3"
+name = "Keypad Key at Column 3, Row 4"
+file = 1
+graphic = 202
+rect = [44, 60, 21, 19]
+
+[[sprite]]
+key = "menu.key-2-4"
+name = "Keypad Key at Column 3, Row 5"
+file = 1
+graphic = 202
+rect = [44, 80, 21, 19]
+
+[[sprite]]
+key = "menu.key-2-5"
+name = "Keypad Key at Column 3, Row 6"
+file = 1
+graphic = 202
+rect = [44, 100, 21, 19]
+
+[[sprite]]
+key = "menu.key-3-0"
+name = "Keypad Key at Column 4, Row 1"
+file = 1
+graphic = 202
+rect = [66, 0, 21, 19]
+
+[[sprite]]
+key = "menu.key-3-1"
+name = "Keypad Key at Column 4, Row 2"
+file = 1
+graphic = 202
+rect = [66, 20, 21, 19]
+
+[[sprite]]
+key = "menu.key-3-2"
+name = "Keypad Key at Column 4, Row 3"
+file = 1
+graphic = 202
+rect = [66, 40, 21, 19]
+
+[[sprite]]
+key = "menu.key-3-3"
+name = "Keypad Key at Column 4, Row 4"
+file = 1
+graphic = 202
+rect = [66, 60, 21, 19]
+
+[[sprite]]
+key = "menu.key-3-4"
+name = "Keypad Key at Column 4, Row 5"
+file = 1
+graphic = 202
+rect = [66, 80, 21, 19]
+
+[[sprite]]
+key = "menu.key-3-5"
+name = "Keypad Key at Column 4, Row 6"
+file = 1
+graphic = 202
+rect = [66, 100, 21, 19]
+
+[[sprite]]
+key = "menu.key-4-0"
+name = "Keypad Key at Column 5, Row 1"
+file = 1
+graphic = 202
+rect = [88, 0, 21, 19]
+
+[[sprite]]
+key = "menu.key-4-1"
+name = "Keypad Key at Column 5, Row 2"
+file = 1
+graphic = 202
+rect = [88, 20, 21, 19]
+
+[[sprite]]
+key = "menu.key-4-2"
+name = "Keypad Key at Column 5, Row 3"
+file = 1
+graphic = 202
+rect = [88, 40, 21, 19]
+
+[[sprite]]
+key = "menu.key-4-3"
+name = "Keypad Key at Column 5, Row 4"
+file = 1
+graphic = 202
+rect = [88, 60, 21, 19]
+
+[[sprite]]
+key = "menu.key-4-4"
+name = "Keypad Key at Column 5, Row 5"
+file = 1
+graphic = 202
+rect = [88, 80, 21, 19]
+
+[[sprite]]
+key = "menu.key-4-5"
+name = "Keypad Key at Column 5, Row 6"
+file = 1
+graphic = 202
+rect = [88, 100, 21, 19]
+
+[[sprite]]
+key = "menu.key-5-0"
+name = "Keypad Key at Column 6, Row 1"
+file = 1
+graphic = 202
+rect = [110, 0, 21, 19]
+
+[[sprite]]
+key = "menu.key-5-1"
+name = "Keypad Key at Column 6, Row 2"
+file = 1
+graphic = 202
+rect = [110, 20, 21, 19]
+
+[[sprite]]
+key = "menu.key-5-2"
+name = "Keypad Key at Column 6, Row 3"
+file = 1
+graphic = 202
+rect = [110, 40, 21, 19]
+
+[[sprite]]
+key = "menu.key-5-3"
+name = "Keypad Key at Column 6, Row 4"
+file = 1
+graphic = 202
+rect = [110, 60, 21, 19]
+
+[[sprite]]
+key = "menu.key-5-4"
+name = "Keypad Key at Column 6, Row 5"
+file = 1
+graphic = 202
+rect = [110, 80, 21, 19]
+
+[[sprite]]
+key = "menu.key-5-5"
+name = "Keypad Key at Column 6, Row 6"
+file = 1
+graphic = 202
+rect = [110, 100, 21, 19]
+
+[[sprite]]
+key = "menu.main-menu-button-0"
+name = "Main Menu Button 1"
+file = 1
+graphic = 113
+rect = [0, 0, 179, 39]
+transparent = "black"
+[sprite.states]
+hover = [180, 0, 179, 39]
+
+[[sprite]]
+key = "menu.main-menu-button-1"
+name = "Main Menu Button 2"
+file = 1
+graphic = 113
+rect = [0, 40, 179, 39]
+transparent = "black"
+[sprite.states]
+hover = [180, 40, 179, 39]
+
+[[sprite]]
+key = "menu.main-menu-button-2"
+name = "Main Menu Button 3"
+file = 1
+graphic = 113
+rect = [0, 80, 179, 39]
+transparent = "black"
+[sprite.states]
+hover = [180, 80, 179, 39]
+
+[[sprite]]
+key = "menu.main-menu-button-3"
+name = "Main Menu Button 4"
+file = 1
+graphic = 113
+rect = [0, 120, 179, 39]
+transparent = "black"
+[sprite.states]
+hover = [180, 120, 179, 39]
+
+[[sprite]]
+key = "menu.scroll-icon-10"
+name = "Menu Scroll Icon 10"
+file = 2
+graphic = 129
+rect = [0, 150, 16, 15]
+
+[[sprite]]
+key = "menu.scroll-icon-11"
+name = "Menu Scroll Icon 11"
+file = 2
+graphic = 129
+rect = [0, 165, 16, 15]
+
+[[sprite]]
+key = "menu.scroll-icon-7"
+name = "Menu Scroll Icon 7"
+file = 2
+graphic = 129
+rect = [0, 105, 16, 15]
+
+[[sprite]]
+key = "menu.scroll-icon-8"
+name = "Menu Scroll Icon 8"
+file = 2
+graphic = 129
+rect = [0, 120, 16, 15]
+
+[[sprite]]
+key = "menu.scroll-icon-9"
+name = "Menu Scroll Icon 9"
+file = 2
+graphic = 129
+rect = [0, 135, 16, 15]
+
+[[sprite]]
+key = "menu.small-button-0"
+name = "Small Menu Button 1"
+file = 1
+graphic = 115
+rect = [0, 0, 90, 28]
+transparent = "black"
+[sprite.states]
+hover = [91, 0, 90, 28]
+
+[[sprite]]
+key = "menu.small-button-1"
+name = "Small Menu Button 2"
+file = 1
+graphic = 115
+rect = [0, 29, 90, 28]
+transparent = "black"
+[sprite.states]
+hover = [91, 29, 90, 28]
+
+[[sprite]]
+key = "menu.small-button-2"
+name = "Small Menu Button 3"
+file = 1
+graphic = 115
+rect = [0, 58, 90, 28]
+transparent = "black"
+[sprite.states]
+hover = [91, 58, 90, 28]
+
+[[sprite]]
+key = "menu.small-button-3"
+name = "Small Menu Button 4"
+file = 1
+graphic = 115
+rect = [0, 87, 90, 28]
+transparent = "black"
+[sprite.states]
+hover = [91, 87, 90, 28]
+
+[[sprite]]
+key = "menu.small-button-4"
+name = "Small Menu Button 5"
+file = 1
+graphic = 115
+rect = [0, 116, 90, 28]
+transparent = "black"
+[sprite.states]
+hover = [91, 116, 90, 28]
+
+[[sprite]]
+key = "menu.wide-button-0"
+name = "Wide Menu Button 1"
+file = 1
+graphic = 114
+rect = [0, 0, 119, 39]
+transparent = "black"
+[sprite.states]
+hover = [120, 0, 119, 39]
+
+[[sprite]]
+key = "menu.wide-button-1"
+name = "Wide Menu Button 2"
+file = 1
+graphic = 114
+rect = [0, 40, 119, 39]
+transparent = "black"
+[sprite.states]
+hover = [120, 40, 119, 39]
+
+[[sprite]]
+key = "menu.wide-button-3"
+name = "Wide Menu Button 4"
+file = 1
+graphic = 114
+rect = [0, 120, 119, 39]
+transparent = "black"
+[sprite.states]
+hover = [120, 120, 119, 39]
+

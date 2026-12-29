@@ -1,0 +1,224 @@
+key = "bottom-hud"
+name = "Bottom HUD"
+kind = "overlay"
+rect = [0, 0, 640, 480]
+layer = 210
+
+when = [{ value = "main.page", is = "play" }]
+# The parts of the 0.0.28 bottom panel drawn after the panel contents:
+# tab buttons, status line, clock widget, chat input line and chat mode icon
+# (TMainForm.cpp:2420-2960, DrawTabButtons Gfx_interface.cpp:1365-1465).
+# Not drawn while a map is loading. The left tab pictures use tab-button-0
+# (inventory) and 1 (minimap); right tabs use 6..10 (players, group, unused,
+# settings, help).
+
+[[element]]
+id = "tab-inventory"
+name = "Inventory Button"
+kind = "button"
+rect = [62, 330, 35, 18]
+hit = [62, 330, 37, 19]
+sprite = "iface.tab-button-0"
+action = "ui.open-inventory"
+hint = "hud.inventory-hover"
+
+[[element]]
+id = "tab-minimap"
+name = "Minimap Button"
+kind = "button"
+rect = [62, 350, 35, 18]
+hit = [62, 350, 37, 19]
+sprite = "iface.tab-button-1"
+action = "ui.toggle-minimap"
+hint = "hud.minimap-hover"
+
+[[element]]
+id = "tab-spells"
+name = "Spells Button"
+kind = "button"
+rect = [62, 370, 35, 18]
+hit = [62, 370, 37, 19]
+sprite = "iface.tab-button-2"
+action = "ui.open-spells"
+hint = "hud.spells-hover"
+
+[[element]]
+id = "tab-skills"
+name = "Skills Button"
+kind = "button"
+rect = [62, 390, 35, 18]
+hit = [62, 390, 37, 19]
+sprite = "iface.tab-button-3"
+action = "ui.open-skills"
+hint = "hud.skills-hover"
+
+[[element]]
+id = "tab-chat"
+name = "Chat Button"
+kind = "button"
+rect = [62, 410, 35, 18]
+hit = [62, 410, 37, 19]
+sprite = "iface.tab-button-4"
+action = "ui.open-chat"
+hint = "hud.chat-hover"
+
+[[element]]
+id = "tab-status"
+name = "Status Button"
+kind = "button"
+rect = [62, 430, 35, 18]
+hit = [62, 430, 37, 19]
+sprite = "iface.tab-button-5"
+action = "ui.open-status"
+hint = "hud.status-hover"
+
+[[element]]
+id = "tab-playerlist"
+name = "Player List Button"
+kind = "button"
+rect = [590, 350, 35, 18]
+hit = [590, 350, 37, 19]
+sprite = "iface.tab-button-6"
+action = "ui.open-playerlist"
+hint = "hud.playerlist-hover"
+
+[[element]]
+id = "tab-group"
+name = "Group Button"
+kind = "button"
+rect = [590, 370, 35, 18]
+hit = [590, 370, 37, 19]
+sprite = "iface.tab-button-7"
+action = "ui.open-group"
+hint = "hud.group-hover"
+
+[[element]]
+id = "tab-unused"
+name = "Unused Right Tab"
+kind = "button"
+rect = [590, 390, 35, 18]
+hit = [590, 390, 37, 19]
+sprite = "iface.tab-button-8"
+hint = "hud.hotkeys-hover"
+
+[[element]]
+id = "tab-settings"
+name = "Settings Button"
+kind = "button"
+rect = [590, 410, 35, 18]
+hit = [590, 410, 37, 19]
+sprite = "iface.tab-button-9"
+action = "ui.open-settings"
+hint = "hud.settings-hover"
+
+[[element]]
+id = "tab-help"
+name = "Help Button"
+kind = "button"
+rect = [590, 430, 35, 18]
+hit = [590, 430, 37, 19]
+sprite = "iface.tab-button-10"
+action = "help.open"
+hint = "hud.help-hover"
+
+[[element]]
+id = "friends-button"
+name = "Friends List Button"
+kind = "button"
+rect = [592, 311, 17, 16]
+hit = [590, 311, 18, 17]
+hover_hit = [590, 310, 18, 18]
+sprite = "iface.small-tab-button-0"
+action = "ui.open-friends"
+hint = "hud.friends-hover"
+
+[[element]]
+id = "ignore-button"
+name = "Ignore List Button"
+kind = "button"
+rect = [609, 311, 17, 16]
+hit = [608, 311, 17, 17]
+hover_hit = [608, 310, 19, 18]
+sprite = "iface.small-tab-button-1"
+action = "ui.open-ignore"
+hint = "hud.ignore-hover"
+
+[[element]]
+id = "status-line-background"
+name = "Status Line Background"
+kind = "image"
+rect = [99, 452, 443, 18]
+sprite = "panels.status-line-background"
+
+[[element]]
+id = "status-line-text"
+name = "Status Line"
+kind = "label"
+rect = [99, 455, 443, 14]
+text = "{main.status_line}"
+style = "panels-status-line"
+when = [{ value = "main.status_message_visible", is = true }]
+
+[[element]]
+id = "clock-background"
+name = "Clock Background"
+kind = "image"
+rect = [543, 452, 86, 18]
+sprite = "panels.clock-background"
+
+[[element]]
+id = "clock-text"
+name = "Clock Widget"
+kind = "label"
+rect = [586, 455, 1, 14]
+align = "center"
+text = "{main.clock_text}"
+style = "panels-clock"
+
+[[element]]
+id = "chat-input-background"
+name = "Chat Input Background"
+kind = "image"
+rect = [98, 309, 491, 18]
+sprite = "panels.chat-input-background"
+
+[[element]]
+id = "chat-mode-icon"
+name = "Chat Mode Icon"
+kind = "image"
+rect = [16, 309, 83, 21]
+sprite = "iface.chat-mode-icon-0"
+[[element.case]]
+when = [{ value = "chat.locked", is = true }]
+sprite = "iface.chat-mode-icon-6"
+[[element.case]]
+when = [{ value = "chat.mode", is = 1 }]
+sprite = "iface.chat-mode-icon-1"
+[[element.case]]
+when = [{ value = "chat.mode", is = 2 }]
+sprite = "iface.chat-mode-icon-2"
+[[element.case]]
+when = [{ value = "chat.mode", is = 3 }]
+sprite = "iface.chat-mode-icon-3"
+[[element.case]]
+when = [{ value = "chat.mode", is = 4 }]
+sprite = "iface.chat-mode-icon-4"
+[[element.case]]
+when = [{ value = "chat.mode", is = 5 }]
+sprite = "iface.chat-mode-icon-5"
+[[element.case]]
+when = [{ value = "chat.mode", is = 7 }]
+sprite = "iface.chat-mode-icon-7"
+
+[[element]]
+id = "chat-input"
+name = "Chat Input"
+kind = "edit"
+rect = [120, 309, 470, 20]
+hit = [120, 309, 471, 21]
+value = "chat.input"
+style = "chat-edit"
+max_length = 128
+border = false
+background = false
+lines = 1

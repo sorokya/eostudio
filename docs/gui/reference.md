@@ -1,14 +1,20 @@
 # Client GUI reference
 
-This document describes how the reference captures of the original 0.3.29K client are made, the format of the
-captures, and the screens and states covered. The captures themselves contain game data and are written only to
-`target/gui-reference/` (git-ignored); the changes to a copy of eo-verity that produce them are in
-[reference.patch](reference.patch).
+This document describes how the reference captures of the original 0.3.29K and 0.0.28 clients are made, the format
+of the captures, and the screens and states covered. The captures themselves contain game data and are written only
+to `target/gui-reference/` (0.3.29K) and `target/gui-reference-0.0.28/` (0.0.28), both git-ignored; the changes to a
+copy of eo-verity that produce them are in [reference.patch](reference.patch).
 
-The reference run produced **469 pictures and 469 drawing-call records** (`index.json` lists them all). Two runs of
-the same binary produce byte-identical PNG, JSON and index files (checked with `diff -rq` and SHA-256 hashes).
-The first 255 captures are unchanged from the earlier run: every one of those PNG and JSON files is byte-identical
-to the baseline copy, and the first 255 entries of `index.json` are unchanged; the new 214 captures are appended.
+The 0.3.29K reference run produced **469 pictures and 469 drawing-call records** (`index.json` lists them all). Two
+runs of the same binary produce byte-identical PNG, JSON and index files (checked with `diff -rq` and SHA-256
+hashes). The first 255 captures are unchanged from the earlier run: every one of those PNG and JSON files is
+byte-identical to the baseline copy, and the first 255 entries of `index.json` are unchanged; the new 214 captures
+are appended.
+
+The 0.0.28 reference run produced **405 pictures and 405 drawing-call records** in `target/gui-reference-0.0.28/`
+(two runs are byte-identical, checked with `diff -rq`). It uses the same driver states and names where the 0.0.28
+client has the corresponding screen or control; see [0.0.28 client reference](#0028-client-reference) for what
+differs.
 
 ## How the reference is made
 
@@ -80,17 +86,24 @@ addresses are never written.
 ## Recorder changes (in `reference.patch`)
 
 - `platform/include/verity/gfx/GuiRecorder.h`, `platform/src/gfx/GuiRecorder.cpp`: the record store, surface
-  registry/source tagging, JSON writer.
+  registry/source tagging (including `TagBufferFromLastBitmap` for surfaces drawn onto through a GDI buffer), JSON
+  writer.
 - `platform/src/legacy/TDxDraw.cpp`: `BltFast`, `Blt` (blit and colour fill) onto the target; surface registration.
 - `platform/src/legacy/Graphics.cpp`: `TCanvas::TextOut`, `FillRect`, `Rectangle`, `RoundRect`, `LineTo`,
-  `Polyline`, `TBitmap::DrawOn`, and the last-loaded bitmap source for `TBitmap::LoadFromResourceID`.
+  `Polyline`, `TBitmap::DrawOn` (tagging a non-target destination surface from the last loaded bitmap for 0.0.28),
+  and the last-loaded bitmap source for `TBitmap::LoadFromResourceID`.
 - `platform/src/legacy/Win32.cpp`, `Runtime.h`: remember the file a library was opened from.
 - `client/game-0.3.29k/Gfx_alpha.cpp`: `ExtBlts::AlphaBlt` and `HalfBlendBlt`.
 - `client/game-0.3.29k/Gfxtransfers.cpp`: tag the surface a loaded bitmap is drawn onto.
 - `client/game-0.3.29k/TMainForm.cpp`: `SetMapScene` around the map view, call the driver installer.
-- `client/adapt/GuiReference.cpp`, `.h`: the driver (state set-up, rendering, BMP/PNG writing, index).
+- `client/game/Gfx_alpha.cpp`: the same alpha hooks for the 0.0.28 `ExtBlts::AlphaBlt` and `HalfBlendBlt`.
+- `client/game/TMainForm.cpp`: call the driver installer in `FormCreate` and `SetMapScene` around the 0.0.28 map
+  view in `OnIdle`.
+- `client/adapt/GuiReference.cpp`, `.h`: the 0.3.29K driver (state set-up, rendering, BMP/PNG writing, index).
+- `client/adapt/GuiReference028.cpp`: the 0.0.28 driver (compiled only when `VERITY_GAME_0329K` is not defined),
+  with its own menu/game state set-up and `OnIdle` rendering.
 - `platform/src/legacy-0.3/Legacy03.cpp`, `compat/core/src/DateTime.cpp`: frozen clock/time for the reference run
-  when `VERITY_GUI_REFERENCE` is set.
+  when `VERITY_GUI_REFERENCE` is set (`Now()`/`Time()` also used by 0.0.28).
 - `platform/CMakeLists.txt`, `client/cmake/SDL3.cmake`: build wiring and system SDL3 fallback.
 
 ## Screens and states captured
@@ -161,6 +174,121 @@ addresses are never written.
   - **Tips and drags:** `tip-item-*` captures for every item type present in the 0.3.29K item data (types 2, 3, 4,
     9 and 10-25), plus extended-tooltip-off, flip-edge and bottom-limit variants; `tip-spell` (attack) and
     `tip-spell-heal`/`-bard`; `drag-item`, `drag-item-wide`, `drag-spell` and `drag-skill` overlays.
+
+## 0.0.28 client reference
+
+The 0.0.28 tree is `client/game` (the `client/game-0.3.29k` tree is not built for it). Its captures are in
+`target/gui-reference-0.0.28/` and are made by the same method as 0.3.29K, with these 0.0.28-specific details:
+
+1. **Data.** `/home/sorokya/Projects/EO/eostudio/target/testdata/client` (the 0.0.28 client data) was copied to
+   `assets-0.0.28/` beside the built program. Its `config/setup.ini` was set to `Host=127.0.0.1`, `Port=1`,
+   `Fullscreen=off`, `Sizeable=off`, with `Skipintro=off` and `Skipsoftpad=off`. The 0.0.28 data has no fonts; the
+   pre-generated `assets/verity/fonts` `.eofont` files were copied into `assets-0.0.28/verity/fonts` (the same GDI
+   fonts the platform renders all client text with).
+2. **Build.** The 0.0.28 tree is built natively alongside the 0.3.29K build (separate directory, same bootstrap
+   tool):
+
+   ```sh
+   cmake -S client -B build/client-native-028 -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+     -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DVERITY_UNINIT_PROBE= \
+     -DVERITY_GUARD_ALLOW_LAN=OFF -DVERITY_OPERATOR_BUILD=OFF -DVERITY_DESKTOP_CLIENT=OFF \
+     -DVERITY_TEST_HOOKS=ON -DVERITY_CLIENT_GAME=ON -DVERITY_CLIENT_GAME_0329K=OFF \
+     -DVERITY_SDL3=ON -DVERITY_CLIENT_TOOL=$PWD/build/bootstrap/bin/verity-clientdev \
+     -DVERITY_CLIENT_PROBE=OFF -DVERITY_CLIENT_TESTS=OFF
+   nice -n 19 ionice -c 3 cmake --build build/client-native-028 --target verity_client --parallel 4
+   ```
+3. **Run.** Under the same offscreen SDL/dummy audio setup and fixed seed:
+
+   ```sh
+   SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy VERITY_RANDOM_SEED=1 VERITY_GUI_REFERENCE=1 \
+     VERITY_EXIT_AFTER_MS=900000 nice -n 19 ionice -c 3 \
+     build/client-native-028/verity_client assets-0.0.28
+   ```
+
+   It writes into `/home/sorokya/Projects/EO/eostudio/target/gui-reference-0.0.28/` (override with
+   `VERITY_GUI_REFERENCE_OUT`). `Now()`/`Time()` and libc `time()` are frozen as for 0.3.29K and
+   `VERITY_RANDOM_SEED=1` fixes random choices. The 0.0.28 driver sets controllers directly and calls the
+   client's own `TMainForm::OnIdle` to render one frame per state after priming lazily loaded graphics; the
+   0.0.28 client has no server connection (the map and controller state are set directly, as for 0.3.29K).
+
+The 405 captures cover the screens and states the 0.0.28 client has:
+
+- **Menu (70):** intro logo; main menu and its four button hovers; credits; create account empty/filled and
+  create/cancel/corner-close hovers; login plain empty/filled and left-button/cancel-button hovers; account-name
+  grid empty/filled; password grid default, lit keys and login hover; character select with 0-3 characters,
+  new-character/change-password/first-slot login and delete hovers, corner close and second/third slot login and
+  delete hovers; create character default, OK/Cancel and the four gender/hair-style/hair-colour/skin arrow hovers;
+  change password default, OK and Cancel hovers; menu message boxes plain/confirm/progress/progress-filled/image/
+  recover-notice/recover-accepted and the confirm other-button/progress cancel hovers; menu text window empty,
+  short, long top/middle, scroll arrow and OK hovers; loading wait/updating map/items/npcs/skills/classes/guilds/
+  loading game.
+- **Main screen (24):** base scene (map 1, Aria and Bram, chat, status bars and clock), status line, chat input
+  line, all four bar texts, clock, corner and all ten HUD tab hovers, friends/ignore hovers, the single minimap
+  overlay, name label, speech balloon, timed text and map-loading screen.
+- **Panels (64):** chat private 1/2, local, global, group, system, empty, scrolled and scroll hovers; inventory
+  empty, full, item hover (single-line name tooltip), left/right button hovers; spells empty, full, hover/selected,
+  scrolled and up/down scroll hovers; skills empty, full, selected, hover, scrolled and up/down scroll hovers;
+  status with/without points; players empty, full, scrolled, up/down scroll hovers, marked/friends/guild filters;
+  group empty, full, scrolled, member hover and down scroll; settings default and every switch hover; help index,
+  empty, scrolled and up/down scroll hovers; news empty, full, scrolled and up/down scroll hovers.
+- **Windows (157):** quest book (list, selected, empty, history, history-button/scroll hovers, long, close);
+  skill master (menu, list, scrolled, info, reset, close/menu-close/back/scroll hovers); stat; barber default and
+  close hover; chest full/empty/close; memo stats, row hover, long, empty, close and scroll hovers; quest dialog
+  pages/links/quest-list/long, prev/next/scroll hovers; report help, long, empty, close/scroll hovers; guild all
+  pages (main, membership, manage, lookup, join, leave, create, info, description, remove-member, disband, bank,
+  rank, member-list), long scrolled, back/close and scroll hovers; inn menu, citizen menu, sign-up, unsubscribe,
+  question, long, back/close/scroll hovers; law menu, services, marriage, divorce, long, back/close/scroll hovers;
+  locker full/empty/scrolled and scroll/close hovers; shop menu, buy, sell, craft, buy-scrolled, back/close/scroll
+  hovers; jukebox playing/ready/close; musician default, note/close hover; bank balance/close; book info, long,
+  close/scroll hovers; paperdoll own/other/hover/close; trade full/empty/scrolled, agree/cancel and four scroll
+  hovers; message board list/read/compose/long/empty, action/close/submit/delete/scroll hovers; social friends,
+  ignore, long, empty, buttons, add/close/scroll hovers.
+- **Boxes, inputs and popups (49):** small and large message boxes in both OK-only and OK/Cancel button sets with
+  every button hover; all 13 `InputBoxKind` values and cancel hover; all 5 `FormKind` values with OK/Cancel/scroll
+  hovers; amount box buy/junk, cancel and slider hovers; all eight player popup-menu row hovers.
+- **Drags (4):** item, wide item, spell and skill drag pictures.
+- **Status bar (37):** every 0.0.28 hover that writes the status line at (99,455): inventory, minimap, spells,
+  skills, chat, status, playerlist, group, hotkeys (third right HUD button), settings, help, friends, ignore,
+  corner, inventory paperdoll button, inventory drop/junk buttons, inventory item, spell slot, skill slot, shop
+  item row, skill-master offered skill, and all fifteen paperdoll equipment slots.
+
+### What is absent in 0.0.28 (and why)
+
+The following 0.3.29K captures have no 0.0.28 counterpart:
+
+- **Menu screens not present:** password reset steps and their hovers (0.0.28 has no reset UI), sign-up code
+  wait/entry and hovers (no sign-up UI), and `login-plain-cancel-hover` (0.0.28 plain login has two buttons, no
+  checkbox). `create-character-hair-prev/next-hover` and `create-character-preview-hover` are absent because 0.0.28
+  has one cycling arrow per attribute and no hair page/preview toggle; instead the four arrow hovers
+  (`create-character-gender-arrow-hover`, `-hair-style-arrow-hover`, `-hair-color-arrow-hover`,
+  `-skin-arrow-hover`) are recorded.
+- **Main-screen features not present:** boss bars, hotkey item/spell notifications, weakness popup, and the
+  separate small/full/grid minimap modes. 0.0.28 has one minimap on/off overlay, recorded as
+  `main-screen-minimap`.
+- **Windows not present:** crafter, captcha, visual document, hotkeys; barber accept and style-page arrow hovers
+  (0.0.28 barber has only the three cycling rows and a close button), and memo item/NPC previews (0.0.28 memo only
+  has text lines). There is no `panel-settings-hover-game-help` or `status-settings-help` because the 0.0.28
+  settings panel has no game-help row; the HUD help button is recorded as `status-help`. `status-locker-item` is
+  absent because the 0.0.28 locker shows no status-line item hover.
+- **Tooltips:** 0.0.28 has no separate tooltip controller or extended item tooltip, so there are no `tip-item-*` or
+  `tip-spell*` captures. Its inventory shows the single-line item-name tooltip (recorded as
+  `panel-inventory-hover`), and the spell/skill panels show the selected/name info line (`panel-spells-hover`,
+  `panel-skills-hover`).
+
+### Differences noticed between 0.0.28 and 0.3.29K
+
+- The 0.0.28 client is the older UI: two login buttons (no third checkbox), 0.0.28 menu text coordinates (login
+  edits at `x=402`, account details form as in 0.0.28), 0.000.028 version string, one cycling create-character
+  arrow per attribute, no password-reset/sign-up screens, no modern HUD widgets/notifications/boss bars, no
+  crafter/captcha/visual-document/hotkeys/tooltip windows, simpler barber/memo/shop/settings panels, single
+  toggle minimap, and no extended item tooltips. Its settings panel shows enabled/disabled booleans rather than
+  0.3.29K's sound/music volume sliders.
+- Available controls mostly use the same window names and layouts (same map, panels and most NPC windows), but
+  text and hover states differ where the older client lacks the newer fields. HUD hover status texts are assigned
+  per 0.0.28's own fields (e.g. the right column is player list, group, hotkeys, settings and help; 0.0.28's
+  inventory/minimap texts are not swapped as in the 0.3.29K build).
+- `window-paperdoll-hover` in 0.0.28 shows the hovered slot's status-bar text (there is no separate tooltip
+  window); paperdoll slot hovers are otherwise visually unchanged.
 
 ## Known limits and deviations
 

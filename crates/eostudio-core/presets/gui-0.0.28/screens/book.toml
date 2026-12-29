@@ -1,0 +1,186 @@
+key = "book"
+name = "Book"
+kind = "window"
+rect = [133, 13, 380, 290]
+draggable = [10, 8, 250, 19]
+layer = 240
+
+[[element]]
+id = "background"
+name = "Book window"
+kind = "image"
+rect = [0, 0, 380, 290]
+hit = [0, 0, 361, 281]
+sprite = "book.background"
+drag = "window"
+
+[[element]]
+id = "player-name"
+name = "Player name"
+kind = "label"
+rect = [231, 23, 200, 16]
+text = "{book.player_name}"
+style = "dialog"
+size = 7
+
+[[element]]
+id = "home-name"
+name = "Home town"
+kind = "label"
+rect = [231, 53, 200, 16]
+text = "{book.home_name}"
+style = "dialog"
+size = 7
+
+[[element]]
+id = "class-name"
+name = "Class name"
+kind = "label"
+rect = [231, 83, 200, 16]
+text = "{book.class_name}"
+style = "dialog"
+size = 7
+
+[[element]]
+id = "partner-name"
+name = "Partner name"
+kind = "label"
+rect = [231, 113, 200, 16]
+text = "{book.partner_name}"
+style = "dialog"
+size = 7
+
+[[element]]
+id = "title"
+name = "Title"
+kind = "label"
+rect = [231, 143, 200, 16]
+text = "{book.title}"
+style = "dialog"
+size = 7
+
+[[element]]
+id = "guild-name"
+name = "Guild name"
+kind = "label"
+rect = [231, 203, 200, 16]
+text = "{book.guild_name}"
+style = "dialog"
+size = 7
+
+[[element]]
+id = "guild-rank-name"
+name = "Guild rank"
+kind = "label"
+rect = [231, 233, 200, 16]
+text = "{book.guild_rank_name}"
+style = "dialog"
+size = 7
+
+[[element]]
+id = "status-icon"
+name = "Book icon"
+kind = "image"
+rect = [241, 262, 13, 13]
+sprite = "iface.small-icon-9"
+[[element.case]]
+when = [{ value = "book.icon_type", is = 4 }]
+sprite = "iface.small-icon-12"
+[[element.case]]
+when = [{ value = "book.icon_type", is = 9 }]
+sprite = "iface.small-icon-13"
+[[element.case]]
+when = [{ value = "book.icon_type", is = 5 }]
+sprite = "iface.small-icon-14"
+[[element.case]]
+when = [{ value = "book.icon_type", is = 10 }]
+sprite = "iface.small-icon-15"
+[[element.case]]
+when = [{ value = "book.icon_type", is = 6 }]
+sprite = "iface.small-icon-10"
+
+[[element]]
+id = "lines"
+name = "Book lines"
+kind = "list"
+rect = [26, 41, 300, 224]
+source = "book.lines"
+rows = 14
+cell = [300, 16]
+
+[[element]]
+id = "line-bullet"
+name = "Line bullet"
+kind = "image"
+parent = "lines"
+rect = [0, 0, 15, 15]
+sprite = "iface.list-icon-0-0"
+
+[[element]]
+id = "line-text"
+name = "Book line"
+kind = "label"
+parent = "lines"
+rect = [23, 0, 270, 14]
+text = "{item.text}"
+style = "dialog"
+size = 7
+
+[[element]]
+id = "scrollbar-track"
+name = "Book scroll bar track"
+kind = "image"
+rect = [188, 33, 19, 238]
+sprite = "book.scrollbar-track"
+
+[[element]]
+id = "scrollbar"
+name = "Book scroll bar"
+kind = "scrollbar"
+rect = [190, 35, 16, 235]
+target = "lines"
+travel = 188
+step = 1
+up = { rect = [190, 35, 16, 15], hit = [190, 35, 16, 16], sprite = "book.scroll-up" }
+down = { rect = [190, 255, 16, 15], hit = [190, 255, 16, 16], sprite = "book.scroll-down" }
+thumb = { rect = [190, 51, 16, 15], hit = [190, 51, 15, 16], sprite = "book.scroll-thumb" }
+
+[[element]]
+id = "close"
+name = "Close"
+kind = "button"
+rect = [276, 253, 90, 28]
+hit = [277, 254, 91, 28]
+sprite = "game.button-4"
+action = "book.close"
+sound = "dialog-button-click"
+
+[[preview]]
+name = "Book, normal"
+
+[[preview]]
+name = "Book, empty"
+[preview.values]
+"book.lines" = []
+
+[[preview]]
+name = "Book, long list"
+[preview.values]
+"book.lines" = [
+  { "item.text" = "Line 1 of a long story about the lands of Endless Online." },
+  { "item.text" = "Line 2 of a long story about the lands of Endless Online." },
+  { "item.text" = "Line 3 of a long story about the lands of Endless Online." },
+  { "item.text" = "Line 4 of a long story about the lands of Endless Online." },
+  { "item.text" = "Line 5 of a long story about the lands of Endless Online." },
+  { "item.text" = "Line 6 of a long story about the lands of Endless Online." },
+  { "item.text" = "Line 7 of a long story about the lands of Endless Online." },
+  { "item.text" = "Line 8 of a long story about the lands of Endless Online." },
+  { "item.text" = "Line 9 of a long story about the lands of Endless Online." },
+  { "item.text" = "Line 10 of a long story about the lands of Endless Online." },
+  { "item.text" = "Line 11 of a long story about the lands of Endless Online." },
+  { "item.text" = "Line 12 of a long story about the lands of Endless Online." },
+  { "item.text" = "Line 13 of a long story about the lands of Endless Online." },
+  { "item.text" = "Line 14 of a long story about the lands of Endless Online." },
+  { "item.text" = "Line 15 of a long story about the lands of Endless Online." },
+]
+"book.scroll" = 1

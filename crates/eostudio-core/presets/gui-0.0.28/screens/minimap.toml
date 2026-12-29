@@ -1,0 +1,37 @@
+key = "minimap"
+name = "Minimap"
+kind = "overlay"
+rect = [0, 0, 640, 480]
+layer = 20
+pages = ["off", "full"]
+
+# TMainForm.cpp:1807-1924, Gfx_interface.cpp:388-396, 967-987, Sys_mouse.cpp:3459-3484.
+# 0.0.28 has only the whole-map overlay: minimap_visible is a bool toggled by
+# the minimap tab (at y 350) and drawn over the map view while the map has a
+# minimap. There is no radar, grid setting, icon toggle or coordinates.
+
+[[element]]
+id = "full-map"
+name = "Whole Map Overlay"
+kind = "special"
+special = "minimap"
+rect = [9, 8, 620, 300]
+when = [
+  { value = "minimap.page", is = "full" },
+  { value = "main.page", is = "play" },
+]
+[element.settings]
+style = "whole-map overlay"
+values = { visible = "minimap.page" }
+tile_diamond = [27, 14]
+tile_sprite_sheet = "panels.minimap-edge-0..8 (graphic 145, GetMinimapEdgeRect(edge) = [27 * edge, 0, 27, 14]); every tile is drawn with BlitClippedHalfBlend (half blended, view offset 9, 8, clipped to the map view)"
+loops = "for row mm = 0..map_height and column nn = 0..map_width; minimap_origin_x = -14 * center_x + 14 * center_y; minimap_origin_y = -7 * center_x - 7 * center_y; screen_x = 14 * nn - 14 * mm + origin_x + 278; screen_y = 7 * nn + 7 * mm + origin_y + 134 (then the BlitClippedHalfBlend view offset 9, 8)"
+[element.settings.tiles]
+walkable = "minimap_mask == 0: x_border = column 0 or minimap_mask[column - 1][row] == 1; y_border = row 0 or minimap_mask[column][row - 1] == 1; x_border and not y_border -> edge 0; y_border and not x_border -> edge 1; otherwise edge 2"
+blocked_or_mask2 = "blocked or minimap_mask == 2: when minimap_mask == 2 draw edge 2; when minimap_mask != 1 draw edge 3 (both when blocked and mask 2)"
+self = "own player at cell: edge 6"
+other_player = "visible non-hidden other player at cell: edge 4, and marks player_on_cell so has_tile_spec is skipped for that cell"
+has_tile_spec = "has_tile_spec and no player_on_cell: edge 7"
+npc = "npc at cell and graphic != Wraith: npc_type > Friendly and < Shop -> edge 5, else edge 8"
+notes = "All cells are walked in the same pass; there are no separate marks or icon layers, and hidden players/npcs still take part per the conditions above. No alpha mark pass."
+source = "TMainForm.cpp:1807-1924, Gfx_interface.cpp:388-396, Sys_mouse.cpp:3459-3484"

@@ -1,0 +1,335 @@
+[[sprite]]
+key = "amount-box.background"
+name = "Amount box background"
+file = 2
+graphic = 127
+rect = [38, 0, 265, 170]
+
+[[sprite]]
+key = "amount-box.title-amount"
+name = "Amount box title, amount"
+file = 2
+graphic = 127
+rect = [39, 196, 242, 21]
+
+[[sprite]]
+key = "amount-box.title-bank"
+name = "Amount box title, bank"
+file = 2
+graphic = 127
+rect = [39, 268, 242, 21]
+
+[[sprite]]
+key = "amount-box.title-junk"
+name = "Amount box title, junk"
+file = 2
+graphic = 127
+rect = [39, 172, 242, 21]
+
+[[sprite]]
+key = "amount-box.title-shop"
+name = "Amount box title, shop"
+file = 2
+graphic = 127
+rect = [39, 244, 242, 21]
+
+[[sprite]]
+key = "amount-box.title-trade"
+name = "Amount box title, trade"
+file = 2
+graphic = 127
+rect = [39, 220, 242, 21]
+
+[[sprite]]
+key = "amount.knob"
+name = "Amount slider knob"
+file = 2
+graphic = 129
+rect = [0, 75, 16, 15]
+transparent = "black"
+[sprite.states]
+grabbed = [0, 90, 16, 15]
+hover = [0, 90, 16, 15]
+
+[[sprite]]
+key = "bank.background"
+name = "Bank window background"
+file = 2
+graphic = 153
+rect = [0, 0, 272, 235]
+
+[[sprite]]
+key = "barber.background"
+name = "Barber window background"
+file = 2
+graphic = 156
+rect = [0, 0, 326, 193]
+
+[[sprite]]
+key = "barber.row-highlight"
+name = "Barber row highlight"
+file = 2
+graphic = 127
+rect = [0, 405, 173, 36]
+transparent = "black"
+
+[[sprite]]
+key = "chest.background"
+name = "Chest window background"
+file = 2
+graphic = 151
+rect = [0, 0, 272, 270]
+
+[[sprite]]
+key = "chest.item-slot"
+name = "Chest item slot frame"
+file = 3
+graphic = 100
+rect = [0, 0, 64, 32]
+transparent = "black"
+
+[[sprite]]
+key = "control.item-row-highlight"
+name = "Item row highlight"
+file = 2
+graphic = 127
+rect = [0, 405, 232, 36]
+transparent = "black"
+
+[[sprite]]
+key = "control.row-highlight"
+name = "Text row highlight"
+file = 2
+graphic = 127
+rect = [0, 405, 232, 16]
+transparent = "black"
+
+[[sprite]]
+key = "control.tall-row-highlight"
+name = "Tall row highlight"
+file = 2
+graphic = 127
+rect = [0, 405, 232, 36]
+transparent = "black"
+
+[[sprite]]
+key = "form.body-2"
+name = "Input form body with two rows"
+file = 2
+graphic = 157
+rect = [0, 0, 330, 171]
+
+[[sprite]]
+key = "form.body-3"
+name = "Input form body with three rows"
+file = 2
+graphic = 157
+rect = [0, 0, 330, 194]
+
+[[sprite]]
+key = "form.body-4"
+name = "Input form body with four rows"
+file = 2
+graphic = 157
+rect = [0, 0, 330, 217]
+
+[[sprite]]
+key = "form.body-5"
+name = "Input form body with five or more rows"
+file = 2
+graphic = 157
+rect = [0, 0, 330, 240]
+
+[[sprite]]
+key = "form.footer-0"
+name = "Input form footer for two rows"
+file = 2
+graphic = 157
+rect = [0, 240, 330, 60]
+
+[[sprite]]
+key = "form.footer-1"
+name = "Input form footer for three rows"
+file = 2
+graphic = 157
+rect = [0, 300, 330, 60]
+
+[[sprite]]
+key = "form.footer-2"
+name = "Input form footer for four rows"
+file = 2
+graphic = 157
+rect = [0, 360, 330, 60]
+
+[[sprite]]
+key = "form.scroll-down"
+name = "Form scroll down arrow"
+file = 2
+graphic = 129
+rect = [0, 195, 16, 15]
+transparent = "black"
+[sprite.states]
+hover = [0, 210, 16, 15]
+
+[[sprite]]
+key = "form.scroll-thumb"
+name = "Form scroll thumb"
+file = 2
+graphic = 129
+rect = [0, 180, 16, 15]
+transparent = "black"
+
+[[sprite]]
+key = "form.scroll-up"
+name = "Form scroll up arrow"
+file = 2
+graphic = 129
+rect = [0, 225, 16, 15]
+transparent = "black"
+[sprite.states]
+hover = [0, 240, 16, 15]
+
+[[sprite]]
+key = "form.scrollbar"
+name = "Input form scroll bar background"
+file = 2
+graphic = 157
+rect = [330, 0, 55, 240]
+
+[[sprite]]
+key = "input-box.background"
+name = "Input box background"
+file = 2
+graphic = 154
+rect = [0, 0, 265, 148]
+
+[[sprite]]
+key = "jukebox.background"
+name = "Jukebox window background"
+file = 2
+graphic = 160
+rect = [0, 0, 272, 202]
+
+[[sprite]]
+key = "large-message-box.background"
+name = "Large message box background"
+file = 1
+graphic = 125
+rect = [0, 0, 290, 189]
+
+[[sprite]]
+key = "message-box.background"
+name = "Message box background"
+file = 1
+graphic = 123
+rect = [0, 0, 290, 125]
+
+[[sprite]]
+key = "musician.background"
+name = "Musician window background"
+file = 2
+graphic = 165
+rect = [0, 0, 272, 125]
+
+[[sprite]]
+key = "musician.cell"
+name = "Musician note cell"
+file = 2
+graphic = 166
+rect = [0, 0, 20, 20]
+
+[[sprite]]
+key = "paperdoll.background-0"
+name = "Paperdoll background, first frame"
+file = 2
+graphic = 149
+rect = [0, 0, 380, 290]
+
+[[sprite]]
+key = "paperdoll.background-1"
+name = "Paperdoll background, second frame"
+file = 2
+graphic = 149
+rect = [0, 290, 380, 290]
+
+[[sprite]]
+key = "player-menu.background"
+name = "Player menu background"
+file = 2
+graphic = 141
+rect = [0, 0, 96, 137]
+transparent = "black"
+
+[[sprite]]
+key = "player-menu.shadow"
+name = "Player menu shadow"
+file = 2
+graphic = 141
+rect = [192, 0, 88, 129]
+transparent = "black"
+
+[[sprite]]
+key = "shop.background"
+name = "Shop window background"
+file = 2
+graphic = 152
+rect = [0, 0, 284, 290]
+
+[[sprite]]
+key = "shop.item-slot"
+name = "Item slot frame"
+file = 3
+graphic = 100
+rect = [0, 0, 64, 32]
+transparent = "black"
+
+[[sprite]]
+key = "shop.scroll-down"
+name = "Scroll down arrow"
+file = 2
+graphic = 129
+rect = [0, 120, 16, 15]
+transparent = "black"
+[sprite.states]
+hover = [0, 135, 16, 15]
+
+[[sprite]]
+key = "shop.scroll-thumb"
+name = "Scroll thumb"
+file = 2
+graphic = 129
+rect = [0, 105, 16, 15]
+transparent = "black"
+
+[[sprite]]
+key = "shop.scroll-up"
+name = "Scroll up arrow"
+file = 2
+graphic = 129
+rect = [0, 150, 16, 15]
+transparent = "black"
+[sprite.states]
+hover = [0, 165, 16, 15]
+
+[[sprite]]
+key = "stat.background"
+name = "Experience window background"
+file = 2
+graphic = 161
+rect = [0, 0, 284, 250]
+
+[[sprite]]
+key = "trade.background"
+name = "Trade window background"
+file = 2
+graphic = 150
+rect = [0, 0, 550, 290]
+
+[[sprite]]
+key = "trade.item-slot"
+name = "Trade item slot frame"
+file = 3
+graphic = 100
+rect = [0, 0, 64, 32]
+transparent = "black"
+

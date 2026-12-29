@@ -1,0 +1,596 @@
+# Sprites for the 0.0.28 game screen, its panels and its tips.
+# Interface bitmaps are gfx002 (GfxLibrary_GameInterface, Gfxprotection.h:25).
+# Cut-outs follow 0.0.28 eo-verity/client/game/ (Gfx_interface.cpp and the
+# Get...Rect helpers); panel-only pieces use panels.* where a shared key has
+# another 0.0.28 size.
+
+[[sprite]]
+key = "panels.hud-background"
+name = "Game Screen Background"
+file = 2
+graphic = 101
+rect = [0, 0, 640, 480]
+transparent = "none"
+
+[[sprite]]
+key = "panels.hud-bars-frame"
+name = "Top Status Bars Frame"
+file = 2
+graphic = 158
+rect = [0, 0, 439, 14]
+transparent = "black"
+
+[[sprite]]
+key = "panels.hud-icon-left"
+name = "Character Stats Icon"
+file = 2
+graphic = 158
+rect = [331, 29, 22, 14]
+transparent = "black"
+
+[[sprite]]
+key = "panels.hud-icon-right"
+name = "Quest Progress Icon"
+file = 2
+graphic = 158
+rect = [353, 29, 22, 14]
+transparent = "black"
+
+[[sprite]]
+key = "panels.hud-bar-text-box"
+name = "Status Bar Text Box"
+file = 2
+graphic = 158
+rect = [220, 29, 109, 20]
+transparent = "black"
+
+[[sprite]]
+key = "panels.loading-icon"
+name = "Map Loading Box"
+file = 2
+graphic = 137
+rect = [0, 0, 40, 40]
+transparent = "none"
+
+[[sprite]]
+key = "panels.clock-background"
+name = "Clock Background"
+file = 2
+graphic = 120
+rect = [0, 0, 86, 18]
+transparent = "none"
+
+[[sprite]]
+key = "panels.status-line-background"
+name = "Status Line Background"
+file = 2
+graphic = 126
+rect = [0, 0, 443, 18]
+transparent = "none"
+
+[[sprite]]
+key = "panels.chat-input-background"
+name = "Chat Input Background"
+file = 2
+graphic = 130
+rect = [0, 0, 491, 18]
+transparent = "none"
+
+[[sprite]]
+key = "panels.background-chat"
+name = "Chat Panel Background"
+file = 2
+graphic = 128
+rect = [0, 0, 485, 119]
+transparent = "none"
+
+[[sprite]]
+key = "panels.background-status"
+name = "Status Panel Background"
+file = 2
+graphic = 134
+rect = [0, 0, 485, 119]
+transparent = "none"
+
+[[sprite]]
+key = "panels.background-playerlist"
+name = "Player List Panel Background"
+file = 2
+graphic = 136
+rect = [0, 0, 485, 119]
+transparent = "none"
+
+[[sprite]]
+key = "panels.background-group"
+name = "Group Panel Background"
+file = 2
+graphic = 142
+rect = [0, 0, 485, 119]
+transparent = "none"
+
+[[sprite]]
+key = "panels.background-inventory"
+name = "Inventory Panel Background"
+file = 2
+graphic = 144
+rect = [0, 0, 485, 119]
+transparent = "none"
+
+[[sprite]]
+key = "panels.background-settings"
+name = "Settings Panel Background"
+file = 2
+graphic = 147
+rect = [0, 0, 485, 119]
+transparent = "none"
+
+[[sprite]]
+key = "panels.background-news"
+name = "News Panel Background"
+file = 2
+graphic = 148
+rect = [0, 0, 485, 119]
+transparent = "none"
+
+[[sprite]]
+key = "panels.background-skills"
+name = "Spells and Skills Panel Background"
+file = 2
+graphic = 162
+rect = [0, 0, 485, 119]
+transparent = "none"
+
+[[sprite]]
+key = "panels.background-help"
+name = "Help Panel Background"
+file = 2
+graphic = 163
+rect = [0, 0, 485, 119]
+transparent = "none"
+
+# Scroll strip pictures (GetScrollIconRect): thumb icon 0, down icon 1 and 2,
+# up icon 3 and 4. The strip is loaded without a color key (Gfx_interface.cpp:1001).
+
+[[sprite]]
+key = "panels.scroll-thumb"
+name = "Scroll Thumb"
+file = 2
+graphic = 129
+rect = [0, 0, 16, 15]
+transparent = "none"
+
+[[sprite]]
+key = "panels.scroll-up"
+name = "Scroll Up Arrow"
+file = 2
+graphic = 129
+rect = [0, 45, 16, 15]
+transparent = "none"
+[sprite.states]
+hover = [0, 60, 16, 15]
+
+[[sprite]]
+key = "panels.scroll-down"
+name = "Scroll Down Arrow"
+file = 2
+graphic = 129
+rect = [0, 15, 16, 15]
+transparent = "none"
+[sprite.states]
+hover = [0, 30, 16, 15]
+
+# GetSettingMarkerRect(0..1): the plain and lit row marker (control sheet, no color key).
+
+[[sprite]]
+key = "panels.setting-marker"
+name = "Settings Row Marker"
+file = 2
+graphic = 127
+rect = [0, 0, 19, 15]
+transparent = "none"
+[sprite.states]
+hover = [19, 0, 19, 15]
+
+# GetRaiseButtonRect(0..1): plain and lit stat/spell/skill raise button.
+
+[[sprite]]
+key = "panels.raise-button"
+name = "Raise Button"
+file = 2
+graphic = 127
+rect = [215, 386, 19, 15]
+transparent = "none"
+[sprite.states]
+on = [234, 386, 19, 15]
+
+# GetSmallButtonRect(0..1): the small help button of the settings panel.
+
+[[sprite]]
+key = "panels.status-bar-fill-0"
+name = "Health Bar Fill"
+file = 2
+graphic = 158
+rect = [24, 18, 80, 5]
+transparent = "black"
+
+[[sprite]]
+key = "panels.status-bar-fill-1"
+name = "Mana Bar Fill"
+file = 2
+graphic = 158
+rect = [133, 18, 80, 5]
+transparent = "black"
+
+[[sprite]]
+key = "panels.status-bar-fill-2"
+name = "Stamina Bar Fill"
+file = 2
+graphic = 158
+rect = [244, 18, 80, 5]
+transparent = "black"
+
+[[sprite]]
+key = "panels.status-bar-fill-3"
+name = "Experience Bar Fill"
+file = 2
+graphic = 158
+rect = [353, 18, 80, 5]
+transparent = "black"
+
+# Element icon sheet (graphic 170): weakness popup frame and element icons.
+
+[[sprite]]
+key = "panels.spell-level-bar"
+name = "Spell Level Bar"
+file = 2
+graphic = 127
+rect = [0, 405, 36, 6]
+transparent = "black"
+
+# Tile cursor sheet (graphic 124): GetWideCellRect(frame) = [64 * frame, 0, 64, 32].
+
+[[sprite]]
+key = "panels.tile-cursor"
+name = "Tile Cursor"
+file = 2
+graphic = 124
+rect = [0, 0, 64, 32]
+transparent = "black"
+[sprite.frames]
+count = 5
+step = [64, 0]
+ticks = 0
+
+# Overhead actor health bar pieces from the HUD sheet (graphic 158).
+
+[[sprite]]
+key = "panels.health-bar-frame"
+name = "Actor Health Bar Frame"
+file = 2
+graphic = 158
+rect = [0, 28, 40, 7]
+transparent = "black"
+
+# Emote sheet (graphic 138): GetWideIconRect(frame) = [50 * frame, 0, 50, 50].
+
+[[sprite]]
+key = "panels.emote-face"
+name = "Emote Face"
+file = 2
+graphic = 138
+rect = [0, 0, 50, 50]
+transparent = "black"
+[sprite.frames]
+count = 60
+step = [50, 0]
+ticks = 0
+
+# Boss rank icon frames (graphic 171): GetRankIconRect(frame) = [207 + 9 * frame, 0, 9, 9].
+
+[[sprite]]
+key = "panels.health-bar-shadow"
+name = "Actor Health Bar Shadow"
+file = 2
+graphic = 158
+rect = [0, 56, 40, 7]
+transparent = "black"
+
+[[sprite]]
+key = "panels.hud-frame"
+name = "View Top Left Frame"
+file = 2
+graphic = 121
+rect = [0, 0, 49, 53]
+transparent = "black"
+
+[[sprite]]
+key = "panels.hud-left-frame"
+name = "View Left Frame"
+file = 2
+graphic = 122
+rect = [0, 0, 4, 257]
+transparent = "black"
+
+[[sprite]]
+key = "panels.hud-top-frame"
+name = "View Top Frame"
+file = 2
+graphic = 123
+rect = [0, 0, 540, 4]
+transparent = "black"
+
+[[sprite]]
+key = "panels.corner-button"
+name = "Corner Exit Button"
+file = 2
+graphic = 139
+rect = [0, 0, 50, 53]
+transparent = "black"
+[sprite.states]
+hover = [0, 53, 50, 53]
+
+[[sprite]]
+key = "panels.status-icon-weapon"
+name = "Weapon Status Icon"
+file = 2
+graphic = 146
+rect = [0, 0, 20, 20]
+
+[[sprite]]
+key = "panels.status-icon-shield"
+name = "Shield Status Icon"
+file = 2
+graphic = 146
+rect = [20, 0, 20, 20]
+
+[[sprite]]
+key = "panels.status-icon-target"
+name = "Spell Target Status Icon"
+file = 2
+graphic = 146
+rect = [40, 0, 20, 20]
+
+[[sprite]]
+key = "panels.status-icon-pvp"
+name = "PvP Status Icon"
+file = 2
+graphic = 146
+rect = [60, 0, 20, 20]
+
+[[sprite]]
+key = "panels.inventory-paperdoll-button"
+name = "Inventory Paperdoll Button"
+file = 2
+graphic = 127
+rect = [39, 385, 87, 20]
+transparent = "none"
+[sprite.states]
+hover = [127, 385, 87, 20]
+
+[[sprite]]
+key = "panels.inventory-drop-button"
+name = "Inventory Drop Button"
+file = 2
+graphic = 127
+rect = [0, 15, 38, 37]
+transparent = "none"
+[sprite.states]
+hover = [0, 52, 38, 37]
+
+[[sprite]]
+key = "panels.inventory-junk-button"
+name = "Inventory Junk Button"
+file = 2
+graphic = 127
+rect = [0, 89, 38, 37]
+transparent = "none"
+[sprite.states]
+hover = [0, 126, 38, 37]
+
+[[sprite]]
+key = "panels.minimap-edge-0"
+name = "Minimap Edge 0"
+file = 2
+graphic = 145
+rect = [0, 0, 27, 14]
+transparent = "black"
+
+[[sprite]]
+key = "panels.minimap-edge-1"
+name = "Minimap Edge 1"
+file = 2
+graphic = 145
+rect = [27, 0, 27, 14]
+transparent = "black"
+
+[[sprite]]
+key = "panels.minimap-edge-2"
+name = "Minimap Edge 2"
+file = 2
+graphic = 145
+rect = [54, 0, 27, 14]
+transparent = "black"
+
+[[sprite]]
+key = "panels.minimap-edge-3"
+name = "Minimap Edge 3"
+file = 2
+graphic = 145
+rect = [81, 0, 27, 14]
+transparent = "black"
+
+[[sprite]]
+key = "panels.minimap-edge-4"
+name = "Minimap Edge 4"
+file = 2
+graphic = 145
+rect = [108, 0, 27, 14]
+transparent = "black"
+
+[[sprite]]
+key = "panels.minimap-edge-5"
+name = "Minimap Edge 5"
+file = 2
+graphic = 145
+rect = [135, 0, 27, 14]
+transparent = "black"
+
+[[sprite]]
+key = "panels.minimap-edge-6"
+name = "Minimap Edge 6"
+file = 2
+graphic = 145
+rect = [162, 0, 27, 14]
+transparent = "black"
+
+[[sprite]]
+key = "panels.minimap-edge-7"
+name = "Minimap Edge 7"
+file = 2
+graphic = 145
+rect = [189, 0, 27, 14]
+transparent = "black"
+
+[[sprite]]
+key = "panels.minimap-edge-8"
+name = "Minimap Edge 8"
+file = 2
+graphic = 145
+rect = [216, 0, 27, 14]
+transparent = "black"
+
+[[sprite]]
+key = "panels.spell-slot-label-0"
+name = "Spell Slot Number Label 0"
+file = 2
+graphic = 158
+rect = [148, 51, 18, 13]
+transparent = "black"
+
+[[sprite]]
+key = "panels.spell-slot-label-1"
+name = "Spell Slot Number Label 1"
+file = 2
+graphic = 158
+rect = [166, 51, 18, 13]
+transparent = "black"
+
+[[sprite]]
+key = "panels.spell-slot-label-2"
+name = "Spell Slot Number Label 2"
+file = 2
+graphic = 158
+rect = [184, 51, 18, 13]
+transparent = "black"
+
+[[sprite]]
+key = "panels.spell-slot-label-3"
+name = "Spell Slot Number Label 3"
+file = 2
+graphic = 158
+rect = [202, 51, 18, 13]
+transparent = "black"
+
+[[sprite]]
+key = "panels.spell-slot-label-4"
+name = "Spell Slot Number Label 4"
+file = 2
+graphic = 158
+rect = [220, 51, 18, 13]
+transparent = "black"
+
+[[sprite]]
+key = "panels.spell-slot-label-5"
+name = "Spell Slot Number Label 5"
+file = 2
+graphic = 158
+rect = [238, 51, 18, 13]
+transparent = "black"
+
+[[sprite]]
+key = "panels.spell-slot-label-6"
+name = "Spell Slot Number Label 6"
+file = 2
+graphic = 158
+rect = [256, 51, 18, 13]
+transparent = "black"
+
+[[sprite]]
+key = "panels.spell-slot-label-7"
+name = "Spell Slot Number Label 7"
+file = 2
+graphic = 158
+rect = [274, 51, 18, 13]
+transparent = "black"
+
+[[sprite]]
+key = "panels.spell-slot-label-8"
+name = "Spell Slot Number Label 8"
+file = 2
+graphic = 158
+rect = [292, 51, 18, 13]
+transparent = "black"
+
+[[sprite]]
+key = "panels.spell-slot-label-9"
+name = "Spell Slot Number Label 9"
+file = 2
+graphic = 158
+rect = [310, 51, 18, 13]
+transparent = "black"
+
+[[sprite]]
+key = "panels.spell-slot-label-10"
+name = "Spell Slot Number Label 10"
+file = 2
+graphic = 158
+rect = [328, 51, 18, 13]
+transparent = "black"
+
+[[sprite]]
+key = "panels.spell-slot-label-11"
+name = "Spell Slot Number Label 11"
+file = 2
+graphic = 158
+rect = [346, 51, 18, 13]
+transparent = "black"
+
+[[sprite]]
+key = "panels.spell-slot-label-12"
+name = "Spell Slot Number Label 12"
+file = 2
+graphic = 158
+rect = [364, 51, 18, 13]
+transparent = "black"
+
+[[sprite]]
+key = "panels.spell-slot-label-13"
+name = "Spell Slot Number Label 13"
+file = 2
+graphic = 158
+rect = [382, 51, 18, 13]
+transparent = "black"
+
+[[sprite]]
+key = "panels.spell-slot-label-14"
+name = "Spell Slot Number Label 14"
+file = 2
+graphic = 158
+rect = [400, 51, 18, 13]
+transparent = "black"
+
+[[sprite]]
+key = "panels.spell-slot-label-15"
+name = "Spell Slot Number Label 15"
+file = 2
+graphic = 158
+rect = [418, 51, 18, 13]
+transparent = "black"
+
+[[sprite]]
+key = "panels.item-tooltip-background"
+name = "Item Tooltip Background"
+file = 2
+graphic = 126
+rect = [0, 19, 104, 18]
+transparent = "none"

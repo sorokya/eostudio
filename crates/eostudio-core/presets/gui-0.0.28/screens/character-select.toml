@@ -1,0 +1,276 @@
+key = "character-select"
+name = "Character Select"
+kind = "screen"
+rect = [0, 0, 640, 480]
+layer = 100
+
+[[element]]
+id = "background"
+name = "Menu Backdrop"
+kind = "picture"
+rect = [0, 0, 640, 480]
+value = "menu.background"
+
+[[element]]
+id = "slot-frame-1"
+name = "First Character Frame"
+kind = "image"
+rect = [334, 36, 276, 123]
+sprite = "menu.slot-frame"
+
+[[element]]
+id = "slot-frame-2"
+name = "Second Character Frame"
+kind = "image"
+rect = [334, 160, 276, 123]
+sprite = "menu.slot-frame"
+
+[[element]]
+id = "slot-frame-3"
+name = "Third Character Frame"
+kind = "image"
+rect = [334, 284, 276, 123]
+sprite = "menu.slot-frame"
+
+[[element]]
+id = "artwork"
+name = "Side Artwork"
+kind = "picture"
+rect = [42, 140, 254, 330]
+value = "menu.side_artwork"
+
+[[element]]
+id = "corner-close"
+name = "Close"
+kind = "button"
+rect = [589, 0, 50, 53]
+hit = [594, 11, 31, 20]
+action = "menu.character-close"
+sprite = "menu.corner-button"
+
+[[element]]
+id = "change-password"
+name = "Change Password"
+kind = "button"
+rect = [452, 416, 119, 39]
+hit = [452, 416, 119, 41]
+action = "menu.open-change-password"
+sound = "button-click"
+sprite = "menu.wide-button-3"
+
+[[element]]
+id = "new-character"
+name = "New Character"
+kind = "button"
+rect = [332, 416, 119, 39]
+hit = [332, 416, 119, 41]
+action = "menu.new-character"
+sound = "button-click"
+sprite = "menu.wide-button-0"
+
+[[element]]
+id = "login-1"
+name = "Log In First Character"
+kind = "button"
+rect = [495, 93, 90, 28]
+hit = [495, 93, 121, 28]
+action = "menu.login-character-1"
+sound = "button-click"
+sprite = "menu.small-button-2"
+
+[[element]]
+id = "login-2"
+name = "Log In Second Character"
+kind = "button"
+rect = [495, 217, 90, 28]
+hit = [495, 217, 121, 28]
+action = "menu.login-character-2"
+sound = "button-click"
+sprite = "menu.small-button-2"
+
+[[element]]
+id = "login-3"
+name = "Log In Third Character"
+kind = "button"
+rect = [495, 341, 90, 28]
+hit = [495, 341, 121, 28]
+action = "menu.login-character-3"
+sound = "button-click"
+sprite = "menu.small-button-2"
+
+[[element]]
+id = "delete-1"
+name = "Delete First Character"
+kind = "button"
+rect = [495, 121, 90, 28]
+hit = [495, 121, 121, 28]
+action = "menu.delete-character-1"
+sound = "button-click"
+sprite = "menu.small-button-3"
+
+[[element]]
+id = "delete-2"
+name = "Delete Second Character"
+kind = "button"
+rect = [495, 245, 90, 28]
+hit = [495, 245, 121, 28]
+action = "menu.delete-character-2"
+sound = "button-click"
+sprite = "menu.small-button-3"
+
+[[element]]
+id = "delete-3"
+name = "Delete Third Character"
+kind = "button"
+rect = [495, 369, 90, 28]
+hit = [495, 369, 121, 28]
+action = "menu.delete-character-3"
+sound = "button-click"
+sprite = "menu.small-button-3"
+
+[[element]]
+id = "badge-1"
+name = "First Character Badge"
+kind = "image"
+rect = [443, 133, 17, 16]
+when = [{ value = "menu.character_1.occupied", is = true }, { value = "menu.character_1.badge", more_than = 0 }]
+sprite = "menu.badge-single"
+
+[[element.case]]
+when = [{ value = "menu.character_1.badge", is = 1 }]
+name = "First Character Single Badge"
+sprite = "menu.badge-single"
+
+[[element.case]]
+when = [{ value = "menu.character_1.badge", more_than = 1 }]
+name = "First Character Higher Badge"
+sprite = "menu.badge-multi"
+
+[[element]]
+id = "badge-2"
+name = "Second Character Badge"
+kind = "image"
+rect = [443, 257, 17, 16]
+when = [{ value = "menu.character_2.occupied", is = true }, { value = "menu.character_2.badge", more_than = 0 }]
+sprite = "menu.badge-single"
+
+[[element.case]]
+when = [{ value = "menu.character_2.badge", is = 1 }]
+name = "Second Character Single Badge"
+sprite = "menu.badge-single"
+
+[[element.case]]
+when = [{ value = "menu.character_2.badge", more_than = 1 }]
+name = "Second Character Higher Badge"
+sprite = "menu.badge-multi"
+
+[[element]]
+id = "badge-3"
+name = "Third Character Badge"
+kind = "image"
+rect = [443, 381, 17, 16]
+when = [{ value = "menu.character_3.occupied", is = true }, { value = "menu.character_3.badge", more_than = 0 }]
+sprite = "menu.badge-single"
+
+[[element.case]]
+when = [{ value = "menu.character_3.badge", is = 1 }]
+name = "Third Character Single Badge"
+sprite = "menu.badge-single"
+
+[[element.case]]
+when = [{ value = "menu.character_3.badge", more_than = 1 }]
+name = "Third Character Higher Badge"
+sprite = "menu.badge-multi"
+
+[[element]]
+id = "figure-1"
+name = "First Character Figure"
+kind = "figure"
+rect = [367, 53, 68, 84]
+when = [{ value = "menu.character_1.occupied", is = true }]
+value = "menu.character_1"
+direction = { value = "menu.character_1.direction" }
+pose = "standing"
+
+[[element]]
+id = "figure-2"
+name = "Second Character Figure"
+kind = "figure"
+rect = [367, 177, 68, 84]
+when = [{ value = "menu.character_2.occupied", is = true }]
+value = "menu.character_2"
+direction = { value = "menu.character_2.direction" }
+pose = "standing"
+
+[[element]]
+id = "figure-3"
+name = "Third Character Figure"
+kind = "figure"
+rect = [367, 301, 68, 84]
+when = [{ value = "menu.character_3.occupied", is = true }]
+value = "menu.character_3"
+direction = { value = "menu.character_3.direction" }
+pose = "standing"
+
+[[element]]
+id = "name-1"
+name = "First Character Name"
+kind = "label"
+rect = [539, 66, 180, 15]
+when = [{ value = "menu.character_1.occupied", is = true }]
+text = "{menu.character_1.name}"
+style = "dialog-soft"
+color = "#b4a08c"
+align = "center"
+
+[[element]]
+id = "number-1"
+name = "First Character Number"
+kind = "label"
+rect = [364, 136, 60, 15]
+when = [{ value = "menu.character_1.occupied", is = true }]
+text = "{menu.character_1.number}"
+style = "dialog-soft"
+color = "#b4a08c"
+
+[[element]]
+id = "name-2"
+name = "Second Character Name"
+kind = "label"
+rect = [539, 190, 180, 15]
+when = [{ value = "menu.character_2.occupied", is = true }]
+text = "{menu.character_2.name}"
+style = "dialog-soft"
+color = "#b4a08c"
+align = "center"
+
+[[element]]
+id = "number-2"
+name = "Second Character Number"
+kind = "label"
+rect = [364, 260, 60, 15]
+when = [{ value = "menu.character_2.occupied", is = true }]
+text = "{menu.character_2.number}"
+style = "dialog-soft"
+color = "#b4a08c"
+
+[[element]]
+id = "name-3"
+name = "Third Character Name"
+kind = "label"
+rect = [539, 313, 180, 15]
+when = [{ value = "menu.character_3.occupied", is = true }]
+text = "{menu.character_3.name}"
+style = "dialog-soft"
+color = "#b4a08c"
+align = "center"
+
+[[element]]
+id = "number-3"
+name = "Third Character Number"
+kind = "label"
+rect = [364, 384, 60, 15]
+when = [{ value = "menu.character_3.occupied", is = true }]
+text = "{menu.character_3.number}"
+style = "dialog-soft"
+color = "#b4a08c"

@@ -1,0 +1,131 @@
+key = "large-message-box"
+name = "Large Message"
+kind = "box"
+rect = [190, 68, 290, 189]
+draggable = [10, 8, 340, 120]
+layer = 340
+
+[[element]]
+id = "background"
+name = "Large message box"
+kind = "image"
+rect = [0, 0, 290, 189]
+hit = [0, 0, 291, 190]
+drag = "window"
+sprite = "large-message-box.background"
+
+[[element]]
+id = "title"
+name = "Message title"
+kind = "label"
+rect = [20, 12, 250, 18]
+text = "{game.large_box_title}"
+style = "popup-caption"
+
+[[element]]
+id = "line-1"
+name = "Message line 1"
+kind = "label"
+rect = [20, 40, 250, 16]
+text = "{game.large_box_line1}"
+style = "popup"
+wrap = 254
+max_lines = 6
+
+[[element]]
+id = "line-2"
+name = "Message line 2"
+kind = "label"
+rect = [20, 56, 250, 16]
+text = "{game.large_box_line2}"
+style = "popup"
+wrap = 254
+max_lines = 6
+
+[[element]]
+id = "line-3"
+name = "Message line 3"
+kind = "label"
+rect = [20, 72, 250, 16]
+text = "{game.large_box_line3}"
+style = "popup"
+wrap = 254
+max_lines = 6
+
+[[element]]
+id = "line-4"
+name = "Message line 4"
+kind = "label"
+rect = [20, 88, 250, 16]
+text = "{game.large_box_line4}"
+style = "popup"
+wrap = 254
+max_lines = 6
+
+[[element]]
+id = "line-5"
+name = "Message line 5"
+kind = "label"
+rect = [20, 104, 250, 16]
+text = "{game.large_box_line5}"
+style = "popup"
+wrap = 254
+max_lines = 6
+
+[[element]]
+id = "line-6"
+name = "Message line 6"
+kind = "label"
+rect = [20, 120, 250, 16]
+text = "{game.large_box_line6}"
+style = "popup"
+wrap = 254
+max_lines = 6
+
+[[element]]
+id = "right"
+name = "OK"
+kind = "button"
+rect = [183, 147, 90, 28]
+hit = [184, 147, 89, 27]
+action = "large-message-box.cancel"
+sound = "dialog-button-click"
+
+[[element.case]]
+when = [{ value = "game.large_box_buttons", not = 2 }, { value = "game.large_box_buttons", not = 3 }]
+name = "OK"
+sprite = "game.button-4"
+
+[[element.case]]
+when = [{ any = [{ value = "game.large_box_buttons", is = 2 }, { value = "game.large_box_buttons", is = 3 }] }]
+name = "Cancel"
+sprite = "game.button-1"
+
+[[element]]
+id = "left"
+name = "OK"
+kind = "button"
+rect = [90, 147, 90, 28]
+hit = [90, 147, 89, 27]
+when = [{ value = "game.large_box_buttons", is = 3 }, { any = [{ value = "game.large_box_kind", is = 1 }, { value = "game.large_box_kind", is = 2 }, { value = "game.large_box_kind", is = 3 }, { value = "game.large_box_kind", is = 4 }] }]
+sprite = "game.button-4"
+
+[[element.case]]
+when = [{ value = "game.large_box_buttons", is = 3 }, { value = "game.large_box_kind", is = 1 }]
+name = "OK"
+action = "large-message-box.craft-item"
+
+[[element.case]]
+when = [{ value = "game.large_box_buttons", is = 3 }, { value = "game.large_box_kind", is = 2 }]
+name = "Accept the guild invitation"
+action = "large-message-box.accept-guild-invite"
+
+[[element.case]]
+when = [{ value = "game.large_box_buttons", is = 3 }, { value = "game.large_box_kind", is = 3 }]
+name = "Accept the guild join request"
+action = "large-message-box.accept-guild-join-request"
+
+[[element.case]]
+when = [{ value = "game.large_box_buttons", is = 3 }, { value = "game.large_box_kind", is = 4 }]
+name = "Accept the wedding"
+action = "large-message-box.wedding-request"

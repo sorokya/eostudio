@@ -1,0 +1,312 @@
+# Visible effects for the menu area actions. Rules the client keeps in code
+# that need a clicked slot or an appended character (skin/hair picks, keypad
+# text) are handled by the engine from the client rules in docs/gui/client/menu.md.
+
+[[effect]]
+action = "menu.account-cancel"
+effect = "close"
+screen = "create-account"
+
+[[effect]]
+action = "menu.account-cancel"
+effect = "close"
+screen = "menu-text-window"
+
+[[effect]]
+action = "menu.account-cancel"
+effect = "open"
+screen = "main-menu"
+
+[[effect]]
+action = "menu.account-next"
+effect = "close"
+screen = "account-name-grid"
+
+[[effect]]
+action = "menu.account-next"
+effect = "open"
+screen = "password-grid"
+
+[[effect]]
+action = "menu.at-sign"
+effect = "focus"
+element = "email"
+
+[[effect]]
+action = "menu.change-password-cancel"
+effect = "close"
+screen = "change-password"
+
+[[effect]]
+action = "menu.corner-close"
+effect = "close"
+screen = "create-account"
+
+[[effect]]
+action = "menu.corner-close"
+effect = "close"
+screen = "menu-text-window"
+
+[[effect]]
+action = "menu.corner-close"
+effect = "open"
+screen = "main-menu"
+
+[[effect]]
+action = "menu.create-account"
+effect = "close"
+screen = "main-menu"
+
+[[effect]]
+action = "menu.create-account"
+effect = "close"
+screen = "credits"
+
+[[effect]]
+action = "menu.create-account"
+effect = "close"
+screen = "login"
+
+[[effect]]
+action = "menu.create-account"
+effect = "close"
+screen = "account-name-grid"
+
+[[effect]]
+action = "menu.create-account"
+effect = "close"
+screen = "password-grid"
+
+[[effect]]
+action = "menu.create-account"
+effect = "open"
+screen = "create-account"
+
+[[effect]]
+action = "menu.create-character-cancel"
+effect = "close"
+screen = "create-character"
+
+[[effect]]
+action = "menu.credits"
+effect = "close"
+screen = "main-menu"
+
+[[effect]]
+action = "menu.credits"
+effect = "open"
+screen = "credits"
+
+[[effect]]
+action = "menu.hair-page-next"
+effect = "step"
+value = "menu.preview.hair_page"
+by = 1
+min = 0
+max = 2
+
+[[effect]]
+action = "menu.hair-page-prev"
+effect = "step"
+value = "menu.preview.hair_page"
+by = -1
+min = 0
+max = 2
+
+[[effect]]
+action = "menu.login-cancel"
+effect = "close"
+screen = "login"
+
+[[effect]]
+action = "menu.login-cancel"
+effect = "close"
+screen = "account-name-grid"
+
+[[effect]]
+action = "menu.login-cancel"
+effect = "close"
+screen = "password-grid"
+
+[[effect]]
+action = "menu.login-cancel"
+effect = "open"
+screen = "main-menu"
+
+[[effect]]
+action = "menu.message-close"
+effect = "close"
+screen = "menu-message-box"
+
+[[effect]]
+action = "menu.message-confirm"
+effect = "close"
+screen = "menu-message-box"
+
+[[effect]]
+action = "menu.open-change-password"
+effect = "open"
+screen = "change-password"
+
+[[effect]]
+action = "menu.password-down"
+effect = "step"
+value = "menu.password_grid.grid_row"
+by = 1
+min = 0
+max = 5
+
+[[effect]]
+action = "menu.password-grid-info"
+effect = "open"
+screen = "menu-message-box"
+page = "plain"
+
+[[effect]]
+action = "menu.password-grid-info"
+effect = "set"
+value = "menu.message.shows_image"
+literal = true
+
+[[effect]]
+action = "menu.password-left"
+effect = "step"
+value = "menu.password_grid.grid_column"
+by = -1
+min = 0
+max = 5
+
+[[effect]]
+action = "menu.password-right"
+effect = "step"
+value = "menu.password_grid.grid_column"
+by = 1
+min = 0
+max = 5
+
+[[effect]]
+action = "menu.password-up"
+effect = "step"
+value = "menu.password_grid.grid_row"
+by = -1
+min = 0
+max = 5
+
+[[effect]]
+action = "menu.password-reset-cancel"
+effect = "close"
+screen = "password-reset"
+
+[[effect]]
+action = "menu.password-reset-cancel"
+effect = "open"
+screen = "main-menu"
+
+[[effect]]
+action = "menu.password-reset-close"
+effect = "close"
+screen = "password-reset"
+
+[[effect]]
+action = "menu.password-reset-close"
+effect = "open"
+screen = "main-menu"
+
+[[effect]]
+action = "menu.play"
+effect = "close"
+screen = "main-menu"
+
+[[effect]]
+action = "menu.play"
+effect = "close"
+screen = "credits"
+
+[[effect]]
+action = "menu.play"
+effect = "open"
+screen = "login"
+
+[[effect]]
+action = "menu.rotate-character-1"
+effect = "step"
+value = "menu.character_1.direction"
+by = 1
+min = 0
+max = 3
+wrap = true
+
+[[effect]]
+action = "menu.rotate-character-2"
+effect = "step"
+value = "menu.character_2.direction"
+by = 1
+min = 0
+max = 3
+wrap = true
+
+[[effect]]
+action = "menu.rotate-character-3"
+effect = "step"
+value = "menu.character_3.direction"
+by = 1
+min = 0
+max = 3
+wrap = true
+
+[[effect]]
+action = "menu.rotate-preview"
+effect = "step"
+value = "menu.preview.direction"
+by = 1
+min = 0
+max = 3
+wrap = true
+
+[[effect]]
+action = "menu.signup-cancel"
+effect = "close"
+screen = "signup-code"
+
+[[effect]]
+action = "menu.signup-cancel"
+effect = "open"
+screen = "main-menu"
+
+[[effect]]
+action = "menu.signup-close"
+effect = "close"
+screen = "signup-code"
+
+[[effect]]
+action = "menu.signup-close"
+effect = "open"
+screen = "main-menu"
+
+[[effect]]
+action = "menu.text-scroll-down"
+effect = "step"
+value = "menu-text-window.scroll"
+by = 1
+min = 0
+
+[[effect]]
+action = "menu.text-scroll-up"
+effect = "step"
+value = "menu-text-window.scroll"
+by = -1
+min = 0
+
+[[effect]]
+action = "menu.text-window-ok"
+effect = "close"
+screen = "menu-text-window"
+
+[[effect]]
+action = "menu.toggle-gender"
+effect = "step"
+value = "menu.preview.gender"
+by = 1
+min = 0
+max = 1
+wrap = true

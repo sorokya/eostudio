@@ -1,0 +1,327 @@
+key = "inn"
+name = "Inn"
+kind = "window"
+rect = [49, 15, 284, 290]
+draggable = [10, 8, 346, 19]
+layer = 155
+closes = ["shop", "locker", "learn", "guild", "memo", "law"]
+pages = ["menu", "citizenship", "sign-up", "unsubscribe"]
+
+[[element]]
+id = "background"
+name = "Inn window"
+kind = "image"
+rect = [0, 0, 284, 290]
+hit = [0, 0, 285, 291]
+sprite = "shop.background"
+drag = "window"
+
+[[element]]
+id = "title"
+name = "Innkeeper name"
+kind = "label"
+rect = [22, 17, 230, 16]
+text = "{inn.npc_name}"
+style = "dialog"
+size = 7
+
+[[element]]
+id = "menu-highlight"
+name = "Hovered inn menu row"
+kind = "image"
+rect = [16, 49, 232, 36]
+sprite = "control.tall-row-highlight"
+alpha = 12
+shift = [{ value = "inn.hovered_row", from = 0, x = 0, y = 37 }]
+when = [{ any = [{ value = "inn.page", is = "menu" }, { value = "inn.page", is = "citizenship" }] }, { value = "inn.hovered_row", more_than = -1 }]
+
+# ---------- Menu page ----------
+[[element]]
+id = "menu-icon-citizenship"
+name = "Citizenship icon"
+kind = "image"
+rect = [22, 50, 32, 31]
+sprite = "game.icon-9"
+when = [{ value = "inn.page", is = "menu" }]
+
+[[element]]
+id = "menu-icon-sleep"
+name = "Sleep icon"
+kind = "image"
+rect = [22, 87, 32, 31]
+sprite = "game.icon-22"
+when = [{ value = "inn.page", is = "menu" }]
+
+[[element]]
+id = "menu-citizenship-title"
+name = "Citizenship service title"
+kind = "label"
+rect = [78, 54, 180, 14]
+text = "{text:game.RegistrationService2}"
+style = "dialog"
+size = 7
+when = [{ value = "inn.page", is = "menu" }]
+
+[[element]]
+id = "menu-citizenship-detail"
+name = "Citizenship service detail"
+kind = "label"
+rect = [78, 68, 180, 14]
+text = "{text:game.CitizenRegistrationService}"
+style = "dialog"
+size = 7
+when = [{ value = "inn.page", is = "menu" }]
+
+[[element]]
+id = "menu-sleep-title"
+name = "Sleep title"
+kind = "label"
+rect = [78, 91, 180, 14]
+text = "{text:game.Sleep}"
+style = "dialog"
+size = 7
+when = [{ value = "inn.page", is = "menu" }]
+
+[[element]]
+id = "menu-sleep-detail"
+name = "Sleep detail"
+kind = "label"
+rect = [78, 105, 180, 14]
+text = "{text:game.FullHpRecovery}"
+style = "dialog"
+size = 7
+when = [{ value = "inn.page", is = "menu" }]
+
+[[element]]
+id = "menu-row-citizenship"
+name = "Citizenship services row"
+kind = "area"
+rect = [18, 44, 234, 43]
+action = "inn.show-citizenship"
+when = [{ value = "inn.page", is = "menu" }]
+
+[[element]]
+id = "menu-row-sleep"
+name = "Sleep row"
+kind = "area"
+rect = [18, 87, 234, 37]
+action = "inn.sleep"
+when = [{ value = "inn.page", is = "menu" }]
+
+# ---------- Citizenship page ----------
+[[element]]
+id = "citizenship-icon-sign-up"
+name = "Sign up icon"
+kind = "image"
+rect = [22, 50, 32, 31]
+sprite = "game.icon-23"
+when = [{ value = "inn.page", is = "citizenship" }]
+
+[[element]]
+id = "citizenship-icon-unsubscribe"
+name = "Unsubscribe icon"
+kind = "image"
+rect = [22, 87, 32, 31]
+sprite = "game.icon-24"
+when = [{ value = "inn.page", is = "citizenship" }]
+
+[[element]]
+id = "citizenship-sign-up-title"
+name = "Sign up title"
+kind = "label"
+rect = [78, 54, 180, 14]
+text = "{text:game.SignUp}"
+style = "dialog"
+size = 7
+when = [{ value = "inn.page", is = "citizenship" }]
+
+[[element]]
+id = "citizenship-sign-up-detail"
+name = "Sign up detail"
+kind = "label"
+rect = [78, 68, 180, 14]
+text = "{text:game.BecomeCitizen}"
+style = "dialog"
+size = 7
+when = [{ value = "inn.page", is = "citizenship" }]
+
+[[element]]
+id = "citizenship-unsubscribe-title"
+name = "Unsubscribe title"
+kind = "label"
+rect = [78, 91, 180, 14]
+text = "{text:game.Unsubscribe}"
+style = "dialog"
+size = 7
+when = [{ value = "inn.page", is = "citizenship" }]
+
+[[element]]
+id = "citizenship-unsubscribe-detail"
+name = "Unsubscribe detail"
+kind = "label"
+rect = [78, 105, 180, 14]
+text = "{text:game.GiveUpCitizenship}"
+style = "dialog"
+size = 7
+when = [{ value = "inn.page", is = "citizenship" }]
+
+[[element]]
+id = "citizenship-row-sign-up"
+name = "Sign up row"
+kind = "area"
+rect = [18, 44, 234, 43]
+action = "inn.show-sign-up"
+when = [{ value = "inn.page", is = "citizenship" }]
+
+[[element]]
+id = "citizenship-row-unsubscribe"
+name = "Unsubscribe row"
+kind = "area"
+rect = [18, 87, 234, 37]
+action = "inn.show-unsubscribe"
+when = [{ value = "inn.page", is = "citizenship" }]
+
+# ---------- Text pages ----------
+[[element]]
+id = "lines"
+name = "Inn text lines"
+kind = "list"
+rect = [16, 47, 232, 192]
+hover_hit = [2, -3, 234, 199]
+source = "inn.lines"
+rows = 12
+cell = [232, 16]
+when = [{ any = [{ value = "inn.page", is = "sign-up" }, { value = "inn.page", is = "unsubscribe" }] }]
+
+[[element]]
+id = "row-highlight"
+name = "Hovered inn text line"
+kind = "image"
+parent = "lines"
+rect = [0, 0, 232, 16]
+sprite = "control.row-highlight"
+alpha = 12
+when = [{ value = "item.hovered", is = true }]
+
+[[element]]
+id = "line-text"
+name = "Inn text line"
+kind = "label"
+parent = "lines"
+rect = [6, 1, 220, 14]
+text = "{item.text}"
+style = "dialog"
+size = 7
+[[element.case]]
+when = [{ value = "item.link", is = true }, { value = "item.hovered", is = true }]
+style = "dialog-link-over"
+underline = true
+[[element.case]]
+when = [{ value = "item.link", is = true }]
+style = "dialog-link"
+underline = true
+
+[[element]]
+id = "link-sign-up"
+name = "Citizenship test link"
+kind = "area"
+parent = "lines"
+rect = [2, 0, 234, 16]
+action = "inn.sign-up-link"
+sound = "select"
+when = [{ value = "inn.page", is = "sign-up" }, { value = "item.link", is = true }]
+
+[[element]]
+id = "link-unsubscribe"
+name = "Give up citizenship link"
+kind = "area"
+parent = "lines"
+rect = [2, 0, 234, 16]
+action = "inn.give-up-link"
+sound = "select"
+when = [{ value = "inn.page", is = "unsubscribe" }, { value = "item.link", is = true }]
+
+[[element]]
+id = "scrollbar"
+name = "Inn scroll bar"
+kind = "scrollbar"
+rect = [252, 44, 16, 200]
+target = "lines"
+travel = 152
+step = 1
+repeat = 4
+up = { rect = [252, 44, 16, 15], hit = [252, 44, 16, 16], sprite = "window.scroll-up" }
+down = { rect = [252, 228, 16, 15], hit = [252, 228, 16, 16], sprite = "window.scroll-down" }
+thumb = { rect = [252, 60, 16, 15], hit = [252, 58, 16, 16], sprite = "window.scroll-thumb" }
+
+[[element]]
+id = "close"
+name = "Close"
+kind = "button"
+rect = [96, 252, 90, 28]
+hit = [92, 253, 91, 27]
+sprite = "game.button-1"
+action = "inn.close"
+sound = "dialog-button-click"
+[[element.case]]
+when = [{ value = "inn.page", not = "menu" }]
+rect = [144, 252, 90, 28]
+hit = [144, 253, 91, 27]
+
+[[element]]
+id = "back"
+name = "Back"
+kind = "button"
+rect = [48, 252, 90, 28]
+hit = [48, 253, 91, 27]
+sprite = "game.button-5"
+action = "inn.back"
+sound = "dialog-button-click"
+when = [{ value = "inn.page", not = "menu" }]
+
+[[preview]]
+name = "Inn menu"
+[preview.values]
+"inn.page" = "menu"
+
+[[preview]]
+name = "Inn citizenship services"
+[preview.values]
+"inn.page" = "citizenship"
+
+[[preview]]
+name = "Inn sign up"
+[preview.values]
+"inn.page" = "sign-up"
+
+[[preview]]
+name = "Inn unsubscribe"
+[preview.values]
+"inn.page" = "unsubscribe"
+
+[[preview]]
+name = "Inn sign up, empty"
+[preview.values]
+"inn.page" = "sign-up"
+"inn.lines" = []
+
+[[preview]]
+name = "Inn sign up, long list"
+[preview.values]
+"inn.page" = "sign-up"
+"inn.lines" = [
+  { "item.text" = "Line 1", "item.link" = false, "item.hovered" = false },
+  { "item.text" = "Line 2", "item.link" = false, "item.hovered" = false },
+  { "item.text" = "Line 3", "item.link" = false, "item.hovered" = false },
+  { "item.text" = "Line 4", "item.link" = false, "item.hovered" = false },
+  { "item.text" = "Line 5", "item.link" = false, "item.hovered" = false },
+  { "item.text" = "Line 6", "item.link" = false, "item.hovered" = false },
+  { "item.text" = "Line 7", "item.link" = false, "item.hovered" = false },
+  { "item.text" = "Line 8", "item.link" = false, "item.hovered" = false },
+  { "item.text" = "Line 9", "item.link" = false, "item.hovered" = false },
+  { "item.text" = "Line 10", "item.link" = false, "item.hovered" = false },
+  { "item.text" = "Line 11", "item.link" = false, "item.hovered" = false },
+  { "item.text" = "Line 12", "item.link" = false, "item.hovered" = false },
+  { "item.text" = "Line 13", "item.link" = true, "item.hovered" = false },
+]
+"inn.scroll" = 1

@@ -7,6 +7,7 @@ pub mod eval;
 pub mod model;
 pub mod parse;
 pub mod project;
+pub mod run;
 pub mod template;
 pub mod write;
 

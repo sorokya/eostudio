@@ -1,0 +1,163 @@
+[colors]
+bottom-bar = "#000000"
+chat-admin = "#c8aa96"
+chat-default = "#000000"
+chat-edit = "#000000"
+chat-global = "#f0f0c8"
+chat-private = "#5a3c00"
+chat-system = "#e6d2c8"
+chat-tab = "#000000"
+chat-tab-active = "#ffffff"
+chat-tab-highlight = "#dcc8aa"
+chat-warning = "#7d0a0a"
+dialog = "#c8c8c8"
+dialog-caption = "#f0f0c8"
+dialog-link = "#b4b4b4"
+dialog-link-over = "#dcdcdc"
+dialog-soft = "#b4a08c"
+edits = "#000000"
+locker-item = "#828264"
+locker-item-highlight = "#c8bebe"
+menu = "#dcdcdc"
+menu-version = "#beaa96"
+panel = "#c8c8c8"
+panel-list = "#000000"
+popup = "#e6e6d6"
+popup-caption = "#f0f0c8"
+popup-edits = "#dcc8b4"
+top-bar = "#c8c8c8"
+
+[styles.bottom-bar]
+face = "Arial"
+size = 7
+color = "bottom-bar"
+
+[styles.chat-admin]
+face = "MS Sans Serif"
+size = 8
+color = "chat-admin"
+
+[styles.chat-default]
+face = "MS Sans Serif"
+size = 8
+color = "chat-default"
+
+[styles.chat-edit]
+face = "MS Sans Serif"
+size = 8
+color = "chat-edit"
+
+[styles.chat-global]
+face = "MS Sans Serif"
+size = 8
+color = "chat-global"
+
+[styles.chat-private]
+face = "MS Sans Serif"
+size = 8
+color = "chat-private"
+
+[styles.chat-system]
+face = "MS Sans Serif"
+size = 8
+color = "chat-system"
+
+[styles.chat-tab]
+face = "MS Sans Serif"
+size = 8
+color = "chat-tab"
+
+[styles.chat-tab-active]
+face = "MS Sans Serif"
+size = 8
+color = "chat-tab-active"
+
+[styles.chat-tab-highlight]
+face = "MS Sans Serif"
+size = 8
+color = "chat-tab-highlight"
+
+[styles.chat-warning]
+face = "MS Sans Serif"
+size = 8
+color = "chat-warning"
+
+[styles.dialog]
+face = "MS Sans Serif"
+size = 7
+color = "dialog"
+
+[styles.dialog-caption]
+face = "MS Sans Serif"
+size = 10
+color = "dialog-caption"
+
+[styles.dialog-link]
+face = "MS Sans Serif"
+size = 7
+color = "dialog-link"
+
+[styles.dialog-link-over]
+face = "MS Sans Serif"
+size = 7
+color = "dialog-link-over"
+
+[styles.dialog-soft]
+face = "MS Sans Serif"
+size = 8
+color = "dialog-soft"
+
+[styles.edits]
+face = "MS Sans Serif"
+size = 8
+color = "edits"
+
+[styles.locker-item]
+face = "MS Sans Serif"
+size = 7
+color = "locker-item"
+
+[styles.locker-item-highlight]
+face = "MS Sans Serif"
+size = 7
+color = "locker-item-highlight"
+
+[styles.menu]
+face = "MS Sans Serif"
+size = 8
+color = "menu"
+
+[styles.menu-version]
+face = "Arial"
+size = 7
+color = "menu-version"
+
+[styles.panel]
+face = "MS Sans Serif"
+size = 8
+color = "panel"
+
+[styles.panel-list]
+face = "MS Sans Serif"
+size = 8
+color = "panel-list"
+
+[styles.popup]
+face = "MS Sans Serif"
+size = 10
+color = "popup"
+
+[styles.popup-caption]
+face = "MS Sans Serif"
+size = 10
+color = "popup-caption"
+
+[styles.popup-edits]
+face = "MS Sans Serif"
+size = 8
+color = "popup-edits"
+
+[styles.top-bar]
+face = "MS Sans Serif"
+size = 8
+color = "top-bar"
