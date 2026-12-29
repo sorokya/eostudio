@@ -224,6 +224,9 @@ fn document_kind(key: &DocKey) -> String {
         DocKey::GitHistory { .. } => "History".to_owned(),
         DocKey::LossReport => "Loss Report".to_owned(),
         DocKey::Compare { .. } => "Compare".to_owned(),
+        DocKey::GuiScreen(_) => "Interface Screen".to_owned(),
+        DocKey::GuiTheme => "Colors and Text Styles".to_owned(),
+        DocKey::GuiCompare { .. } => "Compare".to_owned(),
     }
 }
 
@@ -296,6 +299,8 @@ fn document_icon(key: &DocKey) -> Icon {
         DocKey::GitDiff { .. } | DocKey::GitHistory { .. } => Icon::GitHistory,
         DocKey::LossReport => Icon::Default,
         DocKey::Compare { .. } => Icon::Default,
+        DocKey::GuiScreen(_) | DocKey::GuiTheme => table_icon_kind("graphics"),
+        DocKey::GuiCompare { .. } => Icon::Default,
     }
 }
 
@@ -312,6 +317,8 @@ pub fn is_recordable_document(key: &DocKey) -> bool {
             | DocKey::Formulas
             | DocKey::Schema(_)
             | DocKey::Compare { .. }
+            | DocKey::GuiScreen(_)
+            | DocKey::GuiTheme
     )
 }
 

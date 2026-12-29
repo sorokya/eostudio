@@ -1840,8 +1840,84 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
         .collect();
     schema_rows.sort_by(|left, right| left.0.cmp(&right.0));
 
+    // Interface screens grouped the way the owner reads them: menu screens,
+    // the main screen, panels, windows and boxes/tips. Changed screens carry a
+    // quiet "Changed" detail.
+    let gui_data = project.gui_data();
+    let changed_screen = |key: &str| project.gui.screens.contains_key(key);
+    let mut gui_screens: Vec<&eostudio_core::gui::Screen> = gui_data.screens.values().collect();
+    gui_screens.sort_by_key(|screen| screen.name.to_lowercase());
+    type ScreenGroup<'a> = (&'a str, &'a str, Vec<(String, Row)>);
+    let mut groups: Vec<ScreenGroup> = vec![
+        ("menu", "Menu Screens", Vec::new()),
+        ("main", "Main Screen", Vec::new()),
+        ("panels", "Panels", Vec::new()),
+        ("windows", "Windows", Vec::new()),
+        ("boxes", "Boxes and Tips", Vec::new()),
+    ];
+    for screen in gui_screens {
+        let group_index = if screen.key == "main-menu" {
+            1
+        } else {
+            match screen.kind {
+                eostudio_core::gui::ScreenKind::Screen => 0,
+                eostudio_core::gui::ScreenKind::Panel | eostudio_core::gui::ScreenKind::Overlay => {
+                    2
+                }
+                eostudio_core::gui::ScreenKind::Window => 3,
+                eostudio_core::gui::ScreenKind::Box | eostudio_core::gui::ScreenKind::Popup => 4,
+            }
+        };
+        let mut row = row_from(
+            format!("gui-screen:{}", screen.key),
+            &screen.name,
+            &screen.key,
+            None,
+            None,
+        );
+        if changed_screen(&screen.key) {
+            row.detail = "Changed".to_owned();
+        }
+        groups[group_index].2.push((screen.key.clone(), row));
+    }
+    let mut interface_rows = vec![Row {
+        node_key: "gui-theme".to_owned(),
+        caption: "Colors and Text Styles".to_owned(),
+        lower_name: "colors and text styles theme".to_owned(),
+        lower_key: "gui/theme.toml".to_owned(),
+        id_text: None,
+        detail: if project.gui.theme.is_some() {
+            "Changed".to_owned()
+        } else {
+            String::new()
+        },
+        thumb: None,
+        children: Vec::new(),
+    }];
+    for (id, title, mut rows) in groups {
+        rows.sort_by_key(|row| row.1.caption.to_lowercase());
+        let children: Vec<Row> = rows.into_iter().map(|(_, row)| row).collect();
+        interface_rows.push(Row {
+            node_key: format!("gui-group:{id}"),
+            caption: title.to_owned(),
+            lower_name: title.to_lowercase(),
+            lower_key: format!("interface {title}"),
+            id_text: None,
+            detail: String::new(),
+            thumb: None,
+            children,
+        });
+    }
+    let interface_section = Section {
+        id: "interface",
+        title: "Interface",
+        icon_table: "graphics",
+        rows: interface_rows,
+    };
+
     let mut model = Model {
         sections: vec![
+            interface_section,
             table_section("items", "Items", "items"),
             table_section("npcs", "NPCs", "npcs"),
             table_section("spells", "Spells", "spells"),
@@ -1974,6 +2050,12 @@ fn section_for_node_key(node_key: &str) -> Option<&str> {
     if node_key.starts_with("schema:") {
         return Some("schemas");
     }
+    if node_key.starts_with("gui-screen:")
+        || node_key.starts_with("gui-group:")
+        || node_key == "gui-theme"
+    {
+        return Some("interface");
+    }
     None
 }
 
@@ -2020,6 +2102,8 @@ fn copy_text_for_node(node_key: &str) -> Option<&str> {
         Some(relative)
     } else if let Some(table) = node_key.strip_prefix("schema:") {
         Some(table)
+    } else if let Some(screen) = node_key.strip_prefix("gui-screen:") {
+        Some(screen)
     } else {
         node_key.strip_prefix("help:")
     }
@@ -2174,6 +2258,17 @@ impl App {
                 let Some(key) = self.tree.key_of(ui, self.project_tree, node) else {
                     return;
                 };
+                if key.starts_with("gui-group:") {
+                    if let Some(node) = ui[self.project_tree].find(&key) {
+                        let expanded = ui[self.project_tree].is_expanded(node);
+                        if expanded {
+                            ui[self.project_tree].collapse(node);
+                        } else {
+                            ui[self.project_tree].expand(node);
+                        }
+                    }
+                    return;
+                }
                 if let Some(section) = key.strip_prefix("table:") {
                     if !self.tree.filter.is_empty() {
                         return;
@@ -2481,6 +2576,15 @@ impl App {
         if is_openable {
             menu = menu.item(action_item("&Open", TreeAction::Open, true, enter));
         }
+        if let Some(screen) = node_key.strip_prefix("gui-screen:") {
+            menu = menu.item(
+                MenuItem::new("Compare with Client &Default").on_click(Msg::Menu(
+                    crate::msg::MenuMsg::OpenDocument(DocKey::GuiCompare {
+                        screen: screen.to_owned(),
+                    }),
+                )),
+            );
+        }
         if project.is_some_and(|project| {
             crate::git_diff_doc::history_path_for_node(project, &node_key).is_some()
         }) {
@@ -2692,6 +2796,9 @@ impl App {
             DocKey::Text(_) => None,
             DocKey::GitDiff { .. } | DocKey::GitHistory { .. } | DocKey::LossReport => None,
             DocKey::Compare { .. } => None,
+            DocKey::GuiScreen(key) => Some(format!("gui-screen:{key}")),
+            DocKey::GuiTheme => Some("gui-theme".to_owned()),
+            DocKey::GuiCompare { .. } => None,
         };
         let node_key = direct.or_else(|| self.find_model_key_for_doc(doc_key));
         let Some(node_key) = node_key else {

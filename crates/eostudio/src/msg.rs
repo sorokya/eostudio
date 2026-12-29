@@ -57,6 +57,156 @@ pub enum Msg {
     Status(StatusMsg),
     Compare(CompareMsg),
     Start(StartMsg),
+    Gui(GuiMsg),
+}
+
+/// Actions from the GUI designer's toolbar, menus and shortcuts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuiToolAction {
+    AlignLeft,
+    AlignCenter,
+    AlignRight,
+    AlignTop,
+    AlignMiddle,
+    AlignBottom,
+    SameWidth,
+    SameHeight,
+    SameSize,
+    SpaceAcross,
+    SpaceDown,
+    BringFront,
+    SendBack,
+    Cut,
+    Copy,
+    Paste,
+    Duplicate,
+    Delete,
+    ResetPart,
+    ResetScreen,
+}
+
+/// Which half of the picture picker is showing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuiPickerMode {
+    Sprites,
+    Cut,
+}
+
+/// Events from the Interface screen designer and Colors and Text Styles document.
+#[derive(Debug, Clone)]
+pub enum GuiMsg {
+    Resize {
+        doc: DocKey,
+        width: i32,
+        height: i32,
+    },
+    Preview {
+        doc: DocKey,
+        index: usize,
+    },
+    ToggleClickAreas {
+        doc: DocKey,
+        on: bool,
+    },
+    Zoom {
+        doc: DocKey,
+        delta: i32,
+    },
+    Design {
+        doc: DocKey,
+        event: bevel::DesignEvent,
+    },
+    PartsMouse {
+        doc: DocKey,
+        event: bevel::MouseEvent,
+    },
+    PartsKey {
+        doc: DocKey,
+        event: bevel::KeyEvent,
+    },
+    /// Test hook: select a part without going through the drawing.
+    #[cfg(test)]
+    SelectPart {
+        doc: DocKey,
+        part: Option<String>,
+    },
+    Tool {
+        doc: DocKey,
+        action: GuiToolAction,
+    },
+    PropertyChange {
+        doc: DocKey,
+        id: bevel::PropertyId,
+        value: bevel::Value,
+    },
+    PropertyActivate {
+        doc: DocKey,
+        id: bevel::PropertyId,
+    },
+    PropertyReset {
+        doc: DocKey,
+        id: bevel::PropertyId,
+    },
+    ColorPicked {
+        doc: DocKey,
+        color: bevel::Color,
+    },
+    PickerFilter(String),
+    PickerSelect(Option<usize>),
+    PickerSheetFile(Option<usize>),
+    PickerSheetImage(Option<usize>),
+    PickerSheetState(usize),
+    PickerToggleState {
+        state: usize,
+        on: bool,
+    },
+    /// Test hook: set a cut rectangle directly.
+    #[cfg(test)]
+    PickerRect(bevel::Rect),
+    PickerSheetMouse(bevel::MouseEvent),
+    PickerName(String),
+    PickerAccept {
+        mode: GuiPickerMode,
+    },
+    PickerEditPaint,
+    PickerClosed(bevel::ModalResult),
+    ThemeResize {
+        doc: DocKey,
+        width: i32,
+        height: i32,
+    },
+    ThemeSelectColor(usize),
+    ThemeSelectStyle(usize),
+    /// Test hook: change a theme colour by key.
+    #[cfg(test)]
+    ThemeColorChange {
+        doc: DocKey,
+        color: String,
+        value: String,
+    },
+    ThemeReset {
+        doc: DocKey,
+    },
+    ThemePropertyChange {
+        doc: DocKey,
+        id: bevel::PropertyId,
+        value: bevel::Value,
+    },
+    ThemePropertyActivate {
+        doc: DocKey,
+        id: bevel::PropertyId,
+    },
+    ThemeColorPicked {
+        doc: DocKey,
+        color: String,
+        picked: bevel::Color,
+    },
+    CompareResize {
+        doc: DocKey,
+        width: i32,
+        height: i32,
+    },
+    CompareActivate(usize),
 }
 
 /// Events from the shared Client Drawing editor panels.

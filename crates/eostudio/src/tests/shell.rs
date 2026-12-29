@@ -206,6 +206,7 @@ fn project_tree_expands_filters_and_opens_record() {
     assert_eq!(
         root_keys,
         [
+            "table:interface",
             "table:items",
             "table:npcs",
             "table:spells",
@@ -241,7 +242,15 @@ fn project_tree_expands_filters_and_opens_record() {
         .get("items")
         .unwrap()
         .len();
-    assert_eq!(root_captions[0], format!("Items ({item_count})"));
+    let items_root_index = root_keys
+        .iter()
+        .position(|key| key == "table:items")
+        .unwrap();
+    assert_eq!(root_captions[0], "Interface (6)");
+    assert_eq!(
+        root_captions[items_root_index],
+        format!("Items ({item_count})")
+    );
     let gfx_root_index = root_keys
         .iter()
         .position(|key| key == "table:graphics")

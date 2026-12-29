@@ -15,6 +15,7 @@ mod formulas;
 mod gfx;
 mod gfx_edit;
 mod git;
+mod gui;
 mod harness;
 mod icons;
 mod items;

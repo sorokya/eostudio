@@ -25,6 +25,8 @@ pub(crate) fn document_repo_path(project: Option<&Project>, key: &DocKey) -> Opt
         DocKey::Text(file) => Some(format!("client/{file}")),
         DocKey::Formulas => Some("formulas.toml".to_owned()),
         DocKey::Schema(table) => Some(format!("schema/{table}.toml")),
+        DocKey::GuiScreen(screen) => Some(format!("gui/screens/{screen}.toml")),
+        DocKey::GuiTheme => Some("gui/theme.toml".to_owned()),
         _ => None,
     }
 }
@@ -113,6 +115,8 @@ pub(crate) fn reload_project_from_disk(app: &mut App, ui: &mut Ui<Msg>) -> bool 
         document.undo = UndoStack::new();
         document.save_point = document.undo.save_point();
         document.save_cursor = 0;
+        document.gui_history.clear();
+        document.gui_save_point = document.gui_history.save_point();
         document.dirty = false;
         let panel = document.panel;
         ui.set_panel_dirty(panel, false);

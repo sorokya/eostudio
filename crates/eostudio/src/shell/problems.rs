@@ -482,6 +482,9 @@ fn problem_group_key(project: Option<&Project>, problem: &Problem) -> String {
         }
         Location::Gfx { file, entry_id } => format!("gfx:{file}:{entry_id}"),
         Location::GfxLibrary { file } => format!("gfxlib:{file}"),
+        Location::Gui { screen, element } => {
+            format!("gui:{screen}:{}", element.as_deref().unwrap_or(""))
+        }
     };
     let message = crate::display::problem_message(project, problem);
     // Off-map findings on a map repeat the same sentence per coordinate; group
@@ -557,7 +560,7 @@ fn build_problem_rows(project: Option<&Project>, problems: &[Problem]) -> Vec<Pr
             };
             let detail = if matches!(
                 &first.location,
-                Location::Gfx { .. } | Location::GfxLibrary { .. }
+                Location::Gfx { .. } | Location::GfxLibrary { .. } | Location::Gui { .. }
             ) {
                 String::new()
             } else if matches!(&first.location, Location::File { path } if path.starts_with("formulas.toml:"))
@@ -1556,6 +1559,25 @@ impl App {
                     format!("{table}[{index}].{}", path.as_str())
                 };
                 self.focus_problem_field(ui, &doc, &FieldPath::new(full));
+            }
+            Location::Gui { screen, element } => {
+                let key = if screen.is_empty() {
+                    DocKey::GuiTheme
+                } else {
+                    DocKey::GuiScreen(screen.clone())
+                };
+                self.open_document(key.clone(), ui);
+                if let Some(part) = element.clone() {
+                    crate::gui_doc::select_part(self, ui, &key, Some(part));
+                } else if let Some(document) =
+                    self.documents.iter().find(|document| document.key == key)
+                {
+                    if let Some(gui) = document.gui.as_ref() {
+                        ui.focus(gui.surface);
+                    } else if let Some(theme) = document.gui_theme.as_ref() {
+                        ui.focus(theme.colors_list);
+                    }
+                }
             }
         }
     }

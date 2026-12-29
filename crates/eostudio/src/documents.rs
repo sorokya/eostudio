@@ -61,6 +61,14 @@ pub enum DocKey {
         left: Key,
         right: Key,
     },
+    /// One Interface screen (gui/screens/<key>.toml).
+    GuiScreen(String),
+    /// The theme colours and text styles document (gui/theme.toml).
+    GuiTheme,
+    /// A screen compared side by side with the client default.
+    GuiCompare {
+        screen: String,
+    },
 }
 
 impl DocKey {
@@ -90,6 +98,9 @@ impl DocKey {
             Self::Compare { table, left, right } => {
                 format!("compare:{table}:{left}:{right}")
             }
+            Self::GuiScreen(key) => format!("guiscreen:{key}"),
+            Self::GuiTheme => "guitheme".to_owned(),
+            Self::GuiCompare { screen } => format!("guicompare:{screen}"),
         }
     }
 }
@@ -152,6 +163,16 @@ pub struct Document {
     pub compare: Option<crate::compare_doc::CompareDoc>,
     /// Last text-box edit in this document, used to group undo by words and pauses.
     pub last_text_edit: Option<crate::text_undo::TextEditState>,
+    /// The state of an Interface screen design document.
+    pub gui: Option<crate::gui_doc::GuiScreenDoc>,
+    /// The state of the Colors and Text Styles document.
+    pub gui_theme: Option<crate::gui_doc::theme::GuiThemeDoc>,
+    /// Undo history for GUI overlay edits.
+    pub gui_history: crate::gui_doc::GuiHistory,
+    /// Save point of the GUI history.
+    pub gui_save_point: crate::gui_doc::GuiSavePoint,
+    /// The state of a GUI screen compare document.
+    pub gui_compare: Option<crate::gui_doc::compare::GuiCompareDoc>,
 }
 
 impl Document {
@@ -192,6 +213,11 @@ impl Document {
             loss: None,
             compare: None,
             last_text_edit: None,
+            gui: None,
+            gui_theme: None,
+            gui_history: crate::gui_doc::GuiHistory::default(),
+            gui_save_point: crate::gui_doc::GuiSavePoint::default(),
+            gui_compare: None,
         }
     }
 
@@ -256,6 +282,28 @@ pub fn document_title(project: Option<&Project>, key: &DocKey) -> String {
                 None => crate::display::record_name_opt(None, table, key),
             };
             format!("Compare: {} and {}", side(left), side(right))
+        }
+        DocKey::GuiScreen(key) => project
+            .and_then(|project| {
+                project
+                    .gui_data()
+                    .screens
+                    .get(key)
+                    .map(|screen| screen.name.clone())
+            })
+            .unwrap_or_else(|| crate::display::humanize_slug(key)),
+        DocKey::GuiTheme => "Colors and Text Styles".to_owned(),
+        DocKey::GuiCompare { screen } => {
+            let name = project
+                .and_then(|project| {
+                    project
+                        .gui_data()
+                        .screens
+                        .get(screen)
+                        .map(|s| s.name.clone())
+                })
+                .unwrap_or_else(|| crate::display::humanize_slug(screen));
+            format!("Compare: {name} and Client Default")
         }
     }
 }
@@ -323,6 +371,9 @@ pub fn encode_document_key(key: &DocKey) -> String {
         DocKey::Compare { table, left, right } => {
             format!("compare\t{table}\t{left}\t{right}")
         }
+        DocKey::GuiScreen(key) => format!("guiscreen\t{key}"),
+        DocKey::GuiTheme => "guitheme".to_owned(),
+        DocKey::GuiCompare { screen } => format!("guicompare\t{screen}"),
     }
 }
 
@@ -363,6 +414,11 @@ pub fn decode_document_key(text: &str) -> Option<DocKey> {
             table: parts[1].to_owned(),
             left: Key::new(parts[2]).ok()?,
             right: Key::new(parts[3]).ok()?,
+        }),
+        "guiscreen" if parts.len() == 2 => Some(DocKey::GuiScreen(parts[1].to_owned())),
+        "guitheme" if parts.len() == 1 => Some(DocKey::GuiTheme),
+        "guicompare" if parts.len() == 2 => Some(DocKey::GuiCompare {
+            screen: parts[1].to_owned(),
         }),
         _ => None,
     }
@@ -406,6 +462,9 @@ pub fn document_key_available(project: &Project, key: &DocKey) -> bool {
                 exists(left) && exists(right)
             }
         }
+        DocKey::GuiScreen(key) => project.gui_data().screens.contains_key(key),
+        DocKey::GuiTheme => true,
+        DocKey::GuiCompare { screen } => project.gui_data().screens.contains_key(screen),
     }
 }
 
@@ -466,5 +525,8 @@ pub fn placeholder_text(project: Option<&Project>, key: &DocKey, title: &str) ->
         },
         DocKey::LossReport => "Report".to_owned(),
         DocKey::Compare { .. } => "Compare".to_owned(),
+        DocKey::GuiScreen(key) => format!("gui/screens/{key}.toml"),
+        DocKey::GuiTheme => "gui/theme.toml".to_owned(),
+        DocKey::GuiCompare { screen } => format!("gui/screens/{screen}.toml"),
     }
 }

@@ -848,7 +848,25 @@ pub fn repo_path_title(project: Option<&Project>, path: &str) -> String {
                 }
             }
             eostudio_git::PathKind::ClientTables => return "Client Drawing".to_owned(),
-            eostudio_git::PathKind::Gui => return "Interface".to_owned(),
+            eostudio_git::PathKind::Gui => {
+                if let Some(key) = mapping.key.as_deref() {
+                    if key == "theme.toml" {
+                        return "Colors and Text Styles".to_owned();
+                    }
+                    if let Some(stem) = key
+                        .strip_prefix("screens/")
+                        .and_then(|rest| rest.strip_suffix(".toml"))
+                    {
+                        return project
+                            .gui_data()
+                            .screens
+                            .get(stem)
+                            .map(|screen| screen.name.clone())
+                            .unwrap_or_else(|| humanize_slug(stem));
+                    }
+                }
+                return "Interface".to_owned();
+            }
             eostudio_git::PathKind::Lock
             | eostudio_git::PathKind::Formulas
             | eostudio_git::PathKind::Other => {}
@@ -921,6 +939,7 @@ pub fn changed_path_title(project: Option<&Project>, path: &str) -> String {
         eostudio_git::PathKind::Lock => "Project IDs".to_owned(),
         eostudio_git::PathKind::Formulas => "Formulas".to_owned(),
         eostudio_git::PathKind::ClientTables => "Client Drawing".to_owned(),
+        eostudio_git::PathKind::Gui => repo_path_title(project, path),
         _ => repo_path_title(project, path),
     }
 }
@@ -2117,6 +2136,22 @@ pub fn problem_category(code: &str) -> String {
         eostudio_core::validate::FORMULA_UNKNOWN_NAME => "Unknown formula name",
         eostudio_core::validate::FORMULA_UNEXPECTED_VARIABLE => "Formula does not receive variable",
         "schema-error" => "Schema error",
+        "missing-sprite" => "Missing picture",
+        "missing-style" => "Missing color or style",
+        "missing-action" => "Missing action",
+        "missing-screen" => "Missing screen",
+        "missing-message" => "Missing message",
+        "missing-text" => "Missing text",
+        "missing-value" => "Missing value",
+        "beyond-parent" | "outside-parent" => "Outside its parent",
+        "outside-screen" => "Outside the screen",
+        "overlapping-click-areas" => "Overlapping click areas",
+        "hit-far-from-picture" => "Click area far from picture",
+        "doubled-id" => "Duplicate part id",
+        "list-does-not-fit" => "List does not fit",
+        "unreachable-page" => "Unreachable page",
+        "cut-out-outside-bitmap" => "Picture outside its graphic",
+        "bad-color" => "Invalid color",
         other => {
             let text = other.replace(['_', '-'], " ");
             return title_case_label(&text);
@@ -2151,6 +2186,41 @@ pub fn problem_location(project: Option<&Project>, problem: &Problem) -> String 
             || eostudio_core::gfx_lib::library_name_or_file(file).to_owned(),
             |project| project.gfx_display_name(file),
         ),
+        Location::Gui { screen, element } => {
+            if screen.is_empty() {
+                "Interface".to_owned()
+            } else if let Some(project) = project {
+                let data = project.gui_data();
+                let screen_name = data
+                    .screens
+                    .get(screen)
+                    .map(|screen| screen.name.clone())
+                    .unwrap_or_else(|| humanize_slug(screen));
+                match element
+                    .as_deref()
+                    .and_then(|id| {
+                        data.screens
+                            .get(screen)?
+                            .elements
+                            .iter()
+                            .find(|element| element.id == id)
+                            .map(|element| {
+                                if element.name.trim().is_empty() {
+                                    humanize_slug(&element.id)
+                                } else {
+                                    element.name.clone()
+                                }
+                            })
+                    })
+                    .filter(|name| !name.is_empty())
+                {
+                    Some(part) => format!("{screen_name} - {part}"),
+                    None => screen_name,
+                }
+            } else {
+                humanize_slug(screen)
+            }
+        }
     }
 }
 
@@ -2208,9 +2278,54 @@ fn file_location_label(project: Option<&Project>, path: &str) -> String {
     }
 }
 
+/// Replaces backticked element, sprite and screen keys in GUI findings with
+/// the readable names people know them by.
+fn localize_gui_problem(project: Option<&Project>, problem: &Problem) -> String {
+    let Location::Gui { screen, element } = &problem.location else {
+        return problem.message.clone();
+    };
+    let Some(project) = project else {
+        return problem.message.clone();
+    };
+    let data = project.gui_data();
+    let mut text = problem.message.clone();
+    let mut replacements: Vec<(String, String)> = Vec::new();
+    if let Some(screen) = data.screens.get(screen) {
+        replacements.push((screen.key.clone(), screen.name.clone()));
+        for item in &screen.elements {
+            let name = if item.name.trim().is_empty() {
+                humanize_slug(&item.id)
+            } else {
+                item.name.clone()
+            };
+            replacements.push((item.id.clone(), name));
+        }
+    }
+    for sprite in data.sprites.values() {
+        let name = if sprite.name.trim().is_empty() {
+            humanize_slug(&sprite.key)
+        } else {
+            sprite.name.clone()
+        };
+        replacements.push((sprite.key.clone(), name));
+    }
+    if let Some(element) = element
+        && let Some((_, name)) = replacements.iter().find(|(key, _)| key == element)
+    {
+        text = text.replace(&format!("`{element}`"), name);
+    }
+    for (key, name) in &replacements {
+        if text.contains(&format!("`{key}`")) {
+            text = text.replace(&format!("`{key}`"), name);
+        }
+    }
+    text
+}
+
 /// Plain-language message for a validation problem.
 pub fn problem_message(project: Option<&Project>, problem: &Problem) -> String {
-    let raw = problem.message.trim();
+    let localised = localize_gui_problem(project, problem);
+    let raw = localised.trim();
     match problem.code {
         STALE_LAYERS => {
             return match &problem.location {
@@ -2367,6 +2482,41 @@ fn problem_subject(project: Option<&Project>, location: &Location) -> String {
             || eostudio_core::gfx_lib::library_name_or_file(file).to_owned(),
             |project| project.gfx_display_name(file),
         ),
+        Location::Gui { screen, element } => {
+            if screen.is_empty() {
+                "Interface".to_owned()
+            } else if let Some(project) = project {
+                let data = project.gui_data();
+                let screen_name = data
+                    .screens
+                    .get(screen)
+                    .map(|screen| screen.name.clone())
+                    .unwrap_or_else(|| humanize_slug(screen));
+                match element
+                    .as_deref()
+                    .and_then(|id| {
+                        data.screens
+                            .get(screen)?
+                            .elements
+                            .iter()
+                            .find(|element| element.id == id)
+                            .map(|element| {
+                                if element.name.trim().is_empty() {
+                                    humanize_slug(&element.id)
+                                } else {
+                                    element.name.clone()
+                                }
+                            })
+                    })
+                    .filter(|name| !name.is_empty())
+                {
+                    Some(part) => format!("{screen_name} - {part}"),
+                    None => screen_name,
+                }
+            } else {
+                humanize_slug(screen)
+            }
+        }
     }
 }
 
