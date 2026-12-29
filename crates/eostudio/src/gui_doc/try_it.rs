@@ -17,7 +17,9 @@ use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
 use eostudio_core::record::{RefValue, Value};
 use eostudio_render::gui::{GuiFonts, paint};
-use eostudio_render::{BitmapRef, BitmapSource, CharacterAction, Direction, IRect, Rgba8};
+use eostudio_render::{
+    Appearance, BitmapRef, BitmapSource, CharacterAction, Direction, Equipment, Gender, Rgba8,
+};
 
 use crate::app::App;
 use crate::bitmap_source::AppBitmapSource;
@@ -25,6 +27,7 @@ use crate::client_view::{ClientPlace, ClientSubject, ClientView};
 use crate::documents::DocKey;
 use crate::gui_doc::render;
 use crate::msg::{GuiMsg, Msg};
+use crate::outfit::{OutfitSettings, OutfitSlot, resolve_item_doll};
 use crate::shell::status;
 use eostudio::table_icons::table_icon;
 
@@ -44,10 +47,29 @@ const ID_INN: PropertyId = PropertyId::new(3);
 const ID_QUEST: PropertyId = PropertyId::new(4);
 const ID_BOARD: PropertyId = PropertyId::new(5);
 const ID_CLASS: PropertyId = PropertyId::new(6);
-const ID_LOOK: PropertyId = PropertyId::new(7);
+const ID_GENDER: PropertyId = PropertyId::new(7);
 const ID_GOLD: PropertyId = PropertyId::new(8);
 const ID_MAP: PropertyId = PropertyId::new(9);
+const ID_HAIR_STYLE: PropertyId = PropertyId::new(10);
+const ID_HAIR_COLOR: PropertyId = PropertyId::new(11);
+const ID_SKIN: PropertyId = PropertyId::new(12);
+const ID_ARMOR: PropertyId = PropertyId::new(13);
+const ID_BOOTS: PropertyId = PropertyId::new(14);
+const ID_HAT: PropertyId = PropertyId::new(15);
+const ID_WEAPON: PropertyId = PropertyId::new(16);
+const ID_SHIELD: PropertyId = PropertyId::new(17);
 const ID_INVENTORY_BASE: u32 = 100;
+
+fn look_slot_for_id(id: PropertyId) -> Option<OutfitSlot> {
+    match id {
+        ID_ARMOR => Some(OutfitSlot::Armor),
+        ID_BOOTS => Some(OutfitSlot::Boots),
+        ID_HAT => Some(OutfitSlot::Hat),
+        ID_WEAPON => Some(OutfitSlot::Weapon),
+        ID_SHIELD => Some(OutfitSlot::Shield),
+        _ => None,
+    }
+}
 
 fn inventory_id(index: usize) -> PropertyId {
     PropertyId::new(ID_INVENTORY_BASE + index as u32)
@@ -116,7 +138,7 @@ struct Selection {
     quest: Option<Key>,
     class: Option<Key>,
     map: Option<Key>,
-    look_male: bool,
+    look: OutfitSettings,
     gold: i64,
     inventory: Vec<Option<Key>>,
 }
@@ -144,7 +166,7 @@ struct MapCache {
 struct MapCacheKey {
     map: Option<Key>,
     revision: u64,
-    look_male: bool,
+    look: OutfitSettings,
 }
 
 #[derive(Debug, Clone)]
@@ -310,6 +332,86 @@ fn sorted_quest_keys(project: &Project) -> Vec<Key> {
     keys
 }
 
+fn default_look(project: &Project) -> OutfitSettings {
+    fn first_for_slot(project: &Project, slot: OutfitSlot) -> Option<Key> {
+        sorted_keys(project, "items").into_iter().find(|key| {
+            crate::outfit::item_matches_slot(project, slot, key)
+                && resolve_item_doll(project, slot, key).is_some()
+        })
+    }
+    OutfitSettings {
+        armor: first_for_slot(project, OutfitSlot::Armor),
+        boots: first_for_slot(project, OutfitSlot::Boots),
+        male: Some(true),
+        skin: 1,
+        hair_style: 2,
+        hair_color: 1,
+        ..OutfitSettings::default()
+    }
+}
+
+fn occupied_characters(values: &BTreeMap<String, GuiValue>) -> usize {
+    values
+        .iter()
+        .filter(|(key, value)| key.ends_with(".occupied") && matches!(value, GuiValue::Flag(true)))
+        .count()
+}
+
+fn write_character_field(
+    values: &mut BTreeMap<String, GuiValue>,
+    slot: usize,
+    field: &str,
+    value: i64,
+) {
+    let name = format!("menu.character_{slot}");
+    if let Some(GuiValue::Map(map)) = values.get_mut(&name) {
+        map.insert(format!("{name}.{field}"), GuiValue::Number(value));
+    }
+}
+
+fn write_character_appearance(
+    values: &mut BTreeMap<String, GuiValue>,
+    slot: usize,
+    appearance: Appearance,
+) {
+    let gender = if appearance.gender == Gender::Male {
+        1
+    } else {
+        0
+    };
+    write_character_field(values, slot, "gender", gender);
+    write_character_field(values, slot, "hair_style", appearance.hair_style);
+    write_character_field(values, slot, "hair_color", appearance.hair_color);
+    write_character_field(values, slot, "skin", appearance.skin);
+}
+
+fn write_character_equipment(
+    values: &mut BTreeMap<String, GuiValue>,
+    slot: usize,
+    equipment: Equipment,
+) {
+    for (field, doll) in [
+        ("armor_doll", equipment.armor),
+        ("boots_doll", equipment.boots),
+        ("hat_doll", equipment.hat),
+        ("weapon_doll", equipment.weapon),
+        ("shield_doll", equipment.shield),
+    ] {
+        let name = format!("menu.character_{slot}");
+        if let Some(GuiValue::Map(map)) = values.get_mut(&name) {
+            let key = format!("{name}.{field}");
+            match doll {
+                Some(doll) => {
+                    map.insert(key, GuiValue::Number(doll.value));
+                }
+                None => {
+                    map.remove(&key);
+                }
+            }
+        }
+    }
+}
+
 fn default_selection(project: &Project) -> Selection {
     let shops = sorted_keys(project, "shops");
     let npcs = sorted_keys(project, "npcs");
@@ -330,7 +432,7 @@ fn default_selection(project: &Project) -> Selection {
         quest: quests.first().cloned(),
         class: classes.first().cloned(),
         map: maps.first().cloned(),
-        look_male: false,
+        look: default_look(project),
         gold: 1234,
         inventory: items
             .into_iter()
@@ -672,17 +774,25 @@ fn build_contents(
     project: &Project,
     data: &GuiData,
     selection: &Selection,
+    target: &str,
 ) -> (Contents, ShopLists) {
     let mut state = GuiState::new(data);
     let texts = render::gui_texts(project, data);
     render::fill_samples(&mut state, data, project, false, false, &texts);
-    for def in data.values.values() {
-        if let Some(sample) = &def.sample {
-            state.values.insert(def.key.clone(), sample.clone());
+    if target == "character-select"
+        && let Some(preview) = data.screens.get(target).and_then(|screen| {
+            screen
+                .previews
+                .iter()
+                .max_by_key(|preview| occupied_characters(&preview.values))
+        })
+    {
+        for (key, value) in &preview.values {
+            state.values.insert(key.clone(), value.clone());
         }
     }
     let mut contents = Contents::samples(data);
-    contents.values = state.values;
+    contents.values = state.values.clone();
     contents.texts = texts;
 
     // Shop and shop NPC.
@@ -808,22 +918,49 @@ fn build_contents(
         "book.class_name",
         GuiValue::Text(class_name.clone()),
     );
+    let appearance = selection.look.appearance(Gender::Female);
     set_value(
         &mut contents,
         "menu.preview.gender",
-        GuiValue::Number(i64::from(selection.look_male)),
+        GuiValue::Number(i64::from(appearance.gender == Gender::Male)),
     );
     set_value(
         &mut contents,
         "menu.preview.hair_style",
-        GuiValue::Number(1),
+        GuiValue::Number(appearance.hair_style),
     );
     set_value(
         &mut contents,
         "menu.preview.hair_color",
-        GuiValue::Number(0),
+        GuiValue::Number(appearance.hair_color),
     );
-    set_value(&mut contents, "menu.preview.skin", GuiValue::Number(0));
+    set_value(
+        &mut contents,
+        "menu.preview.skin",
+        GuiValue::Number(appearance.skin),
+    );
+    if target == "character-select" {
+        let outfit = selection.look.equipment(project, None);
+        let plain = default_look(project).equipment(project, None);
+        write_character_appearance(&mut contents.values, 1, appearance);
+        write_character_equipment(&mut contents.values, 1, outfit);
+        write_character_equipment(&mut contents.values, 2, plain);
+        write_character_equipment(&mut contents.values, 3, plain);
+    }
+    for (slot, key_name) in [
+        (OutfitSlot::Armor, "paperdoll.armor_graphic"),
+        (OutfitSlot::Boots, "paperdoll.boots_graphic"),
+        (OutfitSlot::Hat, "paperdoll.head_graphic"),
+        (OutfitSlot::Weapon, "paperdoll.weapon_graphic"),
+        (OutfitSlot::Shield, "paperdoll.shield_graphic"),
+    ] {
+        let graphic = selection
+            .look
+            .key(slot)
+            .and_then(|key| item_info(project, key))
+            .map_or(0, |info| info.graphic.max(0));
+        set_value(&mut contents, key_name, GuiValue::Number(graphic));
+    }
 
     // Quest lines.
     let lines = quest_lines(project, selection.quest.as_ref());
@@ -939,7 +1076,7 @@ fn make_run(
     target: &str,
     preserve: Option<&Preserve>,
 ) -> (GuiRun, ShopLists) {
-    let (mut contents, lists) = build_contents(project, data, selection);
+    let (mut contents, lists) = build_contents(project, data, selection, target);
     if let Some(preserve) = preserve {
         if !preserve.open.is_empty() {
             contents.open = preserve.open.clone();
@@ -1480,13 +1617,76 @@ fn contents_rows(ui: &mut Ui<Msg>, project: &Project, selection: &Selection) -> 
             "The character class shown on the paperdoll and in messages.",
         ),
         PropertyRow::choice(
-            "Character Look",
+            "Gender",
             ["Female", "Male"],
-            usize::from(selection.look_male),
+            usize::from(selection.look.male == Some(true)),
         )
-        .id(ID_LOOK)
+        .id(ID_GENDER)
         .image(table_icon("classes"))
-        .description("The character figure's gender."),
+        .description("The character figure's gender on the map, paperdoll and first character."),
+        PropertyRow::integer(
+            "Hair Style",
+            selection.look.hair_style.clamp(0, 19) as i32,
+            0,
+            19,
+        )
+        .id(ID_HAIR_STYLE)
+        .image(table_icon("classes"))
+        .description(
+            "The character figure's hair style on the map, paperdoll and first character.",
+        ),
+        PropertyRow::integer(
+            "Hair Color",
+            selection.look.hair_color.clamp(0, 9) as i32,
+            0,
+            9,
+        )
+        .id(ID_HAIR_COLOR)
+        .image(table_icon("classes"))
+        .description(
+            "The character figure's hair color on the map, paperdoll and first character.",
+        ),
+        PropertyRow::integer("Skin", selection.look.skin.clamp(0, 11) as i32, 0, 11)
+            .id(ID_SKIN)
+            .image(table_icon("classes"))
+            .description(
+                "The character figure's skin tone on the map, paperdoll and first character.",
+            ),
+        row(
+            ID_ARMOR,
+            "Armor",
+            name("items", selection.look.armor.as_ref()),
+            "items",
+            "The armor worn on the map, paperdoll and first character.",
+        ),
+        row(
+            ID_BOOTS,
+            "Boots",
+            name("items", selection.look.boots.as_ref()),
+            "items",
+            "The boots worn on the map, paperdoll and first character.",
+        ),
+        row(
+            ID_HAT,
+            "Hat",
+            name("items", selection.look.hat.as_ref()),
+            "items",
+            "The hat worn on the map, paperdoll and first character.",
+        ),
+        row(
+            ID_WEAPON,
+            "Weapon",
+            name("items", selection.look.weapon.as_ref()),
+            "items",
+            "The weapon held on the map, paperdoll and first character.",
+        ),
+        row(
+            ID_SHIELD,
+            "Shield",
+            name("items", selection.look.shield.as_ref()),
+            "items",
+            "The shield or back item worn on the map, paperdoll and first character.",
+        ),
         PropertyRow::integer(
             "Gold",
             selection.gold.clamp(0, 99_999_999) as i32,
@@ -1595,7 +1795,7 @@ fn ensure_map_cache(
     let key = MapCacheKey {
         map: state.selection.map.clone(),
         revision: project.revision(),
-        look_male: state.selection.look_male,
+        look: state.selection.look.clone(),
     };
     if let Some(cache) = &state.map_cache
         && cache.key == key
@@ -1628,17 +1828,14 @@ fn ensure_map_cache(
         x: (width / 2).clamp(0, width - 1),
         y: (height / 2).clamp(0, height - 1),
     });
-    let mut outfit = source.project_outfit();
-    if outfit.hair_style <= 0 {
-        outfit.hair_style = 1;
-    }
-    let gender = if state.selection.look_male {
-        eostudio_render::Gender::Male
+    let outfit = state.selection.look.clone();
+    let gender = if outfit.male == Some(true) {
+        Gender::Male
     } else {
-        eostudio_render::Gender::Female
+        Gender::Female
     };
     let subject = ClientSubject::Body {
-        skin: 0,
+        skin: outfit.skin.clamp(0, 11) as u32,
         gender,
         direction: Direction::Down,
         action: CharacterAction::Stand,
@@ -1661,128 +1858,54 @@ fn ensure_map_cache(
     Some((rect, pixels))
 }
 
-fn transform_items(
-    mut items: Vec<gui::DrawItem>,
-    state: &TryItState,
-    project: &Project,
-    source: &AppBitmapSource,
-) -> Vec<gui::DrawItem> {
+fn transform_items(mut items: Vec<gui::DrawItem>, state: &TryItState) -> Vec<gui::DrawItem> {
     let map = state.map_cache.as_ref().map(|cache| cache.pixels.clone());
     let mut out = Vec::with_capacity(items.len());
     for item in items.drain(..) {
-        match item.kind {
-            gui::DrawKind::Special(special) if special.name == "map-view" => {
-                let rect = special.rect;
-                if let Some(map) = &map {
-                    out.push(gui::DrawItem {
-                        element: item.element,
-                        list_entry: item.list_entry,
-                        clip: item.clip,
-                        kind: gui::DrawKind::Sprite(gui::DrawSprite {
-                            file: u32::from(MAP_GFX),
-                            graphic: MAP_RESOURCE,
-                            src: [0, 0, map.width as i32, map.height as i32],
-                            x: rect[0],
-                            y: rect[1],
-                            width: map.width as i32,
-                            height: map.height as i32,
-                            transparent: gui::Transparent::None,
-                            alpha: 255,
-                            sprite_key: "map".to_owned(),
-                            state: None,
-                            frame: 0,
-                        }),
-                    });
-                } else {
-                    out.push(gui::DrawItem {
-                        element: item.element,
-                        list_entry: item.list_entry,
-                        clip: item.clip,
-                        kind: gui::DrawKind::Fill(gui::DrawFill {
-                            rect,
-                            color: [8, 8, 8],
-                            alpha: 255,
-                        }),
-                    });
-                }
-            }
-            gui::DrawKind::Special(_) => {
-                // Specials without a Try It renderer are left dark rather than
-                // showing a placeholder key on screen.
-            }
-            gui::DrawKind::Figure(figure) => {
-                let direction_number = figure.direction.as_number().unwrap_or(0);
-                let direction = Direction::from_u8(direction_number.clamp(0, 3) as u8)
-                    .unwrap_or(Direction::Down);
-                let gender = if state.selection.look_male {
-                    eostudio_render::Gender::Male
-                } else {
-                    eostudio_render::Gender::Female
-                };
-                let mut appearance = eostudio_render::Appearance {
-                    gender,
-                    skin: 0,
-                    hair_style: 1,
-                    hair_color: 0,
-                };
-                appearance.gender = gender;
-                let _ = project;
-                // Place the 68x84 composed cell at the figure rectangle.
-                let offsets = source.client_tables().screen_offset(
-                    eostudio_core::client_tables::ScreenAction::Stand,
-                    direction.as_u8(),
-                );
-                let anchor_place = source
-                    .client_tables()
-                    .place(eostudio_core::client_tables::PlaceId::CharacterAnchor);
-                let anchor = (
-                    figure.rect[0] - (anchor_place.x + offsets.x),
-                    figure.rect[1] - (anchor_place.y + offsets.y),
-                );
-                let sprites = eostudio_render::character_sprites(
-                    appearance,
-                    eostudio_render::Equipment::none(),
-                    direction,
-                    CharacterAction::Stand,
-                    0,
-                    anchor,
-                    source,
-                );
-                for sprite in sprites {
-                    if sprite.flip_x {
-                        continue;
-                    }
-                    let src = sprite.src_rect.unwrap_or(IRect::new(0, 0, 68, 84));
-                    out.push(gui::DrawItem {
-                        element: item.element.clone(),
-                        list_entry: item.list_entry,
-                        clip: item.clip,
-                        kind: gui::DrawKind::Sprite(gui::DrawSprite {
-                            file: u32::from(sprite.src.gfx),
-                            graphic: sprite.src.id,
-                            src: [src.x, src.y, src.width, src.height],
-                            x: sprite.dst.0,
-                            y: sprite.dst.1,
-                            width: src.width,
-                            height: src.height,
-                            transparent: gui::Transparent::Black,
-                            alpha: 255,
-                            sprite_key: String::new(),
-                            state: None,
-                            frame: 0,
-                        }),
-                    });
-                }
-            }
-            other => {
+        if let gui::DrawKind::Special(special) = &item.kind
+            && special.name == "map-view"
+        {
+            let rect = special.rect;
+            if let Some(map) = &map {
                 out.push(gui::DrawItem {
                     element: item.element,
                     list_entry: item.list_entry,
                     clip: item.clip,
-                    kind: other,
+                    kind: gui::DrawKind::Sprite(gui::DrawSprite {
+                        file: u32::from(MAP_GFX),
+                        graphic: MAP_RESOURCE,
+                        src: [0, 0, map.width as i32, map.height as i32],
+                        x: rect[0],
+                        y: rect[1],
+                        width: map.width as i32,
+                        height: map.height as i32,
+                        transparent: gui::Transparent::None,
+                        alpha: 255,
+                        sprite_key: "map".to_owned(),
+                        state: None,
+                        frame: 0,
+                    }),
+                });
+            } else {
+                out.push(gui::DrawItem {
+                    element: item.element,
+                    list_entry: item.list_entry,
+                    clip: item.clip,
+                    kind: gui::DrawKind::Fill(gui::DrawFill {
+                        rect,
+                        color: [8, 8, 8],
+                        alpha: 255,
+                    }),
                 });
             }
+            continue;
         }
+        if matches!(item.kind, gui::DrawKind::Special(_)) {
+            // Specials without a Try It renderer are left dark rather than
+            // showing a placeholder key on screen.
+            continue;
+        }
+        out.push(item);
     }
     out
 }
@@ -1800,7 +1923,7 @@ pub(crate) fn items_for_test(
     };
     let _ = ensure_map_cache(&mut doc.state, project, source, rect);
     let items = doc.state.run.evaluate();
-    transform_items(items, &doc.state, project, source)
+    transform_items(items, &doc.state)
 }
 
 fn render_image(doc: &mut TryItDoc, project: &Project, source: &AppBitmapSource) -> Option<Image> {
@@ -1811,7 +1934,7 @@ fn render_image(doc: &mut TryItDoc, project: &Project, source: &AppBitmapSource)
     };
     let _ = ensure_map_cache(&mut doc.state, project, source, rect);
     let items = doc.state.run.evaluate();
-    let items = transform_items(items, &doc.state, project, source);
+    let items = transform_items(items, &doc.state);
     let map = doc
         .state
         .map_cache
@@ -2405,6 +2528,17 @@ fn open_picker(
     kind: PickerKind,
 ) -> bool {
     let (rows, entries, screens, names) = match &kind {
+        PickerKind::Row(id) if look_slot_for_id(*id).is_some() => {
+            let slot = look_slot_for_id(*id).expect("outfit slot");
+            let (entries, rows) =
+                crate::editor::ref_field::build_outfit_picker_rows(project, slot, service);
+            let names: Vec<(String, String)> = entries
+                .iter()
+                .map(|entry| (entry.label.clone(), entry.label.clone()))
+                .collect();
+            let entries: Vec<Option<Key>> = entries.into_iter().map(|entry| entry.key).collect();
+            (rows, entries, Vec::new(), names)
+        }
         PickerKind::Row(id) => {
             let table = if *id == ID_SHOP {
                 "shops"
@@ -2414,7 +2548,10 @@ fn open_picker(
                 "inns"
             } else if *id == ID_CLASS {
                 "classes"
-            } else if *id == ID_GOLD || *id == ID_LOOK || *id == ID_BOARD {
+            } else if matches!(
+                *id,
+                ID_GOLD | ID_GENDER | ID_HAIR_STYLE | ID_HAIR_COLOR | ID_SKIN | ID_BOARD
+            ) {
                 return false;
             } else if *id == ID_MAP {
                 "maps"
@@ -2543,7 +2680,11 @@ fn finish_pick(
         PickerKind::Row(id) => {
             let key = doc.state.picker_entries.get(row).cloned().flatten();
             let mut changed = false;
-            if id == ID_QUEST {
+            if let Some(slot) = look_slot_for_id(id) {
+                doc.state.selection.look.set(slot, key);
+                doc.state.map_cache = None;
+                changed = true;
+            } else if id == ID_QUEST {
                 doc.state.selection.quest = key;
                 changed = true;
             } else if let Some(index) = id.get().checked_sub(ID_INVENTORY_BASE) {
@@ -2899,10 +3040,11 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: TryItMsg)
             let Some(project) = project.as_deref() else {
                 return;
             };
+            let service = app.ref_ui.service();
             let Some(doc) = app.documents[index].gui_try_it.as_mut() else {
                 return;
             };
-            let _ = open_picker(ui, doc, project, None, PickerKind::Row(id));
+            let _ = open_picker(ui, doc, project, service, PickerKind::Row(id));
         }
         TryItMsg::ContentsChange {
             doc: key,
@@ -2929,11 +3071,41 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: TryItMsg)
                         changed = true;
                     }
                 }
-                ID_LOOK => {
+                ID_GENDER => {
                     if let PropValue::Enum(index) = value {
                         let male = index != 0;
-                        if doc.state.selection.look_male != male {
-                            doc.state.selection.look_male = male;
+                        if doc.state.selection.look.male != Some(male) {
+                            doc.state.selection.look.male = Some(male);
+                            doc.state.map_cache = None;
+                            changed = true;
+                        }
+                    }
+                }
+                ID_HAIR_STYLE => {
+                    if let PropValue::Integer(value) = value {
+                        let style = i64::from(value.clamp(0, 19));
+                        if doc.state.selection.look.hair_style != style {
+                            doc.state.selection.look.hair_style = style;
+                            doc.state.map_cache = None;
+                            changed = true;
+                        }
+                    }
+                }
+                ID_HAIR_COLOR => {
+                    if let PropValue::Integer(value) = value {
+                        let color = i64::from(value.clamp(0, 9));
+                        if doc.state.selection.look.hair_color != color {
+                            doc.state.selection.look.hair_color = color;
+                            doc.state.map_cache = None;
+                            changed = true;
+                        }
+                    }
+                }
+                ID_SKIN => {
+                    if let PropValue::Integer(value) = value {
+                        let skin = i64::from(value.clamp(0, 11));
+                        if doc.state.selection.look.skin != skin {
+                            doc.state.selection.look.skin = skin;
                             doc.state.map_cache = None;
                             changed = true;
                         }

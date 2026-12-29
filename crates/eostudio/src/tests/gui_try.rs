@@ -644,6 +644,148 @@ fn inventory_tooltip_and_drag_pictures_stay_above_items() {
 }
 
 #[test]
+fn character_look_drives_characters_map_and_paperdoll() {
+    use eostudio_core::gui::GuiValue;
+    let Some((mut h, _temp, _hooks)) = open_project("gui-try-look", 1280, 900) else {
+        return;
+    };
+    let characters = open_try_it(&mut h, "character-select");
+    let character_maps = |h: &Harness<App>| -> Vec<BTreeMap<String, GuiValue>> {
+        let run = &try_it_doc(h, &characters).state.run;
+        (1..=3)
+            .map(|slot| match run.value(&format!("menu.character_{slot}")) {
+                Some(GuiValue::Map(map)) => map.clone(),
+                other => panic!("character {slot} map: {other:?}"),
+            })
+            .collect()
+    };
+    let maps = character_maps(&h);
+    for field in ["gender", "hair_style", "hair_color", "skin"] {
+        let values: Vec<_> = maps
+            .iter()
+            .map(|map| {
+                map.get(&format!("menu.character_{}.{field}", 1))
+                    .or_else(|| map.iter().find(|(k, _)| k.ends_with(field)).map(|(_, v)| v))
+                    .cloned()
+            })
+            .collect();
+        assert!(
+            values.iter().any(|v| v != &values[0]),
+            "characters differ in {field}: {values:?}"
+        );
+    }
+    for (index, map) in maps.iter().enumerate() {
+        for suffix in ["armor_doll", "boots_doll"] {
+            assert!(
+                map.iter().any(|(key, value)| key.ends_with(suffix)
+                    && matches!(value, GuiValue::Number(number) if *number > 0)),
+                "character {} wears {suffix}: {map:?}",
+                index + 1
+            );
+        }
+    }
+    // The Contents panel lists the Character Look fields.
+    let labels: Vec<String> = {
+        let props = try_it_doc(&h, &characters).props;
+        h.ui()[props]
+            .rows()
+            .iter()
+            .flat_map(|row| {
+                row.children_rows()
+                    .iter()
+                    .map(|child| child.name().to_owned())
+            })
+            .collect()
+    };
+    for label in [
+        "Gender",
+        "Hair Style",
+        "Hair Color",
+        "Skin",
+        "Armor",
+        "Boots",
+        "Hat",
+        "Weapon",
+        "Shield",
+    ] {
+        assert!(
+            labels.iter().any(|name| name == label),
+            "Contents has {label}: {labels:?}"
+        );
+    }
+
+    // Changing the look updates the first character only.
+    h.send(Msg::Gui(GuiMsg::TryIt(TryItMsg::ContentsChange {
+        doc: characters.clone(),
+        id: bevel::PropertyId::new(10),
+        value: PropValue::Integer(7),
+    })));
+    settle(&mut h);
+    let maps = character_maps(&h);
+    assert_eq!(
+        maps[0]
+            .get("menu.character_1.hair_style")
+            .and_then(GuiValue::as_number),
+        Some(7),
+        "first character takes the chosen hair style"
+    );
+    assert_ne!(
+        maps[1]
+            .get("menu.character_2.hair_style")
+            .and_then(GuiValue::as_number),
+        Some(7),
+        "the other characters keep their own sample hair"
+    );
+
+    // The map uses the look too: changing it rebuilds the map scene.
+    let shop = open_try_it(&mut h, "shop");
+    let before = try_it_doc(&h, &shop).state.map_builds;
+    h.send(Msg::Gui(GuiMsg::TryIt(TryItMsg::ContentsChange {
+        doc: shop.clone(),
+        id: bevel::PropertyId::new(10),
+        value: PropValue::Integer(5),
+    })));
+    settle(&mut h);
+    assert!(
+        try_it_doc(&h, &shop).state.map_builds > before,
+        "the map figure rebuilds with the new hair style"
+    );
+
+    // Paperdoll pictures come from the chosen look, and the picker has "(none)".
+    let paperdoll = open_try_it(&mut h, "paperdoll");
+    assert!(
+        try_it_doc(&h, &paperdoll)
+            .state
+            .run
+            .value("paperdoll.armor_graphic")
+            .and_then(GuiValue::as_number)
+            .is_some_and(|graphic| graphic > 0),
+        "paperdoll starts with the project armor"
+    );
+    h.send(Msg::Gui(GuiMsg::TryIt(TryItMsg::ContentsActivate {
+        doc: paperdoll.clone(),
+        id: bevel::PropertyId::new(13),
+    })));
+    settle(&mut h);
+    let picker = try_it_doc(&h, &paperdoll).picker;
+    assert!(h.ui()[picker].len() > 1, "armor picker lists project armor");
+    h.send(Msg::Gui(GuiMsg::TryIt(TryItMsg::Picked {
+        doc: paperdoll.clone(),
+        row: 0,
+    })));
+    settle(&mut h);
+    assert_eq!(
+        try_it_doc(&h, &paperdoll)
+            .state
+            .run
+            .value("paperdoll.armor_graphic")
+            .and_then(GuiValue::as_number),
+        Some(0),
+        "picking (none) clears the paperdoll armor"
+    );
+}
+
+#[test]
 fn scroll_drag_window_type_filter_and_restart() {
     let Some((mut h, _temp, _hooks)) = open_project("gui-try-input", 1280, 900) else {
         return;
