@@ -2297,3 +2297,52 @@ fn r3_quest_behaviour_number_without_a_quest_file_reads_plainly() {
         "3 (no quest with this number)"
     );
 }
+
+#[test]
+fn r7_npc_preview_representative_frame_uses_project_client_tables() {
+    let Some((h, _temp, _hooks, project)) = g1_import_project("r7-npc-preview-tables") else {
+        eprintln!(
+            "skipping r7_npc_preview_representative_frame_uses_project_client_tables: test data is missing"
+        );
+        return;
+    };
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let graphic = project
+        .tables
+        .get("npcs")
+        .into_iter()
+        .flat_map(|npcs| npcs.iter())
+        .find_map(|(_, record)| {
+            let Some(Value::Int(graphic)) = record.get("graphic_id") else {
+                return None;
+            };
+            if *graphic == 171 {
+                return None;
+            }
+            let base = eostudio_core::gfx_ids::npc_standing_frame(*graphic)?;
+            let raw = source.pixels(BitmapRef::new(21, base))?;
+            let visible = raw
+                .pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[0] != 0 || pixel[1] != 0 || pixel[2] != 0);
+            visible.then_some(*graphic)
+        })
+        .expect("a normal NPC with a visible standing frame");
+    let entry = gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"))
+        .into_iter()
+        .find(|entry| i64::from(entry.id) == graphic)
+        .expect("the NPC's graphics entry");
+    let mut tables = project.client_tables.clone();
+    tables.npc.retain(|row| i64::from(row.id) != graphic);
+    source.set_client_tables(&tables);
+    assert!(
+        crate::gfx_preview::npc_representative_frame_image(&source, graphic).is_none(),
+        "the NPC representative preview follows the project's drawing tables"
+    );
+    assert!(
+        crate::gfx_preview::entry_keyed_image(&source, "gfx021", &entry).is_none(),
+        "the graphics-library NPC preview follows the project's drawing tables"
+    );
+}
