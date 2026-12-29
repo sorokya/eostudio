@@ -16,6 +16,7 @@ use eostudio_core::gui::{self, GuiData, GuiState, GuiValue, ScreenKind};
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
 use eostudio_core::record::{RefValue, Value};
+use eostudio_core::schema::Role;
 use eostudio_render::gui::{GuiFonts, paint};
 use eostudio_render::{
     Appearance, BitmapRef, BitmapSource, CharacterAction, Direction, Equipment, Gender, Rgba8,
@@ -36,6 +37,9 @@ const MAP_RESOURCE: u32 = 1;
 const LOG_LIMIT: usize = 100;
 const TOOLBAR_HEIGHT: i32 = 30;
 const BOTTOM_HEIGHT: i32 = 104;
+const MIN_LOG_HEIGHT: i32 = 60;
+const LOG_SPLITTER_HEIGHT: i32 = 4;
+const COLLAPSED_SIDE_WIDTH: i32 = 26;
 const SIDE_WIDTH: i32 = 232;
 const SCREEN_WIDTH: i32 = 640;
 const SCREEN_HEIGHT: i32 = 480;
@@ -95,6 +99,11 @@ pub enum TryItMsg {
     KeyFocused {
         event: KeyEvent,
     },
+    /// Dragging the divider above the What Happened strip.
+    LogSplit {
+        doc: DocKey,
+        event: MouseEvent,
+    },
     Action {
         doc: DocKey,
         action: TryItAction,
@@ -128,6 +137,7 @@ pub enum TryItAction {
     EditScreen,
     ClearLog,
     ShowAreas(bool),
+    ToggleSide,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -187,8 +197,10 @@ pub struct TryItDoc {
     pub show_areas: Handle<CheckBox<Msg>>,
     pub edit_screen: Handle<Button<Msg>>,
     pub side: Handle<GroupBox>,
+    pub side_toggle: Handle<Button<Msg>>,
     pub props: Handle<PropertyGrid<Msg>>,
     pub canvas: Handle<Canvas<Msg>>,
+    pub log_splitter: Handle<Canvas<Msg>>,
     pub bottom: Handle<Panel>,
     pub clear: Handle<Button<Msg>>,
     pub events: Handle<ListBox<Msg>>,
@@ -206,6 +218,12 @@ pub struct TryItState {
     last_click: Option<LastClick>,
     shop_lists: ShopLists,
     map_cache: Option<MapCache>,
+    side_collapsed: bool,
+    side_pref: Option<bool>,
+    log_height: i32,
+    log_dragging: bool,
+    log_drag_origin_y: i32,
+    log_height_start: i32,
     zoom: i32,
     scale: f64,
     origin: Point,
@@ -1376,11 +1394,20 @@ pub(crate) fn build_document(
         root,
         GroupBox::new("Contents").bounds(0, 0, SIDE_WIDTH, 300),
     );
+    let side_toggle = ui.add(
+        root,
+        Button::new("<<")
+            .accessible_name("Collapse Contents")
+            .hint("Collapse or expand the Contents panel")
+            .bounds(0, 0, 20, 20)
+            .on_click(action(TryItAction::ToggleSide)),
+    );
     let change_doc = doc_key.clone();
     let activate_doc = doc_key.clone();
     let props = ui.add(
         side,
         PropertyGrid::new()
+            .sort(bevel::PropertySort::None)
             .description(true)
             .accessible_name("Contents")
             .bounds(6, 18, SIDE_WIDTH - 12, 276)
@@ -1445,6 +1472,21 @@ pub(crate) fn build_document(
                 })))
             }),
     );
+    let split_doc = doc_key.clone();
+    let log_splitter = ui.add(
+        root,
+        Canvas::new()
+            .accessible_name("Resize What Happened")
+            .hint("Drag to change the height of the What Happened list")
+            .focusable(true)
+            .bounds(0, 0, 600, LOG_SPLITTER_HEIGHT)
+            .on_mouse(move |event| {
+                Some(Msg::Gui(GuiMsg::TryIt(TryItMsg::LogSplit {
+                    doc: split_doc.clone(),
+                    event,
+                })))
+            }),
+    );
     let bottom = ui.add(
         root,
         Panel::new()
@@ -1453,7 +1495,7 @@ pub(crate) fn build_document(
     );
     ui.add(
         bottom,
-        Label::new("What happened")
+        Label::new("What Happened")
             .show_accel_char(false)
             .bounds(6, 4, 160, 15),
     );
@@ -1461,14 +1503,14 @@ pub(crate) fn build_document(
         bottom,
         Button::new("Clear")
             .accessible_name("Clear")
-            .hint("Clear the What happened list")
+            .hint("Clear the What Happened list")
             .bounds(0, 2, 54, 22)
             .on_click(action(TryItAction::ClearLog)),
     );
     let events = ui.add(
         bottom,
         ListBox::new()
-            .accessible_name("What happened")
+            .accessible_name("What Happened")
             .bounds(6, 24, 560, 74),
     );
     let selection = default_selection(project);
@@ -1483,6 +1525,12 @@ pub(crate) fn build_document(
         last_click: None,
         shop_lists: lists,
         map_cache: None,
+        side_collapsed: false,
+        side_pref: None,
+        log_height: BOTTOM_HEIGHT,
+        log_dragging: false,
+        log_drag_origin_y: 0,
+        log_height_start: BOTTOM_HEIGHT,
         zoom: 1,
         scale: 1.0,
         origin: Point::new(0, 0),
@@ -1509,8 +1557,10 @@ pub(crate) fn build_document(
         show_areas,
         edit_screen,
         side,
+        side_toggle,
         props,
         canvas,
+        log_splitter,
         bottom,
         clear,
         events,
@@ -1524,10 +1574,18 @@ pub(crate) fn layout(ui: &mut Ui<Msg>, doc: &mut TryItDoc, width: i32, height: i
     let height = height.max(260);
     doc.width = width;
     doc.height = height;
-    let side_w = SIDE_WIDTH.min((width / 3).max(150));
-    let bottom_h = BOTTOM_HEIGHT.min((height / 3).max(72));
+    let max_log_height = (height - TOOLBAR_HEIGHT - 120).max(MIN_LOG_HEIGHT);
+    let bottom_h = doc.state.log_height.clamp(MIN_LOG_HEIGHT, max_log_height);
+    doc.state.log_height = bottom_h;
+    let bottom_y = height - bottom_h;
+    let collapsed = doc.state.side_collapsed;
+    let side_w = if collapsed {
+        COLLAPSED_SIDE_WIDTH
+    } else {
+        SIDE_WIDTH.min((width / 3).max(150))
+    };
     let canvas_w = (width - side_w - 8).max(1);
-    let canvas_h = (height - TOOLBAR_HEIGHT - bottom_h - 8).max(1);
+    let canvas_h = (bottom_y - LOG_SPLITTER_HEIGHT - TOOLBAR_HEIGHT).max(1);
     ui[doc.toolbar].set_bounds(0, 0, width, TOOLBAR_HEIGHT);
     // Keep the toolbar buttons together on the left at any width.
     ui[doc.restart].set_bounds(4, 3, 70, 24);
@@ -1535,12 +1593,35 @@ pub(crate) fn layout(ui: &mut Ui<Msg>, doc: &mut TryItDoc, width: i32, height: i
     ui[doc.show_areas].set_bounds(178, 3, 140, 24);
     ui[doc.edit_screen].set_bounds(322, 3, 122, 24);
 
-    ui[doc.side].set_bounds(width - side_w, TOOLBAR_HEIGHT, side_w, canvas_h);
-    ui[doc.props].set_bounds(6, 18, (side_w - 12).max(20), (canvas_h - 24).max(20));
+    ui[doc.side].set_visible(!collapsed);
+    ui[doc.props].set_visible(!collapsed);
+    if collapsed {
+        ui[doc.side_toggle].set_caption(">>");
+        ui[doc.side_toggle].set_bounds(width - 6 - 20, TOOLBAR_HEIGHT + 3, 20, 20);
+    } else {
+        let side_x = width - side_w;
+        ui[doc.side].set_bounds(side_x, TOOLBAR_HEIGHT, side_w, canvas_h);
+        ui[doc.props].set_bounds(6, 18, (side_w - 12).max(20), (canvas_h - 24).max(20));
+        ui[doc.side_toggle].set_caption("<<");
+        ui[doc.side_toggle].set_bounds(side_x + side_w - 24, TOOLBAR_HEIGHT + 3, 20, 18);
+    }
     ui[doc.canvas].set_bounds(0, TOOLBAR_HEIGHT, canvas_w, canvas_h);
-    ui[doc.bottom].set_bounds(0, height - bottom_h, width, bottom_h);
+    ui[doc.log_splitter].set_bounds(
+        0,
+        bottom_y - LOG_SPLITTER_HEIGHT,
+        width,
+        LOG_SPLITTER_HEIGHT,
+    );
+    ui[doc.bottom].set_bounds(0, bottom_y, width, bottom_h);
     ui[doc.clear].set_bounds(width - 60, 2, 54, 22);
     ui[doc.events].set_bounds(6, 24, (width - 12).max(20), (bottom_h - 28).max(20));
+
+    let face = ui.scheme().button_face;
+    let shadow = ui.scheme().button_shadow;
+    ui[doc.log_splitter].draw(move |d: &mut Drawing| {
+        d.fill_rect(BevelRect::new(0, 0, 10000, LOG_SPLITTER_HEIGHT), face);
+        d.line(Point::new(0, 1), Point::new(10000, 1), shadow);
+    });
 
     doc.state.canvas_w = canvas_w;
     doc.state.canvas_h = canvas_h;
@@ -1565,7 +1646,60 @@ pub(crate) fn layout(ui: &mut Ui<Msg>, doc: &mut TryItDoc, width: i32, height: i
     );
 }
 
-fn contents_rows(ui: &mut Ui<Msg>, project: &Project, selection: &Selection) -> Vec<PropertyRow> {
+pub(crate) fn record_picture_image(
+    project: &Project,
+    table: &str,
+    key: Option<&Key>,
+    source: Option<&AppBitmapSource>,
+) -> Image {
+    let Some(key) = key else {
+        return Image::from_rgba(16, 16, vec![0; 16 * 16 * 4]).expect("16x16 RGBA");
+    };
+    let fallback = table_icon(table);
+    let Some(source) = source else {
+        return fallback;
+    };
+    let Some(record) = record(project, table, key) else {
+        return fallback;
+    };
+    let Some(schema) = project.schema(table) else {
+        return fallback;
+    };
+    for field in &schema.fields {
+        let Some(gfx_file) = field.roles.iter().find_map(|role| match role {
+            Role::Graphic(Some(file)) => Some(file.as_str()),
+            _ => None,
+        }) else {
+            continue;
+        };
+        let Some(Value::Int(raw)) = record.get(&field.name) else {
+            continue;
+        };
+        let Some((bitmap, crop)) = eostudio_render::effects::record_icon_bitmap(gfx_file, *raw)
+        else {
+            continue;
+        };
+        let crop = crop.map(|rect| {
+            (
+                rect.x.max(0) as u32,
+                rect.y.max(0) as u32,
+                rect.width.max(0) as u32,
+                rect.height.max(0) as u32,
+            )
+        });
+        if let Some(image) = crate::gfx_preview::bitmap_thumbnail(source, bitmap, crop, Some(16)) {
+            return image;
+        }
+    }
+    fallback
+}
+
+fn contents_rows(
+    ui: &mut Ui<Msg>,
+    project: &Project,
+    selection: &Selection,
+    source: Option<&AppBitmapSource>,
+) -> Vec<PropertyRow> {
     let name = |table: &str, key: Option<&Key>| -> String {
         key.map(|key| crate::display::record_name(project, table, key))
             .unwrap_or_else(|| "(none)".to_owned())
@@ -1576,7 +1710,13 @@ fn contents_rows(ui: &mut Ui<Msg>, project: &Project, selection: &Selection) -> 
             .image(table_icon(table))
             .description(desc)
     };
-    let mut rows = vec![
+    let item_row = |id: PropertyId, label: &str, key: Option<&Key>, desc: &str| {
+        PropertyRow::ellipsis(label, name("items", key))
+            .id(id)
+            .image(record_picture_image(project, "items", key, source))
+            .description(desc)
+    };
+    let records = vec![
         row(
             ID_SHOP,
             "Shop",
@@ -1609,6 +1749,8 @@ fn contents_rows(ui: &mut Ui<Msg>, project: &Project, selection: &Selection) -> 
             .id(ID_BOARD)
             .image(table_icon("talk"))
             .description("Message boards have no project records; sample posts are shown."),
+    ];
+    let character = vec![
         row(
             ID_CLASS,
             "Character Class",
@@ -1623,7 +1765,7 @@ fn contents_rows(ui: &mut Ui<Msg>, project: &Project, selection: &Selection) -> 
         )
         .id(ID_GENDER)
         .image(table_icon("classes"))
-        .description("The character figure's gender on the map, paperdoll and first character."),
+        .description("The character's gender on the map, paperdoll and first character."),
         PropertyRow::integer(
             "Hair Style",
             selection.look.hair_style.clamp(0, 19) as i32,
@@ -1632,9 +1774,7 @@ fn contents_rows(ui: &mut Ui<Msg>, project: &Project, selection: &Selection) -> 
         )
         .id(ID_HAIR_STYLE)
         .image(table_icon("classes"))
-        .description(
-            "The character figure's hair style on the map, paperdoll and first character.",
-        ),
+        .description("The character's hair style on the map, paperdoll and first character."),
         PropertyRow::integer(
             "Hair Color",
             selection.look.hair_color.clamp(0, 9) as i32,
@@ -1643,48 +1783,39 @@ fn contents_rows(ui: &mut Ui<Msg>, project: &Project, selection: &Selection) -> 
         )
         .id(ID_HAIR_COLOR)
         .image(table_icon("classes"))
-        .description(
-            "The character figure's hair color on the map, paperdoll and first character.",
-        ),
+        .description("The character's hair color on the map, paperdoll and first character."),
         PropertyRow::integer("Skin", selection.look.skin.clamp(0, 11) as i32, 0, 11)
             .id(ID_SKIN)
             .image(table_icon("classes"))
-            .description(
-                "The character figure's skin tone on the map, paperdoll and first character.",
-            ),
-        row(
+            .description("The character's skin tone on the map, paperdoll and first character."),
+        item_row(
             ID_ARMOR,
             "Armor",
-            name("items", selection.look.armor.as_ref()),
-            "items",
+            selection.look.armor.as_ref(),
             "The armor worn on the map, paperdoll and first character.",
         ),
-        row(
+        item_row(
             ID_BOOTS,
             "Boots",
-            name("items", selection.look.boots.as_ref()),
-            "items",
+            selection.look.boots.as_ref(),
             "The boots worn on the map, paperdoll and first character.",
         ),
-        row(
+        item_row(
             ID_HAT,
             "Hat",
-            name("items", selection.look.hat.as_ref()),
-            "items",
+            selection.look.hat.as_ref(),
             "The hat worn on the map, paperdoll and first character.",
         ),
-        row(
+        item_row(
             ID_WEAPON,
             "Weapon",
-            name("items", selection.look.weapon.as_ref()),
-            "items",
+            selection.look.weapon.as_ref(),
             "The weapon held on the map, paperdoll and first character.",
         ),
-        row(
+        item_row(
             ID_SHIELD,
             "Shield",
-            name("items", selection.look.shield.as_ref()),
-            "items",
+            selection.look.shield.as_ref(),
             "The shield or back item worn on the map, paperdoll and first character.",
         ),
         PropertyRow::integer(
@@ -1696,34 +1827,51 @@ fn contents_rows(ui: &mut Ui<Msg>, project: &Project, selection: &Selection) -> 
         .id(ID_GOLD)
         .image(table_icon("items"))
         .description("Gold carried, shown on the status and bank screens."),
-        row(
-            ID_MAP,
-            "Map",
-            name("maps", selection.map.as_ref()),
-            "maps",
-            "The real map drawn behind the game screen.",
-        ),
     ];
+    let mut inventory = Vec::new();
     for (index, key) in selection.inventory.iter().enumerate() {
-        let label = format!("Inventory Item {}", index + 1);
-        rows.push(
-            PropertyRow::ellipsis(&label, name("items", key.as_ref()))
-                .id(inventory_id(index))
-                .image(table_icon("items"))
-                .description("An item in the inventory (12 slots)."),
-        );
+        let label = format!("Item {}", index + 1);
+        inventory.push(item_row(
+            inventory_id(index),
+            &label,
+            key.as_ref(),
+            "An item in the inventory (12 slots).",
+        ));
     }
+    let world = vec![row(
+        ID_MAP,
+        "Map",
+        name("maps", selection.map.as_ref()),
+        "maps",
+        "The real map drawn behind the game screen.",
+    )];
     let _ = ui;
     vec![
-        PropertyRow::category("Contents", rows)
-            .id(PropertyId::new(1000))
+        PropertyRow::category("Records", records)
+            .description("Project records whose names and data are shown in the game.")
+            .expanded(true),
+        PropertyRow::category("Character", character)
+            .description(
+                "The character class and look used by the map, paperdoll and first character.",
+            )
+            .expanded(true),
+        PropertyRow::category("Inventory", inventory)
+            .description("The first 12 project items shown in the inventory.")
+            .expanded(true),
+        PropertyRow::category("World", world)
+            .description("The map and surroundings behind the game screen.")
             .expanded(true),
     ]
 }
 
-fn refresh_contents(ui: &mut Ui<Msg>, doc: &TryItDoc, project: &Project) {
-    let rows = contents_rows(ui, project, &doc.state.selection);
-    let selected = ui[doc.props].selected();
+fn refresh_contents(
+    ui: &mut Ui<Msg>,
+    doc: &TryItDoc,
+    project: &Project,
+    source: Option<&AppBitmapSource>,
+) {
+    let rows = contents_rows(ui, project, &doc.state.selection, source);
+    let selected = ui[doc.props].selected().or(Some(ID_SHOP));
     ui[doc.props].set_rows(rows);
     if let Some(selected) = selected {
         ui[doc.props].select(selected);
@@ -2362,7 +2510,7 @@ fn rebuild_doc(
     }
     doc.state.project_revision = project.revision();
     doc.state.gui_generation = project.gui_generation();
-    refresh_contents(ui, doc, project);
+    refresh_contents(ui, doc, project, source);
     rerender(ui, doc, Some(project), source);
 }
 
@@ -2391,10 +2539,17 @@ pub(crate) fn open_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, previ
         root,
     );
     let mut doc = build_document(ui, root, key, &screen_key, &project);
+    doc.state.side_pref = app.settings.try_it_side_collapsed;
+    doc.state.side_collapsed = doc.state.side_pref.unwrap_or(false);
+    doc.state.log_height = app
+        .settings
+        .try_it_log_height
+        .unwrap_or(BOTTOM_HEIGHT)
+        .clamp(MIN_LOG_HEIGHT, 600);
     let width = 760;
     let height = 480;
     layout(ui, &mut doc, width, height);
-    refresh_contents(ui, &doc, &project);
+    refresh_contents(ui, &doc, &project, app.bitmaps.as_ref());
     {
         let source = app.bitmaps.as_ref();
         if let (Some(source), Some(open)) = (source, app.open.as_ref()) {
@@ -2480,7 +2635,7 @@ pub(crate) fn refresh_all(app: &mut App, ui: &mut Ui<Msg>, project: &Project) {
         let Some(doc) = app.documents[index].gui_try_it.as_mut() else {
             continue;
         };
-        refresh_contents(ui, doc, project);
+        refresh_contents(ui, doc, project, source.as_ref());
         rerender(ui, doc, Some(project), source.as_ref());
         let title = format!(
             "Try It: {}",
@@ -2899,6 +3054,59 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: TryItMsg)
             sync_page_lists(&mut doc.state.run, &doc.state.shop_lists);
             rerender(ui, doc, project.as_deref(), source.as_ref());
         }
+        TryItMsg::LogSplit { doc: key, event } => {
+            let Some(index) = app
+                .documents
+                .iter()
+                .position(|document| document.key == key)
+            else {
+                return;
+            };
+            let project = app.open.as_ref().map(|open| open.project.clone());
+            let source = app.bitmaps.clone();
+            let save_height = {
+                let Some(doc) = app.documents[index].gui_try_it.as_mut() else {
+                    return;
+                };
+                match event.kind {
+                    MouseKind::Down(MouseButton::Left) => {
+                        let origin_y = ui
+                            .widget_rect(doc.log_splitter)
+                            .map(|rect| rect.y + event.position.y)
+                            .unwrap_or(event.position.y);
+                        doc.state.log_dragging = true;
+                        doc.state.log_drag_origin_y = origin_y;
+                        doc.state.log_height_start = doc.state.log_height;
+                        None
+                    }
+                    MouseKind::Move if doc.state.log_dragging => {
+                        let now = ui
+                            .widget_rect(doc.log_splitter)
+                            .map(|rect| rect.y + event.position.y)
+                            .unwrap_or(event.position.y);
+                        let delta = now - doc.state.log_drag_origin_y;
+                        let max_height = (doc.height - TOOLBAR_HEIGHT - 120).max(MIN_LOG_HEIGHT);
+                        let height =
+                            (doc.state.log_height_start - delta).clamp(MIN_LOG_HEIGHT, max_height);
+                        if height != doc.state.log_height {
+                            doc.state.log_height = height;
+                            layout(ui, doc, doc.width, doc.height);
+                            rerender(ui, doc, project.as_deref(), source.as_ref());
+                        }
+                        None
+                    }
+                    MouseKind::Up(_) if doc.state.log_dragging => {
+                        doc.state.log_dragging = false;
+                        Some(doc.state.log_height)
+                    }
+                    _ => None,
+                }
+            };
+            if let Some(height) = save_height {
+                app.settings.try_it_log_height = Some(height);
+                app.save_settings(ui);
+            }
+        }
         TryItMsg::Key { doc: key, event } => {
             let Some(index) = app
                 .documents
@@ -3011,6 +3219,20 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: TryItMsg)
                         return;
                     };
                     let _ = open_picker(ui, doc, project, None, PickerKind::OpenScreen);
+                }
+                TryItAction::ToggleSide => {
+                    let collapsed = {
+                        let Some(doc) = app.documents[index].gui_try_it.as_mut() else {
+                            return;
+                        };
+                        doc.state.side_collapsed = !doc.state.side_collapsed;
+                        doc.state.side_pref = Some(doc.state.side_collapsed);
+                        layout(ui, doc, doc.width, doc.height);
+                        rerender(ui, doc, project.as_deref(), source.as_ref());
+                        doc.state.side_collapsed
+                    };
+                    app.settings.try_it_side_collapsed = Some(collapsed);
+                    app.save_settings(ui);
                 }
                 TryItAction::EditScreen => {
                     let (screen, part) = {

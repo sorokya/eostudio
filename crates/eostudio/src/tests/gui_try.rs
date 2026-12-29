@@ -786,6 +786,118 @@ fn character_look_drives_characters_map_and_paperdoll() {
 }
 
 #[test]
+fn contents_groups_item_names_help_collapse_and_splitter() {
+    let Some((mut h, _temp, _hooks)) = open_project("gui-try-contents", 1024, 768) else {
+        return;
+    };
+    let doc = open_try_it(&mut h, "panel-inventory");
+    let props = try_it_doc(&h, &doc).props;
+    let groups: Vec<(String, Vec<String>)> = h.ui()[props]
+        .rows()
+        .iter()
+        .map(|row| {
+            (
+                row.name().to_owned(),
+                row.children_rows()
+                    .iter()
+                    .map(|child| child.name().to_owned())
+                    .collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        groups
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>(),
+        ["Records", "Character", "Inventory", "World"],
+        "Contents groups: {groups:?}"
+    );
+    let inventory = &groups[2].1;
+    assert_eq!(
+        inventory,
+        &(1..=12)
+            .map(|index| format!("Item {index}"))
+            .collect::<Vec<_>>(),
+        "inventory rows use short item names"
+    );
+    assert!(
+        h.ui()[props]
+            .selected_description()
+            .is_some_and(|text| !text.is_empty()),
+        "the selected row shows its help line"
+    );
+    let _ = h.ui()[props].select(bevel::PropertyId::new(13));
+    assert!(
+        h.ui()[props]
+            .selected_description()
+            .is_some_and(|text| text.contains("armor")),
+        "selecting a row shows that row's help"
+    );
+    // Item rows use the item's own 16x16 picture, not the table's pencil icon.
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let source = h.app().bitmaps.clone().expect("bitmaps");
+    let first_item = project
+        .tables
+        .get("items")
+        .and_then(|items| items.keys().min_by(|a, b| a.as_str().cmp(b.as_str())))
+        .expect("first item");
+    let picture = crate::gui_doc::try_it::record_picture_image(
+        &project,
+        "items",
+        Some(first_item),
+        Some(&source),
+    );
+    assert_ne!(
+        picture.rgba(),
+        eostudio::table_icons::table_icon("items").rgba(),
+        "the item row shows the item's own picture"
+    );
+    assert_eq!((picture.width(), picture.height()), (16, 16));
+
+    // The Contents panel collapses and the choice is remembered.
+    let side = try_it_doc(&h, &doc).side;
+    assert!(h.ui()[side].is_visible());
+    h.send(Msg::Gui(GuiMsg::TryIt(TryItMsg::Action {
+        doc: doc.clone(),
+        action: TryItAction::ToggleSide,
+    })));
+    settle(&mut h);
+    assert!(!h.ui()[side].is_visible(), "the Contents panel collapses");
+
+    // What Happened has a splitter and the height is remembered.
+    let splitter = try_it_doc(&h, &doc).log_splitter;
+    let events = try_it_doc(&h, &doc).events;
+    let bottom_before = h.widget_rect(events).expect("events list").height;
+    let split_rect = h.widget_rect(splitter).expect("splitter shown");
+    h.drag(
+        Point::new(split_rect.x + 40, split_rect.y + 2),
+        Point::new(split_rect.x + 40, split_rect.y - 30),
+    );
+    settle(&mut h);
+    let bottom_after = h.widget_rect(events).expect("events list").height;
+    assert!(
+        bottom_after > bottom_before,
+        "dragging the splitter up grows What Happened: {bottom_before} -> {bottom_after}"
+    );
+    let second = open_try_it(&mut h, "shop");
+    let second_events = try_it_doc(&h, &second).events;
+    let second_height = h
+        .widget_rect(second_events)
+        .expect("second events list")
+        .height;
+    assert!(
+        (second_height - bottom_after).abs() <= 2,
+        "the What Happened height is remembered: {bottom_after} vs {second_height}"
+    );
+    let second_side = try_it_doc(&h, &second).side;
+    assert!(
+        !h.ui()[second_side].is_visible(),
+        "the collapsed Contents panel is remembered"
+    );
+}
+
+#[test]
 fn scroll_drag_window_type_filter_and_restart() {
     let Some((mut h, _temp, _hooks)) = open_project("gui-try-input", 1280, 900) else {
         return;
