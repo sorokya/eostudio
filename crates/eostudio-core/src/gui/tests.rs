@@ -228,6 +228,12 @@ fn checks_report_bad_behind_entries() {
         "main".to_owned(),
         "main".to_owned(),
     ];
+    shop.closes = vec!["missing-close".to_owned()];
+    shop.previews
+        .first_mut()
+        .expect("shop preview")
+        .open
+        .push("missing-open".to_owned());
     let findings = check(&data, None);
     let kinds: Vec<(&str, &str)> = findings
         .iter()
@@ -237,6 +243,21 @@ fn checks_report_bad_behind_entries() {
     assert!(kinds.contains(&("shop", "behind-self")));
     assert!(kinds.contains(&("shop", "missing-screen")));
     assert!(kinds.contains(&("shop", "doubled-behind")));
+    let messages: Vec<&str> = findings
+        .iter()
+        .filter(|finding| finding.screen.as_deref() == Some("shop"))
+        .map(|finding| finding.message.as_str())
+        .collect();
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("missing-close"))
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("missing-open"))
+    );
 }
 
 #[test]
@@ -1392,8 +1413,53 @@ special = "graphic-at"
 
 #[test]
 fn builtin_gui_data_has_no_unaccepted_findings() {
-    let findings = check(builtin(), None);
-    assert!(findings.is_empty(), "{findings:#?}");
+    for data in [builtin(), builtin_for_preset("0.0.28")] {
+        let findings = check(data, None);
+        assert!(findings.is_empty(), "{findings:#?}");
+    }
+}
+
+#[test]
+fn builtin_screen_references_are_valid() {
+    for (preset, data) in [
+        ("0.3.x", builtin()),
+        ("0.0.28", builtin_for_preset("0.0.28")),
+    ] {
+        let screen_findings: Vec<_> = check(data, None)
+            .into_iter()
+            .filter(|finding| matches!(finding.kind, "missing-screen" | "unknown-screen"))
+            .collect();
+        assert!(
+            screen_findings.is_empty(),
+            "{preset} screens reference unknown screens: {screen_findings:#?}"
+        );
+        let mut effect_entries = Vec::new();
+        for (path, text) in super::builtin::builtin_effect_sources_for_preset(preset) {
+            if preset == "0.0.28" && !path.starts_with("effects.0028") {
+                continue;
+            }
+            if preset == "0.3.x" && path.starts_with("effects.0028") {
+                continue;
+            }
+            let file = format!("gui/{path}");
+            effect_entries.extend(
+                parse_effects(&file, text).unwrap_or_else(|error| panic!("{file}: {error}")),
+            );
+        }
+        let effect_findings: Vec<_> = check_effects(data, &effect_entries)
+            .into_iter()
+            .filter(|finding| matches!(finding.kind, "missing-screen" | "unknown-screen"))
+            .collect();
+        assert!(
+            effect_findings.is_empty(),
+            "{preset} effects reference unknown screens: {effect_findings:#?}"
+        );
+    }
+    assert_eq!(builtin().screens["message-board"].closes, ["quest"]);
+    assert_eq!(
+        builtin_for_preset("0.0.28").screens["message-board"].closes,
+        ["quest"]
+    );
 }
 
 #[test]

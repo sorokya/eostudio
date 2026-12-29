@@ -837,6 +837,29 @@ fn check_screen(
         }
         seen_behind.push(key);
     }
+    for key in &screen.closes {
+        if !data.screens.contains_key(key) {
+            findings.push(Finding::screen(
+                screen_key,
+                "missing-screen",
+                format!("The screen's `closes` list names screen `{key}` which does not exist."),
+            ));
+        }
+    }
+    for preview in &screen.previews {
+        for key in &preview.open {
+            if !data.screens.contains_key(key) {
+                findings.push(Finding::screen(
+                    screen_key,
+                    "missing-screen",
+                    format!(
+                        "Preview `{}` opens screen `{key}` which does not exist.",
+                        preview.name
+                    ),
+                ));
+            }
+        }
+    }
     for key in values {
         if !value_names.contains(&key)
             && key != format!("{screen_key}.page")
@@ -1181,6 +1204,16 @@ fn check_screen(
             }
             if let Some(StateRef::Value(key)) = &case.fields.state {
                 refs.push(key.clone());
+            }
+            if let Some(Some(tooltip)) = &case.fields.tooltip
+                && !data.screens.contains_key(&tooltip.screen)
+            {
+                findings.push(Finding::element(
+                    screen_key,
+                    el,
+                    "missing-screen",
+                    format!("Tooltip screen `{}` does not exist.", tooltip.screen),
+                ));
             }
         }
         let literal_sprite_ok =
