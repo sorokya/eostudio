@@ -20,7 +20,7 @@ description = "Fills the chat box to address the sender of a clicked chat line."
 
 [[action]]
 key = "chat.reset"
-name = "Reset Chat On Logout"
+name = "Reset Chat on Logout"
 description = "Clears all chat tabs when the player logs out."
 
 [[action]]
@@ -121,12 +121,12 @@ messages = ["inventory.no-gold"]
 
 [[action]]
 key = "inventory.drop-on-map"
-name = "Drop An Item On The Map"
+name = "Drop an Item on the Map"
 description = "Drops the dragged item on a map tile."
 
 [[action]]
 key = "inventory.grid-click"
-name = "Pick Up Or Place Item"
+name = "Pick Up or Place Item"
 description = "Picks up, moves or drops an inventory item."
 messages = ["inventory.no-need-action", "inventory.transformation-aborted", "inventory.already-learned", "inventory.teleport-refused-action", "inventory.class-required", "inventory.level-required", "inventory.stats-required", "inventory.cannot-remove", "inventory.hotswap-unsupported-weapon", "inventory.hotswap-unsupported-shield", "equipment.armor-wrong-gender", "equipment.slot-occupied"]
 
@@ -149,7 +149,7 @@ messages = ["inventory.no-need-action", "inventory.transformation-aborted", "inv
 
 [[action]]
 key = "inventory.use-item"
-name = "Use Or Equip Item"
+name = "Use or Equip Item"
 description = "Uses or equips the clicked inventory item."
 messages = ["inventory.no-need-action", "inventory.transformation-aborted", "inventory.already-learned", "inventory.teleport-refused-action", "inventory.class-required", "inventory.level-required", "inventory.stats-required", "inventory.cannot-remove", "inventory.hotswap-unsupported-weapon", "inventory.hotswap-unsupported-shield", "equipment.armor-wrong-gender", "equipment.slot-occupied"]
 
@@ -175,7 +175,7 @@ description = "Scrolls the news panel up one line."
 
 [[action]]
 key = "news.show"
-name = "Show News On Welcome Reply"
+name = "Show News on Welcome Reply"
 description = "Shows the server news panel on welcome."
 
 [[action]]
@@ -266,7 +266,7 @@ description = "Cancels a skill drag."
 
 [[action]]
 key = "skills.grid-click"
-name = "Pick Or Place Skill"
+name = "Pick or Place Skill"
 description = "Picks up, moves or drops a skill."
 
 [[action]]
@@ -291,7 +291,7 @@ description = "Trains the selected skill."
 
 [[action]]
 key = "spells.grid-click"
-name = "Select Or Place Spell"
+name = "Select or Place Spell"
 description = "Selects, picks up or places a spell."
 
 [[action]]
@@ -455,12 +455,12 @@ opens = ["quest"]
 
 [[action]]
 key = "ui.screenshot-print-screen"
-name = "Screenshot With Print Screen"
+name = "Screenshot with Print Screen"
 description = "Saves a screenshot when Print Screen is pressed."
 
 [[action]]
 key = "ui.screenshot-scroll-lock"
-name = "Screenshot With Scroll Lock"
+name = "Screenshot with Scroll Lock"
 description = "Saves a screenshot when Scroll Lock is pressed."
 
 [[action]]

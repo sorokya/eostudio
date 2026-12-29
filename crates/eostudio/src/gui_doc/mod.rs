@@ -3594,7 +3594,27 @@ fn apply_screen_edit(
             return Err("The screen no longer exists".to_owned());
         };
         match edit {
-            properties::ScreenEdit::Rect(rect) => screen.rect = rect,
+            properties::ScreenEdit::Rect(rect) => {
+                let old = screen.rect;
+                screen.rect = rect;
+                if rect[2] != old[2] || rect[3] != old[3] {
+                    let any_size_background = screen
+                        .elements
+                        .iter()
+                        .find(|element| element.id == "background")
+                        .and_then(|element| element.sprite.as_deref())
+                        .and_then(|sprite| data.sprites.get(sprite))
+                        .is_some_and(|sprite| sprite.slices.is_some());
+                    if any_size_background
+                        && let Some(background) = screen
+                            .elements
+                            .iter_mut()
+                            .find(|element| element.id == "background")
+                    {
+                        background.rect = [0, 0, rect[2], rect[3]];
+                    }
+                }
+            }
             properties::ScreenEdit::Pages(pages) => screen.pages = pages,
             properties::ScreenEdit::Layer(layer) => screen.layer = layer,
             properties::ScreenEdit::Draggable(area) => screen.draggable = area,

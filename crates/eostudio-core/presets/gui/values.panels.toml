@@ -613,7 +613,7 @@ sample = false
 
 [[value]]
 key = "main.map_size_kb"
-name = "Map Size In Kilobytes"
+name = "Map Size in Kilobytes"
 type = "number"
 description = "Map size shown in the loading box."
 details = "map_file_size / 1024 + 1, shown in the loading box text. 3000 bytes gives 3, as recorded in main-screen-loading-map."
@@ -1378,7 +1378,7 @@ sample = 1250
 
 [[value]]
 key = "status.experience_to_next_level"
-name = "Experience To Next Level"
+name = "Experience to Next Level"
 type = "number"
 description = "Experience points left to the next level."
 details = "Experience left to the next level."
@@ -1417,7 +1417,7 @@ sample = 80
 
 [[value]]
 key = "status.icons"
-name = "Map And Equipment Status Icons"
+name = "Map and Equipment Status Icons"
 type = "list"
 description = "Status icons for map effects and worn equipment."
 details = "The status icons drawn from left to right at y 282, each 16x16 with alpha level 140. Start x = 18; for each visible in order boss (map has boss), pvp (map type PVP), drain (map attribute 1 or 2) draw and advance 18 and count. If count >= 2, set x = 145 when minimap is radar and radar position is bottom-left, then add 10; else if own shield and weapon add 10. Then shield draws and advances 17, weapon draws and advances 18. Spell target icon draws at x 602 when awaiting a target or a cast at npc/player under A034."

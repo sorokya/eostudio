@@ -161,3 +161,114 @@ fn python_xml_consumer_matches_core_for_all_screens_and_main_preview_rects() {
         let _ = fs::remove_dir_all(&dir);
     }
 }
+
+#[test]
+fn python_xml_consumer_matches_core_for_list_cell_background_sprites() {
+    if !python_available() {
+        println!("skipping XML list background test: python3 is not installed");
+        return;
+    }
+    use eostudio_core::gui::{ElementKind, GuiData, Preview, Screen, ScreenKind};
+    let mut data: GuiData = builtin().clone();
+    let template = data
+        .screens
+        .values()
+        .flat_map(|screen| screen.elements.iter())
+        .find(|element| element.kind == ElementKind::List)
+        .expect("list element template")
+        .clone();
+    let mut tiled = template.clone();
+    tiled.id = "tile-list".to_owned();
+    tiled.name = "Tiled List".to_owned();
+    tiled.parent = None;
+    tiled.rect = [10, 20, 104, 52];
+    tiled.rows = Some(4);
+    tiled.columns = Some(6);
+    tiled.cell = Some([26, 26]);
+    tiled.source = Some("inventory.items".to_owned());
+    tiled.sprite = Some("iface.slot-highlight-1".to_owned());
+    tiled.tile = true;
+    tiled.when = Vec::new();
+    tiled.cases = Vec::new();
+    tiled.hidden = false;
+    tiled.in_front = false;
+    tiled.shift = Vec::new();
+    tiled.clip = None;
+    tiled.follow = None;
+    let mut plain = tiled.clone();
+    plain.id = "plain-list".to_owned();
+    plain.name = "Plain List".to_owned();
+    plain.rect = [130, 20, 104, 52];
+    plain.tile = false;
+    let screen = Screen {
+        key: "list-background".to_owned(),
+        name: "List Background".to_owned(),
+        kind: ScreenKind::Screen,
+        rect: [0, 0, 640, 480],
+        draggable: None,
+        layer: 100,
+        wheel: false,
+        behind: Vec::new(),
+        closes: Vec::new(),
+        pages: Vec::new(),
+        when: Vec::new(),
+        follow: None,
+        layouts: Vec::new(),
+        elements: vec![tiled, plain],
+        previews: vec![Preview {
+            name: "main".to_owned(),
+            main: true,
+            hover: None,
+            hovers: Vec::new(),
+            pressed: None,
+            focused: None,
+            open: Vec::new(),
+            values: BTreeMap::new(),
+        }],
+    };
+    data.screens.insert("list-background".to_owned(), screen);
+    let options_xml = GuiExportOptions {
+        format: GuiExportFormat::Xml,
+        include_previews: true,
+        ..GuiExportOptions::default()
+    };
+    let xml = render_gui_export(&data, &BTreeMap::new(), &SpriteImages::new(), &options_xml)
+        .expect("XML export");
+    let dir = temp_dir("list-background");
+    for (path, bytes) in &xml.files {
+        let target = dir.join(path);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).expect("create folder");
+        }
+        fs::write(&target, bytes).expect("write XML file");
+    }
+    let script = dir.join("xml_consumer.py");
+    fs::write(&script, CONSUMER).expect("write consumer script");
+    let drawn = Command::new("python3")
+        .arg("-B")
+        .arg(&script)
+        .arg("main-draw")
+        .arg(&dir)
+        .arg("list-background")
+        .output()
+        .expect("run XML consumer");
+    assert!(
+        drawn.status.success(),
+        "XML list background consumer failed: {}",
+        String::from_utf8_lossy(&drawn.stderr)
+    );
+    let result: serde_json::Value = serde_json::from_slice(&drawn.stdout).expect("draw JSON");
+    let actual: Vec<[i32; 4]> =
+        serde_json::from_value(result["rects"].clone()).expect("draw rects");
+    let expected = main_preview_rects(&data, "list-background");
+    assert_eq!(
+        actual, expected,
+        "XML consumer must include tiled and untiled list background sprites before entries"
+    );
+    assert!(
+        expected.len() >= 25,
+        "24 tiled cells plus one plain sprite: {}",
+        expected.len()
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

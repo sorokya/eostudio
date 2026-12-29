@@ -1287,6 +1287,31 @@ def evaluate_screen_inner(shared, state, screen_key, output, front_items):
             cell = resolved.get("cell")
             if cell is None:
                 cell = [resolved["rect"][2], resolved["rect"][3]]
+            sprite_key = resolved.get("sprite")
+            if isinstance(sprite_key, str) and sprite_key != "":
+                sprite = shared["sprites"].get(sprite_key)
+                if sprite is not None:
+                    cell_w = sprite["rect"][2]
+                    cell_h = sprite["rect"][3]
+                    if resolved.get("tile"):
+                        columns = max(
+                            0, resolved["columns"] if resolved.get("columns") is not None else 1
+                        )
+                        rows = max(
+                            0, resolved["rows"] if resolved.get("rows") is not None else 0
+                        )
+                        for row in range(rows):
+                            for column in range(columns):
+                                push_sprite_piece(
+                                    output,
+                                    abs_x + column * cell[0] + ((cell[0] - cell_w) // 2),
+                                    abs_y + row * cell[1] + ((cell[1] - cell_h) // 2),
+                                    sprite["rect"],
+                                    cell_w,
+                                    cell_h,
+                                )
+                    else:
+                        push_sprite_piece(output, abs_x, abs_y, sprite["rect"], cell_w, cell_h)
             children = [
                 child
                 for child in screen.get("elements", [])

@@ -37,6 +37,48 @@ style = "dialog"
 }
 
 #[test]
+fn list_tiled_cell_picture_round_trips() {
+    let source = r##"
+key = "demo"
+name = "Demo"
+kind = "screen"
+rect = [0, 0, 320, 200]
+layer = 10
+
+[[element]]
+id = "grid"
+name = "Item Slot Grid"
+kind = "list"
+rect = [0, 0, 156, 104]
+source = "inventory.items"
+rows = 4
+columns = 6
+cell = [26, 26]
+flow = "inventory"
+sprite = "iface.slot-highlight-1"
+tile = true
+"##;
+    let screen = parse_screen("gui/screens/demo.toml", source).expect("list parses");
+    let grid = &screen.elements[0];
+    assert_eq!(grid.sprite.as_deref(), Some("iface.slot-highlight-1"));
+    assert!(grid.tile);
+    let text = write_screen(&screen);
+    assert!(
+        text.contains("sprite = \"iface.slot-highlight-1\""),
+        "{text}"
+    );
+    assert!(text.contains("tile = true"), "{text}");
+    assert_eq!(
+        parse_screen("gui/screens/demo.toml", &text).unwrap(),
+        screen
+    );
+    assert_eq!(
+        write_screen(&parse_screen("gui/screens/demo.toml", &text).unwrap()),
+        text
+    );
+}
+
+#[test]
 fn sprite_nine_part_slices_parse_and_round_trip() {
     let source = r##"
 [[sprite]]

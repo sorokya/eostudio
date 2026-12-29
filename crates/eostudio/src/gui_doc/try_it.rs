@@ -1625,58 +1625,68 @@ fn list_entry_name(run: &GuiRun, source: &str, entry: usize) -> Option<String> {
     }
 }
 
-fn past_tense_action(name: &str) -> String {
-    match name {
-        "Boss Bars Scan" => return "Scanned Boss Bars".to_owned(),
-        "Chat Log Switch" => return "Toggled Chat Log".to_owned(),
-        "Credits" => return "Opened Credits".to_owned(),
-        "Drop Item Button" => return "Clicked Drop Item Button".to_owned(),
-        "Junk Item Button" => return "Clicked Junk Item Button".to_owned(),
-        "Pick Up Or Place Item" => return "Picked Up Or Placed Item".to_owned(),
-        "Use Or Equip Item" => return "Used Or Equipped Item".to_owned(),
-        "Pick Or Place Skill" => return "Picked Or Placed Skill".to_owned(),
-        "Select Or Place Spell" => return "Selected Or Placed Spell".to_owned(),
-        "Add or remove a friend" => return "Added or removed a friend".to_owned(),
-        "Remove or add a friend" => return "Removed or added a friend".to_owned(),
-        "Add or remove an ignored player" => {
-            return "Added or removed an ignored player".to_owned();
-        }
-        "Ignore or unignore a name" => return "Ignored or unignored a name".to_owned(),
-        "Show or hide the quest list" => return "Showed or hid the quest list".to_owned(),
-        "Show or Hide Preview Hair" => return "Showed or Hid Preview Hair".to_owned(),
-        "Close or leave the message board" => {
-            return "Closed or left the message board".to_owned();
-        }
-        "Password Reset at Sign" => return "Pressed At Sign on Password Reset".to_owned(),
-        "Escape Key" => return "Pressed Escape".to_owned(),
-        "Game Help Button" => return "Clicked Game Help Button".to_owned(),
-        "Hotkey Notification Rule" => return "Changed Notification Rule".to_owned(),
-        "Keyboard Layout Switch" => return "Switched Keyboard Layout".to_owned(),
-        "Keypad Help" => return "Opened Keypad Help".to_owned(),
-        "Language Switch" => return "Switched Language".to_owned(),
-        "Music Switch" => return "Toggled Music".to_owned(),
-        "New Character" => return "Started New Character".to_owned(),
-        "Next Hair Page" => return "Went to Next Hair Page".to_owned(),
-        "Next dialog page" => return "Went to Next Dialog Page".to_owned(),
-        "Next style page" => return "Went to Next Style Page".to_owned(),
-        "Panel Button Click Gate" => return "Clicked Panel Button".to_owned(),
-        "Player Requests Switch" => return "Switched Player Requests".to_owned(),
-        "Previous Hair Page" => return "Went to Previous Hair Page".to_owned(),
-        "Previous dialog page" => return "Went to Previous Dialog Page".to_owned(),
-        "Previous style page" => return "Went to Previous Style Page".to_owned(),
-        "Private Messages Switch" => return "Toggled Private Messages".to_owned(),
-        "Right Click Inventory Item" => return "Right-clicked Inventory Item".to_owned(),
-        "Screenshot With Print Screen" => {
-            return "Took Screenshot With Print Screen".to_owned();
-        }
-        "Screenshot With Scroll Lock" => {
-            return "Took Screenshot With Scroll Lock".to_owned();
-        }
-        "Shadows Switch" => return "Toggled Shadows".to_owned(),
-        "Sound Switch" => return "Toggled Sound".to_owned(),
-        "Speech Balloons Switch" => return "Toggled Speech Balloons".to_owned(),
-        "Word Filter Switch" => return "Switched Word Filter".to_owned(),
-        _ => {}
+const SPECIAL_PAST_TENSE: &[(&str, &str)] = &[
+    ("boss.bars", "Scanned boss bars"),
+    ("settings.toggle-log", "Toggled chat log"),
+    ("menu.credits", "Opened credits"),
+    ("inventory.drop-button", "Clicked drop item button"),
+    ("inventory.junk-button", "Clicked junk item button"),
+    ("inventory.grid-click", "Picked up or placed item"),
+    ("inventory.use-item", "Used or equipped item"),
+    ("skills.grid-click", "Picked or placed skill"),
+    ("spells.grid-click", "Selected or placed spell"),
+    ("player-menu.friend", "Added or removed a friend"),
+    ("social.toggle-friend", "Removed or added a friend"),
+    ("player-menu.ignore", "Added or removed an ignored player"),
+    ("social.toggle-ignore", "Ignored or unignored a name"),
+    ("dialog.toggle-quest-list", "Showed or hid the quest list"),
+    ("menu.preview-toggle", "Showed or hid preview hair"),
+    ("message-board.close", "Closed or left the message board"),
+    (
+        "menu.password-reset-at-sign",
+        "Pressed at sign on password reset",
+    ),
+    ("ui.escape", "Pressed Escape"),
+    ("settings.open-help", "Clicked game help button"),
+    ("notification.toggle", "Changed notification rule"),
+    ("settings.next-keyboard", "Switched keyboard layout"),
+    ("menu.password-grid-info", "Opened keypad help"),
+    ("settings.next-language", "Switched language"),
+    ("settings.toggle-music", "Toggled music"),
+    ("menu.new-character", "Started new character"),
+    ("menu.hair-page-next", "Went to the next hair page"),
+    ("dialog.next", "Went to the next dialog page"),
+    ("barber.next-page", "Went to the next style page"),
+    ("ui.panel-click-gate", "Clicked panel button"),
+    ("settings.toggle-requests", "Switched player requests"),
+    ("menu.hair-page-prev", "Went to the previous hair page"),
+    ("dialog.previous", "Went to the previous dialog page"),
+    ("barber.previous-page", "Went to the previous style page"),
+    (
+        "settings.toggle-private-messages",
+        "Toggled private messages",
+    ),
+    ("inventory.right-click-grid", "Right-clicked inventory item"),
+    (
+        "ui.screenshot-print-screen",
+        "Took screenshot with Print Screen",
+    ),
+    (
+        "ui.screenshot-scroll-lock",
+        "Took screenshot with Scroll Lock",
+    ),
+    ("settings.toggle-shadows", "Toggled shadows"),
+    ("settings.toggle-sound", "Toggled sound"),
+    ("settings.toggle-balloons", "Toggled speech balloons"),
+    ("settings.cycle-filter", "Switched word filter"),
+];
+
+fn past_tense_action(action: &str, name: &str) -> Option<String> {
+    if let Some((_, line)) = SPECIAL_PAST_TENSE
+        .iter()
+        .find(|(special, _)| *special == action)
+    {
+        return Some((*line).to_owned());
     }
     let mut parts = name.splitn(2, ' ');
     let first = parts.next().unwrap_or("");
@@ -1689,7 +1699,6 @@ fn past_tense_action(name: &str) -> String {
         "Agree" => "Agreed",
         "Ask" => "Asked",
         "Assign" => "Assigned",
-        "Back" if rest.is_none() => "Went Back",
         "Back" => "Went back",
         "Buy" => "Bought",
         "Cancel" => "Canceled",
@@ -1759,12 +1768,12 @@ fn past_tense_action(name: &str) -> String {
         "View" => "Viewed",
         "Withdraw" => "Withdrew",
         "Write" => "Wrote",
-        _ => return name.to_owned(),
+        _ => return None,
     };
-    match rest {
-        Some(rest) => format!("{past} {rest}"),
+    Some(match rest {
+        Some(rest) => format!("{past} {}", rest.to_lowercase()),
         None => past.to_owned(),
-    }
+    })
 }
 
 fn log_action(
@@ -1838,7 +1847,8 @@ fn log_action(
             format!("Crafted Item: {name} (would be sent to the server)")
         }
         _ => {
-            let name = past_tense_action(&action_name(data, action));
+            let name = past_tense_action(action, &action_name(data, action))
+                .unwrap_or_else(|| action_name(data, action));
             if action_has_effects(action) {
                 name
             } else {
@@ -4903,6 +4913,64 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: TryItMsg)
                 schedule_tick(ui, doc, &key);
             }
             rerender(ui, doc, project.as_deref(), source.as_ref());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eostudio_core::gui::{builtin, builtin_for_preset};
+
+    #[test]
+    fn every_action_has_a_sentence_past_tense_line_and_special_keys_exist() {
+        let mut keys = BTreeSet::new();
+        for (label, data) in [
+            ("0.3.29K", builtin()),
+            ("0.0.28", builtin_for_preset("0.0.28")),
+        ] {
+            for (key, action) in &data.actions {
+                keys.insert(key.as_str());
+                let line = past_tense_action(key, &action.name).unwrap_or_else(|| {
+                    panic!(
+                        "{label} action {key} {:?} has no past-tense line",
+                        action.name
+                    )
+                });
+                assert_ne!(
+                    line, action.name,
+                    "{label} action {key} fell back to its bare name"
+                );
+                assert!(
+                    line.chars().next().is_some_and(char::is_uppercase),
+                    "{label} action {key} line is not a sentence: {line:?}"
+                );
+                for word in line.split_whitespace().skip(1) {
+                    let word = word.trim_matches(|ch: char| !ch.is_alphanumeric());
+                    if matches!(word, "Print" | "Screen" | "Scroll" | "Lock" | "Escape") {
+                        continue;
+                    }
+                    assert!(
+                        !word.chars().any(char::is_uppercase),
+                        "{label} action {key} line keeps a capital in a sentence word: {line:?}"
+                    );
+                }
+            }
+        }
+        let mut special_keys = BTreeSet::new();
+        for (key, line) in SPECIAL_PAST_TENSE {
+            assert!(
+                special_keys.insert(*key),
+                "duplicate special-case key {key}"
+            );
+            assert!(
+                keys.contains(*key),
+                "special-case key {key} does not exist in either preset"
+            );
+            assert!(
+                !line.is_empty() && line.chars().next().is_some_and(char::is_uppercase),
+                "special-case key {key} line is not a sentence: {line:?}"
+            );
         }
     }
 }

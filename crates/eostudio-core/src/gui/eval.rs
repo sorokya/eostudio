@@ -2541,6 +2541,47 @@ fn evaluate_screen_inner(
                 let cell = resolved
                     .cell
                     .unwrap_or([resolved.rect[2], resolved.rect[3]]);
+                if let Some(sprite_key) = resolved.sprite.as_deref()
+                    && let Some((sprite, rect)) = choose_sprite(root_ctx.data, sprite_key, None)
+                {
+                    let draw_cell = |output: &mut Vec<DrawItem>, x: i32, y: i32| {
+                        output.push(DrawItem {
+                            element: element.id.clone(),
+                            list_entry: None,
+                            clip: element_clip,
+                            kind: DrawKind::Sprite(DrawSprite {
+                                file: sprite.file,
+                                graphic: sprite.graphic,
+                                src: rect,
+                                x,
+                                y,
+                                width: rect[2],
+                                height: rect[3],
+                                transparent: sprite.transparent,
+                                alpha: resolved.alpha.unwrap_or(255),
+                                sprite_key: sprite_key.to_owned(),
+                                state: None,
+                                frame: 0,
+                                slices: None,
+                            }),
+                        });
+                    };
+                    if resolved.tile {
+                        let columns = resolved.columns.unwrap_or(1).max(0);
+                        let rows = resolved.rows.unwrap_or(0).max(0);
+                        for row in 0..rows {
+                            for column in 0..columns {
+                                draw_cell(
+                                    output,
+                                    abs_x + column * cell[0] + (cell[0] - rect[2]).div_euclid(2),
+                                    abs_y + row * cell[1] + (cell[1] - rect[3]).div_euclid(2),
+                                );
+                            }
+                        }
+                    } else {
+                        draw_cell(output, abs_x, abs_y);
+                    }
+                }
                 let child_elements: Vec<&Element> = screen
                     .elements
                     .iter()

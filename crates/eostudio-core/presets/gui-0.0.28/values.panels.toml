@@ -507,7 +507,7 @@ sample = false
 
 [[value]]
 key = "main.map_size_kb"
-name = "Map Size In Kilobytes"
+name = "Map Size in Kilobytes"
 type = "number"
 description = "Map size shown in the loading box."
 details = "map_file_size / 1024 + 1, shown in the loading box text. 3000 bytes gives 3, as recorded in main-screen-loading-map."
@@ -1010,7 +1010,7 @@ sample = 1250
 
 [[value]]
 key = "status.experience_to_next_level"
-name = "Experience To Next Level"
+name = "Experience to Next Level"
 type = "number"
 description = "Experience points left to the next level."
 details = "Experience left to the next level."
@@ -1049,7 +1049,7 @@ sample = 80
 
 [[value]]
 key = "status.icons"
-name = "Map And Equipment Status Icons"
+name = "Map and Equipment Status Icons"
 type = "list"
 description = "Status icons for map effects and worn equipment."
 details = "The status icons drawn from left to right at y 285, each 20x20 with alpha level 140, starting x = 14 and advancing 24 after each drawn icon. 0.0.28 order: PvP (when map type is PVP), SpellTarget (when spells->awaiting_target only), Weapon (when the own player has a weapon), Shield (when the own player has a shield). Sprite keys: panels.status-icon-pvp, panels.status-icon-target, panels.status-icon-weapon, panels.status-icon-shield from status icons graphic 146 GetStatusIconRect(icon, false) = [20 * icon, 0, 20, 20]. No boss/drain icons and no separate 602 target icon in 0.0.28. The status icons are followed by the view frame pieces in status-icons.toml."

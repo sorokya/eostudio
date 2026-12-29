@@ -417,8 +417,9 @@ the same condition syntax.
 
 ## Values, templates, looks and strings
 
-`values` maps each value key to its `name`, `type`, `description`, optional `details` with the
-exact rule, formula, limits and source, optional `sample`, `fields` and `choices`. Types are `text`, `number`, `flag`, `choice`, `color`, `graphic`, `figure` and
+`values` maps each value key to its `name`, `type`, `description` (one plain sentence for a
+game designer), optional `details` with the exact rule, formula, limits and source for a client
+writer (not shown on screen), optional `sample`, `fields` and `choices`. Types are `text`, `number`, `flag`, `choice`, `color`, `graphic`, `figure` and
 `list`. A color value is a theme color name or `#rrggbb`. A list value holds objects; inside a
 list element each entry also has `item.index`, `item.hovered`, `item.selected`, `item.row` and
 `item.column`. Every screen has `<screen>.page` (default first page) and `<screen>.scroll`
@@ -897,6 +898,15 @@ numbers truncating toward zero unless `f64` is named; final offsets are whole pi
   gets `item.index`, `item.hovered` (`list#index`) and `item.selected` (default false). Example:
   16 items in a 16-column, 4-row grid with cell 26x26 place item 5 at `(4 * 26, 0) = (104, 0)`;
   at scroll 1 an item with `item.row = 2` appears at y `(2 - 1) * 26 = 26`.
+- A list may name `sprite` for a background picture. Without `tile`, draw the sprite cut once
+  at the list origin (its resolved top-left after shift and follow) at the cut's size. With
+  `tile: true`, draw it centred in every grid cell before drawing any entries: `rows` cells down
+  (default 0), `columns` cells across (default 1), `cell = [cell_w, cell_h]` (default the list
+  rect size); each copy's top-left is `list_x + column * cell_w + floor((cell_w - sprite_w) /
+  2)` and `list_y + row * cell_h + floor((cell_h - sprite_h) / 2)`, row by row. Copies use the
+  list's `alpha`, the list's clip (inherited and own) applies to each copy, and they have no
+  hover state, frame 0 and no nine-part slices (`slices` is ignored). Cell pictures never add
+  click areas themselves.
 - A list with `item.link = true` and label text starting with `*` hides the marker. An empty
   label draws nothing; empty lines after newlines are skipped when there is no wrap; wrapped
   empty lines keep their step.
@@ -965,7 +975,7 @@ keeps it inside `inside`.
 | `area` | A click area only: `action` and `hint`; draws nothing. |
 | `label` | Draws `text` template in `style` with overrides `color`, `size`, `underline`, `bold` and `alpha`. `align` is `left`, `center` or `right`; `wrap`, `line_height` and `max_lines` control line layout. |
 | `edit` | A text box: `value`, `style`, `max_length`, `filter`, `letter_case`, `password`, `multiline`, `editable`, `lines`, `look`, `border`, `background`, `strength`, `spaces`, `min`, `max`, `alpha`. Drawing follows `theme.edit_look`; typing follows the input rules. |
-| `list` | Repeats its child elements for each entry of `source`. `rows`, `columns`, `cell = [width, height]`, `flow` (`down`, `right`, `inventory`), `places`, `cell_height`, `span` and `grow` control placement. Inside, values start with `item.`. |
+| `list` | Repeats its child elements for each entry of `source`. `rows`, `columns`, `cell = [width, height]`, `flow` (`down`, `right`, `inventory`), `places`, `cell_height`, `span` and `grow` control placement. `sprite` with `tile = true` draws a background picture centred in every grid cell before the entries; without `tile` it draws once at the list origin. Inside, values start with `item.`. |
 | `scrollbar` | Draws/tests `up`, `down`, `thumb` parts (`rect`, optional `hit`, `sprite`, `action`) over `travel` pixels; scrolls `target` (list, label or edit); `step` and `repeat` control held repeats; `position` is the thumb offset number or value reference. |
 | `slider` | Draws a `knob` (`rect`, optional `hit`, `sprite`) traveling `travel` pixels between `min` and `max` for `value`. |
 | `bar` | Value bar: `value`, `max` (default 100), `length` (default rect width), `direction` (`right`, `left`, `up`, `down`), optional `sprite` or `color`, `bar_background`, `alpha`, `bar_colors` bands, `segments`. |
@@ -1044,10 +1054,12 @@ offsets, and `document-picture` scrolls by 16-pixel steps in the named view rect
 
     out.push_str(r###"## Actions and effects
 
-Each action in `actions` has `key`, `name`, `description`, optional `details` with the exact
-rule, limits and source, `opens`, `closes`, `messages` and an `effects` list in file order. An action without effects only emits an event (`action` key,
+Each action in `actions` has `key`, `name`, `description` (one plain sentence for a game
+designer), optional `details` with the exact rule, limits and source for a client writer
+(not shown on screen), `opens`, `closes`, `messages` and an `effects` list in file order. An action without effects only emits an event (`action` key,
 source `screen`, `element` and clicked list `entry`) for the application or server connection to
-handle. The `description` explains the intended game/server meaning; the `effects` are the
+handle. The `description` explains the intended game/server meaning and is what a client may
+show with the last action; the `details` is reference text only; the `effects` are the
 visible local state changes. Every effect optionally has a `when` condition list tested against
 the state **before any** effect of that action runs, so two branches of one switch cannot fire
 after each other; then effects run in order.

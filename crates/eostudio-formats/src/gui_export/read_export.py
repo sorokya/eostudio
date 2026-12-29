@@ -41,6 +41,8 @@ def main():
         sprite = sprites.get(element.get("sprite"))
         if sprite and sprite.get("slices") is not None:
             detail = (detail + f" slices={sprite['slices']}").strip()
+        if element.get("tile"):
+            detail = (detail + " tile=True").strip()
         print(f"part  {element.get('id', ''):22s} {element.get('kind', ''):9s} "
               f"rect={absolute} {element.get('name', '')} {detail}".rstrip())
         clickable = element.get("kind") in CLICKABLE_KINDS or any(

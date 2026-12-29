@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use bevel::{
     BorderStyle, Button, ComboBox, Edit, FormId, GroupBox, Handle, Image, ImageList, Label,
-    ListItem, ListView, ListViewStyle, ModalResult, RadioButton, Ui,
+    ListItem, ListView, ListViewStyle, ModalResult, RadioButton, SpinEdit, Ui,
 };
 use eostudio_core::gui::{
     self, ActionDef, DragKind, Element, ElementKind, GuiData, GuiValue, Preview, Rect, Screen,
@@ -34,6 +34,11 @@ fn kind_from_index(index: usize) -> ScreenKind {
     }
 }
 
+pub(crate) const ANY_SIZE_WINDOW_KEY: &str = "window.any-size";
+pub(crate) const ANY_SIZE_WINDOW_NAME: &str = "Any Size Window";
+pub(crate) const ANY_SIZE_DEFAULT_WIDTH: i32 = 340;
+pub(crate) const ANY_SIZE_DEFAULT_HEIGHT: i32 = 220;
+
 /// One ready frame in the New Screen dialog: a client screen background picture.
 #[derive(Debug, Clone)]
 pub struct FrameChoice {
@@ -41,6 +46,10 @@ pub struct FrameChoice {
     pub name: String,
     pub width: i32,
     pub height: i32,
+}
+
+fn is_any_size_frame(frame: &FrameChoice) -> bool {
+    frame.sprite == ANY_SIZE_WINDOW_KEY
 }
 
 pub(crate) fn ready_frames(data: &GuiData) -> Vec<FrameChoice> {
@@ -117,6 +126,18 @@ pub(crate) fn ready_frames(data: &GuiData) -> Vec<FrameChoice> {
                 index += 1;
             }
         }
+    }
+    if data.sprites.contains_key(ANY_SIZE_WINDOW_KEY) {
+        out.retain(|frame| !is_any_size_frame(frame));
+        out.insert(
+            0,
+            FrameChoice {
+                sprite: ANY_SIZE_WINDOW_KEY.to_owned(),
+                name: ANY_SIZE_WINDOW_NAME.to_owned(),
+                width: ANY_SIZE_DEFAULT_WIDTH,
+                height: ANY_SIZE_DEFAULT_HEIGHT,
+            },
+        );
     }
     out
 }
@@ -334,15 +355,17 @@ fn screen_from_frame(
     name: String,
     kind: ScreenKind,
     frame: &FrameChoice,
+    size: Option<(i32, i32)>,
 ) -> Screen {
+    let (frame_w, frame_h) = size.unwrap_or((frame.width, frame.height));
     let (x, y, w, h) = if kind == ScreenKind::Screen {
-        (0, 0, frame.width, frame.height)
+        (0, 0, frame_w, frame_h)
     } else {
         (
-            ((640 - frame.width) / 2).max(0),
-            ((480 - frame.height) / 2).max(0),
-            frame.width,
-            frame.height,
+            ((640 - frame_w) / 2).max(0),
+            ((480 - frame_h) / 2).max(0),
+            frame_w,
+            frame_h,
         )
     };
     let background = Element {
@@ -536,6 +559,7 @@ pub(crate) fn default_element(data: &GuiData, id: &str, kind: ElementKind, rect:
 }
 
 /// The New Screen or Rename Screen modal dialog.
+#[allow(clippy::large_enum_variant)]
 pub enum GuiScreenDialog {
     New(NewScreenDialog),
     Rename(RenameScreenDialog),
@@ -555,6 +579,13 @@ pub struct NewScreenDialog {
     pub empty_hint: Handle<Label>,
     pub frame_list: Handle<ListView<Msg>>,
     pub screen_list: Handle<ListView<Msg>>,
+    pub width: i32,
+    pub height: i32,
+    pub width_label: Handle<Label>,
+    pub height_label: Handle<Label>,
+    pub width_spin: Handle<SpinEdit<Msg>>,
+    pub height_spin: Handle<SpinEdit<Msg>>,
+    pub size_hint: Handle<Label>,
     pub validation: Handle<Label>,
     pub ok: Handle<Button<Msg>>,
     pub frame_images: ImageList,
@@ -608,7 +639,7 @@ pub(crate) fn open_new_screen(app: &mut App, ui: &mut Ui<Msg>, source: Option<&A
         .collect();
     screens.sort_by_key(|(_, name, _)| name.to_lowercase());
     let width = 640;
-    let height = 520;
+    let height = 560;
     let mut form = ui
         .form()
         .caption("New Screen")
@@ -643,7 +674,38 @@ pub(crate) fn open_new_screen(app: &mut App, ui: &mut Ui<Msg>, source: Option<&A
                 )))
             }),
     );
-    let start_group = form.add(GroupBox::new("Start From").bounds(12, 72, width - 24, 398));
+    let width_label = form.add(Label::new("&Width:").visible(false).bounds(12, 76, 50, 14));
+    let width_spin = form.add(
+        SpinEdit::new()
+            .range(40, 2000)
+            .value(ANY_SIZE_DEFAULT_WIDTH)
+            .accessible_name("Screen width")
+            .visible(false)
+            .bounds(64, 72, 72, 21)
+            .on_change(|value| Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Width(value)))),
+    );
+    let height_label = form.add(
+        Label::new("&Height:")
+            .visible(false)
+            .bounds(152, 76, 54, 14),
+    );
+    let height_spin = form.add(
+        SpinEdit::new()
+            .range(40, 2000)
+            .value(ANY_SIZE_DEFAULT_HEIGHT)
+            .accessible_name("Screen height")
+            .visible(false)
+            .bounds(208, 72, 72, 21)
+            .on_change(|value| Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Height(value)))),
+    );
+    let size_hint = form.add(
+        Label::new("Width and height for Any Size Window.")
+            .show_accel_char(false)
+            .text_color(bevel::ColorRole::GrayText)
+            .visible(false)
+            .bounds(292, 76, width - 304, 14),
+    );
+    let start_group = form.add(GroupBox::new("Start From").bounds(12, 100, width - 24, 398));
     let radio_empty = form.add_to(
         start_group,
         RadioButton::new("&Empty")
@@ -706,7 +768,7 @@ pub(crate) fn open_new_screen(app: &mut App, ui: &mut Ui<Msg>, source: Option<&A
         Label::new("")
             .show_accel_char(false)
             .text_color(bevel::ColorRole::ErrorText)
-            .bounds(14, height - 62, width - 28, 16),
+            .bounds(14, height - 54, width - 28, 16),
     );
     let ok = form.add(
         Button::new("Create")
@@ -736,6 +798,13 @@ pub(crate) fn open_new_screen(app: &mut App, ui: &mut Ui<Msg>, source: Option<&A
         empty_hint,
         frame_list,
         screen_list,
+        width: ANY_SIZE_DEFAULT_WIDTH,
+        height: ANY_SIZE_DEFAULT_HEIGHT,
+        width_label,
+        height_label,
+        width_spin,
+        height_spin,
+        size_hint,
         validation,
         ok,
         frame_images: ImageList::new(48, 48),
@@ -804,6 +873,23 @@ fn refresh_new_dialog(
     ui[dialog.frame_list].set_visible(dialog.start == 1);
     ui[dialog.screen_list].set_visible(dialog.start == 2);
     ui[dialog.kind_combo].select(Some(dialog.kind.min(KIND_LABELS.len() - 1)));
+    let any_size = dialog.start == 1
+        && dialog
+            .frame_selected
+            .and_then(|row| dialog.frames.get(row))
+            .is_some_and(is_any_size_frame);
+    for handle in [dialog.width_label, dialog.height_label, dialog.size_hint] {
+        ui[handle].set_visible(any_size);
+    }
+    for handle in [dialog.width_spin, dialog.height_spin] {
+        ui[handle].set_visible(any_size);
+    }
+    if ui[dialog.width_spin].get_value() != dialog.width {
+        ui[dialog.width_spin].set_value(dialog.width);
+    }
+    if ui[dialog.height_spin].get_value() != dialog.height {
+        ui[dialog.height_spin].set_value(dialog.height);
+    }
 
     let trimmed = dialog.name.trim();
     let error = if trimmed.is_empty() {
@@ -812,6 +898,8 @@ fn refresh_new_dialog(
         Some("There are no client window backgrounds to use.")
     } else if dialog.start == 2 && dialog.screens.is_empty() {
         Some("There are no screens to copy.")
+    } else if any_size && (dialog.width < 40 || dialog.height < 40) {
+        Some("Width and height must be at least 40 pixels.")
     } else {
         None
     };
@@ -958,6 +1046,18 @@ pub(crate) fn handle_screen_dialog_message(
                 refresh_new_dialog(dialog, ui, &data, source.as_ref());
             }
         }
+        ScreenDialogMsg::Width(width) => {
+            if let Some(GuiScreenDialog::New(dialog)) = app.gui_screen_dialog.as_mut() {
+                dialog.width = width.max(40);
+                refresh_new_dialog(dialog, ui, &data, source.as_ref());
+            }
+        }
+        ScreenDialogMsg::Height(height) => {
+            if let Some(GuiScreenDialog::New(dialog)) = app.gui_screen_dialog.as_mut() {
+                dialog.height = height.max(40);
+                refresh_new_dialog(dialog, ui, &data, source.as_ref());
+            }
+        }
         ScreenDialogMsg::Frame(row) => {
             if let Some(GuiScreenDialog::New(dialog)) = app.gui_screen_dialog.as_mut() {
                 dialog.frame_selected = row.filter(|row| *row < dialog.frames.len());
@@ -1029,7 +1129,8 @@ fn finish_new_screen(
             else {
                 return;
             };
-            screen_from_frame(data, key.clone(), name.clone(), kind, frame)
+            let size = is_any_size_frame(frame).then_some((dialog.width, dialog.height));
+            screen_from_frame(data, key.clone(), name.clone(), kind, frame, size)
         }
         2 => {
             let Some((source_key, _, _)) = dialog
@@ -1710,14 +1811,70 @@ fn perform_delete(app: &mut App, ui: &mut Ui<Msg>, pending: DeletePending) {
     match pending {
         DeletePending::Screen { key, history } => {
             let relative = format!("screens/{key}.toml");
-            let label = project
-                .gui_data()
+            let data = project.gui_data();
+            let label = data
                 .screens
                 .get(&key)
                 .map(|screen| format!("Delete screen {}", screen.name))
                 .unwrap_or_else(|| "Delete Screen".to_owned());
-            if apply_changes(app, ui, &history, &label, &relative, None) {
+            let mut remaining = data.clone();
+            remaining.screens.remove(&key);
+            let builtin = super::builtin_for(&project);
+            let mut drop_values = Vec::new();
+            if let Some(overlay) = &project.gui.values {
+                for suffix in ["page", "scroll"] {
+                    let value_key = format!("{key}.{suffix}");
+                    if overlay.contains_key(&value_key)
+                        && !builtin.values.contains_key(&value_key)
+                        && value_uses(&remaining, &value_key).is_empty()
+                    {
+                        drop_values.push(value_key);
+                    }
+                }
+            }
+            let mut changes = vec![GuiFileChange {
+                relative: relative.clone(),
+                before: project.gui.file_toml(&relative),
+                after: None,
+            }];
+            if !drop_values.is_empty() {
+                let values_relative = "values.toml";
+                let before_values = project.gui.file_toml(values_relative);
+                let mut values = project.gui.values.clone().unwrap_or_default();
+                for value_key in &drop_values {
+                    values.remove(value_key);
+                }
+                let after = gui::write::write_values(&values.values().cloned().collect::<Vec<_>>());
+                changes.push(GuiFileChange {
+                    relative: values_relative.to_owned(),
+                    before: before_values,
+                    after: Some(after),
+                });
+            }
+            let applied = app
+                .edit_project(|project, _refs| -> Result<(), String> {
+                    for change in &changes {
+                        let ok = match &change.after {
+                            Some(text) => project
+                                .set_gui_file(&change.relative, text)
+                                .map_err(|error| error.to_string())
+                                .map(|_| true),
+                            None => {
+                                let removed = project.remove_gui_file(&change.relative);
+                                Ok(change.before.is_none() || removed)
+                            }
+                        };
+                        ok?;
+                    }
+                    Ok(())
+                })
+                .map(|result| result.is_ok())
+                .unwrap_or(false);
+            if applied {
+                super::record_history_and_refresh(app, ui, &history, &label, changes, false);
                 status::set_message(ui, app.status, "Deleted screen");
+            } else {
+                status::set_message(ui, app.status, "Could not delete that item");
             }
         }
         DeletePending::Sprite { key, history } => {

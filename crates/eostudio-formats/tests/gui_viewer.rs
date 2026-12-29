@@ -469,23 +469,12 @@ fn recording_queries(
     queries
 }
 
-fn any_size_window_data() -> GuiData {
-    use eostudio_core::gui::{ElementKind, Preview, Screen, ScreenKind, SpriteDef, Transparent};
-    let mut data = builtin().clone();
-    data.sprites.insert(
-        "any-size-window".to_owned(),
-        SpriteDef {
-            key: "any-size-window".to_owned(),
-            name: "Any Size Window".to_owned(),
-            file: 2,
-            graphic: 127,
-            rect: [0, 0, 30, 20],
-            transparent: Transparent::Black,
-            states: BTreeMap::new(),
-            frames: None,
-            slices: Some([8, 5, 7, 4]),
-            accept: Vec::new(),
-        },
+fn any_size_window_data(base: &GuiData) -> GuiData {
+    use eostudio_core::gui::{ElementKind, Preview, Screen, ScreenKind};
+    let mut data = base.clone();
+    assert_eq!(
+        data.sprites["window.any-size"].slices,
+        Some([11, 32, 11, 10])
     );
     let template = data
         .screens
@@ -505,7 +494,7 @@ fn any_size_window_data() -> GuiData {
         element.name = "Any Size Window".to_owned();
         element.parent = None;
         element.rect = [x, y, width, height];
-        element.sprite = Some("any-size-window".to_owned());
+        element.sprite = Some("window.any-size".to_owned());
         element.state = None;
         element.frame = None;
         element.sprite_value = None;
@@ -887,28 +876,34 @@ fn viewer_draw_lists_match_core_for_any_size_window_at_three_sizes() {
         println!("skipping Any Size Window viewer test: node is not installed");
         return;
     }
-    let data = any_size_window_data();
-    let queries: BTreeSet<(String, String)> = [("any-size-window".to_owned(), "main".to_owned())]
-        .into_iter()
-        .collect();
-    assert_eq!(
-        compare_viewer_queries(&data, "any-size-window", Some(&queries)),
-        1
-    );
-    let screen = &data.screens["any-size-window"];
-    let state = GuiState::for_preview(&data, "any-size-window", &screen.previews[0]);
-    let items = evaluate(&data, &state);
-    let sprites: Vec<&eostudio_core::gui::DrawSprite> = items
-        .iter()
-        .filter_map(|item| match &item.kind {
-            DrawKind::Sprite(sprite) => Some(sprite),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(sprites.len(), 3, "one sprite operation per window");
-    for (sprite, (width, height)) in sprites.iter().zip([(200, 120), (340, 220), (560, 360)]) {
-        assert_eq!(sprite.slices, Some([8, 5, 7, 4]));
-        assert_eq!((sprite.width, sprite.height), (width, height));
-        assert_eq!(sprite.src, [0, 0, 30, 20]);
+    for (label, base) in [
+        ("0.3.29K", builtin()),
+        ("0.0.28", builtin_for_preset("0.0.28")),
+    ] {
+        let data = any_size_window_data(base);
+        let queries: BTreeSet<(String, String)> =
+            [("any-size-window".to_owned(), "main".to_owned())]
+                .into_iter()
+                .collect();
+        assert_eq!(
+            compare_viewer_queries(&data, &format!("any-size-window-{label}"), Some(&queries)),
+            1
+        );
+        let screen = &data.screens["any-size-window"];
+        let state = GuiState::for_preview(&data, "any-size-window", &screen.previews[0]);
+        let items = evaluate(&data, &state);
+        let sprites: Vec<&eostudio_core::gui::DrawSprite> = items
+            .iter()
+            .filter_map(|item| match &item.kind {
+                DrawKind::Sprite(sprite) => Some(sprite),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sprites.len(), 3, "one sprite operation per window");
+        for (sprite, (width, height)) in sprites.iter().zip([(200, 120), (340, 220), (560, 360)]) {
+            assert_eq!(sprite.slices, Some([11, 32, 11, 10]));
+            assert_eq!((sprite.width, sprite.height), (width, height));
+            assert_eq!(sprite.src, [0, 0, 290, 260]);
+        }
     }
 }

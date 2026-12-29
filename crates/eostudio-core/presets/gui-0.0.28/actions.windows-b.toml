@@ -36,13 +36,13 @@ details = "Plays the select sound and shows the next page of the dialog."
 
 [[action]]
 key = "dialog.pick-link"
-name = "Pick A Reply Link"
+name = "Pick a Reply Link"
 description = "Picks the clicked reply link."
 details = "Plays the button click sound, sends the link id for the clicked reply line and closes the dialog."
 
 [[action]]
 key = "dialog.pick-quest"
-name = "Pick A Quest In The List"
+name = "Pick a Quest in the List"
 description = "Opens the chosen quest dialog."
 details = "When the quest is the one already shown, returns to its dialog without sound; otherwise plays the button click sound and asks the server for that quest's dialog, waiting 16 timer ticks before another request."
 
@@ -66,7 +66,7 @@ details = "Moves the visible dialog or quest-list lines up by one; a held arrow 
 
 [[action]]
 key = "dialog.toggle-quest-list"
-name = "Show Or Hide The Quest List"
+name = "Show or Hide the Quest List"
 description = "Shows or hides the NPC's quest list."
 details = "Plays the button click sound, toggles between the dialog and the npc's quest list, and resets the hover and scroll."
 
@@ -78,7 +78,7 @@ details = "Plays the dialog button click sound, clears the text and returns to t
 
 [[action]]
 key = "guild.bank-deposit-link"
-name = "Deposit Gold To The Guild Bank"
+name = "Deposit Gold to the Guild Bank"
 description = "Opens the guild bank deposit prompt."
 details = "Plays the select sound. With at least 1000 gold carried opens the guild deposit amount box; otherwise shows the minimum deposit message box."
 
@@ -90,13 +90,13 @@ details = "Hides the guild window, clears its npc session and frees the shop gra
 
 [[action]]
 key = "guild.create-link"
-name = "Ask To Create A Guild"
+name = "Ask to Create a Guild"
 description = "Opens the create guild prompt."
 details = "Plays the select sound. Not in a guild: opens the create guild form with Guild Tag (letters, 3, upper case), Guild Name (letters and spaces, 24) and Description (no punctuation, 240); otherwise the Already In Guild message box."
 
 [[action]]
 key = "guild.description-link"
-name = "Change The Guild Description"
+name = "Change the Guild Description"
 description = "Changes the guild description."
 details = "Plays the select sound and opens the input box for the new guild description (no punctuation filter, 240 characters, as typed; spaces allowed)."
 
@@ -108,19 +108,19 @@ details = "Plays the select sound and shows the disband guild confirmation box."
 
 [[action]]
 key = "guild.join-link"
-name = "Ask To Join A Guild"
+name = "Ask to Join a Guild"
 description = "Opens the join guild prompt."
 details = "Plays the select sound. Not in a guild: opens the join form with Guild Tag (letters, 3, upper case) and Recruiter (letters, 12). Already in a guild: shows the Already In Guild message box."
 
 [[action]]
 key = "guild.leave-link"
-name = "Ask To Leave The Guild"
+name = "Ask to Leave the Guild"
 description = "Asks to leave the guild."
 details = "Plays the select sound. In a guild: shows the leave guild confirmation box; otherwise the Not In Guild message box."
 
 [[action]]
 key = "guild.link-noop"
-name = "Pick An Informational Link"
+name = "Pick an Informational Link"
 description = "Plays the link sound without another action."
 details = "Plays the select sound only; the info and member list pages have no link action."
 
@@ -132,19 +132,19 @@ details = "Opens the input box asking for a guild tag (letters and spaces filter
 
 [[action]]
 key = "guild.lookup-members"
-name = "Look Up A Guild'S Members"
+name = "Look Up a Guild's Members"
 description = "Looks up the members of a guild."
 details = "Opens the input box asking for a guild tag (letters and spaces filter, 24 characters; guild-tag case mode shows text shorter than 4 characters in capitals and longer text as typed)."
 
 [[action]]
 key = "guild.open-bank"
-name = "Open The Guild Bank"
+name = "Open the Guild Bank"
 description = "Opens the guild bank."
 details = "Asks the server for the guild bank balance when in a guild; otherwise shows the Not In Guild message box."
 
 [[action]]
 key = "guild.rank-link"
-name = "Assign A Member Rank"
+name = "Assign a Member Rank"
 description = "Opens the prompt to assign a member rank."
 details = "Plays the select sound and opens the two-row form asking for a member name (letters, 12) and rank (1 letter, numeric range 1..9)."
 
@@ -282,13 +282,13 @@ details = "Builds the give-up-citizenship text page."
 
 [[action]]
 key = "inn.sign-up-link"
-name = "Take The Citizenship Test"
+name = "Take the Citizenship Test"
 description = "Starts the citizenship questions."
 details = "Plays the select sound. A citizen sees the Already A Citizen message box; otherwise opens the input box with question 1 of 3 (alphanumeric and spaces filter, 12 characters). Non-empty answers are stored and the next question is asked; after the third the three answers are sent; an empty answer closes the box silently."
 
 [[action]]
 key = "inn.sleep"
-name = "Ask To Sleep At The Inn"
+name = "Ask to Sleep at the Inn"
 description = "Asks to sleep at the inn."
 details = "When the sleep cooldown has passed (20 timer ticks), starts it again and asks the server for the sleep price; the server reply shows a confirmation box with the price."
 
@@ -306,13 +306,13 @@ details = "Hides the law window, clears the npc session and frees the shop graph
 
 [[action]]
 key = "law.divorce-link"
-name = "Ask For Divorce"
+name = "Ask for Divorce"
 description = "Opens the divorce request prompt."
 details = "Plays the select sound and opens the input box asking for the partner's name (letters, 12 characters)."
 
 [[action]]
 key = "law.marriage-link"
-name = "Ask For Marriage"
+name = "Ask for Marriage"
 description = "Opens the marriage request prompt."
 details = "Plays the select sound and opens the input box asking for the partner's name (letters, 12 characters)."
 
@@ -342,7 +342,7 @@ details = "Builds the marriage request text page."
 
 [[action]]
 key = "law.show-services"
-name = "Show Marriage And Divorce Services"
+name = "Show Marriage and Divorce Services"
 description = "Shows the marriage and divorce services page."
 details = "Switches the menu page to the services page."
 
@@ -366,25 +366,25 @@ details = "Moves the memo lines up by one; a held arrow or the mouse wheel repea
 
 [[action]]
 key = "message-board.close"
-name = "Close Or Leave The Message Board"
+name = "Close or Leave the Message Board"
 description = "Closes the message board or returns to its list."
 details = "Plays the dialog button click sound. On a post or writing page returns to the list and removes the two edits; on the list frees the graphics and closes the window (and shows the amount edit again)."
 
 [[action]]
 key = "message-board.delete-post"
-name = "Delete The Open Post (Admin)"
+name = "Delete the Open Post (Admin)"
 description = "Deletes the open post."
 details = "Only shown for admins on a read page: plays the button click sound, removes the post, sends the delete request, hides the edits and returns to the list."
 
 [[action]]
 key = "message-board.new-post"
-name = "Write A New Post"
+name = "Write a New Post"
 description = "Starts writing a new post."
 details = "When the player has fewer than two posts on the board plays the button click sound, creates the subject and body edits, clears them, focuses the subject and switches to the write page; otherwise shows the Too Many Messages box."
 
 [[action]]
 key = "message-board.read-post"
-name = "Open A Post"
+name = "Open a Post"
 description = "Opens the selected post."
 details = "Reads the clicked post into the read-only subject and body edits and switches to the read page; an unseen body is requested from the server."
 
@@ -402,7 +402,7 @@ details = "On the list moves the post rows up; on a post or write page scrolls t
 
 [[action]]
 key = "message-board.submit-post"
-name = "Submit The New Post"
+name = "Submit the New Post"
 description = "Submits the new post."
 details = "Plays the button click sound when both boxes are filled; an empty subject or message shows its message box. Sends the post, adds it at the top of the list, hides the edits and returns to the list."
 
@@ -426,13 +426,13 @@ details = "Moves the visible quest or history lines up by one. The controller st
 
 [[action]]
 key = "quest.toggle-history"
-name = "Switch Between Quests And History"
+name = "Switch Between Quests and History"
 description = "Switches between current quests and quest history."
 details = "Plays the dialog button click sound, asks the server for the quest history once, switches to the history page and back, sets the matching title and resets the scroll to the top."
 
 [[action]]
 key = "report.ask-question"
-name = "Ask A Help Question"
+name = "Ask a Help Question"
 description = "Opens the help question prompt."
 details = "Plays the select sound and opens the input box asking for the question (no punctuation filter, 48)."
 
@@ -444,13 +444,13 @@ details = "Hides the report, frees the shop graphics and plays the dialog button
 
 [[action]]
 key = "report.open-web"
-name = "Open The Password Recovery Web Page"
+name = "Open the Password Recovery Web Page"
 description = "Opens the password recovery web page."
 details = "Plays the select sound and opens http://www.endless-online.com/pwrecovery.html in the default browser."
 
 [[action]]
 key = "report.report-player"
-name = "Open The Report Player Form"
+name = "Open the Report Player Form"
 description = "Opens the report player form."
 details = "Plays the select sound and opens the input form with a Name box (alphanumeric and spaces filter, 16) and a Reason box (no punctuation filter, 48)."
 
@@ -468,19 +468,19 @@ details = "Moves the report lines up by one; a held arrow or the mouse wheel rep
 
 [[action]]
 key = "social.add"
-name = "Add A Friend Or Ignored Name"
+name = "Add a Friend or Ignored Name"
 description = "Adds a friend or ignored name."
 details = "Plays the dialog button click sound and opens the input box asking for a name (letters filter, no spaces, 12 characters): Add Friend on the friends page, Add Ignore on the ignored page. On OK a name shorter than four characters shows the wrong name box; otherwise the name is added to that list and a status line is shown."
 
 [[action]]
 key = "social.close"
-name = "Close Friend Or Ignore Window"
+name = "Close Friend or Ignore Window"
 description = "Closes the friends or ignore window."
 details = "Plays the dialog button click sound, shows the amount edit, makes the post edits editable when no message box is open and frees the window graphics."
 
 [[action]]
 key = "social.message-friend"
-name = "Message A Friend"
+name = "Message a Friend"
 description = "Starts a private message to a friend."
 details = "Left click on a friend name: fills the chat edit with \"!name \" and marks it dirty."
 
@@ -498,12 +498,12 @@ details = "Moves the names up by one; a held arrow repeats after four timer tick
 
 [[action]]
 key = "social.toggle-friend"
-name = "Remove Or Add A Friend"
+name = "Remove or Add a Friend"
 description = "Adds or removes the clicked name as a friend."
 details = "Right click on a friend row: removes the name from the ignore list and toggles the friend list, then resets the scroll to the top."
 
 [[action]]
 key = "social.toggle-ignore"
-name = "Ignore Or Unignore A Name"
+name = "Ignore or Unignore a Name"
 description = "Adds or removes the clicked name from the ignore list."
 details = "Right click on an ignored row: removes the name from the friend list and toggles the ignore list, then resets the scroll to the top."

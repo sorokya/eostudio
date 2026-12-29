@@ -257,7 +257,7 @@ fn builtin_items(data: &GuiData) -> Vec<PaletteItem> {
     picture.parent = Some("list".to_owned());
     picture.value = Some("item.icon".to_owned());
     picture.picture_kind = Some("item-ground".to_owned());
-    picture.when = when_item_visible();
+    picture.align = Some(gui::Align::Center);
     let mut line = base(
         "list-text",
         "Item Name",
@@ -313,26 +313,6 @@ fn builtin_items(data: &GuiData) -> Vec<PaletteItem> {
         icon: PaletteIcon::List,
         elements: vec![list_fill, list, slot, picture, line, detail, scroll],
     });
-    let mut fill = base(
-        "grid-background",
-        "Grid Background",
-        ElementKind::Fill,
-        [0, 0, 156, 104],
-    );
-    fill.color = Some("#2a2118".to_owned());
-    let mut grid_elements = vec![fill];
-    for row in 0..4 {
-        for col in 0..6 {
-            let mut cell = base(
-                &format!("slot-cell-{row}-{col}"),
-                "Slot Cell",
-                ElementKind::Image,
-                [col * 26 + 1, row * 26 + 1, 23, 23],
-            );
-            cell.sprite = Some("iface.slot-highlight-1".to_owned());
-            grid_elements.push(cell);
-        }
-    }
     let mut grid = base(
         "slot-grid",
         "Item Slot Grid",
@@ -343,8 +323,13 @@ fn builtin_items(data: &GuiData) -> Vec<PaletteItem> {
     grid.rows = Some(4);
     grid.columns = Some(6);
     grid.cell = Some([26, 26]);
-    grid.flow = Some(ListFlow::Down);
-    grid_elements.push(grid);
+    grid.flow = Some(ListFlow::Inventory);
+    grid.span = Some(gui::ListSpan {
+        columns: "item.columns".to_owned(),
+        rows: "item.rows".to_owned(),
+    });
+    grid.sprite = Some("iface.slot-highlight-1".to_owned());
+    grid.tile = true;
     let mut slot_icon = base(
         "slot-icon",
         "Slot Picture",
@@ -355,7 +340,6 @@ fn builtin_items(data: &GuiData) -> Vec<PaletteItem> {
     slot_icon.value = Some("item.icon".to_owned());
     slot_icon.picture_kind = Some("item-icon".to_owned());
     slot_icon.when = when_item_visible();
-    grid_elements.push(slot_icon);
     items.push(PaletteItem {
         key: "builtin.item-grid".to_owned(),
         name: "Item Slot Grid".to_owned(),
@@ -363,7 +347,7 @@ fn builtin_items(data: &GuiData) -> Vec<PaletteItem> {
         width: 156,
         height: 104,
         icon: PaletteIcon::Grid,
-        elements: grid_elements,
+        elements: vec![grid, slot_icon],
     });
     // Bars and Scroll Bars
     let mut bar_back = base(
