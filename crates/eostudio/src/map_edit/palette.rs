@@ -157,6 +157,7 @@ impl PaletteUi {
 
     /// Centre of one tile/spec cell in the palette grid, relative to the grid canvas.
     /// `None` when the active palette has no such value.
+    #[allow(dead_code)]
     pub fn cell_center(&self, value: i32) -> Option<Point> {
         let grid_arc = self.grid.as_ref()?;
         let grid = grid_arc.lock().unwrap_or_else(|error| error.into_inner());

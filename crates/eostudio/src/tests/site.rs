@@ -2300,7 +2300,8 @@ fn capture_paint_hat(out: &Path) {
     orange_pixels.sort();
     let yellow = [0xff, 0xff, 0x00];
     // Star rows drawn as tidy pencil strokes, from the top point down.
-    let star_strokes: Vec<((u32, u32), Option<(u32, u32)>)> = vec![
+    type StarStroke = ((u32, u32), Option<(u32, u32)>);
+    let star_strokes: Vec<StarStroke> = vec![
         ((star_x + 3, star_y), None),
         ((star_x + 2, star_y + 1), Some((star_x + 4, star_y + 1))),
         ((star_x, star_y + 2), Some((star_x + 6, star_y + 2))),
@@ -2746,7 +2747,7 @@ fn site_scene_names_match_index_html() {
     while let Some(at) = rest.find("media/") {
         rest = &rest[at..];
         let end = rest
-            .find(|ch: char| matches!(ch, '"' | '\'' | ')' | '?' | '#' | ' ' | '<' | '>'))
+            .find(['"', '\'', ')', '?', '#', ' ', '<', '>'])
             .unwrap_or(rest.len());
         let mut path = &rest[..end];
         for prefix in ["media/", "./media/"] {
@@ -2766,7 +2767,7 @@ fn site_scene_names_match_index_html() {
     while let Some(at) = rest.find("media/") {
         rest = &rest[at..];
         let end = rest
-            .find(|ch: char| matches!(ch, '"' | '\'' | ')' | '?' | '#' | ' '))
+            .find(['"', '\'', ')', '?', '#', ' '])
             .unwrap_or(rest.len());
         let path = rest[..end].strip_prefix("media/").unwrap_or(&rest[..end]);
         if let Some(stem) = path.strip_suffix(".png") {

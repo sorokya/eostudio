@@ -473,6 +473,7 @@ impl GfxPaintDocument {
     }
 
     /// Centre of a palette swatch of `color` in the palette canvas, for scripted taps.
+    #[allow(dead_code)]
     pub fn palette_swatch_point(&self, color: [u8; 3]) -> Option<Point> {
         let index = PALETTE.iter().position(|swatch| *swatch == color)?;
         let col = (index % PALETTE_COLS) as i32;

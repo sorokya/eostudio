@@ -294,8 +294,7 @@ fn inspect_site(root: &Path) -> Result<Report> {
         for (name, value) in &tag.attrs {
             match name.as_str() {
                 "href" => {
-                    if value.starts_with('#') {
-                        let id = &value[1..];
+                    if let Some(id) = value.strip_prefix('#') {
                         if !ids.contains(id) {
                             report
                                 .errors
@@ -310,10 +309,8 @@ fn inspect_site(root: &Path) -> Result<Report> {
                         local_refs.push(value.clone());
                     }
                 }
-                "content" => {
-                    if value.starts_with("media/") {
-                        local_refs.push(value.clone());
-                    }
+                "content" if value.starts_with("media/") => {
+                    local_refs.push(value.clone());
                 }
                 _ => {}
             }
@@ -339,10 +336,10 @@ fn inspect_site(root: &Path) -> Result<Report> {
             }
             images.push((src.to_owned(), width, height));
         }
-        if tag.name == "figure" {
-            if let Some(video) = tag.attr("data-video") {
-                videos.push(video.to_owned());
-            }
+        if tag.name == "figure"
+            && let Some(video) = tag.attr("data-video")
+        {
+            videos.push(video.to_owned());
         }
         if let Some(shot) = tag.attr("data-shot") {
             shots.push(shot.to_owned());
@@ -366,14 +363,14 @@ fn inspect_site(root: &Path) -> Result<Report> {
         // The script only builds media paths from data attributes, but keep an eye on
         // literal local references too so a newly added file cannot go unchecked.
         for literal in string_literals(js) {
-            if literal.starts_with("media/")
+            if (literal.starts_with("media/")
                 || literal.starts_with("fonts/")
                 || literal.ends_with(".css")
-                || literal.ends_with(".js")
+                || literal.ends_with(".js"))
+                && !literal.contains("${")
+                && !literal.ends_with('/')
             {
-                if !literal.contains("${") && !literal.ends_with('/') {
-                    local_refs.push(literal);
-                }
+                local_refs.push(literal);
             }
         }
     }
