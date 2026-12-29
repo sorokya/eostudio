@@ -1902,8 +1902,9 @@ pub fn random_place(
     crate::sample_place::random_place_for(project, current, seed, None)
 }
 
-/// Default sample place: a good tile on the map with the most warp
-/// connections, nearest to that map's middle.
+/// Default sample place: a good tile on the map whose warps lead to the most
+/// different other maps (then the most warps, then key order), nearest to that
+/// map's middle.
 pub fn default_place(project: &Project) -> Option<ClientPlace> {
     default_place_for(project, None)
 }

@@ -539,7 +539,7 @@ impl Command {
             Self::SetQuestMeta { key, .. } => format!("Edit quest metadata {key}"),
             Self::Schema(command) => command.label(),
             Self::WithLabel { label, .. } => label.clone(),
-            Self::LinkNumbers { .. } => "Link Numbers to Records".to_owned(),
+            Self::LinkNumbers { .. } => "Link Records".to_owned(),
             Self::Composite(commands) => commands
                 .first()
                 .map(Self::label)

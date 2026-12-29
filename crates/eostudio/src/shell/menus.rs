@@ -119,9 +119,8 @@ pub mod view {
 /// Project submenu item indices.
 pub mod project {
     pub const VALIDATE: usize = 0;
-    pub const LINK_NUMBERS: usize = 1;
-    pub const EXPORT: usize = 4;
-    pub const UPDATE_SCHEMAS: usize = 6;
+    pub const EXPORT: usize = 3;
+    pub const UPDATE_SCHEMAS: usize = 5;
 }
 
 fn command(id: CommandId) -> MenuItem<Msg> {
@@ -265,7 +264,6 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
             "&Project",
             Menu::new()
                 .item(command(CommandId::Validate))
-                .item(command(CommandId::LinkNumbers))
                 .separator()
                 .item(command(CommandId::ImportProject))
                 .item(export_submenu(false))
@@ -468,9 +466,6 @@ pub fn set_project_commands(ui: &mut Ui<Msg>, form: FormId, enabled: bool) {
         .and_then(MenuItem::submenu_mut)
     {
         if let Some(item) = items.items_mut().get_mut(project::VALIDATE) {
-            item.set_enabled(enabled);
-        }
-        if let Some(item) = items.items_mut().get_mut(project::LINK_NUMBERS) {
             item.set_enabled(enabled);
         }
         if let Some(item) = items.items_mut().get_mut(project::EXPORT) {

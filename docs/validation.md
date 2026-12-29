@@ -16,7 +16,7 @@ schema roles and references, never by hard-coded field names.
 | Code | Severity | Meaning | How to fix |
 |---|---|---|---|
 | `dangling-ref` | error | A reference retains a numeric id from an import because no record had that id (`Value::Ref(Dangling(id))`). | Re-link the field to an existing record with a key, or clear it if the target is optional; check the import report for the missing source id. |
-| `linkable-numbers` | info | The app's Problems panel adds one project hint when unresolved numbers can be linked to existing records. It is computed in the background and is not emitted by `validate()`. | Double-click the row or use its context menu to run Link Numbers to Records. |
+| `linkable-numbers` | info | The app's Problems panel adds one project hint when unresolved numbers can be linked to existing records. It is computed in the background and is not emitted by `validate()`. | Double-click the row or use its context menu action Link Now. |
 | `missing-ref` | error | A reference names a key that does not exist in the target table (or map/quest). | Pick an existing key, create the missing record, or clear the reference. |
 | `value-out-of-bounds` | error | An integer is outside its field encoding's storage capacity, or a string exceeds its `max_length`. | Correct the value to the encoding capacity; imported data always fits the capacity. |
 | `value-out-of-range` | warning | An integer fits its field encoding's capacity but is outside the schema's game range (`min..=max`), naming the field and range. The value still imports, loads and exports byte-identically. | Correct the value to the game range, or update the project's schema if the data legitimately needs a wider field. |
@@ -24,6 +24,7 @@ schema roles and references, never by hard-coded field names.
 | `list-size` | error | A list has fewer or more items than the field's `min_items..=max_items`. | Add/remove items to fit the schema bounds, or update the schema bounds (and layout count encoding) if the format allows it. |
 | `warp-off-map` | error | A warp's source tile lies outside its own map. | Move the warp onto a valid tile (`0..=width`, `0..=height` in the stored map header's coordinates) or remove it. |
 | `warp-target-off-map` | error | A warp's destination coordinate lies outside the destination map. | Pick a destination tile inside the target map's bounds; follow the warp in the map editor to verify it. |
+| `warp-target-blocked` | warning | One or more warps on a source map land on a tile with a blocking tile spec (wall/spec grid cell); the standable check matches the return-warp placement rule. Reported once per source map and destination landing tile at the first warp, naming the spec label when the schema has one (for example "which is blocked by a wall"). | Pick a standable landing tile, or clear the blocking spec if that is intended. |
 | `spawn-off-map` | error | An NPC spawn lies outside its map. | Move the spawn inside the map bounds or remove it. |
 | `sign-off-map` | error | A sign lies outside its map. | Move the sign inside the map bounds or remove it. |
 | `chest-off-map` | error | A chest item spawn lies outside its map. | Move the chest inside the map bounds or remove it. |

@@ -9,6 +9,7 @@ pub mod export;
 pub mod folder;
 pub mod handler;
 pub mod import;
+pub mod link_records;
 pub mod messages;
 pub mod new_project;
 pub mod open_error;

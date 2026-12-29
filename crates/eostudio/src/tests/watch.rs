@@ -1472,6 +1472,12 @@ fn save_continuation_exit_is_dropped_on_cancel_and_exits_after_keep_mine() {
     let keep = wait_dialog_button(&mut h, "Keep Mine");
     h.click_widget(keep);
     let _ = h.render();
+    // The save runs in the background; the exit follows when it is done.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while h.form_state(main_form).is_some() && Instant::now() < deadline {
+        let _ = h.wait_for_message(Duration::from_millis(20));
+        let _ = h.render();
+    }
     assert_eq!(
         h.form_state(main_form),
         None,

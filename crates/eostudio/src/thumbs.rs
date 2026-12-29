@@ -744,7 +744,7 @@ fn decode_key(shared: &Shared, key: &ThumbKey) -> Result<(Image, usize), ThumbEr
         && let Some(graphic) = npc_graphic_from_icon_resource(key.resource_id)
     {
         // Resolve the NPC's representative frame: stand frame when visible,
-        // else first visible walk/attack frame (`gfx_preview::npc_representative_frame`).
+        // else first visible walk/attack frame (`npc_representative_frame`).
         // Normal NPCs stop after decoding their standing frame; the finished
         // thumbnail is cached under the original key by the LRU cache.
         let mut first_error: Option<ThumbError> = None;

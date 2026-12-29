@@ -11,6 +11,8 @@
 //! clicked warp, like the paired edge warps in the original maps; neither side
 //! lands on a warp tile.
 
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
 use bevel::{BorderStyle, Button, FormId, Label, ModalResult, Ui};
 
 use eostudio_core::edit::Command;
@@ -22,102 +24,112 @@ use eostudio_core::map_model::{
 use eostudio_core::project::Project;
 use eostudio_core::record::{Record, RefValue, Value};
 use eostudio_core::schema::{EntityLayerDef, Field, FieldRef, FieldType, Schema};
-use eostudio_render::map::{WarpDest, WarpStyle, assign_warp_styles};
+use eostudio_render::map::{WarpEntry, WarpGroups};
 
 use crate::app::App;
 use crate::documents::DocKey;
 use crate::map_edit::set_record_value_path;
 use crate::msg::{MapMsg, Msg};
 
-/// Resolved data of one warp record, including its stable marker style.
-#[derive(Debug, Clone)]
-pub struct WarpRecordInfo {
-    /// Source tile, when the record has coordinates.
-    pub tile: Option<(i32, i32)>,
-    /// Destination map, when one is referenced.
-    pub dest_map: Option<Key>,
-    /// Landing tile on the destination map (or the map itself for a local warp).
-    pub dest_tile: (i32, i32),
-    /// Stable marker colour and pattern.
-    pub style: WarpStyle,
-    /// Whether the destination map exists in the project.
-    pub valid_destination: bool,
-}
-
-/// Resolves every warp record of `map` in warp-layer record order using the
-/// already cached marker styles.
-pub fn warp_records_with_styles(
-    project: &Project,
-    schema: &Schema,
-    map: &CoreMapDocument,
-    styles: &[WarpStyle],
-) -> Vec<WarpRecordInfo> {
-    let Some(layer) = entity_layer_by_role(schema, "warp") else {
-        return Vec::new();
-    };
-    let records = entity_layer_records(map, &layer.key);
-    records
-        .iter()
-        .enumerate()
-        .map(|(index, record)| {
-            let tile = entity_coord(&layer.fields, record);
-            let mut dest_map = None;
-            let mut dest_tile = (0, 0);
-            let mut valid_destination = false;
-            if let Some(triple) = entity_coord_triples(layer, record)
-                .into_iter()
-                .find(|triple| triple.table.as_deref() == Some("maps") || triple.table.is_none())
-                && let RefValue::Key(target) = triple.map
-            {
-                valid_destination = project.map_documents.contains_key(&target);
-                dest_map = Some(target);
-                dest_tile = (triple.x, triple.y);
-            }
-            WarpRecordInfo {
-                tile,
-                dest_map,
-                dest_tile,
-                style: styles.get(index).copied().unwrap_or_default(),
-                valid_destination,
-            }
-        })
-        .collect()
-}
-
-/// Computes the stable marker styles for every warp record of `map`, in
-/// warp-layer record order, from the project's map keys and destinations.
-pub fn map_warp_styles(
+/// Computes the warp groups for every warp record of `map`, in warp-layer
+/// record order, from the project's map keys and destinations.
+pub fn map_warp_groups(
     project: &Project,
     schema: &Schema,
     map_key: &Key,
     map: &CoreMapDocument,
-) -> Vec<WarpStyle> {
+) -> WarpGroups {
+    map_warp_groups_named(project, schema, map_key.as_str(), map)
+}
+
+/// Computes warp groups with an explicit current-map name (for scenes built
+/// from a map clone without its key).
+pub fn map_warp_groups_named(
+    project: &Project,
+    schema: &Schema,
+    current_map: &str,
+    map: &CoreMapDocument,
+) -> WarpGroups {
     let Some(layer) = entity_layer_by_role(schema, "warp") else {
-        return Vec::new();
+        return WarpGroups::compute(current_map, &[]);
     };
+    struct OwnedWarp {
+        source_tile: Option<(i32, i32)>,
+        dest_map: Option<Key>,
+        dest_tile: (i32, i32),
+        valid: bool,
+    }
     let records = entity_layer_records(map, &layer.key);
-    let mut owned: Vec<(Option<Key>, (i32, i32), bool)> = Vec::with_capacity(records.len());
+    let mut owned: Vec<OwnedWarp> = Vec::with_capacity(records.len());
     for record in records {
-        let mut entry = (None, (0, 0), false);
+        let tile = entity_coord(&layer.fields, record);
+        let mut entry = OwnedWarp {
+            source_tile: tile,
+            dest_map: None,
+            dest_tile: (0, 0),
+            valid: false,
+        };
         if let Some(triple) = entity_coord_triples(layer, record)
             .into_iter()
             .find(|triple| triple.table.as_deref() == Some("maps") || triple.table.is_none())
             && let RefValue::Key(target) = triple.map
         {
-            let valid = project.map_documents.contains_key(&target);
-            entry = (Some(target), (triple.x, triple.y), valid);
+            entry.dest_map = Some(target);
+            entry.dest_tile = (triple.x, triple.y);
+            entry.valid = project
+                .map_documents
+                .contains_key(entry.dest_map.as_ref().expect("just set"));
         }
         owned.push(entry);
     }
-    let destinations: Vec<WarpDest<'_>> = owned
+    let entries: Vec<WarpEntry<'_>> = owned
         .iter()
-        .map(|(dest_map, dest_tile, valid)| WarpDest {
-            dest_map: dest_map.as_ref().map(Key::as_str),
-            dest_tile: *dest_tile,
-            valid_destination: *valid,
+        .map(|entry| WarpEntry {
+            source_tile: entry.source_tile,
+            dest_map: entry.dest_map.as_ref().map(Key::as_str),
+            dest_tile: entry.dest_tile,
+            valid_destination: entry.valid,
         })
         .collect();
-    assign_warp_styles(map_key.as_str(), &destinations)
+    WarpGroups::compute(current_map, &entries)
+}
+
+/// Number of warps in the other-map doorway group containing the warp record
+/// at `tile`/`selected`, or 0 when it is alone or local.
+pub fn warp_group_size_for_record(
+    project: &Project,
+    schema: &Schema,
+    map_key: &Key,
+    map: &CoreMapDocument,
+    layer_key: &str,
+    tile: (i32, i32),
+    selected: usize,
+) -> usize {
+    let Some(def) = schema.entity_layer(layer_key) else {
+        return 0;
+    };
+    let records = entity_layer_records(map, &def.key);
+    let Some(global_index) = records
+        .iter()
+        .enumerate()
+        .filter(|(_, record)| entity_coord(&def.fields, record) == Some(tile))
+        .nth(selected)
+        .map(|(index, _)| index)
+    else {
+        return 0;
+    };
+    let groups = map_warp_groups(project, schema, map_key, map);
+    let Some(group) = groups
+        .group_of(global_index)
+        .and_then(|group_id| groups.group(group_id))
+    else {
+        return 0;
+    };
+    if group.local || group.warps.len() <= 1 {
+        0
+    } else {
+        group.warps.len()
+    }
 }
 
 /// A warp found on a tile.
@@ -128,6 +140,43 @@ pub struct WarpAt {
     pub dest_map: Key,
     pub dest_tile: (i32, i32),
     pub record: Record,
+}
+
+/// Which warps a destination picker updates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum WarpDestinationScope {
+    ThisWarp,
+    Doorway,
+}
+
+/// Snapshot of an in-progress local landing drag on the map.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WarpLandingDrag {
+    pub start_tile: (i32, i32),
+    pub landing_tiles: Vec<(i32, i32)>,
+    pub delta: (i32, i32),
+    pub moved: bool,
+}
+
+/// Planned landing move: the local map command and any warps on other maps
+/// landing on the same tiles.
+#[derive(Debug, Clone)]
+pub struct LandingMovePlan {
+    pub local_command: Option<Command>,
+    pub other_commands: Vec<Command>,
+    pub other_count: usize,
+    pub affected_maps: Vec<Key>,
+    pub new_landing_tiles: Vec<(i32, i32)>,
+}
+
+/// A pending question asking whether warps on other maps should move too.
+#[derive(Debug)]
+pub struct PendingLandingMove {
+    pub form: FormId,
+    pub doc: DocKey,
+    pub local_command: Option<Command>,
+    pub other_commands: Vec<Command>,
+    pub affected_maps: Vec<Key>,
 }
 
 /// One tile offset tried for the return warp pair (same direction on both maps).
@@ -152,8 +201,7 @@ pub struct ReturnPlan {
 pub struct SourceEdit {
     pub map_key: Key,
     pub layer: String,
-    pub tile: (i32, i32),
-    pub records: Vec<Record>,
+    pub changes: Vec<((i32, i32), Vec<Record>)>,
 }
 
 /// One deferred return-warp action waiting for the modal prompt.
@@ -264,6 +312,26 @@ pub fn warp_destination_paths(
     record: &Record,
 ) -> Option<(String, String, String)> {
     find_warp_paths_in(&layer.fields, record, "")
+}
+
+/// Schema integer bounds for a nested record field path.
+pub fn field_bounds_for_path(fields: &[Field], path: &str) -> (i64, i64) {
+    let segments: Vec<&str> = path.split('.').collect();
+    fn find(fields: &[Field], segments: &[&str]) -> Option<(i64, i64)> {
+        let (first, rest) = segments.split_first()?;
+        let field = fields.iter().find(|field| field.name == *first)?;
+        if rest.is_empty() {
+            return match &field.ty {
+                FieldType::Int { min, max } => Some((*min, *max)),
+                _ => None,
+            };
+        }
+        match &field.ty {
+            FieldType::Struct(subfields) => find(subfields, rest),
+            _ => None,
+        }
+    }
+    find(fields, &segments).unwrap_or((0, 64008))
 }
 
 fn set_warp_destination(
@@ -504,6 +572,26 @@ fn refresh_open_map_documents(app: &mut App, ui: &mut Ui<Msg>, keys: &[Key]) {
     }
 }
 
+fn source_edit_command(project: &Project, source: &SourceEdit) -> Option<Command> {
+    let mut commands = Vec::new();
+    for (tile, records) in &source.changes {
+        if let Some(command) = replace_records_command(
+            project,
+            &source.map_key,
+            &source.layer,
+            *tile,
+            records.clone(),
+        ) {
+            commands.push(command);
+        }
+    }
+    match commands.len() {
+        0 => None,
+        1 => commands.pop(),
+        _ => Some(Command::Composite(commands)),
+    }
+}
+
 /// Applies a return warp (and optional source destination change) as one undo
 /// step on `active_doc`.
 pub fn apply_return_warp(
@@ -518,13 +606,7 @@ pub fn apply_return_warp(
         return false;
     };
     if let Some(source) = source
-        && let Some(command) = replace_records_command(
-            &open.project,
-            &source.map_key,
-            &source.layer,
-            source.tile,
-            source.records.clone(),
-        )
+        && let Some(command) = source_edit_command(&open.project, source)
     {
         commands.push(command);
     }
@@ -588,8 +670,7 @@ fn source_edit_from_map(
     Some(SourceEdit {
         map_key: map_key.clone(),
         layer: layer.to_owned(),
-        tile,
-        records,
+        changes: vec![(tile, records)],
     })
 }
 
@@ -712,6 +793,75 @@ pub fn create_return_warp_request(
     }
 }
 
+/// Builds a source edit for every warp in the doorway group containing the
+/// selected warp, moving each landing tile by the same offset so adjacent
+/// landing tiles keep their arrangement.
+#[allow(clippy::too_many_arguments)]
+fn source_group_edit(
+    project: &Project,
+    schema: &Schema,
+    source_map: &Key,
+    layer: &EntityLayerDef,
+    map: &CoreMapDocument,
+    source_tile: (i32, i32),
+    selected: usize,
+    dest_map: &Key,
+    dest_tile: (i32, i32),
+) -> Option<SourceEdit> {
+    let records = entity_layer_records(map, &layer.key);
+    let selected_global = records
+        .iter()
+        .enumerate()
+        .filter(|(_, record)| entity_coord(&layer.fields, record) == Some(source_tile))
+        .nth(selected)?
+        .0;
+    let groups = map_warp_groups(project, schema, source_map, map);
+    let group = groups.group(groups.group_of(selected_global)?)?;
+    if group.warps.len() <= 1 {
+        return None;
+    }
+    let old_record = records.get(selected_global)?;
+    let old_triple = entity_coord_triples(layer, old_record)
+        .into_iter()
+        .find(|triple| triple.table.as_deref() == Some("maps") || triple.table.is_none())?;
+    let old_tile = (old_triple.x, old_triple.y);
+    let delta = (dest_tile.0 - old_tile.0, dest_tile.1 - old_tile.1);
+    let group_warps: HashSet<usize> = group.warps.iter().copied().collect();
+    let group_tiles: BTreeSet<(i32, i32)> = group.source_tiles.iter().copied().collect();
+    let mut changes: BTreeMap<(i32, i32), Vec<Record>> = BTreeMap::new();
+    for &tile in &group_tiles {
+        changes.insert(tile, entity_cell_records(map, layer, tile.0, tile.1));
+    }
+    let mut local_index: HashMap<(i32, i32), usize> = HashMap::new();
+    for (global_index, record) in records.iter().enumerate() {
+        let Some(tile) = entity_coord(&layer.fields, record) else {
+            continue;
+        };
+        if !group_tiles.contains(&tile) {
+            continue;
+        }
+        let position = local_index.entry(tile).or_insert(0);
+        let change = changes.get_mut(&tile)?;
+        let slot = change.get_mut(*position)?;
+        *position += 1;
+        if !group_warps.contains(&global_index) {
+            continue;
+        }
+        let triple = entity_coord_triples(layer, record)
+            .into_iter()
+            .find(|triple| triple.table.as_deref() == Some("maps") || triple.table.is_none())?;
+        let new_tile = (triple.x + delta.0, triple.y + delta.1);
+        let mut updated = record.clone();
+        set_warp_destination(&mut updated, layer, dest_map, new_tile.0, new_tile.1);
+        *slot = updated;
+    }
+    Some(SourceEdit {
+        map_key: source_map.clone(),
+        layer: layer.key.clone(),
+        changes: changes.into_iter().collect(),
+    })
+}
+
 /// Called after the coordinate picker picked a warp destination while editing
 /// an existing warp in place: offers (or directly creates) a return warp in
 /// the same undo step as the destination change, or just changes the
@@ -727,6 +877,7 @@ pub fn destination_picked(
     y_path: &str,
     dest_map: &Key,
     dest_tile: (i32, i32),
+    scope: WarpDestinationScope,
 ) -> bool {
     let DocKey::Map(source_map) = doc_key else {
         return false;
@@ -779,14 +930,38 @@ pub fn destination_picked(
             y_path,
             Value::Int(i64::from(dest_tile.1)),
         );
-        let source = source_edit_from_map(
-            app,
-            source_map,
-            layer_key,
-            source_tile,
-            selected,
-            new_record.clone(),
-        );
+        let source = if scope == WarpDestinationScope::Doorway {
+            source_group_edit(
+                &open.project,
+                schema,
+                source_map,
+                layer,
+                map,
+                source_tile,
+                selected,
+                dest_map,
+                dest_tile,
+            )
+            .or_else(|| {
+                source_edit_from_map(
+                    app,
+                    source_map,
+                    layer_key,
+                    source_tile,
+                    selected,
+                    new_record.clone(),
+                )
+            })
+        } else {
+            source_edit_from_map(
+                app,
+                source_map,
+                layer_key,
+                source_tile,
+                selected,
+                new_record.clone(),
+            )
+        };
         let kind_record = entity_cell_records(map, layer, source_tile.0, source_tile.1)
             .get(selected)
             .cloned()
@@ -844,13 +1019,7 @@ fn apply_source_edit(
     };
     let doc_key = app.documents[index].key.clone();
     let Some((command, label)) = app.open.as_ref().and_then(|open| {
-        let command = replace_records_command(
-            &open.project,
-            &source.map_key,
-            &source.layer,
-            source.tile,
-            source.records.clone(),
-        )?;
+        let command = source_edit_command(&open.project, source)?;
         let schema = open.project.map_schema()?;
         let def = schema.entity_layer(&source.layer)?;
         Some((
@@ -871,6 +1040,259 @@ fn apply_source_edit(
     if applied {
         crate::map_edit::entity_edit::sync_from_map(app, index);
         crate::map_edit::refresh_document_editor(app, ui, index, true);
+    }
+    applied
+}
+
+fn moved_landing_command(
+    project: &Project,
+    schema: &Schema,
+    source_map: &Key,
+    target_map: &Key,
+    landing_tiles: &[(i32, i32)],
+    delta: (i32, i32),
+) -> Option<(Command, usize)> {
+    let layer = entity_layer_by_role(schema, "warp")?;
+    let map = project.map_documents.get(source_map)?;
+    let records = entity_layer_records(map, &layer.key);
+    let old = records.to_vec();
+    let mut new_records = old.clone();
+    let mut changed = 0usize;
+    for record in &mut new_records {
+        let Some(triple) = entity_coord_triples(layer, record)
+            .into_iter()
+            .find(|triple| triple.table.as_deref() == Some("maps") || triple.table.is_none())
+        else {
+            continue;
+        };
+        if triple.map != RefValue::Key(target_map.clone())
+            || !landing_tiles.contains(&(triple.x, triple.y))
+        {
+            continue;
+        }
+        let new_tile = (triple.x + delta.0, triple.y + delta.1);
+        set_warp_destination(record, layer, target_map, new_tile.0, new_tile.1);
+        changed += 1;
+    }
+    if changed == 0 {
+        return None;
+    }
+    let command = Command::SetMapEntityTiles {
+        key: source_map.clone(),
+        layer: layer.key.clone(),
+        old,
+        new: new_records,
+    };
+    Some((command, changed))
+}
+
+/// Plans moving the local landing tiles of a warp group by `delta`, plus any
+/// warps on other maps that land on those tiles.
+pub fn plan_landing_move(
+    project: &Project,
+    schema: &Schema,
+    map_key: &Key,
+    landing_tiles: &[(i32, i32)],
+    delta: (i32, i32),
+) -> LandingMovePlan {
+    let mut local_command = None;
+    let mut other_commands = Vec::new();
+    let mut other_count = 0usize;
+    let mut affected_maps = Vec::new();
+    if let Some((command, _)) =
+        moved_landing_command(project, schema, map_key, map_key, landing_tiles, delta)
+    {
+        local_command = Some(command);
+        affected_maps.push(map_key.clone());
+    }
+    let mut keys: Vec<&Key> = project.map_documents.keys().collect();
+    keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+    for key in keys {
+        if key == map_key {
+            continue;
+        }
+        if let Some((command, count)) =
+            moved_landing_command(project, schema, key, map_key, landing_tiles, delta)
+        {
+            other_commands.push(command);
+            other_count += count;
+            affected_maps.push(key.clone());
+        }
+    }
+    let mut new_landing_tiles: Vec<(i32, i32)> = landing_tiles
+        .iter()
+        .map(|tile| (tile.0 + delta.0, tile.1 + delta.1))
+        .collect();
+    new_landing_tiles.sort_unstable();
+    new_landing_tiles.dedup();
+    LandingMovePlan {
+        local_command,
+        other_commands,
+        other_count,
+        affected_maps,
+        new_landing_tiles,
+    }
+}
+
+fn set_landing_preview(app: &mut App, doc_key: &DocKey, tiles: Option<Vec<(i32, i32)>>) {
+    let Some(index) = app
+        .documents
+        .iter()
+        .position(|document| &document.key == doc_key)
+    else {
+        return;
+    };
+    if let Some(doc) = app.documents[index].map.as_mut() {
+        doc.warp_landing_preview = tiles;
+    }
+}
+
+fn apply_landing_commands(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    doc_key: &DocKey,
+    commands: Vec<Command>,
+) -> bool {
+    let commands: Vec<Command> = commands
+        .into_iter()
+        .filter(|command| {
+            let open = app.open.as_ref();
+            open.is_some_and(|open| command.validate(&open.project).is_ok())
+        })
+        .collect();
+    if commands.is_empty() {
+        return false;
+    }
+    let command = match commands.len() {
+        1 => commands.into_iter().next().expect("one command"),
+        _ => Command::Composite(commands),
+    };
+    let command = Command::WithLabel {
+        label: "Move warp landing".to_owned(),
+        command: Box::new(command),
+    };
+    let applied = app.execute_command(ui, doc_key, command, false).is_ok();
+    if !applied {
+        return false;
+    }
+    if let Some(index) = app
+        .documents
+        .iter()
+        .position(|document| &document.key == doc_key)
+    {
+        crate::map_edit::entity_edit::sync_from_map(app, index);
+        crate::map_edit::refresh_document_editor(app, ui, index, true);
+    }
+    true
+}
+
+/// Applies a landing move, asking first when warps on other maps land on the
+/// same tiles unless `ask` is false.
+pub fn begin_landing_move(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    doc_key: &DocKey,
+    map_key: &Key,
+    plan: LandingMovePlan,
+) -> bool {
+    if plan.other_count == 0 {
+        set_landing_preview(app, doc_key, None);
+        let commands: Vec<Command> = plan.local_command.into_iter().collect();
+        let applied = apply_landing_commands(app, ui, doc_key, commands);
+        if applied {
+            crate::shell::status::set_message(ui, app.status, "Moved warp landing");
+        }
+        return applied;
+    }
+    let mut forms = ui.form();
+    let width = 420;
+    let height = 116;
+    let message = if plan.other_count == 1 {
+        "1 warp on other maps also lands here. Move it too?".to_owned()
+    } else {
+        format!(
+            "{} warps on other maps also land here. Move them too?",
+            plan.other_count
+        )
+    };
+    forms = forms
+        .caption("Move Other Warps")
+        .client_size(width, height)
+        .border(BorderStyle::Dialog)
+        .modal(app.form)
+        .centered()
+        .on_result(|result| Msg::Map(MapMsg::LandingMoveResult { result }));
+    forms.add(
+        Label::new(message)
+            .show_accel_char(false)
+            .word_wrap(true)
+            .auto_size(false)
+            .bounds(16, 16, width - 32, 42),
+    );
+    let no_x = width - 16 - 80;
+    let yes_x = no_x - 8 - 80;
+    let yes = forms.add(
+        Button::new("&Yes")
+            .default(true)
+            .modal_result(ModalResult::Yes)
+            .bounds(yes_x, height - 35, 80, 23),
+    );
+    let _ = forms.add(
+        Button::new("&No")
+            .cancel(true)
+            .modal_result(ModalResult::No)
+            .bounds(no_x, height - 35, 80, 23),
+    );
+    forms.ui().focus(yes);
+    let form_id = forms.id();
+    app.pending_landing_move = Some(PendingLandingMove {
+        form: form_id,
+        doc: doc_key.clone(),
+        local_command: plan.local_command,
+        other_commands: plan.other_commands,
+        affected_maps: plan.affected_maps,
+    });
+    let _ = map_key;
+    true
+}
+
+/// Answers the pending "move warps on other maps too?" prompt.
+pub fn handle_landing_move_result(app: &mut App, ui: &mut Ui<Msg>, result: ModalResult) -> bool {
+    let Some(pending) = app.pending_landing_move.take() else {
+        return false;
+    };
+    ui.close(pending.form);
+    let mut commands = Vec::new();
+    match result {
+        ModalResult::Yes => {
+            if let Some(command) = pending.local_command {
+                commands.push(command);
+            }
+            commands.extend(pending.other_commands);
+        }
+        ModalResult::No => {
+            if let Some(command) = pending.local_command {
+                commands.push(command);
+            }
+        }
+        _ => {
+            set_landing_preview(app, &pending.doc, None);
+            crate::map_edit::refresh_overlay_at(
+                app,
+                ui,
+                app.documents
+                    .iter()
+                    .position(|document| document.key == pending.doc)
+                    .unwrap_or(0),
+            );
+            return false;
+        }
+    }
+    set_landing_preview(app, &pending.doc, None);
+    let applied = apply_landing_commands(app, ui, &pending.doc, commands);
+    if applied {
+        crate::shell::status::set_message(ui, app.status, "Moved warp landing");
+        refresh_open_map_documents(app, ui, &pending.affected_maps);
     }
     applied
 }
@@ -903,13 +1325,7 @@ pub fn handle_prompt_result(app: &mut App, ui: &mut Ui<Msg>, result: ModalResult
         ModalResult::No if pending.can_decline => {
             if let Some(source) = pending.source.as_ref()
                 && let Some(open) = app.open.as_ref()
-                && let Some(command) = replace_records_command(
-                    &open.project,
-                    &source.map_key,
-                    &source.layer,
-                    source.tile,
-                    source.records.clone(),
-                )
+                && let Some(command) = source_edit_command(&open.project, source)
             {
                 let _ = open;
                 let ok = app

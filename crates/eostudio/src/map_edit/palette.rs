@@ -3453,8 +3453,8 @@ fn build_stamp_field(
         if let Some(coord) = &stamp_field.coord {
             let pick = ui.add(
                 form,
-                Button::new("Pick on Map\u{2026}")
-                    .hint("Choose the destination map, X and Y on the map")
+                Button::new("Pick Landing Tile\u{2026}")
+                    .hint("Choose the destination map and landing tile")
                     .bounds(x, y + 24, width, 21)
                     .on_click(Msg::Map(MapMsg::Edit {
                         doc: doc_key.clone(),

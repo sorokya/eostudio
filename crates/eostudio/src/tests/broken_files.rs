@@ -230,14 +230,16 @@ fn broken_record_fixed_outside_reloads_by_itself() {
         })
     });
     h.run_timers_after(Duration::from_millis(400));
-    let _ = h.render();
-    assert!(
-        h.app()
-            .problem_state
-            .view
-            .iter()
-            .all(|row| row.problem.code != validate::BROKEN_FILE),
-        "broken-file problem disappears after fixing"
+    // Problems are computed in the background; wait for the new list.
+    wait_until(
+        &mut h,
+        "the broken-file problem disappears after fixing",
+        |app| {
+            app.problem_state
+                .view
+                .iter()
+                .all(|row| row.problem.code != validate::BROKEN_FILE)
+        },
     );
     drop(hooks2);
     drop(hooks);

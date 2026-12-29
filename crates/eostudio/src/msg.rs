@@ -1442,6 +1442,11 @@ pub enum MapMsg {
         doc: DocKey,
         node: NodeId,
     },
+    /// The pointer entered or left an Entity List row.
+    EntityHover {
+        doc: DocKey,
+        node: Option<NodeId>,
+    },
     /// An Entity List row was opened with Enter or a double-click.
     EntityOpen {
         doc: DocKey,
@@ -1452,6 +1457,17 @@ pub enum MapMsg {
         doc: DocKey,
         row: usize,
     },
+    /// The rest timer after pointing at a warp destination fired.
+    WarpPictureRest {
+        doc: DocKey,
+        token: u64,
+    },
+    /// A background destination picture finished rendering.
+    WarpPictureReady {
+        doc: DocKey,
+        key: crate::map_doc::WarpPictureKey,
+        image: Option<bevel::Image>,
+    },
     /// The context menu asked for a return warp for the warp at `tile`.
     CreateReturnWarp {
         doc: DocKey,
@@ -1459,6 +1475,10 @@ pub enum MapMsg {
     },
     /// The Create Return Warp prompt/conflict dialog closed.
     ReturnWarpResult {
+        result: ModalResult,
+    },
+    /// The "move warps on other maps too?" prompt closed.
+    LandingMoveResult {
         result: ModalResult,
     },
     /// A stacked Entity List row was expanded.
@@ -1574,6 +1594,10 @@ pub enum CoordPickerMsg {
     #[allow(dead_code)] // available for scripted tests and callers
     CenterOn {
         tile: Option<(i32, i32)>,
+    },
+    /// The warp destination picker's apply-to choice changed.
+    WarpScope {
+        scope: crate::map_edit::warps::WarpDestinationScope,
     },
     /// The map selector link or drop button was clicked.
     OpenMapList,
@@ -1794,8 +1818,6 @@ pub enum MenuMsg {
     FindPrevious,
     GoTo,
     Validate,
-    /// Link every unresolved reference number in the project to its record.
-    LinkNumbers,
     UpdateSchemas,
     ImportProject,
     ExportProject(usize),
@@ -1879,6 +1901,10 @@ pub enum ProjectMsg {
     /// The typing pause timer fired after targeted edits: run the full
     /// derived-surface refresh once.
     TypingRefreshPause,
+    /// The quiet-pause timer fired: show the pending Link Records question if ready.
+    LinkPromptTimer,
+    /// The Link Records question closed with Yes or No.
+    LinkPromptResult(ModalResult),
     OpenDialogPath(String),
     OpenDialogBrowse,
     OpenDialogRecent(usize),
@@ -2646,8 +2672,13 @@ pub enum ProblemsMsg {
         validate_ms: u64,
         announce: bool,
     },
-    /// A background count of unresolved numbers that can be linked finished.
-    LinkableReady { token: u64, count: usize },
+    /// A background summary of unresolved numbers that can be linked finished.
+    LinkableReady {
+        token: u64,
+        project_token: u64,
+        summary: eostudio_core::link::LinkableSummary,
+        offer: bool,
+    },
     /// Show or hide one severity in the list.
     SetSeverity(Severity, bool),
     /// Filter by one rule/category row (`None` or 0 is all rules).

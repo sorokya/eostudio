@@ -6269,6 +6269,137 @@ fn r7_client_view_draws_only_graphic_layers_and_the_subject() {
 }
 
 #[test]
+fn r7_client_view_default_place_prefers_distinct_warp_destinations() {
+    use eostudio_core::map_model::{MapDocument, set_map_name, set_map_size};
+    use eostudio_core::schema::{DrawPass, FieldType};
+
+    let mut project = Project::from_preset("0.3.x", "Warp Ranking").expect("create preset");
+    let schema = project.map_schema().expect("map schema").clone();
+    let warp_layer = entity_layer_by_role(&schema, "warp")
+        .expect("warp layer")
+        .clone();
+    let ground = schema
+        .map
+        .as_ref()
+        .expect("map schema")
+        .graphic_layers
+        .iter()
+        .find(|layer| layer.pass == DrawPass::Ground)
+        .expect("ground layer");
+    let source_x = warp_layer
+        .fields
+        .iter()
+        .find(|field| field.role(&Role::CoordX(None)))
+        .expect("warp x field");
+    let source_y = warp_layer
+        .fields
+        .iter()
+        .find(|field| field.role(&Role::CoordY(None)))
+        .expect("warp y field");
+    let destination_struct = warp_layer
+        .fields
+        .iter()
+        .find_map(|field| {
+            let FieldType::Struct(subfields) = &field.ty else {
+                return None;
+            };
+            let map_field = subfields.iter().find(|subfield| {
+                subfield
+                    .roles
+                    .iter()
+                    .any(|role| matches!(role, Role::CoordMap(None)))
+            })?;
+            let x_field = subfields.iter().find(|subfield| {
+                subfield
+                    .roles
+                    .iter()
+                    .any(|role| matches!(role, Role::CoordX(None)))
+            })?;
+            let y_field = subfields.iter().find(|subfield| {
+                subfield
+                    .roles
+                    .iter()
+                    .any(|role| matches!(role, Role::CoordY(None)))
+            })?;
+            Some((
+                field.name.clone(),
+                map_field.name.clone(),
+                x_field.name.clone(),
+                y_field.name.clone(),
+            ))
+        })
+        .expect("warp destination struct fields");
+    let mut add_map = |key_name: &str, destinations: &[&str]| {
+        let mut map = MapDocument::empty(&schema);
+        set_map_name(&mut map, &schema, key_name);
+        set_map_size(&mut map, &schema, 19, 19);
+        if let Some(fill) = &ground.fill_field {
+            map.header.insert(fill.clone(), Value::Int(1));
+        }
+        for (index, destination) in destinations.iter().enumerate() {
+            let mut record = Record::new();
+            record.insert(source_x.name.clone(), Value::Int((index % 20) as i64));
+            record.insert(source_y.name.clone(), Value::Int((index / 20) as i64));
+            let mut to = Record::new();
+            to.insert(
+                destination_struct.1.clone(),
+                Value::Ref(RefValue::Key(
+                    Key::new(*destination).expect("destination key"),
+                )),
+            );
+            to.insert(destination_struct.2.clone(), Value::Int(1));
+            to.insert(destination_struct.3.clone(), Value::Int(1));
+            record.insert(destination_struct.0.clone(), Value::Struct(to));
+            map.entity_layers
+                .get_mut(&warp_layer.key)
+                .expect("warp records")
+                .push(record);
+        }
+        project.insert_map_document(Key::new(key_name).expect("map key"), map);
+    };
+
+    // A maze with 100 warps all leading to one map.
+    add_map("aaa_maze", &["dest_a"; 100]);
+    // A town with 3 warps leading to 3 different maps.
+    add_map("zzz_town", &["dest_a", "dest_b", "dest_c"]);
+    add_map("dest_a", &[]);
+    add_map("dest_b", &[]);
+    add_map("dest_c", &[]);
+
+    let place = crate::client_view::default_place(&project).expect("a default place");
+    assert_eq!(
+        place.map.as_str(),
+        "zzz_town",
+        "the town with 3 destinations beats the maze with 100 warps to one map"
+    );
+}
+
+#[test]
+fn r7_sample_place_hiding_layers_follow_schema_draw_pass() {
+    use eostudio_core::schema::{DrawPass, presets};
+
+    let schema = presets::load_table("0.3.x", "maps").expect("maps schema");
+    let layers = &schema.map.as_ref().expect("map schema").graphic_layers;
+    assert!(
+        layers
+            .iter()
+            .any(|layer| layer.pass == DrawPass::Row && !layer.gfx.eq_ignore_ascii_case("gfx004")),
+        "the preset has row-pass layers beyond the old object/wall/roof graphics"
+    );
+    for layer in layers {
+        let expected = matches!(layer.pass, DrawPass::Row | DrawPass::Overlay2);
+        assert_eq!(
+            crate::sample_place::is_hiding_layer(layer),
+            expected,
+            "hiding follows the schema draw pass for layer `{}` ({:?}, {})",
+            layer.key,
+            layer.pass,
+            layer.gfx
+        );
+    }
+}
+
+#[test]
 fn r7_client_view_places_are_good_tiles_on_best_warp_map() {
     use eostudio_core::map_model::{
         entity_layer_by_role, entity_layer_records, graphic_cell, layer_fill_tile, map_tile_size,
@@ -6291,7 +6422,7 @@ fn r7_client_view_places_are_good_tiles_on_best_warp_map() {
     let hiding: Vec<_> = map_schema
         .graphic_layers
         .iter()
-        .filter(|layer| matches!(layer.gfx.as_str(), "gfx004" | "gfx006" | "gfx007"))
+        .filter(|layer| matches!(layer.pass, DrawPass::Row | DrawPass::Overlay2))
         .collect();
     let ground_at = |map: &eostudio_core::map_model::MapDocument, x: i32, y: i32| -> i32 {
         graphic_cell(map, &ground.key, x, y).unwrap_or_else(|| layer_fill_tile(map, ground))
@@ -6361,23 +6492,54 @@ fn r7_client_view_places_are_good_tiles_on_best_warp_map() {
         "default_place stays fast after the first call: {per_call_ms:.3} ms"
     );
     let warp_def = entity_layer_by_role(&schema, "warp").expect("warp layer");
-    let warp_counts: Vec<usize> = project
+    let connections = |map_key: &Key| -> usize {
+        let Some(map) = project.map_documents.get(map_key) else {
+            return 0;
+        };
+        entity_layer_records(map, &warp_def.key)
+            .iter()
+            .filter_map(|record| {
+                entity_coord_triples(warp_def, record)
+                    .into_iter()
+                    .find_map(|triple| {
+                        if triple.table.as_deref() != Some(schema.table.as_str()) {
+                            return None;
+                        }
+                        match triple.map {
+                            RefValue::Key(destination)
+                                if destination != *map_key
+                                    && project.map_documents.contains_key(&destination) =>
+                            {
+                                Some(destination)
+                            }
+                            _ => None,
+                        }
+                    })
+            })
+            .collect::<BTreeSet<_>>()
+            .len()
+    };
+    let default_connections = connections(&default.map);
+    let best_connections = project
         .map_documents
-        .values()
-        .map(|map| entity_layer_records(map, &warp_def.key).len())
-        .collect();
-    if warp_counts.iter().any(|count| *count > 0) {
-        let best = *warp_counts.iter().max().unwrap_or(&0);
-        let default_wars = project
-            .map_documents
-            .get(&default.map)
-            .map(|map| entity_layer_records(map, &warp_def.key).len())
-            .unwrap_or(0);
-        assert_eq!(
-            default_wars, best,
-            "default place comes from the map with the most warp connections"
-        );
-    }
+        .keys()
+        .map(&connections)
+        .max()
+        .unwrap_or(0);
+    assert!(
+        default_connections >= 10,
+        "default place is on a map whose warps lead to at least 10 other maps: {} ({default_connections})",
+        default.map.as_str()
+    );
+    assert_eq!(
+        (default.map.as_str(), default_connections),
+        ("aeven", 29),
+        "the test data's best-connected map is the town Aeven"
+    );
+    assert_eq!(
+        default_connections, best_connections,
+        "default place comes from the map whose warps lead to the most different other maps"
+    );
     assert!(
         good_tile(&default),
         "default place is a good sample tile: {default:?}"
