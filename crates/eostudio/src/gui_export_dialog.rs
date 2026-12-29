@@ -60,6 +60,7 @@ pub struct GuiExportDialog {
     pub last_error: String,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn show_dialog(
     ui: &mut Ui<Msg>,
     owner: FormId,

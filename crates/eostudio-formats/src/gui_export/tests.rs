@@ -271,7 +271,7 @@ fn export_carries_the_new_format_fields() {
     assert_eq!(model.theme.default_style.color, "#000000");
     let main_menu = &model.screens["main-menu"];
     assert!(!main_menu.wheel);
-    assert!(!main_menu.behind.is_empty() == false || main_menu.behind.is_empty());
+    assert!(main_menu.behind.is_empty());
     assert!(main_menu.previews.iter().any(|preview| preview.main));
     let shop = &model.screens["shop"];
     assert!(shop.behind.iter().any(|key| key == "main"));
@@ -869,7 +869,7 @@ main = true
     title.text = Some("Project shop".to_owned());
     project.screens.insert("shop".to_owned(), changed_shop);
 
-    let data = project.merged(&base);
+    let data = project.merged(base);
     let mut images = SpriteImages::new();
     images.insert(
         (2, 127),
