@@ -209,6 +209,44 @@ fn opens_from_tree_and_with_f5_and_draws_real_map_and_shop() {
 }
 
 #[test]
+fn try_it_hint_lives_in_the_status_bar_not_a_canvas_tooltip() {
+    let Some((mut h, _temp, _hooks)) = open_project("gui-try-hint", 1024, 768) else {
+        return;
+    };
+    let doc = open_try_it(&mut h, "shop");
+    let canvas = try_it_doc(&h, &doc).canvas;
+    assert!(
+        h.ui()[canvas].hint_text().is_empty(),
+        "the game view has no hover tooltip: {:?}",
+        h.ui()[canvas].hint_text()
+    );
+    assert!(h.ui()[canvas].tooltip_content().is_none());
+
+    let point = point_for(&h, &doc, 320, 240);
+    h.pointer_move(point);
+    settle(&mut h);
+    h.run_timers_after(Duration::from_millis(800));
+    let _ = h.render();
+    assert!(
+        !h.ui().has_tooltip(),
+        "resting on the game view opens no tooltip: {:?}",
+        h.ui().tooltip_text()
+    );
+    assert_eq!(
+        status_message_text(&mut h),
+        "Click and type in the game; Esc closes the top window"
+    );
+
+    h.pointer_leave();
+    settle(&mut h);
+    assert!(h.app().status_hint.is_none());
+    assert_ne!(
+        status_message_text(&mut h),
+        "Click and type in the game; Esc closes the top window"
+    );
+}
+
+#[test]
 fn screen_editor_try_it_button_and_tools_menu() {
     let menu = crate::shell::menus::main_menu(&[], &[]);
     let captions: Vec<String> = menu

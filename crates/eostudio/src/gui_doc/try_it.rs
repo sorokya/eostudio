@@ -2003,7 +2003,6 @@ pub(crate) fn build_document(
             .color(DARK_GROUND)
             .focusable(true)
             .accessible_name("Try It game view")
-            .hint("Click and type in the game; Esc closes the top window")
             .bounds(0, TOOLBAR_HEIGHT, 640, 480)
             .on_mouse(move |event| {
                 Some(Msg::Gui(GuiMsg::TryIt(TryItMsg::Mouse {
@@ -3677,6 +3676,13 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: TryItMsg)
             else {
                 return;
             };
+            match event.kind {
+                MouseKind::Move | MouseKind::Enter => {
+                    app.set_status_hint(ui, "Click and type in the game; Esc closes the top window")
+                }
+                MouseKind::Leave => app.clear_status_hint(ui),
+                _ => {}
+            }
             let project = app.open.as_ref().map(|open| open.project.clone());
             let source = app.bitmaps.clone();
             let Some(doc) = app.documents[index].gui_try_it.as_mut() else {
