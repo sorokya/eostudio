@@ -1,0 +1,111 @@
+key = "inventory-tooltip"
+name = "Item Tooltip"
+kind = "popup"
+rect = [145, 342, 443, 100]
+layer = 205
+
+# Ctrl_tooltip.cpp:1-847 (item side 87-436, 572-847), Ctrl_inventory.cpp:37-39.
+# Tooltip(145, 342, 2); SetFlipEdge(549, 36); SetBottomLimit(446, 10).
+# The frame is the dark chat_panel_surface [0,0,width+20,height], alpha 175
+# (69%); the tooltip_background graphic 126 is only the status-line strip.
+
+[[element]]
+id = "active"
+name = "Item Tooltip While Hovering"
+kind = "group"
+rect = [0, 0, 640, 480]
+when = [
+  { value = "main.page", is = "play" },
+  { value = "inventory.tooltip-visible", is = true },
+]
+
+[[element]]
+id = "frame"
+name = "Item Tooltip Frame"
+kind = "special"
+special = "tooltip-frame"
+parent = "active"
+rect = [145, 342, 443, 100]
+[element.settings]
+base = [145, 342]
+fixed_lines = 2
+pad_x = 10
+pad_y = 4
+line_height = 15
+max_shown_lines = 6
+background = { source = "chat_panel_surface, cleared to #0c0c0c, GetBackRect(2 * pad_x + width, height)", color = "#0c0c0c", alpha_level = 175, opacity_percent = 69, at = "left + anchor_x, top + anchor_y" }
+box_height = "2 * pad_y + 15 * min(line_count, 6) when extended tips on; 2 * pad_y + 15 when off"
+position = { anchor_x = "26 * hover_col_end (hover_col_end = grid_x + extra columns, 1 extra when size > 3)", anchor_y = "26 * hover_row_end (hover_row_end = grid_y only, not the bottom row)", vertical_align = "set to Below when hover_row_end <= 1, Above when >= 2, but ignored by DrawFrame and DrawString because bottom_limit is greater than 0", raise = 0, bottom_limit = 446, bottom_margin = 10, bottom_extra = 0, bottom_rule = "top -= (bottom - 446) + 10 when top + anchor_y + height > 446 (extended tips only)", note = "the above/centered rules only run when bottom_limit == 0; inventory always has bottom_limit 446" }
+flip = { edge_x = 549, gap = 36, extra = "26 when item size > 3 else 0 (SetFlipExtra)", rule = "when flip_edge_x > 0 and flip_edge_x < x + anchor_x + width + 2 * pad_x: left -= 2 * pad_x + width + flip_gap + flip_extra", source = "Ctrl_tooltip.cpp:621-647 and 679-684" }
+element_icon = { source = "element_icons graphic 170 GetElementIconRect(element) [8 * element + 120, 38, 7, 9]", cap = 6, position = "left + anchor_x + pad_x + title_width, top + anchor_y + pad_y + 2", title_width = "width of first line + 4", enabled_when = "Config::ElementalIcons and item->element > 0" }
+scroll_arrows = { when = "line_count > 6", sheet = "element_icons graphic 170", down = "scroll_down_arrow_rect [177, 52, 6, 4] when line_count - 6 > scroll_offset at left + anchor_x + pad_x + width - 2, top + anchor_y + pad_y + 81", up = "scroll_up_arrow_rect [177, 47, 6, 4] when scroll_offset > 0 at same x, top + anchor_y + pad_y + 21" }
+source = "Ctrl_tooltip.cpp:13-45, 572-708"
+
+[[element]]
+id = "lines"
+name = "Item Tooltip Lines"
+kind = "special"
+special = "tooltip-lines"
+parent = "active"
+rect = [155, 346, 423, 96]
+[element.settings]
+list = "item-tooltip.lines (Tooltip::ShowItemCount)"
+font = { face = 1, size = 8 }
+draw = "fixed lines 0..1 then scrolled lines scroll_offset + 2 .. scroll_offset + 5 at left + anchor_x + pad_x, top + anchor_y + pad_y + 15 * line; lines past line_count are empty; max 9 lines stored in lines[9]"
+colors = ["#e1e1e1", "#91b7e6", "#d99cd9", "#fac85a", "#faaa46", "#c0bcb0", "#bebebe", "#bec8aa", "#f59191", "#f5bef0"]
+default_color_index = 0
+unset_color_index = 6
+title = { text = "count + ' ' + name for General and Currency when count >= 1, else name + ' x' + count for other types; NoName-<item_id> when the name is empty; count 1 General/Currency still shows '1 name'", color_index = "item->special 0..5 else 0; 8 when show_cursed and special == 5", first_line = true }
+extended = { color_index = 5, type_word = "type <= 1 general item, 2 currency, 3 potion, 4 teleport, 5 transformation, 6 exp reward, 7 skill book, 8 visual document, 9 key, 10 weapon, 11 shield, 12 male/female, 13..21 wearable (or cursed with show_cursed), 22 beverage, 23 effect, 24 hairdye, 25 medicine, 26 buff*, 27 debuff*, 28 title certificate, 29 hairtool, else unknown", extra = "Heal appends ' + Nhp'/' + Ntp' when positive; ExpReward appends ' + spec_value'; worn type appends weapon/shield/clothing/hat/boots/gloves/accessory/belt/necklace/ring/bracelet/bracer" }
+worn_stats = { color_index = "6 (pre-set for all lines unless set)", damage = "min_damage-mid max_damage prefixed 'aoe: ' when spare_byte 1..5 else 'damage: '; spare_byte 2/3/4/5 append ' (3x3)'/' (5x5)'/' (7x7)'/' (9x9)'", element_damage = "element 1 light, 2 dark, 3 earth, 4 air, 5 water, 6 fire after 'damage: N'", add = "'add+ Nhp Ntp' when positive", plus = "'plus+' + accuracy+'hit' + evade+'eva' + armor+'ar' + return_damage + 'rd' line when accuracy > 0, else 'def+' line when evade or armor > 0, else 'r.dam+' line when return_damage > 0; values with zero skipped; note the original appends return_damage 'rd' before choosing the prefix", stats = "'stat+' + up to 4 bonuses in order str 's', int 'i', wis 'w', agi 'a', con 'c', cha 'ch' (cha has no count cap)", resists = "'res+' + up to 4 resists in order light 'l', dark 'd', earth 'e', air 'a', water 'w', fire 'f'", requirements = "'req:' + class name (from class_values[name]) when required_class > 0, else six stat letters; required_level appended as ' NLVL' or ' (NLVL)' when class name exists; class and level can share the line" }
+extra_lines = { transformation = "two blank lines appended for EifItemType_Transformation", skill_book = "'<skill name>' appended when spec_value names a skill", note = "ShowItemCount has no bound check on lines[9] / line_colors[12]; extended items, especially transformation or skill books, can write past the arrays." }
+measure = "width = widest line (first line only when ExtendedTooltip is off); title_width = first line width + 4; grow to title_width + 6 when element > 0; +8 when line_count > 6; BeginOffscreenIf(241)"
+source = "Ctrl_tooltip.cpp:87-436, 572-847"
+
+[[element]]
+id = "transform-preview"
+name = "Transformation Head Preview"
+kind = "special"
+special = "tooltip-transform-preview"
+parent = "active"
+rect = [159, 384, 60, 20]
+when = [{ value = "inventory.tooltip-visible", is = true }]
+[element.settings]
+condition = "shown_kind == 1 and item_type == EifItemType_Transformation (5)"
+current_head = "stand_sheet GetHeadRect(gender, skin) at left + anchor_x + pad_x + 4, top + anchor_y + pad_y + 38"
+arrow = "hud_sheet rect [136, 91, 8, 9] at left + anchor_x + pad_x + 25, top + anchor_y + pad_y + 41"
+transformed_head = "stand_sheet GetHeadRect(gender, transform_skin) at left + anchor_x + pad_x + 36, top + anchor_y + pad_y + 38"
+source = "Ctrl_tooltip.cpp:683-702"
+
+[[element]]
+id = "scroll-arrows"
+name = "Item Tooltip Scroll Arrows"
+kind = "special"
+special = "tooltip-scroll-arrows"
+parent = "active"
+rect = [580, 360, 10, 80]
+when = [
+  { value = "inventory.tooltip-visible", is = true },
+  { value = "item-tooltip.line-count", more_than = 6 },
+]
+[element.settings]
+sheet = { file = 2, graphic = 170 }
+down = { rect = [177, 52, 6, 4], when = "line_count - 6 > scroll_offset" }
+up = { rect = [177, 47, 6, 4], when = "scroll_offset > 0" }
+position = "left + anchor_x + pad_x + width - 2, top + anchor_y + pad_y + 81 (down) or +21 (up)"
+source = "Ctrl_tooltip.cpp:670-681"
+
+[[element]]
+id = "behavior"
+name = "Item Tooltip Behaviour"
+kind = "special"
+special = "tooltip-behaviour"
+parent = "active"
+rect = [145, 342, 443, 100]
+[element.settings]
+show = "Inventory UpdateItemHover calls ShowItemCount(item_id, amount); shown while has_hover, not is_dragging; tooltip frame is drawn in DrawInventoryGrid, text in DrawInventoryText."
+hide = "Tooltip::Hide when has_hover clears; UpdateItemAmount updates count or hides when zero."
+wheel = "Sys_mouse HandleWheel scrolls the inventory tooltip up/down through Tooltip::ScrollUp/ScrollDown when IsVisible; returns true while line_count > 6 (also when already at the end); on handled marks items dirty."
+scroll = "ScrollDown increments scroll_offset when line_count - 6 > scroll_offset; ScrollUp decrements when scroll_offset > 0."
+status_line = "Inventory hover also shows the item name, weight, stack total and weight carried (Ctrl_inventory.cpp:849-874)."
+source = "Ctrl_tooltip.cpp:48-85, 757-847, Ctrl_inventory.cpp:835-905, Sys_mouse.cpp:4641-4649 and 4713-4721"

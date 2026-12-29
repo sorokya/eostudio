@@ -1,0 +1,726 @@
+# Values shown by the main game screen, its panels and its tips.
+
+[[value]]
+key = "main.page"
+name = "Screen State"
+type = "choice"
+description = "Which part of the game screen is drawn: the play view or the map loading view."
+choices = ["play", "loading"]
+
+[[value]]
+key = "main.show-frame-rate"
+name = "Show Frame Rate"
+type = "flag"
+description = "Whether the frame-rate number is drawn at the top-left (TMainForm::RenderFpsOverlay, TMainForm.cpp:3822). Always false in 0.3.29K."
+
+[[value]]
+key = "main.frame-rate"
+name = "Frame Rate"
+type = "number"
+description = "Frames drawn in the last two hundred fast-timer ticks."
+
+[[value]]
+key = "main.map-downloading"
+name = "Downloading Map"
+type = "flag"
+description = "True while the map file is being downloaded: shows the loading box, the size text and the wait text."
+
+[[value]]
+key = "main.map-size-kb"
+name = "Map Size In Kilobytes"
+type = "number"
+description = "map_file_size / 1024 + 1, shown in the loading box text."
+
+[[value]]
+key = "main.timed-text"
+name = "Timed Text"
+type = "text"
+description = "Short centred text of ShowTimedText (for example the sleep text)."
+
+[[value]]
+key = "main.timed-text-visible"
+name = "Timed Text Visible"
+type = "flag"
+description = "Whether the timed text is running."
+
+[[value]]
+key = "main.shaking"
+name = "Screen Shake Running"
+type = "flag"
+description = "Whether the map view is shaking from a quake packet."
+
+[[value]]
+key = "main.status-line"
+name = "Status Line Text"
+type = "text"
+description = "Text on the bottom status line, including its [ Category ] prefix."
+
+[[value]]
+key = "main.status-message-visible"
+name = "Status Line Visible"
+type = "flag"
+description = "Whether a status message is currently shown."
+
+[[value]]
+key = "main.clock-text"
+name = "Clock Widget Text"
+type = "text"
+description = "The bottom-right widget text: clock time, elapsed counter, weight, or extra coordinate / x,y."
+
+[[value]]
+key = "hud.health-segments"
+name = "Health Bar Segments"
+type = "number"
+description = "0 to 20 filled segments of the 5-percent health bar."
+
+[[value]]
+key = "hud.mana-segments"
+name = "Mana Bar Segments"
+type = "number"
+description = "0 to 20 filled segments of the mana bar."
+
+[[value]]
+key = "hud.stamina-segments"
+name = "Stamina Bar Segments"
+type = "number"
+description = "0 to 20 filled segments of the stamina bar."
+
+[[value]]
+key = "hud.experience-segments"
+name = "Experience Bar Segments"
+type = "number"
+description = "0 to 20 filled segments of the experience bar."
+
+[[value]]
+key = "hud.show-health-text"
+name = "Show Health Numbers"
+type = "flag"
+description = "Shows the health / maximum text under the health bar."
+
+[[value]]
+key = "hud.show-mana-text"
+name = "Show Mana Numbers"
+type = "flag"
+description = "Shows the mana / maximum text under the mana bar."
+
+[[value]]
+key = "hud.show-stamina-text"
+name = "Show Stamina Numbers"
+type = "flag"
+description = "Shows the stamina / maximum text under the stamina bar."
+
+[[value]]
+key = "hud.show-experience-text"
+name = "Show Experience Numbers"
+type = "flag"
+description = "Shows the experience needed to the next level under the experience bar."
+
+[[value]]
+key = "chat.locked"
+name = "Chat Locked"
+type = "flag"
+description = "The server locked the chat input; the locked icon is shown for 150 ticks."
+
+[[value]]
+key = "chat.mode"
+name = "Chat Mode"
+type = "number"
+description = "Icon mode from the first character of the chat input: 0 blank, 1 local, 2 private, 3 global or announce, 4 party, 5 admin talk, 7 guild, 8 admin command."
+
+[[value]]
+key = "chat.auto-scroll"
+name = "Chat Auto Scroll"
+type = "flag"
+description = "Whether the chat follows new lines."
+
+[[value]]
+key = "chat.input"
+name = "Chat Input Text"
+type = "text"
+description = "The text typed into the chat input box, at most 128 characters."
+
+[[value]]
+key = "chat.first-private-name"
+name = "First Private Talk Name"
+type = "text"
+description = "Name of the player in the first private chat tab, empty when closed."
+
+[[value]]
+key = "chat.second-private-name"
+name = "Second Private Talk Name"
+type = "text"
+description = "Name of the player in the second private chat tab, empty when closed."
+
+[[value]]
+key = "chat.lines"
+name = "Chat Lines"
+type = "list"
+description = "The seven visible lines of the open chat tab with their icon, colour code, indent and sender."
+fields = [
+  { key = "item.icon", name = "Line Icon", type = "graphic" },
+  { key = "item.text", name = "Line Text", type = "text" },
+  { key = "item.color", name = "Colour Code", type = "number" },
+  { key = "item.indent", name = "Indent", type = "number" },
+  { key = "item.sender", name = "Sender", type = "text" },
+  { key = "item.unread", name = "Unread", type = "flag" },
+]
+
+[[value]]
+key = "status.character-name"
+name = "Character Name"
+type = "text"
+description = "The own character's name, capitalised."
+
+[[value]]
+key = "status.guild-name"
+name = "Guild Name"
+type = "text"
+description = "The own guild's name, capitalised."
+
+[[value]]
+key = "status.level"
+name = "Level"
+type = "number"
+description = "Character level."
+
+[[value]]
+key = "status.health"
+name = "Health"
+type = "number"
+description = "Current health."
+
+[[value]]
+key = "status.max-health"
+name = "Maximum Health"
+type = "number"
+description = "Maximum health."
+
+[[value]]
+key = "status.mana"
+name = "Mana"
+type = "number"
+description = "Current mana (tech points)."
+
+[[value]]
+key = "status.max-mana"
+name = "Maximum Mana"
+type = "number"
+description = "Maximum mana (tech points)."
+
+[[value]]
+key = "status.stamina"
+name = "Stamina"
+type = "number"
+description = "Current stamina."
+
+[[value]]
+key = "status.max-stamina"
+name = "Maximum Stamina"
+type = "number"
+description = "Maximum stamina."
+
+[[value]]
+key = "status.weight"
+name = "Weight Carried"
+type = "number"
+description = "Weight of carried and worn items."
+
+[[value]]
+key = "status.max-weight"
+name = "Maximum Weight"
+type = "number"
+description = "Maximum weight the character can carry."
+
+[[value]]
+key = "status.experience"
+name = "Experience"
+type = "number"
+description = "Total experience."
+
+[[value]]
+key = "status.experience-to-next-level"
+name = "Experience To Next Level"
+type = "number"
+description = "Experience left to the next level."
+
+[[value]]
+key = "status.gold"
+name = "Gold"
+type = "number"
+description = "Gold carried."
+
+[[value]]
+key = "status.alignment-word"
+name = "Karma Word"
+type = "choice"
+description = "Alignment band word: Demonic, Doomed, Cursed, Evil, Neutral, Good, Blessed, Saint, Pure."
+choices = ["Demonic", "Doomed", "Cursed", "Evil", "Neutral", "Good", "Blessed", "Saint", "Pure"]
+
+[[value]]
+key = "status.stat-str"
+name = "Strength"
+type = "number"
+description = "Strength stat."
+
+[[value]]
+key = "status.stat-int"
+name = "Intelligence"
+type = "number"
+description = "Intelligence stat."
+
+[[value]]
+key = "status.stat-wis"
+name = "Wisdom"
+type = "number"
+description = "Wisdom stat."
+
+[[value]]
+key = "status.stat-agi"
+name = "Agility"
+type = "number"
+description = "Agility stat."
+
+[[value]]
+key = "status.stat-con"
+name = "Constitution"
+type = "number"
+description = "Constitution stat."
+
+[[value]]
+key = "status.stat-cha"
+name = "Charisma"
+type = "number"
+description = "Charisma stat."
+
+[[value]]
+key = "status.damage-min"
+name = "Minimum Damage"
+type = "number"
+description = "Minimum attack damage."
+
+[[value]]
+key = "status.damage-max"
+name = "Maximum Damage"
+type = "number"
+description = "Maximum attack damage."
+
+[[value]]
+key = "status.hitrate"
+name = "Hit Rate"
+type = "number"
+description = "Attack hit rate."
+
+[[value]]
+key = "status.armor"
+name = "Armor"
+type = "number"
+description = "Armor value."
+
+[[value]]
+key = "status.dodge"
+name = "Dodge"
+type = "number"
+description = "Dodge value."
+
+[[value]]
+key = "status.stat-points"
+name = "Stat Points"
+type = "number"
+description = "Unspent stat points."
+
+[[value]]
+key = "status.skill-points"
+name = "Skill Points"
+type = "number"
+description = "Unspent skill points."
+
+[[value]]
+key = "inventory.items"
+name = "Inventory Items"
+type = "list"
+description = "The items on the 17 by 4 inventory grid."
+fields = [
+  { key = "item.name", name = "Item Name", type = "text" },
+  { key = "item.icon", name = "Item Picture", type = "graphic" },
+  { key = "item.amount", name = "Amount", type = "number" },
+  { key = "item.size", name = "Size", type = "number" },
+  { key = "item.col", name = "Column", type = "number" },
+  { key = "item.row", name = "Row", type = "number" },
+  { key = "item.weight", name = "Weight", type = "number" },
+  { key = "item.visible", name = "Visible", type = "flag" },
+]
+
+[[value]]
+key = "inventory.hover-status"
+name = "Inventory Item Status Text"
+type = "text"
+description = "Status line text for the hovered item: name, weight, total weight of the stack, weight carried."
+
+[[value]]
+key = "inventory.tooltip-visible"
+name = "Inventory Tooltip Visible"
+type = "flag"
+description = "Whether the hovered item tooltip is shown (not while dragging)."
+
+[[value]]
+key = "inventory.dragging"
+name = "Dragging Inventory Item"
+type = "flag"
+description = "Whether an item is picked up from the inventory or paperdoll."
+
+[[value]]
+key = "inventory.drop-blocked"
+name = "Inventory Drop Blocked"
+type = "flag"
+description = "True when the dragged item would overlap two or more items."
+
+[[value]]
+key = "spells.slots"
+name = "Spell Grid Slots"
+type = "list"
+description = "The two visible rows of eight spell slots."
+fields = [
+  { key = "item.icon", name = "Spell Icon", type = "graphic" },
+  { key = "item.name", name = "Spell Name", type = "text" },
+  { key = "item.level", name = "Spell Level", type = "number" },
+  { key = "item.col", name = "Column", type = "number" },
+  { key = "item.row", name = "Row", type = "number" },
+  { key = "item.visible", name = "Visible", type = "flag" },
+  { key = "item.selected", name = "Selected", type = "flag" },
+]
+
+[[value]]
+key = "spells.selected-id"
+name = "Selected Spell Id"
+type = "number"
+description = "Id of the selected spell, -1 when none."
+
+[[value]]
+key = "spells.selected-icon"
+name = "Selected Spell Icon"
+type = "graphic"
+description = "Icon number of the selected spell."
+
+[[value]]
+key = "spells.selected-name"
+name = "Selected Spell Name"
+type = "text"
+description = "Selected spell name, cut to 68 pixels with two dots when too wide."
+
+[[value]]
+key = "spells.selected-level"
+name = "Selected Spell Level"
+type = "number"
+description = "Level of the selected spell, 0 to 100."
+
+[[value]]
+key = "spells.hover-status"
+name = "Spell Hover Status Text"
+type = "text"
+description = "Status line text for the hovered spell: its category name and name."
+
+[[value]]
+key = "spells.tooltip-visible"
+name = "Spell Tooltip Visible"
+type = "flag"
+description = "Whether the hovered spell tooltip is shown (not while dragging)."
+
+[[value]]
+key = "spells.dragging"
+name = "Dragging Spell"
+type = "flag"
+description = "Whether a spell is being dragged."
+
+[[value]]
+key = "skills.slots"
+name = "Skill Grid Slots"
+type = "list"
+description = "The two visible rows of eight skill slots."
+fields = [
+  { key = "item.icon", name = "Skill Icon", type = "graphic" },
+  { key = "item.name", name = "Skill Name", type = "text" },
+  { key = "item.level", name = "Skill Level", type = "number" },
+  { key = "item.col", name = "Column", type = "number" },
+  { key = "item.row", name = "Row", type = "number" },
+  { key = "item.visible", name = "Visible", type = "flag" },
+  { key = "item.selected", name = "Selected", type = "flag" },
+]
+
+[[value]]
+key = "skills.selected-id"
+name = "Selected Skill Id"
+type = "number"
+description = "Id of the selected skill, -1 when none."
+
+[[value]]
+key = "skills.selected-icon"
+name = "Selected Skill Icon"
+type = "graphic"
+description = "Icon number of the selected skill."
+
+[[value]]
+key = "skills.selected-name"
+name = "Selected Skill Name"
+type = "text"
+description = "Selected skill name, cut to 68 pixels with two dots when too wide."
+
+[[value]]
+key = "skills.selected-level"
+name = "Selected Skill Level"
+type = "number"
+description = "Level of the selected skill, 0 to 100."
+
+[[value]]
+key = "skills.hover-status"
+name = "Skill Hover Status Text"
+type = "text"
+description = "Status line text for the hovered skill: its category name and name."
+
+[[value]]
+key = "skills.dragging"
+name = "Dragging Skill"
+type = "flag"
+description = "Whether a skill is being dragged."
+
+[[value]]
+key = "playerlist.shown"
+name = "Online Players"
+type = "list"
+description = "The shown online players after the filter, sorted by name."
+fields = [
+  { key = "item.icon", name = "Player Icon", type = "graphic" },
+  { key = "item.name", name = "Player Name", type = "text" },
+  { key = "item.title", name = "Second Column", type = "text" },
+  { key = "item.guild", name = "Guild Tag", type = "text" },
+  { key = "item.class", name = "Class", type = "text" },
+]
+
+[[value]]
+key = "playerlist.count"
+name = "Shown Player Count"
+type = "number"
+description = "Number of players in the shown list."
+
+[[value]]
+key = "playerlist.filter"
+name = "Player Filter"
+type = "choice"
+description = "Filter of the online list."
+choices = ["all", "friends", "marked", "guild"]
+
+[[value]]
+key = "group.members"
+name = "Group Members"
+type = "list"
+description = "Members of the own group."
+fields = [
+  { key = "item.icon", name = "Leader Icon", type = "graphic" },
+  { key = "item.name", name = "Member Name", type = "text" },
+  { key = "item.level", name = "Member Level", type = "number" },
+  { key = "item.health", name = "Health Percent", type = "number" },
+  { key = "item.remove-icon", name = "Remove Icon", type = "graphic" },
+]
+
+[[value]]
+key = "group.count"
+name = "Group Member Count"
+type = "number"
+description = "Number of group members."
+
+[[value]]
+key = "settings.sound-text"
+name = "Sound Setting Text"
+type = "text"
+description = "Enabled at 100, Disabled at 0, or 'N% vol.' between."
+
+[[value]]
+key = "settings.music-text"
+name = "Music Setting Text"
+type = "text"
+description = "Enabled at 100, Disabled at 0, or 'N% vol.' between."
+
+[[value]]
+key = "settings.keyboard-text"
+name = "Keyboard Layout Text"
+type = "text"
+description = "Name of the selected keyboard layout from the string table ids 254 to 257."
+
+[[value]]
+key = "settings.language-text"
+name = "Language Text"
+type = "text"
+description = "Always the English word from the client's string table (GameText_English)."
+
+[[value]]
+key = "settings.private-text"
+name = "Private Messages Setting Text"
+type = "text"
+description = "Enabled or Disabled."
+
+[[value]]
+key = "settings.balloons-text"
+name = "Speech Balloons Setting Text"
+type = "text"
+description = "Enabled or Disabled."
+
+[[value]]
+key = "settings.shadows-text"
+name = "Shadows Setting Text"
+type = "text"
+description = "Enabled or Disabled."
+
+[[value]]
+key = "settings.filter-text"
+name = "Word Filter Setting Text"
+type = "text"
+description = "Disabled, Normal or Exclusive."
+
+[[value]]
+key = "settings.log-text"
+name = "Chat Log Setting Text"
+type = "text"
+description = "Enabled or Disabled."
+
+[[value]]
+key = "settings.requests-text"
+name = "Player Requests Setting Text"
+type = "text"
+description = "Enabled or Disabled."
+
+[[value]]
+key = "help.lines"
+name = "Help Lines"
+type = "list"
+description = "The wrapped lines of the open help page."
+fields = [
+  { key = "item.icon", name = "Line Icon", type = "graphic" },
+  { key = "item.text", name = "Line Text", type = "text" },
+  { key = "item.link", name = "Link Target", type = "text" },
+  { key = "item.title", name = "Title Line", type = "flag" },
+  { key = "item.underlined", name = "Underlined", type = "flag" },
+]
+
+[[value]]
+key = "news.lines"
+name = "News Lines"
+type = "list"
+description = "The wrapped lines of the server's welcome news."
+fields = [
+  { key = "item.icon", name = "Bullet Marker", type = "graphic" },
+  { key = "item.text", name = "Line Text", type = "text" },
+  { key = "item.marked", name = "First Line Of Item", type = "flag" },
+]
+
+[[value]]
+key = "item-tooltip.lines"
+name = "Item Tooltip Lines"
+type = "list"
+description = "The lines built by Tooltip::ShowItemCount, 1 to 9 (unbounded in the client)."
+fields = [
+  { key = "item.text", name = "Line Text", type = "text" },
+  { key = "item.color", name = "Line Colour Index", type = "number" },
+  { key = "item.kind", name = "Line Kind", type = "text" },
+]
+
+[[value]]
+key = "item-tooltip.line-count"
+name = "Item Tooltip Line Count"
+type = "number"
+description = "Number of lines in the item tooltip."
+
+[[value]]
+key = "spell-tooltip.lines"
+name = "Spell Tooltip Lines"
+type = "list"
+description = "The lines built by Tooltip::ShowSpell."
+fields = [
+  { key = "item.text", name = "Line Text", type = "text" },
+  { key = "item.color", name = "Line Colour Index", type = "number" },
+  { key = "item.kind", name = "Line Kind", type = "text" },
+]
+
+[[value]]
+key = "spell-tooltip.line-count"
+name = "Spell Tooltip Line Count"
+type = "number"
+description = "Number of lines in the spell tooltip."
+
+[[value]]
+key = "popup.visible"
+name = "Weakness Popup Visible"
+type = "flag"
+description = "Whether the weakness popup is showing."
+
+[[value]]
+key = "popup.weakness"
+name = "Weakness Element"
+type = "number"
+description = "Element weakness 0 to 6; 6 is also the capped maximum."
+
+[[value]]
+key = "popup.text"
+name = "Weakness Popup Text"
+type = "text"
+description = "Name of the discovered npc."
+
+[[value]]
+key = "boss.any-visible"
+name = "Boss Bars Visible"
+type = "flag"
+description = "Whether any of the three boss bars is shown."
+
+[[value]]
+key = "boss.bars"
+name = "Boss Bars"
+type = "list"
+description = "Up to three boss health bars, drawn 25 pixels apart from (410, 30)."
+fields = [
+  { key = "item.name", name = "Boss Name", type = "text" },
+  { key = "item.rank", name = "Rank Icons", type = "number" },
+  { key = "item.health", name = "Health Percent", type = "number" },
+  { key = "item.color", name = "Bar Colour Row", type = "number" },
+  { key = "item.blinking", name = "Blinking", type = "flag" },
+]
+
+[[value]]
+key = "notification.visible"
+name = "Notification Visible"
+type = "flag"
+description = "Whether the hotkey notification is shown."
+
+[[value]]
+key = "notification.kind"
+name = "Notification Kind"
+type = "choice"
+description = "Item or spell."
+choices = ["item", "spell"]
+
+[[value]]
+key = "notification.status"
+name = "Notification Status"
+type = "number"
+description = "0 ready, 1 not held, 2 no effect, 3 no mana."
+
+[[value]]
+key = "notification.icon"
+name = "Notification Icon"
+type = "graphic"
+description = "Item picture or spell icon shown in the notification."
+
+[[value]]
+key = "notification.amount"
+name = "Notification Amount"
+type = "text"
+description = "Healing or experience amount text."
+
+[[value]]
+key = "notification.second-amount"
+name = "Notification Second Amount"
+type = "text"
+description = "Second (tech point) amount text."
+
+[[value]]
+key = "notification.amount-kind"
+name = "Notification Amount Kind"
+type = "number"
+description = "0 no amount, 1 health or experience, 2 tech points."

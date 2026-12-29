@@ -1,0 +1,95 @@
+key = "actor-overlays"
+name = "Actor Overlays"
+kind = "overlay"
+rect = [9, 8, 620, 300]
+layer = 30
+
+# The overlays that float over players and npcs inside the map view. Detailed
+# actor rendering, anchor formulas and every state variant are in
+# docs/rendering/actors.md sections 3.2 to 3.5; these entries give the client's
+# entry points and the numbers the interface contributes.
+
+[[element]]
+id = "name-label"
+name = "Name Label"
+kind = "special"
+special = "actor-name-label"
+rect = [9, 8, 620, 300]
+when = [{ value = "main.page", is = "play" }]
+[element.settings]
+summary = "Hover/name label above a figure, text label (shouts and spell chants) above a player, and the hovered ground item name. Drawn after the minimap and before the status icons (TMainForm.cpp:2389, Gfx_global_sprites.cpp:1344-1428)."
+font = { face = 1, name = "MS Sans Serif", size = 8 }
+label_size = { height = 20, width = "text width + 4", element_icon_extra_width = 7 }
+colors = { default = "#ffffff", gray = "#b9b9b9", silver = "#e1e1e1", light_blue = "#90b7e7", violet = "#d89cda", gold = "#fbc85b", cream = "#fafad2" }
+element_icon = { sprite = "iface.element-icon-element", size = [7, 9], at = "name width + 4, 2", only_when = "Config::ElementalIcons and element 1..6" }
+player_hover = "x = 32*x - 32*y + scroll_x + 306 - (text_width - 4) / 2; y = 16*x + 16*y + scroll_y + 90 - text_height - 2 * gender; shake adds to x; clipped"
+player_text = "x = 32*x - 32*y + scroll_x + 308 - (name_tag_text_rect.right - 4) / 2; y = 16*x + 16*y + scroll_y + 84 - name_tag_text_rect.bottom - 2 * gender; blinking text labels show only when text_label_timer % 4 < 2"
+npc_label = "x = 32*x - 32*y + scroll_x + 306 - (text_width - 4) / 2; y = 16*x + 16*y + scroll_y + 135 - text_height - head_heights[graphic - 1]; only when label_shown and not walking/attacking/alt_attacking"
+item_label = "x = 32*x - 32*y + scroll_x + 306 - (text_width - 4) / 2; y = 16*x + 16*y + scroll_y + 135 - text_height; only when the item hover label is shown"
+priority = "Players with any health bar/damage state show none of emote, balloon or label; otherwise emote > balloon > hover label > text label. Npcs with any health/damage state show no balloon or label; otherwise balloon > hover label."
+source = "Gfx_playername.cpp:1-85, Gfx_global_sprites.cpp:1344-1428, Sys_player.cpp:338-365, Sys_npc.cpp:194-215, docs/rendering/actors.md section 3.2"
+
+[[element]]
+id = "health-bars"
+name = "Health Bars Over Figures"
+kind = "special"
+special = "actor-health-bar"
+rect = [9, 8, 620, 300]
+when = [{ value = "main.page", is = "play" }]
+[element.settings]
+summary = "Overhead health bars for players and npcs, from the HUD sheet (graphic 158): shadow at half blend, frame, and fill cut by GetHealthBarFillRect(color, width)."
+sheet = { file = 2, graphic = 158, shadow_rect = [0, 77, 40, 7], frame_rect = [0, 28, 40, 7] }
+fills = { green = "GetHealthBarFillRect(0, length) [2, 37, length, 3]", yellow = "GetHealthBarFillRect(1, length) [2, 44, length, 3]", red = "GetHealthBarFillRect(2, length) [2, 51, length, 3]", second = "GetHealthBarFillRect(4, length) [2, 65, length, 3]", third = "GetHealthBarFillRect(5, length) [2, 72, length, 3]" }
+player = { shadow = "BlitClippedHalfBlend(x, y - 2 * gender, hud_sheet, health_bar_shadow_rect)", frame = "BlitClipped(x, y - 2 * gender, hud_sheet, health_bar_frame_rect)", fill = "BlitClipped(x + 2, y + 2 - 2 * gender, hud_sheet, fill)", style0_thresholds = "<=5 red, 6..12 yellow, >12 green", styles = "1 second, 2 third", anchor = "DrawHealthBar called with screen_x - 18, screen_y - 25 (attack, cast, jump, walk, sit and stand variants are in actors.md)" }
+npc = { shadow = "BlitClippedHalfBlend(x - 17, y - 52, hud_sheet, health_bar_shadow_rect)", frame = "BlitClipped(x - 17, y - 52, hud_sheet, health_bar_frame_rect)", fill = "BlitClipped(x - 15, y - 50, hud_sheet, fill)", style0_thresholds = "<=5 red, 6..12 yellow, >12 green", styles = "1 second, 2 third", anchor = "label_x, label_y from NpcGlobalGraphics draw state; alt attack passes label_x = -1 and still draws when label_x != 1" }
+source = "Gfx_interface.cpp:351-362, 908-916, 924-930, Gfx_global_sprites.cpp:1534-1578, Gfx_global_npcs.cpp:214-254, docs/rendering/actors.md section 3.3"
+
+[[element]]
+id = "damage-numbers"
+name = "Damage Numbers Over Figures"
+kind = "special"
+special = "actor-damage-number"
+rect = [9, 8, 620, 300]
+when = [{ value = "main.page", is = "play" }]
+[element.settings]
+summary = "Damage and miss sprites rising over players and npcs for the 8-tick damage timer; both come from the HUD sheet (graphic 158)."
+sheet = { file = 2, graphic = 158 }
+digit = "GetDamageDigitRect(style, digit) = [9 * digit + 40, 12 * style + 28, 9, 10]; style > 4 uses style 0"
+miss = "GetMissRect(kind) = [132, 12 * kind + 28, 29, 10]; kind > 4 uses kind 0"
+player = "miss at screen_x - 13, 2 * timer + screen_y - 52 - 2 * gender; digits i = 1..digits at screen_x - 5 - 8 * digits / 2 + 8 * i, same y; floor and chair variants use -35 and -39 instead of -52"
+npc = "miss at label_x - 13, 2 * timer + label_y - 81; digits i = 1..digits at label_x - 4 - 8 * digits / 2 + 8 * i, label_y - 82"
+source = "Gfx_interface.cpp:325-349, Gfx_global_npcs.cpp:256-275, Gfx_global_sprites.cpp:625-1170, docs/rendering/actors.md section 3.3"
+
+[[element]]
+id = "speech-balloons"
+name = "Speech Balloons"
+kind = "special"
+special = "speech-balloon"
+rect = [9, 8, 620, 300]
+when = [{ value = "main.page", is = "play" }]
+[element.settings]
+summary = "A rounded speech balloon with a small tail and up to six wrapped lines, drawn over a player or npc while its timer runs."
+wrap = { max_width = 150, max_lines = 6, space_break_at = "max_width - 50", hyphen_past = 150, trim_lines = true, font = { face = 1, size = 8 }, measured_color = "#080808" }
+sender_name = { shown_when = "Config::ShowBalloonName and sender nonempty", width_counted = true, height_extra = "text height + 1", y = 5, next_line_y = 18 }
+styles = { 0 = "#614521", 1 = "#961010", 2 = "#109610", 3 = "#101096", 4 = "#780faa", 5 = "#1e7e78", 6 = "#fff046", note = "Sender name colour by style. Style 255 (passed as -1) matches none and keeps the black #101010 initial colour, so the name is invisible on the black keyed surface; the client's literal bug." }
+body_text_color = "#101010"
+fill = { white = true, surface = "text_width + 16 by text_height + 13, black colour key", rounded_rect = [0, 0, "text_width + 15", "text_height + 9", 10, 10], tail = "three 1-pixel lines around (text_width + 15) / 2, y text_height + 8..12", alpha_level = 160, opacity_percent = 63 }
+text_surface = { outline_outer = "#101010", outline_tail = "black edge then #101010", text_x = 7, text_start_y = 5, line_step = 13, sender_line_step = 13, lines_loop = "for i = 0..6 (the array has 7 entries, WrapText clears only 0..5 - lines[6] is not initialised by WrapText)", opaque_with_black_colour_key = true }
+player_position = "x = 32*x - 32*y + scroll_x + 302 - text_width / 2; y = 16*x + 16*y + scroll_y + 76 - text_height - 2 * gender; shake adds to x; clipped"
+npc_position = "x = 32*x - 32*y + scroll_x + 302 - text_width / 2; y = 16*x + 16*y + scroll_y + 112 - text_height - head_heights[graphic - 1]; shake adds to x; clipped"
+lifetime = "timer = text.Length() / 3 + 24 ticks; players replace the old balloon; npcs queue up to 6 more while one shows"
+source = "Gfx_balloon.cpp:10-225, Sys_player.cpp:295-326, Sys_npc.cpp:150-208, docs/rendering/actors.md section 3.4"
+
+[[element]]
+id = "emotes"
+name = "Emote Bubbles"
+kind = "special"
+special = "actor-emote"
+rect = [9, 8, 620, 300]
+when = [{ value = "main.page", is = "play" }]
+[element.settings]
+summary = "A 50x50 emote face above a player, from the interface emote sheet (graphic 138), frames from GetWideIconRect(frame)."
+sheet = { file = 2, graphic = 138, frame_size = [50, 50], frame_step = [50, 0] }
+alpha = { step_0_1 = [170, 67], step_2 = [150, 59], step_3 = [130, 51] }
+position = "x = 32*x - 32*y + scroll_x + 306 - 22, y = 16*x + 16*y + scroll_y + 90 - 48, plus GetAnimatedPosition and shake; clipped"
+source = "Sys_player.cpp:275-292, Gfx_interface.cpp:1057-1065, Gfx_global_sprites.cpp:1355-1359, docs/rendering/actors.md section 3.5"

@@ -1,0 +1,165 @@
+key = "panel-playerlist"
+name = "Player List Panel"
+kind = "panel"
+rect = [102, 330, 485, 119]
+layer = 200
+closes = ["panel-chat", "panel-inventory", "panel-spells", "panel-skills", "panel-status", "panel-group", "panel-settings", "panel-help", "panel-news"]
+
+# Ctrl_playerlist.cpp:1-337, Gfx_interface.cpp:1308-1393, Sys_mouse.cpp:5134-5149.
+# Seven visible rows, 14 pixels apart; text MS Sans Serif 8 theme color_panel /
+# color_panel_list (#c8c8c8 / #000000).
+
+[[element]]
+id = "active"
+name = "Player List Panel While Playing"
+kind = "group"
+rect = [0, 0, 640, 480]
+when = [{ value = "main.page", is = "play" }]
+
+[[element]]
+id = "background"
+name = "Player List Panel Background"
+kind = "image"
+parent = "active"
+rect = [102, 330, 485, 119]
+sprite = "panels.background-playerlist"
+
+[[element]]
+id = "count"
+name = "Shown Player Count"
+kind = "label"
+parent = "active"
+rect = [580, 332, 1, 12]
+align = "right"
+text = "{playerlist.count}"
+style = "panel"
+
+[[element]]
+id = "filter-all"
+name = "All Players Filter"
+kind = "button"
+parent = "active"
+rect = [106, 332, 12, 12]
+hit = [100, 332, 16, 16]
+sprite = "iface.list-mode-icon-0"
+action = "playerlist.cycle-filter"
+when = [{ value = "playerlist.filter", is = "all" }]
+
+[[element]]
+id = "filter-friends"
+name = "Friends Filter"
+kind = "button"
+parent = "active"
+rect = [106, 332, 12, 12]
+hit = [100, 332, 16, 16]
+sprite = "iface.list-mode-icon-1"
+action = "playerlist.cycle-filter"
+when = [{ value = "playerlist.filter", is = "friends" }]
+
+[[element]]
+id = "filter-marked"
+name = "Marked Players Filter"
+kind = "button"
+parent = "active"
+rect = [106, 332, 12, 12]
+hit = [100, 332, 16, 16]
+sprite = "iface.list-mode-icon-2"
+action = "playerlist.cycle-filter"
+when = [{ value = "playerlist.filter", is = "marked" }]
+
+[[element]]
+id = "filter-guild"
+name = "Same Guild Filter"
+kind = "button"
+parent = "active"
+rect = [106, 332, 12, 12]
+hit = [100, 332, 16, 16]
+sprite = "iface.list-mode-icon-3"
+action = "playerlist.cycle-filter"
+when = [{ value = "playerlist.filter", is = "guild" }]
+
+[[element]]
+id = "list"
+name = "Online Players"
+kind = "list"
+parent = "active"
+rect = [108, 350, 448, 98]
+hit = [127, 347, 434, 98]
+source = "playerlist.shown"
+rows = 7
+columns = 1
+cell = [448, 14]
+flow = "down"
+right_action = "playerlist.message"
+
+[[element]]
+id = "row-icon"
+name = "Player Icon"
+kind = "picture"
+parent = "list"
+rect = [0, 0, 13, 13]
+value = "item.icon"
+
+[[element]]
+id = "row-name"
+name = "Player Name"
+kind = "label"
+parent = "list"
+rect = [16, 0, 130, 12]
+text = "{item.name}"
+style = "panel-list"
+
+[[element]]
+id = "row-second"
+name = "Second Column"
+kind = "label"
+parent = "list"
+rect = [153, 0, 140, 12]
+text = "{item.title}"
+style = "panel-list"
+
+[[element]]
+id = "row-guild"
+name = "Guild Tag"
+kind = "label"
+parent = "list"
+rect = [297, 0, 55, 12]
+text = "{item.guild}"
+style = "panel-list"
+
+[[element]]
+id = "row-class"
+name = "Player Class"
+kind = "label"
+parent = "list"
+rect = [352, 0, 96, 12]
+text = "{item.class}"
+style = "panel-list"
+
+[[element]]
+id = "scroll"
+name = "Player List Scroll Bar"
+kind = "scrollbar"
+parent = "active"
+rect = [569, 350, 17, 98]
+target = "list"
+travel = 50
+up = { rect = [569, 350, 17, 16], sprite = "panels.scroll-up" }
+down = { rect = [569, 432, 17, 16], sprite = "panels.scroll-down" }
+thumb = { rect = [569, 366, 16, 15], sprite = "panels.scroll-thumb" }
+
+[[element]]
+id = "behavior"
+name = "Player List Behaviour"
+kind = "special"
+special = "playerlist-behaviour"
+parent = "active"
+rect = [102, 330, 485, 119]
+[element.settings]
+open = "OpenPlayerlistPanel clears the list, asks the server for online players, starts the 5-tick panel click cooldown and loads background 136; no status message."
+icons = "shown_icon_types 4 -> small icon 12, 9 -> 13, 5 -> 14, 10 -> 15, 6 -> 10, otherwise 9 (small_icons graphic 132, GetSmallIconRect)."
+filter = "CycleFilter: all -> friends -> marked -> guild (only when status->IsInGuild) -> all; Sort each full column and cut the name prefix; friends matches social friends, marked keeps icon types 4,5,9,10, guild matches the own guild tag case-insensitively dropping a trailing space in three-character tags."
+texts = "AddPlayer capitalises name, second text, guild tag and class; empty second/guild/class show '-'; count right-aligned at 580,332; rows at x 124 name, 261 second, 405 guild, 460 class."
+right_click = "Right click row x 127..560 y 347..444 computes row = top_line + (y - 347) / 14 and puts '!' + shown name + ' ' into chat."
+scroll = "Up 350..365, down 432..447, thumb 366 + offset..+381, travel 50; held arrows repeat after 4 ticks; wheel scrolls; hover lights arrows; thumb drag maps 0..50 to lines (count - 7) * ratio."
+source = "Ctrl_playerlist.cpp:1-337, Gfx_interface.cpp:1308-1393, Sys_mouse.cpp:5134-5149"

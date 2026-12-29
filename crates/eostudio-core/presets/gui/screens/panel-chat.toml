@@ -1,0 +1,342 @@
+key = "panel-chat"
+name = "Chat Panel"
+kind = "panel"
+rect = [102, 330, 485, 119]
+layer = 200
+pages = ["private1", "private2", "local", "global", "group", "system"]
+closes = ["panel-inventory", "panel-spells", "panel-skills", "panel-status", "panel-playerlist", "panel-group", "panel-settings", "panel-help", "panel-news"]
+
+# Ctrl_chat.cpp:1-1115, Gfx_interface.cpp:1395-1735, Ctrl_interface.cpp:11-20,
+# Sys_mouse.cpp:5117-5131. The chat panel is the default panel; OpenChatPanel
+# loads graphic 128 and shows it. Six tabs: two private talks, local, global,
+# group, system.
+
+[[element]]
+id = "active"
+name = "Chat Panel While Playing"
+kind = "group"
+rect = [0, 0, 640, 480]
+when = [{ value = "main.page", is = "play" }]
+
+[[element]]
+id = "background"
+name = "Chat Panel Background"
+kind = "image"
+parent = "active"
+rect = [102, 330, 485, 119]
+sprite = "panels.background-chat"
+
+[[element]]
+id = "lines"
+name = "Chat Lines"
+kind = "special"
+special = "chat-lines"
+parent = "active"
+rect = [108, 332, 465, 116]
+[element.settings]
+rows = 7
+row_height = 14
+text_x = 124
+text_y = "332 + 14 * row"
+icon_x = 108
+icon_sprite = "small_icons graphic 132, GetSmallIconRect(icon) [0, 13 * icon, 13, 13] (chat icons: -1 none, 0 speech, 1 server, 2 error, 3 map notice, 4 announce, 5 experience, 6 warning, 7 lookup, 10 party joined, 11 party, 12 admin, 16 item dropped, 17 item picked up, 18 out of range, 19 guild, 20 arena kill, 21 arena winner, 22 help request, 23 system notice)"
+indent = "private: 0 first line, name width later lines; local/global/group: local_indents/global_indents/private_lines[0] in pixels; system: none"
+font = { face = 1, size = 8 }
+colors = { 1 = "color_chat_private #cdc8a5", 2 = "color_chat_system #e3e3bb", 3 = "color_chat_warning #f05a50", 4 = "color_chat_global #c4c3bb", 5 = "color_chat_admin #e2d7bb", other = "color_chat_default #000000" }
+tab_arrays = { private1 = "private_tab_lines[0]/private_colors[0]/private_indents[0], checked with indents == 0 to draw the speech icon (small icon 1)", private2 = "last_private_tab_lines[0]/last_private_colors[0]/private_indents[1]", local = "local_lines/local_colors/local_icons/local_indents", global = "global_lines/global_colors/global_icons/global_indents", group = "group_lines/group_colors/group_icons/private_lines[0] (indents stored in the private list)", system = "system_lines/system_colors/system_icons (no indents)" }
+limits = { private = "100 lines per tab; later lines wrap at 420 px minus name width, at most 6 lines, hyphen past width", local = "300 lines, wrap 420, 6 lines", global = "300 lines, wrap 420, 6 lines, skip duplicates on request", group = "300 lines, wrap 420, 6 lines", system = "100 lines, original adds the line whole; verity systemTabWrap wraps at 420 into at most 6 lines", note = "rows only 7 are visible; scrollbar offset clamps to line_count - 7" }
+click_sender = "Right click on a local/global/group line x 127..560, y 333..430 puts '!' + sender + ' ' into the chat box."
+source = "Gfx_interface.cpp:1395-1525, 1645-1735, Ctrl_chat.cpp:303-930"
+
+[[element]]
+id = "tab-strip"
+name = "Chat Tab Strip"
+kind = "image"
+parent = "active"
+rect = [122, 433, 441, 15]
+sprite = "iface.chat-tab-0"
+
+[[element]]
+id = "private1-tab-inactive"
+name = "First Private Tab Inactive"
+kind = "image"
+parent = "active"
+rect = [125, 433, 132, 15]
+sprite = "iface.chat-tab-1"
+when = [
+  { value = "chat.first-private-name", not = "" },
+  { value = "panel-chat.page", not = "private1" },
+]
+
+[[element]]
+id = "private1-tab-active"
+name = "First Private Tab Active"
+kind = "image"
+parent = "active"
+rect = [125, 433, 132, 15]
+sprite = "iface.chat-tab-2"
+when = [
+  { value = "chat.first-private-name", not = "" },
+  { value = "panel-chat.page", is = "private1" },
+]
+
+[[element]]
+id = "private2-tab-inactive"
+name = "Second Private Tab Inactive"
+kind = "image"
+parent = "active"
+rect = [258, 433, 132, 15]
+sprite = "iface.chat-tab-1"
+when = [
+  { value = "chat.second-private-name", not = "" },
+  { value = "panel-chat.page", not = "private2" },
+]
+
+[[element]]
+id = "private2-tab-active"
+name = "Second Private Tab Active"
+kind = "image"
+parent = "active"
+rect = [258, 433, 132, 15]
+sprite = "iface.chat-tab-2"
+when = [
+  { value = "chat.second-private-name", not = "" },
+  { value = "panel-chat.page", is = "private2" },
+]
+
+[[element]]
+id = "local-tab-inactive"
+name = "Local Tab Inactive"
+kind = "image"
+parent = "active"
+rect = [391, 433, 43, 15]
+sprite = "iface.chat-tab-3"
+when = [{ value = "panel-chat.page", not = "local" }]
+
+[[element]]
+id = "local-tab-active"
+name = "Local Tab Active"
+kind = "image"
+parent = "active"
+rect = [391, 433, 43, 15]
+sprite = "iface.chat-tab-4"
+when = [{ value = "panel-chat.page", is = "local" }]
+
+[[element]]
+id = "global-tab-inactive"
+name = "Global Tab Inactive"
+kind = "image"
+parent = "active"
+rect = [435, 433, 43, 15]
+sprite = "iface.chat-tab-3"
+when = [{ value = "panel-chat.page", not = "global" }]
+
+[[element]]
+id = "global-tab-active"
+name = "Global Tab Active"
+kind = "image"
+parent = "active"
+rect = [435, 433, 43, 15]
+sprite = "iface.chat-tab-4"
+when = [{ value = "panel-chat.page", is = "global" }]
+
+[[element]]
+id = "group-tab-inactive"
+name = "Group Tab Inactive"
+kind = "image"
+parent = "active"
+rect = [479, 433, 43, 15]
+sprite = "iface.chat-tab-3"
+when = [{ value = "panel-chat.page", not = "group" }]
+
+[[element]]
+id = "group-tab-active"
+name = "Group Tab Active"
+kind = "image"
+parent = "active"
+rect = [479, 433, 43, 15]
+sprite = "iface.chat-tab-4"
+when = [{ value = "panel-chat.page", is = "group" }]
+
+[[element]]
+id = "system-tab-inactive"
+name = "System Tab Inactive"
+kind = "image"
+parent = "active"
+rect = [523, 433, 43, 15]
+sprite = "iface.chat-tab-3"
+when = [{ value = "panel-chat.page", not = "system" }]
+
+[[element]]
+id = "system-tab-active"
+name = "System Tab Active"
+kind = "image"
+parent = "active"
+rect = [523, 433, 43, 15]
+sprite = "iface.chat-tab-4"
+when = [{ value = "panel-chat.page", is = "system" }]
+
+[[element]]
+id = "auto-scroll-on"
+name = "Auto Scroll On"
+kind = "image"
+parent = "active"
+rect = [568, 433, 18, 15]
+sprite = "iface.chat-tab-5"
+when = [{ value = "chat.auto-scroll", is = true }]
+
+[[element]]
+id = "auto-scroll-off"
+name = "Auto Scroll Off"
+kind = "image"
+parent = "active"
+rect = [568, 433, 18, 15]
+sprite = "iface.chat-tab-6"
+when = [{ value = "chat.auto-scroll", is = false }]
+
+[[element]]
+id = "tab-labels"
+name = "Chat Tab Labels"
+kind = "special"
+special = "chat-tab-labels"
+parent = "active"
+rect = [141, 434, 410, 12]
+[element.settings]
+font = { face = 1, size = 8 }
+labels = [
+  { text = "{chat.first-private-name|capitalize}", x = 141, y = 434, active_page = "private1", unread_index = 0 },
+  { text = "{chat.second-private-name|capitalize}", x = 273, y = 434, active_page = "private2", unread_index = 1 },
+  { text = "scr", x = 406, y = 434, active_page = "local", unread_index = 2 },
+  { text = "glb", x = 450, y = 434, active_page = "global", unread_index = 3 },
+  { text = "grp", x = 494, y = 434, active_page = "group", unread_index = 4 },
+  { text = "sys", x = 538, y = 434, active_page = "system", unread_index = 5 },
+]
+colors = { active = "color_chat_tab_active #ffffff", unread = "color_chat_tab_highlight #dcc8aa", normal = "color_chat_tab #000000" }
+source = "Gfx_interface.cpp:1588-1644"
+
+[[element]]
+id = "private1-tab"
+name = "First Private Tab"
+kind = "area"
+parent = "active"
+rect = [139, 435, 118, 17]
+hit = [139, 435, 118, 17]
+action = "chat.show-private-1"
+when = [{ value = "chat.first-private-name", not = "" }]
+
+[[element]]
+id = "private1-close"
+name = "Close First Private Tab"
+kind = "area"
+parent = "active"
+rect = [125, 435, 14, 17]
+hit = [125, 435, 14, 17]
+action = "chat.close-private-1"
+when = [{ value = "chat.first-private-name", not = "" }]
+
+[[element]]
+id = "private2-tab"
+name = "Second Private Tab"
+kind = "area"
+parent = "active"
+rect = [272, 435, 118, 17]
+hit = [272, 435, 118, 17]
+action = "chat.show-private-2"
+when = [{ value = "chat.second-private-name", not = "" }]
+
+[[element]]
+id = "private2-close"
+name = "Close Second Private Tab"
+kind = "area"
+parent = "active"
+rect = [258, 435, 14, 17]
+hit = [258, 435, 14, 17]
+action = "chat.close-private-2"
+when = [{ value = "chat.second-private-name", not = "" }]
+
+[[element]]
+id = "local-tab"
+name = "Local Tab"
+kind = "area"
+parent = "active"
+rect = [391, 435, 43, 17]
+hit = [391, 435, 43, 17]
+action = "chat.show-local"
+
+[[element]]
+id = "global-tab"
+name = "Global Tab"
+kind = "area"
+parent = "active"
+rect = [435, 435, 42, 17]
+hit = [435, 435, 42, 17]
+action = "chat.show-global"
+
+[[element]]
+id = "group-tab"
+name = "Group Tab"
+kind = "area"
+parent = "active"
+rect = [479, 435, 43, 17]
+hit = [479, 435, 43, 17]
+action = "chat.show-group"
+
+[[element]]
+id = "system-tab"
+name = "System Tab"
+kind = "area"
+parent = "active"
+rect = [523, 435, 43, 17]
+hit = [523, 435, 43, 17]
+action = "chat.show-system"
+
+[[element]]
+id = "auto-scroll-button"
+name = "Auto Scroll Toggle"
+kind = "area"
+parent = "active"
+rect = [573, 435, 15, 17]
+hit = [573, 435, 15, 17]
+action = "chat.toggle-auto-scroll"
+
+[[element]]
+id = "message-sender-link"
+name = "Message Sender Link"
+kind = "area"
+parent = "active"
+rect = [127, 333, 434, 98]
+hit = [127, 333, 434, 98]
+right_action = "chat.message-sender"
+when = [{ any = [
+  { value = "panel-chat.page", is = "local" },
+  { value = "panel-chat.page", is = "global" },
+  { value = "panel-chat.page", is = "group" },
+] }]
+
+[[element]]
+id = "scroll"
+name = "Chat Scroll Bar"
+kind = "scrollbar"
+parent = "active"
+rect = [569, 332, 17, 116]
+target = "lines"
+travel = 50
+up = { rect = [569, 332, 17, 16], sprite = "panels.scroll-up" }
+down = { rect = [569, 414, 17, 16], sprite = "panels.scroll-down" }
+thumb = { rect = [569, 348, 16, 15], sprite = "panels.scroll-thumb" }
+
+[[element]]
+id = "behavior"
+name = "Chat Panel Behaviour"
+kind = "special"
+special = "chat-behaviour"
+parent = "active"
+rect = [102, 330, 485, 119]
+[element.settings]
+scroll = { thumb_position = "348 + scroll_offset, scroll_offset 0..50", thumb_hit = "y = scroll_offset + 348 .. + 363", up_hit = [569, 332, 17, 16], down_hit = [569, 414, 17, 16], repeat_delay = 4, wheel = "up/down one line", drag = "thumb position 0..50 maps to lines (line_count - 7) * ratio", source = "Ctrl_chat.cpp:130-294, 728-748, 930-980, Sys_mouse.cpp:4764-4789" }
+tabs = { strip_y = 433, click_y = "435..451", close_private_width = 14, private_tab_x = [125, 258], local_x = 391, global_x = 435, group_x = 479, system_x = 523, auto_scroll_x = "573..587", private_tab_only_when_open = true, source = "Ctrl_chat.cpp:838-880" }
+unread = "A tab not open is marked unread when it gets a line and silent is false; opening clears the mark."
+global_chat = "Opening global subscribes the server to global chat; opening another tab unsubscribes; SyncGlobalSubscription runs on any chat panel open."
+reset = "ResetChat on logout empties every tab and closes both private tabs; active tab returns to local, auto scroll on."
+wheel = "Wheel scrolls the open tab through Sys_mouse.cpp:4764-4789."
+source = "Ctrl_chat.cpp:1-1115, Gfx_interface.cpp:1395-1735, TMainForm.cpp:3165-3185"

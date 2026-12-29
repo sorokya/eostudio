@@ -1,0 +1,70 @@
+key = "notification"
+name = "Hotkey Notification"
+kind = "overlay"
+rect = [20, 20, 50, 50]
+layer = 70
+
+# Ctrl_notification.cpp:1-289, Animationprotector.cpp:117 (Notification(20, 20)).
+# Shows the hotkey item or spell notice for six ticks; when one is shown already
+# the next waits two ticks.
+
+[[element]]
+id = "frame"
+name = "Notification Frame"
+kind = "special"
+special = "notification-frame"
+rect = [20, 20, 50, 50]
+when = [{ value = "notification.visible", is = true }]
+[element.settings]
+sheet = { file = 2, graphic = 155 }
+single = { sprite = "panels.notification-frame", position = [20, 20], alpha_level = 70, opacity_percent = 27 }
+two_amounts = [
+  { rect = "notification_top_rect [0, 0, 50, 45]", sprite = "panels.notification-frame-top", position = [20, 20], alpha_level = 70, opacity_percent = 27 },
+  { rect = "notification_bottom_rect [0, 34, 50, 16]", sprite = "panels.notification-frame-bottom", position = [20, 65], alpha_level = 70, opacity_percent = 27 },
+  { rect = "divider [52, 49, 16, 1]", sprite = "panels.notification-divider", position = [36, 65], opaque = true },
+]
+source = "Ctrl_notification.cpp:146-182, Gfx_interface.cpp:196-214"
+
+[[element]]
+id = "icon"
+name = "Notification Item Or Spell Picture"
+kind = "special"
+special = "notification-icon"
+rect = [20, 20, 50, 50]
+when = [{ value = "notification.visible", is = true }]
+[element.settings]
+item = { kind = "item", sheet = "item picture from graphic index item.graphic - 1 (gfx023 resource 2 * graphic + 100)", x = "x + 13 (x + 2 when size > 3)", y = "y + 12 - 7 when an amount shows - 11 when size is 2 or 5", blit = "x + 8, y + 9, source surface_rect, colour key", note = "the +8/+9 offset is applied to the computed top-left again; the picture starts at x + 21, y + 21 (or adjusted)." }
+spell = { kind = "spell", sheet = "spell icon from skill.icon (gfx025 resource icon + 100, 34x32 frame)", frame = "0 when status > 0, else 1", position = "x + 17, y + 17" }
+status_marks = { backing = "iface.inventory-wide-button-0 (panels.notification-status-0, 16x11) at alpha 150 (59%)", mark = "iface.inventory-wide-button-status (1 not held, 2 no effect, 3 no mana) at +9, +8; status 0 or >= 4 shows none", item_mark = "mark_x 13, mark_y 15 (+7 y for size 2 or 5, mark_x +7 for size > 3); backing at icon_x + mark_x, icon_pos + mark_y (icon_pos already holds y + 12 ...), mark at +9, +8", spell_mark = "spell_mark_x 17, spell_mark_y 19 at icon_pos + spell_mark_x (x + 26), icon_y + spell_mark_y (y + 27), mark at +9, +8" }
+source = "Ctrl_notification.cpp:183-252, Gfx_interface.cpp:740-748"
+
+[[element]]
+id = "amounts"
+name = "Notification Amounts"
+kind = "special"
+special = "notification-amounts"
+rect = [32, 61, 36, 24]
+when = [
+  { value = "notification.visible", is = true },
+  { value = "notification.amount", not = "" },
+]
+[element.settings]
+font = { face = 1, size = 8 }
+first = { x_center = 52, y = 61, color = "#dcdcdc", colour_kind_1 = "#d2e0d4", colour_kind_2 = "#bec8e0", kind_1 = "health / experience amount", kind_2 = "tech point amount" }
+second = { condition = "second_amount_text nonempty", x_center = 52, y = 73, color = "#bec8e0", font_size = 8 }
+format = "negative amounts empty; below 10000 prefix + number, from 10000 prefix + number / 1000 + K"
+source = "Ctrl_notification.cpp:254-289"
+
+[[element]]
+id = "behavior"
+name = "Notification Behaviour"
+kind = "special"
+special = "notification-behaviour"
+rect = [20, 20, 50, 50]
+[element.settings]
+kind_choices = "1 item, 2 spell"
+status_choices = "0 ready, 1 not held, 2 no effect, 3 no mana"
+setting = "Config::HotkeyNotifications: off shows nothing"
+timing = "hide_countdown = 6 ticks; if already visible, hides and waits show_delay = 2 ticks before showing the new one"
+item_amounts = "heal items: +hp and +tp as appropriate; exp reward: +spec_value"
+source = "Ctrl_notification.cpp:39-145"

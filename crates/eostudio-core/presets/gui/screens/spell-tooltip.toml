@@ -1,0 +1,76 @@
+key = "spell-tooltip"
+name = "Spell Tooltip"
+kind = "popup"
+rect = [252, 350, 443, 100]
+layer = 205
+
+# Ctrl_tooltip.cpp:1-847 (spell side 438-570, 572-847), Ctrl_spells.cpp:42-46.
+# Tooltip(252, 350, 2); SetFlipEdge(566, 55); SetBottomLimit(446, 10);
+# SetRaise(-1). Frame is chat_panel_surface #0c0c0c alpha 175 (69%).
+
+[[element]]
+id = "active"
+name = "Spell Tooltip While Hovering"
+kind = "group"
+rect = [0, 0, 640, 480]
+when = [
+  { value = "main.page", is = "play" },
+  { value = "spells.tooltip-visible", is = true },
+]
+
+[[element]]
+id = "frame"
+name = "Spell Tooltip Frame"
+kind = "special"
+special = "tooltip-frame"
+parent = "active"
+rect = [252, 350, 443, 100]
+[element.settings]
+base = [252, 350]
+fixed_lines = 2
+pad_x = 10
+pad_y = 4
+line_height = 15
+max_shown_lines = 6
+background = { source = "chat_panel_surface cleared to #0c0c0c, GetBackRect(2 * pad_x + width, height)", color = "#0c0c0c", alpha_level = 175, opacity_percent = 69, at = "left + anchor_x, top + anchor_y" }
+box_height = "2 * pad_y + 15 * min(line_count, 6) when extended tips on; 2 * pad_y + 15 when off"
+position = { anchor_x = "45 * last_hover_col", anchor_y = "52 * last_hover_row", vertical_align = "Below (0)", raise = -1, bottom_limit = 446, bottom_margin = 10, bottom_extra = 0, raise_rule = "top -= raise, so top += 1 when extended tips on", bottom_rule = "top -= (top + anchor_y + height - 446) + 10 when top + anchor_y + height > 446 (extended tips only)", source = "Ctrl_spells.cpp:42-46, Ctrl_spells.cpp:202-203" }
+flip = { edge_x = 566, gap = 55, extra = 0, rule = "when flip_edge_x > 0 and flip_edge_x < x + anchor_x + width + 2 * pad_x: left -= 2 * pad_x + width + flip_gap" }
+element_icon = { source = "element_icons graphic 170 GetElementIconRect(element) [8 * element + 120, 38, 7, 9]", cap = 6, position = "left + anchor_x + pad_x + title_width, top + anchor_y + pad_y + 2", enabled_when = "Config::ElementalIcons and spell->element > 0" }
+scroll_arrows = { when = "line_count > 6", sheet = "element_icons graphic 170", down = "scroll_down_arrow_rect [177, 52, 6, 4] when line_count - 6 > scroll_offset at left + anchor_x + pad_x + width - 2, top + anchor_y + pad_y + 81", up = "scroll_up_arrow_rect [177, 47, 6, 4] when scroll_offset > 0 at same x, top + anchor_y + pad_y + 21", note = "no wheel handler scrolls the spell tooltip, so these arrows are drawn but scroll_offset cannot change; more than 6 lines are unreachable from the UI." }
+source = "Ctrl_tooltip.cpp:13-45, 572-708, Ctrl_spells.cpp:42-46"
+
+[[element]]
+id = "lines"
+name = "Spell Tooltip Lines"
+kind = "special"
+special = "tooltip-lines"
+parent = "active"
+rect = [262, 354, 423, 96]
+[element.settings]
+list = "spell-tooltip.lines (Tooltip::ShowSpell)"
+font = { face = 1, size = 8 }
+draw = "fixed lines 0..1 then lines scroll_offset + 2 .. scroll_offset + 5 at left + anchor_x + pad_x, top + anchor_y + pad_y + 15 * line"
+colors = ["#e1e1e1", "#91b7e6", "#d99cd9", "#fac85a", "#faaa46", "#c0bcb0", "#bebebe", "#bec8aa", "#f59191", "#f5bef0"]
+default_color_index = 0
+unset_color_index = 6
+title = { text = "spell name", color_index = 0, first_line = true }
+type_line = { prefix = "'type : ' (+ 'aoe ' and '(3x3)'/'(5x5)'/'(7x7)'/'(9x9)' for area 2..5 when area 1..5)", color_index = "7 heal (type 0), 6 attack (type 1), 9 bard (type 2), 9 discover (type 3)", text = "type 0: 'self heal +N' when target_type 1, 'heal +N' when target_type 0, 'group heal +N' when target_type 3, nothing when target_type 2; type 1 'attack'; type 2 'bard'; type 3 'discover'", note = "the original uses += on the empty next line so the text is appended to the type line; the line is inserted before 'type : '" }
+damage_lines = { color_index = 6, attack = "'damage: min-max' when type 1", element_damage = "'damage: element_power light/dark/earth/air/water/fire' when type 1 and element > 0", mods = "accuracy + 'hit', evade + 'eva', armor + 'ar', return_damage + 'rd' appended to the current line; prefixed 'amp+' when accuracy > 0, else 'aid+' when evade or armor > 0, else 'r.dam+' when return_damage > 0", use = "tp_cost + 'tp' and sp_cost + 'sp' on the current line; prefixed 'use:' when nonempty" }
+measure = "width = widest line (first line only when ExtendedTooltip off); title_width = first line width + 4; grow to title_width + 6 when element > 0; +8 when line_count > 6; BeginOffscreenIf(241)"
+note = "ShowSpell has no bound check on lines[9] / line_colors[12]."
+source = "Ctrl_tooltip.cpp:438-570, 572-847"
+
+[[element]]
+id = "behavior"
+name = "Spell Tooltip Behaviour"
+kind = "special"
+special = "tooltip-behaviour"
+parent = "active"
+rect = [252, 350, 443, 100]
+[element.settings]
+show = "Spell UpdateHover calls tooltip->ShowSpell(spell_id), SetAnchorX(45 * last_hover_col), SetAnchorY(52 * last_hover_row); frame drawn in DrawSpellPanel, text in DrawSpellInfoText, only when has_hover and not is_dragging."
+hide = "when hover leaves or dragging starts, has_hover false hides."
+scroll = "no wheel path reaches a spell tooltip; ShowSpell builds at most 9 lines but lines past 6 are never scrolled into view by the UI (Tooltip::ScrollUp/Down only called for inventory/paperdoll/shop/trade/locker)."
+status_line = "Spell hover also shows category + spell name through ShowStatusMessage (Ctrl_spells.cpp:203-208)."
+source = "Ctrl_tooltip.cpp:48-85, Ctrl_spells.cpp:180-235, Gfx_interface.cpp:2195-2337, Sys_mouse.cpp:4641-4732"

@@ -1,0 +1,109 @@
+key = "panel-inventory"
+name = "Inventory Panel"
+kind = "panel"
+rect = [102, 330, 485, 119]
+layer = 200
+closes = ["panel-chat", "panel-spells", "panel-skills", "panel-status", "panel-playerlist", "panel-group", "panel-settings", "panel-help", "panel-news"]
+
+# Ctrl_inventory.cpp:1-2078, Gfx_interface.cpp:2431-2515, Sys_mouse.cpp:5169-5183.
+# Grid: 17 columns by 4 rows of 26x26 cells at (114, 339).
+
+[[element]]
+id = "active"
+name = "Inventory Panel While Playing"
+kind = "group"
+rect = [0, 0, 640, 480]
+when = [{ value = "main.page", is = "play" }]
+
+[[element]]
+id = "background"
+name = "Inventory Panel Background"
+kind = "image"
+parent = "active"
+rect = [102, 330, 485, 119]
+sprite = "panels.background-inventory"
+
+[[element]]
+id = "grid"
+name = "Inventory Grid"
+kind = "list"
+parent = "active"
+rect = [114, 339, 442, 104]
+hit = [110, 334, 446, 109]
+source = "inventory.items"
+rows = 4
+columns = 17
+cell = [26, 26]
+flow = "inventory"
+action = "inventory.grid-click"
+right_action = "inventory.right-click-grid"
+double_action = "inventory.use-item"
+drag = "inventory.item"
+drop = "inventory.item"
+hint = "{inventory.hover-status}"
+
+[[element]]
+id = "item-picture"
+name = "Item Picture"
+kind = "picture"
+parent = "grid"
+rect = [0, 0, 26, 26]
+value = "item.icon"
+
+[[element]]
+id = "slot-hover"
+name = "Hovered Inventory Cells"
+kind = "special"
+special = "inventory-slot-hover"
+parent = "active"
+rect = [114, 339, 442, 104]
+[element.settings]
+enabled_by = "drawn in DrawInventoryGrid whenever has_hover is set, including while dragging as the drop target"
+cell = 26
+highlight_size = [23, 23]
+highlight_offset = [1, 0]
+sprite_normal = "GetSlotHighlightRect(1) = [0, 186, 23, 23] on control_sheet (iface.slot-highlight-1)"
+sprite_blocked = "GetSlotHighlightRect(2) = [0, 209, 23, 23] on control_sheet (iface.slot-highlight-2)"
+span = "items of size <= 3 span 1 column and size + 1 rows in the client's loops (0..last_row inclusive); items with size > 3 span 2 columns and size - 4 + 1 rows"
+blocked = "while dragging, drop_blocked is true when two or more visible items overlap the target footprint"
+source = "Gfx_interface.cpp:2431-2500, Ctrl_inventory.cpp:813-895"
+
+[[element]]
+id = "drop-button"
+name = "Drop Item Button"
+kind = "button"
+parent = "active"
+rect = [558, 391, 23, 26]
+hit = [561, 395, 24, 24]
+sprite = "iface.inventory-button-2"
+action = "inventory.drop-button"
+hint = "[ {text:game.Button} ] {text:game.DragItemToThis}"
+
+[[element]]
+id = "junk-button"
+name = "Junk Item Button"
+kind = "button"
+parent = "active"
+rect = [558, 418, 23, 26]
+hit = [561, 423, 24, 24]
+sprite = "iface.inventory-button-3"
+action = "inventory.junk-button"
+hint = "[ {text:game.Button} ] {text:game.DragItemToThisButton}"
+
+[[element]]
+id = "behavior"
+name = "Inventory Panel Behaviour"
+kind = "special"
+special = "inventory-behaviour"
+parent = "active"
+rect = [102, 330, 485, 119]
+[element.settings]
+pickup = "Left click on a free cell area 110..555 x 334..442 picks up the item; plays SfxSound_ItemPickup; records the start cell; drag starts at once, drag_started after drag_delay_ticks > 1."
+drop = "Left click while dragging drops on the clamped target cell when nothing overlaps (plays the use sound for the item type and saves the layout); one overlapping item swaps (plays ItemPickup) and remains dragged; two or more is refused (highlight blocked). A quick second click on the same cell (click_ticks < 3) uses the item."
+use_checks = "UseItem checks type: visual document opens; title certificate opens input box; cure curse asks; effect potion sends if no effect; hair tool checks hair; heal/exp/teleport/skill book check need, map restrictions; worn items check class, level, all stats, worn slot, gender; refusals show the status line and the notification; successes send packets and play item sounds."
+right_click = "Right click cancels a drag; with the locker open adds the clicked item to the locker if under 200 (else box); otherwise uses the clicked item."
+hover = "Hover sets tooltip ShowItemCount, anchors it at 26 * hover_col_end (grid_x + extra columns) and 26 * hover_row_end (grid_y), vertical align below when row_end <= 1, above when >= 2; status line shows name, weight, stack total and weight carried."
+buttons = "Drop sends amount box for stacks, or drops one at map centre (-1, -1); bound item or restricted map shows a message box; junk confirms destroy or opens amount box for stacks; empty button shows the drag hint message box. Both hover statuses are DragItemToThis / DragItemToThisButton."
+paperdoll = "A paperdoll drag dropped on a free grid cell sends unequip if there is room; cursed item shows a message box; no room cancels the drag; right click restores the slot picture."
+layout_writes = "SaveLayout / SaveLayoutChanges write Grid 17x4 cells (68 slots) to LayoutKey_Inventory; PlaceLoadedItems restores saved slots then places remaining items in free cells."
+source = "Ctrl_inventory.cpp:741-1557, TMainForm.cpp:3185-3203, Gfx_interface.cpp:2431-2515"

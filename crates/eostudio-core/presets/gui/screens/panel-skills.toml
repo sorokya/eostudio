@@ -1,0 +1,187 @@
+key = "panel-skills"
+name = "Skills Panel"
+kind = "panel"
+rect = [102, 330, 485, 119]
+layer = 200
+closes = ["panel-chat", "panel-inventory", "panel-spells", "panel-status", "panel-playerlist", "panel-group", "panel-settings", "panel-help", "panel-news"]
+
+# Ctrl_skills.cpp:1-569, Gfx_interface.cpp:2288-2424, Sys_mouse.cpp:5251-5265.
+# Grid: 8 columns by 2 visible rows of 45x52 cells; top row 0 to 2 (4 rows total).
+
+[[element]]
+id = "active"
+name = "Skills Panel While Playing"
+kind = "group"
+rect = [0, 0, 640, 480]
+when = [{ value = "main.page", is = "play" }]
+
+[[element]]
+id = "background"
+name = "Skills Panel Background"
+kind = "image"
+parent = "active"
+rect = [102, 330, 485, 119]
+sprite = "panels.background-skills"
+
+[[element]]
+id = "grid"
+name = "Skill Grid"
+kind = "list"
+parent = "active"
+rect = [203, 339, 360, 104]
+hit = [201, 339, 360, 102]
+source = "skills.slots"
+rows = 2
+columns = 8
+cell = [45, 52]
+flow = "right"
+action = "skills.grid-click"
+right_action = "skills.cancel-drag"
+drag = "skills.item"
+drop = "skills.item"
+hint = "{skills.hover-status}"
+
+[[element]]
+id = "slot-icon"
+name = "Skill Icon"
+kind = "picture"
+parent = "grid"
+rect = [4, 2, 34, 32]
+value = "item.icon"
+
+[[element]]
+id = "slot-level"
+name = "Skill Level Bar"
+kind = "bar"
+parent = "grid"
+rect = [3, 40, 36, 6]
+value = "item.level"
+max = 100
+sprite = "panels.spell-level-bar"
+direction = "right"
+length = 36
+segments = 1
+
+[[element]]
+id = "slot-highlight"
+name = "Hovered Skill Slot Frame"
+kind = "special"
+special = "skill-slot-highlight"
+parent = "active"
+rect = [203, 339, 360, 104]
+[element.settings]
+frame_sprite_state_1 = "GetSkillSlotFrameRect(1) = [49, 442, 42, 36] on control_sheet (iface.skill-slot-frame-1)"
+frame_sprite_state_2 = "GetSkillSlotFrameRect(2) = [98, 442, 42, 36] (iface.skill-slot-frame-2)"
+position = "45 * hover_col + 203, 52 * hover_row + 339"
+state = "hover_alt_frame always false: state 2 is dead code; state 1 when has_hover and valid cell"
+icon_state = "slot icon frame 1 when hovered, otherwise frame 0"
+source = "Gfx_interface.cpp:2288-2340, Ctrl_skills.cpp:107-203"
+
+[[element]]
+id = "selected-icon"
+name = "Selected Skill Icon"
+kind = "picture"
+parent = "active"
+rect = [134, 344, 34, 32]
+value = "skills.selected-icon"
+when = [{ value = "skills.selected-id", more_than = -1 }]
+
+[[element]]
+id = "selected-name"
+name = "Selected Skill Name"
+kind = "label"
+parent = "active"
+rect = [150, 378, 1, 12]
+align = "center"
+text = "{skills.selected-name}"
+style = "panel"
+when = [{ value = "skills.selected-id", more_than = -1 }]
+
+[[element]]
+id = "selected-level"
+name = "Selected Skill Level"
+kind = "label"
+parent = "active"
+rect = [134, 408, 40, 12]
+text = "{skills.selected-level}"
+style = "panel"
+when = [
+  { value = "skills.selected-id", more_than = -1 },
+  { value = "skills.selected-level", more_than = -1 },
+  { value = "skills.selected-level", less_than = 101 },
+]
+
+[[element]]
+id = "level-zero"
+name = "No Skill Level"
+kind = "label"
+parent = "active"
+rect = [134, 408, 40, 12]
+text = "0"
+style = "panel"
+when = [{ value = "skills.selected-id", less_than = 0 }]
+
+[[element]]
+id = "skill-points"
+name = "Skill Points Left"
+kind = "label"
+parent = "active"
+rect = [134, 426, 40, 12]
+text = "{status.skill-points}"
+style = "panel"
+
+[[element]]
+id = "raise-button-one"
+name = "Skill Training Button One"
+kind = "button"
+parent = "active"
+rect = [173, 407, 19, 15]
+hit = [174, 408, 16, 16]
+sprite = "panels.raise-button"
+action = "skills.train"
+when = [
+  { value = "status.skill-points", more_than = 0 },
+  { value = "skills.selected-id", more_than = -1 },
+]
+
+[[element]]
+id = "raise-button-two"
+name = "Skill Training Button Two"
+kind = "button"
+parent = "active"
+rect = [173, 425, 19, 15]
+hit = [174, 426, 16, 16]
+sprite = "panels.raise-button"
+action = "skills.train"
+when = [
+  { value = "status.skill-points", more_than = 0 },
+  { value = "skills.selected-id", more_than = -1 },
+]
+
+[[element]]
+id = "scroll"
+name = "Skills Scroll Bar"
+kind = "scrollbar"
+parent = "active"
+rect = [569, 332, 17, 116]
+target = "grid"
+travel = 68
+up = { rect = [569, 332, 17, 16], sprite = "panels.scroll-up" }
+down = { rect = [569, 432, 17, 16], sprite = "panels.scroll-down" }
+thumb = { rect = [569, 348, 16, 15], sprite = "panels.scroll-thumb" }
+
+[[element]]
+id = "behavior"
+name = "Skills Panel Behaviour"
+kind = "special"
+special = "skill-panel-behaviour"
+parent = "active"
+rect = [102, 330, 485, 119]
+[element.settings]
+pick_drag = "Left click on a skill selects it and starts dragging at once (plays ItemPickup, hides the slot); left click while dragging drops or swaps and saves layout; a quick second click selects the skill under the cursor; right click cancels; leaving the grid cancels except over the scroll bar; the skill has no use action."
+cancel_rule = "Outside the grid cancel if x > 585 or y < 339 or y > 440, except over the scroll bar x 569..585 y 332..447; a left click at x < 201 inside the y band does not cancel in the original."
+train_buttons = "Visible and clickable while skill_points > 0 and selected_skill_id >= 0; both buttons send TrainSkill selected after ConfirmAction_TrainSkill ('Skill training' / 'Do you want to train?'); cooldown 200 ticks; blink phase advances while points and selected skill."
+hover = "Grid hover x > 201, y > 333, col (x - 201) / 45 0..7, row (y - 339) / 52 0..1; shows slot frame and status line category + name; no tooltip in this panel."
+scroll = "top_row 0..2; thumb travel 68; up 332..347, down 432..447, thumb 348 + offset..+363; wheel and held arrows scroll one row."
+info_text = "Selected name cut to INFO_NAME_MAX_WIDTH 68 px with '..' and centred at x 150, y 378; level x 134, y 408 when 0..100; skill points x 134, y 426."
+source = "Ctrl_skills.cpp:1-569, Gfx_interface.cpp:2288-2424"

@@ -1,0 +1,80 @@
+key = "panel-news"
+name = "News Panel"
+kind = "panel"
+rect = [102, 330, 485, 119]
+layer = 200
+closes = ["panel-chat", "panel-inventory", "panel-spells", "panel-skills", "panel-status", "panel-playerlist", "panel-group", "panel-settings", "panel-help"]
+
+# Ctrl_news.cpp:1-352, Gfx_interface.cpp:2137-2188, Packetproces.cpp:270-295.
+# Seven visible lines, 14 pixels apart; text MS Sans Serif 8 theme color_panel_list.
+
+[[element]]
+id = "active"
+name = "News Panel While Playing"
+kind = "group"
+rect = [0, 0, 640, 480]
+when = [{ value = "main.page", is = "play" }]
+
+[[element]]
+id = "background"
+name = "News Panel Background"
+kind = "image"
+parent = "active"
+rect = [102, 330, 485, 119]
+sprite = "panels.background-news"
+
+[[element]]
+id = "list"
+name = "News Lines"
+kind = "list"
+parent = "active"
+rect = [108, 350, 452, 98]
+source = "news.lines"
+rows = 7
+columns = 1
+cell = [452, 14]
+flow = "down"
+
+[[element]]
+id = "line-icon"
+name = "News Bullet"
+kind = "picture"
+parent = "list"
+rect = [0, 0, 13, 13]
+value = "item.icon"
+
+[[element]]
+id = "line-text"
+name = "News Line Text"
+kind = "label"
+parent = "list"
+rect = [16, 0, 430, 12]
+text = "{item.text}"
+style = "panel-list"
+
+[[element]]
+id = "scroll"
+name = "News Scroll Bar"
+kind = "scrollbar"
+parent = "active"
+rect = [569, 350, 17, 98]
+target = "list"
+travel = 50
+up = { rect = [569, 350, 17, 16], sprite = "panels.scroll-up" }
+down = { rect = [569, 432, 17, 16], sprite = "panels.scroll-down" }
+thumb = { rect = [569, 366, 16, 15], sprite = "panels.scroll-thumb" }
+
+[[element]]
+id = "behavior"
+name = "News Panel Behaviour"
+kind = "special"
+special = "news-behaviour"
+parent = "active"
+rect = [102, 330, 485, 119]
+[element.settings]
+open = "On welcome reply, up to 8 news items are added; if any lines load background 148 and show news, otherwise chat is shown. No direct tab button or close."
+add_item = "AddNewsItem wraps text at 420 px in MS Sans Serif 8 into at most 13 pieces with hyphen; inserts a blank line before each item after the first; first wrapped line of each item gets marker 1 (small icon 1 at 108, 14*row+350)."
+text = "Lines x 124, y 350 + 14 * row, colour theme color_panel_list."
+scroll = "Up 350..365, down 432..447, thumb 366 + offset..+381, travel 50; held arrows repeat after 4 ticks; wheel scrolls; hover lights arrows; thumb drag maps 0..50 to lines (count - 7) * ratio."
+hint = "StartScrollHint activates when lines > 7: scroll_hint_frame cycles 0,1,2,3,-1,...; down arrow draws lit (icon 2) when scroll_hint_frame > 1 or hovered; any scroll click/hover clears the hint."
+source = "Ctrl_news.cpp:1-352, Gfx_interface.cpp:2137-2188, Packetproces.cpp:270-295"

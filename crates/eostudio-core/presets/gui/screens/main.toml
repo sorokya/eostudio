@@ -1,0 +1,137 @@
+key = "main"
+name = "Game Screen"
+kind = "screen"
+rect = [0, 0, 640, 480]
+layer = 10
+pages = ["play", "loading"]
+
+# TMainForm.cpp:1466-3020 (RenderMainLoop_Game, RenderGame_ViewPort_Frame,
+# RenderGame_BottomPanel). Positions are screen pixels on the 640x480 client.
+
+[[element]]
+id = "background"
+name = "Game Screen Background"
+kind = "image"
+rect = [0, 0, 640, 480]
+sprite = "panels.hud-background"
+
+[[element]]
+id = "map-view"
+name = "Map View"
+kind = "special"
+special = "map-view"
+rect = [9, 8, 620, 300]
+when = [{ value = "main.page", is = "play" }]
+[element.settings]
+note = "The map scene is drawn behind the interface; this entry records the place and clipping the interface leaves for it."
+clip = [9, 8, 620, 300]
+view = [0, 0, 620, 300]
+fill = "#080808"
+view_fill_note = "GameGraphics::view_fill_fx = MakeColor(8, 8, 8), Gfx_game.cpp:82."
+source = "TMainForm.cpp:1518-1546, Gfx_game.cpp:132-133, Gfx_game.cpp:334-424"
+
+[[element]]
+id = "tile-cursor"
+name = "Tile Cursor"
+kind = "special"
+special = "tile-cursor"
+rect = [9, 8, 620, 300]
+when = [{ value = "main.page", is = "play" }]
+[element.settings]
+note = "64x32 tile cursor at the map cursor tile, clipped to the map view and shifted by the screen shake; hidden when the grid cursor setting is off, the tile is blocked or spec 18, or the player menu hover covers it."
+clip = [9, 8, 620, 300]
+tile_origin_x = 278
+tile_origin_y = 134
+view_offset = [9, 8]
+tile_step = [32, 16]
+sprite_keys = [
+  "iface.wide-cell-0 (empty passable tile)",
+  "iface.wide-cell-1 (has tile spec, visible player or npc)",
+  "iface.wide-cell-2 (map item on tile)",
+  "iface.wide-cell-3 (path marker while timer > 4)",
+  "iface.wide-cell-4 (path marker while timer <= 4)",
+]
+path_marker = { timer_start = 7, frame_above = 3, frame_below = 4, alpha_level = "24 * timer + 12", alpha_levels = [36, 60, 84, 108, 132, 156, 180], opacity_percent = [14, 24, 33, 42, 52, 61, 71], note = "path marker is shown for ticks 7 down to 1: frame 3 for timer > 4 (levels 132, 156, 180), frame 4 for timer <= 4 (levels 36, 60, 84, 108)" }
+source = "TMainForm.cpp:1602-1650, Mapprotection.cpp:1468-1488, Gfx_interface.cpp:637-644"
+
+[[element]]
+id = "loading-fill"
+name = "Map Loading View Fill"
+kind = "special"
+special = "fill"
+rect = [9, 8, 620, 300]
+when = [{ value = "main.page", is = "loading" }]
+[element.settings]
+color = "#080808"
+source = "TMainForm.cpp:3414, Gfx_game.cpp:82"
+
+[[element]]
+id = "loading-box"
+name = "Map Loading Box"
+kind = "image"
+rect = [230, 138, 40, 40]
+sprite = "panels.loading-icon"
+when = [
+  { value = "main.page", is = "loading" },
+  { value = "main.map-downloading", is = true },
+]
+
+[[element]]
+id = "loading-text"
+name = "Loading World Text"
+kind = "label"
+rect = [280, 146, 300, 14]
+text = "Loading world data [{main.map-size-kb} Kb]"
+style = "panels-loading-text"
+when = [
+  { value = "main.page", is = "loading" },
+  { value = "main.map-downloading", is = true },
+]
+
+[[element]]
+id = "loading-wait-text"
+name = "Please Wait Text"
+kind = "label"
+rect = [310, 164, 120, 14]
+text = "Please wait"
+style = "panels-loading-text"
+when = [
+  { value = "main.page", is = "loading" },
+  { value = "main.map-downloading", is = true },
+]
+
+[[element]]
+id = "timed-text"
+name = "Timed Text"
+kind = "special"
+special = "timed-text"
+rect = [9, 8, 620, 300]
+when = [
+  { value = "main.page", is = "loading" },
+  { value = "main.timed-text-visible", is = true },
+]
+[element.settings]
+value = "main.timed-text"
+x = 320
+y = 156
+align = "center"
+style = "panels-timed-text"
+source = "TMainForm.cpp:3446-3458, Ctrl_interface.cpp:682-716"
+
+[[element]]
+id = "screen-shake"
+name = "Screen Shake"
+kind = "special"
+special = "screen-shake"
+rect = [0, 0, 640, 480]
+when = [
+  { value = "main.page", is = "play" },
+  { value = "main.shaking", is = true },
+]
+[element.settings]
+note = "Described only: the map view, its items, figures, effects, name labels and balloons move by a random horizontal offset each screen effect tick; the interface and panels do not move."
+duration = "3 * strength + 10"
+amplitude = "4 * strength + 10"
+offset = "random(amplitude), optionally negated by random(2) >= 1"
+stops = "when duration <= 0, offset becomes 0"
+source = "Ctrl_interface.cpp:693-706, Ctrl_interface.cpp:719-724, TMainForm.cpp:1541-1542, Packetproces.cpp:1528-1534"
