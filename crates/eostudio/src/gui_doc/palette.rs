@@ -257,7 +257,6 @@ fn builtin_items(data: &GuiData) -> Vec<PaletteItem> {
     picture.parent = Some("list".to_owned());
     picture.value = Some("item.icon".to_owned());
     picture.picture_kind = Some("item-ground".to_owned());
-    picture.when = when_item_visible();
     let mut line = base(
         "list-text",
         "Item Name",

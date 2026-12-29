@@ -5239,6 +5239,108 @@ fn r11c3_item_slot_grid_is_few_parts_with_tiled_cells_that_follow_its_grid() {
 }
 
 #[test]
+fn r11c3_palette_list_shows_real_item_pictures_in_the_design_view() {
+    use crate::msg::ScreenDialogMsg;
+    let Some((mut h, _temp, _hooks)) = open_0329_project("r11c3-list-pictures", 1280, 900) else {
+        return;
+    };
+    h.send(Msg::Menu(MenuMsg::NewScreen));
+    settle(&mut h);
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Name(
+        "List Pictures".to_owned(),
+    ))));
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Kind(4))));
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Accept)));
+    settle(&mut h);
+    let doc = DocKey::GuiScreen("list-pictures".to_owned());
+    let (origin_x, origin_y) = {
+        let state = screen_doc(&h, &doc);
+        (state.surface_origin_x, state.surface_origin_y)
+    };
+    h.send(Msg::Gui(GuiMsg::PaletteGroup(2)));
+    settle(&mut h);
+    let row = {
+        let state = screen_doc(&h, &doc);
+        state
+            .palette
+            .visible
+            .iter()
+            .position(|index| state.palette.all_items[*index].key == "builtin.list")
+            .expect("list part")
+    };
+    h.send(Msg::Gui(GuiMsg::PaletteActivate(Some(row))));
+    settle(&mut h);
+    h.send(Msg::Gui(GuiMsg::Design {
+        doc: doc.clone(),
+        event: bevel::DesignEvent::Create(bevel::DesignCreate {
+            rect: bevel::Rect::new(20 + origin_x, 20 + origin_y, 254, 152),
+            clicked: true,
+        }),
+    }));
+    settle(&mut h);
+    let picture_id = {
+        let project = h.app().open.as_ref().unwrap().project.clone();
+        let data = project.gui_data();
+        let screen = &data.screens["list-pictures"];
+        let picture = screen
+            .elements
+            .iter()
+            .find(|element| element.name == "Item Picture")
+            .expect("item picture child");
+        assert!(
+            picture.when.is_empty(),
+            "item pictures draw for the generated sample rows too"
+        );
+        let preview = gui::Preview {
+            name: "Sample".to_owned(),
+            main: false,
+            hover: None,
+            hovers: Vec::new(),
+            pressed: None,
+            focused: None,
+            open: vec!["list-pictures".to_owned()],
+            values: BTreeMap::new(),
+        };
+        let state = crate::gui_doc::render::preview_state(
+            &data,
+            &project,
+            &preview,
+            "list-pictures",
+            false,
+            false,
+        );
+        let items = gui::evaluate_screen(&data, "list-pictures", &state);
+        let drawn = items.iter().filter(|item| {
+            item.element == picture.id
+                && matches!(item.kind, eostudio_core::gui::DrawKind::Graphic(_))
+        });
+        assert!(
+            drawn.count() >= 4,
+            "the list rows draw their item pictures: {items:?}"
+        );
+        let visible =
+            crate::gui_doc::render::preview_visible_ids(&data, &project, "list-pictures", &preview);
+        assert!(visible.contains(&picture.id));
+        picture.id.clone()
+    };
+    let parts = screen_doc(&h, &doc).parts_rows.clone();
+    let picture_row = parts
+        .iter()
+        .find_map(|row| match row {
+            crate::gui_doc::GuiPartRow::Part {
+                element,
+                visible,
+                name,
+                ..
+            } if element == &picture_id => Some((name.clone(), *visible)),
+            _ => None,
+        })
+        .expect("Item Picture part row");
+    assert_eq!(picture_row.0, "Item Picture");
+    assert!(picture_row.1, "Item Picture is active in Parts, not gray");
+}
+
+#[test]
 fn r11c3_slot_grid_sample_items_are_placed_by_size_without_overlap() {
     use crate::msg::ScreenDialogMsg;
     let Some((mut h, _temp, _hooks)) = open_0329_project("r11c3-slot-sample", 1280, 900) else {
