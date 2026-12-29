@@ -16,7 +16,7 @@ usage: cargo xtask <command>
 
 commands:
   testdata        unpack the server and client test archives into target/testdata
-  check           run fmt, clippy, tests, the wasm build and the perf step
+  check           run fmt, clippy, tests, the wasm and Windows checks and the perf step
   perf            run the ignored performance-budget tests serially
   verify-fixtures <root>
                   verify every shared project fixture under <root> and print what checked
@@ -198,6 +198,43 @@ fn check() -> Result<()> {
             ],
             &envs,
         )?;
+        cargo_step_dir(
+            "bevel wasm",
+            &bevel_dir,
+            &[
+                "clippy",
+                "-p",
+                "bevel",
+                "--all-targets",
+                "--all-features",
+                "--locked",
+                "--target",
+                WASM_TARGET,
+                "--",
+                "-D",
+                "warnings",
+            ],
+            &envs,
+        )?;
+        if target_installed(WINDOWS_TARGET)? {
+            cargo_step_env(
+                "windows",
+                &[
+                    "check",
+                    "--target",
+                    WINDOWS_TARGET,
+                    "-p",
+                    "eostudio",
+                    "-p",
+                    "eostudio-cli",
+                ],
+                &envs,
+            )?;
+        } else {
+            println!(
+                "skipping windows check: target {WINDOWS_TARGET} is not installed (run `rustup target add {WINDOWS_TARGET}` to enable it)"
+            );
+        }
         // Perf budgets are advisory during `check` unless explicitly strict.
         let strict = env::var("EOSTUDIO_PERF_STRICT").is_ok_and(|value| value == "1");
         let mut perf_envs = vec![("EOSTUDIO_TEST_FIXTURE_ROOT", fixture_root)];
