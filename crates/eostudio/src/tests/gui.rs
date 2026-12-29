@@ -5100,6 +5100,145 @@ fn r11c2_new_screen_frame_names_use_the_owning_screen() {
 }
 
 #[test]
+fn r11c3_item_slot_grid_is_few_parts_with_tiled_cells_that_follow_its_grid() {
+    use crate::msg::ScreenDialogMsg;
+    let Some((mut h, _temp, _hooks)) = open_0329_project("r11c3-slot-grid", 1280, 900) else {
+        return;
+    };
+    h.send(Msg::Menu(MenuMsg::NewScreen));
+    settle(&mut h);
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Name(
+        "Slot Grid".to_owned(),
+    ))));
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Kind(4))));
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Accept)));
+    settle(&mut h);
+    let doc = DocKey::GuiScreen("slot-grid".to_owned());
+    let (origin_x, origin_y) = {
+        let state = screen_doc(&h, &doc);
+        (state.surface_origin_x, state.surface_origin_y)
+    };
+    h.send(Msg::Gui(GuiMsg::PaletteGroup(2)));
+    settle(&mut h);
+    let row = {
+        let state = screen_doc(&h, &doc);
+        state
+            .palette
+            .visible
+            .iter()
+            .position(|index| state.palette.all_items[*index].key == "builtin.item-grid")
+            .expect("slot grid part")
+    };
+    h.send(Msg::Gui(GuiMsg::PaletteActivate(Some(row))));
+    settle(&mut h);
+    h.send(Msg::Gui(GuiMsg::Design {
+        doc: doc.clone(),
+        event: bevel::DesignEvent::Create(bevel::DesignCreate {
+            rect: bevel::Rect::new(20 + origin_x, 20 + origin_y, 156, 104),
+            clicked: true,
+        }),
+    }));
+    settle(&mut h);
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let data = project.gui_data();
+    let screen = &data.screens["slot-grid"];
+    let grid = screen
+        .elements
+        .iter()
+        .find(|element| element.kind == eostudio_core::gui::ElementKind::List)
+        .expect("slot grid list");
+    assert_eq!(grid.sprite.as_deref(), Some("iface.slot-highlight-1"));
+    assert!(grid.tile, "the cell picture repeats in every cell");
+    let grid_elements: Vec<_> = screen
+        .elements
+        .iter()
+        .filter(|element| {
+            element.id.starts_with("slot-grid") || element.id.starts_with("slot-icon")
+        })
+        .collect();
+    assert_eq!(
+        grid_elements.len(),
+        2,
+        "only the grid and its slot picture: {grid_elements:?}"
+    );
+    let parts: Vec<&str> = screen_doc(&h, &doc)
+        .parts_rows
+        .iter()
+        .filter_map(|row| match row {
+            crate::gui_doc::GuiPartRow::Part { name, .. } => Some(name.as_str()),
+            crate::gui_doc::GuiPartRow::Heading(_) => None,
+        })
+        .collect();
+    assert!(parts.len() <= 3, "at most three part rows: {parts:?}");
+    assert!(
+        parts.iter().all(|name| !name.contains("All Parts")),
+        "no part name contains All Parts: {parts:?}"
+    );
+    let grid_id = grid.id.clone();
+    let preview = gui::Preview {
+        name: "Sample".to_owned(),
+        main: false,
+        hover: None,
+        hovers: Vec::new(),
+        pressed: None,
+        focused: None,
+        open: vec!["slot-grid".to_owned()],
+        values: BTreeMap::new(),
+    };
+    let count_cells = |data: &eostudio_core::gui::GuiData,
+                       columns: i32,
+                       rows: i32,
+                       cell: [i32; 2]| {
+        let state = crate::gui_doc::render::preview_state(
+            data,
+            &project,
+            &preview,
+            "slot-grid",
+            false,
+            false,
+        );
+        let items = gui::evaluate_screen(data, "slot-grid", &state);
+        let cells: Vec<_> = items
+            .iter()
+            .filter(|item| item.element == grid_id && item.list_entry.is_none())
+            .filter_map(|item| match &item.kind {
+                gui::DrawKind::Sprite(sprite) if sprite.sprite_key == "iface.slot-highlight-1" => {
+                    Some((sprite.x, sprite.y, sprite.width, sprite.height))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            cells.len(),
+            (columns * rows) as usize,
+            "cell pictures follow the grid: {cells:?}"
+        );
+        for row in 0..rows {
+            for col in 0..columns {
+                let x = 20 + col * cell[0] + (cell[0] - 23) / 2;
+                let y = 20 + row * cell[1] + (cell[1] - 23) / 2;
+                assert!(
+                    cells.contains(&(x, y, 23, 23)),
+                    "cell {col},{row} at {x},{y}: {cells:?}"
+                );
+            }
+        }
+    };
+    count_cells(&data, 6, 4, [26, 26]);
+    select_part(&mut h, &doc, &grid_id);
+    for (id, value) in [(121u32, 3), (122, 4), (123, 30), (124, 30)] {
+        h.send(Msg::Gui(GuiMsg::PropertyChange {
+            doc: doc.clone(),
+            id: PropertyId::new(id),
+            value: PropValue::Integer(value),
+        }));
+    }
+    settle(&mut h);
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    count_cells(&project.gui_data(), 4, 3, [30, 30]);
+}
+
+#[test]
 fn r11c2_palette_uses_a_named_group_drop_down_and_real_pictures() {
     let Some((mut h, _temp, _hooks)) = open_0329_project("r11c2-palette-ui", 1024, 768) else {
         return;
