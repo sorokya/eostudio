@@ -436,7 +436,7 @@ pub fn show(
         cut_group,
         CheckBox::new("&Resize to Any Size")
             .checked(initial_resize_any)
-            .accessible_name("Resize the picture to any size with nine-part slices")
+            .accessible_name("Resize the picture to any size with edge slices")
             .hint("Corners stay fixed; sides and center repeat when the frame is resized")
             .bounds(8, 408, 300, 18)
             .on_change(|on| Msg::Gui(GuiMsg::PickerResizeAny(on))),
@@ -976,7 +976,7 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: GuiMsg) {
                     status::set_message(
                         ui,
                         app.status,
-                        "The nine-part slices must fit inside the cut picture",
+                        "The edge slices must fit inside the cut picture",
                     );
                     return;
                 }

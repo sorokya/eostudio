@@ -3338,7 +3338,7 @@ fn proof_hover_message_undo_redo_save_reload_and_reset() {
     assert_eq!(reloaded_gui(&path).messages.messages[&key].text, default);
 }
 
-// --- r11-create: New Screen, parts palette, choosers and nine-part sprites ---
+// --- r11-create: New Screen, parts palette, choosers and Any Size Window sprites ---
 
 #[test]
 fn r11_new_screen_dialog_makes_a_ready_frame_and_own_screens_rename_duplicate_and_undo() {
@@ -4457,8 +4457,8 @@ fn r11_proof_new_window_from_parts_roundtrips_and_undoes_everything() {
 }
 
 #[test]
-fn r11_picker_cuts_a_nine_part_resizeable_picture_and_saves_it() {
-    let Some((mut h, _temp, _hooks)) = open_project("r11-nine-picker", 1280, 900) else {
+fn r11_picker_cuts_an_any_size_window_picture_and_saves_it() {
+    let Some((mut h, _temp, _hooks)) = open_project("r11-any-size-picker", 1280, 900) else {
         return;
     };
     let doc = open_shop(&mut h);
@@ -5086,8 +5086,8 @@ fn r11_create_review_screenshots() {
         h.send(Msg::Gui(GuiMsg::Chooser(ChooserMsg::Use)));
         settle(&mut h);
 
-        // Cut a nine-part sprite from a window background and add it to the
-        // custom sprite list so two new windows can use it.
+        // Cut an Any Size Window frame from the clean crafter window picture
+        // (no scroll track or watermark) so new windows can use it.
         let shop_doc = DocKey::GuiScreen("shop".to_owned());
         h.send(Msg::Document(DocumentMsg::Open(shop_doc.clone())));
         settle(&mut h);
@@ -5097,29 +5097,51 @@ fn r11_create_review_screenshots() {
             id: PropertyId::new(40),
         }));
         settle(&mut h);
+        let sheet_index = {
+            let resources: Vec<u32> = h
+                .app()
+                .open
+                .as_ref()
+                .unwrap()
+                .project
+                .graphics
+                .files
+                .get("gfx002")
+                .map(|gfx| gfx.bitmaps.keys().copied().collect())
+                .unwrap_or_default();
+            resources
+                .iter()
+                .position(|resource| *resource == 174)
+                .expect("crafter background graphic")
+        };
+        h.send(Msg::Gui(GuiMsg::PickerSheetImage(Some(sheet_index))));
+        h.send(Msg::Gui(GuiMsg::PickerRect(bevel::Rect::new(
+            0, 0, 290, 260,
+        ))));
         h.send(Msg::Gui(GuiMsg::PickerResizeAny(true)));
-        for (index, value) in [48, 48, 48, 48].into_iter().enumerate() {
+        for (index, value) in [11, 32, 11, 10].into_iter().enumerate() {
             h.send(Msg::Gui(GuiMsg::PickerSlice { index, value }));
         }
-        h.send(Msg::Gui(GuiMsg::PickerName("Nine Part Frame".to_owned())));
+        h.send(Msg::Gui(GuiMsg::PickerName("Any Size Window".to_owned())));
         settle(&mut h);
         h.send(Msg::Gui(GuiMsg::PickerAccept {
             mode: GuiPickerMode::Cut,
         }));
         settle(&mut h);
         let setup_data = h.app().open.as_ref().unwrap().project.gui_data();
-        let nine = setup_data
+        let any_size = setup_data
             .sprites
             .values()
-            .find(|sprite| sprite.name == "Nine Part Frame")
-            .expect("nine part sprite");
-        assert_eq!(nine.slices, Some([48, 48, 48, 48]));
-        let nine_sprite = nine.key.clone();
+            .find(|sprite| sprite.name == "Any Size Window")
+            .expect("any size sprite");
+        assert_eq!(any_size.slices, Some([11, 32, 11, 10]));
+        let any_size_sprite = any_size.key.clone();
         drop(setup_data);
 
         for (name, key, left, top, width, height) in [
-            ("Nine Frame Small", "nine-frame-small", 150, 130, 340, 220),
-            ("Nine Frame Large", "nine-frame-large", 40, 60, 560, 360),
+            ("Any Size 200", "any-size-200", 220, 180, 200, 120),
+            ("Any Size 340", "any-size-340", 150, 130, 340, 220),
+            ("Any Size 560", "any-size-560", 40, 60, 560, 360),
         ] {
             h.send(Msg::Menu(MenuMsg::NewScreen));
             settle(&mut h);
@@ -5184,7 +5206,7 @@ fn r11_create_review_screenshots() {
                 id: PropertyId::new(40),
             }));
             settle(&mut h);
-            h.send(Msg::Gui(GuiMsg::PickerFilter("Nine Part Frame".to_owned())));
+            h.send(Msg::Gui(GuiMsg::PickerFilter("Any Size Window".to_owned())));
             settle(&mut h);
             h.send(Msg::Gui(GuiMsg::PickerSelect(Some(0))));
             settle(&mut h);
@@ -5198,7 +5220,7 @@ fn r11_create_review_screenshots() {
                 .iter()
                 .find(|element| element.id == image_id)
                 .unwrap();
-            assert_eq!(chosen.sprite.as_deref(), Some(nine_sprite.as_str()));
+            assert_eq!(chosen.sprite.as_deref(), Some(any_size_sprite.as_str()));
         }
         save_and_wait(&mut h);
         {
@@ -5221,8 +5243,9 @@ fn r11_create_review_screenshots() {
 
     let subjects = [
         "new-window",
-        "nine-part-small",
-        "nine-part-large",
+        "any-size-200",
+        "any-size-340",
+        "any-size-560",
         "palette",
         "new-screen-dialog",
         "value-chooser",
@@ -5287,15 +5310,21 @@ fn r11_create_review_screenshots() {
                     h.send(Msg::Gui(GuiMsg::PaletteGroup(2)));
                     settle(&mut h);
                 }
-                "nine-part-small" => {
+                "any-size-200" => {
                     h.send(Msg::Document(DocumentMsg::Open(DocKey::GuiScreen(
-                        "nine-frame-small".to_owned(),
+                        "any-size-200".to_owned(),
                     ))));
                     settle(&mut h);
                 }
-                "nine-part-large" => {
+                "any-size-340" => {
                     h.send(Msg::Document(DocumentMsg::Open(DocKey::GuiScreen(
-                        "nine-frame-large".to_owned(),
+                        "any-size-340".to_owned(),
+                    ))));
+                    settle(&mut h);
+                }
+                "any-size-560" => {
+                    h.send(Msg::Document(DocumentMsg::Open(DocKey::GuiScreen(
+                        "any-size-560".to_owned(),
                     ))));
                     settle(&mut h);
                 }
