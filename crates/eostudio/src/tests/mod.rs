@@ -42,6 +42,7 @@ mod schema_editor;
 mod sheets;
 mod shell;
 mod shops_inns;
+mod site;
 mod skill_masters;
 mod start;
 mod tooltips;

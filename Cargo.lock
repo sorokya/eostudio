@@ -693,6 +693,7 @@ dependencies = [
  "eostudio-testdata",
  "indexmap",
  "notify",
+ "png",
  "serde",
  "thiserror 2.0.21",
  "toml",

@@ -9,6 +9,8 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 
+mod site;
+
 const USAGE: &str = "\
 usage: cargo xtask <command>
 
@@ -18,6 +20,11 @@ commands:
   perf            run the ignored performance-budget tests serially
   verify-fixtures <root>
                   verify every shared project fixture under <root> and print what checked
+  site capture [--list] [name...]
+                  make the website captures into site/media
+  site check      check website files, picture sizes, links and media
+  site build      check and copy the website to target/site
+  site publish    build and write target/site as one commit on gh-pages
   dist            build release binaries and archives into target/dist";
 
 fn main() {
@@ -33,6 +40,10 @@ fn run() -> Result<()> {
         Some("check") => check(),
         Some("perf") => perf(),
         Some("verify-fixtures") => verify_fixtures(env::args().nth(2)),
+        Some("site") => {
+            let root = workspace_root();
+            site::run(&mut env::args().skip(2), &root)
+        }
         Some("dist") => dist(),
         Some("-h" | "--help" | "help") => {
             println!("{USAGE}");

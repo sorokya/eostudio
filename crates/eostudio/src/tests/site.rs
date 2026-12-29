@@ -1,0 +1,2719 @@
+//! Website captures: stills and recordings made by driving the real app headlessly.
+//!
+//! The xtask `site capture` command runs the ignored `site_capture` test in release with
+//! `EOSTUDIO_SITE_SCENES` and `EOSTUDIO_SITE_OUT`. Scenes only use widget handles,
+//! accessible names, tiles and document coordinates, never fixed screen pixels.
+
+use super::harness::*;
+
+use std::collections::BTreeSet;
+use std::io::Write;
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::Arc;
+use std::time::Duration;
+
+use bevel::testing::Image as FrameImage;
+use bevel::{Cursor, Rect};
+use eostudio_core::project::Project;
+use eostudio_render::{Camera, Clock};
+use png::{BitDepth, ColorType, Compression, Encoder, Filter};
+
+use crate::map_edit::{MapEditMsg, layers::LayerId, tools::Tool};
+use crate::msg::{
+    ClientViewAction, DocumentMsg, EditorMsg, GfxMsg, GitMsg, GuiMsg, MapMsg, MenuMsg, Msg,
+    PaintMsg, PaintTool, QuestMsg, TreeMsg,
+};
+
+// ---------------------------------------------------------------------------
+// Scene list and output names
+// ---------------------------------------------------------------------------
+
+const SCENES: &[&str] = &[
+    "icon",
+    "icons/back",
+    "icons/build",
+    "icons/git-commit",
+    "icons/graphics",
+    "icons/help-pages",
+    "icons/items",
+    "icons/maps",
+    "icons/open",
+    "icons/options",
+    "icons/quests",
+    "icons/screen",
+    "banner",
+    "map-paint",
+    "map-warps",
+    "shop-witch",
+    "quest-graph",
+    "npc-library",
+    "git-map-diff",
+    "quest-typing",
+    "paint-hat",
+    "gui-try",
+    "theme-classic",
+    "theme-classic-dark",
+    "theme-xp",
+    "theme-xp-dark",
+    "theme-vista",
+    "theme-vista-dark",
+];
+
+const ICONS: &[(&str, eostudio::icons::Icon)] = &[
+    ("back", eostudio::icons::Icon::Back),
+    ("build", eostudio::icons::Icon::Build),
+    ("git-commit", eostudio::icons::Icon::GitCommit),
+    ("graphics", eostudio::icons::Icon::Graphics),
+    ("help-pages", eostudio::icons::Icon::HelpPages),
+    ("items", eostudio::icons::Icon::Items),
+    ("maps", eostudio::icons::Icon::Maps),
+    ("open", eostudio::icons::Icon::Open),
+    ("options", eostudio::icons::Icon::Options),
+    ("quests", eostudio::icons::Icon::Quests),
+    ("screen", eostudio::icons::Icon::Interface),
+];
+
+const RECORDINGS: &[&str] = &[
+    "map-paint",
+    "map-warps",
+    "quest-typing",
+    "paint-hat",
+    "gui-try",
+];
+
+fn is_recording(name: &str) -> bool {
+    RECORDINGS.contains(&name)
+}
+
+fn out_dir() -> Option<PathBuf> {
+    std::env::var_os("EOSTUDIO_SITE_OUT").map(PathBuf::from)
+}
+
+#[test]
+fn site_list() {
+    if std::env::var_os("EOSTUDIO_SITE_LIST").is_none() {
+        return;
+    }
+    for name in SCENES {
+        println!("{name}");
+    }
+}
+
+#[test]
+#[ignore = "writes website captures"]
+fn site_capture() {
+    if std::env::var_os("EOSTUDIO_SITE_SCENES").is_none() {
+        return;
+    }
+    let out = out_dir().unwrap_or_else(|| {
+        std::env::current_dir()
+            .expect("working directory")
+            .join("site/media")
+    });
+    let requested = std::env::var("EOSTUDIO_SITE_SCENES").unwrap_or_else(|_| "all".to_owned());
+    let all = requested.trim().is_empty() || requested == "all";
+    let mut names: Vec<String> = if all {
+        SCENES.iter().map(|name| (*name).to_owned()).collect()
+    } else {
+        requested
+            .split(',')
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    for name in &names {
+        if !SCENES.contains(&name.as_str()) {
+            panic!(
+                "unknown site capture `{name}`; names: {}",
+                SCENES.join(", ")
+            );
+        }
+    }
+    if eostudio_testdata::server().is_none() || eostudio_testdata::client().is_none() {
+        panic!(
+            "site capture needs the Endless Online test data; run `cargo xtask testdata` \
+             or set EOSTUDIO_TESTDATA to a folder with server/ and client/"
+        );
+    }
+    let ffmpeg = Command::new("ffmpeg")
+        .arg("-version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    if !ffmpeg.is_ok_and(|status| status.success()) {
+        panic!("site capture needs ffmpeg on PATH");
+    }
+    fs::create_dir_all(&out).expect("create site/media output folder");
+    if all {
+        for entry in fs::read_dir(&out).expect("list site/media") {
+            let entry = entry.expect("site/media entry");
+            let path = entry.path();
+            if path.is_dir() {
+                fs::remove_dir_all(&path).expect("clear old site media folder");
+            } else {
+                fs::remove_file(&path).expect("clear old site media file");
+            }
+        }
+    } else {
+        for name in &names {
+            remove_scene_outputs(&out, name);
+        }
+    }
+    names.sort();
+    names.dedup();
+    let started = Instant::now();
+    for name in &names {
+        eprintln!("site capture: {name}");
+        capture_scene(&out, name);
+    }
+    eprintln!(
+        "site capture: {} capture(s) in {:.1} s",
+        names.len(),
+        started.elapsed().as_secs_f64()
+    );
+}
+
+fn remove_scene_outputs(out: &Path, name: &str) {
+    if let Some(icon) = name.strip_prefix("icons/") {
+        let _ = fs::remove_file(out.join("icons").join(format!("{icon}.png")));
+        return;
+    }
+    let _ = fs::remove_file(out.join(format!("{name}.png")));
+    if is_recording(name) {
+        let _ = fs::remove_file(out.join(format!("{name}.webm")));
+        let _ = fs::remove_file(out.join(format!("{name}.mp4")));
+    }
+}
+
+fn capture_scene(out: &Path, name: &str) {
+    match name {
+        "icon" => capture_icon(out),
+        "banner" => capture_banner(out),
+        "theme-classic" => capture_theme(out, name, "Classic", "Windows Standard"),
+        "theme-classic-dark" => capture_theme(out, name, "Classic", "Classic Dark"),
+        "theme-xp" => capture_theme(out, name, "XP", "Luna Blue"),
+        "theme-xp-dark" => capture_theme(out, name, "XP", "Luna Dark"),
+        "theme-vista" => capture_theme(out, name, "Vista", "Aero Basic"),
+        "theme-vista-dark" => capture_theme(out, name, "Vista", "Aero Dark"),
+        _ if name.starts_with("icons/") => {
+            let stem = &name["icons/".len()..];
+            let (_, icon) = ICONS
+                .iter()
+                .find(|(file, _)| *file == stem)
+                .unwrap_or_else(|| panic!("no icon mapping for {name}"));
+            let image = eostudio::icons::image_for(*icon, false);
+            write_png(
+                &out.join("icons").join(format!("{stem}.png")),
+                image.width(),
+                image.height(),
+                image.rgba(),
+            );
+        }
+        "map-paint" => capture_map_paint(out),
+        "map-warps" => capture_map_warps(out),
+        "shop-witch" => capture_shop_witch(out),
+        "quest-graph" => capture_quest_graph(out),
+        "npc-library" => capture_npc_library(out),
+        "git-map-diff" => capture_git_map_diff(out),
+        "quest-typing" => capture_quest_typing(out),
+        "paint-hat" => capture_paint_hat(out),
+        "gui-try" => capture_gui_try(out),
+        _ => panic!("unknown site capture `{name}`"),
+    }
+}
+
+fn capture_icon(out: &Path) {
+    let source = crate::art::app_icon();
+    let mut pixels = vec![0u8; 64 * 64 * 4];
+    for y in 0..64u32 {
+        for x in 0..64u32 {
+            let sx = x / 2;
+            let sy = y / 2;
+            let at = ((sy * 32 + sx) * 4) as usize;
+            let dst = ((y * 64 + x) * 4) as usize;
+            pixels[dst..dst + 4].copy_from_slice(&source.rgba()[at..at + 4]);
+        }
+    }
+    write_png(&out.join("icon.png"), 64, 64, &pixels);
+}
+
+// ---------------------------------------------------------------------------
+// PNG and video output
+// ---------------------------------------------------------------------------
+
+fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    {
+        let mut encoder = Encoder::new(&mut out, width, height);
+        encoder.set_color(ColorType::Rgba);
+        encoder.set_depth(BitDepth::Eight);
+        encoder.set_compression(Compression::High);
+        encoder.set_filter(Filter::MinEntropy);
+        let mut writer = encoder.write_header().expect("PNG header");
+        writer.write_image_data(rgba).expect("PNG image data");
+        writer.finish().expect("PNG finish");
+    }
+    out
+}
+
+fn write_png(path: &Path, width: u32, height: u32, rgba: &[u8]) {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).expect("create PNG folder");
+    }
+    fs::write(path, encode_png(width, height, rgba))
+        .unwrap_or_else(|error| panic!("write {}: {error}", path.display()));
+}
+
+fn crop_frame(frame: &FrameImage, region: Option<Rect>) -> (u32, u32, Vec<u8>) {
+    let Some(region) = region else {
+        return (frame.width, frame.height, frame.pixels.clone());
+    };
+    let x = region.x.max(0) as u32;
+    let y = region.y.max(0) as u32;
+    let width = region.width.max(1) as u32;
+    let height = region.height.max(1) as u32;
+    assert!(
+        x + width <= frame.width && y + height <= frame.height,
+        "capture region {region:?} is outside the {}x{} frame",
+        frame.width,
+        frame.height
+    );
+    let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+    for row in 0..height {
+        let start = (((y + row) * frame.width + x) * 4) as usize;
+        let end = start + (width * 4) as usize;
+        pixels.extend_from_slice(&frame.pixels[start..end]);
+    }
+    (width, height, pixels)
+}
+
+fn usable_rect(rect: Rect) -> Rect {
+    Rect::new(rect.x, rect.y, rect.width & !1, rect.height & !1)
+}
+
+// ---------------------------------------------------------------------------
+// Cursor pixel art, click mark and recording sink
+// ---------------------------------------------------------------------------
+
+const ARROW_ART: &[&str] = &[
+    "#           ",
+    "##          ",
+    "#.#         ",
+    "#..#        ",
+    "#...#       ",
+    "#....#      ",
+    "#.....#     ",
+    "#......#    ",
+    "#.......#   ",
+    "#........#  ",
+    "#.....##### ",
+    "#..#..#     ",
+    "#.#.#.#     ",
+    "##..#.#     ",
+    "#   #.#     ",
+    "    #.#     ",
+    "    #.#     ",
+    "    ###     ",
+];
+
+const HAND_ART: &[&str] = &[
+    "     ##      ",
+    "    #..#     ",
+    "    #..#     ",
+    "    #..#     ",
+    "    #..#     ",
+    "    #..#     ",
+    " ## #..#     ",
+    "#..# #..# ## ",
+    "#..# #..# #.#",
+    "#..# #..# #.#",
+    "#..# #..# #.#",
+    "#..# #..# #.#",
+    "#..##..##..# ",
+    " #.........# ",
+    "  #........# ",
+    "  #.......#  ",
+    "   #.....#   ",
+    "    #####    ",
+];
+
+const IBEAM_ART: &[&str] = &[
+    " ##### ", "  #.#  ", "  #.#  ", "  #.#  ", "  #.#  ", "  #.#  ", "  #.#  ", "  #.#  ",
+    "  #.#  ", "  #.#  ", "  #.#  ", "  #.#  ", "  #.#  ", "  #.#  ", "  #.#  ", "  #.#  ",
+    " ##### ",
+];
+
+fn draw_pixel_art(
+    pixels: &mut [u8],
+    width: u32,
+    height: u32,
+    art: &[&str],
+    hotspot: (i32, i32),
+    at: Point,
+) {
+    let origin_x = at.x - hotspot.0;
+    let origin_y = at.y - hotspot.1;
+    for (dy, row) in art.iter().enumerate() {
+        for (dx, ch) in row.bytes().enumerate() {
+            let color = match ch {
+                b'#' => [0, 0, 0, 255],
+                b'.' => [255, 255, 255, 255],
+                b'X' => [24, 24, 24, 255],
+                _ => continue,
+            };
+            let x = origin_x + dx as i32;
+            let y = origin_y + dy as i32;
+            if x < 0 || y < 0 || x >= width as i32 || y >= height as i32 {
+                continue;
+            }
+            let at = ((y as u32 * width + x as u32) * 4) as usize;
+            pixels[at..at + 4].copy_from_slice(&color);
+        }
+    }
+}
+
+fn draw_crosshair(pixels: &mut [u8], width: u32, height: u32, at: Point) {
+    for dy in -2..=2 {
+        for dx in -7..=7 {
+            draw_cursor_pixel(pixels, width, height, at.x + dx, at.y + dy, [0, 0, 0, 255]);
+        }
+    }
+    for dx in -2..=2 {
+        for dy in -7..=7 {
+            draw_cursor_pixel(pixels, width, height, at.x + dx, at.y + dy, [0, 0, 0, 255]);
+        }
+    }
+    for dy in -1..=1 {
+        for dx in -6..=6 {
+            draw_cursor_pixel(
+                pixels,
+                width,
+                height,
+                at.x + dx,
+                at.y + dy,
+                [255, 255, 255, 255],
+            );
+        }
+    }
+    for dx in -1..=1 {
+        for dy in -6..=6 {
+            draw_cursor_pixel(
+                pixels,
+                width,
+                height,
+                at.x + dx,
+                at.y + dy,
+                [255, 255, 255, 255],
+            );
+        }
+    }
+}
+
+fn draw_cursor_pixel(pixels: &mut [u8], width: u32, height: u32, x: i32, y: i32, color: [u8; 4]) {
+    if x < 0 || y < 0 || x >= width as i32 || y >= height as i32 {
+        return;
+    }
+    let at = ((y as u32 * width + x as u32) * 4) as usize;
+    pixels[at..at + 4].copy_from_slice(&color);
+}
+
+fn draw_cursor(pixels: &mut [u8], width: u32, height: u32, cursor: Cursor, at: Point) {
+    match cursor {
+        Cursor::Text => draw_pixel_art(pixels, width, height, IBEAM_ART, (3, 8), at),
+        Cursor::Hand | Cursor::Grab | Cursor::Grabbing => {
+            draw_pixel_art(pixels, width, height, HAND_ART, (6, 0), at)
+        }
+        Cursor::Crosshair => draw_crosshair(pixels, width, height, at),
+        _ => draw_pixel_art(pixels, width, height, ARROW_ART, (0, 0), at),
+    }
+}
+
+fn draw_click_mark(pixels: &mut [u8], width: u32, height: u32, at: Point) {
+    let radius = 6i32;
+    for dy in -radius - 1..=radius + 1 {
+        for dx in -radius - 1..=radius + 1 {
+            let dist2 = dx * dx + dy * dy;
+            if dist2 < (radius - 1) * (radius - 1) || dist2 > radius * radius {
+                continue;
+            }
+            let x = at.x + dx;
+            let y = at.y + dy;
+            if x < 0 || y < 0 || x >= width as i32 || y >= height as i32 {
+                continue;
+            }
+            let offset = ((y as u32 * width + x as u32) * 4) as usize;
+            let luma = (u32::from(pixels[offset]) * 3
+                + u32::from(pixels[offset + 1]) * 5
+                + u32::from(pixels[offset + 2]) * 2)
+                / 10;
+            let color = if luma > 140 {
+                [0, 0, 0, 255]
+            } else {
+                [255, 255, 255, 255]
+            };
+            pixels[offset..offset + 4].copy_from_slice(&color);
+        }
+    }
+}
+
+struct RecordingSink {
+    width: u32,
+    height: u32,
+    name: String,
+    png_path: PathBuf,
+    first_frame: Option<Vec<u8>>,
+    webm_in: Option<ChildStdin>,
+    mp4_in: Option<ChildStdin>,
+    webm_child: Option<Child>,
+    mp4_child: Option<Child>,
+    frames: u64,
+}
+
+impl RecordingSink {
+    fn start(out: &Path, name: &str, width: u32, height: u32) -> Self {
+        let webm_path = out.join(format!("{name}.webm"));
+        let mp4_path = out.join(format!("{name}.mp4"));
+        let webm = spawn_ffmpeg(&webm_args(width, height, &webm_path))
+            .unwrap_or_else(|error| panic!("start webm encoder for {name}: {error}"));
+        let mp4 = spawn_ffmpeg(&mp4_args(width, height, &mp4_path))
+            .unwrap_or_else(|error| panic!("start mp4 encoder for {name}: {error}"));
+        Self {
+            width,
+            height,
+            name: name.to_owned(),
+            png_path: out.join(format!("{name}.png")),
+            first_frame: None,
+            webm_in: Some(webm.0),
+            mp4_in: Some(mp4.0),
+            webm_child: Some(webm.1),
+            mp4_child: Some(mp4.1),
+            frames: 0,
+        }
+    }
+
+    fn write_frame(&mut self, pixels: &[u8]) {
+        if self.first_frame.is_none() {
+            self.first_frame = Some(pixels.to_vec());
+        }
+        self.webm_in
+            .as_mut()
+            .expect("webm encoder input open")
+            .write_all(pixels)
+            .expect("write webm frame");
+        self.mp4_in
+            .as_mut()
+            .expect("mp4 encoder input open")
+            .write_all(pixels)
+            .expect("write mp4 frame");
+        self.frames += 1;
+    }
+
+    fn finish(mut self) {
+        drop(self.webm_in.take());
+        drop(self.mp4_in.take());
+        for (label, child) in [
+            ("webm", self.webm_child.take()),
+            ("mp4", self.mp4_child.take()),
+        ] {
+            if let Some(mut child) = child {
+                let status = child.wait().expect("wait for ffmpeg");
+                assert!(
+                    status.success(),
+                    "{} {label} encode failed with {status}",
+                    self.name
+                );
+            }
+        }
+        let first = self.first_frame.take().expect("recording has a frame");
+        write_png(&self.png_path, self.width, self.height, &first);
+    }
+}
+
+fn spawn_ffmpeg(args: &[String]) -> std::io::Result<(ChildStdin, Child)> {
+    let mut child = Command::new("ffmpeg")
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit())
+        .spawn()?;
+    let stdin = child.stdin.take().expect("ffmpeg stdin");
+    Ok((stdin, child))
+}
+
+fn raw_input_args(width: u32, height: u32) -> Vec<String> {
+    vec![
+        "-y".into(),
+        "-hide_banner".into(),
+        "-loglevel".into(),
+        "error".into(),
+        "-f".into(),
+        "rawvideo".into(),
+        "-pix_fmt".into(),
+        "rgba".into(),
+        "-s".into(),
+        format!("{width}x{height}"),
+        "-r".into(),
+        "30".into(),
+        "-i".into(),
+        "-".into(),
+    ]
+}
+
+fn webm_args(width: u32, height: u32, path: &Path) -> Vec<String> {
+    let mut args = raw_input_args(width, height);
+    args.extend(
+        [
+            "-an",
+            "-c:v",
+            "libvpx-vp9",
+            "-pix_fmt",
+            "yuv444p",
+            "-profile:v",
+            "1",
+            "-b:v",
+            "0",
+            "-crf",
+            "30",
+            "-deadline",
+            "good",
+            "-cpu-used",
+            "2",
+            "-row-mt",
+            "0",
+            "-threads",
+            "1",
+            "-fflags",
+            "+bitexact",
+            "-flags:v",
+            "+bitexact",
+            "-map_metadata",
+            "-1",
+            "-f",
+            "webm",
+        ]
+        .iter()
+        .map(|arg| (*arg).to_owned()),
+    );
+    args.push(path.to_string_lossy().into_owned());
+    args
+}
+
+fn mp4_args(width: u32, height: u32, path: &Path) -> Vec<String> {
+    let mut args = raw_input_args(width, height);
+    args.extend(
+        [
+            "-an",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "medium",
+            "-crf",
+            "22",
+            "-pix_fmt",
+            "yuv420p",
+            "-profile:v",
+            "high",
+            "-threads",
+            "1",
+            "-x264-params",
+            "threads=1:lookahead_threads=1",
+            "-movflags",
+            "+faststart",
+            "-fflags",
+            "+bitexact",
+            "-flags:v",
+            "+bitexact",
+            "-map_metadata",
+            "-1",
+            "-f",
+            "mp4",
+        ]
+        .iter()
+        .map(|arg| (*arg).to_owned()),
+    );
+    args.push(path.to_string_lossy().into_owned());
+    args
+}
+
+// ---------------------------------------------------------------------------
+// Director
+// ---------------------------------------------------------------------------
+
+const FPS: u32 = 30;
+const FRAME_NANOS: u64 = 1_000_000_000 / FPS as u64;
+
+fn frames_for(ms: u64) -> u32 {
+    if ms == 0 {
+        return 0;
+    }
+    ((ms as f64) / (1000.0 / FPS as f64)).round().max(1.0) as u32
+}
+
+fn point_on_polyline(points: &[Point], t: f32) -> Point {
+    if points.len() == 1 {
+        return points[0];
+    }
+    let mut lengths = Vec::with_capacity(points.len() - 1);
+    let mut total = 0.0f64;
+    for pair in points.windows(2) {
+        let dx = f64::from(pair[1].x - pair[0].x);
+        let dy = f64::from(pair[1].y - pair[0].y);
+        let length = (dx * dx + dy * dy).sqrt();
+        lengths.push(length);
+        total += length;
+    }
+    if total <= 0.0 {
+        return points[points.len() - 1];
+    }
+    let mut remaining = f64::from(t.clamp(0.0, 1.0)) * total;
+    for (index, length) in lengths.iter().enumerate() {
+        if remaining <= *length || index + 1 == lengths.len() {
+            let local = if *length > 0.0 {
+                (remaining / *length).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let a = points[index];
+            let b = points[index + 1];
+            return Point::new(
+                a.x + ((b.x - a.x) as f64 * local).round() as i32,
+                a.y + ((b.y - a.y) as f64 * local).round() as i32,
+            );
+        }
+        remaining -= *length;
+    }
+    points[points.len() - 1]
+}
+
+fn ease(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    if t < 0.5 {
+        4.0 * t * t * t
+    } else {
+        1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
+    }
+}
+
+enum Sink {
+    Still,
+    Recording(RecordingSink),
+    Memory(Vec<(u32, u32, Vec<u8>)>),
+}
+
+struct Director {
+    h: Harness<App>,
+    sink: Sink,
+    region: Option<Rect>,
+    time: Duration,
+    pos: Point,
+    pointer_visible: bool,
+    click_mark: Option<Point>,
+    name: String,
+}
+
+impl Director {
+    fn new(mut h: Harness<App>, name: &str, out: Option<&Path>, region: Option<Rect>) -> Self {
+        let sink = if let Some(out) = out {
+            if is_recording(name) {
+                let (width, height) = match region {
+                    Some(region) => (region.width as u32, region.height as u32),
+                    None => {
+                        let frame = h.render();
+                        (frame.width, frame.height)
+                    }
+                };
+                Sink::Recording(RecordingSink::start(out, name, width, height))
+            } else {
+                Sink::Still
+            }
+        } else {
+            Sink::Memory(Vec::new())
+        };
+        let initial = match region {
+            Some(region) => Point::new(region.x + region.width / 2, region.y + region.height / 2),
+            None => {
+                let outer = h
+                    .form_rect(h.app().form)
+                    .unwrap_or(Rect::new(0, 0, 1024, 768));
+                Point::new(outer.x + outer.width / 2, outer.y + outer.height / 2)
+            }
+        };
+        let mut director = Self {
+            h,
+            sink,
+            region,
+            time: Duration::ZERO,
+            pos: initial,
+            pointer_visible: false,
+            click_mark: None,
+            name: name.to_owned(),
+        };
+        director.h.set_elapsed(Duration::ZERO);
+        director.h.fire_due_timers();
+        director
+    }
+
+    fn frame(&mut self) -> (u32, u32, Vec<u8>) {
+        let rendered = self.h.render();
+        let cursor = self.h.cursor();
+        let region = self.region;
+        let pos = self.pos;
+        let pointer_visible = self.pointer_visible;
+        let click_mark = self.click_mark.take();
+        if std::env::var_os("EOSTUDIO_SITE_DEBUG").is_some() {
+            eprintln!(
+                "site frame: pos={pos:?} visible={pointer_visible} cursor={cursor:?} region={region:?}"
+            );
+        }
+        let (width, height, mut pixels) = crop_frame(&rendered, region);
+        if let Some(region) = region {
+            let local = Point::new(pos.x - region.x, pos.y - region.y - 2);
+            let local = Point::new(local.x, local.y + 2);
+            if click_mark.is_some() {
+                draw_click_mark(&mut pixels, width, height, local);
+            }
+            if pointer_visible {
+                draw_cursor(&mut pixels, width, height, cursor, local);
+            }
+        } else {
+            if click_mark.is_some() {
+                draw_click_mark(&mut pixels, width, height, pos);
+            }
+            if pointer_visible {
+                draw_cursor(&mut pixels, width, height, cursor, pos);
+            }
+        }
+        (width, height, pixels)
+    }
+
+    fn emit(&mut self) {
+        let (width, height, pixels) = self.frame();
+        match &mut self.sink {
+            Sink::Still => {
+                // Stills render on demand in finish_still.
+            }
+            Sink::Recording(sink) => sink.write_frame(&pixels),
+            Sink::Memory(frames) => frames.push((width, height, pixels)),
+        }
+    }
+
+    fn begin(&mut self) {
+        if matches!(self.sink, Sink::Recording(_)) {
+            self.emit();
+        }
+    }
+
+    fn step_with(&mut self, mut before: impl FnMut(&mut Self)) {
+        self.time += Duration::from_nanos(FRAME_NANOS);
+        self.h.set_elapsed(self.time);
+        while self.h.wait_for_message(Duration::ZERO) {}
+        self.h.fire_due_timers();
+        before(self);
+        self.emit();
+    }
+
+    fn step(&mut self) {
+        self.step_with(|_| {});
+    }
+
+    fn move_to(&mut self, target: Point, duration: Duration) {
+        self.pointer_visible = true;
+        let start = self.pos;
+        let frames = frames_for(duration.as_millis() as u64);
+        if frames == 0 || start == target {
+            self.pos = target;
+            self.h.pointer_move(target);
+            self.step();
+            return;
+        }
+        for index in 1..=frames {
+            let t = ease(index as f32 / frames as f32);
+            let x = start.x + ((target.x - start.x) as f32 * t).round() as i32;
+            let y = start.y + ((target.y - start.y) as f32 * t).round() as i32;
+            self.step_with(|this| {
+                this.pos = Point::new(x, y);
+                this.h.pointer_move(this.pos);
+            });
+        }
+        self.pos = target;
+    }
+
+    fn click(&mut self) {
+        self.pointer_visible = true;
+        self.h.pointer_move(self.pos);
+        self.h.pointer_down();
+        self.h.pointer_up();
+        self.click_mark = Some(self.pos);
+        self.step();
+    }
+
+    fn click_at(&mut self, target: Point) {
+        self.move_to(target, Duration::from_millis(1));
+        self.click();
+    }
+
+    fn pointer_down(&mut self) {
+        self.h.pointer_move(self.pos);
+        self.h.pointer_down();
+        self.step();
+    }
+
+    fn pointer_up(&mut self) {
+        self.h.pointer_move(self.pos);
+        self.h.pointer_up();
+        self.step();
+    }
+
+    fn drag(&mut self, from: Point, to: Point, duration: Duration) {
+        self.move_to(from, Duration::from_millis(140));
+        self.pointer_down();
+        let frames = frames_for(duration.as_millis() as u64).max(1);
+        let start = from;
+        for index in 1..=frames {
+            let t = ease(index as f32 / frames as f32);
+            let x = start.x + ((to.x - start.x) as f32 * t).round() as i32;
+            let y = start.y + ((to.y - start.y) as f32 * t).round() as i32;
+            self.step_with(|this| {
+                this.pos = Point::new(x, y);
+                this.h.pointer_move(this.pos);
+            });
+        }
+        self.pos = to;
+        self.pointer_up();
+    }
+
+    fn drag_with(
+        &mut self,
+        from: Point,
+        to: Point,
+        duration: Duration,
+        between: impl Fn(&mut Harness<App>, Point),
+    ) {
+        self.move_to(from, Duration::from_millis(120));
+        self.pointer_down();
+        let frames = frames_for(duration.as_millis() as u64).max(1);
+        let start = from;
+        for index in 1..=frames {
+            let t = ease(index as f32 / frames as f32);
+            let x = start.x + ((to.x - start.x) as f32 * t).round() as i32;
+            let y = start.y + ((to.y - start.y) as f32 * t).round() as i32;
+            let point = Point::new(x, y);
+            self.step_with(|this| {
+                this.pos = point;
+                this.h.pointer_move(point);
+                between(&mut this.h, point);
+            });
+        }
+        self.pos = to;
+        self.pointer_up();
+    }
+
+    fn wait(&mut self, duration: Duration) {
+        for _ in 0..frames_for(duration.as_millis() as u64) {
+            self.step();
+        }
+    }
+
+    fn wait_frames(&mut self, frames: u32) {
+        for _ in 0..frames {
+            self.step();
+        }
+    }
+
+    fn type_text(&mut self, text: &str, cps: f32) {
+        let per = Duration::from_secs_f64(1.0 / f64::from(cps.max(0.1)));
+        for ch in text.chars() {
+            let target = self.time + per;
+            loop {
+                self.time += Duration::from_nanos(FRAME_NANOS);
+                self.h.set_elapsed(self.time);
+                self.h.fire_due_timers();
+                if self.time >= target {
+                    match ch {
+                        '\n' => self.h.press_key(InputKey::Enter, Modifiers::NONE),
+                        '\t' => self.h.press_key(InputKey::Tab, Modifiers::NONE),
+                        other => self.h.type_text(&other.to_string()),
+                    }
+                    self.emit();
+                    break;
+                }
+                self.emit();
+            }
+        }
+    }
+
+    fn wheel(&mut self, notches: f32, duration: Duration) {
+        let frames = frames_for(duration.as_millis() as u64).max(1);
+        let per = notches / frames as f32;
+        let at = self.pos;
+        for _ in 0..frames {
+            self.step_with(|this| {
+                this.h.wheel_notches(at, per);
+            });
+        }
+    }
+
+    fn ctrl_down(&mut self) {
+        self.h.hold(Modifiers::CTRL);
+        self.h.key_down(InputKey::Control, Modifiers::CTRL);
+    }
+
+    fn ctrl_up(&mut self) {
+        self.h.key_up(InputKey::Control, Modifiers::CTRL);
+        self.h.hold(Modifiers::NONE);
+    }
+
+    fn press_key(&mut self, key: bevel::Key, modifiers: Modifiers) {
+        self.step_with(|this| {
+            this.h.press_key(key, modifiers);
+        });
+    }
+
+    fn hold_end(&mut self, duration: Duration) {
+        self.wait(duration);
+    }
+
+    fn pan_drag(&mut self, from: Point, to: Point, duration: Duration) {
+        self.move_to(from, Duration::from_millis(120));
+        self.h.pointer_move(from);
+        self.h.mouse_button(bevel::MouseButton::Right, true);
+        let frames = frames_for(duration.as_millis() as u64).max(1);
+        for index in 1..=frames {
+            let t = ease(index as f32 / frames as f32);
+            let x = from.x + ((to.x - from.x) as f32 * t).round() as i32;
+            let y = from.y + ((to.y - from.y) as f32 * t).round() as i32;
+            let point = Point::new(x, y);
+            self.step_with(|this| {
+                this.pos = point;
+                this.h.pointer_move(point);
+            });
+        }
+        self.pos = to;
+        self.h.pointer_move(to);
+        self.h.mouse_button(bevel::MouseButton::Right, false);
+        self.step();
+    }
+
+    fn drag_path(&mut self, points: &[Point], duration: Duration) {
+        assert!(!points.is_empty(), "drag path needs a point");
+        if self.pos != points[0] {
+            self.move_to(points[0], Duration::from_millis(140));
+        }
+        self.pointer_down();
+        let frames = frames_for(duration.as_millis() as u64).max(1);
+        for index in 1..=frames {
+            let t = ease(index as f32 / frames as f32);
+            let point = point_on_polyline(points, t);
+            self.step_with(|this| {
+                this.pos = point;
+                this.h.pointer_move(point);
+            });
+        }
+        self.pos = *points.last().expect("drag path has an end");
+        self.pointer_up();
+    }
+
+    fn wheel_notches(&mut self, notches: i32, step_ms: u64) {
+        let count = notches.unsigned_abs();
+        let sign = if notches < 0 { -1 } else { 1 };
+        let hold = frames_for(step_ms.max(1));
+        for notch in 0..count {
+            let at = self.pos;
+            self.step_with(|this| {
+                this.h.wheel(at, sign);
+            });
+            if notch + 1 < count {
+                self.wait_frames(hold);
+            }
+        }
+    }
+
+    fn finish_recording(mut self) {
+        if let Sink::Recording(sink) = self.sink {
+            let seconds = sink.frames as f64 / f64::from(FPS);
+            eprintln!(
+                "site capture: {} recorded {} frames ({:.1} s)",
+                self.name, sink.frames, seconds
+            );
+            sink.finish();
+        }
+    }
+
+    fn finish_still(mut self, out: &Path) {
+        let (width, height, pixels) = self.frame();
+        write_png(
+            &out.join(format!("{}.png", self.name)),
+            width,
+            height,
+            &pixels,
+        );
+        self.sink = Sink::Still;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Project and widget helpers
+// ---------------------------------------------------------------------------
+
+fn open_demo(
+    label: &str,
+    width: u32,
+    height: u32,
+    theme: &str,
+    scheme: &str,
+) -> (Harness<App>, TempDir, TestHooks, Arc<Project>) {
+    open_demo_with(label, width, height, theme, scheme, |_| {})
+}
+
+fn open_demo_with(
+    label: &str,
+    width: u32,
+    height: u32,
+    theme: &str,
+    scheme: &str,
+    prepare: impl FnOnce(&Path),
+) -> (Harness<App>, TempDir, TestHooks, Arc<Project>) {
+    let server = eostudio_testdata::server()
+        .unwrap_or_else(|| panic!("site capture: server test data is missing"));
+    let client_dir = eostudio_testdata::client()
+        .unwrap_or_else(|| panic!("site capture: client test data is missing"));
+    let temp = TempDir::new(label);
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config dir");
+    super::fixture::materialize_client_named(&server, &client_dir, &project_dir, "My World");
+    prepare(&project_dir);
+    let hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    Settings {
+        theme: theme.to_owned(),
+        color_scheme: scheme.to_owned(),
+        reopen_last_project: true,
+        show_start_page_on_open: false,
+        ..Settings::default()
+    }
+    .save()
+    .expect("save demo settings");
+    let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
+    h.use_virtual_clock();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "project load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+    let form = h.app().form;
+    h.ui().set_form_size(form, width as i32, height as i32);
+    maximize_main_form(&mut h);
+    dismiss_link_prompt(&mut h);
+    let _ = h.render();
+    let _ = h.render();
+    let project = h
+        .app()
+        .open
+        .as_ref()
+        .expect("demo project loaded")
+        .project
+        .clone();
+    (h, temp, hooks, project)
+}
+
+fn dismiss_link_prompt(h: &mut Harness<App>) {
+    let mut guard = 0;
+    while guard < 4 {
+        let has_prompt = h.widgets::<bevel::Button<Msg>>().into_iter().any(|button| {
+            h.ui().form_of(button).is_some_and(|form| {
+                form != h.app().form && h.ui().form_caption(form) == Some("Link Records")
+            })
+        });
+        if !has_prompt {
+            break;
+        }
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        let _ = h.render();
+        guard += 1;
+    }
+}
+
+fn close_bottom_docks(h: &mut Harness<App>) {
+    let panels = [
+        h.app().problems_panel,
+        h.app().output_panel,
+        h.app().find_panel,
+        h.app().git_panel,
+    ];
+    for panel in panels {
+        h.ui().close_panel(panel);
+    }
+    let _ = h.render();
+}
+
+fn close_bottom_except_git(h: &mut Harness<App>) {
+    let panels = [
+        h.app().problems_panel,
+        h.app().output_panel,
+        h.app().find_panel,
+    ];
+    for panel in panels {
+        h.ui().close_panel(panel);
+    }
+    let git = h.app().git_panel;
+    h.ui().show_panel(git);
+    h.ui().activate_panel(git);
+    let _ = h.render();
+}
+
+fn settle_thumbs(h: &mut Harness<App>) {
+    for _ in 0..15 {
+        let _ = h.wait_for_message(Duration::from_millis(15));
+    }
+    let _ = h.render();
+    let _ = h.render();
+}
+
+fn open_doc(h: &mut Harness<App>, doc: DocKey) {
+    h.send(Msg::Document(DocumentMsg::Open(doc)));
+    let _ = h.render();
+    let _ = h.render();
+}
+
+fn doc_rect(h: &Harness<App>, doc: &DocKey) -> Rect {
+    let panel = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| &document.key == doc)
+        .map(|document| document.panel)
+        .unwrap_or_else(|| panic!("document {:?} is open", doc));
+    h.widget_rect(panel)
+        .unwrap_or_else(|| panic!("document {:?} panel is laid out", doc))
+}
+
+fn widget_rect_named<T: bevel::Widget<Msg>>(h: &Harness<App>, name: &str) -> Rect {
+    let widget = h.find::<T>(name).unwrap_or_else(|| {
+        panic!(
+            "widget {name:?} of type {} was not found",
+            std::any::type_name::<T>()
+        )
+    });
+    h.widget_rect(widget)
+        .unwrap_or_else(|| panic!("widget {name:?} is not visible"))
+}
+
+fn find_record(project: &Project, table: &str, name: &str) -> Key {
+    let records = project
+        .tables
+        .get(table)
+        .unwrap_or_else(|| panic!("project has table {table}"));
+    let mut keys: Vec<&Key> = records.keys().collect();
+    keys.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+    keys.into_iter()
+        .find(|key| crate::display::record_name(project, table, key).eq_ignore_ascii_case(name))
+        .cloned()
+        .unwrap_or_else(|| panic!("{table} record named {name:?} was not found"))
+}
+
+fn map_key_by_id(project: &Project, id: u32) -> Key {
+    project
+        .lock
+        .table("maps")
+        .and_then(|table| table.key_of(id))
+        .cloned()
+        .unwrap_or_else(|| panic!("map id {id} is not in the project's id lock"))
+}
+
+fn map_doc<'a>(h: &'a Harness<App>, doc: &DocKey) -> &'a crate::map_doc::MapDocument {
+    h.app()
+        .documents
+        .iter()
+        .find(|document| &document.key == doc)
+        .and_then(|document| document.map.as_ref())
+        .unwrap_or_else(|| panic!("map document {:?} is open", doc))
+}
+
+fn map_tile_point(h: &Harness<App>, doc: &DocKey, tile: (i32, i32)) -> Point {
+    let map = map_doc(h, doc);
+    let rect = h.widget_rect(map.viewport).expect("map viewport visible");
+    let (sx, sy) = map.tile_screen_point(tile);
+    Point::new(rect.x + sx, rect.y + sy)
+}
+
+fn center_map(h: &mut Harness<App>, doc: &DocKey, tile: (i32, i32)) {
+    h.send(Msg::Map(MapMsg::CenterOn {
+        doc: doc.clone(),
+        tile: Some(tile),
+    }));
+    let _ = h.render();
+}
+
+fn wait_timers_settled(h: &mut Harness<App>, ms: u64) {
+    let mut time = Duration::ZERO;
+    for _ in 0..ms / 30 + 1 {
+        time += Duration::from_millis(30);
+        h.set_elapsed(time);
+        h.fire_due_timers();
+        let _ = h.render();
+    }
+    h.set_elapsed(Duration::ZERO);
+    h.fire_due_timers();
+    let _ = h.render();
+}
+
+// ---------------------------------------------------------------------------
+// First scenes: banner, themes
+// ---------------------------------------------------------------------------
+
+fn capture_banner(out: &Path) {
+    let (mut h, _temp, _hooks, project) =
+        open_demo("site-banner", 1024, 768, "Classic", "Windows Standard");
+    let map_key = find_town_map(&project)
+        .or_else(|| find_map_with_ground(&project))
+        .expect("a town map for the banner");
+    let schema = project.map_schema().expect("map schema").clone();
+    let map = project
+        .map_documents
+        .get(&map_key)
+        .expect("banner map")
+        .clone();
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let map_schema = schema.map.as_ref().expect("map schema");
+    let center = map_doc_default_center(&map_key, &project);
+    let (width, height) = (1286u32, 150u32);
+    let mut camera = eostudio_render::map::default_view_center(&schema, &map);
+    let _ = camera;
+    let center = if let Some(option) = banner_center(&project, &map) {
+        option
+    } else {
+        center
+    };
+    let options = eostudio_render::MapRenderOptions::default()
+        .with_center(center.0, center.1)
+        .with_editor_overlays(false)
+        .with_specs(false)
+        .with_iso_grid(false)
+        .with_animation(false);
+    let options = eostudio_render::MapRenderOptions {
+        show_npcs: false,
+        show_items: false,
+        warp_visible: false,
+        hidden_entity_layers: map_schema
+            .entity_layers
+            .iter()
+            .map(|layer| layer.key.clone())
+            .collect(),
+        ..options
+    };
+    let (scene, cam) = crate::map_doc::build_scene_for_map(
+        &map,
+        &project,
+        &source,
+        &options,
+        &Clock::from_ticks(0),
+        false,
+        false,
+        false,
+        None,
+        (width as i32, height as i32),
+        100,
+    );
+    let _ = cam;
+    let cam = Camera::at(cam.x, cam.y, 100);
+    let image = eostudio_render::rasterise(&scene, &source, width, height, cam);
+    write_png(&out.join("banner.png"), width, height, &image.pixels);
+    h.render();
+}
+
+fn map_doc_default_center(key: &Key, project: &Project) -> (i32, i32) {
+    let schema = project.map_schema().expect("map schema");
+    let map = &project.map_documents[key];
+    eostudio_render::map::default_view_center(schema, map)
+}
+
+fn banner_center(
+    _project: &Project,
+    _map: &eostudio_core::map_model::MapDocument,
+) -> Option<(i32, i32)> {
+    None
+}
+
+fn capture_theme(out: &Path, name: &str, theme: &str, scheme: &str) {
+    let (mut h, _temp, _hooks, project) =
+        open_demo(&format!("site-{name}"), 1024, 768, theme, scheme);
+    close_bottom_docks(&mut h);
+    let item = find_hat_item(&project);
+    let doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: item,
+    };
+    open_doc(&mut h, doc.clone());
+    settle_thumbs(&mut h);
+    close_bottom_docks(&mut h);
+    let _ = h.render();
+    let mut d = Director::new(h, name, Some(out), None);
+    d.finish_still(out);
+}
+
+fn find_hat_item(project: &Project) -> Key {
+    let records = project.tables.get("items").expect("items table");
+    if let Some(key) = records.keys().find(|key| {
+        crate::display::record_name(project, "items", key).eq_ignore_ascii_case("Blue Magical Hat")
+    }) {
+        return key.clone();
+    }
+    find_record(project, "items", "Small Health Potion")
+}
+
+// ---------------------------------------------------------------------------
+// Map, record and graphics scenes
+// ---------------------------------------------------------------------------
+
+fn toast_ok(h: &mut Harness<App>) {
+    let _ = h.render();
+    let _ = h.render();
+}
+
+fn palette_point(h: &mut Harness<App>, value: i32) -> Option<Point> {
+    let palette = h.app().palette_dock.as_ref()?;
+    let cell = palette.cell_center(value)?;
+    let canvas = palette.canvas?;
+    let rect = h.widget_rect(canvas)?;
+    Some(Point::new(rect.x + cell.x, rect.y + cell.y))
+}
+
+fn layer_row_point(h: &Harness<App>, doc: &DocKey, layer: &LayerId) -> Point {
+    let map = map_doc(h, doc);
+    let index = map
+        .layer_entries
+        .iter()
+        .position(|entry| &entry.id == layer)
+        .unwrap_or_else(|| panic!("layer {layer:?} in the layer list"));
+    let list = map.layers_ui.as_ref().expect("layer list");
+    let rect = h.widget_rect(list.canvas).expect("layer list visible");
+    Point::new(
+        rect.x + rect.width / 2,
+        rect.y
+            + crate::map_edit::layers::HEADER_HEIGHT
+            + index as i32 * crate::map_edit::layers::ROW_HEIGHT
+            + crate::map_edit::layers::ROW_HEIGHT / 2,
+    )
+}
+
+fn capture_map_paint(out: &Path) {
+    let (mut h, _temp, _hooks, project) =
+        open_demo("site-map-paint", 1024, 768, "Classic", "Windows Standard");
+    let map_key = find_town_map(&project)
+        .or_else(|| find_map_with_ground(&project))
+        .expect("Aeven map");
+    let doc = DocKey::Map(map_key.clone());
+    open_doc(&mut h, doc.clone());
+    w2_settle_thumbs(&mut h);
+    close_bottom_docks(&mut h);
+    let schema = project.map_schema().expect("maps schema").clone();
+    let map_schema = schema.map.as_ref().expect("map schema");
+    let ground = map_schema.graphic_layers[0].key.clone();
+    let objects = map_schema
+        .graphic_layers
+        .iter()
+        .find(|layer| layer.key == "objects")
+        .map(|layer| layer.key.clone())
+        .unwrap_or_else(|| "objects".to_owned());
+    h.send(Msg::Map(MapMsg::Edit {
+        doc: doc.clone(),
+        edit: MapEditMsg::SetActiveLayer(LayerId::Graphic(ground.clone())),
+    }));
+    let _ = h.render();
+    w2_settle_thumbs(&mut h);
+    let center = map_doc(&h, &doc).center;
+    center_map(&mut h, &doc, center);
+    wait_for_minimap(&mut h);
+    let _ = h.render();
+
+    let path_tile = 23;
+    let palette_select = palette_point(&mut h, path_tile)
+        .unwrap_or_else(|| panic!("palette cell for tile {path_tile}"));
+    // A short curved path near the view centre.
+    let (cx, cy) = map_doc(&h, &doc).center;
+    let curve_tiles = [
+        (cx - 3, cy + 1),
+        (cx - 2, cy),
+        (cx - 1, cy - 1),
+        (cx, cy - 1),
+        (cx + 1, cy),
+    ];
+    let curve: Vec<Point> = curve_tiles
+        .iter()
+        .map(|&tile| map_tile_point(&h, &doc, tile))
+        .collect();
+    let line_target = map_tile_point(&h, &doc, (cx + 3, cy - 2));
+    // A spot on grass/road beside the curve for the tree.
+    let tree_tile = (cx + 4, cy);
+    let tree_point = map_tile_point(&h, &doc, tree_tile);
+    let objects_row = layer_row_point(&h, &doc, &LayerId::Graphic(objects));
+    let viewport = {
+        let map = map_doc(&h, &doc);
+        h.widget_rect(map.viewport).expect("map viewport")
+    };
+    let pan_from = Point::new(
+        viewport.x + viewport.width / 2,
+        viewport.y + viewport.height / 2,
+    );
+    let pan_to = Point::new(pan_from.x - 70, pan_from.y - 34);
+
+    let mut d = Director::new(h, "map-paint", Some(out), None);
+    d.begin();
+    // Pick the path tile.
+    d.move_to(palette_select, Duration::from_millis(420));
+    d.click();
+    d.wait(Duration::from_millis(220));
+    // Paint the curved path with a live stroke preview.
+    d.move_to(curve[0], Duration::from_millis(380));
+    d.drag_path(&curve, Duration::from_millis(900));
+    d.wait(Duration::from_millis(180));
+    // One Shift+click line from the last painted tile.
+    d.h.hold_shift(true);
+    d.move_to(line_target, Duration::from_millis(450));
+    d.click();
+    d.h.hold_shift(false);
+    d.wait(Duration::from_millis(220));
+    // Choose Objects and place a tree.
+    d.move_to(objects_row, Duration::from_millis(420));
+    d.click();
+    d.h.hold_shift(false);
+    while d.h.wait_for_message(Duration::from_millis(15)) {}
+    let objects_palette = {
+        let palette = d.h.app().palette_dock.as_ref().expect("palette dock");
+        palette.cell_center(1).and_then(|cell| {
+            palette.canvas.and_then(|canvas| {
+                d.h.widget_rect(canvas)
+                    .map(|rect| Point::new(rect.x + cell.x, rect.y + cell.y))
+            })
+        })
+    };
+    if let Some(point) = objects_palette {
+        d.move_to(point, Duration::from_millis(420));
+        d.click();
+    }
+    d.wait(Duration::from_millis(260));
+    d.move_to(tree_point, Duration::from_millis(380));
+    d.click();
+    d.wait(Duration::from_millis(320));
+    // Pan a little so the minimap follows.
+    d.move_to(pan_from, Duration::from_millis(300));
+    d.pan_drag(pan_from, pan_to, Duration::from_millis(650));
+    d.wait(Duration::from_millis(650));
+    d.hold_end(Duration::from_millis(1500));
+    d.finish_recording();
+}
+
+fn wait_for_minimap(h: &mut Harness<App>) {
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let pending = h
+            .app()
+            .minimap_dock
+            .as_ref()
+            .is_some_and(|dock| dock.pending_colors);
+        let drawn = h
+            .app()
+            .minimap_dock
+            .as_ref()
+            .is_some_and(|dock| dock.draw_count > 0);
+        if !pending && drawn {
+            break;
+        }
+        assert!(Instant::now() < deadline, "minimap did not draw");
+        source.wait_idle();
+        while h.wait_for_message(Duration::from_millis(10)) {}
+        h.run_timers_after(crate::map_edit::minimap::COLOR_RETRY_INTERVAL);
+        let _ = h.render();
+    }
+}
+
+fn capture_map_warps(out: &Path) {
+    let (mut h, _temp, _hooks, project) =
+        open_demo("site-map-warps", 1800, 820, "Classic", "Windows Standard");
+    let map_key = map_key_by_id(&project, 136);
+    let doc = DocKey::Map(map_key.clone());
+    open_doc(&mut h, doc.clone());
+    w2_settle_thumbs(&mut h);
+    close_bottom_docks(&mut h);
+    let schema = project.map_schema().expect("maps schema").clone();
+    let map = project.map_documents[&map_key].clone();
+    let groups = crate::map_edit::warps::map_warp_groups(&project, &schema, &map_key, &map);
+    let mut locals: Vec<_> = groups
+        .groups()
+        .iter()
+        .filter(|group| group.local && group.warps.len() >= 8)
+        .cloned()
+        .collect();
+    locals.sort_by_key(|group| std::cmp::Reverse(group.warps.len()));
+    let group_a = locals
+        .iter()
+        .find(|group| {
+            group.landing_tiles == vec![(14, 123)] || group.source_tiles.contains(&(5, 118))
+        })
+        .or_else(|| locals.first())
+        .expect("local warp group")
+        .clone();
+    let group_b = locals
+        .iter()
+        .find(|group| group.id != group_a.id && group.source_tiles.iter().any(|t| *t == (14, 118)))
+        .or_else(|| locals.iter().find(|group| group.id != group_a.id))
+        .expect("second local warp group")
+        .clone();
+    let warp_a = group_a
+        .source_tiles
+        .iter()
+        .copied()
+        .find(|tile| {
+            let landing = group_a.landing_tiles[0];
+            let dx = (tile.0 - tile.1) - (landing.0 - landing.1);
+            let dy = (tile.0 + tile.1) - (landing.0 + landing.1);
+            dx.abs() <= 14 && dy.abs() <= 15
+        })
+        .or_else(|| group_a.source_tiles.first().copied())
+        .expect("warp source tile");
+    let warp_b = *group_b.source_tiles.first().expect("second warp source");
+    let grocery_warp = (88, 34);
+    let center_start = (
+        (warp_a.0 + group_a.landing_tiles[0].0) / 2,
+        (warp_a.1 + group_a.landing_tiles[0].1) / 2,
+    );
+    center_map(&mut h, &doc, center_start);
+    let _ = h.render();
+    // Warm the destination picture cache during setup so the recording stays deterministic.
+    center_map(&mut h, &doc, grocery_warp);
+    if let Some(point) = map_doc(&h, &doc)
+        .zoom
+        .checked_sub(0)
+        .and_then(|_| Some(map_tile_point(&h, &doc, grocery_warp)))
+    {
+        h.pointer_move(point);
+        let mut time = Duration::ZERO;
+        for _ in 0..30 {
+            time += Duration::from_millis(40);
+            h.set_elapsed(time);
+            h.fire_due_timers();
+            let _ = h.render();
+            while h.wait_for_message(Duration::from_millis(10)) {}
+            let ready = map_doc(&h, &doc).warp_picture_image_ready();
+            if ready {
+                break;
+            }
+        }
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !map_doc(&h, &doc).warp_picture_image_ready() {
+            assert!(
+                Instant::now() < deadline,
+                "warp destination picture timed out"
+            );
+            while h.wait_for_message(Duration::from_millis(20)) {}
+            time += Duration::from_millis(40);
+            h.set_elapsed(time);
+            h.fire_due_timers();
+            let _ = h.render();
+        }
+        h.pointer_leave();
+    }
+    h.set_elapsed(Duration::ZERO);
+    h.fire_due_timers();
+    center_map(&mut h, &doc, center_start);
+    let _ = h.render();
+
+    let viewport = h
+        .widget_rect(map_doc(&h, &doc).viewport)
+        .expect("map viewport");
+    let width = 1024i32;
+    let height = 560i32;
+    assert!(
+        viewport.width >= width && viewport.height >= height,
+        "map viewport {}x{} is too small for {width}x{height}",
+        viewport.width,
+        viewport.height
+    );
+    let region = Rect::new(
+        viewport.x + (viewport.width - width) / 2,
+        viewport.y + (viewport.height - height) / 2,
+        width,
+        height,
+    );
+    let point_a = map_tile_point(&h, &doc, warp_a);
+    let point_b = map_tile_point(&h, &doc, warp_b);
+    let mut d = Director::new(h, "map-warps", Some(out), Some(region));
+    d.begin();
+    d.move_to(point_a, Duration::from_millis(520));
+    d.wait(Duration::from_millis(800));
+    d.move_to(point_b, Duration::from_millis(520));
+    d.wait(Duration::from_millis(800));
+    // Pan across the maze to the one warp leading to another map.
+    for _ in 0..8 {
+        let target_point = map_tile_point(&d.h, &doc, grocery_warp);
+        let vp =
+            d.h.widget_rect(map_doc(&d.h, &doc).viewport)
+                .expect("map viewport");
+        let dx = target_point.x - (vp.x + vp.width / 2);
+        let dy = target_point.y - (vp.y + vp.height / 2);
+        if dx.abs() < 240 && dy.abs() < 180 {
+            break;
+        }
+        let max_dx = (vp.width - 80).min(1180);
+        let drag_x = dx.clamp(-max_dx, max_dx);
+        let drag_y = dy.clamp(-220, 220);
+        let from = Point::new(
+            vp.x + vp.width / 2 + drag_x / 2,
+            vp.y + vp.height / 2 + drag_y / 2,
+        );
+        let to = Point::new(from.x - drag_x, from.y - drag_y);
+        d.pan_drag(from, to, Duration::from_millis(260));
+        d.wait(Duration::from_millis(40));
+    }
+    let grocery_point = map_tile_point(&d.h, &doc, grocery_warp);
+    d.move_to(grocery_point, Duration::from_millis(520));
+    d.wait(Duration::from_millis(1500));
+    d.hold_end(Duration::from_millis(1500));
+    d.finish_recording();
+}
+
+fn capture_shop_witch(out: &Path) {
+    let (mut h, _temp, _hooks, project) =
+        open_demo("site-shop-witch", 1280, 768, "Classic", "Windows Standard");
+    let shop = find_record(&project, "shops", "Witch");
+    let doc = DocKey::Record {
+        table: "shops".to_owned(),
+        key: shop,
+    };
+    open_doc(&mut h, doc.clone());
+    w2_settle_thumbs(&mut h);
+    close_bottom_docks(&mut h);
+    h.send(Msg::Editor(EditorMsg::SectionTab {
+        doc: doc.clone(),
+        tab: 0,
+        section: 1,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    let region = usable_rect(doc_rect(&h, &doc));
+    let mut d = Director::new(h, "shop-witch", Some(out), Some(region));
+    d.finish_still(out);
+}
+
+fn quest_named(project: &Project, name: &str) -> Key {
+    project
+        .quests
+        .iter()
+        .find(|(_, source)| {
+            source
+                .text
+                .to_ascii_lowercase()
+                .contains(&name.to_ascii_lowercase())
+        })
+        .map(|(key, _)| key.clone())
+        .unwrap_or_else(|| panic!("quest containing {name:?} was not found"))
+}
+
+fn wait_graph_ready(h: &mut Harness<App>, doc: &DocKey) {
+    for _ in 0..80 {
+        let _ = h.render();
+        let ready = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| &document.key == doc)
+            .and_then(|document| document.quest.as_ref())
+            .is_some_and(|quest| quest.graph_fitted && quest.graph_size.0 > 700);
+        if ready {
+            let _ = h.render();
+            return;
+        }
+        let _ = h.wait_for_message(Duration::from_millis(10));
+    }
+    panic!("state graph did not lay out");
+}
+
+fn capture_quest_graph(out: &Path) {
+    let (mut h, _temp, _hooks, project) =
+        open_demo("site-quest-graph", 1280, 768, "Classic", "Windows Standard");
+    let key = quest_named(&project, "Pirate Quest");
+    let doc = DocKey::Quest(key);
+    open_doc(&mut h, doc.clone());
+    w2_settle_thumbs(&mut h);
+    close_bottom_docks(&mut h);
+    h.send(Msg::Quest(QuestMsg::TabSelected {
+        doc: doc.clone(),
+        index: 1,
+    }));
+    wait_graph_ready(&mut h, &doc);
+    close_bottom_docks(&mut h);
+    let _ = h.render();
+    let region = usable_rect(doc_rect(&h, &doc));
+    let mut d = Director::new(h, "quest-graph", Some(out), Some(region));
+    d.finish_still(out);
+}
+
+fn capture_npc_library(out: &Path) {
+    let (mut h, _temp, _hooks, project) =
+        open_demo("site-npc-library", 1280, 768, "Classic", "Windows Standard");
+    let doc = DocKey::Gfx("gfx021".to_owned());
+    open_doc(&mut h, doc.clone());
+    w2_settle_thumbs(&mut h);
+    let entries = project.gfx_ids("gfx021").into_iter().collect::<Vec<_>>();
+    let grouped = gfx_lib::group_entries("gfx021", &entries);
+    let preferred = ["Witch", "Ayla", "Adventurer", "Fairy"];
+    let chosen = preferred
+        .iter()
+        .find_map(|name| {
+            grouped.iter().position(|entry| {
+                crate::display::gfx_subject_title(Some(&project), "gfx021", entry.id)
+                    .eq_ignore_ascii_case(name)
+            })
+        })
+        .or_else(|| {
+            grouped.iter().position(|entry| {
+                !crate::display::gfx_subject_title(Some(&project), "gfx021", entry.id)
+                    .starts_with("NPC graphic")
+            })
+        })
+        .unwrap_or(0);
+    h.send(Msg::Gfx(GfxMsg::DocSelect {
+        doc: doc.clone(),
+        row: chosen,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    close_bottom_docks(&mut h);
+    w2_settle_thumbs(&mut h);
+    let region = usable_rect(doc_rect(&h, &doc));
+    let mut d = Director::new(h, "npc-library", Some(out), Some(region));
+    d.finish_still(out);
+}
+
+fn find_map_named(project: &Project, name: &str) -> Option<Key> {
+    let schema = project.map_schema()?;
+    project
+        .map_documents
+        .iter()
+        .find(|(_, map)| {
+            map_model::map_name(map, schema)
+                .trim()
+                .eq_ignore_ascii_case(name)
+        })
+        .map(|(key, _)| key.clone())
+}
+
+fn git_command_with(dir: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "Mapper")
+        .env("GIT_AUTHOR_EMAIL", "mapper@example.invalid")
+        .env("GIT_COMMITTER_NAME", "Mapper")
+        .env("GIT_COMMITTER_EMAIL", "mapper@example.invalid")
+        .env("GIT_AUTHOR_DATE", "2026-01-05T12:00:00+0000")
+        .env("GIT_COMMITTER_DATE", "2026-01-05T12:00:00+0000")
+        .output()
+        .unwrap_or_else(|error| panic!("run git {}: {error}", args.join(" ")));
+    assert!(
+        output.status.success(),
+        "git {} failed: {}",
+        args.join(" "),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn init_capture_repo(repo: &Path) {
+    fs::create_dir_all(repo).expect("create repo folder");
+    git_command_with(repo, &["init", "-b", "main"]);
+    git_command_with(repo, &["config", "core.autocrlf", "false"]);
+    git_command_with(repo, &["config", "user.name", "Mapper"]);
+    git_command_with(repo, &["config", "user.email", "mapper@example.invalid"]);
+}
+
+fn wait_app_project(h: &mut Harness<App>, path: &Path) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        while h.wait_for_message(Duration::ZERO) {}
+        if h.app().open.as_ref().is_some_and(|open| open.path == path) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "project load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(30));
+    }
+}
+
+fn wait_git_ready(h: &mut Harness<App>) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        while h.wait_for_message(Duration::ZERO) {}
+        let git = &h.app().git;
+        if git.checked && git.status_task.is_none() && git.network_task.is_none() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "git status timed out");
+        let _ = h.wait_for_message(Duration::from_millis(30));
+    }
+}
+
+fn capture_git_map_diff(out: &Path) {
+    let server = eostudio_testdata::server().expect("site capture: server test data missing");
+    let client_dir = eostudio_testdata::client().expect("site capture: client test data missing");
+    let temp = TempDir::new("site-git-map-diff");
+    let config = temp.path.join("config");
+    let repo = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config dir");
+    super::fixture::materialize_client_full(&server, &client_dir, &repo);
+    {
+        let manifest = repo.join("eostudio.toml");
+        let text = fs::read_to_string(&manifest).expect("read demo manifest");
+        assert!(text.contains("A4 Test Project"), "fixture manifest name");
+        fs::write(&manifest, text.replace("A4 Test Project", "My World"))
+            .expect("rename demo project");
+    }
+    init_capture_repo(&repo);
+    git_command_with(&repo, &["add", "-A"]);
+    git_command_with(&repo, &["commit", "-m", "World data"]);
+
+    let root = repo.to_string_lossy().into_owned();
+    let mut project = Project::load(&NativeFs, &root).expect("load demo project for git scene");
+    let map_key = find_map_named(&project, "Aeven")
+        .or_else(|| find_town_map(&project))
+        .expect("Aeven map");
+    let schema = project.map_schema().expect("maps schema").clone();
+    let center = {
+        let map = &project.map_documents[&map_key];
+        eostudio_render::map::default_view_center(&schema, map)
+    };
+    let spawn_fields = schema
+        .map
+        .as_ref()
+        .and_then(|map| map.entity_layers.iter().find(|layer| layer.key == "spawns"))
+        .map(|layer| layer.fields.clone())
+        .expect("spawns layer fields");
+    let map = project
+        .map_document_mut(&map_key)
+        .expect("Aeven map mutable");
+    let mut changed_tiles = 0;
+    if let Some(ground) = map.graphic_layers.get_mut("ground") {
+        let mut best: Option<(i32, (i32, i32), i32)> = None;
+        for row in &ground.rows {
+            for tile in &row.tiles {
+                if tile.graphic == 0 {
+                    continue;
+                }
+                let dist = (tile.x - center.0).abs() + (row.y - center.1).abs();
+                if dist <= 2 && best.is_none_or(|(old, _, _)| dist < old) {
+                    best = Some((dist, (tile.x, row.y), tile.graphic));
+                }
+            }
+        }
+        if let Some((_, (tx, ty), graphic)) = best
+            && let Some(tile) = ground
+                .rows
+                .iter_mut()
+                .find(|row| row.y == ty)
+                .and_then(|row| row.tiles.iter_mut().find(|tile| tile.x == tx))
+        {
+            tile.graphic = if graphic == 295 { 23 } else { 295 };
+            changed_tiles += 1;
+        }
+    }
+    assert_eq!(changed_tiles, 1, "one changed ground tile for the diff");
+    if let Some(spawns) = map.entity_layers.get_mut("spawns") {
+        let mut best: Option<(i32, usize)> = None;
+        for (index, spawn) in spawns.iter().enumerate() {
+            let Some((x, y)) = map_model::entity_coord(&spawn_fields, spawn) else {
+                continue;
+            };
+            let dist = (x - center.0).abs() + (y - center.1).abs();
+            if dist <= 8 && best.is_none_or(|(old, _)| dist < old) {
+                best = Some((dist, index));
+            }
+        }
+        let (_, index) = best.expect("a spawn near the map centre");
+        let spawn = &mut spawns[index];
+        let (x, y) = map_model::entity_coord(&spawn_fields, spawn).expect("spawn coords");
+        let x_name = spawn_fields
+            .iter()
+            .find(|field| {
+                field
+                    .roles
+                    .iter()
+                    .any(|role| matches!(role, Role::CoordX(_)))
+            })
+            .map(|field| field.name.clone())
+            .unwrap_or_else(|| "x".to_owned());
+        let y_name = spawn_fields
+            .iter()
+            .find(|field| {
+                field
+                    .roles
+                    .iter()
+                    .any(|role| matches!(role, Role::CoordY(_)))
+            })
+            .map(|field| field.name.clone())
+            .unwrap_or_else(|| "y".to_owned());
+        spawn.insert(x_name, Value::Int(i64::from(x + 1)));
+        spawn.insert(y_name, Value::Int(i64::from(y)));
+    }
+    project
+        .save(&NativeFs, &root)
+        .expect("save one changed map");
+
+    let hooks = TestHooks::set(Some(config), Some(repo.clone()));
+    Settings {
+        theme: "Classic".to_owned(),
+        color_scheme: "Windows Standard".to_owned(),
+        reopen_last_project: false,
+        show_start_page_on_open: false,
+        ..Settings::default()
+    }
+    .save()
+    .expect("save git scene settings");
+    let mut h = Harness::<App>::new(1280, 768).expect("a GPU adapter");
+    h.use_virtual_clock();
+    wait_app_project(&mut h, &repo);
+    let form = h.app().form;
+    h.ui().set_form_size(form, 1280, 768);
+    maximize_main_form(&mut h);
+    dismiss_link_prompt(&mut h);
+    wait_git_ready(&mut h);
+    let _ = h.render();
+    let map_path = format!("maps/{}.toml", map_key.as_str());
+    let diff_doc = DocKey::GitDiff {
+        path: map_path,
+        from: Some("HEAD".to_owned()),
+        to: None,
+    };
+    open_doc(&mut h, diff_doc.clone());
+    w2_settle_thumbs(&mut h);
+    close_bottom_except_git(&mut h);
+    wait_git_ready(&mut h);
+    let _ = h.render();
+    let doc = doc_rect(&h, &diff_doc);
+    let git = h.app().git_panel;
+    let git_rect = h.widget_rect(git).expect("Git panel visible");
+    let region = usable_rect(Rect::new(
+        doc.x,
+        doc.y,
+        doc.width,
+        git_rect.bottom().max(doc.bottom()) - doc.y,
+    ));
+    let mut d = Director::new(h, "git-map-diff", Some(out), Some(region));
+    d.finish_still(out);
+    let _hooks = hooks;
+}
+
+fn quest_memo_handle(h: &Harness<App>, doc: &DocKey) -> bevel::Handle<bevel::Memo<Msg>> {
+    h.app()
+        .documents
+        .iter()
+        .find(|document| &document.key == doc)
+        .and_then(|document| document.quest.as_ref())
+        .map(|quest| quest.memo)
+        .expect("quest document open")
+}
+
+fn memo_point(
+    h: &mut Harness<App>,
+    memo: bevel::Handle<bevel::Memo<Msg>>,
+    text: &str,
+    token: &str,
+) -> Point {
+    let byte = text
+        .find(token)
+        .unwrap_or_else(|| panic!("text {token:?} in quest source"));
+    let start_char = text[..byte].chars().count();
+    let end_char = start_char + token.chars().count();
+    let widget = h.widget_rect(memo).expect("quest memo visible");
+    let start = h.ui()[memo]
+        .caret_rect_at(start_char)
+        .expect("caret at token start");
+    let end = h.ui()[memo]
+        .caret_rect_at(end_char)
+        .expect("caret at token end");
+    Point::new(
+        widget.x + (start.x + end.x) / 2,
+        widget.y + start.y + start.height / 2,
+    )
+}
+
+fn capture_quest_typing(out: &Path) {
+    let source = r#"// The Lantern Festival
+main
+{
+	questname "The Lantern Festival"
+	version 2
+}
+
+state begin
+{
+	desc "Talk to the Adventurer"
+	action AddNpcText(@npc:adventurer, "Good evening! Could you help light the lanterns?")
+	action GiveItem(@item:small_health_potion, 2)
+	rule InputNpc(1) goto lanterns
+}
+
+state lanterns
+{
+	desc "Bring oil to the town square"
+	action AddNpcText(@npc:adventurer, "The wicks are dry. Bring some oil and we can begin.")
+	action GiveItem(@item:gold, 1)
+	rule InputNpc(1) goto finish
+	rule InputNpc(2) goto gate
+}
+
+state gate
+{
+	desc "Light the east gate"
+	action ShowHint("East gate lit")
+	action AddNpcChat(@npc:adventurer, "That is one.")
+	rule InputNpc(1) goto square
+}
+
+state square
+{
+	desc "Light the market square"
+	action ShowHint("Market square lit")
+	action AddNpcChat(@npc:adventurer, "Two. Keep going.")
+	rule InputNpc(1) goto docks
+}
+
+state docks
+{
+	desc "Light the docks"
+	action ShowHint("Docks lit")
+	action AddNpcChat(@npc:adventurer, "Three. Almost there.")
+	rule InputNpc(1) goto tower
+}
+
+state tower
+{
+	desc "Light the tower window"
+	action ShowHint("Tower lit")
+	action AddNpcChat(@npc:adventurer, "Four. One more.")
+	rule InputNpc(1) goto finish
+}
+
+state finish
+{
+	desc "All lanterns lit"
+	action AddNpcText(@npc:adventurer, "Thank you! The whole town is glowing.")
+	action GiveItem(@item:gold, 20)
+	action End()
+}
+"#;
+    let source_for_setup = source.to_owned();
+    let (mut h, _temp, _hooks, _project) = open_demo_with(
+        "site-quest-typing",
+        1280,
+        768,
+        "Classic",
+        "Windows Standard",
+        move |project_dir| {
+            let quests = project_dir.join("quests");
+            fs::create_dir_all(&quests).expect("create quests folder");
+            fs::write(quests.join("festival.eqf"), source_for_setup).expect("write quest");
+        },
+    );
+    let key = Key::new("festival").expect("quest key");
+    let doc = DocKey::Quest(key);
+    open_doc(&mut h, doc.clone());
+    w2_settle_thumbs(&mut h);
+    close_bottom_docks(&mut h);
+    let memo = quest_memo_handle(&h, &doc);
+    let _ = h.render();
+    let source_now = h.ui()[memo].text().to_owned();
+    let rule_line = "rule InputNpc(1) goto lanterns";
+    assert!(source_now.contains(rule_line), "custom quest source loaded");
+    let rule_point = memo_point(&mut h, memo, &source_now, rule_line);
+    let finish_point = memo_point(&mut h, memo, &source_now, "finish");
+    let region = usable_rect(doc_rect(&h, &doc));
+    let mut d = Director::new(h, "quest-typing", Some(out), Some(region));
+    d.begin();
+    d.move_to(rule_point, Duration::from_millis(420));
+    d.click();
+    d.wait(Duration::from_millis(160));
+    d.press_key(bevel::Key::Home, Modifiers::NONE);
+    d.wait(Duration::from_millis(140));
+    d.press_key(bevel::Key::Enter, Modifiers::NONE);
+    d.wait(Duration::from_millis(180));
+    d.type_text("action GiveItem(", 16.0);
+    d.wait(Duration::from_millis(500));
+    assert!(
+        d.h.ui()[memo].completion_open(),
+        "typing GiveItem( opens item completion"
+    );
+    d.type_text("gol", 9.0);
+    d.wait(Duration::from_millis(350));
+    d.press_key(bevel::Key::Enter, Modifiers::NONE);
+    d.wait(Duration::from_millis(450));
+    d.type_text(", 5)", 11.0);
+    d.wait(Duration::from_millis(500));
+    let after = d.h.ui()[memo].text().to_owned();
+    assert!(
+        after.contains("GiveItem(") && after.contains('5'),
+        "typed the action line: {after}"
+    );
+    let finish_point = memo_point(&mut d.h, memo, &after, "finish");
+    d.ctrl_down();
+    d.move_to(finish_point, Duration::from_millis(520));
+    d.wait(Duration::from_millis(450));
+    d.click();
+    d.wait(Duration::from_millis(350));
+    d.ctrl_up();
+    d.wait(Duration::from_millis(700));
+    d.hold_end(Duration::from_millis(1500));
+    d.finish_recording();
+    let _ = finish_point;
+}
+
+fn paint_doc_handle<'a>(
+    h: &'a Harness<App>,
+    doc: &DocKey,
+) -> &'a crate::gfx_paint_doc::GfxPaintDocument {
+    h.app()
+        .documents
+        .iter()
+        .find(|document| document.key == *doc)
+        .and_then(|document| document.paint.as_ref())
+        .expect("paint document open")
+}
+
+fn find_paint_pixel(
+    image: &eostudio_egf::bitmap::Rgba8Image,
+    predicate: impl Fn([u8; 4]) -> bool,
+) -> Vec<(u32, u32)> {
+    let mut out = Vec::new();
+    for y in 0..image.height {
+        for x in 0..image.width {
+            let at = ((y * image.width + x) * 4) as usize;
+            let Some(pixel) = image.pixels.get(at..at + 4) else {
+                continue;
+            };
+            let rgba = [pixel[0], pixel[1], pixel[2], pixel[3]];
+            if predicate(rgba) {
+                out.push((x, y));
+            }
+        }
+    }
+    out
+}
+
+fn capture_paint_hat(out: &Path) {
+    let (mut h, _temp, _hooks, project) =
+        open_demo("site-paint-hat", 1024, 768, "Classic", "Windows Standard");
+    let hat_item = find_record(&project, "items", "Blue Magical Hat");
+    let schema = project.schema("items").expect("items schema");
+    let record = &project.tables["items"][&hat_item];
+    let doll = eostudio_render::doll_from_item(record, schema, eostudio_render::EquipSlot::Hat)
+        .expect("Blue Magical Hat doll graphic");
+    let doc = DocKey::GfxPaint {
+        file: "gfx015".to_owned(),
+        id: doll.value as u32,
+    };
+    open_doc(&mut h, doc.clone());
+    w2_settle_thumbs(&mut h);
+    close_bottom_docks(&mut h);
+    let _ = h.render();
+    {
+        let paint = paint_doc_handle(&h, &doc);
+        assert!(!paint.frames.is_empty(), "hat sheet has frames");
+        if paint
+            .frames
+            .iter()
+            .any(|frame| frame.caption.eq_ignore_ascii_case("Front"))
+        {
+            let frame = paint
+                .frames
+                .iter()
+                .position(|frame| frame.caption.eq_ignore_ascii_case("Front"))
+                .unwrap_or(0);
+            if paint.current_frame != frame {
+                if let Some(center) = paint.frame_cell_center(frame) {
+                    let canvas = paint.frame_canvas;
+                    let rect = h.widget_rect(canvas).expect("frame grid");
+                    let point = Point::new(rect.x + center.x, rect.y + center.y);
+                    h.click(point);
+                    let _ = h.render();
+                    let _ = h.render();
+                }
+            }
+        }
+    }
+    if !paint_doc_handle(&h, &doc).client_view_visible {
+        h.send(Msg::Paint(PaintMsg::ClientView { visible: true }));
+    }
+    if !paint_doc_handle(&h, &doc).body_show {
+        h.send(Msg::Paint(PaintMsg::BodyShow {
+            doc: doc.clone(),
+            checked: true,
+        }));
+    }
+    h.send(Msg::Paint(PaintMsg::BrushSize {
+        doc: doc.clone(),
+        size: 2,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    let paint = paint_doc_handle(&h, &doc);
+    let layer = &paint.layers[paint.selected].image;
+    let is_blue = |x: u32, y: u32| -> bool {
+        let at = ((y * layer.width + x) * 4) as usize;
+        let Some(pixel) = layer.pixels.get(at..at + 4) else {
+            return false;
+        };
+        pixel[3] > 0 && i32::from(pixel[2]) > i32::from(pixel[0]) + 25 && pixel[2] > 70
+    };
+    let blue_pixels = find_paint_pixel(layer, |pixel| {
+        pixel[3] > 0 && i32::from(pixel[2]) > i32::from(pixel[0]) + 25 && pixel[2] > 70
+    });
+    let mut counts: BTreeMap<[u8; 3], usize> = BTreeMap::new();
+    for (x, y) in &blue_pixels {
+        let at = ((*y * layer.width + *x) * 4) as usize;
+        if let Some(pixel) = layer.pixels.get(at..at + 3) {
+            *counts.entry([pixel[0], pixel[1], pixel[2]]).or_insert(0) += 1;
+        }
+    }
+    let body_color = counts
+        .into_iter()
+        .max_by_key(|(_, count)| *count)
+        .map(|(color, _)| color)
+        .expect("a blue hat body colour");
+    let blue_count = blue_pixels.len();
+    let mut body_pixels: Vec<(u32, u32)> = blue_pixels
+        .into_iter()
+        .filter(|(x, y)| {
+            let at = ((*y * layer.width + *x) * 4) as usize;
+            layer
+                .pixels
+                .get(at..at + 3)
+                .is_some_and(|p| [p[0], p[1], p[2]] == body_color)
+        })
+        .collect();
+    let interior: Vec<(u32, u32)> = body_pixels
+        .iter()
+        .copied()
+        .filter(|(x, y)| {
+            (1..layer.width.saturating_sub(1)).contains(x)
+                && (1..layer.height.saturating_sub(1)).contains(y)
+                && (-1..=1).all(|dy| {
+                    (-1..=1).all(|dx| is_blue((*x as i32 + dx) as u32, (*y as i32 + dy) as u32))
+                })
+        })
+        .collect();
+    if !interior.is_empty() {
+        body_pixels = interior;
+    }
+    body_pixels.sort_by_key(|(_, y)| *y);
+    let body_pixel = body_pixels
+        .get(body_pixels.len() / 2)
+        .copied()
+        .unwrap_or((layer.width / 2, layer.height / 3));
+    if std::env::var_os("EOSTUDIO_SITE_DEBUG").is_some() {
+        eprintln!(
+            "paint debug: layer {}x{} blue_count={} body_color={:?} body_pixel={:?} body_pixels_head={:?}",
+            layer.width,
+            layer.height,
+            blue_count,
+            body_color,
+            body_pixel,
+            &body_pixels.iter().take(6).collect::<Vec<_>>()
+        );
+    }
+    let band_pixels = find_paint_pixel(layer, |pixel| {
+        pixel[3] > 0 && pixel[0] > 80 && pixel[1] < 170 && pixel[2] < 60 && pixel[0] > pixel[1] + 20
+    });
+    let band_xs: Vec<u32> = band_pixels.iter().map(|(x, _)| *x).collect();
+    let band_ys: Vec<u32> = band_pixels.iter().map(|(_, y)| *y).collect();
+    let _ = (&band_xs, &band_ys);
+    let (band_x0, band_x1, band_y) = if band_pixels.is_empty() {
+        (layer.width / 3, layer.width * 2 / 3, layer.height / 2)
+    } else {
+        let y = band_ys.iter().sum::<u32>() / band_ys.len() as u32;
+        (
+            band_xs.iter().min().copied().unwrap_or(0) + 1,
+            band_xs.iter().max().copied().unwrap_or(layer.width) - 1,
+            y,
+        )
+    };
+    let canvas_rect = h
+        .widget_rect(paint_doc_handle(&h, &doc).canvas)
+        .expect("paint canvas");
+    let canvas_point = |paint: &crate::gfx_paint_doc::GfxPaintDocument, x: u32, y: u32| {
+        let local = paint.canvas_point_for_pixel(x, y);
+        Point::new(canvas_rect.x + local.x, canvas_rect.y + local.y)
+    };
+    let body_point = canvas_point(paint, body_pixel.0, body_pixel.1);
+    let band_start_pixel = (band_x0, band_y);
+    let band_end_pixel = (band_x1, band_y);
+    let band_mid = ((band_x0 + band_x1) / 2, band_y + 1);
+    let band_start = canvas_point(paint, band_start_pixel.0, band_start_pixel.1);
+    let band_mid = canvas_point(paint, band_mid.0, band_mid.1);
+    let band_end = canvas_point(paint, band_end_pixel.0, band_end_pixel.1);
+    let red_swatch = {
+        let p = paint_doc_handle(&h, &doc);
+        let local = p
+            .palette_swatch_point([0xff, 0x00, 0x00])
+            .expect("red swatch");
+        let rect = h.widget_rect(p.palette_canvas).expect("palette");
+        Point::new(rect.x + local.x, rect.y + local.y)
+    };
+    let yellow_swatch = {
+        let p = paint_doc_handle(&h, &doc);
+        let local = p
+            .palette_swatch_point([0xff, 0xff, 0x00])
+            .expect("yellow swatch");
+        let rect = h.widget_rect(p.palette_canvas).expect("palette");
+        Point::new(rect.x + local.x, rect.y + local.y)
+    };
+    let fill_tool = {
+        let paint = paint_doc_handle(&h, &doc);
+        let button = paint
+            .buttons
+            .tools
+            .iter()
+            .find(|(tool, _)| *tool == PaintTool::Fill)
+            .map(|(_, button)| *button)
+            .expect("Fill tool button");
+        let rect = h.widget_rect(button).expect("Fill button");
+        Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2)
+    };
+    let pencil_tool = {
+        let paint = paint_doc_handle(&h, &doc);
+        let button = paint
+            .buttons
+            .tools
+            .iter()
+            .find(|(tool, _)| *tool == PaintTool::Pencil)
+            .map(|(_, button)| *button)
+            .expect("Pencil tool button");
+        let rect = h.widget_rect(button).expect("Pencil button");
+        Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2)
+    };
+    let mut d = Director::new(h, "paint-hat", Some(out), None);
+    d.begin();
+    d.move_to(red_swatch, Duration::from_millis(420));
+    d.click();
+    d.wait(Duration::from_millis(300));
+    let yellow_swatch = {
+        let p = paint_doc_handle(&d.h, &doc);
+        let local = p
+            .palette_swatch_point([0xff, 0xff, 0x00])
+            .expect("yellow swatch after recent row");
+        let rect = d.h.widget_rect(p.palette_canvas).expect("palette");
+        Point::new(rect.x + local.x, rect.y + local.y)
+    };
+    let body_point = {
+        let paint = paint_doc_handle(&d.h, &doc);
+        let local = paint.canvas_point_for_pixel(body_pixel.0, body_pixel.1);
+        let rect = d.h.widget_rect(paint.canvas).expect("canvas");
+        Point::new(rect.x + local.x, rect.y + local.y)
+    };
+    d.move_to(fill_tool, Duration::from_millis(360));
+    d.click();
+    d.wait(Duration::from_millis(250));
+    d.move_to(body_point, Duration::from_millis(460));
+    d.click();
+    d.wait(Duration::from_millis(500));
+    d.move_to(yellow_swatch, Duration::from_millis(420));
+    d.click();
+    d.wait(Duration::from_millis(320));
+    d.move_to(pencil_tool, Duration::from_millis(360));
+    d.click();
+    d.wait(Duration::from_millis(250));
+    let paint_rect = {
+        let paint = paint_doc_handle(&d.h, &doc);
+        d.h.widget_rect(paint.canvas).expect("canvas")
+    };
+    let to_desktop = |paint: &crate::gfx_paint_doc::GfxPaintDocument, pixel: (u32, u32)| {
+        let local = paint.canvas_point_for_pixel(pixel.0, pixel.1);
+        Point::new(paint_rect.x + local.x, paint_rect.y + local.y)
+    };
+    let band_points = {
+        let paint = paint_doc_handle(&d.h, &doc);
+        let mut points = Vec::new();
+        let steps = 6;
+        for index in 0..=steps {
+            let t = index as f32 / steps as f32;
+            let x = band_x0 as f32 + (band_x1 - band_x0) as f32 * t;
+            let y = band_y as f32 + (if index % 2 == 0 { 0.0 } else { 1.0 });
+            points.push(to_desktop(paint, (x.round() as u32, y.round() as u32)));
+        }
+        points
+    };
+    d.move_to(band_points[0], Duration::from_millis(420));
+    let batched: Vec<Point> = band_points.clone();
+    d.drag_path(&batched, Duration::from_millis(950));
+    d.wait(Duration::from_millis(500));
+    let client_view = {
+        let paint = paint_doc_handle(&d.h, &doc);
+        d.h.widget_rect(paint.client_view).expect("client view")
+    };
+    d.move_to(
+        Point::new(
+            client_view.x + client_view.width / 2,
+            client_view.y + client_view.height * 3 / 4,
+        ),
+        Duration::from_millis(500),
+    );
+    d.wait(Duration::from_millis(900));
+    d.hold_end(Duration::from_millis(1500));
+    d.finish_recording();
+    let _ = (yellow_swatch, band_start, band_mid, band_end);
+}
+
+fn try_it_doc_handle<'a>(
+    h: &'a Harness<App>,
+    doc: &DocKey,
+) -> &'a crate::gui_doc::try_it::TryItDoc {
+    h.app()
+        .documents
+        .iter()
+        .find(|document| document.key == *doc)
+        .and_then(|document| document.gui_try_it.as_ref())
+        .expect("Try It document open")
+}
+
+fn try_it_point(h: &mut Harness<App>, doc: &DocKey, client_x: i32, client_y: i32) -> Point {
+    let canvas = try_it_doc_handle(h, doc).canvas;
+    let rect = h.widget_rect(canvas).expect("Try It canvas");
+    let local = try_it_doc_handle(h, doc)
+        .state
+        .canvas_point(client_x, client_y);
+    Point::new(rect.x + local.x, rect.y + local.y)
+}
+
+fn gui_element_rect(project: &Project, screen: &str, element: &str) -> [i32; 4] {
+    let data = project.gui_data();
+    let screen_data = data
+        .screens
+        .get(screen)
+        .unwrap_or_else(|| panic!("GUI screen {screen}"));
+    screen_data
+        .elements
+        .iter()
+        .find(|entry| entry.id == element)
+        .map(|entry| entry.rect)
+        .unwrap_or_else(|| panic!("GUI element {element} in screen {screen}"))
+}
+
+fn gui_client_point(project: &Project, screen: &str, element: &str) -> (i32, i32) {
+    let data = project.gui_data();
+    let screen_data = data.screens.get(screen).expect("GUI screen");
+    let [sx, sy, _, _] = screen_data.rect;
+    let [rx, ry, rw, rh] = gui_element_rect(project, screen, element);
+    (sx + rx + rw / 2, sy + ry + rh / 2)
+}
+
+fn import_0329_demo(root: &Path) -> Project {
+    let server = eostudio_testdata::server().expect("site capture: server test data missing");
+    let testdata = eostudio_testdata::path().expect("site capture: test data missing");
+    let client_dir = testdata.join("client-0.3.29k");
+    assert!(
+        client_dir.exists(),
+        "site gui-try capture needs the 0.3.29K client test data"
+    );
+    let files = read_tree(&server);
+    let mut project = Project::from_preset("0.3.x", "My World").expect("preset");
+    eostudio_formats::vanilla::import(&files, &mut project).expect("server import");
+    let client_files: Vec<_> = read_client_tree(&client_dir)
+        .into_iter()
+        .filter(|file| {
+            file.path.starts_with("gfx/")
+                || file.path.starts_with("data/")
+                || file.path.starts_with("pub/")
+        })
+        .collect();
+    eostudio_formats::client::import(&client_files, &mut project).expect("client import");
+    project
+        .save_bulk(&NativeFs, root.to_string_lossy().as_ref())
+        .expect("save 0.3.29 demo project");
+    project
+}
+
+fn capture_gui_try(out: &Path) {
+    let temp = TempDir::new("site-gui-try");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config");
+    import_0329_demo(&project_dir);
+    let hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    Settings {
+        theme: "Classic".to_owned(),
+        color_scheme: "Windows Standard".to_owned(),
+        reopen_last_project: false,
+        show_start_page_on_open: false,
+        ..Settings::default()
+    }
+    .save()
+    .expect("save settings");
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    h.use_virtual_clock();
+    wait_app_project(&mut h, &project_dir);
+    let form = h.app().form;
+    h.ui().set_form_size(form, 1024, 768);
+    maximize_main_form(&mut h);
+    dismiss_link_prompt(&mut h);
+    let _ = h.render();
+    let project = h.app().open.as_ref().expect("project open").project.clone();
+    let doc = DocKey::GuiTryIt("shop".to_owned());
+    open_doc(&mut h, doc.clone());
+    let _ = h.wait_for_message(Duration::from_millis(100));
+    let _ = h.render();
+    close_bottom_docks(&mut h);
+    let _ = h.render();
+    let buy_row = gui_client_point(&project, "shop", "menu-buy-row");
+    let sell_row = gui_client_point(&project, "shop", "menu-sell-row");
+    let buy_point = try_it_point(&mut h, &doc, buy_row.0, buy_row.1);
+    let sell_point = try_it_point(&mut h, &doc, sell_row.0, sell_row.1);
+    let data = project.gui_data();
+    let screen = &data.screens["shop"];
+    let [sx, sy, _, _] = screen.rect;
+    let items_rect = gui_element_rect(&project, "shop", "items");
+    let cell = screen
+        .elements
+        .iter()
+        .find(|element| element.id == "items")
+        .and_then(|element| element.cell)
+        .unwrap_or([234, 37]);
+    let items_center = (
+        sx + items_rect[0] + items_rect[2] / 2,
+        sy + items_rect[1] + items_rect[3] / 2,
+    );
+    let hover_row = 2;
+    let item_point_client = (
+        sx + items_rect[0] + 32,
+        sy + items_rect[1] + hover_row * cell[1] + cell[1] / 2,
+    );
+    let item_point = try_it_point(&mut h, &doc, item_point_client.0, item_point_client.1);
+    let items_center_point = try_it_point(&mut h, &doc, items_center.0, items_center.1);
+    let back_point = {
+        let back = gui_client_point(&project, "shop", "back");
+        try_it_point(&mut h, &doc, back.0, back.1)
+    };
+    let mut d = Director::new(h, "gui-try", Some(out), None);
+    d.begin();
+    d.move_to(buy_point, Duration::from_millis(520));
+    d.wait(Duration::from_millis(550));
+    d.move_to(sell_point, Duration::from_millis(380));
+    d.wait(Duration::from_millis(550));
+    d.move_to(buy_point, Duration::from_millis(380));
+    d.click();
+    d.wait(Duration::from_millis(650));
+    assert_eq!(
+        try_it_doc_handle(&d.h, &doc)
+            .state
+            .run
+            .page("shop")
+            .as_deref(),
+        Some("buy"),
+        "Buy opens the shop buy page"
+    );
+    d.move_to(items_center_point, Duration::from_millis(420));
+    d.wheel_notches(3, 160);
+    d.wait(Duration::from_millis(450));
+    d.move_to(item_point, Duration::from_millis(440));
+    d.wait(Duration::from_millis(900));
+    {
+        let state = &try_it_doc_handle(&d.h, &doc).state.run;
+        let status = state
+            .status_message()
+            .unwrap_or_else(|| panic!("hovering a shop item shows a status message"));
+        assert_eq!(status.key.as_deref(), Some("shop.row-hover"));
+        assert!(
+            state.active_tooltip().is_some(),
+            "hovering a shop item shows its tooltip"
+        );
+    }
+    d.move_to(back_point, Duration::from_millis(520));
+    d.wait(Duration::from_millis(300));
+    d.click();
+    d.wait(Duration::from_millis(750));
+    assert_eq!(
+        try_it_doc_handle(&d.h, &doc)
+            .state
+            .run
+            .page("shop")
+            .as_deref(),
+        Some("menu"),
+        "Back returns to the shop menu"
+    );
+    d.hold_end(Duration::from_millis(1500));
+    d.finish_recording();
+    let _hooks = hooks;
+}
+
+// ---------------------------------------------------------------------------
+// Parity test
+// ---------------------------------------------------------------------------
+
+#[test]
+fn site_scene_names_match_index_html() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join("site");
+    let html = fs::read_to_string(root.join("index.html")).expect("read site/index.html");
+    let css = fs::read_to_string(root.join("style.css")).expect("read site/style.css");
+    let mut referenced: BTreeSet<String> = BTreeSet::new();
+    for marker in ["data-shot=\"", "data-video=\""] {
+        let mut rest = html.as_str();
+        while let Some(at) = rest.find(marker) {
+            rest = &rest[at + marker.len()..];
+            let end = rest.find('"').unwrap_or(rest.len());
+            referenced.insert(rest[..end].to_owned());
+            rest = &rest[end..];
+        }
+    }
+    let mut rest = html.as_str();
+    while let Some(at) = rest.find("media/") {
+        rest = &rest[at..];
+        let end = rest
+            .find(|ch: char| matches!(ch, '"' | '\'' | ')' | '?' | '#' | ' ' | '<' | '>'))
+            .unwrap_or(rest.len());
+        let mut path = &rest[..end];
+        for prefix in ["media/", "./media/"] {
+            if let Some(stripped) = path.strip_prefix(prefix) {
+                path = stripped;
+            }
+        }
+        for ext in [".webm", ".mp4", ".png"] {
+            if let Some(stem) = path.strip_suffix(ext) {
+                path = stem;
+            }
+        }
+        referenced.insert(path.to_owned());
+        rest = &rest[end..];
+    }
+    let mut rest = css.as_str();
+    while let Some(at) = rest.find("media/") {
+        rest = &rest[at..];
+        let end = rest
+            .find(|ch: char| matches!(ch, '"' | '\'' | ')' | '?' | '#' | ' '))
+            .unwrap_or(rest.len());
+        let path = rest[..end].strip_prefix("media/").unwrap_or(&rest[..end]);
+        if let Some(stem) = path.strip_suffix(".png") {
+            referenced.insert(stem.to_owned());
+        }
+        rest = &rest[end..];
+    }
+    let expected: BTreeSet<String> = SCENES.iter().map(|name| (*name).to_owned()).collect();
+    let mut missing = Vec::new();
+    let mut extra = Vec::new();
+    for name in &expected {
+        if !referenced.contains(name) {
+            missing.push(name.clone());
+        }
+    }
+    for name in &referenced {
+        if !expected.contains(name) {
+            extra.push(name.clone());
+        }
+    }
+    assert!(
+        missing.is_empty() && extra.is_empty(),
+        "site scenes and page media differ; only in scenes: {missing:?}; only in page: {extra:?}"
+    );
+}
