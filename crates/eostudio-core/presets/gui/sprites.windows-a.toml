@@ -46,7 +46,6 @@ name = "Amount slider knob"
 file = 2
 graphic = 129
 rect = [0, 75, 16, 15]
-transparent = "black"
 [sprite.states]
 grabbed = [0, 90, 16, 15]
 hover = [0, 90, 16, 15]
@@ -321,7 +320,6 @@ name = "Form scroll down arrow"
 file = 2
 graphic = 129
 rect = [0, 195, 16, 15]
-transparent = "black"
 [sprite.states]
 hover = [0, 210, 16, 15]
 
@@ -331,7 +329,6 @@ name = "Form scroll thumb"
 file = 2
 graphic = 129
 rect = [0, 180, 16, 15]
-transparent = "black"
 
 [[sprite]]
 key = "form.scroll-up"
@@ -339,7 +336,6 @@ name = "Form scroll up arrow"
 file = 2
 graphic = 129
 rect = [0, 225, 16, 15]
-transparent = "black"
 [sprite.states]
 hover = [0, 240, 16, 15]
 
@@ -348,7 +344,7 @@ key = "form.scrollbar"
 name = "Input form scroll bar background"
 file = 2
 graphic = 157
-rect = [330, 0, 385, 240]
+rect = [330, 0, 55, 240]
 
 [[sprite]]
 key = "hotkeys.background"
@@ -406,6 +402,43 @@ name = "Musician note cell"
 file = 2
 graphic = 166
 rect = [0, 0, 20, 20]
+[sprite.states]
+1 = [0, 0, 20, 20]
+10 = [180, 0, 20, 20]
+11 = [200, 0, 20, 20]
+12 = [220, 0, 20, 20]
+13 = [0, 20, 20, 20]
+14 = [20, 20, 20, 20]
+15 = [40, 20, 20, 20]
+16 = [60, 20, 20, 20]
+17 = [80, 20, 20, 20]
+18 = [100, 20, 20, 20]
+19 = [120, 20, 20, 20]
+2 = [20, 0, 20, 20]
+20 = [140, 20, 20, 20]
+21 = [160, 20, 20, 20]
+22 = [180, 20, 20, 20]
+23 = [200, 20, 20, 20]
+24 = [220, 20, 20, 20]
+25 = [0, 40, 20, 20]
+26 = [20, 40, 20, 20]
+27 = [40, 40, 20, 20]
+28 = [60, 40, 20, 20]
+29 = [80, 40, 20, 20]
+3 = [40, 0, 20, 20]
+30 = [100, 40, 20, 20]
+31 = [120, 40, 20, 20]
+32 = [140, 40, 20, 20]
+33 = [160, 40, 20, 20]
+34 = [180, 40, 20, 20]
+35 = [200, 40, 20, 20]
+36 = [220, 40, 20, 20]
+4 = [60, 0, 20, 20]
+5 = [80, 0, 20, 20]
+6 = [100, 0, 20, 20]
+7 = [120, 0, 20, 20]
+8 = [140, 0, 20, 20]
+9 = [160, 0, 20, 20]
 
 [[sprite]]
 key = "paperdoll.background-0"
@@ -458,7 +491,6 @@ name = "Scroll down arrow"
 file = 2
 graphic = 129
 rect = [0, 120, 16, 15]
-transparent = "black"
 [sprite.states]
 hover = [0, 135, 16, 15]
 
@@ -468,7 +500,6 @@ name = "Scroll thumb"
 file = 2
 graphic = 129
 rect = [0, 105, 16, 15]
-transparent = "black"
 
 [[sprite]]
 key = "shop.scroll-up"
@@ -476,7 +507,6 @@ name = "Scroll up arrow"
 file = 2
 graphic = 129
 rect = [0, 150, 16, 15]
-transparent = "black"
 [sprite.states]
 hover = [0, 165, 16, 15]
 

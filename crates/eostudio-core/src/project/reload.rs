@@ -20,7 +20,7 @@ use super::{
 };
 use crate::client_tables::{CLIENT_TABLES_FILE, ClientTables};
 use crate::formulas::{FORMULAS_FILE, Formulas};
-use crate::gui::{GUI_DIR, GuiProject};
+use crate::gui::GUI_DIR;
 use crate::idlock::{self, IdLock};
 use crate::keys::Key;
 use crate::map_model::MapDocument;

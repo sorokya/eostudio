@@ -94,6 +94,7 @@ kind = "image"
 parent = "styles"
 rect = [1, 0, 31, 31]
 when = [{ value = "item.hovered", is = true }]
+shift = [{ value = "item.row", y = 2 }]
 sprite = "control.short-highlight"
 alpha = 12
 
@@ -253,3 +254,45 @@ hit = [308, 151, 91, 28]
 action = "barber.close"
 sound = "dialog-button-click"
 sprite = "game.button-1"
+
+[[preview]]
+name = "default"
+hover = "styles#10"
+[preview.values]
+"barber.gold_name" = "gold"
+"barber.hair_color" = 2
+"barber.hair_style" = 3
+"barber.preview" = {  }
+"barber.preview_direction" = 0
+"barber.price" = 60
+"barber.style_count" = 40
+"barber.style_page" = 0
+"barber.styles" = [{ "item.hovered" = false, "item.style" = 1 }, { "item.hovered" = false, "item.style" = 2 }, { "item.hovered" = false, "item.style" = 3 }, { "item.hovered" = false, "item.style" = 4 }, { "item.hovered" = false, "item.style" = 5 }, { "item.hovered" = false, "item.style" = 6 }, { "item.hovered" = false, "item.style" = 7 }, { "item.hovered" = false, "item.style" = 8 }, { "item.hovered" = false, "item.style" = 9 }, { "item.hovered" = false, "item.style" = 10 }, { "item.hovered" = true, "item.style" = 11 }, { "item.hovered" = false, "item.style" = 12 }, { "item.hovered" = false, "item.style" = 13 }, { "item.hovered" = false, "item.style" = 14 }, { "item.hovered" = false, "item.style" = 15 }, { "item.hovered" = false, "item.style" = 16 }]
+
+[[preview]]
+name = "accept-hover"
+hover = "accept"
+[preview.values]
+"barber.gold_name" = "gold"
+"barber.hair_color" = 2
+"barber.hair_style" = 3
+"barber.preview" = {  }
+"barber.preview_direction" = 0
+"barber.price" = 60
+"barber.style_count" = 40
+"barber.style_page" = 0
+"barber.styles" = [{ "item.hovered" = false, "item.style" = 1 }, { "item.hovered" = false, "item.style" = 2 }, { "item.hovered" = false, "item.style" = 3 }, { "item.hovered" = false, "item.style" = 4 }, { "item.hovered" = false, "item.style" = 5 }, { "item.hovered" = false, "item.style" = 6 }, { "item.hovered" = false, "item.style" = 7 }, { "item.hovered" = false, "item.style" = 8 }, { "item.hovered" = false, "item.style" = 9 }, { "item.hovered" = false, "item.style" = 10 }, { "item.hovered" = true, "item.style" = 11 }, { "item.hovered" = false, "item.style" = 12 }, { "item.hovered" = false, "item.style" = 13 }, { "item.hovered" = false, "item.style" = 14 }, { "item.hovered" = false, "item.style" = 15 }, { "item.hovered" = false, "item.style" = 16 }]
+
+[[preview]]
+name = "arrows-hover"
+hover = "previous-page"
+[preview.values]
+"barber.gold_name" = "gold"
+"barber.hair_color" = 2
+"barber.hair_style" = 3
+"barber.preview" = {  }
+"barber.preview_direction" = 0
+"barber.price" = 60
+"barber.style_count" = 40
+"barber.style_page" = 0
+"barber.styles" = [{ "item.hovered" = false, "item.style" = 1 }, { "item.hovered" = false, "item.style" = 2 }, { "item.hovered" = false, "item.style" = 3 }, { "item.hovered" = false, "item.style" = 4 }, { "item.hovered" = false, "item.style" = 5 }, { "item.hovered" = false, "item.style" = 6 }, { "item.hovered" = false, "item.style" = 7 }, { "item.hovered" = false, "item.style" = 8 }, { "item.hovered" = false, "item.style" = 9 }, { "item.hovered" = false, "item.style" = 10 }, { "item.hovered" = true, "item.style" = 11 }, { "item.hovered" = false, "item.style" = 12 }, { "item.hovered" = false, "item.style" = 13 }, { "item.hovered" = false, "item.style" = 14 }, { "item.hovered" = false, "item.style" = 15 }, { "item.hovered" = false, "item.style" = 16 }]

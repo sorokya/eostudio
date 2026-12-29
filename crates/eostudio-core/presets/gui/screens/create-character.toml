@@ -610,3 +610,74 @@ rect = [335, 38, 114, 165]
 hit = [335, 38, 114, 165]
 action = "menu.rotate-preview"
 sound = "select"
+
+[[preview]]
+name = "default"
+open = ["character-select", "create-character"]
+[preview.values]
+"menu.character_1" = { "menu.character_1.badge" = 0, "menu.character_1.direction" = 0, "menu.character_1.name" = "Aria", "menu.character_1.number" = 2, "menu.character_1.occupied" = true }
+"menu.character_2" = { "menu.character_2.badge" = 1, "menu.character_2.direction" = 0, "menu.character_2.name" = "Bram", "menu.character_2.number" = 3, "menu.character_2.occupied" = true }
+"menu.character_3" = { "menu.character_3.badge" = 0, "menu.character_3.direction" = 0, "menu.character_3.name" = "", "menu.character_3.number" = 0, "menu.character_3.occupied" = false }
+"menu.create_character.name" = "Aria"
+"menu.preview.direction" = 0
+"menu.preview.gender" = 0
+"menu.preview.hair_color" = 2
+"menu.preview.hair_page" = 0
+"menu.preview.hair_style" = 3
+"menu.preview.hair_style_column" = 3
+"menu.preview.hair_style_count" = 20
+"menu.preview.hair_style_visible" = true
+"menu.preview.name_max_length" = 12
+"menu.preview.next_hair_page" = true
+"menu.preview.skin" = 1
+"menu.preview.skin_count" = 4
+"menu.preview.skin_locked" = false
+"menu.preview_character" = { "menu.preview_character.direction" = 0, "menu.preview_character.gender" = 0, "menu.preview_character.hair_color" = 2, "menu.preview_character.hair_style" = 3, "menu.preview_character.name" = "Aria", "menu.preview_character.skin" = 1 }
+
+[[preview]]
+name = "ok-hover"
+hover = "ok"
+open = ["character-select", "create-character"]
+[preview.values]
+"menu.character_1" = { "menu.character_1.badge" = 0, "menu.character_1.direction" = 0, "menu.character_1.name" = "Aria", "menu.character_1.number" = 2, "menu.character_1.occupied" = true }
+"menu.character_2" = { "menu.character_2.badge" = 1, "menu.character_2.direction" = 0, "menu.character_2.name" = "Bram", "menu.character_2.number" = 3, "menu.character_2.occupied" = true }
+"menu.character_3" = { "menu.character_3.badge" = 0, "menu.character_3.direction" = 0, "menu.character_3.name" = "", "menu.character_3.number" = 0, "menu.character_3.occupied" = false }
+"menu.create_character.name" = "Aria"
+"menu.preview.direction" = 0
+"menu.preview.gender" = 0
+"menu.preview.hair_color" = 0
+"menu.preview.hair_page" = 0
+"menu.preview.hair_style" = 1
+"menu.preview.hair_style_column" = 1
+"menu.preview.hair_style_count" = 20
+"menu.preview.hair_style_visible" = true
+"menu.preview.name_max_length" = 12
+"menu.preview.next_hair_page" = true
+"menu.preview.skin" = 1
+"menu.preview.skin_count" = 4
+"menu.preview.skin_locked" = false
+"menu.preview_character" = { "menu.preview_character.direction" = 0, "menu.preview_character.gender" = 0, "menu.preview_character.hair_color" = 0, "menu.preview_character.hair_style" = 1, "menu.preview_character.name" = "Aria", "menu.preview_character.skin" = 1 }
+
+[[preview]]
+name = "cancel-hover"
+hover = "cancel"
+open = ["character-select", "create-character"]
+[preview.values]
+"menu.character_1" = { "menu.character_1.badge" = 0, "menu.character_1.direction" = 0, "menu.character_1.name" = "Aria", "menu.character_1.number" = 2, "menu.character_1.occupied" = true }
+"menu.character_2" = { "menu.character_2.badge" = 1, "menu.character_2.direction" = 0, "menu.character_2.name" = "Bram", "menu.character_2.number" = 3, "menu.character_2.occupied" = true }
+"menu.character_3" = { "menu.character_3.badge" = 0, "menu.character_3.direction" = 0, "menu.character_3.name" = "", "menu.character_3.number" = 0, "menu.character_3.occupied" = false }
+"menu.create_character.name" = "Aria"
+"menu.preview.direction" = 0
+"menu.preview.gender" = 0
+"menu.preview.hair_color" = 0
+"menu.preview.hair_page" = 0
+"menu.preview.hair_style" = 1
+"menu.preview.hair_style_column" = 1
+"menu.preview.hair_style_count" = 20
+"menu.preview.hair_style_visible" = true
+"menu.preview.name_max_length" = 12
+"menu.preview.next_hair_page" = true
+"menu.preview.skin" = 1
+"menu.preview.skin_count" = 4
+"menu.preview.skin_locked" = false
+"menu.preview_character" = { "menu.preview_character.direction" = 0, "menu.preview_character.gender" = 0, "menu.preview_character.hair_color" = 0, "menu.preview_character.hair_style" = 1, "menu.preview_character.name" = "Aria", "menu.preview_character.skin" = 1 }

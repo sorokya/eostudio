@@ -20,3 +20,8 @@ kind = "image"
 rect = [141, 125, 358, 187]
 when = [{ value = "intro.page", is = "logo" }]
 sprite = "intro.logo"
+
+[[preview]]
+name = "logo"
+[preview.values]
+"intro.page" = "logo"

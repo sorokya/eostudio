@@ -40,8 +40,8 @@ use thiserror::Error;
 use crate::client_tables::{CLIENT_TABLES_FILE, ClientTables};
 use crate::combat::{EquipSlot, EquipSlotKind};
 use crate::formulas::{FORMULAS_FILE, FormulaField, Formulas, FormulasError};
-use crate::gui::{GUI_DIR, GuiData, GuiError, GuiProject};
 use crate::gfx_lib::SheetKind;
+use crate::gui::{GUI_DIR, GuiData, GuiError, GuiProject};
 use crate::idlock::{self, IdLock};
 use crate::keys::Key;
 use crate::map_model::MapDocument;
@@ -556,7 +556,9 @@ impl Dirty {
         move_set!(gfx_layer_files, |path| path.clone());
         move_set!(deleted_gfx_layer_files, |path| path.clone());
         move_set!(gui_files, |relative| format!("{GUI_DIR}/{relative}"));
-        move_set!(deleted_gui_files, |relative| format!("{GUI_DIR}/{relative}"));
+        move_set!(deleted_gui_files, |relative| format!(
+            "{GUI_DIR}/{relative}"
+        ));
         for (flag, path) in [
             (&mut self.lock, LOCK_FILE),
             (&mut self.manifest, MANIFEST_FILE),
@@ -631,7 +633,9 @@ impl Dirty {
         drop_paths!(gfx_layer_files, |path| path.clone());
         drop_paths!(deleted_gfx_layer_files, |path| path.clone());
         drop_paths!(gui_files, |relative| format!("{GUI_DIR}/{relative}"));
-        drop_paths!(deleted_gui_files, |relative| format!("{GUI_DIR}/{relative}"));
+        drop_paths!(deleted_gui_files, |relative| format!(
+            "{GUI_DIR}/{relative}"
+        ));
         for (flag, path) in [
             (&mut self.lock, LOCK_FILE),
             (&mut self.manifest, MANIFEST_FILE),
@@ -1779,7 +1783,10 @@ impl Project {
             CLIENT_TABLES_FILE => return hash_text(&self.client_tables.to_toml()),
             _ if relative.starts_with(&format!("{GUI_DIR}/")) => {
                 let rest = relative.strip_prefix(&format!("{GUI_DIR}/"))?;
-                return self.gui.file_toml(rest).map(|text| hash_bytes(text.as_bytes()));
+                return self
+                    .gui
+                    .file_toml(rest)
+                    .map(|text| hash_bytes(text.as_bytes()));
             }
             "schema/quests.toml" => {
                 return self.quest_catalog_override.as_deref().and_then(hash_text);
@@ -2622,10 +2629,7 @@ impl Project {
             disk_baseline.insert(format!("{GUI_DIR}/{relative}"), hash_bytes(bytes));
         }
         for (path, text, message) in &gui_load.broken {
-            broken_files.insert(
-                path.clone(),
-                broken_from_message(path, text, message),
-            );
+            broken_files.insert(path.clone(), broken_from_message(path, text, message));
         }
         let loaded_gui = gui_load.project;
         let mut load_notes = Vec::new();
@@ -3904,14 +3908,11 @@ impl Project {
             .retain(|path| !matches(path, None));
         dirty.gui_files.retain(|relative| {
             let bytes = self.gui.file_toml(relative).map(String::into_bytes);
-            !matches(
-                &format!("{GUI_DIR}/{relative}"),
-                bytes.as_deref(),
-            )
+            !matches(&format!("{GUI_DIR}/{relative}"), bytes.as_deref())
         });
-        dirty.deleted_gui_files.retain(|relative| {
-            !matches(&format!("{GUI_DIR}/{relative}"), None)
-        });
+        dirty
+            .deleted_gui_files
+            .retain(|relative| !matches(&format!("{GUI_DIR}/{relative}"), None));
         self.dirty = dirty;
     }
 }

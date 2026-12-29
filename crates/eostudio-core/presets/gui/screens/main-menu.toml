@@ -64,3 +64,32 @@ kind = "label"
 rect = [28, 456, 580, 14]
 text = "{menu.version_line}"
 style = "menu-version"
+
+[[preview]]
+name = "normal"
+[preview.values]
+"menu.version_line" = "0.3.29V -h: 127.0.0.1"
+
+[[preview]]
+name = "create-account-hover"
+hover = "create-account"
+[preview.values]
+"menu.version_line" = "0.3.29V -h: 127.0.0.1"
+
+[[preview]]
+name = "play-hover"
+hover = "play"
+[preview.values]
+"menu.version_line" = "0.3.29V -h: 127.0.0.1"
+
+[[preview]]
+name = "credits-hover"
+hover = "credits"
+[preview.values]
+"menu.version_line" = "0.3.29V -h: 127.0.0.1"
+
+[[preview]]
+name = "exit-hover"
+hover = "exit"
+[preview.values]
+"menu.version_line" = "0.3.29V -h: 127.0.0.1"

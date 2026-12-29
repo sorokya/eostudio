@@ -161,7 +161,8 @@ impl BvfFont {
                     let left = reader.u32()?;
                     let right = reader.u32()?;
                     let amount = reader.i16()?;
-                    if let (Some(left), Some(right)) = (char::from_u32(left), char::from_u32(right)) {
+                    if let (Some(left), Some(right)) = (char::from_u32(left), char::from_u32(right))
+                    {
                         kerning.insert((left, right), amount);
                     }
                 }
@@ -219,7 +220,11 @@ impl BvfStrike {
                 let Some(byte) = self.data.get(index) else {
                     return 0;
                 };
-                if byte & (0x80 >> (x % 8)) != 0 { 0xff } else { 0 }
+                if byte & (0x80 >> (x % 8)) != 0 {
+                    0xff
+                } else {
+                    0
+                }
             }
             _ => {
                 let Some(index) = offset
@@ -276,10 +281,13 @@ fn set_pixel(image: &mut Rgba8, x: i32, y: i32, color: [u8; 3], coverage: u8) {
     pixel[3] = 255;
 }
 
-fn find_glyph<'a>(strike: &'a BvfStrike, ch: char) -> Option<(char, &'a BvfGlyph)> {
-    [ch, '?', ' ']
-        .into_iter()
-        .find_map(|candidate| strike.glyphs.get(&candidate).map(|glyph| (candidate, glyph)))
+fn find_glyph(strike: &BvfStrike, ch: char) -> Option<(char, &BvfGlyph)> {
+    [ch, '?', ' '].into_iter().find_map(|candidate| {
+        strike
+            .glyphs
+            .get(&candidate)
+            .map(|glyph| (candidate, glyph))
+    })
 }
 
 fn measure_with_font(font: &BvfFont, text: &str, size: i32) -> (i32, i32) {
@@ -299,6 +307,7 @@ fn measure_with_font(font: &BvfFont, text: &str, size: i32) -> (i32, i32) {
     (pen, strike.logical_height())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_with_font(
     font: &BvfFont,
     image: &mut Rgba8,
@@ -410,7 +419,16 @@ impl TextRenderer for GuiFonts {
         x: i32,
         y: i32,
     ) {
-        draw_with_font(self.font_for(face), image, text, size, color, underline, x, y);
+        draw_with_font(
+            self.font_for(face),
+            image,
+            text,
+            size,
+            color,
+            underline,
+            x,
+            y,
+        );
     }
 }
 
@@ -493,19 +511,22 @@ fn draw_sprite(image: &mut Rgba8, sprite: &DrawSprite, source: &dyn BitmapSource
     draw_sprite_rect(image, &bitmap, sprite.src, sprite);
 }
 
-fn draw_sprite_rect(
-    image: &mut Rgba8,
-    bitmap: &Arc<Rgba8>,
-    src: [i32; 4],
-    sprite: &DrawSprite,
-) {
+fn draw_sprite_rect(image: &mut Rgba8, bitmap: &Arc<Rgba8>, src: [i32; 4], sprite: &DrawSprite) {
     let key = if sprite.transparent == Transparent::Black {
         Some([0u8, 0, 0])
     } else {
         None
     };
-    let dst_w = if sprite.width > 0 { sprite.width } else { src[2] };
-    let dst_h = if sprite.height > 0 { sprite.height } else { src[3] };
+    let dst_w = if sprite.width > 0 {
+        sprite.width
+    } else {
+        src[2]
+    };
+    let dst_h = if sprite.height > 0 {
+        sprite.height
+    } else {
+        src[3]
+    };
     if dst_w <= 0 || dst_h <= 0 || src[2] <= 0 || src[3] <= 0 {
         return;
     }
@@ -555,17 +576,17 @@ fn draw_fill(image: &mut Rgba8, fill: &DrawFill) {
         for x in x0..x1 {
             let at = (y as usize * image.width as usize + x as usize) * 4;
             if let Some(pixel) = image.pixels.get_mut(at..at + 4) {
-                blend_pixel(pixel, &[fill.color[0], fill.color[1], fill.color[2], 255], fill.alpha);
+                blend_pixel(
+                    pixel,
+                    &[fill.color[0], fill.color[1], fill.color[2], 255],
+                    fill.alpha,
+                );
             }
         }
     }
 }
 
-fn draw_text(
-    image: &mut Rgba8,
-    text: &DrawText,
-    renderer: &dyn TextRenderer,
-) {
+fn draw_text(image: &mut Rgba8, text: &DrawText, renderer: &dyn TextRenderer) {
     let (width, _height) = renderer.measure(&text.text, &text.face, text.size);
     let left = match text.align {
         Align::Center => text.x - width / 2,

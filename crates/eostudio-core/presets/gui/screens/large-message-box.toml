@@ -129,3 +129,32 @@ action = "large-message-box.accept-guild-join-request"
 when = [{ value = "game.large_box_buttons", is = 3 }, { value = "game.large_box_kind", is = 4 }]
 name = "Accept the wedding"
 action = "large-message-box.wedding-request"
+
+[[preview]]
+name = "ok"
+[preview.values]
+"game.large_box_buttons" = 1
+"game.large_box_kind" = 1
+"game.large_box_line1" = "Large box line 1"
+"game.large_box_line2" = "Large box line 2"
+"game.large_box_line3" = "Large box line 3"
+"game.large_box_line4" = "Large box line 4"
+"game.large_box_line5" = "Large box line 5"
+"game.large_box_line6" = "Large box line 6"
+"game.large_box_title" = "Craft Item"
+"game.large_box_visible" = true
+
+[[preview]]
+name = "cancel-hover"
+hover = "left"
+[preview.values]
+"game.large_box_buttons" = 3
+"game.large_box_kind" = 2
+"game.large_box_line1" = "Guild: Night Watch"
+"game.large_box_line2" = "Leader: Aria"
+"game.large_box_line3" = "Members: 12"
+"game.large_box_line4" = ""
+"game.large_box_line5" = ""
+"game.large_box_line6" = ""
+"game.large_box_title" = "Guild Invitation"
+"game.large_box_visible" = true

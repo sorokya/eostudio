@@ -292,3 +292,63 @@ rect = [345, 294, 106, 106]
 hit = [345, 294, 106, 106]
 action = "menu.rotate-character-3"
 sound = "select"
+
+[[preview]]
+name = "0-characters"
+[preview.values]
+"menu.character_1" = { "menu.character_1.badge" = 0, "menu.character_1.direction" = 0, "menu.character_1.name" = "", "menu.character_1.number" = 0, "menu.character_1.occupied" = false }
+"menu.character_2" = { "menu.character_2.badge" = 0, "menu.character_2.direction" = 0, "menu.character_2.name" = "", "menu.character_2.number" = 0, "menu.character_2.occupied" = false }
+"menu.character_3" = { "menu.character_3.badge" = 0, "menu.character_3.direction" = 0, "menu.character_3.name" = "", "menu.character_3.number" = 0, "menu.character_3.occupied" = false }
+
+[[preview]]
+name = "1-characters"
+[preview.values]
+"menu.character_1" = { "menu.character_1.badge" = 0, "menu.character_1.direction" = 0, "menu.character_1.name" = "Aria", "menu.character_1.number" = 2, "menu.character_1.occupied" = true }
+"menu.character_2" = { "menu.character_2.badge" = 0, "menu.character_2.direction" = 0, "menu.character_2.name" = "", "menu.character_2.number" = 0, "menu.character_2.occupied" = false }
+"menu.character_3" = { "menu.character_3.badge" = 0, "menu.character_3.direction" = 0, "menu.character_3.name" = "", "menu.character_3.number" = 0, "menu.character_3.occupied" = false }
+
+[[preview]]
+name = "2-characters"
+[preview.values]
+"menu.character_1" = { "menu.character_1.badge" = 0, "menu.character_1.direction" = 0, "menu.character_1.name" = "Aria", "menu.character_1.number" = 2, "menu.character_1.occupied" = true }
+"menu.character_2" = { "menu.character_2.badge" = 1, "menu.character_2.direction" = 0, "menu.character_2.name" = "Bram", "menu.character_2.number" = 3, "menu.character_2.occupied" = true }
+"menu.character_3" = { "menu.character_3.badge" = 0, "menu.character_3.direction" = 0, "menu.character_3.name" = "", "menu.character_3.number" = 0, "menu.character_3.occupied" = false }
+
+[[preview]]
+name = "3-characters"
+[preview.values]
+"menu.character_1" = { "menu.character_1.badge" = 0, "menu.character_1.direction" = 0, "menu.character_1.name" = "Aria", "menu.character_1.number" = 2, "menu.character_1.occupied" = true }
+"menu.character_2" = { "menu.character_2.badge" = 1, "menu.character_2.direction" = 0, "menu.character_2.name" = "Bram", "menu.character_2.number" = 3, "menu.character_2.occupied" = true }
+"menu.character_3" = { "menu.character_3.badge" = 0, "menu.character_3.direction" = 0, "menu.character_3.name" = "Cora", "menu.character_3.number" = 4, "menu.character_3.occupied" = true }
+
+[[preview]]
+name = "new-character-hover"
+hover = "new-character"
+[preview.values]
+"menu.character_1" = { "menu.character_1.badge" = 0, "menu.character_1.direction" = 0, "menu.character_1.name" = "Aria", "menu.character_1.number" = 2, "menu.character_1.occupied" = true }
+"menu.character_2" = { "menu.character_2.badge" = 1, "menu.character_2.direction" = 0, "menu.character_2.name" = "Bram", "menu.character_2.number" = 3, "menu.character_2.occupied" = true }
+"menu.character_3" = { "menu.character_3.badge" = 0, "menu.character_3.direction" = 0, "menu.character_3.name" = "", "menu.character_3.number" = 0, "menu.character_3.occupied" = false }
+
+[[preview]]
+name = "change-password-hover"
+hover = "change-password"
+[preview.values]
+"menu.character_1" = { "menu.character_1.badge" = 0, "menu.character_1.direction" = 0, "menu.character_1.name" = "Aria", "menu.character_1.number" = 2, "menu.character_1.occupied" = true }
+"menu.character_2" = { "menu.character_2.badge" = 1, "menu.character_2.direction" = 0, "menu.character_2.name" = "Bram", "menu.character_2.number" = 3, "menu.character_2.occupied" = true }
+"menu.character_3" = { "menu.character_3.badge" = 0, "menu.character_3.direction" = 0, "menu.character_3.name" = "", "menu.character_3.number" = 0, "menu.character_3.occupied" = false }
+
+[[preview]]
+name = "slot-login-hover"
+hover = "login-1"
+[preview.values]
+"menu.character_1" = { "menu.character_1.badge" = 0, "menu.character_1.direction" = 0, "menu.character_1.name" = "Aria", "menu.character_1.number" = 2, "menu.character_1.occupied" = true }
+"menu.character_2" = { "menu.character_2.badge" = 1, "menu.character_2.direction" = 0, "menu.character_2.name" = "Bram", "menu.character_2.number" = 3, "menu.character_2.occupied" = true }
+"menu.character_3" = { "menu.character_3.badge" = 0, "menu.character_3.direction" = 0, "menu.character_3.name" = "", "menu.character_3.number" = 0, "menu.character_3.occupied" = false }
+
+[[preview]]
+name = "slot-delete-hover"
+hover = "delete-1"
+[preview.values]
+"menu.character_1" = { "menu.character_1.badge" = 0, "menu.character_1.direction" = 0, "menu.character_1.name" = "Aria", "menu.character_1.number" = 2, "menu.character_1.occupied" = true }
+"menu.character_2" = { "menu.character_2.badge" = 1, "menu.character_2.direction" = 0, "menu.character_2.name" = "Bram", "menu.character_2.number" = 3, "menu.character_2.occupied" = true }
+"menu.character_3" = { "menu.character_3.badge" = 0, "menu.character_3.direction" = 0, "menu.character_3.name" = "", "menu.character_3.number" = 0, "menu.character_3.occupied" = false }

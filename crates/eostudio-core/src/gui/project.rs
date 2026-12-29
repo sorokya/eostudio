@@ -74,16 +74,26 @@ fn parse_fragment(relative: &str, text: &str) -> Result<Fragment, GuiError> {
         Ok(Fragment::Texts(parse_texts(&file, text)?))
     } else if relative == "sounds.toml" {
         Ok(Fragment::Sounds(parse_sounds(&file, text)?))
-    } else if let Some(stem) = relative.strip_prefix("screens/").and_then(|rest| rest.strip_suffix(".toml")) {
+    } else if let Some(stem) = relative
+        .strip_prefix("screens/")
+        .and_then(|rest| rest.strip_suffix(".toml"))
+    {
         if stem.contains('/') || stem.is_empty() {
-            return Err(GuiError::new(&file, "file", "screen file name is not valid"));
+            return Err(GuiError::new(
+                &file,
+                "file",
+                "screen file name is not valid",
+            ));
         }
         let screen = parse_screen(&file, text)?;
         if screen.key != stem {
             return Err(GuiError::new(
                 &file,
                 "screen",
-                format!("`key` is `{}` but the file name is `{stem}.toml`", screen.key),
+                format!(
+                    "`key` is `{}` but the file name is `{stem}.toml`",
+                    screen.key
+                ),
             ));
         }
         Ok(Fragment::Screen(screen))
@@ -158,7 +168,10 @@ impl GuiProject {
             self.texts.take().is_some()
         } else if relative == "sounds.toml" {
             self.sounds.take().is_some()
-        } else if let Some(stem) = relative.strip_prefix("screens/").and_then(|rest| rest.strip_suffix(".toml")) {
+        } else if let Some(stem) = relative
+            .strip_prefix("screens/")
+            .and_then(|rest| rest.strip_suffix(".toml"))
+        {
             self.screens.remove(stem).is_some()
         } else {
             false
@@ -181,7 +194,10 @@ impl GuiProject {
             self.texts.is_some()
         } else if relative == "sounds.toml" {
             self.sounds.is_some()
-        } else if let Some(stem) = relative.strip_prefix("screens/").and_then(|rest| rest.strip_suffix(".toml")) {
+        } else if let Some(stem) = relative
+            .strip_prefix("screens/")
+            .and_then(|rest| rest.strip_suffix(".toml"))
+        {
             self.screens.contains_key(stem)
         } else {
             false
@@ -244,7 +260,10 @@ impl GuiProject {
             self.sounds
                 .as_ref()
                 .map(|map| write_sounds(&map.values().cloned().collect::<Vec<_>>()))
-        } else if let Some(stem) = relative.strip_prefix("screens/").and_then(|rest| rest.strip_suffix(".toml")) {
+        } else if let Some(stem) = relative
+            .strip_prefix("screens/")
+            .and_then(|rest| rest.strip_suffix(".toml"))
+        {
             self.screens.get(stem).map(write_screen)
         } else {
             None

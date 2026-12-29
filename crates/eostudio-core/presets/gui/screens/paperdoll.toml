@@ -207,6 +207,10 @@ text = "{paperdoll.player_name}"
 style = "dialog"
 align = "right"
 
+[[element.case]]
+when = [{ any = [{ hovered = "head-slot" }, { hovered = "necklace-slot" }, { hovered = "weapon-slot" }, { hovered = "armor-slot" }, { hovered = "shield-slot" }, { hovered = "gloves-slot" }, { hovered = "belt-slot" }, { hovered = "ring1-slot" }, { hovered = "ring2-slot" }, { hovered = "boots-slot" }, { hovered = "armlet1-slot" }, { hovered = "armlet2-slot" }, { hovered = "bracer1-slot" }, { hovered = "bracer2-slot" }, { hovered = "accessory-slot" }] }]
+color = "#646464"
+
 [[element]]
 id = "class-name"
 name = "Class name"
@@ -215,6 +219,10 @@ rect = [379, 83, 200, 16]
 text = "{paperdoll.class_name}"
 style = "dialog"
 align = "right"
+
+[[element.case]]
+when = [{ any = [{ hovered = "head-slot" }, { hovered = "necklace-slot" }, { hovered = "weapon-slot" }, { hovered = "armor-slot" }, { hovered = "shield-slot" }, { hovered = "gloves-slot" }, { hovered = "belt-slot" }, { hovered = "ring1-slot" }, { hovered = "ring2-slot" }, { hovered = "boots-slot" }, { hovered = "armlet1-slot" }, { hovered = "armlet2-slot" }, { hovered = "bracer1-slot" }, { hovered = "bracer2-slot" }, { hovered = "accessory-slot" }] }]
+color = "#646464"
 
 [[element]]
 id = "title"
@@ -225,6 +233,10 @@ text = "{paperdoll.title}"
 style = "dialog"
 align = "right"
 
+[[element.case]]
+when = [{ any = [{ hovered = "head-slot" }, { hovered = "necklace-slot" }, { hovered = "weapon-slot" }, { hovered = "armor-slot" }, { hovered = "shield-slot" }, { hovered = "gloves-slot" }, { hovered = "belt-slot" }, { hovered = "ring1-slot" }, { hovered = "ring2-slot" }, { hovered = "boots-slot" }, { hovered = "armlet1-slot" }, { hovered = "armlet2-slot" }, { hovered = "bracer1-slot" }, { hovered = "bracer2-slot" }, { hovered = "accessory-slot" }] }]
+color = "#646464"
+
 [[element]]
 id = "partner-name"
 name = "Partner name"
@@ -233,6 +245,10 @@ rect = [379, 127, 200, 16]
 text = "{paperdoll.partner_name}"
 style = "dialog"
 align = "right"
+
+[[element.case]]
+when = [{ any = [{ hovered = "head-slot" }, { hovered = "necklace-slot" }, { hovered = "weapon-slot" }, { hovered = "armor-slot" }, { hovered = "shield-slot" }, { hovered = "gloves-slot" }, { hovered = "belt-slot" }, { hovered = "ring1-slot" }, { hovered = "ring2-slot" }, { hovered = "boots-slot" }, { hovered = "armlet1-slot" }, { hovered = "armlet2-slot" }, { hovered = "bracer1-slot" }, { hovered = "bracer2-slot" }, { hovered = "accessory-slot" }] }]
+color = "#646464"
 
 [[element]]
 id = "home-name"
@@ -243,6 +259,10 @@ text = "{paperdoll.home_name}"
 style = "dialog"
 align = "right"
 
+[[element.case]]
+when = [{ any = [{ hovered = "head-slot" }, { hovered = "necklace-slot" }, { hovered = "weapon-slot" }, { hovered = "armor-slot" }, { hovered = "shield-slot" }, { hovered = "gloves-slot" }, { hovered = "belt-slot" }, { hovered = "ring1-slot" }, { hovered = "ring2-slot" }, { hovered = "boots-slot" }, { hovered = "armlet1-slot" }, { hovered = "armlet2-slot" }, { hovered = "bracer1-slot" }, { hovered = "bracer2-slot" }, { hovered = "accessory-slot" }] }]
+color = "#646464"
+
 [[element]]
 id = "guild-name"
 name = "Guild name"
@@ -252,6 +272,10 @@ text = "{paperdoll.guild_name}"
 style = "dialog"
 align = "right"
 
+[[element.case]]
+when = [{ any = [{ hovered = "head-slot" }, { hovered = "necklace-slot" }, { hovered = "weapon-slot" }, { hovered = "armor-slot" }, { hovered = "shield-slot" }, { hovered = "gloves-slot" }, { hovered = "belt-slot" }, { hovered = "ring1-slot" }, { hovered = "ring2-slot" }, { hovered = "boots-slot" }, { hovered = "armlet1-slot" }, { hovered = "armlet2-slot" }, { hovered = "bracer1-slot" }, { hovered = "bracer2-slot" }, { hovered = "accessory-slot" }] }]
+color = "#646464"
+
 [[element]]
 id = "guild-rank-name"
 name = "Guild rank"
@@ -260,6 +284,10 @@ rect = [379, 216, 200, 16]
 text = "{paperdoll.guild_rank_name}"
 style = "dialog"
 align = "right"
+
+[[element.case]]
+when = [{ any = [{ hovered = "head-slot" }, { hovered = "necklace-slot" }, { hovered = "weapon-slot" }, { hovered = "armor-slot" }, { hovered = "shield-slot" }, { hovered = "gloves-slot" }, { hovered = "belt-slot" }, { hovered = "ring1-slot" }, { hovered = "ring2-slot" }, { hovered = "boots-slot" }, { hovered = "armlet1-slot" }, { hovered = "armlet2-slot" }, { hovered = "bracer1-slot" }, { hovered = "bracer2-slot" }, { hovered = "accessory-slot" }] }]
+color = "#646464"
 
 [[element]]
 id = "head-slot"
@@ -440,3 +468,169 @@ hint = "{text:game.MiscellaneousEquipment}"
 tooltip = { screen = "tooltip" }
 drag = "item"
 drop = [{ item = "paperdoll.equip-item" }]
+
+[[preview]]
+name = "own-character"
+[preview.values]
+"paperdoll.accessory_graphic" = 0
+"paperdoll.armlet1_graphic" = 0
+"paperdoll.armlet2_graphic" = 0
+"paperdoll.armor_graphic" = 1
+"paperdoll.armor_offset_x" = 3
+"paperdoll.armor_offset_y" = 13
+"paperdoll.armor_size" = 0
+"paperdoll.belt_graphic" = 1
+"paperdoll.boots_graphic" = 1
+"paperdoll.bracer1_graphic" = 0
+"paperdoll.bracer2_graphic" = 0
+"paperdoll.class_name" = "Warrior"
+"paperdoll.frame_index" = 0
+"paperdoll.gloves_graphic" = 1
+"paperdoll.guild_name" = "Night Watch"
+"paperdoll.guild_rank_name" = "Scout"
+"paperdoll.head_graphic" = 1
+"paperdoll.head_offset_x" = 0
+"paperdoll.head_offset_y" = 26
+"paperdoll.head_size" = 0
+"paperdoll.home_name" = "Evergreen"
+"paperdoll.icon_type" = 0
+"paperdoll.is_own_character" = true
+"paperdoll.necklace_graphic" = 1
+"paperdoll.partner_name" = "Bram"
+"paperdoll.player_name" = "Aria"
+"paperdoll.ring1_graphic" = 1
+"paperdoll.ring2_graphic" = 1
+"paperdoll.shield_graphic" = 1
+"paperdoll.shield_offset_x" = 3
+"paperdoll.shield_offset_y" = 26
+"paperdoll.shield_size" = 0
+"paperdoll.title" = "the Brave"
+"paperdoll.weapon_graphic" = 1
+"paperdoll.weapon_offset_x" = 16
+"paperdoll.weapon_offset_y" = 0
+"paperdoll.weapon_size" = 0
+
+[[preview]]
+name = "other-character"
+[preview.values]
+"paperdoll.accessory_graphic" = 0
+"paperdoll.armlet1_graphic" = 0
+"paperdoll.armlet2_graphic" = 0
+"paperdoll.armor_graphic" = 0
+"paperdoll.armor_offset_x" = 3
+"paperdoll.armor_offset_y" = 13
+"paperdoll.armor_size" = 0
+"paperdoll.belt_graphic" = 0
+"paperdoll.boots_graphic" = 0
+"paperdoll.bracer1_graphic" = 0
+"paperdoll.bracer2_graphic" = 0
+"paperdoll.class_name" = "Rogue"
+"paperdoll.frame_index" = 0
+"paperdoll.gloves_graphic" = 0
+"paperdoll.guild_name" = ""
+"paperdoll.guild_rank_name" = ""
+"paperdoll.head_graphic" = 0
+"paperdoll.head_offset_x" = 0
+"paperdoll.head_offset_y" = 26
+"paperdoll.head_size" = 0
+"paperdoll.home_name" = "Riverside"
+"paperdoll.icon_type" = 4
+"paperdoll.is_own_character" = false
+"paperdoll.necklace_graphic" = 0
+"paperdoll.partner_name" = ""
+"paperdoll.player_name" = "Bram"
+"paperdoll.ring1_graphic" = 0
+"paperdoll.ring2_graphic" = 0
+"paperdoll.shield_graphic" = 0
+"paperdoll.shield_offset_x" = 3
+"paperdoll.shield_offset_y" = 26
+"paperdoll.shield_size" = 0
+"paperdoll.title" = "the Quiet"
+"paperdoll.weapon_graphic" = 0
+"paperdoll.weapon_offset_x" = 16
+"paperdoll.weapon_offset_y" = 0
+"paperdoll.weapon_size" = 0
+
+[[preview]]
+name = "slot-hover"
+hover = "armor-slot"
+[preview.values]
+"paperdoll.accessory_graphic" = 0
+"paperdoll.armlet1_graphic" = 0
+"paperdoll.armlet2_graphic" = 0
+"paperdoll.armor_graphic" = 1
+"paperdoll.armor_offset_x" = 3
+"paperdoll.armor_offset_y" = 13
+"paperdoll.armor_size" = 0
+"paperdoll.belt_graphic" = 1
+"paperdoll.boots_graphic" = 1
+"paperdoll.bracer1_graphic" = 0
+"paperdoll.bracer2_graphic" = 0
+"paperdoll.class_name" = "Warrior"
+"paperdoll.frame_index" = 0
+"paperdoll.gloves_graphic" = 1
+"paperdoll.guild_name" = "Night Watch"
+"paperdoll.guild_rank_name" = "Scout"
+"paperdoll.head_graphic" = 1
+"paperdoll.head_offset_x" = 0
+"paperdoll.head_offset_y" = 26
+"paperdoll.head_size" = 0
+"paperdoll.home_name" = "Evergreen"
+"paperdoll.icon_type" = 0
+"paperdoll.is_own_character" = true
+"paperdoll.necklace_graphic" = 1
+"paperdoll.partner_name" = "Bram"
+"paperdoll.player_name" = "Aria"
+"paperdoll.ring1_graphic" = 1
+"paperdoll.ring2_graphic" = 1
+"paperdoll.shield_graphic" = 1
+"paperdoll.shield_offset_x" = 3
+"paperdoll.shield_offset_y" = 26
+"paperdoll.shield_size" = 0
+"paperdoll.title" = "the Brave"
+"paperdoll.weapon_graphic" = 1
+"paperdoll.weapon_offset_x" = 16
+"paperdoll.weapon_offset_y" = 0
+"paperdoll.weapon_size" = 0
+
+[[preview]]
+name = "close-hover"
+hover = "close"
+[preview.values]
+"paperdoll.accessory_graphic" = 0
+"paperdoll.armlet1_graphic" = 0
+"paperdoll.armlet2_graphic" = 0
+"paperdoll.armor_graphic" = 1
+"paperdoll.armor_offset_x" = 3
+"paperdoll.armor_offset_y" = 13
+"paperdoll.armor_size" = 0
+"paperdoll.belt_graphic" = 1
+"paperdoll.boots_graphic" = 1
+"paperdoll.bracer1_graphic" = 0
+"paperdoll.bracer2_graphic" = 0
+"paperdoll.class_name" = "Warrior"
+"paperdoll.frame_index" = 0
+"paperdoll.gloves_graphic" = 1
+"paperdoll.guild_name" = "Night Watch"
+"paperdoll.guild_rank_name" = "Scout"
+"paperdoll.head_graphic" = 1
+"paperdoll.head_offset_x" = 0
+"paperdoll.head_offset_y" = 26
+"paperdoll.head_size" = 0
+"paperdoll.home_name" = "Evergreen"
+"paperdoll.icon_type" = 0
+"paperdoll.is_own_character" = true
+"paperdoll.necklace_graphic" = 1
+"paperdoll.partner_name" = "Bram"
+"paperdoll.player_name" = "Aria"
+"paperdoll.ring1_graphic" = 1
+"paperdoll.ring2_graphic" = 1
+"paperdoll.shield_graphic" = 1
+"paperdoll.shield_offset_x" = 3
+"paperdoll.shield_offset_y" = 26
+"paperdoll.shield_size" = 0
+"paperdoll.title" = "the Brave"
+"paperdoll.weapon_graphic" = 1
+"paperdoll.weapon_offset_x" = 16
+"paperdoll.weapon_offset_y" = 0
+"paperdoll.weapon_size" = 0

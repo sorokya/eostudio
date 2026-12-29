@@ -276,6 +276,7 @@ thumb = { rect = [252, 60, 16, 15], hit = [252, 58, 16, 16], sprite = "shop.scro
 travel = 152
 step = 1
 repeat = 4
+offset = "shop.thumb_offset"
 
 [[element]]
 id = "close-menu"
@@ -312,3 +313,75 @@ when = [{ value = "shop.page", not = "menu" }]
 action = "shop.back"
 sound = "dialog-button-click"
 sprite = "game.button-5"
+
+[[preview]]
+name = "menu"
+hover = "menu-row-0"
+[preview.values]
+"shop.buy_count" = 12
+"shop.craft_count" = 1
+"shop.has_craft_items" = true
+"shop.items" = []
+"shop.npc_name" = "Merchant"
+"shop.page" = "menu"
+"shop.sell_count" = 0
+
+[[preview]]
+name = "buy"
+hover = "items#1"
+[preview.values]
+"shop.buy_count" = 12
+"shop.craft_count" = 1
+"shop.has_craft_items" = true
+"shop.items" = [{ "item.gender" = false, "item.hovered" = false, "item.max_amount" = 1, "item.name" = "Sample Item 1", "item.price" = 10, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.max_amount" = 1, "item.name" = "Sample Item 2", "item.price" = 15, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.max_amount" = 1, "item.name" = "Sample Item 3", "item.price" = 20, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.max_amount" = 1, "item.name" = "Sample Item 4", "item.price" = 25, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.max_amount" = 1, "item.name" = "Sample Item 5", "item.price" = 30, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.max_amount" = 1, "item.name" = "Sample Item 6", "item.price" = 35, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.max_amount" = 1, "item.name" = "Sample Item 7", "item.price" = 40, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.max_amount" = 1, "item.name" = "Sample Item 8", "item.price" = 45, "item.type" = 1 }]
+"shop.npc_name" = "Merchant"
+"shop.page" = "buy"
+"shop.sell_count" = 0
+
+[[preview]]
+name = "sell"
+hover = "items#0"
+[preview.values]
+"shop.buy_count" = 12
+"shop.craft_count" = 1
+"shop.has_craft_items" = true
+"shop.items" = [{ "item.gender" = false, "item.hovered" = false, "item.max_amount" = 1, "item.name" = "Sample Item 1", "item.price" = 10, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.max_amount" = 1, "item.name" = "Sample Item 2", "item.price" = 15, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.max_amount" = 1, "item.name" = "Sample Item 3", "item.price" = 20, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.max_amount" = 1, "item.name" = "Sample Item 4", "item.price" = 25, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.max_amount" = 1, "item.name" = "Sample Item 5", "item.price" = 30, "item.type" = 1 }]
+"shop.npc_name" = "Merchant"
+"shop.page" = "sell"
+"shop.sell_count" = 0
+
+[[preview]]
+name = "craft"
+[preview.values]
+"shop.buy_count" = 12
+"shop.craft_count" = 1
+"shop.has_craft_items" = true
+"shop.items" = [{ "item.gender" = false, "item.hovered" = false, "item.max_amount" = 0, "item.name" = "Sample Result", "item.price" = 3, "item.type" = 1 }]
+"shop.npc_name" = "Merchant"
+"shop.page" = "craft"
+"shop.sell_count" = 0
+
+[[preview]]
+name = "buy-scrolled-middle"
+[preview.values]
+"shop.buy_count" = 12
+"shop.craft_count" = 1
+"shop.has_craft_items" = true
+"shop.items" = [{ "item.gender" = false, "item.hovered" = false, "item.max_amount" = 1, "item.name" = "Sample Item 1", "item.price" = 100, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.max_amount" = 1, "item.name" = "Sample Item 2", "item.price" = 101, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.max_amount" = 1, "item.name" = "Sample Item 3", "item.price" = 102, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.max_amount" = 1, "item.name" = "Sample Item 4", "item.price" = 103, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.max_amount" = 1, "item.name" = "Sample Item 5", "item.price" = 104, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.max_amount" = 1, "item.name" = "Sample Item 6", "item.price" = 105, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.max_amount" = 1, "item.name" = "Sample Item 7", "item.price" = 106, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.max_amount" = 1, "item.name" = "Sample Item 8", "item.price" = 107, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.max_amount" = 1, "item.name" = "Sample Item 9", "item.price" = 108, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.max_amount" = 1, "item.name" = "Sample Item 10", "item.price" = 109, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.max_amount" = 1, "item.name" = "Sample Item 11", "item.price" = 110, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.max_amount" = 1, "item.name" = "Sample Item 12", "item.price" = 111, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.max_amount" = 1, "item.name" = "Sample Item 13", "item.price" = 112, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.max_amount" = 1, "item.name" = "Sample Item 14", "item.price" = 113, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.max_amount" = 1, "item.name" = "Sample Item 15", "item.price" = 114, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.max_amount" = 1, "item.name" = "Sample Item 16", "item.price" = 115, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.max_amount" = 1, "item.name" = "Sample Item 17", "item.price" = 116, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.max_amount" = 1, "item.name" = "Sample Item 18", "item.price" = 117, "item.type" = 1 }]
+"shop.npc_name" = "Merchant"
+"shop.page" = "buy"
+"shop.scroll" = 4
+"shop.sell_count" = 0
+"shop.thumb_offset" = 30
+
+[[preview]]
+name = "back-hover"
+hover = "back"
+[preview.values]
+"shop.buy_count" = 12
+"shop.craft_count" = 1
+"shop.has_craft_items" = true
+"shop.items" = [{ "item.gender" = false, "item.hovered" = false, "item.max_amount" = 1, "item.name" = "Sample Item 1", "item.price" = 10, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.max_amount" = 1, "item.name" = "Sample Item 2", "item.price" = 15, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.max_amount" = 1, "item.name" = "Sample Item 3", "item.price" = 20, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.max_amount" = 1, "item.name" = "Sample Item 4", "item.price" = 25, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.max_amount" = 1, "item.name" = "Sample Item 5", "item.price" = 30, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.max_amount" = 1, "item.name" = "Sample Item 6", "item.price" = 35, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.max_amount" = 1, "item.name" = "Sample Item 7", "item.price" = 40, "item.type" = 1 }, { "item.gender" = false, "item.hovered" = false, "item.max_amount" = 1, "item.name" = "Sample Item 8", "item.price" = 45, "item.type" = 1 }]
+"shop.npc_name" = "Merchant"
+"shop.page" = "buy"
+"shop.sell_count" = 0

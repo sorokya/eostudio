@@ -68,7 +68,7 @@ sprite = "menu.main-menu-button-3"
 id = "account-name"
 name = "Account Name"
 kind = "edit"
-rect = [402, 309, 141, 20]
+rect = [402, 308, 141, 20]
 style = "edits"
 value = "menu.login.account_name"
 max_length = 16
@@ -81,7 +81,7 @@ spaces = "single"
 id = "password"
 name = "Password"
 kind = "edit"
-rect = [402, 340, 141, 20]
+rect = [402, 339, 141, 20]
 style = "edits"
 value = "menu.login.password"
 max_length = 16
@@ -118,3 +118,36 @@ rect = [344, 371, 199, 14]
 hit = [460, 374, 83, 16]
 action = "menu.recover-password"
 sprite = "menu.recover-row"
+
+[[preview]]
+name = "plain-empty"
+[preview.values]
+"menu.login.account_name" = ""
+"menu.login.password" = ""
+
+[[preview]]
+name = "plain-filled"
+[preview.values]
+"menu.login.account_name" = "newplayer"
+"menu.login.password" = "Secret123!"
+
+[[preview]]
+name = "plain-confirm-hover"
+hover = "log-in"
+[preview.values]
+"menu.login.account_name" = "newplayer"
+"menu.login.password" = "Secret123!"
+
+[[preview]]
+name = "plain-login-hover"
+hover = "cancel"
+[preview.values]
+"menu.login.account_name" = "newplayer"
+"menu.login.password" = "Secret123!"
+
+[[preview]]
+name = "plain-cancel-hover"
+hover = "recover"
+[preview.values]
+"menu.login.account_name" = "newplayer"
+"menu.login.password" = "Secret123!"

@@ -205,22 +205,8 @@ pub fn resolve_color(data: &GuiData, color: &str) -> [u8; 3] {
     if value.len() != 6 {
         return [0, 0, 0];
     }
-    let parse = |range: std::ops::Range<usize>| {
-        u8::from_str_radix(&value[range], 16).unwrap_or(0)
-    };
+    let parse = |range: std::ops::Range<usize>| u8::from_str_radix(&value[range], 16).unwrap_or(0);
     [parse(0..2), parse(2..4), parse(4..6)]
-}
-
-fn parse_hex_rgb(hex: &str) -> Option<[u8; 3]> {
-    let value = hex.strip_prefix('#')?;
-    if value.len() != 6 {
-        return None;
-    }
-    Some([
-        u8::from_str_radix(&value[0..2], 16).ok()?,
-        u8::from_str_radix(&value[2..4], 16).ok()?,
-        u8::from_str_radix(&value[4..6], 16).ok()?,
-    ])
 }
 
 /// The thumb offset on a scrollbar track (`travel * top / (count - visible)`).
@@ -239,37 +225,33 @@ struct Context<'a> {
     state: &'a GuiState,
     screen: &'a Screen,
     item: Option<&'a BTreeMap<String, GuiValue>>,
-    list_id: Option<&'a str>,
-    item_index: Option<usize>,
 }
 
 impl<'a> Context<'a> {
-    fn with_item<'b>(&'b self, item: &'b BTreeMap<String, GuiValue>, list_id: &'b str, index: usize) -> Context<'b> {
+    fn with_item<'b>(&'b self, item: &'b BTreeMap<String, GuiValue>) -> Context<'b> {
         Context {
             data: self.data,
             state: self.state,
             screen: self.screen,
             item: Some(item),
-            list_id: Some(list_id),
-            item_index: Some(index),
         }
     }
 
     fn lookup(&self, key: &str) -> Option<GuiValue> {
-        if key.starts_with("item.") {
-            if let Some(item) = self.item {
-                if let Some(value) = item.get(key) {
-                    return Some(value.clone());
-                }
-                if let Some(value) = item.get(key.trim_start_matches("item.")) {
-                    return Some(value.clone());
-                }
-                if key == "item.hovered" {
-                    return Some(GuiValue::Flag(false));
-                }
-                if key == "item.selected" {
-                    return Some(GuiValue::Flag(false));
-                }
+        if key.starts_with("item.")
+            && let Some(item) = self.item
+        {
+            if let Some(value) = item.get(key) {
+                return Some(value.clone());
+            }
+            if let Some(value) = item.get(key.trim_start_matches("item.")) {
+                return Some(value.clone());
+            }
+            if key == "item.hovered" {
+                return Some(GuiValue::Flag(false));
+            }
+            if key == "item.selected" {
+                return Some(GuiValue::Flag(false));
             }
         }
         if key == format!("{}.page", self.screen.key) {
@@ -291,6 +273,26 @@ impl<'a> Context<'a> {
         }
         if let Some(value) = self.state.values.get(key) {
             return Some(value.clone());
+        }
+        // Figure and record values keep their fields in a map under the value key.
+        // Resolve `menu.character_1.occupied` (and `item.foo` inside row maps) by
+        // trying each dotted prefix as a map in the state.
+        let mut search_end = key.len();
+        while let Some(dot) = key[..search_end].rfind('.') {
+            let prefix = &key[..dot];
+            let field = &key[dot + 1..];
+            if let Some(GuiValue::Map(map)) = self.state.values.get(prefix) {
+                if let Some(value) = map.get(key) {
+                    return Some(value.clone());
+                }
+                if let Some(value) = map.get(field) {
+                    return Some(value.clone());
+                }
+                if let Some(value) = map.get(&format!("item.{field}")) {
+                    return Some(value.clone());
+                }
+            }
+            search_end = dot;
         }
         self.data
             .values
@@ -331,7 +333,9 @@ fn eval_condition(condition: &Condition, ctx: &Context<'_>) -> bool {
 }
 
 fn eval_conditions(conditions: &[Condition], ctx: &Context<'_>) -> bool {
-    conditions.iter().all(|condition| eval_condition(condition, ctx))
+    conditions
+        .iter()
+        .all(|condition| eval_condition(condition, ctx))
 }
 
 fn operand_value(operand: &Operand, ctx: &Context<'_>) -> Option<GuiValue> {
@@ -346,7 +350,9 @@ fn operand_value(operand: &Operand, ctx: &Context<'_>) -> Option<GuiValue> {
 fn value_eq(left: &Option<GuiValue>, right: &Option<GuiValue>) -> bool {
     match (left, right) {
         (None, None) => true,
-        (None, Some(value)) | (Some(value), None) => matches!(value, GuiValue::Text(text) if text.is_empty()),
+        (None, Some(value)) | (Some(value), None) => {
+            matches!(value, GuiValue::Text(text) if text.is_empty())
+        }
         (Some(left), Some(right)) => match (left, right) {
             (GuiValue::Text(a), GuiValue::Text(b)) => a == b,
             (GuiValue::Number(a), GuiValue::Number(b)) => a == b,
@@ -369,7 +375,7 @@ fn operand_number(operand: &Operand, ctx: &Context<'_>) -> Option<i64> {
 
 fn eval_test(test: &ConditionTest, ctx: &Context<'_>) -> bool {
     let subject_bool = match &test.subject {
-        Subject::Value(key) => None,
+        Subject::Value(_key) => None,
         Subject::Hovered(id) => Some(ctx.state.hovered.as_deref() == Some(id.as_str())),
         Subject::Pressed(id) => Some(ctx.state.pressed.as_deref() == Some(id.as_str())),
         Subject::Focused(id) => Some(ctx.state.focused.as_deref() == Some(id.as_str())),
@@ -452,7 +458,10 @@ fn style_for_label(data: &GuiData, element: &Element) -> (String, i32, [u8; 3], 
     let face = style
         .map(|style| style.face.clone())
         .unwrap_or_else(|| "MS Sans Serif".to_owned());
-    let size = element.size.or_else(|| style.map(|style| style.size)).unwrap_or(8);
+    let size = element
+        .size
+        .or_else(|| style.map(|style| style.size))
+        .unwrap_or(8);
     let color_name = element
         .color
         .as_deref()
@@ -466,7 +475,11 @@ fn style_for_label(data: &GuiData, element: &Element) -> (String, i32, [u8; 3], 
     (face, size, color, underline)
 }
 
-fn choose_sprite(data: &GuiData, sprite_key: &str, state_name: Option<&str>) -> Option<(SpriteDef, Rect)> {
+fn choose_sprite(
+    data: &GuiData,
+    sprite_key: &str,
+    state_name: Option<&str>,
+) -> Option<(SpriteDef, Rect)> {
     let sprite = data.sprites.get(sprite_key)?.clone();
     let rect = state_name
         .and_then(|name| sprite.states.get(name).copied())
@@ -474,6 +487,76 @@ fn choose_sprite(data: &GuiData, sprite_key: &str, state_name: Option<&str>) -> 
     Some((sprite, rect))
 }
 
+// MS Sans Serif 10 pt advances for ASCII 32..126 (from wine-ms-sans-serif.bvf).
+// Other sizes scale this table; the values reproduce the client's wrapping.
+const MS_SANS_10_WIDTHS: [u8; 95] = [
+    3, 3, 5, 7, 7, 12, 9, 3, 4, 4, 5, 7, 3, 4, 3, 4, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 3, 3, 7, 7, 7,
+    7, 14, 9, 9, 9, 10, 9, 8, 10, 10, 3, 7, 8, 7, 11, 10, 10, 9, 10, 10, 9, 9, 10, 9, 13, 8, 9, 8,
+    4, 4, 4, 7, 7, 4, 8, 8, 7, 8, 8, 3, 8, 7, 3, 3, 7, 3, 11, 7, 8, 8, 8, 4, 7, 3, 7, 7, 9, 6, 7,
+    6, 5, 3, 5, 9,
+];
+
+fn approx_text_width(text: &str, size: i32) -> i32 {
+    let mut units = 0i64;
+    for ch in text.chars() {
+        let code = ch as u32;
+        let width = if (32..127).contains(&code) {
+            i64::from(MS_SANS_10_WIDTHS[(code - 32) as usize])
+        } else {
+            7
+        };
+        units += width;
+    }
+    let size = i64::from(size.max(1));
+    ((units * size + 5) / 10) as i32
+}
+
+fn wrap_paragraph(paragraph: &str, wrap_width: i32, size: i32, lines: &mut Vec<String>) {
+    if paragraph.is_empty() {
+        lines.push(String::new());
+        return;
+    }
+    if approx_text_width(paragraph, size) <= wrap_width {
+        lines.push(paragraph.to_owned());
+        return;
+    }
+    let chars: Vec<char> = paragraph.chars().collect();
+    let mut start = 0usize;
+    while start < chars.len() {
+        let mut end = start;
+        let mut width = 0i32;
+        while end < chars.len() {
+            let mut one = String::new();
+            one.push(chars[end]);
+            width += approx_text_width(&one, size);
+            end += 1;
+            if width >= wrap_width {
+                break;
+            }
+        }
+        if end >= chars.len() {
+            lines.push(chars[start..end].iter().collect());
+            break;
+        }
+        let mut split = end;
+        for index in (start..end).rev() {
+            if chars[index] == ' ' {
+                split = index + 1; // the client keeps the trailing space
+                break;
+            }
+        }
+        lines.push(chars[start..split].iter().collect());
+        start = split;
+        while start < chars.len() && chars[start] == ' ' {
+            start += 1;
+        }
+        if start >= chars.len() {
+            break;
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn draw_text_lines(
     element: &Element,
     resolved: &Element,
@@ -485,9 +568,19 @@ fn draw_text_lines(
     list_entry: Option<usize>,
 ) {
     let (face, size, color, underline) = style_for_label(ctx.data, resolved);
-    let text = ctx.render(text_template);
+    let mut text = ctx.render(text_template);
+    // A list line starting with `*` is a link; the client hides the marker.
+    if ctx
+        .item
+        .and_then(|item| item.get("item.link"))
+        .and_then(GuiValue::as_flag)
+        .unwrap_or(false)
+        && text.starts_with('*')
+    {
+        text.remove(0);
+    }
     if text.is_empty() {
-        // Empty edit text still produces a text draw in the client; labels with empty text are skipped.
+        // Empty labels are skipped (the client records an empty text call, but draws nothing).
         return;
     }
     let align = resolved.align.unwrap_or(Align::Left);
@@ -496,24 +589,8 @@ fn draw_text_lines(
     let mut lines: Vec<String> = Vec::new();
     if let Some(wrap_width) = resolved.wrap {
         if wrap_width > 0 {
-            // Word wrapping using a conservative character width of 7 px for the 8 pt UI face
-            // (the renderer still clips to the label box).
-            let char_width = (size.max(6) as f32 * 0.65).max(1.0);
-            let max_chars = ((wrap_width as f32) / char_width).floor().max(1.0) as usize;
             for paragraph in text.split('\n') {
-                let mut line = String::new();
-                for word in paragraph.split(' ') {
-                    if line.is_empty() {
-                        line.push_str(word);
-                    } else if line.chars().count() + 1 + word.chars().count() <= max_chars {
-                        line.push(' ');
-                        line.push_str(word);
-                    } else {
-                        lines.push(std::mem::take(&mut line));
-                        line.push_str(word);
-                    }
-                }
-                lines.push(line);
+                wrap_paragraph(paragraph, wrap_width, size, &mut lines);
             }
         } else {
             lines = text.split('\n').map(str::to_owned).collect();
@@ -547,48 +624,53 @@ fn draw_text_lines(
 }
 
 fn password_strength(text: &str) -> i32 {
-    // Port of Sys_edits.cpp GetPasswordStrength.
-    let mut strength = 0;
-    if text.len() > 6 {
-        strength += text.len() as i32 - 6;
-    }
+    // Port of Sys_edits.cpp GetPasswordStrength (including its lowercase test
+    // without an upper bound and the symbol list with `*` listed twice).
+    let chars: Vec<char> = text.chars().collect();
+    let length = chars.len() as i32;
+    let mut strength = if length > 6 { length - 6 } else { 0 };
     let mut kinds = 0;
-    let mut has_lower = false;
-    let mut has_upper = false;
-    let mut has_digit = false;
-    let mut has_symbol = false;
-    for ch in text.chars() {
-        if ch.is_ascii_lowercase() {
-            if !has_lower {
-                has_lower = true;
-                kinds += 1;
-                strength += 1;
-            }
-        } else if ch.is_ascii_uppercase() {
-            if !has_upper {
-                has_upper = true;
-                kinds += 1;
-                strength += 1;
-            }
-        } else if ch.is_ascii_digit() {
-            if !has_digit {
-                has_digit = true;
-                kinds += 1;
-                strength += 1;
-            }
-        } else if !ch.is_whitespace() && !has_symbol {
-            has_symbol = true;
-            kinds += 1;
-            strength += 1;
-        }
+    let has_upper = chars.iter().any(|ch| ch.is_ascii_uppercase());
+    if has_upper {
+        strength += 1;
+    }
+    // The original tests `password[j] >= 'a'` without `<= 'z'`.
+    let has_lower = chars.iter().any(|ch| *ch >= 'a');
+    if has_lower {
+        strength += 1;
+    }
+    let digit_count = chars.iter().filter(|ch| ch.is_ascii_digit()).count();
+    if digit_count >= 1 {
+        strength += 1;
+        kinds += 1;
+    }
+    if has_upper {
+        kinds += 1;
+    }
+    if has_lower {
+        kinds += 1;
+    }
+    let symbol_count = chars
+        .iter()
+        .filter(|ch| matches!(ch, '!' | '_' | '+' | '-' | '*' | '^' | '@' | '&'))
+        .count();
+    if symbol_count >= 1 {
+        strength += 1;
+        kinds += 1;
     }
     if kinds <= 1 && strength > 5 {
         strength = 5;
     }
-    if strength > 10 {
-        strength = 10;
+    if kinds <= 2 {
+        let cap = if length >= 16 { 7 } else { 6 };
+        if cap < strength {
+            strength = cap;
+        }
     }
-    strength
+    if kinds >= 4 {
+        strength += 1;
+    }
+    strength.min(10)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -632,7 +714,7 @@ fn draw_edit(
             kind: DrawKind::Sprite(DrawSprite {
                 file: 2,
                 graphic: 173,
-                src: [297, 0, 300, 20],
+                src: [297, 0, 3, 20],
                 x: x + width - 3,
                 y,
                 width: 3,
@@ -662,7 +744,7 @@ fn draw_edit(
             kind: DrawKind::Sprite(DrawSprite {
                 file: 2,
                 graphic: 173,
-                src: [313, 0, 362, 19],
+                src: [313, 0, 49, 19],
                 x: x + width - 51,
                 y: y + 1,
                 width: 49,
@@ -680,7 +762,7 @@ fn draw_edit(
             kind: DrawKind::Sprite(DrawSprite {
                 file: 2,
                 graphic: 173,
-                src: [321, 1, 361, 2],
+                src: [321, 1, 40, 1],
                 x: x + width - 46,
                 y: y + height - 3,
                 width: 40,
@@ -700,7 +782,7 @@ fn draw_edit(
             kind: DrawKind::Sprite(DrawSprite {
                 file: 2,
                 graphic: 173,
-                src: [370, 2 * row, 370 + 4 * level, 2 * row + 1],
+                src: [370, 2 * row, 4 * level, 1],
                 x: x + width - 46,
                 y: y + height - 3,
                 width: 4 * level,
@@ -726,7 +808,7 @@ fn draw_edit(
             x: x + 5,
             y: y + 3,
             width: width - 8,
-            height: height,
+            height,
             align: Align::Left,
         }),
     });
@@ -861,6 +943,7 @@ fn draw_special(
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn push_hit_area(
     hits: &mut Vec<HitArea>,
     element: &Element,
@@ -931,6 +1014,7 @@ fn hit_rect(resolved: &Element, x: i32, y: i32) -> Rect {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_normal_element(
     element: &Element,
     resolved: &Element,
@@ -972,11 +1056,7 @@ fn draw_normal_element(
                 None => None,
             };
             if resolved.kind == ElementKind::Toggle {
-                let on = match resolved
-                    .value
-                    .as_deref()
-                    .and_then(|key| ctx.lookup(key))
-                {
+                let on = match resolved.value.as_deref().and_then(|key| ctx.lookup(key)) {
                     Some(GuiValue::Flag(flag)) => flag,
                     Some(GuiValue::Text(text)) => text == "on" || text == "true",
                     Some(GuiValue::Number(number)) => number != 0,
@@ -994,51 +1074,58 @@ fn draw_normal_element(
                     {
                         state_name = Some("hover".to_owned());
                     }
-                } else if ctx.state.pressed.as_deref() == Some(resolved.id.as_str()) {
-                    if ctx
+                } else if ctx.state.pressed.as_deref() == Some(resolved.id.as_str())
+                    && ctx
                         .data
                         .sprites
                         .get(&sprite_key)
                         .is_some_and(|sprite| sprite.states.contains_key("pressed"))
-                    {
-                        state_name = Some("pressed".to_owned());
-                    }
+                {
+                    state_name = Some("pressed".to_owned());
                 }
             }
-            if let Some((sprite, rect)) = choose_sprite(ctx.data, &sprite_key, state_name.as_deref()) {
+            if let Some((sprite, rect)) =
+                choose_sprite(ctx.data, &sprite_key, state_name.as_deref())
+            {
                 let mut frame = 0i32;
                 let mut src = rect;
-                if let Some(frames) = &sprite.frames {
-                    if let Some(frame_ref) = &resolved.frame {
-                        let requested = match frame_ref {
-                            NumericRef::Fixed(number) => *number as i32,
-                            NumericRef::Value(key) => ctx.lookup_number(key).unwrap_or(0) as i32,
-                        };
-                        let count = frames.count.max(1) as i32;
-                        let wrapped = requested.rem_euclid(count);
-                        frame = wrapped;
-                        src[0] += wrapped * frames.step[0];
-                        src[1] += wrapped * frames.step[1];
+                let mut drawable = true;
+                if let Some(frames) = &sprite.frames
+                    && let Some(frame_ref) = &resolved.frame
+                {
+                    let requested = match frame_ref {
+                        NumericRef::Fixed(number) => *number as i32,
+                        NumericRef::Value(key) => ctx.lookup_number(key).unwrap_or(0) as i32,
+                    };
+                    let count = frames.count.max(1) as i32;
+                    if !(0..count).contains(&requested) {
+                        drawable = false;
+                    } else {
+                        frame = requested;
+                        src[0] += requested * frames.step[0];
+                        src[1] += requested * frames.step[1];
                     }
                 }
-                output.push(DrawItem {
-                    element: element.id.clone(),
-                    list_entry,
-                    kind: DrawKind::Sprite(DrawSprite {
-                        file: sprite.file,
-                        graphic: sprite.graphic,
-                        src,
-                        x,
-                        y,
-                        width: rect[2],
-                        height: rect[3],
-                        transparent: sprite.transparent,
-                        alpha: resolved.alpha.unwrap_or(255),
-                        sprite_key,
-                        state: state_name,
-                        frame: frame as u32,
-                    }),
-                });
+                if drawable {
+                    output.push(DrawItem {
+                        element: element.id.clone(),
+                        list_entry,
+                        kind: DrawKind::Sprite(DrawSprite {
+                            file: sprite.file,
+                            graphic: sprite.graphic,
+                            src,
+                            x,
+                            y,
+                            width: rect[2],
+                            height: rect[3],
+                            transparent: sprite.transparent,
+                            alpha: resolved.alpha.unwrap_or(255),
+                            sprite_key,
+                            state: state_name,
+                            frame: frame as u32,
+                        }),
+                    });
+                }
             }
         }
         ElementKind::Label => {
@@ -1052,35 +1139,41 @@ fn draw_normal_element(
             let key = resolved.value.clone().unwrap_or_default();
             let value = ctx.lookup(&key).unwrap_or(GuiValue::Text(String::new()));
             let align = resolved.align.unwrap_or(Align::TopLeft);
-            if let Some(sprite_key) = value.as_text()
-                && let Some((sprite, rect)) = choose_sprite(ctx.data, sprite_key, None)
-            {
-                let (px, py) = match align {
-                    Align::Center => (
-                        x + (resolved.rect[2] - rect[2]) / 2,
-                        y + (resolved.rect[3] - rect[3]) / 2,
-                    ),
-                    _ => (x, y),
-                };
-                output.push(DrawItem {
-                    element: element.id.clone(),
-                    list_entry,
-                    kind: DrawKind::Sprite(DrawSprite {
-                        file: sprite.file,
-                        graphic: sprite.graphic,
-                        src: rect,
-                        x: px,
-                        y: py,
-                        width: rect[2],
-                        height: rect[3],
-                        transparent: sprite.transparent,
-                        alpha: resolved.alpha.unwrap_or(255),
-                        sprite_key: sprite_key.to_owned(),
-                        state: None,
-                        frame: 0,
-                    }),
-                });
-            } else {
+            let mut drawn = false;
+            if let Some(sprite_key) = value.as_text() {
+                if sprite_key.is_empty() {
+                    // An empty sprite key means "nothing to show" (for example a blink off).
+                    drawn = true;
+                } else if let Some((sprite, rect)) = choose_sprite(ctx.data, sprite_key, None) {
+                    let (px, py) = match align {
+                        Align::Center => (
+                            x + (resolved.rect[2] - rect[2]) / 2,
+                            y + (resolved.rect[3] - rect[3]) / 2,
+                        ),
+                        _ => (x, y),
+                    };
+                    output.push(DrawItem {
+                        element: element.id.clone(),
+                        list_entry,
+                        kind: DrawKind::Sprite(DrawSprite {
+                            file: sprite.file,
+                            graphic: sprite.graphic,
+                            src: rect,
+                            x: px,
+                            y: py,
+                            width: rect[2],
+                            height: rect[3],
+                            transparent: sprite.transparent,
+                            alpha: resolved.alpha.unwrap_or(255),
+                            sprite_key: sprite_key.to_owned(),
+                            state: None,
+                            frame: 0,
+                        }),
+                    });
+                    drawn = true;
+                }
+            }
+            if !drawn {
                 output.push(DrawItem {
                     element: element.id.clone(),
                     list_entry,
@@ -1133,7 +1226,7 @@ fn draw_normal_element(
                         kind: DrawKind::Sprite(DrawSprite {
                             file: sprite.file,
                             graphic: sprite.graphic,
-                            src: [rect[0], rect[1], rect[0] + drawn.min(rect[2]), rect[1] + rect[3]],
+                            src: [rect[0], rect[1], drawn.min(rect[2]), rect[3]],
                             x,
                             y,
                             width: drawn.min(rect[2]),
@@ -1172,9 +1265,7 @@ fn draw_normal_element(
                 .as_ref()
                 .map(|dir| match dir {
                     NumericRef::Fixed(number) => GuiValue::Number(*number),
-                    NumericRef::Value(key) => ctx
-                        .lookup(key)
-                        .unwrap_or_else(|| GuiValue::Number(0)),
+                    NumericRef::Value(key) => ctx.lookup(key).unwrap_or(GuiValue::Number(0)),
                 })
                 .unwrap_or(GuiValue::Number(0));
             output.push(DrawItem {
@@ -1183,7 +1274,10 @@ fn draw_normal_element(
                 kind: DrawKind::Figure(DrawFigure {
                     value,
                     direction,
-                    pose: resolved.pose.clone().unwrap_or_else(|| "standing".to_owned()),
+                    pose: resolved
+                        .pose
+                        .clone()
+                        .unwrap_or_else(|| "standing".to_owned()),
                     rect: [x, y, resolved.rect[2], resolved.rect[3]],
                 }),
             });
@@ -1203,7 +1297,16 @@ fn draw_normal_element(
             .iter()
             .map(|point| [parent_origin.0 + point[0], parent_origin.1 + point[1]])
             .collect();
-        push_hit_area(hits, element, resolved, ctx, [0, 0, 0, 0], Some(absolute), list_entry, None);
+        push_hit_area(
+            hits,
+            element,
+            resolved,
+            ctx,
+            [0, 0, 0, 0],
+            Some(absolute),
+            list_entry,
+            None,
+        );
     } else {
         push_hit_area(
             hits,
@@ -1218,15 +1321,10 @@ fn draw_normal_element(
     }
 }
 
-fn visible_entries(
-    list: &Element,
-    ctx: &Context<'_>,
-) -> (Vec<GuiValue>, Vec<(usize, (i32, i32))>, usize) {
-    let rows = match list
-        .source
-        .as_deref()
-        .and_then(|source| ctx.lookup(source))
-    {
+type VisibleEntries = (Vec<GuiValue>, Vec<(usize, (i32, i32))>, usize);
+
+fn visible_entries(list: &Element, ctx: &Context<'_>) -> VisibleEntries {
+    let rows = match list.source.as_deref().and_then(|source| ctx.lookup(source)) {
         Some(GuiValue::List(rows)) => rows,
         _ => Vec::new(),
     };
@@ -1235,19 +1333,19 @@ fn visible_entries(
     let columns = list.columns.unwrap_or(1).max(0) as usize;
     let cell = list.cell.unwrap_or([0, 0]);
     let flow = list.flow.unwrap_or(ListFlow::Down);
-    if let Some(places) = &list.places {
-        if let Some(positions) = places.get(&(count as u32)) {
-            let entries = rows
-                .into_iter()
-                .enumerate()
-                .take(positions.len().max(visible_rows * columns))
-                .map(|(index, row)| {
-                    let pos = positions.get(index).copied().unwrap_or([0, 0]);
-                    (index, (pos[0], pos[1]))
-                })
-                .collect();
-            return (Vec::new(), entries, count);
-        }
+    if let Some(places) = &list.places
+        && let Some(positions) = places.get(&(count as u32))
+    {
+        let entries = rows
+            .into_iter()
+            .enumerate()
+            .take(positions.len().max(visible_rows * columns))
+            .map(|(index, _row)| {
+                let pos = positions.get(index).copied().unwrap_or([0, 0]);
+                (index, (pos[0], pos[1]))
+            })
+            .collect();
+        return (Vec::new(), entries, count);
     }
     let top_row = ctx
         .lookup_number(&format!("{}.scroll", ctx.screen.key))
@@ -1288,7 +1386,7 @@ fn row_map(row: &GuiValue, index: usize, hovered: bool) -> BTreeMap<String, GuiV
 }
 
 fn list_entries(
-    list: &Element,
+    _list: &Element,
     resolved: &Element,
     ctx: &Context<'_>,
 ) -> Vec<(usize, (i32, i32), GuiValue)> {
@@ -1303,7 +1401,10 @@ fn list_entries(
                 .as_deref()
                 .and_then(|source| ctx.lookup(source))
             {
-                Some(GuiValue::List(rows)) => rows.get(index).cloned().unwrap_or(GuiValue::Map(BTreeMap::new())),
+                Some(GuiValue::List(rows)) => rows
+                    .get(index)
+                    .cloned()
+                    .unwrap_or(GuiValue::Map(BTreeMap::new())),
                 _ => GuiValue::Map(BTreeMap::new()),
             }
         };
@@ -1327,24 +1428,25 @@ fn scrollbar_draw(
         .elements
         .iter()
         .find(|candidate| candidate.id == target)
-        .and_then(|list| {
-            let rows = match list
-                .source
-                .as_deref()
-                .and_then(|source| ctx.lookup(source))
-            {
+        .map(|list| {
+            let rows = match list.source.as_deref().and_then(|source| ctx.lookup(source)) {
                 Some(GuiValue::List(rows)) => rows.len(),
                 _ => 0,
             };
             let visible = list.rows.unwrap_or(rows as i32).max(0) as usize;
-            Some((rows, visible))
+            (rows, visible)
         })
         .unwrap_or((0, 0));
     let top_row = ctx
         .lookup_number(&format!("{}.scroll", ctx.screen.key))
         .unwrap_or(0) as i32;
     let travel = resolved.travel.unwrap_or(0);
-    let thumb_offset = scrollbar_thumb_offset(travel, list_rows, visible_rows, top_row);
+    let thumb_offset = resolved
+        .offset
+        .as_deref()
+        .and_then(|key| ctx.lookup_number(key))
+        .map(|value| value as i32)
+        .unwrap_or_else(|| scrollbar_thumb_offset(travel, list_rows, visible_rows, top_row));
     let hovered = ctx.state.hovered.as_deref();
     let mut draw_part = |part_name: &str, part: &ScrollPart, offset_y: i32, active: bool| {
         let sprite_key = &part.sprite;
@@ -1542,8 +1644,6 @@ fn evaluate_screen_inner(
         state,
         screen,
         item: None,
-        list_id: None,
-        item_index: None,
     };
     if !eval_conditions(&screen.when, &root_ctx) {
         return;
@@ -1572,11 +1672,11 @@ fn evaluate_screen_inner(
         {
             continue;
         }
-        if let Some(parent) = &element.parent {
-            if visible.get(parent) == Some(&false) {
-                visible.insert(element.id.clone(), false);
-                continue;
-            }
+        if let Some(parent) = &element.parent
+            && visible.get(parent) == Some(&false)
+        {
+            visible.insert(element.id.clone(), false);
+            continue;
         }
         let parent_origin = element
             .parent
@@ -1598,7 +1698,9 @@ fn evaluate_screen_inner(
             ElementKind::List => {
                 origin_marker();
                 let entries = list_entries(element, &resolved, &root_ctx);
-                let cell = resolved.cell.unwrap_or([resolved.rect[2], resolved.rect[3]]);
+                let cell = resolved
+                    .cell
+                    .unwrap_or([resolved.rect[2], resolved.rect[3]]);
                 let child_elements: Vec<&Element> = screen
                     .elements
                     .iter()
@@ -1607,9 +1709,20 @@ fn evaluate_screen_inner(
                 for (index, place, row) in entries {
                     let entry_x = parent_origin.0 + resolved.rect[0] + place.0 + sx;
                     let entry_y = parent_origin.1 + resolved.rect[1] + place.1 + sy;
-                    let hovered = state.hovered.as_deref() == Some(format!("{}#{}", element.id, index).as_str());
-                    let item_map = row_map(&row, index, hovered);
-                    let item_ctx = root_ctx.with_item(&item_map, &element.id, index);
+                    let hovered = state.hovered.as_deref()
+                        == Some(format!("{}#{}", element.id, index).as_str());
+                    let mut item_map = row_map(&row, index, hovered);
+                    let column = if cell[0] != 0 { place.0 / cell[0] } else { 0 };
+                    let row_index = if cell[1] != 0 { place.1 / cell[1] } else { 0 };
+                    item_map.insert(
+                        "item.row".to_owned(),
+                        GuiValue::Number(i64::from(row_index)),
+                    );
+                    item_map.insert(
+                        "item.column".to_owned(),
+                        GuiValue::Number(i64::from(column)),
+                    );
+                    let item_ctx = root_ctx.with_item(&item_map);
                     push_hit_area(
                         hits,
                         element,
@@ -1642,10 +1755,26 @@ fn evaluate_screen_inner(
                 }
             }
             ElementKind::Scrollbar => {
-                scrollbar_draw(element, &resolved, &root_ctx, output, hits, parent_origin, None);
+                scrollbar_draw(
+                    element,
+                    &resolved,
+                    &root_ctx,
+                    output,
+                    hits,
+                    parent_origin,
+                    None,
+                );
             }
             ElementKind::Slider => {
-                draw_slider(element, &resolved, &root_ctx, output, hits, parent_origin, None);
+                draw_slider(
+                    element,
+                    &resolved,
+                    &root_ctx,
+                    output,
+                    hits,
+                    parent_origin,
+                    None,
+                );
             }
             _ => {
                 draw_normal_element(
@@ -1683,13 +1812,21 @@ pub fn evaluate_screen(data: &GuiData, screen_key: &str, state: &GuiState) -> Ve
 /// Evaluates open screens and returns both draw items and click areas.
 pub fn evaluate_with_hits(data: &GuiData, state: &GuiState) -> Evaluation {
     let mut screens: Vec<&str> = state.open_screens.iter().map(String::as_str).collect();
-    screens.sort_by_key(|key| data.screens.get(*key).map(|screen| screen.layer).unwrap_or(i32::MAX));
+    screens.sort_by_key(|key| {
+        data.screens
+            .get(*key)
+            .map(|screen| screen.layer)
+            .unwrap_or(i32::MAX)
+    });
     let mut output = Vec::new();
     let mut hits = Vec::new();
     for key in screens {
         evaluate_screen_inner(data, state, key, &mut output, &mut hits);
     }
-    Evaluation { items: output, hits }
+    Evaluation {
+        items: output,
+        hits,
+    }
 }
 
 fn point_in_polygon(x: i32, y: i32, points: &[[i32; 2]]) -> bool {

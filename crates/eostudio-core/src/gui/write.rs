@@ -46,7 +46,11 @@ pub fn write_sprites(sprites: &[SpriteDef]) -> String {
         let _ = writeln!(out, "graphic = {}", sprite.graphic);
         let _ = writeln!(out, "rect = {}", write_rect(sprite.rect));
         if sprite.transparent != Transparent::None {
-            let _ = writeln!(out, "transparent = {}", toml_string(sprite.transparent.as_str()));
+            let _ = writeln!(
+                out,
+                "transparent = {}",
+                toml_string(sprite.transparent.as_str())
+            );
         }
         if !sprite.states.is_empty() {
             out.push_str("[sprite.states]\n");
@@ -183,10 +187,10 @@ fn write_element(out: &mut String, element: &Element) {
     if let Some(value) = &element.frame {
         let _ = writeln!(out, "frame = {}", write_numeric_ref(value));
     }
-    if let Some(value) = element.alpha {
-        if value != 255 {
-            let _ = writeln!(out, "alpha = {value}");
-        }
+    if let Some(value) = element.alpha
+        && value != 255
+    {
+        let _ = writeln!(out, "alpha = {value}");
     }
     if element.tile {
         out.push_str("tile = true\n");
@@ -299,6 +303,9 @@ fn write_element(out: &mut String, element: &Element) {
     if let Some(value) = element.repeat {
         let _ = writeln!(out, "repeat = {value}");
     }
+    if let Some(value) = &element.offset {
+        let _ = writeln!(out, "offset = {}", toml_string(value));
+    }
     if let Some(value) = &element.knob {
         let _ = writeln!(out, "knob = {}", write_slider_knob(value));
     }
@@ -345,50 +352,32 @@ fn write_case_fields(out: &mut String, fields: &CaseFields) {
     if let Some(value) = fields.rect {
         let _ = writeln!(out, "rect = {}", write_rect(value));
     }
-    if let Some(value) = &fields.hit {
-        if let Some(hit) = value {
-            let _ = writeln!(out, "hit = {}", write_rect(*hit));
-        }
+    if let Some(Some(hit)) = &fields.hit {
+        let _ = writeln!(out, "hit = {}", write_rect(*hit));
     }
-    if let Some(value) = &fields.hover_hit {
-        if let Some(hit) = value {
-            let _ = writeln!(out, "hover_hit = {}", write_rect(*hit));
-        }
+    if let Some(Some(hit)) = &fields.hover_hit {
+        let _ = writeln!(out, "hover_hit = {}", write_rect(*hit));
     }
-    if let Some(value) = &fields.hit_shape {
-        if let Some(shape) = value {
-            let _ = writeln!(out, "hit_shape = {}", write_point_list(shape));
-        }
+    if let Some(Some(shape)) = &fields.hit_shape {
+        let _ = writeln!(out, "hit_shape = {}", write_point_list(shape));
     }
-    if let Some(value) = &fields.action {
-        if let Some(action) = value {
-            let _ = writeln!(out, "action = {}", toml_string(action));
-        }
+    if let Some(Some(action)) = &fields.action {
+        let _ = writeln!(out, "action = {}", toml_string(action));
     }
-    if let Some(value) = &fields.right_action {
-        if let Some(action) = value {
-            let _ = writeln!(out, "right_action = {}", toml_string(action));
-        }
+    if let Some(Some(action)) = &fields.right_action {
+        let _ = writeln!(out, "right_action = {}", toml_string(action));
     }
-    if let Some(value) = &fields.double_action {
-        if let Some(action) = value {
-            let _ = writeln!(out, "double_action = {}", toml_string(action));
-        }
+    if let Some(Some(action)) = &fields.double_action {
+        let _ = writeln!(out, "double_action = {}", toml_string(action));
     }
-    if let Some(value) = &fields.hint {
-        if let Some(hint) = value {
-            let _ = writeln!(out, "hint = {}", toml_string(hint));
-        }
+    if let Some(Some(hint)) = &fields.hint {
+        let _ = writeln!(out, "hint = {}", toml_string(hint));
     }
-    if let Some(value) = &fields.tooltip {
-        if let Some(tooltip) = value {
-            let _ = writeln!(out, "tooltip = {}", write_tooltip(tooltip));
-        }
+    if let Some(Some(tooltip)) = &fields.tooltip {
+        let _ = writeln!(out, "tooltip = {}", write_tooltip(tooltip));
     }
-    if let Some(value) = &fields.sound {
-        if let Some(sound) = value {
-            let _ = writeln!(out, "sound = {}", toml_string(sound));
-        }
+    if let Some(Some(sound)) = &fields.sound {
+        let _ = writeln!(out, "sound = {}", toml_string(sound));
     }
     if let Some(Some(value)) = fields.drag {
         let _ = writeln!(out, "drag = {}", toml_string(value.as_str()));
@@ -521,6 +510,9 @@ fn write_case_fields(out: &mut String, fields: &CaseFields) {
     }
     if let Some(value) = fields.repeat {
         let _ = writeln!(out, "repeat = {value}");
+    }
+    if let Some(value) = &fields.offset {
+        let _ = writeln!(out, "offset = {}", toml_string(value));
     }
     if let Some(value) = &fields.knob {
         let _ = writeln!(out, "knob = {}", write_slider_knob(value));
@@ -795,7 +787,13 @@ fn write_tooltip(tooltip: &TooltipRef) -> String {
 fn write_drop(rules: &[DropRule]) -> String {
     let items: Vec<String> = rules
         .iter()
-        .map(|rule| format!("{{ {} = {} }}", toml_key(&rule.kind), toml_string(&rule.action)))
+        .map(|rule| {
+            format!(
+                "{{ {} = {} }}",
+                toml_key(&rule.kind),
+                toml_string(&rule.action)
+            )
+        })
         .collect();
     format!("[{}]", items.join(", "))
 }

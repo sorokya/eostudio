@@ -101,3 +101,20 @@ hit = [92, 231, 91, 24]
 action = "chest.close"
 sound = "dialog-button-click"
 sprite = "game.button-1"
+
+[[preview]]
+name = "full"
+hover = "items#1"
+[preview.values]
+"chest.items" = [{ "item.amount" = 1, "item.gender" = false, "item.hovered" = false, "item.name" = "Sample Item 1", "item.type" = 1 }, { "item.amount" = 3, "item.gender" = false, "item.hovered" = false, "item.name" = "Sample Item 2", "item.type" = 1 }, { "item.amount" = 5, "item.gender" = false, "item.hovered" = false, "item.name" = "Sample Item 3", "item.type" = 1 }, { "item.amount" = 7, "item.gender" = false, "item.hovered" = false, "item.name" = "Sample Item 4", "item.type" = 1 }, { "item.amount" = 9, "item.gender" = false, "item.hovered" = false, "item.name" = "Sample Item 5", "item.type" = 1 }]
+
+[[preview]]
+name = "empty"
+[preview.values]
+"chest.items" = []
+
+[[preview]]
+name = "close-hover"
+hover = "close"
+[preview.values]
+"chest.items" = [{ "item.amount" = 1, "item.gender" = false, "item.hovered" = false, "item.name" = "Sample Item 1", "item.type" = 1 }, { "item.amount" = 3, "item.gender" = false, "item.hovered" = false, "item.name" = "Sample Item 2", "item.type" = 1 }, { "item.amount" = 5, "item.gender" = false, "item.hovered" = false, "item.name" = "Sample Item 3", "item.type" = 1 }, { "item.amount" = 7, "item.gender" = false, "item.hovered" = false, "item.name" = "Sample Item 4", "item.type" = 1 }, { "item.amount" = 9, "item.gender" = false, "item.hovered" = false, "item.name" = "Sample Item 5", "item.type" = 1 }]

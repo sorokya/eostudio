@@ -98,6 +98,7 @@ thumb = { rect = [284, 87, 16, 15], hit = [284, 85, 16, 16], sprite = "form.scro
 travel = 60
 step = 1
 repeat = 4
+offset = "game.form_thumb_offset"
 
 [[element]]
 id = "title"
@@ -415,3 +416,41 @@ hit = [166, 125, 89, 27]
 when = [{ value = "game.form_kind", is = 5 }]
 rect = [165, 124, 90, 28]
 hit = [166, 125, 89, 27]
+
+[[preview]]
+name = "three-rows"
+[preview.values]
+"form.rows" = [{ "item.case" = 0, "item.filter" = 0, "item.label" = "Guild name", "item.max_length" = 16, "item.password" = false, "item.text" = "Night Watch", "item.visible" = true }, { "item.case" = 0, "item.filter" = 0, "item.label" = "Guild tag", "item.max_length" = 16, "item.password" = false, "item.text" = "NW", "item.visible" = true }, { "item.case" = 0, "item.filter" = 0, "item.label" = "Description", "item.max_length" = 16, "item.password" = false, "item.text" = "Guardians of the night.", "item.visible" = true }]
+"game.form_caption" = "Enter the guild details."
+"game.form_kind" = 1
+"game.form_row_count" = 3
+"game.form_row_text1" = "Night Watch"
+"game.form_row_text2" = "NW"
+"game.form_row_text3" = "Guardians of the night."
+"game.form_row_text4" = ""
+"game.form_row_text5" = ""
+"game.form_thumb_offset" = 0
+"game.form_title" = "Create Guild"
+"game.form_top_row" = 0
+"game.large_box_visible" = false
+"game.message_visible" = false
+
+[[preview]]
+name = "long-scrolled-middle"
+hover = "scrollbar#down"
+[preview.values]
+"form.rows" = [{ "item.case" = 0, "item.filter" = 0, "item.label" = "Rank 1", "item.max_length" = 16, "item.password" = false, "item.text" = "Custom rank 1", "item.visible" = true }, { "item.case" = 0, "item.filter" = 0, "item.label" = "Rank 2", "item.max_length" = 16, "item.password" = false, "item.text" = "Custom rank 2", "item.visible" = true }, { "item.case" = 0, "item.filter" = 0, "item.label" = "Rank 3", "item.max_length" = 16, "item.password" = false, "item.text" = "Custom rank 3", "item.visible" = true }, { "item.case" = 0, "item.filter" = 0, "item.label" = "Rank 4", "item.max_length" = 16, "item.password" = false, "item.text" = "Custom rank 4", "item.visible" = true }, { "item.case" = 0, "item.filter" = 0, "item.label" = "Rank 5", "item.max_length" = 16, "item.password" = false, "item.text" = "Custom rank 5", "item.visible" = true }, { "item.case" = 0, "item.filter" = 0, "item.label" = "Rank 6", "item.max_length" = 16, "item.password" = false, "item.text" = "Custom rank 6", "item.visible" = true }, { "item.case" = 0, "item.filter" = 0, "item.label" = "Rank 7", "item.max_length" = 16, "item.password" = false, "item.text" = "Custom rank 7", "item.visible" = true }, { "item.case" = 0, "item.filter" = 0, "item.label" = "Rank 8", "item.max_length" = 16, "item.password" = false, "item.text" = "Custom rank 8", "item.visible" = true }, { "item.case" = 0, "item.filter" = 0, "item.label" = "Rank 9", "item.max_length" = 16, "item.password" = false, "item.text" = "Custom rank 9", "item.visible" = true }, { "item.case" = 0, "item.filter" = 0, "item.label" = "Rank 10", "item.max_length" = 16, "item.password" = false, "item.text" = "Custom rank 10", "item.visible" = true }, { "item.case" = 0, "item.filter" = 0, "item.label" = "Rank 11", "item.max_length" = 16, "item.password" = false, "item.text" = "Custom rank 11", "item.visible" = true }, { "item.case" = 0, "item.filter" = 0, "item.label" = "Rank 12", "item.max_length" = 16, "item.password" = false, "item.text" = "Custom rank 12", "item.visible" = true }]
+"game.form_caption" = "Name the guild ranks."
+"game.form_kind" = 3
+"game.form_row_count" = 12
+"game.form_row_text1" = "Custom rank 5"
+"game.form_row_text2" = "Custom rank 6"
+"game.form_row_text3" = "Custom rank 7"
+"game.form_row_text4" = "Custom rank 8"
+"game.form_row_text5" = "Custom rank 9"
+"game.form_thumb_offset" = 20
+"game.form_title" = "Guild Ranks"
+"game.form_top_row" = 4
+"game.large_box_visible" = false
+"game.message_visible" = false
+"input-form.scroll" = 4

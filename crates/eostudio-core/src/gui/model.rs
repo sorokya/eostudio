@@ -706,6 +706,7 @@ pub struct CaseFields {
     pub travel: Option<i32>,
     pub step: Option<i32>,
     pub repeat: Option<i32>,
+    pub offset: Option<String>,
     pub knob: Option<SliderKnob>,
     pub segments: Option<i32>,
     pub length: Option<i32>,
@@ -784,6 +785,7 @@ pub struct Element {
     pub travel: Option<i32>,
     pub step: Option<i32>,
     pub repeat: Option<i32>,
+    pub offset: Option<String>,
     pub knob: Option<SliderKnob>,
     pub segments: Option<i32>,
     pub length: Option<i32>,
@@ -854,6 +856,7 @@ impl Element {
             travel: self.travel,
             step: self.step,
             repeat: self.repeat,
+            offset: self.offset.clone(),
             knob: self.knob.clone(),
             segments: self.segments,
             length: self.length,
@@ -873,10 +876,10 @@ impl Element {
             self.rect = value;
         }
         if let Some(value) = &patch.hit {
-            self.hit = value.clone();
+            self.hit = *value;
         }
         if let Some(value) = &patch.hover_hit {
-            self.hover_hit = value.clone();
+            self.hover_hit = *value;
         }
         if let Some(value) = &patch.hit_shape {
             self.hit_shape = value.clone();
@@ -1015,6 +1018,9 @@ impl Element {
         }
         if let Some(value) = &patch.target {
             self.target = Some(value.clone());
+        }
+        if let Some(value) = &patch.offset {
+            self.offset = Some(value.clone());
         }
         if let Some(value) = &patch.up {
             self.up = Some(value.clone());

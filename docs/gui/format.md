@@ -105,8 +105,8 @@ Element kinds and their own fields
 | `area` | click area only: `action`, `hint` |
 | `label` | `text`, `style`, `color` (overrides), `align` (left, center, right: x is then the left, middle or right point), `wrap` width, `line_height`, `max_lines` |
 | `edit` | `value`, `style`, `max_length`, `filter`, `letter_case`, `password`, `multiline`, `lines`, `border`, `background`, `strength` |
-| `list` | `source` (a list value), `rows`, `columns`, `cell = [w, h]`, `flow` (down, right, inventory); its children are one entry, placed relative to the cell; inside, values start with `item.` |
-| `scrollbar` | `target` (list or label id), `up`, `down`, `thumb` (each `{ rect, hit, sprite, action }`), `travel`, `step`, `repeat` (ticks between steps while held) |
+| `list` | `source` (a list value), `rows`, `columns`, `cell = [w, h]`, `flow` (down, right, inventory); its children are one entry, placed relative to the cell; inside, values start with `item.` (`item.index`, `item.row`, `item.column` and `item.hovered` are added for each entry) |
+| `scrollbar` | `target` (list or label id), `up`, `down`, `thumb` (each `{ rect, hit, sprite, action }`), `travel`, `step`, `repeat` (ticks between steps while held), `offset` (value key for the thumb offset in pixels; without it the offset comes from the list scroll) |
 | `slider` | `value`, `min`, `max`, `knob = { rect, hit, sprite }`, `travel`: the amount box |
 | `bar` | `value`, `max`, `sprite` or `color`, `direction`, `length`, `segments` |
 | `picture` | a graphic that depends on a value: `value` (item icon, spell icon, npc, face, background; the value is a graphic or the key of a sprite, see `choices`), `align` (top-left, or center = rect is the box it is centered in), `alpha` |
@@ -127,7 +127,7 @@ numbers, cut off towards zero). `edit`: `filter` = any, letters, digits, letters
 `spaces` = any, single, none; `min`, `max` for amounts. `hover_hit`: the hover area where it differs from the click area. `hit_shape = [[x, y], ..]`: a click area
 that is no rectangle. `bar`: drawn length = whole part of `length * value / max`; `segments` rounds it to steps. `drag`: window, item, spell, skill, scroll,
 or `none`; `drop`: list of what is accepted, with the action (`{ item = "bank.deposit-item" }`).
-`sound`: a key of `sounds.toml` (`key`, `name`, `number` = the client's sound file number).
+`sound`: a key of `sounds.toml` (`key`, `name`, `number` = the client's sound file number). A sprite with `[sprite.frames]`: `frame` is the frame number; a frame outside `count` draws nothing.
 
 Specials are the last resort. Each has a chapter in the export's guide with its rule and settings, and only these names are allowed: `credits-scroll`, `hair-styles`,
 `map-view`, `minimap`, `chat-text`, `speech-balloon`, `name-label`, `damage-number`, `health-bar`, `drag-picture`, `captcha-picture`, `document-picture`
