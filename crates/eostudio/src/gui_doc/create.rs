@@ -834,17 +834,7 @@ fn refresh_new_dialog(
         .frame_selected
         .is_none_or(|row| row >= dialog.frames.len())
     {
-        let preferred = if dialog.kind == 0 && dialog.frames.first().is_some_and(is_any_size_frame)
-        {
-            0
-        } else {
-            dialog
-                .frames
-                .iter()
-                .position(|frame| !is_any_size_frame(frame))
-                .unwrap_or(0)
-        };
-        dialog.frame_selected = (!dialog.frames.is_empty()).then_some(preferred);
+        dialog.frame_selected = (!dialog.frames.is_empty()).then_some(0);
     }
     ui[dialog.frame_list].select(dialog.frame_selected);
     let screen_items: Vec<ListItem> = dialog
@@ -1032,36 +1022,12 @@ pub(crate) fn handle_screen_dialog_message(
         ScreenDialogMsg::Kind(index) => {
             if let Some(GuiScreenDialog::New(dialog)) = app.gui_screen_dialog.as_mut() {
                 dialog.kind = index.min(KIND_LABELS.len() - 1);
-                if dialog.kind == 0 && dialog.frames.first().is_some_and(is_any_size_frame) {
-                    dialog.frame_selected = Some(0);
-                } else if dialog
-                    .frame_selected
-                    .and_then(|row| dialog.frames.get(row))
-                    .is_some_and(is_any_size_frame)
-                {
-                    dialog.frame_selected = dialog
-                        .frames
-                        .iter()
-                        .position(|frame| !is_any_size_frame(frame));
-                }
                 refresh_new_dialog(dialog, ui, &data, source.as_ref());
             }
         }
         ScreenDialogMsg::Start(index) => {
             if let Some(GuiScreenDialog::New(dialog)) = app.gui_screen_dialog.as_mut() {
                 dialog.start = index.min(2);
-                if dialog.start == 1 && dialog.frame_selected.is_none() {
-                    dialog.frame_selected = if dialog.kind == 0
-                        && dialog.frames.first().is_some_and(is_any_size_frame)
-                    {
-                        Some(0)
-                    } else {
-                        dialog
-                            .frames
-                            .iter()
-                            .position(|frame| !is_any_size_frame(frame))
-                    };
-                }
                 refresh_new_dialog(dialog, ui, &data, source.as_ref());
             }
         }
