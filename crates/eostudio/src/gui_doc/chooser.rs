@@ -166,11 +166,7 @@ pub(crate) fn open(
         .show_accel_char(false)
         .bounds(12, 12, width - 24, 16),
     );
-    form.add(
-        Label::new("&Search:")
-            .show_accel_char(false)
-            .bounds(12, 42, 52, 14),
-    );
+    form.add(Label::new("&Search:").bounds(12, 42, 52, 14));
     let search = form.add(
         Edit::new("")
             .placeholder(if is_value {
@@ -213,12 +209,7 @@ pub(crate) fn open(
         })
         .bounds(12, 338, width - 24, 148),
     );
-    form.add_to(
-        own_group,
-        Label::new("&Name:")
-            .show_accel_char(false)
-            .bounds(12, 22, 48, 14),
-    );
+    form.add_to(own_group, Label::new("&Name:").bounds(12, 22, 48, 14));
     let new_name_edit = form.add_to(
         own_group,
         Edit::new("")
@@ -230,7 +221,6 @@ pub(crate) fn open(
     let type_label = form.add_to(
         own_group,
         Label::new("T&ype:")
-            .show_accel_char(false)
             .visible(is_value)
             .bounds(12, 50, 48, 14),
     );
@@ -246,7 +236,6 @@ pub(crate) fn open(
     let sample_label = form.add_to(
         own_group,
         Label::new("Sa&mple:")
-            .show_accel_char(false)
             .visible(is_value)
             .bounds(222, 50, 62, 14),
     );
@@ -260,9 +249,7 @@ pub(crate) fn open(
     );
     form.add_to(
         own_group,
-        Label::new("Descr&iption:")
-            .show_accel_char(false)
-            .bounds(12, 78, 80, 14),
+        Label::new("Descr&iption:").bounds(12, 78, 80, 14),
     );
     let new_description_edit = form.add_to(
         own_group,

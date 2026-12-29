@@ -100,6 +100,35 @@ fn part_row_index(h: &Harness<App>, doc: &DocKey, element_id: &str) -> usize {
         .unwrap_or_else(|| panic!("part row for {element_id}"))
 }
 
+fn raw_mnemonic_widgets(h: &mut Harness<App>) -> Vec<String> {
+    let mut bad = Vec::new();
+    macro_rules! scan {
+        ($ty:ty, $name:expr) => {{
+            for handle in h.widgets::<$ty>() {
+                if !h.ui()[handle].is_visible() {
+                    continue;
+                }
+                if let Some(acc) = h.accessible(handle) {
+                    if acc.name.contains('&') {
+                        bad.push(format!("{}: {}", $name, acc.name));
+                    }
+                    if let Some(value) = acc.value.as_deref()
+                        && value.contains('&')
+                    {
+                        bad.push(format!("{} value: {}", $name, value));
+                    }
+                }
+            }
+        }};
+    }
+    scan!(bevel::Label, "Label");
+    scan!(bevel::Button<Msg>, "Button");
+    scan!(bevel::CheckBox<Msg>, "CheckBox");
+    scan!(bevel::RadioButton<Msg>, "RadioButton");
+    scan!(bevel::GroupBox, "GroupBox");
+    bad
+}
+
 fn screen_doc<'a>(h: &'a Harness<App>, doc: &DocKey) -> &'a crate::gui_doc::GuiScreenDoc {
     h.app()
         .documents
@@ -4574,6 +4603,103 @@ fn r11_deleting_an_own_screen_in_use_lists_the_action_and_asks() {
     );
     drop(h);
     drop(hooks);
+}
+
+#[test]
+fn r11c2_dialogs_draw_no_literal_mnemonics() {
+    use crate::msg::{ChooserMsg, PartDialogMsg, ScreenDialogMsg};
+    let Some((mut h, _temp, _hooks)) = open_0329_project("r11c2-mnemonics", 1280, 900) else {
+        return;
+    };
+    h.send(Msg::Menu(MenuMsg::NewScreen));
+    settle(&mut h);
+    assert_eq!(
+        raw_mnemonic_widgets(&mut h),
+        Vec::<String>::new(),
+        "New Screen dialog"
+    );
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Name(
+        "Mnemonic Panel".to_owned(),
+    ))));
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Kind(4))));
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Accept)));
+    settle(&mut h);
+    let outline = DocKey::GuiScreen("mnemonic-panel".to_owned());
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .any(|document| document.key == outline)
+    );
+
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: crate::msg::TreeAction::RenameKey,
+        node_key: "gui-screen:mnemonic-panel".to_owned(),
+    }));
+    settle(&mut h);
+    assert!(h.app().gui_screen_dialog.is_some(), "rename dialog opens");
+    assert_eq!(
+        raw_mnemonic_widgets(&mut h),
+        Vec::<String>::new(),
+        "Rename dialog"
+    );
+    h.send(Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Closed(
+        bevel::ModalResult::Cancel,
+    ))));
+    settle(&mut h);
+
+    let doc = open_shop(&mut h);
+    select_part(&mut h, &doc, "title");
+    h.send(Msg::Gui(GuiMsg::OpenActionChooser {
+        doc: doc.clone(),
+        field: 0,
+    }));
+    settle(&mut h);
+    assert!(h.app().gui_chooser.is_some(), "action chooser opens");
+    assert_eq!(
+        raw_mnemonic_widgets(&mut h),
+        Vec::<String>::new(),
+        "Choose Action dialog"
+    );
+    h.send(Msg::Gui(GuiMsg::Chooser(ChooserMsg::Closed(
+        bevel::ModalResult::Cancel,
+    ))));
+    settle(&mut h);
+
+    h.send(Msg::Gui(GuiMsg::OpenValueChooser {
+        doc: doc.clone(),
+        field: 0,
+    }));
+    settle(&mut h);
+    assert!(h.app().gui_chooser.is_some(), "value chooser opens");
+    assert_eq!(
+        raw_mnemonic_widgets(&mut h),
+        Vec::<String>::new(),
+        "Choose Value dialog"
+    );
+    h.send(Msg::Gui(GuiMsg::Chooser(ChooserMsg::Closed(
+        bevel::ModalResult::Cancel,
+    ))));
+    settle(&mut h);
+
+    h.send(Msg::Gui(GuiMsg::Tool {
+        doc: doc.clone(),
+        action: GuiToolAction::SaveSelectionAsPart,
+    }));
+    settle(&mut h);
+    assert!(h.app().gui_part_dialog.is_some(), "part dialog opens");
+    assert_eq!(
+        raw_mnemonic_widgets(&mut h),
+        Vec::<String>::new(),
+        "Save Selection as Part dialog"
+    );
+    h.send(Msg::Gui(GuiMsg::PartNameDialog(PartDialogMsg::Name(
+        "Unused".to_owned(),
+    ))));
+    h.send(Msg::Gui(GuiMsg::PartDialogClosed(
+        bevel::ModalResult::Cancel,
+    )));
+    settle(&mut h);
 }
 
 #[test]

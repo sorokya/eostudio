@@ -2342,11 +2342,7 @@ fn open_part_dialog(app: &mut App, ui: &mut Ui<Msg>, doc: DocKey, default_name: 
         .modal(app.form)
         .centered()
         .on_result(|result| Msg::Gui(GuiMsg::PartDialogClosed(result)));
-    form.add(
-        bevel::Label::new("Part &name:")
-            .show_accel_char(false)
-            .bounds(12, 16, 90, 14),
-    );
+    form.add(bevel::Label::new("Part &name:").bounds(12, 16, 90, 14));
     let edit = form.add(
         bevel::Edit::new(&name)
             .accessible_name("Part name")

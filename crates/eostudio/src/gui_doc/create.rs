@@ -534,11 +534,7 @@ pub(crate) fn open_new_screen(app: &mut App, ui: &mut Ui<Msg>, source: Option<&A
             .show_accel_char(false)
             .bounds(12, 12, width - 24, 16),
     );
-    form.add(
-        Label::new("&Name:")
-            .show_accel_char(false)
-            .bounds(12, 44, 46, 14),
-    );
+    form.add(Label::new("&Name:").bounds(12, 44, 46, 14));
     let name = "New Window".to_owned();
     let name_edit = form.add(
         Edit::new(&name)
@@ -547,11 +543,7 @@ pub(crate) fn open_new_screen(app: &mut App, ui: &mut Ui<Msg>, source: Option<&A
             .bounds(64, 40, 344, 21)
             .on_change(|text| Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Name(text)))),
     );
-    form.add(
-        Label::new("&Kind:")
-            .show_accel_char(false)
-            .bounds(430, 44, 40, 14),
-    );
+    form.add(Label::new("&Kind:").bounds(430, 44, 40, 14));
     let kind_combo = form.add(
         ComboBox::new()
             .accessible_name("Screen kind")
@@ -751,11 +743,7 @@ pub(crate) fn open_rename_screen(app: &mut App, ui: &mut Ui<Msg>, screen_key: &s
         .modal(app.form)
         .centered()
         .on_result(|result| Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Closed(result))));
-    form.add(
-        Label::new("Screen &name:")
-            .show_accel_char(false)
-            .bounds(12, 16, 90, 14),
-    );
+    form.add(Label::new("Screen &name:").bounds(12, 16, 90, 14));
     let edit = form.add(
         Edit::new(&name)
             .accessible_name("Screen name")
