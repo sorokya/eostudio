@@ -11,11 +11,12 @@ use std::collections::HashSet;
 
 use eostudio_core::keys::Key;
 use eostudio_core::map_model::{
-    MapDocument, entity_coord, entity_layer_records, enum_value_i32, graphic_cell, layer_fill_tile,
-    map_tile_size, spec_grid,
+    MapDocument, entity_coord, entity_coord_triples, entity_layer_by_role, entity_layer_records,
+    enum_value_i32, graphic_cell, layer_fill_tile, map_tile_size, spec_grid,
 };
 use eostudio_core::project::Project;
-use eostudio_core::schema::{DrawPass, GraphicLayerDef, Schema};
+use eostudio_core::record::RefValue;
+use eostudio_core::schema::{DrawPass, EntityLayerDef, GraphicLayerDef, Schema};
 
 use crate::client_view::ClientPlace;
 use crate::map_edit::walkability;
@@ -336,26 +337,62 @@ impl<'a> MapView<'a> {
     }
 }
 
-fn warp_count(map: &MapDocument, schema: &Schema) -> usize {
-    let Some(map_schema) = schema.map.as_ref() else {
-        return 0;
-    };
-    map_schema
-        .entity_layers
-        .iter()
-        .filter(|layer| layer.role.as_deref() == Some("warp"))
-        .map(|layer| entity_layer_records(map, &layer.key).len())
-        .sum()
+fn warp_count(map: &MapDocument, layer: &EntityLayerDef) -> usize {
+    entity_layer_records(map, &layer.key).len()
+}
+
+/// Number of different other maps this map's warps lead to. The destination
+/// map comes from the warp record's map reference field (the `coord_map` role
+/// paired with its `coord_x`/`coord_y`), never a field name. A warp back to
+/// this map is not another map.
+fn warp_connections(
+    project: &Project,
+    map_key: &Key,
+    map: &MapDocument,
+    layer: &EntityLayerDef,
+    map_table: &str,
+) -> usize {
+    let mut destinations = HashSet::new();
+    for record in entity_layer_records(map, &layer.key) {
+        for triple in entity_coord_triples(layer, record) {
+            if triple.table.as_deref() != Some(map_table) {
+                continue;
+            }
+            let RefValue::Key(destination) = &triple.map else {
+                continue;
+            };
+            if destination != map_key && project.map_documents.contains_key(destination) {
+                destinations.insert(destination.clone());
+            }
+        }
+    }
+    destinations.len()
 }
 
 fn ordered_maps<'a>(project: &'a Project, schema: &'a Schema) -> Vec<(&'a Key, &'a MapDocument)> {
-    let mut maps: Vec<(&'a Key, &'a MapDocument)> = project.map_documents.iter().collect();
-    maps.sort_by(|(left_key, left_map), (right_key, right_map)| {
-        warp_count(right_map, schema)
-            .cmp(&warp_count(left_map, schema))
-            .then_with(|| left_key.as_str().cmp(right_key.as_str()))
+    let warp_layer = entity_layer_by_role(schema, "warp");
+    let map_table = schema.table.as_str();
+    let mut maps: Vec<(usize, usize, &'a Key, &'a MapDocument)> = project
+        .map_documents
+        .iter()
+        .map(|(key, map)| {
+            let connections = warp_layer.map_or(0, |layer| {
+                warp_connections(project, key, map, layer, map_table)
+            });
+            let warps = warp_layer.map_or(0, |layer| warp_count(map, layer));
+            (connections, warps, key, map)
+        })
+        .collect();
+    maps.sort_by(|left, right| {
+        right
+            .0
+            .cmp(&left.0)
+            .then_with(|| right.1.cmp(&left.1))
+            .then_with(|| left.2.as_str().cmp(right.2.as_str()))
     });
-    maps
+    maps.into_iter()
+        .map(|(_, _, key, map)| (key, map))
+        .collect()
 }
 
 fn schema_layers(schema: &Schema) -> (Option<&GraphicLayerDef>, Vec<&GraphicLayerDef>) {
@@ -432,8 +469,9 @@ fn nearest_place(project: &Project, layer_key: Option<&str>) -> Option<ClientPla
     })
 }
 
-/// Deterministic default place: the map with the most warp connections that
-/// has a qualifying tile, nearest to that map's middle.
+/// Deterministic default place: the map whose warps lead to the most
+/// different other maps (then the most warps, then key order) that has a
+/// qualifying tile, nearest to that map's middle.
 pub(crate) fn default_place_for(project: &Project, layer_key: Option<&str>) -> Option<ClientPlace> {
     nearest_place(project, layer_key)
 }
