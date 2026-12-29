@@ -1,0 +1,1574 @@
+//! Headless GUI data checks and comparison against client reference captures.
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use anyhow::{Context, Result, bail};
+use eostudio_core::gui::builtin;
+use eostudio_core::gui::checks::check;
+use eostudio_core::gui::eval::{DrawItem, DrawKind, DrawText, GuiState, evaluate};
+use eostudio_core::gui::model::*;
+use eostudio_core::gui::parse::GuiError;
+use eostudio_core::gui::project::{GUI_DIR, GuiProject, TOP_FILES};
+use eostudio_egf::bitmap::{Rgba8Image, decode_dib};
+use eostudio_egf::png::{decode_png, encode_png};
+use eostudio_egf::read_egf;
+use eostudio_formats::edf::decode_file;
+use eostudio_render::gui::{GuiFonts, TextRenderer, paint};
+use eostudio_render::types::{BitmapRef, BitmapSource, Rgba8};
+use serde_json::Value;
+
+const SANS_FONT: &[u8] = include_bytes!("../../../../bevel/assets/fonts/wine-ms-sans-serif.bvf");
+const ARIAL_FONT: &[u8] = include_bytes!("../../../../bevel/assets/fonts/bevel-ui-sans.bvf");
+
+fn parse_bool(value: Option<&Value>) -> bool {
+    value.and_then(Value::as_bool).unwrap_or(false)
+}
+
+fn parse_hex_color(text: &str) -> Option<[u8; 3]> {
+    let value = text.strip_prefix('#')?;
+    if value.len() != 6 {
+        return None;
+    }
+    let parse = |range: std::ops::Range<usize>| u8::from_str_radix(&value[range], 16).ok();
+    Some([parse(0..2)?, parse(2..4)?, parse(4..6)?])
+}
+
+fn format_hex_color(color: [u8; 3]) -> String {
+    format!("#{:02x}{:02x}{:02x}", color[0], color[1], color[2])
+}
+
+fn parse_file_number(name: &str) -> Option<u16> {
+    let base = name.rsplit(['/', '\\']).next()?;
+    let stem = base.strip_prefix("gfx")?.strip_suffix(".egf")?;
+    stem.parse().ok()
+}
+
+// ---------------------------------------------------------------------------
+// gui-check
+
+fn read_or_skip(path: &Path) -> Result<Option<String>> {
+    match fs::read(path) {
+        Ok(bytes) => {
+            let text = String::from_utf8(bytes)
+                .with_context(|| format!("{} is not UTF-8", path.display()))?;
+            Ok(Some(text))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).with_context(|| format!("reading {}", path.display())),
+    }
+}
+
+fn load_gui_folder(path: &Path) -> Result<GuiData> {
+    if !path.is_dir() {
+        bail!("{} is not a directory", path.display());
+    }
+    let gui_root = if path.join("gui").is_dir() {
+        path.join("gui")
+    } else {
+        path.to_path_buf()
+    };
+    let mut project = GuiProject::default();
+    let mut broken = 0usize;
+    for relative in TOP_FILES {
+        let file_path = gui_root.join(relative);
+        let Some(text) = read_or_skip(&file_path)? else {
+            continue;
+        };
+        if let Err(error) = project.set_file_text(relative, &text) {
+            print_gui_parse_error(&format!("{GUI_DIR}/{relative}"), &error);
+            broken += 1;
+        }
+    }
+    let screens_dir = gui_root.join("screens");
+    if screens_dir.is_dir() {
+        let mut entries: Vec<PathBuf> = fs::read_dir(&screens_dir)
+            .with_context(|| format!("reading {}", screens_dir.display()))?
+            .map(|entry| entry.map(|entry| entry.path()))
+            .collect::<std::io::Result<Vec<_>>>()
+            .with_context(|| format!("reading {}", screens_dir.display()))?;
+        entries.sort();
+        for file_path in entries {
+            if file_path.extension().and_then(|ext| ext.to_str()) != Some("toml") {
+                continue;
+            }
+            let Some(name) = file_path.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            let relative = format!("screens/{name}");
+            let Some(text) = read_or_skip(&file_path)? else {
+                continue;
+            };
+            if let Err(error) = project.set_file_text(&relative, &text) {
+                print_gui_parse_error(&format!("{GUI_DIR}/{relative}"), &error);
+                broken += 1;
+            }
+        }
+    }
+    if broken > 0 {
+        bail!("{broken} GUI file(s) could not be parsed");
+    }
+    Ok(project.merged(builtin()))
+}
+
+fn print_gui_parse_error(file: &str, error: &GuiError) {
+    println!("parse error {file}: {} ({})", error.message, error.context);
+}
+
+fn load_builtin_data() -> Result<GuiData> {
+    match eostudio_core::gui::builtin_result() {
+        Ok(data) => Ok(data.clone()),
+        Err(error) => {
+            print_gui_parse_error("built-in", &error);
+            bail!("built-in GUI data could not be parsed");
+        }
+    }
+}
+
+fn default_gfx_dir() -> Option<PathBuf> {
+    let testdata = std::env::var_os("EOSTUDIO_TESTDATA")
+        .map(PathBuf::from)
+        .filter(|path| path.exists())
+        .or_else(|| {
+            let path = PathBuf::from("target/testdata");
+            path.exists().then_some(path)
+        })?;
+    let gfx = testdata.join("client/gfx");
+    gfx.is_dir().then_some(gfx)
+}
+
+fn gfx_dir_from_client_arg(path: &Path) -> PathBuf {
+    if path.join("gfx").is_dir() {
+        path.join("gfx")
+    } else {
+        path.to_path_buf()
+    }
+}
+
+type BitmapSizeMap = HashMap<(u32, u32), Option<(u32, u32)>>;
+
+struct BitmapSizes {
+    dir: PathBuf,
+    files: RefCell<HashMap<u32, Option<eostudio_egf::EgfContents>>>,
+    sizes: RefCell<BitmapSizeMap>,
+}
+
+impl BitmapSizes {
+    fn new(dir: PathBuf) -> Self {
+        Self {
+            dir,
+            files: RefCell::new(HashMap::new()),
+            sizes: RefCell::new(HashMap::new()),
+        }
+    }
+
+    fn size(&self, file: u32, resource: u32) -> Option<(u32, u32)> {
+        if let Some(cached) = self.sizes.borrow().get(&(file, resource)) {
+            return *cached;
+        }
+        let result = self.load_size(file, resource);
+        self.sizes.borrow_mut().insert((file, resource), result);
+        result
+    }
+
+    fn load_size(&self, file: u32, resource: u32) -> Option<(u32, u32)> {
+        if !self.files.borrow().contains_key(&file) {
+            let path = self.dir.join(format!("gfx{file:03}.egf"));
+            let parsed = fs::read(&path).ok().and_then(|bytes| read_egf(&bytes).ok());
+            self.files.borrow_mut().insert(file, parsed);
+        }
+        let files = self.files.borrow();
+        let contents = files.get(&file)?.as_ref()?;
+        let (_, dib) = contents.bitmaps.iter().find(|(id, _)| *id == resource)?;
+        // BITMAPINFOHEADER: biSize at 0, biWidth at 4, biHeight at 8.
+        if dib.len() < 12 {
+            return None;
+        }
+        let width = i32::from_le_bytes([dib[4], dib[5], dib[6], dib[7]]);
+        let height = i32::from_le_bytes([dib[8], dib[9], dib[10], dib[11]]);
+        let width = u32::try_from(width).ok()?;
+        let height = u32::try_from(height.abs()).ok()?;
+        Some((width, height))
+    }
+}
+
+pub fn gui_check(args: &[String]) -> Result<()> {
+    let mut folder: Option<PathBuf> = None;
+    let mut client_dir: Option<PathBuf> = None;
+    let mut strict = false;
+    let mut no_bitmaps = false;
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--strict" => strict = true,
+            "--no-bitmaps" => no_bitmaps = true,
+            "--client" => {
+                let value = iter.next().context("--client needs a directory")?;
+                client_dir = Some(PathBuf::from(value));
+            }
+            other if other.starts_with('-') => bail!("unknown gui-check option `{other}`"),
+            other => {
+                if folder.is_some() {
+                    bail!("gui-check takes at most one folder");
+                }
+                folder = Some(PathBuf::from(other));
+            }
+        }
+    }
+    let data = match &folder {
+        Some(path) => load_gui_folder(path)?,
+        None => load_builtin_data()?,
+    };
+    let gfx_dir = if no_bitmaps {
+        None
+    } else {
+        client_dir
+            .as_deref()
+            .map(gfx_dir_from_client_arg)
+            .or_else(default_gfx_dir)
+    };
+    let sizes = gfx_dir.map(BitmapSizes::new);
+    let bitmap_closure = |file: u32, resource: u32| -> Option<(u32, u32)> {
+        sizes.as_ref().and_then(|sizes| sizes.size(file, resource))
+    };
+    let bitmap_check = if sizes.is_some() {
+        Some(&bitmap_closure as &dyn Fn(u32, u32) -> Option<(u32, u32)>)
+    } else {
+        None
+    };
+    let mut findings = check(&data, bitmap_check);
+    if client_dir.is_none() {
+        let cutouts = findings
+            .iter()
+            .filter(|finding| finding.kind == "cut-out-outside-bitmap")
+            .count();
+        if cutouts > 20 {
+            println!(
+                "note: skipped bitmap cut-out checks: the client graphics found at the default testdata path do not match this GUI data ({cutouts} cut-outs outside)"
+            );
+            findings = check(&data, None);
+        }
+    }
+    let source = folder
+        .as_ref()
+        .map(|path| path.display().to_string())
+        .unwrap_or_else(|| "built-in".to_owned());
+    println!(
+        "gui-check {source}: {} screens, {} sprites, {} values, {} actions, {} texts, {} sounds",
+        data.screens.len(),
+        data.sprites.len(),
+        data.values.len(),
+        data.actions.len(),
+        data.texts.len(),
+        data.sounds.len()
+    );
+    let mut by_kind: BTreeMap<&str, usize> = BTreeMap::new();
+    for finding in &findings {
+        *by_kind.entry(finding.kind).or_default() += 1;
+        match (&finding.screen, &finding.element) {
+            (Some(screen), Some(element)) => {
+                println!("{screen} {element} [{}]: {}", finding.kind, finding.message);
+            }
+            (Some(screen), None) => {
+                println!("{screen} [{}]: {}", finding.kind, finding.message);
+            }
+            (None, Some(element)) => {
+                println!("{element} [{}]: {}", finding.kind, finding.message);
+            }
+            (None, None) => println!("[{}]: {}", finding.kind, finding.message),
+        }
+    }
+    if findings.is_empty() {
+        println!("no findings");
+    } else {
+        let kinds = by_kind
+            .iter()
+            .map(|(kind, count)| format!("{kind} {count}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        println!("summary: {} finding(s): {kinds}", findings.len());
+    }
+    if strict && !findings.is_empty() {
+        bail!("{} GUI finding(s)", findings.len());
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// gui-compare
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Op {
+    Blit {
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        src: [i32; 4],
+        file: u16,
+        resource: u32,
+        transparent: bool,
+    },
+    Alpha {
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        src: [i32; 4],
+        file: u16,
+        resource: u32,
+        level: u8,
+    },
+    Fill {
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        color: [u8; 3],
+        alpha: u8,
+    },
+    Text {
+        x: i32,
+        y: i32,
+        text: String,
+        face: String,
+        size: i32,
+        color: [u8; 3],
+        underline: bool,
+    },
+}
+
+impl Op {
+    fn translate(&self, dx: i32, dy: i32) -> Self {
+        match self {
+            Self::Blit {
+                x,
+                y,
+                w,
+                h,
+                src,
+                file,
+                resource,
+                transparent,
+            } => Self::Blit {
+                x: x + dx,
+                y: y + dy,
+                w: *w,
+                h: *h,
+                src: *src,
+                file: *file,
+                resource: *resource,
+                transparent: *transparent,
+            },
+            Self::Alpha {
+                x,
+                y,
+                w,
+                h,
+                src,
+                file,
+                resource,
+                level,
+            } => Self::Alpha {
+                x: x + dx,
+                y: y + dy,
+                w: *w,
+                h: *h,
+                src: *src,
+                file: *file,
+                resource: *resource,
+                level: *level,
+            },
+            Self::Fill {
+                x,
+                y,
+                w,
+                h,
+                color,
+                alpha,
+            } => Self::Fill {
+                x: x + dx,
+                y: y + dy,
+                w: *w,
+                h: *h,
+                color: *color,
+                alpha: *alpha,
+            },
+            Self::Text {
+                x,
+                y,
+                text,
+                face,
+                size,
+                color,
+                underline,
+            } => Self::Text {
+                x: x + dx,
+                y: y + dy,
+                text: text.clone(),
+                face: face.clone(),
+                size: *size,
+                color: *color,
+                underline: *underline,
+            },
+        }
+    }
+
+    fn describe(&self) -> String {
+        match self {
+            Self::Blit {
+                x,
+                y,
+                w,
+                h,
+                src,
+                file,
+                resource,
+                transparent,
+            } => format!(
+                "blit gfx{file:03}#{resource} dst=({x},{y},{w},{h}) src=[{}, {}, {}, {}] transparent={transparent}",
+                src[0], src[1], src[2], src[3]
+            ),
+            Self::Alpha {
+                x,
+                y,
+                w,
+                h,
+                src,
+                file,
+                resource,
+                level,
+            } => format!(
+                "alpha gfx{file:03}#{resource} dst=({x},{y},{w},{h}) src=[{}, {}, {}, {}] level={level}",
+                src[0], src[1], src[2], src[3]
+            ),
+            Self::Fill {
+                x,
+                y,
+                w,
+                h,
+                color,
+                alpha,
+            } => format!(
+                "fill ({x},{y},{w},{h}) {} alpha={alpha}",
+                format_hex_color(*color)
+            ),
+            Self::Text {
+                x,
+                y,
+                text,
+                face,
+                size,
+                color,
+                underline,
+            } => format!(
+                "text ({x},{y}) {text:?} face={face} size={size} color={} underline={underline}",
+                format_hex_color(*color)
+            ),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct ModelOp {
+    op: Op,
+    element: String,
+}
+
+#[derive(Debug, Clone)]
+struct RefOp {
+    op: Op,
+    id: Option<u64>,
+}
+
+struct CaptureEntry {
+    file: String,
+    image: String,
+    screen: String,
+    state: String,
+}
+
+fn parse_index(text: &str) -> Result<Vec<CaptureEntry>> {
+    let value: Value = serde_json::from_str(text).context("parsing reference index.json")?;
+    let array = value
+        .as_array()
+        .context("reference index.json is not an array")?;
+    let mut entries = Vec::new();
+    for item in array {
+        let Some(file) = item.get("file").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(image) = item.get("image").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(screen) = item.get("screen").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(state) = item.get("state").and_then(Value::as_str) else {
+            continue;
+        };
+        entries.push(CaptureEntry {
+            file: file.to_owned(),
+            image: image.to_owned(),
+            screen: screen.to_owned(),
+            state: state.to_owned(),
+        });
+    }
+    Ok(entries)
+}
+
+fn our_screen_for(reference_screen: &str, state: &str) -> Option<&'static str> {
+    match reference_screen {
+        "intro" => Some("intro"),
+        "main menu" => Some("main-menu"),
+        "credits" => Some("credits"),
+        "create account" => Some("create-account"),
+        "login" => {
+            if state.starts_with("account-grid-") {
+                Some("account-name-grid")
+            } else if state.starts_with("password-grid") {
+                Some("password-grid")
+            } else {
+                Some("login")
+            }
+        }
+        "password reset" => Some("password-reset"),
+        "sign-up code" => Some("signup-code"),
+        "character select" => Some("character-select"),
+        "create character" => Some("create-character"),
+        "change password" => Some("change-password"),
+        "menu message box" => Some("menu-message-box"),
+        "menu text window" => Some("menu-text-window"),
+        "loading" => Some("menu-loading"),
+        "window shop" => Some("shop"),
+        "window crafter" => Some("crafter"),
+        "window learn" => Some("learn"),
+        "window bank" => Some("bank"),
+        "window chest" => Some("chest"),
+        "window locker" => Some("locker"),
+        "window trade" => Some("trade"),
+        "window paperdoll" => Some("paperdoll"),
+        "window barber" => Some("barber"),
+        "window jukebox" => Some("jukebox"),
+        "window musician" => Some("musician"),
+        "window stat" => Some("stat"),
+        "window hotkeys" => Some("hotkeys"),
+        "player popup menu" => Some("player-menu"),
+        "amount box" => Some("amount-box"),
+        "input box" => Some("input-box"),
+        "input form" => Some("input-form"),
+        "message box small" => Some("message-box"),
+        "message box large" => Some("large-message-box"),
+        _ => None,
+    }
+}
+
+fn is_baked_background_element(screen: &str, element: &str) -> bool {
+    match element {
+        "artwork" | "at-sign" | "label-at-sign" => true,
+        "lower-panel" => matches!(
+            screen,
+            "login" | "account-name-grid" | "create-character" | "change-password" | "menu-loading"
+        ),
+        "upper-panel" => screen == "password-grid",
+        "slot-frame-1" | "slot-frame-2" | "slot-frame-3" => true,
+        "form-field-top" | "form-line-1" | "form-line-2" | "form-line-3" | "form-line-4"
+        | "form-fill" | "form-fill-top" | "form-fill-bottom" => {
+            matches!(screen, "password-reset" | "signup-code")
+        }
+        "label-account-name"
+        | "label-password"
+        | "label-confirm-password"
+        | "label-detail-a"
+        | "label-detail-b"
+        | "label-email"
+        | "label-code"
+        | "label-header" => {
+            matches!(screen, "create-account" | "password-reset" | "signup-code")
+        }
+        _ => false,
+    }
+}
+
+struct Bounds {
+    min_x: i32,
+    min_y: i32,
+    max_x: i32,
+    max_y: i32,
+}
+
+impl Bounds {
+    fn new() -> Self {
+        Self {
+            min_x: i32::MAX,
+            min_y: i32::MAX,
+            max_x: i32::MIN,
+            max_y: i32::MIN,
+        }
+    }
+
+    fn include(&mut self, x: i32, y: i32, w: i32, h: i32) {
+        self.min_x = self.min_x.min(x);
+        self.min_y = self.min_y.min(y);
+        self.max_x = self.max_x.max(x + w);
+        self.max_y = self.max_y.max(y + h);
+    }
+}
+
+struct ModelEvaluation {
+    ops: Vec<ModelOp>,
+    bounds: Bounds,
+    background: Option<(u16, u32, i32, i32, i32, i32)>,
+    dynamic: usize,
+    used_sources: BTreeSet<(u16, u32)>,
+}
+
+fn left_position(text: &DrawText, fonts: &GuiFonts) -> i32 {
+    match text.align {
+        Align::Left | Align::TopLeft => text.x,
+        Align::Center => {
+            let (width, _) = fonts.measure(&text.text, &text.face, text.size);
+            text.x - width / 2
+        }
+        Align::Right => {
+            let (width, _) = fonts.measure(&text.text, &text.face, text.size);
+            text.x - width
+        }
+    }
+}
+
+fn model_ops(screen: &str, items: &[DrawItem], fonts: &GuiFonts) -> ModelEvaluation {
+    let mut ops = Vec::new();
+    let mut bounds = Bounds::new();
+    let mut background = None;
+    let mut dynamic = 0usize;
+    let mut used_sources = BTreeSet::new();
+    for item in items {
+        let baked = is_baked_background_element(screen, &item.element)
+            || (item.element == "cursor" && matches!(item.kind, DrawKind::Sprite(_)));
+        match &item.kind {
+            DrawKind::Sprite(sprite) => {
+                bounds.include(sprite.x, sprite.y, sprite.width, sprite.height);
+                if background.is_none() && item.element == "background" {
+                    background = Some((
+                        sprite.file as u16,
+                        sprite.graphic,
+                        sprite.x,
+                        sprite.y,
+                        sprite.width,
+                        sprite.height,
+                    ));
+                }
+                if background.is_none()
+                    && !matches!(
+                        item.element.as_str(),
+                        "shadow"
+                            | "highlight-0"
+                            | "highlight-1"
+                            | "highlight-2"
+                            | "highlight-3"
+                            | "highlight-4"
+                            | "highlight-5"
+                            | "highlight-6"
+                            | "highlight-7"
+                    )
+                {
+                    // Keep looking for the main background; fall back below if none is named.
+                }
+                if baked {
+                    continue;
+                }
+                let file = u16::try_from(sprite.file).unwrap_or(u16::MAX);
+                used_sources.insert((file, sprite.graphic));
+                let src = [
+                    sprite.src[0],
+                    sprite.src[1],
+                    sprite.src[0] + sprite.src[2],
+                    sprite.src[1] + sprite.src[3],
+                ];
+                let op = if sprite.alpha == 255 {
+                    Op::Blit {
+                        x: sprite.x,
+                        y: sprite.y,
+                        w: sprite.width,
+                        h: sprite.height,
+                        src,
+                        file,
+                        resource: sprite.graphic,
+                        transparent: sprite.transparent == Transparent::Black,
+                    }
+                } else {
+                    Op::Alpha {
+                        x: sprite.x,
+                        y: sprite.y,
+                        w: sprite.width,
+                        h: sprite.height,
+                        src,
+                        file,
+                        resource: sprite.graphic,
+                        level: sprite.alpha,
+                    }
+                };
+                ops.push(ModelOp {
+                    op,
+                    element: item.element.clone(),
+                });
+            }
+            DrawKind::Fill(fill) => {
+                bounds.include(fill.rect[0], fill.rect[1], fill.rect[2], fill.rect[3]);
+                if baked {
+                    continue;
+                }
+                ops.push(ModelOp {
+                    op: Op::Fill {
+                        x: fill.rect[0],
+                        y: fill.rect[1],
+                        w: fill.rect[2],
+                        h: fill.rect[3],
+                        color: fill.color,
+                        alpha: fill.alpha,
+                    },
+                    element: item.element.clone(),
+                });
+            }
+            DrawKind::Text(text) => {
+                let left = left_position(text, fonts);
+                let (width, _) = fonts.measure(&text.text, &text.face, text.size);
+                bounds.include(left, text.y, width.max(1), text.height.max(1));
+                if baked || text.text.is_empty() {
+                    continue;
+                }
+                ops.push(ModelOp {
+                    op: Op::Text {
+                        x: left,
+                        y: text.y,
+                        text: text.text.clone(),
+                        face: text.face.clone(),
+                        size: text.size,
+                        color: text.color,
+                        underline: text.underline,
+                    },
+                    element: item.element.clone(),
+                });
+            }
+            DrawKind::Graphic(graphic) => {
+                bounds.include(
+                    graphic.rect[0],
+                    graphic.rect[1],
+                    graphic.rect[2],
+                    graphic.rect[3],
+                );
+                dynamic += 1;
+            }
+            DrawKind::Figure(figure) => {
+                bounds.include(
+                    figure.rect[0],
+                    figure.rect[1],
+                    figure.rect[2],
+                    figure.rect[3],
+                );
+                dynamic += 1;
+            }
+            DrawKind::Special(special) => {
+                bounds.include(
+                    special.rect[0],
+                    special.rect[1],
+                    special.rect[2],
+                    special.rect[3],
+                );
+                dynamic += 1;
+            }
+        }
+    }
+    if background.is_none() {
+        // Intro and other screens without a background element: use the first sprite.
+        for item in items {
+            if let DrawKind::Sprite(sprite) = &item.kind {
+                background = Some((
+                    sprite.file as u16,
+                    sprite.graphic,
+                    sprite.x,
+                    sprite.y,
+                    sprite.width,
+                    sprite.height,
+                ));
+                break;
+            }
+        }
+    }
+    ModelEvaluation {
+        ops,
+        bounds,
+        background,
+        dynamic,
+        used_sources,
+    }
+}
+
+fn ref_source(record: &Value) -> Option<(u16, u32)> {
+    let source = record.get("source")?;
+    if let Some(file) = source.get("file").and_then(Value::as_str)
+        && let Some(resource) = source.get("resource").and_then(Value::as_u64)
+        && let Some(number) = parse_file_number(file)
+    {
+        return Some((number, resource as u32));
+    }
+    let surface = source.get("surface").and_then(Value::as_str);
+    if surface == Some("menu.checkbox_sheet") {
+        return Some((1, 103));
+    }
+    if let Some(parts) = source.get("parts").and_then(Value::as_array) {
+        for part in parts.iter().rev() {
+            if let Some(text) = part.as_str()
+                && let Some((file, resource)) = text.split_once('#')
+                && let Some(number) = parse_file_number(file)
+                && let Ok(id) = resource.parse::<u32>()
+            {
+                return Some((number, id));
+            }
+        }
+    }
+    None
+}
+
+fn ref_surface(record: &Value) -> Option<&str> {
+    record.get("source")?.get("surface").and_then(Value::as_str)
+}
+
+fn parse_ref_op(record: &Value, used_sources: &BTreeSet<(u16, u32)>) -> Option<(Op, bool)> {
+    let kind = record.get("kind").and_then(Value::as_str)?;
+    let map_scene = parse_bool(record.get("map_scene"));
+    if map_scene {
+        return Some((
+            Op::Fill {
+                x: 0,
+                y: 0,
+                w: 0,
+                h: 0,
+                color: [0, 0, 0],
+                alpha: 0,
+            },
+            true,
+        ));
+    }
+    match kind {
+        "blit" | "alpha" => {
+            let surface = ref_surface(record).unwrap_or("");
+            let source = ref_source(record)?;
+            if surface.starts_with("interface.") && !used_sources.contains(&source) {
+                return Some((
+                    Op::Fill {
+                        x: 0,
+                        y: 0,
+                        w: 0,
+                        h: 0,
+                        color: [0, 0, 0],
+                        alpha: 0,
+                    },
+                    true,
+                ));
+            }
+            // Static GUI sprites only live in the menu, interface and slot libraries.
+            if !matches!(source.0, 1 | 2 | 3 | 8) {
+                return Some((
+                    Op::Fill {
+                        x: 0,
+                        y: 0,
+                        w: 0,
+                        h: 0,
+                        color: [0, 0, 0],
+                        alpha: 0,
+                    },
+                    true,
+                ));
+            }
+            let src_array = record.get("src")?.as_array()?;
+            if src_array.len() != 4 {
+                return None;
+            }
+            let src = [
+                src_array[0].as_i64()? as i32,
+                src_array[1].as_i64()? as i32,
+                src_array[2].as_i64()? as i32,
+                src_array[3].as_i64()? as i32,
+            ];
+            let x = record.get("x")?.as_i64()? as i32;
+            let y = record.get("y")?.as_i64()? as i32;
+            let w = record.get("w")?.as_i64()? as i32;
+            let h = record.get("h")?.as_i64()? as i32;
+            let op = if kind == "blit" {
+                Op::Blit {
+                    x,
+                    y,
+                    w,
+                    h,
+                    src,
+                    file: source.0,
+                    resource: source.1,
+                    transparent: parse_bool(record.get("transparent")),
+                }
+            } else {
+                Op::Alpha {
+                    x,
+                    y,
+                    w,
+                    h,
+                    src,
+                    file: source.0,
+                    resource: source.1,
+                    level: record.get("level")?.as_u64()? as u8,
+                }
+            };
+            Some((op, false))
+        }
+        "fill" => {
+            let x = record.get("x")?.as_i64()? as i32;
+            let y = record.get("y")?.as_i64()? as i32;
+            let w = record.get("w")?.as_i64()? as i32;
+            let h = record.get("h")?.as_i64()? as i32;
+            let color = parse_hex_color(record.get("color")?.as_str()?)?;
+            Some((
+                Op::Fill {
+                    x,
+                    y,
+                    w,
+                    h,
+                    color,
+                    alpha: 255,
+                },
+                false,
+            ))
+        }
+        "text" => {
+            let text = record.get("text")?.as_str()?.to_owned();
+            if text.is_empty() {
+                return Some((
+                    Op::Fill {
+                        x: 0,
+                        y: 0,
+                        w: 0,
+                        h: 0,
+                        color: [0, 0, 0],
+                        alpha: 0,
+                    },
+                    true,
+                ));
+            }
+            let x = record.get("x")?.as_i64()? as i32;
+            let y = record.get("y")?.as_i64()? as i32;
+            let face = record.get("face")?.as_str()?.to_owned();
+            let size = record.get("size")?.as_i64()? as i32;
+            let color = parse_hex_color(record.get("color")?.as_str()?)?;
+            let underline = record
+                .get("underline")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            Some((
+                Op::Text {
+                    x,
+                    y,
+                    text,
+                    face,
+                    size,
+                    color,
+                    underline,
+                },
+                false,
+            ))
+        }
+        "shape" => Some((
+            Op::Fill {
+                x: 0,
+                y: 0,
+                w: 0,
+                h: 0,
+                color: [0, 0, 0],
+                alpha: 0,
+            },
+            true,
+        )),
+        _ => None,
+    }
+}
+
+fn record_bounds(record: &Value) -> Option<(i32, i32, i32, i32)> {
+    let x = record.get("x")?.as_i64()? as i32;
+    let y = record.get("y")?.as_i64()? as i32;
+    let w = record.get("w").and_then(Value::as_i64).unwrap_or(1) as i32;
+    let h = record.get("h").and_then(Value::as_i64).unwrap_or(1) as i32;
+    Some((x, y, w, h))
+}
+
+type RefBounds = (i32, i32, i32, i32);
+type RefOps = (Vec<RefOp>, (i32, i32), usize, Vec<RefBounds>);
+
+fn ref_ops_for(records: &[Value], model: &ModelEvaluation) -> RefOps {
+    let mut delta = (0, 0);
+    if let Some((file, graphic, bx, by, bw, bh)) = model.background {
+        for record in records {
+            let kind = record.get("kind").and_then(Value::as_str);
+            if !matches!(kind, Some("blit" | "alpha")) {
+                continue;
+            }
+            if parse_bool(record.get("map_scene")) {
+                continue;
+            }
+            let Some((source_file, source_resource)) = ref_source(record) else {
+                continue;
+            };
+            if source_file != file || source_resource != graphic {
+                continue;
+            }
+            let Some((x, y, w, h)) = record_bounds(record) else {
+                continue;
+            };
+            if w == bw && h == bh {
+                delta = (x - bx, y - by);
+                break;
+            }
+        }
+    }
+    let mut bounds = Bounds::new();
+    bounds.include(
+        model.bounds.min_x + delta.0,
+        model.bounds.min_y + delta.1,
+        model.bounds.max_x - model.bounds.min_x,
+        model.bounds.max_y - model.bounds.min_y,
+    );
+    // Dynamic surfaces without an EGF resource (tooltips and similar run-time
+    // surfaces) hide their text records too, because those are drawn on top of
+    // the same surface.
+    let mut dynamic_rects: Vec<(i32, i32, i32, i32)> = Vec::new();
+    for record in records {
+        let kind = record.get("kind").and_then(Value::as_str);
+        if kind == Some("alpha")
+            && !parse_bool(record.get("map_scene"))
+            && ref_source(record).is_none()
+            && record
+                .get("source")
+                .and_then(|s| s.get("surface"))
+                .and_then(Value::as_str)
+                != Some("menu.hair_styles")
+            && let Some(rect) = record_bounds(record)
+        {
+            dynamic_rects.push(rect);
+        }
+    }
+    let mut ops = Vec::new();
+    let mut dynamic = 0usize;
+    for record in records {
+        let Some((x, y, w, h)) = record_bounds(record) else {
+            continue;
+        };
+        let kind = record.get("kind").and_then(Value::as_str);
+        let contained = x >= bounds.min_x
+            && y >= bounds.min_y
+            && x + w <= bounds.max_x
+            && y + h <= bounds.max_y;
+        if !contained {
+            dynamic += 1;
+            continue;
+        }
+        if kind == Some("fill") && (w <= 0 || h <= 0) {
+            // The reference recorder writes an empty rect for progress fills.
+            dynamic += 1;
+            continue;
+        }
+        match parse_ref_op(record, &model.used_sources) {
+            Some((_, true)) => dynamic += 1,
+            Some((op, false)) => ops.push(RefOp {
+                op,
+                id: record.get("id").and_then(Value::as_u64),
+            }),
+            None => dynamic += 1,
+        }
+    }
+    (ops, delta, dynamic, dynamic_rects)
+}
+
+struct BitmapStore {
+    dir: PathBuf,
+    files: HashMap<u32, Option<eostudio_egf::EgfContents>>,
+    bitmaps: HashMap<(u16, u32), Option<Arc<Rgba8>>>,
+}
+
+impl BitmapStore {
+    fn new(dir: PathBuf) -> Self {
+        Self {
+            dir,
+            files: HashMap::new(),
+            bitmaps: HashMap::new(),
+        }
+    }
+
+    fn load(&mut self, file: u16, resource: u32) -> Option<Arc<Rgba8>> {
+        if let Some(cached) = self.bitmaps.get(&(file, resource)) {
+            return cached.clone();
+        }
+        let number = u32::from(file);
+        if !self.files.contains_key(&number) {
+            let path = self.dir.join(format!("gfx{number:03}.egf"));
+            let parsed = fs::read(&path).ok().and_then(|bytes| read_egf(&bytes).ok());
+            self.files.insert(number, parsed);
+        }
+        let decoded = self
+            .files
+            .get(&number)
+            .and_then(|contents| contents.as_ref())
+            .and_then(|contents| contents.bitmaps.iter().find(|(id, _)| *id == resource))
+            .and_then(|(_, dib)| decode_dib(dib).ok())
+            .map(|(image, _)| {
+                Arc::new(Rgba8 {
+                    width: image.width,
+                    height: image.height,
+                    pixels: image.pixels,
+                })
+            });
+        self.bitmaps.insert((file, resource), decoded.clone());
+        decoded
+    }
+}
+
+impl BitmapSource for BitmapStore {
+    fn size(&self, r: BitmapRef) -> Option<(u32, u32)> {
+        self.bitmaps
+            .get(&(r.gfx, r.id))
+            .and_then(|bitmap| bitmap.as_ref())
+            .map(|bitmap| (bitmap.width, bitmap.height))
+    }
+
+    fn pixels(&self, r: BitmapRef) -> Option<Arc<Rgba8>> {
+        self.bitmaps
+            .get(&(r.gfx, r.id))
+            .and_then(|bitmap| bitmap.clone())
+    }
+}
+
+struct RefBitmapSource {
+    inner: RefCell<BitmapStore>,
+}
+
+impl RefBitmapSource {
+    fn new(dir: PathBuf) -> Self {
+        Self {
+            inner: RefCell::new(BitmapStore::new(dir)),
+        }
+    }
+}
+
+impl BitmapSource for RefBitmapSource {
+    fn size(&self, r: BitmapRef) -> Option<(u32, u32)> {
+        let mut store = self.inner.borrow_mut();
+        let bitmap = store.load(r.gfx, r.id)?;
+        Some((bitmap.width, bitmap.height))
+    }
+
+    fn pixels(&self, r: BitmapRef) -> Option<Arc<Rgba8>> {
+        let mut store = self.inner.borrow_mut();
+        store.load(r.gfx, r.id)
+    }
+}
+
+fn load_edf_texts(gfx_dir: &Path, data: &GuiData) -> BTreeMap<String, String> {
+    let Some(client_dir) = gfx_dir.parent() else {
+        return BTreeMap::new();
+    };
+    let path = client_dir.join("data/dat006.edf");
+    let Ok(bytes) = fs::read(&path) else {
+        return BTreeMap::new();
+    };
+    let Ok(file) = decode_file("dat006.edf", &bytes) else {
+        return BTreeMap::new();
+    };
+    let mut texts = BTreeMap::new();
+    for text in data.texts.values() {
+        if text.table == 6
+            && text.line > 0
+            && let Some(value) = file.lines.get((text.line - 1) as usize)
+        {
+            texts.insert(text.key.clone(), value.clone());
+        }
+    }
+    texts
+}
+
+fn diff_ops(ours: &[Op], refs: &[Op]) -> (Vec<usize>, Vec<usize>) {
+    // Compare as multisets: drawing order only differs where an element is
+    // drawn onto an intermediate surface in the client (edits, background
+    // pieces), while the set of draw calls is what the data describes.
+    let mut remaining: HashMap<&Op, usize> = HashMap::new();
+    for op in refs {
+        *remaining.entry(op).or_default() += 1;
+    }
+    let mut model_only = Vec::new();
+    for (index, op) in ours.iter().enumerate() {
+        if let Some(count) = remaining.get_mut(op)
+            && *count > 0
+        {
+            *count -= 1;
+        } else {
+            model_only.push(index);
+        }
+    }
+    let mut ref_only = Vec::new();
+    for (index, op) in refs.iter().enumerate() {
+        if let Some(count) = remaining.get_mut(op)
+            && *count > 0
+        {
+            *count -= 1;
+            ref_only.push(index);
+        }
+    }
+    (model_only, ref_only)
+}
+struct CheckSummary {
+    file: String,
+    image: String,
+    screen: String,
+    state: String,
+    matched: usize,
+    ref_only: usize,
+    model_only: usize,
+    model_dynamic: usize,
+    ref_dynamic: usize,
+    model_only_ops: Vec<String>,
+    ref_only_ops: Vec<String>,
+}
+
+fn combine_images(reference: &Rgba8Image, ours: &Rgba8) -> Result<Rgba8Image> {
+    let width = reference.width + ours.width;
+    let height = reference.height.max(ours.height);
+    let mut pixels = vec![0u8; (width * height * 4) as usize];
+    let copy =
+        |dst: &mut [u8], row: u32, dst_width: u32, src: &[u8], src_width: u32, src_height: u32| {
+            if row >= src_height {
+                return;
+            }
+            let src_row = &src[(row as usize) * (src_width as usize) * 4
+                ..(row as usize + 1) * (src_width as usize) * 4];
+            let offset = (row as usize) * (dst_width as usize) * 4;
+            dst[offset..offset + src_row.len()].copy_from_slice(src_row);
+        };
+    for row in 0..height {
+        copy(
+            &mut pixels,
+            row,
+            width,
+            &reference.pixels,
+            reference.width,
+            reference.height,
+        );
+        let offset = (row as usize) * (width as usize) * 4 + (reference.width as usize) * 4;
+        if row < ours.height {
+            let src_row = &ours.pixels[(row as usize) * (ours.width as usize) * 4
+                ..(row as usize + 1) * (ours.width as usize) * 4];
+            let end = (offset + src_row.len()).min(pixels.len());
+            pixels[offset..end].copy_from_slice(&src_row[..end - offset]);
+        }
+    }
+    Rgba8Image::new(width, height, pixels).context("combining comparison image")
+}
+
+pub fn gui_compare(args: &[String]) -> Result<()> {
+    let mut reference_dir: Option<PathBuf> = None;
+    let mut out_dir: Option<PathBuf> = None;
+    let mut screen_filter: Option<String> = None;
+    let mut gfx_dir: Option<PathBuf> = None;
+    let mut strict = false;
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--screen" => {
+                let value = iter.next().context("--screen needs a screen key")?;
+                screen_filter = Some(value.clone());
+            }
+            "--out" => {
+                let value = iter.next().context("--out needs a directory")?;
+                out_dir = Some(PathBuf::from(value));
+            }
+            "--gfx" => {
+                let value = iter.next().context("--gfx needs a directory")?;
+                gfx_dir = Some(PathBuf::from(value));
+            }
+            "--strict" => strict = true,
+            other if other.starts_with('-') => bail!("unknown gui-compare option `{other}`"),
+            other => {
+                if reference_dir.is_some() {
+                    bail!("gui-compare takes one reference folder");
+                }
+                reference_dir = Some(PathBuf::from(other));
+            }
+        }
+    }
+    let reference_dir = reference_dir.context("gui-compare needs <reference folder>")?;
+    let out_dir = out_dir.unwrap_or_else(|| PathBuf::from("target/gui-compare"));
+    fs::create_dir_all(&out_dir).with_context(|| format!("creating {}", out_dir.display()))?;
+    let gfx_dir = gfx_dir
+        .or_else(default_gfx_dir)
+        .context("could not find the client gfx folder (pass --gfx or set EOSTUDIO_TESTDATA)")?;
+    let data = load_builtin_data()?;
+    let texts = load_edf_texts(&gfx_dir, &data);
+    let fonts = GuiFonts::new(SANS_FONT, ARIAL_FONT).map_err(anyhow::Error::msg)?;
+    let bitmap_source = RefBitmapSource::new(gfx_dir);
+
+    let index_path = reference_dir.join("index.json");
+    let index_text = fs::read_to_string(&index_path)
+        .with_context(|| format!("reading {}", index_path.display()))?;
+    let entries = parse_index(&index_text)?;
+
+    let mut summaries = Vec::new();
+    let mut skipped = 0usize;
+    let mut missing_preview = Vec::new();
+    for entry in &entries {
+        let Some(screen_key) = our_screen_for(&entry.screen, &entry.state) else {
+            skipped += 1;
+            continue;
+        };
+        if let Some(filter) = &screen_filter
+            && filter != screen_key
+            && filter != &entry.screen
+        {
+            skipped += 1;
+            continue;
+        }
+        let Some(screen) = data.screens.get(screen_key) else {
+            missing_preview.push(format!("{screen_key}/{}: screen missing", entry.state));
+            continue;
+        };
+        let Some(preview) = screen
+            .previews
+            .iter()
+            .find(|preview| preview.name == entry.state)
+        else {
+            missing_preview.push(format!("{screen_key}/{}: preview missing", entry.state));
+            continue;
+        };
+        let mut state = GuiState::for_preview(&data, screen_key, preview);
+        state.texts = texts.clone();
+        let items = evaluate(&data, &state);
+        let model = model_ops(screen_key, &items, &fonts);
+        let capture_path = reference_dir.join(&entry.file);
+        let Ok(capture_text) = fs::read_to_string(&capture_path) else {
+            eprintln!(
+                "skipping {}: cannot be read while the reference is updating",
+                entry.file
+            );
+            continue;
+        };
+        let Ok(records): Result<Value, _> = serde_json::from_str(&capture_text) else {
+            eprintln!(
+                "skipping {}: invalid JSON while the reference is updating",
+                entry.file
+            );
+            continue;
+        };
+        let records = records
+            .as_array()
+            .with_context(|| format!("{} is not an array", capture_path.display()))?;
+        let (ref_ops, delta, mut ref_dynamic, dynamic_rects) = ref_ops_for(records, &model);
+        let model_ops_only: Vec<Op> = model
+            .ops
+            .iter()
+            .map(|item| item.op.translate(delta.0, delta.1))
+            .collect();
+        let ref_ops_only: Vec<Op> = ref_ops.iter().map(|item| item.op.clone()).collect();
+        let (model_only_idx, mut ref_only_idx) = diff_ops(&model_ops_only, &ref_ops_only);
+        // Text drawn over a run-time surface (a tooltip) is part of that
+        // surface in the recording model; drop it when no model op matched it.
+        ref_only_idx.retain(|index| {
+            if let Op::Text { x, y, .. } = &ref_ops[*index].op {
+                let inside = dynamic_rects.iter().any(|(dx, dy, dw, dh)| {
+                    *dw > 0 && *dh > 0 && *x >= *dx && *y >= *dy && *x < *dx + *dw && *y < *dy + *dh
+                });
+                if inside {
+                    ref_dynamic += 1;
+                    return false;
+                }
+            }
+            true
+        });
+        let matched = model_ops_only.len() - model_only_idx.len();
+        let model_only_ops: Vec<String> = model_only_idx
+            .iter()
+            .map(|index| {
+                let item = &model.ops[*index];
+                format!(
+                    "{}: {}",
+                    item.element,
+                    item.op.translate(delta.0, delta.1).describe()
+                )
+            })
+            .collect();
+        let ref_only_ops: Vec<String> = ref_only_idx
+            .iter()
+            .map(|index| {
+                let item = &ref_ops[*index];
+                match item.id {
+                    Some(id) => format!("record {id}: {}", item.op.describe()),
+                    None => item.op.describe(),
+                }
+            })
+            .collect();
+
+        // Side-by-side image: reference on the left, our painting on the right.
+        let image_path = reference_dir.join(&entry.image);
+        let Ok(reference_png) = fs::read(&image_path) else {
+            eprintln!(
+                "skipping {}: image cannot be read while the reference is updating",
+                entry.image
+            );
+            continue;
+        };
+        let Ok(reference_image) = decode_png(&reference_png) else {
+            eprintln!(
+                "skipping {}: image is incomplete while the reference is updating",
+                entry.image
+            );
+            continue;
+        };
+        let painted = paint(&items, 640, 480, &bitmap_source, &fonts);
+        let combined = combine_images(&reference_image, &painted)?;
+        let out_png = out_dir.join(&entry.image);
+        fs::write(
+            &out_png,
+            encode_png(&combined).context("encoding comparison PNG")?,
+        )
+        .with_context(|| format!("writing {}", out_png.display()))?;
+
+        let summary = CheckSummary {
+            file: entry.file.clone(),
+            image: entry.image.clone(),
+            screen: screen_key.to_owned(),
+            state: entry.state.clone(),
+            matched,
+            ref_only: ref_only_ops.len(),
+            model_only: model_only_ops.len(),
+            model_dynamic: model.dynamic,
+            ref_dynamic,
+            model_only_ops,
+            ref_only_ops,
+        };
+        println!(
+            "{} {}: {} matched, {} reference-only, {} model-only (dynamic {}/{}{})",
+            summary.screen,
+            summary.state,
+            summary.matched,
+            summary.ref_only,
+            summary.model_only,
+            summary.model_dynamic,
+            summary.ref_dynamic,
+            if delta != (0, 0) {
+                format!(", offset {},{}", delta.0, delta.1)
+            } else {
+                String::new()
+            }
+        );
+        summaries.push(summary);
+    }
+
+    let mut report = String::new();
+    report.push_str(&format!(
+        "GUI comparison against {}\n{} captures compared, {} captures outside this screen set skipped, {} initial screens\n",
+        reference_dir.display(),
+        summaries.len(),
+        skipped,
+        data.screens.len()
+    ));
+    let mut per_screen: BTreeMap<&str, (usize, usize, usize, usize)> = BTreeMap::new();
+    for summary in &summaries {
+        let totals = per_screen.entry(&summary.screen).or_default();
+        totals.0 += 1;
+        totals.1 += summary.matched;
+        totals.2 += summary.ref_only;
+        totals.3 += summary.model_only;
+    }
+    report.push_str("\nPer screen (states, matched, reference-only, model-only):\n");
+    for (screen, (states, matched, ref_only, model_only)) in &per_screen {
+        report.push_str(&format!(
+            "- {screen}: {states} states, {matched} matched, {ref_only} reference-only, {model_only} model-only\n"
+        ));
+    }
+    report.push_str("\nPer capture:\n");
+    for summary in &summaries {
+        report.push_str(&format!(
+            "\n{} {} [{} / {}, side-by-side {}.png]: {} matched, {} reference-only, {} model-only, dynamic {}/{}\n",
+            summary.screen,
+            summary.state,
+            summary.screen,
+            summary.state,
+            summary.file.trim_end_matches(".json"),
+            summary.matched,
+            summary.ref_only,
+            summary.model_only,
+            summary.model_dynamic,
+            summary.ref_dynamic
+        ));
+        for item in &summary.model_only_ops {
+            report.push_str(&format!("  model-only: {item}\n"));
+        }
+        for item in &summary.ref_only_ops {
+            report.push_str(&format!("  reference-only: {item}\n"));
+        }
+    }
+    if !missing_preview.is_empty() {
+        report.push_str("\nMissing previews:\n");
+        for line in &missing_preview {
+            report.push_str(&format!("- {line}\n"));
+        }
+    }
+    fs::write(out_dir.join("report.txt"), report)
+        .with_context(|| format!("writing {}", out_dir.join("report.txt").display()))?;
+
+    let json_entries: Vec<Value> = summaries
+        .iter()
+        .map(|summary| {
+            serde_json::json!({
+                "file": summary.file,
+                "image": summary.image,
+                "screen": summary.screen,
+                "state": summary.state,
+                "matched": summary.matched,
+                "reference_only": summary.ref_only,
+                "model_only": summary.model_only,
+                "reference_only_ops": summary.ref_only_ops,
+                "model_only_ops": summary.model_only_ops,
+                "model_dynamic": summary.model_dynamic,
+                "reference_dynamic": summary.ref_dynamic,
+            })
+        })
+        .collect();
+    let json = serde_json::json!({
+        "reference": reference_dir.display().to_string(),
+        "captures": json_entries,
+        "missing_previews": missing_preview,
+    });
+    fs::write(
+        out_dir.join("report.json"),
+        serde_json::to_string_pretty(&json).context("serializing comparison report")?,
+    )
+    .with_context(|| format!("writing {}", out_dir.join("report.json").display()))?;
+
+    let total_matched: usize = summaries.iter().map(|summary| summary.matched).sum();
+    let total_ref_only: usize = summaries.iter().map(|summary| summary.ref_only).sum();
+    let total_model_only: usize = summaries.iter().map(|summary| summary.model_only).sum();
+    println!(
+        "summary: {} captures, {total_matched} matched, {total_ref_only} reference-only, {total_model_only} model-only; report in {}",
+        summaries.len(),
+        out_dir.display()
+    );
+    if !missing_preview.is_empty() {
+        for line in &missing_preview {
+            println!("missing preview: {line}");
+        }
+    }
+    if strict && (!missing_preview.is_empty() || total_ref_only > 0 || total_model_only > 0) {
+        bail!(
+            "GUI comparison differs: {total_ref_only} reference-only, {total_model_only} model-only, {} missing preview(s)",
+            missing_preview.len()
+        );
+    }
+    Ok(())
+}

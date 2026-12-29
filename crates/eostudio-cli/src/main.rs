@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
+mod gui_tools;
+
 use anyhow::{Context, Result, bail};
 use eostudio_core::idlock::{self, IdLock, IdMapping};
 use eostudio_core::index::RefIndex;
@@ -69,6 +71,10 @@ commands:
                                     update project schemas from a preset (additive changes)
   validate <project_dir> [--json]   validate a project and report problems
   survey <server_dir> <client_dir>  print the M0.4/M0.5 markdown survey tables
+  gui-check [folder] [--strict] [--client DIR]
+                                    check built-in or project GUI data
+  gui-compare <reference_dir> [--screen KEY] [--out DIR] [--gfx DIR] [--strict]
+                                    compare GUI previews with client captures
   merge-ids <base> <ours> <theirs> [<marker-size> <path>]
                                     git merge driver for ids.lock.toml
 
@@ -370,6 +376,14 @@ fn run() -> Result<()> {
                 bail!("survey takes exactly two directories");
             }
             survey(Path::new(&server), Path::new(&client))
+        }
+        Some("gui-check") => {
+            let rest: Vec<String> = args.collect();
+            gui_tools::gui_check(&rest)
+        }
+        Some("gui-compare") => {
+            let rest: Vec<String> = args.collect();
+            gui_tools::gui_compare(&rest)
         }
         Some("merge-ids") => {
             let base = args
