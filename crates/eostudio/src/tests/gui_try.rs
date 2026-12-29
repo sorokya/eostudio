@@ -827,14 +827,14 @@ fn contents_groups_item_names_help_collapse_and_splitter() {
             .is_some_and(|text| !text.is_empty()),
         "the selected row shows its help line"
     );
-    let _ = h.ui()[props].select(bevel::PropertyId::new(13));
+    h.ui()[props].select(bevel::PropertyId::new(13));
     assert!(
         h.ui()[props]
             .selected_description()
             .is_some_and(|text| text.contains("armor")),
         "selecting a row shows that row's help"
     );
-    let _ = h.ui()[props].select(bevel::PropertyId::new(5));
+    h.ui()[props].select(bevel::PropertyId::new(5));
     assert!(
         h.ui()[props]
             .selected_description()
