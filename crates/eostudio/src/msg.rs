@@ -42,6 +42,7 @@ pub enum Msg {
     CoordPicker(CoordPickerMsg),
     Preview(PreviewMsg),
     Formula(FormulaMsg),
+    ClientDrawing(ClientDrawingMsg),
     Gfx(GfxMsg),
     Paint(PaintMsg),
     Schema(SchemaMsg),
@@ -56,6 +57,102 @@ pub enum Msg {
     Status(StatusMsg),
     Compare(CompareMsg),
     Start(StartMsg),
+}
+
+/// Events from the shared Client Drawing editor panels.
+#[derive(Debug, Clone)]
+pub enum ClientDrawingMsg {
+    /// A grid edit could not be used.
+    Noop,
+    /// The Client Drawing document was resized.
+    Resize {
+        doc: DocKey,
+        width: i32,
+        height: i32,
+    },
+    /// The Client Drawing document switched tabs.
+    Tab { doc: DocKey, tab: usize },
+    /// A row in a Client Drawing document list was selected.
+    SelectRow { doc: DocKey, tab: usize, row: usize },
+    /// A scalar value was edited.
+    SetField {
+        doc: DocKey,
+        row: usize,
+        value: eostudio_core::client_tables::FieldValue,
+    },
+    /// A per-frame effect position grid cell was edited.
+    SetGridField {
+        doc: DocKey,
+        row: usize,
+        col: usize,
+        value: i64,
+    },
+    /// One scalar value was reset to the client default.
+    ResetField { doc: DocKey, row: usize },
+    /// Every value of the current entry was reset to the client default.
+    ResetAll { doc: DocKey },
+    /// Open the graphic picker for a panel row's graphic field.
+    OpenGraphicPicker { doc: DocKey, row: usize },
+    /// Open a picture choice popup for a panel row.
+    OpenPictureChoice { doc: DocKey, row: usize },
+    /// A picture choice popup row was picked.
+    PickPictureChoice {
+        doc: DocKey,
+        row: usize,
+        choice: usize,
+    },
+    /// A compact document field row was edited.
+    SetDocumentField {
+        doc: DocKey,
+        row: usize,
+        axis: u8,
+        value: eostudio_core::client_tables::FieldValue,
+    },
+    /// One compact document row's values were reset to the client default.
+    ResetDocumentRow { doc: DocKey, row: usize },
+    /// Every compact document row on the active page was reset.
+    ResetDocumentAll { doc: DocKey },
+    /// Events from the Client Drawing document's Client View.
+    ClientEvent {
+        doc: DocKey,
+        event: crate::client_view::ClientViewEvent,
+    },
+    /// Toolbar action in the Client Drawing document's Client View.
+    ClientAction {
+        doc: DocKey,
+        action: ClientViewAction,
+    },
+    /// A compact document row was picked (for example Whole Figure).
+    SelectDocumentRow { doc: DocKey, row: usize },
+    /// Character Poses side choice (0 Front, 1 Back).
+    PoseSide { doc: DocKey, row: usize },
+    /// Character Poses gender choice (0 Female, 1 Male).
+    PoseGender { doc: DocKey, row: usize },
+    /// Positions pose choice (0 Standing, 1 Floor, 2 Chair).
+    PositionPose { doc: DocKey, row: usize },
+    /// Reset the named client drawing fields of one entry to their defaults.
+    ResetOffset {
+        doc: DocKey,
+        group: eostudio_core::client_tables::ClientGroup,
+        key: String,
+        fields: Vec<String>,
+    },
+    /// Open the Export Client Drawing dialog.
+    ExportOpen,
+    /// The export dialog chose a format row.
+    ExportFormat(usize),
+    /// The export dialog's output folder changed.
+    ExportOutput(String),
+    /// Browse for the export dialog's output folder.
+    ExportBrowse,
+    /// One category check box changed in the export dialog.
+    ExportCategory { index: usize, checked: bool },
+    /// Only changed values was toggled in the export dialog.
+    ExportChangedOnly(bool),
+    /// Start writing the Client Drawing export.
+    ExportStart,
+    /// The export dialog closed.
+    ExportResult(bevel::ModalResult),
 }
 
 /// Events from the Start page (dashboard, recent documents, quick create, builds).
@@ -122,8 +219,8 @@ pub enum CompareMsg {
     Resize(i32),
     /// Open the Compare With picker for a tree row (its node key).
     PickFromTree(String),
-    /// Open the Compare With picker for the active record/map document.
-    PickFromActive,
+    /// Open the Compare With picker for one record or map document (tab menu).
+    PickFromDocument(DocKey),
     /// The picker filter changed.
     PickerFilter(String),
     /// The picker's selection changed.
@@ -850,6 +947,21 @@ pub enum PaintLayerAction {
     MergeDown,
 }
 
+/// Toolbar and pointer actions for Paint's live Client View.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClientViewAction {
+    ZoomIn,
+    ZoomOut,
+    ResetZoom,
+    Fit,
+    Grid(bool),
+    Play(bool),
+    Direction(Direction),
+    PickPlace,
+    RandomPlace,
+    NextLayer,
+}
+
 /// Events from the graphics paint canvas document (Wave 3).
 #[derive(Debug, Clone)]
 pub enum PaintMsg {
@@ -877,6 +989,26 @@ pub enum PaintMsg {
     OnionSkin {
         doc: DocKey,
         checked: bool,
+    },
+    /// Show or hide the reference body behind worn graphics.
+    BodyShow {
+        doc: DocKey,
+        checked: bool,
+    },
+    /// Reference body opacity in percent (10..=100).
+    BodyStrength {
+        doc: DocKey,
+        value: i32,
+    },
+    /// Reference body skin row.
+    BodySkin {
+        doc: DocKey,
+        row: Option<usize>,
+    },
+    /// Reference body gender ('Female' = 0, 'Male' = 1).
+    BodyGender {
+        doc: DocKey,
+        row: Option<usize>,
     },
     HexChanged {
         doc: DocKey,
@@ -944,6 +1076,40 @@ pub enum PaintMsg {
         width: i32,
         height: i32,
     },
+    /// Toggle the live Client View beside the canvas.
+    ClientView {
+        visible: bool,
+    },
+    /// Pointer events on the divider between the canvas and Client View.
+    ClientDivider {
+        doc: DocKey,
+        event: MouseEvent,
+    },
+    /// Events from the live Client View viewport.
+    ClientEvent {
+        doc: DocKey,
+        event: crate::client_view::ClientViewEvent,
+    },
+    /// Toolbar action inside the live Client View.
+    ClientAction {
+        doc: DocKey,
+        action: ClientViewAction,
+    },
+    /// The Edit Offsets button in Paint's Client View toolbar was toggled.
+    EditOffsets {
+        doc: DocKey,
+        checked: bool,
+    },
+    /// A slow Client View map scene finished building on a worker thread.
+    ClientSceneReady {
+        doc: DocKey,
+        result: Box<crate::client_view::ClientAsyncResult>,
+    },
+    /// Test hook: force the Client View's next full map build onto a worker.
+    #[cfg(test)]
+    ForceAsyncMapForTest {
+        doc: DocKey,
+    },
 }
 
 /// How the Add Entry dialog will create the new graphics entry.
@@ -982,6 +1148,8 @@ pub enum GfxMsg {
         width: i32,
         height: i32,
     },
+    /// The graphics document's whole body was resized, for the adaptive details column.
+    DocBodyResize { doc: DocKey, width: i32 },
     /// A graphics entry row was selected.
     DocSelect { doc: DocKey, row: usize },
     /// The pointer moved over the graphics entry grid (or left it).
@@ -1079,6 +1247,18 @@ pub enum GfxMsg {
     SheetMouse { doc: DocKey, event: MouseEvent },
     /// Smooth scroll or pinch over the graphics library preview.
     DocPreviewMouse { doc: DocKey, event: MouseEvent },
+    /// Events from a graphics document's Client View.
+    DocClientEvent {
+        doc: DocKey,
+        event: crate::client_view::ClientViewEvent,
+    },
+    /// Toolbar action in a graphics document's Client View.
+    DocClientAction {
+        doc: DocKey,
+        action: ClientViewAction,
+    },
+    /// Effect preview target (On Character / On NPC).
+    DocEffectTarget { doc: DocKey, on_npc: bool },
     /// Smooth scroll or pinch over the sheet preview.
     SheetPreviewMouse { doc: DocKey, event: MouseEvent },
     /// The frame grid area was resized.
@@ -1107,6 +1287,7 @@ impl GfxMsg {
             Self::OpenPicker { doc, .. }
             | Self::DocFilter { doc, .. }
             | Self::DocResize { doc, .. }
+            | Self::DocBodyResize { doc, .. }
             | Self::DocSelect { doc, .. }
             | Self::DocGridHover { doc, .. }
             | Self::DocScroll { doc, .. }
@@ -1129,6 +1310,9 @@ impl GfxMsg {
             | Self::SheetZoomWheel { doc, .. }
             | Self::SheetMouse { doc, .. }
             | Self::DocPreviewMouse { doc, .. }
+            | Self::DocClientEvent { doc, .. }
+            | Self::DocClientAction { doc, .. }
+            | Self::DocEffectTarget { doc, .. }
             | Self::SheetPreviewMouse { doc, .. }
             | Self::SheetResize { doc, .. }
             | Self::SheetFrame { doc, .. }
@@ -1217,6 +1401,12 @@ pub enum MapMsg {
         doc: DocKey,
         visible: bool,
     },
+    /// The Layers panel opacity sliders changed (percent, 10..=100).
+    SetOpacity {
+        doc: DocKey,
+        spec: Option<u8>,
+        marker: Option<u8>,
+    },
     CenterOn {
         doc: DocKey,
         tile: Option<(i32, i32)>,
@@ -1252,8 +1442,18 @@ pub enum MapMsg {
         doc: DocKey,
         text: String,
     },
-    /// An Entity List row was selected (single click or keyboard).
+    /// An Entity List row was selected (keyboard or selection change).
     EntityActivate {
+        doc: DocKey,
+        node: Option<NodeId>,
+    },
+    /// An Entity List row was single-clicked (loads the row or toggles a group).
+    EntityClick {
+        doc: DocKey,
+        node: NodeId,
+    },
+    /// The pointer entered or left an Entity List row.
+    EntityHover {
         doc: DocKey,
         node: Option<NodeId>,
     },
@@ -1267,6 +1467,17 @@ pub enum MapMsg {
         doc: DocKey,
         row: usize,
     },
+    /// The rest timer after pointing at a warp destination fired.
+    WarpPictureRest {
+        doc: DocKey,
+        token: u64,
+    },
+    /// A background destination picture finished rendering.
+    WarpPictureReady {
+        doc: DocKey,
+        key: crate::map_doc::WarpPictureKey,
+        image: Option<bevel::Image>,
+    },
     /// The context menu asked for a return warp for the warp at `tile`.
     CreateReturnWarp {
         doc: DocKey,
@@ -1274,6 +1485,10 @@ pub enum MapMsg {
     },
     /// The Create Return Warp prompt/conflict dialog closed.
     ReturnWarpResult {
+        result: ModalResult,
+    },
+    /// The "move warps on other maps too?" prompt closed.
+    LandingMoveResult {
         result: ModalResult,
     },
     /// A stacked Entity List row was expanded.
@@ -1389,6 +1604,10 @@ pub enum CoordPickerMsg {
     #[allow(dead_code)] // available for scripted tests and callers
     CenterOn {
         tile: Option<(i32, i32)>,
+    },
+    /// The warp destination picker's apply-to choice changed.
+    WarpScope {
+        scope: crate::map_edit::warps::WarpDestinationScope,
     },
     /// The map selector link or drop button was clicked.
     OpenMapList,
@@ -1609,11 +1828,10 @@ pub enum MenuMsg {
     FindPrevious,
     GoTo,
     Validate,
-    /// Link every unresolved reference number in the project to its record.
-    LinkNumbers,
     UpdateSchemas,
     ImportProject,
     ExportProject(usize),
+    ExportClientDrawing,
     BuildProject,
     BuildTarget(String),
     BuildAll,
@@ -1633,10 +1851,14 @@ pub enum MenuMsg {
     CloseAllDocuments,
     /// Window > Close Others: close every other unpinned document.
     CloseOthers,
+    /// Tab menu Close Others: close every other unpinned document except `keep`.
+    CloseOthersExcept(DocKey),
     /// Window > Reopen Closed Tab.
     ReopenClosedTab,
     /// Window > Show in Project Tree: select the active document in the tree.
     ShowInProjectTree,
+    /// Tab menu Show in Project Tree: select `key` in the tree without activating it.
+    ShowInProjectTreeFor(DocKey),
     /// Edit > Insert Reference… for the active quest editor.
     InsertReference,
     /// Next / previous validation problem.
@@ -1662,6 +1884,11 @@ pub enum MenuMsg {
     PinTab,
     /// Unpin the active document tab.
     UnpinTab,
+    /// Tab menu Pin/Unpin Tab: pin or unpin `key` without activating it.
+    SetTabPinned {
+        key: DocKey,
+        pinned: bool,
+    },
 }
 
 /// Events from the dock host.
@@ -1674,6 +1901,8 @@ pub enum DockMsg {
     DocumentOrderChanged(Vec<String>),
     /// Double-clicking a document tab title promotes a preview tab to persistent.
     PromoteDocument(String),
+    /// Clicking the pin glyph on a pinned document tab unpins it.
+    TabPinClicked(String),
 }
 
 /// Project opening: the path prompt, its result, and the background load.
@@ -1682,6 +1911,10 @@ pub enum ProjectMsg {
     /// The typing pause timer fired after targeted edits: run the full
     /// derived-surface refresh once.
     TypingRefreshPause,
+    /// The quiet-pause timer fired: show the pending Link Records question if ready.
+    LinkPromptTimer,
+    /// The Link Records question closed with Yes or No.
+    LinkPromptResult(ModalResult),
     OpenDialogPath(String),
     OpenDialogBrowse,
     OpenDialogRecent(usize),
@@ -1748,6 +1981,8 @@ pub enum ViewMsg {
     ToggleMapWalkability,
     ToggleMapAnimate,
     ToggleMapOverlays,
+    /// Toggle the live Client View in Paint.
+    ToggleClientView,
     /// Main toolbar map tool radio buttons.
     MapTool(Tool),
     /// Main toolbar Brush shape dropdown preset.
@@ -1961,12 +2196,16 @@ pub enum QuestMsg {
     TextChanged { doc: DocKey, text: String },
     /// A completion item was accepted; command items act without inserting.
     CompletionAccepted { doc: DocKey, text: String },
-    /// F12: go to the state at the caret.
-    GotoState { doc: DocKey },
-    /// Shift+F12: show every reference to the state at the caret.
-    FindReferences { doc: DocKey },
-    /// F2: open the rename-state dialog.
-    RenameState { doc: DocKey },
+    /// F12 or the context menu: go to the state at `offset`, or at the caret when `None`.
+    GotoState { doc: DocKey, offset: Option<usize> },
+    /// Ctrl+click in the source text at a UTF-8 byte offset.
+    LinkClick { doc: DocKey, byte: usize },
+    /// Shift+F12 or the context menu: show references to the state at `offset`, or the
+    /// caret when `None`.
+    FindReferences { doc: DocKey, offset: Option<usize> },
+    /// F2 or the context menu: open the rename dialog for the state at `offset`, or the
+    /// caret when `None`.
+    RenameState { doc: DocKey, offset: Option<usize> },
     /// The rename dialog's edit changed.
     RenameText { doc: DocKey, text: String },
     /// The rename dialog closed.
@@ -2443,8 +2682,13 @@ pub enum ProblemsMsg {
         validate_ms: u64,
         announce: bool,
     },
-    /// A background count of unresolved numbers that can be linked finished.
-    LinkableReady { token: u64, count: usize },
+    /// A background summary of unresolved numbers that can be linked finished.
+    LinkableReady {
+        token: u64,
+        project_token: u64,
+        summary: eostudio_core::link::LinkableSummary,
+        offer: bool,
+    },
     /// Show or hide one severity in the list.
     SetSeverity(Severity, bool),
     /// Filter by one rule/category row (`None` or 0 is all rules).

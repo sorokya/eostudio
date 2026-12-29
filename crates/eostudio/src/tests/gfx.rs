@@ -721,25 +721,29 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
             .unwrap();
         let entry_id = gfx.entries[gfx.selected.expect("npc selected")].id;
         let frame = (gfx.clock.animate_passes() % 4) as u8;
+        let place = gfx
+            .client_state
+            .resolved_place(&project)
+            .expect("sample place");
+        let anchor = eostudio_render::map::tile_to_view((0, 0), place.tile());
         let expected = eostudio_render::npc_sprites(
             i64::from(entry_id),
             gfx.direction,
             eostudio_render::NpcAction::Walk,
             frame,
-            crate::iso_stage::stage_anchor(220, 200),
+            anchor,
             None,
             &source,
         );
         let scene = h.ui()[npc_preview].renderer().scene();
-        assert!(!scene.lines.is_empty(), "NPC preview uses iso stage");
         assert!(
-            scene.sprites.iter().any(|sprite| sprite.src == ground
-                && sprite.dst == crate::iso_stage::stage_anchor(220, 200))
+            scene.sprites.iter().any(|sprite| sprite.src.gfx == 3),
+            "NPC preview draws the real map"
         );
         for sprite in &expected {
             assert!(
                 scene.sprites.contains(sprite),
-                "NPC anchored on center tile"
+                "NPC anchored on the sample tile"
             );
         }
     }
@@ -754,15 +758,13 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
     h.render();
     {
         let scene = h.ui()[npc_preview].renderer().scene().clone();
-        assert_iso_fills_view(&scene, &source, 220, 200, "NPC sheet");
-        assert_character_on_centre_tile(
-            &scene,
-            &source,
-            Some(ground),
-            220,
-            200,
-            CentreTileAnchor::Feet,
-            "NPC sheet",
+        assert!(
+            scene.sprites.iter().any(|sprite| sprite.src.gfx == 3),
+            "NPC sheet draws the real map"
+        );
+        assert!(
+            scene.sprites.iter().any(|sprite| sprite.src.gfx == 21),
+            "NPC sheet draws the selected NPC"
         );
     }
     save_app_screenshot(&mut h, "m46-g1-npc-sheet.png");
@@ -778,16 +780,19 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
         .preview;
     let effect_scene = h.ui()[effect_preview].renderer().scene().clone();
     assert!(
-        !effect_scene.lines.is_empty(),
-        "effect preview uses iso stage"
+        effect_scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src.gfx == 3),
+        "effect preview draws the real map"
     );
     assert!(
         effect_scene
             .sprites
             .iter()
-            .any(|sprite| sprite.src == ground)
+            .any(|sprite| sprite.src.gfx == 24),
+        "effect preview draws the effect"
     );
-    assert_iso_fills_view(&effect_scene, &source, 220, 200, "Effects");
 
     // 4. Spell Icons: renamed, first frame only in thumbnails, client cell
     // preview with the client's hover frame switch.
@@ -930,8 +935,8 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
             .as_chunks::<4>()
             .0
             .iter()
-            .any(|pixel| pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0),
-        "gfx002 thumbnail draws source black opaque"
+            .any(|pixel| pixel[..3] == [8, 8, 8]),
+        "gfx002 thumbnail stays opaque on the client near-black backdrop"
     );
     let full_spec = crate::gfx_preview::ImageSpec {
         bitmap: BitmapRef::new(2, iface_id),
@@ -945,6 +950,14 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
             .0
             .iter()
             .all(|pixel| pixel[3] == 255)
+    );
+    assert!(
+        full.rgba()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| pixel[..3] == [0, 0, 0]),
+        "gfx002 full image keeps source black opaque"
     );
     assert!(!h.ui()[iface_preview].is_visible(), "scene viewport hidden");
     let iface_image = h.ui()[iface_image_view]
@@ -1064,8 +1077,10 @@ fn m46_g1_character_bodies_and_screenshot() {
         assert_eq!(gfx.character_action, expected_action, "action row {row}");
         assert_eq!(h.ui()[combo].selection(), Some(row));
         let scene = h.ui()[preview].renderer().scene();
-        assert!(!scene.lines.is_empty(), "action {row} uses iso stage");
-        assert!(scene.sprites.iter().any(|sprite| sprite.src == ground));
+        assert!(
+            scene.sprites.iter().any(|sprite| sprite.src.gfx == 3),
+            "action {row} uses the real map"
+        );
         assert!(
             source.size(BitmapRef::new(8, body_resource)).is_some(),
             "action {row} body sheet resource {body_resource} exists"
@@ -1257,15 +1272,19 @@ fn m46_g1_character_bodies_and_screenshot() {
     }));
     h.render();
     let bodies_scene = h.ui()[preview].renderer().scene().clone();
-    assert_iso_fills_view(&bodies_scene, &source, 220, 200, "Character Bodies");
-    assert_character_on_centre_tile(
-        &bodies_scene,
-        &source,
-        Some(ground),
-        220,
-        200,
-        CentreTileAnchor::Feet,
-        "Character Bodies",
+    assert!(
+        bodies_scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src.gfx == 3),
+        "Character Bodies draws the real map"
+    );
+    assert!(
+        bodies_scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src.gfx == eostudio_render::CHARACTER_CELL_GFX),
+        "Character Bodies draws the composed character cell"
     );
     save_app_screenshot(&mut h, "m46-g1-bodies.png");
 }
@@ -2727,4 +2746,44 @@ fn r5_used_by_shows_several_rows_at_1024() {
         link_rect.bottom() <= scroll_rect.bottom() - 4,
         "one usage fits the list without a tiny scroll bar: link {link_rect:?}, scroll {scroll_rect:?}"
     );
+}
+
+#[test]
+fn r7_interface_thumbnails_are_keyed_per_resource() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r7-interface-keyed") else {
+        eprintln!("skipping r7_interface_thumbnails_are_keyed_per_resource: test data is missing");
+        return;
+    };
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let _ = h.render();
+    for (file, resource, keyed) in [
+        ("gfx002", 124u32, true),
+        ("gfx002", 125, false),
+        ("gfx002", 140, true),
+        ("gfx002", 127, false),
+        ("gfx001", 104, true),
+        ("gfx001", 101, false),
+    ] {
+        if !project.gfx_ids(file).contains(&resource) {
+            continue;
+        }
+        let entry = gfx_lib::GfxEntry {
+            id: resource,
+            resources: vec![resource],
+        };
+        let image = crate::gfx_preview::entry_thumbnail(&project, &source, file, &entry)
+            .unwrap_or_else(|| panic!("{file} #{resource} thumbnail"));
+        let pixels = image.rgba().as_chunks::<4>().0;
+        if keyed {
+            assert!(
+                pixels.iter().any(|pixel| pixel[3] == 0),
+                "{file} #{resource} is see-through in the client"
+            );
+        } else {
+            assert!(
+                pixels.iter().all(|pixel| pixel[3] == 255),
+                "{file} #{resource} stays opaque on black"
+            );
+        }
+    }
 }

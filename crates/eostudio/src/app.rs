@@ -65,7 +65,7 @@ pub struct OpenProject {
     pub project: Arc<Project>,
     pub refs: Arc<RefIndex>,
     pub problems: Vec<Problem>,
-    pub linkable_numbers: usize,
+    pub linkable: eostudio_core::link::LinkableSummary,
     pub load_ms: u64,
     pub validate_ms: u64,
 }
@@ -104,6 +104,30 @@ fn quest_env_handles(documents: &[Document]) -> Vec<Arc<crate::quest_doc::QuestE
                 .clone()
         })
         .collect()
+}
+
+/// Full validation including the client-drawing picture checks that need
+/// bitmap dimensions from the app's bitmap source.
+pub(crate) fn validate_with_source(
+    project: &Project,
+    refs: &RefIndex,
+    source: Option<&AppBitmapSource>,
+) -> Vec<validate::Problem> {
+    let mut problems = validate::validate(project, refs);
+    if let Some(source) = source {
+        problems.extend(validate::validate_client_drawing_pictures(
+            project,
+            |file, id| {
+                let gfx = file.strip_prefix("gfx")?.parse::<u16>().ok()?;
+                eostudio_render::BitmapSource::size(
+                    source,
+                    eostudio_render::BitmapRef::new(gfx, id),
+                )
+            },
+        ));
+        validate::sort_problems(&mut problems);
+    }
+    problems
 }
 
 fn edit_project_fields<R>(
@@ -483,6 +507,8 @@ pub struct App {
     pub(crate) import_dialog: Option<dialogs::import::ImportDialog>,
     pub(crate) import_file_dialog: Option<bevel::FileDialog<Msg>>,
     pub(crate) export_dialog: Option<dialogs::export::ExportDialog>,
+    pub(crate) client_drawing_export_dialog:
+        Option<crate::client_drawing_export::ClientDrawingExportDialog>,
     pub(crate) build_dialog: Option<dialogs::build::BuildDialog>,
     /// The visible Validation Errors build dialog, if any.
     pub(crate) build_blocked_form: Option<FormId>,
@@ -510,6 +536,8 @@ pub struct App {
     pub(crate) quest_pick_session: Option<crate::quest_doc::QuestPickSession>,
     /// Shared renderer bitmap source for the open project.
     pub(crate) bitmaps: Option<AppBitmapSource>,
+    /// Project drawing-value generation last pushed to `bitmaps`.
+    pub(crate) bitmaps_tables_generation: u64,
     /// The document waiting for the answer to its "Save changes?" prompt.
     pub(crate) pending_close: Option<DocKey>,
     /// Documents waiting for the one Close All / Close Others prompt answer.
@@ -536,7 +564,7 @@ pub struct App {
     /// A field edit waiting for end-of-message targeted refresh.
     pending_targeted_refresh: Option<TargetedRefresh>,
     /// Debounced full refresh after targeted per-key edits.
-    typing_refresh_timer: Option<bevel::TimerId>,
+    pub(crate) typing_refresh_timer: Option<bevel::TimerId>,
     /// Background save state.
     save_state: SaveState,
     /// Reusable chooser for a tile with several stacked spawns/items.
@@ -561,6 +589,8 @@ pub struct App {
     pub(crate) map_edit_choices: Vec<crate::map_edit::entity_edit::EditChoice>,
     /// The pending Create Return Warp prompt/conflict dialog.
     pub(crate) pending_return_warp: Option<crate::map_edit::warps::PendingReturnWarp>,
+    /// The pending "move warps on other maps too?" question.
+    pub(crate) pending_landing_move: Option<crate::map_edit::warps::PendingLandingMove>,
     /// Pending Attach to NPC replacement confirmation, if any.
     pub(crate) pending_attach: Option<PendingAttach>,
     /// The open Replace Link message box form, closed on its result.
@@ -618,6 +648,8 @@ pub struct App {
     pub(crate) watch: crate::watch::WatchState,
     /// Crash-recovery snapshots and the restore dialog.
     pub(crate) recovery: crate::recovery::RecoveryState,
+    /// The pending or visible Link Records question after opening or reloading.
+    pub(crate) link_prompt: crate::dialogs::link_records::LinkPromptState,
     /// Map editor Palette / Properties dock (created when the first map opens).
     pub(crate) palette_dock: Option<crate::map_edit::palette::PaletteUi>,
     /// Map editor Entity List dock (created when the first map opens).
@@ -811,6 +843,7 @@ impl Application for App {
             import_dialog: None,
             import_file_dialog: None,
             export_dialog: None,
+            client_drawing_export_dialog: None,
             build_dialog: None,
             build_blocked_form: None,
             targets_dialog: None,
@@ -829,6 +862,7 @@ impl Application for App {
             quest_pick,
             quest_pick_session: None,
             bitmaps: None,
+            bitmaps_tables_generation: 0,
             pending_close: None,
             pending_bulk_close: None,
             closed_tabs: Vec::new(),
@@ -854,6 +888,7 @@ impl Application for App {
             paste_exact_replace: false,
             map_edit_choices: Vec::new(),
             pending_return_warp: None,
+            pending_landing_move: None,
             pending_attach: None,
             attach_prompt_form: None,
             last_picked_map: None,
@@ -888,6 +923,7 @@ impl Application for App {
             gfx_usage_cache: MapUsageCache::new(),
             watch: crate::watch::WatchState::default(),
             recovery: crate::recovery::RecoveryState::default(),
+            link_prompt: crate::dialogs::link_records::LinkPromptState::default(),
             palette_dock: None,
             entity_list_dock: None,
             properties_dock: None,
@@ -964,12 +1000,19 @@ impl Application for App {
             .text(crate::shell::status::MESSAGE)
             .map(str::to_owned);
         let revision = self.open.as_ref().map(|open| open.project.revision());
+        let background = message_is_background(&message);
+        if !background {
+            self.note_link_prompt_activity(ui);
+        }
         self.handle_message(message, ui);
         let targeted = self.pending_targeted_refresh.take();
 
         self.sync_active_map_edit(ui);
         self.sync_preview_promotions(ui);
         let revision_changed = revision != self.open.as_ref().map(|open| open.project.revision());
+        if revision_changed {
+            self.sync_link_prompt_after_edit(ui);
+        }
         let live_stroke = self.has_live_map_stroke();
         if revision_changed || self.deferred_paint_refresh || targeted.is_some() {
             if live_stroke {
@@ -1016,7 +1059,32 @@ impl Application for App {
         self.sync_map_context_status(ui, status_changed);
         crate::recovery::on_app_update(self, ui);
         self.run_pending_after_save_actions(ui);
+        self.pump_link_prompt(ui);
     }
+}
+
+/// Background results and timers that must not count as the user working.
+fn message_is_background(message: &Msg) -> bool {
+    matches!(
+        message,
+        Msg::Project(crate::msg::ProjectMsg::TypingRefreshPause)
+            | Msg::Project(crate::msg::ProjectMsg::LinkPromptTimer)
+            | Msg::Project(crate::msg::ProjectMsg::Loaded { .. })
+            | Msg::Problems(crate::msg::ProblemsMsg::Validate)
+            | Msg::Problems(crate::msg::ProblemsMsg::FullReady { .. })
+            | Msg::Problems(crate::msg::ProblemsMsg::LinkableReady { .. })
+            | Msg::Recovery(_)
+            | Msg::Watch(_)
+            | Msg::Work(crate::dialogs::messages::WorkMsg::JobProgress { .. })
+            | Msg::Work(crate::dialogs::messages::WorkMsg::ImportFinished { .. })
+            | Msg::Work(crate::dialogs::messages::WorkMsg::SaveFinished { .. })
+            | Msg::Work(crate::dialogs::messages::WorkMsg::BuildFinished { .. })
+            | Msg::Git(crate::msg::GitMsg::StatusReady { .. })
+            | Msg::Git(crate::msg::GitMsg::NetworkDone { .. })
+            | Msg::Start(crate::msg::StartMsg::Tick)
+            | Msg::Find(crate::msg::FindMsg::ThumbReady(_))
+            | Msg::Ref(crate::msg::RefMsg::ThumbReady(_))
+    )
 }
 
 /// Refreshes only the open record editors showing a reference to the
@@ -1188,10 +1256,32 @@ impl App {
     /// record editors (reference grids and fields), open tab titles, the
     /// window menu, the search index and Find results.
     fn refresh_after_project_revision(&mut self, ui: &mut Ui<Msg>) {
-        if self.open.is_none() {
+        let Some(open) = self.open.as_ref() else {
             return;
-        }
+        };
+        let generation = open.project.client_tables_generation();
+        let tables_changed = if generation != self.bitmaps_tables_generation {
+            let tables = open.project.client_tables.clone();
+            if let Some(source) = self.bitmaps.as_ref() {
+                source.set_client_tables(&tables);
+            }
+            self.bitmaps_tables_generation = generation;
+            let tables = Arc::new(tables);
+            if let Some(service) = self.ref_ui.service.as_ref() {
+                service.set_client_tables(tables.clone());
+            }
+            self.tree.set_client_tables(tables.clone());
+            self.find.set_client_tables(tables);
+            true
+        } else {
+            false
+        };
         self.refresh_open_record_editors(ui);
+        if tables_changed {
+            self.refresh_client_drawing_previews(ui);
+            self.refresh_client_drawing_documents(ui);
+            self.schedule_validation(ui, None, false);
+        }
         let compare_keys: Vec<DocKey> = self
             .documents
             .iter()
@@ -1453,6 +1543,7 @@ impl App {
                         self.handle_problems(ui, crate::msg::ProblemsMsg::PlacesMenu { row });
                     }
                 } else if !git_panel::list_keyboard_context_menu(self, ui, point)
+                    && !crate::client_view::client_offset_context_menu(self, ui, point)
                     && !crate::map_edit::context_menu::map_context_menu(self, ui, point)
                     && !crate::editor::grid_ops::grid_context_menu(self, ui, point)
                     && !git_panel::editor_context_menu(self, ui, point)
@@ -1482,6 +1573,7 @@ impl App {
             Msg::CoordPicker(message) => self.handle_coord_picker_message(ui, message),
             Msg::Preview(message) => self.handle_preview_message(ui, message),
             Msg::Formula(message) => self.handle_formula_message(ui, message),
+            Msg::ClientDrawing(message) => self.handle_client_drawing_message(ui, message),
             Msg::Gfx(message) => self.handle_gfx_message(ui, message),
             Msg::Paint(message) => self.handle_paint_message(ui, message),
             Msg::Schema(message) => crate::schema_doc::handle_message(self, ui, message),
@@ -1530,8 +1622,13 @@ impl App {
             MenuMsg::NextDocument => self.cycle_document(ui, true),
             MenuMsg::PreviousDocument => self.cycle_document(ui, false),
             MenuMsg::CloseOthers => self.close_others_documents(ui),
+            MenuMsg::CloseOthersExcept(key) => self.close_others_except(ui, &key),
             MenuMsg::ReopenClosedTab => self.reopen_closed_tab(ui),
             MenuMsg::ShowInProjectTree => self.show_active_in_project_tree(ui),
+            MenuMsg::ShowInProjectTreeFor(key) => {
+                let _ = self.show_document_in_project_tree(ui, &key);
+                self.refresh_commands(ui);
+            }
             MenuMsg::NextProblem => self.problem_next(ui, true),
             MenuMsg::PreviousProblem => self.problem_next(ui, false),
             MenuMsg::CloseProject => self.request_close_project(ui),
@@ -1576,10 +1673,10 @@ impl App {
                 }
             }
             MenuMsg::Validate => self.validate_project(ui),
-            MenuMsg::LinkNumbers => self.link_numbers_to_records(ui),
             MenuMsg::UpdateSchemas => self.open_schema_update_dialog(ui),
             MenuMsg::ImportProject => self.open_import_dialog(ui),
             MenuMsg::ExportProject(format) => self.open_export_dialog(ui, format),
+            MenuMsg::ExportClientDrawing => self.open_client_drawing_export_dialog(ui),
             MenuMsg::BuildProject => self.open_build_dialog(ui),
             MenuMsg::BuildTarget(name) => self.start_build_target(ui, &name),
             MenuMsg::BuildAll => self.start_build_all(ui),
@@ -1617,8 +1714,21 @@ impl App {
             MenuMsg::SplitEditor => self.split_editor(ui),
             MenuMsg::CloseSplit => self.unsplit_editor(ui),
             MenuMsg::MoveTabToOtherGroup => self.move_active_tab_to_other_group(ui),
-            MenuMsg::PinTab => self.set_active_tab_pinned(ui, true),
-            MenuMsg::UnpinTab => self.set_active_tab_pinned(ui, false),
+            MenuMsg::PinTab => {
+                if let Some(key) = self.active_document_key(ui) {
+                    self.set_tab_pinned(ui, &key, true);
+                } else {
+                    status::set_message(ui, self.status, "No active document to pin");
+                }
+            }
+            MenuMsg::UnpinTab => {
+                if let Some(key) = self.active_document_key(ui) {
+                    self.set_tab_pinned(ui, &key, false);
+                } else {
+                    status::set_message(ui, self.status, "No active document to unpin");
+                }
+            }
+            MenuMsg::SetTabPinned { key, pinned } => self.set_tab_pinned(ui, &key, pinned),
             MenuMsg::ShowStartPage => self.show_start_page(ui, true),
         }
     }
@@ -1678,6 +1788,16 @@ impl App {
                     .position(|document| document.key.panel_id() == id)
                 {
                     self.promote_preview_index(ui, index);
+                }
+            }
+            DockMsg::TabPinClicked(id) => {
+                if let Some(key) = self
+                    .documents
+                    .iter()
+                    .find(|document| document.open && document.key.panel_id() == id)
+                    .map(|document| document.key.clone())
+                {
+                    self.set_tab_pinned(ui, &key, false);
                 }
             }
         }
@@ -2236,6 +2356,8 @@ impl App {
     fn handle_project(&mut self, ui: &mut Ui<Msg>, message: ProjectMsg) {
         match message {
             ProjectMsg::TypingRefreshPause => self.typing_refresh_pause(ui),
+            ProjectMsg::LinkPromptTimer => self.link_prompt_timer(ui),
+            ProjectMsg::LinkPromptResult(result) => self.link_prompt_result(ui, result),
             ProjectMsg::OpenDialogPath(path) => self.open_dialog_path = path,
             ProjectMsg::OpenDialogBrowse => self.show_browse_dialog(ui),
             ProjectMsg::OpenDialogRecent(index) => {
@@ -2360,6 +2482,10 @@ impl App {
             | ViewMsg::MapTool(_)
             | ViewMsg::SetBrushShapePreset(_)
             | ViewMsg::OpenBrushShapeEditor => self.handle_map_view(ui, message),
+            ViewMsg::ToggleClientView => {
+                let visible = !self.settings.paint_client_view;
+                self.set_client_view_visible(ui, visible);
+            }
             ViewMsg::MapBack => {
                 crate::map_edit::history::navigate_back(self, ui);
                 self.refresh_commands(ui);
@@ -3110,10 +3236,15 @@ impl App {
         status::set_message(ui, self.status, format!("Moved {title} to the other group"));
     }
 
-    /// Window > Pin Tab / Unpin Tab: pins or unpins the active document tab. Pinning a
-    /// preview tab promotes it to a persistent, pinned tab.
-    fn set_active_tab_pinned(&mut self, ui: &mut Ui<Msg>, pinned: bool) {
-        let Some(index) = self.active_document_index(ui) else {
+    /// Pins or unpins the document `key` (Window > Pin/Unpin Tab, the tab menu and the
+    /// pin glyph on a pinned tab). Pinning a preview tab promotes it to a persistent,
+    /// pinned tab, and the pinned state is saved with the project's open tabs.
+    fn set_tab_pinned(&mut self, ui: &mut Ui<Msg>, key: &DocKey, pinned: bool) {
+        let Some(index) = self
+            .documents
+            .iter()
+            .position(|document| document.open && &document.key == key)
+        else {
             status::set_message(
                 ui,
                 self.status,
@@ -3125,27 +3256,27 @@ impl App {
             );
             return;
         };
+        let title = document_title(self.open.as_ref().map(|open| open.project.as_ref()), key);
         if self.documents[index].pinned == pinned {
             status::set_message(
                 ui,
                 self.status,
                 if pinned {
-                    "The active document is already pinned"
+                    format!("{title} is already pinned")
                 } else {
-                    "The active document is not pinned"
+                    format!("{title} is not pinned")
                 },
             );
             return;
         }
-        let key = self.documents[index].key.clone();
         let panel = self.documents[index].panel;
-        let title = document_title(self.open.as_ref().map(|open| open.project.as_ref()), &key);
         self.documents[index].pinned = pinned;
         if pinned && self.documents[index].preview {
             self.documents[index].preview = false;
             ui.set_panel_preview(panel, false);
         }
         ui.set_panel_tab_pinned(panel, pinned);
+        self.capture_workspace(ui);
         self.persist_layout(ui);
         self.refresh_window_menu(ui);
         self.refresh_commands(ui);
@@ -3269,6 +3400,7 @@ impl App {
 
     pub(crate) fn open_project(&mut self, ui: &mut Ui<Msg>, path: PathBuf) {
         self.open_generation = self.open_generation.wrapping_add(1);
+        self.clear_link_prompt(ui);
         self.build_state.project_changed();
         crate::shell::status::clear_build_links(ui, self.status);
         let path = if path.is_absolute() {
@@ -3295,12 +3427,17 @@ impl App {
                 Ok(project) => {
                     let refs = RefIndex::build(&project);
                     let validate_start = std::time::Instant::now();
-                    let problems = validate::validate(&project, &refs);
+                    let check_source = AppBitmapSource::with_content_tracker(
+                        Arc::new(NativeFs),
+                        root.clone(),
+                        project.seen_content_tracker(),
+                    );
+                    let problems = validate_with_source(&project, &refs, Some(&check_source));
                     let validate_ms = validate_start
                         .elapsed()
                         .as_millis()
                         .min(u128::from(u64::MAX)) as u64;
-                    let linkable_numbers = eostudio_core::link::linkable_count(&project);
+                    let linkable = eostudio_core::link::linkable_summary(&project);
                     let elapsed = start.elapsed().as_millis();
                     let load_ms = elapsed.min(u128::from(u64::MAX)) as u64;
                     Ok(Box::new(OpenProject {
@@ -3308,7 +3445,7 @@ impl App {
                         project: Arc::new(project),
                         refs: Arc::new(refs),
                         problems,
-                        linkable_numbers,
+                        linkable,
                         load_ms,
                         validate_ms,
                     }))
@@ -3341,6 +3478,7 @@ impl App {
 
     pub(crate) fn finish_open_project(&mut self, ui: &mut Ui<Msg>, open: OpenProject) {
         self.open_generation = self.open_generation.wrapping_add(1);
+        self.clear_link_prompt(ui);
         self.build_state.project_changed();
         crate::shell::status::clear_build_links(ui, self.status);
         crate::shell::badges::update_output(self, ui);
@@ -3366,7 +3504,7 @@ impl App {
         self.pending_bulk_close = None;
         let name = open.project.manifest.name.clone();
         let problems = open.problems.clone();
-        let linkable_numbers = open.linkable_numbers;
+        let linkable = open.linkable.clone();
         let load_ms = open.load_ms;
         let validate_ms = open.validate_ms;
         let path = open.path.to_string_lossy().into_owned();
@@ -3448,6 +3586,10 @@ impl App {
             bitmaps.set_map_schema(schema);
         }
         bitmaps.set_project_outfit(self.settings.outfit_for(&project_key));
+        if let Some(open) = self.open.as_ref() {
+            bitmaps.set_client_tables(&open.project.client_tables);
+            self.bitmaps_tables_generation = open.project.client_tables_generation();
+        }
         self.bitmaps = Some(bitmaps);
         self.watch.attach(ui, Path::new(&path));
         // The notes are taken after the new project is installed, and via the
@@ -3485,7 +3627,7 @@ impl App {
         self.search_project_loaded(ui);
         self.find_project_loaded(ui);
         status::set_project(ui, self.status, name);
-        self.load_problems(ui, problems, validate_ms, linkable_numbers);
+        self.load_problems(ui, problems, validate_ms, linkable.total);
         self.restore_workspace_documents(ui, &workspace);
         self.refresh_window_menu(ui);
         self.suppress_recent_record = false;
@@ -3523,6 +3665,7 @@ impl App {
             self.notify_lock_repaired(ui);
         }
         crate::recovery::project_opened(self, ui, Path::new(&path));
+        self.offer_link_prompt(ui, linkable, self.open_generation);
     }
 
     fn report_open_error(
@@ -3531,6 +3674,7 @@ impl App {
         path: &Path,
         error: &crate::msg::OpenErrorInfo,
     ) {
+        self.clear_link_prompt(ui);
         if self.settings.auto_open_in_progress {
             self.settings.auto_open_in_progress = false;
             self.save_settings(ui);
@@ -3737,6 +3881,7 @@ impl App {
     /// recovery snapshot that belonged to the previous project state.
     pub(crate) fn after_project_reloaded(&mut self, ui: &mut Ui<Msg>) {
         self.cancel_typing_refresh(ui);
+        self.clear_link_prompt(ui);
         self.open_generation = self.open_generation.wrapping_add(1);
         self.build_state.project_changed();
         crate::shell::status::clear_build_links(ui, self.status);
@@ -4107,6 +4252,7 @@ impl App {
         }
         self.cancel_typing_refresh(ui);
         self.open_generation = self.open_generation.wrapping_add(1);
+        self.clear_link_prompt(ui);
         self.build_state.project_changed();
         crate::shell::status::clear_build_links(ui, self.status);
         crate::shell::badges::update_output(self, ui);
@@ -4217,6 +4363,7 @@ impl App {
     /// Links every unresolved reference number in the whole project to its
     /// record key as one undoable step, refreshing open documents.
     pub(crate) fn link_numbers_to_records(&mut self, ui: &mut Ui<Msg>) {
+        self.clear_link_prompt(ui);
         self.finish_live_map_strokes(ui);
         let _ = self.commit_focused_edit(ui);
         let Some(open) = self.open.as_ref() else {
@@ -4470,6 +4617,40 @@ impl App {
             status::set_message(ui, self.status, message);
             return;
         }
+        if key == DocKey::ClientDrawing {
+            let Some(open) = self.open.as_ref() else {
+                return;
+            };
+            let Some(source) = self.bitmaps.as_ref() else {
+                return;
+            };
+            let title = document_title(Some(&open.project), &key);
+            let id = key.panel_id();
+            let root = Panel::new().bevel_outer(Bevel::None);
+            let (panel, root) = ui.dock_document(
+                self.dock,
+                DockPanel::new(title.as_str())
+                    .id(id)
+                    .hint("gfx/client_tables.toml")
+                    .preview(preview),
+                root,
+            );
+            let drawing =
+                crate::client_drawing::build_document(ui, root, &key, &open.project, source);
+            let mut document = Document::new(key.clone(), panel, None, None, None);
+            document.preview = preview;
+            document.client_drawing = Some(drawing);
+            self.documents.push(document);
+            ui.activate_panel(panel);
+            self.focus_document(ui, &key);
+            self.refresh_window_menu(ui);
+            self.refresh_commands(ui);
+            self.sync_caption(ui);
+            let message = format!("Opened {title}");
+            self.log_output(ui, message.clone());
+            status::set_message(ui, self.status, message);
+            return;
+        }
 
         if let DocKey::Gfx(file) = &key {
             let file = file.clone();
@@ -4550,6 +4731,7 @@ impl App {
         if let DocKey::GfxPaint { file, id } = &key {
             let file = file.clone();
             let id = *id;
+            let client_init = self.paint_client_init();
             let (panel, paint) = {
                 let Some(open) = self.open.as_ref() else {
                     return;
@@ -4566,6 +4748,7 @@ impl App {
                     &open.project,
                     &root,
                     source,
+                    client_init,
                 )
             };
             if preview {
@@ -4805,12 +4988,16 @@ impl App {
     }
 
     fn close_others_documents(&mut self, ui: &mut Ui<Msg>) {
-        self.finish_live_map_strokes(ui);
-        let _ = self.commit_focused_edit(ui);
         let Some(active) = self.active_document_key(ui) else {
             return;
         };
-        let targets = self.bulk_close_targets(Some(&active));
+        self.close_others_except(ui, &active);
+    }
+
+    fn close_others_except(&mut self, ui: &mut Ui<Msg>, keep: &DocKey) {
+        self.finish_live_map_strokes(ui);
+        let _ = self.commit_focused_edit(ui);
+        let targets = self.bulk_close_targets(Some(keep));
         if targets.is_empty() {
             status::set_message(ui, self.status, "No other unpinned documents to close");
             return;
@@ -5347,6 +5534,30 @@ impl App {
             ui.set_panel_dirty(panel, dirty);
         }
         dropped
+    }
+
+    /// Rebuilds every open graphics-family preview after the drawing values
+    /// changed; record previews are refreshed with their editors.
+    pub(crate) fn refresh_client_drawing_previews(&mut self, ui: &mut Ui<Msg>) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let project = Arc::clone(&open.project);
+        let Some(source) = self.bitmaps.as_ref().cloned() else {
+            return;
+        };
+        let service = self.ref_ui.service();
+        for document in &mut self.documents {
+            if let Some(gfx) = document.gfx.as_mut() {
+                crate::gfx_doc::refresh_document(ui, gfx, &project, &source, service);
+            }
+            if let Some(sheet) = document.sheet.as_mut() {
+                crate::gfx_sheet_doc::reload_sheet_document(ui, sheet, &project, &source);
+            }
+            if let Some(paint) = document.paint.as_mut() {
+                crate::gfx_paint_doc::refresh_paint_preview(ui, paint, &project, &source);
+            }
+        }
     }
 
     /// Refreshes every open record editor, for example after a `formulas.toml`
@@ -9618,6 +9829,42 @@ impl App {
                 self.refresh_commands(ui);
                 return;
             }
+            MapMsg::WarpPictureRest { doc, token } => {
+                crate::map_doc::handle_warp_picture_rest(self, ui, &doc, token);
+                return;
+            }
+            MapMsg::WarpPictureReady { doc, key, image } => {
+                crate::map_doc::handle_warp_picture_ready(self, ui, &doc, key, image);
+                return;
+            }
+            MapMsg::SetOpacity { doc, spec, marker } => {
+                let Some(index) = self
+                    .documents
+                    .iter()
+                    .position(|document| document.key == doc)
+                else {
+                    return;
+                };
+                let Some(state) = self.documents[index].map.as_ref() else {
+                    return;
+                };
+                let mut view = map_doc::view_state(state);
+                if let Some(spec) = spec {
+                    view.spec_opacity = spec.clamp(
+                        eostudio_render::map::OPACITY_MIN,
+                        eostudio_render::map::OPACITY_MAX,
+                    );
+                }
+                if let Some(marker) = marker {
+                    view.marker_opacity = marker.clamp(
+                        eostudio_render::map::OPACITY_MIN,
+                        eostudio_render::map::OPACITY_MAX,
+                    );
+                }
+                self.apply_map_view_change(ui, view);
+                self.refresh_commands(ui);
+                return;
+            }
             MapMsg::MinimapMouse { event } => {
                 match event.kind {
                     bevel::MouseKind::Enter | bevel::MouseKind::Move => {
@@ -9714,6 +9961,14 @@ impl App {
                 self.map_entity_activate(ui, &doc, node);
                 return;
             }
+            MapMsg::EntityClick { doc, node } => {
+                self.map_entity_click(ui, &doc, node);
+                return;
+            }
+            MapMsg::EntityHover { doc, node } => {
+                self.map_entity_hover(ui, &doc, node);
+                return;
+            }
             MapMsg::EntityOpen { doc, node } => {
                 self.map_entity_open(ui, &doc, node);
                 return;
@@ -9728,6 +9983,10 @@ impl App {
             }
             MapMsg::ReturnWarpResult { result } => {
                 crate::map_edit::warps::handle_prompt_result(self, ui, result);
+                return;
+            }
+            MapMsg::LandingMoveResult { result } => {
+                crate::map_edit::warps::handle_landing_move_result(self, ui, result);
                 return;
             }
             MapMsg::EntityExpand { doc, node } => {
@@ -9804,6 +10063,7 @@ impl App {
             | MapMsg::ToggleGrid { doc, .. }
             | MapMsg::ToggleSpecs { doc, .. }
             | MapMsg::ToggleWalkability { doc, .. }
+            | MapMsg::SetOpacity { doc, .. }
             | MapMsg::SetZoom { doc, .. }
             | MapMsg::ZoomIn { doc, .. }
             | MapMsg::ZoomOut { doc, .. }
@@ -9816,10 +10076,15 @@ impl App {
             | MapMsg::PickCancel
             | MapMsg::EntityFilter { .. }
             | MapMsg::EntityActivate { .. }
+            | MapMsg::EntityClick { .. }
+            | MapMsg::EntityHover { .. }
             | MapMsg::EntityOpen { .. }
             | MapMsg::LeadActivate { .. }
             | MapMsg::CreateReturnWarp { .. }
             | MapMsg::ReturnWarpResult { .. }
+            | MapMsg::LandingMoveResult { .. }
+            | MapMsg::WarpPictureRest { .. }
+            | MapMsg::WarpPictureReady { .. }
             | MapMsg::EntityExpand { .. }
             | MapMsg::EntityCollapse { .. }
             | MapMsg::HeaderEdit { .. }
@@ -9859,10 +10124,15 @@ impl App {
             | MapMsg::PickCancel
             | MapMsg::EntityFilter { .. }
             | MapMsg::EntityActivate { .. }
+            | MapMsg::EntityClick { .. }
+            | MapMsg::EntityHover { .. }
             | MapMsg::EntityOpen { .. }
             | MapMsg::LeadActivate { .. }
             | MapMsg::CreateReturnWarp { .. }
             | MapMsg::ReturnWarpResult { .. }
+            | MapMsg::LandingMoveResult { .. }
+            | MapMsg::WarpPictureRest { .. }
+            | MapMsg::WarpPictureReady { .. }
             | MapMsg::EntityExpand { .. }
             | MapMsg::EntityCollapse { .. }
             | MapMsg::HeaderEdit { .. }
@@ -10214,7 +10484,7 @@ impl App {
                 map_doc::expire_highlight(ui, state, map, &open.project, source, token);
                 None
             }
-            MapMsg::Edit { .. } => None,
+            MapMsg::Edit { .. } | MapMsg::SetOpacity { .. } => None,
         };
         if frame_tick {
             self.update_map_palette_animation(ui, &map_key);
@@ -10275,47 +10545,118 @@ impl App {
         entity_list::refresh(ui, dock, &open.project, map, schema, thumbs);
     }
 
-    fn map_entity_activate(&mut self, ui: &mut Ui<Msg>, doc: &DocKey, node: Option<bevel::NodeId>) {
-        let DocKey::Map(map_key) = doc else {
+    fn map_entity_activate(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        _doc: &DocKey,
+        node: Option<bevel::NodeId>,
+    ) {
+        let Some(dock) = self.entity_list_dock.as_mut() else {
             return;
         };
-        let Some(node) = node else {
-            if let Some(dock) = self.entity_list_dock.as_mut()
-                && dock.map_key == *map_key
-            {
-                dock.selected_key = None;
-            }
+        let map_key = dock.map_key.clone();
+        let tree = dock.tree;
+        dock.selected_key = node.and_then(|node| ui[tree].key(node).map(str::to_owned));
+        ui.activate_panel(dock.panel);
+        if node.is_none() {
+            return;
+        }
+        let Some(node_key) = dock.selected_key.clone() else {
             return;
         };
+        // Arrow-key selection of a stack group row only selects it; clicking
+        // the group row toggles it in map_entity_click.
+        if node_key.starts_with("stack:") {
+            return;
+        }
+        self.pick_entity_node(ui, &DocKey::Map(map_key), &node_key);
+    }
+
+    fn map_entity_hover(&mut self, ui: &mut Ui<Msg>, _doc: &DocKey, node: Option<bevel::NodeId>) {
+        let Some(map_key) = self
+            .entity_list_dock
+            .as_ref()
+            .map(|dock| dock.map_key.clone())
+        else {
+            return;
+        };
+        let Some(index) = self
+            .documents
+            .iter()
+            .position(|document| matches!(&document.key, DocKey::Map(key) if key == &map_key))
+        else {
+            return;
+        };
+        let warped_index = node.and_then(|node| {
+            let tree = self.entity_list_dock.as_ref()?.tree;
+            let key = ui[tree].key(node)?;
+            let (_, layer, record_index) = entity_list::parse_node_key(key)?;
+            let schema = self.open.as_ref()?.project.map_schema()?;
+            let def = schema.entity_layer(layer)?;
+            (def.role.as_deref() == Some("warp")).then_some(record_index)
+        });
+        let changed = self.documents[index].map.as_mut().is_some_and(|map_doc| {
+            let old = map_doc.hovered_entity_warp;
+            map_doc.hovered_entity_warp = warped_index;
+            old != warped_index
+        });
+        if changed {
+            crate::map_edit::refresh_overlay_at(self, ui, index);
+        }
+    }
+
+    fn map_entity_click(&mut self, ui: &mut Ui<Msg>, _doc: &DocKey, node: bevel::NodeId) {
         let Some(tree) = self.entity_list_dock.as_ref().map(|dock| dock.tree) else {
             return;
         };
-        let node_key = ui[tree].key(node).map(str::to_owned);
-        let tile = self.entity_list_dock.as_ref().and_then(|dock| {
-            node_key
-                .as_deref()
-                .and_then(|key| entity_list::target_for_key(dock, key))
-        });
-        if let Some(dock) = self.entity_list_dock.as_mut()
-            && dock.map_key == *map_key
-        {
-            dock.selected_key = node_key.clone();
-            // Selecting a row keeps the Entity List tab visible in the shared
-            // right-hand tab group, even if a preceding layer change showed the
-            // palette tab.
+        let Some(node_key) = ui[tree].key(node).map(str::to_owned) else {
+            return;
+        };
+        let map_key = self
+            .entity_list_dock
+            .as_ref()
+            .map(|dock| dock.map_key.clone());
+        let Some(map_key) = map_key else {
+            return;
+        };
+        let stack_group = node_key.starts_with("stack:");
+        let expanded = self
+            .entity_list_dock
+            .as_ref()
+            .is_some_and(|dock| dock.expanded.contains(&node_key));
+        if let Some(dock) = self.entity_list_dock.as_mut() {
+            dock.selected_key = Some(node_key.clone());
             ui.activate_panel(dock.panel);
         }
-        let Some(tile) = tile else {
+        let doc = DocKey::Map(map_key);
+        if stack_group {
+            self.map_entity_expand(ui, &doc, node, !expanded);
+            return;
+        }
+        self.pick_entity_node(ui, &doc, &node_key);
+    }
+
+    /// Loads one Entity List row/member into the brush panel, scrolls and
+    /// marks its tile, and keeps the list focused. Shared loader with the eye
+    /// dropper and the context menu's Copy <layer>.
+    fn pick_entity_node(&mut self, ui: &mut Ui<Msg>, doc: &DocKey, node_key: &str) {
+        let DocKey::Map(map_key) = doc else {
             return;
         };
-        let Some(open) = self.open.as_ref() else {
-            return;
-        };
-        let Some(source) = self.bitmaps.as_ref() else {
-            return;
-        };
-        let Some(map) = open.project.map_documents.get(map_key) else {
-            return;
+        let (tile, layer_key, record_index) = {
+            let Some(dock) = self.entity_list_dock.as_ref() else {
+                return;
+            };
+            if dock.map_key != *map_key {
+                return;
+            }
+            let Some(tile) = entity_list::target_for_key(dock, node_key) else {
+                return;
+            };
+            let Some((_, layer, index)) = entity_list::parse_node_key(node_key) else {
+                return;
+            };
+            (tile, layer.to_owned(), index)
         };
         let Some(index) = self
             .documents
@@ -10324,35 +10665,41 @@ impl App {
         else {
             return;
         };
-        let Some(state) = self.documents[index].map.as_mut() else {
-            return;
-        };
-        map_doc::reveal_tile(ui, state, map, &open.project, source, tile);
-        if let Some((_, layer, record_index)) =
-            node_key.as_deref().and_then(entity_list::parse_node_key)
         {
-            let layer = layer.to_owned();
-            crate::map_edit::entity_edit::begin_edit(
-                self,
-                ui,
-                doc,
-                tile,
-                &layer,
-                Some(record_index),
-            );
+            let Some(open) = self.open.as_ref() else {
+                return;
+            };
+            let Some(source) = self.bitmaps.as_ref() else {
+                return;
+            };
+            let Some(map) = open.project.map_documents.get(map_key) else {
+                return;
+            };
+            let Some(state) = self.documents[index].map.as_mut() else {
+                return;
+            };
+            map_doc::reveal_tile(ui, state, map, &open.project, source, tile);
+        }
+        let loaded = crate::map_edit::context_menu::load_layer_at(
+            self,
+            doc,
+            tile,
+            &crate::map_edit::layers::LayerId::Entity(layer_key),
+            Some(record_index),
+        );
+        if loaded {
+            self.refresh_map_after_change(ui, index, true);
         }
     }
 
     fn map_entity_open(&mut self, ui: &mut Ui<Msg>, doc: &DocKey, node: bevel::NodeId) {
-        let DocKey::Map(map_key) = doc else {
-            return;
+        let map_key = match doc {
+            DocKey::Map(key) => key.clone(),
+            _ => return,
         };
         let Some(dock) = self.entity_list_dock.as_ref() else {
             return;
         };
-        if dock.map_key != *map_key {
-            return;
-        }
         let Some(target) = ui[dock.tree]
             .key(node)
             .and_then(|key| dock.open_targets.get(key).cloned())
@@ -10363,7 +10710,7 @@ impl App {
         match target {
             entity_list::EntityOpenTarget::Map { key, tile } => {
                 let target = map_doc::TileTarget::Map { key, tile };
-                self.open_tile_target(ui, &target, Some(map_key));
+                self.open_tile_target(ui, &target, Some(&map_key));
             }
             entity_list::EntityOpenTarget::Record { table, key } => {
                 self.open_record_ref_persistent(ui, &table, &key);
@@ -10374,11 +10721,15 @@ impl App {
     fn map_entity_expand(
         &mut self,
         ui: &mut Ui<Msg>,
-        doc: &DocKey,
+        _doc: &DocKey,
         node: bevel::NodeId,
         expand: bool,
     ) {
-        let DocKey::Map(map_key) = doc else {
+        let Some(map_key) = self
+            .entity_list_dock
+            .as_ref()
+            .map(|dock| dock.map_key.clone())
+        else {
             return;
         };
         let Some(tree) = self.entity_list_dock.as_ref().map(|dock| dock.tree) else {
@@ -10388,9 +10739,6 @@ impl App {
             return;
         };
         if let Some(dock) = self.entity_list_dock.as_mut() {
-            if dock.map_key != *map_key {
-                return;
-            }
             if expand {
                 dock.expanded.insert(node_key);
             } else {
@@ -10403,7 +10751,7 @@ impl App {
         let Some(schema) = open.project.map_schema() else {
             return;
         };
-        let Some(map) = open.project.map_documents.get(map_key) else {
+        let Some(map) = open.project.map_documents.get(&map_key) else {
             return;
         };
         let thumbs = self.ref_ui.service();
@@ -11845,6 +12193,7 @@ impl App {
         menus::set_map_commands(ui, self.form, map_state.is_some());
         let (grid, specs, minimap, walkability) = map_state.unwrap_or((false, false, false, false));
         menus::set_map_view_checks(ui, self.form, grid, specs, minimap, walkability);
+        menus::set_client_view_check(ui, self.form, self.settings.paint_client_view);
         let availability = self.command_availability(ui);
         menus::set_edit_selection_commands(
             ui,
@@ -11889,6 +12238,39 @@ impl App {
             availability.can_paste,
             availability.can_delete,
         );
+    }
+
+    /// Builds the initial Client View state for a newly opened Paint document
+    /// from the user's settings and per-project prefs.
+    fn paint_client_init(&self) -> crate::gfx_paint_doc::PaintClientInit {
+        use crate::client_view::{ClientView, ZOOM_MAX, ZOOM_MIN};
+        let project_key = self
+            .current_project_key
+            .clone()
+            .or_else(|| {
+                self.open
+                    .as_ref()
+                    .map(|open| crate::settings::Settings::project_key(&open.path))
+            })
+            .unwrap_or_default();
+        let prefs = self.settings.paint_client_for(&project_key);
+        let mut view = ClientView::new();
+        if let Some(grid) = prefs.grid {
+            view.grid = grid;
+        }
+        if let Some(zoom) = prefs.zoom {
+            view.zoom = zoom.clamp(ZOOM_MIN, ZOOM_MAX);
+        }
+        view.place = prefs.place;
+        crate::gfx_paint_doc::PaintClientInit {
+            visible: self.settings.paint_client_view,
+            split_permille: self.settings.paint_client_split.unwrap_or(500),
+            view,
+            show_body: self.settings.paint_show_body,
+            body_strength: self.settings.paint_body_strength.clamp(10, 100),
+            body_skin: self.settings.paint_body_skin.max(0),
+            body_male: self.settings.paint_body_male,
+        }
     }
 
     pub(crate) fn refresh_view_checks(&self, ui: &mut Ui<Msg>) {
@@ -12312,6 +12694,7 @@ fn undo_action_label(project: Option<&Project>, command: &Command) -> String {
         Command::SetFormula { field, .. } => {
             format!("Change {} formula", crate::display::formula_label(field))
         }
+        Command::SetClientTables { .. } => "Change client drawing values".to_owned(),
         Command::SetGfxName {
             number: _,
             old,
@@ -12436,7 +12819,7 @@ fn undo_action_label(project: Option<&Project>, command: &Command) -> String {
         }
         Command::Schema(command) => command.label(),
         Command::WithLabel { label, .. } => label.clone(),
-        Command::LinkNumbers { .. } => "Link Numbers to Records".to_owned(),
+        Command::LinkNumbers { .. } => "Link Records".to_owned(),
         Command::Composite(commands) => {
             if let Some(Command::SetValue { target, path, .. }) = commands.first()
                 && commands
@@ -12782,6 +13165,7 @@ fn command_effects(command: &Command, applying: bool) -> Vec<ProjectEffect> {
         | Command::InsertMapEntity { .. }
         | Command::RemoveMapEntity { .. }
         | Command::SetFormula { .. }
+        | Command::SetClientTables { .. }
         | Command::SetGfxName { .. }
         | Command::SetMapGraphicTile { .. }
         | Command::SetMapGridTile { .. }

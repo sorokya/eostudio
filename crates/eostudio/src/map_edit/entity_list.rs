@@ -121,7 +121,7 @@ pub struct EntityListDock {
     pub selected_key: Option<String>,
     pub revision: u64,
     /// Image list currently attached to the tree (generic + loaded thumbs).
-    images: ImageList,
+    pub(crate) images: ImageList,
     /// Loaded thumbnail image index by key.
     pub thumb_indices: HashMap<ThumbKey, usize>,
     /// Thumbnail key each tree node's current image resolves to.
@@ -185,9 +185,9 @@ pub fn build_dock(
             .on_click({
                 let doc = doc.clone();
                 move |node| {
-                    Msg::Map(MapMsg::EntityActivate {
+                    Msg::Map(MapMsg::EntityClick {
                         doc: doc.clone(),
-                        node: Some(node),
+                        node,
                     })
                 }
             })
@@ -213,6 +213,15 @@ pub fn build_dock(
                 let doc = doc.clone();
                 move |node| {
                     Msg::Map(MapMsg::EntityCollapse {
+                        doc: doc.clone(),
+                        node,
+                    })
+                }
+            })
+            .on_hover({
+                let doc = doc.clone();
+                move |node| {
+                    Msg::Map(MapMsg::EntityHover {
                         doc: doc.clone(),
                         node,
                     })
@@ -264,7 +273,7 @@ pub fn refresh(
     schema: &Schema,
     thumbs: Option<&ThumbService>,
 ) {
-    let rows = collect_entities(project, map, schema);
+    let rows = collect_entities(project, &dock.map_key, map, schema);
     dock.rows = rows.clone();
     if ui[dock.filter].text() != dock.filter_text {
         let text = dock.filter_text.clone();
@@ -563,7 +572,12 @@ fn member_matches(_row: &EntityRow, member: &EntityMember, query: &str) -> bool 
 
 /// Collects every entity of `map` from all schema entity layers, grouped into
 /// stacks on tiles where the layer allows several records.
-pub fn collect_entities(project: &Project, map: &MapDocument, schema: &Schema) -> Vec<EntityRow> {
+pub fn collect_entities(
+    project: &Project,
+    map_key: &Key,
+    map: &MapDocument,
+    schema: &Schema,
+) -> Vec<EntityRow> {
     let Some(map_schema) = &schema.map else {
         return Vec::new();
     };
@@ -578,7 +592,63 @@ pub fn collect_entities(project: &Project, map: &MapDocument, schema: &Schema) -
                 None => without_coord.push((index, record)),
             }
         }
-        indexed.sort_by_key(|(index, (x, y), _)| (*y, *x, *index));
+        if layer.role.as_deref() == Some("warp") {
+            let groups = crate::map_edit::warps::map_warp_groups(project, schema, map_key, map);
+            let mut map_names: HashMap<Key, String> = HashMap::new();
+            indexed.sort_by_cached_key(|(index, (x, y), record)| {
+                let triple = entity_coord_triples(layer, record)
+                    .into_iter()
+                    .find(|triple| {
+                        triple.table.as_deref() == Some("maps") || triple.table.is_none()
+                    });
+                let (rank, dest_name, landing, group_min, group_id) = match triple {
+                    Some(triple) => {
+                        let (valid, dest_name) = match &triple.map {
+                            RefValue::Key(dest) => (
+                                true,
+                                map_names
+                                    .entry(dest.clone())
+                                    .or_insert_with(|| {
+                                        crate::display::map_name(project, dest).to_lowercase()
+                                    })
+                                    .clone(),
+                            ),
+                            _ => (false, String::new()),
+                        };
+                        let group_id = groups.group_of(*index);
+                        let group_min = group_id
+                            .and_then(|id| groups.group(id))
+                            .and_then(|group| group.landing_tiles.iter().map(|t| (t.1, t.0)).min())
+                            .unwrap_or((i32::MAX, i32::MAX));
+                        (
+                            if valid { 0u8 } else { 1u8 },
+                            dest_name,
+                            (triple.y, triple.x),
+                            group_min,
+                            group_id.unwrap_or(usize::MAX),
+                        )
+                    }
+                    None => (
+                        1,
+                        String::new(),
+                        (i32::MAX, i32::MAX),
+                        (i32::MAX, i32::MAX),
+                        usize::MAX,
+                    ),
+                };
+                (
+                    rank,
+                    dest_name,
+                    group_min,
+                    group_id,
+                    landing,
+                    (*y, *x),
+                    *index,
+                )
+            });
+        } else {
+            indexed.sort_by_key(|(index, (x, y), _)| (*y, *x, *index));
+        }
         if layer.stack {
             type StackGroup<'a> = ((i32, i32), Vec<(usize, &'a Record)>);
             let mut groups: Vec<StackGroup<'_>> = Vec::new();

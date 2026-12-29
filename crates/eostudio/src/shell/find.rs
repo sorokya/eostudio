@@ -209,6 +209,18 @@ impl FindState {
         }
     }
 
+    /// Updates the thumbnail service with new project client drawing tables.
+    pub(crate) fn set_client_tables(
+        &mut self,
+        tables: Arc<eostudio_core::client_tables::ClientTables>,
+    ) {
+        if let Some(service) = self.service.as_ref() {
+            service.set_client_tables(tables);
+        }
+        self.thumb_indices.clear();
+        self.pending.clear();
+    }
+
     #[cfg(test)]
     pub(crate) fn pending_count(&self) -> usize {
         self.pending.len()
@@ -677,7 +689,11 @@ impl App {
         let root = open.path.to_string_lossy().into_owned();
         let tracker = open.project.seen_content_tracker();
         let fs: Arc<dyn Fs> = Arc::new(NativeFs);
-        let source = Arc::new(GfxFsSource::new(fs, root).with_content_tracker(tracker));
+        let source = Arc::new(
+            GfxFsSource::new(fs, root)
+                .with_content_tracker(tracker)
+                .with_client_tables(Arc::new(open.project.client_tables.clone())),
+        );
         let service = ThumbService::new(
             source,
             ui.sender(),

@@ -38,6 +38,8 @@ pub enum PathKind {
     Lock,
     /// `formulas.toml`.
     Formulas,
+    /// `gfx/client_tables.toml`.
+    ClientTables,
     /// Anything else in the repository.
     Other,
 }
@@ -80,6 +82,9 @@ pub fn map_path(path: &str) -> ProjectPath {
     }
     if path == "formulas.toml" {
         return base(PathKind::Formulas);
+    }
+    if path == eostudio_core::client_tables::CLIENT_TABLES_FILE {
+        return base(PathKind::ClientTables);
     }
     let Some((dir, rest)) = path.split_once('/') else {
         return base(PathKind::Other);
@@ -277,6 +282,7 @@ pub fn readable_name(project: &Project, path: &str) -> Option<String> {
             .map(|table| format!("{} schema", table_title(&table))),
         PathKind::Manifest => Some(project.manifest.name.clone()),
         PathKind::Lock | PathKind::Formulas => Some(mapping.path),
+        PathKind::ClientTables => Some("Client Drawing".to_owned()),
         PathKind::Graphics | PathKind::Passthrough => mapping.key,
         PathKind::Other => None,
     }

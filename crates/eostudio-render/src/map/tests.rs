@@ -17,9 +17,9 @@ use eostudio_formats::vanilla::{self, VanillaFile};
 
 use crate::map::{
     CURSOR_FRAME_HEIGHT, CURSOR_FRAME_WIDTH, CURSOR_GFX, CURSOR_RESOURCE, EditorOverlayKind,
-    MapHooks, MapRenderOptions, SPEC_MARKER_BASE, cursor_frame, map_scene, map_view_origin,
-    spec_marker_ref, stack_offset, stack_offsets, tile_diamond_contains, tile_to_view,
-    view_to_tile,
+    MapHooks, MapRenderOptions, SPEC_MARKER_BASE, WARP_INVALID_MARKER, WarpEntry, WarpGroups,
+    cursor_frame, map_scene, map_view_origin, spec_marker_ref, stack_offset, stack_offsets,
+    tile_diamond_contains, tile_to_view, view_to_tile,
 };
 
 const LAYER_GROUND: usize = 0;
@@ -642,7 +642,16 @@ fn layer_toggles_editor_overlays_and_object_spec_hiding() {
             .with_layer(LAYER_SHADOW, false)
             .with_layer(LAYER_OBJECTS, false)
             .with_layer(LAYER_ROOF, false)
-            .with_editor_overlays(true),
+            .with_editor_overlays(true)
+            .with_warp_groups(Some(Arc::new(WarpGroups::compute(
+                "test",
+                &[WarpEntry {
+                    source_tile: Some((2, 1)),
+                    dest_map: None,
+                    dest_tile: (0, 0),
+                    valid_destination: false,
+                }],
+            )))),
         &mut hooks,
     );
     assert!(!scene.sprites.iter().any(|s| s.src == key(22, 103)));
@@ -673,7 +682,7 @@ fn layer_toggles_editor_overlays_and_object_spec_hiding() {
         marker_positions,
         vec![
             (EditorOverlayKind::Sign.marker_id(), centered((1, 1))),
-            (EditorOverlayKind::Warp.marker_id(), centered((2, 1))),
+            (WARP_INVALID_MARKER, centered((2, 1))),
         ],
         "only warp/sign synthetic markers remain; they center on their tiles"
     );
@@ -1528,4 +1537,473 @@ fn custom_schema_graphic_layer_renders_with_offsets_and_animation() {
     assert!(text.contains("[layers.extra]"), "{text}");
     let reparsed = MapDocument::from_toml(&schema, &loaded.to_toml(&schema)).expect("re-serialize");
     assert_eq!(reparsed, loaded);
+}
+
+fn warp_entry(
+    source: (i32, i32),
+    dest_map: Option<&'static str>,
+    dest_tile: (i32, i32),
+) -> crate::map::WarpEntry<'static> {
+    crate::map::WarpEntry {
+        source_tile: Some(source),
+        dest_map,
+        dest_tile,
+        valid_destination: dest_map.is_some(),
+    }
+}
+
+#[test]
+fn warp_groups_local_same_landing_joins_even_when_far_apart() {
+    let entries = [
+        warp_entry((0, 0), Some("home"), (9, 9)),
+        warp_entry((20, 20), Some("home"), (9, 9)),
+        warp_entry((4, 4), Some("home"), (1, 1)),
+    ];
+    let groups = crate::map::WarpGroups::compute("home", &entries);
+    assert_eq!(groups.groups().len(), 2, "same landing tile is one group");
+    let first = groups.group_of(0).expect("group 0");
+    let second = groups.group_of(1).expect("group 1");
+    let other = groups.group_of(2).expect("group 2");
+    assert_eq!(first, second, "same local landing tile groups warps");
+    assert_ne!(first, other, "another landing tile is another group");
+    assert_eq!(
+        groups.groups()[first].landing_tiles,
+        vec![(9, 9)],
+        "local group landing tile"
+    );
+    assert_eq!(groups.groups()[first].warps.len(), 2);
+    assert_eq!(
+        groups.groups_at_landing((9, 9)),
+        vec![first],
+        "landing lookup finds the local group"
+    );
+}
+
+#[test]
+fn warp_groups_touch_transitively_for_local_doorways() {
+    let entries = [
+        warp_entry((0, 0), Some("home"), (10, 10)),
+        warp_entry((1, 1), Some("home"), (11, 11)),
+        warp_entry((2, 2), Some("home"), (12, 12)),
+    ];
+    let groups = crate::map::WarpGroups::compute("home", &entries);
+    assert_eq!(
+        groups.groups().len(),
+        1,
+        "a diagonal touching doorway is one group"
+    );
+    let group = &groups.groups()[0];
+    assert!(group.local);
+    assert_eq!(group.warps.len(), 3);
+    assert_eq!(group.source_tiles, vec![(0, 0), (1, 1), (2, 2)]);
+    assert_eq!(group.landing_tiles, vec![(10, 10), (11, 11), (12, 12)]);
+}
+
+#[test]
+fn warp_groups_other_map_doorway_needs_touching_tiles_and_landings() {
+    let entries = [
+        // Doorway of two tiles going to the same other map and touching landings.
+        warp_entry((0, 0), Some("cave"), (4, 4)),
+        warp_entry((1, 0), Some("cave"), (5, 4)),
+        // Another separate door to the same other map and landing tile.
+        warp_entry((8, 8), Some("cave"), (4, 4)),
+        // Touching source tiles but far-apart landings are not one doorway.
+        warp_entry((20, 0), Some("cave"), (1, 1)),
+        warp_entry((21, 0), Some("cave"), (9, 9)),
+        // Same landing tile but touching? not here: far away is separate.
+    ];
+    let groups = crate::map::WarpGroups::compute("home", &entries);
+    let g = |index: usize| groups.group_of(index).expect("group");
+    assert_eq!(
+        g(0),
+        g(1),
+        "touching doorway tiles with touching landings group"
+    );
+    assert_ne!(g(0), g(2), "a separate door stays a separate group");
+    assert_ne!(
+        g(3),
+        g(4),
+        "touching sources with distant landings stay apart"
+    );
+    assert_eq!(groups.groups().len(), 4);
+    assert!(
+        groups.groups_at_landing((4, 4)).is_empty(),
+        "other-map landings are not local landings on this map"
+    );
+}
+
+#[test]
+fn warp_groups_ignore_invalid_destinations_and_support_stacks() {
+    let entries = [
+        crate::map::WarpEntry {
+            source_tile: Some((1, 1)),
+            dest_map: Some("missing"),
+            dest_tile: (0, 0),
+            valid_destination: false,
+        },
+        warp_entry((1, 1), Some("other"), (2, 2)),
+        warp_entry((1, 1), Some("other"), (2, 2)),
+        warp_entry((1, 1), Some("home"), (3, 3)),
+    ];
+    let groups = crate::map::WarpGroups::compute("home", &entries);
+    assert!(
+        groups.group_of(0).is_none(),
+        "invalid destination has no group"
+    );
+    assert_eq!(
+        groups.group_of(1),
+        groups.group_of(2),
+        "two warps stacked on one tile with the same destination share a group"
+    );
+    assert_ne!(groups.group_of(1), groups.group_of(3));
+    assert_eq!(groups.groups_at_source((1, 1)).len(), 2);
+    assert_eq!(groups.warp_count_at_source((1, 1)), 4);
+}
+
+#[test]
+fn warp_rest_draws_calm_markers_landing_outlines_and_stack_badge() {
+    use crate::map::{
+        WARP_INVALID_MARKER, WARP_LANDING_OUTLINE_MARKER, WARP_LOCAL_MARKER, WARP_OTHER_MARKER,
+        WarpEntry, WarpGroups,
+    };
+    let map = empty_map(8, 0, 0);
+    let source = MemoryBitmapSource::new();
+    let local = (0, 0);
+    let other = (1, 0);
+    let invalid = (2, 0);
+    let stacked = (4, 0);
+    let landing = (3, 1);
+    let entries = [
+        WarpEntry {
+            source_tile: Some(local),
+            dest_map: Some("home"),
+            dest_tile: landing,
+            valid_destination: true,
+        },
+        WarpEntry {
+            source_tile: Some(other),
+            dest_map: Some("cave"),
+            dest_tile: (1, 1),
+            valid_destination: true,
+        },
+        WarpEntry {
+            source_tile: Some(invalid),
+            dest_map: Some("missing"),
+            dest_tile: (0, 0),
+            valid_destination: false,
+        },
+        WarpEntry {
+            source_tile: Some(stacked),
+            dest_map: Some("cave"),
+            dest_tile: (2, 2),
+            valid_destination: true,
+        },
+        WarpEntry {
+            source_tile: Some(stacked),
+            dest_map: Some("cave"),
+            dest_tile: (2, 2),
+            valid_destination: true,
+        },
+    ];
+    let groups = Arc::new(WarpGroups::compute("home", &entries));
+    let options = MapRenderOptions::default()
+        .with_center(0, 0)
+        .with_editor_overlays(true)
+        .with_warp_groups(Some(groups.clone()));
+    let mut hooks = RecordingHook::default();
+    let scene = render_scene(
+        &map,
+        IRect::new(0, -400, 2400, 1600),
+        &Clock::from_ticks(0),
+        &source,
+        &options,
+        &mut hooks,
+    );
+    let at = |tile: (i32, i32)| {
+        let origin = tile_to_view((0, 0), tile);
+        (
+            (origin.0 + 24, origin.1 + 12),
+            (origin.0 + 21, origin.1 + 11),
+            (origin.0 + 16, origin.1 + 8),
+            origin,
+        )
+    };
+    let sprites = |id: u32| -> Vec<_> {
+        scene
+            .sprites
+            .iter()
+            .filter(|sprite| sprite.src.id == id && sprite.src.gfx == crate::map::EDITOR_MARKER_GFX)
+            .map(|sprite| (sprite.dst, sprite.blend))
+            .collect()
+    };
+    let local_markers = sprites(WARP_LOCAL_MARKER);
+    assert_eq!(local_markers.len(), 1, "one pale local marker");
+    assert_eq!(
+        local_markers[0].0,
+        at(local).0,
+        "small marker centers on tile"
+    );
+    assert!(
+        matches!(local_markers[0].1, Blend::Alpha(alpha) if (170..=190).contains(&alpha)),
+        "rest markers follow the Markers slider: {:?}",
+        local_markers[0].1
+    );
+    let other_markers = sprites(WARP_OTHER_MARKER);
+    assert_eq!(
+        other_markers.len(),
+        2,
+        "blue markers on other-map warp tiles"
+    );
+    assert!(other_markers.iter().any(|(dst, _)| *dst == at(other).1));
+    assert!(other_markers.iter().any(|(dst, _)| *dst == at(stacked).1));
+    let invalid_markers = sprites(WARP_INVALID_MARKER);
+    assert_eq!(
+        invalid_markers.len(),
+        1,
+        "a gray question mark for a missing destination"
+    );
+    assert_eq!(invalid_markers[0].0, at(invalid).2);
+    let outlines = sprites(WARP_LANDING_OUTLINE_MARKER);
+    assert_eq!(
+        outlines.len(),
+        1,
+        "only the local landing tile gets an outline"
+    );
+    assert_eq!(outlines[0].0, at(landing).3);
+    let badge = crate::map::stack_badge_ref(2);
+    assert_eq!(
+        scene
+            .sprites
+            .iter()
+            .filter(|sprite| sprite.src == badge)
+            .count(),
+        1,
+        "a tile with several warps keeps its stack badge"
+    );
+
+    // The Warps layer eye hides markers and outlines.
+    let hidden = options.clone().with_warp_visible(false);
+    let mut hooks = RecordingHook::default();
+    let scene = render_scene(
+        &map,
+        IRect::new(0, -400, 2400, 1600),
+        &Clock::from_ticks(0),
+        &source,
+        &hidden,
+        &mut hooks,
+    );
+    assert!(
+        scene
+            .sprites
+            .iter()
+            .all(|sprite| sprite.src.id != WARP_LOCAL_MARKER
+                && sprite.src.id != WARP_OTHER_MARKER
+                && sprite.src.id != WARP_INVALID_MARKER
+                && sprite.src.id != WARP_LANDING_OUTLINE_MARKER),
+        "the Warps layer eye hides rest markers and landing outlines"
+    );
+}
+
+#[test]
+fn warp_highlight_fills_groups_marks_landings_fades_others_and_lines_warp_to_landing() {
+    use crate::map::{
+        WARP_FILL_LOCAL_MARKER, WARP_FILL_OTHER_MARKER, WARP_HIGHLIGHT_OUTLINE_MARKER,
+        WARP_INVALID_MARKER, WARP_LANDING_OUTLINE_MARKER, WARP_LOCAL_MARKER, WARP_OTHER_MARKER,
+        WarpEntry, WarpGroups, WarpHighlight, WarpPointKind,
+    };
+    let map = empty_map(10, 0, 0);
+    let source = MemoryBitmapSource::new();
+    let entries = [
+        WarpEntry {
+            source_tile: Some((0, 0)),
+            dest_map: Some("home"),
+            dest_tile: (3, 3),
+            valid_destination: true,
+        },
+        WarpEntry {
+            source_tile: Some((1, 0)),
+            dest_map: Some("home"),
+            dest_tile: (4, 3),
+            valid_destination: true,
+        },
+        WarpEntry {
+            source_tile: Some((2, 2)),
+            dest_map: Some("home"),
+            dest_tile: (6, 6),
+            valid_destination: true,
+        },
+        WarpEntry {
+            source_tile: Some((5, 0)),
+            dest_map: Some("cave"),
+            dest_tile: (1, 1),
+            valid_destination: true,
+        },
+        WarpEntry {
+            source_tile: Some((7, 0)),
+            dest_map: None,
+            dest_tile: (0, 0),
+            valid_destination: false,
+        },
+    ];
+    let groups = Arc::new(WarpGroups::compute("home", &entries));
+    let group_id = groups.group_of(0).expect("local doorway group");
+    let highlight = WarpHighlight {
+        groups: vec![group_id],
+        pointed_tile: Some((0, 0)),
+        pointed_kind: Some(WarpPointKind::Warp),
+    };
+    let options = MapRenderOptions::default()
+        .with_center(0, 0)
+        .with_editor_overlays(true)
+        .with_warp_groups(Some(groups.clone()))
+        .with_warp_highlight(Some(highlight.clone()));
+    let mut hooks = RecordingHook::default();
+    let scene = render_scene(
+        &map,
+        IRect::new(0, -400, 2400, 1600),
+        &Clock::from_ticks(0),
+        &source,
+        &options,
+        &mut hooks,
+    );
+    let origin = |tile: (i32, i32)| tile_to_view((0, 0), tile);
+    let fill_at = |id: u32, tile: (i32, i32)| -> Option<u8> {
+        scene
+            .sprites
+            .iter()
+            .find(|sprite| sprite.src.id == id && sprite.dst == origin(tile))
+            .and_then(|sprite| match sprite.blend {
+                Blend::Alpha(alpha) => Some(alpha),
+                _ => None,
+            })
+    };
+    let pointed_source = fill_at(WARP_FILL_LOCAL_MARKER, (0, 0)).expect("pointed source fill");
+    let other_source = fill_at(WARP_FILL_LOCAL_MARKER, (1, 0)).expect("group source fill");
+    assert!(
+        (100..=150).contains(&other_source),
+        "group floor fill is about half opaque: {other_source}"
+    );
+    assert!(
+        pointed_source > other_source + 20,
+        "the pointed tile fill is stronger: {pointed_source} vs {other_source}"
+    );
+    assert!(
+        fill_at(WARP_FILL_LOCAL_MARKER, (2, 2)).is_none(),
+        "another group is not filled"
+    );
+    assert!(
+        fill_at(WARP_FILL_OTHER_MARKER, (5, 0)).is_none(),
+        "an other-map warp in another group is not filled"
+    );
+    // Pointing at a warp: its landing tile is bright with an outline and the
+    // doorway's other landing tile is weaker.
+    let bright_landing = fill_at(WARP_FILL_LOCAL_MARKER, (3, 3)).expect("bright landing fill");
+    let weak_landing = fill_at(WARP_FILL_LOCAL_MARKER, (4, 3)).expect("weak landing fill");
+    assert!(bright_landing > weak_landing, "pointed landing is stronger");
+    let outline_alpha = |tile: (i32, i32)| -> Option<u8> {
+        scene
+            .sprites
+            .iter()
+            .find(|sprite| {
+                sprite.src.id == WARP_HIGHLIGHT_OUTLINE_MARKER && sprite.dst == origin(tile)
+            })
+            .map(|sprite| match sprite.blend {
+                Blend::Keyed => 255,
+                Blend::Alpha(alpha) => alpha,
+                _ => 0,
+            })
+    };
+    assert!(
+        outline_alpha((3, 3)).is_some(),
+        "bright landing has an outline"
+    );
+    assert!(
+        outline_alpha((3, 3)).unwrap_or(0) > outline_alpha((4, 3)).unwrap_or(0),
+        "the pointed landing outline is stronger"
+    );
+    // Other markers and rest outlines fade to about a fifth.
+    let alpha_of = |id: u32, tile: (i32, i32), size: (i32, i32)| -> Option<u8> {
+        let expected = (
+            origin(tile).0 + (64 - size.0) / 2,
+            origin(tile).1 + (32 - size.1) / 2,
+        );
+        scene
+            .sprites
+            .iter()
+            .find(|sprite| sprite.src.id == id && sprite.dst == expected)
+            .map(|sprite| match sprite.blend {
+                Blend::Alpha(alpha) => alpha,
+                Blend::Keyed => 255,
+                _ => 0,
+            })
+    };
+    let faded_other = alpha_of(WARP_OTHER_MARKER, (5, 0), (22, 10)).expect("other marker");
+    assert!(faded_other < 80, "other warp markers fade: {faded_other}");
+    let faded_invalid = alpha_of(WARP_INVALID_MARKER, (7, 0), (32, 16)).expect("invalid marker");
+    assert!(faded_invalid < 80, "invalid marker fades: {faded_invalid}");
+    let faded_outline = scene
+        .sprites
+        .iter()
+        .filter(|sprite| {
+            sprite.src.id == WARP_LANDING_OUTLINE_MARKER && sprite.dst == origin((6, 6))
+        })
+        .map(|sprite| match sprite.blend {
+            Blend::Alpha(alpha) => alpha,
+            Blend::Keyed => 255,
+            _ => 0,
+        })
+        .next()
+        .expect("other local landing outline");
+    assert!(
+        faded_outline < 80,
+        "other landing outlines fade: {faded_outline}"
+    );
+    // One thin line from the pointed warp to its landing tile, but none from
+    // a pointed landing tile.
+    assert!(
+        !scene.lines.is_empty(),
+        "a pointed warp draws one line to its landing"
+    );
+    let landing_highlight = WarpHighlight {
+        groups: vec![group_id],
+        pointed_tile: Some((3, 3)),
+        pointed_kind: Some(WarpPointKind::Landing),
+    };
+    let landing_options = options.clone().with_warp_highlight(Some(landing_highlight));
+    let mut hooks = RecordingHook::default();
+    let scene = render_scene(
+        &map,
+        IRect::new(0, -400, 2400, 1600),
+        &Clock::from_ticks(0),
+        &source,
+        &landing_options,
+        &mut hooks,
+    );
+    assert!(
+        scene.lines.is_empty(),
+        "no lines from a pointed landing tile"
+    );
+    let pointed_landing = scene
+        .sprites
+        .iter()
+        .find(|sprite| sprite.src.id == WARP_FILL_LOCAL_MARKER && sprite.dst == origin((3, 3)))
+        .and_then(|sprite| match sprite.blend {
+            Blend::Alpha(alpha) => Some(alpha),
+            _ => None,
+        })
+        .expect("pointed landing fill");
+    let other_landing = scene
+        .sprites
+        .iter()
+        .find(|sprite| sprite.src.id == WARP_FILL_LOCAL_MARKER && sprite.dst == origin((4, 3)))
+        .and_then(|sprite| match sprite.blend {
+            Blend::Alpha(alpha) => Some(alpha),
+            _ => None,
+        })
+        .expect("other landing fill");
+    assert!(
+        pointed_landing > other_landing,
+        "the pointed landing tile is brighter: {pointed_landing} vs {other_landing}"
+    );
+    let _ = WARP_LOCAL_MARKER;
 }

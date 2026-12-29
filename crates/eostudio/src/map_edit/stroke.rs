@@ -7,7 +7,7 @@ use bevel::{MouseButton, MouseEvent, MouseKind, Ui};
 
 use eostudio_core::edit::Command;
 use eostudio_core::map_model::{
-    MapDocument as CoreMapDocument, entity_amount_field, entity_cell_records, entity_coord,
+    MapDocument as CoreMapDocument, entity_amount_field, entity_coord, entity_coord_triples,
     enum_value_i32, graphic_cell, grid_cell, layer_fill_tile, map_height, map_width,
     set_entity_coord,
 };
@@ -61,6 +61,73 @@ pub(crate) struct PaintSpec {
     pub erasing: bool,
 }
 
+/// When the active layer is Warps and the brush has no valid destination map,
+/// opens the landing-tile picker instead of placing an invalid warp.
+fn open_warp_destination_picker_if_missing(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    doc_key: &DocKey,
+    index: usize,
+) -> bool {
+    let Some(layer) = app
+        .documents
+        .get(index)
+        .and_then(|document| document.map.as_ref())
+        .map(|doc| doc.edit.active_layer.clone())
+    else {
+        return false;
+    };
+    let LayerId::Entity(layer_key) = layer else {
+        return false;
+    };
+    let Some(open) = app.open.as_ref() else {
+        return false;
+    };
+    let Some(schema) = open.project.map_schema() else {
+        return false;
+    };
+    let Some(def) = schema.entity_layer(&layer_key) else {
+        return false;
+    };
+    if def.role.as_deref() != Some("warp") {
+        return false;
+    }
+    let Some(record) = app.documents[index]
+        .map
+        .as_ref()
+        .and_then(|doc| doc.edit.stamp(&layer_key))
+        .and_then(|stamp| stamp.selected_record())
+        .cloned()
+    else {
+        return false;
+    };
+    let has_destination = entity_coord_triples(def, &record)
+        .into_iter()
+        .find(|triple| triple.table.as_deref() == Some("maps") || triple.table.is_none())
+        .is_some_and(|triple| match &triple.map {
+            eostudio_core::record::RefValue::Key(key) => {
+                open.project.map_documents.contains_key(key)
+            }
+            _ => false,
+        });
+    if has_destination {
+        return false;
+    }
+    let Some((map_path, x_path, y_path)) =
+        crate::map_edit::warps::warp_destination_paths(def, &record)
+    else {
+        return false;
+    };
+    let x_bounds = crate::map_edit::warps::field_bounds_for_path(&def.fields, &x_path);
+    let y_bounds = crate::map_edit::warps::field_bounds_for_path(&def.fields, &y_path);
+    let doc_key = doc_key.clone();
+    let layer_key = def.key.clone();
+    app.open_map_stamp_picker(
+        ui, &doc_key, &layer_key, &map_path, &x_path, &y_path, x_bounds, y_bounds,
+    );
+    true
+}
+
 /// Handles left-button painting events for a map document. Returns whether an
 /// editing stroke handled the event (navigation still runs afterwards).
 pub fn handle_mouse(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, event: MouseEvent) {
@@ -89,6 +156,11 @@ pub fn handle_mouse(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, event: Mo
             finalize_stroke(app, ui, index);
             if let Some(doc) = app.documents[index].map.as_mut() {
                 doc.edit.last_click_paint = None;
+            }
+            if tool == Tool::Brush
+                && open_warp_destination_picker_if_missing(app, ui, doc_key, index)
+            {
+                return;
             }
             if let Some(reason) = paint_block_reason_for(app, index) {
                 crate::shell::status::set_message(ui, app.status, reason);
@@ -887,73 +959,21 @@ enum CellSignature {
 }
 
 fn pick_at(app: &mut App, ui: &mut Ui<Msg>, index: usize, tile: (i32, i32)) {
-    let Some((map_key, layer)) = ({
-        let Some(doc) = app.documents[index].map.as_ref() else {
-            return;
-        };
-        let DocKey::Map(map_key) = &app.documents[index].key else {
-            return;
-        };
-        Some((map_key.clone(), doc.edit.active_layer.clone()))
-    }) else {
+    let Some(doc_key) = app
+        .documents
+        .get(index)
+        .map(|document| document.key.clone())
+    else {
         return;
     };
-    {
-        let Some(open) = app.open.as_ref() else {
-            return;
-        };
-        let Some(schema) = open.project.map_schema() else {
-            return;
-        };
-        let Some(map) = open.project.map_documents.get(&map_key) else {
-            return;
-        };
-        let Some(doc) = app.documents[index].map.as_mut() else {
-            return;
-        };
-        match &layer {
-            LayerId::Graphic(key) => {
-                let value = graphic_cell(map, key, tile.0, tile.1).or_else(|| {
-                    schema
-                        .graphic_layer(key)
-                        .map(|def| layer_fill_tile(map, def))
-                        .filter(|value| *value >= 1)
-                });
-                if let Some(value) = value {
-                    // An explicit 0 on Ground is the Blank tile and stays
-                    // selectable; select_graphic ignores 0 on other layers.
-                    doc.edit.select_graphic(schema, key, value);
-                }
-            }
-            LayerId::Grid(key) => {
-                if let Some(value) = grid_cell(map, key, tile.0, tile.1)
-                    && let Some(def) = schema.grid_layer(key)
-                {
-                    let number = enum_value_i32(schema, &def.enum_name, &value);
-                    doc.edit.select_grid(key, number);
-                }
-            }
-            LayerId::Entity(key) => {
-                let Some(def) = schema.entity_layer(key) else {
-                    return;
-                };
-                let mut records = entity_cell_records(map, def, tile.0, tile.1);
-                if !def.stack && records.len() > 1 {
-                    records.truncate(1);
-                }
-                if records.is_empty() {
-                    records.push(crate::map_edit::new_entity_record(schema, key));
-                }
-                doc.edit.stamps.insert(
-                    key.clone(),
-                    crate::map_edit::StampState {
-                        records,
-                        selected: 0,
-                    },
-                );
-            }
-        }
-    }
+    let Some(layer) = app
+        .documents
+        .get(index)
+        .and_then(|document| document.map.as_ref())
+        .map(|doc| doc.edit.active_layer.clone())
+    else {
+        return;
+    };
+    crate::map_edit::context_menu::load_layer_at(app, &doc_key, tile, &layer, None);
     app.refresh_map_after_change(ui, index, true);
-    let _ = map_key;
 }

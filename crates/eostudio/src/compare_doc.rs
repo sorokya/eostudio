@@ -1962,14 +1962,12 @@ impl App {
         (!same.is_empty()).then_some(same)
     }
 
-    pub(crate) fn open_compare_picker_for_active(&mut self, ui: &mut Ui<Msg>) {
-        let Some(active) = self.active_document_key(ui) else {
-            status::set_message(ui, self.status, "Open a record or map to compare");
-            return;
-        };
-        match active {
-            DocKey::Record { table, key } => self.open_compare_picker_for(ui, &table, key),
-            DocKey::Map(key) => self.open_compare_picker_for(ui, "maps", key),
+    pub(crate) fn open_compare_picker_for_document(&mut self, ui: &mut Ui<Msg>, key: &DocKey) {
+        match key {
+            DocKey::Record { table, key } => {
+                self.open_compare_picker_for(ui, table, key.clone());
+            }
+            DocKey::Map(key) => self.open_compare_picker_for(ui, "maps", key.clone()),
             _ => status::set_message(ui, self.status, "Open a record or map to compare"),
         }
     }
@@ -2082,8 +2080,8 @@ impl App {
             CompareMsg::PickFromTree(node_key) => {
                 self.open_compare_picker_for_node(ui, &node_key);
             }
-            CompareMsg::PickFromActive => {
-                self.open_compare_picker_for_active(ui);
+            CompareMsg::PickFromDocument(key) => {
+                self.open_compare_picker_for_document(ui, &key);
             }
             CompareMsg::PickerFilter(text) => {
                 crate::dialogs::compare_pick::filter(self, ui, &text);

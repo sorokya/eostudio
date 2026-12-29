@@ -1434,6 +1434,7 @@ pub fn build_paste_preview(
                             tile,
                             other,
                             PREVIEW_ALPHA,
+                            Some(&view.key),
                             &mut preview,
                         );
                     }

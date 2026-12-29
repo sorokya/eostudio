@@ -3,6 +3,9 @@
 mod app;
 mod art;
 mod bitmap_source;
+mod client_drawing;
+mod client_drawing_export;
+mod client_view;
 mod compare_doc;
 mod dialogs;
 mod display;
@@ -27,6 +30,7 @@ mod outfit;
 mod preview_view;
 mod quest_doc;
 mod recovery;
+mod sample_place;
 mod schema_doc;
 mod settings;
 mod shell;

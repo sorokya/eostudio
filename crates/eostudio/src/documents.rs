@@ -38,6 +38,8 @@ pub enum DocKey {
     /// EHF help page (`help/*.txt`).
     Text(String),
     Formulas,
+    /// The project's editable client drawing values (`gfx/client_tables.toml`).
+    ClientDrawing,
     Schema(String),
     /// A semantic diff document for one project file between two snapshots.
     GitDiff {
@@ -73,6 +75,7 @@ impl DocKey {
             Self::GfxPaint { file, id } => format!("gfxp:{file}:{id}"),
             Self::Text(file) => format!("text:{file}"),
             Self::Formulas => "formulas".to_owned(),
+            Self::ClientDrawing => "client-drawing".to_owned(),
             Self::Schema(table) => format!("schema:{table}"),
             Self::GitDiff { path, from, to } => format!(
                 "gitdiff:{}:{}:{}",
@@ -117,6 +120,14 @@ pub struct Document {
     pub map: Option<MapDocument>,
     /// The widgets and sample-input state for the Formulas document.
     pub formula: Option<FormulaDoc>,
+    /// The state of the Client Drawing document.
+    pub client_drawing: Option<crate::client_drawing::ClientDrawingDoc>,
+    /// Last client-drawing field changed in this document, so a held spinner
+    /// coalesces while a different value starts a new undo step.
+    pub last_client_tables_field:
+        Option<(eostudio_core::client_tables::ClientGroup, String, String)>,
+    /// Client tables before the current Client View offset drag began.
+    pub client_drag_before: Option<eostudio_core::client_tables::ClientTables>,
     /// The state of a graphics library document.
     pub gfx: Option<GfxDocument>,
     /// The state of a frame grid sheet document.
@@ -166,6 +177,9 @@ impl Document {
             editor,
             map,
             formula,
+            client_drawing: None,
+            last_client_tables_field: None,
+            client_drag_before: None,
             gfx: None,
             sheet: None,
             paint: None,
@@ -224,6 +238,7 @@ pub fn document_title(project: Option<&Project>, key: &DocKey) -> String {
         DocKey::GfxPaint { file, id } => crate::display::gfx_paint_title(project, file, *id),
         DocKey::Text(file) => client_document_title_in(project, file),
         DocKey::Formulas => "Formulas".to_owned(),
+        DocKey::ClientDrawing => "Client Drawing".to_owned(),
         DocKey::Schema(table) => format!("Schema: {}", crate::display::table_title(table)),
         DocKey::GitDiff { path, .. } => format!(
             "Diff: {}",
@@ -296,6 +311,7 @@ pub fn encode_document_key(key: &DocKey) -> String {
         DocKey::GfxPaint { file, id } => format!("gfxp\t{file}\t{id}"),
         DocKey::Text(file) => format!("text\t{file}"),
         DocKey::Formulas => "formulas".to_owned(),
+        DocKey::ClientDrawing => "client-drawing".to_owned(),
         DocKey::Schema(table) => format!("schema\t{table}"),
         DocKey::GitDiff { path, from, to } => format!(
             "gitdiff\t{path}\t{}\t{}",
@@ -332,6 +348,7 @@ pub fn decode_document_key(text: &str) -> Option<DocKey> {
         }),
         "text" if parts.len() == 2 => Some(DocKey::Text(parts[1].to_owned())),
         "formulas" if parts.len() == 1 => Some(DocKey::Formulas),
+        "client-drawing" if parts.len() == 1 => Some(DocKey::ClientDrawing),
         "schema" if parts.len() == 2 => Some(DocKey::Schema(parts[1].to_owned())),
         "gitdiff" if parts.len() == 4 => Some(DocKey::GitDiff {
             path: parts[1].to_owned(),
@@ -372,6 +389,7 @@ pub fn document_key_available(project: &Project, key: &DocKey) -> bool {
         DocKey::GfxSheet { file, .. } => project.graphics.files.contains_key(file),
         DocKey::GfxPaint { file, .. } => project.graphics.files.contains_key(file),
         DocKey::Formulas => true,
+        DocKey::ClientDrawing => true,
         DocKey::Schema(table) => project.schemas.contains_key(table),
         DocKey::GitDiff { .. } | DocKey::GitHistory { .. } | DocKey::LossReport => false,
         DocKey::Compare { table, left, right } => {
@@ -439,6 +457,7 @@ pub fn placeholder_text(project: Option<&Project>, key: &DocKey, title: &str) ->
         ),
         DocKey::Text(file) => format!("{file}\n\nClient text."),
         DocKey::Formulas => "Formulas\n\nProject formulas.".to_owned(),
+        DocKey::ClientDrawing => "Client Drawing\n\nProject client drawing values.".to_owned(),
         DocKey::Schema(table) => format!("schema/{table}.toml\n\nSchema editor."),
         DocKey::GitDiff { path, .. } => format!("{path}\n\nSemantic diff."),
         DocKey::GitHistory { path } => match path {

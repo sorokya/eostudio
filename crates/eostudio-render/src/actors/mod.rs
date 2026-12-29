@@ -14,15 +14,16 @@
 mod character;
 mod npc;
 mod preview;
-mod tables;
 
 pub use character::{
-    Appearance, DollGraphic, EquipSlot, Equipment, character_sprites, character_sprites_with_blend,
+    Appearance, CharacterLayer, DollGraphic, EquipSlot, Equipment, PLAYER_FRAME_HEIGHT,
+    PLAYER_FRAME_WIDTH, character_layer_plan, character_sprites, character_sprites_with_blend,
     doll_from_item,
 };
 pub use npc::{
-    NPC_PREVIEW_TRANSLUCENT_ALPHA, NpcGraphicInfo, npc_graphic_info, npc_preview_alpha,
-    npc_preview_sprites, npc_sprites, npc_sprites_with_size,
+    NPC_PREVIEW_TRANSLUCENT_ALPHA, NpcGraphicInfo, npc_graphic_info, npc_graphic_info_with,
+    npc_preview_alpha, npc_preview_alpha_with, npc_preview_sprites, npc_sprites,
+    npc_sprites_with_size, npc_sprites_with_size_and_tables,
 };
 pub use preview::{ActorPreview, character_scene, npc_scene};
 
@@ -159,16 +160,27 @@ pub enum CharacterAction {
 /// `docs/rendering/actors.md` §1.4). The other actions use
 /// [`Clock::npc_walk_frame`], [`Clock::npc_attack_frame`] and
 /// [`Clock::npc_alt_attack_frame`].
-pub fn npc_frame_for(clock: Clock, graphic: i64, action: NpcAction, started_at: u64) -> Option<u8> {
+pub fn npc_frame_for_with(
+    clock: Clock,
+    tables: &eostudio_core::client_tables::ClientTables,
+    graphic: i64,
+    action: NpcAction,
+    started_at: u64,
+) -> Option<u8> {
     match action {
         NpcAction::Stand => {
-            let idle = npc_graphic_info(graphic).is_some_and(|info| info.idle_animation);
+            let idle = tables.npc(graphic).is_some_and(|info| info.idle_animation);
             Some(clock.npc_idle_frame(idle))
         }
         NpcAction::Walk => clock.npc_walk_frame(started_at),
         NpcAction::Attack => clock.npc_attack_frame(started_at),
         NpcAction::AltAttack => clock.npc_alt_attack_frame(started_at),
     }
+}
+
+pub fn npc_frame_for(clock: Clock, graphic: i64, action: NpcAction, started_at: u64) -> Option<u8> {
+    let tables = eostudio_core::client_tables::defaults_03x_shared();
+    npc_frame_for_with(clock, &tables, graphic, action, started_at)
 }
 
 /// Maps a [`Clock`] to a character action frame using the R1a clock helpers,

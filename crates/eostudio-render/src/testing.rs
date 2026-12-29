@@ -61,6 +61,7 @@ pub(crate) fn perf_budget(label: &str, measured_ms: f64, budget_ms: f64, release
 pub struct MemoryBitmapSource {
     bitmaps: HashMap<BitmapRef, Arc<Rgba8>>,
     composed: Arc<Mutex<ComposeCache>>,
+    tables: Option<Arc<eostudio_core::client_tables::ClientTables>>,
 }
 
 impl MemoryBitmapSource {
@@ -78,9 +79,25 @@ impl MemoryBitmapSource {
         self.insert(key, image);
         self
     }
+
+    /// Uses editable client drawing tables for scene builders.
+    pub fn with_tables(mut self, tables: Arc<eostudio_core::client_tables::ClientTables>) -> Self {
+        self.tables = Some(tables);
+        self
+    }
+
+    pub fn set_tables(&mut self, tables: Arc<eostudio_core::client_tables::ClientTables>) {
+        self.tables = Some(tables);
+    }
 }
 
 impl BitmapSource for MemoryBitmapSource {
+    fn client_tables(&self) -> Arc<eostudio_core::client_tables::ClientTables> {
+        self.tables
+            .clone()
+            .unwrap_or_else(eostudio_core::client_tables::defaults_03x_shared)
+    }
+
     fn size(&self, r: BitmapRef) -> Option<(u32, u32)> {
         if let Some((width, height)) = self
             .composed
@@ -135,6 +152,7 @@ pub struct ProjectBitmapSource {
     root: String,
     cache: Mutex<HashMap<BitmapRef, Option<Arc<Rgba8>>>>,
     composed: Mutex<ComposeCache>,
+    tables: Arc<eostudio_core::client_tables::ClientTables>,
 }
 
 impl ProjectBitmapSource {
@@ -143,12 +161,14 @@ impl ProjectBitmapSource {
     pub fn new(project: Project, fs: Arc<dyn Fs>, root: impl Into<String>) -> Self {
         let root = root.into();
         let root = root.trim_end_matches('/').to_owned();
+        let tables = Arc::new(project.client_tables.clone());
         Self {
             project,
             fs,
             root,
             cache: Mutex::new(HashMap::new()),
             composed: Mutex::new(ComposeCache::new()),
+            tables,
         }
     }
 
@@ -206,6 +226,10 @@ impl ProjectBitmapSource {
 }
 
 impl BitmapSource for ProjectBitmapSource {
+    fn client_tables(&self) -> Arc<eostudio_core::client_tables::ClientTables> {
+        self.tables.clone()
+    }
+
     fn size(&self, r: BitmapRef) -> Option<(u32, u32)> {
         self.load(r).map(|image| (image.width, image.height))
     }

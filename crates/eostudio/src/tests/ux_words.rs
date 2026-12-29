@@ -8,7 +8,7 @@ use std::time::Duration;
 use eostudio_core::edit::FieldPath;
 use eostudio_core::project::{ServerSchema, SqlEngine, Target, TargetFormat};
 use eostudio_core::schema::presets;
-use eostudio_core::validate::{DANGLING_REF, Location, Problem, Severity};
+use eostudio_core::validate::{DANGLING_REF, Location, Problem, Severity, WARP_TARGET_BLOCKED};
 
 use crate::display;
 use crate::msg::{DocumentMsg, FindMsg};
@@ -481,6 +481,47 @@ fn display_problem_message_resolves_dangling_reference_to_names() {
 }
 
 #[test]
+fn display_blocked_warp_message_names_the_map_tile_and_what_is_there() {
+    let mut project = Project::from_preset("0.3.x", "Display Test").expect("preset");
+    let maps = project.map_schema().expect("maps schema").clone();
+    let mut destination = eostudio_core::map_model::MapDocument::empty(&maps);
+    eostudio_core::map_model::set_map_name(&mut destination, &maps, "Aeven Grocery");
+    eostudio_core::map_model::set_map_size(&mut destination, &maps, 20, 20);
+    let destination_key = Key::new("aeven_grocery").expect("key");
+    project.insert_map_document(destination_key.clone(), destination);
+    let location = Location::Map {
+        key: Key::new("source").expect("key"),
+        x: Some(2),
+        y: Some(3),
+        path: FieldPath::new("warps[2,3]"),
+    };
+    let grouped = Problem {
+        severity: Severity::Warning,
+        code: WARP_TARGET_BLOCKED,
+        location: location.clone(),
+        message: "36 warps land on `aeven_grocery` (0, 0), which is blocked by a wall".to_owned(),
+    };
+    assert_eq!(
+        display::problem_message(Some(&project), &grouped),
+        "36 warps land on Aeven Grocery (0, 0), which is blocked by a wall"
+    );
+    let single = Problem {
+        severity: Severity::Warning,
+        code: WARP_TARGET_BLOCKED,
+        location,
+        message: "warp lands on `aeven_grocery` (0, 0), which is blocked by a chair".to_owned(),
+    };
+    assert_eq!(
+        display::problem_message(Some(&project), &single),
+        "Warp lands on Aeven Grocery (0, 0), which is blocked by a chair"
+    );
+    assert_eq!(
+        display::problem_category(WARP_TARGET_BLOCKED),
+        "Warp lands on a blocked tile"
+    );
+}
+
+#[test]
 fn display_build_target_summary_uses_plain_server_schema_label() {
     let target = Target {
         format: TargetFormat::Eoserv,
@@ -782,7 +823,7 @@ fn ux_words_no_raw_keys_or_internal_wording_in_screens() {
     }
     // Entity List warp rows use the source tile first and plain destination names.
     for (key, map) in &project.map_documents {
-        let rows = crate::map_edit::entity_list::collect_entities(&project, map, &schema);
+        let rows = crate::map_edit::entity_list::collect_entities(&project, key, map, &schema);
         if rows
             .iter()
             .any(|row| row.description.starts_with("Warp to "))

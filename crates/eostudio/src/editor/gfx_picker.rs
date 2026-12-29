@@ -17,13 +17,14 @@ use bevel::{
     ListViewStyle, Menu, MenuItem, ModalResult, ScrollBox, Shortcut, Tooltip, Ui,
 };
 use eostudio::thumbs::{ThumbKey, ThumbService};
+use eostudio_core::client_tables::ClientGroup;
 use eostudio_core::edit::{self, FieldPath, GfxSnapshot};
 use eostudio_core::gfx_lib::{self, GfxEntry};
 use eostudio_core::gfx_usage::MapUsageCache;
 use eostudio_core::keys::Key;
 use eostudio_core::project::{NativeFs, Project};
 use eostudio_core::record::Value;
-use eostudio_core::schema::Role;
+use eostudio_core::schema::{GraphicLayerDef, Role};
 use eostudio_egf::bitmap::{Rgba8Image, encode_dib};
 use eostudio_egf::png::encode_png;
 
@@ -58,6 +59,8 @@ struct PickerEntry {
     value: u32,
     file: String,
     resources: Vec<u32>,
+    /// Overrides the previewed resource (gold piles show the ground picture).
+    preview: Option<u32>,
     /// Second gendered paperdoll library for non-armor equipment (female),
     /// drawn side by side with the male sprite in the grid thumbnail.
     pair: Option<(String, Vec<u32>)>,
@@ -73,6 +76,7 @@ struct PickerTooltipModel {
     names: HashMap<String, String>,
     source: Option<AppBitmapSource>,
     images: HashMap<(String, u32), Option<Image>>,
+    layer: Option<GraphicLayerDef>,
 }
 
 impl PickerTooltipModel {
@@ -104,9 +108,17 @@ impl PickerTooltipModel {
             } else {
                 let gfx_entry = GfxEntry {
                     id: entry.value,
-                    resources: entry.resources.clone(),
+                    resources: entry
+                        .preview
+                        .map(|resource| vec![resource])
+                        .unwrap_or_else(|| entry.resources.clone()),
                 };
-                let image = gfx_preview::entry_full_image(source, &entry.file, &gfx_entry);
+                let image = gfx_preview::entry_full_image_with_layer(
+                    source,
+                    &entry.file,
+                    &gfx_entry,
+                    self.layer.as_ref(),
+                );
                 self.images.insert(key, image.clone());
                 image
             };
@@ -116,6 +128,14 @@ impl PickerTooltipModel {
         }
         Some(tooltip)
     }
+}
+
+/// Client Drawing table field receiving the picker's chosen value.
+#[derive(Debug, Clone)]
+pub struct ClientTablesPicker {
+    pub group: ClientGroup,
+    pub key: String,
+    pub field: String,
 }
 
 /// One open picker dialog.
@@ -137,6 +157,8 @@ pub struct GfxPicker {
     used_for: Option<usize>,
     pub doc: DocKey,
     pub path: FieldPath,
+    client_tables: Option<ClientTablesPicker>,
+    value_offset: i64,
     entries: Vec<PickerEntry>,
     visible: Vec<usize>,
     selected: Option<usize>,
@@ -179,6 +201,14 @@ impl GfxPicker {
     #[cfg(test)]
     pub(crate) fn image_indices(&self) -> &HashMap<usize, usize> {
         &self.image_indices
+    }
+
+    /// Grid thumbnail for one entry value (tests).
+    #[cfg(test)]
+    pub(crate) fn thumbnail_image(&self, value: u32) -> Option<Image> {
+        let index = self.entries.iter().position(|entry| entry.value == value)?;
+        let slot = *self.image_indices.get(&index)?;
+        self.images.get(slot).cloned()
     }
 
     fn entry_matches(&self, index: usize, query: &str) -> bool {
@@ -336,6 +366,7 @@ pub fn open_picker(
                     value: entry.id,
                     file: file.clone(),
                     resources: entry.resources,
+                    preview: None,
                     pair: None,
                     usage: usage_map.get(&entry.id).cloned().unwrap_or_default(),
                 });
@@ -367,6 +398,7 @@ pub fn open_picker(
                         value: entry.id,
                         file: file.clone(),
                         resources: entry.resources,
+                        preview: None,
                         pair: None,
                         usage: usage_map.get(&entry.id).cloned().unwrap_or_default(),
                     });
@@ -385,6 +417,7 @@ pub fn open_picker(
                                     value: entry.id,
                                     file: file.clone(),
                                     resources: entry.resources,
+                                    preview: None,
                                     pair: None,
                                     usage,
                                 },
@@ -414,6 +447,7 @@ pub fn open_picker(
                                         value: entry.id,
                                         file: file.clone(),
                                         resources: entry.resources,
+                                        preview: None,
                                         pair: None,
                                         usage,
                                     },
@@ -443,6 +477,79 @@ pub fn open_picker(
         library_files,
         current_value,
         None,
+        None,
+        None,
+        0,
+    )
+}
+
+/// Opens the shared graphic picker for a Client Drawing table's graphic-number field.
+///
+/// `ground` shows a `gfx023` item's ground picture instead of its inventory icon;
+/// `value_offset` converts the library entry number to the stored table value
+/// (gold piles store the zero-based graphic, one less than the gfx023 entry id).
+#[allow(clippy::too_many_arguments)]
+pub fn open_client_tables_picker(
+    ui: &mut Ui<Msg>,
+    owner: FormId,
+    project: &Project,
+    source: Option<&AppBitmapSource>,
+    thumbs: Option<&ThumbService>,
+    map_usage: &mut MapUsageCache,
+    doc: DocKey,
+    group: ClientGroup,
+    key: &str,
+    field: &str,
+    gfx_file: &str,
+    ground: bool,
+    value_offset: i64,
+) -> Option<GfxPicker> {
+    let stored = project
+        .client_tables
+        .field_value(group, key, field)
+        .and_then(|value| value.as_i64())?;
+    let entry_value = stored.checked_sub(value_offset)?;
+    let current_value = u32::try_from(entry_value).ok();
+    let ids = project.gfx_ids(gfx_file);
+    let usage_map = gfx_doc::usage_map(project, gfx_file, map_usage);
+    let entries: Vec<PickerEntry> = gfx_lib::group_entries(gfx_file, &ids)
+        .into_iter()
+        .map(|entry| {
+            let preview = ground
+                .then(|| eostudio_core::gfx_ids::item_ground_graphic(i64::from(entry.id)))
+                .flatten();
+            PickerEntry {
+                value: entry.id,
+                file: gfx_file.to_owned(),
+                resources: entry.resources,
+                preview,
+                pair: None,
+                usage: usage_map.get(&entry.id).cloned().unwrap_or_default(),
+            }
+        })
+        .collect();
+    if entries.is_empty() {
+        return None;
+    }
+    build_picker_dialog(
+        ui,
+        owner,
+        project,
+        source,
+        thumbs,
+        doc,
+        FieldPath::new(format!("{key}.{field}")),
+        entries,
+        vec![gfx_file.to_owned()],
+        current_value,
+        None,
+        None,
+        Some(ClientTablesPicker {
+            group,
+            key: key.to_owned(),
+            field: field.to_owned(),
+        }),
+        value_offset,
     )
 }
 
@@ -502,6 +609,7 @@ pub fn open_map_header_picker(
                 value: u32::try_from(graphic).unwrap_or(0),
                 file: file.clone(),
                 resources: entry.resources.clone(),
+                preview: None,
                 pair: None,
                 usage: usage_map.get(&resource).cloned().unwrap_or_default(),
             });
@@ -513,6 +621,7 @@ pub fn open_map_header_picker(
                 value: entry.id,
                 file: file.clone(),
                 resources: entry.resources,
+                preview: None,
                 pair: None,
                 usage: usage_map.get(&entry.id).cloned().unwrap_or_default(),
             });
@@ -539,6 +648,9 @@ pub fn open_map_header_picker(
         vec![file],
         current_value,
         Some(title),
+        layer.cloned(),
+        None,
+        0,
     )
 }
 
@@ -555,6 +667,9 @@ fn build_picker_dialog(
     library_files: Vec<String>,
     current_value: Option<u32>,
     title: Option<String>,
+    layer: Option<GraphicLayerDef>,
+    client_tables: Option<ClientTablesPicker>,
+    value_offset: i64,
 ) -> Option<GfxPicker> {
     let title = match title {
         Some(title) => title,
@@ -582,6 +697,7 @@ fn build_picker_dialog(
         names,
         source: source.cloned(),
         images: HashMap::new(),
+        layer: layer.clone(),
     }));
     let initial_selected =
         current_value.and_then(|value| entries.iter().position(|entry| entry.value == value));
@@ -704,7 +820,10 @@ fn build_picker_dialog(
         for (index, entry) in entries.iter().enumerate() {
             let gfx_entry = GfxEntry {
                 id: entry.value,
-                resources: entry.resources.clone(),
+                resources: entry
+                    .preview
+                    .map(|resource| vec![resource])
+                    .unwrap_or_else(|| entry.resources.clone()),
             };
             let image = match &entry.pair {
                 Some((other_file, other_resources)) => {
@@ -713,8 +832,20 @@ fn build_picker_dialog(
                         resources: other_resources.clone(),
                     };
                     match (
-                        gfx_preview::entry_thumbnail(project, source, &entry.file, &gfx_entry),
-                        gfx_preview::entry_thumbnail(project, source, other_file, &other),
+                        gfx_preview::entry_thumbnail_with_layer(
+                            project,
+                            source,
+                            &entry.file,
+                            &gfx_entry,
+                            layer.as_ref(),
+                        ),
+                        gfx_preview::entry_thumbnail_with_layer(
+                            project,
+                            source,
+                            other_file,
+                            &other,
+                            layer.as_ref(),
+                        ),
                     ) {
                         (Some(male), Some(female)) => Some(overlay_side_by_side(
                             &male,
@@ -725,7 +856,13 @@ fn build_picker_dialog(
                         (None, None) => None,
                     }
                 }
-                None => gfx_preview::entry_thumbnail(project, source, &entry.file, &gfx_entry),
+                None => gfx_preview::entry_thumbnail_with_layer(
+                    project,
+                    source,
+                    &entry.file,
+                    &gfx_entry,
+                    layer.as_ref(),
+                ),
             };
             if let Some(image) = image {
                 let image_index = images.push(image);
@@ -747,6 +884,8 @@ fn build_picker_dialog(
         used_for: None,
         doc,
         path,
+        client_tables,
+        value_offset,
         entries,
         visible: Vec::new(),
         selected: initial_selected,
@@ -796,6 +935,26 @@ impl App {
         ) {
             self.handle_gfx_sheet_message(ui, message);
             return;
+        }
+        if let GfxMsg::DocClientAction { doc, action } = &message
+            && *action == crate::msg::ClientViewAction::PickPlace
+        {
+            self.open_client_place_picker(ui, doc.clone());
+            return;
+        }
+        if let GfxMsg::DocClientEvent { doc, event } = &message {
+            let handled = match event {
+                crate::client_view::ClientViewEvent::Mouse(event) => {
+                    self.handle_gfx_client_mouse(ui, doc, event)
+                }
+                crate::client_view::ClientViewEvent::Key(event) => {
+                    self.handle_gfx_client_key(ui, doc, event)
+                }
+                _ => false,
+            };
+            if handled {
+                return;
+            }
         }
         match message {
             GfxMsg::OpenPicker { doc, path } => self.open_gfx_picker(ui, doc, path),
@@ -937,22 +1096,20 @@ impl App {
         let Some(value) = picker.selected_value() else {
             return;
         };
-        if matches!(picker.doc, DocKey::Map(_)) {
-            self.map_header_edit(
+        let raw = i64::from(value) + picker.value_offset;
+        if let Some(client) = picker.client_tables.as_ref() {
+            self.apply_client_tables_value(
                 ui,
                 &picker.doc,
-                picker.path.clone(),
-                Value::Int(i64::from(value)),
-                false,
+                client.group,
+                &client.key,
+                &client.field,
+                eostudio_core::client_tables::FieldValue::Int(raw),
             );
+        } else if matches!(picker.doc, DocKey::Map(_)) {
+            self.map_header_edit(ui, &picker.doc, picker.path.clone(), Value::Int(raw), false);
         } else {
-            self.apply_new_value(
-                ui,
-                &picker.doc,
-                picker.path.clone(),
-                Value::Int(i64::from(value)),
-                false,
-            );
+            self.apply_new_value(ui, &picker.doc, picker.path.clone(), Value::Int(raw), false);
         }
     }
 

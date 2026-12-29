@@ -66,7 +66,8 @@ pub fn build(form: &mut FormBuilder<'_, Msg>) -> DockChrome {
                     ids.iter().map(|id| (*id).to_owned()).collect(),
                 ))
             })
-            .on_tab_double_click(|id| Msg::Dock(DockMsg::PromoteDocument(id.to_owned()))),
+            .on_tab_double_click(|id| Msg::Dock(DockMsg::PromoteDocument(id.to_owned())))
+            .on_tab_pin_clicked(|id| Msg::Dock(DockMsg::TabPinClicked(id.to_owned()))),
     );
 
     let project_body = Panel::new().bevel_outer(bevel::Bevel::None);
@@ -320,14 +321,12 @@ pub(crate) fn tab_context_menu(app: &mut App, ui: &mut Ui<Msg>, point: Point) ->
             let tab = ui[dock].tab_rect(&panel_id)?;
             let rect = bevel::Rect::new(host_x + tab.x, host_y + tab.y, tab.width, tab.height);
             rect.contains(point)
-                .then(|| (document.key.clone(), document.panel))
+                .then(|| (document.key.clone(), document.panel, document.pinned))
         });
-    let Some((key, panel)) = hit else {
+    let Some((key, panel, pinned)) = hit else {
         return false;
     };
-    if app.active_document_key(ui).as_ref() != Some(&key) {
-        ui.activate_panel(panel);
-    }
+    let _ = panel;
     let count = app
         .documents
         .iter()
@@ -351,15 +350,24 @@ pub(crate) fn tab_context_menu(app: &mut App, ui: &mut Ui<Msg>, point: Point) ->
     let mut menu = Menu::new().item(
         MenuItem::new("&Show in Project Tree")
             .shortcut(show_shortcut)
-            .on_click(Msg::Menu(MenuMsg::ShowInProjectTree)),
+            .on_click(Msg::Menu(MenuMsg::ShowInProjectTreeFor(key.clone()))),
     );
     if matches!(key, DocKey::Record { .. } | DocKey::Map(_)) {
         menu = menu.item(
-            MenuItem::new("Compare &With\u{2026}")
-                .on_click(Msg::Compare(crate::msg::CompareMsg::PickFromActive)),
+            MenuItem::new("Compare &With\u{2026}").on_click(Msg::Compare(
+                crate::msg::CompareMsg::PickFromDocument(key.clone()),
+            )),
         );
     }
+    let pin_label = if pinned { "&Unpin Tab" } else { "&Pin Tab" };
     let menu = menu
+        .separator()
+        .item(
+            MenuItem::new(pin_label).on_click(Msg::Menu(MenuMsg::SetTabPinned {
+                key: key.clone(),
+                pinned: !pinned,
+            })),
+        )
         .separator()
         .item(
             MenuItem::new("&Close")
@@ -369,7 +377,7 @@ pub(crate) fn tab_context_menu(app: &mut App, ui: &mut Ui<Msg>, point: Point) ->
         .item(
             MenuItem::new("Close &Others")
                 .enabled(count > 1)
-                .on_click(Msg::Menu(MenuMsg::CloseOthers)),
+                .on_click(Msg::Menu(MenuMsg::CloseOthersExcept(key.clone()))),
         )
         .item(
             MenuItem::new("Close &All Documents")

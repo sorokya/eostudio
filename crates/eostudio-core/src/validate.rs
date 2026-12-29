@@ -69,6 +69,8 @@ pub const LIST_SIZE: &str = "list-size";
 pub const WARP_OFF_MAP: &str = "warp-off-map";
 /// The stable code for a warp destination outside the destination map.
 pub const WARP_TARGET_OFF_MAP: &str = "warp-target-off-map";
+/// The stable code for a warp landing on a blocked (wall/spec) tile.
+pub const WARP_TARGET_BLOCKED: &str = "warp-target-blocked";
 /// The stable code for an NPC spawn outside its map.
 pub const SPAWN_OFF_MAP: &str = "spawn-off-map";
 /// The stable code for a sign outside its map.
@@ -96,6 +98,12 @@ pub const MISSING_GRAPHICS_LIBRARY: &str = "missing-graphics-library";
 pub const COORD_OFF_MAP: &str = "coord-off-map";
 /// The stable code for a map entity whose schema `requires` grid flag is missing.
 pub const ENTITY_REQUIRES: &str = "entity-requires";
+/// The stable code for a client drawing value outside -512..512.
+pub const CLIENT_DRAWING_RANGE: &str = "client-drawing-range";
+/// The stable code for an enabled effect layer without a bitmap.
+pub const CLIENT_DRAWING_LAYER: &str = "client-drawing-layer";
+/// The stable code for an effect frame count the sheet picture cannot provide.
+pub const CLIENT_DRAWING_FRAMES: &str = "client-drawing-frames";
 
 /// Every stable validation code, for documentation and consistency tests.
 pub const CODE_NAMES: &[&str] = &[
@@ -112,6 +120,7 @@ pub const CODE_NAMES: &[&str] = &[
     LIST_SIZE,
     WARP_OFF_MAP,
     WARP_TARGET_OFF_MAP,
+    WARP_TARGET_BLOCKED,
     SPAWN_OFF_MAP,
     SIGN_OFF_MAP,
     CHEST_OFF_MAP,
@@ -124,6 +133,9 @@ pub const CODE_NAMES: &[&str] = &[
     MISSING_GRAPHICS_LIBRARY,
     COORD_OFF_MAP,
     ENTITY_REQUIRES,
+    CLIENT_DRAWING_RANGE,
+    CLIENT_DRAWING_LAYER,
+    CLIENT_DRAWING_FRAMES,
     HELP_UNKNOWN_TAG,
     HELP_BROKEN_LINK,
     HELP_ENCODING,
@@ -335,6 +347,7 @@ pub fn validate(project: &Project, _refs: &RefIndex) -> Vec<Problem> {
     validate_string_tables(project, &mut problems);
     validate_formulas(project, &mut problems);
     validate_quests(project, &mut problems);
+    validate_client_drawing(project, &mut problems, &mut missing_libraries);
     push_missing_library_warnings(project, &missing_libraries, &mut problems);
 
     sort_problems(&mut problems);
@@ -593,6 +606,200 @@ fn validate_formulas(project: &Project, problems: &mut Vec<Problem>) {
 
 /// Runs the quest language analysis for every quest source and reports each
 /// diagnostic at `quests/<key>.<extension>:<line>`, plus missing symbolic references.
+/// Checks the editable client drawing values: position range and effect
+/// layers that are enabled when the project's `gfx024` has no such picture.
+fn validate_client_drawing(
+    project: &Project,
+    problems: &mut Vec<Problem>,
+    missing_libraries: &mut BTreeSet<String>,
+) {
+    let tables = &project.client_tables;
+    for entry in tables.walk_entries() {
+        let place = entry_label(&entry);
+        for field in &entry.fields {
+            if !crate::client_tables::ClientTables::position_field_key(&field.key) {
+                continue;
+            }
+            let Some(value) = field.value.as_i64() else {
+                continue;
+            };
+            if !(-512..=512).contains(&value) {
+                push(
+                    problems,
+                    Severity::Error,
+                    CLIENT_DRAWING_RANGE,
+                    Location::File {
+                        path: crate::client_tables::CLIENT_TABLES_FILE.to_owned(),
+                    },
+                    format!(
+                        "{place}: {} is {value}, outside -512..512 pixels",
+                        field_label_name(&field.key)
+                    ),
+                );
+            }
+        }
+    }
+    let gfx_exists = project.graphics.files.contains_key("gfx024");
+    let mut any_layer = false;
+    for effect in &tables.effects {
+        let layers = [
+            (effect.behind, "Behind", 0u32),
+            (effect.blend, "Blended", 1),
+            (effect.front, "Front", 2),
+        ];
+        if !layers.iter().any(|(on, ..)| *on) {
+            continue;
+        }
+        any_layer = true;
+        if !gfx_exists {
+            continue;
+        }
+        let graphic = i64::from(effect.id);
+        let Some(ids) = crate::gfx_ids::spell_effect_layers(graphic) else {
+            continue;
+        };
+        for (enabled, label, offset) in layers {
+            if !enabled {
+                continue;
+            }
+            let resource = ids[offset as usize];
+            let exists = project
+                .graphics
+                .files
+                .get("gfx024")
+                .is_some_and(|gfx| gfx.bitmaps.contains_key(&resource));
+            if !exists {
+                push(
+                    problems,
+                    Severity::Error,
+                    CLIENT_DRAWING_LAYER,
+                    Location::File {
+                        path: crate::client_tables::CLIENT_TABLES_FILE.to_owned(),
+                    },
+                    format!(
+                        "Spell effect {}: {label} layer is on but gfx024 has no picture {resource}",
+                        effect.id
+                    ),
+                );
+            }
+        }
+    }
+    if !gfx_exists && any_layer && !project.graphics.files.is_empty() {
+        missing_libraries.insert("gfx024".to_owned());
+    }
+}
+
+fn field_label_name(key: &str) -> String {
+    match key {
+        "x" => "X".to_owned(),
+        "y" => "Y".to_owned(),
+        "attack_x" => "Attack X".to_owned(),
+        "attack_y" => "Attack Y".to_owned(),
+        "name_height" => "Name Height".to_owned(),
+        other => other.replace('_', " "),
+    }
+}
+
+fn entry_label(entry: &crate::client_tables::WalkEntry) -> String {
+    use crate::client_tables::ClientGroup;
+    match entry.group {
+        ClientGroup::Npc => format!("NPC graphic {}", entry.key),
+        ClientGroup::Effect => format!("Spell effect {}", entry.key),
+        ClientGroup::Weapon => format!("Weapon graphic {}", entry.key),
+        ClientGroup::Hat => format!("Hat graphic {}", entry.key),
+        ClientGroup::Shield => format!("Shield graphic {}", entry.key),
+        ClientGroup::Skin => format!("Skin {}", entry.key),
+        ClientGroup::Pose | ClientGroup::Screen => {
+            format!("Character pose {}", entry.key.replace('.', " "))
+        }
+        ClientGroup::Place => {
+            format!("Place {}", entry.key.replace('_', " "))
+        }
+        ClientGroup::Constant => {
+            format!("Constant {}", entry.key.replace('_', " "))
+        }
+        ClientGroup::Gold => format!("Gold pile {}", entry.key),
+    }
+}
+
+/// Checks effect frames against the actual picture dimensions. The caller
+/// supplies `size_of(file, resource)` (for example the app's bitmap source);
+/// resources with no size are skipped because the missing-layer / missing
+/// library checks cover them.
+pub fn validate_client_drawing_pictures(
+    project: &Project,
+    size_of: impl Fn(&str, u32) -> Option<(u32, u32)>,
+) -> Vec<Problem> {
+    let mut problems = Vec::new();
+    let tables = &project.client_tables;
+    let split = tables.constant(crate::client_tables::ClientConstant::EffectFrameSplitWidth);
+    let split = u32::try_from(split.max(0)).unwrap_or(0);
+    for effect in &tables.effects {
+        if effect.frames == 0 {
+            push(
+                &mut problems,
+                Severity::Error,
+                CLIENT_DRAWING_FRAMES,
+                Location::File {
+                    path: crate::client_tables::CLIENT_TABLES_FILE.to_owned(),
+                },
+                format!("Spell effect {}: frames must be at least 1", effect.id),
+            );
+            continue;
+        }
+        let layers = [
+            (effect.behind, "Behind", 0usize),
+            (effect.blend, "Blended", 1),
+            (effect.front, "Front", 2),
+        ];
+        let Some(ids) = crate::gfx_ids::spell_effect_layers(i64::from(effect.id)) else {
+            continue;
+        };
+        for (enabled, label, offset) in layers {
+            if !enabled {
+                continue;
+            }
+            let resource = ids[offset];
+            let Some((width, _height)) = size_of("gfx024", resource) else {
+                continue;
+            };
+            let reason = if effect.frames > 1 && width <= split {
+                Some(format!(
+                    "a {width} px sheet is not wider than {split} px and has only one frame"
+                ))
+            } else if width > split && width % effect.frames != 0 {
+                Some(format!(
+                    "a {width} px sheet does not divide evenly into {} frames",
+                    effect.frames
+                ))
+            } else if width > split && width / effect.frames == 0 {
+                Some(format!(
+                    "a {width} px sheet has no room for {} frames",
+                    effect.frames
+                ))
+            } else {
+                None
+            };
+            if let Some(reason) = reason {
+                push(
+                    &mut problems,
+                    Severity::Error,
+                    CLIENT_DRAWING_FRAMES,
+                    Location::File {
+                        path: crate::client_tables::CLIENT_TABLES_FILE.to_owned(),
+                    },
+                    format!(
+                        "Spell effect {}: {label} layer picture {resource} does not have {} frames: {reason}",
+                        effect.id, effect.frames
+                    ),
+                );
+            }
+        }
+    }
+    sort_problems(&mut problems);
+    problems
+}
+
 fn validate_quests(project: &Project, problems: &mut Vec<Problem>) {
     let mut keys: Vec<&Key> = project.quests.keys().collect();
     keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
@@ -648,7 +855,7 @@ fn validate_quest(project: &Project, key: &Key, problems: &mut Vec<Problem>) {
     }
 }
 
-fn sort_problems(problems: &mut [Problem]) {
+pub fn sort_problems(problems: &mut [Problem]) {
     problems.sort_by(|left, right| {
         left.location
             .cmp(&right.location)
@@ -1792,6 +1999,33 @@ fn requires_noun(layer: &crate::schema::EntityLayerDef, count: usize) -> String 
     }
 }
 
+fn blocked_spec_phrase(label: &str) -> String {
+    let lower = label.trim().to_ascii_lowercase();
+    if lower.starts_with("chair") {
+        return "a chair".to_owned();
+    }
+    let noun = if let Some(rest) = lower.strip_prefix("npc ") {
+        format!("NPC {rest}")
+    } else {
+        lower
+    };
+    let article = if noun.starts_with("NPC ")
+        || matches!(noun.chars().next(), Some('a' | 'e' | 'i' | 'o' | 'u'))
+    {
+        "an"
+    } else {
+        "a"
+    };
+    format!("{article} {noun}")
+}
+
+#[derive(Debug)]
+struct BlockedLanding {
+    count: usize,
+    location: Location,
+    label: Option<String>,
+}
+
 fn validate_map(
     project: &Project,
     schema: &Schema,
@@ -1812,6 +2046,16 @@ fn validate_map(
             .entry(layer_def.gfx.clone())
             .or_insert_with(|| project.gfx_ids(&layer_def.gfx).into_iter().collect());
     }
+    let spec_grid = map_schema
+        .grid_layers
+        .iter()
+        .find(|grid| grid.role.as_deref() == Some(crate::schema::GRID_LAYER_ROLE_SPEC));
+    let warp_layer = crate::map_model::entity_layer_by_role(schema, "warp");
+    let mut warp_tiles_by_map: std::collections::HashMap<
+        Key,
+        std::collections::HashSet<(i32, i32)>,
+    > = std::collections::HashMap::new();
+    let mut blocked_landings: BTreeMap<(Key, i32, i32), BlockedLanding> = BTreeMap::new();
 
     for layer in &map_schema.entity_layers {
         let records = entity_layer_records(map, &layer.key);
@@ -2033,6 +2277,69 @@ fn validate_map(
                                             map_height(destination, schema)
                                         ),
                                     );
+                                } else {
+                                    let destination_warps = warp_layer.map(|warp| {
+                                        warp_tiles_by_map
+                                            .entry(destination_key.clone())
+                                            .or_insert_with(|| {
+                                                entity_layer_records(destination, &warp.key)
+                                                    .iter()
+                                                    .filter_map(|record| {
+                                                        entity_coord(&warp.fields, record)
+                                                    })
+                                                    .collect()
+                                            })
+                                    });
+                                    let has_warp = destination_warps
+                                        .is_some_and(|tiles| tiles.contains(&(triple.x, triple.y)));
+                                    // Client map loading clears blocked and tile-spec
+                                    // on warp source tiles (`Mapprotection.cpp:277-309`);
+                                    // otherwise stored specs 0/18, 1..=16 except open door
+                                    // 10 and passable 12, and 20..=28 block walking
+                                    // (`Mapprotection.cpp:236-275,530-561`).
+                                    let blocked_label = if has_warp {
+                                        None
+                                    } else {
+                                        spec_grid.and_then(|grid| {
+                                            let value = crate::map_model::grid_cell(
+                                                destination,
+                                                &grid.key,
+                                                triple.x,
+                                                triple.y,
+                                            )?;
+                                            let stored = crate::map_model::enum_value_i32(
+                                                schema,
+                                                &grid.enum_name,
+                                                &value,
+                                            );
+                                            let blocked = stored == 0
+                                                || stored == 18
+                                                || ((1..=16).contains(&stored)
+                                                    && stored != 10
+                                                    && stored != 12)
+                                                || (20..=28).contains(&stored);
+                                            blocked.then(|| {
+                                                crate::map_model::spec_attr_str(
+                                                    schema, stored, "label",
+                                                )
+                                                .map(str::to_owned)
+                                                .or_else(|| {
+                                                    crate::map_model::spec_variant(schema, stored)
+                                                        .map(str::to_owned)
+                                                })
+                                            })
+                                        })
+                                    };
+                                    if let Some(label) = blocked_label {
+                                        let entry = blocked_landings
+                                            .entry((destination_key.clone(), triple.x, triple.y))
+                                            .or_insert_with(|| BlockedLanding {
+                                                count: 0,
+                                                location: location.clone(),
+                                                label,
+                                            });
+                                        entry.count += 1;
+                                    }
                                 }
                             }
                         }
@@ -2061,6 +2368,29 @@ fn validate_map(
                 format!("{count} {noun} at ({x},{y}) {verb} no {expected} spec under {pronoun}"),
             );
         }
+    }
+
+    for ((destination_key, x, y), landing) in blocked_landings {
+        let by = landing
+            .label
+            .as_deref()
+            .map(|label| format!(" by {}", blocked_spec_phrase(label)))
+            .unwrap_or_default();
+        let message = if landing.count == 1 {
+            format!("warp lands on `{destination_key}` ({x}, {y}), which is blocked{by}")
+        } else {
+            format!(
+                "{} warps land on `{destination_key}` ({x}, {y}), which is blocked{by}",
+                landing.count
+            )
+        };
+        push(
+            problems,
+            Severity::Warning,
+            WARP_TARGET_BLOCKED,
+            landing.location,
+            message,
+        );
     }
 
     if let Some(grid_def) = crate::map_model::spec_grid_def(schema)
@@ -2902,6 +3232,186 @@ mod tests {
             .expect("warp-target-off-map problem");
         assert_eq!(problem.severity, Severity::Error);
         assert!(problem.message.contains("destination"));
+    }
+
+    #[test]
+    fn warp_target_blocked_is_a_warning() {
+        let mut project = project();
+        let mut destination = empty_map(5, 5);
+        destination
+            .grid_layers
+            .get_mut("specs")
+            .expect("specs grid")
+            .rows
+            .push(GridRow {
+                y: 2,
+                tiles: vec![GridTile {
+                    x: 3,
+                    value: Value::Enum("wall".into()),
+                }],
+            });
+        project.insert_map_document(key("destination"), destination);
+        let mut map = empty_map(10, 10);
+        push_warp(&mut map, 1, 1, RefValue::Key(key("destination")), 3, 2, 0);
+        project.insert_map_document(key("origin"), map);
+        let found = problems(&project);
+        let problem = found
+            .iter()
+            .find(|p| p.code == WARP_TARGET_BLOCKED)
+            .expect("warp-target-blocked problem");
+        assert_eq!(problem.severity, Severity::Warning);
+        assert_eq!(
+            problem.message,
+            "warp lands on `destination` (3, 2), which is blocked by a wall"
+        );
+        assert_eq!(
+            problem.location,
+            map_location(
+                &key("origin"),
+                Some(1),
+                Some(1),
+                &FieldPath::new("warps[1,1]")
+            )
+        );
+    }
+
+    #[test]
+    fn blocked_warp_landings_group_per_source_map_and_landing_tile() {
+        let mut project = project();
+        let mut destination = empty_map(8, 8);
+        destination
+            .grid_layers
+            .get_mut("specs")
+            .expect("specs grid")
+            .rows
+            .push(GridRow {
+                y: 2,
+                tiles: vec![
+                    GridTile {
+                        x: 3,
+                        value: Value::Enum("wall".into()),
+                    },
+                    GridTile {
+                        x: 4,
+                        value: Value::Enum("chair_down".into()),
+                    },
+                ],
+            });
+        project.insert_map_document(key("destination"), destination);
+        let mut source_a = empty_map(10, 10);
+        push_warp(
+            &mut source_a,
+            1,
+            1,
+            RefValue::Key(key("destination")),
+            3,
+            2,
+            0,
+        );
+        push_warp(
+            &mut source_a,
+            2,
+            1,
+            RefValue::Key(key("destination")),
+            3,
+            2,
+            0,
+        );
+        push_warp(
+            &mut source_a,
+            5,
+            5,
+            RefValue::Key(key("destination")),
+            3,
+            2,
+            0,
+        );
+        push_warp(
+            &mut source_a,
+            6,
+            6,
+            RefValue::Key(key("destination")),
+            4,
+            2,
+            0,
+        );
+        project.insert_map_document(key("source_a"), source_a);
+        let mut source_b = empty_map(10, 10);
+        push_warp(
+            &mut source_b,
+            4,
+            4,
+            RefValue::Key(key("destination")),
+            3,
+            2,
+            0,
+        );
+        project.insert_map_document(key("source_b"), source_b);
+        let found = problems(&project);
+        let blocked: Vec<&Problem> = found
+            .iter()
+            .filter(|p| p.code == WARP_TARGET_BLOCKED)
+            .collect();
+        assert_eq!(blocked.len(), 3, "{blocked:#?}");
+        let a_wall = blocked
+            .iter()
+            .find(|p| matches!(&p.location, Location::Map { key: map_key, .. } if map_key == &key("source_a")) && p.message.contains("(3, 2)"))
+            .expect("source_a wall landing");
+        assert_eq!(
+            a_wall.message,
+            "3 warps land on `destination` (3, 2), which is blocked by a wall"
+        );
+        assert_eq!(
+            a_wall.location,
+            map_location(
+                &key("source_a"),
+                Some(1),
+                Some(1),
+                &FieldPath::new("warps[1,1]")
+            ),
+            "grouped warning sits at the first warp"
+        );
+        let a_chair = blocked
+            .iter()
+            .find(|p| matches!(&p.location, Location::Map { key: map_key, .. } if map_key == &key("source_a")) && p.message.contains("(4, 2)"))
+            .expect("source_a chair landing");
+        assert_eq!(
+            a_chair.message,
+            "warp lands on `destination` (4, 2), which is blocked by a chair"
+        );
+        assert_eq!(
+            a_chair.location,
+            map_location(
+                &key("source_a"),
+                Some(6),
+                Some(6),
+                &FieldPath::new("warps[6,6]")
+            )
+        );
+        let b_wall = blocked
+            .iter()
+            .find(|p| matches!(&p.location, Location::Map { key: map_key, .. } if map_key == &key("source_b")))
+            .expect("source_b wall landing");
+        assert_eq!(
+            b_wall.message,
+            "warp lands on `destination` (3, 2), which is blocked by a wall"
+        );
+    }
+
+    #[test]
+    fn warp_landing_on_a_warp_tile_is_not_reported() {
+        let mut project = project();
+        let mut destination = empty_map(8, 8);
+        push_warp(&mut destination, 4, 4, RefValue::None, 0, 0, 0);
+        project.insert_map_document(key("destination"), destination);
+        let mut map = empty_map(10, 10);
+        push_warp(&mut map, 1, 1, RefValue::Key(key("destination")), 4, 4, 0);
+        project.insert_map_document(key("origin"), map);
+        let found = problems(&project);
+        assert!(
+            found.is_empty(),
+            "landing on a warp is intentional everywhere: {found:#?}"
+        );
     }
 
     #[test]

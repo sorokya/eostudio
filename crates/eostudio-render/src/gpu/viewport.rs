@@ -62,6 +62,21 @@ impl SceneViewport {
         self.dirty = true;
     }
 
+    /// Forgets the atlas texture for `bitmap` and marks the viewport dirty so
+    /// the next render uploads its current pixels, even when the scene still
+    /// references the same [`BitmapRef`](crate::BitmapRef).
+    pub fn invalidate_bitmap(&mut self, bitmap: crate::BitmapRef) {
+        self.renderer.atlas_mut().invalidate(bitmap);
+        self.dirty = true;
+    }
+
+    /// Mutates the stored scene in place and marks the viewport dirty without
+    /// replacing the whole scene.
+    pub fn edit_scene(&mut self, edit: impl FnOnce(&mut Scene)) {
+        edit(&mut self.scene);
+        self.dirty = true;
+    }
+
     /// Sets the scene and camera. An identical scene and camera leave the
     /// prepared GPU batches untouched.
     pub fn set_scene(&mut self, scene: Scene, camera: Camera) {

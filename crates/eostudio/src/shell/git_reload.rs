@@ -7,7 +7,6 @@ use bevel::Ui;
 use eostudio_core::edit::UndoStack;
 use eostudio_core::index::RefIndex;
 use eostudio_core::project::{NativeFs, Project};
-use eostudio_core::validate;
 
 use crate::app::{App, OpenProject};
 use crate::bitmap_source::AppBitmapSource;
@@ -83,33 +82,29 @@ pub(crate) fn reload_project_from_disk(app: &mut App, ui: &mut Ui<Msg>) -> bool 
         }
     };
     let refs = RefIndex::build(&project);
-    let problems = validate::validate(&project, &refs);
+    let bitmaps = AppBitmapSource::new(Arc::new(NativeFs), root.clone());
+    if let Some(schema) = project.map_schema().cloned() {
+        bitmaps.set_map_schema(schema);
+    }
+    bitmaps.set_client_tables(&project.client_tables);
+    let problems = crate::app::validate_with_source(&project, &refs, Some(&bitmaps));
 
     // Drop any in-flight build result, Changed on Disk dialog or pending
     // continuation tied to the project state being replaced.
     app.after_project_reloaded(ui);
     app.watch.detach();
     app.git.pull_notice = None;
+    app.bitmaps_tables_generation = project.client_tables_generation();
     app.open = Some(OpenProject {
         path: path.clone(),
         project: Arc::new(project),
         refs: Arc::new(refs),
         problems: problems.clone(),
-        linkable_numbers: 0,
+        linkable: eostudio_core::link::LinkableSummary::default(),
         load_ms: 0,
         validate_ms: 0,
     });
     app.project_undo = UndoStack::new();
-
-    let bitmaps = AppBitmapSource::new(Arc::new(NativeFs), root.clone());
-    if let Some(schema) = app
-        .open
-        .as_ref()
-        .and_then(|open| open.project.map_schema())
-        .cloned()
-    {
-        bitmaps.set_map_schema(schema);
-    }
     app.bitmaps = Some(bitmaps);
     app.ref_project_loaded(ui);
 
@@ -158,7 +153,7 @@ pub(crate) fn reload_project_from_disk(app: &mut App, ui: &mut Ui<Msg>) -> bool 
 
     app.apply_project_effects(ui, &[]);
     app.load_problems(ui, problems, 0, 0);
-    app.refresh_linkable_numbers_background(ui);
+    app.refresh_linkable_numbers_background(ui, true);
 
     let schema_docs: Vec<DocKey> = app
         .documents

@@ -29,7 +29,13 @@ pub enum PaintKey {
 impl PaintKey {
     /// Derives the client colour key for a library and one of its bitmaps.
     pub fn for_file(file: &str, image: Option<&Rgba8Image>) -> Self {
-        if !gfx_lib::uses_black_color_key(file) {
+        Self::for_resource(file, 0, image)
+    }
+
+    /// Like [`Self::for_file`] with the resource id, for the interface
+    /// libraries whose colour key varies per resource.
+    pub fn for_resource(file: &str, resource: u32, image: Option<&Rgba8Image>) -> Self {
+        if !gfx_lib::resource_uses_black_key(file, resource) {
             return Self::None;
         }
         let is_hat =

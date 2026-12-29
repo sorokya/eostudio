@@ -352,7 +352,11 @@ pub(crate) fn semantic_diff(
         let mapping = map_path(&path);
         if !matches!(
             mapping.kind,
-            PathKind::Record | PathKind::Map | PathKind::Quest | PathKind::Client
+            PathKind::Record
+                | PathKind::Map
+                | PathKind::Quest
+                | PathKind::Client
+                | PathKind::ClientTables
         ) {
             continue;
         }
@@ -408,13 +412,9 @@ pub(crate) fn semantic_diff(
                 }
                 FileChange::Map(diff)
             }
-            PathKind::Quest | PathKind::Client => FileChange::Text(text_diff(
-                &path,
-                old.as_deref(),
-                new.as_deref(),
-                status,
-                mapping.kind,
-            )),
+            PathKind::Quest | PathKind::Client | PathKind::ClientTables => FileChange::Text(
+                text_diff(&path, old.as_deref(), new.as_deref(), status, mapping.kind),
+            ),
             _ => continue,
         };
         let name = match &change {
@@ -486,7 +486,7 @@ pub fn semantic_file_diff(
             }
             FileChange::Map(diff)
         }
-        PathKind::Quest | PathKind::Client | PathKind::QuestMeta => {
+        PathKind::Quest | PathKind::Client | PathKind::QuestMeta | PathKind::ClientTables => {
             FileChange::Text(text_diff(&path, before, after, status, mapping.kind))
         }
         _ => FileChange::Text(text_diff(&path, before, after, status, PathKind::Client)),

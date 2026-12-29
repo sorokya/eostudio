@@ -414,16 +414,25 @@ pub fn convert_numbers_to_refs(
     convert_numbers_to_refs_counted(source, dialect, catalog, env).0
 }
 
+/// One typed numeric quest argument that a linking pass would convert: the
+/// reference kind and the number it holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct QuestNumberLink {
+    pub kind: &'static str,
+    pub id: i64,
+}
+
 /// Converts typed numeric arguments to symbolic references and returns the new
-/// source together with the number of arguments that changed.
-pub fn convert_numbers_to_refs_counted(
+/// source together with each converted place and number.
+pub fn convert_numbers_to_refs_entries(
     source: &str,
     dialect: Dialect,
     catalog: &Catalog,
     env: &dyn QuestEnv,
-) -> (String, usize) {
+) -> (String, Vec<QuestNumberLink>) {
     let parsed = parse(source, dialect);
     let mut edits: Vec<TextEdit> = Vec::new();
+    let mut entries: Vec<QuestNumberLink> = Vec::new();
     for state in &parsed.ast.states {
         for entry in &state.entries {
             for (call, role) in entry_calls_with_role(entry) {
@@ -444,17 +453,34 @@ pub fn convert_numbers_to_refs_counted(
                     };
                     if let Some(reference) = env.format_ref(param.ty, *id) {
                         edits.push(TextEdit::new(arg.span, reference.text()));
+                        let kind = param
+                            .ty
+                            .ref_kind()
+                            .map(|kind| kind.name())
+                            .unwrap_or_else(|| param.ty.name());
+                        entries.push(QuestNumberLink { kind, id: *id });
                     }
                 }
             }
         }
     }
     if edits.is_empty() {
-        (source.to_owned(), 0)
+        (source.to_owned(), Vec::new())
     } else {
-        let count = edits.len();
-        (TextEdit::apply_all(source, &edits), count)
+        (TextEdit::apply_all(source, &edits), entries)
     }
+}
+
+/// Converts typed numeric arguments to symbolic references and returns the new
+/// source together with the number of arguments that changed.
+pub fn convert_numbers_to_refs_counted(
+    source: &str,
+    dialect: Dialect,
+    catalog: &Catalog,
+    env: &dyn QuestEnv,
+) -> (String, usize) {
+    let (text, entries) = convert_numbers_to_refs_entries(source, dialect, catalog, env);
+    (text, entries.len())
 }
 
 /// Substitutes every symbolic reference in a quest source with its numeric id, returning

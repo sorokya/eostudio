@@ -21,7 +21,7 @@ use eostudio_core::schema::{
     CoordTriple, Field, FieldPresentation, FieldRef, FieldType, Role, Schema,
 };
 use eostudio_render::BitmapSource;
-use eostudio_render::effect_timing;
+use eostudio_render::effect_timing_with;
 use eostudio_render::effects::record_icon_bitmap;
 
 use crate::bitmap_source::AppBitmapSource;
@@ -621,7 +621,7 @@ pub fn record_image_spec(
         if file == gfx_ids::GFX_EFFECTS
             && crop.is_none()
             && let Ok(effect_id) = u8::try_from(*raw - 1)
-            && let Some(timing) = effect_timing(effect_id)
+            && let Some(timing) = effect_timing_with(&source.client_tables(), effect_id)
             && let Some((width, height)) = source.size(bitmap)
             && let Some(frame) =
                 gfx_ids::effect_frame_rect(width, height, u32::from(timing.frames.max(1)), 0)

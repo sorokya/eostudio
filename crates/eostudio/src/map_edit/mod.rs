@@ -102,6 +102,8 @@ pub struct ActiveStroke {
 /// Editing state owned by one open map document.
 #[derive(Debug, Clone)]
 pub struct EditState {
+    /// Map key of the document this editing state belongs to, when known.
+    pub map_key: Option<Key>,
     pub active_layer: LayerId,
     pub tool: Tool,
     pub shape: BrushShape,
@@ -160,6 +162,7 @@ pub fn layer_accepts_blank(layer: &eostudio_core::schema::GraphicLayerDef) -> bo
 impl EditState {
     pub fn new(schema: Option<&Schema>) -> Self {
         let mut state = Self {
+            map_key: None,
             active_layer: LayerId::Graphic(String::new()),
             tool: Tool::Brush,
             shape: BrushShape::default(),
@@ -1743,9 +1746,25 @@ pub fn handle_key(
         && !event.modifiers.ctrl
         && !event.modifiers.alt
         && !event.modifiers.logo
-        && select::cancel_drag(app, ui, doc_key)
     {
-        return true;
+        if select::cancel_landing_drag(app, ui, doc_key) {
+            return true;
+        }
+        if select::cancel_drag(app, ui, doc_key) {
+            return true;
+        }
+        if let Some(index) = app
+            .documents
+            .iter()
+            .position(|document| &document.key == doc_key)
+            && app.documents[index]
+                .map
+                .as_mut()
+                .is_some_and(|doc| doc.picked_warp_tile.take().is_some())
+        {
+            crate::map_edit::refresh_overlay_at(app, ui, index);
+            return true;
+        }
     }
     clipboard::handle_key(app, ui, doc_key, event)
 }

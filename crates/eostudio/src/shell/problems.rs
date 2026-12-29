@@ -261,7 +261,7 @@ fn severity_rank(severity: Severity) -> u8 {
     }
 }
 
-/// Plain info line for unresolved numbers that the Link Numbers command can
+/// Plain info line for unresolved numbers that the Link Records command can
 /// resolve. The app adds this synthetic problem; core validation does not.
 pub(crate) fn linkable_numbers_problem(count: usize) -> Option<Problem> {
     if count == 0 {
@@ -653,17 +653,24 @@ impl App {
         self.sync_problem_status(ui);
     }
 
-    /// Starts a background full-plan count of unresolved numbers for the info
-    /// hint; results land through [`ProblemsMsg::LinkableReady`].
-    pub(crate) fn refresh_linkable_numbers_background(&mut self, ui: &mut Ui<Msg>) {
+    /// Starts a background full-plan summary of unresolved numbers for the
+    /// info hint; results land through [`ProblemsMsg::LinkableReady`]. When
+    /// `offer` is true the result may also show the Link Records question.
+    pub(crate) fn refresh_linkable_numbers_background(&mut self, ui: &mut Ui<Msg>, offer: bool) {
         let Some(open) = self.open.as_ref() else {
             return;
         };
         let token = self.problem_state.generation;
+        let project_token = self.open_generation;
         let project = Arc::clone(&open.project);
         ui.spawn(async move {
-            let count = eostudio_core::link::linkable_count(&project);
-            Msg::Problems(ProblemsMsg::LinkableReady { token, count })
+            let summary = eostudio_core::link::linkable_summary(&project);
+            Msg::Problems(ProblemsMsg::LinkableReady {
+                token,
+                project_token,
+                summary,
+                offer,
+            })
         });
     }
 
@@ -773,11 +780,23 @@ impl App {
                     self.log_output(ui, message);
                 }
             }
-            ProblemsMsg::LinkableReady { token, count } => {
-                if token != self.problem_state.generation || self.open.is_none() {
+            ProblemsMsg::LinkableReady {
+                token,
+                project_token,
+                summary,
+                offer,
+            } => {
+                if token != self.problem_state.generation
+                    || project_token != self.open_generation
+                    || self.open.is_none()
+                {
                     return;
                 }
-                self.set_linkable_numbers(ui, count);
+                let total = summary.total;
+                self.set_linkable_numbers(ui, total);
+                if offer {
+                    self.offer_link_prompt(ui, summary, project_token);
+                }
             }
             ProblemsMsg::SetSeverity(severity, enabled) => {
                 self.problem_state.set_severity_enabled(severity, enabled);
@@ -968,12 +987,13 @@ impl App {
         let token = self.problem_state.generation;
         let project_arc = Arc::clone(&open.project);
         let refs_arc = Arc::clone(&open.refs);
+        let source = self.bitmaps.clone();
         if self.problem_state.last_full_ms > SLOW_FULL_VALIDATION_MS {
             let project = open.project.clone();
             let refs = open.refs.clone();
             ui.spawn(async move {
                 let start = Instant::now();
-                let problems = validate::validate(&project, &refs);
+                let problems = crate::app::validate_with_source(&project, &refs, source.as_ref());
                 let elapsed = start.elapsed().as_millis();
                 let validate_ms = elapsed.min(u128::from(u64::MAX)) as u64;
                 let linkable_numbers = eostudio_core::link::linkable_count(&project);
@@ -988,7 +1008,7 @@ impl App {
             return;
         }
         let start = Instant::now();
-        let problems = validate::validate(&project_arc, &refs_arc);
+        let problems = crate::app::validate_with_source(&project_arc, &refs_arc, source.as_ref());
         let elapsed = start.elapsed();
         let validate_ms = elapsed.as_millis().min(u128::from(u64::MAX)) as u64;
         self.problem_state.last_full_ms = validate_ms;
@@ -1011,9 +1031,15 @@ impl App {
         self.sync_problem_status(ui);
         // The full linking plan is a background task even when validation is
         // fast, so typing or opening never runs it on the UI thread.
+        let project_token = self.open_generation;
         ui.spawn(async move {
-            let count = eostudio_core::link::linkable_count(&project_arc);
-            Msg::Problems(ProblemsMsg::LinkableReady { token, count })
+            let summary = eostudio_core::link::linkable_summary(&project_arc);
+            Msg::Problems(ProblemsMsg::LinkableReady {
+                token,
+                project_token,
+                summary,
+                offer: false,
+            })
         });
         if announce {
             let message = format!(
@@ -1249,14 +1275,12 @@ impl App {
         let entry = self.problem_state.view[row].clone();
         if entry.problem.code == LINKABLE_NUMBERS {
             let menu = Menu::new()
-                .item(
-                    MenuItem::new("&Link Numbers to Records").on_click(Msg::Problems(
-                        ProblemsMsg::ContextAction {
-                            row,
-                            action: ProblemAction::LinkNumbers,
-                        },
-                    )),
-                )
+                .item(MenuItem::new("&Link Now").on_click(Msg::Problems(
+                    ProblemsMsg::ContextAction {
+                        row,
+                        action: ProblemAction::LinkNumbers,
+                    },
+                )))
                 .item(MenuItem::new("&Copy message").on_click(Msg::Problems(
                     ProblemsMsg::ContextAction {
                         row,

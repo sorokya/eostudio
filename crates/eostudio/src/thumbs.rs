@@ -16,6 +16,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 
 use bevel::{Image, Sender};
+use eostudio_core::client_tables::ClientTables;
 use eostudio_core::gfx_ids;
 use eostudio_core::gfx_lib::{self, GfxEntry, LibraryLayout, SheetKind};
 use eostudio_core::project::{Fs, GFX_DIR, Project, SeenContentTracker};
@@ -23,9 +24,9 @@ use eostudio_core::record::{Record, Value};
 use eostudio_core::schema::Role;
 use eostudio_egf::bitmap::Rgba8Image;
 use eostudio_egf::png::decode_png;
-use eostudio_render::effect_timing;
+use eostudio_render::effect_timing_with;
 use eostudio_render::effects::{
-    EffectLayer, effect_flags, record_icon_bitmap, record_icon_source_rect,
+    EffectLayer, effect_flags_with, record_icon_bitmap, record_icon_source_rect,
 };
 use thiserror::Error;
 
@@ -69,27 +70,50 @@ pub struct ThumbKey {
     pub gfx_file: String,
     pub resource_id: u32,
     pub size: ThumbSize,
+    /// What stands behind the bitmap (near-black for ground/unkeyed
+    /// interface art, see-through for sprites). Part of the key so the shared
+    /// `gfx003` file can cache Ground and Top thumbnails separately.
+    pub backdrop: gfx_lib::GraphicBackdrop,
 }
 
 const ENTRY_KEY_BIT: u32 = 0x8000_0000;
 
 impl ThumbKey {
     pub fn new(gfx_file: impl Into<String>, resource_id: u32, size: ThumbSize) -> Self {
+        let gfx_file = gfx_file.into();
+        let backdrop = gfx_lib::graphic_backdrop(&gfx_file, resource_id, None);
         Self {
-            gfx_file: gfx_file.into(),
+            gfx_file,
             resource_id,
             size,
+            backdrop,
         }
     }
 
     /// A graphics-library entry thumbnail key (distinct from a record-icon
     /// resource key even when the ids coincide).
     pub fn entry(gfx_file: impl Into<String>, entry_id: u32, size: ThumbSize) -> Self {
+        let gfx_file = gfx_file.into();
+        let backdrop = gfx_lib::graphic_backdrop(&gfx_file, entry_id, None);
         Self {
-            gfx_file: gfx_file.into(),
+            gfx_file,
             resource_id: ENTRY_KEY_BIT | (entry_id & !ENTRY_KEY_BIT),
             size,
+            backdrop,
         }
+    }
+
+    /// Replaces the backdrop, for a bitmap shown on a known map graphic layer.
+    pub fn with_backdrop(mut self, backdrop: gfx_lib::GraphicBackdrop) -> Self {
+        self.backdrop = backdrop;
+        self
+    }
+
+    /// Replaces the backdrop from a map graphic layer definition.
+    pub fn with_layer(mut self, layer: Option<&eostudio_core::schema::GraphicLayerDef>) -> Self {
+        let resource = self.resource_id & !ENTRY_KEY_BIT;
+        self.backdrop = gfx_lib::graphic_backdrop(&self.gfx_file, resource, layer);
+        self
     }
 
     /// Whether this key asks for a whole graphics-library entry thumbnail.
@@ -164,6 +188,12 @@ pub enum ThumbError {
 /// A source of PNG bytes for a graphics resource, usable from worker threads.
 pub trait ThumbSource: Send + Sync {
     fn png_bytes(&self, gfx_file: &str, resource_id: u32) -> Result<Vec<u8>, ThumbError>;
+
+    /// The project's client drawing tables used while choosing NPC/effect
+    /// representative frames. The default is the built-in 0.3.x preset.
+    fn client_tables(&self) -> Arc<ClientTables> {
+        eostudio_core::client_tables::defaults_03x_shared()
+    }
 }
 
 impl<F> ThumbSource for F
@@ -180,6 +210,7 @@ pub struct GfxFsSource {
     fs: Arc<dyn Fs>,
     root: String,
     content_tracker: Option<SeenContentTracker>,
+    client_tables: Arc<ClientTables>,
 }
 
 impl GfxFsSource {
@@ -191,6 +222,7 @@ impl GfxFsSource {
             fs,
             root,
             content_tracker: None,
+            client_tables: eostudio_core::client_tables::defaults_03x_shared(),
         }
     }
 
@@ -198,6 +230,12 @@ impl GfxFsSource {
     /// ignore metadata-only events for content the app already has.
     pub fn with_content_tracker(mut self, tracker: SeenContentTracker) -> Self {
         self.content_tracker = Some(tracker);
+        self
+    }
+
+    /// Uses the project's client drawing tables for NPC and effect thumbnails.
+    pub fn with_client_tables(mut self, tables: Arc<ClientTables>) -> Self {
+        self.client_tables = tables;
         self
     }
 
@@ -213,6 +251,10 @@ impl GfxFsSource {
 }
 
 impl ThumbSource for GfxFsSource {
+    fn client_tables(&self) -> Arc<ClientTables> {
+        self.client_tables.clone()
+    }
+
     fn png_bytes(&self, gfx_file: &str, resource_id: u32) -> Result<Vec<u8>, ThumbError> {
         let relative = format!("{GFX_DIR}/{gfx_file}/{resource_id}.png");
         let path = self.png_path(gfx_file, resource_id);
@@ -256,59 +298,38 @@ fn decode_png_to_thumbnail(
     bytes: &[u8],
     size: ThumbSize,
     source_rect: Option<gfx_ids::SourceRect>,
-    key_black: bool,
+    keyed: bool,
+    backdrop: gfx_lib::GraphicBackdrop,
 ) -> Result<(u32, u32, Vec<u8>), String> {
-    let decoded = decode_keyed_native(bytes, source_rect, key_black)?;
-    scale_keyed_thumbnail(&decoded, size, key_black)
+    let decoded = decode_keyed_native(bytes, source_rect, keyed, backdrop)?;
+    scale_keyed_thumbnail(&decoded, size, backdrop)
 }
 
 fn decode_keyed_native(
     bytes: &[u8],
     source_rect: Option<gfx_ids::SourceRect>,
-    key_black: bool,
+    keyed: bool,
+    backdrop: gfx_lib::GraphicBackdrop,
 ) -> Result<Rgba8Image, String> {
     let mut decoded = decode_png(bytes).map_err(|error| error.to_string())?;
     if let Some(rect) = source_rect {
         decoded = crop_source_rect(&decoded, rect)?;
     }
-    apply_color_key_mode(&mut decoded, key_black);
+    apply_color_key_mode(&mut decoded, keyed, backdrop);
     Ok(decoded)
 }
 
 fn scale_keyed_thumbnail(
     decoded: &Rgba8Image,
     size: ThumbSize,
-    key_black: bool,
+    backdrop: gfx_lib::GraphicBackdrop,
 ) -> Result<(u32, u32, Vec<u8>), String> {
+    let background = backdrop.rgba();
     match size {
         ThumbSize::Native => Ok((decoded.width, decoded.height, decoded.pixels.clone())),
-        ThumbSize::Small16 => Ok(scale_to_fit(
-            decoded,
-            16,
-            if key_black {
-                [0, 0, 0, 0]
-            } else {
-                [0, 0, 0, 255]
-            },
-        )),
-        ThumbSize::Large32 => Ok(scale_to_fit(
-            decoded,
-            32,
-            if key_black {
-                [0, 0, 0, 0]
-            } else {
-                [0, 0, 0, 255]
-            },
-        )),
-        ThumbSize::Large64 => Ok(scale_to_fit(
-            decoded,
-            64,
-            if key_black {
-                [0, 0, 0, 0]
-            } else {
-                [0, 0, 0, 255]
-            },
-        )),
+        ThumbSize::Small16 => Ok(scale_to_fit(decoded, 16, background)),
+        ThumbSize::Large32 => Ok(scale_to_fit(decoded, 32, background)),
+        ThumbSize::Large64 => Ok(scale_to_fit(decoded, 64, background)),
     }
 }
 
@@ -339,7 +360,14 @@ fn rgba8_image_has_visible_pixels(image: &Rgba8Image) -> bool {
 /// `R+8..R+11`), then the attack frames (`R+12`/`R+14`, `R+13`/`R+15`) and
 /// the alternate attack frame (`R+16`/`R+17`).
 pub fn npc_icon_frame_candidates(graphic: i64) -> Option<Vec<u32>> {
-    eostudio_render::npc_graphic_info(graphic)?;
+    let tables = eostudio_core::client_tables::defaults_03x_shared();
+    npc_icon_frame_candidates_with(&tables, graphic)
+}
+
+/// Like [`npc_icon_frame_candidates`], checking the graphic against the
+/// project's client drawing tables.
+pub fn npc_icon_frame_candidates_with(tables: &ClientTables, graphic: i64) -> Option<Vec<u32>> {
+    eostudio_render::npc_graphic_info_with(tables, graphic)?;
     let base = gfx_ids::npc_standing_frame(graphic)?;
     let mut ids = Vec::with_capacity(15);
     ids.push(base);
@@ -365,11 +393,23 @@ pub fn npc_icon_frame_candidates(graphic: i64) -> Option<Vec<u32>> {
 /// (the bitmap source LRU and [`ThumbService`] cache).
 pub fn npc_representative_frame<T>(
     graphic: i64,
+    frame: impl FnMut(u32) -> Option<T>,
+    visible: impl Fn(&T) -> bool,
+) -> Option<(u32, T)> {
+    let tables = eostudio_core::client_tables::defaults_03x_shared();
+    npc_representative_frame_with(&tables, graphic, frame, visible)
+}
+
+/// Like [`npc_representative_frame`], checking the graphic against the
+/// project's client drawing tables.
+pub fn npc_representative_frame_with<T>(
+    tables: &ClientTables,
+    graphic: i64,
     mut frame: impl FnMut(u32) -> Option<T>,
     visible: impl Fn(&T) -> bool,
 ) -> Option<(u32, T)> {
     let mut first = None;
-    for resource_id in npc_icon_frame_candidates(graphic)? {
+    for resource_id in npc_icon_frame_candidates_with(tables, graphic)? {
         let Some(loaded) = frame(resource_id) else {
             continue;
         };
@@ -407,11 +447,16 @@ fn crop_source_rect(image: &Rgba8Image, rect: gfx_ids::SourceRect) -> Result<Rgb
     Rgba8Image::new(width, height, pixels).map_err(|error| error.to_string())
 }
 
-fn apply_color_key_mode(image: &mut Rgba8Image, key_black: bool) {
+fn apply_color_key_mode(image: &mut Rgba8Image, keyed: bool, backdrop: gfx_lib::GraphicBackdrop) {
+    let background = gfx_lib::CLIENT_BACKGROUND;
     for pixel in image.pixels.as_chunks_mut::<4>().0 {
-        if key_black {
-            if pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0 {
-                pixel.copy_from_slice(&[0, 0, 0, 0]);
+        let is_key = keyed && pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0;
+        if is_key {
+            match backdrop {
+                gfx_lib::GraphicBackdrop::SeeThrough => pixel.copy_from_slice(&[0, 0, 0, 0]),
+                gfx_lib::GraphicBackdrop::NearBlack => {
+                    pixel.copy_from_slice(&[background[0], background[1], background[2], 255]);
+                }
             }
         } else {
             pixel[3] = 255;
@@ -583,6 +628,12 @@ impl LruCache {
         }
     }
 
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.order.clear();
+        self.total_pixels = 0;
+    }
+
     fn remove_matching(&mut self, gfx_file: &str, resource_id: u32) {
         let keys: Vec<ThumbKey> = self
             .entries
@@ -619,6 +670,8 @@ struct Shared {
     overrides: Mutex<GfxOverrideMap>,
     /// The stored resources of graphics-library entries being thumbnailed.
     entry_resources: Mutex<HashMap<(String, u32), Vec<u32>>>,
+    /// Project client drawing tables for NPC and effect frame choices.
+    client_tables: Mutex<Arc<ClientTables>>,
 }
 
 /// Whether a thumbnail key can be affected by changing one graphics resource.
@@ -653,13 +706,18 @@ fn decode_key(shared: &Shared, key: &ThumbKey) -> Result<(Image, usize), ThumbEr
     if key.is_entry() {
         return decode_entry_key(shared, key);
     }
+    let tables = lock(&shared.client_tables).clone();
     let rect = record_icon_source_rect(&key.gfx_file).map(|rect| gfx_ids::SourceRect {
         x: rect.x as u32,
         y: rect.y as u32,
         width: rect.width as u32,
         height: rect.height as u32,
     });
-    let key_black = gfx_lib::uses_black_color_key(&key.gfx_file);
+    let keyed = gfx_lib::resource_uses_black_key_for_gfx(
+        gfx_lib::library_number(&key.gfx_file).unwrap_or(0),
+        key.resource_id,
+    );
+    let backdrop = key.backdrop;
     let decode_frame = |resource_id: u32| -> Result<Rgba8Image, ThumbError> {
         let override_bytes = {
             let overrides = lock(&shared.overrides);
@@ -676,7 +734,7 @@ fn decode_key(shared: &Shared, key: &ThumbKey) -> Result<(Image, usize), ThumbEr
             }
             None => shared.source.png_bytes(&key.gfx_file, resource_id)?,
         };
-        decode_keyed_native(&bytes, rect, key_black).map_err(|message| ThumbError::Decode {
+        decode_keyed_native(&bytes, rect, keyed, backdrop).map_err(|message| ThumbError::Decode {
             gfx_file: key.gfx_file.clone(),
             resource_id,
             message,
@@ -686,11 +744,12 @@ fn decode_key(shared: &Shared, key: &ThumbKey) -> Result<(Image, usize), ThumbEr
         && let Some(graphic) = npc_graphic_from_icon_resource(key.resource_id)
     {
         // Resolve the NPC's representative frame: stand frame when visible,
-        // else first visible walk/attack frame (`gfx_preview::npc_representative_frame`).
+        // else first visible walk/attack frame (`npc_representative_frame`).
         // Normal NPCs stop after decoding their standing frame; the finished
         // thumbnail is cached under the original key by the LRU cache.
         let mut first_error: Option<ThumbError> = None;
-        let resolved = npc_representative_frame(
+        let resolved = npc_representative_frame_with(
+            &tables,
             graphic,
             |resource_id| match decode_frame(resource_id) {
                 Ok(image) => Some(image),
@@ -717,7 +776,7 @@ fn decode_key(shared: &Shared, key: &ThumbKey) -> Result<(Image, usize), ThumbEr
         decode_frame(key.resource_id)?
     };
     let (width, height, pixels) =
-        scale_keyed_thumbnail(&decoded, key.size, key_black).map_err(|message| {
+        scale_keyed_thumbnail(&decoded, key.size, backdrop).map_err(|message| {
             ThumbError::Decode {
                 gfx_file: key.gfx_file.clone(),
                 resource_id: key.resource_id,
@@ -764,16 +823,24 @@ fn crop_rgba8(image: &Rgba8Image, x: u32, y: u32, width: u32, height: u32) -> Op
     })
 }
 
-fn key_entry_image(image: &mut Rgba8Image, key_black: bool, pixel_key: Option<[u8; 3]>) {
+fn key_entry_image(
+    image: &mut Rgba8Image,
+    keyed: bool,
+    pixel_key: Option<[u8; 3]>,
+    backdrop: gfx_lib::GraphicBackdrop,
+) {
     let pixel_key = pixel_key.filter(|key| *key != [0, 0, 0]);
+    let background = gfx_lib::CLIENT_BACKGROUND;
     for pixel in image.pixels.as_chunks_mut::<4>().0 {
-        if key_black {
-            let keyed = (pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0)
-                || pixel_key.is_some_and(|key| pixel[..3] == key);
-            if keyed {
-                pixel.copy_from_slice(&[0, 0, 0, 0]);
-            } else {
-                pixel[3] = 255;
+        let is_key = keyed
+            && ((pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0)
+                || pixel_key.is_some_and(|key| pixel[..3] == key));
+        if is_key {
+            match backdrop {
+                gfx_lib::GraphicBackdrop::SeeThrough => pixel.copy_from_slice(&[0, 0, 0, 0]),
+                gfx_lib::GraphicBackdrop::NearBlack => {
+                    pixel.copy_from_slice(&[background[0], background[1], background[2], 255]);
+                }
             }
         } else {
             pixel[3] = 255;
@@ -824,6 +891,7 @@ fn decode_entry_key(shared: &Shared, key: &ThumbKey) -> Result<(Image, usize), T
             resource_id: entry_id,
             message: "unknown graphics library".to_owned(),
         })?;
+    let tables = lock(&shared.client_tables).clone();
     let resources = lock(&shared.entry_resources)
         .get(&(file.to_owned(), entry_id))
         .cloned()
@@ -832,7 +900,7 @@ fn decode_entry_key(shared: &Shared, key: &ThumbKey) -> Result<(Image, usize), T
         id: entry_id,
         resources: resources.clone(),
     };
-    let key_black = gfx_lib::uses_black_color_key(file);
+    let backdrop = key.backdrop;
     let mut cache: HashMap<u32, Option<Rgba8Image>> = HashMap::new();
     let mut load_raw = |resource: u32| -> Option<Rgba8Image> {
         if let Some(cached) = cache.get(&resource) {
@@ -846,8 +914,8 @@ fn decode_entry_key(shared: &Shared, key: &ThumbKey) -> Result<(Image, usize), T
         LibraryLayout::Sheets(SheetKind::Effect) => {
             let graphic = i64::from(entry_id);
             let effect_id = u8::try_from(graphic.saturating_sub(1)).ok();
-            let timing = effect_id.and_then(effect_timing);
-            let flags = effect_id.and_then(effect_flags);
+            let timing = effect_id.and_then(|id| effect_timing_with(&tables, id));
+            let flags = effect_id.and_then(|id| effect_flags_with(&tables, id));
             let layers = gfx_ids::spell_effect_layers(graphic);
             match (timing, flags, layers) {
                 (Some(timing), Some(flags), Some(ids)) => {
@@ -875,7 +943,7 @@ fn decode_entry_key(shared: &Shared, key: &ThumbKey) -> Result<(Image, usize), T
                             else {
                                 continue;
                             };
-                            key_entry_image(&mut crop, true, None);
+                            key_entry_image(&mut crop, true, None, backdrop);
                             let opaque = crop
                                 .pixels
                                 .as_chunks::<4>()
@@ -918,7 +986,7 @@ fn decode_entry_key(shared: &Shared, key: &ThumbKey) -> Result<(Image, usize), T
                 let Some(mut image) = load_raw(resource) else {
                     continue;
                 };
-                key_entry_image(&mut image, key_black, pixel_key);
+                key_entry_image(&mut image, true, pixel_key, backdrop);
                 if first.is_none() {
                     first = Some(image.clone());
                 }
@@ -935,11 +1003,12 @@ fn decode_entry_key(shared: &Shared, key: &ThumbKey) -> Result<(Image, usize), T
             }
             chosen.or(first)
         }
-        LibraryLayout::Sheets(SheetKind::Npc) => npc_representative_frame(
+        LibraryLayout::Sheets(SheetKind::Npc) => npc_representative_frame_with(
+            &tables,
             i64::from(entry_id),
             |resource| {
                 let mut image = load_raw(resource)?;
-                key_entry_image(&mut image, key_black, None);
+                key_entry_image(&mut image, true, None, backdrop);
                 Some(image)
             },
             |image| {
@@ -957,12 +1026,13 @@ fn decode_entry_key(shared: &Shared, key: &ThumbKey) -> Result<(Image, usize), T
                 load_raw(101).and_then(|raw| {
                     let crop = crop_rgba8(&raw, 0, 58 * entry_id, 18, 58)?;
                     let mut image = crop;
-                    key_entry_image(&mut image, true, None);
+                    key_entry_image(&mut image, true, None, backdrop);
                     Some(image)
                 })
             } else {
                 load_raw(entry_id).map(|mut image| {
-                    key_entry_image(&mut image, key_black, None);
+                    let keyed = gfx_lib::resource_uses_black_key(file, entry_id);
+                    key_entry_image(&mut image, keyed, None, backdrop);
                     image
                 })
             }
@@ -977,7 +1047,8 @@ fn decode_entry_key(shared: &Shared, key: &ThumbKey) -> Result<(Image, usize), T
             {
                 image = cropped;
             }
-            key_entry_image(&mut image, key_black, None);
+            let keyed = gfx_lib::resource_uses_black_key(file, primary);
+            key_entry_image(&mut image, keyed, None, backdrop);
             Some(image)
         })(),
     };
@@ -987,11 +1058,7 @@ fn decode_entry_key(shared: &Shared, key: &ThumbKey) -> Result<(Image, usize), T
         message: "the entry has no decodable picture".to_owned(),
     })?;
     let target = key.size.box_size().unwrap_or(64);
-    let background = if key_black {
-        [0, 0, 0, 0]
-    } else {
-        [0, 0, 0, 255]
-    };
+    let background = backdrop.rgba();
     let cropped = entry_alpha_bounds(&keyed)
         .and_then(|(x, y, w, h)| crop_rgba8(&keyed, x, y, w, h))
         .unwrap_or(keyed);
@@ -1084,6 +1151,7 @@ impl ThumbService {
     where
         F: Fn(ThumbReady) + Send + 'static,
     {
+        let client_tables = source.client_tables();
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
                 cache: LruCache::new(config.cache_budget_pixels),
@@ -1097,6 +1165,7 @@ impl ThumbService {
             deliver: Mutex::new(Box::new(delivery)),
             overrides: Mutex::new(HashMap::new()),
             entry_resources: Mutex::new(HashMap::new()),
+            client_tables: Mutex::new(client_tables),
         });
         let worker_count = config.worker_threads.max(1);
         let mut workers = Vec::with_capacity(worker_count);
@@ -1121,6 +1190,16 @@ impl ThumbService {
             }
         }
         Ok(Self { shared, workers })
+    }
+
+    /// Uses the project's client drawing tables for future decodes and drops
+    /// cached thumbnails that may have been chosen by the old tables.
+    pub fn set_client_tables(&self, tables: Arc<ClientTables>) {
+        *lock(&self.shared.client_tables) = tables;
+        let mut state = lock(&self.shared.state);
+        state.cache.clear();
+        state.pending.clear();
+        state.queue.clear();
     }
 
     /// Returns the cached image and marks it recently used, or schedules a
@@ -1274,11 +1353,11 @@ pub fn record_icon(project: &Project, table: &str, record: &Record) -> Option<Th
             continue;
         };
         if let Some((bitmap, _source_rect)) = record_icon_bitmap(gfx_file, *raw) {
-            return Some(ThumbKey {
-                gfx_file: format!("gfx{:03}", bitmap.gfx),
-                resource_id: bitmap.id,
-                size: ThumbSize::Small16,
-            });
+            return Some(ThumbKey::new(
+                format!("gfx{:03}", bitmap.gfx),
+                bitmap.id,
+                ThumbSize::Small16,
+            ));
         }
     }
     None
@@ -1370,16 +1449,28 @@ mod tests {
     fn decode_applies_black_colour_key_and_fits_aspect() {
         let png = tiny_png();
 
-        let (width, height, pixels) =
-            decode_png_to_thumbnail(&png, ThumbSize::Native, None, true).expect("native decode");
+        let (width, height, pixels) = decode_png_to_thumbnail(
+            &png,
+            ThumbSize::Native,
+            None,
+            true,
+            gfx_lib::GraphicBackdrop::SeeThrough,
+        )
+        .expect("native decode");
         assert_eq!((width, height), (4, 2));
         // Pure black is transparent; near black (0, 0, 1) is opaque.
         assert_eq!(&pixels[4..8], &[0, 0, 0, 0]);
         assert_eq!(&pixels[8..12], &[0, 0, 1, 255]);
         assert_eq!(&pixels[20..24], &[0, 0, 0, 0]);
 
-        let (width, height, pixels) =
-            decode_png_to_thumbnail(&png, ThumbSize::Small16, None, true).expect("small decode");
+        let (width, height, pixels) = decode_png_to_thumbnail(
+            &png,
+            ThumbSize::Small16,
+            None,
+            true,
+            gfx_lib::GraphicBackdrop::SeeThrough,
+        )
+        .expect("small decode");
         assert_eq!((width, height), (16, 16));
         let at = |x: usize, y: usize| {
             let start = (y * 16 + x) * 4;
@@ -1393,8 +1484,14 @@ mod tests {
         assert_eq!(at(12, 4), &[0, 255, 0, 255]);
         assert_eq!(at(0, 11), &[1, 2, 3, 255]);
 
-        let (width, height, _) =
-            decode_png_to_thumbnail(&png, ThumbSize::Large32, None, true).expect("large decode");
+        let (width, height, _) = decode_png_to_thumbnail(
+            &png,
+            ThumbSize::Large32,
+            None,
+            true,
+            gfx_lib::GraphicBackdrop::SeeThrough,
+        )
+        .expect("large decode");
         assert_eq!((width, height), (32, 32));
     }
 
@@ -1423,6 +1520,7 @@ mod tests {
             ThumbSize::Large32,
             gfx_ids::source_rect("gfx025"),
             true,
+            gfx_lib::GraphicBackdrop::SeeThrough,
         )
         .expect("cropped decode");
         assert_eq!((width, height), (32, 32));
@@ -1448,6 +1546,7 @@ mod tests {
             ThumbSize::Native,
             gfx_ids::source_rect("gfx025"),
             true,
+            gfx_lib::GraphicBackdrop::SeeThrough,
         )
         .expect("cropped native decode");
         assert_eq!((width, height), (34, 32));
@@ -1459,8 +1558,14 @@ mod tests {
     fn interface_thumbnails_keep_black_opaque() {
         // gfx002 interface art draws black as paint: no pixel may be keyed out.
         let png = tiny_png();
-        let (width, height, pixels) = decode_png_to_thumbnail(&png, ThumbSize::Native, None, false)
-            .expect("interface native decode");
+        let (width, height, pixels) = decode_png_to_thumbnail(
+            &png,
+            ThumbSize::Native,
+            None,
+            false,
+            gfx_lib::GraphicBackdrop::NearBlack,
+        )
+        .expect("interface native decode");
         assert_eq!((width, height), (4, 2));
         assert!(
             pixels
@@ -1470,9 +1575,14 @@ mod tests {
                 .all(|pixel| pixel[3] == 255)
         );
         assert_eq!(&pixels[4..8], &[0, 0, 0, 255]);
-        let (width, height, pixels) =
-            decode_png_to_thumbnail(&png, ThumbSize::Large32, None, false)
-                .expect("interface large decode");
+        let (width, height, pixels) = decode_png_to_thumbnail(
+            &png,
+            ThumbSize::Large32,
+            None,
+            false,
+            gfx_lib::GraphicBackdrop::NearBlack,
+        )
+        .expect("interface large decode");
         assert_eq!((width, height), (32, 32));
         assert!(
             pixels
@@ -2163,6 +2273,56 @@ mod tests {
         assert_eq!(resource, base);
         assert!(npc_representative_frame(0, Some, |_| true).is_none());
         assert!(npc_representative_frame(241, Some, |_| true).is_none());
+    }
+
+    struct TablesSource {
+        png: Vec<u8>,
+        tables: Arc<ClientTables>,
+    }
+
+    impl ThumbSource for TablesSource {
+        fn png_bytes(&self, _gfx_file: &str, _resource_id: u32) -> Result<Vec<u8>, ThumbError> {
+            Ok(self.png.clone())
+        }
+
+        fn client_tables(&self) -> Arc<ClientTables> {
+            self.tables.clone()
+        }
+    }
+
+    #[test]
+    fn thumbnails_use_project_client_tables() {
+        let png = tiny_png();
+        let (tx, rx) = mpsc::channel();
+        let mut tables = ClientTables::defaults_03x();
+        tables.effects[0].behind = false;
+        tables.effects[0].blend = false;
+        tables.effects[0].front = false;
+        let source: Arc<dyn ThumbSource> = Arc::new(TablesSource {
+            png: png.clone(),
+            tables: Arc::new(tables),
+        });
+        let service = ThumbService::with_delivery(
+            source,
+            move |ready| {
+                let _ = tx.send(ready);
+            },
+            ThumbConfig::default(),
+        )
+        .expect("service");
+        let key = ThumbKey::entry("gfx024", 1, ThumbSize::Native);
+        assert!(service.request(key.clone()).is_none());
+        assert!(
+            rx.recv_timeout(Duration::from_millis(500)).is_err(),
+            "an effect with every layer disabled in the project tables has no thumbnail"
+        );
+        // Switching back to tables with the front layer enabled decodes it.
+        service.set_client_tables(eostudio_core::client_tables::defaults_03x_shared());
+        assert!(service.request(key.clone()).is_none());
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(30)).expect("ready"),
+            ThumbReady(key)
+        );
     }
 
     #[test]

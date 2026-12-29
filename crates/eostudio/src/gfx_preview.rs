@@ -17,15 +17,16 @@
 
 use bevel::Image;
 use eostudio_core::gfx_ids;
+use eostudio_core::gfx_lib::GraphicBackdrop;
 use eostudio_core::gfx_lib::{self, GfxEntry, LibraryLayout, SheetKind};
 use eostudio_core::project::Project;
-use eostudio_core::schema::{Anchor, AnimationRule, DrawPass};
+use eostudio_core::schema::{Anchor, AnimationRule, DrawPass, GraphicLayerDef};
 use eostudio_render::effects::{
-    EffectAnchor, EffectLayer, effect_flags, effect_sprites, ground_item_sprites,
+    EffectAnchor, EffectLayer, effect_flags_with, effect_sprites, ground_item_sprites,
 };
 use eostudio_render::{
     Appearance, BitmapRef, BitmapSource, Blend, Camera, CharacterAction, Direction, Equipment,
-    Gender, IRect, NpcAction, Rgba8, Scene, Sprite, character_sprites, effect_timing,
+    Gender, IRect, NpcAction, Rgba8, Scene, Sprite, character_sprites, effect_timing_with,
     npc_preview_sprites, rasterise,
 };
 
@@ -48,7 +49,9 @@ pub struct ImageSpec {
     pub key_pixel: bool,
 }
 
-/// Renders a full-size keyed image for `spec`.
+/// Renders a full-size image for `spec` on the backdrop `graphic_backdrop`
+/// returns (near-black for ground and unkeyed interface art, see-through for
+/// sprites).
 pub fn full_image(spec: &ImageSpec, source: &AppBitmapSource) -> Option<Image> {
     let raw = source.pixels(spec.bitmap)?;
     let pixel_key = spec.key_pixel.then(|| pixel_key_color(&raw));
@@ -56,13 +59,9 @@ pub fn full_image(spec: &ImageSpec, source: &AppBitmapSource) -> Option<Image> {
     if let Some((x, y, width, height)) = spec.crop {
         image = crop_irect(&image, IRect::new(x, y, width, height))?;
     }
-    if matches!(spec.bitmap.gfx, 1 | 2) {
-        // Interface libraries (gfx001/gfx002) mostly use black as paint, not
-        // transparency (`docs/rendering/actors.md` §0.1; M4.6 note 13).
-        opaque_in_place(&mut image);
-    } else {
-        key_image_in_place(&mut image, pixel_key);
-    }
+    let keyed = gfx_lib::resource_uses_black_key_for_gfx(spec.bitmap.gfx.into(), spec.bitmap.id);
+    let backdrop = gfx_lib::graphic_backdrop_for_gfx(spec.bitmap.gfx.into(), spec.bitmap.id, None);
+    apply_key_and_backdrop(&mut image, keyed, pixel_key, backdrop);
     Some(image_from_rgba8(&image))
 }
 
@@ -86,12 +85,24 @@ pub fn scene_thumbnail(
     }
 }
 
-/// A single bitmap (with optional source crop) as a transparent thumbnail.
+/// A single bitmap (with optional source crop) on the default backdrop for
+/// its library and resource.
 pub fn bitmap_thumbnail(
     source: &AppBitmapSource,
     bitmap: BitmapRef,
     crop: Option<(u32, u32, u32, u32)>,
     fit: Option<u32>,
+) -> Option<Image> {
+    bitmap_thumbnail_with_layer(source, bitmap, crop, fit, None)
+}
+
+/// A single bitmap on the backdrop of a known map graphic layer, if any.
+pub fn bitmap_thumbnail_with_layer(
+    source: &AppBitmapSource,
+    bitmap: BitmapRef,
+    crop: Option<(u32, u32, u32, u32)>,
+    fit: Option<u32>,
+    layer: Option<&GraphicLayerDef>,
 ) -> Option<Image> {
     let image = source.pixels(bitmap)?;
     let cropped = match crop {
@@ -99,23 +110,22 @@ pub fn bitmap_thumbnail(
         None => (*image).clone(),
     };
     let mut keyed = cropped;
-    let interface = matches!(bitmap.gfx, 1 | 2);
-    if interface {
-        opaque_in_place(&mut keyed);
-    } else {
-        key_black_in_place(&mut keyed);
-    }
+    let keyed_black = gfx_lib::resource_uses_black_key_for_gfx(bitmap.gfx.into(), bitmap.id);
+    let backdrop = gfx_lib::graphic_backdrop_for_gfx(bitmap.gfx.into(), bitmap.id, layer);
+    apply_key_and_backdrop(&mut keyed, keyed_black, None, backdrop);
     Some(match fit {
-        Some(target) => {
-            let background = if interface {
-                [0, 0, 0, 255]
-            } else {
-                [0, 0, 0, 0]
-            };
-            scale_to_square_with_bg(&keyed, target, background)
-        }
+        Some(target) => scale_to_square_with_bg(&keyed, target, backdrop.rgba()),
         None => image_from_rgba8(&keyed),
     })
+}
+
+/// The backdrop behind a bitmap shown on its own, with an optional map layer.
+pub fn bitmap_backdrop(
+    file: &str,
+    resource: u32,
+    layer: Option<&GraphicLayerDef>,
+) -> GraphicBackdrop {
+    gfx_lib::graphic_backdrop(file, resource, layer)
 }
 
 /// Whether a keyed thumbnail has at least one opaque pixel (an all-black
@@ -139,56 +149,6 @@ pub fn body_skins(source: &AppBitmapSource) -> u32 {
     gfx_lib::body_skin_count(height)
 }
 
-/// Resource ids of an NPC graphic's icon frames, in the NPC sprite's frame
-/// order (`docs/rendering/actors.md` §1.1; `K/Gfx_mapnpcs.cpp:68-155`):
-/// standing frame `R`, the four walk steps' front/back frames (`R+4..R+7`,
-/// `R+8..R+11`), then the attack frames (`R+12`/`R+14`, `R+13`/`R+15`) and
-/// the alternate attack frame (`R+16`/`R+17`).
-pub fn npc_icon_frame_candidates(graphic: i64) -> Option<Vec<u32>> {
-    eostudio_render::npc_graphic_info(graphic)?;
-    let base = gfx_ids::npc_standing_frame(graphic)?;
-    let mut ids = Vec::with_capacity(15);
-    ids.push(base);
-    for step in 0..4u32 {
-        ids.push(base.checked_add(4 + step)?);
-        ids.push(base.checked_add(8 + step)?);
-    }
-    for offset in [12, 14, 13, 15, 16, 17] {
-        ids.push(base.checked_add(offset)?);
-    }
-    Some(ids)
-}
-
-/// Resolves the representative icon frame of an NPC graphic: the standing
-/// frame if it has visible pixels, otherwise the first visible frame in the
-/// NPC sprite's frame order (walk, then attack). If no candidate has visible
-/// pixels, the first decodable frame (normally the blank standing frame) is
-/// returned so the icon stays faithfully blank.
-///
-/// `frame` loads a keyed frame for a resource id; `visible` reports whether
-/// it has any opaque pixel. The stand frame is tried first, so a normal NPC
-/// only ever decodes its standing frame. Callers cache decoded frames/images
-/// (the bitmap source LRU and [`ThumbService`] cache).
-pub fn npc_representative_frame<T>(
-    graphic: i64,
-    mut frame: impl FnMut(u32) -> Option<T>,
-    visible: impl Fn(&T) -> bool,
-) -> Option<(u32, T)> {
-    let mut first = None;
-    for resource_id in npc_icon_frame_candidates(graphic)? {
-        let Some(loaded) = frame(resource_id) else {
-            continue;
-        };
-        if visible(&loaded) {
-            return Some((resource_id, loaded));
-        }
-        if first.is_none() {
-            first = Some((resource_id, loaded));
-        }
-    }
-    first
-}
-
 /// The keyed representative frame of an NPC graphic for icons and thumbnails.
 ///
 /// Ancient Wraith (graphic 171: `gfx021` stand/walk resources 6901–6912 are
@@ -200,7 +160,8 @@ pub fn npc_representative_frame_image(
     source: &AppBitmapSource,
     graphic: i64,
 ) -> Option<(BitmapRef, Image)> {
-    eostudio::thumbs::npc_representative_frame(
+    eostudio::thumbs::npc_representative_frame_with(
+        &source.client_tables(),
         graphic,
         |resource_id| {
             let raw = source.pixels(BitmapRef::new(21, resource_id))?;
@@ -220,26 +181,42 @@ pub fn npc_representative_frame_image(
     .map(|(resource_id, keyed)| (BitmapRef::new(21, resource_id), image_from_rgba8(&keyed)))
 }
 
-/// The keyed representative image of a graphics library entry at source
-/// resolution.
+/// The representative image of a graphics library entry at source
+/// resolution, keyed and composited on the default backdrop for its library
+/// and resource.
 pub fn entry_keyed_image(source: &AppBitmapSource, file: &str, entry: &GfxEntry) -> Option<Rgba8> {
+    entry_keyed_image_with_layer(source, file, entry, None)
+}
+
+/// Like [`entry_keyed_image`] with a known map graphic layer deciding the
+/// backdrop (Ground on near-black, Top see-through).
+pub fn entry_keyed_image_with_layer(
+    source: &AppBitmapSource,
+    file: &str,
+    entry: &GfxEntry,
+    layer: Option<&GraphicLayerDef>,
+) -> Option<Rgba8> {
     let layout = gfx_lib::library_info(file)?.layout;
     let gfx = gfx_lib::library_number(file)? as u16;
+    let primary = entry.primary_resource(file).unwrap_or(entry.id);
+    let backdrop = gfx_lib::graphic_backdrop(file, primary, layer);
     match layout {
-        LibraryLayout::Sheets(SheetKind::Effect) => effect_best_frame(source, gfx, entry),
+        LibraryLayout::Sheets(SheetKind::Effect) => effect_best_frame(source, gfx, entry, backdrop),
         LibraryLayout::Sheets(kind) if gfx_lib::paperdoll_slot(file) == Some(kind) => {
-            paperdoll_representative(source, gfx, kind, entry)
+            paperdoll_representative(source, gfx, kind, entry, backdrop)
         }
         LibraryLayout::Sheets(SheetKind::Npc) => {
             // Blank stand-frame NPCs (Ancient Wraith, graphic 171) use their
             // first visible frame for thumbnails, pickers and tooltips, the
             // same fallback as record icons (`npc_representative_frame`).
-            eostudio::thumbs::npc_representative_frame(
+            eostudio::thumbs::npc_representative_frame_with(
+                &source.client_tables(),
                 i64::from(entry.id),
                 |resource_id| {
                     let raw = source.pixels(BitmapRef::new(gfx, resource_id))?;
                     let mut image = (*raw).clone();
-                    key_black_in_place(&mut image);
+                    let keyed = gfx_lib::resource_uses_black_key(file, resource_id);
+                    apply_key_and_backdrop(&mut image, keyed, None, backdrop);
                     Some(image)
                 },
                 |image| {
@@ -259,11 +236,8 @@ pub fn entry_keyed_image(source: &AppBitmapSource, file: &str, entry: &GfxEntry)
             } else {
                 let raw = source.pixels(BitmapRef::new(gfx, entry.id))?;
                 let mut image = (*raw).clone();
-                if gfx_lib::uses_black_color_key(file) {
-                    key_black_in_place(&mut image);
-                } else {
-                    opaque_in_place(&mut image);
-                }
+                let keyed = gfx_lib::resource_uses_black_key(file, entry.id);
+                apply_key_and_backdrop(&mut image, keyed, None, backdrop);
                 Some(image)
             }
         }
@@ -285,20 +259,27 @@ pub fn entry_keyed_image(source: &AppBitmapSource, file: &str, entry: &GfxEntry)
                 )
                 .unwrap_or(image);
             }
-            if gfx_lib::uses_black_color_key(file) {
-                key_black_in_place(&mut image);
-            } else {
-                opaque_in_place(&mut image);
-            }
+            let keyed = gfx_lib::resource_uses_black_key(file, primary);
+            apply_key_and_backdrop(&mut image, keyed, None, backdrop);
             Some(image)
         }
     }
 }
 
-/// The keyed representative image of one graphics library entry at its native
+/// The representative image of one graphics library entry at its native
 /// resolution, used by rich tooltips.
 pub fn entry_full_image(source: &AppBitmapSource, file: &str, entry: &GfxEntry) -> Option<Image> {
-    let keyed = entry_keyed_image(source, file, entry)?;
+    entry_full_image_with_layer(source, file, entry, None)
+}
+
+/// [`entry_full_image`] with a known map graphic layer.
+pub fn entry_full_image_with_layer(
+    source: &AppBitmapSource,
+    file: &str,
+    entry: &GfxEntry,
+    layer: Option<&GraphicLayerDef>,
+) -> Option<Image> {
+    let keyed = entry_keyed_image_with_layer(source, file, entry, layer)?;
     Some(image_from_rgba8(&keyed))
 }
 
@@ -312,12 +293,20 @@ pub fn entry_thumbnail(
     file: &str,
     entry: &GfxEntry,
 ) -> Option<Image> {
-    let keyed = entry_keyed_image(source, file, entry)?;
-    let background = if gfx_lib::uses_black_color_key(file) {
-        [0, 0, 0, 0]
-    } else {
-        [0, 0, 0, 255]
-    };
+    entry_thumbnail_with_layer(_project, source, file, entry, None)
+}
+
+/// [`entry_thumbnail`] with a known map graphic layer deciding the backdrop.
+pub fn entry_thumbnail_with_layer(
+    _project: &Project,
+    source: &AppBitmapSource,
+    file: &str,
+    entry: &GfxEntry,
+    layer: Option<&GraphicLayerDef>,
+) -> Option<Image> {
+    let keyed = entry_keyed_image_with_layer(source, file, entry, layer)?;
+    let primary = entry.primary_resource(file).unwrap_or(entry.id);
+    let background = gfx_lib::graphic_backdrop(file, primary, layer).rgba();
     Some(crop_and_scale_to_square_with_bg(
         &keyed,
         THUMBNAIL_CELL,
@@ -326,9 +315,9 @@ pub fn entry_thumbnail(
 }
 
 /// Full-size preview of a standalone interface bitmap (`gfx001`/`gfx002`) on
-/// an opaque black canvas of `width`×`height`, scaled to fit with
-/// nearest-neighbour sampling. Interface art uses black as paint, so black
-/// pixels and the surrounding canvas stay opaque.
+/// its backdrop of `width`×`height`, scaled to fit with nearest-neighbour
+/// sampling. Unkeyed interface art uses black as paint, so black pixels stay
+/// opaque; keyed interface resources are see-through.
 pub fn entry_interface_preview(
     source: &AppBitmapSource,
     file: &str,
@@ -337,7 +326,9 @@ pub fn entry_interface_preview(
     height: u32,
 ) -> Option<Image> {
     let image = entry_keyed_image(source, file, entry)?;
-    Some(scale_rgba_to_fit(&image, width, height, [0, 0, 0, 255]))
+    let primary = entry.primary_resource(file).unwrap_or(entry.id);
+    let background = gfx_lib::graphic_backdrop(file, primary, None).rgba();
+    Some(scale_rgba_to_fit(&image, width, height, background))
 }
 
 /// Whether `entry` is standalone artwork rather than a sprite of its
@@ -426,7 +417,8 @@ pub fn entry_plain_preview(
     let resource = entry.primary_resource(file)?;
     let gfx = u16::try_from(gfx_lib::library_number(file)?).ok()?;
     let raw = source.pixels(BitmapRef::new(gfx, resource))?;
-    Some(scale_rgba_to_fit(&raw, width, height, [0, 0, 0, 255]))
+    let background = gfx_lib::graphic_backdrop(file, resource, None).rgba();
+    Some(scale_rgba_to_fit(&raw, width, height, background))
 }
 
 /// A keyed paperdoll layer frame at native resolution: the first resource in
@@ -438,6 +430,7 @@ fn paperdoll_representative(
     gfx: u16,
     kind: SheetKind,
     entry: &GfxEntry,
+    backdrop: GraphicBackdrop,
 ) -> Option<Rgba8> {
     let hat = kind == SheetKind::Hat;
     let mut first_keyed: Option<Rgba8> = None;
@@ -445,7 +438,7 @@ fn paperdoll_representative(
         let raw = source.pixels(BitmapRef::new(gfx, resource))?;
         let pixel_key = hat.then(|| pixel_key_color(&raw));
         let mut image = (*raw).clone();
-        key_image_in_place(&mut image, pixel_key);
+        apply_key_and_backdrop(&mut image, true, pixel_key, backdrop);
         if first_keyed.is_none() {
             first_keyed = Some(image.clone());
         }
@@ -474,14 +467,20 @@ fn body_representative(source: &AppBitmapSource, skin: u32) -> Option<Rgba8> {
 /// to that frame's sheet cell. Effects are shown as this static frame instead
 /// of an animated thumbnail: a list image is a fixed `Image`, and scanning the
 /// frames once per entry keeps the graphics document cheap to open.
-fn effect_best_frame(source: &AppBitmapSource, gfx: u16, entry: &GfxEntry) -> Option<Rgba8> {
+fn effect_best_frame(
+    source: &AppBitmapSource,
+    gfx: u16,
+    entry: &GfxEntry,
+    backdrop: GraphicBackdrop,
+) -> Option<Rgba8> {
     let graphic = i64::from(entry.id);
     if graphic <= 0 {
         return None;
     }
     let effect_id = u8::try_from(graphic - 1).ok()?;
-    let timing = effect_timing(effect_id)?;
-    let flags = effect_flags(effect_id)?;
+    let tables = source.client_tables();
+    let timing = effect_timing_with(&tables, effect_id)?;
+    let flags = effect_flags_with(&tables, effect_id)?;
     let ids = gfx_ids::spell_effect_layers(graphic)?;
     let frames = u32::from(timing.frames.max(1));
     let mut best: Option<(usize, Rgba8)> = None;
@@ -513,7 +512,7 @@ fn effect_best_frame(source: &AppBitmapSource, gfx: u16, entry: &GfxEntry) -> Op
             ) else {
                 continue;
             };
-            key_black_in_place(&mut crop);
+            apply_key_and_backdrop(&mut crop, true, None, backdrop);
             let opaque = opaque_count(&crop);
             if best
                 .as_ref()
@@ -823,7 +822,11 @@ fn map_graphic_scene(
         let frame_height = src_rect.map_or(height, |rect| rect.height);
         if frame_height == 32 {
             let stage = iso_stage::iso_stage_with_tile(source, Some((bitmap, src_rect)), 220, 200);
-            return Some(stage.scene);
+            // The client draws the ground pass over its RGB(8,8,8) view, so
+            // the selected tile's keyed black pixels show near-black here.
+            let mut scene = stage.scene;
+            scene.clear = Some(gfx_lib::CLIENT_BACKGROUND);
+            return Some(scene);
         }
         let stage = build_iso_stage(source, iso_ground, 220, 200);
         let frame_width = src_rect.map_or(width, |rect| rect.width);
@@ -987,30 +990,41 @@ fn key_black_in_place(image: &mut Rgba8) {
     key_image_in_place(image, None);
 }
 
-/// Applies the client colour key (pure black and an optional extra pixel key)
-/// and forces every other pixel opaque, matching the rasteriser, which ignores
-/// the source alpha byte (`docs/rendering/actors.md` §0.1).
-/// Makes every pixel opaque without changing RGB, for interface artwork
-/// drawn unkeyed on an opaque black background.
-fn opaque_in_place(image: &mut Rgba8) {
-    for pixel in image.pixels.as_chunks_mut::<4>().0 {
-        pixel[3] = 255;
-    }
-}
-
-fn key_image_in_place(image: &mut Rgba8, pixel_key: Option<[u8; 3]>) {
+/// Applies one resource's colour key and composited backdrop. Keyed pure black
+/// (and an optional extra pixel key) becomes transparent on a see-through
+/// backdrop or [`gfx_lib::CLIENT_BACKGROUND`] on near-black; every other pixel
+/// is forced opaque, matching the rasteriser, which ignores the source alpha
+/// byte (`docs/rendering/actors.md` §0.1). Unkeyed interface art keeps its
+/// black pixels as paint.
+pub(crate) fn apply_key_and_backdrop(
+    image: &mut Rgba8,
+    keyed: bool,
+    pixel_key: Option<[u8; 3]>,
+    backdrop: GraphicBackdrop,
+) {
     let pixel_key = pixel_key.filter(|color| *color != [0, 0, 0]);
+    let background = gfx_lib::CLIENT_BACKGROUND;
     for pixel in image.pixels.as_chunks_mut::<4>().0 {
-        let keyed = (pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0)
-            || pixel_key.is_some_and(|color| {
-                pixel[0] == color[0] && pixel[1] == color[1] && pixel[2] == color[2]
-            });
-        if keyed {
-            pixel.copy_from_slice(&[0, 0, 0, 0]);
+        let is_key = keyed
+            && ((pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0)
+                || pixel_key.is_some_and(|color| {
+                    pixel[0] == color[0] && pixel[1] == color[1] && pixel[2] == color[2]
+                }));
+        if is_key {
+            match backdrop {
+                GraphicBackdrop::SeeThrough => pixel.copy_from_slice(&[0, 0, 0, 0]),
+                GraphicBackdrop::NearBlack => {
+                    pixel.copy_from_slice(&[background[0], background[1], background[2], 255]);
+                }
+            }
         } else {
             pixel[3] = 255;
         }
     }
+}
+
+fn key_image_in_place(image: &mut Rgba8, pixel_key: Option<[u8; 3]>) {
+    apply_key_and_backdrop(image, true, pixel_key, GraphicBackdrop::SeeThrough);
 }
 
 /// The `(1, 32)` pixel colour used by pixel-keyed hat sheets, or black when
@@ -1189,7 +1203,8 @@ pub fn effect_thumbnail(
     if graphic <= 0 {
         return None;
     }
-    let timing = effect_timing(u8::try_from(graphic - 1).ok()?)?;
+    let tables = source.client_tables();
+    let timing = effect_timing_with(&tables, u8::try_from(graphic - 1).ok()?)?;
     let frames = u32::from(timing.frames.max(1));
     let bitmap = BitmapRef::new(24, resource);
     let raw = source.pixels(bitmap)?;

@@ -164,6 +164,171 @@ pub fn body_skin_count(stand_sheet_height: u32) -> u32 {
 /// `Gfxprotection.cpp:923-938`; `docs/rendering/actors.md` §2.2).
 pub const BODY_SHEETS: &[u32] = &[101, 102, 103, 104, 105, 106, 107, 108, 109];
 
+/// The client clears the game view to near-black RGB(8, 8, 8) before drawing
+/// the ground layer (`Gfx_game.cpp:82`, `TMainForm.cpp:1543`;
+/// `docs/rendering/map.md` §5.1). Ground tiles and unkeyed interface
+/// backgrounds stand on this colour.
+pub const CLIENT_BACKGROUND: [u8; 3] = [8, 8, 8];
+
+/// What the client draws behind one graphic when it is shown on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GraphicBackdrop {
+    /// Transparent / checkerboard: black is the sprite colour key and shows
+    /// whatever is behind it (other art, the map, or the editor checker).
+    SeeThrough,
+    /// Opaque near-black, [`CLIENT_BACKGROUND`]: the client's cleared view.
+    NearBlack,
+}
+
+impl GraphicBackdrop {
+    /// The opaque background RGB, or `None` when see-through.
+    pub const fn rgb(self) -> Option<[u8; 3]> {
+        match self {
+            Self::SeeThrough => None,
+            Self::NearBlack => Some(CLIENT_BACKGROUND),
+        }
+    }
+
+    /// The background as RGBA, with alpha 0 when see-through and 255 when
+    /// near-black.
+    pub const fn rgba(self) -> [u8; 4] {
+        match self {
+            Self::SeeThrough => [0, 0, 0, 0],
+            Self::NearBlack => [
+                CLIENT_BACKGROUND[0],
+                CLIENT_BACKGROUND[1],
+                CLIENT_BACKGROUND[2],
+                255,
+            ],
+        }
+    }
+}
+
+/// Answers what stands behind one bitmap in `file`: the client's near-black
+/// or see-through. `layer` is the map graphic layer showing the bitmap when
+/// one is known; `None` means the standalone library/Paint view, where the
+/// shared `gfx003` tile library is shown as ground.
+pub fn graphic_backdrop(
+    file: &str,
+    resource: u32,
+    layer: Option<&crate::schema::GraphicLayerDef>,
+) -> GraphicBackdrop {
+    graphic_backdrop_for_gfx(library_number(file).unwrap_or(0), resource, layer)
+}
+
+/// [`graphic_backdrop`] keyed by the EGF library number (`BitmapRef::gfx`).
+pub fn graphic_backdrop_for_gfx(
+    gfx: u32,
+    resource: u32,
+    layer: Option<&crate::schema::GraphicLayerDef>,
+) -> GraphicBackdrop {
+    if matches!(gfx, 1 | 2) {
+        // Interface pictures: only the resources the client loads with a
+        // colour key (or blends with black skipped) are see-through.
+        return if interface_resource_keyed(gfx, resource) {
+            GraphicBackdrop::SeeThrough
+        } else {
+            GraphicBackdrop::NearBlack
+        };
+    }
+    if let Some(layer) = layer {
+        if library_number(&layer.gfx) == Some(gfx) && layer.pass == crate::schema::DrawPass::Ground
+        {
+            // The client draws the ground pass first, straight onto its
+            // cleared RGB(8,8,8) view (`TMainForm.cpp:1543,1562-1574`).
+            return GraphicBackdrop::NearBlack;
+        }
+        return GraphicBackdrop::SeeThrough;
+    }
+    // `gfx003` is shared by the Ground and Top layers; with no layer known
+    // (library document, Paint) show it as ground.
+    if gfx == 3 {
+        GraphicBackdrop::NearBlack
+    } else {
+        GraphicBackdrop::SeeThrough
+    }
+}
+
+/// Whether one bitmap in an interface library is drawn see-through by the
+/// client. The table comes from the client's per-resource load sites (the
+/// interface files are not uniformly keyed):
+///
+/// `gfx001` (Menu Interface), keyed surfaces:
+/// - 104 Form Sheet (`Gfx_menu.cpp:396-400`, loaded at `Gfxprotection.cpp:584`)
+/// - 112 Label Sheet (`Gfx_menu.cpp:366-371`, `Gfxprotection.cpp:593`)
+/// - 113/114/115 Main Menu/Wide/Small Buttons (`Gfx_menu.cpp:417-436`,
+///   `Gfxprotection.cpp:594-596`)
+/// - 122 Slot Icons (`Gfx_menu.cpp:469-474`, `Gfxprotection.cpp:600`)
+/// - 124 Corner Button (`Gfx_menu.cpp:438-443`, `Gfxprotection.cpp:601`)
+/// - 141-144 menu artwork, `random(4)+141` (`Gfxprotection.cpp:810-813`)
+///   and 161-168 side artwork, `random(8)+161` (`Gfxprotection.cpp:824-829,
+///   842-851,864-873,913-917`), both loaded keyed by `Gfx_menu.cpp:408-415`
+/// - The menu backgrounds (130-136, `Gfxprotection.cpp:786,795-798`), panels,
+///   sheets and buttons loaded by `LoadBackground`, `LoadLowerPanel`,
+///   `LoadUpperPanel`, `LoadKeySheet`, `LoadCheckboxSheet`, `LoadSlotFrame`,
+///   `LoadListBoxBackground`, `LoadMessageBoxBackground`,
+///   `LoadProgressBar`, `LoadCreateCharacterBackground`, `LoadAnimationSheet`
+///   (`Gfx_menu.cpp:354-480`) are unkeyed.
+///
+/// `gfx002` (Game Interface), keyed or black-skipped surfaces:
+/// - 124 Tile Cursor (`Gfx_interface.cpp:994-998`)
+/// - 132 Small Icons (`Gfx_interface.cpp:920-924`)
+/// - 139 Corner Button (`Gfx_interface.cpp:953-957`)
+/// - 140 Weapon Effects (`Gfx_interface.cpp:877-881`; blended with black
+///   skipped)
+/// - 141 Popup Menu (`Gfx_game.cpp:2940-2944`)
+/// - 155 HUD Icons (`Gfx_interface.cpp:1050-1054`)
+/// - 158 HUD Sheet (`Gfx_interface.cpp:927-931`)
+/// - 168 List Icons (`Gfx_interface.cpp:946-950`)
+/// - 170 Element Icons (`Gfx_interface.cpp:1039-1042`)
+/// - 171 Popup Icons (`Gfx_interface.cpp:1044-1048`)
+/// - 173 Resource Bitmap edit surface (`Gfx_edits.cpp:92-106`)
+/// - 174 Crafter Window (`Gfx_crafter.cpp:94-111`)
+/// - 138 Emote Sheet (`Gfx_interface.cpp:871-874`; drawn through
+///   `BlitClippedAlpha`, whose blend skips black, `Gfx_alpha.cpp:2904`,
+///   `Sys_player.cpp:281-292`)
+/// - 145 Minimap Tiles (`Gfx_interface.cpp:970-973`; drawn through
+///   `BlitClippedAlpha`/`BlitClippedHalfBlend`, which skip black,
+///   `Gfx_interface.cpp:2771-3348`, `Gfx_alpha.cpp:2904,3174`)
+/// - 146 Status Icons (`Gfx_interface.cpp:934-937`; drawn through `AlphaBlt`,
+///   `TMainForm.cpp:2397-2439`, `Gfx_alpha.cpp:2904`)
+/// - The window backgrounds (149-154, 156,157,159-161,164-167,169), panel
+///   backgrounds 128,134,136,142,144,147,148,162,163, HUD 101, clock 120,
+///   tooltip 126, chat input 130/tabs 135/mode icons 131, small/inventory
+///   buttons 122/123, scroll icons 129, control sheet 127, map loading box
+///   137, group icons 143, spare/book/captcha/visual-doc surfaces 172,176,177
+///   are loaded unkeyed (`Gfx_interface.cpp:892-1036`,
+///   `Gfx_game.cpp:2947-2994`) and stay on black. Resource 127 (Control
+///   Sheet) is alpha-blended in some places but also blitted opaque, so it is
+///   left unkeyed.
+fn interface_resource_keyed(gfx: u32, resource: u32) -> bool {
+    match gfx {
+        1 => matches!(
+            resource,
+            104 | 112..=115 | 122 | 124 | 141..=144 | 161..=168
+        ),
+        2 => matches!(
+            resource,
+            124 | 132 | 138..=141 | 145 | 146 | 155 | 158 | 168 | 170 | 171 | 173 | 174
+        ),
+        _ => false,
+    }
+}
+
+/// Whether pure black in this one resource is a transparent colour key.
+/// Interface art is mostly unkeyed paint; every other library keys black.
+pub fn resource_uses_black_key(file: &str, resource: u32) -> bool {
+    resource_uses_black_key_for_gfx(library_number(file).unwrap_or(0), resource)
+}
+
+/// [`resource_uses_black_key`] keyed by the EGF library number.
+pub fn resource_uses_black_key_for_gfx(gfx: u32, resource: u32) -> bool {
+    match gfx {
+        1 | 2 => interface_resource_keyed(gfx, resource),
+        _ => true,
+    }
+}
+
 /// Whether `file`'s bitmaps use pure black as a transparent colour key.
 ///
 /// Every graphics library does except `gfx001` (Menu Interface) and `gfx002`
@@ -645,6 +810,92 @@ mod tests {
         let seven = group_entries_with_body_skins("gfx008", &raw, body_skin_count(406));
         assert_eq!(seven.len(), 7);
         assert_eq!(seven.last().unwrap().id, 6);
+    }
+
+    #[test]
+    fn r7_ground_tile_backdrop_is_the_client_near_black() {
+        // `gfx003` is shared by the Ground and Top layers; with no layer known
+        // (library, Paint) it is shown as ground on the client's RGB(8,8,8).
+        assert_eq!(
+            graphic_backdrop("gfx003", 101, None),
+            GraphicBackdrop::NearBlack
+        );
+        assert_eq!(GraphicBackdrop::NearBlack.rgb(), Some([8, 8, 8]));
+        assert_eq!(
+            graphic_backdrop("gfx004", 101, None),
+            GraphicBackdrop::SeeThrough
+        );
+    }
+
+    #[test]
+    fn r7_other_libraries_are_see_through_on_keyed_black() {
+        for number in 1..=26u32 {
+            let file = format!("gfx{number:03}");
+            for resource in [
+                1u32, 101, 104, 112, 124, 125, 127, 132, 138, 140, 145, 155, 158, 168, 170, 171,
+                173, 174, 202,
+            ] {
+                let expected = match number {
+                    1 => matches!(resource, 104 | 112..=115 | 122 | 124 | 141..=144 | 161..=168),
+                    2 => matches!(
+                        resource,
+                        124 | 132 | 138..=141 | 145 | 146 | 155 | 158 | 168 | 170 | 171 | 173 | 174
+                    ),
+                    _ => true,
+                };
+                assert_eq!(
+                    resource_uses_black_key(&file, resource),
+                    expected,
+                    "{file} #{resource} color key"
+                );
+                let backdrop = graphic_backdrop(&file, resource, None);
+                if matches!(number, 1 | 2) {
+                    assert_eq!(
+                        backdrop,
+                        if expected {
+                            GraphicBackdrop::SeeThrough
+                        } else {
+                            GraphicBackdrop::NearBlack
+                        },
+                        "{file} #{resource} backdrop"
+                    );
+                } else if number == 3 {
+                    assert_eq!(
+                        backdrop,
+                        GraphicBackdrop::NearBlack,
+                        "gfx003 is ground when no layer is known"
+                    );
+                } else {
+                    assert_eq!(
+                        backdrop,
+                        GraphicBackdrop::SeeThrough,
+                        "{file} #{resource} is see-through in the client"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn r7_interface_keyed_resources_follow_the_client_load_sites() {
+        assert_eq!(
+            graphic_backdrop("gfx002", 124, None),
+            GraphicBackdrop::SeeThrough
+        );
+        assert_eq!(
+            graphic_backdrop("gfx002", 125, None),
+            GraphicBackdrop::NearBlack
+        );
+        assert_eq!(
+            graphic_backdrop("gfx001", 104, None),
+            GraphicBackdrop::SeeThrough
+        );
+        assert_eq!(
+            graphic_backdrop("gfx001", 101, None),
+            GraphicBackdrop::NearBlack
+        );
+        assert!(resource_uses_black_key("gfx002", 124));
+        assert!(!resource_uses_black_key("gfx002", 125));
     }
 
     #[test]

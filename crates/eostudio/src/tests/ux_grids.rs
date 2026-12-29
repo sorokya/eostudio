@@ -2671,8 +2671,7 @@ fn trigger_export_dialog_by_key(h: &mut Harness<App>) {
             .any(|(caption, _)| caption.replace('&', "") == "Export"),
         "Alt+P opens the Project menu with Export: {items:?}"
     );
-    // Validate -> Link Numbers -> Import -> Export -> Vanilla Server.
-    h.press_key(InputKey::Down, Modifiers::NONE);
+    // Validate -> Import -> Export -> Vanilla Server.
     h.press_key(InputKey::Down, Modifiers::NONE);
     h.press_key(InputKey::Down, Modifiers::NONE);
     h.press_key(InputKey::Right, Modifiers::NONE);

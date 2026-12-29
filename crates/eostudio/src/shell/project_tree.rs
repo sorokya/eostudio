@@ -481,6 +481,18 @@ impl ProjectTreeState {
         }
     }
 
+    /// Updates the thumbnail service with new project client drawing tables.
+    pub(crate) fn set_client_tables(
+        &mut self,
+        tables: Arc<eostudio_core::client_tables::ClientTables>,
+    ) {
+        if let Some(service) = self.service.as_ref() {
+            service.set_client_tables(tables);
+        }
+        self.thumb_indices.clear();
+        self.pending.clear();
+    }
+
     /// Returns a cached thumbnail without scheduling a decode.
     pub(crate) fn cached_thumbnail(&self, key: &ThumbKey) -> Option<Image> {
         self.service.as_ref().and_then(|service| service.get(key))
@@ -1397,6 +1409,19 @@ fn table_singular_title(table: &str) -> String {
     }
 }
 
+fn client_drawing_row() -> Row {
+    Row {
+        node_key: "client-drawing".to_owned(),
+        caption: "Client Drawing".to_owned(),
+        lower_name: "client drawing".to_owned(),
+        lower_key: "client drawing gfx/client_tables.toml".to_owned(),
+        id_text: None,
+        detail: "gfx/client_tables.toml".to_owned(),
+        thumb: None,
+        children: Vec::new(),
+    }
+}
+
 fn row_from(
     node_key: String,
     name: &str,
@@ -1815,7 +1840,9 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
                 id: "graphics",
                 title: "Graphics",
                 icon_table: "graphics",
-                rows: gfx_rows.into_iter().map(|(_, row)| row).collect(),
+                rows: std::iter::once(client_drawing_row())
+                    .chain(gfx_rows.into_iter().map(|(_, row)| row))
+                    .collect(),
             },
             Section {
                 id: "strings",
@@ -1910,7 +1937,7 @@ fn section_for_node_key(node_key: &str) -> Option<&str> {
     if node_key.starts_with("quest:") {
         return Some("quests");
     }
-    if node_key.starts_with("gfx:") {
+    if node_key.starts_with("gfx:") || node_key == "client-drawing" {
         return Some("graphics");
     }
     if node_key.starts_with("string:") {
@@ -1939,6 +1966,8 @@ fn doc_key_for_node(node_key: &str) -> Option<DocKey> {
         Some(DocKey::Quest(Key::new(key).ok()?))
     } else if node_key == "formulas" {
         Some(DocKey::Formulas)
+    } else if node_key == "client-drawing" {
+        Some(DocKey::ClientDrawing)
     } else if let Some(table) = node_key.strip_prefix("schema:") {
         Some(DocKey::Schema(table.to_owned()))
     } else if let Some(rest) = node_key
@@ -2043,7 +2072,11 @@ impl App {
         let bitmaps = self.bitmaps.clone();
         let tracker = project.seen_content_tracker();
         let fs: Arc<dyn Fs> = Arc::new(NativeFs);
-        let source = Arc::new(GfxFsSource::new(fs, root).with_content_tracker(tracker));
+        let source = Arc::new(
+            GfxFsSource::new(fs, root)
+                .with_content_tracker(tracker)
+                .with_client_tables(Arc::new(open.project.client_tables.clone())),
+        );
         let service = ThumbService::new(
             source,
             ui.sender(),
@@ -2630,6 +2663,7 @@ impl App {
             }
             DocKey::Schema(table) => Some(format!("schema:{table}")),
             DocKey::Formulas => Some("formulas".to_owned()),
+            DocKey::ClientDrawing => Some("client-drawing".to_owned()),
             DocKey::Text(_) => None,
             DocKey::GitDiff { .. } | DocKey::GitHistory { .. } | DocKey::LossReport => None,
             DocKey::Compare { .. } => None,
@@ -3727,6 +3761,11 @@ mod tests {
         );
         assert_eq!(doc_key_for_node("clientfile:client/config/setup.ini"), None);
         assert_eq!(doc_key_for_node("formulas"), Some(DocKey::Formulas));
+        assert_eq!(
+            doc_key_for_node("client-drawing"),
+            Some(DocKey::ClientDrawing)
+        );
+        assert_eq!(section_for_node_key("client-drawing"), Some("graphics"));
     }
 
     #[test]

@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::client_view::ClientPlace;
 use crate::map_doc::{MapPosition, MapViewState};
 use crate::outfit::OutfitSettings;
 
@@ -70,6 +71,43 @@ fn default_true() -> bool {
     true
 }
 
+fn default_body_strength() -> u8 {
+    40
+}
+
+fn is_zero(value: &i64) -> bool {
+    *value == 0
+}
+
+/// Remembered Client View choices for one project (place, grid and zoom),
+/// stored with the user's settings rather than in the project.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaintClientPrefs {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<ClientPlace>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zoom: Option<u16>,
+}
+
+/// One project's remembered Export Client Drawing choices.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClientDrawingExportSettings {
+    /// Selected export format index (`ClientDrawingFormat::ALL` order).
+    #[serde(default)]
+    pub format: usize,
+    /// Whether only values changed from the client default are exported.
+    #[serde(default)]
+    pub changed_only: bool,
+    /// Selected category keys; `None` means every category.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub categories: Option<Vec<String>>,
+    /// Last output folder chosen for this project.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub output: String,
+}
+
 /// The user's settings file contents.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
@@ -118,9 +156,36 @@ pub struct Settings {
     /// Quest editor side panel visibility and width per project.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub quest_side_panels: BTreeMap<String, QuestPanelPrefs>,
-    /// Equipment-preview outfit (chosen worn items and appearance) per project.
+    /// Remembered equipment-preview outfit (chosen worn items and appearance) per project.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub project_outfits: BTreeMap<String, OutfitSettings>,
+    /// Sorted short hashes of the distinct linkable items the user chose not
+    /// to link, per canonical project path. A new item asks again.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub project_declined_link_items: BTreeMap<String, Vec<String>>,
+    /// Whether Paint shows the live Client View beside the canvas (on by default).
+    #[serde(default = "default_true")]
+    pub paint_client_view: bool,
+    /// Remembered Client View divider position in thousandths of the split area
+    /// (`None` uses 50/50).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paint_client_split: Option<u16>,
+    /// Remembered Client View place, grid and zoom per project.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub paint_client_projects: BTreeMap<String, PaintClientPrefs>,
+    /// Whether Paint shows the see-through character body behind worn art.
+    #[serde(default = "default_true")]
+    pub paint_show_body: bool,
+    /// Body opacity strength in percent (10..=100, default 40).
+    #[serde(default = "default_body_strength")]
+    pub paint_body_strength: u8,
+    /// Chosen body skin row (0-based; default 0).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub paint_body_skin: i64,
+    /// Explicit body gender when one picture serves both (None defaults by
+    /// graphic kind).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paint_body_male: Option<bool>,
     /// Remembered Problems dock height in logical pixels (`None` uses the 120 px default).
     #[serde(default)]
     pub problems_dock_height: Option<i32>,
@@ -140,6 +205,9 @@ pub struct Settings {
     /// Default folder offered by the Export dialog.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub default_export_folder: String,
+    /// Remembered Client Drawing export choices per canonical project path.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub project_client_drawing_exports: BTreeMap<String, ClientDrawingExportSettings>,
     /// Remembered recent documents per canonical project path, most recent
     /// first (encoded with `documents::encode_document_key`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -177,11 +245,20 @@ impl Default for Settings {
             project_tabs: BTreeMap::new(),
             project_import_folders: BTreeMap::new(),
             project_export_folders: BTreeMap::new(),
+            project_client_drawing_exports: BTreeMap::new(),
             project_columns: BTreeMap::new(),
             project_grid_columns: BTreeMap::new(),
             project_workspace: BTreeMap::new(),
             quest_side_panels: BTreeMap::new(),
             project_outfits: BTreeMap::new(),
+            project_declined_link_items: BTreeMap::new(),
+            paint_client_view: true,
+            paint_client_split: None,
+            paint_client_projects: BTreeMap::new(),
+            paint_show_body: true,
+            paint_body_strength: default_body_strength(),
+            paint_body_skin: 0,
+            paint_body_male: None,
             problems_dock_height: None,
             strings_detail_height: None,
             map_view: MapViewState::default(),
@@ -362,6 +439,27 @@ impl Settings {
             .into_owned()
     }
 
+    /// The sorted short item hashes the user declined for `project`.
+    pub fn declined_link_items(&self, project: &str) -> &[String] {
+        self.project_declined_link_items
+            .get(project)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    /// Replaces the declined linkable-item hashes for `project`.
+    pub fn set_declined_link_items(&mut self, project: &str, items: &[String]) {
+        if items.is_empty() {
+            self.project_declined_link_items.remove(project);
+            return;
+        }
+        let mut sorted = items.to_vec();
+        sorted.sort();
+        sorted.dedup();
+        self.project_declined_link_items
+            .insert(project.to_owned(), sorted);
+    }
+
     /// The saved layout for `project`, falling back to the default layout.
     pub fn layout_for(&self, project: Option<&str>) -> Option<&str> {
         self.layout_with_size(project).map(|(layout, _)| layout)
@@ -434,6 +532,23 @@ impl Settings {
         }
     }
 
+    /// Remembered Client View prefs for `project`.
+    pub fn paint_client_for(&self, project: &str) -> PaintClientPrefs {
+        self.paint_client_projects
+            .get(project)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Saves (or clears) the Client View prefs for `project`.
+    pub fn set_paint_client(&mut self, project: &str, prefs: PaintClientPrefs) {
+        if prefs == PaintClientPrefs::default() {
+            self.paint_client_projects.remove(project);
+        } else {
+            self.paint_client_projects.insert(project.to_owned(), prefs);
+        }
+    }
+
     /// Remembered editor tabs for `project`.
     pub fn tabs_for(&self, project: &str) -> BTreeMap<String, String> {
         self.project_tabs.get(project).cloned().unwrap_or_default()
@@ -475,6 +590,28 @@ impl Settings {
         } else {
             self.project_export_folders
                 .insert(project.to_owned(), folder.to_owned());
+        }
+    }
+
+    /// Remembered Export Client Drawing choices for `project`.
+    pub fn client_drawing_export_for(&self, project: &str) -> ClientDrawingExportSettings {
+        self.project_client_drawing_exports
+            .get(project)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Saves or clears the remembered Export Client Drawing choices for `project`.
+    pub fn set_client_drawing_export(
+        &mut self,
+        project: &str,
+        settings: ClientDrawingExportSettings,
+    ) {
+        if settings == ClientDrawingExportSettings::default() {
+            self.project_client_drawing_exports.remove(project);
+        } else {
+            self.project_client_drawing_exports
+                .insert(project.to_owned(), settings);
         }
     }
 

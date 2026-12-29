@@ -24,7 +24,10 @@ use eostudio_egf::png::decode_png;
 use eostudio_render::map::{
     BLANK_PREVIEW_MARKER, EDITOR_MARKER_GFX, FITTED_MARKER_BASE, SPEC_MARKER_BASE,
     STACK_BADGE_BASE, WALKABILITY_BLOCKED_MARKER, WALKABILITY_NPCS_BLOCKED_MARKER,
-    WALKABILITY_UNREACHABLE_MARKER,
+    WALKABILITY_UNREACHABLE_MARKER, WARP_FILL_LOCAL_MARKER, WARP_FILL_OTHER_MARKER,
+    WARP_HIGHLIGHT_LOCAL_COLOR, WARP_HIGHLIGHT_OTHER_COLOR, WARP_HIGHLIGHT_OUTLINE_MARKER,
+    WARP_INVALID_COLOR, WARP_INVALID_MARKER, WARP_LANDING_OUTLINE_MARKER, WARP_LOCAL_COLOR,
+    WARP_LOCAL_MARKER, WARP_OTHER_COLOR, WARP_OTHER_MARKER,
 };
 use eostudio_render::types::{CHARACTER_CELL_GFX, ComposeCache, ComposeLayer};
 use eostudio_render::{BitmapRef, BitmapSource, Rgba8};
@@ -36,10 +39,11 @@ pub const DEFAULT_BITMAP_WORKERS: usize = 2;
 
 /// Synthetic resource ids inside [`EDITOR_MARKER_GFX`]. The first four match
 /// `EditorOverlayKind::marker_id` (`map::EditorOverlayKind`).
-pub const MARKER_WARP: u32 = 1;
 pub const MARKER_SIGN: u32 = 2;
 /// Destination-tile highlight ring drawn by the map document (64x32).
 pub const HIGHLIGHT_MARKER: u32 = 99;
+/// Dynamic synthetic pictures start here (Client View labels, never fitted markers).
+pub const CLIENT_OVERLAY_BASE: u32 = 1_000_000;
 
 /// A source of synthetic editor marker bitmaps; no bitmap with `gfx == 0`
 /// exists in a project graphics store.
@@ -56,11 +60,34 @@ fn synthetic_bitmap_with_schema(r: BitmapRef, map_schema: Option<&Schema>) -> Op
     if let Some(image) = BASE
         .get_or_init(|| {
             let mut map = HashMap::new();
-            for id in [MARKER_WARP, MARKER_SIGN] {
-                if let Some(image) = marker_art(id) {
-                    map.insert(id, Arc::new(image));
-                }
+            if let Some(image) = marker_art(MARKER_SIGN) {
+                map.insert(MARKER_SIGN, Arc::new(image));
             }
+            map.insert(
+                WARP_LOCAL_MARKER,
+                Arc::new(diamond_marker_art(16, 8, WARP_LOCAL_COLOR)),
+            );
+            map.insert(
+                WARP_OTHER_MARKER,
+                Arc::new(diamond_marker_art(22, 10, WARP_OTHER_COLOR)),
+            );
+            map.insert(WARP_INVALID_MARKER, Arc::new(warp_invalid_art()));
+            map.insert(
+                WARP_LANDING_OUTLINE_MARKER,
+                Arc::new(landing_outline_art(WARP_LOCAL_COLOR)),
+            );
+            map.insert(
+                WARP_FILL_LOCAL_MARKER,
+                Arc::new(warp_fill_art(WARP_HIGHLIGHT_LOCAL_COLOR)),
+            );
+            map.insert(
+                WARP_FILL_OTHER_MARKER,
+                Arc::new(warp_fill_art(WARP_HIGHLIGHT_OTHER_COLOR)),
+            );
+            map.insert(
+                WARP_HIGHLIGHT_OUTLINE_MARKER,
+                Arc::new(landing_outline_art([255, 224, 128])),
+            );
             if let Some(highlight) = highlight_art() {
                 map.insert(HIGHLIGHT_MARKER, Arc::new(highlight));
             }
@@ -88,14 +115,125 @@ fn synthetic_bitmap_with_schema(r: BitmapRef, map_schema: Option<&Schema>) -> Op
     None
 }
 
+/// 64x32 isometric tile diamond filled with one overlay colour (drawn with an
+/// alpha blend).
+fn warp_fill_art(color: [u8; 3]) -> Rgba8 {
+    let mut image = Rgba8::filled(64, 32, [0, 0, 0, 255]);
+    for y in 0..32i32 {
+        for x in 0..64i32 {
+            let dx = ((2 * x + 1) - 64).abs();
+            let dy = ((2 * y + 1) - 32).abs();
+            if dx + 2 * dy <= 64 {
+                image.set_pixel(x as u32, y as u32, [color[0], color[1], color[2], 255]);
+            }
+        }
+    }
+    image
+}
+
+/// 64x32 isometric tile outline: one-pixel dark outer edge and a one-pixel
+/// colour line inside it (transparent black elsewhere, drawn keyed).
+fn landing_outline_art(color: [u8; 3]) -> Rgba8 {
+    let dark = [24u8, 24, 34];
+    let inside = |x: i32, y: i32| -> bool {
+        if !(0..64).contains(&x) || !(0..32).contains(&y) {
+            return false;
+        }
+        let dx = ((2 * x + 1) - 64).abs();
+        let dy = ((2 * y + 1) - 32).abs();
+        dx + 2 * dy <= 64
+    };
+    let mut dark_mask = [[false; 64]; 32];
+    for y in 0..32i32 {
+        for x in 0..64i32 {
+            if inside(x, y)
+                && [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                    .into_iter()
+                    .any(|(dx, dy)| !inside(x + dx, y + dy))
+            {
+                dark_mask[y as usize][x as usize] = true;
+            }
+        }
+    }
+    let mut image = Rgba8::filled(64, 32, [0, 0, 0, 255]);
+    for y in 0..32i32 {
+        for x in 0..64i32 {
+            if !inside(x, y) {
+                continue;
+            }
+            if dark_mask[y as usize][x as usize] {
+                image.set_pixel(x as u32, y as u32, [dark[0], dark[1], dark[2], 255]);
+            } else if [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                .into_iter()
+                .any(|(dx, dy)| {
+                    let nx = x + dx;
+                    let ny = y + dy;
+                    (0..64).contains(&nx)
+                        && (0..32).contains(&ny)
+                        && dark_mask[ny as usize][nx as usize]
+                })
+            {
+                image.set_pixel(x as u32, y as u32, [color[0], color[1], color[2], 255]);
+            }
+        }
+    }
+    image
+}
+
+const WARP_MARKER_OUTLINE: [u8; 3] = [24, 24, 34];
+
+fn diamond_inside(x: i32, y: i32, width: i32, height: i32) -> bool {
+    if !(0..width).contains(&x) || !(0..height).contains(&y) {
+        return false;
+    }
+    let dx = ((2 * x + 1) - width).abs();
+    let dy = ((2 * y + 1) - height).abs();
+    dx * height + dy * width <= width * height
+}
+
+fn diamond_marker_art(width: u32, height: u32, fill: [u8; 3]) -> Rgba8 {
+    let w = width as i32;
+    let h = height as i32;
+    let mut image = Rgba8::filled(width, height, [0, 0, 0, 255]);
+    for y in 0..h {
+        for x in 0..w {
+            if !diamond_inside(x, y, w, h) {
+                continue;
+            }
+            let edge = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                .into_iter()
+                .any(|(dx, dy)| !diamond_inside(x + dx, y + dy, w, h));
+            let pixel = if edge { WARP_MARKER_OUTLINE } else { fill };
+            image.set_pixel(x as u32, y as u32, [pixel[0], pixel[1], pixel[2], 255]);
+        }
+    }
+    image
+}
+
+/// Grey diamond with a question mark for a warp without a valid destination.
+fn warp_invalid_art() -> Rgba8 {
+    const CLEAR: [u8; 4] = [0, 0, 0, 255];
+    let fill = WARP_INVALID_COLOR;
+    let mut image = Rgba8::filled(32, 16, CLEAR);
+    for y in 0..16i32 {
+        for x in 0..32i32 {
+            if !diamond_inside(x, y, 32, 16) {
+                continue;
+            }
+            let edge = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                .into_iter()
+                .any(|(dx, dy)| !diamond_inside(x + dx, y + dy, 32, 16));
+            let pixel = if edge { WARP_MARKER_OUTLINE } else { fill };
+            image.set_pixel(x as u32, y as u32, [pixel[0], pixel[1], pixel[2], 255]);
+        }
+    }
+    draw_glyph(&mut image, '?', 16, 8, [255, 255, 255, 255]);
+    image
+}
+
 fn marker_art(id: u32) -> Option<Rgba8> {
     const CLEAR: [u8; 4] = [0, 0, 0, 255];
     let (fill, edge, detail) = match id {
-        MARKER_WARP => (
-            [0x4a, 0x7c, 0xdc, 255],
-            [0x1b, 0x2f, 0x7a, 255],
-            [0xe8, 0xf4, 0xff, 255],
-        ),
         MARKER_SIGN => (
             [0xd8, 0xb0, 0x58, 255],
             [0x7a, 0x4f, 0x18, 255],
@@ -116,37 +254,22 @@ fn marker_art(id: u32) -> Option<Rgba8> {
             image.set_pixel(x, y, if inner { fill } else { edge });
         }
     }
-    match id {
-        MARKER_WARP => {
-            // A small right-pointing chevron.
-            for i in 0..4 {
-                for j in 0..=i {
-                    let x = 12 + i;
-                    let y1 = 7 - j;
-                    let y2 = 8 + j;
-                    image.set_pixel(x, y1, detail);
-                    image.set_pixel(x, y2, detail);
-                }
+    if id == MARKER_SIGN {
+        // A small signboard on a post, kept fully inside the diamond.
+        for y in 5..=9 {
+            for x in 10..=21 {
+                let border = x == 10 || x == 21 || y == 5 || y == 9;
+                let text_line = (y == 6 || y == 7) && (12..=19).contains(&x);
+                let color = if border || text_line { edge } else { detail };
+                image.set_pixel(x, y, color);
             }
         }
-        MARKER_SIGN => {
-            // A small signboard on a post, kept fully inside the diamond.
-            for y in 5..=9 {
-                for x in 10..=21 {
-                    let border = x == 10 || x == 21 || y == 5 || y == 9;
-                    let text_line = (y == 6 || y == 7) && (12..=19).contains(&x);
-                    let color = if border || text_line { edge } else { detail };
-                    image.set_pixel(x, y, color);
-                }
-            }
-            for y in 10..=13 {
-                image.set_pixel(15, y, edge);
-                image.set_pixel(16, y, edge);
-            }
-            image.set_pixel(14, 13, edge);
-            image.set_pixel(17, 13, edge);
+        for y in 10..=13 {
+            image.set_pixel(15, y, edge);
+            image.set_pixel(16, y, edge);
         }
-        _ => {}
+        image.set_pixel(14, 13, edge);
+        image.set_pixel(17, 13, edge);
     }
     Some(image)
 }
@@ -498,6 +621,13 @@ struct State {
     generation: u64,
 }
 
+#[derive(Default)]
+struct SyntheticImages {
+    by_pixels: HashMap<(u32, u32, Vec<u8>), u32>,
+    by_id: HashMap<u32, Arc<Rgba8>>,
+    next: u32,
+}
+
 struct Shared {
     state: Mutex<State>,
     work_ready: Condvar,
@@ -521,9 +651,14 @@ struct Shared {
     /// Fitted entity-marker bitmaps: source frames cropped to their visible
     /// pixels and scaled down (never up) for fanned spawn groups.
     fitted: Mutex<FittedMarkers>,
+    /// Bitmaps rendered in code at runtime (Client View labels), deduplicated
+    /// by their pixels.
+    synthetic: Mutex<SyntheticImages>,
     /// CPU-composed sprite cells (player/equipment sheets), cached by their
     /// layer list and current input images.
     composed: Mutex<ComposeCache>,
+    /// Editable client drawing values shared by every preview.
+    client_tables: Mutex<(Arc<eostudio_core::client_tables::ClientTables>, u64)>,
 }
 
 #[derive(Default)]
@@ -701,7 +836,9 @@ impl AppBitmapSource {
             map_schema: Mutex::new(None),
             outfit: Mutex::new(crate::outfit::OutfitSettings::default()),
             fitted: Mutex::new(FittedMarkers::default()),
+            synthetic: Mutex::new(SyntheticImages::default()),
             composed: Mutex::new(ComposeCache::new()),
+            client_tables: Mutex::new((eostudio_core::client_tables::defaults_03x_shared(), 0)),
         });
         let mut handles = Vec::new();
         for index in 0..workers.max(1) {
@@ -734,6 +871,9 @@ impl AppBitmapSource {
             );
         }
         if r.gfx == EDITOR_MARKER_GFX {
+            if let Some(image) = lock(&self.inner.shared.synthetic).by_id.get(&r.id).cloned() {
+                return Some(Some(image));
+            }
             let schema = lock(&self.inner.shared.map_schema).clone();
             return Some(synthetic_bitmap_with_schema(r, schema.as_ref()));
         }
@@ -781,6 +921,21 @@ impl AppBitmapSource {
         }
     }
 
+    /// Registers a picture rendered in code and returns a stable synthetic
+    /// reference for it. Identical pictures share one reference.
+    pub fn register_synthetic_bitmap(&self, image: &Rgba8) -> BitmapRef {
+        let mut synthetic = lock(&self.inner.shared.synthetic);
+        let key = (image.width, image.height, image.pixels.clone());
+        if let Some(&id) = synthetic.by_pixels.get(&key) {
+            return BitmapRef::new(EDITOR_MARKER_GFX, id);
+        }
+        let id = CLIENT_OVERLAY_BASE.saturating_add(synthetic.next);
+        synthetic.next = synthetic.next.saturating_add(1);
+        synthetic.by_pixels.insert(key, id);
+        synthetic.by_id.insert(id, Arc::new(image.clone()));
+        BitmapRef::new(EDITOR_MARKER_GFX, id)
+    }
+
     /// The equipment-preview outfit of the open project.
     pub fn project_outfit(&self) -> crate::outfit::OutfitSettings {
         lock(&self.inner.shared.outfit).clone()
@@ -789,6 +944,23 @@ impl AppBitmapSource {
     /// Replaces the equipment-preview outfit shown by item and Paint previews.
     pub fn set_project_outfit(&self, outfit: crate::outfit::OutfitSettings) {
         *lock(&self.inner.shared.outfit) = outfit;
+    }
+
+    /// Replaces the editable client drawing values shared by all previews.
+    /// Returns whether anything changed.
+    pub fn set_client_tables(&self, tables: &eostudio_core::client_tables::ClientTables) -> bool {
+        let mut guard = lock(&self.inner.shared.client_tables);
+        if *guard.0 == *tables {
+            return false;
+        }
+        guard.0 = Arc::new(tables.clone());
+        guard.1 = guard.1.wrapping_add(1);
+        true
+    }
+
+    /// Generation of the drawing values; scene cache keys include it.
+    pub fn client_tables_generation(&self) -> u64 {
+        lock(&self.inner.shared.client_tables).1
     }
 
     /// Installs the project map schema used to render synthetic spec markers
@@ -846,6 +1018,9 @@ impl AppBitmapSource {
             return lock(&self.inner.shared.composed).pixels(r);
         }
         if r.gfx == EDITOR_MARKER_GFX {
+            if let Some(image) = lock(&self.inner.shared.synthetic).by_id.get(&r.id).cloned() {
+                return Some(image);
+            }
             if r.id >= FITTED_MARKER_BASE
                 && let Some(image) = lock(&self.inner.shared.fitted).by_id.get(&r.id).cloned()
             {
@@ -998,6 +1173,10 @@ impl AppBitmapSource {
 }
 
 impl BitmapSource for AppBitmapSource {
+    fn client_tables(&self) -> Arc<eostudio_core::client_tables::ClientTables> {
+        lock(&self.inner.shared.client_tables).0.clone()
+    }
+
     fn size(&self, r: BitmapRef) -> Option<(u32, u32)> {
         self.load(r).map(|image| (image.width, image.height))
     }
@@ -1054,14 +1233,12 @@ mod tests {
 
     #[test]
     fn synthetic_markers_exist_for_each_editor_overlay_kind() {
-        for kind in [
-            eostudio_render::EditorOverlayKind::Warp,
-            eostudio_render::EditorOverlayKind::Sign,
-        ] {
-            let r = kind.marker_ref();
-            let image = synthetic_bitmap(r).expect("synthetic marker bitmap");
-            assert_eq!((image.width, image.height), (32, 16), "{kind:?}");
-        }
+        let warp = synthetic_bitmap(eostudio_render::EditorOverlayKind::Warp.marker_ref())
+            .expect("warp marker bitmap");
+        assert_eq!((warp.width, warp.height), (16, 8));
+        let sign = synthetic_bitmap(eostudio_render::EditorOverlayKind::Sign.marker_ref())
+            .expect("sign marker bitmap");
+        assert_eq!((sign.width, sign.height), (32, 16));
         let highlight = synthetic_bitmap(BitmapRef::new(EDITOR_MARKER_GFX, HIGHLIGHT_MARKER))
             .expect("highlight bitmap");
         assert_eq!((highlight.width, highlight.height), (64, 32));
@@ -1133,5 +1310,74 @@ mod tests {
         cache.insert(c, Some(image));
         assert!(cache.get(&b).is_none());
         assert!(cache.get(&c).is_some());
+    }
+    #[test]
+    fn r7_warp_rest_art_has_two_calm_colours_landing_outline_and_question_mark() {
+        use eostudio_render::map::{
+            WARP_INVALID_MARKER, WARP_LANDING_OUTLINE_MARKER, WARP_LOCAL_COLOR, WARP_LOCAL_MARKER,
+            WARP_OTHER_COLOR, WARP_OTHER_MARKER,
+        };
+        let outline = [24u8, 24, 34];
+        for (id, size, fill) in [
+            (WARP_LOCAL_MARKER, (16, 8), WARP_LOCAL_COLOR),
+            (WARP_OTHER_MARKER, (22, 10), WARP_OTHER_COLOR),
+        ] {
+            let image = synthetic_bitmap(BitmapRef::new(EDITOR_MARKER_GFX, id))
+                .expect("warp marker bitmap");
+            assert_eq!((image.width, image.height), size);
+            let mut fill_pixels = 0usize;
+            let mut edge_pixels = 0usize;
+            for pixel in image.pixels.as_chunks::<4>().0 {
+                if pixel[..3] == [0, 0, 0] {
+                    continue;
+                }
+                if pixel[..3] == fill {
+                    fill_pixels += 1;
+                } else if pixel[..3] == outline {
+                    edge_pixels += 1;
+                }
+            }
+            assert!(fill_pixels > 10, "warp marker {id} has its fill color");
+            assert!(
+                edge_pixels > 10,
+                "warp marker {id} has a one-pixel dark edge"
+            );
+        }
+        let invalid = synthetic_bitmap(BitmapRef::new(EDITOR_MARKER_GFX, WARP_INVALID_MARKER))
+            .expect("invalid marker");
+        assert_eq!((invalid.width, invalid.height), (32, 16));
+        assert!(
+            invalid
+                .pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[..3] == [255, 255, 255]),
+            "the gray marker shows a question mark"
+        );
+        let landing = synthetic_bitmap(BitmapRef::new(
+            EDITOR_MARKER_GFX,
+            WARP_LANDING_OUTLINE_MARKER,
+        ))
+        .expect("landing outline");
+        assert_eq!((landing.width, landing.height), (64, 32));
+        let dark = landing
+            .pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|pixel| pixel[..3] == outline)
+            .count();
+        let pale = landing
+            .pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|pixel| pixel[..3] == WARP_LOCAL_COLOR)
+            .count();
+        assert!(
+            dark > 20 && pale > 20,
+            "thin dark edge with a pale line inside"
+        );
     }
 }

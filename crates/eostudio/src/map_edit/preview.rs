@@ -4,8 +4,9 @@
 //! result.
 
 use eostudio_core::map_model::{
-    MapDocument as CoreMapDocument, entity_amount, entity_coord, entity_direction,
-    entity_first_ref, entity_layer_by_role, entity_layer_records, map_height, map_width,
+    MapDocument as CoreMapDocument, entity_amount, entity_coord, entity_coord_triples,
+    entity_direction, entity_first_ref, entity_layer_by_role, entity_layer_records, map_height,
+    map_width,
 };
 use eostudio_core::project::Project;
 use eostudio_core::record::Record;
@@ -302,7 +303,16 @@ fn build_entity_preview(
                 .unwrap_or(0),
             _ => 0,
         };
-        append_entity_records(project, def, &records, tile, other, alpha, &mut preview);
+        append_entity_records(
+            project,
+            def,
+            &records,
+            tile,
+            other,
+            alpha,
+            edit.map_key.as_ref(),
+            &mut preview,
+        );
     }
     let empty = preview.graphics.is_empty()
         && preview.grid.is_empty()
@@ -314,6 +324,7 @@ fn build_entity_preview(
 
 /// Appends one tile's entity records (as a preview stamp or pasted clipboard
 /// cell) to `preview`, using the same stack placement as the placed render.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn append_entity_records(
     project: &Project,
     def: &EntityLayerDef,
@@ -321,6 +332,7 @@ pub(crate) fn append_entity_records(
     tile: (i32, i32),
     other_count: usize,
     alpha: u8,
+    current_map_key: Option<&eostudio_core::keys::Key>,
     preview: &mut MapPreview,
 ) {
     if records.is_empty() {
@@ -375,13 +387,42 @@ pub(crate) fn append_entity_records(
                 });
             }
         }
-        Some("warp") => preview.markers.push(PreviewMarker {
-            tile,
-            kind: EditorOverlayKind::Warp,
-        }),
+        Some("warp") => {
+            let warp_kind =
+                records
+                    .first()
+                    .map_or(eostudio_render::map::WarpMarkerKind::Invalid, |record| {
+                        let triple = entity_coord_triples(def, record)
+                            .into_iter()
+                            .find(|triple| {
+                                triple.table.as_deref() == Some("maps") || triple.table.is_none()
+                            });
+                        match triple {
+                            Some(triple) => match triple.map {
+                                eostudio_core::record::RefValue::Key(dest)
+                                    if project.map_documents.contains_key(&dest) =>
+                                {
+                                    if current_map_key == Some(&dest) {
+                                        eostudio_render::map::WarpMarkerKind::Local
+                                    } else {
+                                        eostudio_render::map::WarpMarkerKind::Other
+                                    }
+                                }
+                                _ => eostudio_render::map::WarpMarkerKind::Invalid,
+                            },
+                            None => eostudio_render::map::WarpMarkerKind::Invalid,
+                        }
+                    });
+            preview.markers.push(PreviewMarker {
+                tile,
+                kind: EditorOverlayKind::Warp,
+                warp_kind: Some(warp_kind),
+            });
+        }
         Some("sign") => preview.markers.push(PreviewMarker {
             tile,
             kind: EditorOverlayKind::Sign,
+            warp_kind: None,
         }),
         _ => {}
     }

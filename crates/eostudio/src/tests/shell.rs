@@ -246,7 +246,7 @@ fn project_tree_expands_filters_and_opens_record() {
         .iter()
         .position(|key| key == "table:graphics")
         .unwrap();
-    assert_eq!(root_captions[gfx_root_index], "Graphics (25)");
+    assert_eq!(root_captions[gfx_root_index], "Graphics (26)");
 
     // Expand Items with the keyboard (Right on the selected root). Children are
     // created lazily on that first expand.
@@ -551,9 +551,9 @@ fn problems_incremental_edits_focus_and_goto_picker() {
     // The Problems count equals validate() after load: 22 errors (including a quest
     // unknown-state; quest NPC behaviour ids no longer need to match a quest record),
     // 27 help warnings + 20 quest raw-number warnings + 12 grouped entity-requires
-    // warnings (chest items without a Chest spec) and 7 info. The 7 info problems are
-    // the previous 4 plus three "never drops" drop rows: Rat's gold drop and Yeti's
-    // baru and baruta drops have minimum amount 0.
+    // warnings (chest items without a Chest spec) + 16 grouped blocked warp landings
+    // and 7 info. The 7 info problems are the previous 4 plus three "never drops" drop
+    // rows: Rat's gold drop and Yeti's baru and baruta drops have minimum amount 0.
     // (KilledNpcs now converts its NPC record ids, so 14 fewer raw numbers remain.)
     let (expected, validate_us, full_validate_us, names_by_key) = {
         let open = h.app().open.as_ref().expect("project open");
@@ -609,7 +609,7 @@ fn problems_incremental_edits_focus_and_goto_picker() {
     let counts_with =
         |severity: Severity| expected.iter().filter(|p| p.severity == severity).count();
     assert_eq!(counts_with(Severity::Error), 22);
-    assert_eq!(counts_with(Severity::Warning), 59);
+    assert_eq!(counts_with(Severity::Warning), 75);
     assert_eq!(counts_with(Severity::Info), 7);
     eprintln!(
         "loaded problems: {} total ({} errors, {} warnings, {} info)",
@@ -625,7 +625,7 @@ fn problems_incremental_edits_focus_and_goto_picker() {
         (state.error_button, state.warning_button, state.info_button)
     };
     assert_eq!(h.ui()[error_button].caption(), "Errors (22)");
-    assert_eq!(h.ui()[warning_button].caption(), "Warnings (59)");
+    assert_eq!(h.ui()[warning_button].caption(), "Warnings (75)");
     assert_eq!(h.ui()[info_button].caption(), "Info (7)");
     assert!(h.ui()[error_button].is_checked());
     assert!(h.ui()[warning_button].is_checked());
@@ -637,9 +637,16 @@ fn problems_incremental_edits_focus_and_goto_picker() {
         .expect("save Problems snapshot");
     // Clicking a toggle hides that severity; clicking again restores it.
     let total_rows = h.ui()[list].len();
+    let info_rows = h
+        .app()
+        .problem_state
+        .view
+        .iter()
+        .filter(|row| row.problem.severity == Severity::Info)
+        .count();
     h.click_widget(info_button);
     assert!(!h.ui()[info_button].is_checked());
-    assert_eq!(h.ui()[list].len(), total_rows - 7);
+    assert_eq!(h.ui()[list].len(), total_rows - info_rows);
     h.click_widget(info_button);
     assert!(h.ui()[info_button].is_checked());
     assert_eq!(h.ui()[list].len(), total_rows);
@@ -1964,7 +1971,7 @@ fn r5_exit_waiting_is_dropped_when_tab_close_prompt_is_canceled() {
     );
     assert!(h.app().open.is_some(), "Cancel keeps the project open");
     r5_assert_no_waiting_actions(&h);
-    // A later save must not trigger the cancelled Exit.
+    // A later save must not trigger the canceled Exit.
     h.send(Msg::Work(WorkMsg::SetAsyncSaveForTest {
         enabled: false,
         hold: None,
@@ -7309,6 +7316,8 @@ fn r5_help_lists_every_quest_editor_key_and_fits_the_dialog() {
         .find(|text| text.contains("Shift+F12") && text.contains("F2"))
         .unwrap_or_else(|| panic!("quest editor help body: {labels:?}"));
     for key in [
+        "Ctrl+click",
+        "right-click",
         "Ctrl+Space",
         "F12",
         "Shift+F12",
@@ -7459,7 +7468,7 @@ fn r3_badges_real_full_project_warnings_and_autohide_screenshots() {
         let (errors, warnings, _) = crate::shell::problems::counts(h.app().problem_state.all());
         assert_eq!(
             (errors, warnings),
-            (22, 59),
+            (22, 75),
             "the full test project fixture keeps its problem counts"
         );
         let host = h.app().dock;
@@ -7511,9 +7520,10 @@ fn r3_badges_real_full_project_warnings_and_autohide_screenshots() {
         let _ = h.render();
         let _ = h.render();
 
+        let (errors, warnings, _) = crate::shell::problems::counts(h.app().problem_state.all());
         assert_eq!(
             badge_text(&mut h, crate::shell::dock::PROBLEMS_ID),
-            Some("81".to_owned()),
+            Some((errors + warnings).to_string()),
             "Problems badge counts errors and warnings"
         );
         assert_eq!(

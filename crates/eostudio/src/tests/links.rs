@@ -1,4 +1,4 @@
-//! Project-wide linking and the "Link Numbers to Records" command.
+//! Project-wide linking, the open-project question and the Problems action.
 
 use super::harness::*;
 
@@ -88,6 +88,11 @@ fn r3_link_numbers_command_links_everything_in_one_undo_step() {
     while h.app().open.is_none() {
         assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
     }
+    settle(&mut h);
+    if r7_link_prompt_form(&mut h).is_some() {
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        settle(&mut h);
+    }
     let npc_doc = DocKey::Record {
         table: "npcs".to_owned(),
         key: npc_key.clone(),
@@ -99,7 +104,17 @@ fn r3_link_numbers_command_links_everything_in_one_undo_step() {
     h.send(Msg::Document(DocumentMsg::Open(quest_doc.clone())));
     settle(&mut h);
 
-    h.send(Msg::Menu(MenuMsg::LinkNumbers));
+    let row = h
+        .app()
+        .problem_state
+        .view
+        .iter()
+        .position(|row| row.problem.code == eostudio_core::validate::LINKABLE_NUMBERS)
+        .expect("linkable numbers hint");
+    h.send(Msg::Problems(ProblemsMsg::ContextAction {
+        row,
+        action: ProblemAction::LinkNumbers,
+    }));
     settle(&mut h);
 
     let status = h.app().status;
@@ -184,24 +199,6 @@ fn r3_link_numbers_command_links_everything_in_one_undo_step() {
             .iter()
             .any(|dir| crate::recovery::newest_snapshot_dir_for_test(dir).is_some()),
         "a recovery snapshot was written for the linked files"
-    );
-
-    // Running it again says everything is already linked and adds no undo step.
-    let undo_before = format!(
-        "{:?}",
-        h.app().project_undo.undo_command().map(Command::label)
-    );
-    h.send(Msg::Menu(MenuMsg::LinkNumbers));
-    settle(&mut h);
-    let message = h.ui()[status].text(0).unwrap_or_default().to_owned();
-    assert_eq!(message, "Everything is already linked");
-    assert_eq!(
-        format!(
-            "{:?}",
-            h.app().project_undo.undo_command().map(Command::label)
-        ),
-        undo_before,
-        "a second run is a no-op"
     );
 
     // One undo restores all records and quests.
@@ -308,6 +305,10 @@ fn open_link_undo_fixture(
     let form = h.app().form;
     h.ui().set_form_size(form, size.0 as i32, size.1 as i32);
     let _ = h.render();
+    if r7_link_prompt_form(&mut h).is_some() {
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        settle(&mut h);
+    }
     let npc_doc = DocKey::Record {
         table: "npcs".to_owned(),
         key: Key::new("witch").unwrap(),
@@ -322,7 +323,14 @@ fn open_link_undo_fixture(
 }
 
 fn link_once(h: &mut Harness<App>) {
-    h.send(Msg::Menu(MenuMsg::LinkNumbers));
+    let row = h
+        .app()
+        .problem_state
+        .view
+        .iter()
+        .position(|row| row.problem.code == eostudio_core::validate::LINKABLE_NUMBERS)
+        .expect("linkable numbers hint");
+    h.send(Msg::Problems(ProblemsMsg::Activate(row)));
     settle(h);
 }
 
@@ -348,7 +356,7 @@ fn r3_link_undo_from_tree_keeps_edits_made_after_linking() {
     settle(&mut h);
     assert_eq!(quest_text(&h), edited);
 
-    // Undo Link Numbers from the project tree: unmodified linked fields revert,
+    // Undo Link Records from the project tree: unmodified linked fields revert,
     // while the later quest edit is not overwritten.
     let tree = h.app().project_tree;
     h.focus_widget(tree);
@@ -482,7 +490,7 @@ fn r3_link_undo_in_open_quest_tab_after_quest_typing_does_not_mix_edits() {
         "the link was not undone by the quest edit's undo"
     );
 
-    // The next Undo from the quest tab undoes Link Numbers itself.
+    // The next Undo from the quest tab undoes Link Records itself.
     h.send(Msg::Menu(MenuMsg::Undo));
     settle(&mut h);
     assert!(quest_text(&h).contains("StartQuest( 7 )"));
@@ -502,7 +510,7 @@ fn r3_problems_linkable_hint_double_click_links_and_disappears() {
             .iter()
             .position(|row| row.problem.code == eostudio_core::validate::LINKABLE_NUMBERS)
             .expect("linkable numbers info row");
-        assert_eq!(view[row].category, "Link numbers");
+        assert_eq!(view[row].category, "Link records");
         assert_eq!(view[row].location, "Project");
         assert_eq!(
             view[row].message,
@@ -952,4 +960,906 @@ fn r6_import_report_plain_words_screenshots_both_sizes() {
         );
         save_app_screenshot(&mut h, &format!("r6-import-report-details-{label}.png"));
     }
+}
+
+fn r7_link_prompt_form(h: &mut Harness<App>) -> Option<bevel::FormId> {
+    let main = h.app().form;
+    let buttons = h.widgets::<Button<Msg>>();
+    let ui = h.ui();
+    buttons.into_iter().find_map(|button| {
+        let form = ui.form_of(button)?;
+        (form != main
+            && ui.form_caption(form) == Some("Link Records")
+            && ui[button].caption().replace('&', "") == "Yes")
+            .then_some(form)
+    })
+}
+
+fn r7_dialog_text(h: &mut Harness<App>, form: bevel::FormId) -> String {
+    let labels = h.widgets::<Label>();
+    let ui = h.ui();
+    labels
+        .into_iter()
+        .filter(|label| ui.form_of(*label) == Some(form))
+        .map(|label| ui[label].caption().to_owned())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn r7_wait_for_open(h: &mut Harness<App>) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "project load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+    let _ = h.render();
+    let _ = h.render();
+}
+
+#[test]
+fn r7_link_question_yes_links_everything_in_one_undo_step() {
+    let temp = TempDir::new("r7-link-yes");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    write_link_undo_fixture(&config, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    r7_wait_for_open(&mut h);
+
+    let form = r7_link_prompt_form(&mut h).expect("the Link Records question opens");
+    assert_eq!(h.ui().form_caption(form), Some("Link Records"));
+    let text = r7_dialog_text(&mut h, form);
+    assert!(
+        text.contains("3 references in this project are stored as plain numbers"),
+        "{text}"
+    );
+    assert!(
+        text.contains("but they match existing records. Link them now? You can undo this."),
+        "{text}"
+    );
+    assert!(
+        text.contains("NPCs: 1") && text.contains("Quests: 1") && text.contains("Items: 1"),
+        "the question names the kinds: {text}"
+    );
+    save_app_screenshot(&mut h, "r7-link-box-1024x768.png");
+
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    settle(&mut h);
+    assert!(
+        r7_link_prompt_form(&mut h).is_none(),
+        "Enter is Yes and closes the question"
+    );
+
+    let open = h.app().open.as_ref().expect("open project");
+    assert_eq!(
+        open.project.tables["npcs"][&Key::new("witch").unwrap()]["behavior_id"],
+        Value::Ref(RefValue::Key(Key::new("witch").unwrap()))
+    );
+    assert_eq!(
+        open.project.tables["items"][&Key::new("sword").unwrap()]["class_requirement"],
+        Value::Ref(RefValue::Key(Key::new("priest").unwrap()))
+    );
+    assert!(quest_text(&h).contains("StartQuest( @quest:tutorial )"));
+    assert!(
+        open.project.is_dirty(),
+        "linking leaves the project unsaved"
+    );
+    assert_eq!(
+        h.app().project_undo.undo_command().map(Command::label),
+        Some("Link Records".to_owned())
+    );
+    let message = status_message_text(&mut h);
+    assert!(message.starts_with("Linked "), "status summary: {message}");
+    let output = h.app().output_lines.join("\n");
+    assert!(output.contains(&message), "Output summary: {output}");
+
+    // One undo brings every linked value back.
+    let tree = h.app().project_tree;
+    h.focus_widget(tree);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    let open = h.app().open.as_ref().expect("open project");
+    assert_eq!(
+        open.project.tables["npcs"][&Key::new("witch").unwrap()]["behavior_id"],
+        Value::Ref(RefValue::Dangling(14))
+    );
+    assert_eq!(
+        open.project.tables["items"][&Key::new("sword").unwrap()]["class_requirement"],
+        Value::Ref(RefValue::Dangling(2))
+    );
+    assert!(quest_text(&h).contains("StartQuest( 7 )"));
+    assert!(
+        !open.project.is_dirty(),
+        "one undo returns to the saved state"
+    );
+}
+
+#[test]
+fn r7_link_question_waits_behind_recovery_question() {
+    let temp = TempDir::new("r7-link-recovery");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    write_link_undo_fixture(&config, &project_dir);
+    let hooks = TestHooks::set(Some(config.clone()), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    r7_wait_for_open(&mut h);
+    assert!(
+        r7_link_prompt_form(&mut h).is_some(),
+        "the link question opens first"
+    );
+
+    // Make an unsaved edit and simulate a crash so the next open asks to restore.
+    let item_doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: Key::new("sword").unwrap(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc: item_doc,
+        path: FieldPath::new("name"),
+        value: "Recovered Sword".to_owned(),
+        coalesce: false,
+    }));
+    let _ = h.render();
+    crate::recovery::snapshot_now_for_test(h.app()).expect("snapshot");
+    h.send(Msg::Recovery(crate::msg::RecoveryMsg::CrashForTest));
+    let _ = h.render();
+    drop(h);
+    drop(hooks);
+
+    let hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    r7_wait_for_open(&mut h);
+    assert!(h.app().recovery_has_offer(), "recovery asks first");
+    assert!(
+        r7_link_prompt_form(&mut h).is_none(),
+        "the link question is not on top of the recovery question"
+    );
+
+    // Enter restores; the link question then appears.
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        while h.wait_for_message(Duration::ZERO) {}
+        let _ = h.render();
+        if !h.app().recovery_has_offer() && r7_link_prompt_form(&mut h).is_some() {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the link question follows once the recovery question is answered"
+        );
+        let _ = h.wait_for_message(Duration::from_millis(20));
+    }
+    assert!(r7_link_prompt_form(&mut h).is_some());
+    drop(hooks);
+    drop(temp);
+}
+
+fn r7_add_unlinked_item(project_dir: &Path, key_name: &str) {
+    let root = project_dir.to_string_lossy().into_owned();
+    let mut project = Project::load(&NativeFs, &root).expect("load project from disk");
+    let mage = Key::new("mage").unwrap();
+    project
+        .lock
+        .insert_if_missing("classes", mage.clone(), 3)
+        .expect("lock mage id");
+    project.mark_lock_dirty();
+    if !project
+        .tables
+        .get("classes")
+        .is_some_and(|classes| classes.contains_key(&mage))
+    {
+        let classes = project.schema("classes").expect("classes schema").clone();
+        let mut record = eostudio_core::project::blank_record(&classes);
+        record.insert("name".into(), Value::Str("Mage".to_owned()));
+        project.insert_record("classes", mage, record);
+    }
+    let items = project.schema("items").expect("items schema").clone();
+    let mut record = eostudio_core::project::blank_record(&items);
+    record.insert("name".into(), Value::Str(key_name.to_owned()));
+    record.insert("class_requirement".into(), Value::Int(3));
+    project.insert_record("items", Key::new(key_name).unwrap(), record);
+    project.save(&NativeFs, &root).expect("save project");
+}
+
+#[test]
+fn r7_link_question_no_is_remembered_and_new_numbers_ask_again() {
+    let temp = TempDir::new("r7-link-no");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    write_link_undo_fixture(&config, &project_dir);
+    let hooks = TestHooks::set(Some(config.clone()), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    r7_wait_for_open(&mut h);
+    assert!(
+        r7_link_prompt_form(&mut h).is_some(),
+        "first open asks the question"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    settle(&mut h);
+    assert!(
+        r7_link_prompt_form(&mut h).is_none(),
+        "Esc is No and closes the question"
+    );
+    assert_eq!(
+        h.app().open.as_ref().unwrap().project.tables["items"][&Key::new("sword").unwrap()]["class_requirement"],
+        Value::Ref(RefValue::Dangling(2)),
+        "No leaves the numbers unlinked"
+    );
+    assert!(!h.app().open.as_ref().unwrap().project.is_dirty());
+    let settings = Settings::load();
+    let project_key = Settings::project_key(&project_dir);
+    let declined = settings.declined_link_items(&project_key);
+    assert_eq!(
+        declined.len(),
+        3,
+        "one hash per distinct declined item, not the number list: {declined:?}"
+    );
+    assert!(
+        declined
+            .iter()
+            .all(|hash| hash.len() == 8 && hash.chars().all(|ch| ch.is_ascii_hexdigit())),
+        "each item is a short 8-digit hex hash: {declined:?}"
+    );
+    assert!(
+        declined.windows(2).all(|pair| pair[0] < pair[1]),
+        "the hashes are sorted: {declined:?}"
+    );
+    assert!(
+        declined
+            .iter()
+            .all(|hash| !hash.contains("witch") && !hash.contains("sword")),
+        "only hashes are stored: {declined:?}"
+    );
+    drop(h);
+    drop(hooks);
+
+    // Reopening the same project with the same numbers does not ask again.
+    let hooks = TestHooks::set(Some(config.clone()), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    r7_wait_for_open(&mut h);
+    assert!(
+        r7_link_prompt_form(&mut h).is_none(),
+        "No is remembered for this project folder"
+    );
+    assert!(
+        h.app()
+            .problem_state
+            .view
+            .iter()
+            .any(|row| row.problem.code == eostudio_core::validate::LINKABLE_NUMBERS),
+        "the Problems hint stays available"
+    );
+    drop(h);
+    drop(hooks);
+
+    // A new unlinked number on disk changes the question and asks again.
+    r7_add_unlinked_item(&project_dir, "shield");
+    let hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    r7_wait_for_open(&mut h);
+    assert!(
+        r7_link_prompt_form(&mut h).is_some(),
+        "a new linkable number asks again"
+    );
+    let form = r7_link_prompt_form(&mut h).expect("question form");
+    let text = r7_dialog_text(&mut h, form);
+    assert!(
+        text.contains("4 references") && text.contains("Items: 2"),
+        "the new question counts the new number: {text}"
+    );
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    settle(&mut h);
+    let open = h.app().open.as_ref().unwrap();
+    assert_eq!(
+        open.project.tables["items"][&Key::new("shield").unwrap()]["class_requirement"],
+        Value::Ref(RefValue::Key(Key::new("mage").unwrap()))
+    );
+    drop(hooks);
+    drop(temp);
+}
+
+#[test]
+fn r7_link_question_after_reload_from_disk_asks_once_for_new_numbers() {
+    let temp = TempDir::new("r7-link-reload");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    write_link_undo_fixture(&config, &project_dir);
+    {
+        let root = project_dir.to_string_lossy().into_owned();
+        let mut project = Project::load(&NativeFs, &root).expect("load fixture");
+        let report = eostudio_core::link::link_project(&mut project);
+        assert!(!report.is_empty());
+        project.save(&NativeFs, &root).expect("save linked project");
+    }
+    let hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    crate::watch::set_watching_off_for_test(true);
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    r7_wait_for_open(&mut h);
+    assert!(
+        r7_link_prompt_form(&mut h).is_none(),
+        "nothing to link means no question"
+    );
+
+    // An external edit brings a plain number back on disk.
+    {
+        let root = project_dir.to_string_lossy().into_owned();
+        let mut project = Project::load(&NativeFs, &root).expect("load project");
+        let sword = Key::new("sword").unwrap();
+        if let Some(record) = project
+            .tables
+            .get_mut("items")
+            .and_then(|items| items.get_mut(&sword))
+        {
+            record.insert("class_requirement".into(), Value::Int(2));
+        }
+        project.mark_record_dirty("items", &sword);
+        project.save(&NativeFs, &root).expect("save changed item");
+    }
+    h.send(Msg::Watch(crate::msg::WatchMsg::Changed {
+        paths: vec!["items/sword.toml".to_owned()],
+    }));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        while h.wait_for_message(Duration::ZERO) {}
+        let _ = h.render();
+        if r7_link_prompt_form(&mut h).is_some() {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "reload from disk with new linkable numbers asks once"
+        );
+        let _ = h.wait_for_message(Duration::from_millis(20));
+    }
+    let form = r7_link_prompt_form(&mut h).expect("question after reload");
+    let text = r7_dialog_text(&mut h, form);
+    assert!(
+        text.contains("1 reference in this project is stored as a plain number"),
+        "{text}"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    settle(&mut h);
+    assert!(r7_link_prompt_form(&mut h).is_none());
+    drop(hooks);
+    drop(temp);
+}
+
+#[test]
+fn r7_link_question_not_asked_after_import_into_open_project() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!(
+            "skipping r7_link_question_not_asked_after_import_into_open_project: server data missing"
+        );
+        return;
+    };
+    let temp = TempDir::new("r7-link-import-open");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("config dir");
+    real_import_test_project(&server, &project_dir);
+    let hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    r7_wait_for_open(&mut h);
+    assert!(r7_link_prompt_form(&mut h).is_none());
+
+    use crate::dialogs::messages::WorkMsg;
+    h.send(Msg::Menu(MenuMsg::ImportProject));
+    let _ = h.render();
+    h.send(Msg::Work(WorkMsg::ImportAddPaths(vec![
+        server.join("pub/dat001.eif"),
+    ])));
+    let _ = h.render();
+    let row = h
+        .app()
+        .import_dialog
+        .as_ref()
+        .expect("Import dialog open")
+        .rows
+        .iter()
+        .position(|row| row.info.label == "Items")
+        .expect("Items row");
+    let list = h.app().import_dialog.as_ref().unwrap().list;
+    h.ui()[list].select(Some(row));
+    h.send(Msg::Work(WorkMsg::ImportSelect(Some(row))));
+    h.send(Msg::Work(WorkMsg::ImportExisting(true)));
+    let _ = h.render();
+    let ok = h.app().import_dialog.as_ref().unwrap().ok;
+    h.click_widget(ok);
+    let deadline = Instant::now() + Duration::from_secs(180);
+    while !(h.app().import_dialog.is_none()
+        && h.app().build_state.active_token.is_none()
+        && h.app().open.as_ref().is_some_and(|open| {
+            open.project
+                .tables
+                .get("items")
+                .is_some_and(|items| items.len() == 490)
+        }))
+    {
+        assert!(
+            Instant::now() < deadline,
+            "import into open project timed out"
+        );
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+    // Let any background linking check finish too.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < deadline {
+        if !h.wait_for_message(Duration::from_millis(50)) {
+            break;
+        }
+    }
+    settle(&mut h);
+    assert!(
+        r7_link_prompt_form(&mut h).is_none(),
+        "no question follows an import into the open project"
+    );
+    let open = h.app().open.as_ref().unwrap();
+    assert_eq!(
+        eostudio_core::link::linkable_count(&open.project),
+        0,
+        "the import linked everything by itself"
+    );
+    drop(hooks);
+    drop(temp);
+}
+
+#[test]
+fn r7_link_question_not_asked_after_new_project_with_import() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!(
+            "skipping r7_link_question_not_asked_after_new_project_with_import: server data missing"
+        );
+        return;
+    };
+    let temp = TempDir::new("r7-link-import-new");
+    let config = temp.path.join("config");
+    fs::create_dir_all(&config).expect("config dir");
+    let target = temp.path.join("imported");
+    let _hooks = TestHooks::set(Some(config), None);
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    use crate::dialogs::messages::WorkMsg;
+    h.send(Msg::Menu(MenuMsg::ImportProject));
+    let _ = h.render();
+    let (target_edit, name_edit, ok) = {
+        let dialog = h.app().import_dialog.as_ref().expect("import dialog");
+        (dialog.target_edit, dialog.name_edit, dialog.ok)
+    };
+    let target_text = target.to_string_lossy().into_owned();
+    h.ui()[target_edit].set_text(&target_text);
+    h.send(Msg::Work(WorkMsg::ImportProjectFolder(target_text)));
+    h.ui()[name_edit].set_text("Imported World");
+    h.send(Msg::Work(WorkMsg::ImportProjectName(
+        "Imported World".to_owned(),
+    )));
+    h.send(Msg::Work(WorkMsg::ImportAddPaths(vec![server])));
+    let _ = h.render();
+    h.click_widget(ok);
+    let deadline = Instant::now() + Duration::from_secs(180);
+    while !(h
+        .app()
+        .open
+        .as_ref()
+        .is_some_and(|open| open.path == target)
+        && h.app().import_dialog.is_none()
+        && h.app().build_state.active_token.is_none())
+    {
+        assert!(Instant::now() < deadline, "new project import timed out");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < deadline {
+        if !h.wait_for_message(Duration::from_millis(50)) {
+            break;
+        }
+    }
+    settle(&mut h);
+    assert!(
+        r7_link_prompt_form(&mut h).is_none(),
+        "no question follows a new project import"
+    );
+    let open = h.app().open.as_ref().unwrap();
+    assert_eq!(
+        eostudio_core::link::linkable_count(&open.project),
+        0,
+        "the import linked everything by itself"
+    );
+}
+
+#[test]
+fn r7_link_has_no_project_menu_or_palette_command() {
+    let (mut h, _temp, _hooks, _npc_doc, _quest_doc) =
+        open_link_undo_fixture("r7-link-no-menu", (1100, 720));
+
+    h.press_key(InputKey::Char('p'), Modifiers::ALT);
+    settle(&mut h);
+    let project_menu = h.menu_items();
+    assert!(
+        project_menu
+            .iter()
+            .any(|(caption, _)| caption.replace('&', "") == "Validate"),
+        "Alt+P opens the Project menu: {project_menu:?}"
+    );
+    assert!(
+        !project_menu.iter().any(|(caption, _)| {
+            let text = caption.replace('&', "").to_lowercase();
+            text.contains("link numbers") || text.contains("link records")
+        }),
+        "the Project menu has no link numbers item: {project_menu:?}"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    settle(&mut h);
+
+    h.send(Msg::Menu(MenuMsg::ShowPalette));
+    settle(&mut h);
+    let labels: Vec<String> = h
+        .app()
+        .search_state
+        .entries
+        .iter()
+        .filter(|entry| matches!(entry.group, crate::shell::search::SearchGroup::Commands))
+        .map(|entry| entry.text.clone())
+        .collect();
+    assert!(
+        !labels
+            .iter()
+            .any(|label| label.to_lowercase().contains("link numbers")
+                || label.to_lowercase().contains("link records")),
+        "the command palette has no link numbers command: {labels:?}"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    settle(&mut h);
+}
+
+fn r7_open_declined_fixture(label: &str) -> (TempDir, PathBuf, PathBuf) {
+    let temp = TempDir::new(label);
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    write_link_undo_fixture(&config, &project_dir);
+    {
+        let hooks = TestHooks::set(Some(config.clone()), Some(project_dir.clone()));
+        let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+        r7_wait_for_open(&mut h);
+        assert!(
+            r7_link_prompt_form(&mut h).is_some(),
+            "first open asks the Link Records question"
+        );
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        settle(&mut h);
+        assert!(
+            r7_link_prompt_form(&mut h).is_none(),
+            "No closes the Link Records question"
+        );
+        assert!(
+            h.app().link_prompt.pending.is_none(),
+            "No leaves nothing pending"
+        );
+        drop(h);
+        drop(hooks);
+    }
+    (temp, config, project_dir)
+}
+
+fn r7_reopen(config: &Path, project_dir: &Path) -> (Harness<App>, TestHooks) {
+    let hooks = TestHooks::set(Some(config.to_path_buf()), Some(project_dir.to_path_buf()));
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    r7_wait_for_open(&mut h);
+    (h, hooks)
+}
+
+#[test]
+fn r7_link_declined_set_survives_quest_typing_above_the_number() {
+    let (_temp, config, project_dir) = r7_open_declined_fixture("r7-link2-quest-typing");
+    let root = project_dir.to_string_lossy().into_owned();
+    let mut project = Project::load(&NativeFs, &root).expect("load project");
+    let caller = Key::new("caller").unwrap();
+    let old = project.quests[&caller].clone();
+    let new_text = old
+        .text
+        .replace("state begin\n{", "state begin\n{\n\t// typed above\n");
+    assert_ne!(new_text, old.text);
+    project.insert_quest(
+        caller,
+        eostudio_core::project::QuestSource {
+            dialect: old.dialect,
+            text: new_text,
+        },
+    );
+    project.save(&NativeFs, &root).expect("save changed quest");
+
+    let (mut h, hooks) = r7_reopen(&config, &project_dir);
+    assert!(
+        r7_link_prompt_form(&mut h).is_none(),
+        "a quest byte offset change is not a new linkable item"
+    );
+    drop(hooks);
+}
+
+#[test]
+fn r7_link_declined_set_survives_linking_one_number_by_hand() {
+    let (_temp, config, project_dir) = r7_open_declined_fixture("r7-link2-manual-link");
+    let root = project_dir.to_string_lossy().into_owned();
+    let mut project = Project::load(&NativeFs, &root).expect("load project");
+    let sword = Key::new("sword").unwrap();
+    project
+        .tables
+        .get_mut("items")
+        .and_then(|items| items.get_mut(&sword))
+        .expect("sword record")
+        .insert(
+            "class_requirement".into(),
+            Value::Ref(RefValue::Key(Key::new("priest").unwrap())),
+        );
+    project.mark_record_dirty("items", &sword);
+    project.save(&NativeFs, &root).expect("save linked item");
+
+    let (mut h, hooks) = r7_reopen(&config, &project_dir);
+    assert!(
+        r7_link_prompt_form(&mut h).is_none(),
+        "linking one declined number by hand does not ask about the rest"
+    );
+    drop(hooks);
+}
+
+#[test]
+fn r7_link_declined_set_survives_removing_a_record() {
+    let (_temp, config, project_dir) = r7_open_declined_fixture("r7-link2-remove-record");
+    let root = project_dir.to_string_lossy().into_owned();
+    let mut project = Project::load(&NativeFs, &root).expect("load project");
+    let sword = Key::new("sword").unwrap();
+    project.remove_record("items", &sword);
+    project.save(&NativeFs, &root).expect("save removed item");
+
+    let (mut h, hooks) = r7_reopen(&config, &project_dir);
+    assert!(
+        r7_link_prompt_form(&mut h).is_none(),
+        "removing a record does not ask about the remaining declined numbers"
+    );
+    drop(hooks);
+}
+
+#[test]
+fn r7_link_declined_set_asks_for_a_new_number_with_total_count() {
+    let (_temp, config, project_dir) = r7_open_declined_fixture("r7-link2-new-number");
+    r7_add_unlinked_item(&project_dir, "shield");
+
+    let (mut h, hooks) = r7_reopen(&config, &project_dir);
+    let form = r7_link_prompt_form(&mut h).expect("a new number asks again");
+    let text = r7_dialog_text(&mut h, form);
+    assert!(
+        text.contains("4 references") && text.contains("Items: 2"),
+        "the question counts all current linkable numbers: {text}"
+    );
+    drop(hooks);
+}
+
+#[test]
+fn r7_link_prompt_pending_is_cleared_on_every_way_out() {
+    // 1. Yes clears pending and the box cannot appear a second time.
+    {
+        let temp = TempDir::new("r7-link2-yes-pending");
+        let config = temp.path.join("config");
+        let project_dir = temp.path.join("project");
+        write_link_undo_fixture(&config, &project_dir);
+        let hooks = TestHooks::set(Some(config), Some(project_dir));
+        let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+        r7_wait_for_open(&mut h);
+        assert!(r7_link_prompt_form(&mut h).is_some());
+        h.press_key(InputKey::Enter, Modifiers::NONE);
+        settle(&mut h);
+        assert!(
+            h.app().link_prompt.pending.is_none(),
+            "Yes clears link_prompt.pending"
+        );
+        assert!(h.app().link_prompt.form.is_none());
+        h.run_timers();
+        settle(&mut h);
+        assert!(
+            r7_link_prompt_form(&mut h).is_none(),
+            "the box cannot appear a second time after Yes"
+        );
+        assert!(h.app().link_prompt.pending.is_none());
+        drop(h);
+        drop(hooks);
+    }
+
+    // 2. Closing the box (Esc / No) clears pending too.
+    {
+        let temp = TempDir::new("r7-link2-close-pending");
+        let config = temp.path.join("config");
+        let project_dir = temp.path.join("project");
+        write_link_undo_fixture(&config, &project_dir);
+        let hooks = TestHooks::set(Some(config), Some(project_dir));
+        let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+        r7_wait_for_open(&mut h);
+        assert!(r7_link_prompt_form(&mut h).is_some());
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        settle(&mut h);
+        assert!(
+            h.app().link_prompt.pending.is_none(),
+            "closing the box clears link_prompt.pending"
+        );
+        assert!(h.app().link_prompt.form.is_none());
+        h.run_timers();
+        settle(&mut h);
+        assert!(r7_link_prompt_form(&mut h).is_none());
+        drop(h);
+        drop(hooks);
+    }
+
+    // 3. Switching to another project clears pending and closes the box.
+    {
+        let temp = TempDir::new("r7-link2-switch-pending");
+        let config = temp.path.join("config");
+        let first_dir = temp.path.join("first");
+        let second_dir = temp.path.join("second");
+        write_link_undo_fixture(&config, &first_dir);
+        {
+            let root = second_dir.to_string_lossy().into_owned();
+            let mut project = Project::from_preset("0.3.x", "Second").expect("preset");
+            let items = project.schema("items").expect("items schema").clone();
+            let mut item = eostudio_core::project::blank_record(&items);
+            item.insert("name".into(), Value::Str("Plain Item".to_owned()));
+            project.insert_record("items", Key::new("plain_item").unwrap(), item);
+            project.save(&NativeFs, &root).expect("save second project");
+        }
+        let hooks = TestHooks::set(Some(config), Some(first_dir));
+        let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+        r7_wait_for_open(&mut h);
+        assert!(r7_link_prompt_form(&mut h).is_some());
+        h.send(Msg::Menu(MenuMsg::OpenRecent(second_dir)));
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while h
+            .app()
+            .open
+            .as_ref()
+            .is_none_or(|open| open.project.manifest.name != "Second")
+        {
+            assert!(Instant::now() < deadline, "project switch timed out");
+            let _ = h.wait_for_message(Duration::from_millis(50));
+        }
+        settle(&mut h);
+        assert!(
+            h.app().link_prompt.pending.is_none(),
+            "project switch clears link_prompt.pending"
+        );
+        assert!(h.app().link_prompt.form.is_none());
+        assert!(r7_link_prompt_form(&mut h).is_none());
+        h.run_timers();
+        settle(&mut h);
+        assert!(r7_link_prompt_form(&mut h).is_none());
+        drop(h);
+        drop(hooks);
+    }
+
+    // 4. Linking by hand while the question waits behind another question
+    //    clears pending, and the box never appears afterwards.
+    {
+        let temp = TempDir::new("r7-link2-manual-pending");
+        let config = temp.path.join("config");
+        let project_dir = temp.path.join("project");
+        write_link_undo_fixture(&config, &project_dir);
+        {
+            let hooks = TestHooks::set(Some(config.clone()), Some(project_dir.clone()));
+            let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+            r7_wait_for_open(&mut h);
+            let item_doc = DocKey::Record {
+                table: "items".to_owned(),
+                key: Key::new("sword").unwrap(),
+            };
+            h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
+            h.send(Msg::Editor(EditorMsg::Str {
+                doc: item_doc,
+                path: FieldPath::new("name"),
+                value: "Recovered Sword".to_owned(),
+                coalesce: false,
+            }));
+            let _ = h.render();
+            crate::recovery::snapshot_now_for_test(h.app()).expect("snapshot");
+            h.send(Msg::Recovery(crate::msg::RecoveryMsg::CrashForTest));
+            let _ = h.render();
+            drop(h);
+            drop(hooks);
+        }
+        let hooks = TestHooks::set(Some(config), Some(project_dir));
+        let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+        r7_wait_for_open(&mut h);
+        assert!(h.app().recovery_has_offer(), "recovery question is on top");
+        assert!(
+            h.app().link_prompt.pending.is_some(),
+            "the link question is waiting behind recovery"
+        );
+        assert!(h.app().link_prompt.form.is_none());
+        let row = h
+            .app()
+            .problem_state
+            .view
+            .iter()
+            .position(|row| row.problem.code == eostudio_core::validate::LINKABLE_NUMBERS)
+            .expect("linkable numbers hint");
+        h.send(Msg::Problems(ProblemsMsg::Activate(row)));
+        settle(&mut h);
+        assert!(
+            h.app().link_prompt.pending.is_none(),
+            "linking through Problems clears the waiting link prompt"
+        );
+        assert!(h.app().link_prompt.form.is_none());
+        // Decide later on recovery: the waiting link box must not appear now.
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        settle(&mut h);
+        h.run_timers();
+        settle(&mut h);
+        assert!(r7_link_prompt_form(&mut h).is_none());
+        assert!(h.app().link_prompt.pending.is_none());
+        drop(h);
+        drop(hooks);
+    }
+}
+
+#[test]
+fn r7_link_prompt_manual_link_while_waiting_clears_pending() {
+    let temp = TempDir::new("r7-link2-manual-edit-pending");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    write_link_undo_fixture(&config, &project_dir);
+    {
+        let hooks = TestHooks::set(Some(config.clone()), Some(project_dir.clone()));
+        let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+        r7_wait_for_open(&mut h);
+        let item_doc = DocKey::Record {
+            table: "items".to_owned(),
+            key: Key::new("sword").unwrap(),
+        };
+        h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
+        h.send(Msg::Editor(EditorMsg::Str {
+            doc: item_doc,
+            path: FieldPath::new("name"),
+            value: "Recovered Sword".to_owned(),
+            coalesce: false,
+        }));
+        let _ = h.render();
+        crate::recovery::snapshot_now_for_test(h.app()).expect("snapshot");
+        h.send(Msg::Recovery(crate::msg::RecoveryMsg::CrashForTest));
+        let _ = h.render();
+        drop(h);
+        drop(hooks);
+    }
+    let hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    r7_wait_for_open(&mut h);
+    assert!(h.app().recovery_has_offer());
+    assert!(
+        h.app().link_prompt.pending.is_some(),
+        "the link question waits behind recovery"
+    );
+    assert!(h.app().link_prompt.form.is_none());
+
+    // The user links one number by hand while the question is waiting.
+    let sword = Key::new("sword").unwrap();
+    let old =
+        h.app().open.as_ref().unwrap().project.tables["items"][&sword]["class_requirement"].clone();
+    h.send(Msg::Command(CommandMsg::ApplyProjectForTest {
+        command: Command::SetValue {
+            target: RecordRef::new("items".to_owned(), sword),
+            path: FieldPath::new("class_requirement"),
+            old,
+            new: Value::Ref(RefValue::Key(Key::new("priest").unwrap())),
+        },
+        coalesce: false,
+    }));
+    settle(&mut h);
+    assert!(
+        h.app().link_prompt.pending.is_none(),
+        "linking by hand while the question waits clears link_prompt.pending"
+    );
+    // Answer recovery Decide Later: no link box appears afterwards.
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    settle(&mut h);
+    h.run_timers();
+    settle(&mut h);
+    assert!(r7_link_prompt_form(&mut h).is_none());
+    assert!(h.app().link_prompt.pending.is_none());
+    drop(h);
+    drop(hooks);
 }

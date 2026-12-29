@@ -904,7 +904,7 @@ pub(crate) fn read_frame_layers(
     if !frame.needs_layer_file() {
         return LoadedFrameLayers::Stale("a single plain layer needs no layer file".to_owned());
     }
-    let resource_key = PaintKey::for_file(&key.file, Some(&resource_image));
+    let resource_key = PaintKey::for_resource(&key.file, key.resource, Some(&resource_image));
     let flattened = gfx_layers::flatten_layers(&frame, resource_key);
     if flattened != frame_pixels {
         return LoadedFrameLayers::Stale(
@@ -1158,7 +1158,7 @@ impl Project {
     ) -> Vec<GfxLayerKey> {
         let keys = self.gfx_layer_keys_for_resource(file, resource);
         let mut dropped = Vec::new();
-        let resource_key = PaintKey::for_file(file, Some(image));
+        let resource_key = PaintKey::for_resource(file, resource, Some(image));
         for key in keys {
             let valid = self.gfx_layers.get(&key).is_some_and(|frame| {
                 let layout = gfx_sheet::resource_layout(

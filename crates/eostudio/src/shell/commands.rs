@@ -133,14 +133,15 @@ pub enum CommandId {
     SpecsLayer,
     Minimap,
     Walkability,
+    ClientView,
     CommandPalette,
     Validate,
-    LinkNumbers,
     ImportProject,
     ExportVanillaServer,
     ExportVanillaClient,
     ExportEoserv,
     ExportDeep,
+    ExportClientDrawing,
     UpdateSchemas,
     BuildProject,
     BuildAll,
@@ -212,14 +213,15 @@ impl CommandId {
         Self::SpecsLayer,
         Self::Minimap,
         Self::Walkability,
+        Self::ClientView,
         Self::CommandPalette,
         Self::Validate,
-        Self::LinkNumbers,
         Self::ImportProject,
         Self::ExportVanillaServer,
         Self::ExportVanillaClient,
         Self::ExportEoserv,
         Self::ExportDeep,
+        Self::ExportClientDrawing,
         Self::UpdateSchemas,
         Self::BuildProject,
         Self::BuildAll,
@@ -688,6 +690,13 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
             s.enabled = false;
             s
         }
+        CommandId::ClientView => spec(
+            "Client &View",
+            None,
+            None,
+            Some(true),
+            View(ViewMsg::ToggleClientView),
+        ),
         CommandId::CommandPalette => spec(
             "Command &Palette\u{2026}",
             Some(Shortcut::command('p')),
@@ -697,17 +706,6 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
         ),
         CommandId::Validate => {
             let mut s = spec("&Validate", None, None, None, Menu(MenuMsg::Validate));
-            s.enabled = false;
-            s
-        }
-        CommandId::LinkNumbers => {
-            let mut s = spec(
-                "Link &Numbers to Records",
-                None,
-                None,
-                None,
-                Menu(MenuMsg::LinkNumbers),
-            );
             s.enabled = false;
             s
         }
@@ -745,6 +743,13 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
             None,
             None,
             Menu(MenuMsg::ExportProject(3)),
+        ),
+        CommandId::ExportClientDrawing => spec(
+            "Export &Client Drawing\u{2026}",
+            None,
+            None,
+            None,
+            Menu(MenuMsg::ExportClientDrawing),
         ),
         CommandId::UpdateSchemas => {
             let mut s = spec(
@@ -1127,7 +1132,8 @@ pub fn command_enabled(id: CommandId, availability: &CommandAvailability) -> boo
         | CommandId::Help
         | CommandId::HelpShortcuts
         | CommandId::About
-        | CommandId::CommandPalette => true,
+        | CommandId::CommandPalette
+        | CommandId::ClientView => true,
         CommandId::Save
         | CommandId::SaveAll
         | CommandId::CloseProject
@@ -1137,11 +1143,11 @@ pub fn command_enabled(id: CommandId, availability: &CommandAvailability) -> boo
         | CommandId::GoTo
         | CommandId::InsertReference
         | CommandId::Validate
-        | CommandId::LinkNumbers
         | CommandId::ExportVanillaServer
         | CommandId::ExportVanillaClient
         | CommandId::ExportEoserv
         | CommandId::ExportDeep
+        | CommandId::ExportClientDrawing
         | CommandId::UpdateSchemas
         | CommandId::ManageTargets
         | CommandId::NextProblem

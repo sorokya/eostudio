@@ -21,8 +21,8 @@ use eostudio_egf::bitmap::Rgba8Image;
 use eostudio_egf::png::encode_png;
 use eostudio_render::gpu::SceneViewport;
 use eostudio_render::{
-    BitmapRef, BitmapSource, Camera, CharacterAction, Clock, Direction, NpcAction, effect_timing,
-    npc_frame_for,
+    BitmapRef, BitmapSource, Camera, CharacterAction, Clock, Direction, NpcAction,
+    effect_timing_with, npc_frame_for_with,
 };
 
 use crate::app::App;
@@ -178,22 +178,34 @@ fn to_egf_image(image: &eostudio_render::Rgba8) -> Rgba8Image {
     }
 }
 
-fn frame_display_image(resource: &Rgba8Image, rect: SheetRect, file: &str) -> Option<Image> {
+fn frame_display_image(
+    resource: &Rgba8Image,
+    rect: SheetRect,
+    file: &str,
+    resource_id: u32,
+) -> Option<Image> {
     let mut slice = gfx_sheet::slice_image(resource, rect)?;
-    if gfx_lib::is_interface_library(file) {
-        for pixel in slice.pixels.as_chunks_mut::<4>().0 {
-            pixel[3] = 255;
-        }
+    let keyed = gfx_lib::resource_uses_black_key(file, resource_id);
+    let hat_key = if keyed && is_hat_file(file) {
+        Some(resource_hat_key(resource))
     } else {
-        let hat_key = is_hat_file(file).then(|| resource_hat_key(resource));
-        for pixel in slice.pixels.as_chunks_mut::<4>().0 {
-            let keyed = (pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0)
-                || hat_key.is_some_and(|key| key != [0, 0, 0] && pixel[..3] == key);
-            if keyed {
-                pixel.copy_from_slice(&[0, 0, 0, 0]);
-            } else {
-                pixel[3] = 255;
+        None
+    };
+    let backdrop = gfx_lib::graphic_backdrop(file, resource_id, None);
+    let background = gfx_lib::CLIENT_BACKGROUND;
+    for pixel in slice.pixels.as_chunks_mut::<4>().0 {
+        let is_key = keyed
+            && ((pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0)
+                || hat_key.is_some_and(|key| key != [0, 0, 0] && pixel[..3] == key));
+        if is_key {
+            match backdrop {
+                gfx_lib::GraphicBackdrop::SeeThrough => pixel.copy_from_slice(&[0, 0, 0, 0]),
+                gfx_lib::GraphicBackdrop::NearBlack => {
+                    pixel.copy_from_slice(&[background[0], background[1], background[2], 255])
+                }
             }
+        } else {
+            pixel[3] = 255;
         }
     }
     Image::from_rgba(slice.width, slice.height, slice.pixels).ok()
@@ -502,7 +514,10 @@ fn sheet_kind_animates(doc: &GfxSheetDocument) -> bool {
     }
 }
 
-fn effect_frame_value(doc: &GfxSheetDocument) -> u32 {
+fn effect_frame_value(
+    doc: &GfxSheetDocument,
+    tables: &eostudio_core::client_tables::ClientTables,
+) -> u32 {
     let graphic = i64::from(doc.entry_id);
     if graphic <= 0 {
         return 0;
@@ -510,14 +525,17 @@ fn effect_frame_value(doc: &GfxSheetDocument) -> u32 {
     let Ok(effect_id) = u8::try_from(graphic - 1) else {
         return 0;
     };
-    let Some(timing) = effect_timing(effect_id) else {
+    let Some(timing) = effect_timing_with(tables, effect_id) else {
         return 0;
     };
     let frames = u64::from(timing.frames.max(1));
     (doc.clock.animate_passes() % frames) as u32
 }
 
-fn preview_spec(doc: &GfxSheetDocument) -> (Direction, NpcAction, CharacterAction, u8, bool, bool) {
+fn preview_spec(
+    doc: &GfxSheetDocument,
+    tables: &eostudio_core::client_tables::ClientTables,
+) -> (Direction, NpcAction, CharacterAction, u8, bool, bool) {
     let index = doc
         .current
         .filter(|index| *index < doc.frames.len())
@@ -543,7 +561,8 @@ fn preview_spec(doc: &GfxSheetDocument) -> (Direction, NpcAction, CharacterActio
             };
             let frame = match action {
                 NpcAction::Stand => {
-                    npc_frame_for(doc.clock, i64::from(doc.entry_id), action, 0).unwrap_or(0)
+                    npc_frame_for_with(doc.clock, tables, i64::from(doc.entry_id), action, 0)
+                        .unwrap_or(0)
                 }
                 _ => animated_step,
             };
@@ -677,9 +696,11 @@ fn refresh_preview(ui: &mut Ui<Msg>, doc: &mut GfxSheetDocument, source: &AppBit
         },
     };
     let kind = GfxDocKind::for_library(&doc.file);
-    let (direction, npc_action, character_action, frame, male, hovered) = preview_spec(doc);
+    let tables = source.client_tables();
+    let (direction, npc_action, character_action, frame, male, hovered) =
+        preview_spec(doc, &tables);
     let effect_frame = if kind == GfxDocKind::Effect {
-        effect_frame_value(doc)
+        effect_frame_value(doc, &tables)
     } else {
         0
     };
@@ -753,7 +774,7 @@ pub fn reload_sheet_document(
         let image = gfx.and_then(|gfx| {
             let resource = source.pixels(BitmapRef::new(gfx, frame.resource))?;
             let resource = to_egf_image(resource.as_ref());
-            frame_display_image(&resource, frame.rect, &doc.file)
+            frame_display_image(&resource, frame.rect, &doc.file, frame.resource)
         });
         images.push(image);
     }

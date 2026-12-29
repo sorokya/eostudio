@@ -5,6 +5,7 @@ use bevel::Color;
 use eostudio_quest::{
     Analysis, DiagnosticCode, ParamType, QuestEnv, Severity, Span, SymbolicRef, TextEdit,
 };
+// `state_at` is re-exported from the language core alongside the analysis types.
 
 use super::env::QuestEnvView;
 use super::refs::{self, RefOccurrence};
@@ -134,6 +135,18 @@ pub fn build(
                 choose: None,
             });
         }
+        if diagnostic.code == DiagnosticCode::UnknownState {
+            let state_name = eostudio_quest::state_at(&analysis.parsed, diagnostic.span.start)
+                .map(|occurrence| occurrence.state)
+                .or_else(|| diagnostic.message.split('\'').nth(1).map(str::to_owned));
+            if let Some(name) = state_name.filter(|name| !name.trim().is_empty()) {
+                fixes.push(QuestFix {
+                    title: format!("Create State '{name}'"),
+                    edits: create_state_edits(analysis, &name),
+                    choose: None,
+                });
+            }
+        }
         out.push(QuestIssue {
             severity: diagnostic.severity,
             message: diagnostic.message.clone(),
@@ -167,6 +180,26 @@ pub fn build(
     }
     out.sort_by_key(|issue| (issue.span.start, issue.span.end));
     out
+}
+
+/// The edit that appends an empty state definition named `name` to the quest source.
+fn create_state_edits(analysis: &Analysis, name: &str) -> Vec<TextEdit> {
+    let source = analysis.source();
+    let eol = if source.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let prefix = if source.is_empty() || source.ends_with(&format!("{eol}{eol}")) {
+        ""
+    } else if source.ends_with(eol) || source.ends_with('\n') || source.ends_with('\r') {
+        eol
+    } else {
+        if eol == "\r\n" { "\r\n\r\n" } else { "\n\n" }
+    };
+    let block = format!("{prefix}state {name}{eol}{{{eol}\taction End(){eol}}}{eol}");
+    let end = source.len();
+    vec![TextEdit::new(Span::new(end, end), block)]
 }
 
 /// Indices of the issues whose span contains `byte` (preferring the innermost).

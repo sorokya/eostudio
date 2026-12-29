@@ -19,14 +19,14 @@ use eostudio_core::record::{Record, Value};
 use eostudio_core::schema::{FieldType, PreviewPane, Role};
 use eostudio_core::{gfx_ids, gfx_lib};
 use eostudio_render::effects::{
-    EffectAnchor, EffectLayer, effect_preview_start_frame, effect_sprites, ground_item_sprites,
-    inventory_icon,
+    EffectAnchor, EffectLayer, effect_sprites, ground_item_sprites, inventory_icon,
+    swing_effect_sprites,
 };
 use eostudio_render::gpu::SceneViewport;
 use eostudio_render::{
     Appearance, BitmapRef, BitmapSource, Blend, Camera, CharacterAction, Clock, Direction,
     DollGraphic, EquipSlot, Equipment, Gender, IRect, NpcAction, Scene, Sprite, character_sprites,
-    doll_from_item, effect_timing, npc_frame_for, npc_preview_sprites,
+    doll_from_item, npc_preview_sprites,
 };
 
 use crate::bitmap_source::AppBitmapSource;
@@ -90,6 +90,7 @@ pub const SPELL_PREVIEW_HEIGHT: u32 = 200;
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct NpcSceneKey {
     view_revision: u64,
+    tables_generation: u64,
     graphic: i64,
     direction: Direction,
     action: NpcAction,
@@ -101,6 +102,7 @@ struct NpcSceneKey {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ItemSceneKey {
     view_revision: u64,
+    tables_generation: u64,
     graphic: i64,
     size: u8,
     equipment: Equipment,
@@ -113,6 +115,7 @@ struct ItemSceneKey {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct IconSceneKey {
     view_revision: u64,
+    tables_generation: u64,
     graphic: i64,
     tile: Option<BitmapRef>,
 }
@@ -120,6 +123,7 @@ struct IconSceneKey {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct InventorySceneKey {
     view_revision: u64,
+    tables_generation: u64,
     graphic: i64,
     size: u8,
 }
@@ -127,8 +131,73 @@ struct InventorySceneKey {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct SpellSceneKey {
     view_revision: u64,
+    tables_generation: u64,
     graphic: i64,
     frame: u32,
+}
+
+/// The shared Client Drawing panel shown under a record preview.
+#[derive(Debug, Clone)]
+pub struct RecordClientDrawing {
+    pub panel: crate::client_drawing::ClientDrawingPanel,
+    pub top: Cell<i32>,
+    pub height: Cell<i32>,
+}
+
+impl RecordClientDrawing {
+    fn build(ui: &mut Ui<Msg>, scroll: Handle<ScrollBox>, doc_key: &DocKey, table: &str) -> Self {
+        let (max_rows, with_grid) = match table {
+            "npcs" => (7, false),
+            "spells" => (6, false),
+            _ => (3, false),
+        };
+        Self {
+            panel: crate::client_drawing::build_panel(
+                ui, scroll, doc_key, max_rows, with_grid, false, true,
+            ),
+            top: Cell::new(0),
+            height: Cell::new(0),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn refresh(
+        &self,
+        ui: &mut Ui<Msg>,
+        table: &str,
+        key: &Key,
+        project: &Project,
+        source: &AppBitmapSource,
+        base_top: i32,
+        group_width: i32,
+    ) {
+        let target = crate::client_drawing::target_for_record(project, table, key);
+        let height = crate::client_drawing::refresh_panel(
+            ui,
+            &self.panel,
+            project,
+            source,
+            target.as_ref(),
+            GROUP_X,
+            base_top,
+            group_width,
+        );
+        self.top.set(base_top);
+        self.height.set(height);
+    }
+
+    fn place(&self, ui: &mut Ui<Msg>, base_top: i32, group_width: i32) {
+        self.top.set(base_top);
+        let height = self.height.get();
+        if height > 0 {
+            ui[self.panel.group].set_bounds(GROUP_X, base_top, group_width, height);
+        }
+    }
+
+    fn extra(&self) -> i32 {
+        let height = self.height.get();
+        if height > 0 { height + 4 } else { 0 }
+    }
 }
 
 /// Mutable state of an NPC preview.
@@ -191,6 +260,7 @@ pub struct NpcPreview {
     pub animate_button: Handle<Button<Msg>>,
     pub action_combo: Handle<ComboBox<Msg>>,
     pub state: RefCell<NpcPreviewState>,
+    pub client_drawing: RecordClientDrawing,
     ground_tile: Option<BitmapRef>,
     source: AppBitmapSource,
 }
@@ -214,6 +284,7 @@ pub struct ItemPreview {
     /// Plain button opening the Preview Outfit dialog beside the preview.
     pub outfit_button: Handle<Button<Msg>>,
     pub state: RefCell<ItemPreviewState>,
+    pub client_drawing: RecordClientDrawing,
     /// Width of the preview host the item preview was last laid out for.
     layout_host_width: Cell<i32>,
     ground_tile: Option<BitmapRef>,
@@ -227,6 +298,7 @@ pub struct SpellPreview {
     pub play_button: Handle<Button<Msg>>,
     pub loop_button: Handle<Button<Msg>>,
     pub state: RefCell<SpellPreviewState>,
+    pub client_drawing: RecordClientDrawing,
     ground_tile: Option<BitmapRef>,
     source: AppBitmapSource,
 }
@@ -568,15 +640,22 @@ pub(crate) fn item_character_preview_frame_equipment(
         ITEM_CHARACTER_VIEWPORT.0,
         ITEM_CHARACTER_VIEWPORT.1,
     );
-    let sprites = character_sprites(
-        appearance,
-        equipment,
-        direction,
-        action,
-        frame,
-        crate::gfx_preview::character_stage_anchor(stage.anchor),
-        source,
+    let anchor = crate::gfx_preview::character_stage_anchor(stage.anchor);
+    let mut sprites = character_sprites(
+        appearance, equipment, direction, action, frame, anchor, source,
     );
+    // `K/TMainForm.cpp:1850-1879`: the swing effect appears on attack frames 2+.
+    if action == CharacterAction::Attack
+        && frame >= 2
+        && let Some(weapon) = equipment.weapon
+    {
+        sprites.extend(swing_effect_sprites(
+            source,
+            weapon.value,
+            direction,
+            anchor,
+        ));
+    }
     let subject = sprite_bounds(&sprites, source);
     let view = display_character_viewport();
     let camera = fit_camera_to_sprites(&sprites, source, view, character_camera());
@@ -610,11 +689,22 @@ pub(crate) fn item_character_preview_frame(
 }
 
 /// Builds the spell effect preview frame and its fit camera.
+#[cfg(test)]
 pub(crate) fn spell_preview_frame_scene(
     graphic: i64,
     frame: u32,
     source: &AppBitmapSource,
     ground: Option<BitmapRef>,
+) -> PreviewFrame {
+    spell_preview_frame_scene_with_clock(graphic, frame, source, ground, None)
+}
+
+pub(crate) fn spell_preview_frame_scene_with_clock(
+    graphic: i64,
+    frame: u32,
+    source: &AppBitmapSource,
+    ground: Option<BitmapRef>,
+    clock: Option<Clock>,
 ) -> PreviewFrame {
     let stage = iso_stage::iso_stage(
         source,
@@ -623,30 +713,39 @@ pub(crate) fn spell_preview_frame_scene(
         SPELL_PREVIEW_HEIGHT as i32,
     );
     let tile_anchor = stage.anchor;
-    let mut sprites = effect_sprites(
-        graphic,
-        frame,
-        EffectAnchor::Actor(tile_anchor),
-        EffectLayer::Behind,
-        source,
-    );
-    sprites.extend(character_sprites(
-        Appearance::new(Gender::Female),
-        Equipment::none(),
-        Direction::Down,
-        CharacterAction::Stand,
-        0,
-        crate::gfx_preview::character_stage_anchor(tile_anchor),
-        source,
-    ));
-    for layer in [EffectLayer::Blend, EffectLayer::Front] {
-        sprites.extend(effect_sprites(
-            graphic,
-            frame,
-            EffectAnchor::Actor(tile_anchor),
-            layer,
-            source,
-        ));
+    let mut sprites = Vec::new();
+    for layer in EffectLayer::ALL {
+        let layer_sprites = match clock {
+            Some(clock) => eostudio_render::effects::effect_sprites_with_clock(
+                graphic,
+                frame,
+                EffectAnchor::Actor(tile_anchor),
+                layer,
+                source,
+                clock,
+            ),
+            None => effect_sprites(
+                graphic,
+                frame,
+                EffectAnchor::Actor(tile_anchor),
+                layer,
+                source,
+            ),
+        };
+        if layer == EffectLayer::Behind {
+            sprites.extend(layer_sprites);
+            sprites.extend(character_sprites(
+                Appearance::new(Gender::Female),
+                Equipment::none(),
+                Direction::Down,
+                CharacterAction::Stand,
+                0,
+                crate::gfx_preview::character_stage_anchor(tile_anchor),
+                source,
+            ));
+        } else {
+            sprites.extend(layer_sprites);
+        }
     }
     let subject = sprite_bounds(&sprites, source);
     let view = SPELL_VIEW_SIZE;
@@ -734,6 +833,7 @@ const ITEM_OUTFIT_BUTTON_BOUNDS: (i32, i32, i32, i32) = (342, ITEM_POSE_ROW_Y, 7
 fn item_pose_frame(action: CharacterAction) -> u8 {
     match action {
         CharacterAction::Ranged => 1,
+        CharacterAction::Attack => 2,
         _ => 0,
     }
 }
@@ -892,6 +992,7 @@ pub(crate) fn build_preview(
             );
             let graphic = graphic_value(project, "npcs", record, "gfx021");
             let ground_tile = iso_stage::ground_tile(project, source);
+            let client_drawing = RecordClientDrawing::build(ui, scroll, doc_key, table);
             let preview = NpcPreview {
                 group,
                 viewport,
@@ -910,12 +1011,14 @@ pub(crate) fn build_preview(
                     view: PreviewView::new(),
                     view_revision: 0,
                 }),
+                client_drawing,
                 ground_tile,
                 source: source.clone(),
             };
             let record_preview = RecordPreview::Npc(preview);
             refresh_preview(ui, table, key, &record_preview, project);
-            (Some(record_preview), y + NPC_PREVIEW_GROUP_HEIGHT + 4)
+            let height = record_preview.current_host_height();
+            (Some(record_preview), y + height)
         }
         "items" => {
             let group = add_preview_group(
@@ -1085,6 +1188,7 @@ pub(crate) fn build_preview(
             );
             let project_outfit = source.project_outfit();
             let initial = item_preview_appearance(source, project, Some(record), &project_outfit);
+            let client_drawing = RecordClientDrawing::build(ui, scroll, doc_key, table);
             let preview = ItemPreview {
                 group,
                 icon_viewport,
@@ -1099,6 +1203,7 @@ pub(crate) fn build_preview(
                 pose_label,
                 pose_buttons,
                 outfit_button,
+                client_drawing,
                 layout_host_width: Cell::new(ITEM_PREVIEW_GROUP_WIDTH + 2 * GROUP_X),
                 state: RefCell::new(ItemPreviewState {
                     direction: Direction::Down,
@@ -1122,12 +1227,8 @@ pub(crate) fn build_preview(
             };
             let record_preview = RecordPreview::Item(preview);
             refresh_preview(ui, table, key, &record_preview, project);
-            (
-                Some(record_preview),
-                // Leave four pixels for the scroll box border so the controls
-                // fit without scroll bars.
-                y + ITEM_PREVIEW_GROUP_HEIGHT + 2 + ITEM_APPEARANCE_HEIGHT + 4,
-            )
+            let height = record_preview.current_host_height();
+            (Some(record_preview), y + height)
         }
         "spells" => {
             let group = add_preview_group(
@@ -1185,6 +1286,7 @@ pub(crate) fn build_preview(
             );
             let graphic = graphic_value(project, "spells", record, "gfx024");
             let ground_tile = iso_stage::ground_tile(project, source);
+            let client_drawing = RecordClientDrawing::build(ui, scroll, doc_key, table);
             let preview = SpellPreview {
                 group,
                 viewport,
@@ -1199,23 +1301,34 @@ pub(crate) fn build_preview(
                     view: PreviewView::new(),
                     view_revision: 0,
                 }),
+                client_drawing,
                 ground_tile,
                 source: source.clone(),
             };
             let record_preview = RecordPreview::Spell(preview);
             refresh_preview(ui, table, key, &record_preview, project);
-            (Some(record_preview), y + SPELL_PREVIEW_GROUP_HEIGHT + 4)
+            let height = record_preview.current_host_height();
+            (Some(record_preview), y + height)
         }
         _ => (None, y),
     }
 }
 
-fn npc_preview_frame(clock: Clock, graphic: i64, action: NpcAction, animate: bool) -> u8 {
+fn npc_preview_frame(
+    clock: Clock,
+    tables: &eostudio_core::client_tables::ClientTables,
+    graphic: i64,
+    action: NpcAction,
+    animate: bool,
+) -> u8 {
     if !animate {
         return 0;
     }
     match action {
-        NpcAction::Stand => npc_frame_for(clock, graphic, NpcAction::Stand, 0).unwrap_or(0),
+        NpcAction::Stand => {
+            eostudio_render::npc_frame_for_with(clock, tables, graphic, NpcAction::Stand, 0)
+                .unwrap_or(0)
+        }
         NpcAction::Walk | NpcAction::Attack | NpcAction::AltAttack => {
             (clock.animate_passes() % 4) as u8
         }
@@ -1232,9 +1345,17 @@ fn refresh_npc(ui: &mut Ui<Msg>, preview: &NpcPreview, table: &str, key: &Key, p
         state.graphic = graphic;
         state.clock = Clock::default();
     }
-    let frame = npc_preview_frame(state.clock, state.graphic, state.action, state.animate);
+    let tables = preview.source.client_tables();
+    let frame = npc_preview_frame(
+        state.clock,
+        &tables,
+        state.graphic,
+        state.action,
+        state.animate,
+    );
     let scene_key = NpcSceneKey {
         view_revision: state.view_revision,
+        tables_generation: preview.source.client_tables_generation(),
         graphic: state.graphic,
         direction: state.direction,
         action: state.action,
@@ -1242,26 +1363,35 @@ fn refresh_npc(ui: &mut Ui<Msg>, preview: &NpcPreview, table: &str, key: &Key, p
         animate: state.animate,
         tile: preview.ground_tile,
     };
-    if state.last_key.as_ref() == Some(&scene_key) {
-        return;
+    if state.last_key.as_ref() != Some(&scene_key) {
+        let rendered = npc_preview_frame_scene(
+            state.graphic,
+            state.direction,
+            state.action,
+            frame,
+            &preview.source,
+            preview.ground_tile,
+        );
+        let camera = state.view.apply(rendered.camera);
+        ui[preview.viewport]
+            .renderer_mut()
+            .set_scene(rendered.scene, camera);
+        if ui[preview.viewport].is_animating() != state.animate {
+            ui[preview.viewport].set_animating(state.animate);
+        }
+        sync_direction_buttons(ui, &preview.direction_buttons, state.direction);
+        state.last_key = Some(scene_key);
     }
-    let rendered = npc_preview_frame_scene(
-        state.graphic,
-        state.direction,
-        state.action,
-        frame,
+    drop(state);
+    preview.client_drawing.refresh(
+        ui,
+        table,
+        key,
+        project,
         &preview.source,
-        preview.ground_tile,
+        NPC_PREVIEW_GROUP_HEIGHT + 4,
+        NPC_PREVIEW_GROUP_WIDTH,
     );
-    let camera = state.view.apply(rendered.camera);
-    ui[preview.viewport]
-        .renderer_mut()
-        .set_scene(rendered.scene, camera);
-    if ui[preview.viewport].is_animating() != state.animate {
-        ui[preview.viewport].set_animating(state.animate);
-    }
-    sync_direction_buttons(ui, &preview.direction_buttons, state.direction);
-    state.last_key = Some(scene_key);
 }
 
 /// Raw EIF item `size` (`ItemSize` 0..=7) from the record's schema enum.
@@ -1596,7 +1726,17 @@ fn refresh_item(
         state.appearance = appearance;
         state.previews = previews;
     }
-    layout_item_preview(ui, preview, preview.layout_host_width.get());
+    let host_width = preview.layout_host_width.get();
+    let base_height = layout_item_preview(ui, preview, host_width);
+    preview.client_drawing.refresh(
+        ui,
+        table,
+        key,
+        project,
+        &preview.source,
+        base_height,
+        (host_width - 2 * GROUP_X).max(120),
+    );
     let show_character = preview
         .state
         .borrow()
@@ -1606,6 +1746,7 @@ fn refresh_item(
     let mut state = preview.state.borrow_mut();
     let inventory_key = InventorySceneKey {
         view_revision: state.view_revision,
+        tables_generation: preview.source.client_tables_generation(),
         graphic,
         size,
     };
@@ -1629,6 +1770,7 @@ fn refresh_item(
     }
     let ground_key = IconSceneKey {
         view_revision: state.view_revision,
+        tables_generation: preview.source.client_tables_generation(),
         graphic,
         tile: preview.ground_tile,
     };
@@ -1645,6 +1787,7 @@ fn refresh_item(
     let frame = item_pose_frame(action);
     let char_key = ItemSceneKey {
         view_revision: state.view_revision,
+        tables_generation: preview.source.client_tables_generation(),
         graphic,
         size,
         equipment,
@@ -1676,20 +1819,27 @@ fn refresh_item(
     }
 }
 
-fn spell_frame_and_finished(graphic: i64, clock: Clock, looping: bool) -> (u32, bool) {
+fn spell_frame_and_finished(
+    tables: &eostudio_core::client_tables::ClientTables,
+    graphic: i64,
+    clock: Clock,
+    looping: bool,
+) -> (u32, bool) {
     if graphic <= 0 {
         return (0, false);
     }
     let Ok(effect_id) = u8::try_from(graphic - 1) else {
         return (0, false);
     };
-    let Some(timing) = effect_timing(effect_id) else {
+    let Some(timing) = eostudio_render::effect_timing_with(tables, effect_id) else {
         return (0, false);
     };
     let frames = u64::from(timing.frames.max(1));
     let total = frames.saturating_mul(u64::from(timing.loops.max(1)));
     let passes = clock.animate_passes();
-    let start = u64::from(effect_preview_start_frame(graphic));
+    let start = u64::from(eostudio_render::effect_preview_start_frame_with(
+        tables, graphic,
+    ));
     let frame_passes = passes.saturating_add(start);
     if looping {
         ((frame_passes % frames) as u32, false)
@@ -1716,9 +1866,12 @@ fn refresh_spell(
         state.graphic = graphic;
         state.clock = Clock::default();
     }
-    let (frame, finished) = spell_frame_and_finished(state.graphic, state.clock, state.looping);
+    let tables = preview.source.client_tables();
+    let (frame, finished) =
+        spell_frame_and_finished(&tables, state.graphic, state.clock, state.looping);
     let scene_key = SpellSceneKey {
         view_revision: state.view_revision,
+        tables_generation: preview.source.client_tables_generation(),
         graphic: state.graphic,
         frame,
     };
@@ -1728,8 +1881,13 @@ fn refresh_spell(
         // half-blended and solid layers on top
         // (`eo-verity/client/game-0.3.29k/TMainForm.cpp:1760-1849,1956-1982`;
         // `docs/rendering/effects.md` §3.4-3.6).
-        let rendered =
-            spell_preview_frame_scene(state.graphic, frame, &preview.source, preview.ground_tile);
+        let rendered = spell_preview_frame_scene_with_clock(
+            state.graphic,
+            frame,
+            &preview.source,
+            preview.ground_tile,
+            Some(state.clock),
+        );
         let camera = state.view.apply(rendered.camera);
         ui[preview.viewport]
             .renderer_mut()
@@ -1743,9 +1901,43 @@ fn refresh_spell(
     } else if ui[preview.viewport].is_animating() != state.playing {
         ui[preview.viewport].set_animating(state.playing);
     }
+    drop(state);
+    preview.client_drawing.refresh(
+        ui,
+        table,
+        key,
+        project,
+        &preview.source,
+        SPELL_PREVIEW_GROUP_HEIGHT + 4,
+        SPELL_PREVIEW_GROUP_WIDTH,
+    );
 }
 
 impl RecordPreview {
+    fn client_drawing(&self) -> &RecordClientDrawing {
+        match self {
+            Self::Npc(preview) => &preview.client_drawing,
+            Self::Item(preview) => &preview.client_drawing,
+            Self::Spell(preview) => &preview.client_drawing,
+        }
+    }
+
+    /// Content height of the ordinary preview without the Client Drawing
+    /// section.
+    pub fn base_host_height(&self) -> i32 {
+        match self {
+            Self::Npc(_) => NPC_PREVIEW_GROUP_HEIGHT + 4,
+            Self::Item(preview) => preview.client_drawing.top.get(),
+            Self::Spell(_) => SPELL_PREVIEW_GROUP_HEIGHT + 4,
+        }
+    }
+
+    /// Current content height of the preview host, including the Client
+    /// Drawing section when it is shown.
+    fn current_host_height(&self) -> i32 {
+        self.base_host_height() + self.client_drawing().extra()
+    }
+
     /// The preview group box in the record header.
     pub fn group(&self) -> Handle<GroupBox> {
         match self {
@@ -1772,14 +1964,17 @@ impl RecordPreview {
     /// Lays the preview out for a host of `host_width` pixels and returns the
     /// content height the host should give it.
     pub fn layout_at_width(&self, ui: &mut Ui<Msg>, host_width: i32) -> i32 {
-        match self {
+        let (base, group_width) = match self {
             Self::Item(preview) => {
                 preview.layout_host_width.set(host_width);
-                layout_item_preview(ui, preview, host_width)
+                let base = layout_item_preview(ui, preview, host_width);
+                (base, (host_width - 2 * GROUP_X).max(120))
             }
-            Self::Npc(_) => NPC_PREVIEW_GROUP_HEIGHT + 4,
-            Self::Spell(_) => SPELL_PREVIEW_GROUP_HEIGHT + 4,
-        }
+            Self::Npc(_) => (NPC_PREVIEW_GROUP_HEIGHT + 4, NPC_PREVIEW_GROUP_WIDTH),
+            Self::Spell(_) => (SPELL_PREVIEW_GROUP_HEIGHT + 4, SPELL_PREVIEW_GROUP_WIDTH),
+        };
+        self.client_drawing().place(ui, base, group_width);
+        base + self.client_drawing().extra()
     }
 
     /// Collects preview controls that lie outside their group's inner rect
