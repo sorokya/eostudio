@@ -3310,6 +3310,17 @@ mod tests {
             run.value("game.amount_text"),
             Some(&GuiValue::Text("50".to_owned()))
         );
+
+        // Escape resets the amount box text to its minimum, not empty.
+        run.key("Escape");
+        assert_eq!(
+            run.value("game.amount_text"),
+            Some(&GuiValue::Text("1".to_owned()))
+        );
+
+        // Cancel closes the amount box.
+        click_action(&mut run, "amount.cancel");
+        assert!(!run.is_open("amount-box"));
     }
 
     #[test]
