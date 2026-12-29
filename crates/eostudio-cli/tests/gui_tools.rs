@@ -99,3 +99,115 @@ fn gui_check_reports_a_parse_error_for_a_broken_file() {
     assert!(stdout.contains("parse error"), "{stdout}");
     assert!(stdout.contains("demo.toml"), "{stdout}");
 }
+
+#[test]
+fn gui_compare_does_not_worsen_past_baseline() {
+    let Some(testdata) = eostudio_testdata::path() else {
+        eprintln!("skipping gui_compare_does_not_worsen_past_baseline: test data missing");
+        return;
+    };
+    let reference = testdata
+        .parent()
+        .expect("testdata has a parent")
+        .join("gui-reference");
+    let gfx = testdata.join("client-0.3.29k/gfx");
+    if !reference.join("index.json").is_file() || !gfx.is_dir() {
+        eprintln!(
+            "skipping gui_compare_does_not_worsen_past_baseline: {} or {} missing",
+            reference.display(),
+            gfx.display()
+        );
+        return;
+    }
+    let temp = TempDir::new("compare");
+    let output = Command::new(binary())
+        .args(["gui-compare"])
+        .arg(&reference)
+        .arg("--gfx")
+        .arg(&gfx)
+        .arg("--out")
+        .arg(&temp.0)
+        .output()
+        .expect("run gui-compare");
+    assert!(
+        output.status.success(),
+        "gui-compare failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report_path = temp.0.join("report.json");
+    let report: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&report_path).expect("read report.json"))
+            .expect("valid report.json");
+    assert!(
+        report["missing_previews"]
+            .as_array()
+            .is_some_and(Vec::is_empty),
+        "missing previews: {}",
+        report["missing_previews"]
+    );
+    let captures = report["captures"].as_array().expect("captures array");
+    assert_eq!(captures.len(), 469, "reference capture count changed");
+    // Small baseline table: (screen, max reference-only, max model-only, minimum pixel share).
+    // Every screen not in this table must have no differences and a 100% pixel share.
+    let baseline = [
+        ("barber", 3usize, 0usize, 0.9791f64),
+        ("chest", 2, 0, 0.9485),
+        ("crafter", 0, 0, 0.9972),
+        ("hotkeys", 0, 0, 0.9916),
+        ("inventory-tooltip", 0, 0, 0.9978),
+        ("learn", 8, 0, 0.9782),
+        ("main", 0, 2, 0.9701),
+        ("memo", 1, 0, 0.9778),
+        ("paperdoll", 0, 0, 0.9887),
+        ("quest", 4, 0, 0.9681),
+        ("report", 2, 0, 0.9773),
+        ("trade", 8, 0, 0.9652),
+    ];
+    let mut per_screen: std::collections::BTreeMap<&str, (usize, usize, f64)> =
+        std::collections::BTreeMap::new();
+    for capture in captures {
+        let screen = capture["screen"].as_str().expect("screen");
+        let entry = per_screen.entry(screen).or_insert((0, 0, 1.0));
+        entry.0 += capture["reference_only"].as_u64().expect("reference_only") as usize;
+        entry.1 += capture["model_only"].as_u64().expect("model_only") as usize;
+        let share = capture["pixel_share"].as_f64().expect("pixel_share");
+        entry.2 = entry.2.min(share);
+    }
+    for (screen, (reference_only, model_only, pixel_share)) in &per_screen {
+        let (_, max_ref, max_model, floor) = baseline
+            .iter()
+            .copied()
+            .find(|(name, ..)| name == screen)
+            .unwrap_or((*screen, 0, 0, 1.0 - 1e-9));
+        assert!(
+            *reference_only <= max_ref,
+            "{screen}: reference-only {reference_only} worse than baseline {max_ref}"
+        );
+        assert!(
+            *model_only <= max_model,
+            "{screen}: model-only {model_only} worse than baseline {max_model}"
+        );
+        assert!(
+            *pixel_share + 1e-12 >= floor,
+            "{screen}: pixel share {pixel_share:.6} worse than baseline {floor:.6}"
+        );
+    }
+    let total_ref: usize = per_screen.values().map(|entry| entry.0).sum();
+    let total_model: usize = per_screen.values().map(|entry| entry.1).sum();
+    assert!(total_ref <= 28, "reference-only total {total_ref} > 28");
+    assert!(total_model <= 2, "model-only total {total_model} > 2");
+
+    // The comparison document must keep a table row for every recording.
+    let docs = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/gui/comparison.md");
+    let comparison = fs::read_to_string(&docs)
+        .unwrap_or_else(|error| panic!("reading {}: {error}", docs.display()));
+    for capture in captures {
+        let file = capture["file"].as_str().expect("file");
+        let stem = file.trim_end_matches(".json");
+        assert!(
+            comparison.contains(&format!("`{stem}`")),
+            "comparison.md is missing recording `{stem}`"
+        );
+    }
+}

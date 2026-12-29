@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::model::*;
-use super::template::{parse_template, render_parts, render_template};
+use super::template::{TemplatePart, parse_template, render_parts, render_template};
 
 /// State of the client used to evaluate a screen.
 #[derive(Debug, Clone, Default)]
@@ -157,12 +157,31 @@ pub struct DrawText {
     pub alpha: u8,
     pub underline: bool,
     pub bold: bool,
+    /// True when the words come from a value rather than fixed UI text.
+    pub content: bool,
     /// X anchor (left, center or right according to `align`).
     pub x: i32,
     pub y: i32,
     pub width: i32,
     pub height: i32,
     pub align: Align,
+}
+
+/// The client graphics library and resource rule for a numeric picture value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GraphicSource {
+    /// `gfx023`, inventory/sub-item resource `2 * graphic + 100`.
+    ItemIcon,
+    /// `gfx023`, map/ground item resource `2 * graphic + 99`.
+    ItemGround,
+    /// `gfx025`, spell/skill icon `graphic + 100`, normal frame.
+    SpellIcon,
+    /// `gfx025`, spell/skill icon frame 1 (highlighted).
+    SpellIconHighlight,
+    /// `gfx021`, NPC standing frame `40 * graphic + 61`.
+    NpcFrame,
+    /// `gfx008`, head and neck crop from the character stand sheet.
+    Head,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -172,6 +191,7 @@ pub struct DrawGraphic {
     pub rect: Rect,
     pub align: Align,
     pub alpha: u8,
+    pub source: GraphicSource,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -630,6 +650,16 @@ fn wrap_paragraph(paragraph: &str, wrap_width: i32, size: i32, lines: &mut Vec<S
     }
 }
 
+fn template_is_content(template: &str) -> bool {
+    parse_template(template)
+        .map(|parts| {
+            parts
+                .iter()
+                .any(|part| matches!(part, TemplatePart::Value { .. }))
+        })
+        .unwrap_or(false)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_text_lines(
     element: &Element,
@@ -689,6 +719,7 @@ fn draw_text_lines(
                 alpha: resolved.alpha.unwrap_or(255),
                 underline,
                 bold,
+                content: template_is_content(text_template),
                 x,
                 y: y + index as i32 * line_height,
                 width: resolved.rect[2],
@@ -890,6 +921,7 @@ fn draw_edit(
             alpha: resolved.alpha.unwrap_or(255),
             underline,
             bold,
+            content: true,
             x: x + 5,
             y: y + 3,
             width: width - 8,
@@ -916,6 +948,7 @@ fn draw_edit(
                 alpha: resolved.alpha.unwrap_or(255),
                 underline,
                 bold,
+                content: false,
                 x: x + width - 27,
                 y: y + 2,
                 width: 0,
@@ -995,6 +1028,7 @@ fn draw_credits_special(
                 alpha: resolved.alpha.unwrap_or(255),
                 underline: style.underline,
                 bold: style.bold,
+                content: true,
                 x: base_x + indent,
                 y,
                 width: 0,
@@ -1003,6 +1037,56 @@ fn draw_credits_special(
             }),
         });
     }
+}
+
+fn picture_graphic_source(ctx: &Context<'_>, key: &str, element_id: &str) -> GraphicSource {
+    let screen = ctx.screen.key.as_str();
+    if key.contains("spell") || key.contains("skill") {
+        if key.ends_with("drag_icon") {
+            return GraphicSource::SpellIconHighlight;
+        }
+        return GraphicSource::SpellIcon;
+    }
+    if screen == "notification" {
+        return if element_id == "spell-icon" {
+            GraphicSource::SpellIcon
+        } else {
+            GraphicSource::ItemIcon
+        };
+    }
+    if matches!(screen, "panel-spells" | "panel-skills") {
+        if key == "item.icon" && matches!(ctx.lookup("item.hovered"), Some(GuiValue::Flag(true))) {
+            return GraphicSource::SpellIconHighlight;
+        }
+        return GraphicSource::SpellIcon;
+    }
+    if screen == "learn" {
+        return GraphicSource::SpellIcon;
+    }
+    if screen == "hotkeys" {
+        return match key {
+            "item.icon" => GraphicSource::SpellIcon,
+            "item.graphic" => GraphicSource::ItemGround,
+            _ => GraphicSource::ItemIcon,
+        };
+    }
+    if screen == "memo" {
+        return if ctx.lookup_text("memo.page") == "npc" {
+            GraphicSource::NpcFrame
+        } else {
+            GraphicSource::ItemIcon
+        };
+    }
+    if matches!(screen, "chest" | "locker" | "crafter" | "shop" | "trade") {
+        return GraphicSource::ItemGround;
+    }
+    if matches!(screen, "paperdoll" | "main") {
+        return GraphicSource::ItemIcon;
+    }
+    if key.contains("head") {
+        return GraphicSource::Head;
+    }
+    GraphicSource::ItemIcon
 }
 
 fn draw_special(
@@ -1022,7 +1106,123 @@ fn draw_special(
         draw_credits_special(element, &item_resolved, ctx, output, list_entry);
         return;
     }
-    let settings = resolved.settings.clone().unwrap_or_default();
+    let mut settings = resolved.settings.clone().unwrap_or_default();
+    if name == "hair-styles" {
+        for key in [
+            "style",
+            "gender",
+            "skin",
+            "hair_color",
+            "hair_page",
+            "style_count",
+        ] {
+            if let Some(SettingValue::Text(value)) = settings.get(key).cloned()
+                && let Some(number) = ctx.lookup_number(&value)
+            {
+                settings.insert(key.to_owned(), SettingValue::Number(number));
+            }
+        }
+        let fill = |key: &str, source: &str, settings: &mut SettingMap| {
+            if !settings.contains_key(key) {
+                settings.insert(
+                    key.to_owned(),
+                    SettingValue::Number(ctx.lookup_number(source).unwrap_or(0)),
+                );
+            }
+        };
+        match ctx.screen.key.as_str() {
+            "create-character" => {
+                fill("gender", "menu.preview.gender", &mut settings);
+                fill("skin", "menu.preview.skin", &mut settings);
+                fill("hair_color", "menu.preview.hair_color", &mut settings);
+                fill("hair_page", "menu.preview.hair_page", &mut settings);
+                fill(
+                    "style_count",
+                    "menu.preview.hair_style_count",
+                    &mut settings,
+                );
+            }
+            "barber" => {
+                fill("gender", "barber.preview.gender", &mut settings);
+                fill("skin", "barber.preview.skin", &mut settings);
+                fill("hair_color", "barber.hair_color", &mut settings);
+            }
+            _ => {}
+        }
+    }
+    if name == "document-picture" {
+        for key in [
+            "graphic",
+            "library",
+            "scroll_x",
+            "scroll_y",
+            "image_width",
+            "image_height",
+            "scrolls_x",
+            "scrolls_y",
+            "view_left",
+            "view_top",
+            "view_width",
+            "view_height",
+            "arrow_blink_down",
+            "arrow_blink_left",
+            "arrow_blink_right",
+            "arrow_blink_up",
+            "arrow_dimmed_offset",
+            "arrow_fade_mod",
+            "arrow_lit_ticks",
+            "arrow_open_ticks",
+        ] {
+            if let Some(SettingValue::Text(value)) = settings.get(key).cloned()
+                && let Some(number) = ctx.lookup_number(&value)
+            {
+                settings.insert(key.to_owned(), SettingValue::Number(number));
+            }
+        }
+    }
+    if name == "captcha-picture" {
+        for key in [
+            "frame",
+            "hidden_letter",
+            "second_hidden_letter",
+            "noise_row",
+            "noise_offset",
+            "decoy_letter",
+            "decoy_slot",
+            "decoy_y",
+        ] {
+            if let Some(SettingValue::Text(value)) = settings.get(key).cloned()
+                && let Some(number) = ctx.lookup_number(&value)
+            {
+                settings.insert(key.to_owned(), SettingValue::Number(number));
+            }
+        }
+        for key in ["answer", "decoy_letter"] {
+            if let Some(SettingValue::Text(value)) = settings.get(key).cloned() {
+                settings.insert(key.to_owned(), SettingValue::Text(ctx.lookup_text(&value)));
+            }
+        }
+        if let Some(SettingValue::Text(value)) = settings.get("letter_offsets").cloned() {
+            let offsets = match ctx.lookup(&value) {
+                Some(GuiValue::List(items)) => items
+                    .iter()
+                    .map(|item| {
+                        let number = match item {
+                            GuiValue::Map(map) => map
+                                .get("item.offset")
+                                .or_else(|| map.get("offset"))
+                                .and_then(GuiValue::as_number)
+                                .unwrap_or(0),
+                            other => other.as_number().unwrap_or(0),
+                        };
+                        SettingValue::Number(number)
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            };
+            settings.insert("letter_offsets".to_owned(), SettingValue::List(offsets));
+        }
+    }
     output.push(DrawItem {
         element: element.id.clone(),
         list_entry,
@@ -1328,8 +1528,8 @@ fn draw_normal_element(
                     if drawable {
                         let (px, py) = match align {
                             Align::Center => (
-                                x + (resolved.rect[2] - rect[2]) / 2,
-                                y + (resolved.rect[3] - rect[3]) / 2,
+                                x + resolved.rect[2] / 2 - rect[2] / 2,
+                                y + resolved.rect[3] / 2 - rect[3] / 2,
                             ),
                             _ => (x, y),
                         };
@@ -1357,6 +1557,7 @@ fn draw_normal_element(
                 }
             }
             if !drawn {
+                let source = picture_graphic_source(ctx, &key, &element.id);
                 output.push(DrawItem {
                     element: element.id.clone(),
                     list_entry,
@@ -1367,6 +1568,7 @@ fn draw_normal_element(
                         rect: [x, y, resolved.rect[2], resolved.rect[3]],
                         align,
                         alpha: resolved.alpha.unwrap_or(255),
+                        source,
                     }),
                 });
             }
@@ -1451,14 +1653,7 @@ fn draw_normal_element(
                     let height = drawn.min(rect[3]);
                     let horizontal = matches!(direction.as_str(), "left" | "right");
                     let (sx, sy, dw, dh, px, py) = match direction.as_str() {
-                        "left" => (
-                            rect[0] + rect[2] - width,
-                            rect[1],
-                            width,
-                            rect[3],
-                            x + length - width,
-                            y,
-                        ),
+                        "left" => (rect[0], rect[1], width, rect[3], x + length - width, y),
                         "up" => (
                             rect[0],
                             rect[1] + rect[3] - height,

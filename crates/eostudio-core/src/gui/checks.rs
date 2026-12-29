@@ -318,6 +318,11 @@ pub fn check(data: &GuiData, sizes: Option<SizeLookup<'_>>) -> Vec<Finding> {
     }
     let mut accepted: std::collections::BTreeMap<(String, String), Vec<String>> =
         std::collections::BTreeMap::new();
+    for sprite in data.sprites.values() {
+        if !sprite.accept.is_empty() {
+            accepted.insert((String::new(), sprite.key.clone()), sprite.accept.clone());
+        }
+    }
     for screen in data.screens.values() {
         for element in &screen.elements {
             if !element.accept.is_empty() {
@@ -329,8 +334,9 @@ pub fn check(data: &GuiData, sizes: Option<SizeLookup<'_>>) -> Vec<Finding> {
         }
     }
     findings.retain(|finding| {
-        if let (Some(screen), Some(element)) = (&finding.screen, &finding.element)
-            && let Some(kinds) = accepted.get(&(screen.clone(), element.clone()))
+        if let Some(element) = &finding.element
+            && let Some(kinds) =
+                accepted.get(&(finding.screen.clone().unwrap_or_default(), element.clone()))
             && kinds.iter().any(|kind| kind == finding.kind)
         {
             return false;

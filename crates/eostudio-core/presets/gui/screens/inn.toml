@@ -239,6 +239,7 @@ name = "Inn scroll bar"
 kind = "scrollbar"
 rect = [252, 44, 16, 200]
 target = "lines"
+position = { value = "inn.thumb_offset" }
 up = { rect = [252, 44, 16, 15], hit = [252, 44, 16, 16], sprite = "window.scroll-up" }
 down = { rect = [252, 228, 16, 15], hit = [252, 228, 16, 16], sprite = "window.scroll-down" }
 thumb = { rect = [252, 60, 16, 15], hit = [252, 58, 16, 16], sprite = "window.scroll-thumb" }
@@ -274,34 +275,173 @@ accept = ["overlapping-click-areas"]
 sprite = "game.button-5"
 
 [[preview]]
-name = "Inn menu"
+name = "menu"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
+"inn.hovered_row" = 1
+"inn.npc_name" = "Innkeeper"
 "inn.page" = "menu"
+"inn.scroll" = 0
+"inn.thumb_offset" = 0
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
 
 [[preview]]
-name = "Inn citizenship services"
+name = "citizen-menu"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
+"inn.hovered_row" = 1
+"inn.npc_name" = "Innkeeper"
 "inn.page" = "citizenship"
+"inn.scroll" = 0
+"inn.thumb_offset" = 0
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
 
 [[preview]]
-name = "Inn sign up"
+name = "question-page"
+hover = "lines#1"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
+"inn.hovered_row" = -1
+"inn.lines" = [{ "item.link" = false, "item.text" = "To become a citizen answer this question:" }, { "item.link" = false, "item.text" = "" }, { "item.link" = false, "item.text" = "What is the name of our town?" }, { "item.link" = true, "item.text" = " Evergreen" }, { "item.link" = true, "item.text" = " Riverside" }, { "item.link" = true, "item.text" = " Northwind" }]
+"inn.npc_name" = "Innkeeper"
 "inn.page" = "sign-up"
+"inn.scroll" = 0
+"inn.thumb_offset" = 0
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
 
 [[preview]]
-name = "Inn unsubscribe"
+name = "long-scrolled-middle"
+hover = "lines#9"
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
+"inn.hovered_row" = -1
+"inn.lines" = [{ "item.link" = false, "item.text" = "Inn notice line 1" }, { "item.link" = false, "item.text" = "Inn notice line 2" }, { "item.link" = false, "item.text" = "Inn notice line 3" }, { "item.link" = false, "item.text" = "Inn notice line 4" }, { "item.link" = false, "item.text" = "Inn notice line 5" }, { "item.link" = false, "item.text" = "Inn notice line 6" }, { "item.link" = false, "item.text" = "Inn notice line 7" }, { "item.link" = false, "item.text" = "Inn notice line 8" }, { "item.link" = false, "item.text" = "Inn notice line 9" }, { "item.link" = false, "item.text" = "Inn notice line 10" }, { "item.link" = false, "item.text" = "Inn notice line 11" }, { "item.link" = false, "item.text" = "Inn notice line 12" }, { "item.link" = false, "item.text" = "Inn notice line 13" }, { "item.link" = false, "item.text" = "Inn notice line 14" }, { "item.link" = false, "item.text" = "Inn notice line 15" }, { "item.link" = false, "item.text" = "Inn notice line 16" }, { "item.link" = false, "item.text" = "Inn notice line 17" }, { "item.link" = false, "item.text" = "Inn notice line 18" }, { "item.link" = false, "item.text" = "Inn notice line 19" }, { "item.link" = false, "item.text" = "Inn notice line 20" }, { "item.link" = false, "item.text" = "Inn notice line 21" }, { "item.link" = false, "item.text" = "Inn notice line 22" }, { "item.link" = false, "item.text" = "Inn notice line 23" }, { "item.link" = false, "item.text" = "Inn notice line 24" }]
+"inn.npc_name" = "Innkeeper"
+"inn.page" = "sign-up"
+"inn.scroll" = 8
+"inn.thumb_offset" = 52
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+
+[[preview]]
+name = "back-hover"
+hover = ["back", "close"]
+open = ["main", "hud", "actor-overlays", "status-icons", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"inn.hovered_row" = 1
+"inn.npc_name" = "Innkeeper"
+"inn.page" = "citizenship"
+"inn.scroll" = 0
+"inn.thumb_offset" = 0
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Welcome to Endless Online! Server news and announcements appear here.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Double experience weekend starts on Friday and ends on Monday evening.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 0
+
+[[preview]]
+name = "sign-up"
+hover = "lines#3"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"inn.hovered_row" = -1
+"inn.lines" = [{ "item.link" = false, "item.text" = "Sign up" }, { "item.link" = false, "item.text" = "You are about to request to become a " }, { "item.link" = false, "item.text" = "citizen of this town which require you to " }, { "item.link" = false, "item.text" = "do a small test." }, { "item.link" = false, "item.text" = "If you are able to complete the test, you " }, { "item.link" = false, "item.text" = "will become a citizen and your " }, { "item.link" = false, "item.text" = "spawnpoint will be near this town." }, { "item.link" = true, "item.text" = " *Click here to take the test" }]
+"inn.npc_name" = "Innkeeper"
+"inn.page" = "sign-up"
+"inn.scroll" = 0
+"inn.thumb_offset" = 0
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+
+[[preview]]
+name = "unsubscribe"
+hover = "lines#2"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"inn.hovered_row" = -1
+"inn.lines" = [{ "item.link" = false, "item.text" = "Unsubscribe" }, { "item.link" = false, "item.text" = "You are about to give up your citizenship " }, { "item.link" = false, "item.text" = "of this town. Your current spawnppoint " }, { "item.link" = false, "item.text" = "will be reset as well." }, { "item.link" = true, "item.text" = " *Click here to unsubscribe" }]
+"inn.npc_name" = "Innkeeper"
 "inn.page" = "unsubscribe"
+"inn.scroll" = 0
+"inn.thumb_offset" = 0
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
 
 [[preview]]
-name = "Inn sign up, empty"
+name = "main-close-hover"
+hover = "close"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
-"inn.lines" = []
-"inn.page" = "sign-up"
+"inn.hovered_row" = 2
+"inn.npc_name" = "Innkeeper"
+"inn.page" = "menu"
+"inn.scroll" = 0
+"inn.thumb_offset" = 0
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
 
 [[preview]]
-name = "Inn sign up, long list"
+name = "back-only-hover"
+hover = "back"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
 [preview.values]
-"inn.lines" = [{ "item.hovered" = false, "item.link" = false, "item.text" = "Line 1" }, { "item.hovered" = false, "item.link" = false, "item.text" = "Line 2" }, { "item.hovered" = false, "item.link" = false, "item.text" = "Line 3" }, { "item.hovered" = false, "item.link" = false, "item.text" = "Line 4" }, { "item.hovered" = false, "item.link" = false, "item.text" = "Line 5" }, { "item.hovered" = false, "item.link" = false, "item.text" = "Line 6" }, { "item.hovered" = false, "item.link" = false, "item.text" = "Line 7" }, { "item.hovered" = false, "item.link" = false, "item.text" = "Line 8" }, { "item.hovered" = false, "item.link" = false, "item.text" = "Line 9" }, { "item.hovered" = false, "item.link" = false, "item.text" = "Line 10" }, { "item.hovered" = false, "item.link" = false, "item.text" = "Line 11" }, { "item.hovered" = false, "item.link" = false, "item.text" = "Line 12" }, { "item.hovered" = false, "item.link" = true, "item.text" = "Line 13" }]
+"inn.hovered_row" = 2
+"inn.npc_name" = "Innkeeper"
+"inn.page" = "citizenship"
+"inn.scroll" = 0
+"inn.thumb_offset" = 0
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+
+[[preview]]
+name = "close-only-hover"
+hover = "close"
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"inn.hovered_row" = 2
+"inn.npc_name" = "Innkeeper"
+"inn.page" = "citizenship"
+"inn.scroll" = 0
+"inn.thumb_offset" = 0
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+
+[[preview]]
+name = "scroll-up-hover"
+hover = ["scrollbar#up", "lines#8"]
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"inn.hovered_row" = -1
+"inn.lines" = [{ "item.link" = false, "item.text" = "Inn notice line 1" }, { "item.link" = false, "item.text" = "Inn notice line 2" }, { "item.link" = false, "item.text" = "Inn notice line 3" }, { "item.link" = false, "item.text" = "Inn notice line 4" }, { "item.link" = false, "item.text" = "Inn notice line 5" }, { "item.link" = false, "item.text" = "Inn notice line 6" }, { "item.link" = false, "item.text" = "Inn notice line 7" }, { "item.link" = false, "item.text" = "Inn notice line 8" }, { "item.link" = false, "item.text" = "Inn notice line 9" }, { "item.link" = false, "item.text" = "Inn notice line 10" }, { "item.link" = false, "item.text" = "Inn notice line 11" }, { "item.link" = false, "item.text" = "Inn notice line 12" }, { "item.link" = false, "item.text" = "Inn notice line 13" }, { "item.link" = false, "item.text" = "Inn notice line 14" }, { "item.link" = false, "item.text" = "Inn notice line 15" }, { "item.link" = false, "item.text" = "Inn notice line 16" }, { "item.link" = false, "item.text" = "Inn notice line 17" }, { "item.link" = false, "item.text" = "Inn notice line 18" }, { "item.link" = false, "item.text" = "Inn notice line 19" }, { "item.link" = false, "item.text" = "Inn notice line 20" }, { "item.link" = false, "item.text" = "Inn notice line 21" }, { "item.link" = false, "item.text" = "Inn notice line 22" }, { "item.link" = false, "item.text" = "Inn notice line 23" }, { "item.link" = false, "item.text" = "Inn notice line 24" }]
+"inn.npc_name" = "Innkeeper"
 "inn.page" = "sign-up"
-"inn.scroll" = 1
+"inn.scroll" = 8
+"inn.thumb_offset" = 52
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25
+
+[[preview]]
+name = "scroll-down-hover"
+hover = ["scrollbar#down", "lines#8"]
+open = ["main", "hud", "actor-overlays", "minimap", "boss-bars", "weakness-popup", "notification", "bottom-hud", "panel-news", "drag", "fps"]
+[preview.values]
+"inn.hovered_row" = -1
+"inn.lines" = [{ "item.link" = false, "item.text" = "Inn notice line 1" }, { "item.link" = false, "item.text" = "Inn notice line 2" }, { "item.link" = false, "item.text" = "Inn notice line 3" }, { "item.link" = false, "item.text" = "Inn notice line 4" }, { "item.link" = false, "item.text" = "Inn notice line 5" }, { "item.link" = false, "item.text" = "Inn notice line 6" }, { "item.link" = false, "item.text" = "Inn notice line 7" }, { "item.link" = false, "item.text" = "Inn notice line 8" }, { "item.link" = false, "item.text" = "Inn notice line 9" }, { "item.link" = false, "item.text" = "Inn notice line 10" }, { "item.link" = false, "item.text" = "Inn notice line 11" }, { "item.link" = false, "item.text" = "Inn notice line 12" }, { "item.link" = false, "item.text" = "Inn notice line 13" }, { "item.link" = false, "item.text" = "Inn notice line 14" }, { "item.link" = false, "item.text" = "Inn notice line 15" }, { "item.link" = false, "item.text" = "Inn notice line 16" }, { "item.link" = false, "item.text" = "Inn notice line 17" }, { "item.link" = false, "item.text" = "Inn notice line 18" }, { "item.link" = false, "item.text" = "Inn notice line 19" }, { "item.link" = false, "item.text" = "Inn notice line 20" }, { "item.link" = false, "item.text" = "Inn notice line 21" }, { "item.link" = false, "item.text" = "Inn notice line 22" }, { "item.link" = false, "item.text" = "Inn notice line 23" }, { "item.link" = false, "item.text" = "Inn notice line 24" }]
+"inn.npc_name" = "Innkeeper"
+"inn.page" = "sign-up"
+"inn.scroll" = 8
+"inn.thumb_offset" = 52
+"news.lines" = [{ "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "The autumn festival is open in the town square with new quests and rewards.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Remember to report bugs and rule breakers to the game masters.", "item.underlined" = false }, { "item.has_icon" = false, "item.icon" = "", "item.marked" = false, "item.text" = "", "item.underlined" = false }, { "item.has_icon" = true, "item.icon" = "iface.small-icon-1", "item.marked" = true, "item.text" = "Thank you for playing and have a great adventure!", "item.underlined" = false }]
+"news.scroll_hint_on" = true
+"news.thumb_offset" = 25

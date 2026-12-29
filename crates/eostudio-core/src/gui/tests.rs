@@ -535,6 +535,7 @@ cell = [20, 20]
             states: BTreeMap::from([("hover".to_owned(), [10, 0, 20, 20])]),
             frames: None,
             slices: None,
+            accept: Vec::new(),
         },
     );
     let sizes = |_file: u32, _graphic: u32| Some((16, 16));
@@ -801,7 +802,9 @@ fn preview_state_bar_offsets_list_rows_and_invalid_frames_are_modelled() {
         .expect("barber highlight");
     assert!(matches!(&highlight.kind, DrawKind::Sprite(sprite) if sprite.y == 123));
     // A frame outside the sprite sheet draws nothing.
-    let items = evaluate(data, &preview_state("menu-loading", "updating-skills"));
+    let mut state = preview_state("menu-loading", "wait");
+    state.set("menu.loading.frame", crate::gui::model::GuiValue::Number(4));
+    let items = evaluate(data, &state);
     assert!(!items.iter().any(|item| item.element == "spinner"));
 }
 

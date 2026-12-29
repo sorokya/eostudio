@@ -9,10 +9,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use eostudio_core::gui::{
-    Align, DrawFill, DrawGraphic, DrawItem, DrawKind, DrawSprite, DrawText, Transparent,
+    Align, DrawFigure, DrawFill, DrawGraphic, DrawItem, DrawKind, DrawSpecial, DrawSprite,
+    DrawText, GraphicSource, GuiValue, Transparent,
 };
 
-use crate::types::{BitmapRef, BitmapSource, Rgba8};
+use crate::types::{BitmapRef, BitmapSource, CaptchaSheets, Rgba8};
 
 /// The text part of GUI painting: measuring and drawing one line of text.
 pub trait TextRenderer {
@@ -738,6 +739,12 @@ fn blend_pixel(dst: &mut [u8], src: &[u8], alpha: u8) {
         dst[0] = src[0];
         dst[1] = src[1];
         dst[2] = src[2];
+    } else if alpha == 128 {
+        // ExtBlts::HalfBlendBlt averages the even bits of both pixels:
+        // ((dst & 0xFEFEFE) >> 1) + ((src & 0xFEFEFE) >> 1).
+        for channel in 0..3 {
+            dst[channel] = ((dst[channel] & 0xfe) >> 1) + ((src[channel] & 0xfe) >> 1);
+        }
     } else {
         let alpha = i32::from(alpha);
         for channel in 0..3 {
@@ -911,55 +918,794 @@ fn draw_text(
     );
 }
 
-fn outline_box(image: &mut Rgba8, rect: [i32; 4], color: [u8; 3], clip: Option<[i32; 4]>) {
-    let mut x0 = rect[0].max(0);
-    let mut y0 = rect[1].max(0);
-    let mut x1 = (rect[0] + rect[2] - 1).min(image.width as i32 - 1);
-    let mut y1 = (rect[1] + rect[3] - 1).min(image.height as i32 - 1);
-    if let Some([cx, cy, cw, ch]) = clip {
-        x0 = x0.max(cx);
-        y0 = y0.max(cy);
-        x1 = x1.min(cx + cw - 1);
-        y1 = y1.min(cy + ch - 1);
-    }
-    if x1 < x0 || y1 < y0 {
-        return;
-    }
-    for x in x0..=x1 {
-        set_pixel(image, x, y0, color, 255);
-        set_pixel(image, x, y1, color, 255);
-    }
-    for y in y0..=y1 {
-        set_pixel(image, x0, y, color, 255);
-        set_pixel(image, x1, y, color, 255);
+fn graphic_number(value: &GuiValue) -> Option<i64> {
+    match value {
+        GuiValue::Number(number) => Some(*number),
+        GuiValue::Text(text) => text.trim().parse().ok(),
+        GuiValue::Flag(flag) => Some(i64::from(*flag)),
+        _ => None,
     }
 }
 
 fn draw_graphic(
     image: &mut Rgba8,
     graphic: &DrawGraphic,
-    renderer: &dyn TextRenderer,
+    bitmaps: &dyn BitmapSource,
     clip: Option<[i32; 4]>,
 ) {
-    outline_box(image, graphic.rect, [160, 160, 160], clip);
-    let label = match &graphic.value {
-        eostudio_core::gui::GuiValue::Text(text) => text.clone(),
-        eostudio_core::gui::GuiValue::Number(number) => number.to_string(),
-        eostudio_core::gui::GuiValue::Flag(flag) => flag.to_string(),
-        _ => graphic.key.clone(),
+    let Some(number) = graphic_number(&graphic.value) else {
+        return;
     };
-    renderer.draw_line_styled(
-        image,
-        &label,
-        "MS Sans Serif",
-        8,
-        [220, 220, 220],
-        false,
-        graphic.rect[0] + 2,
-        graphic.rect[1] + 2,
-        clip,
-        graphic.alpha,
+    if number <= 0 {
+        return;
+    }
+    let (file, resource, crop) = match graphic.source {
+        GraphicSource::ItemIcon => {
+            let Some(resource) = number
+                .checked_mul(2)
+                .and_then(|value| value.checked_add(100))
+                .and_then(|value| u32::try_from(value).ok())
+            else {
+                return;
+            };
+            (23u16, resource, None)
+        }
+        GraphicSource::ItemGround => {
+            let Some(resource) = number
+                .checked_mul(2)
+                .and_then(|value| value.checked_add(99))
+                .and_then(|value| u32::try_from(value).ok())
+            else {
+                return;
+            };
+            (23u16, resource, None)
+        }
+        GraphicSource::SpellIcon | GraphicSource::SpellIconHighlight => {
+            let Some(resource) = number
+                .checked_add(100)
+                .and_then(|value| u32::try_from(value).ok())
+            else {
+                return;
+            };
+            let left = if graphic.source == GraphicSource::SpellIconHighlight {
+                34
+            } else {
+                0
+            };
+            (25u16, resource, Some([left, 0, 34, 32]))
+        }
+        GraphicSource::NpcFrame => {
+            let Some(resource) = number
+                .checked_mul(40)
+                .and_then(|value| value.checked_add(61))
+                .and_then(|value| u32::try_from(value).ok())
+            else {
+                return;
+            };
+            (21u16, resource, None)
+        }
+        GraphicSource::Head => {
+            // The stand-sheet head crop is drawn by the figure renderer; a
+            // standalone head picture uses the default female/skin 0 crop.
+            (8u16, 101u32, Some([0, 0, 15, 22]))
+        }
+    };
+    let reference = BitmapRef::new(file, resource);
+    let Some((bitmap_w, bitmap_h)) = bitmaps.size(reference) else {
+        return;
+    };
+    let (src, src_w, src_h) = match crop {
+        Some([sx, sy, sw, sh]) => ([sx, sy, sw, sh], sw, sh),
+        None => (
+            [0, 0, bitmap_w as i32, bitmap_h as i32],
+            bitmap_w as i32,
+            bitmap_h as i32,
+        ),
+    };
+    if src_w <= 0 || src_h <= 0 {
+        return;
+    }
+    let (mut draw_src, draw_w, draw_h, dst_x, dst_y) = if graphic.key == "memo.preview_graphic" {
+        let mut draw_src = src;
+        let mut draw_w = src_w;
+        let mut draw_h = src_h;
+        let mut dst_x;
+        let mut dst_y;
+        if graphic.source == GraphicSource::NpcFrame {
+            let frame_w = src_w;
+            let frame_h = src_h;
+            dst_x = graphic.rect[0] + 108 - frame_w / 2;
+            dst_y = graphic.rect[1] + 55 - frame_h / 2;
+            if dst_y < graphic.rect[1] {
+                dst_y = graphic.rect[1];
+            }
+            if frame_h > 88 {
+                let excess = frame_h - 88;
+                let mut top = 0;
+                if excess > 50 {
+                    top += 20;
+                }
+                if excess > 100 {
+                    top += 20;
+                }
+                if excess > 150 {
+                    top += 20;
+                }
+                draw_src[1] += top;
+                draw_h = 88;
+            }
+            if frame_w > 200 {
+                let trim = (frame_w - 200) / 2;
+                draw_src[0] += trim;
+                draw_w = 200;
+                dst_x = graphic.rect[0];
+            }
+        } else {
+            dst_x = graphic.rect[0] + 108 - src_w / 2;
+            dst_y = graphic.rect[1] + 50 - src_h / 2;
+        }
+        // Keep the preview inside the 220x99 memo picture area.
+        let clip_left = graphic.rect[0];
+        let clip_top = graphic.rect[1];
+        let clip_right = clip_left + 220;
+        let clip_bottom = clip_top + 99;
+        let mut cut_left = 0;
+        if dst_x < clip_left {
+            cut_left = clip_left - dst_x;
+        }
+        let mut cut_top = 0;
+        if dst_y < clip_top {
+            cut_top = clip_top - dst_y;
+        }
+        let over_right = (dst_x + draw_w - clip_right).max(0);
+        let over_bottom = (dst_y + draw_h - clip_bottom).max(0);
+        if cut_left > 0 {
+            draw_src[0] += cut_left;
+            draw_w -= cut_left;
+            dst_x = clip_left;
+        }
+        if cut_top > 0 {
+            draw_src[1] += cut_top;
+            draw_h -= cut_top;
+            dst_y = clip_top;
+        }
+        draw_w -= over_right;
+        draw_h -= over_bottom;
+        (draw_src, draw_w.max(0), draw_h.max(0), dst_x, dst_y)
+    } else {
+        let (dst_x, dst_y) = match graphic.align {
+            Align::Center => (
+                graphic.rect[0] + graphic.rect[2] / 2 - src_w / 2,
+                graphic.rect[1] + graphic.rect[3] / 2 - src_h / 2,
+            ),
+            _ => (graphic.rect[0], graphic.rect[1]),
+        };
+        (src, src_w, src_h, dst_x, dst_y)
+    };
+    if draw_w <= 0 || draw_h <= 0 {
+        return;
+    }
+    draw_src[2] = draw_w;
+    draw_src[3] = draw_h;
+    let sprite = DrawSprite {
+        file: u32::from(file),
+        graphic: resource,
+        src: draw_src,
+        x: dst_x,
+        y: dst_y,
+        width: draw_w,
+        height: draw_h,
+        transparent: Transparent::Black,
+        alpha: graphic.alpha,
+        sprite_key: graphic.key.clone(),
+        state: None,
+        frame: 0,
+    };
+    draw_sprite(image, &sprite, bitmaps, clip);
+}
+
+fn figure_number(map: &std::collections::BTreeMap<String, GuiValue>, keys: &[&str]) -> i64 {
+    for key in keys {
+        let direct = map.get(*key).or_else(|| map.get(&format!("item.{key}")));
+        let value = direct.or_else(|| {
+            map.iter()
+                .find(|(name, _)| {
+                    name.as_str() == *key
+                        || name
+                            .strip_suffix(key)
+                            .is_some_and(|prefix| prefix.ends_with('.'))
+                })
+                .map(|(_, value)| value)
+        });
+        if let Some(value) = value {
+            if let Some(number) = graphic_number(value) {
+                return number;
+            }
+            if let GuiValue::Text(text) = value
+                && let Ok(number) = text.trim().parse::<i64>()
+            {
+                return number;
+            }
+        }
+    }
+    0
+}
+
+fn direction_number(value: &GuiValue) -> u8 {
+    match value {
+        GuiValue::Number(number) => u8::try_from(*number).unwrap_or(0),
+        GuiValue::Text(text) => text.trim().parse().unwrap_or(0),
+        _ => 0,
+    }
+}
+
+fn draw_figure(
+    image: &mut Rgba8,
+    figure: &DrawFigure,
+    bitmaps: &dyn BitmapSource,
+    clip: Option<[i32; 4]>,
+) {
+    use crate::actors::{
+        Appearance, CharacterAction, Direction, DollGraphic, EquipSlot, Equipment, Gender,
+        character_sprites,
+    };
+    let GuiValue::Map(map) = &figure.value else {
+        return;
+    };
+    let gender = if figure_number(map, &["gender"]) == 1 {
+        Gender::Male
+    } else {
+        Gender::Female
+    };
+    let appearance = Appearance {
+        gender,
+        skin: figure_number(map, &["skin"]),
+        hair_style: figure_number(map, &["hair_style", "style"]),
+        hair_color: figure_number(map, &["hair_color", "color"]),
+    };
+    let doll = |keys: &[&str], slot: EquipSlot| {
+        let value = figure_number(map, keys);
+        (value > 0).then(|| DollGraphic::with_slot(value, slot))
+    };
+    let equipment = Equipment {
+        weapon: doll(&["weapon_doll", "weapon"], EquipSlot::Weapon),
+        shield: doll(&["shield_doll", "shield"], EquipSlot::Shield),
+        armor: doll(&["armor_doll", "armor"], EquipSlot::Armor),
+        hat: doll(&["hat_doll", "hat"], EquipSlot::Hat),
+        boots: doll(&["boots_doll", "boots"], EquipSlot::Boots),
+    };
+    let direction =
+        Direction::from_u8(direction_number(&figure.direction)).unwrap_or(Direction::Down);
+    let sprites = character_sprites(
+        appearance,
+        equipment,
+        direction,
+        CharacterAction::Stand,
+        0,
+        (0, 0),
+        bitmaps,
     );
+    let Some(sprite) = sprites.first() else {
+        return;
+    };
+    let Some(cell) = bitmaps.pixels(sprite.src) else {
+        return;
+    };
+    let left = figure.rect[0]
+        + if matches!(direction, Direction::Up | Direction::Right) {
+            18
+        } else {
+            0
+        };
+    let top = figure.rect[1];
+    let mut x0 = left.max(0);
+    let mut y0 = top.max(0);
+    let mut x1 = (left + cell.width as i32).min(image.width as i32);
+    let mut y1 = (top + cell.height as i32).min(image.height as i32);
+    if let Some([cx, cy, cw, ch]) = clip {
+        x0 = x0.max(cx);
+        y0 = y0.max(cy);
+        x1 = x1.min(cx + cw);
+        y1 = y1.min(cy + ch);
+    }
+    if x1 <= x0 || y1 <= y0 {
+        return;
+    }
+    for py in y0..y1 {
+        let cy = (py - top) as u32;
+        for px in x0..x1 {
+            let cx = (px - left) as u32;
+            let sx = if sprite.flip_x {
+                cell.width.saturating_sub(1 + cx)
+            } else {
+                cx
+            };
+            let Some(pixel) = cell.pixel(sx, cy) else {
+                continue;
+            };
+            if pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0 {
+                continue;
+            }
+            let at = ((py as u32 * image.width + px as u32) * 4) as usize;
+            if let Some(target) = image.pixels.get_mut(at..at + 4) {
+                target.copy_from_slice(&pixel);
+            }
+        }
+    }
+}
+
+fn setting_number(settings: &eostudio_core::gui::SettingMap, key: &str) -> i64 {
+    match settings.get(key) {
+        Some(eostudio_core::gui::SettingValue::Number(number)) => *number,
+        Some(eostudio_core::gui::SettingValue::Text(text)) => text.trim().parse().unwrap_or(0),
+        Some(eostudio_core::gui::SettingValue::Flag(flag)) => i64::from(*flag),
+        _ => 0,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_hair_layer(
+    image: &mut Rgba8,
+    bitmaps: &dyn BitmapSource,
+    file: u16,
+    resource: u32,
+    src_top: i32,
+    src_height: i32,
+    dst_x: i32,
+    dst_y: i32,
+    clip: Option<[i32; 4]>,
+) {
+    let reference = BitmapRef::new(file, resource);
+    let Some(bitmap) = bitmaps.pixels(reference) else {
+        return;
+    };
+    if bitmap.width < 28 || bitmap.height < (src_top + src_height) as u32 {
+        return;
+    }
+    let mut x0 = dst_x.max(0);
+    let mut y0 = dst_y.max(0);
+    let mut x1 = (dst_x + 28).min(image.width as i32);
+    let mut y1 = (dst_y + src_height).min(image.height as i32);
+    if let Some([cx, cy, cw, ch]) = clip {
+        x0 = x0.max(cx);
+        y0 = y0.max(cy);
+        x1 = x1.min(cx + cw);
+        y1 = y1.min(cy + ch);
+    }
+    for py in y0..y1 {
+        let sy = src_top + (py - dst_y);
+        if sy < 0 || sy >= bitmap.height as i32 {
+            continue;
+        }
+        for px in x0..x1 {
+            let sx = px - dst_x;
+            if !(0..28).contains(&sx) {
+                continue;
+            }
+            let at = ((sy as u32 * bitmap.width + sx as u32) * 4) as usize;
+            let Some(source) = bitmap.pixels.get(at..at + 4) else {
+                continue;
+            };
+            if source[0] == 0 && source[1] == 0 && source[2] == 0 {
+                continue;
+            }
+            let dst = ((py as u32 * image.width + px as u32) * 4) as usize;
+            if let Some(target) = image.pixels.get_mut(dst..dst + 4) {
+                target.copy_from_slice(source);
+            }
+        }
+    }
+}
+
+fn draw_head(
+    image: &mut Rgba8,
+    bitmaps: &dyn BitmapSource,
+    gender: i64,
+    skin: i64,
+    dst_x: i32,
+    dst_y: i32,
+    clip: Option<[i32; 4]>,
+) {
+    let reference = BitmapRef::new(8, 101);
+    let Some(bitmap) = bitmaps.pixels(reference) else {
+        return;
+    };
+    let skin = skin.clamp(0, 11) as i32;
+    let gender = i64::from(gender != 0) as i32;
+    let sx0 = 36 * gender;
+    let sy0 = 58 * skin;
+    let width = 15;
+    let height = if gender == 0 { 22 } else { 20 };
+    let mut x0 = dst_x.max(0);
+    let mut y0 = dst_y.max(0);
+    let mut x1 = (dst_x + width).min(image.width as i32);
+    let mut y1 = (dst_y + height).min(image.height as i32);
+    if let Some([cx, cy, cw, ch]) = clip {
+        x0 = x0.max(cx);
+        y0 = y0.max(cy);
+        x1 = x1.min(cx + cw);
+        y1 = y1.min(cy + ch);
+    }
+    for py in y0..y1 {
+        let sy = sy0 + (py - dst_y);
+        for px in x0..x1 {
+            let sx = sx0 + (px - dst_x);
+            if sx < 0 || sy < 0 || sx >= bitmap.width as i32 || sy >= bitmap.height as i32 {
+                continue;
+            }
+            let at = ((sy as u32 * bitmap.width + sx as u32) * 4) as usize;
+            let Some(source) = bitmap.pixels.get(at..at + 4) else {
+                continue;
+            };
+            if source[0] == 0 && source[1] == 0 && source[2] == 0 {
+                continue;
+            }
+            let dst = ((py as u32 * image.width + px as u32) * 4) as usize;
+            if let Some(target) = image.pixels.get_mut(dst..dst + 4) {
+                target.copy_from_slice(source);
+            }
+        }
+    }
+}
+
+fn draw_hair_styles(
+    image: &mut Rgba8,
+    special: &DrawSpecial,
+    bitmaps: &dyn BitmapSource,
+    clip: Option<[i32; 4]>,
+) {
+    let gender = setting_number(&special.settings, "gender");
+    let skin = setting_number(&special.settings, "skin");
+    let hair_color = setting_number(&special.settings, "hair_color").clamp(0, 9);
+    let file = if gender == 1 { 9u16 } else { 10u16 };
+    let hair_height = if gender == 0 { 29 } else { 27 };
+    let single = special.rect[2] <= 31;
+    let (start_style, style_count, page, columns) = if single {
+        (
+            setting_number(&special.settings, "style"),
+            setting_number(&special.settings, "style").max(0) + 1,
+            0i64,
+            1i64,
+        )
+    } else {
+        let page = setting_number(&special.settings, "hair_page");
+        let count = setting_number(&special.settings, "style_count");
+        (page * 8, count.max(page * 8), page, 8i64)
+    };
+    for shown in 0..columns {
+        let style = start_style + shown;
+        if style >= style_count {
+            break;
+        }
+        let Some(back) = style
+            .checked_mul(40)
+            .and_then(|value| value.checked_add(hair_color * 4))
+            .and_then(|value| value.checked_add(101))
+            .and_then(|value| u32::try_from(value).ok())
+        else {
+            continue;
+        };
+        let front = back + 1;
+        let cell_x = if single {
+            special.rect[0]
+        } else {
+            special.rect[0] + 31 * shown as i32
+        };
+        let top = special.rect[1] + 2 * gender as i32;
+        draw_hair_layer(
+            image,
+            bitmaps,
+            file,
+            back,
+            5,
+            hair_height,
+            cell_x + 6,
+            top,
+            clip,
+        );
+        draw_head(image, bitmaps, gender, skin, cell_x + 12, top + 7, clip);
+        draw_hair_layer(
+            image,
+            bitmaps,
+            file,
+            front,
+            5,
+            hair_height,
+            cell_x + 6,
+            top,
+            clip,
+        );
+        let _ = page;
+    }
+}
+
+fn draw_document(
+    image: &mut Rgba8,
+    special: &DrawSpecial,
+    bitmaps: &dyn BitmapSource,
+    clip: Option<[i32; 4]>,
+) {
+    let graphic = setting_number(&special.settings, "graphic");
+    let library = setting_number(&special.settings, "library").max(26) as u16;
+    if graphic <= 0 {
+        draw_fill(
+            image,
+            &DrawFill {
+                rect: special.rect,
+                color: [8, 8, 8],
+                alpha: 255,
+            },
+            clip,
+        );
+        return;
+    }
+    let reference = BitmapRef::new(library, graphic as u32);
+    let Some(size) = bitmaps.size(reference) else {
+        draw_fill(
+            image,
+            &DrawFill {
+                rect: special.rect,
+                color: [8, 8, 8],
+                alpha: 255,
+            },
+            clip,
+        );
+        return;
+    };
+    let view_left = setting_number(&special.settings, "view_left").max(0) as i32;
+    let view_top = setting_number(&special.settings, "view_top").max(0) as i32;
+    let view_width = setting_number(&special.settings, "view_width").max(0) as i32;
+    let view_height = setting_number(&special.settings, "view_height").max(0) as i32;
+    let mut image_width = setting_number(&special.settings, "image_width") as i32;
+    let mut image_height = setting_number(&special.settings, "image_height") as i32;
+    if image_width <= 0 {
+        image_width = size.0 as i32;
+    }
+    if image_height <= 0 {
+        image_height = size.1 as i32;
+    }
+    let scroll_x = setting_number(&special.settings, "scroll_x") as i32;
+    let scroll_y = setting_number(&special.settings, "scroll_y") as i32;
+    let scrolls_x = setting_number(&special.settings, "scrolls_x") != 0;
+    let scrolls_y = setting_number(&special.settings, "scrolls_y") != 0;
+    let window_x = special.rect[0] - view_left;
+    let window_y = special.rect[1] - view_top;
+    let (dst_x, src_x, width) = if !scrolls_x {
+        (view_left + window_x + scroll_x, 0, image_width)
+    } else {
+        (
+            view_left + window_x,
+            scroll_x,
+            view_width.min(special.rect[2]),
+        )
+    };
+    let (dst_y, src_y, height) = if !scrolls_y {
+        (view_top + window_y + scroll_y, 0, image_height)
+    } else {
+        (
+            view_top + window_y,
+            scroll_y,
+            view_height.min(special.rect[3]),
+        )
+    };
+    if width <= 0 || height <= 0 {
+        return;
+    }
+    let sprite = DrawSprite {
+        file: u32::from(library),
+        graphic: graphic as u32,
+        src: [src_x, src_y, width, height],
+        x: dst_x,
+        y: dst_y,
+        width,
+        height,
+        transparent: Transparent::Black,
+        alpha: 255,
+        sprite_key: "document".to_owned(),
+        state: None,
+        frame: 0,
+    };
+    draw_sprite(image, &sprite, bitmaps, clip);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_gray_source(
+    image: &mut Rgba8,
+    source: &[u8],
+    source_width: i32,
+    source_height: i32,
+    src_x: i32,
+    src_y: i32,
+    width: i32,
+    height: i32,
+    dst_x: i32,
+    dst_y: i32,
+    alpha: u8,
+    clip: Option<[i32; 4]>,
+) {
+    if width <= 0 || height <= 0 {
+        return;
+    }
+    let mut x0 = dst_x.max(0);
+    let mut y0 = dst_y.max(0);
+    let mut x1 = (dst_x + width).min(image.width as i32);
+    let mut y1 = (dst_y + height).min(image.height as i32);
+    if let Some([cx, cy, cw, ch]) = clip {
+        x0 = x0.max(cx);
+        y0 = y0.max(cy);
+        x1 = x1.min(cx + cw);
+        y1 = y1.min(cy + ch);
+    }
+    for py in y0..y1 {
+        let sy = src_y + (py - dst_y);
+        if sy < 0 || sy >= source_height {
+            continue;
+        }
+        for px in x0..x1 {
+            let sx = src_x + (px - dst_x);
+            if sx < 0 || sx >= source_width {
+                continue;
+            }
+            let shade = source[(sy * source_width + sx) as usize];
+            if shade == 0 {
+                continue;
+            }
+            let at = ((py as u32 * image.width + px as u32) * 4) as usize;
+            if let Some(pixel) = image.pixels.get_mut(at..at + 4) {
+                blend_pixel(pixel, &[shade, shade, shade, 255], alpha);
+            }
+        }
+    }
+}
+
+fn captcha_letter_index(ch: char) -> i32 {
+    if ch.is_ascii_uppercase() {
+        i32::from(ch as u8 - b'A')
+    } else {
+        0
+    }
+}
+
+fn draw_captcha_picture(
+    image: &mut Rgba8,
+    special: &DrawSpecial,
+    bitmaps: &dyn BitmapSource,
+    clip: Option<[i32; 4]>,
+) {
+    let Some(sheets) = bitmaps.captcha_sheets() else {
+        return;
+    };
+    draw_captcha_with_sheets(image, special, &sheets, clip);
+}
+
+fn draw_captcha_with_sheets(
+    image: &mut Rgba8,
+    special: &DrawSpecial,
+    sheets: &CaptchaSheets,
+    clip: Option<[i32; 4]>,
+) {
+    let noise_x = setting_number(&special.settings, "noise_x");
+    let noise_y = setting_number(&special.settings, "noise_y");
+    let window_x = special.rect[0] - noise_x as i32;
+    let window_y = special.rect[1] - noise_y as i32;
+    let noise_width = setting_number(&special.settings, "noise_width") as i32;
+    let noise_height = setting_number(&special.settings, "noise_height") as i32;
+    let noise_row = setting_number(&special.settings, "noise_row") as i32;
+    let noise_shift = setting_number(&special.settings, "noise_offset") as i32;
+    let frame = setting_number(&special.settings, "frame");
+    let mut sway = frame / 10;
+    if sway > 6 {
+        sway = 12 - sway;
+    }
+    sway += 8;
+    // Background strip: a 191x37 piece of the 220x201 noise sheet.
+    draw_gray_source(
+        image,
+        &sheets.background,
+        220,
+        201,
+        noise_shift,
+        noise_row,
+        noise_width,
+        noise_height,
+        window_x + noise_x as i32,
+        window_y + noise_y as i32,
+        255,
+        clip,
+    );
+    let answer = match special.settings.get("answer") {
+        Some(eostudio_core::gui::SettingValue::Text(text)) => text.clone(),
+        _ => String::new(),
+    };
+    let hidden = setting_number(&special.settings, "hidden_letter");
+    let second_hidden = setting_number(&special.settings, "second_hidden_letter");
+    let letter_x = noise_x as i32;
+    let letter_y = noise_y as i32;
+    let pitch = setting_number(&special.settings, "letter_pitch") as i32;
+    let y_sub = setting_number(&special.settings, "letter_y_sub") as i32;
+    let letter_width = setting_number(&special.settings, "letter_width") as i32;
+    let letter_height = setting_number(&special.settings, "letter_height") as i32;
+    let offsets: Vec<i64> = match special.settings.get("letter_offsets") {
+        Some(eostudio_core::gui::SettingValue::List(items)) => items
+            .iter()
+            .map(|entry| match entry {
+                eostudio_core::gui::SettingValue::Number(number) => *number,
+                _ => 0,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    for (position, ch) in answer.chars().take(5).enumerate() {
+        let i = position as i64 + 1;
+        if i == hidden || i == second_hidden {
+            continue;
+        }
+        let offset = offsets.get(position + 1).copied().unwrap_or(0);
+        draw_gray_source(
+            image,
+            &sheets.letters,
+            883,
+            37,
+            captcha_letter_index(ch) * 34,
+            0,
+            letter_width,
+            letter_height,
+            window_x + letter_x + sway as i32 + pitch * (position as i32),
+            window_y + letter_y + offset as i32 - y_sub,
+            255,
+            clip,
+        );
+    }
+    if let Some(eostudio_core::gui::SettingValue::Text(decoy)) =
+        special.settings.get("decoy_letter")
+        && let Some(ch) = decoy.chars().next()
+    {
+        let decoy_slot = setting_number(&special.settings, "decoy_slot") as i32;
+        let decoy_y = setting_number(&special.settings, "decoy_y") as i32;
+        let decoy_alpha = setting_number(&special.settings, "decoy_alpha") as u8;
+        let letter = captcha_letter_index(ch.to_ascii_uppercase());
+        draw_gray_source(
+            image,
+            &sheets.letters,
+            883,
+            37,
+            letter * 34,
+            0,
+            letter_width,
+            letter_height,
+            window_x
+                + setting_number(&special.settings, "decoy_x_base") as i32
+                + setting_number(&special.settings, "decoy_x_pitch") as i32 * decoy_slot,
+            window_y + letter_y + decoy_y,
+            decoy_alpha,
+            clip,
+        );
+    }
+}
+
+fn draw_special(
+    image: &mut Rgba8,
+    special: &DrawSpecial,
+    bitmaps: &dyn BitmapSource,
+    clip: Option<[i32; 4]>,
+) {
+    match special.name.as_str() {
+        "map-view" => draw_fill(
+            image,
+            &DrawFill {
+                rect: special.rect,
+                color: [8, 8, 8],
+                alpha: 255,
+            },
+            clip,
+        ),
+        "hair-styles" => draw_hair_styles(image, special, bitmaps, clip),
+        "document-picture" => draw_document(image, special, bitmaps, clip),
+        "captcha-picture" => draw_captcha_picture(image, special, bitmaps, clip),
+        // Map-only overlays (minimap, balloons, damage) are painted by the map
+        // scene, which the pixel comparison excludes.
+        _ => {}
+    }
 }
 
 /// Paints the draw items in order onto a fresh opaque black `width` × `height`
@@ -977,37 +1723,9 @@ pub fn paint(
             DrawKind::Sprite(sprite) => draw_sprite(&mut image, sprite, bitmaps, item.clip),
             DrawKind::Fill(fill) => draw_fill(&mut image, fill, item.clip),
             DrawKind::Text(draw_text) => draw_text_item(&mut image, draw_text, text, item.clip),
-            DrawKind::Graphic(graphic) => draw_graphic(&mut image, graphic, text, item.clip),
-            DrawKind::Figure(figure) => {
-                outline_box(&mut image, figure.rect, [200, 200, 120], item.clip);
-                text.draw_line_styled(
-                    &mut image,
-                    "figure",
-                    "MS Sans Serif",
-                    8,
-                    [220, 220, 220],
-                    false,
-                    figure.rect[0] + 2,
-                    figure.rect[1] + 2,
-                    item.clip,
-                    255,
-                );
-            }
-            DrawKind::Special(special) => {
-                outline_box(&mut image, special.rect, [180, 180, 240], item.clip);
-                text.draw_line_styled(
-                    &mut image,
-                    &special.name,
-                    "MS Sans Serif",
-                    8,
-                    [230, 230, 250],
-                    false,
-                    special.rect[0] + 2,
-                    special.rect[1] + 2,
-                    item.clip,
-                    255,
-                );
-            }
+            DrawKind::Graphic(graphic) => draw_graphic(&mut image, graphic, bitmaps, item.clip),
+            DrawKind::Figure(figure) => draw_figure(&mut image, figure, bitmaps, item.clip),
+            DrawKind::Special(special) => draw_special(&mut image, special, bitmaps, item.clip),
         }
     }
     image
@@ -1079,6 +1797,7 @@ mod tests {
                     alpha: 255,
                     underline: true,
                     bold: false,
+                    content: false,
                     x: 30,
                     y: 5,
                     width: 20,

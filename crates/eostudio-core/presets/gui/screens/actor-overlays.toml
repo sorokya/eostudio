@@ -11,10 +11,6 @@ name = "Name Labels"
 kind = "list"
 rect = [0, 0, 640, 480]
 source = "actor.name_labels"
-rows = 1
-columns = 1
-cell = [0, 0]
-flow = "down"
 
 [[element]]
 id = "name-label-text"
@@ -43,10 +39,6 @@ name = "Health Bars Over Figures"
 kind = "list"
 rect = [0, 0, 640, 480]
 source = "actor.health_bars"
-rows = 1
-columns = 1
-cell = [0, 0]
-flow = "down"
 
 [[element]]
 id = "health-shadow"
@@ -103,10 +95,6 @@ name = "Emote Bubbles"
 kind = "list"
 rect = [0, 0, 640, 480]
 source = "actor.emotes"
-rows = 1
-columns = 1
-cell = [0, 0]
-flow = "down"
 
 [[element]]
 id = "emote-face"
