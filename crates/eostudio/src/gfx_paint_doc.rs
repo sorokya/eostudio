@@ -334,6 +334,14 @@ pub(crate) struct PaintRenameDialog {
     pub original: String,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+struct ClientToolbarLayoutKey {
+    place: Option<client_view::ClientPlace>,
+    width: i32,
+    layer_available: bool,
+    layer: Option<String>,
+}
+
 /// One graphics paint canvas document's state.
 #[derive(Debug)]
 pub struct GfxPaintDocument {
@@ -388,6 +396,7 @@ pub struct GfxPaintDocument {
     pub hex_edit: Handle<Edit<Msg>>,
     pub more_button: Handle<Button<Msg>>,
     pub client_toolbar: client_view::ClientToolbar<Msg>,
+    client_toolbar_layout: Option<ClientToolbarLayoutKey>,
     pub client_layer_available: bool,
     /// Reference body settings (only worn paperdoll graphics show it).
     pub body_show: bool,
@@ -2341,8 +2350,27 @@ fn client_painted_bitmap(doc: &GfxPaintDocument) -> Option<BitmapRef> {
     Some(BitmapRef::new(gfx, frame.resource))
 }
 
-fn sync_client_toolbar(ui: &mut Ui<Msg>, doc: &GfxPaintDocument, project: &Project) {
-    ui[doc.client_toolbar.place].set_caption(client_place_caption(doc));
+fn sync_client_toolbar(ui: &mut Ui<Msg>, doc: &mut GfxPaintDocument, project: &Project) {
+    let place = doc.client_state.resolved_place(project);
+    let key = ClientToolbarLayoutKey {
+        place: place.clone(),
+        width: doc.client_size.0,
+        layer_available: doc.client_layer_available,
+        layer: doc.client_state.layer.clone(),
+    };
+    if doc.client_toolbar_layout.as_ref() != Some(&key) {
+        let caption = client_place_caption(project, place.as_ref());
+        ui[doc.client_toolbar.place].set_caption(caption);
+        client_view::layout_toolbar(
+            ui,
+            &doc.client_toolbar,
+            0,
+            0,
+            doc.client_size.0.max(1),
+            doc.client_layer_available,
+        );
+        doc.client_toolbar_layout = Some(key);
+    }
     client_view::sync_toolbar(ui, &doc.client_toolbar, &doc.client_state);
     if doc.client_layer_available
         && let Some((_, layer)) =
@@ -2356,22 +2384,10 @@ fn sync_client_toolbar(ui: &mut Ui<Msg>, doc: &GfxPaintDocument, project: &Proje
             ui[doc.client_toolbar.layer].set_hint(hint);
         }
     }
-    let width = doc.client_size.0;
-    if width > 0 {
-        client_view::layout_toolbar(
-            ui,
-            &doc.client_toolbar,
-            0,
-            0,
-            width,
-            doc.client_layer_available,
-        );
-    }
 }
 
-fn client_place_caption(doc: &GfxPaintDocument) -> String {
-    let project = &doc.project_arc;
-    let Some(place) = doc.client_state.resolved_place(project) else {
+fn client_place_caption(project: &Project, place: Option<&client_view::ClientPlace>) -> String {
+    let Some(place) = place else {
         return String::new();
     };
     let Some(schema) = project.map_schema() else {
@@ -3219,15 +3235,8 @@ pub fn layout_paint_document(
     ui[doc.client_panel].set_visible(doc.client_view_visible);
     ui[doc.client_divider].set_bounds(tool_w + left_w, 0, CLIENT_DIVIDER_WIDTH, height);
     ui[doc.client_divider].set_visible(doc.client_view_visible);
-    ui[doc.client_toolbar.place].set_caption(client_place_caption(doc));
-    client_view::layout_toolbar(
-        ui,
-        &doc.client_toolbar,
-        0,
-        0,
-        right_w,
-        doc.client_layer_available,
-    );
+    let project_arc = doc.project_arc.clone();
+    sync_client_toolbar(ui, doc, &project_arc);
     const EDIT_FOOTER_H: i32 = 22;
     ui[doc.client_view].set_bounds(
         0,
@@ -4208,6 +4217,7 @@ pub fn build_gfx_paint_document(
         edit_offsets: false,
         client_edit_label,
         client_toolbar,
+        client_toolbar_layout: None,
         client_layer_available,
         body_show: client_init.show_body,
         body_strength,

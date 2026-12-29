@@ -6662,6 +6662,114 @@ fn r7_paint_client_toolbar_shows_place_text_and_starts_left() {
 }
 
 #[test]
+fn r7_drag4_point2_paint_toolbar_skips_layout_while_place_width_and_choice_are_unchanged() {
+    let Some((mut h, _temp, _hooks, project)) = open_review_project("r7-drag4-point2", 1024, 768)
+    else {
+        eprintln!("skipping r7_drag4_point2: test data is missing");
+        return;
+    };
+    let entry = gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"))
+        .into_iter()
+        .next()
+        .expect("an NPC entry");
+    let key = open_paint(&mut h, "gfx021", entry.id);
+    let _ = h.render();
+    let _ = h.render();
+    crate::client_view::reset_toolbar_layout_count();
+    let cell = paint_doc(&h, &key)
+        .frame_cell_center(0)
+        .expect("a frame cell");
+    h.send(Msg::Paint(PaintMsg::FrameMouse {
+        doc: key.clone(),
+        event: mouse_with(
+            MouseKind::Down(bevel::MouseButton::Left),
+            cell,
+            bevel::MouseButton::Left,
+            Modifiers::NONE,
+        ),
+    }));
+    h.send(Msg::Paint(PaintMsg::Tool {
+        doc: key.clone(),
+        tool: PaintTool::Brush,
+    }));
+    h.send(Msg::Paint(PaintMsg::BrushSize {
+        doc: key.clone(),
+        size: 2,
+    }));
+    let _ = h.render();
+    let before_steps = crate::client_view::toolbar_layout_count();
+    let start = paint_doc(&h, &key).canvas_point_for_pixel(2, 2);
+    send_mouse(
+        &mut h,
+        &key,
+        MouseKind::Down(bevel::MouseButton::Left),
+        start,
+        bevel::MouseButton::Left,
+    );
+    let _ = h.render();
+    for index in 0..20 {
+        let point = Point::new(start.x + index % 5, start.y + index / 5);
+        send_mouse(
+            &mut h,
+            &key,
+            MouseKind::Move,
+            point,
+            bevel::MouseButton::Left,
+        );
+        let _ = h.render();
+    }
+    send_mouse(
+        &mut h,
+        &key,
+        MouseKind::Up(bevel::MouseButton::Left),
+        start,
+        bevel::MouseButton::Left,
+    );
+    let _ = h.render();
+    assert_eq!(
+        crate::client_view::toolbar_layout_count(),
+        before_steps,
+        "brush steps neither measure nor lay out the toolbar again"
+    );
+
+    // Changing the place lays out once more.
+    crate::client_view::reset_toolbar_layout_count();
+    h.send(Msg::Paint(PaintMsg::ClientAction {
+        doc: key.clone(),
+        action: crate::msg::ClientViewAction::RandomPlace,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    assert!(
+        crate::client_view::toolbar_layout_count() >= 1,
+        "a new place updates the toolbar caption and layout"
+    );
+
+    // Changing the toolbar width lays out once more.
+    crate::client_view::reset_toolbar_layout_count();
+    for (kind, x) in [
+        (MouseKind::Down(bevel::MouseButton::Left), 0),
+        (MouseKind::Move, 24),
+        (MouseKind::Up(bevel::MouseButton::Left), 24),
+    ] {
+        h.send(Msg::Paint(PaintMsg::ClientDivider {
+            doc: key.clone(),
+            event: mouse_with(
+                kind,
+                Point::new(x, 100),
+                bevel::MouseButton::Left,
+                Modifiers::NONE,
+            ),
+        }));
+    }
+    let _ = h.render();
+    let _ = h.render();
+    assert!(
+        crate::client_view::toolbar_layout_count() >= 1,
+        "a new width lays out the toolbar again"
+    );
+}
+#[test]
 fn r7_drag4_point1_default_place_is_cached_during_stroke_drag_and_across_documents() {
     let Some((mut h, _temp, _hooks, project)) = open_review_project("r7-drag4-point1", 1024, 768)
     else {

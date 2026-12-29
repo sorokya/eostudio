@@ -3789,6 +3789,21 @@ pub fn build_toolbar<M: 'static + Send + Clone>(
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static TOOLBAR_LAYOUTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn reset_toolbar_layout_count() {
+    TOOLBAR_LAYOUTS.with(|count| count.set(0));
+}
+
+#[cfg(test)]
+pub(crate) fn toolbar_layout_count() -> usize {
+    TOOLBAR_LAYOUTS.with(|count| count.get())
+}
+
 /// Lays out the toolbar controls in one row starting at the left of `(x, y)`.
 /// An optional place caption on the map button widens it when there is room;
 /// otherwise only the map icon remains.
@@ -3800,6 +3815,8 @@ pub fn layout_toolbar<M: 'static + Send + Clone>(
     width: i32,
     layer_available: bool,
 ) {
+    #[cfg(test)]
+    TOOLBAR_LAYOUTS.with(|count| count.set(count.get() + 1));
     let width = width.max(1);
     ui[toolbar.bar].set_bounds(x, y, width, CLIENT_TOOLBAR_HEIGHT);
     let layer_w = if layer_available { 16 } else { 0 };
