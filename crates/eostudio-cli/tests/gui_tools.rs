@@ -184,7 +184,6 @@ fn gui_compare_does_not_worsen_past_baseline() {
     let total_model: usize = per_screen.values().map(|entry| entry.1).sum();
     assert_eq!(total_ref, 0, "reference-only total {total_ref}");
     assert_eq!(total_model, 0, "model-only total {total_model}");
-
 }
 
 #[test]
@@ -275,5 +274,4 @@ fn gui_compare_028_does_not_worsen_past_baseline() {
     let total_model: usize = per_screen.values().map(|entry| entry.1).sum();
     assert_eq!(total_ref, 0, "0.0.28 reference-only total {total_ref}");
     assert_eq!(total_model, 0, "0.0.28 model-only total {total_model}");
-
 }
