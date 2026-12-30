@@ -224,9 +224,51 @@ type PendingIndexEntry = Option<(gix::ObjectId, Stat, Mode)>;
 type ResolvedBlob = Option<(gix::ObjectId, Mode, Vec<u8>)>;
 type RestoredBlob = Option<(Mode, Vec<u8>)>;
 
+/// Removes `[filter "<name>"]` sections that come from the repository itself
+/// (local and worktree config, and files included from them), so gix's
+/// automatic status and diff reads cannot start repository-configured filter
+/// programs. The user's own global filters stay. The `lfs` filter is handled
+/// without starting a program by comparing the pointer's sha256 and size.
+fn remove_filter_driver_sections(repo: &mut gix::Repository) -> Result<()> {
+    use gix::config::Source;
+    let mut snapshot = repo.config_snapshot_mut();
+    let ids: Vec<gix::config::file::SectionId> = snapshot
+        .sections_and_ids()
+        .filter(|(section, _)| {
+            section.header().name() == b"filter".as_bstr()
+                && matches!(section.meta().source, Source::Local | Source::Worktree)
+        })
+        .map(|(_, id)| id)
+        .collect();
+    for id in ids {
+        snapshot.remove_section_by_id(id);
+    }
+    let lfs_ids: Vec<gix::config::file::SectionId> = snapshot
+        .sections_and_ids()
+        .filter(|(section, _)| {
+            section.header().name() == b"filter".as_bstr()
+                && section.header().subsection_name() == Some(b"lfs".as_bstr())
+        })
+        .map(|(_, id)| id)
+        .collect();
+    for id in lfs_ids {
+        if let Some(mut section) = snapshot.section_mut_by_id(id) {
+            section.remove("clean");
+            section.remove("smudge");
+            section.remove("process");
+        }
+    }
+    snapshot.commit()?;
+    Ok(())
+}
+
 /// A git repository opened with `gix`.
 pub struct GitRepo {
     repo: gix::Repository,
+    /// A second view of the same repository with filter driver commands
+    /// removed, used for automatic status and diff reads so repository config
+    /// cannot start programs merely by opening a view.
+    read_repo: gix::Repository,
     root: PathBuf,
 }
 
@@ -248,7 +290,13 @@ impl GitRepo {
             .workdir()
             .map(Path::to_path_buf)
             .ok_or_else(|| GitError::NoWorktree(requested.to_path_buf()))?;
-        Ok(Self { repo, root })
+        let mut read_repo = gix::open(&root)?;
+        remove_filter_driver_sections(&mut read_repo)?;
+        Ok(Self {
+            repo,
+            read_repo,
+            root,
+        })
     }
 
     /// The repository working tree root.
@@ -289,9 +337,9 @@ impl GitRepo {
     /// Returns all changed, untracked and conflicted paths, sorted by path.
     pub fn status(&self) -> Result<Vec<FileStatus>> {
         let mut entries: BTreeMap<String, FileStatus> = BTreeMap::new();
+        let read_repo = &self.read_repo;
 
-        let mut iter = self
-            .repo
+        let mut iter = read_repo
             .status(gix::progress::Discard)?
             .untracked_files(gix::status::UntrackedFiles::Files)
             .index_worktree_rewrites(None)
@@ -400,7 +448,7 @@ impl GitRepo {
         // Make sure conflicted index stages are reported even if the status walker did not
         // emit them (for example a merge with no worktree change on our side).
         let mut conflicts: BTreeMap<String, ConflictStages> = BTreeMap::new();
-        if let Some(index) = self.repo.try_index()? {
+        if let Some(index) = read_repo.try_index()? {
             for entry in index.entries() {
                 if entry.stage() != Stage::Unconflicted {
                     let path = lossy(entry.path(&index));
@@ -440,9 +488,9 @@ impl GitRepo {
         if !modified_paths.is_empty() {
             let index = self.open_index()?;
             let state: &gix::index::State = &index;
-            let auto_crlf = auto_crlf_enabled(&self.repo);
+            let auto_crlf = auto_crlf_enabled(read_repo);
             let has_attributes =
-                repo_has_attribute_rules(&self.repo, &self.root, state, &modified_paths);
+                repo_has_attribute_rules(read_repo, &self.root, state, &modified_paths);
             if auto_crlf || has_attributes {
                 let mut index_entries: BTreeMap<String, (gix::ObjectId, Mode)> = BTreeMap::new();
                 for entry in state
@@ -452,10 +500,10 @@ impl GitRepo {
                 {
                     index_entries.insert(lossy(entry.path(state)), (entry.id, entry.mode));
                 }
-                let (mut pipeline, filter_index) = self.repo.filter_pipeline(None)?;
+                let (mut pipeline, filter_index) = read_repo.filter_pipeline(None)?;
                 let filter_state: &gix::index::State = &filter_index;
                 let mut attributes = if has_attributes {
-                    Some(self.repo.attributes_only(
+                    Some(read_repo.attributes_only(
                         &index,
                         gix::worktree::stack::state::attributes::Source::WorktreeThenIdMapping,
                     )?)
@@ -481,18 +529,36 @@ impl GitRepo {
                     if mode.contains(Mode::SYMLINK) {
                         continue;
                     }
-                    if let Some(attributes) = attributes.as_mut()
-                        && !clean_filter_might_change_bytes(
-                            attributes,
-                            &mut attr_outcome,
-                            &path,
-                            mode,
-                            auto_crlf,
-                        )
-                    {
+                    let filter = if let Some(attributes) = attributes.as_mut() {
+                        clean_filter_check(attributes, &mut attr_outcome, &path, mode, auto_crlf)
+                    } else if auto_crlf {
+                        FilterCheck::Convert
+                    } else {
+                        FilterCheck::NoConversion
+                    };
+                    let full = self.root.join(&path);
+                    if crate::safety::path_is_outside_project(&self.root, &full) {
                         continue;
                     }
-                    let Ok(raw) = std::fs::read(self.root.join(&path)) else {
+                    match filter {
+                        FilterCheck::NoConversion | FilterCheck::ExternalFilter => continue,
+                        FilterCheck::Lfs => {
+                            let Ok(raw) = std::fs::read(&full) else {
+                                continue;
+                            };
+                            let Ok(blob) = read_repo.find_blob(id) else {
+                                continue;
+                            };
+                            if (raw == blob.data || crate::lfs::matches(&blob.data, &raw))
+                                && let Some(entry) = entries.get_mut(&path)
+                            {
+                                entry.unstaged = None;
+                            }
+                            continue;
+                        }
+                        FilterCheck::Convert => {}
+                    }
+                    let Ok(raw) = std::fs::read(&full) else {
                         continue;
                     };
                     let Ok(cleaned) =
@@ -500,7 +566,7 @@ impl GitRepo {
                     else {
                         continue;
                     };
-                    let Ok(blob) = self.repo.find_blob(id) else {
+                    let Ok(blob) = read_repo.find_blob(id) else {
                         continue;
                     };
                     if cleaned.as_slice() == blob.data.as_slice()
@@ -522,7 +588,7 @@ impl GitRepo {
     }
 
     fn blob_is_binary(&self, id: gix::ObjectId) -> bool {
-        self.repo
+        self.read_repo
             .find_blob(id)
             .map(|blob| looks_binary(&blob.data) || is_lfs_pointer(&blob.data))
             .unwrap_or(false)
@@ -665,6 +731,13 @@ impl GitRepo {
                 let converted = match meta {
                     Some(meta) if meta.is_dir() => continue,
                     Some(meta) => {
+                        if !meta.file_type().is_symlink()
+                            && crate::safety::path_is_outside_project(&self.root, &full)
+                        {
+                            return Err(GitError::InvalidInput(format!(
+                                "`{path}` leads outside the project and was not read"
+                            )));
+                        }
                         let mode = file_mode(&meta);
                         let bytes = if meta.file_type().is_symlink() {
                             let target = std::fs::read_link(&full)?;
@@ -857,7 +930,7 @@ impl GitRepo {
             let full = self.root.join(&path);
             match plan {
                 Some((id, mode, bytes)) => {
-                    write_worktree_file(&full, &bytes, mode)?;
+                    write_worktree_file(&self.root, &full, &bytes, mode)?;
                     let stat = git_stat(&full)?;
                     let path_bstr = BStr::new(path.as_bytes());
                     index.dangerously_push_entry(stat, id, Flags::empty(), mode, path_bstr);
@@ -918,7 +991,7 @@ impl GitRepo {
             let full = self.root.join(&path);
             match plan {
                 Some((id, mode, bytes)) => {
-                    write_worktree_file(&full, &bytes, mode)?;
+                    write_worktree_file(&self.root, &full, &bytes, mode)?;
                     let stat = git_stat(&full)?;
                     let path_bstr = BStr::new(path.as_bytes());
                     index.dangerously_push_entry(stat, id, Flags::empty(), mode, path_bstr);
@@ -997,6 +1070,11 @@ impl GitRepo {
                     continue;
                 }
                 let full = self.root.join(path);
+                if crate::safety::path_is_outside_project(&self.root, &full) {
+                    return Err(GitError::InvalidInput(format!(
+                        "`{path}` leads outside the project and was not read"
+                    )));
+                }
                 let disk = match std::fs::read(&full) {
                     Ok(bytes) => Some(bytes),
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
@@ -1090,7 +1168,7 @@ impl GitRepo {
         for (path, plan) in restores {
             let full = self.root.join(&path);
             match plan {
-                Some((mode, bytes)) => write_worktree_file(&full, &bytes, mode)?,
+                Some((mode, bytes)) => write_worktree_file(&self.root, &full, &bytes, mode)?,
                 None => remove_worktree_path(&self.root, &full)?,
             }
         }
@@ -1105,8 +1183,9 @@ impl GitRepo {
         if !is_lfs_pointer(output) {
             return Ok(());
         }
-        let full = self.root.join(path);
-        let existing = std::fs::read(&full).ok();
+        let existing = crate::safety::read_worktree_file(&self.root, path)
+            .ok()
+            .flatten();
         if existing.as_deref() != Some(output) {
             return Err(GitError::LfsNeeded {
                 path: path.to_owned(),
@@ -1484,7 +1563,7 @@ impl GitRepo {
 
     /// Semantic diff between two revisions or a revision and the working tree.
     pub fn semantic_diff(&self, from: DiffSide<'_>, to: DiffSide<'_>) -> Result<SemanticDiff> {
-        crate::diff::semantic_diff(self, from, to)
+        crate::diff::semantic_diff(&self.read_repo, &self.root, from, to)
     }
 
     fn run_git(&self, operation: &'static str, args: &[&str]) -> Result<GitOutput> {
@@ -1679,19 +1758,25 @@ fn auto_crlf_enabled(repo: &gix::Repository) -> bool {
         })
 }
 
-/// Whether the clean filter for `path` could change its bytes: an active
-/// text/eol conversion (attribute or core.autocrlf), an ident filter, a
-/// working-tree encoding, or an external filter driver attribute.
-fn clean_filter_might_change_bytes(
+enum FilterCheck {
+    NoConversion,
+    Convert,
+    ExternalFilter,
+    Lfs,
+}
+
+/// What the clean filter for `path` would do: a built-in text/eol/ident/
+/// encoding conversion, nothing, or an external filter driver program.
+fn clean_filter_check(
     attributes: &mut gix::AttributeStack<'_>,
     outcome: &mut gix::attrs::search::Outcome,
     path: &str,
     mode: Mode,
     auto_crlf: bool,
-) -> bool {
+) -> FilterCheck {
     use gix::attrs::StateRef;
     let Ok(platform) = attributes.at_entry(path, Some(mode)) else {
-        return true;
+        return FilterCheck::ExternalFilter;
     };
     platform.matching_attributes(outcome);
     let mut text_mode: Option<bool> = None;
@@ -1699,17 +1784,20 @@ fn clean_filter_might_change_bytes(
     for attr in outcome.iter_selected() {
         match attr.assignment.name.as_str() {
             "filter" => match attr.assignment.state {
-                StateRef::Set | StateRef::Value(_) => return true,
+                StateRef::Value(value) if value.as_bstr() == b"lfs".as_bstr() => {
+                    return FilterCheck::Lfs;
+                }
+                StateRef::Set | StateRef::Value(_) => return FilterCheck::ExternalFilter,
                 StateRef::Unset | StateRef::Unspecified => {}
             },
             "ident" => {
                 if matches!(attr.assignment.state, StateRef::Set) {
-                    return true;
+                    return FilterCheck::Convert;
                 }
             }
             "working-tree-encoding" => {
                 if matches!(attr.assignment.state, StateRef::Value(_)) {
-                    return true;
+                    return FilterCheck::Convert;
                 }
             }
             "text" | "crlf" => match attr.assignment.state {
@@ -1726,9 +1814,53 @@ fn clean_filter_might_change_bytes(
         }
     }
     if text_mode == Some(false) {
-        return false;
+        return FilterCheck::NoConversion;
     }
-    text_mode == Some(true) || could_convert
+    if text_mode == Some(true) || could_convert {
+        FilterCheck::Convert
+    } else {
+        FilterCheck::NoConversion
+    }
+}
+
+pub(crate) enum DiffFilter {
+    BuiltIn,
+    Lfs,
+    Skip,
+}
+
+/// How the diff should treat `path` without starting an external filter
+/// program: with the built-in text pipeline, as an LFS pointer compare, or
+/// unchanged raw bytes.
+pub(crate) fn diff_filter_mode(
+    attributes: &mut Option<gix::AttributeStack<'_>>,
+    outcome: &mut gix::attrs::search::Outcome,
+    path: &str,
+    mode: Mode,
+) -> DiffFilter {
+    use gix::attrs::StateRef;
+    let Some(attributes) = attributes.as_mut() else {
+        return DiffFilter::BuiltIn;
+    };
+    let Ok(platform) = attributes.at_entry(path, Some(mode)) else {
+        return DiffFilter::Skip;
+    };
+    platform.matching_attributes(outcome);
+    let mut lfs = false;
+    for attr in outcome.iter_selected() {
+        if attr.assignment.name.as_str() == "filter" {
+            match attr.assignment.state {
+                StateRef::Value(value) if value.as_bstr() == b"lfs".as_bstr() => lfs = true,
+                StateRef::Set | StateRef::Value(_) => return DiffFilter::Skip,
+                StateRef::Unset | StateRef::Unspecified => {}
+            }
+        }
+    }
+    if lfs {
+        DiffFilter::Lfs
+    } else {
+        DiffFilter::BuiltIn
+    }
 }
 
 pub(crate) fn clean_through_pipeline(
@@ -1802,7 +1934,18 @@ fn has_conflict_markers(bytes: &[u8]) -> bool {
     false
 }
 
-pub(crate) fn write_worktree_file(path: &Path, bytes: &[u8], mode: Mode) -> Result<()> {
+pub(crate) fn write_worktree_file(
+    root: &Path,
+    path: &Path,
+    bytes: &[u8],
+    mode: Mode,
+) -> Result<()> {
+    if crate::safety::path_is_outside_project(root, path) {
+        return Err(GitError::InvalidInput(format!(
+            "`{}` leads outside the project and was not written",
+            path.display()
+        )));
+    }
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -1845,6 +1988,12 @@ pub(crate) fn write_worktree_file(path: &Path, bytes: &[u8], mode: Mode) -> Resu
 }
 
 fn remove_worktree_path(root: &Path, full: &Path) -> Result<()> {
+    if crate::safety::path_is_outside_project(root, full) {
+        return Err(GitError::InvalidInput(format!(
+            "`{}` leads outside the project and was not written",
+            full.display()
+        )));
+    }
     match std::fs::remove_file(full) {
         Ok(()) => prune_empty_parents(root, full),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}

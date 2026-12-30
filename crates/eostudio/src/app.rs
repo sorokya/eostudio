@@ -2907,6 +2907,27 @@ impl App {
     /// their folder, and nothing ever runs through a command shell. Under
     /// tests this only logs so no window is spawned on the build host.
     pub(crate) fn open_external_path(&mut self, ui: &mut Ui<Msg>, path: &str, file: bool) {
+        if let Some(open) = self.open.as_ref() {
+            let root = open.path.to_string_lossy().into_owned();
+            let under_project = path == root
+                || path.starts_with(&format!("{root}/"))
+                || path.starts_with(&format!("{root}\\"))
+                || !Path::new(path).is_absolute();
+            if under_project {
+                let full = if Path::new(path).is_absolute() {
+                    path.to_owned()
+                } else {
+                    format!("{root}/{path}")
+                };
+                if eostudio_core::project::path_is_outside(&NativeFs, &root, &full) {
+                    let message =
+                        "Did not open it: it leads outside the project and was not read".to_owned();
+                    self.log_output(ui, message.clone());
+                    status::set_message(ui, self.status, message);
+                    return;
+                }
+            }
+        }
         let (actual, target) = if file {
             if crate::external_open::can_open_file(path) {
                 (path.to_owned(), crate::external_open::OpenTarget::File)

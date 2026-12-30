@@ -15,8 +15,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
 
 use super::{
-    CLIENT_DIR, GFX_DIR, LOCK_FILE, MANIFEST_FILE, MAPS_DIR, PASSTHROUGH_DIR, Project,
-    ProjectError, QUESTS_DIR, QuestDialect, QuestSource, SCHEMA_DIR, join,
+    CLIENT_DIR, GFX_DIR, LOCK_FILE, MANIFEST_FILE, MAPS_DIR, OUTSIDE_LINK_MESSAGE, PASSTHROUGH_DIR,
+    Project, ProjectError, QUESTS_DIR, QuestDialect, QuestSource, SCHEMA_DIR, join,
+    path_is_outside,
 };
 use crate::client_tables::{CLIENT_TABLES_FILE, ClientTables};
 use crate::formulas::{FORMULAS_FILE, Formulas};
@@ -293,6 +294,14 @@ impl super::Fs for RecoveryFs<'_> {
 
     fn remove_file(&self, path: &str) -> Result<(), super::FsError> {
         self.inner.remove_file(path)
+    }
+
+    fn link_status(&self, root: &str, path: &str) -> Result<super::LinkStatus, super::FsError> {
+        self.inner.link_status(root, path)
+    }
+
+    fn path_outside_root(&self, root: &str, path: &str) -> Result<bool, super::FsError> {
+        self.inner.path_outside_root(root, path)
     }
 }
 
@@ -670,6 +679,12 @@ impl Project {
             Result<Option<super::graphics::GfxMetaFile>, ProjectError>,
         > = BTreeMap::new();
         for relative in unique {
+            let full = join(root, &relative);
+            if path_is_outside(fs, root, &full) {
+                self.note_broken_file(&relative, None, OUTSIDE_LINK_MESSAGE);
+                report.error(relative, OUTSIDE_LINK_MESSAGE.to_owned());
+                continue;
+            }
             if ignore_own_saves && self.matches_seen_content_normalized(fs, root, &relative) {
                 continue;
             }

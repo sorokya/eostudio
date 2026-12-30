@@ -40,6 +40,7 @@ mod records;
 mod records_crud;
 mod recovery;
 mod robustness;
+mod safety;
 mod schema_driven;
 mod schema_driven_m49;
 mod schema_editor;

@@ -549,6 +549,9 @@ fn external_open_commands_are_safe_and_limited_to_project_data_types() {
     assert!(!can_open_file("items/evil.cmd"));
     assert!(!can_open_file("no_extension"));
     assert!(!can_open_file("../outside.txt"));
+    assert!(!can_open_file("../outside.toml"));
+    assert!(!can_open_file("client/../../outside.txt"));
+    assert!(!can_open_file("items/../outside.png"));
 
     let (program, args) = open_command(
         "C:/Projects/p/a&calc.toml",

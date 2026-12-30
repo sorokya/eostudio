@@ -7,7 +7,7 @@ use super::builtin::{builtin, builtin_for_preset};
 use super::model::*;
 use super::parse::*;
 use super::write::*;
-use crate::project::{DirEntry, Fs, FsError};
+use crate::project::{DirEntry, Fs, FsError, OUTSIDE_LINK_MESSAGE, link_is_outside};
 
 /// Project folder holding the GUI overlay files.
 pub const GUI_DIR: &str = "gui";
@@ -331,9 +331,25 @@ impl GuiProject {
         } else {
             format!("{root}/{GUI_DIR}")
         };
+        if link_is_outside(fs, root, &gui_root) {
+            result.broken.push((
+                GUI_DIR.to_owned(),
+                String::new(),
+                OUTSIDE_LINK_MESSAGE.to_owned(),
+            ));
+            return result;
+        }
         // Top-level files.
         for relative in TOP_FILES {
             let path = format!("{gui_root}/{relative}");
+            if link_is_outside(fs, root, &path) {
+                result.broken.push((
+                    format!("{GUI_DIR}/{relative}"),
+                    String::new(),
+                    OUTSIDE_LINK_MESSAGE.to_owned(),
+                ));
+                continue;
+            }
             match fs.read(&path) {
                 Ok(bytes) => {
                     result.disk_files.push((relative.to_owned(), bytes.clone()));
@@ -364,6 +380,14 @@ impl GuiProject {
         }
         // Screen files under gui/screens/.
         let screens_dir = format!("{gui_root}/screens");
+        if link_is_outside(fs, root, &screens_dir) {
+            result.broken.push((
+                format!("{GUI_DIR}/screens"),
+                String::new(),
+                OUTSIDE_LINK_MESSAGE.to_owned(),
+            ));
+            return result;
+        }
         let entries: Vec<DirEntry> = match fs.list_dir(&screens_dir) {
             Ok(entries) => entries,
             Err(FsError::NotFound { .. }) => Vec::new(),
@@ -379,14 +403,22 @@ impl GuiProject {
         let mut entries = entries;
         entries.sort_by(|left, right| left.name.cmp(&right.name));
         for entry in entries {
+            let relative = format!("screens/{}", entry.name);
+            let path = format!("{screens_dir}/{}", entry.name);
+            if entry.is_link && link_is_outside(fs, root, &path) {
+                result.broken.push((
+                    format!("{GUI_DIR}/{relative}"),
+                    String::new(),
+                    OUTSIDE_LINK_MESSAGE.to_owned(),
+                ));
+                continue;
+            }
             if entry.is_dir || crate::project::is_temp_file_name(&entry.name) {
                 continue;
             }
             if !entry.name.ends_with(".toml") {
                 continue;
             }
-            let relative = format!("screens/{}", entry.name);
-            let path = format!("{screens_dir}/{}", entry.name);
             match fs.read(&path) {
                 Ok(bytes) => {
                     result.disk_files.push((relative.clone(), bytes.clone()));

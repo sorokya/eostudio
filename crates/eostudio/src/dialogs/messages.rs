@@ -195,6 +195,8 @@ pub enum WorkMsg {
     BuildStartAll,
     BuildResult(ModalResult),
     BuildOverrideResult(ModalResult),
+    /// Outside-output consent dialog closed.
+    BuildOutsideResult(ModalResult),
     /// Validation Errors dialog: close it and bring Problems to the front.
     BuildShowProblems,
     BuildFinished {
