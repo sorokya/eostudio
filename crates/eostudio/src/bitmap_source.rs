@@ -149,7 +149,12 @@ fn synthetic_bitmap_with_schema(r: BitmapRef, map_schema: Option<&Schema>) -> Op
 /// Preview picture for one object marker, matching the marker drawn on the map.
 pub(crate) fn entity_marker_image(color: &str, glyph: &str) -> Option<bevel::Image> {
     let color = parse_hex_rgb(color).unwrap_or([0xe0, 0xa0, 0x30]);
-    let art = entity_marker_art(color, glyph);
+    let mut art = entity_marker_art(color, glyph);
+    for pixel in art.pixels.as_chunks_mut::<4>().0 {
+        if pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0 {
+            pixel[3] = 0;
+        }
+    }
     bevel::Image::from_rgba(art.width, art.height, art.pixels).ok()
 }
 

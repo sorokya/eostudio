@@ -1787,18 +1787,21 @@ pub(crate) fn layout(ui: &mut Ui<Msg>, state: &LayersState, content_w: i32, h: i
         (edit_w - 4).min(120),
         21
     );
-    let sample_w = (rw - 230).clamp(130, 210);
-    set!(state.pic_sample_view, rx, 178, sample_w, 96);
+    let max_sample_h = (h - 340).clamp(64, 110);
+    let max_sample_w = (rw - 230).clamp(130, 210);
+    let sample_w = max_sample_w.min(max_sample_h * 210 / 110).max(130);
+    let sample_h = (sample_w * 110 / 210).min(max_sample_h).max(64);
+    set!(state.pic_sample_view, rx, 176, sample_w, sample_h);
     set!(
         state.pic_sample_label,
         rx + sample_w + 8,
-        180,
+        178,
         (rw - sample_w - 8).max(100),
         40
     );
     // Advanced picture group: two equal columns that shrink with the pane.
-    let adv_y = 278;
-    let adv_h = 186;
+    let adv_y = 176 + sample_h + 4;
+    let adv_h = 160;
     set!(state.pic_adv_group, rx, adv_y, rw, adv_h);
     let ax = rx + 12;
     let inner_w = (rw - 24).max(160);
@@ -1846,14 +1849,14 @@ pub(crate) fn layout(ui: &mut Ui<Msg>, state: &LayersState, content_w: i32, h: i
         state.pic_store_combo,
         ctrl_x,
         adv_y + 134,
-        (inner_w - field_label - field_gap).min(220).max(80),
+        (col_w - field_label - field_gap).max(60),
         21
     );
     set!(
         state.pic_spechidden_check,
-        ax,
-        adv_y + 162,
-        190.min(inner_w),
+        ax2,
+        adv_y + 135,
+        col_w.max(120),
         18
     );
 
@@ -1879,7 +1882,7 @@ pub(crate) fn layout(ui: &mut Ui<Msg>, state: &LayersState, content_w: i32, h: i
         21
     );
     let fields_y = 132;
-    let fields_h = 146;
+    let fields_h = (h - 286).clamp(96, 220);
     set!(state.obj_fields_grid, rx, fields_y, rw, fields_h);
     super::ui::fit_schema_grid_columns(ui, state.obj_fields_grid, rw, fields_h, FIELD_COL_LABEL);
     set!(state.obj_addfield_btn, rx, fields_y + fields_h + 4, 94, 22);
@@ -1943,6 +1946,7 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, 
                 layers.selected_field = None;
             }
             super::refresh_schema_doc(app, ui, doc_key);
+            focus_layer_list(app, ui, doc_key);
         }
         LayerMsg::Setting { key, value } => {
             setting_changed(app, ui, doc_key, &key, &value);
@@ -2296,6 +2300,15 @@ fn symbol_result(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, result: Moda
     }
 }
 
+fn focus_layer_list(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
+    if let Some(list) = schema_doc_mut(app, doc_key)
+        .and_then(|state| state.layers.as_ref())
+        .map(|layers| layers.list)
+    {
+        ui.focus(list);
+    }
+}
+
 fn selected_layer(state: &SchemaDoc) -> Option<(LayerKind, String)> {
     state
         .layers
@@ -2554,19 +2567,30 @@ fn color_rgb(text: &str) -> [u8; 3] {
     [color.r, color.g, color.b]
 }
 
+fn keyed_preview_image(mut bitmap: eostudio_render::Rgba8) -> Option<Image> {
+    for pixel in bitmap.pixels.as_chunks_mut::<4>().0 {
+        if pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0 {
+            pixel[3] = 0;
+        }
+    }
+    Image::from_rgba(bitmap.width, bitmap.height, bitmap.pixels).ok()
+}
+
 fn object_marker_image(color: &str, glyph: &str) -> Image {
     crate::bitmap_source::entity_marker_image(color, glyph).unwrap_or_else(|| swatch_for_hex(color))
 }
 
 fn tile_symbol_image(color: &str, symbol: &str) -> Image {
-    let bitmap = eostudio_render::map::symbol_bitmap(color_rgb(color), symbol);
-    Image::from_rgba(bitmap.width, bitmap.height, bitmap.pixels).expect("valid symbol bitmap")
+    keyed_preview_image(eostudio_render::map::symbol_bitmap(
+        color_rgb(color),
+        symbol,
+    ))
+    .expect("valid symbol bitmap")
 }
 
 fn tile_symbol_bitmap_image(schema: &Schema, value: i64) -> Option<Image> {
     let value = i32::try_from(value).ok()?;
-    let bitmap = eostudio_render::map::spec_bitmap(schema, value);
-    Image::from_rgba(bitmap.width, bitmap.height, bitmap.pixels).ok()
+    keyed_preview_image(eostudio_render::map::spec_bitmap(schema, value))
 }
 
 fn entity_marker_symbol(layer: &EntityLayerDef) -> String {
@@ -2817,6 +2841,7 @@ fn move_selected(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, delta: i32) 
     if let Ok(command) = command {
         super::run_command(app, ui, doc_key, "maps", command, "move map layer", |_| {});
         super::refresh_schema_doc(app, ui, doc_key);
+        focus_layer_list(app, ui, doc_key);
     }
 }
 
@@ -3701,6 +3726,7 @@ fn dialog_result(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, result: Moda
                 }
             });
             super::refresh_schema_doc(app, ui, doc_key);
+            focus_layer_list(app, ui, doc_key);
         }
         Err(error) => {
             status::set_message(ui, app.status, error);

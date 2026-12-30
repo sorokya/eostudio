@@ -1558,6 +1558,11 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: SchemaMsg
             };
             state.active_tab = index.min(state.tab_captions.len().saturating_sub(1));
             ui[state.pages].set_active_page(state.active_tab);
+            if state.tab_captions.get(state.active_tab) == Some(&"Layers")
+                && let Some(list) = state.layers.as_ref().map(|layers| layers.list)
+            {
+                ui.focus(list);
+            }
         }
         SchemaMsg::OpenLayers { doc } => {
             let Some(state) = schema_doc_mut(app, &doc) else {

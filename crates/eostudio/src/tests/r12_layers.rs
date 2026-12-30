@@ -1032,7 +1032,11 @@ fn add_demo_layers_through_ui(h: &mut Harness<App>, schema_doc: &DocKey) {
 
 #[test]
 fn r12_layers_and_map_screenshots_1024_and_1600_classic_and_dark() {
-    for (width, height, label) in [(1024, 768, "1024x768"), (1600, 900, "1600x900")] {
+    for (width, height, label) in [
+        (1024, 768, "1024x768"),
+        (1600, 900, "1600x900"),
+        (900, 700, "900x700"),
+    ] {
         let Some((mut h, _temp, _hooks, project)) =
             open_review_project(&format!("r12-shots-{label}"), width, height)
         else {
@@ -1169,6 +1173,24 @@ fn r12_layers_and_map_screenshots_1024_and_1600_classic_and_dark() {
             save_app_screenshot(
                 &mut h,
                 &format!("r12-layers-tile-types-{scheme}-{label}.png"),
+            );
+            // Enums page with the TileSpec link to Layers.
+            tab(&mut h, &schema_doc, 3);
+            let tile_enum_row = schema_state(&h, &schema_doc)
+                .enum_names
+                .iter()
+                .position(|name| name == "TileSpec")
+                .expect("TileSpec enum");
+            send_schema(
+                &mut h,
+                SchemaMsg::SelectEnum {
+                    doc: schema_doc.clone(),
+                    row: tile_enum_row,
+                },
+            );
+            save_app_screenshot(
+                &mut h,
+                &format!("r12-enums-tile-types-{scheme}-{label}.png"),
             );
             // Map editor with the placed light marker.
             h.send(Msg::Document(DocumentMsg::Activate(map_doc.clone())));

@@ -95,9 +95,9 @@ pub fn layer_entries(schema: &Schema, map: Option<&CoreMapDocument>) -> Vec<Laye
 }
 
 /// Width of the compact layer column, including the scroll bar and border.
-pub const LAYERS_WIDTH: i32 = 140;
+pub const LAYERS_WIDTH: i32 = 134;
 /// Width of the scrolling content inside the layer column.
-pub const LAYERS_CONTENT_WIDTH: i32 = 120;
+pub const LAYERS_CONTENT_WIDTH: i32 = 114;
 /// Height of the header line above the rows.
 pub const HEADER_HEIGHT: i32 = 20;
 /// Height of one layer row.
