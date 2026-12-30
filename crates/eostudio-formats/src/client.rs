@@ -351,7 +351,8 @@ struct ParsedClientFiles {
 const SETUP_INI_SKIP_REASON: &str = "per-user client configuration, not tracked";
 
 fn client_pub_table(path: &str) -> Option<&'static str> {
-    let rest = path.strip_prefix("pub/")?;
+    let lower = crate::paths::lower_path(path);
+    let rest = lower.strip_prefix("pub/")?;
     if rest.contains('/') {
         return None;
     }
@@ -359,10 +360,39 @@ fn client_pub_table(path: &str) -> Option<&'static str> {
     matches!(table, "items" | "npcs" | "spells" | "classes").then_some(table)
 }
 
+/// Whether `path` is one of the client data files the importer reads.
+///
+/// Matching ignores ASCII case of folders, file names and extensions.
+pub fn recognizes_data(path: &str) -> bool {
+    let lower = crate::paths::lower_path(path);
+    if client_pub_table(&lower).is_some() {
+        return true;
+    }
+    if let Some(rest) = lower.strip_prefix("gfx/") {
+        let name = rest.rsplit('/').next().unwrap_or(rest);
+        if name.ends_with(".egf") {
+            return true;
+        }
+    }
+    if let Some(rest) = lower.strip_prefix("data/") {
+        let name = rest.rsplit('/').next().unwrap_or(rest);
+        if !rest.contains('/') && name.ends_with(".edf") && edf::encoding_for_file(name).is_some() {
+            return true;
+        }
+    }
+    if let Some(rest) = lower.strip_prefix("help/") {
+        let name = rest.rsplit('/').next().unwrap_or(rest);
+        if !rest.contains('/') && name.ends_with(".ehf") {
+            return true;
+        }
+    }
+    false
+}
+
 fn parse_client_files(
     files: &[ClientFile],
     string_schema: &ClientStringSchema,
-) -> ParsedClientFiles {
+) -> Result<ParsedClientFiles, ClientError> {
     let mut normalized: Vec<(String, &[u8])> = files
         .iter()
         .map(|file| (file.path.replace('\\', "/"), file.bytes.as_slice()))
@@ -377,39 +407,56 @@ fn parse_client_files(
         skipped: Vec::new(),
         passthrough: Vec::new(),
     };
+    let mut seen_paths: BTreeMap<String, String> = BTreeMap::new();
+    let claim = |seen: &mut BTreeMap<String, String>, original: &str| -> Result<(), ClientError> {
+        match crate::paths::claim_source_path(seen, original) {
+            Ok(()) => Ok(()),
+            Err((first, second)) => Err(invalid(
+                &second,
+                crate::paths::case_conflict_message(&first, &second),
+            )),
+        }
+    };
     for (path, bytes) in normalized {
+        let lower = crate::paths::lower_path(&path);
         if let Some(table) = client_pub_table(&path) {
+            claim(&mut seen_paths, &path)?;
             parsed
                 .pubs
                 .entry(table.to_owned())
                 .or_default()
                 .push((path, bytes.to_vec()));
-        } else if let Some(rest) = path.strip_prefix("gfx/") {
+        } else if let Some(rest) = lower.strip_prefix("gfx/") {
             let name = rest.rsplit('/').next().unwrap_or(rest);
             if let Some(stem) = name.strip_suffix(".egf") {
+                claim(&mut seen_paths, &path)?;
                 parsed.gfx.push((stem.to_owned(), path, bytes.to_vec()));
             } else {
                 parsed.passthrough.push((path, bytes.to_vec()));
             }
-        } else if let Some(rest) = path.strip_prefix("data/") {
+        } else if let Some(rest) = lower.strip_prefix("data/") {
             let name = rest.rsplit('/').next().unwrap_or(rest);
             if !rest.contains('/')
                 && let Some(stem) = name.strip_suffix(".edf")
                 && string_schema.table(stem).is_some()
             {
+                claim(&mut seen_paths, &path)?;
                 parsed.edfs.push((stem.to_owned(), path, bytes.to_vec()));
             } else {
                 parsed.passthrough.push((path, bytes.to_vec()));
             }
-        } else if let Some(rest) = path.strip_prefix("help/") {
+        } else if let Some(rest) = lower.strip_prefix("help/") {
             let name = rest.rsplit('/').next().unwrap_or(rest);
             if !rest.contains('/') && name.ends_with(".ehf") {
-                let stem = name.trim_end_matches(".ehf").to_owned();
+                claim(&mut seen_paths, &path)?;
+                let original_name = path.rsplit('/').next().unwrap_or(&path);
+                let stem = original_name[..original_name.len() - 4].to_owned();
                 parsed.ehfs.push((stem, path, bytes.to_vec()));
             } else {
                 parsed.passthrough.push((path, bytes.to_vec()));
             }
-        } else if path == "config/setup.ini" {
+        } else if lower == "config/setup.ini" {
+            claim(&mut seen_paths, &path)?;
             parsed.skipped.push(ClientSkippedFile {
                 path,
                 reason: SETUP_INI_SKIP_REASON.to_owned(),
@@ -418,7 +465,7 @@ fn parse_client_files(
             parsed.passthrough.push((path, bytes.to_vec()));
         }
     }
-    parsed
+    Ok(parsed)
 }
 
 struct ParsedPubGroup {
@@ -609,7 +656,7 @@ pub(crate) fn import_with_policy_mode(
     policy: ConflictPolicy,
     link: bool,
 ) -> Result<ClientImportReport, ClientError> {
-    let parsed = parse_client_files(files, &project.string_schema);
+    let parsed = parse_client_files(files, &project.string_schema)?;
     let mut report = ClientImportReport::default();
 
     // 1. Client pubs: decode all groups first so empty-table imports and
@@ -716,7 +763,7 @@ pub(crate) fn import_with_policy_mode(
         })?;
         let encoded_lines: Vec<String> = page.lines.iter().map(EhfLine::encode).collect();
         let text = text_from_lines(&encoded_lines, page.trailing_newline);
-        let source_name = path.rsplit('/').next().unwrap_or(path).to_owned();
+        let source_name = format!("{stem}.ehf");
         let odd_lines: Vec<u32> = page
             .lines
             .iter()
@@ -1132,6 +1179,49 @@ mod tests {
         assert_eq!(
             help.bytes, b"Hello\r\n<bold>World</bold>\r\n",
             "CRLF project text must not double the carriage returns on export"
+        );
+    }
+
+    #[test]
+    fn case_only_duplicate_client_paths_are_rejected() {
+        let mut project = Project::from_preset("0.0.28", "Case").unwrap();
+        let error = import(
+            &[
+                ClientFile {
+                    path: "GFX/gfx001.egf".into(),
+                    bytes: vec![1, 2, 3],
+                },
+                ClientFile {
+                    path: "gfx/gfx001.egf".into(),
+                    bytes: vec![1, 2, 3],
+                },
+            ],
+            &mut project,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("GFX/gfx001.egf"), "{error}");
+        assert!(error.contains("gfx/gfx001.egf"), "{error}");
+        assert!(error.contains("differ only in case"), "{error}");
+    }
+
+    #[test]
+    fn uppercase_help_page_keeps_its_name_and_exports_standard_extension() {
+        let mut project = Project::from_preset("0.0.28", "Case").unwrap();
+        import(
+            &[ClientFile {
+                path: "HELP/FAQ.EHF".into(),
+                bytes: b"<title>FAQ</title>\r\n".to_vec(),
+            }],
+            &mut project,
+        )
+        .expect("import uppercase help page");
+        assert!(project.client_files.contains_key("help/FAQ.txt"));
+        let files = export(&mut project, &MemoryFs::new(), "").expect("export client files");
+        assert!(
+            files.iter().any(|file| file.path == "help/FAQ.ehf"),
+            "{:?}",
+            files.iter().map(|file| &file.path).collect::<Vec<_>>()
         );
     }
 

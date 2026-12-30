@@ -174,13 +174,38 @@ pub fn canonical_path(table: &str) -> Option<String> {
 
 /// Classifies a Deep path to its schema table by basename, so a flat
 /// `serv_shops.epf` or a `data/pub/serv_shops.epf` path both work.
+///
+/// The app's Import dialog accepts files from any folder and maps them itself.
 pub fn table_for_path(path: &str) -> Option<&'static str> {
     let normalized = path.replace('\\', "/");
-    let name = normalized.rsplit('/').next().unwrap_or(&normalized);
+    let name = normalized
+        .rsplit('/')
+        .next()
+        .unwrap_or(&normalized)
+        .to_ascii_lowercase();
     SERVER_FILES
         .iter()
         .find(|(_, file)| *file == name)
         .map(|(table, _)| *table)
+}
+
+/// Classifies a Deep server path that the folder importer reads: directly in
+/// the source root or directly in `pub/`.
+pub fn import_table_for_path(path: &str) -> Option<&'static str> {
+    if !crate::paths::is_root_or_pub_file(path) {
+        return None;
+    }
+    table_for_path(path)
+}
+
+/// Whether `path` is one of the Deep data files the importer reads.
+///
+/// Matching ignores ASCII case of folders, file names and extensions.
+pub fn recognizes_data(path: &str) -> bool {
+    import_table_for_path(path).is_some()
+        || eoserv_pubs::import_table_for_path(path).is_some()
+        || maps::classify_path(path).is_some()
+        || quests::classify_path(path).is_some()
 }
 
 fn collect_export_ids(project: &Project) -> BTreeMap<(String, Key), u32> {
@@ -280,25 +305,55 @@ pub(crate) fn import_with_policy_mode(
     let mut server_files: Vec<DeepFile> = Vec::new();
     let mut passthrough: Vec<DeepFile> = Vec::new();
     let mut seen_tables: BTreeSet<&'static str> = BTreeSet::new();
+    let mut seen_paths: BTreeMap<String, String> = BTreeMap::new();
+    let mut seen_data: BTreeMap<String, String> = BTreeMap::new();
+    let claim = |seen: &mut BTreeMap<String, String>, original: &str| -> Result<(), DeepError> {
+        match crate::paths::claim_source_path(seen, original) {
+            Ok(()) => Ok(()),
+            Err((first, second)) => Err(DeepError::invalid(
+                &second,
+                crate::paths::case_conflict_message(&first, &second),
+            )),
+        }
+    };
+    let claim_data =
+        |seen: &mut BTreeMap<String, String>, key: &str, original: &str| -> Result<(), DeepError> {
+            match crate::paths::claim_data_path(seen, key, original) {
+                Ok(()) => Ok(()),
+                Err((first, second)) => Err(DeepError::invalid(
+                    &second,
+                    crate::paths::same_data_message(&first, &second),
+                )),
+            }
+        };
 
     for file in &normalized {
-        if let Some(table) = table_for_path(&file.path) {
+        let original = file.path.clone();
+        let lower = crate::paths::lower_path(&original);
+        if let Some(table) = import_table_for_path(&original) {
+            claim_data(&mut seen_data, &format!("server:{table}"), &original)?;
             if !seen_tables.insert(table) {
                 return Err(DeepError::invalid(
-                    &file.path,
+                    &original,
                     format!("duplicate Deep file for table `{table}`"),
                 ));
             }
             server_files.push(file.clone());
-        } else if eoserv_pubs::table_for_path(&file.path).is_some() {
+        } else if let Some(table) = eoserv_pubs::import_table_for_path(&original) {
+            let canonical = eoserv_pubs::pub_path(table)
+                .map(str::to_owned)
+                .unwrap_or_else(|| lower.clone());
+            claim_data(&mut seen_data, &canonical, &original)?;
             pub_files.push(EoservFile {
-                path: file.path.clone(),
+                path: original,
                 bytes: file.bytes.clone(),
             });
-        } else if let Some(id) = maps::classify_path(&file.path) {
-            map_files.push((file.path.clone(), id, file.bytes.clone()));
-        } else if let Some(id) = quests::classify_path(&file.path) {
-            quest_files.push((file.path.clone(), id, file.bytes.clone()));
+        } else if let Some(id) = maps::classify_path(&original) {
+            claim(&mut seen_paths, &original)?;
+            map_files.push((original, id, file.bytes.clone()));
+        } else if let Some(id) = quests::classify_path(&original) {
+            claim(&mut seen_paths, &original)?;
+            quest_files.push((original, id, file.bytes.clone()));
         } else {
             passthrough.push(file.clone());
         }
@@ -366,7 +421,7 @@ fn import_server_file(
     report: &mut DeepImportReport,
     policy: ConflictPolicy,
 ) -> Result<(), DeepError> {
-    let table = table_for_path(&file.path)
+    let table = import_table_for_path(&file.path)
         .ok_or_else(|| DeepError::invalid(&file.path, "not a Deep server file"))?;
     let schema = project
         .schema(table)
@@ -385,9 +440,12 @@ fn import_server_file(
     })?;
     roles::report_missing_roles(table, &schema, &file.path, &mut report.losses);
 
+    // Store the standard lower-case path in the manifest so export writes the
+    // standard file name, while messages keep the user's source path.
+    let manifest_path = crate::paths::lower_path(&file.path);
     let write_manifest = report
         .conflicts
-        .decide(project.manifest.files.contains_key(&file.path), policy);
+        .decide(project.manifest.files.contains_key(&manifest_path), policy);
     if write_manifest {
         // A new source path replaces any previous manifest entry for the same
         // table so export writes the file back where it came from.
@@ -415,7 +473,7 @@ fn import_server_file(
 
     if write_manifest {
         project.manifest.files.insert(
-            file.path.clone(),
+            manifest_path,
             BinaryFileMeta {
                 checksums: header.checksums,
                 version: header.version,
@@ -1036,8 +1094,8 @@ pub fn export(project: &mut Project) -> Result<DeepExport, DeepError> {
         let Some(rest) = relative.strip_prefix("deep/") else {
             continue;
         };
-        if table_for_path(rest).is_some()
-            || eoserv_pubs::table_for_path(rest).is_some()
+        if import_table_for_path(rest).is_some()
+            || eoserv_pubs::import_table_for_path(rest).is_some()
             || maps::classify_path(rest).is_some()
             || quests::classify_path(rest).is_some()
         {
@@ -1072,9 +1130,9 @@ pub fn detect(files: &[DeepFile]) -> Result<DeepDetection, DeepError> {
     let mut failures: Vec<String> = Vec::new();
 
     for file in &normalized {
-        let (table, layout) = if let Some(table) = table_for_path(&file.path) {
+        let (table, layout) = if let Some(table) = import_table_for_path(&file.path) {
             (table.to_owned(), DEEP_LAYOUT)
-        } else if let Some(table) = eoserv_pubs::table_for_path(&file.path) {
+        } else if let Some(table) = eoserv_pubs::import_table_for_path(&file.path) {
             (table.to_owned(), crate::vanilla::VANILLA_LAYOUT)
         } else {
             continue;
@@ -1149,4 +1207,32 @@ pub fn blank_record(schema: &Schema) -> Record {
     let blank = default_record(schema);
     let lookup = |_: &str, _: &Key| None;
     refs_to_ids(&blank, schema, &lookup).unwrap_or(blank)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn case_only_duplicate_deep_paths_are_rejected() {
+        let mut project = Project::from_preset("0.3.x", "Case").unwrap();
+        let error = import(
+            &[
+                DeepFile {
+                    path: "PUB/SERV_SHOPS.EPF".into(),
+                    bytes: vec![1, 2, 3],
+                },
+                DeepFile {
+                    path: "pub/serv_shops.epf".into(),
+                    bytes: vec![1, 2, 3],
+                },
+            ],
+            &mut project,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("PUB/SERV_SHOPS.EPF"), "{error}");
+        assert!(error.contains("pub/serv_shops.epf"), "{error}");
+        assert!(error.contains("differ only in case"), "{error}");
+    }
 }

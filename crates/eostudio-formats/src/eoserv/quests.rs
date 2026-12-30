@@ -19,7 +19,7 @@
 //! (`eostudio_quest::translate`) and copies each `TranslationLoss` into the
 //! loss report with the target file and source line.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use eostudio_core::keys::{Key, KeyAllocator};
 use eostudio_core::project::{Project, QuestDialect, QuestSource};
@@ -34,7 +34,8 @@ use super::EoservError;
 
 /// Classifies an EOSERV/etheos EO+ quest path (`quests/%05i.eqf`) to its id.
 pub fn classify_eoserv_path(path: &str) -> Option<u32> {
-    let rest = path.strip_prefix("quests/")?;
+    let lower = crate::paths::lower_path(path);
+    let rest = lower.strip_prefix("quests/")?;
     if rest.contains('/') {
         return None;
     }
@@ -51,7 +52,8 @@ pub fn classify_eoserv_path(path: &str) -> Option<u32> {
 /// `.` of the file name as a signed id; the project only stores non-negative
 /// ids, so negative names are left to passthrough.
 pub fn classify_deep_path(path: &str) -> Option<u32> {
-    let rest = path.strip_prefix("quests/")?;
+    let lower = crate::paths::lower_path(path);
+    let rest = lower.strip_prefix("quests/")?;
     if rest.contains('/') {
         return None;
     }
@@ -66,8 +68,11 @@ pub fn classify_deep_path(path: &str) -> Option<u32> {
     u32::try_from(id).ok()
 }
 
-fn duplicate_quest_id(path: &str, id: u32) -> EoservError {
-    EoservError::invalid(path, format!("duplicate quest id {id}"))
+fn duplicate_quest_id(first: &str, path: &str, id: u32) -> EoservError {
+    EoservError::invalid(
+        path,
+        format!("duplicate quest id {id}; both `{first}` and `{path}` are the same quest"),
+    )
 }
 
 /// Imports EO+ quest files into `project`, returning the quest count.
@@ -90,12 +95,13 @@ pub(crate) fn import(
     let existing_keys: Vec<Key> = project.quests.keys().cloned().collect();
     let existing_set: BTreeSet<Key> = existing_keys.iter().cloned().collect();
     let mut allocator = KeyAllocator::new(existing_keys);
-    let mut seen_ids: BTreeSet<u32> = BTreeSet::new();
+    let mut seen_ids: BTreeMap<u32, String> = BTreeMap::new();
     let mut pending: Vec<(Key, Vec<u8>)> = Vec::with_capacity(sorted.len());
     for (path, id, bytes) in sorted {
-        if !seen_ids.insert(*id) {
-            return Err(duplicate_quest_id(path, *id));
+        if let Some(first) = seen_ids.get(id) {
+            return Err(duplicate_quest_id(first, path, *id));
         }
+        seen_ids.insert(*id, path.clone());
         let Some(key) = resolve_key(
             &existing_set,
             &mut allocator,
