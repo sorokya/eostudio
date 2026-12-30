@@ -867,6 +867,17 @@ fn r12_schema_editor_edits_label_icon_file_split_and_builds() {
     h.click_widget(build_checks[3]);
     h.paint();
     h.paint();
+    let build_checks = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.schema_doc.as_ref())
+        .map(|state| state.layout_builds_checks)
+        .expect("schema layout build checks");
+    h.click_widget(build_checks[4]);
+    h.paint();
+    h.paint();
     {
         let open = h.app().open.as_ref().unwrap();
         let layout = open
@@ -883,7 +894,7 @@ fn r12_schema_editor_edits_label_icon_file_split_and_builds() {
         );
     }
     // Undo returns every metadata and layout edit to the created defaults.
-    for _ in 0..7 {
+    for _ in 0..8 {
         h.send(Msg::Menu(MenuMsg::Undo));
         h.paint();
         h.paint();

@@ -31,6 +31,7 @@ mod map_edit;
 mod map_preview;
 mod map_select;
 mod maps;
+mod native_dialogs;
 mod npcs;
 mod paint;
 mod quests;
