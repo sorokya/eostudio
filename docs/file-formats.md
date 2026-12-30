@@ -20,9 +20,13 @@ The byte tables below describe the built-in layouts, which are the same for game
 | Drops | `pub/dtd001.edf` | `drops.ini` | `pub/serv_drops.epf` |
 | Inns | `pub/din001.eid` | `home.ini` | `pub/serv_inns.epf` |
 | NPC talk | `pub/ttd001.etf` | `speech.ini` | `pub/serv_chats.epf` |
+| Arenas | `pub/dta001.eaf` | `arenas.ini` | `pub/dta001.eaf` |
 | Combat formulas | built into the server | `formulas.ini` | not in the files |
 | Maps | `maps/00001.emf` | the same | the same |
 | Quests | `quests/00001.txt` | `quests/00001.eqf` | `quests/00001.eqf` |
+
+REOSERV uses the original server's `pub` files, the same maps, and quests like EOSERV. Its arenas are
+in `config/Arenas.ron`, see [REOSERV files](#reoserv-files).
 
 A client folder has these:
 
@@ -304,6 +308,22 @@ should not add up to more than 64,000.
 | `messages` | repeated `messages_count` times | Messages |
 | `messages.message` | `char` length, then text | Message |
 
+### Arenas (`dta001.eaf`, starts with `EAF`)
+
+The original server has its five arenas in the program. The rebuilt server in eo-verity reads this
+file instead [if there is one](https://github.com/ExileStudios/eo-verity/blob/f781020f731387fd25d5b98a39f152e208ff060a/server/src/arenas/ArenaFile.h).
+
+| Field | Stored as | Meaning |
+|---|---|---|
+| `map` | `short` | Map |
+| `enabled` | `char` | 1 if the arena is in use |
+| `time` | `char` | Time between rounds, in steps of 1.5625 seconds |
+| `fighters` | `char` | A round waits while this many players are still fighting |
+| `places_count` | `char` |  |
+| `places` | repeated `places_count` times | Places |
+| `places.from_x`, `places.from_y` | `char` each | Tile where the player waits |
+| `places.to_x`, `places.to_y` | `char` each | Tile in the arena |
+
 ## Deep server files
 
 Deep files start with the same 10 bytes as pub files. The records are like those of the original
@@ -333,10 +353,26 @@ skill master or inn is the NPC's behavior id. With version 1, it is the NPC's ow
 | [`drops.ini`](https://github.com/ethanmoffat/etheos/blob/d6b6395d5ae28e1b20cd72f33fbf23ba921e7919/data/drops.ini) | `1 = item, lowest amount, highest amount, percent, …`, where `1` is the NPC |
 | [`home.ini`](https://github.com/ethanmoffat/etheos/blob/d6b6395d5ae28e1b20cd72f33fbf23ba921e7919/data/home.ini) | `aeven.name`, `aeven.location = map, x, y`, `aeven.sleep = map, x, y`, `aeven.innkeeper`, and `question1` to `question3` with `answer1` to `answer3` |
 | [`speech.ini`](https://github.com/ethanmoffat/etheos/blob/d6b6395d5ae28e1b20cd72f33fbf23ba921e7919/data/speech.ini) | `1.chance = 10%`, `1.frequency = 60s`, `1.speech.1 = Hello!`, where `1` is the NPC |
+| [`arenas.ini`](https://github.com/ethanmoffat/etheos/blob/d6b6395d5ae28e1b20cd72f33fbf23ba921e7919/data/arenas.ini) | `46.enabled = yes`, `46.time = 60` in seconds, `46.block = 4`, `46.spawns = from x, from y, to x, to y, …`, where `46` is the map |
 | [`formulas.ini`](https://github.com/ethanmoffat/etheos/blob/d6b6395d5ae28e1b20cd72f33fbf23ba921e7919/data/formulas.ini) | `hp`, `tp`, `sp`, `weight`, `hit_rate`, `damage` and the class formulas |
 
-Other EOSERV files, such as [`arenas.ini`](https://github.com/ethanmoffat/etheos/blob/d6b6395d5ae28e1b20cd72f33fbf23ba921e7919/data/arenas.ini) and everything in
-[`config`](https://github.com/ethanmoffat/etheos/tree/d6b6395d5ae28e1b20cd72f33fbf23ba921e7919/config), are not imported as data.
+Everything in [`config`](https://github.com/ethanmoffat/etheos/tree/d6b6395d5ae28e1b20cd72f33fbf23ba921e7919/config) is not imported as data.
+
+## REOSERV files
+
+Building for REOSERV writes a folder that you copy over your REOSERV folder:
+
+| Folder | Files |
+|---|---|
+| `data/pub` | The original server's files, see [Pub files](#pub-files) and [Original server files](#original-server-files) |
+| `data/maps` | `00001.emf` and so on |
+| `data/quests` | `00001.eqf` and so on, in EO+ |
+| `config` | [`Arenas.ron`](https://github.com/sorokya/reoserv/blob/6ab1cf74089311bfce7a7fb22f80fc3feebcaf19/config/Arenas.ron) |
+
+Each arena in `Arenas.ron` has a `map`, a `rate` (the time between rounds in seconds), a `block` (how many
+fighters a round waits for) and `spawns` with `from` and `to` tiles. EO Studio also imports
+`Arenas.local.ron` and the older `arenas.toml`. If you change arenas, comments in the file are lost, and
+the build report says so.
 
 ## Maps
 
@@ -439,6 +475,7 @@ report and the import report list every case. The common ones are:
 | EOSERV to a project | The highest amount per shop item is filled in with EOSERV's default. Homes chosen by level or race in `home.ini`, and `frequency` in `speech.ini`, are not carried over. |
 | Drops to EOSERV or Deep | Chances are converted and may be rounded very slightly. |
 | Original quests to EO+ | States whose names EO+ doesn't allow are renamed, for example `Test3-2` to `Test3_2`. |
+| Arenas to EOSERV or REOSERV | The time between rounds is rounded to whole seconds. REOSERV has no switch for arenas, so disabled ones are left out. |
 | Combat formulas to EOSERV | Rounding and random numbers work a little differently. |
 
 ## Files that EO Studio doesn't edit

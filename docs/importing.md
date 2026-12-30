@@ -23,6 +23,16 @@ the project and was not read". Links to files inside the project work as usual.
 Import the server and the client together if you have both. The server has the shops, drops, inns,
 skill masters, quests and maps. The client has the graphics, help pages and game texts.
 
+### Arenas
+
+Arenas come from EOSERV's `arenas.ini`, from REOSERV's `config/Arenas.ron` or `arenas.toml`, or from
+`pub/dta001.eaf`. The original server has its five arenas in the program itself. If your server
+folder has no arena file, the list offers **Arenas built into the original server**. Select it to get
+them.
+
+A map has at most one arena. An imported arena is the same as one in your project if it is on the same
+map.
+
 ### The Status column
 
 | Status | Meaning |
@@ -117,6 +127,7 @@ empty:
 eostudio-cli import vanilla ./server ./my-world     # original server
 eostudio-cli import eoserv ./eoserv/data ./my-world # EOSERV or etheos
 eostudio-cli import deep ./deep/data ./my-world     # Deep
+eostudio-cli import reoserv ./reoserv ./my-world    # REOSERV
 eostudio-cli import client ./client ./my-world      # client, after the server
 ```
 
