@@ -286,6 +286,17 @@ impl IdLock {
         self.tables.get(name)
     }
 
+    /// Removes and returns one table's lock (used when a record type is
+    /// deleted; undo restores the returned table unchanged).
+    pub fn remove_table(&mut self, table: &str) -> Option<TableLock> {
+        self.tables.remove(table)
+    }
+
+    /// Puts a removed table lock back unchanged.
+    pub fn restore_table(&mut self, table: &str, lock: TableLock) {
+        self.tables.insert(table.to_owned(), lock);
+    }
+
     /// Assign ids for `table` under the `stable` policy.
     ///
     /// Keys already in the lock keep their id. New keys receive `high_water + 1`,

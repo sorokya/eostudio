@@ -3733,7 +3733,7 @@ fn schema_file_validation_reports_line_column_and_rejects_unsafe_and_built_in_pa
             .expect_err(&format!("{file} must be rejected"));
         let text = errors.to_string();
         assert!(
-            text.contains("schema/pets.toml:") && text.contains(&format!("layouts.vanilla.file")),
+            text.contains("schema/pets.toml:") && text.contains("layouts.vanilla.file"),
             "{file}: {text}"
         );
         assert!(
@@ -3836,7 +3836,7 @@ builds = ["server", "client"]
         &["pets", "npcs"],
     )
     .expect("custom pets");
-    let map = super::FileMap::from_schemas([&custom].into_iter());
+    let map = super::FileMap::from_schemas([&custom]);
     assert_eq!(
         map.classify_for_build("pub/dpt001.epf", super::BuildKind::Server)
             .unwrap()

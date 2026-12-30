@@ -351,12 +351,8 @@ impl FileEntry {
             return Some(1);
         }
         if let Some((prefix, _width, _number, ext)) = split_file_base(&base) {
-            let Some(rest) = lower.strip_prefix(&prefix) else {
-                return None;
-            };
-            let Some(digits) = rest.strip_suffix(&ext) else {
-                return None;
-            };
+            let rest = lower.strip_prefix(&prefix)?;
+            let digits = rest.strip_suffix(&ext)?;
             if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
                 return None;
             }
@@ -460,6 +456,19 @@ impl FileMap {
             })
     }
 
+    /// Like [`Self::classify_for_build`], also accepting a bare root file
+    /// name for a `pub/...` entry (the CLI's documented root-or-pub rule).
+    pub fn classify_for_build_or_root(&self, path: &str, build: BuildKind) -> Option<FileMatch> {
+        if let Some(matched) = self.classify_for_build(path, build) {
+            return Some(matched);
+        }
+        let normalized = path.replace('\\', "/");
+        if !normalized.contains('/') {
+            return self.classify_for_build(&format!("pub/{normalized}"), build);
+        }
+        None
+    }
+
     /// The file entry a build uses for `table`, preferring the layout meant
     /// for that build when more than one is eligible.
     pub fn entry_for(&self, table: &str, build: BuildKind) -> Option<&FileEntry> {
@@ -530,7 +539,7 @@ pub fn file_entry_for_layout(
 
 /// The layout a build uses for a record table: `deep` for the Deep build when
 /// present and eligible, otherwise `vanilla` or the first eligible layout.
-pub fn layout_for_build<'a>(schema: &'a Schema, build: BuildKind) -> Option<(&'a str, &'a Layout)> {
+pub fn layout_for_build(schema: &Schema, build: BuildKind) -> Option<(&str, &Layout)> {
     let eligible: Vec<(&str, &Layout)> = schema
         .layouts
         .iter()

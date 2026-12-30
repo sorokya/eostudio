@@ -523,6 +523,32 @@ pub fn default_field_encoding(field: &Field) -> Option<Encoding> {
     }
 }
 
+fn layout_settings_diff(schema: &Schema, format: &str, settings: &LayoutFileSettings) -> u8 {
+    let Some(layout) = schema.layout(format) else {
+        return 0;
+    };
+    let entry = crate::schema::file_entry_for_layout(schema, format, layout);
+    let current_file = layout
+        .file
+        .clone()
+        .or_else(|| entry.as_ref().map(|entry| entry.file.clone()));
+    let current_split = layout
+        .split
+        .or_else(|| entry.as_ref().and_then(|entry| entry.split));
+    let current_builds = crate::schema::resolved_builds(schema, format, layout);
+    let mut mask = 0u8;
+    if settings.file != current_file {
+        mask |= 1;
+    }
+    if settings.split != current_split {
+        mask |= 2;
+    }
+    if settings.builds.as_deref() != Some(current_builds.as_slice()) {
+        mask |= 4;
+    }
+    mask
+}
+
 impl SchemaCommand {
     fn capture(project: &Project, table: &str) -> Result<(Schema, Vec<u8>), SchemaEditError> {
         let schema = project
@@ -1556,9 +1582,31 @@ impl SchemaCommand {
                 true
             }
             (
+                SchemaOperation::SetMetadata { patch: last },
+                SchemaOperation::SetMetadata { patch: next },
+            ) => {
+                last.label.is_some() && next.label.is_some()
+                    || last.singular.is_some() && next.singular.is_some()
+            }
+            (
                 SchemaOperation::SetHints { path: last, .. },
                 SchemaOperation::SetHints { path: next, .. },
             ) => last == next,
+            (
+                SchemaOperation::SetLayoutFileSettings {
+                    format: last_format,
+                    settings: last,
+                },
+                SchemaOperation::SetLayoutFileSettings {
+                    format: next_format,
+                    settings: next,
+                },
+            ) if last_format == next_format => {
+                let previous_mask =
+                    layout_settings_diff(&previous.before_schema, last_format, last);
+                let next_mask = layout_settings_diff(&self.before_schema, next_format, next);
+                previous_mask != 0 && previous_mask == next_mask
+            }
             _ => false,
         };
         if !mergeable {

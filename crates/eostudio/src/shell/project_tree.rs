@@ -17,6 +17,8 @@ use bevel::{
     Shortcut, Tooltip, TreeNode, TreeView, Ui,
 };
 use bevel::{BorderStyle, Button, ModalResult};
+use eostudio::icons::{self, Icon};
+use eostudio::table_icons::table_icon_kind_in;
 use eostudio::thumbs::{GfxFsSource, ThumbConfig, ThumbKey, ThumbService, record_icon};
 use eostudio_core::edit::{self, Command, FieldPath};
 use eostudio_core::gfx_lib;
@@ -37,10 +39,10 @@ use crate::shell::status;
 /// One fixed-order top-level section of the project tree.
 #[derive(Debug, Clone)]
 struct Section {
-    id: &'static str,
-    title: &'static str,
-    /// Table name passed to `table_icon` for the section and generic row icons.
-    icon_table: &'static str,
+    id: String,
+    title: String,
+    /// Icon for the section and its generic row fallbacks.
+    icon: Icon,
     rows: Vec<Row>,
 }
 
@@ -111,97 +113,26 @@ pub(crate) struct Model {
     extra_roots: Vec<Row>,
 }
 
-/// Image indices of the original generic table icons in the thumbnail `ImageList`.
-#[derive(Debug, Clone, Copy)]
+/// The base image list holds every application icon in `Icon::ALL` order.
+#[derive(Clone, Copy)]
 struct GenericIcons {
-    items: usize,
-    npcs: usize,
-    spells: usize,
-    classes: usize,
-    shops: usize,
-    inns: usize,
-    skill_masters: usize,
-    maps: usize,
-    quests: usize,
-    graphics: usize,
-    strings: usize,
-    help: usize,
-    schemas: usize,
-    formulas: usize,
-    interface: usize,
     broken: usize,
-    default: usize,
 }
 
 impl GenericIcons {
-    fn index(self, table: &str) -> usize {
-        match table {
-            "items" => self.items,
-            "npcs" => self.npcs,
-            "spells" => self.spells,
-            "classes" => self.classes,
-            "shops" => self.shops,
-            "inns" => self.inns,
-            "skill_masters" => self.skill_masters,
-            "maps" => self.maps,
-            "quests" => self.quests,
-            "graphics" | "gfx" => self.graphics,
-            "strings" | "client_strings" => self.strings,
-            "help" | "help_pages" => self.help,
-            "schemas" | "schema" => self.schemas,
-            "formulas" | "formula" => self.formulas,
-            "interface" => self.interface,
-            _ => self.default,
-        }
+    fn index(self, icon: Icon) -> usize {
+        let _ = self;
+        icon as usize
     }
 }
 
-/// A fixed base `ImageList` holding every generic table icon, plus their indices.
-///
-/// Thumbnails are appended after these indices as they arrive.
 fn base_images() -> (ImageList, GenericIcons) {
     let mut images = ImageList::new(16, 16);
-    let mut add = |table: &str| images.add(&eostudio::table_icons::table_icon(table));
-    let items = add("items");
-    let npcs = add("npcs");
-    let spells = add("spells");
-    let classes = add("classes");
-    let shops = add("shops");
-    let inns = add("inns");
-    let skill_masters = add("skill_masters");
-    let maps = add("maps");
-    let quests = add("quests");
-    let graphics = add("graphics");
-    let strings = add("strings");
-    let help = add("help");
-    let schemas = add("schemas");
-    let formulas = add("formulas");
-    let default = add("");
-    drop(add);
-    let interface = images.add(&eostudio::icons::image(eostudio::icons::Icon::Interface));
-    let broken = images.add(&eostudio::icons::image(eostudio::icons::Icon::Error));
-    (
-        images,
-        GenericIcons {
-            items,
-            npcs,
-            spells,
-            classes,
-            shops,
-            inns,
-            skill_masters,
-            maps,
-            quests,
-            graphics,
-            strings,
-            help,
-            schemas,
-            formulas,
-            interface,
-            broken,
-            default,
-        },
-    )
+    for icon in Icon::ALL {
+        images.add(&icons::image(*icon));
+    }
+    let broken = Icon::Error as usize;
+    (images, GenericIcons { broken })
 }
 
 /// What a tree node shows in its lazy tooltip.
@@ -736,7 +667,7 @@ impl ProjectTreeState {
             .model
             .sections
             .iter()
-            .map(|section| section.id)
+            .map(|section| section.id.as_str())
             .collect();
         self.expanded = sections
             .iter()
@@ -853,7 +784,7 @@ impl ProjectTreeState {
         row.thumb
             .as_ref()
             .and_then(|key| self.thumb_indices.get(key).copied())
-            .unwrap_or_else(|| self.generics.index(section.icon_table))
+            .unwrap_or_else(|| self.generics.index(section.icon))
     }
 
     /// Adds any missing thumbnails to the image list and pushes the updated
@@ -982,7 +913,7 @@ impl ProjectTreeState {
             let expanded = if filtering {
                 true
             } else {
-                self.expanded.contains(section.id)
+                self.expanded.contains(section.id.as_str())
             };
             plan.push((section_index, rows, expanded));
         }
@@ -1024,7 +955,7 @@ impl ProjectTreeState {
                 let root = tree.add_root(
                     TreeNode::new(caption)
                         .key(format!("table:{}", section.id))
-                        .image(self.generics.index(section.icon_table))
+                        .image(self.generics.index(section.icon))
                         .has_children(!section.rows.is_empty())
                         .renameable(false),
                 );
@@ -1052,16 +983,12 @@ impl ProjectTreeState {
                 }
             }
             for row in &extra_roots {
-                let icon_table = match row.node_key.as_str() {
-                    "formulas" => "formulas",
-                    key if key.starts_with("broken:") => "broken",
-                    _ => "",
+                let icon = match row.node_key.as_str() {
+                    "formulas" => Icon::Formulas,
+                    key if key.starts_with("broken:") => Icon::Error,
+                    _ => Icon::Default,
                 };
-                let icon = if icon_table == "broken" {
-                    self.generics.broken
-                } else {
-                    self.generics.index(icon_table)
-                };
+                let icon = self.generics.index(icon);
                 let id = tree.add_root(
                     TreeNode::new(&row.caption)
                         .key(&row.node_key)
@@ -1246,7 +1173,9 @@ impl ProjectTreeState {
                     .get(&thumb.gfx_file)
                     .is_some_and(|gfx| gfx.bitmaps.contains_key(&thumb.resource_id))
             });
-        let generic = self.generics.index(table);
+        let generic = self
+            .generics
+            .index(table_icon_kind_in(Some(project), table));
         let mut caption_changed = false;
         let mut old_lower: Option<String> = None;
         let mut thumb_changed = false;
@@ -1468,21 +1397,6 @@ pub(crate) fn table_order_rank(table: &str) -> usize {
         .unwrap_or(ORDER.len())
 }
 
-fn table_singular_title(table: &str) -> String {
-    match table {
-        "items" => "Item".to_owned(),
-        "npcs" => "NPC".to_owned(),
-        "spells" => "Spell".to_owned(),
-        "classes" => "Class".to_owned(),
-        "shops" => "Shop".to_owned(),
-        "inns" => "Inn".to_owned(),
-        "skill_masters" => "Skill Master".to_owned(),
-        "maps" => "Map".to_owned(),
-        "quests" => "Quest".to_owned(),
-        other => humanize_stem(eostudio_core::keys::table_singular(other)),
-    }
-}
-
 fn client_drawing_row() -> Row {
     Row {
         node_key: "client-drawing".to_owned(),
@@ -1653,7 +1567,7 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
     } else {
         gfx_lib::BODY_SKIN_COUNT
     };
-    let table_section = |table: &'static str, title: &'static str, id: &'static str| -> Section {
+    let table_section = |table: &str| -> Section {
         let mut entries: Vec<(Option<u32>, String, Row)> = Vec::new();
         if let Some(records) = project.tables.get(table) {
             for (key, record) in records {
@@ -1683,9 +1597,9 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
                 .then_with(|| left.1.cmp(&right.1))
         });
         Section {
-            id,
-            title,
-            icon_table: table,
+            id: table.to_owned(),
+            title: crate::display::table_title_in(Some(project), table),
+            icon: table_icon_kind_in(Some(project), table),
             rows: entries.into_iter().map(|(_, _, row)| row).collect(),
         }
     };
@@ -1873,7 +1787,10 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
         .schemas
         .keys()
         .map(|table| {
-            let caption = format!("{} schema", crate::git_diff_doc::table_title(table));
+            let caption = format!(
+                "{} schema",
+                crate::display::table_title_in(Some(project), table)
+            );
             let row = Row {
                 node_key: format!("schema:{table}"),
                 lower_name: caption.to_lowercase(),
@@ -1974,61 +1891,77 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
         });
     }
     let interface_section = Section {
-        id: "interface",
-        title: "Interface",
-        icon_table: "interface",
+        id: "interface".to_owned(),
+        title: "Interface".to_owned(),
+        icon: Icon::Interface,
         rows: interface_rows,
     };
 
+    let mut sections = vec![interface_section];
+    for table in [
+        "items",
+        "npcs",
+        "spells",
+        "classes",
+        "shops",
+        "inns",
+        "skill_masters",
+    ] {
+        if project.schemas.contains_key(table) {
+            sections.push(table_section(table));
+        }
+    }
+    for (table, schema) in &project.schemas {
+        let built_in = matches!(
+            table.as_str(),
+            "items" | "npcs" | "spells" | "classes" | "shops" | "inns" | "skill_masters" | "maps"
+        );
+        if !built_in && schema.attach_to.is_none() && schema.strings.is_none() {
+            sections.push(table_section(table));
+        }
+    }
+    sections.extend([
+        Section {
+            id: "maps".to_owned(),
+            title: "Maps".to_owned(),
+            icon: Icon::Maps,
+            rows: maps_entries.into_iter().map(|(_, _, row)| row).collect(),
+        },
+        Section {
+            id: "quests".to_owned(),
+            title: "Quests".to_owned(),
+            icon: Icon::Quests,
+            rows: quest_entries.into_iter().map(|(_, _, row)| row).collect(),
+        },
+        Section {
+            id: "graphics".to_owned(),
+            title: "Graphics".to_owned(),
+            icon: Icon::Graphics,
+            rows: std::iter::once(client_drawing_row())
+                .chain(gfx_rows.into_iter().map(|(_, row)| row))
+                .collect(),
+        },
+        Section {
+            id: "strings".to_owned(),
+            title: "Client Strings".to_owned(),
+            icon: Icon::Strings,
+            rows: string_rows.into_iter().map(|(_, row)| row).collect(),
+        },
+        Section {
+            id: "help".to_owned(),
+            title: "Help Pages".to_owned(),
+            icon: Icon::HelpPages,
+            rows: help_rows.into_iter().map(|(_, row)| row).collect(),
+        },
+        Section {
+            id: "schemas".to_owned(),
+            title: "Schemas".to_owned(),
+            icon: Icon::Schemas,
+            rows: schema_rows.into_iter().map(|(_, row)| row).collect(),
+        },
+    ]);
     let mut model = Model {
-        sections: vec![
-            interface_section,
-            table_section("items", "Items", "items"),
-            table_section("npcs", "NPCs", "npcs"),
-            table_section("spells", "Spells", "spells"),
-            table_section("classes", "Classes", "classes"),
-            table_section("shops", "Shops", "shops"),
-            table_section("inns", "Inns", "inns"),
-            table_section("skill_masters", "Skill Masters", "skill_masters"),
-            Section {
-                id: "maps",
-                title: "Maps",
-                icon_table: "maps",
-                rows: maps_entries.into_iter().map(|(_, _, row)| row).collect(),
-            },
-            Section {
-                id: "quests",
-                title: "Quests",
-                icon_table: "quests",
-                rows: quest_entries.into_iter().map(|(_, _, row)| row).collect(),
-            },
-            Section {
-                id: "graphics",
-                title: "Graphics",
-                icon_table: "graphics",
-                rows: std::iter::once(client_drawing_row())
-                    .chain(gfx_rows.into_iter().map(|(_, row)| row))
-                    .collect(),
-            },
-            Section {
-                id: "strings",
-                title: "Client Strings",
-                icon_table: "strings",
-                rows: string_rows.into_iter().map(|(_, row)| row).collect(),
-            },
-            Section {
-                id: "help",
-                title: "Help Pages",
-                icon_table: "help",
-                rows: help_rows.into_iter().map(|(_, row)| row).collect(),
-            },
-            Section {
-                id: "schemas",
-                title: "Schemas",
-                icon_table: "schemas",
-                rows: schema_rows.into_iter().map(|(_, row)| row).collect(),
-            },
-        ],
+        sections,
         extra_roots: vec![Row {
             node_key: "formulas".to_owned(),
             caption: "Formulas".to_owned(),
@@ -2517,6 +2450,153 @@ impl App {
                 }
             }
             TreeMsg::NewQuestResult(result) => self.finish_new_quest_dialog(ui, result),
+            TreeMsg::NewRecordTypeName(text) => {
+                if let Some(dialog) = self.new_record_type_dialog.as_mut() {
+                    dialog.set_name(ui, text);
+                    dialog.set_error(ui, "");
+                }
+            }
+            TreeMsg::NewRecordTypeSingular(text) => {
+                if let Some(dialog) = self.new_record_type_dialog.as_mut() {
+                    dialog.singular = text;
+                    dialog.singular_touched = true;
+                }
+            }
+            TreeMsg::NewRecordTypeIcon(row) => {
+                if let Some(dialog) = self.new_record_type_dialog.as_mut()
+                    && let Some(name) = dialog.icon_names.get(row).copied()
+                {
+                    dialog.icon_value = name.to_owned();
+                }
+            }
+            TreeMsg::NewRecordTypeStart(row) => {
+                if let Some(dialog) = self.new_record_type_dialog.as_mut() {
+                    dialog.start_from = dialog.start_tables.get(row).cloned().flatten();
+                }
+            }
+            TreeMsg::NewRecordTypeFile(text) => {
+                if let Some(dialog) = self.new_record_type_dialog.as_mut() {
+                    dialog.file = text;
+                    dialog.file_touched = true;
+                    dialog.set_error(ui, "");
+                }
+            }
+            TreeMsg::NewRecordTypeBuild(index, on) => {
+                if let Some(dialog) = self.new_record_type_dialog.as_mut()
+                    && let Some(slot) = dialog.builds.get_mut(index)
+                {
+                    *slot = on;
+                }
+            }
+            TreeMsg::NewRecordTypeNumbering(row) => {
+                if let Some(dialog) = self.new_record_type_dialog.as_mut() {
+                    dialog.numbering = if row == 0 {
+                        crate::dialogs::record_type::Numbering::Positional
+                    } else {
+                        crate::dialogs::record_type::Numbering::Stored
+                    };
+                }
+            }
+            TreeMsg::NewRecordTypeResult(result) => {
+                if result != ModalResult::Ok {
+                    if let Some(dialog) = self.new_record_type_dialog.take() {
+                        ui.close(dialog.form);
+                    }
+                    return;
+                }
+                let Some(data) =
+                    self.new_record_type_dialog
+                        .as_ref()
+                        .and_then(|dialog| match dialog.data() {
+                            Ok(data) => Some(data),
+                            Err(error) => {
+                                dialog.set_error(ui, &error);
+                                status::set_message(ui, self.status, error);
+                                None
+                            }
+                        })
+                else {
+                    return;
+                };
+                let built = {
+                    let Some(open) = self.open.as_ref() else {
+                        return;
+                    };
+                    crate::dialogs::record_type::build_record_type_schema(&open.project, &data)
+                };
+                let (schema, source) = match built {
+                    Ok(built) => built,
+                    Err(error) => {
+                        if let Some(dialog) = self.new_record_type_dialog.as_ref() {
+                            dialog.set_error(ui, &error);
+                        }
+                        status::set_message(ui, self.status, error);
+                        return;
+                    }
+                };
+                let table = data.table.clone();
+                let command = {
+                    let Some(open) = self.open.as_ref() else {
+                        return;
+                    };
+                    match edit::create_schema_command(
+                        &open.project,
+                        &table,
+                        schema,
+                        source.into_bytes(),
+                    ) {
+                        Ok(command) => command,
+                        Err(error) => {
+                            if let Some(dialog) = self.new_record_type_dialog.as_ref() {
+                                dialog.set_error(ui, &error);
+                            }
+                            status::set_message(ui, self.status, error);
+                            return;
+                        }
+                    }
+                };
+                if let Some(dialog) = self.new_record_type_dialog.take() {
+                    ui.close(dialog.form);
+                }
+                match self.execute_project_command(ui, command) {
+                    Ok(notice) => {
+                        let node_key = format!("schema:{table}");
+                        self.tree.select_node(ui, &mut self.project_tree, &node_key);
+                        self.open_document(DocKey::Schema(table.clone()), ui);
+                        let message =
+                            notice.unwrap_or_else(|| format!("Created record type {}", data.label));
+                        status::set_message(ui, self.status, message.clone());
+                        self.log_output(ui, message);
+                    }
+                    Err(error) => status::set_message(ui, self.status, error),
+                }
+            }
+            TreeMsg::RemoveRecordTypeResult { table, result } => {
+                self.remove_record_type_dialog = None;
+                if result != ModalResult::Ok {
+                    return;
+                }
+                let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+                    return;
+                };
+                let label = crate::display::table_title_in(Some(&project), &table);
+                let command = match edit::delete_schema_command(&project, &table) {
+                    Ok(command) => command,
+                    Err(error) => {
+                        status::set_message(ui, self.status, error);
+                        return;
+                    }
+                };
+                match self.execute_project_command(ui, command) {
+                    Ok(notice) => {
+                        let message =
+                            notice.unwrap_or_else(|| format!("Removed record type {label}"));
+                        status::set_message(ui, self.status, message.clone());
+                        self.log_output(ui, message);
+                    }
+                    Err(error) => status::set_message(ui, self.status, error),
+                }
+            }
             TreeMsg::ThumbReady(ready) => {
                 let key = ready.into_key();
                 if self.tree.pending.remove(&key) {
@@ -2592,7 +2672,13 @@ impl App {
                     "maps" => "&New Map\u{2026}".to_owned(),
                     "quests" => "&New Quest\u{2026}".to_owned(),
                     "help" => "&New Help Page\u{2026}".to_owned(),
-                    other => format!("&New {}", table_singular_title(other)),
+                    other => format!(
+                        "&New {}",
+                        crate::display::table_singular_title_in(
+                            self.open.as_ref().map(|open| open.project.as_ref()),
+                            other,
+                        )
+                    ),
                 };
                 menu = menu
                     .item(action_item(
@@ -2610,13 +2696,27 @@ impl App {
             let menu = if can_bulk {
                 let caption = format!(
                     "&Edit Multiple {}\u{2026}",
-                    crate::display::table_title(section)
+                    crate::display::table_title_in(
+                        self.open.as_ref().map(|open| open.project.as_ref()),
+                        section,
+                    )
                 );
                 menu.item(action_item(&caption, TreeAction::BulkEdit, true, None))
                     .separator()
             } else {
                 menu
             };
+            let mut menu = menu;
+            if section == "schemas" {
+                menu = menu
+                    .item(action_item(
+                        "&New Record Type\u{2026}",
+                        TreeAction::NewRecordType,
+                        true,
+                        None,
+                    ))
+                    .separator();
+            }
             let menu = menu
                 .item(action_item(
                     "&Expand All",
@@ -2687,6 +2787,14 @@ impl App {
                     ));
             }
         }
+        if node_key.starts_with("schema:") {
+            menu = menu.separator().item(action_item(
+                "Remove Record &Type\u{2026}",
+                TreeAction::RemoveRecordType,
+                true,
+                None,
+            ));
+        }
         if project.is_some_and(|project| {
             crate::git_diff_doc::history_path_for_node(project, &node_key).is_some()
         }) {
@@ -2709,7 +2817,13 @@ impl App {
                 Some(NodeTarget::Record { table, .. }) => {
                     menu = menu
                         .item(action_item(
-                            &format!("&New {}", table_singular_title(table)),
+                            &format!(
+                                "&New {}",
+                                crate::display::table_singular_title_in(
+                                    self.open.as_ref().map(|open| open.project.as_ref()),
+                                    table,
+                                )
+                            ),
                             TreeAction::New,
                             true,
                             ctrl_n,
@@ -3001,8 +3115,16 @@ impl App {
                 if node_key == "table:interface" || node_key.starts_with("gui-") {
                     let source = self.bitmaps.clone();
                     crate::gui_doc::create::open_new_screen(self, ui, source.as_ref());
+                } else if node_key == "table:schemas" {
+                    self.show_new_record_type_dialog(ui);
                 } else {
                     self.tree_new(ui, node_key)
+                }
+            }
+            TreeAction::NewRecordType => self.show_new_record_type_dialog(ui),
+            TreeAction::RemoveRecordType => {
+                if let Some(table) = node_key.strip_prefix("schema:") {
+                    self.show_remove_record_type_dialog(ui, table);
                 }
             }
             TreeAction::Duplicate => {
@@ -3739,6 +3861,35 @@ impl App {
     fn show_new_map_dialog(&mut self, ui: &mut Ui<Msg>) {
         let dialog = dialogs::show_new_map_dialog(ui, self.form);
         self.new_map_dialog = Some(dialog);
+    }
+
+    fn show_new_record_type_dialog(&mut self, ui: &mut Ui<Msg>) {
+        if self.new_record_type_dialog.is_some() {
+            return;
+        }
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let dialog =
+            dialogs::record_type::show_new_record_type_dialog(ui, self.form, &open.project);
+        self.new_record_type_dialog = Some(dialog);
+    }
+
+    fn show_remove_record_type_dialog(&mut self, ui: &mut Ui<Msg>, table: &str) {
+        if self.remove_record_type_dialog.is_some() {
+            return;
+        }
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        if let Some(dialog) = dialogs::record_type::show_remove_record_type_dialog(
+            ui,
+            self.form,
+            &open.project,
+            table,
+        ) {
+            self.remove_record_type_dialog = Some(dialog);
+        }
     }
 
     fn show_new_help_dialog(&mut self, ui: &mut Ui<Msg>) {

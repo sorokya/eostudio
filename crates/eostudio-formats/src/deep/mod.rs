@@ -160,14 +160,14 @@ pub fn canonical_path_for(project: &Project, table: &str) -> Option<String> {
 
 /// Classifies a Deep path to its schema table for an open project.
 pub(crate) fn classify_path(project: &Project, path: &str) -> Option<FileMatch> {
-    FileMap::for_project(project).classify_for_build(path, BuildKind::Deep)
+    FileMap::for_project(project).classify_for_build_or_root(path, BuildKind::Deep)
 }
 
 /// Whether `path` is one of the built-in Deep data files the importer reads.
 /// Prefer [`recognizes_data_in`] with the open project.
 pub fn recognizes_data(path: &str) -> bool {
     FileMap::for_preset(presets::DEFAULT_PRESET)
-        .classify_for_build(path, BuildKind::Deep)
+        .classify_for_build_or_root(path, BuildKind::Deep)
         .is_some()
         || crate::eoserv::pubs::recognizes_data(path)
         || maps::classify_path(path).is_some()
@@ -294,7 +294,7 @@ pub(crate) fn import_with_policy_mode(
     let mut seen_tables: BTreeSet<String> = BTreeSet::new();
     for file in &normalized {
         let original = file.path.clone();
-        if let Some(matched) = file_map.classify_for_build(&original, BuildKind::Deep) {
+        if let Some(matched) = file_map.classify_for_build_or_root(&original, BuildKind::Deep) {
             if matched.layout == DEEP_LAYOUT {
                 let table = matched.table.clone();
                 claim_data(&mut seen_data, &format!("server:{table}"), &original)?;

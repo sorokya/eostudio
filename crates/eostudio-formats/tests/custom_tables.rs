@@ -22,12 +22,7 @@ fn known_tables(extra: &[&str]) -> Vec<String> {
 
 fn project_with_schema(table: &str, source: &str) -> Project {
     let mut project = Project::from_preset("0.3.x", "Custom").expect("preset");
-    let extra: Vec<&str> = if table == table {
-        vec![table]
-    } else {
-        Vec::new()
-    };
-    let known_owned = known_tables(&extra);
+    let known_owned = known_tables(&[table]);
     let known: Vec<&str> = known_owned.iter().map(String::as_str).collect();
     let schema = Schema::parse(&format!("schema/{table}.toml"), source, &known).expect("schema");
     project.set_schema(table, schema, source.as_bytes().to_vec());

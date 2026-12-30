@@ -174,7 +174,11 @@ fn fallback_prefix<'a>(schema: &'a Schema, table: &'a str) -> &'a str {
 }
 
 fn classify_pub(map: &FileMap, path: &str, build: BuildKind) -> Option<FileMatch> {
-    map.classify_for_build(path, build)
+    if build == BuildKind::Server {
+        map.classify_for_build(path, build)
+    } else {
+        map.classify_for_build_or_root(path, build)
+    }
 }
 
 fn classify_map(path: &str) -> Option<(u32, String)> {

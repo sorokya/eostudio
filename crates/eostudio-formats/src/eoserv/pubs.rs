@@ -26,13 +26,13 @@ use super::{EoservError, EoservFile, EoservImportReport};
 
 /// Classifies `path` as an EOSERV pub file of `project`.
 pub(crate) fn classify_path(project: &Project, path: &str) -> Option<FileMatch> {
-    FileMap::for_project(project).classify_for_build(path, BuildKind::Eoserv)
+    FileMap::for_project(project).classify_for_build_or_root(path, BuildKind::Eoserv)
 }
 
 /// Whether `path` is one of the built-in EOSERV pub files (no project open).
 pub fn recognizes_data(path: &str) -> bool {
     FileMap::for_preset(eostudio_core::schema::presets::DEFAULT_PRESET)
-        .classify_for_build(path, BuildKind::Eoserv)
+        .classify_for_build_or_root(path, BuildKind::Eoserv)
         .is_some()
 }
 
@@ -45,10 +45,7 @@ fn map_error(error: vanilla::VanillaError) -> EoservError {
     match error {
         vanilla::VanillaError::Codec { path, source } => EoservError::Codec { path, source },
         vanilla::VanillaError::Ref { path, source } => EoservError::Ref { path, source },
-        vanilla::VanillaError::Emf { path, source } => EoservError::Emf {
-            path,
-            source: source.into(),
-        },
+        vanilla::VanillaError::Emf { path, source } => EoservError::Emf { path, source },
         vanilla::VanillaError::Invalid { path, message } => EoservError::Invalid { path, message },
         vanilla::VanillaError::MissingSchema { table } => EoservError::MissingSchema { table },
         vanilla::VanillaError::MissingName { table } => EoservError::MissingSchema { table },

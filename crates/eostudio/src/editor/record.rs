@@ -32,7 +32,6 @@ use bevel::{
     Panel, Parent, Point, Rect, ScrollBox, SpinEdit, TabControl, TabSheet, TextColor, Ui, Widget,
     WidgetId,
 };
-use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{ThumbKey, ThumbService, ThumbSize, fit_image_height, record_icon};
 use eostudio_core::drops::{self, DropRule, DropSimulation};
 use eostudio_core::edit::{self, Command, FieldPath, RecordRef};
@@ -7649,17 +7648,13 @@ pub(crate) fn build_references_list(
         .into_iter()
         .next();
     let attach_button = attach_spec.map(|spec| {
-        let caption = format!(
-            "Attach to {}\u{2026}",
-            crate::display::table_singular_title(&spec.source_table)
-        );
+        let attach_noun =
+            crate::display::table_singular_title_in(Some(project), &spec.source_table);
+        let caption = format!("Attach to {attach_noun}\u{2026}");
         ui.add(
             panel,
             Button::new(caption)
-                .hint(format!(
-                    "Choose the {} that opens this record",
-                    crate::display::table_singular_title(&spec.source_table)
-                ))
+                .hint(format!("Choose the {attach_noun} that opens this record"))
                 .bounds(240 - 4 - 116, 0, 116, REFERENCES_ATTACH_HEIGHT)
                 .on_click(Msg::Editor(EditorMsg::AttachSource {
                     doc: doc_key.clone(),
@@ -8181,16 +8176,19 @@ pub(crate) fn item_doll_thumbnail_file(record: &Record, project: &Project) -> Op
     eostudio_core::gfx_lib::paperdoll_file(kind, male).map(str::to_owned)
 }
 
-fn records_noun(table: &str) -> &'static str {
+fn records_noun(project: &Project, table: &str) -> String {
     match table {
-        "npcs" => "NPCs",
-        "items" => "items",
-        "spells" => "spells",
-        "classes" => "classes",
-        "shops" => "shops",
-        "inns" => "inns",
-        "skill_masters" => "skill masters",
-        _ => "records",
+        "npcs" => "NPCs".to_owned(),
+        "items" => "items".to_owned(),
+        "spells" => "spells".to_owned(),
+        "classes" => "classes".to_owned(),
+        "shops" => "shops".to_owned(),
+        "inns" => "inns".to_owned(),
+        "skill_masters" => "skill masters".to_owned(),
+        _ => format!(
+            "{}s",
+            crate::display::table_singular_noun_in(Some(project), table)
+        ),
     }
 }
 
@@ -8203,11 +8201,19 @@ fn condition_value_label(record: &Record, field: &str) -> String {
     }
 }
 
-fn not_used_text(record: &Record, condition_field: Option<&str>, owner_table: &str) -> String {
+fn not_used_text(
+    project: &Project,
+    record: &Record,
+    condition_field: Option<&str>,
+    owner_table: &str,
+) -> String {
     let type_label = condition_field
         .map(|field| condition_value_label(record, field))
         .unwrap_or_else(|| "these".to_owned());
-    format!("Not used by {type_label} {}", records_noun(owner_table))
+    format!(
+        "Not used by {type_label} {}",
+        records_noun(project, owner_table)
+    )
 }
 
 fn refresh_dynamic_presentation(ui: &mut Ui<Msg>, editor: &mut RecordEditor, project: &Project) {
@@ -8450,7 +8456,8 @@ fn refresh_dynamic_presentation(ui: &mut Ui<Msg>, editor: &mut RecordEditor, pro
                 any_active = true;
                 ui[section.collapsed_label].set_visible(false);
             } else {
-                let reason = not_used_text(&record, failed_condition.as_deref(), &owner_table);
+                let reason =
+                    not_used_text(project, &record, failed_condition.as_deref(), &owner_table);
                 if first_reason.is_empty() {
                     first_reason = reason.clone();
                 }
@@ -9362,7 +9369,7 @@ fn refresh_gfx_fields(
     _thumbs: Option<&ThumbService>,
     only: Option<&FieldPath>,
 ) {
-    let fallback = table_icon(&editor.target.table);
+    let fallback = eostudio::table_icons::table_icon_in(Some(project), &editor.target.table);
     let record = project
         .tables
         .get(&editor.target.table)
@@ -10810,7 +10817,7 @@ fn grid_ref_cell(
     thumbs: Option<&ThumbService>,
     label: Option<String>,
 ) -> GridRefCell {
-    let fallback = table_icon(table.unwrap_or(""));
+    let fallback = eostudio::table_icons::table_icon_in(Some(project), table.unwrap_or(""));
     let value = value.cloned().unwrap_or(Value::Ref(RefValue::None));
     let mut icon_key = None;
     let mut has_record = false;
@@ -11249,7 +11256,7 @@ pub(crate) fn open_ref_list_modal(
         }
     }
     let entries = ref_list_options(project, &table);
-    let fallback = table_icon(&table);
+    let fallback = eostudio::table_icons::table_icon_in(Some(project), &table);
     let mut list_images = ImageList::new(16, 16);
     let _ = list_images.add(&fallback);
     let mut image_indices: HashMap<ThumbKey, usize> = HashMap::new();
@@ -11289,9 +11296,9 @@ pub(crate) fn open_ref_list_modal(
             }
         });
     let form_id = form.id();
-    let target_title = crate::display::table_title(&table);
+    let target_title = crate::display::table_title_in(Some(project), &table);
     let target_title_lower = target_title.to_lowercase();
-    let target_singular = crate::display::table_singular_title(&table);
+    let target_singular = crate::display::table_singular_title_in(Some(project), &table);
     form.add(
         Label::new(format!(
             "Choose up to {slots} {} a character must already know.",

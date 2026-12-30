@@ -815,6 +815,30 @@ pub enum SchemaMsg {
         doc: DocKey,
         text: String,
     },
+    Label {
+        doc: DocKey,
+        text: String,
+    },
+    Singular {
+        doc: DocKey,
+        text: String,
+    },
+    Icon {
+        doc: DocKey,
+        row: usize,
+    },
+    LayoutFile {
+        doc: DocKey,
+        text: String,
+    },
+    LayoutSplit {
+        doc: DocKey,
+        text: String,
+    },
+    LayoutBuilds {
+        doc: DocKey,
+        text: String,
+    },
     FieldCell {
         doc: DocKey,
         row: usize,
@@ -3012,6 +3036,21 @@ pub enum TreeMsg {
     NewQuestAmount(String),
     /// The new-quest dialog closed.
     NewQuestResult(ModalResult),
+    /// New Record Type dialog edits.
+    NewRecordTypeName(String),
+    NewRecordTypeSingular(String),
+    NewRecordTypeIcon(usize),
+    NewRecordTypeStart(usize),
+    NewRecordTypeFile(String),
+    NewRecordTypeBuild(usize, bool),
+    NewRecordTypeNumbering(usize),
+    /// The New Record Type dialog closed.
+    NewRecordTypeResult(ModalResult),
+    /// The Remove Record Type dialog closed.
+    RemoveRecordTypeResult {
+        table: String,
+        result: ModalResult,
+    },
     ThumbReady(ThumbReady),
 }
 
@@ -3134,4 +3173,6 @@ pub enum TreeAction {
     CopyKey,
     Compare,
     TryIt,
+    NewRecordType,
+    RemoveRecordType,
 }
