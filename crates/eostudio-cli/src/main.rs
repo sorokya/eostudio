@@ -944,11 +944,21 @@ fn save_imported_project(
     Ok(())
 }
 
-fn print_other_files_kept(count: usize) {
-    match count {
-        0 => println!("no other files kept unchanged"),
+const MAX_OTHER_FILES_LISTED: usize = 20;
+
+fn print_other_files(paths: &[String]) {
+    if paths.is_empty() {
+        return;
+    }
+    match paths.len() {
         1 => println!("1 other file kept unchanged"),
-        other => println!("{other} other files kept unchanged"),
+        count => println!("{count} other files kept unchanged"),
+    }
+    for path in paths.iter().take(MAX_OTHER_FILES_LISTED) {
+        println!("  {path}");
+    }
+    if paths.len() > MAX_OTHER_FILES_LISTED {
+        println!("  and {} more", paths.len() - MAX_OTHER_FILES_LISTED);
     }
 }
 
@@ -1017,11 +1027,7 @@ fn print_import_report(report: &vanilla::ImportReport) {
         .collect::<Vec<_>>()
         .join(", ");
     println!("counts: {counts}");
-    println!("passthrough files: {}", report.passthrough.len());
-    print_other_files_kept(report.passthrough.len());
-    for path in &report.passthrough {
-        println!("  passthrough {path}");
-    }
+    print_other_files(&report.passthrough);
     if !report.link.is_empty() {
         println!("{}", report.link.summary());
     }
@@ -1087,8 +1093,7 @@ fn print_client_import_report(report: &ClientImportReport) {
         .collect::<Vec<_>>()
         .join(", ");
     println!("counts: {counts}");
-    println!("passthrough files: {}", report.passthrough.len());
-    print_other_files_kept(report.passthrough.len());
+    print_other_files(&report.passthrough);
     println!("skipped files: {}", report.skipped.len());
     for skipped in &report.skipped {
         println!("  skipped {} ({})", skipped.path, skipped.reason);
@@ -1681,8 +1686,7 @@ fn import_eoserv(
     print_import_link(&report.link);
     print_import_counts(&report.counts);
     println!("{}", report.conflicts.note(policy));
-    println!("passthrough files: {}", report.passthrough.len());
-    print_other_files_kept(report.passthrough.len());
+    print_other_files(&report.passthrough);
     println!("warnings: {}", report.warnings.len());
     for warning in &report.warnings {
         println!("  warning: {warning}");
@@ -1922,8 +1926,7 @@ fn import_deep(
     print_import_link(&report.link);
     print_import_counts(&report.counts);
     println!("{}", report.conflicts.note(policy));
-    println!("passthrough files: {}", report.passthrough.len());
-    print_other_files_kept(report.passthrough.len());
+    print_other_files(&report.passthrough);
     println!("warnings: {}", report.warnings.len());
     for warning in &report.warnings {
         println!("  warning: {warning}");

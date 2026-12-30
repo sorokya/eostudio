@@ -193,6 +193,13 @@ fn vanilla_import_recognizes_uppercase_paths_and_keeps_unknown_spelling() {
     assert!(out.contains("maps=1"), "{out}");
     assert!(out.contains("quests=1"), "{out}");
     assert!(out.contains("2 other files kept unchanged"), "{out}");
+    assert!(
+        out.lines().any(|line| line == "  SOUNDS/Theme.WAV"),
+        "other file list should show only the path with two-space indent:\n{out}"
+    );
+    assert!(out.lines().any(|line| line == "  Docs/ReadMe.TXT"), "{out}");
+    assert!(!out.contains("  passthrough "), "{out}");
+    assert!(!out.contains("passthrough files"), "{out}");
     let manifest = fs::read_to_string(project.join("eostudio.toml")).expect("manifest");
     assert!(manifest.contains("pub/dat001.eif"), "{manifest}");
     assert!(!manifest.contains("PUB/DAT001.EIF"), "{manifest}");
@@ -254,6 +261,11 @@ fn client_import_recognizes_uppercase_paths_and_keeps_unknown_spelling() {
         stderr(&output)
     );
     assert!(out.contains("1 other file kept unchanged"), "{out}");
+    assert!(
+        out.lines().any(|line| line == "  SFX/MySound.WAV"),
+        "client import should list other files:\n{out}"
+    );
+    assert!(!out.contains("passthrough files"), "{out}");
     assert!(project.join("client/strings/dat001.toml").is_file());
     assert!(project.join("client/help/Index.txt").is_file());
     assert!(
@@ -313,6 +325,11 @@ fn eoserv_import_recognizes_uppercase_paths_and_keeps_unknown_spelling() {
         stderr(&output)
     );
     assert!(out.contains("1 other file kept unchanged"), "{out}");
+    assert!(
+        out.lines().any(|line| line == "  Extra/ReadMe.TXT"),
+        "EOSERV import should list other files:\n{out}"
+    );
+    assert!(!out.contains("passthrough files"), "{out}");
     assert!(project.join("shops").is_dir());
     assert!(
         project
@@ -374,6 +391,11 @@ fn deep_import_recognizes_uppercase_paths_and_keeps_unknown_spelling() {
     );
     assert!(out.contains("shops=1"), "{out}");
     assert!(out.contains("1 other file kept unchanged"), "{out}");
+    assert!(
+        out.lines().any(|line| line == "  Other/Note.TXT"),
+        "Deep import should list other files:\n{out}"
+    );
+    assert!(!out.contains("passthrough files"), "{out}");
     assert!(
         project.join("passthrough/deep/Other/Note.TXT").is_file(),
         "unknown files keep their original spelling"
@@ -1017,6 +1039,76 @@ fn import_errors_show_the_users_own_paths() {
 }
 
 #[test]
+fn other_file_summary_is_absent_when_empty_and_cut_with_and_more() {
+    let temp = TempDir::new("other-summary");
+    let items = items_pub_bytes();
+    let walk = [
+        ("vanilla", "PUB/DAT001.EIF", items.clone()),
+        ("client", "PUB/DAT001.EIF", items.clone()),
+        ("eoserv", "Shops.ini", EOSERV_SHOPS.to_vec()),
+        ("deep", "PUB/SERV_SHOPS.EPF", deep_shop_bytes()),
+    ];
+    for (format, relative, bytes) in walk {
+        let source = temp.path.join(format!("zero-{format}"));
+        write_file(&source, relative, &bytes);
+        let project = temp.path.join(format!("zero-{format}-project"));
+        let output = run(&[
+            "import",
+            format,
+            &source.to_string_lossy(),
+            &project.to_string_lossy(),
+        ]);
+        let out = stdout(&output);
+        assert!(
+            output.status.success(),
+            "{format} failed:\n{out}\n{}",
+            stderr(&output)
+        );
+        assert!(
+            !out.contains("other file"),
+            "{format}: nothing should be printed for no other files:\n{out}"
+        );
+        assert!(!out.contains("passthrough files"), "{format}: {out}");
+    }
+
+    let source = temp.path.join("many");
+    write_file(&source, "PUB/DAT001.EIF", &items);
+    for index in 0..25 {
+        write_file(&source, &format!("Extra/File{index:02}.txt"), b"extra");
+    }
+    let project = temp.path.join("many-project");
+    let output = run(&[
+        "import",
+        "vanilla",
+        &source.to_string_lossy(),
+        &project.to_string_lossy(),
+    ]);
+    let out = stdout(&output);
+    assert!(
+        output.status.success(),
+        "import with many other files failed:\n{out}\n{}",
+        stderr(&output)
+    );
+    assert!(out.contains("25 other files kept unchanged"), "{out}");
+    for index in 0..20 {
+        assert!(
+            out.lines()
+                .any(|line| line == format!("  Extra/File{index:02}.txt")),
+            "missing listed path {index}:\n{out}"
+        );
+    }
+    assert!(
+        !out.lines().any(|line| line == "  Extra/File20.txt"),
+        "list should stop at its limit:\n{out}"
+    );
+    assert!(
+        out.lines().any(|line| line == "  and 5 more"),
+        "cut list should say how many more:\n{out}"
+    );
+    assert!(!out.contains("passthrough files"), "{out}");
+}
+
+#[test]
 fn real_testdata_import_results_stay_the_same() {
     let server = eostudio_testdata::server();
     let client = eostudio_testdata::client();
@@ -1071,6 +1163,8 @@ fn real_testdata_import_results_stay_the_same() {
         assert!(out.contains("items=483"), "{out}");
         assert!(out.contains("passthrough=227"), "{out}");
         assert!(out.contains("227 other files kept unchanged"), "{out}");
+        assert!(out.contains("  and 207 more"), "{out}");
+        assert!(!out.contains("passthrough files"), "{out}");
         assert!(out.contains("skipped files: 1"), "{out}");
     }
 }
