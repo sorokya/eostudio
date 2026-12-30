@@ -151,6 +151,7 @@ pub enum Icon {
     SpaceDown = 89,
     BringFront = 90,
     SendBack = 91,
+    Arena = 92,
 }
 
 impl Icon {
@@ -248,6 +249,7 @@ impl Icon {
         Icon::SpaceDown,
         Icon::BringFront,
         Icon::SendBack,
+        Icon::Arena,
     ];
 
     /// The image-list index of this icon.
@@ -350,6 +352,7 @@ impl Icon {
             Icon::SpaceDown => "Space Down",
             Icon::BringFront => "Bring to Front",
             Icon::SendBack => "Send to Back",
+            Icon::Arena => "Arena",
         }
     }
 
@@ -448,6 +451,7 @@ impl Icon {
             Icon::SpaceDown => "space_down",
             Icon::BringFront => "bring_front",
             Icon::SendBack => "send_back",
+            Icon::Arena => "arena",
         }
     }
 }
@@ -2163,6 +2167,25 @@ const ICON_SEND_BACK: [&str; 16] = [
     "................",
 ];
 
+const ICON_ARENA: [&str; 16] = [
+    "................",
+    "#W#..........#W#",
+    "#WW#........#WW#",
+    ".#WW#......#WW#.",
+    ".#WW#......#WW#.",
+    "..#WW#....#WW#..",
+    "..#WW#....#WW#..",
+    "...#WW#..#WW#...",
+    "...#WW#..#WW#...",
+    "....#WW##WW#....",
+    "....#WWWWWW#....",
+    "....#yy##yy#....",
+    "...#yNNyyNNy#...",
+    "...#y#....#y#...",
+    "....#......#....",
+    "................",
+];
+
 const ICON_DUPLICATE: [&str; 16] = [
     "................",
     "................",
@@ -2201,7 +2224,7 @@ const ICON_INTERFACE: [&str; 16] = [
     "................",
 ];
 
-const ART: [&[&str; 16]; 92] = [
+const ART: [&[&str; 16]; 93] = [
     &ICON_NEW,
     &ICON_OPEN,
     &ICON_SAVE,
@@ -2294,6 +2317,7 @@ const ART: [&[&str; 16]; 92] = [
     &ICON_SPACE_DOWN,
     &ICON_BRING_FRONT,
     &ICON_SEND_BACK,
+    &ICON_ARENA,
 ];
 
 /// Light gray-blue outline for icons on a dark face; at least 5:1 against
@@ -2332,6 +2356,7 @@ fn kept_on_dark(icon: Icon) -> bool {
             | Icon::HelpPages
             | Icon::Schemas
             | Icon::Formulas
+            | Icon::Arena
             | Icon::Default
     )
 }

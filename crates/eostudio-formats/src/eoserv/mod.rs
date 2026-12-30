@@ -27,6 +27,7 @@ use thiserror::Error;
 use crate::codec::CodecError;
 use crate::loss::LossReport;
 
+pub mod arenas;
 pub mod drops;
 pub mod formulas;
 pub mod home;
@@ -132,6 +133,7 @@ pub const EOSERV_INI_FILES: &[&str] = &[
     "home.ini",
     "speech.ini",
     "formulas.ini",
+    "arenas.ini",
 ];
 
 /// The template path under the project's `passthrough/` tree.
@@ -304,6 +306,15 @@ pub(crate) fn import_with_policy_mode(
         }
     }
 
+    // Formulas are a single project table with no record keys. A fresh
+    // project takes them from the source; an existing project keeps or
+    // replaces them with the conflict policy like every other data set.
+    let has_existing_data = !project.lock.is_empty()
+        || !project.map_documents.is_empty()
+        || !project.quests.is_empty()
+        || !project.passthrough.is_empty()
+        || !project.client_files.is_empty()
+        || project.tables.values().any(|records| !records.is_empty());
     pubs::import(&pub_files, project, &mut report, policy)?;
     // Maps are imported before the INIs because home.ini references map ids,
     // and before quests so quest map references resolve through the lock.
@@ -334,7 +345,10 @@ pub(crate) fn import_with_policy_mode(
             "drops.ini" => drops::import(&doc, project, &mut report, policy)?,
             "home.ini" => home::import(&doc, project, &mut report, policy)?,
             "speech.ini" => speech::import(&doc, project, &mut report, policy)?,
-            "formulas.ini" => formulas::import(&doc, project, &mut report)?,
+            "formulas.ini" => {
+                formulas::import(&doc, project, &mut report, policy, has_existing_data)?
+            }
+            "arenas.ini" => arenas::import(&doc, project, &mut report, policy)?,
             _ => {}
         }
     }
@@ -513,6 +527,15 @@ pub fn export(project: &mut Project) -> Result<EoservExport, EoservError> {
 
     for name in EOSERV_INI_FILES {
         let doc = template(project, name)?;
+        if *name == "arenas.ini"
+            && doc.is_none()
+            && project
+                .tables
+                .get("arenas")
+                .is_none_or(|records| records.is_empty())
+        {
+            continue;
+        }
         let bytes = match *name {
             "shops.ini" => shops::export(project, doc.as_ref(), &ids, &mut losses)?,
             "skills.ini" => skills::export(project, doc.as_ref(), &ids, &mut losses)?,
@@ -520,6 +543,7 @@ pub fn export(project: &mut Project) -> Result<EoservExport, EoservError> {
             "home.ini" => home::export(project, doc.as_ref(), &ids, &mut losses)?,
             "speech.ini" => speech::export(project, doc.as_ref(), &ids, &mut losses)?,
             "formulas.ini" => formulas::export(project, doc.as_ref(), &mut losses)?,
+            "arenas.ini" => arenas::export(project, doc.as_ref(), &ids, &mut losses)?,
             _ => continue,
         };
         out.push(EoservFile {

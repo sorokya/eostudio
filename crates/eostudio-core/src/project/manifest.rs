@@ -39,15 +39,17 @@ pub enum TargetFormat {
     Eoserv,
     Deep,
     Client,
+    Reoserv,
 }
 
 impl TargetFormat {
     /// All target formats in the order new projects list them.
-    pub const ALL: [TargetFormat; 4] = [
+    pub const ALL: [TargetFormat; 5] = [
         TargetFormat::Client,
         TargetFormat::Vanilla,
         TargetFormat::Eoserv,
         TargetFormat::Deep,
+        TargetFormat::Reoserv,
     ];
 
     pub fn parse(value: &str) -> Option<Self> {
@@ -56,6 +58,7 @@ impl TargetFormat {
             "eoserv" => Some(Self::Eoserv),
             "deep" => Some(Self::Deep),
             "client" => Some(Self::Client),
+            "reoserv" => Some(Self::Reoserv),
             _ => None,
         }
     }
@@ -66,6 +69,7 @@ impl TargetFormat {
             Self::Eoserv => "eoserv",
             Self::Deep => "deep",
             Self::Client => "client",
+            Self::Reoserv => "reoserv",
         }
     }
 }
@@ -176,6 +180,11 @@ impl Target {
                 Some(ServerSchema::Reoserv),
                 vec![SqlEngine::Sqlite, SqlEngine::Mysql],
             ),
+            TargetFormat::Reoserv => (
+                "build/reoserv",
+                Some(ServerSchema::Reoserv),
+                vec![SqlEngine::Sqlite, SqlEngine::Mysql],
+            ),
         };
         Self {
             format,
@@ -187,8 +196,8 @@ impl Target {
     }
 }
 
-/// The four default targets every new project starts with, keyed by their
-/// lowercase manifest name (`client`, `vanilla`, `eoserv`, `deep`).
+/// The default targets every new project starts with, keyed by their
+/// lowercase manifest name (`client`, `vanilla`, `eoserv`, `deep`, `reoserv`).
 pub fn default_targets() -> BTreeMap<String, Target> {
     TargetFormat::ALL
         .iter()
@@ -196,8 +205,8 @@ pub fn default_targets() -> BTreeMap<String, Target> {
         .collect()
 }
 
-/// Target names in display/build order: the four defaults first in the
-/// canonical Client, Vanilla, EOSERV, Deep order, then any other names in
+/// Target names in display/build order: the defaults first in the
+/// canonical Client, Vanilla, EOSERV, Deep, REOSERV order, then any other names in
 /// canonical sorted order.
 pub fn ordered_target_names(targets: &BTreeMap<String, Target>) -> Vec<String> {
     let mut names = Vec::with_capacity(targets.len());
@@ -350,7 +359,7 @@ impl Manifest {
                 ManifestError::InvalidTarget {
                     name: name.clone(),
                     message: format!(
-                        "unknown format `{}` (expected vanilla, eoserv, deep or client)",
+                        "unknown format `{}` (expected vanilla, eoserv, deep, client or reoserv)",
                         raw_target.format
                     ),
                 }
@@ -876,7 +885,10 @@ server_schema = "eoserv"
     fn default_targets_cover_the_four_formats_and_restore_missing_ones() {
         let mut manifest = Manifest::new("Defaults", "0.3.x");
         let names = ordered_target_names(&manifest.targets);
-        assert_eq!(names, vec!["client", "vanilla", "eoserv", "deep"]);
+        assert_eq!(
+            names,
+            vec!["client", "vanilla", "eoserv", "deep", "reoserv"]
+        );
         let client = manifest.targets.get("client").unwrap();
         assert_eq!(client.format, TargetFormat::Client);
         assert_eq!(client.output, "build/client");
@@ -887,6 +899,7 @@ server_schema = "eoserv"
             ("vanilla", TargetFormat::Vanilla, "build/vanilla"),
             ("eoserv", TargetFormat::Eoserv, "build/eoserv"),
             ("deep", TargetFormat::Deep, "build/deep"),
+            ("reoserv", TargetFormat::Reoserv, "build/reoserv"),
         ] {
             let target = manifest.targets.get(name).unwrap();
             assert_eq!(target.format, format);

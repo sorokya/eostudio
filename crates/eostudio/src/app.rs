@@ -1789,6 +1789,7 @@ impl App {
             Msg::Find(message) => self.handle_find(ui, message),
             Msg::Command(message) => self.handle_command_message(ui, message),
             Msg::Map(message) => self.handle_map_message(ui, message),
+            Msg::Arena(message) => crate::arena_doc::handle_message(self, ui, message),
             Msg::CoordPicker(message) => self.handle_coord_picker_message(ui, message),
             Msg::Preview(message) => self.handle_preview_message(ui, message),
             Msg::Formula(message) => self.handle_formula_message(ui, message),
@@ -2755,6 +2756,7 @@ impl App {
             | ViewMsg::ToggleMapWalkability
             | ViewMsg::ToggleMapAnimate
             | ViewMsg::ToggleMapOverlays
+            | ViewMsg::ToggleMapArena
             | ViewMsg::MapTool(_)
             | ViewMsg::SetBrushShapePreset(_)
             | ViewMsg::OpenBrushShapeEditor => self.handle_map_view(ui, message),
@@ -2851,6 +2853,10 @@ impl App {
                     let visible = !state.show_editor_overlays;
                     map_doc::set_editor_overlays(ui, state, map, &open.project, source, visible);
                 }
+                ViewMsg::ToggleMapArena => {
+                    let visible = !state.show_arena;
+                    map_doc::set_show_arena(ui, state, map, &open.project, source, visible);
+                }
                 ViewMsg::ToggleMapWalkability => {
                     let visible = !state.show_walkability;
                     map_doc::set_walkability(ui, state, map, &open.project, source, visible);
@@ -2874,6 +2880,7 @@ impl App {
                 | ViewMsg::ToggleMapWalkability
                 | ViewMsg::ToggleMapAnimate
                 | ViewMsg::ToggleMapOverlays
+                | ViewMsg::ToggleMapArena
         ) && let Some(view) = self
             .documents
             .get(index)
@@ -13134,6 +13141,7 @@ pub(crate) fn schema_affected_tables(project: &Project, table: &str) -> Vec<Stri
 /// bulk edit) when the document's own history has nothing to undo.
 fn project_command_touches_doc(command: &Command, document: &DocKey) -> bool {
     match command {
+        Command::ImportProject { .. } => true,
         Command::SetValue { target, .. }
         | Command::InsertListItem { target, .. }
         | Command::RemoveListItem { target, .. }
@@ -13456,6 +13464,7 @@ fn undo_action_label(project: Option<&Project>, command: &Command) -> String {
         }
         Command::WithLabel { label, .. } => label.clone(),
         Command::LinkNumbers { .. } => "Link Records".to_owned(),
+        Command::ImportProject { .. } => "Import".to_owned(),
         Command::Composite(commands) => {
             if let Some(Command::SetValue { target, path, .. }) = commands.first()
                 && commands
@@ -13592,7 +13601,8 @@ fn command_changes_record_set(command: &Command) -> bool {
         | Command::DeleteMap { .. }
         | Command::CreateQuest { .. }
         | Command::DuplicateQuest { .. }
-        | Command::DeleteQuest { .. } => true,
+        | Command::DeleteQuest { .. }
+        | Command::ImportProject { .. } => true,
         Command::WithLabel { command, .. } => command_changes_record_set(command),
         Command::Composite(commands) | Command::LinkNumbers { changes: commands } => {
             commands.iter().any(command_changes_record_set)
@@ -13605,6 +13615,7 @@ fn command_effects(command: &Command, applying: bool) -> Vec<ProjectEffect> {
     match command {
         Command::WithLabel { command, .. } => command_effects(command, applying),
         Command::WithCreatedAttached { command, .. } => command_effects(command, applying),
+        Command::ImportProject { .. } => Vec::new(),
         Command::InsertAttachedRecord { .. } => Vec::new(),
         Command::CreateRecord { table, key, .. } => {
             if applying {

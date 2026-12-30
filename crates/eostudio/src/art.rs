@@ -79,6 +79,7 @@ pub mod icon {
     pub const FORMULAS: usize = Icon::Formulas.index();
     pub const DEFAULT: usize = Icon::Default.index();
     pub const DROP_ARROW: usize = Icon::DropArrow.index();
+    pub const ARENA: usize = Icon::Arena.index();
 }
 
 /// The shared image list for the toolbar, menus, trees and buttons. Every

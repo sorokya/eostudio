@@ -1427,15 +1427,30 @@ impl App {
                 content.import = Some(job.summary);
                 let mut notes = job.notes.clone();
                 notes.insert(0, summary);
-                if job.applied_to_open {
-                    let message = "Applied the import to the open project and reloaded it from disk; undo history was cleared.".to_owned();
+                let import_undo = if job.applied_to_open {
+                    let before = self.open.as_ref().map(|open| (*open.project).clone());
+                    let after = (*job.open.project).clone();
+                    let previous_undo = std::mem::take(&mut self.project_undo);
+                    let message =
+                        "Applied the import to the open project and reloaded it from disk. Undo restores everything."
+                            .to_owned();
                     self.log_output(ui, message.clone());
                     notes.push(message);
-                    self.project_undo = eostudio_core::edit::UndoStack::new();
-                }
+                    Some((before, after, previous_undo))
+                } else {
+                    None
+                };
                 content.notes = notes;
                 self.pending_loss_after_open = Some(content);
                 self.finish_open_project(ui, *job.open);
+                if let Some((Some(before), after, mut previous_undo)) = import_undo {
+                    previous_undo.push(
+                        eostudio_core::edit::import_project_command(&before, &after),
+                        false,
+                    );
+                    self.project_undo = previous_undo;
+                    self.refresh_commands(ui);
+                }
             }
             Err(error) => {
                 self.build_state.active_token = None;

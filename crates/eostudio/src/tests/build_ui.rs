@@ -17,7 +17,7 @@ fn wait_for_open(h: &mut Harness<App>) {
 }
 
 fn wait_until(h: &mut Harness<App>, label: &str, mut done: impl FnMut(&App) -> bool) {
-    // A whole import and four builds: slow when other builds share the machine.
+    // A whole import and five builds: slow when other builds share the machine.
     let deadline = Instant::now() + Duration::from_secs(600);
     while !done(h.app()) {
         assert!(Instant::now() < deadline, "timed out waiting for {label}");
@@ -284,7 +284,7 @@ fn m11_b_new_project_dialog_end_to_end() {
     assert!(project_dir.join(".gitignore").is_file());
     assert!(project_dir.join("schema/items.toml").is_file());
     assert!(project_dir.join("formulas.toml").is_file());
-    for target in ["client", "vanilla", "eoserv", "deep"] {
+    for target in ["client", "vanilla", "eoserv", "deep", "reoserv"] {
         assert!(
             manifest.contains(&format!("[targets.{target}]")),
             "new project has default target {target}: {manifest}"
@@ -890,19 +890,22 @@ fn m11_b_build_dialog_targets_target_menu_override_and_migrations() {
     wait_for_open(&mut h);
     h.paint();
 
-    // Every new project starts with the four fixed targets; edit the Deep
+    // Every new project starts with the five fixed targets; edit the Deep
     // target to compact ids with eo-verity SQLite/MySQL migrations.
     assert_eq!(
         eostudio_core::project::ordered_target_names(
             &h.app().open.as_ref().unwrap().project.manifest.targets
         ),
-        vec!["client", "vanilla", "eoserv", "deep"]
+        vec!["client", "vanilla", "eoserv", "deep", "reoserv"]
     );
     h.send(Msg::Menu(MenuMsg::ManageTargets));
     h.paint();
     {
         let dialog = h.app().targets_dialog.as_ref().unwrap();
-        assert_eq!(dialog.names, vec!["client", "vanilla", "eoserv", "deep"]);
+        assert_eq!(
+            dialog.names,
+            vec!["client", "vanilla", "eoserv", "deep", "reoserv"]
+        );
     }
     assert!(dialog_button(&mut h, "New").is_none(), "New removed");
     assert!(dialog_button(&mut h, "Add Target").is_none(), "Add removed");
@@ -922,14 +925,14 @@ fn m11_b_build_dialog_targets_target_menu_override_and_migrations() {
     let remove = h.app().targets_dialog.as_ref().unwrap().remove_button;
     h.click_widget(remove);
     h.paint();
-    assert_eq!(h.app().targets_dialog.as_ref().unwrap().names.len(), 3);
+    assert_eq!(h.app().targets_dialog.as_ref().unwrap().names.len(), 4);
     let restore = h.app().targets_dialog.as_ref().unwrap().restore_button;
     assert!(h.ui()[restore].is_enabled(), "restore is offered");
     h.click_widget(restore);
     h.paint();
     assert_eq!(
         h.app().targets_dialog.as_ref().unwrap().names,
-        vec!["client", "vanilla", "eoserv", "deep"]
+        vec!["client", "vanilla", "eoserv", "deep", "reoserv"]
     );
     let cancel = dialog_button(&mut h, "Cancel").expect("Cancel targets dialog");
     h.click_widget(cancel);
@@ -955,7 +958,7 @@ fn m11_b_build_dialog_targets_target_menu_override_and_migrations() {
         let manifest = &h.app().open.as_ref().unwrap().project.manifest;
         assert_eq!(
             eostudio_core::project::ordered_target_names(&manifest.targets),
-            vec!["client", "vanilla", "eoserv", "deep"]
+            vec!["client", "vanilla", "eoserv", "deep", "reoserv"]
         );
         let target = &manifest.targets["deep"];
         assert_eq!(target.format, TargetFormat::Deep);
@@ -992,7 +995,10 @@ fn m11_b_build_dialog_targets_target_menu_override_and_migrations() {
     assert!(h.app().build_dialog.is_some(), "Build dialog opens");
     {
         let dialog = h.app().build_dialog.as_ref().unwrap();
-        assert_eq!(dialog.names, vec!["client", "vanilla", "eoserv", "deep"]);
+        assert_eq!(
+            dialog.names,
+            vec!["client", "vanilla", "eoserv", "deep", "reoserv"]
+        );
     }
     let deep_row = h
         .app()
@@ -1086,7 +1092,7 @@ fn m11_b_build_without_validation_errors() {
         eostudio_core::project::ordered_target_names(
             &h.app().open.as_ref().unwrap().project.manifest.targets
         ),
-        vec!["client", "vanilla", "eoserv", "deep"]
+        vec!["client", "vanilla", "eoserv", "deep", "reoserv"]
     );
     h.send(Msg::Menu(MenuMsg::BuildTarget("vanilla".to_owned())));
     wait_until(&mut h, "clean build to finish", |app| {
@@ -1161,14 +1167,14 @@ fn m11_b_build_without_validation_errors() {
             .contains("Build Vanilla Server")
     );
 
-    // Build All runs all four default targets through the same background path.
+    // Build All runs all five default targets through the same background path.
     h.send(Msg::Menu(MenuMsg::BuildAll));
     wait_until(&mut h, "build all to finish", |app| {
         app.build_state.active_token.is_none()
             && app
                 .output_lines
                 .iter()
-                .any(|line| line.contains("Built 4 targets"))
+                .any(|line| line.contains("Built 5 targets"))
     });
     h.paint();
     for label in ["Client", "Vanilla Server", "EOSERV Server", "Deep Server"] {
@@ -1222,12 +1228,12 @@ fn project_setup_real_import_builds_all_four_default_targets() {
         assert_eq!(open.path, target);
         assert_eq!(
             eostudio_core::project::ordered_target_names(&open.project.manifest.targets),
-            vec!["client", "vanilla", "eoserv", "deep"]
+            vec!["client", "vanilla", "eoserv", "deep", "reoserv"]
         );
     }
     {
         let manifest = fs::read_to_string(target.join("eostudio.toml")).expect("manifest");
-        for key in ["client", "vanilla", "eoserv", "deep"] {
+        for key in ["client", "vanilla", "eoserv", "deep", "reoserv"] {
             assert!(manifest.contains(&format!("[targets.{key}]")), "{manifest}");
         }
         assert!(!manifest.contains("target_game_version"), "{manifest}");
@@ -1242,7 +1248,7 @@ fn project_setup_real_import_builds_all_four_default_targets() {
         eostudio_core::project::ordered_target_names(
             &h.app().open.as_ref().unwrap().project.manifest.targets
         ),
-        vec!["client", "vanilla", "eoserv", "deep"]
+        vec!["client", "vanilla", "eoserv", "deep", "reoserv"]
     );
 
     h.send(Msg::Menu(MenuMsg::BuildProject));
@@ -1251,7 +1257,10 @@ fn project_setup_real_import_builds_all_four_default_targets() {
         let dialog = h.app().build_dialog.as_ref().expect("Build dialog opens");
         (dialog.all, dialog.names.clone())
     };
-    assert_eq!(names, vec!["client", "vanilla", "eoserv", "deep"]);
+    assert_eq!(
+        names,
+        vec!["client", "vanilla", "eoserv", "deep", "reoserv"]
+    );
     h.click_widget(all);
     h.paint();
     if let Some(yes) = dialog_button(&mut h, "Build Anyway") {
@@ -1263,7 +1272,7 @@ fn project_setup_real_import_builds_all_four_default_targets() {
                 && h.app()
                     .output_lines
                     .iter()
-                    .any(|line| line.contains("Built 4 targets"))
+                    .any(|line| line.contains("Built 5 targets"))
             {
                 break;
             }
@@ -1278,7 +1287,7 @@ fn project_setup_real_import_builds_all_four_default_targets() {
             && app
                 .output_lines
                 .iter()
-                .any(|line| line.contains("Built 4 targets"))
+                .any(|line| line.contains("Built 5 targets"))
             && app
                 .documents
                 .iter()
@@ -1526,6 +1535,10 @@ fn import_flow_real_server_and_client_conflicts_and_choosing_source() {
                 // "Other ... Files" rows show the folder and its file count.
                 continue;
             }
+            if source == "Original server" {
+                // The built-in arenas come from no file.
+                continue;
+            }
             assert!(
                 !source.starts_with('/'),
                 "source path is relative to its added folder: {source:?}"
@@ -1734,6 +1747,128 @@ fn import_flow_open_project_keep_or_replace_existing_data() {
         "conflict counts in Output: {output}"
     );
     h.paint();
+}
+
+#[test]
+fn import_flow_overwrite_into_open_project_is_one_undo_step() {
+    let temp = TempDir::new("import-overwrite-undo");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config dir");
+
+    let mut project = Project::from_preset("0.3.x", "Undo Import").expect("preset");
+    let schema = project.schema("items").expect("items schema").clone();
+
+    let blank = |name: &str, graphic: i64| {
+        let mut record = eostudio_core::record::refs_to_ids(
+            &eostudio_core::record::default_record(&schema),
+            &schema,
+            &|_, _| None,
+        )
+        .expect("blank refs");
+        record.insert(
+            "name".into(),
+            eostudio_core::record::Value::Str(name.to_owned()),
+        );
+        record.insert(
+            "graphic_id".into(),
+            eostudio_core::record::Value::Int(graphic),
+        );
+        record
+    };
+    let original_key = Key::new("original").unwrap();
+    let other_key = Key::new("other").unwrap();
+    project.insert_record("items", original_key.clone(), blank("Original", 1));
+    project.insert_record("items", other_key.clone(), blank("Other", 2));
+    project
+        .lock
+        .insert_if_missing("items", original_key.clone(), 1)
+        .unwrap();
+    project
+        .lock
+        .insert_if_missing("items", other_key.clone(), 2)
+        .unwrap();
+    project.mark_lock_dirty();
+    project
+        .save(&NativeFs, &project_dir.to_string_lossy())
+        .expect("save project");
+
+    // A source file that changes one record, renames another to the same name,
+    // and adds a new record.
+    let source_dir = temp.path.join("source");
+    fs::create_dir_all(source_dir.join("pub")).expect("source pub dir");
+    let header = eostudio_formats::codec::Header {
+        magic: Some("EIF".into()),
+        checksums: vec![1, 2],
+        record_count: None,
+        version: Some(0),
+    };
+    let source_bytes = eostudio_formats::codec::encode(
+        &schema,
+        "vanilla",
+        &header,
+        &[
+            blank("Original", 9),
+            blank("Original", 10),
+            blank("Added", 11),
+        ],
+    )
+    .expect("encode source items");
+    fs::write(source_dir.join("pub/dat001.eif"), source_bytes).expect("write source items");
+
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    wait_for_open(&mut h);
+    h.paint();
+    let before = (*h.app().open.as_ref().unwrap().project).clone();
+
+    open_import_dialog(&mut h);
+    add_import_paths(&mut h, &[source_dir.join("pub/dat001.eif")]);
+    let row = import_row_index(&h, "Items");
+    select_import_row(&mut h, row);
+    h.send(Msg::Work(WorkMsg::ImportExisting(true)));
+    h.paint();
+    let ok = h.app().import_dialog.as_ref().unwrap().ok;
+    h.click_widget(ok);
+    wait_for_import(&mut h, Some(&project_dir));
+
+    {
+        let open = h.app().open.as_ref().unwrap();
+        let items = &open.project.tables["items"];
+        assert_eq!(items[&original_key]["graphic_id"], Value::Int(9));
+        assert_eq!(items[&other_key]["name"], Value::Str("Original".into()));
+        assert_eq!(items[&other_key]["graphic_id"], Value::Int(10));
+        let added = Key::new("added").unwrap();
+        assert_eq!(items[&added]["graphic_id"], Value::Int(11));
+        assert_eq!(
+            open.project.lock.table("items").unwrap().id_of(&added),
+            Some(3)
+        );
+    }
+
+    // Undo restores the whole project before the import.
+    h.send(Msg::Menu(MenuMsg::Undo));
+    h.paint();
+    {
+        let restored = &h.app().open.as_ref().unwrap().project;
+        assert_eq!(restored.tables, before.tables);
+        assert_eq!(restored.attached, before.attached);
+        assert_eq!(restored.map_documents, before.map_documents);
+        assert_eq!(restored.quests, before.quests);
+        assert_eq!(restored.lock, before.lock);
+        assert_eq!(restored.manifest, before.manifest);
+        assert_eq!(restored.formulas, before.formulas);
+        assert_eq!(restored.client_files, before.client_files);
+        assert_eq!(restored.passthrough, before.passthrough);
+    }
+    // Redo puts the import back as one step.
+    h.send(Msg::Menu(MenuMsg::Redo));
+    h.paint();
+    {
+        let redone = &h.app().open.as_ref().unwrap().project;
+        let added = Key::new("added").unwrap();
+        assert_eq!(redone.tables["items"][&added]["graphic_id"], Value::Int(11));
+    }
 }
 
 #[test]
@@ -1959,7 +2094,7 @@ fn ux_dialogs_screenshot_tour() {
         h.press_key(InputKey::Escape, Modifiers::NONE);
         h.paint();
 
-        // Manage Targets, Build dialog and validation prompt (four defaults).
+        // Manage Targets, Build dialog and validation prompt (five defaults).
         h.send(Msg::Menu(MenuMsg::ManageTargets));
         h.paint();
         shot(&mut h, "targets");
@@ -2371,7 +2506,7 @@ fn ux_import_build_targets_settings_copy_and_states() {
     };
     assert!(
         h.form_rect(form).is_some_and(|rect| rect.height < 330),
-        "Build dialog is compact for the four default targets"
+        "Build dialog is compact for the five default targets"
     );
     let summary_text = h.ui()[summary].caption().to_owned();
     assert!(
@@ -2469,7 +2604,7 @@ fn r5_build_and_targets_dialogs_show_all_targets_without_scrolling() {
     h.paint();
     let build = h.app().build_dialog.as_ref().expect("Build dialog opens");
     let (build_list, build_count) = (build.list, build.targets.len());
-    assert_eq!(build_count, 4, "a new project has four build targets");
+    assert_eq!(build_count, 5, "a new project has five build targets");
     check_list(&mut h, "Build", build_list, build_count);
     h.press_key(InputKey::Escape, Modifiers::NONE);
     h.paint();
@@ -2482,7 +2617,7 @@ fn r5_build_and_targets_dialogs_show_all_targets_without_scrolling() {
         .as_ref()
         .expect("Manage Targets dialog opens");
     let (targets_list, targets_count) = (targets.list, targets.names.len());
-    assert_eq!(targets_count, 4, "a new project has four targets");
+    assert_eq!(targets_count, 5, "a new project has five targets");
     check_list(&mut h, "Manage Targets", targets_list, targets_count);
     h.press_key(InputKey::Escape, Modifiers::NONE);
 }
@@ -2906,7 +3041,7 @@ fn r2_files_edit_during_build_is_kept_and_build_does_not_save_unsaved_edits() {
             && app
                 .output_lines
                 .iter()
-                .any(|line| line.contains("Built 4 targets"))
+                .any(|line| line.contains("Built 5 targets"))
     });
     h.paint();
     let item_name = |h: &Harness<App>| {
@@ -2983,7 +3118,7 @@ fn r2_files_save_during_build_is_not_overwritten_by_build() {
             && app
                 .output_lines
                 .iter()
-                .any(|line| line.contains("Built 4 targets"))
+                .any(|line| line.contains("Built 5 targets"))
     });
     h.paint();
     let open = h.app().open.as_ref().expect("project still open");
@@ -3075,7 +3210,7 @@ fn r2_files_switch_project_during_build_drops_the_result() {
         h.app()
             .output_lines
             .iter()
-            .all(|line| !line.contains("Built 4 targets")),
+            .all(|line| !line.contains("Built 5 targets")),
         "old build completion is ignored after the switch"
     );
 }

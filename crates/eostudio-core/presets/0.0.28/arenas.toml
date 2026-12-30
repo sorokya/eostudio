@@ -1,0 +1,141 @@
+# Arena records.
+# Vanilla layout: pub/dta001.eaf, eo-verity server/src/arenas/ArenaFile.h:1-27
+# (header "EAF", rid1, rid2, arena count, version; then per arena map, active,
+# spawn_time, min_players, spawns and 4 one-byte tiles per spawn).
+table = "arenas"
+description = "Arena maps: the waiting tiles players stand on and the arena tiles they are sent to each round."
+
+[groups.General]
+help = "The map an arena plays on and how often its rounds run."
+
+[groups.Places]
+help = "Pairs of tiles: the waiting tile a player stands on and the arena tile they are moved to."
+
+[[fields]]
+name = "map"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["ref", "arena_map"]
+ref = "maps"
+label = "Map"
+group = "General"
+order = 1
+tooltip = true
+help = "Map the arena plays on. A map has at most one arena."
+
+[[fields]]
+name = "enabled"
+type = "bool"
+default = true
+label = "Enabled"
+group = "General"
+order = 2
+help = "Whether the server runs rounds on this arena."
+
+[[fields]]
+name = "time"
+type = "int"
+min = 0
+max = 6300
+default = 960
+roles = ["arena_time"]
+label = "Time between rounds"
+unit = "s"
+group = "General"
+order = 3
+tooltip = true
+help = "Time between rounds in seconds. Kept exactly for the original server's 1.5625-second ticks; the game shows it in seconds."
+
+[[fields]]
+name = "fighters"
+type = "int"
+min = 0
+max = 252
+default = 4
+roles = ["arena_fighters"]
+label = "Wait while this many are fighting"
+group = "General"
+order = 4
+tooltip = true
+help = "A round is held while this many or more players are still fighting in the arena. 0 holds every round."
+
+[[fields]]
+name = "places"
+type = "list"
+min_items = 0
+max_items = 252
+roles = ["arena_places"]
+label = "Places"
+group = "Places"
+order = 5
+help = "Waiting tile to arena tile pairs. Each waiting tile sends a player to its paired arena tile at the start of a round."
+of = { type = "struct", fields = [
+  { name = "from_x", type = "int", min = 0, max = 252, default = 0, roles = ["coord_x:from"], label = "From X", help = "X of the waiting tile the player stands on.", order = 1 },
+  { name = "from_y", type = "int", min = 0, max = 252, default = 0, roles = ["coord_y:from"], label = "From Y", help = "Y of the waiting tile the player stands on.", order = 2 },
+  { name = "to_x", type = "int", min = 0, max = 252, default = 0, roles = ["coord_x:to"], label = "To X", help = "X of the arena tile the player is moved to.", order = 3 },
+  { name = "to_y", type = "int", min = 0, max = 252, default = 0, roles = ["coord_y:to"], label = "To Y", help = "Y of the arena tile the player is moved to.", order = 4 },
+] }
+
+# eo-verity server/src/arenas/ArenaFile.h:6-27, ArenaFile.cpp:100-120:
+# the header's rid1/rid2 are the two checksums, and spawn_time counts the
+# original server's 1.5625 real seconds. A canonical time is in 1/16-second
+# ticks, so the stored spawn_time is time / 25.
+[layouts.vanilla]
+eof = false
+
+[layouts.vanilla.header]
+magic = "EAF"
+
+[[layouts.vanilla.header.items]]
+name = "checksum_1"
+role = "checksum"
+encoding = "short"
+
+[[layouts.vanilla.header.items]]
+name = "checksum_2"
+role = "checksum"
+encoding = "short"
+
+[[layouts.vanilla.header.items]]
+name = "record_count"
+role = "record_count"
+encoding = "short"
+
+[[layouts.vanilla.header.items]]
+name = "version"
+role = "version"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "map"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "enabled"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "time"
+encoding = "char"
+scale = { numerator = 1, denominator = 25 }
+
+[[layouts.vanilla.items]]
+field = "fighters"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+length = "places_count"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "places"
+encoding = "array"
+count = "places_count"
+items = [
+  { field = "from_x", encoding = "char" },
+  { field = "from_y", encoding = "char" },
+  { field = "to_x", encoding = "char" },
+  { field = "to_y", encoding = "char" },
+]

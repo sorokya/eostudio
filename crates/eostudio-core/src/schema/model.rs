@@ -1141,6 +1141,14 @@ pub enum Role {
     /// Facing direction value (0 Down, 1 Left, 2 Up, 3 Right). Used on the
     /// per-case time field of static NPC spawns.
     Direction,
+    /// Arena map reference field.
+    ArenaMap,
+    /// Arena time between rounds, in 1/16-second ticks.
+    ArenaTime,
+    /// Arena fighter count at which a round is held.
+    ArenaFighters,
+    /// Arena waiting-to-arena tile pair list.
+    ArenaPlaces,
 }
 
 /// The six Endless Online character stats.
@@ -1230,6 +1238,10 @@ pub const ROLE_NAMES: &[&str] = &[
     "map_relog_y",
     "map_music",
     "direction",
+    "arena_map",
+    "arena_time",
+    "arena_fighters",
+    "arena_places",
     "stats.str",
     "stats.intl",
     "stats.wis",
@@ -1285,6 +1297,10 @@ impl Role {
             "map_relog_y" => Some(Self::MapRelogY),
             "map_music" => Some(Self::MapMusic),
             "direction" => Some(Self::Direction),
+            "arena_map" => Some(Self::ArenaMap),
+            "arena_time" => Some(Self::ArenaTime),
+            "arena_fighters" => Some(Self::ArenaFighters),
+            "arena_places" => Some(Self::ArenaPlaces),
             _ => {
                 if let Some(file) = source.strip_prefix("graphic:") {
                     if !file.is_empty() {
@@ -1361,6 +1377,10 @@ impl fmt::Display for Role {
             Self::MapRelogY => f.write_str("map_relog_y"),
             Self::MapMusic => f.write_str("map_music"),
             Self::Direction => f.write_str("direction"),
+            Self::ArenaMap => f.write_str("arena_map"),
+            Self::ArenaTime => f.write_str("arena_time"),
+            Self::ArenaFighters => f.write_str("arena_fighters"),
+            Self::ArenaPlaces => f.write_str("arena_places"),
         }
     }
 }
@@ -1646,10 +1666,17 @@ pub enum BuildKind {
     Client,
     Eoserv,
     Deep,
+    Reoserv,
 }
 
 impl BuildKind {
-    pub const ALL: [Self; 4] = [Self::Server, Self::Client, Self::Eoserv, Self::Deep];
+    pub const ALL: [Self; 5] = [
+        Self::Server,
+        Self::Client,
+        Self::Eoserv,
+        Self::Deep,
+        Self::Reoserv,
+    ];
 
     pub fn parse(name: &str) -> Option<Self> {
         match name {
@@ -1657,6 +1684,7 @@ impl BuildKind {
             "client" => Some(Self::Client),
             "eoserv" => Some(Self::Eoserv),
             "deep" => Some(Self::Deep),
+            "reoserv" => Some(Self::Reoserv),
             _ => None,
         }
     }
@@ -1667,6 +1695,7 @@ impl BuildKind {
             Self::Client => "client",
             Self::Eoserv => "eoserv",
             Self::Deep => "deep",
+            Self::Reoserv => "reoserv",
         }
     }
 }

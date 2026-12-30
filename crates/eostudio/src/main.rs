@@ -8,6 +8,7 @@
 mod app;
 mod app_colors;
 mod appearance;
+mod arena_doc;
 mod art;
 mod bitmap_source;
 mod client_drawing;

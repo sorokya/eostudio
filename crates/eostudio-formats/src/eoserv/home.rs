@@ -394,7 +394,10 @@ pub(crate) fn import(
         .map(|records| records.keys().cloned().collect())
         .unwrap_or_default();
     let existing_set: std::collections::BTreeSet<_> = existing.iter().cloned().collect();
+    let home_lock = project.lock.table(TABLE).cloned();
     let mut allocator = KeyAllocator::new(existing);
+    let mut claimed: std::collections::BTreeSet<eostudio_core::keys::Key> =
+        std::collections::BTreeSet::new();
     let mut imported = 0usize;
 
     for (home_index, home) in parsed.homes.iter().enumerate() {
@@ -529,21 +532,45 @@ pub(crate) fn import(
             }
         }
 
-        let Some(key) = resolve_key(
-            &existing_set,
-            &mut allocator,
-            &home.id,
-            "inn",
-            innkeeper
-                .try_into()
-                .ok()
-                .filter(|id: &u32| *id > 0)
-                .unwrap_or((home_index as u32) + 1),
-            &mut report.conflicts,
-            policy,
-        ) else {
-            continue;
+        let number = innkeeper.try_into().ok().filter(|id: &u32| *id > 0);
+        let key = if let Some(id) = number {
+            let matched = home_lock
+                .as_ref()
+                .and_then(|lock| lock.key_of(id))
+                .filter(|key| !claimed.contains(*key))
+                .cloned();
+            if let Some(existing_key) = matched {
+                let _ = allocator.reserve(existing_key.clone());
+                if !report.conflicts.decide(true, policy) {
+                    continue;
+                }
+                existing_key
+            } else {
+                report.conflicts.decide(false, policy);
+                allocator.allocate(&home.id, "inn", id)
+            }
+        } else {
+            let Some(resolved) = resolve_key(
+                &existing_set,
+                &mut allocator,
+                &home.id,
+                "inn",
+                (home_index as u32) + 1,
+                &mut report.conflicts,
+                policy,
+            ) else {
+                continue;
+            };
+            if claimed.contains(&resolved) {
+                report.conflicts.decide(false, policy);
+                // The conflict above was decided before we knew the key was
+                // already claimed in this import; allocate a fresh unique key.
+                allocator.allocate(&home.id, "inn", (home_index as u32) + 1)
+            } else {
+                resolved
+            }
         };
+        claimed.insert(key.clone());
         if innkeeper > 0 {
             seed_lock(&mut project.lock, TABLE, &key, innkeeper as u32)
                 .map_err(EoservError::Lock)?;

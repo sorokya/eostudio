@@ -648,7 +648,7 @@ fn deep_copies_outside_pub_are_other_files_and_pub_with_root_conflicts() {
 #[test]
 fn import_with_no_recognized_data_writes_nothing_and_suggests_what_to_do() {
     let temp = TempDir::new("no-data");
-    for format in ["vanilla", "client", "eoserv", "deep"] {
+    for format in ["vanilla", "client", "eoserv", "deep", "reoserv"] {
         let source = temp.path.join(format!("source-{format}"));
         write_file(&source, "docs/readme.txt", b"not game data");
         write_file(&source, "Notes.md", b"still not data");
@@ -1174,9 +1174,9 @@ fn roundtrip_with_no_recognized_data_reports_the_same_error() {
     let temp = TempDir::new("roundtrip-empty");
     let source = temp.path.join("source");
     write_file(&source, "notes/readme.txt", b"not game data");
-    for format in ["vanilla", "client", "eoserv", "deep"] {
+    for format in ["vanilla", "client", "eoserv", "deep", "reoserv"] {
         let loss = temp.path.join(format!("{format}-loss.json"));
-        let output = if format == "eoserv" || format == "deep" {
+        let output = if format == "eoserv" || format == "deep" || format == "reoserv" {
             run(&[
                 "roundtrip",
                 format,

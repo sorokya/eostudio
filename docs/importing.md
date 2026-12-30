@@ -51,16 +51,32 @@ client, and which game windows you can edit.
 ### Importing into an open project
 
 Data that the project already has is left alone unless you select its row and choose **Replace with
-File**. Replacing overwrites the records that are in the file. Records that only your project has
-are kept.
+File**. Replacing updates the project records that match the file by number and adds records with
+numbers the project does not have yet. Records that only your project has are kept. A record that
+only shares a name with a project record is added as a new record, not silently treated as the same
+one.
+
+Replacing data in the open project is one undo step: **Undo** restores every record and file the
+import changed or added.
 
 Commit or copy your project before you replace a lot of data.
+
+### How imported records are matched
+
+The number decides whether an imported record is the same as one in your project. Names don't.
+
+- **Same number:** **Replace** updates your record, even if its name has changed. References to it
+  stay valid. **Keep** leaves your record as it is.
+- **New number:** the record is added, even if your project has another record with that name.
+- **Drops and NPC talk** belong to an NPC and are replaced or kept as a whole.
+- **EOSERV homes** without an innkeeper have no number. They are matched by their name in `home.ini`.
+- **Graphics, texts and other files** are matched by their file name.
 
 ## What happens during an import
 
 - **Records get names.** Each record is saved under a name made from its title, such as
-  `wooden_sword`. The original number is kept in `ids.lock.toml`, so building gives every item,
-  NPC and map the number it had before.
+  `wooden_sword`, with `_2`, `_3` added for equal names. The original number is kept in
+  `ids.lock.toml`, so building gives every item, NPC and map the number it had before.
 - **Numbers become links.** A shop that sold item 21 now refers to that item itself. If a file
   refers to a record that isn't there yet, the number stays and appears under **Problems**.
   It is linked when you import the missing data. When you open a project that still has numbers

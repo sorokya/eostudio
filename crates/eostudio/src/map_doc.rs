@@ -87,6 +87,9 @@ pub struct MapViewState {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub entity_layers: Vec<bool>,
     pub show_editor_overlays: bool,
+    /// Show arena waiting/arena tiles and their numbered pairs on the map.
+    #[serde(default)]
+    pub show_arena: bool,
     pub show_specs: bool,
     pub show_iso_grid: bool,
     pub show_npcs: bool,
@@ -120,6 +123,7 @@ impl Default for MapViewState {
             grid_layers: Vec::new(),
             entity_layers: Vec::new(),
             show_editor_overlays: true,
+            show_arena: false,
             show_specs: false,
             show_iso_grid: false,
             show_npcs: true,
@@ -267,6 +271,8 @@ struct SceneKey {
     entity_visible: Vec<bool>,
     active_layer: layers::LayerId,
     show_editor_overlays: bool,
+    show_arena: bool,
+    arena_pairs: Vec<crate::arena_doc::ArenaPair>,
     show_specs: bool,
     show_iso_grid: bool,
     animate: bool,
@@ -328,6 +334,8 @@ pub struct MapDocument {
     /// Per-graphic-layer visibility in schema order.
     pub layers: Vec<bool>,
     pub show_editor_overlays: bool,
+    /// Whether the arena waiting/arena tile overlay is shown.
+    pub show_arena: bool,
     pub show_specs: bool,
     pub show_iso_grid: bool,
     pub show_npcs: bool,
@@ -359,6 +367,8 @@ pub struct MapDocument {
     pub warp_group_computes: u64,
     /// Overlay canvas for the destination picture (hidden until shown).
     warp_picture_canvas: Option<Handle<Canvas<Msg>>>,
+    /// Transparent canvas over the viewport drawing arena place numbers and lines.
+    arena_canvas: Option<Handle<Canvas<Msg>>>,
     /// Pending rest timer and its token for the destination picture.
     warp_picture_rest_timer: Option<(TimerId, u64)>,
     warp_picture_token: u64,
@@ -569,6 +579,12 @@ impl MapDocument {
         self.warp_picture_canvas
     }
 
+    /// The overlay canvas that draws arena places (tests).
+    #[cfg(test)]
+    pub fn arena_canvas(&self) -> Option<Handle<Canvas<Msg>>> {
+        self.arena_canvas
+    }
+
     /// The one-line status-bar hint for the pointer over this map view.
     pub fn pointer_hint(&self) -> Option<String> {
         self.last_pointer?;
@@ -777,7 +793,30 @@ impl MapDocument {
         schema.entity_layer(key)?.role.as_deref()
     }
 
-    fn scene_key(&self, schema: Option<&Schema>) -> SceneKey {
+    fn arena_pairs(&self, project: &Project) -> Vec<crate::arena_doc::ArenaPair> {
+        if !self.show_arena {
+            return Vec::new();
+        }
+        crate::arena_doc::arena_for_map(project, &self.key)
+            .map(|(_, spec)| {
+                spec.places
+                    .into_iter()
+                    .map(|place| {
+                        (
+                            (place.from_x as i32, place.from_y as i32),
+                            (place.to_x as i32, place.to_y as i32),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn scene_key(
+        &self,
+        schema: Option<&Schema>,
+        arena_pairs: Vec<crate::arena_doc::ArenaPair>,
+    ) -> SceneKey {
         let (tile_frame, animate_passes) = if self.animate {
             (self.clock.map_tile_frame(), self.clock.animate_passes())
         } else {
@@ -793,6 +832,8 @@ impl MapDocument {
             entity_visible,
             active_layer: self.edit.active_layer.clone(),
             show_editor_overlays: self.show_editor_overlays,
+            show_arena: self.show_arena,
+            arena_pairs,
             show_specs: self.show_specs,
             show_iso_grid: self.show_iso_grid,
             animate: self.animate,
@@ -891,6 +932,7 @@ impl MapDocument {
         self.viewport_size = old.viewport_size;
         self.layers = old.layers.clone();
         self.show_editor_overlays = old.show_editor_overlays;
+        self.show_arena = old.show_arena;
         self.show_specs = old.show_specs;
         self.show_iso_grid = old.show_iso_grid;
         self.show_npcs = old.show_npcs;
@@ -1958,7 +2000,8 @@ fn rebuild_scene(
         doc.scene_cache.invalidate();
     }
     let warp_groups = doc.warp_groups_cached(project, schema_for_preview, map);
-    let key = doc.scene_key(schema_for_preview);
+    let arena_pairs = doc.arena_pairs(project);
+    let key = doc.scene_key(schema_for_preview, arena_pairs.clone());
     if doc.last_build.as_ref() == Some(&key) {
         return false;
     }
@@ -2086,6 +2129,27 @@ fn rebuild_scene(
             doc.viewport_size,
             doc.zoom,
         );
+    }
+    if let Some(canvas) = doc.arena_canvas {
+        let show = doc.show_arena && crate::arena_doc::arena_for_map(project, &doc.key).is_some();
+        if ui[canvas].is_visible() != show {
+            ui[canvas].set_visible(show);
+        }
+        if show {
+            let camera = doc.camera;
+            let zoom = doc.zoom;
+            let active = doc.hover_tile.and_then(|tile| {
+                arena_pairs
+                    .iter()
+                    .position(|(from, to)| *from == tile || *to == tile)
+            });
+            let pairs = arena_pairs.clone();
+            ui[canvas].draw(move |d| {
+                crate::arena_doc::draw_arena_overlay(d, &pairs, active, camera, zoom);
+            });
+        } else {
+            ui[canvas].clear();
+        }
     }
     doc.last_build_ms = start.elapsed().as_secs_f64() * 1000.0;
     ui[doc.viewport].renderer_mut().set_scene(scene, camera);
@@ -4116,6 +4180,18 @@ pub(crate) fn build_map_view_inner(
             }),
     );
 
+    let arena_canvas = editable.then(|| {
+        ui.add(
+            content,
+            Canvas::new()
+                .align(Align::Client)
+                .bounds(0, 0, 1, 1)
+                .mouse_transparent(true)
+                .focusable(false)
+                .visible(false)
+                .accessible_name("Arena places"),
+        )
+    });
     let warp_picture_canvas = editable.then(|| {
         ui.add(
             content,
@@ -4149,6 +4225,7 @@ pub(crate) fn build_map_view_inner(
             .map(|index| view.layer_visible(index))
             .collect(),
         show_editor_overlays: view.show_editor_overlays,
+        show_arena: view.show_arena,
         show_specs: view.show_specs,
         show_iso_grid: view.show_iso_grid,
         show_npcs: view.show_npcs,
@@ -4167,6 +4244,7 @@ pub(crate) fn build_map_view_inner(
         hovered_entity_warp: None,
         warp_group_computes: 0,
         warp_picture_canvas,
+        arena_canvas,
         warp_picture_rest_timer: None,
         warp_picture_token: 0,
         warp_picture_request: None,
@@ -4261,6 +4339,7 @@ pub fn view_state(doc: &MapDocument) -> MapViewState {
         grid_layers,
         entity_layers,
         show_editor_overlays: doc.show_editor_overlays,
+        show_arena: doc.show_arena,
         show_specs: doc.show_specs,
         show_iso_grid: doc.show_iso_grid,
         show_npcs: doc.show_npcs,
@@ -4288,6 +4367,7 @@ pub fn apply_view_state(
     }
     doc.layers = view.layers.clone();
     doc.show_editor_overlays = view.show_editor_overlays;
+    doc.show_arena = view.show_arena;
     doc.show_specs = view.show_specs;
     doc.show_iso_grid = view.show_iso_grid;
     doc.show_npcs = view.show_npcs;
@@ -4576,6 +4656,20 @@ pub fn set_editor_overlays(
     hide_warp_picture(ui, doc);
     doc.show_editor_overlays = visible;
     sync_controls(ui, doc);
+    rebuild_scene(ui, doc, map, project, source);
+}
+
+/// Shows or hides the arena waiting/arena tile overlay for this map.
+pub fn set_show_arena(
+    ui: &mut Ui<Msg>,
+    doc: &mut MapDocument,
+    map: &CoreMapDocument,
+    project: &Project,
+    source: &AppBitmapSource,
+    visible: bool,
+) {
+    hide_warp_picture(ui, doc);
+    doc.show_arena = visible;
     rebuild_scene(ui, doc, map, project, source);
 }
 

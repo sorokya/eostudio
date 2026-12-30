@@ -516,7 +516,7 @@ fn m47_v1_screenshot_tour() {
         (
             "build",
             'b',
-            "Build menu: the four default build targets, Build Project and Build All",
+            "Build menu: the five default build targets, Build Project and Build All",
         ),
         (
             "git",
@@ -3224,7 +3224,7 @@ fn m11_final_tour() {
     }
 
     // ------------------------------------------------------------------
-    // Build dialog (the four default targets) and EOSERV export
+    // Build dialog (the five default targets) and EOSERV export
     // ------------------------------------------------------------------
     h.send(Msg::Menu(MenuMsg::BuildProject));
     h.paint();
@@ -3232,7 +3232,7 @@ fn m11_final_tour() {
         tour.shot(
             &mut h,
             "build-dialog",
-            "Build Project dialog listing the four default targets (Client, Vanilla Server, EOSERV Server, Deep Server) with output folders, summary and Build, Build All and Cancel.",
+            "Build Project dialog listing the five default targets (Client, Vanilla Server, EOSERV Server, Deep Server, REOSERV Server) with output folders, summary and Build, Build All and Cancel.",
         );
         h.send(Msg::Work(WorkMsg::BuildResult(ModalResult::Cancel)));
         h.paint();
@@ -5536,7 +5536,7 @@ fn ux_audit_tour() {
             tour.shot(
                 &mut h,
                 "build-dialog",
-                "Build Project dialog listing the four default export targets with output folders, summary and Build/Build All/Cancel",
+                "Build Project dialog listing the five default export targets with output folders, summary and Build/Build All/Cancel",
                 "Build > Build Project…",
             );
             h.send(Msg::Work(WorkMsg::BuildResult(ModalResult::Cancel)));

@@ -39,6 +39,7 @@ pub enum Msg {
     Command(CommandMsg),
     Ref(RefMsg),
     Map(MapMsg),
+    Arena(crate::arena_doc::ArenaMsg),
     CoordPicker(CoordPickerMsg),
     Preview(PreviewMsg),
     Formula(FormulaMsg),
@@ -2457,6 +2458,8 @@ pub enum ViewMsg {
     ToggleMapWalkability,
     ToggleMapAnimate,
     ToggleMapOverlays,
+    /// Toggle the arena waiting/arena tile overlay on the active map.
+    ToggleMapArena,
     /// Toggle the live Client View in Paint.
     ToggleClientView,
     /// Main toolbar map tool radio buttons.

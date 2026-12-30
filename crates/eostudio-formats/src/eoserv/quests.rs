@@ -27,7 +27,7 @@ use eostudio_core::text::{decode_cp1252, encode_cp1252};
 use eostudio_quest::{Dialect, LineIndex, LossKind};
 
 use crate::ConflictPolicy;
-use crate::conflict::{resolve_key, seed_lock};
+use crate::conflict::seed_lock;
 use crate::loss::{LossAction, LossEntry, LossReport};
 
 use super::EoservError;
@@ -94,6 +94,7 @@ pub(crate) fn import(
 
     let existing_keys: Vec<Key> = project.quests.keys().cloned().collect();
     let existing_set: BTreeSet<Key> = existing_keys.iter().cloned().collect();
+    let quest_lock = project.lock.table("quests").cloned();
     let mut allocator = KeyAllocator::new(existing_keys);
     let mut seen_ids: BTreeMap<u32, String> = BTreeMap::new();
     let mut pending: Vec<(Key, Vec<u8>)> = Vec::with_capacity(sorted.len());
@@ -102,16 +103,27 @@ pub(crate) fn import(
             return Err(duplicate_quest_id(first, path, *id));
         }
         seen_ids.insert(*id, path.clone());
-        let Some(key) = resolve_key(
-            &existing_set,
-            &mut allocator,
-            "",
-            "quest",
-            *id,
-            conflicts,
-            policy,
-        ) else {
-            continue;
+        // Quest id 0 (`00000.eqf`, the default etheos quest) cannot be stored
+        // by the id lock; it is keyed deterministically as `quest_0000`.
+        let existing_key = if *id == 0 {
+            Key::new("quest_0000")
+                .ok()
+                .filter(|key| existing_set.contains(key))
+        } else {
+            quest_lock
+                .as_ref()
+                .and_then(|lock| lock.key_of(*id))
+                .cloned()
+        };
+        let key = if let Some(existing_key) = existing_key {
+            let _ = allocator.reserve(existing_key.clone());
+            if !conflicts.decide(true, policy) {
+                continue;
+            }
+            existing_key
+        } else {
+            conflicts.decide(false, policy);
+            allocator.allocate("", "quest", *id)
         };
         if *id != 0 {
             seed_lock(&mut project.lock, "quests", &key, *id)

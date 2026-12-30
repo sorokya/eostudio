@@ -816,6 +816,8 @@ pub struct RecordEditor {
     /// Shared bitmap source for synchronous graphic-field thumbnails.
     pub(crate) bitmaps: Option<AppBitmapSource>,
     pub active_tab: usize,
+    /// Arena page state when this record is an arena.
+    pub(crate) arena: Option<Box<crate::arena_doc::ArenaUi>>,
     /// The text currently shown in the description pane (exposed for tests).
     pub help_title: RefCell<String>,
     pub help_body: RefCell<String>,
@@ -4511,6 +4513,7 @@ pub fn build_record_editor(
         preview: None,
         bitmaps: bitmaps.cloned(),
         active_tab: 0,
+        arena: None,
         help_title: RefCell::new(String::new()),
         help_body: RefCell::new(String::new()),
         width: Cell::new(FALLBACK_WIDTH),
@@ -4533,6 +4536,35 @@ pub fn build_record_editor(
         tab_memory: BTreeMap::new(),
         initial_focus_done: Cell::new(false),
     };
+    let is_arena_table = target.table == "arenas"
+        && schema_opt.as_ref().is_some_and(|schema| {
+            schema
+                .fields
+                .iter()
+                .any(|field| field.role(&Role::ArenaPlaces))
+        });
+    if is_arena_table && let Some(source) = bitmaps {
+        let arena =
+            crate::arena_doc::build_ui(ui, root, doc_key.clone(), target.clone(), project, source);
+        let path = FieldPath::new(&arena.fields.map);
+        editor.fields.insert(
+            path.clone(),
+            FieldBinding::Ref {
+                field: arena.map_field.clone(),
+            },
+        );
+        editor.field_order.push(path);
+        editor.arena = Some(Box::new(arena));
+        let description = schema_opt
+            .as_ref()
+            .and_then(|schema| schema.description.clone())
+            .unwrap_or_default();
+        *editor.help_title.borrow_mut() = "Arenas".to_owned();
+        *editor.help_body.borrow_mut() = description;
+        refresh_record_editor(ui, &mut editor, project, thumbs);
+        layout_editor(ui, &mut editor, FALLBACK_WIDTH);
+        return editor;
+    }
     if let (Some(schema), Some(record)) = (schema_opt.clone(), record_opt) {
         {
             let ordered = ordered_fields(&schema);
@@ -5093,6 +5125,9 @@ pub(crate) fn refresh_theme(ui: &mut Ui<Msg>, editor: &mut RecordEditor) {
     if let Some(curve) = editor.stat_curve.as_ref() {
         stat_curve::refresh_theme(ui, curve);
     }
+    if let Some(arena) = editor.arena.as_deref_mut() {
+        crate::arena_doc::refresh_theme(ui, arena);
+    }
     for binding in editor.fields.values() {
         if let FieldBinding::Ref { field } = binding {
             ref_field::refresh_theme(ui, field);
@@ -5508,6 +5543,12 @@ pub fn layout_editor_in(
     let help_y = (root_height - help_height).max(header_height);
     ui[editor.help_pane].set_visible(help_height > 0);
     ui[editor.help_pane].set_bounds(0, help_y, width, help_height.max(1));
+    if let Some(arena) = editor.arena.as_mut() {
+        let arena_top = header_height;
+        let arena_height = (help_y - arena_top).max(180);
+        ui[arena.root].set_bounds(0, arena_top, width, arena_height);
+        crate::arena_doc::layout(ui, arena, width, arena_height);
+    }
     update_help(ui, editor);
 }
 
@@ -7376,6 +7417,11 @@ pub fn refresh_help_for_focus(
             }
         }
     }
+    if focused.is_none()
+        && let Some(arena) = editor.arena.as_deref()
+    {
+        focused = arena.help_for_focus(focused_id);
+    }
     let active_tab = editor.tab_layouts.get(editor.active_tab);
     let list_tab = active_tab.is_some_and(|tab| {
         tab.sections.iter().any(|section| {
@@ -8910,6 +8956,7 @@ pub fn refresh_record_editor(
     if let Some(curve) = &editor.stat_curve {
         stat_curve::refresh_curve(ui, curve, &editor.target.table, &editor.target.key, project);
     }
+    refresh_arena(ui, editor, project, thumbs);
     refresh_error_ui(ui, editor, project);
     let width = editor.width.get();
     refresh_list_titles(ui, editor, project);
@@ -8952,11 +8999,25 @@ pub fn refresh_fields(
     if let Some(curve) = &editor.stat_curve {
         stat_curve::refresh_curve(ui, curve, &editor.target.table, &editor.target.key, project);
     }
+    refresh_arena(ui, editor, project, thumbs);
     refresh_error_ui(ui, editor, project);
     let width = editor.width.get();
     refresh_list_titles(ui, editor, project);
     layout_editor(ui, editor, width);
     refresh_help(ui, editor, project);
+}
+
+fn refresh_arena(
+    ui: &mut Ui<Msg>,
+    editor: &mut RecordEditor,
+    project: &Project,
+    thumbs: Option<&ThumbService>,
+) {
+    if let Some(arena) = editor.arena.as_deref_mut()
+        && let Some(source) = editor.bitmaps.as_ref()
+    {
+        crate::arena_doc::refresh_ui(ui, arena, project, source, thumbs);
+    }
 }
 
 /// Refreshes only the widgets that depend on one scalar field change

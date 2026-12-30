@@ -88,6 +88,40 @@ pub struct ReservedId {
     pub id: u32,
 }
 
+static NEXT_PROJECT_SNAPSHOT: AtomicU64 = AtomicU64::new(1);
+
+/// A whole-project state captured before or after an import, for one undo
+/// step. Equality uses the capture token so two snapshots of the same state
+/// compare equal only when they are the same capture.
+#[derive(Debug, Clone)]
+pub struct ProjectSnapshot {
+    project: Project,
+    token: u64,
+}
+
+impl ProjectSnapshot {
+    pub fn capture(project: &Project) -> Self {
+        Self {
+            project: project.clone(),
+            token: NEXT_PROJECT_SNAPSHOT.fetch_add(1, Ordering::Relaxed),
+        }
+    }
+}
+
+impl PartialEq for ProjectSnapshot {
+    fn eq(&self, other: &Self) -> bool {
+        self.token == other.token
+    }
+}
+
+/// Builds the one undoable command for importing into an open project.
+pub fn import_project_command(before: &Project, after: &Project) -> Command {
+    Command::ImportProject {
+        before: ProjectSnapshot::capture(before),
+        after: ProjectSnapshot::capture(after),
+    }
+}
+
 /// One undoable edit.
 #[derive(Debug, Clone, PartialEq)]
 #[allow(clippy::large_enum_variant)]
@@ -370,6 +404,12 @@ pub enum Command {
     /// One project-wide linking pass that turns unresolved reference numbers
     /// into record keys, applied and reverted as one undo step.
     LinkNumbers { changes: Vec<Command> },
+    /// Replace the whole project with the state after (redo) or before (undo)
+    /// an import into the open project.
+    ImportProject {
+        before: ProjectSnapshot,
+        after: ProjectSnapshot,
+    },
 }
 
 impl Command {
@@ -438,7 +478,8 @@ impl Command {
             | Self::SetQuestMeta { .. }
             | Self::Schema(_)
             | Self::CreateSchema { .. }
-            | Self::DeleteSchema { .. } => None,
+            | Self::DeleteSchema { .. }
+            | Self::ImportProject { .. } => None,
             Self::WithLabel { command, .. } => command.target(),
             Self::Composite(commands) | Self::LinkNumbers { changes: commands } => {
                 commands.iter().find_map(Self::target)
@@ -577,6 +618,7 @@ impl Command {
             ),
             Self::WithLabel { label, .. } => label.clone(),
             Self::LinkNumbers { .. } => "Link Records".to_owned(),
+            Self::ImportProject { .. } => "Import".to_owned(),
             Self::Composite(commands) => commands
                 .first()
                 .map(Self::label)
@@ -903,7 +945,7 @@ impl Command {
                     })
                 }
             }
-            Self::Schema(_) => Ok(()),
+            Self::Schema(_) | Self::ImportProject { .. } => Ok(()),
             Self::CreateSchema { table, .. } => {
                 if project.schemas.contains_key(table) {
                     Err(EditError::Schema(format!(
@@ -948,7 +990,8 @@ impl Command {
             | Self::SetMapHeader { .. }
             | Self::InsertMapEntity { .. }
             | Self::RemoveMapEntity { .. }
-            | Self::Schema(_) => true,
+            | Self::Schema(_)
+            | Self::ImportProject { .. } => true,
             Self::Composite(commands) => commands.iter().any(Self::affects_walkability),
             _ => false,
         }
@@ -1326,6 +1369,11 @@ impl Command {
                 Ok(())
             }
             Self::WithLabel { command, .. } => command.apply(project, refs),
+            Self::ImportProject { after, .. } => {
+                project.restore_snapshot(&after.project);
+                *refs = RefIndex::build(project);
+                Ok(())
+            }
             Self::Composite(commands) | Self::LinkNumbers { changes: commands } => {
                 for (index, command) in commands.iter().enumerate() {
                     if let Err(error) = command.apply(project, refs) {
@@ -1699,6 +1747,11 @@ impl Command {
                 Ok(())
             }
             Self::WithLabel { command, .. } => command.revert(project, refs),
+            Self::ImportProject { before, .. } => {
+                project.restore_snapshot(&before.project);
+                *refs = RefIndex::build(project);
+                Ok(())
+            }
             Self::Composite(commands) | Self::LinkNumbers { changes: commands } => {
                 for (index, command) in commands.iter().rev().enumerate() {
                     if let Err(error) = command.revert(project, refs) {
