@@ -15,7 +15,7 @@ use eostudio_core::project::Project;
 use eostudio_core::schema::presets;
 use eostudio_formats::import_flow::{
     DataSetId, DetectedFile, DiscoveryRow, InputFile, PresetDetection, SourceCandidate,
-    classify_other_files, dataset_exists_in_project, detect_file, discover,
+    classify_other_files, dataset_exists_in_project, detect_file_with, discover_with,
 };
 
 use crate::app::App;
@@ -594,7 +594,7 @@ fn rebuild_rows(dialog: &mut ImportDialog, project: Option<&Project>) {
         .map(|row| row.info.id.clone());
     let mut detected = dialog.detected_files.clone();
     classify_other_files(&mut detected);
-    let discovery = discover(&detected);
+    let discovery = discover_with(&detected, project);
     let mut rows = Vec::with_capacity(discovery.rows.len());
     for info in discovery.rows {
         let exists = project
@@ -1103,7 +1103,9 @@ impl App {
             if existing.contains(&input.path) {
                 continue;
             }
-            dialog.detected_files.push(detect_file(&input));
+            dialog
+                .detected_files
+                .push(detect_file_with(&input, project.as_deref()));
             added += 1;
         }
         if !errors.is_empty() {

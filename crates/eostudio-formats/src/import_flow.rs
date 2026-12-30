@@ -86,8 +86,6 @@ pub enum OtherFileKind {
 }
 
 impl OtherFileKind {
-    const ALL: [Self; 4] = [Self::Client, Self::Server, Self::Eoserv, Self::Deep];
-
     /// The row label shown in the Import dialog.
     pub fn label(self) -> &'static str {
         match self {
@@ -491,6 +489,20 @@ fn table_label(table: &str) -> &str {
     }
 }
 
+fn schema_label(table: &str) -> &str {
+    if table == "maps" {
+        "Map"
+    } else {
+        table_label(table)
+    }
+}
+
+fn standard_layout_reason(label: &str) -> String {
+    format!(
+        "This file has the standard layout, but the project's {label} schema describes a different one."
+    )
+}
+
 fn dataset_label(id: &DataSetId, strings: &ClientStringSchema) -> String {
     match id {
         DataSetId::Table(table) => table_label(table).to_owned(),
@@ -612,18 +624,38 @@ fn is_digits(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-fn map_bytes_valid(bytes: &[u8]) -> bool {
-    let Some(schema) = presets::load_table(presets::DEFAULT_PRESET, "maps") else {
+fn map_bytes_valid(project: Option<&Project>, bytes: &[u8]) -> bool {
+    let schema = project
+        .and_then(Project::map_schema)
+        .cloned()
+        .or_else(|| presets::load_table(presets::DEFAULT_PRESET, "maps"));
+    let Some(schema) = schema else {
         return false;
     };
     decode_map(&schema, EMF_LAYOUT, "", bytes).is_ok()
 }
 
-/// Detects one file's format, data set and schema-preset candidates.
+/// Detects one file's format, data set and schema-preset candidates using the
+/// built-in presets.
 ///
 /// Pure over bytes: the app reads files and walks folders; this never touches
 /// the filesystem.
 pub fn detect_file(input: &InputFile) -> DetectedFile {
+    detect_file_with(input, None)
+}
+
+/// Detects one file using an open project's schemas when present, otherwise
+/// the built-in presets.
+pub fn detect_file_with(input: &InputFile, project: Option<&Project>) -> DetectedFile {
+    detect_file_impl(input, project)
+}
+
+/// Detects one file using an open project's schemas when present.
+pub fn detect_file_in_project(input: &InputFile, project: &Project) -> DetectedFile {
+    detect_file_with(input, Some(project))
+}
+
+fn detect_file_impl(input: &InputFile, project: Option<&Project>) -> DetectedFile {
     let relative = normalized_relative(&input.relative);
     let name = basename(&relative).to_owned();
     let lower = name.to_ascii_lowercase();
@@ -643,6 +675,42 @@ pub fn detect_file(input: &InputFile) -> DetectedFile {
     // The importer keys these by canonical `pub/<name>` paths.
     let pub_probe = format!("pub/{lower}");
     if let Some(table) = vanilla::table_for_path(&pub_probe) {
+        if let Some(project) = project {
+            let decoded = match project.schema(table) {
+                Some(schema) => codec::decode(schema, vanilla::VANILLA_LAYOUT, &input.bytes)
+                    .map(|_| ())
+                    .map_err(|error| error.to_string()),
+                None => Err(format!("the project has no {table} schema")),
+            };
+            if let Err(error) = decoded {
+                let (matched, _) =
+                    preset_candidates_for(table, vanilla::VANILLA_LAYOUT, &input.bytes);
+                if !matched.is_empty() {
+                    return not_recognised(input, standard_layout_reason(schema_label(table)));
+                }
+                return not_recognised(
+                    input,
+                    format!(
+                        "Could not read {} as a {table} pub file: {error}",
+                        input.path
+                    ),
+                );
+            }
+            return DetectedFile {
+                source_path: input.path.clone(),
+                relative,
+                origin: input.origin.clone(),
+                import_path: pub_probe,
+                dataset: DataSetId::Table(table.to_owned()),
+                format: DetectedFormat::VanillaPub,
+                modified: input.modified,
+                content_hash,
+                preset_candidates: Vec::new(),
+                skipped_reason: None,
+                can_be_passthrough: false,
+                other_folder: None,
+            };
+        }
         let (matched, error) = preset_candidates_for(table, vanilla::VANILLA_LAYOUT, &input.bytes);
         if matched.is_empty() {
             return not_recognised(
@@ -672,6 +740,41 @@ pub fn detect_file(input: &InputFile) -> DetectedFile {
 
     // Deep server files (`serv_shops.epf`, ...).
     if let Some(table) = deep::table_for_path(&lower) {
+        if let Some(project) = project {
+            let decoded = match project.schema(table) {
+                Some(schema) => codec::decode(schema, deep::DEEP_LAYOUT, &input.bytes)
+                    .map(|_| ())
+                    .map_err(|error| error.to_string()),
+                None => Err(format!("the project has no {table} schema")),
+            };
+            if let Err(error) = decoded {
+                let (matched, _) = preset_candidates_for(table, deep::DEEP_LAYOUT, &input.bytes);
+                if !matched.is_empty() {
+                    return not_recognised(input, standard_layout_reason(schema_label(table)));
+                }
+                return not_recognised(
+                    input,
+                    format!(
+                        "Could not read {} as a Deep {table} file: {error}",
+                        input.path
+                    ),
+                );
+            }
+            return DetectedFile {
+                source_path: input.path.clone(),
+                relative,
+                origin: input.origin.clone(),
+                import_path: format!("pub/{lower}"),
+                dataset: DataSetId::Table(table.to_owned()),
+                format: DetectedFormat::DeepServer,
+                modified: input.modified,
+                content_hash,
+                preset_candidates: Vec::new(),
+                skipped_reason: None,
+                can_be_passthrough: false,
+                other_folder: None,
+            };
+        }
         let (matched, error) = preset_candidates_for(table, deep::DEEP_LAYOUT, &input.bytes);
         if matched.is_empty() {
             return not_recognised(
@@ -739,34 +842,98 @@ pub fn detect_file(input: &InputFile) -> DetectedFile {
         && let Some(digits) = stem.strip_prefix("dat")
         && digits.len() == 3
         && is_digits(digits)
-        && edf::encoding_for_file(&lower).is_some()
     {
         let string_stem = stem.to_owned();
-        if let Err(error) = edf::decode_file(&lower, &input.bytes) {
-            return not_recognised(
-                input,
-                format!("Could not read {} as an EDF text file: {error}", input.path),
-            );
+        if let Some(project) = project {
+            let standard = || {
+                edf::encoding_for_file(&lower)
+                    .map(|encoding| edf::EdfFile::decode(encoding, &input.bytes))
+            };
+            match project.string_schema.table(&string_stem).cloned() {
+                Some(table) => match edf::EdfFile::decode(table.encoding, &input.bytes) {
+                    Ok(_) => {
+                        let derived = table.is_derived();
+                        return DetectedFile {
+                            source_path: input.path.clone(),
+                            relative,
+                            origin: input.origin.clone(),
+                            import_path: format!("data/{string_stem}.edf"),
+                            dataset: DataSetId::ClientText(string_stem),
+                            format: DetectedFormat::ClientText,
+                            modified: input.modified,
+                            content_hash,
+                            preset_candidates: Vec::new(),
+                            skipped_reason: derived.then(|| {
+                                "Generated from Credits on export; not stored.".to_owned()
+                            }),
+                            can_be_passthrough: false,
+                            other_folder: None,
+                        };
+                    }
+                    Err(error) => {
+                        if standard().is_some_and(|result| result.is_ok()) {
+                            let label = if table.title.is_empty() {
+                                "Client Text"
+                            } else {
+                                table.title.as_str()
+                            };
+                            return not_recognised(input, standard_layout_reason(label));
+                        }
+                        return not_recognised(
+                            input,
+                            format!("Could not read {} as an EDF text file: {error}", input.path),
+                        );
+                    }
+                },
+                None => {
+                    if let Some(result) = standard() {
+                        if result.is_ok() {
+                            let label = default_string_schema()
+                                .table(&string_stem)
+                                .map(|table| table.title.clone())
+                                .filter(|title| !title.is_empty())
+                                .unwrap_or_else(|| "Client Text".to_owned());
+                            return not_recognised(input, standard_layout_reason(&label));
+                        }
+                        let error = result.err().map(|error| error.to_string());
+                        return not_recognised(
+                            input,
+                            format!(
+                                "Could not read {} as an EDF text file: {}",
+                                input.path,
+                                error.unwrap_or_else(|| "unknown format".to_owned())
+                            ),
+                        );
+                    }
+                }
+            }
+        } else if edf::encoding_for_file(&lower).is_some() {
+            if let Err(error) = edf::decode_file(&lower, &input.bytes) {
+                return not_recognised(
+                    input,
+                    format!("Could not read {} as an EDF text file: {error}", input.path),
+                );
+            }
+            let strings = default_string_schema();
+            let derived = strings
+                .table(&string_stem)
+                .is_some_and(|table| table.is_derived());
+            return DetectedFile {
+                source_path: input.path.clone(),
+                relative,
+                origin: input.origin.clone(),
+                import_path: format!("data/{string_stem}.edf"),
+                dataset: DataSetId::ClientText(string_stem),
+                format: DetectedFormat::ClientText,
+                modified: input.modified,
+                content_hash,
+                preset_candidates: Vec::new(),
+                skipped_reason: derived
+                    .then(|| "Generated from Credits on export; not stored.".to_owned()),
+                can_be_passthrough: false,
+                other_folder: None,
+            };
         }
-        let strings = default_string_schema();
-        let derived = strings
-            .table(&string_stem)
-            .is_some_and(|table| table.is_derived());
-        return DetectedFile {
-            source_path: input.path.clone(),
-            relative,
-            origin: input.origin.clone(),
-            import_path: format!("data/{string_stem}.edf"),
-            dataset: DataSetId::ClientText(string_stem),
-            format: DetectedFormat::ClientText,
-            modified: input.modified,
-            content_hash,
-            preset_candidates: Vec::new(),
-            skipped_reason: derived
-                .then(|| "Generated from Credits on export; not stored.".to_owned()),
-            can_be_passthrough: false,
-            other_folder: None,
-        };
     }
 
     // Client EHF help pages (`*.ehf`).
@@ -810,7 +977,7 @@ pub fn detect_file(input: &InputFile) -> DetectedFile {
             );
             // A valid map with another name (for example 00005christmas.emf)
             // is kept verbatim inside a data folder, like the command line.
-            file.can_be_passthrough = map_bytes_valid(&input.bytes);
+            file.can_be_passthrough = map_bytes_valid(project, &input.bytes);
             return file;
         }
         let Some(id) = stem.parse::<u32>().ok() else {
@@ -825,10 +992,29 @@ pub fn detect_file(input: &InputFile) -> DetectedFile {
                 ),
             );
         }
-        let Some(schema) = presets::load_table(presets::DEFAULT_PRESET, "maps") else {
-            return not_recognised(input, "The maps schema is missing.".to_owned());
+        let decoded = if let Some(project) = project {
+            match project.map_schema() {
+                Some(schema) => decode_map(schema, EMF_LAYOUT, &lower, &input.bytes)
+                    .map(|_| ())
+                    .map_err(|error| error.to_string()),
+                None => Err("The maps schema is missing.".to_owned()),
+            }
+        } else {
+            let Some(schema) = presets::load_table(presets::DEFAULT_PRESET, "maps") else {
+                return not_recognised(input, "The maps schema is missing.".to_owned());
+            };
+            decode_map(&schema, EMF_LAYOUT, &lower, &input.bytes)
+                .map(|_| ())
+                .map_err(|error| error.to_string())
         };
-        if let Err(error) = decode_map(&schema, EMF_LAYOUT, &lower, &input.bytes) {
+        if let Err(error) = decoded {
+            if project.is_some()
+                && presets::load_table(presets::DEFAULT_PRESET, "maps").is_some_and(|schema| {
+                    decode_map(&schema, EMF_LAYOUT, &lower, &input.bytes).is_ok()
+                })
+            {
+                return not_recognised(input, standard_layout_reason("Map"));
+            }
             return not_recognised(
                 input,
                 format!("Could not read {} as an EMF map: {error}", input.path),
@@ -1215,7 +1401,15 @@ pub fn classify_other_files(files: &mut Vec<DetectedFile>) {
 /// Groups detected files into one row per data set and works out conflicts
 /// and the schema preset.
 pub fn discover(files: &[DetectedFile]) -> Discovery {
-    let strings = default_string_schema();
+    discover_with(files, None)
+}
+
+/// Like [`discover`], naming client string tables from the open project's
+/// schema when present.
+pub fn discover_with(files: &[DetectedFile], project: Option<&Project>) -> Discovery {
+    let strings = project
+        .map(|project| project.string_schema.clone())
+        .unwrap_or_else(default_string_schema);
     let mut rows_by_id: BTreeMap<DataSetId, DiscoveryRow> = BTreeMap::new();
     let mut schema_matches: Option<BTreeSet<String>> = None;
 
@@ -1382,9 +1576,22 @@ fn preset_detection(schema_matches: Option<BTreeSet<String>>) -> PresetDetection
 
 /// Detects a batch of files and builds the dialog rows.
 pub fn detect(input: &[InputFile]) -> Discovery {
-    let mut files: Vec<DetectedFile> = input.iter().map(detect_file).collect();
+    detect_with(input, None)
+}
+
+/// Detects a batch of files using an open project's schemas when present.
+pub fn detect_with(input: &[InputFile], project: Option<&Project>) -> Discovery {
+    let mut files: Vec<DetectedFile> = input
+        .iter()
+        .map(|file| detect_file_with(file, project))
+        .collect();
     classify_other_files(&mut files);
-    discover(&files)
+    discover_with(&files, project)
+}
+
+/// Detects a batch of files using an open project's schemas.
+pub fn detect_in_project(input: &[InputFile], project: &Project) -> Discovery {
+    detect_with(input, Some(project))
 }
 
 /// Whether the open project already holds this data set.
@@ -3223,5 +3430,252 @@ mod tests {
             Some(b"new".as_slice()),
             "Replace overwrites the project file"
         );
+    }
+
+    fn add_char_field(
+        schema: &mut eostudio_core::schema::Schema,
+        layout_name: &str,
+        header: bool,
+        name: &str,
+    ) {
+        use eostudio_core::schema::{DefaultValue, Encoding, Field, FieldType, LayoutItem};
+        schema.fields.push(Field {
+            name: name.to_owned(),
+            ty: FieldType::Int { min: 0, max: 252 },
+            reserved: false,
+            roles: Vec::new(),
+            reference: None,
+            element_reference: None,
+            hints: Default::default(),
+            default: Some(DefaultValue::Int(0)),
+            span: None,
+        });
+        let layout = schema
+            .layouts
+            .get_mut(layout_name)
+            .unwrap_or_else(|| panic!("layout {layout_name}"));
+        let item = LayoutItem {
+            field: Some(name.to_owned()),
+            encoding: Encoding::Char,
+            span: None,
+        };
+        if header {
+            layout.header.fields.push(item);
+        } else {
+            layout.items.push(item);
+        }
+    }
+
+    #[test]
+    fn project_schema_detects_imports_and_exports_custom_items() {
+        let mut project = Project::from_preset("0.3.x", "Custom Items").expect("project");
+        let mut schema = project.schema("items").expect("items schema").clone();
+        add_char_field(&mut schema, "vanilla", false, "extra_flag");
+        let source = schema.to_toml().into_bytes();
+        project.set_schema("items", schema, source);
+        let custom = project
+            .schema("items")
+            .expect("custom items schema")
+            .clone();
+        let mut record = blank(&custom);
+        record.insert(
+            "name".into(),
+            eostudio_core::record::Value::Str("Sword".into()),
+        );
+        record.insert("extra_flag".into(), eostudio_core::record::Value::Int(42));
+        let header = codec::Header {
+            magic: Some("EIF".into()),
+            ..codec::Header::default()
+        };
+        let bytes = codec::encode(&custom, vanilla::VANILLA_LAYOUT, &header, &[record])
+            .expect("encode custom items");
+        let files = vec![input("server/pub/dat001.eif", bytes.clone())];
+        let discovery = detect_with(&files, Some(&project));
+        let items = discovery
+            .rows
+            .iter()
+            .find(|row| row.id == DataSetId::Table("items".to_owned()))
+            .expect("custom items recognized");
+        assert_eq!(items.format_for(0), DetectedFormat::VanillaPub);
+        assert!(items.skipped_reason.is_none());
+        let selections = selection_files(&files, &discovery.rows, |_| true);
+        import_selected(&selections, &mut project, &mut |_, _| {}).expect("import custom items");
+        assert_eq!(
+            project.tables["items"].values().next().unwrap()["extra_flag"],
+            eostudio_core::record::Value::Int(42)
+        );
+        let exported = vanilla::export(&mut project).expect("export custom items");
+        let exported_bytes = exported
+            .iter()
+            .find(|file| file.path == "pub/dat001.eif")
+            .expect("exported dat001.eif")
+            .bytes
+            .clone();
+        assert_eq!(exported_bytes, bytes);
+
+        // A standard file in the same project is skipped with a clear reason.
+        let standard_schema = presets::load_table("0.3.x", "items").expect("preset items");
+        let standard = encode_pub_bytes("0.3.x", "items", "EIF", &[blank(&standard_schema)]);
+        let files = vec![input("server/pub/dat001.eif", standard)];
+        let discovery = detect_with(&files, Some(&project));
+        let skipped = discovery
+            .rows
+            .iter()
+            .find(|row| matches!(&row.id, DataSetId::Unknown(path) if path.ends_with("dat001.eif")))
+            .expect("standard file skipped");
+        let reason = skipped.skipped_reason.as_deref().expect("reason");
+        assert!(reason.contains("standard layout"), "{reason}");
+        assert!(reason.contains("Items schema"), "{reason}");
+    }
+
+    #[test]
+    fn project_schema_detects_imports_and_exports_custom_deep_table() {
+        let mut project = Project::from_preset("0.3.x", "Custom Deep").expect("project");
+        let mut schema = project.schema("shops").expect("shops schema").clone();
+        add_char_field(&mut schema, deep::DEEP_LAYOUT, false, "extra_flag");
+        let source = schema.to_toml().into_bytes();
+        project.set_schema("shops", schema, source);
+        let custom = project
+            .schema("shops")
+            .expect("custom shops schema")
+            .clone();
+        let mut record = blank(&custom);
+        record.insert("behavior_id".into(), eostudio_core::record::Value::Int(1));
+        record.insert(
+            "name".into(),
+            eostudio_core::record::Value::Str("Shop".into()),
+        );
+        record.insert("extra_flag".into(), eostudio_core::record::Value::Int(7));
+        let header = codec::Header {
+            magic: Some("ESF".into()),
+            ..codec::Header::default()
+        };
+        let bytes = codec::encode(&custom, deep::DEEP_LAYOUT, &header, &[record])
+            .expect("encode custom deep shops");
+        let files = vec![input("deep/pub/serv_shops.epf", bytes.clone())];
+        let discovery = detect_with(&files, Some(&project));
+        let shops = discovery
+            .rows
+            .iter()
+            .find(|row| row.id == DataSetId::Table("shops".to_owned()))
+            .expect("custom deep shops recognized");
+        assert_eq!(shops.format_for(0), DetectedFormat::DeepServer);
+        assert!(shops.skipped_reason.is_none());
+        let selections = selection_files(&files, &discovery.rows, |_| true);
+        import_selected(&selections, &mut project, &mut |_, _| {}).expect("import custom deep");
+        let exported = deep::export(&mut project).expect("export custom deep");
+        let exported_bytes = exported
+            .files
+            .iter()
+            .find(|file| file.path == "pub/serv_shops.epf")
+            .expect("exported serv_shops.epf")
+            .bytes
+            .clone();
+        assert_eq!(exported_bytes, bytes);
+
+        let files = vec![input("deep/pub/serv_shops.epf", deep_shop_bytes())];
+        let discovery = detect_with(&files, Some(&project));
+        let skipped = discovery
+            .rows
+            .iter()
+            .find(|row| matches!(&row.id, DataSetId::Unknown(path) if path.ends_with("serv_shops.epf")))
+            .expect("standard deep file skipped");
+        let reason = skipped.skipped_reason.as_deref().expect("reason");
+        assert!(reason.contains("standard layout"), "{reason}");
+        assert!(reason.contains("Shops schema"), "{reason}");
+    }
+
+    #[test]
+    fn project_schema_detects_imports_and_exports_a_custom_map_header_field() {
+        let mut project = Project::from_preset("0.3.x", "Custom Map").expect("project");
+        let mut schema = project.schema("maps").expect("maps schema").clone();
+        add_char_field(&mut schema, EMF_LAYOUT, true, "extra_header");
+        let source = schema.to_toml().into_bytes();
+        project.set_schema("maps", schema, source);
+        let custom = project.schema("maps").expect("custom maps schema").clone();
+        let mut map = eostudio_core::map_model::MapDocument::empty(&custom);
+        eostudio_core::map_model::set_map_name(&mut map, &custom, "Extra Map");
+        eostudio_core::map_model::set_map_size(&mut map, &custom, 10, 10);
+        map.header
+            .insert("extra_header".into(), eostudio_core::record::Value::Int(9));
+        let bytes = crate::emf::encode_map(&custom, EMF_LAYOUT, "maps/00001.emf", &map)
+            .expect("encode custom map");
+        let files = vec![input("server/maps/00001.emf", bytes.clone())];
+        let discovery = detect_with(&files, Some(&project));
+        let map_row = discovery
+            .rows
+            .iter()
+            .find(|row| row.id == DataSetId::Map(1))
+            .expect("custom map recognized");
+        assert_eq!(map_row.format_for(0), DetectedFormat::Map);
+        assert!(map_row.skipped_reason.is_none());
+        let selections = selection_files(&files, &discovery.rows, |_| true);
+        import_selected(&selections, &mut project, &mut |_, _| {}).expect("import custom map");
+        let exported = vanilla::export(&mut project).expect("export custom map");
+        let mut exported_bytes = exported
+            .iter()
+            .find(|file| file.path == "maps/00001.emf")
+            .expect("exported map")
+            .bytes
+            .clone();
+        let mut original = bytes.clone();
+        crate::emf::normalize_name_padding(&mut original);
+        crate::emf::normalize_name_padding(&mut exported_bytes);
+        assert_eq!(exported_bytes, original);
+
+        let files = vec![input(
+            "server/maps/00001.emf",
+            minimal_map_bytes("0.3.x", "Standard"),
+        )];
+        let discovery = detect_with(&files, Some(&project));
+        let skipped = discovery
+            .rows
+            .iter()
+            .find(|row| matches!(&row.id, DataSetId::Unknown(path) if path.ends_with("00001.emf")))
+            .expect("standard map skipped");
+        let reason = skipped.skipped_reason.as_deref().expect("reason");
+        assert!(reason.contains("standard layout"), "{reason}");
+        assert!(reason.contains("Map schema"), "{reason}");
+    }
+
+    #[test]
+    fn project_string_schema_controls_edf_detection() {
+        let mut project = Project::from_preset("0.3.x", "Custom Strings").expect("project");
+        let standard = b"Hello\r\n".to_vec();
+        project
+            .string_schema
+            .tables
+            .retain(|table| table.file != "dat001");
+        let files = vec![input("client/data/dat001.edf", standard)];
+        let discovery = detect_with(&files, Some(&project));
+        let skipped = discovery
+            .rows
+            .iter()
+            .find(|row| matches!(&row.id, DataSetId::Unknown(path) if path.ends_with("dat001.edf")))
+            .expect("standard EDF skipped when project lacks table");
+        let reason = skipped.skipped_reason.as_deref().expect("reason");
+        assert!(reason.contains("standard layout"), "{reason}");
+        assert!(reason.contains("Credits schema"), "{reason}");
+
+        let mut table = default_string_schema()
+            .tables
+            .into_iter()
+            .find(|table| table.file == "dat001")
+            .expect("dat001 table");
+        table.file = "dat013".to_owned();
+        table.title = "Extra Text".to_owned();
+        table.indexed = false;
+        table.layout = eostudio_core::schema::StringLayout::Lines;
+        table.encoding = eostudio_core::schema::StringEncoding::Plain;
+        project.string_schema.tables.push(table);
+        let files = vec![input("client/data/dat013.edf", b"Extra\r\n".to_vec())];
+        let discovery = detect_with(&files, Some(&project));
+        let recognized = discovery
+            .rows
+            .iter()
+            .find(|row| row.id == DataSetId::ClientText("dat013".to_owned()))
+            .expect("project string table recognized");
+        assert_eq!(recognized.format_for(0), DetectedFormat::ClientText);
+        assert!(recognized.skipped_reason.is_none());
     }
 }
