@@ -15,7 +15,7 @@
 //! editor's hex view. The encoder mirrors `eostudio-formats::codec` using the
 //! same `eolib` primitive writer (D4) so the sample matches exported bytes.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::ops::Range;
 
@@ -24,7 +24,7 @@ use indexmap::IndexMap;
 
 use crate::index::RefIndex;
 use crate::keys::Key;
-use crate::project::Project;
+use crate::project::{BinaryFileMeta, Project};
 use crate::record::toml::type_default;
 use crate::record::{Record, RefValue, Value};
 use crate::schema::{
@@ -34,6 +34,7 @@ use crate::schema::{
 };
 use crate::text::encode_cp1252;
 
+pub(crate) mod manifest_sync;
 pub mod map_layers;
 pub use map_layers::{
     MapOperation, default_entity_layer, default_graphic_layer, entity_field_is_stored,
@@ -508,6 +509,7 @@ pub struct SchemaCommand {
     operation: SchemaOperation,
     before_records: Option<TableSnapshot>,
     map_snapshot: Option<map_layers::MapSnapshot>,
+    before_manifest_files: BTreeMap<String, BinaryFileMeta>,
 }
 
 /// The default binary encoding for a field type in a new layout item.
@@ -603,6 +605,7 @@ impl SchemaCommand {
             operation,
             before_records: None,
             map_snapshot,
+            before_manifest_files: project.manifest.files.clone(),
         })
     }
 
@@ -646,6 +649,7 @@ impl SchemaCommand {
             },
             before_records: None,
             map_snapshot,
+            before_manifest_files: project.manifest.files.clone(),
         })
     }
 
@@ -686,6 +690,7 @@ impl SchemaCommand {
             },
             before_records: None,
             map_snapshot,
+            before_manifest_files: project.manifest.files.clone(),
         })
     }
 
@@ -748,6 +753,7 @@ impl SchemaCommand {
             operation: SchemaOperation::RemoveField { path: path.into() },
             before_records: Some(snapshot),
             map_snapshot,
+            before_manifest_files: project.manifest.files.clone(),
         })
     }
 
@@ -1366,6 +1372,7 @@ impl SchemaCommand {
             },
             before_records: Some(snapshot),
             map_snapshot,
+            before_manifest_files: project.manifest.files.clone(),
         })
     }
 
@@ -1650,6 +1657,7 @@ impl SchemaCommand {
         }
         self.before_schema = previous.before_schema.clone();
         self.before_source = previous.before_source.clone();
+        self.before_manifest_files = previous.before_manifest_files.clone();
         true
     }
 
@@ -2520,6 +2528,17 @@ impl SchemaCommand {
             _ => {}
         }
 
+        let infer_renames = !matches!(self.operation, SchemaOperation::UpdateFromPreset { .. });
+        if manifest_sync::migrate_manifest_for_schema(
+            project,
+            &self.table,
+            &self.before_schema,
+            &parsed,
+            infer_renames,
+        ) {
+            project.mark_manifest_dirty();
+        }
+
         if self.is_metadata_only() {
             refs.replace_schema(&self.table, parsed.clone());
         }
@@ -2587,6 +2606,10 @@ impl SchemaCommand {
             _ => {}
         }
         map_layers::restore_maps(self.map_snapshot.as_ref(), &self.before_schema, project);
+        if project.manifest.files != self.before_manifest_files {
+            project.manifest.files = self.before_manifest_files.clone();
+            project.mark_manifest_dirty();
+        }
         if self.is_metadata_only() {
             refs.replace_schema(&self.table, self.before_schema.clone());
         }
@@ -3517,7 +3540,72 @@ fn collect_enum_value_users(
             });
         }
     }
+    let file_map = crate::schema::FileMap::from_schemas(project.schemas.values());
+    for (file_path, meta) in &project.manifest.files {
+        if !file_map
+            .classify(file_path)
+            .is_some_and(|matched| matched.table == schema.table)
+        {
+            continue;
+        }
+        let Some(eof) = meta.eof.as_ref() else {
+            continue;
+        };
+        let mut fields = Vec::new();
+        collect_toml_enum_users(eof, &schema.fields, enum_name, label, "eof", &mut fields);
+        for field in fields {
+            users.push(EnumValueUser {
+                table: file_path.clone(),
+                record: None,
+                field,
+            });
+        }
+    }
     users
+}
+
+fn collect_toml_enum_users(
+    table: &toml::Table,
+    fields: &[Field],
+    enum_name: &str,
+    label: &str,
+    prefix: &str,
+    out: &mut Vec<String>,
+) {
+    for field in fields {
+        let Some(value) = table.get(&field.name) else {
+            continue;
+        };
+        let path = format!("{prefix}.{}", field.name);
+        collect_toml_value_enum_users(value, &field.ty, enum_name, label, &path, out);
+    }
+}
+
+fn collect_toml_value_enum_users(
+    value: &toml::Value,
+    ty: &FieldType,
+    enum_name: &str,
+    label: &str,
+    path: &str,
+    out: &mut Vec<String>,
+) {
+    match (value, ty) {
+        (toml::Value::String(text), FieldType::Enum { name })
+            if name == enum_name && text == label =>
+        {
+            out.push(path.to_owned());
+        }
+        (toml::Value::Table(table), FieldType::Struct(fields)) => {
+            collect_toml_enum_users(table, fields, enum_name, label, path, out);
+        }
+        (toml::Value::Array(values), FieldType::List { item, .. }) => {
+            for (index, value) in values.iter().enumerate() {
+                let child = format!("{path}[{index}]");
+                collect_toml_value_enum_users(value, item, enum_name, label, &child, out);
+            }
+        }
+        _ => {}
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

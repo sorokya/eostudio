@@ -26,6 +26,7 @@ use crate::ConflictPolicy;
 use crate::codec;
 use crate::edf::{self, EdfEncoding, EdfFile};
 use crate::ehf::{self, EhfLine, EhfPage};
+use crate::loss::LossReport;
 use crate::vanilla::{self, VANILLA_LAYOUT, VanillaFile};
 
 /// One in-memory client file with a forward-slash relative path.
@@ -942,6 +943,13 @@ pub(crate) fn import_with_policy_mode(
 // Export
 // ---------------------------------------------------------------------------
 
+/// One client export with its loss report.
+#[derive(Debug, Clone)]
+pub struct ClientExport {
+    pub files: Vec<ClientFile>,
+    pub losses: LossReport,
+}
+
 /// Exports the project as a client folder file list.
 ///
 /// Client pubs go through the vanilla pub code path; PNGs are read lazily
@@ -951,10 +959,23 @@ pub fn export(
     fs: &dyn Fs,
     root: &str,
 ) -> Result<Vec<ClientFile>, ClientError> {
+    Ok(export_with_losses(project, fs, root)?.files)
+}
+
+/// Like [`export`], also returning the export loss report (for example values
+/// defaulted in stored `eof` metadata or custom tables without a client file).
+pub fn export_with_losses(
+    project: &mut Project,
+    fs: &dyn Fs,
+    root: &str,
+) -> Result<ClientExport, ClientError> {
     let mut out: Vec<ClientFile> = Vec::new();
+    let mut losses = LossReport::new("export", "project", "client");
 
     // 1. Client pubs (items, NPCs, spells, classes) via the vanilla code path.
-    for file in vanilla::export_client_pubs(project)? {
+    let pub_export = vanilla::export_client_pubs_with_losses(project)?;
+    losses.extend(pub_export.losses);
+    for file in pub_export.files {
         out.push(ClientFile {
             path: file.path,
             bytes: file.bytes,
@@ -1125,7 +1146,7 @@ pub fn export(
     }
 
     out.sort_by(|left, right| left.path.cmp(&right.path));
-    Ok(out)
+    Ok(ClientExport { files: out, losses })
 }
 
 /// Runs `f` for `0..len`, in parallel on native targets (`std::thread::scope`,

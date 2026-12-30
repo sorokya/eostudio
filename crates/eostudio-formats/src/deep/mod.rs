@@ -49,6 +49,7 @@ use crate::eoserv::pubs as eoserv_pubs;
 use crate::eoserv::roles::{field_int, find_role};
 use crate::eoserv::{EoservError, EoservFile, EoservImportReport};
 use crate::loss::{LossAction, LossEntry, LossReport};
+use crate::vanilla;
 
 pub mod drops;
 pub mod maps;
@@ -135,6 +136,21 @@ impl DeepError {
             path: path.into(),
             message: message.into(),
         }
+    }
+}
+
+fn map_vanilla_eof_error(error: vanilla::VanillaError) -> DeepError {
+    match error {
+        vanilla::VanillaError::Codec { path, source } => DeepError::Codec { path, source },
+        vanilla::VanillaError::Ref { path, source } => DeepError::Ref { path, source },
+        vanilla::VanillaError::Emf { path, source } => DeepError::Emf { path, source },
+        vanilla::VanillaError::Invalid { path, message } => DeepError::Invalid { path, message },
+        vanilla::VanillaError::MissingSchema { table } => DeepError::MissingSchema { table },
+        vanilla::VanillaError::MissingName { table } => DeepError::Invalid {
+            path: table,
+            message: "missing `name` field".to_owned(),
+        },
+        vanilla::VanillaError::DuplicateId { table, id } => DeepError::DuplicateId { table, id },
     }
 }
 
@@ -400,7 +416,7 @@ fn import_server_file(
         .ok_or_else(|| DeepError::MissingSchema {
             table: table.to_owned(),
         })?;
-    let (header, records) =
+    let (header, mut records) =
         codec::decode(&schema, &matched.layout, &file.bytes).map_err(|source| {
             DeepError::Codec {
                 path: file.path.clone(),
@@ -412,6 +428,11 @@ fn import_server_file(
             path: file.path.clone(),
             source,
         })?;
+    let eof = if vanilla::is_eof_pub_schema(&schema, &matched.layout) {
+        vanilla::drop_trailing_eof(&mut records, &schema)
+    } else {
+        None
+    };
     roles::report_missing_roles(table, &schema, &file.path, &mut report.losses);
 
     // Store the schema's standard path in the manifest so export writes the
@@ -463,7 +484,7 @@ fn import_server_file(
                 version: header.version,
                 content_hash,
                 order,
-                eof: None,
+                eof,
             },
         );
     }
@@ -889,13 +910,32 @@ pub fn export(project: &mut Project) -> Result<DeepExport, DeepError> {
         };
         let path = meta_path.clone().unwrap_or_else(|| entry.file.clone());
         roles::report_missing_roles(table, &schema, &path, &mut losses);
+        let uses_eof = vanilla::is_eof_pub_schema(&schema, DEEP_LAYOUT);
+        let eof = if uses_eof {
+            vanilla::eof_record_for_path(
+                project,
+                &schema,
+                table,
+                DEEP_LAYOUT,
+                &path,
+                &export_map,
+                &mut losses,
+            )
+            .map_err(map_vanilla_eof_error)?
+        } else {
+            None
+        };
 
         if schema.attach_to.is_none() {
             let Some(records) = project.tables.get(table) else {
                 if meta_path.is_none() {
                     continue;
                 }
-                let bytes = encode_deep_file(project, &schema, &path, meta_path.as_deref(), &[])?;
+                let mut all = Vec::new();
+                if let Some(eof) = eof.clone() {
+                    all.push(eof);
+                }
+                let bytes = encode_deep_file(project, &schema, &path, meta_path.as_deref(), &all)?;
                 out.push(DeepFile { path, bytes });
                 continue;
             };
@@ -997,6 +1037,9 @@ pub fn export(project: &mut Project) -> Result<DeepExport, DeepError> {
                     );
                     converted_records.push(converted);
                 }
+            }
+            if let Some(eof) = eof.clone() {
+                converted_records.push(eof);
             }
             let bytes = encode_deep_file(
                 project,
@@ -1117,6 +1160,9 @@ pub fn export(project: &mut Project) -> Result<DeepExport, DeepError> {
                     );
                 }
                 converted_records.push(converted);
+            }
+            if let Some(eof) = eof.clone() {
+                converted_records.push(eof);
             }
             let bytes = encode_deep_file(
                 project,

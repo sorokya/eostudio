@@ -169,6 +169,11 @@ order = ["iron_sword", "wooden_sword"]
     `[files."<source path>".eof]` table. `eof` is never a project record, key
     or lock entry; export writes it back byte-identically. A source file
     without a trailing `eof` (the 0.0.28 class pub) has no `eof` table.
+    Schema edits migrate the stored `eof` fields like every other record and
+    keep unknown entries. When a project made by an older version has a stored
+    `eof` that no longer fits its schema (a missing field, for example), export
+    uses the field default and reports a value that no longer fits in the loss
+    report instead of stopping the build.
 
 On export, a file whose current content hash equals `content_hash` reuses the
 stored checksums and version, giving byte identity. If the content changed, a
