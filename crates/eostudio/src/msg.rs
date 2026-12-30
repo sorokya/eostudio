@@ -1060,6 +1060,17 @@ pub enum SchemaMsg {
         col: usize,
         text: String,
     },
+    /// A tile type row was selected (and a color cell opens the color dialog).
+    LayerTileSelect {
+        doc: DocKey,
+        row: usize,
+        col: usize,
+    },
+    /// A color swatch asks for the app color dialog.
+    LayerColorPick {
+        doc: DocKey,
+        target: String,
+    },
 }
 
 /// Buttons and actions of the map Layers page.

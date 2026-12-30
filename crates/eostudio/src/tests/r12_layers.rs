@@ -1864,3 +1864,190 @@ fn r12_layers_page_selected_row_and_keyboard_moves() {
         Some(((redone_row, 0), (redone_row, 0)))
     );
 }
+
+#[test]
+fn r12_layer_colors_use_swatches_and_the_color_dialog() {
+    let Some((mut h, _temp, _hooks, _project)) = open_review_project("r12-colors", 1024, 768)
+    else {
+        eprintln!("skipping r12_layer_colors_use_swatches_and_the_color_dialog: no test data");
+        return;
+    };
+    let doc = DocKey::Schema("maps".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    settle(&mut h);
+    tab(&mut h, &doc, 1);
+    let pick_dialog = |h: &mut Harness<App>, color: bevel::Color| {
+        let handle = h
+            .widgets::<bevel::ColorDialog<Msg>>()
+            .into_iter()
+            .rev()
+            .find(|handle| h.widget_rect(*handle).is_some())
+            .expect("color dialog is open");
+        h.ui()[handle].set_color(color);
+        h.press_key(InputKey::Char('o'), Modifiers::ALT);
+        h.press_key(InputKey::Enter, Modifiers::NONE);
+        settle(h);
+    };
+
+    // Object marker color button opens the color dialog and stores the picked color.
+    let objects_row = schema_state(&h, &doc)
+        .layers
+        .as_ref()
+        .unwrap()
+        .rows
+        .iter()
+        .position(|row| row.kind == crate::schema_doc::layers::LayerKind::Objects)
+        .expect("objects layer row");
+    send_schema(
+        &mut h,
+        SchemaMsg::LayerSelect {
+            doc: doc.clone(),
+            row: objects_row,
+        },
+    );
+    let marker_btn = schema_state(&h, &doc)
+        .layers
+        .as_ref()
+        .unwrap()
+        .obj_marker_color_btn;
+    assert!(h.widget_rect(marker_btn).is_some());
+    h.click_widget(marker_btn);
+    settle(&mut h);
+    assert!(
+        h.widgets::<bevel::ColorDialog<Msg>>()
+            .into_iter()
+            .any(|handle| h.widget_rect(handle).is_some()),
+        "marker color opens the color dialog"
+    );
+    pick_dialog(&mut h, bevel::Color::new(0xff, 0x88, 0x00, 255));
+    {
+        let open = h.app().open.as_ref().unwrap();
+        let key = schema_state(&h, &doc)
+            .layers
+            .as_ref()
+            .unwrap()
+            .selected
+            .as_ref()
+            .unwrap()
+            .key
+            .clone();
+        let color = open
+            .project
+            .schema("maps")
+            .unwrap()
+            .entity_layer(&key)
+            .unwrap()
+            .marker_color
+            .as_deref();
+        assert_eq!(color, Some("#ff8800"));
+    }
+
+    // Add Tile Type has a color swatch button too.
+    let add_tile = schema_state(&h, &doc).layers.as_ref().unwrap().add_tile_btn;
+    h.click_widget(add_tile);
+    settle(&mut h);
+    let dialog_color = schema_state(&h, &doc)
+        .layers
+        .as_ref()
+        .unwrap()
+        .dialog
+        .as_ref()
+        .unwrap()
+        .color_btn
+        .expect("tile color swatch");
+    h.click_widget(dialog_color);
+    settle(&mut h);
+    assert!(
+        h.widgets::<bevel::ColorDialog<Msg>>()
+            .into_iter()
+            .any(|handle| h.widget_rect(handle).is_some()),
+        "tile dialog color opens the color dialog"
+    );
+    pick_dialog(&mut h, bevel::Color::new(0x12, 0x34, 0x56, 255));
+    let name_edit = schema_state(&h, &doc)
+        .layers
+        .as_ref()
+        .unwrap()
+        .dialog
+        .as_ref()
+        .unwrap()
+        .name_edit;
+    h.focus_widget(name_edit);
+    h.type_text("Aura Lamp");
+    settle(&mut h);
+    let ok = schema_state(&h, &doc)
+        .layers
+        .as_ref()
+        .unwrap()
+        .dialog
+        .as_ref()
+        .unwrap()
+        .ok;
+    h.click_widget(ok);
+    settle(&mut h);
+    assert_eq!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .schema("maps")
+            .unwrap()
+            .enum_attr_str("TileSpec", "aura_lamp", "color"),
+        Some("#123456")
+    );
+
+    // The tile table shows a swatch in Color; picking it opens the dialog and updates it.
+    send_schema(
+        &mut h,
+        SchemaMsg::LayerSelect {
+            doc: doc.clone(),
+            row: objects_row + 1,
+        },
+    );
+    let (tile_grid, tile_row) = {
+        let state = schema_state(&h, &doc);
+        let layers = state.layers.as_ref().unwrap();
+        let open = h.app().open.as_ref().unwrap();
+        let schema = open.project.schema("maps").unwrap();
+        let grid = schema.map.as_ref().unwrap().grid_layers.first().unwrap();
+        let row = schema
+            .enum_def(&grid.enum_name)
+            .unwrap()
+            .values
+            .keys()
+            .position(|variant| variant == "aura_lamp")
+            .expect("new tile type row");
+        (layers.tile_grid, row)
+    };
+    assert!(
+        h.ui()[tile_grid].cell_image(tile_row, 2).is_some(),
+        "Color column draws a swatch image"
+    );
+    send_schema(
+        &mut h,
+        SchemaMsg::LayerTileSelect {
+            doc: doc.clone(),
+            row: tile_row,
+            col: 2,
+        },
+    );
+    assert!(
+        h.widgets::<bevel::ColorDialog<Msg>>()
+            .into_iter()
+            .any(|handle| h.widget_rect(handle).is_some()),
+        "clicking the Color cell opens the color dialog"
+    );
+    pick_dialog(&mut h, bevel::Color::new(0xab, 0xcd, 0xef, 255));
+    assert_eq!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .schema("maps")
+            .unwrap()
+            .enum_attr_str("TileSpec", "aura_lamp", "color"),
+        Some("#abcdef")
+    );
+}

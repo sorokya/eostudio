@@ -6,7 +6,7 @@
 //! schema editor module only needs small hooks.
 
 use bevel::{
-    BorderStyle, Button, CheckBox, ColorRole, ComboBox, ComboStyle, Edit, Grid, GridColumn,
+    BorderStyle, Button, CheckBox, Color, ColorRole, ComboBox, ComboStyle, Edit, Grid, GridColumn,
     GroupBox, Handle, Image, ImageView, Label, Memo, ModalResult, ScrollBars, ScrollBox, SpinEdit,
     Ui,
 };
@@ -32,6 +32,7 @@ use super::{
 use crate::app::App;
 use crate::bitmap_source::AppBitmapSource;
 use crate::documents::DocKey;
+use crate::gui_doc::theme::swatch_image;
 use crate::msg::{Msg, SchemaDetailKey, SchemaLayerAction, SchemaMsg};
 use crate::shell::status;
 
@@ -63,6 +64,10 @@ pub(crate) enum LayerMsg {
         col: usize,
         text: String,
     },
+    TileSelect {
+        row: usize,
+        col: usize,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,7 +96,7 @@ pub(crate) struct LayerDialog {
     pub(crate) name_edit: Handle<Edit<Msg>>,
     pub(crate) gfx_combo: Option<Handle<ComboBox<Msg>>>,
     pub(crate) number_spin: Option<Handle<SpinEdit<Msg>>>,
-    pub(crate) color_edit: Option<Handle<Edit<Msg>>>,
+    pub(crate) color_btn: Option<Handle<Button<Msg>>>,
     pub(crate) symbol_edit: Option<Handle<Edit<Msg>>>,
     pub(crate) error: Handle<Label>,
     pub(crate) ok: Handle<Button<Msg>>,
@@ -165,7 +170,7 @@ pub(crate) struct LayersState {
     pub(crate) obj_requires_combo: Handle<ComboBox<Msg>>,
     pub(crate) obj_requires_options: Vec<(String, String)>,
     pub(crate) obj_marker_color_label: Handle<Label>,
-    pub(crate) obj_marker_color_edit: Handle<Edit<Msg>>,
+    pub(crate) obj_marker_color_btn: Handle<Button<Msg>>,
     pub(crate) obj_marker_glyph_label: Handle<Label>,
     pub(crate) obj_marker_glyph_edit: Handle<Edit<Msg>>,
     pub(crate) obj_fields_grid: Handle<Grid<Msg>>,
@@ -184,6 +189,7 @@ pub(crate) struct LayersState {
     pub(crate) tile_hint: Handle<Label>,
     pub(crate) tile_grid: Handle<Grid<Msg>>,
     pub(crate) tile_add_btn: Handle<Button<Msg>>,
+    pub(crate) selected_tile: Option<usize>,
 
     pub rows: Vec<LayerRef>,
     pub selected: Option<LayerRef>,
@@ -730,13 +736,17 @@ pub(crate) fn build(
         scroll,
         label("Marker color:", false).bounds(236, 104, 100, 14),
     );
-    let obj_marker_color_edit = ui.add(
+    let obj_marker_color_btn = ui.add(
         scroll,
-        Edit::new("")
+        Button::new("")
             .accessible_name("Marker color")
-            .hint("Color of the map marker, as #rrggbb")
-            .bounds(342, 98, 90, 21)
-            .on_change(setting_msg(doc_key, "marker_color")),
+            .hint("Choose the map marker color")
+            .image(swatch_for_hex("#e0a030"))
+            .bounds(342, 98, 54, 21)
+            .on_click(Msg::Schema(SchemaMsg::LayerColorPick {
+                doc: doc_key.clone(),
+                target: "marker".into(),
+            })),
     );
     let obj_marker_glyph_label = ui.add(scroll, label("Symbol:", false).bounds(442, 104, 56, 14));
     let obj_marker_glyph_edit = ui.add(
@@ -851,13 +861,24 @@ pub(crate) fn build(
         Grid::new()
             .accessible_name("Tile types")
             .row_select(true)
+            .hide_selection(false)
             .indicator(false)
             .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .bounds(236, 60, 520, 240)
             .column(GridColumn::new("Name").width(180))
             .column(GridColumn::new("Number").width(70))
-            .column(GridColumn::new("Color").width(100))
-            .column(GridColumn::new("Symbol").width(80))
+            .column(GridColumn::new("Color").width(100).read_only())
+            .column(GridColumn::new("Symbol").width(80).read_only())
+            .on_select({
+                let doc = doc_key.clone();
+                move |row, col| {
+                    Msg::Schema(SchemaMsg::LayerTileSelect {
+                        doc: doc.clone(),
+                        row,
+                        col,
+                    })
+                }
+            })
             .on_edit({
                 let doc = doc_key.clone();
                 move |row, col, text| {
@@ -934,7 +955,7 @@ pub(crate) fn build(
         obj_requires_combo,
         obj_requires_options: requires_options,
         obj_marker_color_label,
-        obj_marker_color_edit,
+        obj_marker_color_btn,
         obj_marker_glyph_label,
         obj_marker_glyph_edit,
         obj_fields_grid,
@@ -951,6 +972,7 @@ pub(crate) fn build(
         tile_hint,
         tile_grid,
         tile_add_btn,
+        selected_tile: None,
         rows: Vec::new(),
         selected: None,
         selected_field: None,
@@ -1148,7 +1170,7 @@ fn show_objects(ui: &mut Ui<Msg>, state: &mut LayersState, visible: bool) {
     ui[state.obj_requires_label].set_visible(visible);
     ui[state.obj_requires_combo].set_visible(visible);
     ui[state.obj_marker_color_label].set_visible(visible);
-    ui[state.obj_marker_color_edit].set_visible(visible);
+    ui[state.obj_marker_color_btn].set_visible(visible);
     ui[state.obj_marker_glyph_label].set_visible(visible);
     ui[state.obj_marker_glyph_edit].set_visible(visible);
     ui[state.obj_fields_grid].set_visible(visible);
@@ -1397,10 +1419,7 @@ fn refresh_objects(
         .marker_color
         .clone()
         .unwrap_or_else(|| "#e0a030".to_owned());
-    if ui[state.obj_marker_color_edit].text() != color && !ui.has_focus(state.obj_marker_color_edit)
-    {
-        ui[state.obj_marker_color_edit].set_text(color);
-    }
+    ui[state.obj_marker_color_btn].set_image(Some(swatch_for_hex(&color)));
     let glyph = layer.marker_glyph.clone().unwrap_or_else(|| {
         layer
             .label
@@ -1521,7 +1540,7 @@ fn refresh_object_field_detail(ui: &mut Ui<Msg>, state: &LayersState, layer: &En
     }
 }
 
-fn refresh_tiles(ui: &mut Ui<Msg>, state: &LayersState, schema: &Schema, _project: &Project) {
+fn refresh_tiles(ui: &mut Ui<Msg>, state: &mut LayersState, schema: &Schema, _project: &Project) {
     let Some(grid) = schema.map.as_ref().and_then(|map| {
         map.grid_layers
             .iter()
@@ -1534,6 +1553,7 @@ fn refresh_tiles(ui: &mut Ui<Msg>, state: &LayersState, schema: &Schema, _projec
         return;
     };
     let mut cells = Vec::new();
+    let mut colors = Vec::new();
     for (label, value) in &definition.values {
         let display = definition
             .attrs
@@ -1553,6 +1573,7 @@ fn refresh_tiles(ui: &mut Ui<Msg>, state: &LayersState, schema: &Schema, _projec
                 _ => None,
             })
             .unwrap_or_else(|| "#8a8f98".to_owned());
+        colors.push(color);
         let glyph = definition
             .attrs
             .get(label)
@@ -1567,9 +1588,28 @@ fn refresh_tiles(ui: &mut Ui<Msg>, state: &LayersState, schema: &Schema, _projec
         } else {
             glyph
         };
-        cells.push(vec![display, value.to_string(), color, glyph_display]);
+        cells.push(vec![
+            display,
+            value.to_string(),
+            String::new(),
+            glyph_display,
+        ]);
     }
     ui[state.tile_grid].set_cells(cells);
+    for (row, color) in colors.iter().enumerate() {
+        ui[state.tile_grid].set_cell_image(row, 2, Some(swatch_for_hex(color)));
+        ui[state.tile_grid].set_cell_hint(
+            row,
+            2,
+            Some("Click to choose the tile color".to_owned()),
+        );
+    }
+    if let Some(row) = state.selected_tile
+        && row >= colors.len()
+    {
+        state.selected_tile = None;
+    }
+    ui[state.tile_grid].select(state.selected_tile.map(|row| (row, 0)));
 }
 
 // ---------------------------------------------------------------------------
@@ -1686,7 +1726,7 @@ pub(crate) fn layout(ui: &mut Ui<Msg>, state: &LayersState, content_w: i32, h: i
     set!(state.obj_requires_label, rx, 54, label_w + 4, 14);
     set!(state.obj_requires_combo, edit_x, 48, edit_w, 21);
     set!(state.obj_marker_color_label, rx, 80, label_w, 14);
-    set!(state.obj_marker_color_edit, edit_x, 74, 84, 21);
+    set!(state.obj_marker_color_btn, edit_x, 74, 54, 21);
     set!(state.obj_marker_glyph_label, edit_x + 94, 80, 56, 14);
     set!(state.obj_marker_glyph_edit, edit_x + 152, 74, 46, 21);
     let fields_y = 104;
@@ -1787,6 +1827,17 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, 
         }
         LayerMsg::TileCell { row, col, text } => {
             tile_cell(app, ui, doc_key, row, col, &text);
+        }
+        LayerMsg::TileSelect { row, col } => {
+            if let Some(state) = schema_doc_mut(app, doc_key)
+                && let Some(layers) = state.layers.as_mut()
+            {
+                layers.selected_tile = Some(row);
+            }
+            super::refresh_schema_doc(app, ui, doc_key);
+            if col == 2 {
+                open_color_picker(app, ui, doc_key, &format!("tile:{row}"));
+            }
         }
     }
 }
@@ -1989,6 +2040,119 @@ fn setting_changed(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, key: &str,
             super::refresh_schema_doc(app, ui, doc_key);
         }
     }
+}
+
+fn parse_color_hex(text: &str) -> Option<Color> {
+    let hex = text.trim().strip_prefix('#')?;
+    if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let channel = |range: std::ops::Range<usize>| u8::from_str_radix(&hex[range], 16).ok();
+    Some(Color::new(
+        channel(0..2)?,
+        channel(2..4)?,
+        channel(4..6)?,
+        255,
+    ))
+}
+
+fn color_hex(color: Color) -> String {
+    format!("#{:02x}{:02x}{:02x}", color.r, color.g, color.b)
+}
+
+fn swatch_for_hex(text: &str) -> Image {
+    swatch_image(parse_color_hex(text).unwrap_or(Color::new(0x8a, 0x8f, 0x98, 255)))
+}
+
+#[derive(Clone, Copy)]
+enum ColorTarget {
+    Marker,
+    Dialog,
+    Tile(usize),
+}
+
+/// Opens the application's color dialog for one of the Layers page swatches.
+pub(crate) fn open_color_picker(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, target: &str) {
+    let (target, initial_hex) = if target == "marker" {
+        let Some(project) = app.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        let Some(schema) = project.schema("maps") else {
+            return;
+        };
+        let Some((LayerKind::Objects, key)) =
+            schema_doc_mut(app, doc_key).and_then(|state| selected_layer(state))
+        else {
+            return;
+        };
+        let hex = schema
+            .entity_layer(&key)
+            .and_then(|layer| layer.marker_color.clone())
+            .unwrap_or_else(|| "#e0a030".to_owned());
+        (ColorTarget::Marker, hex)
+    } else if target == "dialog" {
+        let hex = schema_doc_mut(app, doc_key)
+            .and_then(|state| state.layers.as_ref())
+            .and_then(|layers| layers.dialog.as_ref())
+            .map(|dialog| dialog.color.clone())
+            .unwrap_or_else(|| "#d69a48".to_owned());
+        (ColorTarget::Dialog, hex)
+    } else if let Some(row) = target
+        .strip_prefix("tile:")
+        .and_then(|row| row.parse::<usize>().ok())
+    {
+        let Some(project) = app.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        let Some(schema) = project.schema("maps") else {
+            return;
+        };
+        let Some(grid) = schema.map.as_ref().and_then(|map| {
+            map.grid_layers
+                .iter()
+                .find(|layer| layer.role.as_deref() == Some("spec"))
+                .or_else(|| map.grid_layers.first())
+        }) else {
+            return;
+        };
+        let Some(definition) = schema.enum_def(&grid.enum_name) else {
+            return;
+        };
+        let Some((label, _)) = definition.values.iter().nth(row) else {
+            return;
+        };
+        let hex = definition
+            .attr(label, "color")
+            .and_then(eostudio_core::schema::EnumAttrValue::as_str)
+            .unwrap_or("#8a8f98")
+            .to_owned();
+        (ColorTarget::Tile(row), hex)
+    } else {
+        return;
+    };
+    let initial = parse_color_hex(&initial_hex).unwrap_or(Color::new(0, 0, 0, 255));
+    let doc = doc_key.clone();
+    let _ = ui.color_dialog(app.form, initial, move |picked| {
+        let value = color_hex(picked);
+        match target {
+            ColorTarget::Marker => Msg::Schema(SchemaMsg::LayerSetting {
+                doc: doc.clone(),
+                key: "marker_color".into(),
+                value,
+            }),
+            ColorTarget::Dialog => Msg::Schema(SchemaMsg::LayerDialogOption {
+                doc: doc.clone(),
+                key: "color".into(),
+                value,
+            }),
+            ColorTarget::Tile(row) => Msg::Schema(SchemaMsg::LayerTileCell {
+                doc: doc.clone(),
+                row,
+                col: 2,
+                text: value,
+            }),
+        }
+    });
 }
 
 fn is_hex_color(text: &str) -> bool {
@@ -2622,7 +2786,7 @@ fn open_dialog(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, kind: DialogKi
     }
     let mut number_spin = None;
     let mut number = 0;
-    let mut color_edit = None;
+    let mut color_btn = None;
     let color = "#d69a48".to_owned();
     let mut symbol_edit = None;
     let symbol = "T".to_owned();
@@ -2667,23 +2831,18 @@ fn open_dialog(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, kind: DialogKi
                 .show_accel_char(false)
                 .bounds(14, 90, 100, 14),
         );
-        let edit = form.add(
-            Edit::new(&color)
-                .accessible_name("Color")
-                .hint("Color of the tile marker, as #rrggbb")
-                .bounds(120, 84, 120, 21)
-                .on_change({
-                    let doc = doc_key.clone();
-                    move |text| {
-                        Msg::Schema(SchemaMsg::LayerDialogOption {
-                            doc: doc.clone(),
-                            key: "color".into(),
-                            value: text,
-                        })
-                    }
-                }),
+        let button = form.add(
+            Button::new("")
+                .accessible_name("Tile color")
+                .hint("Choose the tile marker color")
+                .image(swatch_for_hex(&color))
+                .bounds(120, 84, 60, 21)
+                .on_click(Msg::Schema(SchemaMsg::LayerColorPick {
+                    doc: doc_key.clone(),
+                    target: "dialog".into(),
+                })),
         );
-        color_edit = Some(edit);
+        color_btn = Some(button);
         form.add(
             Label::new("Symbol:")
                 .show_accel_char(false)
@@ -2733,7 +2892,7 @@ fn open_dialog(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, kind: DialogKi
         name_edit,
         gfx_combo,
         number_spin,
-        color_edit,
+        color_btn,
         symbol_edit,
         error,
         ok,
@@ -2771,11 +2930,8 @@ fn refresh_dialog(ui: &mut Ui<Msg>, dialog: &LayerDialog, schema: &Schema, proje
             ui[spin].set_value(number);
         }
     }
-    if let Some(edit) = dialog.color_edit
-        && ui[edit].text() != dialog.color
-        && !ui.has_focus(edit)
-    {
-        ui[edit].set_text(dialog.color.clone());
+    if let Some(button) = dialog.color_btn {
+        ui[button].set_image(Some(swatch_for_hex(&dialog.color)));
     }
     if let Some(edit) = dialog.symbol_edit
         && ui[edit].text() != dialog.symbol

@@ -1865,6 +1865,12 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: SchemaMsg
         } => {
             layers::handle_message(app, ui, &doc, layers::LayerMsg::TileCell { row, col, text });
         }
+        SchemaMsg::LayerTileSelect { doc, row, col } => {
+            layers::handle_message(app, ui, &doc, layers::LayerMsg::TileSelect { row, col });
+        }
+        SchemaMsg::LayerColorPick { doc, target } => {
+            layers::open_color_picker(app, ui, &doc, &target);
+        }
     }
 }
 
