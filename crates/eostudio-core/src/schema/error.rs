@@ -128,6 +128,8 @@ pub enum SchemaErrorKind {
     DuplicateField { name: String },
     #[error("unknown role `{role}`")]
     UnknownRole { role: String },
+    #[error("graphic field file `{file}` must be a graphics library name like `gfx021`")]
+    InvalidGraphicFile { file: String },
     #[error("unknown table `{table}`")]
     UnknownTable { table: String },
     #[error("unknown enum `{name}`")]
@@ -278,6 +280,26 @@ pub enum SchemaErrorKind {
     UnknownNamedEncoding { name: String },
     #[error("invalid string table schema: {message}")]
     InvalidStringSchema { message: String },
+    #[error("invalid file path `{file}`: {reason}")]
+    InvalidFile { file: String, reason: String },
+    #[error("file `{file}` clashes with {with}")]
+    FileClash { file: String, with: String },
+    #[error("table name `{table}` clashes with a project folder")]
+    TableNameClash { table: String },
+    #[error("invalid table name `{table}`: {reason}")]
+    InvalidTableName { table: String, reason: String },
+    #[error("table `{table}` does not match its file name `{file}` (expected `{expected}.toml`)")]
+    TableFileNameMismatch {
+        table: String,
+        file: String,
+        expected: String,
+    },
+    #[error("unknown icon `{icon}`")]
+    UnknownIcon { icon: String },
+    #[error("unknown build `{build}` (expected server, client, eoserv or deep)")]
+    UnknownBuild { build: String },
+    #[error("invalid split size {split} (use a number of records from 1)")]
+    InvalidSplit { split: u32 },
 }
 
 impl SchemaErrorKind {
@@ -287,6 +309,7 @@ impl SchemaErrorKind {
             Self::Toml { .. } => "toml",
             Self::DuplicateField { .. } => "duplicate_field",
             Self::UnknownRole { .. } => "unknown_role",
+            Self::InvalidGraphicFile { .. } => "invalid_graphic_file",
             Self::UnknownTable { .. } => "unknown_table",
             Self::UnknownEnum { .. } => "unknown_enum",
             Self::RefByNotEnum { .. } => "ref_by_not_enum",
@@ -331,6 +354,14 @@ impl SchemaErrorKind {
             Self::InvalidMapLayer { .. } => "invalid_map_layer",
             Self::UnknownNamedEncoding { .. } => "unknown_named_encoding",
             Self::InvalidStringSchema { .. } => "invalid_string_schema",
+            Self::InvalidFile { .. } => "invalid_file",
+            Self::FileClash { .. } => "file_clash",
+            Self::TableNameClash { .. } => "table_name_clash",
+            Self::InvalidTableName { .. } => "invalid_table_name",
+            Self::TableFileNameMismatch { .. } => "table_file_name_mismatch",
+            Self::UnknownIcon { .. } => "unknown_icon",
+            Self::UnknownBuild { .. } => "unknown_build",
+            Self::InvalidSplit { .. } => "invalid_split",
         }
     }
 }

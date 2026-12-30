@@ -8,6 +8,7 @@ mod client_data;
 mod client_drawing;
 mod compare;
 mod coord_picker;
+mod custom_tables;
 mod dialogs;
 mod docks;
 mod find;

@@ -289,7 +289,7 @@ pub fn readable_name(project: &Project, path: &str) -> Option<String> {
         }),
         PathKind::Schema => mapping
             .table
-            .map(|table| format!("{} schema", table_title(&table))),
+            .map(|table| format!("{} schema", table_title(project, &table))),
         PathKind::Manifest => Some(project.manifest.name.clone()),
         PathKind::Lock | PathKind::Formulas => Some(mapping.path),
         PathKind::ClientTables => Some("Client Drawing".to_owned()),
@@ -336,7 +336,15 @@ fn quest_name_from_source(text: &str) -> Option<String> {
     None
 }
 
-fn table_title(table: &str) -> String {
+fn table_title(project: &Project, table: &str) -> String {
+    if let Some(label) = project
+        .schema(table)
+        .and_then(|schema| schema.label.as_deref())
+        .map(str::trim)
+        .filter(|label| !label.is_empty())
+    {
+        return label.to_owned();
+    }
     match table {
         "items" => "Items".to_owned(),
         "npcs" => "NPCs".to_owned(),
@@ -345,6 +353,8 @@ fn table_title(table: &str) -> String {
         "shops" => "Shops".to_owned(),
         "inns" => "Inns".to_owned(),
         "skill_masters" => "Skill Masters".to_owned(),
+        "drops" => "Drops".to_owned(),
+        "talk" => "Talk".to_owned(),
         other => humanize_slug(other),
     }
 }

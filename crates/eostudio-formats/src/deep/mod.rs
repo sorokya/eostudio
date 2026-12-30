@@ -37,7 +37,9 @@ use eostudio_core::keys::{Key, KeyAllocator};
 use eostudio_core::project::{BinaryFileMeta, Project, content_hash, derive_checksum};
 use eostudio_core::record::{Record, RefValue, Value, default_record, ids_to_refs, refs_to_ids};
 use eostudio_core::schema::presets;
-use eostudio_core::schema::{HeaderRole, Role, ScalarEncoding, Schema};
+use eostudio_core::schema::{
+    BuildKind, FileEntry, FileMap, FileMatch, HeaderRole, Role, ScalarEncoding, Schema,
+};
 use thiserror::Error;
 
 use crate::ConflictPolicy;
@@ -45,7 +47,7 @@ use crate::codec::{self, CodecError, Header};
 use crate::conflict::seed_lock;
 use crate::eoserv::pubs as eoserv_pubs;
 use crate::eoserv::roles::{field_int, find_role};
-use crate::eoserv::{EoservError, EoservFile, EoservImportReport, ExportIds};
+use crate::eoserv::{EoservError, EoservFile, EoservImportReport};
 use crate::loss::{LossAction, LossEntry, LossReport};
 
 pub mod drops;
@@ -55,16 +57,6 @@ pub mod roles;
 
 /// The layout name every Deep record file uses in the schema presets.
 pub const DEEP_LAYOUT: &str = "deep";
-
-/// The five Deep server pub files and their schema tables, in canonical order.
-/// Names and magic bytes are the official EoPub editor's `serv_*.epf` export (loader reference `../reoserv/src/utils/load_*_file.rs`).
-pub const SERVER_FILES: &[(&str, &str)] = &[
-    ("shops", "serv_shops.epf"),
-    ("skill_masters", "serv_trainers.epf"),
-    ("drops", "serv_drops.epf"),
-    ("inns", "serv_inns.epf"),
-    ("talk", "serv_chats.epf"),
-];
 
 /// One in-memory Deep file with a forward-slash relative path.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -158,52 +150,35 @@ pub(crate) fn map_eoserv_error(error: EoservError) -> DeepError {
     }
 }
 
-/// The canonical Deep file name for a server table.
-pub fn file_name(table: &str) -> Option<&'static str> {
-    SERVER_FILES
-        .iter()
-        .find(|(name, _)| *name == table)
-        .map(|(_, file)| *file)
+/// The canonical Deep file path of a table, when it has a `deep` layout file.
+pub fn canonical_path_for(project: &Project, table: &str) -> Option<String> {
+    let schema = project.schema(table)?;
+    let layout = schema.layout(DEEP_LAYOUT)?;
+    eostudio_core::schema::file_entry_for_layout(schema, DEEP_LAYOUT, layout)
+        .map(|entry| entry.file)
 }
 
-/// The canonical Deep path under a data directory (`data/pub/serv_*.epf`,
-/// matching the EoPub loader's `File::open("data/pub/serv_shops.epf")`).
-pub fn canonical_path(table: &str) -> Option<String> {
-    file_name(table).map(|name| format!("pub/{name}"))
+/// Classifies a Deep path to its schema table for an open project.
+pub(crate) fn classify_path(project: &Project, path: &str) -> Option<FileMatch> {
+    FileMap::for_project(project).classify_for_build_or_root(path, BuildKind::Deep)
 }
 
-/// Classifies a Deep path to its schema table by basename, so a flat
-/// `serv_shops.epf` or a `data/pub/serv_shops.epf` path both work.
-///
-/// The app's Import dialog accepts files from any folder and maps them itself.
-pub fn table_for_path(path: &str) -> Option<&'static str> {
-    let normalized = path.replace('\\', "/");
-    let name = normalized
-        .rsplit('/')
-        .next()
-        .unwrap_or(&normalized)
-        .to_ascii_lowercase();
-    SERVER_FILES
-        .iter()
-        .find(|(_, file)| *file == name)
-        .map(|(table, _)| *table)
-}
-
-/// Classifies a Deep server path that the folder importer reads: directly in
-/// the source root or directly in `pub/`.
-pub fn import_table_for_path(path: &str) -> Option<&'static str> {
-    if !crate::paths::is_root_or_pub_file(path) {
-        return None;
-    }
-    table_for_path(path)
-}
-
-/// Whether `path` is one of the Deep data files the importer reads.
-///
-/// Matching ignores ASCII case of folders, file names and extensions.
+/// Whether `path` is one of the built-in Deep data files the importer reads.
+/// Prefer [`recognizes_data_in`] with the open project.
 pub fn recognizes_data(path: &str) -> bool {
-    import_table_for_path(path).is_some()
-        || eoserv_pubs::import_table_for_path(path).is_some()
+    FileMap::for_preset(presets::DEFAULT_PRESET)
+        .classify_for_build_or_root(path, BuildKind::Deep)
+        .is_some()
+        || crate::eoserv::pubs::recognizes_data(path)
+        || maps::classify_path(path).is_some()
+        || quests::classify_path(path).is_some()
+}
+
+/// Whether `path` is a Deep data file of `project` (including custom record
+/// types whose layouts belong to the `deep` build).
+pub fn recognizes_data_in(project: &Project, path: &str) -> bool {
+    classify_path(project, path).is_some()
+        || crate::eoserv::pubs::recognizes_data_in(project, path)
         || maps::classify_path(path).is_some()
         || quests::classify_path(path).is_some()
 }
@@ -228,17 +203,6 @@ fn id_to_key_map(project: &Project) -> BTreeMap<(String, u32), Key> {
     map
 }
 
-fn fallback_prefix(table: &str) -> &'static str {
-    match table {
-        "shops" => "shop",
-        "skill_masters" => "skill_master",
-        "drops" => "drop",
-        "inns" => "inn",
-        "talk" => "talk",
-        _ => "record",
-    }
-}
-
 fn normalize_files(files: &[DeepFile]) -> Vec<DeepFile> {
     let mut normalized: Vec<DeepFile> = files
         .iter()
@@ -251,10 +215,10 @@ fn normalize_files(files: &[DeepFile]) -> Vec<DeepFile> {
     normalized
 }
 
-fn bodies_hash(schema: &Schema, records: &[Record]) -> Result<String, CodecError> {
+fn bodies_hash(schema: &Schema, layout: &str, records: &[Record]) -> Result<String, CodecError> {
     let mut bodies = Vec::with_capacity(records.len());
     for record in records {
-        bodies.push(codec::encode_record(schema, DEEP_LAYOUT, record)?);
+        bodies.push(codec::encode_record(schema, layout, record)?);
     }
     let chunks: Vec<&[u8]> = bodies.iter().map(Vec::as_slice).collect();
     Ok(content_hash(&chunks))
@@ -302,9 +266,8 @@ pub(crate) fn import_with_policy_mode(
     let mut pub_files: Vec<EoservFile> = Vec::new();
     let mut map_files: Vec<(String, u32, Vec<u8>)> = Vec::new();
     let mut quest_files: Vec<(String, u32, Vec<u8>)> = Vec::new();
-    let mut server_files: Vec<DeepFile> = Vec::new();
+    let mut server_files: Vec<(DeepFile, FileMatch)> = Vec::new();
     let mut passthrough: Vec<DeepFile> = Vec::new();
-    let mut seen_tables: BTreeSet<&'static str> = BTreeSet::new();
     let mut seen_paths: BTreeMap<String, String> = BTreeMap::new();
     let mut seen_data: BTreeMap<String, String> = BTreeMap::new();
     let claim = |seen: &mut BTreeMap<String, String>, original: &str| -> Result<(), DeepError> {
@@ -327,27 +290,29 @@ pub(crate) fn import_with_policy_mode(
             }
         };
 
+    let file_map = FileMap::for_project(project);
+    let mut seen_tables: BTreeSet<String> = BTreeSet::new();
     for file in &normalized {
         let original = file.path.clone();
-        let lower = crate::paths::lower_path(&original);
-        if let Some(table) = import_table_for_path(&original) {
-            claim_data(&mut seen_data, &format!("server:{table}"), &original)?;
-            if !seen_tables.insert(table) {
-                return Err(DeepError::invalid(
-                    &original,
-                    format!("duplicate Deep file for table `{table}`"),
-                ));
+        if let Some(matched) = file_map.classify_for_build_or_root(&original, BuildKind::Deep) {
+            if matched.layout == DEEP_LAYOUT {
+                let table = matched.table.clone();
+                claim_data(&mut seen_data, &format!("server:{table}"), &original)?;
+                if !seen_tables.insert(table.clone()) {
+                    return Err(DeepError::invalid(
+                        &original,
+                        format!("duplicate Deep file for table `{table}`"),
+                    ));
+                }
+                server_files.push((file.clone(), matched));
+            } else {
+                let canonical = matched.entry.file.to_ascii_lowercase();
+                claim_data(&mut seen_data, &canonical, &original)?;
+                pub_files.push(EoservFile {
+                    path: original,
+                    bytes: file.bytes.clone(),
+                });
             }
-            server_files.push(file.clone());
-        } else if let Some(table) = eoserv_pubs::import_table_for_path(&original) {
-            let canonical = eoserv_pubs::pub_path(table)
-                .map(str::to_owned)
-                .unwrap_or_else(|| lower.clone());
-            claim_data(&mut seen_data, &canonical, &original)?;
-            pub_files.push(EoservFile {
-                path: original,
-                bytes: file.bytes.clone(),
-            });
         } else if let Some(id) = maps::classify_path(&original) {
             claim(&mut seen_paths, &original)?;
             map_files.push((original, id, file.bytes.clone()));
@@ -364,8 +329,14 @@ pub(crate) fn import_with_policy_mode(
             losses: LossReport::new("import", "deep", "project"),
             ..EoservImportReport::default()
         };
-        eoserv_pubs::import(&pub_files, project, &mut pub_report, policy)
-            .map_err(map_eoserv_error)?;
+        eoserv_pubs::import_for_build(
+            &pub_files,
+            project,
+            &mut pub_report,
+            policy,
+            BuildKind::Deep,
+        )
+        .map_err(map_eoserv_error)?;
         for (table, count) in pub_report.counts {
             report.counts.insert(table, count);
         }
@@ -385,8 +356,8 @@ pub(crate) fn import_with_policy_mode(
     )?;
     report.counts.insert("maps".to_owned(), map_count);
 
-    for file in &server_files {
-        import_server_file(file, project, &mut report, policy)?;
+    for (file, matched) in &server_files {
+        import_server_file(file, matched, project, &mut report, policy)?;
     }
 
     let quest_count = quests::import(&quest_files, project, policy, &mut report.conflicts)?;
@@ -417,12 +388,12 @@ pub(crate) fn import_with_policy_mode(
 
 fn import_server_file(
     file: &DeepFile,
+    matched: &FileMatch,
     project: &mut Project,
     report: &mut DeepImportReport,
     policy: ConflictPolicy,
 ) -> Result<(), DeepError> {
-    let table = import_table_for_path(&file.path)
-        .ok_or_else(|| DeepError::invalid(&file.path, "not a Deep server file"))?;
+    let table = matched.table.as_str();
     let schema = project
         .schema(table)
         .cloned()
@@ -430,29 +401,39 @@ fn import_server_file(
             table: table.to_owned(),
         })?;
     let (header, records) =
-        codec::decode(&schema, DEEP_LAYOUT, &file.bytes).map_err(|source| DeepError::Codec {
+        codec::decode(&schema, &matched.layout, &file.bytes).map_err(|source| {
+            DeepError::Codec {
+                path: file.path.clone(),
+                source,
+            }
+        })?;
+    let content_hash =
+        bodies_hash(&schema, &matched.layout, &records).map_err(|source| DeepError::Codec {
             path: file.path.clone(),
             source,
         })?;
-    let content_hash = bodies_hash(&schema, &records).map_err(|source| DeepError::Codec {
-        path: file.path.clone(),
-        source,
-    })?;
     roles::report_missing_roles(table, &schema, &file.path, &mut report.losses);
 
-    // Store the standard lower-case path in the manifest so export writes the
+    // Store the schema's standard path in the manifest so export writes the
     // standard file name, while messages keep the user's source path.
-    let manifest_path = crate::paths::lower_path(&file.path);
+    let manifest_path = matched.entry.file.clone();
     let write_manifest = report
         .conflicts
         .decide(project.manifest.files.contains_key(&manifest_path), policy);
     if write_manifest {
         // A new source path replaces any previous manifest entry for the same
         // table so export writes the file back where it came from.
-        project
+        let map = FileMap::for_project(project);
+        let stale: Vec<String> = project
             .manifest
             .files
-            .retain(|path, _| table_for_path(path) != Some(table));
+            .keys()
+            .filter(|path| map.classify(path).is_some_and(|m| m.table == table))
+            .cloned()
+            .collect();
+        for path in stale {
+            project.manifest.files.remove(&path);
+        }
     }
 
     let order = if let Some(attachment) = schema.attach_to.clone() {
@@ -546,7 +527,11 @@ fn import_own_id(
                 _ => None,
             })
             .unwrap_or("");
-        let base = KeyAllocator::base_key(name, fallback_prefix(table), id);
+        let prefix = schema
+            .singular
+            .as_deref()
+            .unwrap_or_else(|| eostudio_core::keys::table_singular(table));
+        let base = KeyAllocator::base_key(name, prefix, id);
         let key = if existing_set.contains(&base) {
             if !report.conflicts.decide(true, policy) {
                 source_keys.push(base);
@@ -556,7 +541,7 @@ fn import_own_id(
             base
         } else {
             report.conflicts.decide(false, policy);
-            allocator.allocate(name, fallback_prefix(table), id)
+            allocator.allocate(name, prefix, id)
         };
         seed_lock(&mut project.lock, table, &key, id).map_err(DeepError::Lock)?;
         let clamped = roles::clamp_record_to_schema(
@@ -677,11 +662,12 @@ fn import_attached(
             }
             attached_for_owner.push((owner_key, converted));
         } else {
-            let base = KeyAllocator::base_key(
-                "",
-                fallback_prefix(owner_table),
-                u32::try_from(owner_id).unwrap_or(0),
-            );
+            let owner_prefix = project
+                .schema(owner_table)
+                .and_then(|owner| owner.singular.clone())
+                .unwrap_or_else(|| eostudio_core::keys::table_singular(owner_table).to_owned());
+            let base =
+                KeyAllocator::base_key("", &owner_prefix, u32::try_from(owner_id).unwrap_or(0));
             let key = if existing_orphan_set.contains(&base) {
                 if !report.conflicts.decide(true, policy) {
                     source_owner_ids.push(owner_id_u32);
@@ -691,11 +677,7 @@ fn import_attached(
                 base
             } else {
                 report.conflicts.decide(false, policy);
-                orphan_allocator.allocate(
-                    "",
-                    fallback_prefix(owner_table),
-                    u32::try_from(owner_id).unwrap_or(0),
-                )
+                orphan_allocator.allocate("", &owner_prefix, u32::try_from(owner_id).unwrap_or(0))
             };
             report.warnings.push(format!(
                 "{table} record {index} belongs to missing {owner_table} id {owner_id}; kept standalone as `{key}`"
@@ -846,17 +828,16 @@ fn owner_label(schema: &Schema, record: &Record, fallback: &str) -> String {
 /// Exports the project as Deep server pub files plus the client single-file
 /// pubs and any unknown passthrough files.
 pub fn export(project: &mut Project) -> Result<DeepExport, DeepError> {
-    crate::eoserv::assign_export_ids(project);
+    crate::eoserv::assign_export_ids(project, BuildKind::Deep).map_err(map_eoserv_error)?;
     let mut losses = LossReport::new("export", "project", "deep");
+    let export_map = FileMap::for_project(project);
     let mut out: Vec<DeepFile> = Vec::new();
 
-    // Deep client pubs are the EOSERV single-file vanilla-layout pubs.
-    let empty_ids = ExportIds {
-        by_key: BTreeMap::new(),
-    };
-    let pub_files =
-        eoserv_pubs::export(project, &empty_ids, &mut losses).map_err(map_eoserv_error)?;
-    out.extend(pub_files.into_iter().map(|file| DeepFile {
+    // Deep client pubs are the single-file vanilla-layout pubs belonging to
+    // the Deep build.
+    let pub_export = eoserv_pubs::export_for_build(project, &mut losses, BuildKind::Deep)
+        .map_err(map_eoserv_error)?;
+    out.extend(pub_export.into_iter().map(|file| DeepFile {
         path: file.path,
         bytes: file.bytes,
     }));
@@ -866,32 +847,40 @@ pub fn export(project: &mut Project) -> Result<DeepExport, DeepError> {
         ids_by_key.get(&(table.to_owned(), key.clone())).copied()
     };
 
-    for (table, _) in SERVER_FILES {
-        let table = *table;
-        let Some(schema) = project.schema(table).cloned() else {
-            losses.push(LossEntry::new(
-                "missing-table",
-                LossAction::Dropped,
-                "",
-                table,
-                "",
-                "table",
-                "project schema has no table for this Deep file; the file is omitted",
-            ));
+    let mut deep_tables: Vec<(String, Schema, FileEntry)> = Vec::new();
+    for schema in project.schemas.values() {
+        let Some(layout) = schema.layout(DEEP_LAYOUT) else {
             continue;
         };
-        let meta_path = project
-            .manifest
-            .files
-            .keys()
-            .find(|path| table_for_path(path) == Some(table))
-            .cloned();
-        let path = match &meta_path {
-            Some(path) => path.clone(),
-            None => canonical_path(table).ok_or_else(|| {
-                DeepError::invalid(table, "no canonical Deep file path for table")
-            })?,
+        if !eostudio_core::schema::resolved_builds(schema, DEEP_LAYOUT, layout)
+            .contains(&BuildKind::Deep)
+        {
+            continue;
+        }
+        let Some(entry) = eostudio_core::schema::file_entry_for_layout(schema, DEEP_LAYOUT, layout)
+        else {
+            continue;
         };
+        deep_tables.push((schema.table.clone(), schema.clone(), entry));
+    }
+
+    for (table, schema, entry) in deep_tables {
+        let table = table.as_str();
+        let meta_path = if project.manifest.files.contains_key(&entry.file) {
+            Some(entry.file.clone())
+        } else {
+            project
+                .manifest
+                .files
+                .keys()
+                .find(|path| {
+                    export_map.classify(path).is_some_and(|matched| {
+                        matched.table == table && matched.layout == DEEP_LAYOUT
+                    })
+                })
+                .cloned()
+        };
+        let path = meta_path.clone().unwrap_or_else(|| entry.file.clone());
         roles::report_missing_roles(table, &schema, &path, &mut losses);
 
         if schema.attach_to.is_none() {
@@ -906,41 +895,92 @@ pub fn export(project: &mut Project) -> Result<DeepExport, DeepError> {
             if records.is_empty() && meta_path.is_none() {
                 continue;
             }
-            let keys = locked_order_keys(project, table, meta_path.as_deref());
-            let mut converted_records = Vec::with_capacity(keys.len());
-            for key in keys {
-                let record = records.get(&key).ok_or_else(|| {
-                    DeepError::invalid(&path, format!("missing record `{key}` in table `{table}`"))
-                })?;
-                let id = project
-                    .lock
-                    .table(table)
-                    .and_then(|lock| lock.id_of(&key))
-                    .ok_or_else(|| {
+            let mut converted_records = Vec::new();
+            if schema.id_field().is_some() {
+                let keys = locked_order_keys(project, table, meta_path.as_deref());
+                for key in keys {
+                    let record = records.get(&key).ok_or_else(|| {
                         DeepError::invalid(
                             &path,
-                            format!("no locked id for `{key}` in table `{table}`"),
+                            format!("missing record `{key}` in table `{table}`"),
                         )
                     })?;
-                let mut converted =
-                    refs_to_ids(record, &schema, &lookup).map_err(|source| DeepError::Ref {
-                        path: format!("{table}[{key}]"),
-                        source,
-                    })?;
-                converted = roles::clamp_record_to_schema(
-                    &schema,
-                    &converted,
-                    &path,
-                    table,
-                    key.as_str(),
-                    &mut losses,
-                );
-                if let Some(id_field) = schema.id_field() {
-                    converted.insert(id_field.name.clone(), Value::Int(i64::from(id)));
+                    let id = project
+                        .lock
+                        .table(table)
+                        .and_then(|lock| lock.id_of(&key))
+                        .ok_or_else(|| {
+                            DeepError::invalid(
+                                &path,
+                                format!("no locked id for `{key}` in table `{table}`"),
+                            )
+                        })?;
+                    let mut converted =
+                        refs_to_ids(record, &schema, &lookup).map_err(|source| DeepError::Ref {
+                            path: format!("{table}[{key}]"),
+                            source,
+                        })?;
+                    converted = roles::clamp_record_to_schema(
+                        &schema,
+                        &converted,
+                        &path,
+                        table,
+                        key.as_str(),
+                        &mut losses,
+                    );
+                    if let Some(id_field) = schema.id_field() {
+                        converted.insert(id_field.name.clone(), Value::Int(i64::from(id)));
+                    }
+                    if table == "drops" {
+                        let label = owner_label(&schema, &converted, key.as_str());
+                        drops::report_export_losses(
+                            &schema,
+                            &converted,
+                            &path,
+                            table,
+                            &label,
+                            &mut losses,
+                        );
+                    }
+                    converted_records.push(converted);
                 }
-                if table == "drops" {
-                    let label = owner_label(&schema, &converted, key.as_str());
-                    drops::report_export_losses(
+            } else {
+                // Positional table: ids are 1-based positions, gaps are blanks.
+                let table_lock = project.lock.table(table);
+                let max_id = table_lock
+                    .and_then(|lock| lock.iter_by_id().last().map(|(id, _)| id))
+                    .unwrap_or(0);
+                crate::vanilla::check_positional_record_limit(project, &schema, DEEP_LAYOUT, &path)
+                    .map_err(|message| DeepError::invalid(table, message))?;
+                let mut slots: Vec<Option<Key>> = vec![None; max_id as usize];
+                if let Some(lock) = table_lock {
+                    for (id, key) in lock.iter_by_id() {
+                        if id >= 1 {
+                            slots[(id - 1) as usize] = Some(key.clone());
+                        }
+                    }
+                }
+                for slot in slots {
+                    let (label, record) = match slot {
+                        Some(key) => {
+                            let record = records.get(&key).ok_or_else(|| {
+                                DeepError::invalid(
+                                    &path,
+                                    format!("missing record `{key}` in table `{table}`"),
+                                )
+                            })?;
+                            (key.to_string(), record.clone())
+                        }
+                        None => ("placeholder".to_owned(), default_record(&schema)),
+                    };
+                    let mut converted =
+                        refs_to_ids(&record, &schema, &lookup).map_err(|source| {
+                            DeepError::Ref {
+                                path: format!("{table}[{label}]"),
+                                source,
+                            }
+                        })?;
+                    converted = roles::clamp_record_to_schema(
                         &schema,
                         &converted,
                         &path,
@@ -948,8 +988,8 @@ pub fn export(project: &mut Project) -> Result<DeepExport, DeepError> {
                         &label,
                         &mut losses,
                     );
+                    converted_records.push(converted);
                 }
-                converted_records.push(converted);
             }
             let bytes = encode_deep_file(
                 project,
@@ -1094,8 +1134,9 @@ pub fn export(project: &mut Project) -> Result<DeepExport, DeepError> {
         let Some(rest) = relative.strip_prefix("deep/") else {
             continue;
         };
-        if import_table_for_path(rest).is_some()
-            || eoserv_pubs::import_table_for_path(rest).is_some()
+        if export_map
+            .classify_for_build(rest, BuildKind::Deep)
+            .is_some()
             || maps::classify_path(rest).is_some()
             || quests::classify_path(rest).is_some()
         {
@@ -1124,34 +1165,49 @@ pub fn export(project: &mut Project) -> Result<DeepExport, DeepError> {
 /// offset and field path).
 pub fn detect(files: &[DeepFile]) -> Result<DeepDetection, DeepError> {
     let normalized = normalize_files(files);
-    let presets = presets::preset_names();
+    let preset_names = presets::preset_names();
+    let preset_maps: Vec<(&str, Vec<Schema>, FileMap)> = preset_names
+        .iter()
+        .map(|preset| {
+            let schemas = presets::load(preset);
+            let map = FileMap::from_schemas(schemas.iter());
+            (*preset, schemas, map)
+        })
+        .collect();
     let mut checked = 0usize;
     let mut common: Option<BTreeSet<String>> = None;
     let mut failures: Vec<String> = Vec::new();
 
     for file in &normalized {
-        let (table, layout) = if let Some(table) = import_table_for_path(&file.path) {
-            (table.to_owned(), DEEP_LAYOUT)
-        } else if let Some(table) = eoserv_pubs::import_table_for_path(&file.path) {
-            (table.to_owned(), crate::vanilla::VANILLA_LAYOUT)
-        } else {
-            continue;
-        };
-        checked += 1;
+        let mut any_path = false;
         let mut matched: BTreeSet<String> = BTreeSet::new();
         let mut file_failures: Vec<String> = Vec::new();
-        for preset in presets {
-            let Some(schema) = presets::load_table(preset, &table) else {
-                file_failures.push(format!("{preset}: no schema for table `{table}`"));
+        for (preset, schemas, map) in &preset_maps {
+            let Some(matched_file) = map.classify_for_build(&file.path, BuildKind::Deep) else {
                 continue;
             };
-            match codec::decode(&schema, layout, &file.bytes) {
+            any_path = true;
+            let Some(schema) = schemas
+                .iter()
+                .find(|schema| schema.table == matched_file.table)
+            else {
+                file_failures.push(format!(
+                    "{preset}: no schema for table `{}`",
+                    matched_file.table
+                ));
+                continue;
+            };
+            match codec::decode(schema, &matched_file.layout, &file.bytes) {
                 Ok(_) => {
                     matched.insert((*preset).to_owned());
                 }
                 Err(error) => file_failures.push(format!("{preset}: {error}")),
             }
         }
+        if !any_path {
+            continue;
+        }
+        checked += 1;
         if matched.is_empty() {
             failures.push(format!("{}: {}", file.path, file_failures.join("; ")));
         }

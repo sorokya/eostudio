@@ -416,7 +416,7 @@ pub fn collect_leads(
                     continue;
                 }
                 records.push(LeadEntry {
-                    kind: crate::display::table_title(table),
+                    kind: crate::display::table_title_in(Some(project), table),
                     name: crate::display::record_name_opt(Some(project), table, key),
                     tile,
                     target: LeadTarget::Record {

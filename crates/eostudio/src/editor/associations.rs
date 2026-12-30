@@ -16,7 +16,6 @@
 use std::collections::BTreeMap;
 
 use bevel::Image;
-use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{ThumbKey, ThumbService, record_icon};
 use eostudio_core::index::{MapSite, RefIndex, RefSite, Source};
 use eostudio_core::keys::Key;
@@ -321,7 +320,7 @@ pub(crate) fn reference_row_icon(
     row: &ReferenceRowSpec,
     thumbs: Option<&ThumbService>,
 ) -> (Image, Option<ThumbKey>) {
-    let fallback = table_icon(&row.icon_table);
+    let fallback = eostudio::table_icons::table_icon_in(Some(project), &row.icon_table);
     let icon_key = row.icon_record.as_ref().and_then(|(table, key)| {
         let record = project.tables.get(table)?.get(key)?;
         record_icon(project, table, record)

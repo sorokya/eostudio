@@ -823,7 +823,7 @@ pub fn repo_path_title(project: Option<&Project>, path: &str) -> String {
             }
             eostudio_git::PathKind::Schema => {
                 if let Some(table) = mapping.table.as_deref() {
-                    return format!("{} schema", table_title(table));
+                    return format!("{} schema", table_title_in(Some(project), table));
                 }
             }
             eostudio_git::PathKind::Manifest => {
@@ -895,7 +895,7 @@ pub fn repo_path_title(project: Option<&Project>, path: &str) -> String {
         }
         eostudio_git::PathKind::Schema => {
             if let Some(table) = mapping.table.as_deref() {
-                return format!("{} schema", table_title(table));
+                return format!("{} schema", table_title_in(project, table));
             }
         }
         _ => {}
@@ -1159,6 +1159,19 @@ fn size_label(text: &str) -> Option<String> {
 
 /// Title-case display title of a record table (`skill_masters` -> `Skill Masters`).
 pub fn table_title(table: &str) -> String {
+    table_title_in(None, table)
+}
+
+/// Table title using the project schema's `label` when present.
+pub fn table_title_in(project: Option<&Project>, table: &str) -> String {
+    if let Some(label) = project
+        .and_then(|project| project.schema(table))
+        .and_then(|schema| schema.label.as_deref())
+        .map(str::trim)
+        .filter(|label| !label.is_empty())
+    {
+        return label.to_owned();
+    }
     match table {
         "items" => "Items".to_owned(),
         "npcs" => "NPCs".to_owned(),
@@ -1181,7 +1194,21 @@ pub fn table_title(table: &str) -> String {
 
 /// Title-case singular label for a table, used by "Add <record>" and "New <record>"
 /// commands (`skill_masters` -> `Skill Master`, `npcs` -> `NPC`).
+#[allow(dead_code)]
 pub fn table_singular_title(table: &str) -> String {
+    table_singular_title_in(None, table)
+}
+
+/// Singular table title using the project schema's `singular` when present.
+pub fn table_singular_title_in(project: Option<&Project>, table: &str) -> String {
+    if let Some(singular) = project
+        .and_then(|project| project.schema(table))
+        .and_then(|schema| schema.singular.as_deref())
+        .map(str::trim)
+        .filter(|singular| !singular.is_empty())
+    {
+        return singular.to_owned();
+    }
     match table {
         "items" => "Item".to_owned(),
         "npcs" => "NPC".to_owned(),
@@ -1196,7 +1223,7 @@ pub fn table_singular_title(table: &str) -> String {
         "quests" => "Quest".to_owned(),
         "strings" | "client_strings" => "String Table".to_owned(),
         "help" | "help_pages" => "Help Page".to_owned(),
-        other => humanize_slug(&table_singular_noun(other).replace('_', " ")),
+        other => title_case_label(&eostudio_core::keys::table_singular(other).replace('_', " ")),
     }
 }
 
@@ -1221,6 +1248,25 @@ pub fn table_singular_noun(table: &str) -> &'static str {
             let _ = other;
             "record"
         }
+    }
+}
+
+/// Singular noun for a table in a sentence, using the project's schema
+/// `singular` name when present and never a raw table key.
+pub fn table_singular_noun_in(project: Option<&Project>, table: &str) -> String {
+    if let Some(singular) = project
+        .and_then(|project| project.schema(table))
+        .and_then(|schema| schema.singular.as_deref())
+        .map(str::trim)
+        .filter(|singular| !singular.is_empty())
+    {
+        return singular.to_lowercase();
+    }
+    match table {
+        "items" | "npcs" | "spells" | "classes" | "shops" | "inns" | "skill_masters" | "drops"
+        | "talk" | "maps" | "quests" | "client_strings" | "strings" | "help" | "help_pages"
+        | "schemas" => table_singular_noun(table).to_owned(),
+        other => eostudio_core::keys::table_singular(other).replace('_', " "),
     }
 }
 
@@ -1775,11 +1821,11 @@ pub fn loss_record_name(project: Option<&Project>, entry: &LossEntry, key: &str)
         return if entry.table.is_empty() {
             "Project".to_owned()
         } else {
-            table_title(&entry.table)
+            table_title_in(project, &entry.table)
         };
     }
     let Some(project) = project else {
-        return humanize_record_fallback(entry, raw);
+        return humanize_record_fallback(None, entry, raw);
     };
     let mut key = Key::new(raw).ok();
     let mut table = entry.table.clone();
@@ -1812,17 +1858,17 @@ pub fn loss_record_name(project: Option<&Project>, entry: &LossEntry, key: &str)
             .cloned();
     }
     let Some(record_key) = key else {
-        return humanize_record_fallback(entry, raw);
+        return humanize_record_fallback(Some(project), entry, raw);
     };
     if table.is_empty() || !exists(&table, &record_key) {
-        return humanize_record_fallback(entry, raw);
+        return humanize_record_fallback(Some(project), entry, raw);
     }
     record_name(project, &table, &record_key)
 }
 
-fn humanize_record_fallback(entry: &LossEntry, raw: &str) -> String {
+fn humanize_record_fallback(project: Option<&Project>, entry: &LossEntry, raw: &str) -> String {
     if raw.chars().all(|ch| ch.is_ascii_digit()) && !raw.is_empty() {
-        return format!("{} {raw}", table_singular_title(&entry.table));
+        return format!("{} {raw}", table_singular_title_in(project, &entry.table));
     }
     humanize_slug(raw)
 }
@@ -1891,7 +1937,7 @@ pub fn schema_update_description(project: &Project, item: &SchemaUpdateItem) -> 
             let field = field_at(path);
             match reference {
                 Some(FieldRef::Table(target)) => {
-                    format!("Point {field} at {}", table_title(target))
+                    format!("Point {field} at {}", table_title_in(Some(project), target))
                 }
                 Some(FieldRef::Polymorphic { by, .. }) => {
                     format!("Change {field} choices by {}", field_path_label(schema, by))
@@ -1903,7 +1949,10 @@ pub fn schema_update_description(project: &Project, item: &SchemaUpdateItem) -> 
             let field = field_at(path);
             match reference {
                 Some(FieldRef::Table(target)) => {
-                    format!("Point {field} list items at {}", table_title(target))
+                    format!(
+                        "Point {field} list items at {}",
+                        table_title_in(Some(project), target)
+                    )
                 }
                 Some(FieldRef::Polymorphic { by, .. }) => {
                     format!(
@@ -2491,38 +2540,38 @@ pub fn problem_message(project: Option<&Project>, problem: &Problem) -> String {
                 let subject = problem_subject(project, &problem.location);
                 let noun = table
                     .as_deref()
-                    .map(table_singular_noun)
-                    .unwrap_or("record");
+                    .map(|table| table_singular_noun_in(project, table))
+                    .unwrap_or_else(|| "record".to_owned());
                 return format!(
                     "{subject} refers to {} that no longer exists (id {id})",
-                    with_article(noun)
+                    with_article(&noun)
                 );
             }
         }
         MISSING_REF => {
             if let Some((table, key, state)) = parse_missing(raw) {
                 let subject = problem_subject(project, &problem.location);
-                let noun = table_singular_noun(&table);
+                let noun = table_singular_noun_in(project, &table);
                 let key_text = humanize_slug(&key);
                 let suffix = state
                     .map(|state| format!(" in state {state}"))
                     .unwrap_or_default();
                 return format!(
                     "{subject} refers to {} that no longer exists (\"{key_text}\"){suffix}",
-                    with_article(noun)
+                    with_article(&noun)
                 );
             }
             if let Some(table) = parse_behavior_table(raw) {
                 let subject = problem_subject(project, &problem.location);
-                let noun = table_singular_noun(&table);
-                return format!("{subject} needs {} but none is chosen", with_article(noun));
+                let noun = table_singular_noun_in(project, &table);
+                return format!("{subject} needs {} but none is chosen", with_article(&noun));
             }
         }
         BEHAVIOR_TARGET_MISSING => {
             if let Some(table) = parse_behavior_table(raw) {
                 let subject = problem_subject(project, &problem.location);
-                let noun = table_singular_noun(&table);
-                return format!("{subject} needs {} but none is chosen", with_article(noun));
+                let noun = table_singular_noun_in(project, &table);
+                return format!("{subject} needs {} but none is chosen", with_article(&noun));
             }
         }
         HELP_UNKNOWN_TAG => {
@@ -2797,11 +2846,13 @@ fn resolve_message_token(project: Option<&Project>, token: &str) -> String {
         return name;
     }
     if project.schema(token).is_some() {
-        return table_title(token);
+        return table_title_in(Some(project), token);
     }
     match token {
         "maps" | "items" | "npcs" | "spells" | "classes" | "shops" | "inns" | "drops" | "talk"
-        | "quests" | "strings" | "help" | "schemas" | "skill_masters" => table_title(token),
+        | "quests" | "strings" | "help" | "schemas" | "skill_masters" => {
+            table_title_in(Some(project), token)
+        }
         _ => humanize_slug(token),
     }
 }
@@ -2815,7 +2866,7 @@ pub fn find_caption(project: &Project, found: &SearchMatch) -> String {
     match &found.location {
         SearchLocation::Record { table, key, path } => {
             let name = record_name(project, table, key);
-            let table_name = table_title(table);
+            let table_name = table_title_in(Some(project), table);
             match path {
                 Some(path) if !path.as_str().is_empty() => format!(
                     "{name} \u{00b7} {table_name} \u{00b7} {}",
@@ -2832,7 +2883,7 @@ pub fn find_caption(project: &Project, found: &SearchMatch) -> String {
             ..
         } => {
             let owner = record_name(project, owner_table, owner_key);
-            let table_name = table_title(table);
+            let table_name = table_title_in(Some(project), table);
             match path {
                 Some(path) if !path.as_str().is_empty() => format!(
                     "{owner} \u{00b7} {table_name} \u{00b7} {}",
@@ -2895,10 +2946,10 @@ pub fn find_tooltip(project: &Project, found: &SearchMatch, caption: &str, text:
             match path {
                 Some(path) if !path.as_str().is_empty() => format!(
                     "{} \u{00b7} {name} \u{00b7} {}",
-                    table_title(table),
+                    table_title_in(Some(project), table),
                     field_path_label(project.schema(table), path.as_str())
                 ),
-                _ => format!("{} \u{00b7} {name}", table_title(table)),
+                _ => format!("{} \u{00b7} {name}", table_title_in(Some(project), table)),
             }
         }
         SearchLocation::Attached {
@@ -2908,9 +2959,9 @@ pub fn find_tooltip(project: &Project, found: &SearchMatch, caption: &str, text:
             ..
         } => format!(
             "{} \u{00b7} {} \u{00b7} {}",
-            table_title(table),
+            table_title_in(Some(project), table),
             record_name(project, owner_table, owner_key),
-            table_title(table)
+            table_title_in(Some(project), table)
         ),
         SearchLocation::Map { key, .. } => format!("Maps \u{00b7} {}", map_name(project, key)),
         SearchLocation::ClientText { file, line } | SearchLocation::HelpPage { file, line } => {

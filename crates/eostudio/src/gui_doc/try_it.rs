@@ -2260,7 +2260,7 @@ pub(crate) fn record_picture_image(
     let Some(key) = key else {
         return Image::from_rgba(16, 16, vec![0; 16 * 16 * 4]).expect("16x16 RGBA");
     };
-    let fallback = table_icon(table);
+    let fallback = eostudio::table_icons::table_icon_in(Some(project), table);
     let Some(source) = source else {
         return fallback;
     };

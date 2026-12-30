@@ -95,8 +95,8 @@ pub(crate) fn record_path(table: &str, key: &Key) -> String {
 }
 
 /// Human-readable title for a record table name.
-pub(crate) fn table_title(table: &str) -> String {
-    crate::display::table_title(table)
+pub(crate) fn table_title(project: Option<&Project>, table: &str) -> String {
+    crate::display::table_title_in(project, table)
 }
 
 fn edit_status_label(status: EditStatus) -> &'static str {
@@ -511,7 +511,7 @@ fn build_record_diff(
     from: Option<&str>,
     to: Option<&str>,
 ) -> GitDoc {
-    let table_label = table_title(&diff.table);
+    let table_label = table_title(Some(project), &diff.table);
     let detail = format!(
         "{} \u{00b7} {} \u{00b7} {} field{} changed \u{00b7} {}",
         table_label,

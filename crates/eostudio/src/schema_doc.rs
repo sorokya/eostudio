@@ -23,12 +23,13 @@ use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
 use eostudio_core::record::{Record, RefValue, Value};
 use eostudio_core::schema::{
-    Condition, ConditionValue, DefaultValue, Encoding, EnumAttrValue, EnumDef, Field, FieldCase,
-    FieldRef, FieldType, GroupHints, HeaderItem, HeaderRole, LayoutItem, Role, ScalarEncoding,
-    Schema, SchemaError,
+    BuildKind, Condition, ConditionValue, DefaultValue, Encoding, EnumAttrValue, EnumDef, Field,
+    FieldCase, FieldRef, FieldType, GroupHints, HeaderItem, HeaderRole, LayoutItem, Role,
+    ScalarEncoding, Schema, SchemaError,
 };
 use eostudio_core::schema_edit::{
-    EnumValueUser, SchemaCommand, SchemaEditError, SchemaFieldPath, SchemaValueFailure,
+    EnumValueUser, LayoutFileSettings, SchemaCommand, SchemaEditError, SchemaFieldPath,
+    SchemaValueFailure,
 };
 use eostudio_core::validate::{Location, Problem, Severity};
 
@@ -227,6 +228,13 @@ pub struct SchemaDoc {
     pub detail_edits: [Handle<Edit<Msg>>; 8],
     pub description_label: Handle<Label>,
     pub description_edit: Handle<Edit<Msg>>,
+    pub label_label: Handle<Label>,
+    pub label_edit: Handle<Edit<Msg>>,
+    pub singular_label: Handle<Label>,
+    pub singular_edit: Handle<Edit<Msg>>,
+    pub icon_label: Handle<Label>,
+    pub icon_combo: Handle<ComboBox<Msg>>,
+    pub icon_names: Vec<&'static str>,
     pub cases_label: Handle<Label>,
     pub cases_grid: Handle<Grid<Msg>>,
     pub cases: Vec<FieldCase>,
@@ -303,6 +311,12 @@ pub struct SchemaDoc {
     pub layout_header_label: Handle<Label>,
     pub layout_magic_label: Handle<Label>,
     pub layout_header_magic_edit: Handle<Edit<Msg>>,
+    pub layout_file_label: Handle<Label>,
+    pub layout_file_edit: Handle<Edit<Msg>>,
+    pub layout_split_label: Handle<Label>,
+    pub layout_split_edit: Handle<Edit<Msg>>,
+    pub layout_builds_label: Handle<Label>,
+    pub layout_builds_checks: [Handle<bevel::CheckBox<Msg>>; 4],
     pub layout_header_add_btn: Handle<Button<Msg>>,
     pub layout_header_remove_btn: Handle<Button<Msg>>,
     pub layout_header_grid: Handle<Grid<Msg>>,
@@ -1222,7 +1236,10 @@ pub(crate) fn field_table_options(project: &Project) -> Vec<(String, String)> {
     tables.dedup();
     let mut out = vec![(String::new(), "(None)".to_owned())];
     for table in tables {
-        out.push((table.clone(), crate::display::table_title(&table)));
+        out.push((
+            table.clone(),
+            crate::display::table_title_in(Some(project), &table),
+        ));
     }
     out
 }
@@ -1295,14 +1312,14 @@ pub(crate) fn field_store_options(project: &Project, schema: &Schema) -> Vec<(St
     out
 }
 
-pub(crate) fn field_ref_display(_project: &Project, reference: Option<&FieldRef>) -> String {
+pub(crate) fn field_ref_display(project: &Project, reference: Option<&FieldRef>) -> String {
     match reference {
         None => String::new(),
-        Some(FieldRef::Table(table)) => crate::display::table_title(table),
+        Some(FieldRef::Table(table)) => crate::display::table_title_in(Some(project), table),
         Some(FieldRef::Polymorphic { by, map }) => {
             let targets: Vec<String> = map
                 .values()
-                .map(|table| crate::display::table_title(table))
+                .map(|table| crate::display::table_title_in(Some(project), table))
                 .collect();
             format!("depends on {by}: {}", targets.join(", "))
         }
@@ -1544,6 +1561,24 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: SchemaMsg
         }
         SchemaMsg::Description { doc, text } => {
             description_edit(app, ui, &doc, &text);
+        }
+        SchemaMsg::Label { doc, text } => {
+            metadata_edit(app, ui, &doc, MetadataField::Label, &text);
+        }
+        SchemaMsg::Singular { doc, text } => {
+            metadata_edit(app, ui, &doc, MetadataField::Singular, &text);
+        }
+        SchemaMsg::Icon { doc, row } => {
+            icon_edit(app, ui, &doc, row);
+        }
+        SchemaMsg::LayoutFile { doc, text } => {
+            layout_settings_edit(app, ui, &doc, LayoutSetting::File, &text);
+        }
+        SchemaMsg::LayoutSplit { doc, text } => {
+            layout_settings_edit(app, ui, &doc, LayoutSetting::Split, &text);
+        }
+        SchemaMsg::LayoutBuildToggle { doc, build, on } => {
+            layout_builds_toggle(app, ui, &doc, build, on);
         }
         SchemaMsg::FieldCell {
             doc,
@@ -2283,6 +2318,282 @@ fn description_edit(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, text: &st
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+enum MetadataField {
+    Label,
+    Singular,
+}
+
+fn metadata_edit(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    doc_key: &DocKey,
+    field: MetadataField,
+    text: &str,
+) {
+    let Some(table) = schema_table(doc_key) else {
+        return;
+    };
+    let Some(open) = app.open.as_ref() else {
+        return;
+    };
+    let Some(schema) = open.project.schema(&table) else {
+        return;
+    };
+    let value = if text.trim().is_empty() {
+        None
+    } else {
+        Some(text.trim().to_owned())
+    };
+    let current = match field {
+        MetadataField::Label => schema.label.clone(),
+        MetadataField::Singular => schema.singular.clone(),
+    };
+    if current == value {
+        return;
+    }
+    let coalesce = if let Some(index) = document_index(app, doc_key) {
+        let document = &mut app.documents[index];
+        let continues = document.text_edit_continues_next(text);
+        if !continues {
+            app.project_undo.seal();
+        }
+        true
+    } else {
+        false
+    };
+    let command = with_project_command(app, &table, |project, table| match field {
+        MetadataField::Label => SchemaCommand::set_label(project, table, value.clone()),
+        MetadataField::Singular => SchemaCommand::set_singular(project, table, value.clone()),
+    });
+    let label = match field {
+        MetadataField::Label => "edit record type name",
+        MetadataField::Singular => "edit record name",
+    };
+    match command {
+        Ok(command) => {
+            run_command_coalesced(app, ui, doc_key, &table, command, label, coalesce, |_| {});
+        }
+        Err(error) => status::set_message(ui, app.status, error),
+    }
+}
+
+fn icon_edit(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, row: usize) {
+    let Some(table) = schema_table(doc_key) else {
+        return;
+    };
+    let Some(open) = app.open.as_ref() else {
+        return;
+    };
+    let Some(schema) = open.project.schema(&table) else {
+        return;
+    };
+    let icon_names = document_index(app, doc_key)
+        .and_then(|index| app.documents[index].schema_doc.as_ref())
+        .map(|state| state.icon_names.clone())
+        .unwrap_or_else(crate::dialogs::record_type::icons_for_combo);
+    let value = if row == 0 {
+        None
+    } else {
+        icon_names.get(row - 1).map(|name| (*name).to_owned())
+    };
+    if schema.icon == value {
+        return;
+    }
+    let command = with_project_command(app, &table, |project, table| {
+        SchemaCommand::set_icon(project, table, value.clone())
+    });
+    match command {
+        Ok(command) => {
+            run_command_coalesced(
+                app,
+                ui,
+                doc_key,
+                &table,
+                command,
+                "edit record type icon",
+                false,
+                |_| {},
+            );
+        }
+        Err(error) => status::set_message(ui, app.status, error),
+    }
+}
+
+fn layout_builds_toggle(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    doc_key: &DocKey,
+    toggled: BuildKind,
+    on: bool,
+) {
+    let Some(table) = schema_table(doc_key) else {
+        return;
+    };
+    let Some(open) = app.open.as_ref() else {
+        return;
+    };
+    let Some(schema) = open.project.schema(&table) else {
+        return;
+    };
+    let Some(state) =
+        document_index(app, doc_key).and_then(|index| app.documents[index].schema_doc.as_ref())
+    else {
+        return;
+    };
+    let Some(format) = state.selected_layout_name().map(str::to_owned) else {
+        return;
+    };
+    let Some(layout) = schema.layout(format.as_str()) else {
+        return;
+    };
+    let current_builds = eostudio_core::schema::resolved_builds(schema, &format, layout);
+    let builds: Vec<BuildKind> = BuildKind::ALL
+        .iter()
+        .copied()
+        .filter(|build| {
+            if *build == toggled {
+                on
+            } else {
+                current_builds.contains(build)
+            }
+        })
+        .collect();
+    if builds.is_empty() {
+        status::set_message(ui, app.status, "Choose at least one build.");
+        refresh_schema_doc(app, ui, doc_key);
+        return;
+    }
+    let entry = eostudio_core::schema::file_entry_for_layout(schema, &format, layout);
+    let settings = LayoutFileSettings {
+        file: layout
+            .file
+            .clone()
+            .or_else(|| entry.as_ref().map(|entry| entry.file.clone())),
+        split: layout
+            .split
+            .or_else(|| entry.as_ref().and_then(|entry| entry.split)),
+        builds: Some(builds),
+    };
+    let command = with_project_command(app, &table, |project, table| {
+        SchemaCommand::set_layout_file_settings(project, table, format.clone(), settings.clone())
+    });
+    match command {
+        Ok(command) => {
+            run_command(
+                app,
+                ui,
+                doc_key,
+                &table,
+                command,
+                "edit file builds",
+                |_| {},
+            );
+        }
+        Err(error) => status::set_message(ui, app.status, error),
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum LayoutSetting {
+    File,
+    Split,
+}
+
+fn layout_settings_edit(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    doc_key: &DocKey,
+    setting: LayoutSetting,
+    text: &str,
+) {
+    let Some(table) = schema_table(doc_key) else {
+        return;
+    };
+    let Some(open) = app.open.as_ref() else {
+        return;
+    };
+    let Some(schema) = open.project.schema(&table) else {
+        return;
+    };
+    let Some(state) =
+        document_index(app, doc_key).and_then(|index| app.documents[index].schema_doc.as_ref())
+    else {
+        return;
+    };
+    let Some(format) = state.selected_layout_name().map(str::to_owned) else {
+        return;
+    };
+    let Some(layout) = schema.layout(format.as_str()) else {
+        return;
+    };
+    let entry = eostudio_core::schema::file_entry_for_layout(schema, &format, layout);
+    let current_file = layout
+        .file
+        .clone()
+        .or_else(|| entry.as_ref().map(|entry| entry.file.clone()));
+    let current_split = layout
+        .split
+        .or_else(|| entry.as_ref().and_then(|entry| entry.split));
+    let current_builds = eostudio_core::schema::resolved_builds(schema, &format, layout);
+    let mut settings = LayoutFileSettings {
+        file: current_file,
+        split: current_split,
+        builds: Some(current_builds),
+    };
+    match setting {
+        LayoutSetting::File => {
+            let file = text.trim();
+            settings.file = if file.is_empty() {
+                None
+            } else {
+                Some(file.to_owned())
+            };
+        }
+        LayoutSetting::Split => {
+            let split = text.trim();
+            if split.is_empty() {
+                settings.split = None;
+            } else {
+                match split.parse::<u32>() {
+                    Ok(value) if value > 0 => settings.split = Some(value),
+                    _ => {
+                        status::set_message(
+                            ui,
+                            app.status,
+                            "Enter a number of records from 1, or leave it empty.",
+                        );
+                        return;
+                    }
+                }
+            }
+        }
+    }
+    let coalesce = if let Some(index) = document_index(app, doc_key) {
+        let document = &mut app.documents[index];
+        let continues = document.text_edit_continues_next(text);
+        if !continues {
+            app.project_undo.seal();
+        }
+        true
+    } else {
+        false
+    };
+    let command = with_project_command(app, &table, |project, table| {
+        SchemaCommand::set_layout_file_settings(project, table, format.clone(), settings.clone())
+    });
+    let label = match setting {
+        LayoutSetting::File => "edit file name",
+        LayoutSetting::Split => "edit split size",
+    };
+    match command {
+        Ok(command) => {
+            run_command_coalesced(app, ui, doc_key, &table, command, label, coalesce, |_| {});
+        }
+        Err(error) => status::set_message(ui, app.status, error),
+    }
+}
+
 fn schema_table(doc_key: &DocKey) -> Option<String> {
     match doc_key {
         DocKey::Schema(table) => Some(table.clone()),
@@ -2528,7 +2839,8 @@ fn field_cell_edit(
                         !value.is_empty()
                             && (value.eq_ignore_ascii_case(trimmed)
                                 || label.eq_ignore_ascii_case(trimmed)
-                                || crate::display::table_title(value).eq_ignore_ascii_case(trimmed))
+                                || crate::display::table_title_in(Some(&project), value)
+                                    .eq_ignore_ascii_case(trimmed))
                     });
                     match mapped {
                         Some((value, _)) => Ok(Some(FieldRef::Table(value.clone()))),

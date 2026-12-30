@@ -2045,7 +2045,7 @@ fn lookup_icon(
     table: &str,
     key: Option<&Key>,
 ) -> (Image, Option<ThumbKey>) {
-    let fallback = eostudio::table_icons::table_icon(table);
+    let fallback = eostudio::table_icons::table_icon_in(Some(project), table);
     let icon_key = key.and_then(|key| {
         let record = project.tables.get(table)?.get(key)?;
         eostudio::thumbs::record_icon(project, table, record)
@@ -2588,9 +2588,9 @@ fn build_stack_list(
     let mut stamp_rows = Vec::with_capacity(rows_records.len());
     for (index, record) in rows_records.iter().enumerate() {
         let (caption, icon_key, table) = stamp_entry(def, record, project, index);
-        let fallback_image = *table_fallbacks
-            .entry(table.clone())
-            .or_insert_with(|| images.push(eostudio::table_icons::table_icon(&table)));
+        let fallback_image = *table_fallbacks.entry(table.clone()).or_insert_with(|| {
+            images.push(eostudio::table_icons::table_icon_in(Some(project), &table))
+        });
         if let Some(key) = &icon_key
             && !palette.thumb_indices.contains_key(key)
             && let Some(thumbs) = thumbs

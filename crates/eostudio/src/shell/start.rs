@@ -13,7 +13,7 @@ use bevel::{
     LinkLabel, ListItem, ListView, Panel, ScrollBox, TimerId, Ui,
 };
 use eostudio::icons::{self, Icon};
-use eostudio::table_icons::table_icon_kind;
+use eostudio::table_icons::{table_icon_kind, table_icon_kind_in};
 use eostudio::thumbs::{ThumbKey, ThumbSize, record_icon};
 use eostudio_core::project::Project;
 use eostudio_core::validate::{Problem, Severity};
@@ -70,6 +70,14 @@ pub enum GitSummary {
     },
 }
 
+/// The visible caption, hint and icon of a quick-create button.
+#[derive(Debug, Clone)]
+pub struct QuickPresentation {
+    pub caption: String,
+    pub hint: String,
+    pub icon: Icon,
+}
+
 /// A quick-create button target.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum QuickAction {
@@ -105,6 +113,7 @@ pub struct StartModel {
     pub info_count: usize,
     pub git: Option<GitSummary>,
     pub quick_actions: Vec<QuickAction>,
+    pub quick_presentations: Vec<QuickPresentation>,
     pub build_targets: Vec<BuildTargetEntry>,
 }
 
@@ -196,9 +205,9 @@ fn project_key(app: &App) -> Option<String> {
     })
 }
 
-fn document_kind(key: &DocKey) -> String {
+fn document_kind(project: Option<&Project>, key: &DocKey) -> String {
     match key {
-        DocKey::Record { table, .. } => display::table_singular_title(table),
+        DocKey::Record { table, .. } => display::table_singular_title_in(project, table),
         DocKey::Map(_) => "Map".to_owned(),
         DocKey::Quest(_) => "Quest".to_owned(),
         DocKey::Gfx(_) => "Graphics".to_owned(),
@@ -274,9 +283,9 @@ fn ready_gfx_thumbnail(
     None
 }
 
-fn document_icon(key: &DocKey) -> Icon {
+fn document_icon(project: Option<&Project>, key: &DocKey) -> Icon {
     match key {
-        DocKey::Record { table, .. } => table_icon_kind(table),
+        DocKey::Record { table, .. } => table_icon_kind_in(project, table),
         DocKey::Map(_) => table_icon_kind("maps"),
         DocKey::Quest(_) => table_icon_kind("quests"),
         DocKey::Gfx(_) | DocKey::GfxSheet { .. } | DocKey::GfxPaint { .. } => {
@@ -333,7 +342,10 @@ fn quick_actions(project: &Project) -> Vec<QuickAction> {
                 crate::shell::project_tree::table_order_rank(&left.0)
                     .cmp(&crate::shell::project_tree::table_order_rank(&right.0))
             })
-            .then_with(|| display::table_title(&left.0).cmp(&display::table_title(&right.0)))
+            .then_with(|| {
+                display::table_title_in(Some(project), &left.0)
+                    .cmp(&display::table_title_in(Some(project), &right.0))
+            })
     });
     let mut actions: Vec<QuickAction> = tables
         .into_iter()
@@ -345,30 +357,33 @@ fn quick_actions(project: &Project) -> Vec<QuickAction> {
     actions
 }
 
-fn quick_caption(action: &QuickAction) -> String {
+fn quick_caption(project: &Project, action: &QuickAction) -> String {
     match action {
         QuickAction::Table(table) => {
-            format!("New {}\u{2026}", display::table_singular_title(table))
+            format!(
+                "New {}\u{2026}",
+                display::table_singular_title_in(Some(project), table)
+            )
         }
         QuickAction::Map => "New Map\u{2026}".to_owned(),
         QuickAction::Quest => "New Quest\u{2026}".to_owned(),
     }
 }
 
-fn quick_hint(action: &QuickAction) -> String {
+fn quick_hint(project: &Project, action: &QuickAction) -> String {
     match action {
         QuickAction::Table(table) => format!(
             "Create a new {}",
-            display::table_singular_noun(table).to_lowercase()
+            display::table_singular_noun_in(Some(project), table)
         ),
         QuickAction::Map => "Create a new map".to_owned(),
         QuickAction::Quest => "Create a new quest".to_owned(),
     }
 }
 
-fn quick_icon(action: &QuickAction) -> Icon {
+fn quick_icon(project: &Project, action: &QuickAction) -> Icon {
     match action {
-        QuickAction::Table(table) => table_icon_kind(table),
+        QuickAction::Table(table) => table_icon_kind_in(Some(project), table),
         QuickAction::Map => table_icon_kind("maps"),
         QuickAction::Quest => table_icon_kind("quests"),
     }
@@ -436,8 +451,8 @@ pub fn build_model(app: &App) -> StartModel {
             };
             recent_docs.push(RecentDocEntry {
                 name: document_title(Some(project), &key),
-                kind: document_kind(&key),
-                icon: document_icon(&key).index(),
+                kind: document_kind(Some(project), &key),
+                icon: document_icon(Some(project), &key).index(),
                 thumb,
                 thumb_image,
                 key,
@@ -524,6 +539,14 @@ pub fn build_model(app: &App) -> StartModel {
         info_count,
         git,
         quick_actions: quick_actions(project),
+        quick_presentations: quick_actions(project)
+            .iter()
+            .map(|action| QuickPresentation {
+                caption: quick_caption(project, action),
+                hint: quick_hint(project, action),
+                icon: quick_icon(project, action),
+            })
+            .collect(),
         build_targets,
     }
 }
@@ -881,9 +904,9 @@ pub fn layout_and_apply(
 
     // Estimate quick-create columns from the action captions and font.
     let max_quick_w = model
-        .quick_actions
+        .quick_presentations
         .iter()
-        .map(|action| ui.text_size(&quick_caption(action), false).width + 16 + 4 + 24)
+        .map(|presentation| ui.text_size(&presentation.caption, false).width + 16 + 4 + 24)
         .max()
         .unwrap_or(120);
     let quick_inner_w = col_w - PAD * 2;
@@ -1352,11 +1375,10 @@ pub fn apply_model(ui: &mut Ui<Msg>, page: &StartPage, model: &StartModel, geom:
 
     // Quick create.
     for (index, button) in page.quick_buttons.iter().enumerate() {
-        if let Some(action) = model.quick_actions.get(index) {
-            let caption = quick_caption(action);
-            ui[*button].set_caption(caption);
-            ui[*button].set_image(Some(icons::image(quick_icon(action))));
-            ui[*button].set_hint(quick_hint(action));
+        if let Some(presentation) = model.quick_presentations.get(index) {
+            ui[*button].set_caption(presentation.caption.clone());
+            ui[*button].set_image(Some(icons::image(presentation.icon)));
+            ui[*button].set_hint(presentation.hint.clone());
             ui[*button].set_visible(true);
             ui[*button].set_enabled(true);
             ui[*button].set_tab_stop(true);

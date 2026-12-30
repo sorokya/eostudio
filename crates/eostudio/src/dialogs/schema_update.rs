@@ -3,6 +3,8 @@
 //! checkboxes (additive checked by default, destructive unchecked with a
 //! warning), and applies the selected changes as one undoable schema edit.
 
+use std::collections::BTreeMap;
+
 use bevel::{
     Anchors, BorderStyle, Button, CheckBox, ComboBox, ComboStyle, FormId, Handle, Label, ScrollBox,
     Ui,
@@ -33,6 +35,7 @@ pub struct SchemaUpdateDialog {
     pub preset_index: usize,
     pub checks: Vec<Handle<CheckBox<Msg>>>,
     pub headings: Vec<Handle<Label>>,
+    pub table_titles: BTreeMap<String, String>,
 }
 
 pub fn show_schema_update_dialog(
@@ -142,6 +145,11 @@ pub fn show_schema_update_dialog(
     form.ui().focus(preset_combo);
     let mut dialog = SchemaUpdateDialog {
         form: form.id(),
+        table_titles: project
+            .schemas
+            .keys()
+            .map(|table| (table.clone(), display::table_title_in(Some(project), table)))
+            .collect(),
         preset_combo,
         scroll,
         summary,
@@ -194,7 +202,7 @@ fn populate(ui: &mut Ui<Msg>, dialog: &mut SchemaUpdateDialog, project: &Project
         dialog.headings.push(label);
     }
     for (table, entries) in grouped {
-        let title = display::table_title(table);
+        let title = display::table_title_in(Some(project), table);
         let heading = ui.add(
             dialog.scroll,
             Label::new(title)
@@ -280,7 +288,13 @@ fn refresh_summary(ui: &mut Ui<Msg>, dialog: &SchemaUpdateDialog) {
             .plan
             .grouped()
             .into_iter()
-            .map(|(table, _)| display::table_title(table))
+            .map(|(table, _)| {
+                dialog
+                    .table_titles
+                    .get(table)
+                    .cloned()
+                    .unwrap_or_else(|| table.to_owned())
+            })
             .collect();
         format!(
             "{selected} of {total} {} selected in {} ({preset}).",
@@ -364,19 +378,24 @@ fn apply_selected(app: &mut App, ui: &mut Ui<Msg>, all: bool) {
         status::set_message(ui, app.status, "No schema changes selected");
         return;
     }
+    let changed: Vec<String> = plan
+        .grouped()
+        .into_iter()
+        .filter_map(|(table, entries)| {
+            entries
+                .iter()
+                .any(|(index, _)| selected.get(*index).copied().unwrap_or(false))
+                .then(|| {
+                    open.project
+                        .schema(table)
+                        .and_then(|schema| schema.label.clone())
+                        .unwrap_or_else(|| display::table_title(table))
+                })
+        })
+        .collect();
     let command = Command::Composite(commands);
     match app.execute_project_command(ui, command) {
         Ok(notice) => {
-            let changed: Vec<String> = plan
-                .grouped()
-                .into_iter()
-                .filter_map(|(table, entries)| {
-                    entries
-                        .iter()
-                        .any(|(index, _)| selected.get(*index).copied().unwrap_or(false))
-                        .then(|| display::table_title(table))
-                })
-                .collect();
             let count = selected.iter().filter(|checked| **checked).count();
             let message = format!(
                 "Updated {} schema{} from {} ({} {} selected)",

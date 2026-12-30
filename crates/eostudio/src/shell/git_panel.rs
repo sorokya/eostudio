@@ -13,6 +13,8 @@ use bevel::{
     ImageList, Label, LinkLabel, ListGroup, ListItem, ListView, ListViewStyle, Menu, MenuItem,
     ModalResult, Panel, Point, Tooltip, Ui,
 };
+use eostudio::icons::Icon;
+use eostudio::table_icons::table_icon_kind_in;
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
 use eostudio_git::{
@@ -25,23 +27,13 @@ use crate::documents::DocKey;
 use crate::msg::{GitBranchDialogKind, GitConfirmKind, GitMsg, GitOperation, GitRowAction, Msg};
 use crate::shell::status;
 
-const ICON_ITEMS: usize = 0;
-const ICON_NPCS: usize = 1;
-const ICON_SPELLS: usize = 2;
-const ICON_CLASSES: usize = 3;
-const ICON_SHOPS: usize = 4;
-const ICON_INNS: usize = 5;
-const ICON_SKILL_MASTERS: usize = 6;
-const ICON_DROPS: usize = 7;
-const ICON_TALK: usize = 8;
-const ICON_MAPS: usize = 9;
-const ICON_QUESTS: usize = 10;
-const ICON_GRAPHICS: usize = 11;
-const ICON_STRINGS: usize = 12;
-const ICON_HELP: usize = 13;
-const ICON_SCHEMAS: usize = 14;
-const ICON_FORMULAS: usize = 15;
-const ICON_DEFAULT: usize = 16;
+const ICON_MAPS: usize = Icon::Maps as usize;
+const ICON_QUESTS: usize = Icon::Quests as usize;
+const ICON_GRAPHICS: usize = Icon::Graphics as usize;
+const ICON_STRINGS: usize = Icon::Strings as usize;
+const ICON_SCHEMAS: usize = Icon::Schemas as usize;
+const ICON_FORMULAS: usize = Icon::Formulas as usize;
+const ICON_DEFAULT: usize = Icon::Default as usize;
 
 /// Status and branch information fetched on a background task.
 #[derive(Debug, Clone)]
@@ -267,50 +259,14 @@ pub(crate) fn refresh_theme(ui: &mut Ui<Msg>, widgets: &GitWidgets) {
 
 fn base_images() -> ImageList {
     let mut images = ImageList::new(16, 16);
-    for table in [
-        "items",
-        "npcs",
-        "spells",
-        "classes",
-        "shops",
-        "inns",
-        "skill_masters",
-        "drops",
-        "talk",
-        "maps",
-        "quests",
-        "graphics",
-        "strings",
-        "help",
-        "schemas",
-        "formulas",
-        "",
-    ] {
-        images.add(&eostudio::table_icons::table_icon(table));
+    for icon in Icon::ALL {
+        images.add(&eostudio::icons::image(*icon));
     }
     images
 }
 
-fn icon_index(table: &str) -> usize {
-    match table {
-        "items" => ICON_ITEMS,
-        "npcs" => ICON_NPCS,
-        "spells" => ICON_SPELLS,
-        "classes" => ICON_CLASSES,
-        "shops" => ICON_SHOPS,
-        "inns" => ICON_INNS,
-        "skill_masters" => ICON_SKILL_MASTERS,
-        "drops" => ICON_DROPS,
-        "talk" => ICON_TALK,
-        "maps" => ICON_MAPS,
-        "quests" => ICON_QUESTS,
-        "graphics" | "gfx" => ICON_GRAPHICS,
-        "strings" | "client_strings" => ICON_STRINGS,
-        "help" | "help_pages" => ICON_HELP,
-        "schemas" | "schema" => ICON_SCHEMAS,
-        "formulas" | "formula" => ICON_FORMULAS,
-        _ => ICON_DEFAULT,
-    }
+fn icon_index(project: Option<&Project>, table: &str) -> usize {
+    table_icon_kind_in(project, table) as usize
 }
 
 /// Builds the Git panel body: branch and action toolbar, commit box, notice
@@ -563,14 +519,14 @@ fn record_table_rank(table: &str) -> u8 {
     }
 }
 
-fn group_for(mapping: &ProjectPath) -> (u8, String, usize) {
+fn group_for(project: Option<&Project>, mapping: &ProjectPath) -> (u8, String, usize) {
     match mapping.kind {
         PathKind::Record => {
             let table = mapping.table.as_deref().unwrap_or("");
             (
                 record_table_rank(table),
-                crate::git_diff_doc::table_title(table),
-                icon_index(table),
+                crate::display::table_title_in(project, table),
+                icon_index(project, table),
             )
         }
         PathKind::Map => (100, "Maps".to_owned(), ICON_MAPS),
@@ -594,7 +550,7 @@ fn build_rows(project: Option<&Project>, statuses: &[FileStatus]) -> Vec<GitRow>
         let (group_rank, group_title, icon) = if file.conflicted {
             (0, "Merge Conflicts".to_owned(), ICON_DEFAULT)
         } else {
-            group_for(&mapping)
+            group_for(project, &mapping)
         };
         let name = crate::git_diff_doc::path_display_name(project, &file.path);
         let status_text = status_text(file);

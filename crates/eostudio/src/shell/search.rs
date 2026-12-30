@@ -4,11 +4,11 @@
 //! pages, formulas, schemas and settings pages, plus the live command
 //! registry from `shell::commands`.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Instant;
 
 use bevel::{Handle, Image, PickList, PickRow, Point, Ui, WidgetId};
-use eostudio::table_icons::table_icon;
+use eostudio::table_icons::{table_icon, table_icon_in};
 use eostudio::thumbs::{ThumbKey, record_icon};
 use eostudio_core::gfx_lib;
 use eostudio_core::keys::Key;
@@ -167,6 +167,8 @@ pub struct SearchState {
     pub pick: Handle<PickList<Msg>>,
     /// Project/settings entries cached until the project revision changes.
     pub project_entries: Vec<SearchEntry>,
+    /// Display titles of the project's tables for picker group headings.
+    table_titles: BTreeMap<String, String>,
     /// All entries offered by the currently open picker (project + commands).
     pub entries: Vec<SearchEntry>,
     index_key: Option<(Option<u64>, bool)>,
@@ -198,6 +200,7 @@ impl SearchState {
         Self {
             pick,
             project_entries: Vec::new(),
+            table_titles: BTreeMap::new(),
             entries: Vec::new(),
             index_key: None,
             shown: Vec::new(),
@@ -405,8 +408,8 @@ fn build_base_entries(project: Option<&Project>) -> Vec<SearchEntry> {
             let right_id = lock.and_then(|lock| lock.id_of(right)).unwrap_or(u32::MAX);
             left_id.cmp(&right_id).then_with(|| left.cmp(right))
         });
-        let fallback = Some(table_icon(table));
-        let kind = crate::display::table_singular_title(table);
+        let fallback = Some(table_icon_in(Some(project), table));
+        let kind = crate::display::table_singular_title_in(Some(project), table);
         for key in keys {
             let record = &records[key];
             let id = lock.and_then(|lock| lock.id_of(key));
@@ -658,7 +661,10 @@ fn build_base_entries(project: Option<&Project>) -> Vec<SearchEntry> {
     let mut schema_keys: Vec<&String> = project.schemas.keys().collect();
     schema_keys.sort();
     for table in schema_keys {
-        let title = format!("{} schema", crate::display::table_title(table));
+        let title = format!(
+            "{} schema",
+            crate::display::table_title_in(Some(project), table)
+        );
         let doc = DocKey::Schema(table.clone());
         entries.push(entry(
             SearchAction::Open(doc.clone()),
@@ -930,6 +936,16 @@ fn entry_rank(item: &SearchEntry, needle: &str) -> Option<EntryMatch> {
     None
 }
 
+fn search_group_title(group: &SearchGroup, table_titles: &BTreeMap<String, String>) -> String {
+    match group {
+        SearchGroup::Table(table) => table_titles
+            .get(table)
+            .cloned()
+            .unwrap_or_else(|| crate::display::table_title(table)),
+        other => other.title(),
+    }
+}
+
 fn compute_results(state: &mut SearchState) {
     let raw = state.filter.trim().to_owned();
     let (command_only, needle) = match raw.strip_prefix('>') {
@@ -978,7 +994,10 @@ fn compute_results(state: &mut SearchState) {
         }
         groups.sort_by_key(|(group, _)| group_order(state.mode, group));
         for (group, members) in groups {
-            rows.push(SearchRow::Heading(group.title()));
+            rows.push(SearchRow::Heading(search_group_title(
+                &group,
+                &state.table_titles,
+            )));
             for index in members {
                 rows.push(SearchRow::Entry(index));
                 shown.push(index);
@@ -1053,7 +1072,10 @@ fn compute_results(state: &mut SearchState) {
         }
         for (group, mut members) in regular {
             members.sort_by_key(|&(rank, index)| (rank, index));
-            rows.push(SearchRow::Heading(group.title()));
+            rows.push(SearchRow::Heading(search_group_title(
+                &group,
+                &state.table_titles,
+            )));
             for (_, index) in members {
                 rows.push(SearchRow::Entry(index));
                 shown.push(index);
@@ -1117,6 +1139,20 @@ impl App {
         let project = self.open.as_ref().map(|open| open.project.as_ref());
         let key = (project.map(Project::revision), project.is_some());
         self.search_state.project_entries = build_base_entries(project);
+        if let Some(project) = project {
+            self.search_state.table_titles = project
+                .schemas
+                .keys()
+                .map(|table| {
+                    (
+                        table.clone(),
+                        crate::display::table_title_in(Some(project), table),
+                    )
+                })
+                .collect();
+        } else {
+            self.search_state.table_titles.clear();
+        }
         self.search_state.index_key = Some(key);
     }
 

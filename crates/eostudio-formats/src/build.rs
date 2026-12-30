@@ -304,9 +304,9 @@ pub fn run_export(
     let losses: LossReport;
     match target.format {
         TargetFormat::Vanilla => {
-            let exported = vanilla::export(project).map_err(Box::new)?;
-            losses = LossReport::new("export", "project", "vanilla");
-            files.extend(exported.into_iter().map(|file| BuildFile {
+            let export = vanilla::export_with_losses(project).map_err(Box::new)?;
+            losses = export.losses;
+            files.extend(export.files.into_iter().map(|file| BuildFile {
                 path: file.path,
                 bytes: file.bytes,
             }));
@@ -314,7 +314,8 @@ pub fn run_export(
         TargetFormat::Client => {
             let exported =
                 client::export(project, options.fs, options.project_root).map_err(Box::new)?;
-            losses = LossReport::new("export", "project", "client");
+            losses =
+                vanilla::missing_file_losses(project, eostudio_core::schema::BuildKind::Client);
             files.extend(exported.into_iter().map(|file| BuildFile {
                 path: file.path,
                 bytes: file.bytes,
