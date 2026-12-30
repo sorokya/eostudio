@@ -49,6 +49,7 @@ pub struct TargetsDialog {
     #[allow(dead_code)] // kept for tests and dialog focus
     pub ok: Handle<Button<Msg>>,
     pub pending: BTreeMap<String, Target>,
+    pub original_outputs: BTreeMap<String, String>,
     pub project_root: String,
     pub protected_dirs: Vec<String>,
     pub protected_files: Vec<String>,
@@ -259,6 +260,10 @@ pub fn show_targets_dialog(
         restore_button,
         ok,
         pending: targets.clone(),
+        original_outputs: targets
+            .iter()
+            .map(|(name, target)| (name.clone(), target.output.clone()))
+            .collect(),
         project_root: project_root.to_owned(),
         protected_dirs: protected_dirs.to_vec(),
         protected_files: protected_files.to_vec(),
@@ -649,6 +654,10 @@ impl App {
             }
         }
         let pending = dialog.pending.clone();
+        let original_outputs = dialog.original_outputs.clone();
+        let project_root = dialog.project_root.clone();
+        let protected_dirs = dialog.protected_dirs.clone();
+        let protected_files = dialog.protected_files.clone();
         let dialog = self.targets_dialog.take();
         if let Some(dialog) = dialog {
             ui.close(dialog.form);
@@ -657,22 +666,20 @@ impl App {
         if let Some(build) = reopen_build.as_ref() {
             ui.close(build.form);
         }
-        let project_consent = self.open.as_ref().map(|open| {
-            (
-                crate::settings::Settings::project_key(&open.path),
-                open.path.to_string_lossy().into_owned(),
-                Vec::new(),
-                Vec::new(),
-            )
-        });
+        let project_consent = self
+            .open
+            .as_ref()
+            .map(|open| crate::settings::Settings::project_key(&open.path));
         self.edit_project(|project, _| {
             project.manifest.targets = pending.clone();
             project.mark_manifest_dirty();
         });
-        if let Some((project_key, project_root, protected_dirs, protected_files)) = project_consent
-        {
+        if let Some(project_key) = project_consent {
             let mut changed = false;
-            for target in pending.values() {
+            for (name, target) in &pending {
+                if original_outputs.get(name) == Some(&target.output) {
+                    continue;
+                }
                 if let Ok(Some(folder)) = eostudio_core::project::check_output_target(
                     &project_root,
                     &target.output,

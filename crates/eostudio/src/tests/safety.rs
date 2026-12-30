@@ -570,3 +570,86 @@ fn project_output_folders_are_refused_in_app_and_build_targets() {
         ],
     );
 }
+
+#[test]
+fn build_targets_only_consents_to_changed_outside_targets() {
+    let temp = TempDir::new("r12-targets-consent");
+    let project = temp.path.join("project");
+    empty_project(
+        &project,
+        &[("first", "../outside-a"), ("second", "../outside-b")],
+    );
+    let (mut h, hooks) = open_app(&temp, "targets-consent", &project);
+
+    // Pressing OK without changing any folder approves nothing.
+    h.send(Msg::Menu(MenuMsg::ManageTargets));
+    h.paint();
+    let ok = h.app().targets_dialog.as_ref().expect("targets dialog").ok;
+    h.click_widget(ok);
+    h.paint();
+    assert!(h.app().targets_dialog.is_none());
+
+    h.send(Msg::Menu(MenuMsg::BuildTarget("second".to_owned())));
+    h.paint();
+    let _ = wait_for_button(&mut h, "Build There");
+    assert!(
+        h.app().build_state.pending_outside.is_some(),
+        "an untouched outside target still asks"
+    );
+    let cancel = dialog_button(&mut h, "Cancel").expect("cancel consent");
+    h.click_widget(cancel);
+    wait_until(&mut h, "consent dialog to close", |app| {
+        app.build_state.pending_outside.is_none()
+    });
+
+    // Change only the first target's folder in Build Targets.
+    h.send(Msg::Menu(MenuMsg::ManageTargets));
+    h.paint();
+    let (row, output_edit) = {
+        let dialog = h.app().targets_dialog.as_ref().expect("targets dialog");
+        let row = dialog
+            .names
+            .iter()
+            .position(|name| name == "first")
+            .expect("first row");
+        (row, dialog.output_edit)
+    };
+    h.send(Msg::Work(WorkMsg::TargetsSelect(row)));
+    h.paint();
+    let changed = "../outside-c/".to_owned();
+    h.ui()[output_edit].set_text(changed.clone());
+    h.send(Msg::Work(WorkMsg::TargetsOutput(changed)));
+    h.paint();
+    let ok = h.app().targets_dialog.as_ref().expect("targets dialog").ok;
+    h.click_widget(ok);
+    h.paint();
+
+    // The changed target is allowed; the untouched target still asks.
+    h.send(Msg::Menu(MenuMsg::BuildTarget("first".to_owned())));
+    h.paint();
+    assert!(
+        h.app().build_state.pending_outside.is_none(),
+        "the changed folder in Build Targets gave consent"
+    );
+    wait_until(&mut h, "changed target build", |app| {
+        app.build_state.active_token.is_none()
+            && app
+                .output_lines
+                .iter()
+                .any(|line| line.contains("Built Vanilla Server:"))
+    });
+    assert!(temp.path.join("outside-c/marker.txt").is_file());
+
+    h.send(Msg::Menu(MenuMsg::BuildTarget("second".to_owned())));
+    h.paint();
+    let _ = wait_for_button(&mut h, "Build There");
+    assert!(
+        h.app().build_state.pending_outside.is_some(),
+        "the untouched outside target still asks after another target changed"
+    );
+    let cancel = dialog_button(&mut h, "Cancel").expect("cancel consent");
+    h.click_widget(cancel);
+    h.paint();
+    drop(h);
+    drop(hooks);
+}
