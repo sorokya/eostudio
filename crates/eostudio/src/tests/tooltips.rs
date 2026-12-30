@@ -687,3 +687,152 @@ fn every_document_keeps_tooltips_one_short_line() {
         violations.join("\n")
     );
 }
+
+fn r12_near_pointer(
+    h: &mut Harness<App>,
+    form: bevel::FormId,
+    at: bevel::Point,
+    label: &str,
+) -> bevel::Rect {
+    let client = h.form_client_rect(form).expect("form client");
+    let tip = h.ui().popup_rect(0).expect("tooltip popup");
+    let shot = h.render();
+    let desktop_tip = tip.translate(client.origin());
+    assert!(
+        desktop_tip.x >= 0
+            && desktop_tip.y >= 0
+            && desktop_tip.right() <= shot.width as i32
+            && desktop_tip.bottom() <= shot.height as i32,
+        "{label}: tooltip {desktop_tip:?} inside the window {}x{}",
+        shot.width,
+        shot.height
+    );
+    let pointer = bevel::Point::new(at.x - client.x, at.y - client.y);
+    let pointer_rect = bevel::Rect::new(pointer.x - 2, pointer.y - 2, 5, 5);
+    let intersects = |a: bevel::Rect, b: bevel::Rect| {
+        a.x < b.right() && a.right() > b.x && a.y < b.bottom() && a.bottom() > b.y
+    };
+    assert!(
+        !intersects(tip, pointer_rect),
+        "{label}: tooltip {tip:?} hides pointer {pointer:?}"
+    );
+    let dx = if pointer.x < tip.x {
+        tip.x - pointer.x
+    } else if pointer.x >= tip.right() {
+        pointer.x - tip.right() + 1
+    } else {
+        0
+    };
+    let dy = if pointer.y < tip.y {
+        tip.y - pointer.y
+    } else if pointer.y >= tip.bottom() {
+        pointer.y - tip.bottom() + 1
+    } else {
+        0
+    };
+    assert!(
+        dx <= 32 && dy <= 32,
+        "{label}: tooltip {tip:?} far from pointer {pointer:?} (dx {dx}, dy {dy})"
+    );
+    tip
+}
+
+#[test]
+fn r12_npc_table_graphic_tooltip_stays_near_the_pointer() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r12-npc-tooltip") else {
+        eprintln!("skipping r12_npc_table_graphic_tooltip: test data is missing");
+        return;
+    };
+    h.ui().set_tooltip_options(bevel::TooltipOptions {
+        initial: Duration::ZERO,
+        reshow: Duration::ZERO,
+        autopop: Duration::ZERO,
+        max_width: 0,
+    });
+    let Some(npc_key) = project.tables.get("npcs").and_then(|npcs| {
+        let mut keys: Vec<&Key> = npcs.keys().collect();
+        keys.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+        keys.into_iter()
+            .find(|key| {
+                matches!(
+                    npcs.get(*key).and_then(|record| record.get("graphic_id")),
+                    Some(Value::Int(value)) if *value > 0
+                )
+            })
+            .cloned()
+    }) else {
+        eprintln!("skipping r12_npc_table_graphic_tooltip: no NPC with a graphic");
+        return;
+    };
+    let doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: npc_key,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    h.paint();
+    let (button, scroll) = {
+        let index = doc_index(&h, &doc);
+        let editor = h.app().documents[index].editor.as_ref().expect("editor");
+        let path = FieldPath::new("graphic_id");
+        let button = *editor
+            .gfx_picker_buttons
+            .get(&path)
+            .expect("NPC graphic picker button");
+        (button, editor.scroll)
+    };
+    crate::editor::record::focus_and_reveal(h.ui(), scroll, button);
+    h.paint();
+    h.click_widget(button);
+    h.paint();
+    let (form, list) = {
+        let picker = h.app().gfx_picker.as_ref().expect("picker open");
+        (picker.form, picker.list)
+    };
+    let list_rect = h.widget_rect(list).expect("picker list visible");
+
+    // Find one visible row near the top of the grid and one near the bottom.
+    let hit_at = |h: &mut Harness<App>, local: bevel::Point| -> bool {
+        let font = h.ui().font().cloned();
+        let metrics = h.ui().theme_metrics();
+        h.ui()[list]
+            .hit_test(local, font.as_ref(), &metrics)
+            .is_some()
+    };
+    let top = (12..list_rect.height)
+        .find_map(|y| {
+            let local = bevel::Point::new(16, y);
+            hit_at(&mut h, local).then_some(bevel::Point::new(list_rect.x + 16, list_rect.y + y))
+        })
+        .expect("a top picker row");
+    let bottom = (12..list_rect.height)
+        .rev()
+        .find_map(|y| {
+            (8..list_rect.width).rev().find_map(|x| {
+                let local = bevel::Point::new(x, y);
+                hit_at(&mut h, local).then_some(bevel::Point::new(list_rect.x + x, list_rect.y + y))
+            })
+        })
+        .expect("a bottom picker row");
+
+    h.pointer_move(top);
+    h.run_timers_after(Duration::from_millis(20));
+    assert!(h.ui().has_tooltip(), "NPC picker tooltip is shown");
+    assert!(
+        h.ui().tooltip_text().is_some_and(|text| !text.is_empty()),
+        "the NPC picker shows its graphic preview tooltip"
+    );
+    let top_tip = r12_near_pointer(&mut h, form, top, "NPC picker top");
+    h.paint();
+    save_app_screenshot(&mut h, "r12-bugs-tooltip-npc-picker-top.png");
+
+    h.pointer_move(bottom);
+    h.run_timers_after(Duration::from_millis(20));
+    assert!(h.ui().has_tooltip(), "NPC picker tooltip near bottom");
+    let bottom_tip = r12_near_pointer(&mut h, form, bottom, "NPC picker bottom");
+    assert!(
+        bottom_tip.y > top_tip.y,
+        "the tooltip follows the pointer down the NPC table: {top_tip:?} -> {bottom_tip:?}"
+    );
+    h.paint();
+    save_app_screenshot(&mut h, "r12-bugs-tooltip-npc-picker-bottom.png");
+}

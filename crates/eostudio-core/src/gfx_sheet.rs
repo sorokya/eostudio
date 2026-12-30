@@ -21,6 +21,7 @@
 //! and writes every sliced frame back at its rectangle, so slicing and
 //! rebuilding an unmodified sheet is pixel-identical.
 
+use crate::gfx_frames::{self, FrameInfo};
 use crate::gfx_lib::{self, LibraryLayout, SheetKind};
 use eostudio_egf::bitmap::Rgba8Image;
 
@@ -125,7 +126,7 @@ pub enum SheetRole {
         frame: u8,
     },
     /// Spell-effect layer strip frame.
-    Effect { layer: u8, frame: u32 },
+    Effect { layer: u8, frame: u32, frames: u32 },
     /// Two-frame `gfx025` spell icon sheet.
     SpellIcon { frame: u32 },
     /// `gfx023` map item pair.
@@ -144,6 +145,8 @@ pub struct SheetFrame {
     pub rect: SheetRect,
     /// Short, plain-language role caption (for example `Walk Down 1`).
     pub caption: String,
+    /// Short plain-language note for the frame tooltip (at most 80 characters).
+    pub hint: String,
     /// Client role/preview metadata.
     pub role: SheetRole,
     /// Index into the complete [`ResourceSliceLayout::frames`] of `resource`.
@@ -216,94 +219,12 @@ pub const fn effect_frame_count(effect_id: u8) -> Option<u32> {
     Some(frames)
 }
 
-fn npc_role(offset: u32) -> Option<(bool, u8, &'static str)> {
-    // Resource offsets from `R = 40*g + 61` (`K/Gfx_mapnpcs.cpp:68-155`;
-    // `docs/rendering/actors.md` §1.1). `front` is the Down-facing sheet;
-    // back is Left-facing (Up/Right reuse them mirrored).
-    Some(match offset {
-        0 => (true, 0, "Stand Down"),
-        1 => (true, 1, "Idle Down"),
-        2 => (false, 0, "Stand Left"),
-        3 => (false, 1, "Idle Left"),
-        4 => (true, 2, "Walk Down 1"),
-        5 => (true, 2, "Walk Down 2"),
-        6 => (true, 2, "Walk Down 3"),
-        7 => (true, 2, "Walk Down 4"),
-        8 => (false, 2, "Walk Left 1"),
-        9 => (false, 2, "Walk Left 2"),
-        10 => (false, 2, "Walk Left 3"),
-        11 => (false, 2, "Walk Left 4"),
-        12 => (true, 6, "Attack Down 1"),
-        13 => (true, 7, "Attack Down 2"),
-        14 => (false, 6, "Attack Left 1"),
-        15 => (false, 7, "Attack Left 2"),
-        16 => (true, 8, "Alt Attack Down"),
-        17 => (false, 8, "Alt Attack Left"),
-        _ => return None,
-    })
-}
-
-fn paperdoll_caption(kind: SheetKind, offset: u32) -> String {
-    match kind {
-        SheetKind::Hair => {
-            let colour = offset / 4 + 1;
-            match offset % 4 {
-                0 => format!("Color {colour} Front Base"),
-                1 => format!("Color {colour} Front Top"),
-                2 => format!("Color {colour} Back Base"),
-                _ => format!("Color {colour} Back Top"),
-            }
-        }
-        SheetKind::Hat => match offset {
-            0 => "Front".to_owned(),
-            1 => "Middle".to_owned(),
-            2 => "Back".to_owned(),
-            _ => format!("Frame {}", offset + 1),
-        },
-        SheetKind::Boots => match offset {
-            0 => "Stand Down".to_owned(),
-            1 => "Stand Left".to_owned(),
-            2..=5 => format!("Walk Down {}", offset - 1),
-            6..=9 => format!("Walk Left {}", offset - 5),
-            10 => "Attack Down 2".to_owned(),
-            11 => "Attack Left 2".to_owned(),
-            12 => "Sit Chair Down".to_owned(),
-            13 => "Sit Chair Left".to_owned(),
-            14 => "Sit Floor Down".to_owned(),
-            15 => "Sit Floor Left".to_owned(),
-            _ => format!("Frame {}", offset + 1),
-        },
-        SheetKind::Armor | SheetKind::Weapon | SheetKind::Shield => match offset {
-            0 => "Stand Down".to_owned(),
-            1 => "Stand Left".to_owned(),
-            2..=5 => format!("Walk Down {}", offset - 1),
-            6..=9 => format!("Walk Left {}", offset - 5),
-            10 => "Cast Down".to_owned(),
-            11 => "Cast Left".to_owned(),
-            12 => "Attack Down 1".to_owned(),
-            13 => "Attack Down 2".to_owned(),
-            14 => "Attack Left 1".to_owned(),
-            15 => "Attack Left 2".to_owned(),
-            16 if kind == SheetKind::Armor => "Sit Chair Down".to_owned(),
-            17 if kind == SheetKind::Armor => "Sit Chair Left".to_owned(),
-            18 if kind == SheetKind::Armor => "Sit Floor Down".to_owned(),
-            19 if kind == SheetKind::Armor => "Sit Floor Left".to_owned(),
-            20 if kind == SheetKind::Armor => "Ranged Attack Down".to_owned(),
-            21 if kind == SheetKind::Armor => "Ranged Attack Left".to_owned(),
-            16 if kind == SheetKind::Weapon => "Attack Down 2 (top)".to_owned(),
-            17 if kind == SheetKind::Weapon => "Ranged Attack Down".to_owned(),
-            18 if kind == SheetKind::Weapon => "Ranged Attack Left".to_owned(),
-            _ => format!("Frame {}", offset + 1),
-        },
-        _ => format!("Frame {}", offset + 1),
-    }
-}
-
 fn push_frame(
     frames: &mut Vec<SheetFrame>,
     resource: u32,
     rect: SheetRect,
     caption: String,
+    hint: String,
     role: SheetRole,
 ) {
     let slice = frames.len();
@@ -311,25 +232,20 @@ fn push_frame(
         resource,
         rect,
         caption,
+        hint,
         role,
         slice,
     });
 }
 
-fn body_label(action: BodyAction, gender: u8, facing: u8, frame: u8) -> String {
-    let gender = if gender == 0 { "Female" } else { "Male" };
-    let facing = if facing == 0 { "Down" } else { "Left" };
-    match action {
-        BodyAction::Stand
-        | BodyAction::Cast
-        | BodyAction::ChairSit
-        | BodyAction::FloorSit
-        | BodyAction::Ranged => format!("{} {gender} {facing}", action.label()),
-        BodyAction::Walk | BodyAction::Attack | BodyAction::Kind => {
-            format!("{} {gender} {facing} {}", action.label(), frame + 1)
-        }
-        BodyAction::Face => format!("{} {gender}", action.label()),
-    }
+fn push_info_frame(
+    frames: &mut Vec<SheetFrame>,
+    resource: u32,
+    rect: SheetRect,
+    info: FrameInfo,
+    role: SheetRole,
+) {
+    push_frame(frames, resource, rect, info.caption, info.hint, role);
 }
 
 fn body_slice_layout(
@@ -353,11 +269,12 @@ fn body_slice_layout(
                         if !rect.fits(width, height) {
                             continue;
                         }
-                        push_frame(
+                        let info = gfx_frames::body_info(action, skin, gender, 0, 0);
+                        push_info_frame(
                             &mut frames,
                             resource,
                             rect,
-                            body_label(action, gender, 0, 0),
+                            info,
                             SheetRole::Body {
                                 action,
                                 skin,
@@ -384,11 +301,12 @@ fn body_slice_layout(
                         1 => 9,
                         _ => 11,
                     };
-                    push_frame(
+                    let info = gfx_frames::body_info(action, skin, 0, 0, col as u8);
+                    push_info_frame(
                         &mut frames,
                         resource,
                         rect,
-                        format!("Kind Skin {skin} {}", col + 1),
+                        info,
                         SheetRole::Body {
                             action,
                             skin,
@@ -456,11 +374,12 @@ fn body_slice_layout(
                                 continue;
                             }
                             let frame = if steps > 1 { step } else { 0 };
-                            push_frame(
+                            let info = gfx_frames::body_info(action, skin, gender, facing, frame);
+                            push_info_frame(
                                 &mut frames,
                                 resource,
                                 rect,
-                                body_label(action, gender, facing, frame),
+                                info,
                                 SheetRole::Body {
                                     action,
                                     skin,
@@ -491,18 +410,18 @@ fn strip_layout(
     count: u32,
     kind: SliceKind,
     layer_name: Option<&str>,
-    role: impl Fn(u32, &str) -> (String, SheetRole),
+    role: impl Fn(u32, &str) -> (FrameInfo, SheetRole),
 ) -> ResourceSliceLayout {
     let mut frames = Vec::new();
     let name = layer_name.unwrap_or("");
     if count <= 1 || width == 0 || height == 0 {
-        let role = role(0, name);
-        push_frame(
+        let (info, frame_role) = role(0, name);
+        push_info_frame(
             &mut frames,
             resource,
             SheetRect::new(0, 0, width, height),
-            role.0,
-            role.1,
+            info,
+            frame_role,
         );
     } else {
         // Client formulas use integer division; any remainder columns stay
@@ -511,8 +430,8 @@ fn strip_layout(
         if frame_w > 0 {
             for frame in 0..count {
                 let rect = SheetRect::new(frame_w * frame, 0, frame_w, height);
-                let (caption, frame_role) = role(frame, name);
-                push_frame(&mut frames, resource, rect, caption, frame_role);
+                let (info, frame_role) = role(frame, name);
+                push_info_frame(&mut frames, resource, rect, info, frame_role);
             }
         }
     }
@@ -574,20 +493,18 @@ pub fn resource_layout(
                 SliceKind::Strip,
                 Some(layer_name),
                 |frame, layer| {
-                    let caption = if count <= 1 {
-                        layer.to_owned()
-                    } else {
-                        format!("{layer} {}", frame + 1)
+                    let layer_id = match layer {
+                        "Base" => 0,
+                        "Blend" => 1,
+                        _ => 2,
                     };
+                    let info = gfx_frames::effect_info(entry_id, layer_id, frame, count);
                     (
-                        caption,
+                        info,
                         SheetRole::Effect {
-                            layer: match layer {
-                                "Base" => 0,
-                                "Blend" => 1,
-                                _ => 2,
-                            },
+                            layer: layer_id,
                             frame,
+                            frames: count,
                         },
                     )
                 },
@@ -598,11 +515,12 @@ pub fn resource_layout(
             if width == 68 && height == 32 {
                 let mut frames = Vec::new();
                 for frame in 0..2u32 {
-                    push_frame(
+                    let info = gfx_frames::spell_icon_info(frame);
+                    push_info_frame(
                         &mut frames,
                         resource,
                         SheetRect::new(34 * frame, 0, 34, 32),
-                        if frame == 0 { "Normal" } else { "Highlighted" }.to_owned(),
+                        info,
                         SheetRole::SpellIcon { frame },
                     );
                 }
@@ -630,27 +548,22 @@ pub fn resource_layout(
                 .unwrap_or(resource);
             let offset = resource.saturating_sub(base);
             let _ = kind;
-            if let Some((front, slot, caption)) = npc_role(offset) {
-                whole_layout_with_role(
-                    resource,
-                    width,
-                    height,
-                    SheetRole::Npc {
-                        offset,
-                        front,
-                        slot,
-                    },
-                    caption,
-                )
-            } else {
-                whole_layout(
-                    resource,
-                    width,
-                    height,
-                    SheetRole::Generic,
-                    &format!("Frame {}", offset + 1),
-                )
-            }
+            let front = matches!(offset, 0 | 1 | 4..=7 | 12 | 13 | 16);
+            let slot = match offset {
+                1 | 3 => 1,
+                4..=11 => ((offset - 4) % 4 + 2) as u8,
+                12 | 14 => 6,
+                13 | 15 => 7,
+                16 | 17 => 8,
+                _ => 0,
+            };
+            let role = SheetRole::Npc {
+                offset,
+                front,
+                slot,
+            };
+            let info = gfx_frames::frame_info(role, entry_id);
+            whole_layout_with_info(resource, width, height, role, info)
         }
         Some(LibraryLayout::Sheets(kind @ SheetKind::MapItem)) => {
             let base = gfx_lib::entry_resources(file, entry_id)
@@ -660,20 +573,16 @@ pub fn resource_layout(
             let offset = resource.saturating_sub(base);
             let icon = offset % 2 == 1;
             match (kind, icon) {
-                (SheetKind::MapItem, false) => whole_layout(
-                    resource,
-                    width,
-                    height,
-                    SheetRole::MapItem { icon: false },
-                    "Ground",
-                ),
-                (SheetKind::MapItem, true) => whole_layout(
-                    resource,
-                    width,
-                    height,
-                    SheetRole::MapItem { icon: true },
-                    "Inventory Icon",
-                ),
+                (SheetKind::MapItem, false) => {
+                    let role = SheetRole::MapItem { icon: false };
+                    let info = gfx_frames::frame_info(role, entry_id);
+                    whole_layout_with_info(resource, width, height, role, info)
+                }
+                (SheetKind::MapItem, true) => {
+                    let role = SheetRole::MapItem { icon: true };
+                    let info = gfx_frames::frame_info(role, entry_id);
+                    whole_layout_with_info(resource, width, height, role, info)
+                }
                 _ => whole_layout(resource, width, height, SheetRole::Generic, "Bitmap"),
             }
         }
@@ -693,13 +602,9 @@ pub fn resource_layout(
                 .next()
                 .unwrap_or(resource);
             let offset = resource.saturating_sub(base);
-            whole_layout_with_role(
-                resource,
-                width,
-                height,
-                SheetRole::Paperdoll { kind, offset },
-                &paperdoll_caption(kind, offset),
-            )
+            let role = SheetRole::Paperdoll { kind, offset };
+            let info = gfx_frames::paperdoll_info(kind, entry_id, offset);
+            whole_layout_with_info(resource, width, height, role, info)
         }
         Some(LibraryLayout::Resources) => {
             // Map tiles (`gfx003`) and walls (`gfx006`) split into four frames
@@ -714,7 +619,21 @@ pub fn resource_layout(
                     4,
                     SliceKind::StaticOrStrip,
                     None,
-                    |frame, _| (format!("Tile {}", frame + 1), SheetRole::MapStrip { frame }),
+                    |frame, _| {
+                        (
+                            FrameInfo {
+                                caption: format!("Tile {}", frame + 1),
+                                hint: String::new(),
+                                facing: None,
+                                action: gfx_frames::FrameAction::Stand,
+                                step: 0,
+                                used: true,
+                                weapon: gfx_frames::PreviewWeapon::Any,
+                                mode: gfx_frames::FrameMode::Picture,
+                            },
+                            SheetRole::MapStrip { frame },
+                        )
+                    },
                 ),
                 Some(6) if width > 120 => strip_layout(
                     resource,
@@ -723,7 +642,21 @@ pub fn resource_layout(
                     4,
                     SliceKind::StaticOrStrip,
                     None,
-                    |frame, _| (format!("Wall {}", frame + 1), SheetRole::MapStrip { frame }),
+                    |frame, _| {
+                        (
+                            FrameInfo {
+                                caption: format!("Wall {}", frame + 1),
+                                hint: String::new(),
+                                facing: None,
+                                action: gfx_frames::FrameAction::Stand,
+                                step: 0,
+                                used: true,
+                                weapon: gfx_frames::PreviewWeapon::Any,
+                                mode: gfx_frames::FrameMode::Picture,
+                            },
+                            SheetRole::MapStrip { frame },
+                        )
+                    },
                 ),
                 Some(3) => whole_layout_with_role(
                     resource,
@@ -772,6 +705,31 @@ fn whole_layout_with_role(
         resource,
         SheetRect::new(0, 0, width, height),
         caption.to_owned(),
+        String::new(),
+        role,
+    );
+    ResourceSliceLayout {
+        resource,
+        width,
+        height,
+        kind: SliceKind::Whole,
+        frames,
+    }
+}
+
+fn whole_layout_with_info(
+    resource: u32,
+    width: u32,
+    height: u32,
+    role: SheetRole,
+    info: FrameInfo,
+) -> ResourceSliceLayout {
+    let mut frames = Vec::new();
+    push_info_frame(
+        &mut frames,
+        resource,
+        SheetRect::new(0, 0, width, height),
+        info,
         role,
     );
     ResourceSliceLayout {
@@ -1274,9 +1232,15 @@ mod tests {
 
     #[test]
     fn npc_captions_and_offsets_follow_the_client_frame_order() {
-        assert_eq!(npc_role(4), Some((true, 2, "Walk Down 1")));
-        assert_eq!(npc_role(15), Some((false, 7, "Attack Left 2")));
-        let layout = resource_layout("gfx021", 1, 105, 23, 23);
+        let walk = gfx_frames::npc_info(7, 4);
+        assert_eq!(walk.caption, "Walk Down 1");
+        assert_eq!(walk.facing, Some(gfx_frames::FrameFacing::Down));
+        assert_eq!(walk.step, 0);
+        let attack = gfx_frames::npc_info(7, 15);
+        assert_eq!(attack.caption, "Attack Left 2");
+        assert_eq!(attack.facing, Some(gfx_frames::FrameFacing::Left));
+        assert_eq!(attack.step, 1);
+        let layout = resource_layout("gfx021", 7, 345, 23, 23);
         assert_eq!(layout.frames.len(), 1);
         assert_eq!(layout.frames[0].caption, "Walk Down 1");
     }
