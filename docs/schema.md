@@ -30,12 +30,14 @@ the built-in presets are the reference copy). Schema commands are wrapped in `ed
 project undo stack with record/map commands.
 
 The schema editor edits every documented schema part: top-level `description`,
-field types/bounds/roles/refs/applies/cases/defaults (scalar, list and struct
+`label`, `singular` and `icon`, field
+types/bounds/roles/refs/applies/cases/defaults (scalar, list and struct
 defaults as TOML text), `reserved`, hints (`label`, `group`, `tab`, `help`,
 `order`, `unit`, `short_label`, `columns`, `labels`, `tooltip`, `widget`),
 groups, enums with flags and attributes, layout encodings and item bindings,
-and layout headers (magic and header items). The map schema adds a **Layers**
-page after Fields for picture layers, tile types and object layers; see
+layout file settings (`file`, `split`, `builds`) and layout headers (magic and
+header items). The map schema adds a **Layers** page after Fields for picture
+layers, tile types and object layers; see
 [Editing maps in the Schema editor](#editing-maps-in-the-schema-editor).
 
 ## File structure
@@ -46,6 +48,9 @@ A schema file is TOML with these top-level keys:
 |---|---|
 | `table` | Table name, e.g. `"shops"`. Required. |
 | `description` | Optional free-form description. |
+| `label` | Optional plural display name, e.g. `"Pets"`. Built-in tables may set it too; the project tree, dialogs, Find and documents use it instead of the built-in name. |
+| `singular` | Optional singular display name, e.g. `"Pet"`, used by New and Add commands and in messages. |
+| `icon` | Optional app icon name from `eostudio_core::schema::ICON_NAMES` (for example `"npcs"` or `"items"`), shown in the project tree, pickers and Find. |
 | `attach_to` | Optional owning table name. Records are stored inside the owning table's records, e.g. drops attached to `npcs`. |
 | `owner_field` | Field in this attached schema holding the owning record's numeric id (e.g. `npc_id`). Required when `attach_to` is set unless a field has the `owner` role. Must be an `int` field. |
 | `[enums.<Name>]` | Enum definition: variant name to integer value, e.g. `Shop = 6`. |
@@ -476,8 +481,51 @@ targets to be known.
 
 ## Layouts
 
-A `[layouts.<format>]` table has:
+A `[layouts.<format>]` table describes one file format for the table's records.
+The built-in tables keep their historical file names, split sizes and builds
+when the file keys below are absent, so projects made with release 0.1.0 open
+unchanged. A custom record type sets its own file:
 
+```toml
+table = "pets"
+label = "Pets"
+singular = "Pet"
+icon = "npcs"
+
+[[fields]]
+name = "name"
+type = "string"
+max_length = 32
+roles = ["name"]
+
+[layouts.vanilla]
+file = "pub/dpt001.epf"
+split = 900
+builds = ["server", "client", "eoserv", "deep"]
+
+[layouts.vanilla.header]
+magic = "EPT"
+```
+
+- `file` — optional project-relative data file path, e.g. `"pub/dpt001.epf"`.
+  It must be a safe relative path: no `..` parts, no absolute or drive paths
+  and no Windows device names (`CON`, `NUL`, `COM1`, ...). It may not clash
+  with another table's file or split part, with `maps/` or `quests/` files, or
+  with any built-in data file. Table names may not clash with project folders
+  (`schema`, `quests`, `gfx`, `client`, `passthrough`, ...).
+- `split` — optional positive number of records per file. When set, a new
+  numbered part starts after that many records (`pub/dpt001.epf`,
+  `pub/dpt002.epf`, ...). Missing means one file. The Vanilla and client
+  builds split tables; EOSERV and Deep always write one file per table.
+- `builds` — optional list of builds that contain this file:
+  `"server"`, `"client"`, `"eoserv"` and/or `"deep"`. When omitted, a built-in
+  table keeps its known builds; a custom file belongs to all four builds (a
+  `deep` layout belongs to the Deep build). A custom table with no file for a
+  build is named in that build's loss report.
+- `eof` — optional boolean (default `false`). When true, import treats the
+  final record named `eof` as an export artifact and export appends one. Only
+  the built-in `items`, `npcs`, `spells` and `classes` Vanilla layouts use it
+  by default; other built-in tables and the Deep `serv_*.epf` files do not.
 - `header` — optional file header table:
   - `magic` — literal magic bytes as a string (`"EIF"`, `"ESF"`, ...).
   - `items` — ordered array of header items:
@@ -487,6 +535,12 @@ A `[layouts.<format>]` table has:
     item records are read until end of file. A pub header may have only
     `magic` (for example eo-protocol's `ShopFile` has `ESF` then records).
 - `items` — ordered array of encoding items for one record body.
+
+Both numbering schemes work for custom tables: positional tables number
+records by their position in the file, while a table with a field carrying the
+`id` role stores the number in each record. Attached tables (`attach_to`) may
+have their own file too; its records are flattened with the owner id on export
+and attached back to their owner records on import.
 
 ### Encoding items
 
@@ -594,6 +648,11 @@ values as `level-above-cap`.
   (`invalid_case_bounds`: not an int field, empty range, or outside the
   encoding capacity) and malformed layout constructs (`invalid_layout`,
   `unknown_encoding`, `unknown_prefix`, `unknown_header_role`);
+- map layer errors (`invalid_map_layer`, `duplicate_map_layer`,
+  `unknown_map_layer_role`): layer keys must be lowercase slugs like record
+  keys (lowercase letters, digits, `_` and `-`, at most 64 characters),
+  `marker_color` and tile-spec `color` attributes must look like `#rrggbb`,
+  and `marker_glyph`/`glyph` must be one character or a symbol name;
 - TOML syntax/type errors (`toml`), located using `toml::de::Error::span`.
 
 ## Map schemas
@@ -601,8 +660,8 @@ values as `level-above-cap`.
 The built-in `maps.toml` project schema describes EMF maps. It uses
 the same fields, enums, enum attributes, groups and layouts as record schemas,
 with four map-specific extensions. Header fields are ordinary top-level
-`[[fields]]`; each layer below is keyed by a unique name that is also its
-map-TOML section name and its synthetic field name in the single-document
+`[[fields]]`; each layer below is keyed by a unique lowercase slug that is also
+its map-TOML section name and its synthetic field name in the single-document
 layout.
 
 ### Graphic layers

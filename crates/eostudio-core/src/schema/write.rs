@@ -19,6 +19,15 @@ pub(super) fn schema_to_toml(schema: &Schema) -> String {
     if let Some(description) = &schema.description {
         key_value(&mut out, "description", &string(description));
     }
+    if let Some(label) = &schema.label {
+        key_value(&mut out, "label", &string(label));
+    }
+    if let Some(singular) = &schema.singular {
+        key_value(&mut out, "singular", &string(singular));
+    }
+    if let Some(icon) = &schema.icon {
+        key_value(&mut out, "icon", &string(icon));
+    }
     if let Some(attachment) = &schema.attach_to {
         key_value(&mut out, "attach_to", &string(&attachment.table));
         key_value(&mut out, "owner_field", &string(&attachment.owner_field));
@@ -269,6 +278,19 @@ fn write_group_hints(out: &mut String, hints: &GroupHints) {
 }
 
 fn write_layout(out: &mut String, format: &str, layout: &Layout) {
+    if let Some(file) = &layout.file {
+        key_value(out, "file", &string(file));
+    }
+    if let Some(split) = layout.split {
+        key_value(out, "split", &split.to_string());
+    }
+    if let Some(builds) = &layout.builds {
+        let names: Vec<String> = builds.iter().map(|build| string(build.name())).collect();
+        key_value(out, "builds", &format!("[{}]", names.join(", ")));
+    }
+    if layout.eof {
+        key_value(out, "eof", "true");
+    }
     if layout.header.magic.is_some()
         || !layout.header.items.is_empty()
         || !layout.header.fields.is_empty()

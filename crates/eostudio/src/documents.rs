@@ -277,7 +277,9 @@ pub fn document_title(project: Option<&Project>, key: &DocKey) -> String {
         DocKey::Text(file) => client_document_title_in(project, file),
         DocKey::Formulas => "Formulas".to_owned(),
         DocKey::ClientDrawing => "Client Drawing".to_owned(),
-        DocKey::Schema(table) => format!("Schema: {}", crate::display::table_title(table)),
+        DocKey::Schema(table) => {
+            format!("Schema: {}", crate::display::table_title_in(project, table))
+        }
         DocKey::GitDiff { path, .. } => format!(
             "Diff: {}",
             crate::git_diff_doc::path_display_name(project, path)

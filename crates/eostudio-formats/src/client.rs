@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use eostudio_core::keys::Key;
 use eostudio_core::project::{Fs, Project};
 use eostudio_core::record::{Record, Value, refs_to_ids};
-use eostudio_core::schema::{ClientStringSchema, Schema, StringDerived, StringLayout};
+use eostudio_core::schema::{BuildKind, FileMap, Schema, StringDerived, StringLayout};
 use eostudio_core::text::encode_cp1252;
 use eostudio_egf::bitmap::{BitmapError, BitmapFormat, decode_dib, encode_dib};
 use eostudio_egf::png::encode_png;
@@ -340,7 +340,7 @@ fn encode_project_text(path: &str, text: &str, meta: &TextMeta) -> Result<Vec<u8
 // ---------------------------------------------------------------------------
 
 struct ParsedClientFiles {
-    pubs: BTreeMap<String, Vec<(String, Vec<u8>)>>,
+    pubs: BTreeMap<String, Vec<(String, Vec<u8>, String)>>,
     gfx: Vec<(String, String, Vec<u8>)>,
     edfs: Vec<(String, String, Vec<u8>)>,
     ehfs: Vec<(String, String, Vec<u8>)>,
@@ -350,24 +350,34 @@ struct ParsedClientFiles {
 
 const SETUP_INI_SKIP_REASON: &str = "per-user client configuration, not tracked";
 
-fn client_pub_table(path: &str) -> Option<&'static str> {
-    let lower = crate::paths::lower_path(path);
-    let rest = lower.strip_prefix("pub/")?;
-    if rest.contains('/') {
-        return None;
-    }
-    let table = vanilla::table_for_path(rest)?;
-    matches!(table, "items" | "npcs" | "spells" | "classes").then_some(table)
+/// Whether `path` is a client pub file for an open project.
+fn client_pub_match(project: &Project, path: &str) -> Option<eostudio_core::schema::FileMatch> {
+    FileMap::for_project(project).classify_for_build(path, BuildKind::Client)
 }
 
-/// Whether `path` is one of the client data files the importer reads.
-///
-/// Matching ignores ASCII case of folders, file names and extensions.
+/// Whether `path` is one of the built-in client data files the importer reads.
+/// Prefer [`recognizes_data_in`] with the open project.
 pub fn recognizes_data(path: &str) -> bool {
-    let lower = crate::paths::lower_path(path);
-    if client_pub_table(&lower).is_some() {
+    let built_in = FileMap::for_preset(eostudio_core::schema::presets::DEFAULT_PRESET)
+        .classify_for_build(path, BuildKind::Client)
+        .is_some();
+    if built_in {
         return true;
     }
+    recognizes_client_file(path)
+}
+
+/// Whether `path` is a client data file of `project` (including custom
+/// record types whose layouts belong to the `client` build).
+pub fn recognizes_data_in(project: &Project, path: &str) -> bool {
+    if client_pub_match(project, path).is_some() {
+        return true;
+    }
+    recognizes_client_file(path)
+}
+
+fn recognizes_client_file(path: &str) -> bool {
+    let lower = crate::paths::lower_path(path);
     if let Some(rest) = lower.strip_prefix("gfx/") {
         let name = rest.rsplit('/').next().unwrap_or(rest);
         if name.ends_with(".egf") {
@@ -391,8 +401,10 @@ pub fn recognizes_data(path: &str) -> bool {
 
 fn parse_client_files(
     files: &[ClientFile],
-    string_schema: &ClientStringSchema,
+    project: &Project,
 ) -> Result<ParsedClientFiles, ClientError> {
+    let string_schema = &project.string_schema;
+    let file_map = FileMap::for_project(project);
     let mut normalized: Vec<(String, &[u8])> = files
         .iter()
         .map(|file| (file.path.replace('\\', "/"), file.bytes.as_slice()))
@@ -419,13 +431,13 @@ fn parse_client_files(
     };
     for (path, bytes) in normalized {
         let lower = crate::paths::lower_path(&path);
-        if let Some(table) = client_pub_table(&path) {
+        if let Some(matched) = file_map.classify_for_build(&path, BuildKind::Client) {
             claim(&mut seen_paths, &path)?;
-            parsed
-                .pubs
-                .entry(table.to_owned())
-                .or_default()
-                .push((path, bytes.to_vec()));
+            parsed.pubs.entry(matched.table.clone()).or_default().push((
+                path,
+                bytes.to_vec(),
+                matched.layout,
+            ));
         } else if let Some(rest) = lower.strip_prefix("gfx/") {
             let name = rest.rsplit('/').next().unwrap_or(rest);
             if let Some(stem) = name.strip_suffix(".egf") {
@@ -477,16 +489,18 @@ struct ParsedPubGroup {
 fn decode_pub_group(
     project: &Project,
     table: &str,
-    files: &[(String, Vec<u8>)],
+    files: &[(String, Vec<u8>, String)],
 ) -> Result<ParsedPubGroup, ClientError> {
     let schema = project
         .schema(table)
         .ok_or_else(|| invalid(table, "schema table is missing from the project"))?;
     let mut path = String::new();
     let mut records = Vec::new();
-    for (file_path, bytes) in files {
+    let mut layout = VANILLA_LAYOUT.to_owned();
+    for (file_path, bytes, part_layout) in files {
+        layout = part_layout.clone();
         let (_part_header, part_records) =
-            codec::decode(schema, VANILLA_LAYOUT, bytes).map_err(|source| ClientError::Codec {
+            codec::decode(schema, part_layout, bytes).map_err(|source| ClientError::Codec {
                 path: file_path.clone(),
                 source,
             })?;
@@ -495,9 +509,9 @@ fn decode_pub_group(
         }
         records.extend(part_records);
     }
-    if vanilla::is_eof_pub_table(table) {
+    if vanilla::is_eof_pub_schema(schema, &layout) {
         // The trailing `eof` record is an export artifact, not a record.
-        vanilla::drop_trailing_eof(&mut records);
+        vanilla::drop_trailing_eof(&mut records, schema);
     }
     Ok(ParsedPubGroup {
         table: table.to_owned(),
@@ -565,7 +579,17 @@ fn compare_pub_group(
         .records
         .iter()
         .enumerate()
-        .map(|(index, record)| ((index as u32) + 1, record.clone()))
+        .map(|(index, record)| {
+            let id = schema
+                .id_field()
+                .and_then(|field| match record.get(&field.name) {
+                    Some(eostudio_core::record::Value::Int(value)) => u32::try_from(*value).ok(),
+                    Some(eostudio_core::record::Value::Enum(value)) => value.parse().ok(),
+                    _ => None,
+                })
+                .unwrap_or((index as u32) + 1);
+            (id, record.clone())
+        })
         .collect();
 
     let ids: BTreeSet<u32> = project_by_id
@@ -656,7 +680,7 @@ pub(crate) fn import_with_policy_mode(
     policy: ConflictPolicy,
     link: bool,
 ) -> Result<ClientImportReport, ClientError> {
-    let parsed = parse_client_files(files, &project.string_schema)?;
+    let parsed = parse_client_files(files, project)?;
     let mut report = ClientImportReport::default();
 
     // 1. Client pubs: decode all groups first so empty-table imports and
@@ -676,7 +700,7 @@ pub(crate) fn import_with_policy_mode(
         if empty {
             imported_tables.insert(group.table.clone());
             if let Some(table_files) = parsed.pubs.get(&group.table) {
-                for (path, bytes) in table_files {
+                for (path, bytes, _layout) in table_files {
                     import_files.push(VanillaFile {
                         path: path.clone(),
                         bytes: bytes.clone(),
@@ -688,8 +712,13 @@ pub(crate) fn import_with_policy_mode(
         }
     }
     if !import_files.is_empty() {
-        let vanilla_report =
-            vanilla::import_with_policy_mode(&import_files, project, policy, link)?;
+        let vanilla_report = vanilla::import_pubs_with_policy_mode(
+            &import_files,
+            project,
+            policy,
+            link,
+            BuildKind::Client,
+        )?;
         report.warnings.extend(vanilla_report.warnings);
         report.link = vanilla_report.link;
         report.conflicts.merge(vanilla_report.conflicts);
@@ -720,9 +749,15 @@ pub(crate) fn import_with_policy_mode(
     report
         .pub_comparisons
         .sort_by(|left, right| left.path.cmp(&right.path));
-    for table in ["items", "npcs", "spells", "classes"] {
-        if let Some(records) = project.tables.get(table) {
-            report.counts.insert(table.to_owned(), records.len());
+    let client_tables: Vec<String> = FileMap::for_project(project)
+        .entries()
+        .iter()
+        .filter(|entry| entry.builds.contains(&BuildKind::Client))
+        .map(|entry| entry.table.clone())
+        .collect();
+    for table in client_tables {
+        if let Some(records) = project.tables.get(&table) {
+            report.counts.insert(table, records.len());
         }
     }
 

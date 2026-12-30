@@ -20,11 +20,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
-use eostudio_core::record::{Record, RefValue, Value, default_record, ids_to_refs, refs_to_ids};
-use eostudio_core::schema::{Field, ScalarEncoding, Schema};
+use eostudio_core::record::{Record, RefValue, Value, ids_to_refs};
+use eostudio_core::schema::{Field, Schema};
 use thiserror::Error;
 
-use crate::codec::{self, CodecError, Header};
+use crate::codec::CodecError;
 use crate::loss::LossReport;
 
 pub mod drops;
@@ -139,11 +139,23 @@ pub fn template_path(name: &str) -> String {
     format!("eoserv/{name}")
 }
 
-/// Whether `path` is one of the EOSERV data files the importer reads.
-///
-/// Matching ignores ASCII case of folders, file names and extensions.
+/// Whether `path` is one of the built-in EOSERV data files the importer
+/// reads. Prefer [`recognizes_data_in`] with the open project.
 pub fn recognizes_data(path: &str) -> bool {
-    if pubs::import_table_for_path(path).is_some()
+    if pubs::recognizes_data(path)
+        || maps::classify_etheos_path(path).is_some()
+        || quests::classify_eoserv_path(path).is_some()
+    {
+        return true;
+    }
+    let lower = crate::paths::lower_path(path);
+    !lower.contains('/') && EOSERV_INI_FILES.contains(&lower.as_str())
+}
+
+/// Whether `path` is an EOSERV data file of `project` (including custom
+/// record types whose layouts belong to the `eoserv` build).
+pub fn recognizes_data_in(project: &Project, path: &str) -> bool {
+    if pubs::classify_path(project, path).is_some()
         || maps::classify_etheos_path(path).is_some()
         || quests::classify_eoserv_path(path).is_some()
     {
@@ -191,26 +203,6 @@ pub fn split_list(value: &str) -> Vec<&str> {
         return Vec::new();
     }
     value.split(',').map(str::trim).collect()
-}
-
-fn table_singular(table: &str) -> &'static str {
-    match table {
-        "items" => "item",
-        "npcs" => "npc",
-        "spells" => "spell",
-        "classes" => "class",
-        "shops" => "shop",
-        "skill_masters" => "skill_master",
-        "drops" => "drop",
-        "inns" => "inn",
-        "talk" => "talk",
-        _ => "record",
-    }
-}
-
-/// Positional id assigned to a record in a pub table (1-based).
-fn positional_id(index: usize) -> u32 {
-    (index as u32) + 1
 }
 
 /// Imports an EOSERV/etheos data folder (in-memory file list) into `project`.
@@ -294,10 +286,8 @@ pub(crate) fn import_with_policy_mode(
     for file in normalized {
         let original = file.path.clone();
         let lower = crate::paths::lower_path(&original);
-        if let Some(table) = pubs::import_table_for_path(&original) {
-            let canonical = pubs::pub_path(table)
-                .map(str::to_owned)
-                .unwrap_or_else(|| lower.clone());
+        if let Some(matched) = pubs::classify_path(project, &original) {
+            let canonical = matched.entry.file.to_ascii_lowercase();
             claim_data(&mut seen_data, &canonical, &original)?;
             pub_files.push(file);
         } else if let Some(id) = maps::classify_etheos_path(&original) {
@@ -416,7 +406,10 @@ fn locked_order_keys(project: &Project, table: &str) -> Vec<Key> {
 
 /// Assigns a stable id to every project record (and map) before export, like
 /// the vanilla exporter does (DESIGN.md §4.3).
-pub(crate) fn assign_export_ids(project: &mut Project) {
+pub(crate) fn assign_export_ids(
+    project: &mut Project,
+    build: eostudio_core::schema::BuildKind,
+) -> Result<(), EoservError> {
     let schemas: Vec<Schema> = project.schemas.values().cloned().collect();
     for schema in &schemas {
         // Maps live in `project.map_documents`, not `project.tables`; assigning an
@@ -425,8 +418,19 @@ pub(crate) fn assign_export_ids(project: &mut Project) {
         if schema.attach_to.is_some() || schema.table == "maps" {
             continue;
         }
+        if schema.id_field().is_none()
+            && let Some(entry) = eostudio_core::schema::file_for_build(schema, build)
+        {
+            crate::vanilla::check_positional_record_limit(
+                project,
+                schema,
+                &entry.layout,
+                &entry.file,
+            )
+            .map_err(|message| EoservError::invalid(&schema.table, message))?;
+        }
         let keys = locked_order_keys(project, &schema.table);
-        project.lock.assign(&schema.table, &keys);
+        project.lock.assign_in_place(&schema.table, &keys);
     }
     let mut map_keys: Vec<Key> = project.map_documents.keys().cloned().collect();
     let map_lock = project.lock.table("maps");
@@ -438,9 +442,10 @@ pub(crate) fn assign_export_ids(project: &mut Project) {
             key.clone(),
         )
     });
-    project.lock.assign("maps", &map_keys);
+    project.lock.assign_in_place("maps", &map_keys);
     quests::assign_ids(project);
     project.mark_lock_dirty();
+    Ok(())
 }
 
 /// Numeric id of a project reference field value for export.
@@ -491,7 +496,7 @@ pub(crate) fn export_ref_id(
 
 /// Exports a project as the recognised EOSERV files plus passthrough files.
 pub fn export(project: &mut Project) -> Result<EoservExport, EoservError> {
-    assign_export_ids(project);
+    assign_export_ids(project, eostudio_core::schema::BuildKind::Eoserv)?;
     let ids = collect_export_ids(project);
     let mut losses = LossReport::new("export", "project", "eoserv");
     let mut out: Vec<EoservFile> = Vec::new();
@@ -537,7 +542,7 @@ pub fn export(project: &mut Project) -> Result<EoservExport, EoservError> {
             continue;
         };
         if EOSERV_INI_FILES.contains(&rest)
-            || pubs::import_table_for_path(rest).is_some()
+            || pubs::classify_path(project, rest).is_some()
             || maps::classify_etheos_path(rest).is_some()
             || quests::classify_eoserv_path(rest).is_some()
         {
@@ -557,96 +562,10 @@ pub fn export(project: &mut Project) -> Result<EoservExport, EoservError> {
     Ok(EoservExport { files: out, losses })
 }
 
-/// Builds the header and encodes one pub file using the manifest's stored
-/// signatures when the record content hash is unchanged, otherwise deriving
-/// deterministic signatures (DESIGN.md §4.6; same rule as `vanilla.rs`).
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn encode_pub(
-    project: &Project,
-    schema: &Schema,
-    path: &str,
-    records: &[Record],
-) -> Result<Vec<u8>, EoservError> {
-    let mut bodies = Vec::with_capacity(records.len());
-    for record in records {
-        bodies.push(
-            codec::encode_record(schema, "vanilla", record).map_err(|source| {
-                EoservError::Codec {
-                    path: path.to_owned(),
-                    source,
-                }
-            })?,
-        );
-    }
-    let chunks: Vec<&[u8]> = bodies.iter().map(Vec::as_slice).collect();
-    let hash = eostudio_core::project::content_hash(&chunks);
-    let layout = schema
-        .layout("vanilla")
-        .ok_or_else(|| EoservError::invalid(path, "schema has no vanilla layout"))?;
-    let checksum_encodings: Vec<ScalarEncoding> = layout
-        .header
-        .items
-        .iter()
-        .filter(|item| item.role == eostudio_core::schema::HeaderRole::Checksum)
-        .map(|item| item.encoding)
-        .collect();
-    let meta = project.manifest.files.get(path);
-    let checksums = match meta {
-        Some(meta)
-            if meta.content_hash == hash && meta.checksums.len() == checksum_encodings.len() =>
-        {
-            meta.checksums.clone()
-        }
-        _ => checksum_encodings
-            .iter()
-            .enumerate()
-            .map(|(index, encoding)| {
-                eostudio_core::project::derive_checksum(&hash, index, *encoding)
-            })
-            .collect(),
-    };
-    let version = meta.and_then(|meta| meta.version);
-    let header = Header {
-        magic: layout.header.magic.clone(),
-        checksums,
-        record_count: None,
-        version,
-    };
-    codec::encode(schema, "vanilla", &header, records).map_err(|source| EoservError::Codec {
-        path: path.to_owned(),
-        source,
-    })
-}
-
-/// Builds a record with every field's default value (and recursion into
-/// structs), used for placeholder pub slots.
-pub(crate) fn blank_record(schema: &Schema) -> Record {
-    let blank = default_record(schema);
-    let lookup = |_: &str, _: &Key| None;
-    refs_to_ids(&blank, schema, &lookup).unwrap_or(blank)
-}
-
 /// Converts a numeric record to project refs using the project's lock.
 pub(crate) fn to_project_refs(record: &Record, schema: &Schema, project: &Project) -> Record {
     let lookup = roles::lock_lookup(&project.lock);
     ids_to_refs(record, schema, &lookup)
-}
-
-/// Converts project refs to numeric ids for a pub/codec export.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn to_numeric_record(
-    record: &Record,
-    schema: &Schema,
-    project: &Project,
-    path: &str,
-) -> Result<Record, EoservError> {
-    let lookup = |table: &str, key: &Key| -> Option<u32> {
-        project.lock.table(table).and_then(|lock| lock.id_of(key))
-    };
-    refs_to_ids(record, schema, &lookup).map_err(|source| EoservError::Ref {
-        path: path.to_owned(),
-        source,
-    })
 }
 
 #[cfg(test)]

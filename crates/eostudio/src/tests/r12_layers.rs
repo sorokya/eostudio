@@ -935,6 +935,25 @@ fn r12_layers_page_layout_fits_900x700_and_1024x768() {
                     "{width}x{height} {label}: {name} stays inside the page width: {rect:?} vs {scroll_rect:?}"
                 );
             }
+            let (up_btn, down_btn, tile_grid) = {
+                let layers = schema_state(&h, &doc).layers.as_ref().unwrap();
+                (layers.up_btn, layers.down_btn, layers.tile_grid)
+            };
+            let up_rect = h.widget_rect(up_btn).expect("Up");
+            let down_rect = h.widget_rect(down_btn).expect("Down");
+            let tile_symbol_w = h.ui()[tile_grid].columns()[3].get_width();
+            let up_text = h.ui().text_size("Up", false).width;
+            let down_text = h.ui().text_size("Down", false).width;
+            assert!(
+                up_rect.width >= up_text + 12 && down_rect.width >= down_text + 12,
+                "{width}x{height} {label}: Up/Down buttons fit their captions: {up_rect:?} / {down_rect:?}"
+            );
+            if kind == crate::schema_doc::layers::LayerKind::TileTypes {
+                assert!(
+                    tile_symbol_w >= 64 + 8,
+                    "{width}x{height} {label}: Symbol column leaves room for the 64px tile glyph and scrollbar: {tile_symbol_w}"
+                );
+            }
         }
         if width == 900 {
             send_schema(
@@ -2899,4 +2918,90 @@ fn r12_enums_tile_types_link_goes_to_layers() {
     let state = schema_state(&h, &doc);
     assert!(!state.enum_tile_link_visible);
     assert!(h.widget_rect(state.enum_layers_link).is_none());
+}
+
+#[test]
+fn r12_maps_file_layouts_hides_file_settings_and_fits() {
+    for (width, height, label) in [(1024, 768, "1024x768"), (900, 700, "900x700")] {
+        let Some((mut h, _temp, _hooks, _project)) =
+            open_review_project(&format!("r12-maps-layouts-{label}"), width, height)
+        else {
+            eprintln!("skipping r12_maps_file_layouts_hides_file_settings_and_fits: no test data");
+            return;
+        };
+        let doc = DocKey::Schema("maps".to_owned());
+        h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        settle(&mut h);
+        tab(&mut h, &doc, 4);
+        settle(&mut h);
+        let (
+            scroll,
+            scroll_rect,
+            grid,
+            grid_rect,
+            header_grid,
+            header_rect,
+            hidden_labels,
+            hidden_edits,
+            hidden_checks,
+            combo,
+        ) = {
+            let state = schema_state(&h, &doc);
+            let scroll = state.scrolls[4];
+            (
+                scroll,
+                h.widget_rect(scroll).expect("File Layouts scroll"),
+                state.layout_grid,
+                h.widget_rect(state.layout_grid).expect("layout grid"),
+                state.layout_header_grid,
+                h.widget_rect(state.layout_header_grid)
+                    .expect("header grid"),
+                vec![
+                    state.layout_file_label,
+                    state.layout_split_label,
+                    state.layout_builds_label,
+                ],
+                vec![state.layout_file_edit, state.layout_split_edit],
+                state.layout_builds_checks.to_vec(),
+                state.layout_combo,
+            )
+        };
+        assert!(
+            !h.ui()[scroll].scroll_bars().1,
+            "{label}: maps File Layouts has no sideways scrollbar"
+        );
+        for handle in hidden_labels {
+            assert!(
+                !h.ui()[handle].is_visible(),
+                "{label}: maps File Layouts hides file labels"
+            );
+        }
+        for handle in hidden_edits {
+            assert!(
+                !h.ui()[handle].is_visible(),
+                "{label}: maps File Layouts hides file edits"
+            );
+        }
+        for handle in hidden_checks {
+            assert!(
+                !h.ui()[handle].is_visible(),
+                "{label}: maps File Layouts hides build checks"
+            );
+        }
+        assert!(
+            h.ui()[combo].is_visible(),
+            "{label}: maps File Layouts keeps the layout picker"
+        );
+        for (name, rect) in [("grid", grid_rect), ("header", header_rect)] {
+            assert!(
+                rect.x >= scroll_rect.x - 1 && rect.right() < scroll_rect.right(),
+                "{label}: {name} fits inside the page: {rect:?} vs {scroll_rect:?}"
+            );
+        }
+        assert!(
+            !h.ui()[grid].columns().is_empty() && !h.ui()[header_grid].columns().is_empty(),
+            "{label}: layout grids have columns"
+        );
+        save_app_screenshot(&mut h, &format!("r12-maps-file-layouts-{label}.png"));
+    }
 }

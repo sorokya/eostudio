@@ -28,7 +28,9 @@ use eostudio_core::record::{
     record_to_toml_table, refs_to_ids,
 };
 use eostudio_core::schema::presets;
-use eostudio_core::schema::{HeaderRole, Role, ScalarEncoding, Schema};
+use eostudio_core::schema::{
+    BuildKind, FileEntry, FileMap, FileMatch, HeaderRole, Role, ScalarEncoding, Schema,
+};
 use eostudio_core::text::{decode_cp1252, encode_cp1252};
 use thiserror::Error;
 
@@ -105,48 +107,13 @@ fn invalid(path: impl Into<String>, message: impl Into<String>) -> VanillaError 
     }
 }
 
-/// Maps a Vanilla pub path (`pub/dat001.eif`, ...) to its schema table.
-///
-/// File names are matched without regard to ASCII case.
-pub fn table_for_path(path: &str) -> Option<&'static str> {
-    let normalized = path.replace('\\', "/");
-    let lower = normalized
-        .rsplit('/')
-        .next()
-        .unwrap_or(&normalized)
-        .to_ascii_lowercase();
-    let name = lower.as_str();
-    if name == "dts001.esf" {
-        Some("shops")
-    } else if name == "dsm001.emf" {
-        Some("skill_masters")
-    } else if name == "dtd001.edf" {
-        Some("drops")
-    } else if name == "din001.eid" {
-        Some("inns")
-    } else if name == "ttd001.etf" {
-        Some("talk")
-    } else if is_part(name, "dat", ".eif") {
-        Some("items")
-    } else if is_part(name, "dtn", ".enf") {
-        Some("npcs")
-    } else if is_part(name, "dsl", ".esf") {
-        Some("spells")
-    } else if is_part(name, "dat", ".ecf") {
-        Some("classes")
-    } else {
-        None
-    }
-}
-
-fn is_part(name: &str, prefix: &str, extension: &str) -> bool {
-    let Some(rest) = name.strip_prefix(prefix) else {
-        return false;
-    };
-    let Some(digits) = rest.strip_suffix(extension) else {
-        return false;
-    };
-    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+/// Maps a built-in Vanilla pub path (`pub/dat001.eif`, ...) to its schema
+/// table. Project-aware code uses [`FileMap`] instead so custom record types
+/// and their own files are recognized too.
+pub fn table_for_path(path: &str) -> Option<String> {
+    FileMap::for_preset(presets::DEFAULT_PRESET)
+        .classify(path)
+        .map(|matched| matched.table)
 }
 
 fn find_schema(preset: &str, table: &str) -> Result<Schema, CodecError> {
@@ -199,59 +166,19 @@ pub fn encode_vanilla(
 // Table and path classification
 // ---------------------------------------------------------------------------
 
-fn fallback_prefix(table: &str) -> &'static str {
-    match table {
-        "items" => "item",
-        "npcs" => "npc",
-        "spells" => "spell",
-        "classes" => "class",
-        "shops" => "shop",
-        "skill_masters" => "skill_master",
-        "inns" => "inn",
-        "maps" => "map",
-        "quests" => "quest",
-        _ => "record",
-    }
+fn fallback_prefix<'a>(schema: &'a Schema, table: &'a str) -> &'a str {
+    schema
+        .singular
+        .as_deref()
+        .unwrap_or_else(|| eostudio_core::keys::table_singular(table))
 }
 
-fn split_format(table: &str) -> Option<(&'static str, &'static str, usize)> {
-    match table {
-        "items" => Some(("dat", "eif", 900)),
-        "npcs" => Some(("dtn", "enf", 900)),
-        "spells" => Some(("dsl", "esf", 900)),
-        "classes" => Some(("dat", "ecf", 250)),
-        _ => None,
+fn classify_pub(map: &FileMap, path: &str, build: BuildKind) -> Option<FileMatch> {
+    if build == BuildKind::Server {
+        map.classify_for_build(path, build)
+    } else {
+        map.classify_for_build_or_root(path, build)
     }
-}
-
-fn fixed_pub_path(table: &str) -> Option<&'static str> {
-    match table {
-        "shops" => Some("pub/dts001.esf"),
-        "skill_masters" => Some("pub/dsm001.emf"),
-        "drops" => Some("pub/dtd001.edf"),
-        "inns" => Some("pub/din001.eid"),
-        "talk" => Some("pub/ttd001.etf"),
-        _ => None,
-    }
-}
-
-fn split_pub_path(table: &str, part: u32) -> Option<String> {
-    let (prefix, extension, _) = split_format(table)?;
-    Some(format!("pub/{prefix}{part:03}.{extension}"))
-}
-
-fn classify_pub(path: &str) -> Option<(String, Option<u32>)> {
-    let lower = crate::paths::lower_path(path);
-    let rest = lower.strip_prefix("pub/")?;
-    if rest.contains('/') {
-        return None;
-    }
-    let table = table_for_path(rest)?;
-    let part = split_format(table).and_then(|(prefix, extension, _)| {
-        let digits = rest.strip_prefix(prefix)?.strip_suffix(extension)?;
-        digits.parse::<u32>().ok()
-    });
-    Some((table.to_owned(), part))
 }
 
 fn classify_map(path: &str) -> Option<(u32, String)> {
@@ -282,11 +209,23 @@ fn classify_quest(path: &str) -> Option<(u32, String)> {
     Some((id, stem.to_owned()))
 }
 
-/// Whether `path` is one of the Vanilla server data files the importer reads.
-///
-/// Matching ignores ASCII case of folders, file names and extensions.
+/// Whether `path` is one of the built-in Vanilla server data files the
+/// importer reads. Prefer [`recognizes_data_in`] with the open project.
 pub fn recognizes_data(path: &str) -> bool {
-    classify_pub(path).is_some() || classify_map(path).is_some() || classify_quest(path).is_some()
+    let map = FileMap::for_preset(presets::DEFAULT_PRESET);
+    recognizes_data_with(&map, path)
+}
+
+/// Whether `path` belongs to a Vanilla server data file of `project`.
+pub fn recognizes_data_in(project: &Project, path: &str) -> bool {
+    let map = FileMap::for_project(project);
+    recognizes_data_with(&map, path)
+}
+
+fn recognizes_data_with(map: &FileMap, path: &str) -> bool {
+    classify_pub(map, path, BuildKind::Server).is_some()
+        || classify_map(path).is_some()
+        || classify_quest(path).is_some()
 }
 
 // ---------------------------------------------------------------------------
@@ -296,6 +235,7 @@ pub fn recognizes_data(path: &str) -> bool {
 #[derive(Debug)]
 struct RawPart {
     path: String,
+    layout: String,
     header: Header,
     records: Vec<Record>,
     /// Content hash of the original decoded records, including any trailing
@@ -303,10 +243,10 @@ struct RawPart {
     content_hash: String,
 }
 
-fn bodies_hash(schema: &Schema, records: &[Record]) -> Result<String, CodecError> {
+fn bodies_hash(schema: &Schema, layout: &str, records: &[Record]) -> Result<String, CodecError> {
     let mut bodies = Vec::with_capacity(records.len());
     for record in records {
-        bodies.push(codec::encode_record(schema, VANILLA_LAYOUT, record)?);
+        bodies.push(codec::encode_record(schema, layout, record)?);
     }
     let chunks: Vec<&[u8]> = bodies.iter().map(Vec::as_slice).collect();
     Ok(content_hash(&chunks))
@@ -330,24 +270,96 @@ fn record_int(record: &Record, field: &str) -> Option<i64> {
     }
 }
 
-fn record_name(record: &Record) -> &str {
-    match record.get("name") {
-        Some(Value::Str(name)) => name.as_str(),
-        _ => "",
-    }
+fn record_name<'a>(record: &'a Record, schema: &'a Schema) -> &'a str {
+    let field = schema
+        .fields
+        .iter()
+        .find(|field| field.role(&Role::Name))
+        .or_else(|| schema.field("name"));
+    field
+        .and_then(|field| match record.get(&field.name) {
+            Some(Value::Str(name)) => Some(name.as_str()),
+            _ => None,
+        })
+        .unwrap_or("")
 }
 
-/// Whether this table's Vanilla pub files end with an `eof` export record.
+/// Whether this layout's pub files end with an `eof` export record.
+///
+/// Release 0.1.0 only appended one for the four built-in split Vanilla tables
+/// (`items`, `npcs`, `spells`, `classes`). Other built-in tables (shops,
+/// inns, drops, talk, trainers and the Deep `serv_*.epf` files) never had
+/// one. A custom table opts in with `eof = true` in its layout; the default
+/// is no.
+pub fn is_eof_pub_schema(schema: &Schema, layout: &str) -> bool {
+    if schema.layout(layout).is_some_and(|layout| layout.eof) {
+        return true;
+    }
+    layout == VANILLA_LAYOUT && is_eof_pub_table(&schema.table)
+}
+
+/// Whether a built-in table's Vanilla pub files end with an `eof` record.
 pub fn is_eof_pub_table(table: &str) -> bool {
-    split_format(table).is_some()
+    matches!(table, "items" | "npcs" | "spells" | "classes")
+}
+
+/// Largest positional record number a layout can store: the capacity of its
+/// `record_count` header field (64008 for a short, the common two-byte count),
+/// falling back to 64008 when the layout has no count field.
+pub(crate) fn positional_record_limit(schema: &Schema, layout_name: &str) -> u32 {
+    let max = schema
+        .layout(layout_name)
+        .and_then(|layout| {
+            layout
+                .header
+                .items
+                .iter()
+                .find(|item| item.role == HeaderRole::RecordCount)
+        })
+        .map(|item| item.encoding.max_value())
+        .unwrap_or(eostudio_core::schema::EO_SHORT_MAX);
+    u32::try_from(max).unwrap_or(u32::MAX)
+}
+
+/// Checks that no present record in a positional table has a locked number
+/// above the file's limit, before any exporter allocates slot storage.
+pub(crate) fn check_positional_record_limit(
+    project: &Project,
+    schema: &Schema,
+    layout_name: &str,
+    file: &str,
+) -> Result<(), String> {
+    if schema.id_field().is_some() {
+        return Ok(());
+    }
+    let Some(records) = project.tables.get(&schema.table) else {
+        return Ok(());
+    };
+    let Some(lock) = project.lock.table(&schema.table) else {
+        return Ok(());
+    };
+    let max = records
+        .keys()
+        .filter_map(|key| lock.id_of(key).map(|id| (id, key)))
+        .max_by_key(|(id, _)| *id);
+    let Some((id, key)) = max else {
+        return Ok(());
+    };
+    let limit = positional_record_limit(schema, layout_name);
+    if id > limit {
+        return Err(format!(
+            "record `{key}` has locked id {id}, which is too large for `{file}`: its record count field holds at most {limit} records"
+        ));
+    }
+    Ok(())
 }
 
 /// Drops the final record when its name is exactly `eof`, returning its raw
 /// fields as a TOML table. Only a trailing, exact `eof` record is removed.
-pub fn drop_trailing_eof(records: &mut Vec<Record>) -> Option<toml::Table> {
+pub fn drop_trailing_eof(records: &mut Vec<Record>, schema: &Schema) -> Option<toml::Table> {
     if records
         .last()
-        .is_some_and(|record| record_name(record) == "eof")
+        .is_some_and(|record| record_name(record, schema) == "eof")
     {
         records.pop().map(|record| record_to_toml_table(&record))
     } else {
@@ -380,7 +392,30 @@ pub(crate) fn import_with_policy_mode(
     policy: ConflictPolicy,
     link: bool,
 ) -> Result<ImportReport, VanillaError> {
+    import_with_policy_mode_for_build(files, project, policy, link, BuildKind::Server)
+}
+
+/// Imports pub files using the layouts that belong to `build` (used by the
+/// EOSERV and Deep importers for their pub tables).
+pub(crate) fn import_pubs_with_policy_mode(
+    files: &[VanillaFile],
+    project: &mut Project,
+    policy: ConflictPolicy,
+    link: bool,
+    build: BuildKind,
+) -> Result<ImportReport, VanillaError> {
+    import_with_policy_mode_for_build(files, project, policy, link, build)
+}
+
+fn import_with_policy_mode_for_build(
+    files: &[VanillaFile],
+    project: &mut Project,
+    policy: ConflictPolicy,
+    link: bool,
+    build: BuildKind,
+) -> Result<ImportReport, VanillaError> {
     let schemas: Vec<Schema> = project.schemas.values().cloned().collect();
+    let file_map = FileMap::for_project(project);
     let mut report = ImportReport::default();
     for schema in &schemas {
         report.counts.insert(schema.table.clone(), 0);
@@ -403,7 +438,7 @@ pub(crate) fn import_with_policy_mode(
 
     let mut seen_paths: BTreeMap<String, String> = BTreeMap::new();
     for (source_path, _) in &normalized {
-        if classify_pub(source_path).is_none()
+        if classify_pub(&file_map, source_path, build).is_none()
             && classify_map(source_path).is_none()
             && classify_quest(source_path).is_none()
         {
@@ -418,38 +453,32 @@ pub(crate) fn import_with_policy_mode(
         }
     }
     for (source_path, bytes) in normalized {
-        if let Some((table, part)) = classify_pub(&source_path) {
-            let path = if split_format(&table).is_some() {
-                split_pub_path(&table, part.unwrap_or(1))
-                    .unwrap_or_else(|| crate::paths::lower_path(&source_path))
-            } else {
-                fixed_pub_path(&table)
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| crate::paths::lower_path(&source_path))
-            };
+        if let Some(matched) = classify_pub(&file_map, &source_path, build) {
+            let table = matched.table.clone();
             let schema = project
                 .schema(&table)
                 .ok_or_else(|| VanillaError::MissingSchema {
                     table: table.clone(),
                 })?;
             let (header, records) =
-                codec::decode(schema, VANILLA_LAYOUT, &bytes).map_err(|source| {
+                codec::decode(schema, &matched.layout, &bytes).map_err(|source| {
                     VanillaError::Codec {
                         path: source_path.clone(),
                         source,
                     }
                 })?;
             let content_hash =
-                bodies_hash(schema, &records).map_err(|source| VanillaError::Codec {
-                    path: source_path.clone(),
-                    source,
+                bodies_hash(schema, &matched.layout, &records).map_err(|source| {
+                    VanillaError::Codec {
+                        path: source_path.clone(),
+                        source,
+                    }
                 })?;
-            // Validate the part size of split tables for diagnostics.
-            let part_number = part.unwrap_or(1);
             pub_parts.entry(table).or_default().push((
-                part_number,
+                matched.part,
                 RawPart {
-                    path,
+                    path: matched.path,
+                    layout: matched.layout,
                     header,
                     records,
                     content_hash,
@@ -516,11 +545,15 @@ pub(crate) fn import_with_policy_mode(
         // (reoserv src/utils/load_item_file.rs:80-85 and the NPC/spell/class
         // loaders). Drop it only when it is the final record and named exactly
         // `eof`, keeping its fields in the manifest pub metadata.
+        let layout_name = parts
+            .first()
+            .map(|(_, part)| part.layout.clone())
+            .unwrap_or_else(|| VANILLA_LAYOUT.to_owned());
         let mut eof_meta: Option<toml::Table> = None;
-        if split_format(&table).is_some()
+        if is_eof_pub_schema(schema, &layout_name)
             && let Some((_, last)) = parts.last_mut()
             && let Some(last_record) = last.records.last()
-            && record_name(last_record) == "eof"
+            && record_name(last_record, schema) == "eof"
             && let Some(record) = last.records.pop()
         {
             eof_meta = Some(record_to_toml_table(&record));
@@ -571,8 +604,9 @@ pub(crate) fn import_with_policy_mode(
                     id,
                 });
             }
-            let name = record_name(record);
-            let base = KeyAllocator::base_key(name, fallback_prefix(&table), id);
+            let name = record_name(record, schema);
+            let prefix = fallback_prefix(schema, &table);
+            let base = KeyAllocator::base_key(name, prefix, id);
             let exists = existing_set.contains(&base);
             let key = if exists {
                 if !report.conflicts.decide(true, policy) {
@@ -583,7 +617,7 @@ pub(crate) fn import_with_policy_mode(
                 base
             } else {
                 report.conflicts.decide(false, policy);
-                allocator.allocate(name, fallback_prefix(&table), id)
+                allocator.allocate(name, prefix, id)
             };
             source_keys.push(key.clone());
             source_ids.push(id);
@@ -625,7 +659,7 @@ pub(crate) fn import_with_policy_mode(
                         .find(|(candidate, _)| *candidate == key)
                         .map_or(u32::MAX, |(_, id)| *id)
                 });
-                if part_keys == id_order {
+                if part_keys == id_order && part_count <= 1 {
                     None
                 } else {
                     Some(part_keys)
@@ -669,7 +703,8 @@ pub(crate) fn import_with_policy_mode(
     let mut pending_maps: Vec<(Key, MapDocument)> = Vec::with_capacity(raw_maps.len());
     for (id, _path, map) in raw_maps {
         let name = document_name(&map, &map_schema);
-        let base = KeyAllocator::base_key(&name, fallback_prefix("maps"), id);
+        let map_prefix = fallback_prefix(&map_schema, "maps");
+        let base = KeyAllocator::base_key(&name, map_prefix, id);
         let exists = existing_map_set.contains(&base);
         let key = if exists {
             if !report.conflicts.decide(true, policy) {
@@ -678,7 +713,7 @@ pub(crate) fn import_with_policy_mode(
             base
         } else {
             report.conflicts.decide(false, policy);
-            map_allocator.allocate(&name, fallback_prefix("maps"), id)
+            map_allocator.allocate(&name, map_prefix, id)
         };
         seed_lock(&mut project.lock, "maps", &key, id).map_err(|error| invalid("maps", error))?;
         pending_maps.push((key, map));
@@ -692,7 +727,8 @@ pub(crate) fn import_with_policy_mode(
     let mut quest_allocator = KeyAllocator::new(existing_quest_keys);
     let mut pending_quests: Vec<(Key, Vec<u8>)> = Vec::with_capacity(raw_quests.len());
     for (id, path, bytes) in raw_quests {
-        let base = KeyAllocator::base_key("", fallback_prefix("quests"), id);
+        let quest_prefix = eostudio_core::keys::table_singular("quests");
+        let base = KeyAllocator::base_key("", quest_prefix, id);
         let exists = existing_quest_set.contains(&base);
         let key = if exists {
             if !report.conflicts.decide(true, policy) {
@@ -701,7 +737,7 @@ pub(crate) fn import_with_policy_mode(
             base
         } else {
             report.conflicts.decide(false, policy);
-            quest_allocator.allocate("", fallback_prefix("quests"), id)
+            quest_allocator.allocate("", quest_prefix, id)
         };
         seed_lock(&mut project.lock, "quests", &key, id).map_err(|error| invalid(&path, error))?;
         pending_quests.push((key, bytes));
@@ -749,10 +785,27 @@ pub(crate) fn import_with_policy_mode(
             continue;
         };
         parts.sort_by_key(|(part, _)| *part);
+        let layout_name = parts
+            .first()
+            .map(|(_, part)| part.layout.clone())
+            .unwrap_or_else(|| VANILLA_LAYOUT.to_owned());
+        let mut eof_meta: Option<toml::Table> = None;
+        if is_eof_pub_schema(schema, &layout_name)
+            && let Some((_, last)) = parts.last_mut()
+            && let Some(last_record) = last.records.last()
+            && record_name(last_record, schema) == "eof"
+            && let Some(record) = last.records.pop()
+        {
+            eof_meta = Some(record_to_toml_table(&record));
+        }
         let mut combined = Vec::new();
         for (_, part) in &parts {
             combined.extend(part.records.iter().cloned());
         }
+        let owner_prefix = project
+            .schema(&owner_table)
+            .map(|owner_schema| fallback_prefix(owner_schema, &owner_table).to_owned())
+            .unwrap_or_else(|| eostudio_core::keys::table_singular(&owner_table).to_owned());
         let existing_orphans: Vec<Key> = project
             .tables
             .get(&table)
@@ -805,7 +858,7 @@ pub(crate) fn import_with_policy_mode(
                     attached_add.entry(owner_key).or_default().push(converted);
                 }
             } else {
-                let base = KeyAllocator::base_key("", fallback_prefix(&owner_table), owner_id);
+                let base = KeyAllocator::base_key("", &owner_prefix, owner_id);
                 let exists = existing_orphan_set.contains(&base);
                 let key = if exists {
                     if !report.conflicts.decide(true, policy) {
@@ -815,7 +868,7 @@ pub(crate) fn import_with_policy_mode(
                     base
                 } else {
                     report.conflicts.decide(false, policy);
-                    orphan_allocator.allocate("", fallback_prefix(&owner_table), owner_id)
+                    orphan_allocator.allocate("", &owner_prefix, owner_id)
                 };
                 report.warnings.push(format!(
                     "{table} record {index} belongs to missing {owner_table} id {owner_id}; kept standalone as `{key}`"
@@ -827,7 +880,8 @@ pub(crate) fn import_with_policy_mode(
 
         // Manifest metadata with minimal order override.
         let mut key_offset = 0usize;
-        for (_, part) in &parts {
+        let part_count = parts.len();
+        for (part_index, (_, part)) in parts.iter().enumerate() {
             let hash = part.content_hash.clone();
             let part_keys = order_keys[key_offset..key_offset + part.records.len()].to_vec();
             let part_owner_ids = &source_owner_ids[key_offset..key_offset + part.records.len()];
@@ -837,7 +891,7 @@ pub(crate) fn import_with_policy_mode(
                 .iter()
                 .map(|index| part_keys[*index].clone())
                 .collect();
-            let order = if part_keys == expected {
+            let order = if part_keys == expected && parts.len() <= 1 {
                 None
             } else {
                 Some(part_keys)
@@ -849,7 +903,11 @@ pub(crate) fn import_with_policy_mode(
                     version: part.header.version,
                     content_hash: hash,
                     order,
-                    eof: None,
+                    eof: if part_index + 1 == part_count {
+                        eof_meta.clone()
+                    } else {
+                        None
+                    },
                 },
             );
             key_offset += part.records.len();
@@ -952,6 +1010,35 @@ fn document_name(map: &MapDocument, schema: &Schema) -> String {
 // Export
 // ---------------------------------------------------------------------------
 
+fn combined_order_keys(
+    project: &Project,
+    table: &str,
+    layout: &str,
+    file_map: &FileMap,
+) -> Vec<Key> {
+    let mut parts: Vec<(u32, Option<Vec<Key>>)> = project
+        .manifest
+        .files
+        .iter()
+        .filter_map(|(path, meta)| {
+            let matched = file_map.classify(path)?;
+            if matched.table == table && matched.layout == layout {
+                Some((matched.part, meta.order.clone()))
+            } else {
+                None
+            }
+        })
+        .collect();
+    parts.sort_by_key(|(part, _)| *part);
+    let mut combined = Vec::new();
+    for (_, order) in parts {
+        if let Some(order) = order {
+            combined.extend(order);
+        }
+    }
+    combined
+}
+
 fn locked_order_keys(project: &Project, table: &str, manifest_path: Option<&str>) -> Vec<Key> {
     let Some(records) = project.tables.get(table) else {
         return Vec::new();
@@ -1014,14 +1101,21 @@ fn quest_keys_in_order(project: &Project) -> Vec<Key> {
     keys
 }
 
-fn fallback_version_for_table(project: &Project, table: &str) -> Option<i64> {
+fn fallback_version_for_table(
+    project: &Project,
+    file_map: &FileMap,
+    table: &str,
+    layout: &str,
+) -> Option<i64> {
     project
         .manifest
         .files
         .iter()
         .find(|(path, meta)| {
             meta.version.is_some()
-                && classify_pub(path).is_some_and(|(candidate, _)| candidate == table)
+                && file_map
+                    .classify(path)
+                    .is_some_and(|matched| matched.table == table && matched.layout == layout)
         })
         .and_then(|(_, meta)| meta.version)
 }
@@ -1060,6 +1154,7 @@ fn eof_record_for_path(
     schema: &Schema,
     table: &str,
     path: &str,
+    file_map: &FileMap,
 ) -> Result<Option<Record>, VanillaError> {
     if let Some(meta) = project.manifest.files.get(path) {
         return match &meta.eof {
@@ -1072,7 +1167,9 @@ fn eof_record_for_path(
         .files
         .iter()
         .filter(|(candidate, _)| {
-            classify_pub(candidate).is_some_and(|(candidate_table, _)| candidate_table == table)
+            file_map
+                .classify(candidate)
+                .is_some_and(|matched| matched.table == table)
         })
         .find_map(|(_, meta)| meta.eof.as_ref())
     {
@@ -1081,9 +1178,11 @@ fn eof_record_for_path(
     Ok(Some(synthetic_eof(schema, path)?))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn encode_pub_file(
     project: &Project,
     schema: &Schema,
+    layout_name: &str,
     path: &str,
     fallback_version: Option<i64>,
     records: &[Record],
@@ -1098,7 +1197,7 @@ fn encode_pub_file(
     let mut bodies = Vec::with_capacity(all_records.len());
     for record in &all_records {
         bodies.push(
-            codec::encode_record(schema, VANILLA_LAYOUT, record).map_err(|source| {
+            codec::encode_record(schema, layout_name, record).map_err(|source| {
                 VanillaError::Codec {
                     path: path.to_owned(),
                     source,
@@ -1109,8 +1208,8 @@ fn encode_pub_file(
     let chunks: Vec<&[u8]> = bodies.iter().map(Vec::as_slice).collect();
     let hash = content_hash(&chunks);
     let layout = schema
-        .layout(VANILLA_LAYOUT)
-        .ok_or_else(|| invalid(path, "schema has no vanilla layout"))?;
+        .layout(layout_name)
+        .ok_or_else(|| invalid(path, format!("schema has no {layout_name} layout")))?;
     let checksum_encodings: Vec<ScalarEncoding> = layout
         .header
         .items
@@ -1138,7 +1237,7 @@ fn encode_pub_file(
         record_count: None,
         version,
     };
-    codec::encode(schema, VANILLA_LAYOUT, &header, &all_records).map_err(|source| {
+    codec::encode(schema, layout_name, &header, &all_records).map_err(|source| {
         VanillaError::Codec {
             path: path.to_owned(),
             source,
@@ -1165,55 +1264,123 @@ fn convert_record_refs(
     })
 }
 
+/// One Vanilla export result with its loss report.
+#[derive(Debug, Clone)]
+pub struct VanillaExport {
+    pub files: Vec<VanillaFile>,
+    pub losses: crate::loss::LossReport,
+}
+
+/// Loss entries for custom tables that have no file in `build`.
+pub fn missing_file_losses(project: &Project, build: BuildKind) -> crate::loss::LossReport {
+    use crate::loss::{LossAction, LossEntry, LossReport};
+    let mut losses = LossReport::new("export", "project", build.name());
+    for schema in project.schemas.values() {
+        if presets::TABLE_NAMES.contains(&schema.table.as_str()) {
+            continue;
+        }
+        if schema.table == "maps" || schema.table == "strings" || schema.table == "quests" {
+            continue;
+        }
+        if eostudio_core::schema::file_for_build(schema, build).is_none() {
+            let label = schema.label.as_deref().unwrap_or(&schema.table);
+            losses.push(LossEntry::new(
+                "missing-file",
+                LossAction::Dropped,
+                "",
+                schema.table.clone(),
+                "",
+                "file",
+                format!(
+                    "The {label} table has no file in the {} build; its records are not exported.",
+                    build.name()
+                ),
+            ));
+        }
+    }
+    crate::emf::report_unstored_map_data(project, &mut losses);
+    losses
+}
+
 /// Exports a project as a Vanilla server folder file list.
 ///
 /// Assigns ids through the id lock under the `stable` policy (mutating
 /// `project.lock`), fills own-id fields from the lock and builds blank
 /// placeholders for gaps in positional tables.
 pub fn export(project: &mut Project) -> Result<Vec<VanillaFile>, VanillaError> {
-    export_selected(project, None)
+    Ok(export_with_losses(project)?.files)
 }
 
-/// Exports only the client pub tables (items, NPCs, spells, classes) using
-/// the same pub code path as [`export`]. Used by the client exporter.
+/// Like [`export`], also returning the loss report (for example a custom
+/// table that has no file in the Vanilla build).
+pub fn export_with_losses(project: &mut Project) -> Result<VanillaExport, VanillaError> {
+    export_selected_with_losses(project, BuildKind::Server, true, true)
+}
+
+/// Exports only the client pub tables (those with a file in the Client build)
+/// using the same pub code path as [`export`]. Used by the client exporter.
 pub fn export_client_pubs(project: &mut Project) -> Result<Vec<VanillaFile>, VanillaError> {
-    export_selected(project, Some(&["items", "npcs", "spells", "classes"]))
+    Ok(export_selected_with_losses(project, BuildKind::Client, false, true)?.files)
 }
 
-fn export_selected(
+/// Exports the Client build pub tables with their loss report.
+pub fn export_client_pubs_with_losses(
     project: &mut Project,
-    selected: Option<&[&str]>,
-) -> Result<Vec<VanillaFile>, VanillaError> {
+) -> Result<VanillaExport, VanillaError> {
+    export_selected_with_losses(project, BuildKind::Client, false, true)
+}
+
+/// Exports the pub tables belonging to `build` (used for EOSERV and Deep).
+/// Those formats always write one file per table; only the Vanilla and Client
+/// builds split large tables.
+pub fn export_pubs_for_build(
+    project: &mut Project,
+    build: BuildKind,
+) -> Result<VanillaExport, VanillaError> {
+    export_selected_with_losses(project, build, false, false)
+}
+
+fn export_selected_with_losses(
+    project: &mut Project,
+    build: BuildKind,
+    include_non_table: bool,
+    allow_split: bool,
+) -> Result<VanillaExport, VanillaError> {
     let schemas: Vec<Schema> = project.schemas.values().cloned().collect();
+    let file_map = FileMap::for_project(project);
+    let losses = missing_file_losses(project, build);
+
     // 1. Assign ids for every table first, so every reference lookup is final.
     for schema in &schemas {
         if schema.attach_to.is_some() || schema.table == "maps" {
             continue;
         }
-        if selected.is_some_and(|tables| !tables.contains(&schema.table.as_str())) {
+        if build != BuildKind::Server
+            && eostudio_core::schema::file_for_build(schema, build).is_none()
+        {
             continue;
         }
         let table = schema.table.clone();
-        let path = if let Some((prefix, extension, _)) = split_format(&table) {
-            format!("pub/{prefix}001.{extension}")
-        } else {
-            fixed_pub_path(&table)
-                .map(str::to_owned)
-                .unwrap_or_else(|| format!("pub/{table}001"))
-        };
+        let entry = eostudio_core::schema::file_for_build(schema, build);
+        if let Some(entry) = &entry
+            && schema.id_field().is_none()
+        {
+            check_positional_record_limit(project, schema, &entry.layout, &entry.file)
+                .map_err(|message| invalid(&table, message))?;
+        }
         let manifest_path = if schema.id_field().is_some() {
-            Some(path.as_str())
+            entry.as_ref().map(|entry| entry.file.clone())
         } else {
             None
         };
-        let keys = locked_order_keys(project, &table, manifest_path);
-        project.lock.assign(&table, &keys);
+        let keys = locked_order_keys(project, &table, manifest_path.as_deref());
+        project.lock.assign_in_place(&table, &keys);
     }
-    if selected.is_none() {
+    if include_non_table {
         let map_keys = map_keys_in_order(project);
-        project.lock.assign("maps", &map_keys);
+        project.lock.assign_in_place("maps", &map_keys);
         let quest_keys = quest_keys_in_order(project);
-        project.lock.assign("quests", &quest_keys);
+        project.lock.assign_in_place("quests", &quest_keys);
     }
 
     let lookup = |target_table: &str, target_key: &Key| -> Option<u32> {
@@ -1225,25 +1392,65 @@ fn export_selected(
 
     let mut out: Vec<VanillaFile> = Vec::new();
 
-    // 2. Tables.
+    // 2. Tables (normal and own-id, positional or stored id).
     for schema in &schemas {
         let table = schema.table.clone();
-        if selected.is_some_and(|tables| !tables.contains(&table.as_str())) {
+        if schema.table == "maps" || schema.attach_to.is_some() {
             continue;
         }
-        let Some(_records) = project.tables.get(&table) else {
-            // Attached tables are exported below.
+        let Some(_) = project.tables.get(&table) else {
             continue;
         };
-        if schema.attach_to.is_some() {
+        let Some(entry) = eostudio_core::schema::file_for_build(schema, build) else {
             continue;
-        }
+        };
+        let layout_name = entry.layout.clone();
+        let uses_eof = is_eof_pub_schema(schema, &layout_name);
+        let fallback_version = fallback_version_for_table(project, &file_map, &table, &layout_name);
+        let chunk_size = allow_split
+            .then(|| {
+                entry
+                    .split
+                    .filter(|size| *size > 0)
+                    .map(|size| size as usize)
+            })
+            .flatten();
+
         if let Some(id_field) = schema.id_field() {
-            // Own-id table (shops, skill masters, inns).
-            let path = fixed_pub_path(&table)
-                .ok_or_else(|| invalid(&table, "no vanilla pub path for table"))?
-                .to_owned();
-            let order_keys = locked_order_keys(project, &table, Some(&path));
+            let combined = combined_order_keys(project, &table, &layout_name, &file_map);
+            let order_keys = if combined.is_empty() {
+                locked_order_keys(project, &table, Some(&entry.file))
+            } else {
+                let records = project.tables.get(&table);
+                let mut seen = BTreeSet::new();
+                let mut keys: Vec<Key> = combined
+                    .into_iter()
+                    .filter(|key| {
+                        records.is_some_and(|records| records.contains_key(key))
+                            && seen.insert(key.clone())
+                    })
+                    .collect();
+                let table_lock = project.lock.table(&table);
+                let mut rest: Vec<Key> = records
+                    .map(|records| {
+                        records
+                            .keys()
+                            .filter(|key| !seen.contains(*key))
+                            .cloned()
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                rest.sort_by_key(|key| {
+                    (
+                        table_lock
+                            .and_then(|lock| lock.id_of(key))
+                            .unwrap_or(u32::MAX),
+                        key.clone(),
+                    )
+                });
+                keys.extend(rest);
+                keys
+            };
             let mut records = Vec::with_capacity(order_keys.len());
             for key in &order_keys {
                 let record = project.tables[&table]
@@ -1258,15 +1465,28 @@ fn export_selected(
                 converted.insert(id_field.name.clone(), Value::Int(i64::from(id)));
                 records.push(converted);
             }
-            let fallback_version = fallback_version_for_table(project, &table);
-            let bytes = encode_pub_file(project, schema, &path, fallback_version, &records, None)?;
-            out.push(VanillaFile { path, bytes });
+            emit_table_parts(
+                project,
+                schema,
+                &table,
+                &entry,
+                &layout_name,
+                uses_eof,
+                fallback_version,
+                &file_map,
+                records,
+                chunk_size,
+                build == BuildKind::Server,
+                &mut out,
+            )?;
         } else {
             // Positional table: ids are 1-based positions, gaps are blanks.
             let table_lock = project.lock.table(&table);
             let max_id = table_lock
                 .and_then(|lock| lock.iter_by_id().last().map(|(id, _)| id))
                 .unwrap_or(0);
+            check_positional_record_limit(project, schema, &layout_name, &entry.file)
+                .map_err(|message| invalid(&table, message))?;
             let mut slots: Vec<Option<Key>> = vec![None; max_id as usize];
             if let Some(lock) = table_lock {
                 for (id, key) in lock.iter_by_id() {
@@ -1286,142 +1506,121 @@ fn export_selected(
                     }
                     None => {
                         let blank = default_record(schema);
+                        let placeholder = Key::new("placeholder").map_err(|error| {
+                            invalid(&table, format!("placeholder key: {error}"))
+                        })?;
                         records.push(convert_record_refs(
                             project,
                             schema,
                             &table,
-                            &Key::new("placeholder").map_err(|error| {
-                                invalid(&table, format!("placeholder key: {error}"))
-                            })?,
+                            &placeholder,
                             &blank,
                         )?);
                     }
                 }
             }
-            let fallback_version = fallback_version_for_table(project, &table);
-            // Original parts: 900 records per part, 250 for classes
-            // (eo-verity docs/server/EOSERV_IMPORT.md §4.2).
-            if let Some((_prefix, _extension, chunk_size)) = split_format(&table) {
-                if records.is_empty() {
-                    // Emit a single empty part only when the manifest knew one.
-                    if let Some(path) = split_pub_path(&table, 1)
-                        && project.manifest.files.contains_key(&path)
-                    {
-                        let eof = eof_record_for_path(project, schema, &table, &path)?;
-                        let bytes = encode_pub_file(
-                            project,
-                            schema,
-                            &path,
-                            fallback_version,
-                            &[],
-                            eof.as_ref(),
-                        )?;
-                        out.push(VanillaFile { path, bytes });
-                    }
-                } else {
-                    let chunks: Vec<&[Record]> = records.chunks(chunk_size).collect();
-                    let chunk_count = chunks.len();
-                    for (index, chunk) in chunks.into_iter().enumerate() {
-                        let part = (index as u32) + 1;
-                        let path = split_pub_path(&table, part)
-                            .ok_or_else(|| invalid(&table, "cannot build split pub path"))?;
-                        let eof = if index + 1 == chunk_count {
-                            eof_record_for_path(project, schema, &table, &path)?
-                        } else {
-                            None
-                        };
-                        let bytes = encode_pub_file(
-                            project,
-                            schema,
-                            &path,
-                            fallback_version,
-                            chunk,
-                            eof.as_ref(),
-                        )?;
-                        out.push(VanillaFile { path, bytes });
-                    }
-                }
-            } else {
-                let path = fixed_pub_path(&table)
-                    .ok_or_else(|| invalid(&table, "no vanilla pub path for table"))?
-                    .to_owned();
-                if !records.is_empty() || project.manifest.files.contains_key(&path) {
-                    let bytes =
-                        encode_pub_file(project, schema, &path, fallback_version, &records, None)?;
-                    out.push(VanillaFile { path, bytes });
-                }
-            }
+            emit_table_parts(
+                project,
+                schema,
+                &table,
+                &entry,
+                &layout_name,
+                uses_eof,
+                fallback_version,
+                &file_map,
+                records,
+                chunk_size,
+                build == BuildKind::Server,
+                &mut out,
+            )?;
         }
     }
 
-    // 3. Attached tables (drops, talk).
-    if selected.is_none() {
-        for schema in &schemas {
-            let Some(attachment) = &schema.attach_to else {
-                continue;
-            };
-            let table = schema.table.clone();
-            let owner_table = attachment.table.clone();
-            let path = fixed_pub_path(&table)
-                .ok_or_else(|| invalid(&table, "no vanilla pub path for attached table"))?
-                .to_owned();
-            let order_override = project
-                .manifest
-                .files
-                .get(&path)
-                .and_then(|meta| meta.order.clone());
+    // 3. Attached tables (drops, talk and custom attached tables).
+    for schema in &schemas {
+        let Some(attachment) = &schema.attach_to else {
+            continue;
+        };
+        if build != BuildKind::Server
+            && eostudio_core::schema::file_for_build(schema, build).is_none()
+        {
+            continue;
+        }
+        let Some(entry) = eostudio_core::schema::file_for_build(schema, build) else {
+            continue;
+        };
+        let table = schema.table.clone();
+        let owner_table = attachment.table.clone();
+        let layout_name = entry.layout.clone();
+        let uses_eof = is_eof_pub_schema(schema, &layout_name);
+        let fallback_version = fallback_version_for_table(project, &file_map, &table, &layout_name);
 
-            struct Group {
-                owner_id: u32,
-                records: Vec<Record>,
-            }
-            let mut groups: BTreeMap<Key, Group> = BTreeMap::new();
-            if let Some(owners) = project.attached.get(&table) {
-                for (owner_key, records) in owners {
-                    if records.is_empty() {
-                        continue;
-                    }
-                    let owner_id = project
-                        .lock
-                        .table(&owner_table)
-                        .and_then(|lock| lock.id_of(owner_key))
-                        .unwrap_or(0);
-                    groups.insert(
-                        owner_key.clone(),
-                        Group {
-                            owner_id,
-                            records: records.clone(),
-                        },
-                    );
+        struct Group {
+            owner_id: u32,
+            records: Vec<Record>,
+        }
+        let mut groups: BTreeMap<Key, Group> = BTreeMap::new();
+        if let Some(owners) = project.attached.get(&table) {
+            for (owner_key, records) in owners {
+                if records.is_empty() {
+                    continue;
                 }
+                let owner_id = project
+                    .lock
+                    .table(&owner_table)
+                    .and_then(|lock| lock.id_of(owner_key))
+                    .unwrap_or(0);
+                groups.insert(
+                    owner_key.clone(),
+                    Group {
+                        owner_id,
+                        records: records.clone(),
+                    },
+                );
             }
-            // Standalone/orphan attached records stored in tables[<attached>].
-            if let Some(standalone) = project.tables.get(&table) {
-                let owner_field = attachment.owner_field.as_str();
-                for (key, record) in standalone {
-                    let owner_id = match record.get(owner_field) {
-                        Some(Value::Ref(RefValue::Dangling(id))) => *id,
-                        Some(Value::Ref(RefValue::Key(_))) => 0,
-                        Some(Value::Int(value)) => u32::try_from(*value).unwrap_or(0),
-                        _ => 0,
-                    };
-                    groups.insert(
-                        key.clone(),
-                        Group {
-                            owner_id,
-                            records: vec![record.clone()],
-                        },
-                    );
-                }
+        }
+        if let Some(standalone) = project.tables.get(&table) {
+            let owner_field = attachment.owner_field.as_str();
+            for (key, record) in standalone {
+                let owner_id = match record.get(owner_field) {
+                    Some(Value::Ref(RefValue::Dangling(id))) => *id,
+                    Some(Value::Ref(RefValue::Key(_))) => 0,
+                    Some(Value::Int(value)) => u32::try_from(*value).unwrap_or(0),
+                    _ => 0,
+                };
+                groups.insert(
+                    key.clone(),
+                    Group {
+                        owner_id,
+                        records: vec![record.clone()],
+                    },
+                );
             }
-            if groups.is_empty() && !project.manifest.files.contains_key(&path) {
-                continue;
-            }
+        }
+        if groups.is_empty() && !project.manifest.files.contains_key(&entry.file) {
+            continue;
+        }
 
-            let mut flattened: Vec<(Key, Record)> = Vec::new();
-            let mut emitted: BTreeMap<Key, usize> = BTreeMap::new();
-            if let Some(order) = order_override {
-                for key in &order {
+        // Collect order overrides from manifest entries for this table's parts.
+        let mut ordered_parts: Vec<(u32, Option<Vec<Key>>)> = project
+            .manifest
+            .files
+            .iter()
+            .filter_map(|(path, meta)| {
+                let matched = file_map.classify(path)?;
+                if matched.table == table && matched.layout == layout_name {
+                    Some((matched.part, meta.order.clone()))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        ordered_parts.sort_by_key(|(part, _)| *part);
+        let mut flattened: Vec<(Key, Record)> = Vec::new();
+        let mut emitted: BTreeMap<Key, usize> = BTreeMap::new();
+        for (_, order) in &ordered_parts {
+            if let Some(order) = order {
+                for key in order {
                     if let Some(group) = groups.get(key) {
                         let index = emitted.entry(key.clone()).or_insert(0);
                         if let Some(record) = group.records.get(*index) {
@@ -1431,34 +1630,63 @@ fn export_selected(
                     }
                 }
             }
-            let mut ordered_keys: Vec<Key> = groups.keys().cloned().collect();
-            ordered_keys.sort_by_key(|key| {
-                let group = &groups[key];
-                (group.owner_id, key.clone())
-            });
-            for key in ordered_keys {
-                let group = &groups[&key];
-                let start = emitted.get(&key).copied().unwrap_or(0);
-                for record in group.records.iter().skip(start) {
-                    flattened.push((key.clone(), record.clone()));
-                }
+        }
+        let mut ordered_keys: Vec<Key> = groups.keys().cloned().collect();
+        ordered_keys.sort_by_key(|key| (groups[key].owner_id, key.clone()));
+        for key in ordered_keys {
+            let group = &groups[&key];
+            let start = emitted.get(&key).copied().unwrap_or(0);
+            for record in group.records.iter().skip(start) {
+                flattened.push((key.clone(), record.clone()));
             }
+        }
 
-            let mut converted = Vec::with_capacity(flattened.len());
-            for (group_key, record) in flattened {
-                converted.push(convert_record_refs(
-                    project, schema, &table, &group_key, &record,
-                )?);
-            }
-            let fallback_version = fallback_version_for_table(project, &table);
-            let bytes =
-                encode_pub_file(project, schema, &path, fallback_version, &converted, None)?;
+        let mut converted = Vec::with_capacity(flattened.len());
+        for (group_key, record) in flattened {
+            converted.push(convert_record_refs(
+                project, schema, &table, &group_key, &record,
+            )?);
+        }
+        let chunk_size = allow_split
+            .then(|| {
+                entry
+                    .split
+                    .filter(|size| *size > 0)
+                    .map(|size| size as usize)
+            })
+            .flatten();
+        let chunks: Vec<&[Record]> = match chunk_size {
+            Some(size) if !converted.is_empty() => converted.chunks(size).collect(),
+            _ => vec![converted.as_slice()],
+        };
+        let chunk_count = chunks.len();
+        for (index, chunk) in chunks.into_iter().enumerate() {
+            let part = (index as u32) + 1;
+            let path = if chunk_size.is_some() {
+                entry.part_path(part)
+            } else {
+                entry.file.clone()
+            };
+            let eof = if uses_eof && index + 1 == chunk_count {
+                eof_record_for_path(project, schema, &table, &path, &file_map)?
+            } else {
+                None
+            };
+            let bytes = encode_pub_file(
+                project,
+                schema,
+                &layout_name,
+                &path,
+                fallback_version,
+                chunk,
+                eof.as_ref(),
+            )?;
             out.push(VanillaFile { path, bytes });
         }
     }
 
-    // 4. Maps.
-    if selected.is_none() {
+    // 4. Maps and 5. Quests (server file set only).
+    if include_non_table {
         let map_schema =
             project
                 .schema("maps")
@@ -1493,7 +1721,6 @@ fn export_selected(
             out.push(VanillaFile { path, bytes });
         }
 
-        // 5. Quests.
         let quest_keys = quest_keys_in_order(project);
         for key in quest_keys {
             let source = project
@@ -1518,10 +1745,8 @@ fn export_selected(
             })?;
             out.push(VanillaFile { path, bytes });
         }
-    }
 
-    // 6. Passthrough files (server scope only; client files stay in client/).
-    if selected.is_none() {
+        // 6. Passthrough files (server scope only; client files stay in client/).
         for (path, bytes) in &project.passthrough {
             if let Some(relative) = path.strip_prefix("server/") {
                 out.push(VanillaFile {
@@ -1534,7 +1759,97 @@ fn export_selected(
 
     out.sort_by(|left, right| left.path.cmp(&right.path));
     project.mark_lock_dirty();
-    Ok(out)
+    Ok(VanillaExport { files: out, losses })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_table_parts(
+    project: &Project,
+    schema: &Schema,
+    table: &str,
+    entry: &FileEntry,
+    layout_name: &str,
+    uses_eof: bool,
+    fallback_version: Option<i64>,
+    file_map: &FileMap,
+    records: Vec<Record>,
+    chunk_size: Option<usize>,
+    emit_empty_fixed: bool,
+    out: &mut Vec<VanillaFile>,
+) -> Result<(), VanillaError> {
+    let has_own_id = schema.id_field().is_some();
+    if let Some(size) = chunk_size {
+        if records.is_empty() {
+            let path = entry.file.clone();
+            if project.manifest.files.contains_key(&path) || has_own_id {
+                let eof = if uses_eof {
+                    eof_record_for_path(project, schema, table, &path, file_map)?
+                } else {
+                    None
+                };
+                let bytes = encode_pub_file(
+                    project,
+                    schema,
+                    layout_name,
+                    &path,
+                    fallback_version,
+                    &[],
+                    eof.as_ref(),
+                )?;
+                out.push(VanillaFile { path, bytes });
+            }
+            return Ok(());
+        }
+        let chunks: Vec<&[Record]> = records.chunks(size).collect();
+        let chunk_count = chunks.len();
+        for (index, chunk) in chunks.into_iter().enumerate() {
+            let part = (index as u32) + 1;
+            let path = entry.part_path(part);
+            let eof = if uses_eof && index + 1 == chunk_count {
+                eof_record_for_path(project, schema, table, &path, file_map)?
+            } else {
+                None
+            };
+            let bytes = encode_pub_file(
+                project,
+                schema,
+                layout_name,
+                &path,
+                fallback_version,
+                chunk,
+                eof.as_ref(),
+            )?;
+            out.push(VanillaFile { path, bytes });
+        }
+    } else {
+        let path = entry.file.clone();
+        if records.is_empty()
+            && !project.manifest.files.contains_key(&path)
+            && !has_own_id
+            && !emit_empty_fixed
+        {
+            return Ok(());
+        }
+        if records.is_empty() && !project.manifest.files.contains_key(&path) && !has_own_id {
+            return Ok(());
+        }
+        let eof = if uses_eof {
+            eof_record_for_path(project, schema, table, &path, file_map)?
+        } else {
+            None
+        };
+        let bytes = encode_pub_file(
+            project,
+            schema,
+            layout_name,
+            &path,
+            fallback_version,
+            &records,
+            eof.as_ref(),
+        )?;
+        out.push(VanillaFile { path, bytes });
+    }
+    Ok(())
 }
 
 // Kept for callers that need to know whether a table has an own-id field.

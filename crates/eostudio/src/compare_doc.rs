@@ -671,7 +671,7 @@ fn add_attached_rows(
         })
         .collect();
     let pairing = pair_lists(&left_keys, &right_keys);
-    let noun = crate::display::table_singular_title(&attached_schema.table);
+    let noun = crate::display::table_singular_title_in(Some(project), &attached_schema.table);
     for (left_index, right_index) in pairing.pairs {
         let left = left_index.and_then(|index| left_records.get(index));
         let right = right_index.and_then(|index| right_records.get(index));
@@ -924,7 +924,7 @@ fn build_record_rows(
     }
 
     for (attached_index, attached_schema) in attached_schemas.iter().enumerate() {
-        let group = crate::display::table_title(&attached_schema.table);
+        let group = crate::display::table_title_in(Some(project), &attached_schema.table);
         add_attached_rows(
             project,
             attached_schema,

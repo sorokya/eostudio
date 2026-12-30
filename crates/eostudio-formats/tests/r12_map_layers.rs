@@ -440,3 +440,81 @@ fn r12_unstored_layer_and_field_are_named_in_the_loss_report() {
         "{codes:?}"
     );
 }
+
+#[test]
+fn r12_unstored_map_losses_appear_once_in_every_export_and_only_with_maps() {
+    let (mut project, mut refs, _, _) = custom_project();
+    let mut layer = project
+        .schema("maps")
+        .unwrap()
+        .graphic_layer("aura")
+        .unwrap()
+        .clone();
+    layer.label = "Aura".into();
+    let command = SchemaCommand::update_graphic_layer(&project, "aura", layer, Some(None))
+        .expect("unstore layer");
+    apply(&command, &mut project, &mut refs);
+    let command = SchemaCommand::set_entity_field_layout(&project, "lights", "title", None)
+        .expect("unstore field");
+    apply(&command, &mut project, &mut refs);
+
+    let count = |report: &eostudio_formats::loss::LossReport| {
+        let layer = report
+            .issues
+            .iter()
+            .filter(|issue| issue.code == "map-layer-not-exported")
+            .count();
+        let field = report
+            .issues
+            .iter()
+            .filter(|issue| issue.code == "map-field-not-exported")
+            .count();
+        (layer, field)
+    };
+
+    let vanilla =
+        eostudio_formats::vanilla::export_with_losses(&mut project).expect("vanilla export");
+    assert_eq!(count(&vanilla.losses), (1, 1), "vanilla export losses");
+
+    let eoserv = eostudio_formats::eoserv::export(&mut project).expect("eoserv export");
+    assert_eq!(count(&eoserv.losses), (1, 1), "eoserv export losses");
+
+    let deep = eostudio_formats::deep::export(&mut project).expect("deep export");
+    assert_eq!(count(&deep.losses), (1, 1), "deep export losses");
+
+    for format in [
+        eostudio_core::project::TargetFormat::Vanilla,
+        eostudio_core::project::TargetFormat::Client,
+        eostudio_core::project::TargetFormat::Eoserv,
+        eostudio_core::project::TargetFormat::Deep,
+    ] {
+        let fs = MemoryFs::new();
+        let mut target = eostudio_core::project::Target::default_for(format);
+        target.output = format!("build/{}", format.as_str());
+        let options = eostudio_formats::build::BuildOptions {
+            fs: &fs,
+            project_root: "proj",
+            allow_errors: true,
+            renumber: false,
+        };
+        let result = eostudio_formats::build::run_export(&mut project, &target, &options)
+            .expect("build export");
+        assert_eq!(
+            count(&result.losses),
+            (1, 1),
+            "{} build losses",
+            format.as_str()
+        );
+    }
+
+    // No map documents means the Not exported settings drop no data.
+    project.map_documents.clear();
+    let vanilla = eostudio_formats::vanilla::export_with_losses(&mut project)
+        .expect("vanilla export without maps");
+    assert_eq!(count(&vanilla.losses), (0, 0));
+    let eoserv =
+        eostudio_formats::eoserv::export(&mut project).expect("eoserv export without maps");
+    assert_eq!(count(&eoserv.losses), (0, 0));
+    let deep = eostudio_formats::deep::export(&mut project).expect("deep export without maps");
+    assert_eq!(count(&deep.losses), (0, 0));
+}

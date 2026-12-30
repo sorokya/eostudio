@@ -852,8 +852,14 @@ pub(crate) fn apply_to_schema(
         })
     };
     let _ = header_names;
+    let validate_layer_key = |key: &str| -> Result<(), SchemaEditError> {
+        Key::new(key).map(|_| ()).map_err(|error| {
+            SchemaEditError::InvalidMapLayer(format!("invalid layer key `{key}`: {error}"))
+        })
+    };
     match operation {
         MapOperation::AddGraphic { layer, layout } => {
+            validate_layer_key(&layer.key)?;
             if layer_key_exists(candidate, &layer.key, None) {
                 return Err(SchemaEditError::MapLayerExists(layer.key.clone()));
             }
@@ -885,6 +891,7 @@ pub(crate) fn apply_to_schema(
             layer,
             layout,
         } => {
+            validate_layer_key(&layer.key)?;
             let Some(index) = candidate.map.as_ref().and_then(|map| {
                 map.graphic_layers
                     .iter()
@@ -931,6 +938,7 @@ pub(crate) fn apply_to_schema(
             move_graphic_order(candidate, key, *delta)?;
         }
         MapOperation::AddEntity { layer, layout } => {
+            validate_layer_key(&layer.key)?;
             if layer_key_exists(candidate, &layer.key, None) {
                 return Err(SchemaEditError::MapLayerExists(layer.key.clone()));
             }
@@ -962,6 +970,7 @@ pub(crate) fn apply_to_schema(
             layer,
             layout,
         } => {
+            validate_layer_key(&layer.key)?;
             let Some(index) = candidate.map.as_ref().and_then(|map| {
                 map.entity_layers
                     .iter()

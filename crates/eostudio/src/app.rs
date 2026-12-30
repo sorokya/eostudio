@@ -685,6 +685,8 @@ pub struct App {
     pub(crate) new_map_dialog: Option<dialogs::NewMapDialog>,
     pub(crate) new_quest_dialog: Option<dialogs::NewQuestDialog>,
     pub(crate) new_help_dialog: Option<dialogs::NewHelpDialog>,
+    pub(crate) new_record_type_dialog: Option<dialogs::record_type::NewRecordTypeDialog>,
+    pub(crate) remove_record_type_dialog: Option<dialogs::record_type::RemoveRecordTypeDialog>,
     pub(crate) quest_translate_dialog: Option<crate::quest_doc::QuestTranslationDialog>,
     /// Text of the help preview link that opened the next help page (shown on
     /// its `<title>` line, like the 0.3.29K help window).
@@ -1013,6 +1015,8 @@ impl Application for App {
             new_map_dialog: None,
             new_quest_dialog: None,
             new_help_dialog: None,
+            new_record_type_dialog: None,
+            remove_record_type_dialog: None,
             quest_translate_dialog: None,
             pending_help_title: None,
             gfx_picker: None,
@@ -8735,7 +8739,10 @@ impl App {
                         }
                     }
                     if total > 0 {
-                        let noun = crate::display::table_singular_title(table);
+                        let noun = crate::display::table_singular_title_in(
+                            remap_project.as_deref(),
+                            table,
+                        );
                         let name =
                             crate::display::record_name_opt(remap_project.as_deref(), table, key);
                         notice = Some(format!(
@@ -8878,6 +8885,39 @@ impl App {
                     refresh,
                     ..
                 } => {
+                    let schema_exists = self
+                        .open
+                        .as_ref()
+                        .is_some_and(|open| open.project.schemas.contains_key(table));
+                    if !schema_exists {
+                        let mut index = 0;
+                        while index < self.documents.len() {
+                            let remove = match &self.documents[index].key {
+                                DocKey::Schema(schema_table) => schema_table == table,
+                                DocKey::Record {
+                                    table: record_table,
+                                    ..
+                                } => record_table == table,
+                                _ => false,
+                            };
+                            if remove {
+                                let document = self.documents.remove(index);
+                                ui.remove_panel(document.panel);
+                            } else {
+                                index += 1;
+                            }
+                        }
+                        if matches!(active_key, Some(DocKey::Schema(ref active)) if active == table)
+                        {
+                            active_key = None;
+                        }
+                        if let Some(DocKey::Record { table: active, .. }) = &active_key
+                            && active == table
+                        {
+                            active_key = None;
+                        }
+                        continue;
+                    }
                     let affected = self
                         .open
                         .as_ref()
@@ -8920,7 +8960,10 @@ impl App {
                         let message = format!(
                             "Removed {dropped_total} undo step{} for changed {} schema fields",
                             if dropped_total == 1 { "" } else { "s" },
-                            crate::display::table_title(table)
+                            crate::display::table_title_in(
+                                self.open.as_ref().map(|open| open.project.as_ref()),
+                                table,
+                            )
                         );
                         notice = Some(message);
                     }
@@ -13159,6 +13202,16 @@ fn project_command_affects_doc(command: &Command, document: &DocKey) -> bool {
         (Command::Schema(schema), DocKey::Schema(table)) => schema.table() == table,
         (Command::Schema(schema), DocKey::Record { table, .. }) => schema.table() == table,
         (
+            Command::CreateSchema { table: changed, .. }
+            | Command::DeleteSchema { table: changed, .. },
+            DocKey::Schema(table),
+        )
+        | (
+            Command::CreateSchema { table: changed, .. }
+            | Command::DeleteSchema { table: changed, .. },
+            DocKey::Record { table, .. },
+        ) => changed == table,
+        (
             Command::SetValue { target, .. }
             | Command::InsertListItem { target, .. }
             | Command::RemoveListItem { target, .. }
@@ -13296,12 +13349,12 @@ fn undo_action_label(project: Option<&Project>, command: &Command) -> String {
         }
         Command::CreateRecord { table, key, .. } => format!(
             "Create {} {}",
-            crate::display::table_singular_title(table),
+            crate::display::table_singular_title_in(project, table),
             record_name(table, key)
         ),
         Command::DeleteRecord { table, key, .. } => format!(
             "Delete {} {}",
-            crate::display::table_singular_title(table),
+            crate::display::table_singular_title_in(project, table),
             record_name(table, key)
         ),
         Command::RenameKey { table, old, new } => {
@@ -13315,7 +13368,7 @@ fn undo_action_label(project: Option<&Project>, command: &Command) -> String {
             };
             format!(
                 "Rename {} {}",
-                crate::display::table_singular_title(table),
+                crate::display::table_singular_title_in(project, table),
                 record_name(table, key)
             )
         }
@@ -13373,6 +13426,13 @@ fn undo_action_label(project: Option<&Project>, command: &Command) -> String {
             format!("Edit quest metadata for {}", record_name("quests", key))
         }
         Command::Schema(command) => command.label(),
+        Command::CreateSchema { table, .. } => format!(
+            "Create {}",
+            crate::display::table_singular_title_in(project, table)
+        ),
+        Command::DeleteSchema { table, .. } => {
+            format!("Remove {}", crate::display::table_title_in(project, table))
+        }
         Command::WithLabel { label, .. } => label.clone(),
         Command::LinkNumbers { .. } => "Link Records".to_owned(),
         Command::Composite(commands) => {
@@ -13401,7 +13461,7 @@ fn undo_action_label(project: Option<&Project>, command: &Command) -> String {
                         "Change {} of {} {}",
                         field_name(&target.table, path),
                         targets.len(),
-                        crate::display::table_title(&target.table)
+                        crate::display::table_title_in(project, &target.table)
                     );
                 }
             }
@@ -13602,6 +13662,14 @@ fn command_effects(command: &Command, applying: bool) -> Vec<ProjectEffect> {
             refresh_tree: !command.is_metadata_only(),
             refresh: command.refresh_kind(),
         }],
+        Command::CreateSchema { table, .. } | Command::DeleteSchema { table, .. } => {
+            vec![ProjectEffect::SchemaChanged {
+                table: table.clone(),
+                fields: Vec::new(),
+                refresh_tree: true,
+                refresh: eostudio_core::schema_edit::SchemaRefresh::Full,
+            }]
+        }
         Command::SetGfxBitmap {
             file,
             id,

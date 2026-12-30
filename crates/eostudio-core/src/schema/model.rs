@@ -31,6 +31,13 @@ pub struct Schema {
     pub table: String,
     /// Optional free-form description.
     pub description: Option<String>,
+    /// Optional display name for the table (`"Pets"`); built-in tables use
+    /// this to rename themselves on screen.
+    pub label: Option<String>,
+    /// Optional display name for one record (`"Pet"`).
+    pub singular: Option<String>,
+    /// Optional app icon name (one of [`crate::schema::ICON_NAMES`]).
+    pub icon: Option<String>,
     /// Present when this table's records are stored inside another table's records.
     pub attach_to: Option<Attachment>,
     /// Named enums, in declaration order.
@@ -1609,11 +1616,59 @@ pub enum DefaultValue {
 pub struct Layout {
     /// Whether the layout encodes repeated records or a single document.
     pub kind: LayoutKind,
+    /// Optional project-relative file path (`"pub/dpt001.epf"`).
+    pub file: Option<String>,
+    /// Optional split size: a new numbered part starts after this many records.
+    pub split: Option<u32>,
+    /// Optional builds that contain this file
+    /// (`server`, `client`, `eoserv`, `deep`). `None` keeps the built-in
+    /// defaults for built-in tables.
+    pub builds: Option<Vec<BuildKind>>,
+    /// Whether export appends a trailing record named `eof` as an export
+    /// artifact. Built-in split Vanilla tables always have one; custom tables
+    /// default to no unless their schema sets `eof = true`.
+    pub eof: bool,
     pub header: Header,
     /// Ordered encoding items for the body of one record/document.
     pub items: Vec<LayoutItem>,
     /// Named encodings declared by this layout (`[layouts.<fmt>.encodings.<name>]`).
     pub encodings: IndexMap<String, NamedEncoding>,
+    /// Source byte ranges of `file`/`split`/`builds`, kept for diagnostics.
+    pub file_span: Option<Range<usize>>,
+    pub split_span: Option<Range<usize>>,
+    pub builds_span: Option<Range<usize>>,
+}
+
+/// One export build that can contain a table's file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum BuildKind {
+    Server,
+    Client,
+    Eoserv,
+    Deep,
+}
+
+impl BuildKind {
+    pub const ALL: [Self; 4] = [Self::Server, Self::Client, Self::Eoserv, Self::Deep];
+
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "server" => Some(Self::Server),
+            "client" => Some(Self::Client),
+            "eoserv" => Some(Self::Eoserv),
+            "deep" => Some(Self::Deep),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Server => "server",
+            Self::Client => "client",
+            Self::Eoserv => "eoserv",
+            Self::Deep => "deep",
+        }
+    }
 }
 
 /// Whether a layout describes repeated records or one map document.

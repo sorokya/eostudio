@@ -81,7 +81,16 @@ pub fn decode_map(
 /// Adds one loss entry for every map picture layer, tile-type grid or object
 /// layer (and object field) that is not bound in the map file layout. These
 /// are the schema editor's "Not exported" settings.
-pub fn report_unstored_map_data(schema: &Schema, losses: &mut LossReport) {
+pub fn report_unstored_map_data(
+    project: &eostudio_core::project::Project,
+    losses: &mut LossReport,
+) {
+    if project.map_documents.is_empty() {
+        return;
+    }
+    let Some(schema) = project.schema("maps") else {
+        return;
+    };
     let Some(map) = schema.map.as_ref() else {
         return;
     };

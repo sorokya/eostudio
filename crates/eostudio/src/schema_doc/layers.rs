@@ -330,8 +330,8 @@ pub(crate) fn build(
         96,
     );
     let remove_btn = make_btn(ui, "Remove", SchemaLayerAction::Remove, 108, 30, 60);
-    let up_btn = make_btn(ui, "Up", SchemaLayerAction::Up, 172, 30, 24);
-    let down_btn = make_btn(ui, "Down", SchemaLayerAction::Down, 198, 30, 26);
+    let up_btn = make_btn(ui, "Up", SchemaLayerAction::Up, 8, 56, 44);
+    let down_btn = make_btn(ui, "Down", SchemaLayerAction::Down, 56, 56, 56);
 
     // ---------------- Picture layer controls ----------------
     let pic_title = ui.add(scroll, label("Picture Layer", true).bounds(236, 4, 240, 16));
@@ -1726,20 +1726,35 @@ pub(crate) fn layout(ui: &mut Ui<Msg>, state: &LayersState, content_w: i32, h: i
     // Reserve the vertical scroll bar so the page never grows a horizontal one.
     let avail_w = (content_w - 16).max(260);
     let left_w = if avail_w >= 600 { 230 } else { 180 };
-    let list_h = (h - 64).clamp(150, 360);
-    set!(state.list, 8, 58, left_w, list_h);
-    set!(state.add_picture_btn, 8, 4, 128.min(left_w - 12), 22);
+    let list_h = (h - 90).clamp(120, 360);
+    set!(state.list, 8, 84, left_w, list_h);
+    let inner_w = (left_w - 16).max(120);
+    let add_picture_w = (ui.text_size("Add Picture Layer", false).width + 16)
+        .max(112)
+        .min(inner_w);
+    let add_objects_w = (ui.text_size("Add Objects", false).width + 16)
+        .max(72)
+        .min((inner_w - add_picture_w - 4).max(48));
+    set!(state.add_picture_btn, 8, 4, add_picture_w, 22);
     set!(
         state.add_objects_btn,
-        12 + 128.min(left_w - 12),
+        12 + add_picture_w,
         4,
-        (left_w - 20 - 128.min(left_w - 12)).max(48),
+        add_objects_w,
         22
     );
-    set!(state.add_tile_btn, 8, 30, 96, 22);
-    set!(state.remove_btn, 108, 30, 60, 22);
-    set!(state.up_btn, 172, 30, 24, 22);
-    set!(state.down_btn, 198, 30, 26, 22);
+    let add_tile_w = (ui.text_size("Add Tile Type", false).width + 16)
+        .max(88)
+        .min(inner_w);
+    let remove_w = (ui.text_size("Remove", false).width + 16)
+        .max(56)
+        .min((inner_w - add_tile_w - 4).max(44));
+    set!(state.add_tile_btn, 8, 30, add_tile_w, 22);
+    set!(state.remove_btn, 12 + add_tile_w, 30, remove_w, 22);
+    let up_w = (ui.text_size("Up", false).width + 18).max(44);
+    let down_w = (ui.text_size("Down", false).width + 18).max(56);
+    set!(state.up_btn, 8, 56, up_w, 22);
+    set!(state.down_btn, 12 + up_w, 56, down_w, 22);
     super::ui::fit_schema_grid_columns(ui, state.list, left_w, list_h, 0);
 
     let rx = left_w + 16;

@@ -105,7 +105,7 @@ pub fn symbol_bitmap(color: [u8; 3], glyph: &str) -> Rgba8 {
 
 fn parse_hex_color(text: &str) -> Option<[u8; 3]> {
     let hex = text.strip_prefix('#')?;
-    if hex.len() != 6 {
+    if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
     }
     let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
@@ -1278,6 +1278,25 @@ mod tests {
         let wall = spec_bitmap(&schema, 0);
         assert_eq!(wall.pixel(22, 7), Some([30, 30, 42, 255]));
         assert_eq!(wall.pixel(15, 3), Some([0, 0, 0, 0]));
+    }
+
+    #[test]
+    fn bad_tile_color_and_glyph_fall_back_without_panicking() {
+        let mut schema = presets::load_table(presets::DEFAULT_PRESET, "maps").expect("maps schema");
+        let definition = schema.enums.get_mut("TileSpec").expect("TileSpec");
+        let attrs = definition.attrs.get_mut("wall").expect("wall attrs");
+        attrs.insert(
+            "color".to_owned(),
+            eostudio_core::schema::EnumAttrValue::String("#ééa".to_owned()),
+        );
+        attrs.insert(
+            "glyph".to_owned(),
+            eostudio_core::schema::EnumAttrValue::String("not a glyph!".to_owned()),
+        );
+        let style = spec_style(&schema, 0);
+        assert_eq!(style.color, [140, 140, 140]);
+        assert_eq!(style.glyph, SpecGlyph::Reserved);
+        let _ = spec_bitmap(&schema, 0);
     }
 
     #[test]
