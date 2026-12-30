@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use crate::gui_doc::try_it::TryItMsg;
 use bevel::testing::Image as FrameImage;
-use bevel::{Cursor, Rect};
+use bevel::{ComboBox, Cursor, FormId, Rect};
 use eostudio_core::project::Project;
 use eostudio_render::{Camera, Clock};
 use png::{BitDepth, ColorType, Compression, Encoder, Filter};
@@ -41,11 +41,13 @@ const SCENES: &[&str] = &[
     "icons/open",
     "icons/options",
     "icons/quests",
+    "icons/schemas",
     "icons/screen",
     "banner",
     "map-paint",
     "map-warps",
     "shop-witch",
+    "schema-field",
     "quest-graph",
     "npc-library",
     "git-map-diff",
@@ -71,6 +73,7 @@ const ICONS: &[(&str, eostudio::icons::Icon)] = &[
     ("open", eostudio::icons::Icon::Open),
     ("options", eostudio::icons::Icon::Options),
     ("quests", eostudio::icons::Icon::Quests),
+    ("schemas", eostudio::icons::Icon::Schemas),
     ("screen", eostudio::icons::Icon::Interface),
 ];
 
@@ -80,6 +83,7 @@ const RECORDINGS: &[&str] = &[
     "quest-typing",
     "paint-hat",
     "gui-try",
+    "schema-field",
 ];
 
 fn is_recording(name: &str) -> bool {
@@ -215,6 +219,7 @@ fn capture_scene(out: &Path, name: &str) {
         "map-paint" => capture_map_paint(out),
         "map-warps" => capture_map_warps(out),
         "shop-witch" => capture_shop_witch(out),
+        "schema-field" => capture_schema_field(out),
         "quest-graph" => capture_quest_graph(out),
         "npc-library" => capture_npc_library(out),
         "git-map-diff" => capture_git_map_diff(out),
@@ -464,12 +469,19 @@ fn draw_click_mark(pixels: &mut [u8], width: u32, height: u32, at: Point) {
     }
 }
 
+#[derive(Clone, Copy)]
+enum RecordingStill {
+    First,
+    Last,
+}
+
 struct RecordingSink {
     width: u32,
     height: u32,
     name: String,
     png_path: PathBuf,
     first_frame: Option<Vec<u8>>,
+    last_frame: Option<Vec<u8>>,
     webm_in: Option<ChildStdin>,
     mp4_in: Option<ChildStdin>,
     webm_child: Option<Child>,
@@ -491,6 +503,7 @@ impl RecordingSink {
             name: name.to_owned(),
             png_path: out.join(format!("{name}.png")),
             first_frame: None,
+            last_frame: None,
             webm_in: Some(webm.0),
             mp4_in: Some(mp4.0),
             webm_child: Some(webm.1),
@@ -499,24 +512,25 @@ impl RecordingSink {
         }
     }
 
-    fn write_frame(&mut self, pixels: &[u8]) {
+    fn write_frame(&mut self, pixels: Vec<u8>) {
         if self.first_frame.is_none() {
-            self.first_frame = Some(pixels.to_vec());
+            self.first_frame = Some(pixels.clone());
         }
         self.webm_in
             .as_mut()
             .expect("webm encoder input open")
-            .write_all(pixels)
+            .write_all(&pixels)
             .expect("write webm frame");
         self.mp4_in
             .as_mut()
             .expect("mp4 encoder input open")
-            .write_all(pixels)
+            .write_all(&pixels)
             .expect("write mp4 frame");
+        self.last_frame = Some(pixels);
         self.frames += 1;
     }
 
-    fn finish(mut self) {
+    fn finish(mut self, still: RecordingStill) {
         drop(self.webm_in.take());
         drop(self.mp4_in.take());
         for (label, child) in [
@@ -532,8 +546,12 @@ impl RecordingSink {
                 );
             }
         }
-        let first = self.first_frame.take().expect("recording has a frame");
-        write_png(&self.png_path, self.width, self.height, &first);
+        let frame = match still {
+            RecordingStill::First => self.first_frame.take(),
+            RecordingStill::Last => self.last_frame.take(),
+        }
+        .expect("recording has a frame");
+        write_png(&self.png_path, self.width, self.height, &frame);
     }
 }
 
@@ -800,7 +818,7 @@ impl Director {
             Sink::Still => {
                 // Stills render on demand in finish_still.
             }
-            Sink::Recording(sink) => sink.write_frame(&pixels),
+            Sink::Recording(sink) => sink.write_frame(pixels),
             Sink::Memory(frames) => frames.push((width, height, pixels)),
         }
     }
@@ -853,6 +871,36 @@ impl Director {
         self.h.pointer_up();
         self.click_mark = Some(self.pos);
         self.step();
+    }
+
+    /// Opens a drop-down list with a real click and picks `row` with another.
+    fn choose_combo_option(
+        &mut self,
+        combo: bevel::Handle<ComboBox<Msg>>,
+        form: FormId,
+        row: usize,
+        expected: &str,
+    ) {
+        let rect = self.h.widget_rect(combo).expect("combo visible");
+        let point = Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2);
+        self.move_to(point, Duration::from_millis(260));
+        self.wait(Duration::from_millis(80));
+        self.click();
+        self.wait(Duration::from_millis(130));
+        assert!(
+            self.h.ui()[combo].is_dropped_down(),
+            "clicking the combo opens its list"
+        );
+        let option = combo_popup_row_point(&mut self.h, combo, form, row);
+        self.move_to(option, Duration::from_millis(180));
+        self.wait(Duration::from_millis(80));
+        self.click();
+        self.wait(Duration::from_millis(160));
+        assert!(
+            !self.h.ui()[combo].is_dropped_down(),
+            "picking a row closes the list"
+        );
+        assert_eq!(self.h.ui()[combo].text(), expected, "chosen combo row");
     }
 
     fn pointer_down(&mut self) {
@@ -995,13 +1043,23 @@ impl Director {
     }
 
     fn finish_recording(self) {
+        self.finish_recording_with_still(RecordingStill::First);
+    }
+
+    /// Finishes a recording whose page still is the held final frame rather than
+    /// the first frame.
+    fn finish_recording_on_last_frame(self) {
+        self.finish_recording_with_still(RecordingStill::Last);
+    }
+
+    fn finish_recording_with_still(self, still: RecordingStill) {
         if let Sink::Recording(sink) = self.sink {
             let seconds = sink.frames as f64 / f64::from(FPS);
             eprintln!(
                 "site capture: {} recorded {} frames ({:.1} s)",
                 self.name, sink.frames, seconds
             );
-            sink.finish();
+            sink.finish(still);
         }
     }
 
@@ -1415,6 +1473,70 @@ fn doc_rect(h: &Harness<App>, doc: &DocKey) -> Rect {
         .unwrap_or_else(|| panic!("document {:?} is open", doc));
     h.widget_rect(panel)
         .unwrap_or_else(|| panic!("document {:?} panel is laid out", doc))
+}
+
+fn doc_tab_point(h: &mut Harness<App>, doc: &DocKey) -> Point {
+    let dock = h.app().dock;
+    let dock_rect = h.widget_rect(dock).expect("dock host visible");
+    let tab = h.ui()[dock]
+        .tab_rect(&doc.panel_id())
+        .unwrap_or_else(|| panic!("document tab for {:?} is visible", doc));
+    Point::new(
+        dock_rect.x + tab.x + tab.width / 2,
+        dock_rect.y + tab.y + tab.height / 2,
+    )
+}
+
+/// The document panel plus its dock tab strip, so tab clicks are in frame.
+fn doc_region_with_tabs(h: &mut Harness<App>, doc: &DocKey) -> Rect {
+    let doc_rect = usable_rect(doc_rect(h, doc));
+    let dock = h.app().dock;
+    let dock_rect = h.widget_rect(dock).expect("dock host visible");
+    let tab = h.ui()[dock]
+        .tab_rect(&doc.panel_id())
+        .unwrap_or_else(|| panic!("document tab for {:?} is visible", doc));
+    let top = (dock_rect.y + tab.y).min(doc_rect.y);
+    let height = doc_rect.bottom() - top;
+    usable_rect(Rect::new(doc_rect.x, top, doc_rect.width, height))
+}
+
+fn widget_center(rect: Rect) -> Point {
+    Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2)
+}
+
+fn combo_popup_row_point(
+    h: &mut Harness<App>,
+    combo: bevel::Handle<ComboBox<Msg>>,
+    form: FormId,
+    row: usize,
+) -> Point {
+    let popup = h.ui().popup_rect(0).expect("combo list popup is open");
+    let count = h.ui()[combo].len();
+    assert!(row < count, "combo has row {row} of {count}");
+    let shown = count.clamp(1, 8) as i32;
+    let row_height = (popup.height - 2) / shown;
+    assert!(row_height > 0, "combo rows have a positive height");
+    let client = h.form_client_rect(form).expect("dialog form client rect");
+    Point::new(
+        client.x + popup.x + popup.width / 2,
+        client.y + popup.y + 1 + row as i32 * row_height + row_height / 2,
+    )
+}
+
+fn schema_doc_state<'a>(h: &'a Harness<App>, doc: &DocKey) -> &'a crate::schema_doc::SchemaDoc {
+    h.app()
+        .documents
+        .iter()
+        .find(|document| &document.key == doc)
+        .and_then(|document| document.schema_doc.as_ref())
+        .expect("schema document open")
+}
+
+fn option_row(options: &[(String, String)], label: &str) -> usize {
+    options
+        .iter()
+        .position(|(_, text)| text == label)
+        .unwrap_or_else(|| panic!("option {label:?} in {options:?}"))
 }
 
 fn find_record(project: &Project, table: &str, name: &str) -> Key {
@@ -1965,6 +2087,215 @@ fn capture_shop_witch(out: &Path) {
     );
     let d = Director::new(h, "shop-witch", Some(out), Some(region));
     d.finish_still(out);
+}
+
+fn capture_schema_field(out: &Path) {
+    let (mut h, _temp, _hooks, project) = open_demo(
+        "site-schema-field",
+        1280,
+        768,
+        "Classic",
+        "Windows Standard",
+    );
+    let item_key = find_record(&project, "items", "Normal Sword");
+    let item_doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: item_key.clone(),
+    };
+    open_doc(&mut h, item_doc.clone());
+    w2_settle_thumbs(&mut h);
+    let schema_doc = DocKey::Schema("items".to_owned());
+    open_doc(&mut h, schema_doc.clone());
+    w2_settle_thumbs(&mut h);
+    close_bottom_docks(&mut h);
+    h.send(Msg::Schema(crate::msg::SchemaMsg::TabSelected {
+        doc: schema_doc.clone(),
+        index: crate::schema_doc::TAB_FIELDS,
+    }));
+    h.paint();
+    h.paint();
+    assert_eq!(
+        schema_doc_state(&h, &schema_doc).active_tab,
+        crate::schema_doc::TAB_FIELDS
+    );
+    assert_eq!(w2_editor(&h, &item_doc).active_tab_caption(), "General");
+
+    let add_field_btn = schema_doc_state(&h, &schema_doc).add_field_btn;
+    let add_field_point = widget_center(h.widget_rect(add_field_btn).expect("Add Field visible"));
+    let region = doc_region_with_tabs(&mut h, &schema_doc);
+
+    let mut d = Director::new(h, "schema-field", Some(out), Some(region));
+    d.begin();
+    d.wait(Duration::from_millis(450));
+    d.move_to(add_field_point, Duration::from_millis(360));
+    d.wait(Duration::from_millis(80));
+    d.click();
+    d.wait(Duration::from_millis(190));
+
+    let (
+        form,
+        label_edit,
+        name_edit,
+        type_combo,
+        group_combo,
+        store_combo,
+        ok,
+        type_row,
+        group_row,
+        store_row,
+    ) = {
+        let dialog = schema_doc_state(&d.h, &schema_doc)
+            .add_field_dialog
+            .as_ref()
+            .expect("Add Field dialog opens");
+        let type_row = option_row(&dialog.type_options, "Whole number (0 to 252)");
+        let group_row = option_row(&dialog.group_options, "Stats");
+        let store_row = option_row(&dialog.store_options, "Vanilla");
+        (
+            dialog.form,
+            dialog.label_edit,
+            dialog.name_edit,
+            dialog.type_combo,
+            dialog.group_combo,
+            dialog.store_combo,
+            dialog.ok,
+            type_row,
+            group_row,
+            store_row,
+        )
+    };
+    let label_point = widget_center(d.h.widget_rect(label_edit).expect("Label edit visible"));
+    d.move_to(label_point, Duration::from_millis(360));
+    d.wait(Duration::from_millis(100));
+    d.click();
+    d.wait(Duration::from_millis(120));
+    assert!(d.h.has_focus(label_edit), "Label edit takes focus");
+    d.type_text("Mana Regen", 14.0);
+    d.wait(Duration::from_millis(300));
+    assert_eq!(d.h.ui()[label_edit].text(), "Mana Regen");
+    assert_eq!(d.h.ui()[name_edit].text(), "mana_regen", "Name fills in");
+
+    d.choose_combo_option(type_combo, form, type_row, "Whole number (0 to 252)");
+    d.choose_combo_option(group_combo, form, group_row, "Stats");
+    d.choose_combo_option(store_combo, form, store_row, "Vanilla");
+    d.wait(Duration::from_millis(300));
+
+    let ok_point = widget_center(d.h.widget_rect(ok).expect("Add Field button visible"));
+    d.move_to(ok_point, Duration::from_millis(300));
+    d.wait(Duration::from_millis(80));
+    d.click();
+    d.wait(Duration::from_millis(360));
+    assert!(
+        schema_doc_state(&d.h, &schema_doc)
+            .add_field_dialog
+            .is_none(),
+        "Add Field closes and adds the field"
+    );
+
+    let fields_grid = schema_doc_state(&d.h, &schema_doc).fields_grid;
+    let new_row = schema_doc_state(&d.h, &schema_doc)
+        .field_rows
+        .iter()
+        .position(|meta| meta.path.to_string() == "mana_regen")
+        .expect("new Mana Regen row");
+    assert!(
+        d.h.ui()[fields_grid]
+            .cell(new_row, crate::schema_doc::FIELD_COL_STORED)
+            .contains("Vanilla"),
+        "the new row shows Vanilla in Store in File"
+    );
+    let grid_rect = d.h.widget_rect(fields_grid).expect("Fields grid visible");
+    let row_cell = d.h.ui()[fields_grid]
+        .cell_bounds(new_row, crate::schema_doc::FIELD_COL_NAME)
+        .expect("new row visible");
+    assert!(
+        row_cell.y >= 0 && row_cell.y + row_cell.height <= grid_rect.height,
+        "new row {new_row} scrolled into view: {row_cell:?} in {grid_rect:?}"
+    );
+    let row_point = Point::new(
+        grid_rect.x + row_cell.x + row_cell.width / 2,
+        grid_rect.y + row_cell.y + row_cell.height / 2,
+    );
+    d.move_to(row_point, Duration::from_millis(260));
+    d.wait(Duration::from_millis(620));
+
+    // Adding the field rebuilt the item document, which moved its dock tab.
+    let item_tab_point = doc_tab_point(&mut d.h, &item_doc);
+    d.move_to(item_tab_point, Duration::from_millis(340));
+    d.wait(Duration::from_millis(100));
+    d.click();
+    d.wait(Duration::from_millis(420));
+    let dock = d.h.app().dock;
+    let active_document = d.h.ui()[dock].active_document_id();
+    assert_eq!(
+        active_document,
+        Some(item_doc.panel_id().as_str()),
+        "clicking the item tab activates the item"
+    );
+    assert_eq!(w2_editor(&d.h, &item_doc).active_tab_caption(), "General");
+
+    let editor = w2_editor(&d.h, &item_doc);
+    let field_path = eostudio_core::edit::FieldPath::new("mana_regen");
+    let binding = editor
+        .fields
+        .get(&field_path)
+        .expect("item form has Mana Regen");
+    let field_rect_now = |h: &Harness<App>| -> Option<Rect> {
+        match binding {
+            crate::editor::record::FieldBinding::IntSpin { widget } => h.widget_rect(*widget),
+            crate::editor::record::FieldBinding::IntEdit { widget } => h.widget_rect(*widget),
+            other => panic!("Mana Regen field widget: {other:?}"),
+        }
+    };
+    let scroll = editor.scroll;
+    let scroll_rect =
+        d.h.widget_rect(scroll)
+            .expect("item tab scroll box visible");
+    let visible = |h: &Harness<App>| {
+        field_rect_now(h)
+            .is_some_and(|rect| rect.y >= scroll_rect.y && rect.bottom() <= scroll_rect.bottom())
+    };
+    if !visible(&d.h) {
+        let scroll_point = widget_center(scroll_rect);
+        d.move_to(scroll_point, Duration::from_millis(200));
+        for _ in 0..8 {
+            if visible(&d.h) {
+                break;
+            }
+            d.wheel_notches(-1, 80);
+        }
+    }
+    let field_rect = match binding {
+        crate::editor::record::FieldBinding::IntSpin { widget } => {
+            d.h.widget_rect(*widget).expect("Mana Regen spin visible")
+        }
+        crate::editor::record::FieldBinding::IntEdit { widget } => {
+            d.h.widget_rect(*widget).expect("Mana Regen edit visible")
+        }
+        other => panic!("Mana Regen field widget: {other:?}"),
+    };
+    let field_point = widget_center(field_rect);
+    d.move_to(field_point, Duration::from_millis(340));
+    d.wait(Duration::from_millis(120));
+    d.click();
+    d.wait(Duration::from_millis(120));
+    d.press_key(bevel::Key::Char('a'), command_modifiers());
+    d.wait(Duration::from_millis(80));
+    d.type_text("12", 11.0);
+    d.wait(Duration::from_millis(100));
+    d.press_key(bevel::Key::Enter, Modifiers::NONE);
+    d.press_key(bevel::Key::Right, Modifiers::NONE);
+    d.wait(Duration::from_millis(200));
+    {
+        let open = d.h.app().open.as_ref().expect("project open");
+        assert_eq!(
+            open.project.tables["items"][&item_key].get("mana_regen"),
+            Some(&eostudio_core::record::Value::Int(12)),
+            "Mana Regen stores 12"
+        );
+    }
+    d.hold_end(Duration::from_millis(2000));
+    d.finish_recording_on_last_frame();
 }
 
 fn quest_named(project: &Project, name: &str) -> Key {
