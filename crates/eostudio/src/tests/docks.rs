@@ -2065,3 +2065,163 @@ fn r7_tab_menu_with_pinned_tab_screenshot_at_1024() {
     h.press_key(InputKey::Escape, Modifiers::NONE);
     h.paint();
 }
+
+fn r12_click_doc_tab(h: &mut Harness<App>, doc: &DocKey) {
+    let dock = h.app().dock;
+    let host = h.widget_rect(dock).expect("dock host");
+    let tab = h.ui()[dock]
+        .tab_rect(&doc.panel_id())
+        .unwrap_or_else(|| panic!("tab for {doc:?} visible"));
+    h.click(Point::new(
+        host.x + tab.x + tab.width / 2,
+        host.y + tab.y + tab.height / 2,
+    ));
+    h.paint();
+}
+
+#[test]
+fn r12_schema_rebuild_keeps_tabs_order_active_pin_and_scroll_with_real_clicks() {
+    let Some((mut h, _temp, _hooks, project)) =
+        open_review_project("r12-schema-rebuild-docks", 900, 600)
+    else {
+        eprintln!("skipping r12 schema rebuild docks test: test data is missing");
+        return;
+    };
+    let keys = m47_v1_sorted_keys(&project, "items");
+    assert!(keys.len() >= 2, "two items for tabs");
+    let d1 = m47_v1_open_record(&mut h, "items", &keys[0]);
+    let d2 = m47_v1_open_record(&mut h, "items", &keys[1]);
+    let schema_doc = DocKey::Schema("items".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(schema_doc.clone())));
+    h.paint();
+    h.paint();
+    w2_settle_thumbs(&mut h);
+    let dock = h.app().dock;
+
+    // Click the second item tab and pin it from the menu; it sorts to the left.
+    r12_click_doc_tab(&mut h, &d2);
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(d2.panel_id().as_str())
+    );
+    h.send(Msg::Menu(MenuMsg::PinTab));
+    h.paint();
+    assert_eq!(h.ui()[dock].is_panel_tab_pinned(&d2.panel_id()), Some(true));
+    assert_eq!(
+        h.ui()[dock]
+            .document_group_order(0)
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<Vec<_>>(),
+        vec![
+            d2.panel_id(),
+            d1.panel_id(),
+            schema_doc.panel_id().as_str().to_owned()
+        ]
+    );
+
+    // Click the first item tab, select Stats and scroll the record form.
+    r12_click_doc_tab(&mut h, &d1);
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(d1.panel_id().as_str())
+    );
+    select_doc_tab(&mut h, &d1, "Stats");
+    h.paint();
+    let scroll = w2_editor(&h, &d1).scroll;
+    h.ui()[scroll].scroll_to(Point::new(0, 40));
+    h.paint();
+    let before_scroll = h.ui()[scroll].position();
+    assert!(
+        before_scroll.y > 0,
+        "item Stats form is scrollable: {before_scroll:?}"
+    );
+    let before_order: Vec<String> = h.ui()[dock]
+        .document_group_order(0)
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        before_order,
+        vec![
+            d2.panel_id(),
+            d1.panel_id(),
+            schema_doc.panel_id().as_str().to_owned()
+        ]
+    );
+
+    // A schema change rebuilds the open item editors.
+    h.send(Msg::Schema(crate::msg::SchemaMsg::AddField {
+        doc: schema_doc.clone(),
+        name: Some("r12_extra".to_owned()),
+    }));
+    h.paint();
+    h.paint();
+
+    assert_eq!(
+        h.ui()[dock]
+            .document_group_order(0)
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<Vec<_>>(),
+        vec![
+            d2.panel_id(),
+            d1.panel_id(),
+            schema_doc.panel_id().as_str().to_owned()
+        ],
+        "tab order survives the schema rebuild"
+    );
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(d1.panel_id().as_str()),
+        "active tab stays active"
+    );
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .find(|document| document.key == d2)
+            .is_some_and(|document| document.pinned)
+    );
+    assert_eq!(
+        h.ui()[dock].is_panel_tab_pinned(&d2.panel_id()),
+        Some(true),
+        "pinned tab stays pinned"
+    );
+    let editor = w2_editor(&h, &d1);
+    assert_eq!(editor.active_tab_caption(), "Stats");
+    assert!(
+        editor
+            .fields
+            .contains_key(&eostudio_core::edit::FieldPath::new("r12_extra")),
+        "rebuilt form has the new schema field"
+    );
+    assert_eq!(
+        h.ui()[editor.scroll].position(),
+        before_scroll,
+        "scroll position survives the schema rebuild"
+    );
+
+    // Real clicks still switch tabs after the rebuild, and return to the same scroll.
+    r12_click_doc_tab(&mut h, &schema_doc);
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(schema_doc.panel_id().as_str())
+    );
+    r12_click_doc_tab(&mut h, &d2);
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(d2.panel_id().as_str())
+    );
+    r12_click_doc_tab(&mut h, &d1);
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(d1.panel_id().as_str())
+    );
+    let editor = w2_editor(&h, &d1);
+    assert_eq!(
+        h.ui()[editor.scroll].position(),
+        before_scroll,
+        "scroll position returns with the tab"
+    );
+}
