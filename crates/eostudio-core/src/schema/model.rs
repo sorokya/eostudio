@@ -697,6 +697,10 @@ pub struct EntityLayerDef {
     /// Optional schema rule tying this layer's records to a grid enum flag on
     /// the same tile.
     pub requires: Option<EntityRequirement>,
+    /// Marker colour (`#rrggbb`) drawn for this layer's records on the map.
+    pub marker_color: Option<String>,
+    /// One-character (or built-in glyph) marker symbol for this layer.
+    pub marker_glyph: Option<String>,
     pub fields: Vec<Field>,
     pub span: Option<Range<usize>>,
 }

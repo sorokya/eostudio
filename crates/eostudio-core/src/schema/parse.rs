@@ -165,6 +165,10 @@ struct RawEntityLayer {
     #[serde(default)]
     requires: Option<Spanned<RawEntityRequirement>>,
     #[serde(default)]
+    marker_color: Option<Spanned<String>>,
+    #[serde(default)]
+    marker_glyph: Option<Spanned<String>>,
+    #[serde(default)]
     fields: Vec<Spanned<RawField>>,
 }
 
@@ -1801,6 +1805,14 @@ impl<'a> Validator<'a> {
                 stack: raw.stack.as_ref().is_some_and(|value| *value.get_ref()),
                 row_grouped,
                 requires,
+                marker_color: raw
+                    .marker_color
+                    .as_ref()
+                    .map(|value| value.get_ref().clone()),
+                marker_glyph: raw
+                    .marker_glyph
+                    .as_ref()
+                    .map(|value| value.get_ref().clone()),
                 fields,
                 span: Some(raw.key.span()),
             });

@@ -34,6 +34,13 @@ use crate::schema::{
 };
 use crate::text::encode_cp1252;
 
+pub mod map_layers;
+pub use map_layers::{
+    MapOperation, default_entity_layer, default_graphic_layer, entity_field_is_stored,
+    layer_is_stored, map_layout_format, maps_using_entity_layer, maps_using_graphic_layer,
+    maps_using_grid_layer, next_tile_type_value,
+};
+
 /// A field addressed inside a schema by its dotted path (for example
 /// `spec2` or `trades.item_id`; list indexes are implicit).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -204,6 +211,12 @@ pub enum SchemaEditError {
         field: String,
         message: String,
     },
+    #[error("unknown map layer `{0}`")]
+    UnknownMapLayer(String),
+    #[error("map layer `{0}` already exists")]
+    MapLayerExists(String),
+    #[error("invalid map layer: {0}")]
+    InvalidMapLayer(String),
     #[error("cannot revert a schema command that was never applied")]
     NotApplied,
     #[error("schema command has no applied state to revert")]
@@ -454,6 +467,8 @@ enum SchemaOperation {
     UpdateFromPreset {
         after: Box<Schema>,
     },
+    /// A map layer, tile-type or object-field edit (r12).
+    Map(Box<MapOperation>),
 }
 
 /// One undoable schema refactor (M5 C1; DESIGN.md §4.8).
@@ -469,6 +484,7 @@ pub struct SchemaCommand {
     before_source: Vec<u8>,
     operation: SchemaOperation,
     before_records: Option<TableSnapshot>,
+    map_snapshot: Option<map_layers::MapSnapshot>,
 }
 
 /// The default binary encoding for a field type in a new layout item.
@@ -515,18 +531,29 @@ impl SchemaCommand {
         Ok((schema, source))
     }
 
+    fn capture_map_project(
+        project: &Project,
+        table: &str,
+    ) -> Result<(Schema, Vec<u8>, Option<map_layers::MapSnapshot>), SchemaEditError> {
+        let (schema, source) = Self::capture(project, table)?;
+        let snapshot = map_layers::MapSnapshot::capture(project, table);
+        Ok((schema, source, snapshot))
+    }
+
     fn from_operation(
         project: &Project,
         table: &str,
         operation: SchemaOperation,
     ) -> Result<Self, SchemaEditError> {
-        let (before_schema, before_source) = Self::capture(project, table)?;
+        let (before_schema, before_source, map_snapshot) =
+            Self::capture_map_project(project, table)?;
         Ok(Self {
             table: table.to_owned(),
             before_schema,
             before_source,
             operation,
             before_records: None,
+            map_snapshot,
         })
     }
 
@@ -545,7 +572,8 @@ impl SchemaCommand {
         mut field: Field,
         default: Option<DefaultValue>,
     ) -> Result<Self, SchemaEditError> {
-        let (before_schema, before_source) = Self::capture(project, table)?;
+        let (before_schema, before_source, map_snapshot) =
+            Self::capture_map_project(project, table)?;
         if field.name.trim().is_empty() {
             return Err(SchemaEditError::InvalidFieldName(field.name));
         }
@@ -568,6 +596,7 @@ impl SchemaCommand {
                 layout: None,
             },
             before_records: None,
+            map_snapshot,
         })
     }
 
@@ -583,7 +612,8 @@ impl SchemaCommand {
         default: Option<DefaultValue>,
         layout: Option<String>,
     ) -> Result<Self, SchemaEditError> {
-        let (before_schema, before_source) = Self::capture(project, table)?;
+        let (before_schema, before_source, map_snapshot) =
+            Self::capture_map_project(project, table)?;
         if field.name.trim().is_empty() {
             return Err(SchemaEditError::InvalidFieldName(field.name));
         }
@@ -606,6 +636,7 @@ impl SchemaCommand {
                 layout,
             },
             before_records: None,
+            map_snapshot,
         })
     }
 
@@ -655,7 +686,8 @@ impl SchemaCommand {
         table: &str,
         path: impl Into<SchemaFieldPath>,
     ) -> Result<Self, SchemaEditError> {
-        let (before_schema, before_source) = Self::capture(project, table)?;
+        let (before_schema, before_source, map_snapshot) =
+            Self::capture_map_project(project, table)?;
         if before_schema.table.is_empty() {
             return Err(SchemaEditError::UnknownTable(table.to_owned()));
         }
@@ -666,6 +698,7 @@ impl SchemaCommand {
             before_source,
             operation: SchemaOperation::RemoveField { path: path.into() },
             before_records: Some(snapshot),
+            map_snapshot,
         })
     }
 
@@ -1203,7 +1236,8 @@ impl SchemaCommand {
         table: &str,
         after: Schema,
     ) -> Result<Self, SchemaEditError> {
-        let (before_schema, before_source) = Self::capture(project, table)?;
+        let (before_schema, before_source, map_snapshot) =
+            Self::capture_map_project(project, table)?;
         let snapshot = TableSnapshot::capture(project, table);
         Ok(Self {
             table: table.to_owned(),
@@ -1213,6 +1247,7 @@ impl SchemaCommand {
                 after: Box::new(after),
             },
             before_records: Some(snapshot),
+            map_snapshot,
         })
     }
 
@@ -1349,6 +1384,7 @@ impl SchemaCommand {
                 format!("Edit header item {index} in {format}")
             }
             SchemaOperation::UpdateFromPreset { .. } => "Update schema from preset".to_owned(),
+            SchemaOperation::Map(operation) => map_layers::operation_label(operation),
         }
     }
 
@@ -1479,6 +1515,9 @@ impl SchemaCommand {
             SchemaOperation::UpdateFromPreset { after } => {
                 candidate = (**after).clone();
             }
+            SchemaOperation::Map(operation) => {
+                map_layers::apply_to_schema(operation, &self.before_schema, &mut candidate)?;
+            }
             SchemaOperation::AddField {
                 parent,
                 position,
@@ -1518,17 +1557,24 @@ impl SchemaCommand {
                             format: format.clone(),
                         }
                     })?;
-                    let target_items =
-                        layout_scope_for_parent_mut(&mut layout_def.items, parent.segments())
-                            .ok_or_else(|| SchemaEditError::UnknownField {
-                                table: self.table.clone(),
-                                path: parent.to_string(),
-                            })?;
-                    target_items.push(LayoutItem {
+                    let item = LayoutItem {
                         field: Some(field.name.clone()),
                         encoding,
                         span: None,
-                    });
+                    };
+                    if layout_def.kind == crate::schema::LayoutKind::Single
+                        && parent.segments().is_empty()
+                    {
+                        layout_def.header.fields.push(item);
+                    } else {
+                        let target_items =
+                            layout_scope_for_parent_mut(&mut layout_def.items, parent.segments())
+                                .ok_or_else(|| SchemaEditError::UnknownField {
+                                table: self.table.clone(),
+                                path: parent.to_string(),
+                            })?;
+                        target_items.push(item);
+                    }
                 }
             }
             SchemaOperation::SetFieldLayout { path, format } => {
@@ -1554,6 +1600,11 @@ impl SchemaCommand {
                         &self.before_schema.fields,
                         path.segments(),
                     );
+                    remove_layout_field_refs(
+                        &mut layout.header.fields,
+                        &self.before_schema.fields,
+                        path.segments(),
+                    );
                 }
                 if let Some(format) = format {
                     let layout_def = candidate.layouts.get_mut(format).ok_or_else(|| {
@@ -1568,11 +1619,16 @@ impl SchemaCommand {
                             format: format.clone(),
                         }
                     })?;
-                    layout_def.items.push(LayoutItem {
+                    let item = LayoutItem {
                         field: Some(field.name.clone()),
                         encoding,
                         span: None,
-                    });
+                    };
+                    if layout_def.kind == crate::schema::LayoutKind::Single {
+                        layout_def.header.fields.push(item);
+                    } else {
+                        layout_def.items.push(item);
+                    }
                 }
             }
             SchemaOperation::RenameField { path, new_name } => {
@@ -1584,6 +1640,12 @@ impl SchemaCommand {
                         path.segments(),
                         new_name,
                     );
+                    rename_layout_field_refs(
+                        &mut layout.header.fields,
+                        &self.before_schema.fields,
+                        path.segments(),
+                        new_name,
+                    );
                 }
             }
             SchemaOperation::RemoveField { path } => {
@@ -1591,6 +1653,11 @@ impl SchemaCommand {
                 for layout in candidate.layouts.values_mut() {
                     remove_layout_field_refs(
                         &mut layout.items,
+                        &self.before_schema.fields,
+                        path.segments(),
+                    );
+                    remove_layout_field_refs(
+                        &mut layout.header.fields,
                         &self.before_schema.fields,
                         path.segments(),
                     );
@@ -2212,6 +2279,8 @@ impl SchemaCommand {
             _ => {}
         }
 
+        map_layers::apply_to_project(&self.operation, &self.before_schema, &parsed, project)?;
+
         match &self.operation {
             SchemaOperation::AddField {
                 parent,
@@ -2341,6 +2410,7 @@ impl SchemaCommand {
             }
             _ => {}
         }
+        map_layers::restore_maps(self.map_snapshot.as_ref(), &self.before_schema, project);
         if self.is_metadata_only() {
             refs.replace_schema(&self.table, self.before_schema.clone());
         }
