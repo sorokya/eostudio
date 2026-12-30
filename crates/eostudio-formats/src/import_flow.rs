@@ -9,6 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use eostudio_core::keys::Key;
 use eostudio_core::project::{Project, content_hash, hash_bytes};
 use eostudio_core::schema::{ClientStringSchema, FileMap, Schema, presets};
 use thiserror::Error;
@@ -2114,6 +2115,232 @@ pub fn import_selected(
     report.warnings.extend(final_link.dangling_warnings);
     progress("Importing complete", 85);
     Ok(report)
+}
+
+/// How an import preview classifies the records a selection would bring in.
+///
+/// `new` records have numbers the project does not have, `changed` records
+/// match a project record by number but differ from it, and `same` records
+/// match and are already identical. The counts use the same matching rules as
+/// the import itself.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PreviewCounts {
+    pub new: usize,
+    pub changed: usize,
+    pub same: usize,
+}
+
+impl PreviewCounts {
+    pub fn total(&self) -> usize {
+        self.new + self.changed + self.same
+    }
+
+    /// One plain sentence for the Import dialog and tests.
+    pub fn sentence(&self) -> String {
+        format!(
+            "{} new, {} changed, {} same",
+            self.new, self.changed, self.same
+        )
+    }
+}
+
+/// Result of previewing selected data sets against a project.
+#[derive(Debug, Clone)]
+pub struct ImportPreview {
+    pub counts: PreviewCounts,
+    /// The report the same selection would produce when replacing.
+    pub report: FlowReport,
+}
+
+/// Previews what importing `selections` would add or change, without changing
+/// `project`. The preview runs the real importer on a copy with Replace, then
+/// classifies each selected data set as new, changed or same.
+pub fn preview_selected(
+    selections: &[SelectedDataset],
+    project: &Project,
+) -> Result<ImportPreview, FlowError> {
+    let mut probe = selections.to_vec();
+    for selection in &mut probe {
+        selection.replace_existing = true;
+    }
+    let mut trial = project.clone();
+    let report = import_selected(&probe, &mut trial, &mut |_, _| {})?;
+    let mut counts = PreviewCounts::default();
+    for selection in selections {
+        let (new, changed, total) = preview_dataset(project, &trial, selection, &report);
+        let new = new.min(total);
+        let matched = total.saturating_sub(new);
+        let changed = changed.min(matched);
+        counts.new += new;
+        counts.changed += changed;
+        counts.same += matched - changed;
+    }
+    Ok(ImportPreview { counts, report })
+}
+
+fn preview_dataset(
+    before: &Project,
+    after: &Project,
+    selection: &SelectedDataset,
+    report: &FlowReport,
+) -> (usize, usize, usize) {
+    let mut new = 0usize;
+    let mut changed = 0usize;
+    match &selection.id {
+        DataSetId::Table(table) => {
+            if before
+                .schema(table)
+                .is_some_and(|schema| schema.attach_to.is_some())
+            {
+                let before_owners = before.attached.get(table);
+                let after_owners = after.attached.get(table).cloned().unwrap_or_default();
+                for (owner, records) in &after_owners {
+                    let old = before_owners
+                        .and_then(|owners| owners.get(owner))
+                        .map(Vec::as_slice)
+                        .unwrap_or(&[]);
+                    let common = old.len().min(records.len());
+                    for (old_record, new_record) in old.iter().zip(records.iter()).take(common) {
+                        if old_record != new_record {
+                            changed += 1;
+                        }
+                    }
+                    new += records.len().saturating_sub(old.len());
+                }
+                // Standalone attached records kept in `tables`.
+                if let Some(records) = after.tables.get(table) {
+                    let old_records = before.tables.get(table);
+                    for (key, record) in records {
+                        match old_records.and_then(|old| old.get(key)) {
+                            None => new += 1,
+                            Some(old) if old != record => changed += 1,
+                            _ => {}
+                        }
+                    }
+                }
+            } else if let Some(records) = after.tables.get(table) {
+                let old_records = before.tables.get(table);
+                for (key, record) in records {
+                    match old_records.and_then(|old| old.get(key)) {
+                        None => new += 1,
+                        Some(old) if old != record => changed += 1,
+                        _ => {}
+                    }
+                }
+            }
+            let total = report.counts.get(table).copied().unwrap_or(0);
+            (new, changed, total)
+        }
+        DataSetId::Map(id) => {
+            let before_key = before
+                .lock
+                .table("maps")
+                .and_then(|lock| lock.key_of(*id))
+                .cloned();
+            let after_key = after
+                .lock
+                .table("maps")
+                .and_then(|lock| lock.key_of(*id))
+                .cloned();
+            let Some(after_key) = after_key else {
+                return (0, 0, 0);
+            };
+            match before_key {
+                None => (1, 0, 1),
+                Some(before_key) => {
+                    let differing = before.map_documents.get(&before_key)
+                        != after.map_documents.get(&after_key);
+                    (0, usize::from(differing), 1)
+                }
+            }
+        }
+        DataSetId::Quest(id) => {
+            let before_key = if *id == 0 {
+                Key::new("quest_0000")
+                    .ok()
+                    .filter(|key| before.quests.contains_key(key))
+            } else {
+                before
+                    .lock
+                    .table("quests")
+                    .and_then(|lock| lock.key_of(*id))
+                    .cloned()
+            };
+            let after_key = if *id == 0 {
+                Key::new("quest_0000")
+                    .ok()
+                    .filter(|key| after.quests.contains_key(key))
+            } else {
+                after
+                    .lock
+                    .table("quests")
+                    .and_then(|lock| lock.key_of(*id))
+                    .cloned()
+            };
+            let Some(after_key) = after_key else {
+                return (0, 0, 0);
+            };
+            match before_key {
+                None => (1, 0, 1),
+                Some(before_key) => {
+                    let differing = before.quests.get(&before_key) != after.quests.get(&after_key);
+                    (0, usize::from(differing), 1)
+                }
+            }
+        }
+        DataSetId::ClientText(stem) => {
+            let path = format!("strings/{stem}.toml");
+            preview_file(
+                before.client_files.get(&path),
+                after.client_files.get(&path),
+            )
+        }
+        DataSetId::ClientHelp(stem) => {
+            let path = format!("help/{stem}.txt");
+            preview_file(
+                before.client_files.get(&path),
+                after.client_files.get(&path),
+            )
+        }
+        DataSetId::Formulas => {
+            let total = usize::from(report.counts.get("formulas").copied().unwrap_or(0) > 0);
+            if total == 0 {
+                (0, 0, 0)
+            } else if before.formulas == after.formulas {
+                (0, 0, 1)
+            } else {
+                (0, 1, 1)
+            }
+        }
+        DataSetId::OtherFiles(kind) => {
+            let prefix = format!("{}/", kind.passthrough_prefix());
+            let mut total = 0usize;
+            for (path, bytes) in &after.passthrough {
+                if !path.starts_with(&prefix) {
+                    continue;
+                }
+                total += 1;
+                match before.passthrough.get(path) {
+                    None => new += 1,
+                    Some(old) if old != bytes => changed += 1,
+                    _ => {}
+                }
+            }
+            (new, changed, total)
+        }
+        DataSetId::Graphics(_) | DataSetId::Config(_) | DataSetId::Unknown(_) => (0, 0, 0),
+    }
+}
+
+fn preview_file(before: Option<&Vec<u8>>, after: Option<&Vec<u8>>) -> (usize, usize, usize) {
+    let Some(after) = after else {
+        return (0, 0, 0);
+    };
+    match before {
+        None => (1, 0, 1),
+        Some(before) if before == after => (0, 0, 1),
+        Some(_) => (0, 1, 1),
+    }
 }
 
 #[cfg(test)]

@@ -108,9 +108,51 @@ pub fn seed_lock(
     }
 }
 
-/// Chooses the key for one imported record, applying `policy` against the
-/// table's pre-existing keys (`existing`) and seeding `allocator` for new
-/// records. Returns `None` when a conflicting record is skipped.
+/// The key chosen for one imported record, and whether it should be written
+/// (false when an existing numbered record is kept under `Skip`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedKey {
+    pub key: eostudio_core::keys::Key,
+    pub write: bool,
+}
+
+/// Chooses the key for one imported record that has its own number.
+///
+/// The project's id lock decides: when `id` is already locked in `lock`, the
+/// imported record updates (or, under `Skip`, keeps) the record that owns that
+/// number, even if the file renamed it. Otherwise it is a new record and gets
+/// a fresh unique key from its name; an existing record with the same name is
+/// never overwritten.
+pub fn resolve_numbered_key(
+    lock: Option<&eostudio_core::idlock::TableLock>,
+    allocator: &mut eostudio_core::keys::KeyAllocator,
+    name: &str,
+    fallback_prefix: &str,
+    id: u32,
+    conflicts: &mut ConflictCounts,
+    policy: ConflictPolicy,
+) -> ResolvedKey {
+    if id > 0
+        && let Some(existing) = lock.and_then(|lock| lock.key_of(id)).cloned()
+    {
+        let _ = allocator.reserve(existing.clone());
+        let write = conflicts.decide(true, policy);
+        return ResolvedKey {
+            key: existing,
+            write,
+        };
+    }
+    conflicts.decide(false, policy);
+    ResolvedKey {
+        key: allocator.allocate(name, fallback_prefix, id),
+        write: true,
+    }
+}
+
+/// Chooses the key for one imported record that has no number of its own and
+/// is identified by its name/key instead (for example an EOSERV home without
+/// an innkeeper number). A matching key updates or is kept; a new one gets a
+/// unique key.
 pub fn resolve_key(
     existing: &std::collections::BTreeSet<eostudio_core::keys::Key>,
     allocator: &mut eostudio_core::keys::KeyAllocator,

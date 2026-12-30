@@ -51,16 +51,55 @@ client, and which game windows you can edit.
 ### Importing into an open project
 
 Data that the project already has is left alone unless you select its row and choose **Replace with
-File**. Replacing overwrites the records that are in the file. Records that only your project has
-are kept.
+File**. Replacing updates the project records that match the file by number and adds records with
+numbers the project does not have yet. Records that only your project has are kept. A record that
+only shares a name with a project record is added as a new record, not silently treated as the same
+one.
+
+Replacing data in the open project is one undo step: **Undo** restores every record and file the
+import changed or added.
 
 Commit or copy your project before you replace a lot of data.
+
+### How EO Studio matches imported records
+
+The project's number decides whether an imported record is the same one as a record already in the
+project. The number is kept in `ids.lock.toml`. Names never decide this on their own.
+
+- **Numbered records:** maps use the number in `maps/NNNNN.emf`; quests use the number in
+  `quests/NNNNN.txt` or `.eqf`; items, NPCs, spells, classes and custom record types without an id
+  field use the 1-based position in the file; shops, inns, skill masters and custom record types
+  with an id field use that field's value.
+- **Same number:** the imported record updates (with **Replace**) or keeps (with **Keep**) the
+  project record locked to that number, even when the name in the file changed. Its key does not
+  change, so all references to it stay valid. The record shows the new name after **Replace**.
+- **New number:** even if a project record has the same name, the imported record is added under a
+  new unique key (for example `aeven_2` after an existing `aeven`). When a data set is imported
+  with `--conflicts skip` (or a new row is imported with **Keep**), new numbered records are still
+  added; only records whose number already exists are skipped. In the Import dialog, **Keep
+  Project Version** on a data set that is already in the project leaves that whole data set
+  alone.
+- **Duplicate names in one import:** the first gets the plain key and the next ones get `_2`,
+  `_3`, and so on, in file order. This is the same on a fresh import and when new records are added
+  to an existing project.
+- **Records without a number of their own:**
+  - Attached data (`drops`, `talk`, custom attached tables) belongs to an owning record. The owner
+    number is matched by the rule above, and all rows for that owner are replaced or kept together.
+  - Shop trades and crafts are part of the shop record; they follow the shop's number.
+  - In EOSERV `home.ini`, a home whose `innkeeper` is set uses that number. A home without an
+    innkeeper has no number and is matched by its home key (the section name in `home.ini`).
+  - Custom record types made in the project follow the same rules: a table with an id field uses
+    that number, a table without one uses position, and an attached table uses its owner.
+  - Client files (graphics, text tables, help pages and kept files) are matched by their path or
+    file name, not by a record number.
+- **Trades and references:** because the key of a replaced record stays the same, references to it
+  in other records and quests still point to it. A new record never takes over an existing key.
 
 ## What happens during an import
 
 - **Records get names.** Each record is saved under a name made from its title, such as
-  `wooden_sword`. The original number is kept in `ids.lock.toml`, so building gives every item,
-  NPC and map the number it had before.
+  `wooden_sword`, with `_2`, `_3` added for equal names. The original number is kept in
+  `ids.lock.toml`, so building gives every item, NPC and map the number it had before.
 - **Numbers become links.** A shop that sold item 21 now refers to that item itself. If a file
   refers to a record that isn't there yet, the number stays and appears under **Problems**.
   It is linked when you import the missing data. When you open a project that still has numbers

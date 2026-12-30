@@ -15,6 +15,8 @@ use eostudio_core::eoserv_formulas::{
 use eostudio_core::formulas::Formulas;
 use eostudio_core::project::Project;
 
+use crate::ConflictPolicy;
+
 use crate::loss::{LossAction, LossEntry, LossReport};
 
 use super::ini::IniDocument;
@@ -50,6 +52,8 @@ pub(crate) fn import(
     doc: &IniDocument,
     project: &mut Project,
     report: &mut EoservImportReport,
+    policy: ConflictPolicy,
+    has_existing_data: bool,
 ) -> Result<(), EoservError> {
     let mut text = String::new();
     for entry in doc.entries() {
@@ -60,6 +64,11 @@ pub(crate) fn import(
     }
     let (formulas, losses) = formulas_from_eoserv_ini(&text)
         .map_err(|error| EoservError::invalid(FILE, error.to_string()))?;
+    let exists = has_existing_data || project.formulas != Formulas::defaults();
+    if !report.conflicts.decide(exists, policy) {
+        report.counts.insert("formulas".to_owned(), 0);
+        return Ok(());
+    }
     conversion_losses(&losses, &mut report.losses);
     let count = doc.entries().count();
     project.formulas = formulas;
