@@ -7,6 +7,7 @@ use std::time::Instant;
 
 mod gui_export_cmd;
 mod gui_tools;
+mod help;
 
 use anyhow::{Context, Result, bail};
 use eostudio_core::idlock::{self, IdLock, IdMapping};
@@ -34,112 +35,209 @@ use eostudio_formats::vanilla::{self, VanillaFile};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-const USAGE: &str = "\
-usage: eostudio-cli <command> [options]
+#[derive(Debug)]
+struct UsageError {
+    message: String,
+    command: Option<String>,
+}
 
-commands:
-  new <dir> [--preset 0.3.x|0.0.28] [--name N]
-                                    create a new project (Git LFS is set up)
-  import vanilla <src_dir> <project_dir> [--preset P|--detect]
-                                    import a Vanilla server folder
-  import client <src_dir> <project_dir> [--preset P]
-                                    import a 0.0.28 client folder
-  import eoserv <src_dir> <project_dir> [--preset P] [--loss-json FILE]
-                                    import an EOSERV/etheos data folder
-  import deep <src_dir> <project_dir> [--preset P|--detect] [--loss-json FILE]
-                                    import a Deep (EoPub serv_*.epf) data folder
-  export vanilla <project_dir> <out_dir>
-                                    export a project as a Vanilla server folder
-  export client <project_dir> <out_dir>
-                                    export a project as a client folder
-  export eoserv <project_dir> <out_dir> [--loss-json FILE]
-                                    export a project as an EOSERV/etheos data folder
-  export deep <project_dir> <out_dir> [--loss-json FILE]
-                                    export a project as a Deep (EoPub serv_*.epf) data folder
-  export client-drawing <project_dir> <out_dir> [--format json|ini|toml|c|rust|all]
-                                    [--changed-only] [--categories a,b,c]
-                                    export the editable client drawing values
-  build <project_dir> [<target>|--all] [--allow-errors]
-                                    build one named target or all targets in order
-  migrate-db <db> <mapping.json>    rewrite packed SQLite player ids from a mapping
-  roundtrip vanilla <src_dir>       import, save, load, export and compare byte for byte
-  roundtrip client <src_dir>        import, save, load, export and compare
-  roundtrip eoserv <src_dir> [--loss-json FILE]
-                                    import, save, load, export and compare byte for byte
-  roundtrip deep <src_dir> [--loss-json FILE]
-                                    import, save, load, export and compare byte for byte
-  schema-update <project_dir> [--preset P] [--dry-run]
-                                    update project schemas from a preset (additive changes)
-  validate <project_dir> [--json]   validate a project and report problems
-  survey <server_dir> <client_dir>  print the M0.4/M0.5 markdown survey tables
-  gui-check [folder] [--strict] [--client DIR]
-                                    check built-in or project GUI data
-  gui-compare <reference_dir> [--screen KEY] [--out DIR] [--gfx DIR] [--strict]
-                                    compare GUI previews with client captures
-  gui-export <project_dir> <out_dir> [--format json|xml]
-             [--pictures parts|sheet] [--all-sprites] [--include-pictures]
-             [--previews] [--no-previews] [--no-guide] [--no-example] [--client DIR]
-                                    export resolved GUI data, sprites, schemas, guide and example
-                                    (--include-pictures adds sample item, spell and NPC pictures)
-  gui-export --builtin <out_dir> [options] [--client DIR]
-                                    export the built-in GUI data without a project
-  merge-ids <base> <ours> <theirs> [<marker-size> <path>]
-                                    git merge driver for ids.lock.toml
+impl std::fmt::Display for UsageError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
 
-import options:
-  --conflicts skip|overwrite   when an imported record key or file already exists (default skip)
+impl std::error::Error for UsageError {}
 
-options:
-  -V, --version  print the version
-  -h, --help     print this help";
+/// Builds a usage error (exit code 2) with a hint to the command's help.
+pub(crate) fn usage_error_value(command: &str, message: impl Into<String>) -> anyhow::Error {
+    anyhow::Error::new(UsageError {
+        message: message.into(),
+        command: (!command.is_empty()).then(|| command.to_owned()),
+    })
+}
+
+fn usage_error<T>(command: &str, message: impl Into<String>) -> Result<T> {
+    Err(usage_error_value(command, message))
+}
+
+pub(crate) fn unknown_option<T>(command: &str, argument: &str) -> Result<T> {
+    usage_error(command, format!("unknown option `{argument}`"))
+}
+
+pub(crate) fn reject_dash_argument(command: &str, argument: &str) -> Result<()> {
+    if argument.starts_with('-') {
+        unknown_option(command, argument)
+    } else {
+        Ok(())
+    }
+}
+
+fn next_positional(
+    args: &mut impl Iterator<Item = String>,
+    command: &str,
+    missing: &str,
+) -> Result<String> {
+    let value = args
+        .next()
+        .ok_or_else(|| usage_error_value(command, missing))?;
+    reject_dash_argument(command, &value)?;
+    Ok(value)
+}
+
+fn next_path_option(
+    args: &mut impl Iterator<Item = String>,
+    command: &str,
+    missing: &str,
+) -> Result<String> {
+    let value = args
+        .next()
+        .ok_or_else(|| usage_error_value(command, missing))?;
+    reject_dash_argument(command, &value)?;
+    Ok(value)
+}
+
+fn next_value(
+    args: &mut impl Iterator<Item = String>,
+    command: &str,
+    missing: &str,
+) -> Result<String> {
+    args.next()
+        .ok_or_else(|| usage_error_value(command, missing))
+}
 
 fn main() {
     if let Err(error) = run() {
         eprintln!("error: {error:#}");
+        if let Some(usage) = error
+            .chain()
+            .find_map(|cause| cause.downcast_ref::<UsageError>())
+        {
+            match &usage.command {
+                Some(command) => {
+                    eprintln!("hint: run `eostudio-cli {command} --help` for usage.");
+                }
+                None => {
+                    eprintln!("hint: run `eostudio-cli --help` for the list of commands.");
+                }
+            }
+            std::process::exit(2);
+        }
         std::process::exit(1);
     }
 }
 
 fn run() -> Result<()> {
-    let mut args = std::env::args().skip(1);
+    let cli_args: Vec<String> = std::env::args().skip(1).collect();
+    if cli_args.is_empty() {
+        print!("{}", help::overview());
+        return Ok(());
+    }
+    if cli_args[0] == "-V" || cli_args[0] == "--version" {
+        println!("eostudio-cli {VERSION}");
+        return Ok(());
+    }
+    if cli_args[0] == "-h" || cli_args[0] == "--help" {
+        print!("{}", help::overview());
+        return Ok(());
+    }
+    if cli_args[0] == "help" {
+        if cli_args.len() == 1 {
+            print!("{}", help::overview());
+            return Ok(());
+        }
+        let tokens: Vec<String> = cli_args[1..]
+            .iter()
+            .filter(|arg| arg.as_str() != "-h" && arg.as_str() != "--help")
+            .cloned()
+            .collect();
+        if tokens.is_empty() {
+            if let Some(text) = help::render_topic(&["help".to_owned()]) {
+                print!("{text}");
+                return Ok(());
+            }
+        }
+        match help::render_topic(&tokens) {
+            Some(text) => {
+                print!("{text}");
+                return Ok(());
+            }
+            None => {
+                return usage_error("", format!("unknown command `{}`", tokens.join(" ")));
+            }
+        }
+    }
+    if cli_args[1..]
+        .iter()
+        .any(|arg| arg == "-h" || arg == "--help")
+    {
+        let first = cli_args[0].as_str();
+        let tokens = if help::is_group(first) {
+            if let Some(second) = cli_args.get(1)
+                && !second.starts_with('-')
+                && help::find_command(&format!("{first} {second}")).is_some()
+            {
+                vec![first.to_owned(), second.clone()]
+            } else {
+                vec![first.to_owned()]
+            }
+        } else {
+            vec![first.to_owned()]
+        };
+        match help::render_topic(&tokens) {
+            Some(text) => {
+                print!("{text}");
+                return Ok(());
+            }
+            None if first.starts_with('-') => {
+                return unknown_option("", first);
+            }
+            None => {
+                return usage_error("", format!("unknown command `{first}`"));
+            }
+        }
+    }
+
+    let mut args = cli_args.into_iter();
     match args.next().as_deref() {
-        Some("-V" | "--version") => {
-            println!("eostudio-cli {VERSION}");
-            Ok(())
-        }
-        Some("-h" | "--help") | None => {
-            println!("{USAGE}");
-            Ok(())
-        }
         Some("new") => {
-            let dir = args.next().context("new needs <dir>")?;
+            let dir = next_positional(&mut args, "new", "new needs <dir>")?;
             let mut preset = None;
             let mut name = None;
             while let Some(arg) = args.next() {
                 match arg.as_str() {
                     "--preset" => {
-                        preset = Some(args.next().context("--preset needs a value")?);
+                        preset = Some(next_value(&mut args, "new", "--preset needs a value")?);
                     }
                     "--name" => {
-                        name = Some(args.next().context("--name needs a value")?);
+                        name = Some(next_value(&mut args, "new", "--name needs a value")?);
                     }
-                    other => bail!("unknown new option `{other}`"),
+                    other => return unknown_option("new", other),
                 }
             }
             let preset = preset.unwrap_or_else(|| presets::DEFAULT_PRESET.to_owned());
+            if !presets::preset_names().contains(&preset.as_str()) {
+                return usage_error("new", format!("unknown preset `{preset}`"));
+            }
             new_project(Path::new(&dir), &preset, name.as_deref())
         }
         Some("import") => {
-            let format = args.next().context("import needs a format")?;
-            if format != "vanilla" && format != "client" && format != "eoserv" && format != "deep" {
-                bail!("unknown import format `{format}`");
+            let format = args
+                .next()
+                .ok_or_else(|| usage_error_value("import", "import needs a format"))?;
+            if format.starts_with('-') {
+                return unknown_option("import", &format);
             }
-            let src = args
-                .next()
-                .with_context(|| format!("import {format} needs <src_dir>"))?;
-            let project = args
-                .next()
-                .with_context(|| format!("import {format} needs <project_dir>"))?;
+            if format != "vanilla" && format != "client" && format != "eoserv" && format != "deep" {
+                return usage_error("import", format!("unknown import format `{format}`"));
+            }
+            let command = format!("import {format}");
+            let src = next_positional(&mut args, &command, &format!("{command} needs <src_dir>"))?;
+            let project = next_positional(
+                &mut args,
+                &command,
+                &format!("{command} needs <project_dir>"),
+            )?;
             let mut preset = None;
             let mut detect = false;
             let mut loss_json = None;
@@ -147,29 +245,38 @@ fn run() -> Result<()> {
             while let Some(arg) = args.next() {
                 match arg.as_str() {
                     "--preset" => {
-                        preset = Some(args.next().context("--preset needs a value")?);
+                        preset = Some(next_value(&mut args, &command, "--preset needs a value")?);
                     }
                     "--conflicts" => {
-                        let value = args.next().context("--conflicts needs a value")?;
-                        conflicts = ConflictPolicy::parse(&value)
-                            .with_context(|| format!("unknown conflict policy `{value}`"))?;
+                        let value = next_value(&mut args, &command, "--conflicts needs a value")?;
+                        conflicts = match ConflictPolicy::parse(&value) {
+                            Some(policy) => policy,
+                            None => {
+                                return usage_error(
+                                    &command,
+                                    format!("unknown conflict policy `{value}`"),
+                                );
+                            }
+                        };
                     }
                     "--detect" if format == "vanilla" || format == "deep" => detect = true,
                     "--loss-json" if format == "eoserv" || format == "deep" => {
-                        loss_json = Some(PathBuf::from(
-                            args.next().context("--loss-json needs a file")?,
-                        ));
+                        loss_json = Some(PathBuf::from(next_path_option(
+                            &mut args,
+                            &command,
+                            "--loss-json needs a file",
+                        )?));
                     }
-                    other => bail!("unknown import option `{other}`"),
+                    other => return unknown_option(&command, other),
                 }
             }
             if preset.is_some() && detect {
-                bail!("--preset and --detect cannot be combined");
+                return usage_error(&command, "--preset and --detect cannot be combined");
             }
             if let Some(preset) = &preset
                 && !presets::preset_names().contains(&preset.as_str())
             {
-                bail!("unknown preset `{preset}`");
+                return usage_error(&command, format!("unknown preset `{preset}`"));
             }
             match format.as_str() {
                 "vanilla" => import_vanilla(
@@ -204,7 +311,12 @@ fn run() -> Result<()> {
             }
         }
         Some("export") => {
-            let format = args.next().context("export needs a format")?;
+            let format = args
+                .next()
+                .ok_or_else(|| usage_error_value("export", "export needs a format"))?;
+            if format.starts_with('-') {
+                return unknown_option("export", &format);
+            }
             let drawing = matches!(
                 format.as_str(),
                 "client-drawing" | "client_drawing" | "drawing"
@@ -215,14 +327,19 @@ fn run() -> Result<()> {
                 && format != "deep"
                 && !drawing
             {
-                bail!("unknown export format `{format}`");
+                return usage_error("export", format!("unknown export format `{format}`"));
             }
-            let project = args
-                .next()
-                .with_context(|| format!("export {format} needs <project_dir>"))?;
-            let out = args
-                .next()
-                .with_context(|| format!("export {format} needs <out_dir>"))?;
+            let command = if drawing {
+                "export client-drawing".to_owned()
+            } else {
+                format!("export {format}")
+            };
+            let project = next_positional(
+                &mut args,
+                &command,
+                &format!("{command} needs <project_dir>"),
+            )?;
+            let out = next_positional(&mut args, &command, &format!("{command} needs <out_dir>"))?;
             if drawing {
                 let mut drawing_format = ClientDrawingFormat::Json;
                 let mut all_formats = false;
@@ -230,29 +347,40 @@ fn run() -> Result<()> {
                 while let Some(arg) = args.next() {
                     match arg.as_str() {
                         "--format" => {
-                            let value = args.next().context("--format needs a value")?;
+                            let value = next_value(&mut args, &command, "--format needs a value")?;
                             if value.eq_ignore_ascii_case("all") {
                                 all_formats = true;
                             } else {
-                                drawing_format =
-                                    ClientDrawingFormat::parse(&value).with_context(|| {
-                                        format!("unknown client drawing format `{value}`")
-                                    })?;
+                                drawing_format = match ClientDrawingFormat::parse(&value) {
+                                    Some(format) => format,
+                                    None => {
+                                        return usage_error(
+                                            &command,
+                                            format!("unknown client drawing format `{value}`"),
+                                        );
+                                    }
+                                };
                             }
                         }
                         "--changed-only" => options.changed_only = true,
                         "--categories" => {
-                            let value = args.next().context("--categories needs a value")?;
+                            let value =
+                                next_value(&mut args, &command, "--categories needs a value")?;
                             options.categories.clear();
                             for item in value.split(',') {
-                                let category =
-                                    client_drawing::parse_category(item).with_context(|| {
-                                        format!("unknown client drawing category `{item}`")
-                                    })?;
+                                let category = match client_drawing::parse_category(item) {
+                                    Some(category) => category,
+                                    None => {
+                                        return usage_error(
+                                            &command,
+                                            format!("unknown client drawing category `{item}`"),
+                                        );
+                                    }
+                                };
                                 options.categories.insert(category);
                             }
                         }
-                        other => bail!("unknown export option `{other}`"),
+                        other => return unknown_option(&command, other),
                     }
                 }
                 let formats: Vec<ClientDrawingFormat> = if all_formats {
@@ -271,11 +399,13 @@ fn run() -> Result<()> {
             while let Some(arg) = args.next() {
                 match arg.as_str() {
                     "--loss-json" if format == "eoserv" || format == "deep" => {
-                        loss_json = Some(PathBuf::from(
-                            args.next().context("--loss-json needs a file")?,
-                        ));
+                        loss_json = Some(PathBuf::from(next_path_option(
+                            &mut args,
+                            &command,
+                            "--loss-json needs a file",
+                        )?));
                     }
-                    other => bail!("unknown export option `{other}`"),
+                    other => return unknown_option(&command, other),
                 }
             }
             match format.as_str() {
@@ -289,22 +419,28 @@ fn run() -> Result<()> {
             }
         }
         Some("roundtrip") => {
-            let format = args.next().context("roundtrip needs a format")?;
-            if format != "vanilla" && format != "client" && format != "eoserv" && format != "deep" {
-                bail!("unknown roundtrip format `{format}`");
-            }
-            let src = args
+            let format = args
                 .next()
-                .with_context(|| format!("roundtrip {format} needs <src_dir>"))?;
+                .ok_or_else(|| usage_error_value("roundtrip", "roundtrip needs a format"))?;
+            if format.starts_with('-') {
+                return unknown_option("roundtrip", &format);
+            }
+            if format != "vanilla" && format != "client" && format != "eoserv" && format != "deep" {
+                return usage_error("roundtrip", format!("unknown roundtrip format `{format}`"));
+            }
+            let command = format!("roundtrip {format}");
+            let src = next_positional(&mut args, &command, &format!("{command} needs <src_dir>"))?;
             let mut loss_json = None;
             while let Some(arg) = args.next() {
                 match arg.as_str() {
                     "--loss-json" if format == "eoserv" || format == "deep" => {
-                        loss_json = Some(PathBuf::from(
-                            args.next().context("--loss-json needs a file")?,
-                        ));
+                        loss_json = Some(PathBuf::from(next_path_option(
+                            &mut args,
+                            &command,
+                            "--loss-json needs a file",
+                        )?));
                     }
-                    other => bail!("unknown roundtrip option `{other}`"),
+                    other => return unknown_option(&command, other),
                 }
             }
             match format.as_str() {
@@ -316,33 +452,41 @@ fn run() -> Result<()> {
             }
         }
         Some("schema-update") => {
-            let project = args.next().context("schema-update needs <project_dir>")?;
+            let project = next_positional(
+                &mut args,
+                "schema-update",
+                "schema-update needs <project_dir>",
+            )?;
             let mut preset = None;
             let mut dry_run = false;
             while let Some(arg) = args.next() {
                 match arg.as_str() {
                     "--preset" => {
-                        preset = Some(args.next().context("--preset needs a value")?);
+                        preset = Some(next_value(
+                            &mut args,
+                            "schema-update",
+                            "--preset needs a value",
+                        )?);
                     }
                     "--dry-run" => dry_run = true,
-                    other => bail!("unknown schema-update option `{other}`"),
+                    other => return unknown_option("schema-update", other),
                 }
             }
             schema_update(Path::new(&project), preset.as_deref(), dry_run)
         }
         Some("validate") => {
-            let project = args.next().context("validate needs <project_dir>")?;
+            let project = next_positional(&mut args, "validate", "validate needs <project_dir>")?;
             let mut json = false;
             for arg in args.by_ref() {
                 match arg.as_str() {
                     "--json" => json = true,
-                    other => bail!("unknown validate option `{other}`"),
+                    other => return unknown_option("validate", other),
                 }
             }
             validate_project(Path::new(&project), json)
         }
         Some("build") => {
-            let project = args.next().context("build needs <project_dir>")?;
+            let project = next_positional(&mut args, "build", "build needs <project_dir>")?;
             let mut target: Option<String> = None;
             let mut all = false;
             let mut allow_errors = false;
@@ -350,38 +494,43 @@ fn run() -> Result<()> {
                 match arg.as_str() {
                     "--all" => all = true,
                     "--allow-errors" => allow_errors = true,
-                    other if other.starts_with('-') => {
-                        bail!("unknown build option `{other}`")
-                    }
+                    other if other.starts_with('-') => return unknown_option("build", other),
                     other => {
                         if target.is_some() {
-                            bail!("build takes one target name or --all");
+                            return usage_error("build", "build takes one target name or --all");
                         }
                         target = Some(other.to_owned());
                     }
                 }
             }
             if all && target.is_some() {
-                bail!("build takes either <target> or --all, not both");
+                return usage_error("build", "build takes either <target> or --all, not both");
             }
             if !all && target.is_none() {
-                bail!("build needs <target> or --all");
+                return usage_error("build", "build needs <target> or --all");
             }
             build_project(Path::new(&project), target.as_deref(), all, allow_errors)
         }
         Some("migrate-db") => {
-            let db = args.next().context("migrate-db needs <db>")?;
-            let mapping = args.next().context("migrate-db needs <mapping.json>")?;
-            if args.next().is_some() {
-                bail!("migrate-db takes exactly <db> <mapping.json>");
+            let db = next_positional(&mut args, "migrate-db", "migrate-db needs <db>")?;
+            let mapping =
+                next_positional(&mut args, "migrate-db", "migrate-db needs <mapping.json>")?;
+            if let Some(extra) = args.next() {
+                if extra.starts_with('-') {
+                    return unknown_option("migrate-db", &extra);
+                }
+                return usage_error("migrate-db", "migrate-db takes exactly <db> <mapping.json>");
             }
             migrate_db(Path::new(&db), Path::new(&mapping))
         }
         Some("survey") => {
-            let server = args.next().context("survey needs <server_dir>")?;
-            let client = args.next().context("survey needs <client_dir>")?;
-            if args.next().is_some() {
-                bail!("survey takes exactly two directories");
+            let server = next_positional(&mut args, "survey", "survey needs <server_dir>")?;
+            let client = next_positional(&mut args, "survey", "survey needs <client_dir>")?;
+            if let Some(extra) = args.next() {
+                if extra.starts_with('-') {
+                    return unknown_option("survey", &extra);
+                }
+                return usage_error("survey", "survey takes exactly two directories");
             }
             survey(Path::new(&server), Path::new(&client))
         }
@@ -419,9 +568,11 @@ fn run() -> Result<()> {
             }
             merge_ids(Path::new(&base), Path::new(&ours), Path::new(&theirs))
         }
-        Some(other) => {
-            eprintln!("error: unknown argument `{other}`\n\n{USAGE}");
-            std::process::exit(2);
+        Some(other) if other.starts_with('-') => unknown_option("", other),
+        Some(other) => usage_error("", format!("unknown command `{other}`")),
+        None => {
+            print!("{}", help::overview());
+            Ok(())
         }
     }
 }
