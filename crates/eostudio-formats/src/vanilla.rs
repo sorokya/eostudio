@@ -303,6 +303,57 @@ pub fn is_eof_pub_table(table: &str) -> bool {
     matches!(table, "items" | "npcs" | "spells" | "classes")
 }
 
+/// Largest positional record number a layout can store: the capacity of its
+/// `record_count` header field (64008 for a short, the common two-byte count),
+/// falling back to 64008 when the layout has no count field.
+pub(crate) fn positional_record_limit(schema: &Schema, layout_name: &str) -> u32 {
+    let max = schema
+        .layout(layout_name)
+        .and_then(|layout| {
+            layout
+                .header
+                .items
+                .iter()
+                .find(|item| item.role == HeaderRole::RecordCount)
+        })
+        .map(|item| item.encoding.max_value())
+        .unwrap_or(eostudio_core::schema::EO_SHORT_MAX);
+    u32::try_from(max).unwrap_or(u32::MAX)
+}
+
+/// Checks that no present record in a positional table has a locked number
+/// above the file's limit, before any exporter allocates slot storage.
+pub(crate) fn check_positional_record_limit(
+    project: &Project,
+    schema: &Schema,
+    layout_name: &str,
+    file: &str,
+) -> Result<(), String> {
+    if schema.id_field().is_some() {
+        return Ok(());
+    }
+    let Some(records) = project.tables.get(&schema.table) else {
+        return Ok(());
+    };
+    let Some(lock) = project.lock.table(&schema.table) else {
+        return Ok(());
+    };
+    let max = records
+        .keys()
+        .filter_map(|key| lock.id_of(key).map(|id| (id, key)))
+        .max_by_key(|(id, _)| *id);
+    let Some((id, key)) = max else {
+        return Ok(());
+    };
+    let limit = positional_record_limit(schema, layout_name);
+    if id > limit {
+        return Err(format!(
+            "record `{key}` has locked id {id}, which is too large for `{file}`: its record count field holds at most {limit} records"
+        ));
+    }
+    Ok(())
+}
+
 /// Drops the final record when its name is exactly `eof`, returning its raw
 /// fields as a TOML table. Only a trailing, exact `eof` record is removed.
 pub fn drop_trailing_eof(records: &mut Vec<Record>, schema: &Schema) -> Option<toml::Table> {
@@ -1310,19 +1361,25 @@ fn export_selected_with_losses(
         }
         let table = schema.table.clone();
         let entry = eostudio_core::schema::file_for_build(schema, build);
+        if let Some(entry) = &entry
+            && schema.id_field().is_none()
+        {
+            check_positional_record_limit(project, schema, &entry.layout, &entry.file)
+                .map_err(|message| invalid(&table, message))?;
+        }
         let manifest_path = if schema.id_field().is_some() {
             entry.as_ref().map(|entry| entry.file.clone())
         } else {
             None
         };
         let keys = locked_order_keys(project, &table, manifest_path.as_deref());
-        project.lock.assign(&table, &keys);
+        project.lock.assign_in_place(&table, &keys);
     }
     if include_non_table {
         let map_keys = map_keys_in_order(project);
-        project.lock.assign("maps", &map_keys);
+        project.lock.assign_in_place("maps", &map_keys);
         let quest_keys = quest_keys_in_order(project);
-        project.lock.assign("quests", &quest_keys);
+        project.lock.assign_in_place("quests", &quest_keys);
     }
 
     let lookup = |target_table: &str, target_key: &Key| -> Option<u32> {
@@ -1427,6 +1484,8 @@ fn export_selected_with_losses(
             let max_id = table_lock
                 .and_then(|lock| lock.iter_by_id().last().map(|(id, _)| id))
                 .unwrap_or(0);
+            check_positional_record_limit(project, schema, &layout_name, &entry.file)
+                .map_err(|message| invalid(&table, message))?;
             let mut slots: Vec<Option<Key>> = vec![None; max_id as usize];
             if let Some(lock) = table_lock {
                 for (id, key) in lock.iter_by_id() {

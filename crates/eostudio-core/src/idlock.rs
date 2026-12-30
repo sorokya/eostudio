@@ -297,14 +297,9 @@ impl IdLock {
         self.tables.insert(table.to_owned(), lock);
     }
 
-    /// Assign ids for `table` under the `stable` policy.
-    ///
-    /// Keys already in the lock keep their id. New keys receive `high_water + 1`,
-    /// `high_water + 2`, ... in the order given. Keys no longer present are removed from the
-    /// mapping, but `high_water` is preserved so their ids are never reused.
-    pub fn assign(&mut self, table: &str, keys_in_order: &[Key]) -> Assignment {
+    fn assign_table(&mut self, table: &str, keys_in_order: &[Key]) -> Option<TableLock> {
         if keys_in_order.is_empty() && !self.tables.contains_key(table) {
-            return Assignment::default();
+            return None;
         }
 
         let existing = self.tables.remove(table).unwrap_or_default();
@@ -337,6 +332,19 @@ impl IdLock {
             by_id,
             high_water,
         };
+        self.tables.insert(table.to_owned(), locked.clone());
+        Some(locked)
+    }
+
+    /// Assign ids for `table` under the `stable` policy.
+    ///
+    /// Keys already in the lock keep their id. New keys receive `high_water + 1`,
+    /// `high_water + 2`, ... in the order given. Keys no longer present are removed from the
+    /// mapping, but `high_water` is preserved so their ids are never reused.
+    pub fn assign(&mut self, table: &str, keys_in_order: &[Key]) -> Assignment {
+        let Some(locked) = self.assign_table(table, keys_in_order) else {
+            return Assignment::default();
+        };
         let mut export = Vec::with_capacity(locked.by_id.len());
         if let Some(&max_id) = locked.by_id.keys().next_back() {
             export.resize(max_id as usize, None);
@@ -344,10 +352,17 @@ impl IdLock {
                 export[(id - 1) as usize] = Some(key.clone());
             }
         }
-        let ids = locked.by_key.clone();
-        self.tables.insert(table.to_owned(), locked);
+        Assignment {
+            ids: locked.by_key,
+            export,
+        }
+    }
 
-        Assignment { ids, export }
+    /// Assign ids exactly as [`Self::assign`] does without building the dense
+    /// export slot vector. Exporters check the format limit and walk the sparse
+    /// lock themselves, so a huge gap cannot allocate gigabytes here first.
+    pub fn assign_in_place(&mut self, table: &str, keys_in_order: &[Key]) {
+        let _ = self.assign_table(table, keys_in_order);
     }
 
     /// Assign ids for `table` under `policy` (DESIGN.md §4.3).

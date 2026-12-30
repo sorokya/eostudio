@@ -828,7 +828,7 @@ fn owner_label(schema: &Schema, record: &Record, fallback: &str) -> String {
 /// Exports the project as Deep server pub files plus the client single-file
 /// pubs and any unknown passthrough files.
 pub fn export(project: &mut Project) -> Result<DeepExport, DeepError> {
-    crate::eoserv::assign_export_ids(project);
+    crate::eoserv::assign_export_ids(project, BuildKind::Deep).map_err(map_eoserv_error)?;
     let mut losses = LossReport::new("export", "project", "deep");
     let export_map = FileMap::for_project(project);
     let mut out: Vec<DeepFile> = Vec::new();
@@ -950,6 +950,8 @@ pub fn export(project: &mut Project) -> Result<DeepExport, DeepError> {
                 let max_id = table_lock
                     .and_then(|lock| lock.iter_by_id().last().map(|(id, _)| id))
                     .unwrap_or(0);
+                crate::vanilla::check_positional_record_limit(project, &schema, DEEP_LAYOUT, &path)
+                    .map_err(|message| DeepError::invalid(table, message))?;
                 let mut slots: Vec<Option<Key>> = vec![None; max_id as usize];
                 if let Some(lock) = table_lock {
                     for (id, key) in lock.iter_by_id() {

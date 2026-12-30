@@ -406,7 +406,10 @@ fn locked_order_keys(project: &Project, table: &str) -> Vec<Key> {
 
 /// Assigns a stable id to every project record (and map) before export, like
 /// the vanilla exporter does (DESIGN.md §4.3).
-pub(crate) fn assign_export_ids(project: &mut Project) {
+pub(crate) fn assign_export_ids(
+    project: &mut Project,
+    build: eostudio_core::schema::BuildKind,
+) -> Result<(), EoservError> {
     let schemas: Vec<Schema> = project.schemas.values().cloned().collect();
     for schema in &schemas {
         // Maps live in `project.map_documents`, not `project.tables`; assigning an
@@ -415,8 +418,19 @@ pub(crate) fn assign_export_ids(project: &mut Project) {
         if schema.attach_to.is_some() || schema.table == "maps" {
             continue;
         }
+        if schema.id_field().is_none()
+            && let Some(entry) = eostudio_core::schema::file_for_build(schema, build)
+        {
+            crate::vanilla::check_positional_record_limit(
+                project,
+                schema,
+                &entry.layout,
+                &entry.file,
+            )
+            .map_err(|message| EoservError::invalid(&schema.table, message))?;
+        }
         let keys = locked_order_keys(project, &schema.table);
-        project.lock.assign(&schema.table, &keys);
+        project.lock.assign_in_place(&schema.table, &keys);
     }
     let mut map_keys: Vec<Key> = project.map_documents.keys().cloned().collect();
     let map_lock = project.lock.table("maps");
@@ -428,9 +442,10 @@ pub(crate) fn assign_export_ids(project: &mut Project) {
             key.clone(),
         )
     });
-    project.lock.assign("maps", &map_keys);
+    project.lock.assign_in_place("maps", &map_keys);
     quests::assign_ids(project);
     project.mark_lock_dirty();
+    Ok(())
 }
 
 /// Numeric id of a project reference field value for export.
@@ -481,7 +496,7 @@ pub(crate) fn export_ref_id(
 
 /// Exports a project as the recognised EOSERV files plus passthrough files.
 pub fn export(project: &mut Project) -> Result<EoservExport, EoservError> {
-    assign_export_ids(project);
+    assign_export_ids(project, eostudio_core::schema::BuildKind::Eoserv)?;
     let ids = collect_export_ids(project);
     let mut losses = LossReport::new("export", "project", "eoserv");
     let mut out: Vec<EoservFile> = Vec::new();
