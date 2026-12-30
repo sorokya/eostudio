@@ -2200,6 +2200,8 @@ fn r4_libraries_sheet_import_allows_optional_empty_slot_and_mixed_frame_sizes() 
     }
 }
 
+type SyntheticFrameColors = BTreeMap<(String, u32, usize), [u8; 4]>;
+
 fn synthetic_frame_color(counter: u64) -> [u8; 4] {
     let r = 32 + (counter % 200) as u8;
     let g = 32 + ((counter / 200) % 200) as u8;
@@ -2207,9 +2209,10 @@ fn synthetic_frame_color(counter: u64) -> [u8; 4] {
     [r, g, b, 255]
 }
 
+#[allow(clippy::too_many_arguments)]
 fn put_synthetic_frame(
     project: &mut Project,
-    colors: &mut BTreeMap<(String, u32, usize), [u8; 4]>,
+    colors: &mut SyntheticFrameColors,
     counter: &mut u64,
     file: &str,
     entry_id: u32,
@@ -2231,8 +2234,8 @@ fn put_synthetic_frame(
         *counter += 1;
         colors.insert((file.to_owned(), resource, frame.slice), color);
         let seed = u64::from(resource) * 131 + frame.slice as u64 + 7;
-        let max_x = frame.rect.width.saturating_sub(2).min(12).max(1) as u64;
-        let max_y = frame.rect.height.saturating_sub(2).min(12).max(1) as u64;
+        let max_x = frame.rect.width.saturating_sub(2).clamp(1, 12) as u64;
+        let max_y = frame.rect.height.saturating_sub(2).clamp(1, 12) as u64;
         let local_x = (1 + seed % max_x).min(u64::from(frame.rect.width.saturating_sub(1))) as u32;
         let local_y =
             (1 + (seed / 7) % max_y).min(u64::from(frame.rect.height.saturating_sub(1))) as u32;
@@ -2253,12 +2256,7 @@ fn put_synthetic_frame(
 
 fn synth_project_with_frames(
     label: &str,
-) -> Option<(
-    Harness<App>,
-    TempDir,
-    TestHooks,
-    BTreeMap<(String, u32, usize), [u8; 4]>,
-)> {
+) -> Option<(Harness<App>, TempDir, TestHooks, SyntheticFrameColors)> {
     let temp = TempDir::new(label);
     let config = temp.path.join("config");
     let project_dir = temp.path.join("project");
@@ -2588,6 +2586,7 @@ fn blend_pixel(dst: &mut [u8], x: u32, y: u32, width: u32, color: [u8; 4]) {
     dst[at + 3] = 255;
 }
 
+#[allow(clippy::too_many_arguments)]
 fn blit_rgba(
     dst: &mut [u8],
     dst_w: u32,

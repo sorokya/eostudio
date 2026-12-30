@@ -218,7 +218,7 @@ pub fn paperdoll_info(kind: SheetKind, entry_id: u32, offset: u32) -> FrameInfo 
             13 => FrameInfo::actor("Sit Chair Left", Left, SitChair, 0),
             14 => FrameInfo::actor("Sit Floor Down", Down, SitFloor, 0),
             15 => FrameInfo::actor("Sit Floor Left", Left, SitFloor, 0),
-            _ => FrameInfo::unused_facing(if offset % 2 == 0 { Down } else { Left }),
+            _ => FrameInfo::unused_facing(if offset.is_multiple_of(2) { Down } else { Left }),
         },
         SheetKind::Armor => match offset {
             0 => FrameInfo::actor("Stand Down", Down, Stand, 0),
@@ -247,7 +247,7 @@ pub fn paperdoll_info(kind: SheetKind, entry_id: u32, offset: u32) -> FrameInfo 
             19 => FrameInfo::actor("Sit Floor Left", Left, SitFloor, 0),
             20 => FrameInfo::actor("Ranged Attack Down", Down, Ranged, 1).with_weapon(RangedWeapon),
             21 => FrameInfo::actor("Ranged Attack Left", Left, Ranged, 1).with_weapon(RangedWeapon),
-            _ => FrameInfo::unused_facing(if offset % 2 == 0 { Down } else { Left }),
+            _ => FrameInfo::unused_facing(if offset.is_multiple_of(2) { Down } else { Left }),
         },
         SheetKind::Weapon => {
             let ranged = is_ranged_weapon_graphic(entry_id);
@@ -287,7 +287,7 @@ pub fn paperdoll_info(kind: SheetKind, entry_id: u32, offset: u32) -> FrameInfo 
                     .with_weapon(RangedWeapon),
                 18 if ranged => FrameInfo::actor("Ranged Attack Left", Left, Ranged, 1)
                     .with_weapon(RangedWeapon),
-                _ => FrameInfo::unused_facing(if offset % 2 == 0 { Down } else { Left }),
+                _ => FrameInfo::unused_facing(if offset.is_multiple_of(2) { Down } else { Left }),
             }
         }
         SheetKind::Shield => {
@@ -303,7 +303,9 @@ pub fn paperdoll_info(kind: SheetKind, entry_id: u32, offset: u32) -> FrameInfo 
                     3 => FrameInfo::actor("Attack Left", Left, Attack, 1)
                         .with_weapon(Any)
                         .with_hint("Used in melee and ranged attacks"),
-                    _ => FrameInfo::unused_facing(if offset % 2 == 0 { Down } else { Left }),
+                    _ => {
+                        FrameInfo::unused_facing(if offset.is_multiple_of(2) { Down } else { Left })
+                    }
                 }
             } else {
                 match offset {
@@ -327,7 +329,9 @@ pub fn paperdoll_info(kind: SheetKind, entry_id: u32, offset: u32) -> FrameInfo 
                     13 => FrameInfo::actor("Attack Down 2", Down, Attack, 1).with_weapon(Melee),
                     14 => FrameInfo::actor("Attack Left 1", Left, Attack, 0).with_weapon(Melee),
                     15 => FrameInfo::actor("Attack Left 2", Left, Attack, 1).with_weapon(Melee),
-                    _ => FrameInfo::unused_facing(if offset % 2 == 0 { Down } else { Left }),
+                    _ => {
+                        FrameInfo::unused_facing(if offset.is_multiple_of(2) { Down } else { Left })
+                    }
                 }
             }
         }
@@ -381,7 +385,7 @@ pub fn npc_info(entry_id: u32, offset: u32) -> FrameInfo {
         15 => FrameInfo::actor("Attack Left 2", Left, Attack, 1),
         16 => FrameInfo::actor("Alt Attack Down", Down, AltAttack, 0),
         17 => FrameInfo::actor("Alt Attack Left", Left, AltAttack, 0),
-        _ => FrameInfo::unused_facing(if offset % 2 == 0 { Down } else { Left }),
+        _ => FrameInfo::unused_facing(if offset.is_multiple_of(2) { Down } else { Left }),
     }
 }
 

@@ -95,8 +95,11 @@ pub struct GfxSheetDocument {
     side_panel: Option<Handle<Panel>>,
     grid_host: Option<Handle<Panel>>,
     hint_label: Option<Handle<bevel::Label>>,
-    frame_tooltips: Arc<Mutex<Vec<(i32, i32, i32, i32, String)>>>,
+    frame_tooltips: FrameTooltipAreas,
 }
+
+/// Hit rectangles and tooltip text for canvas-drawn frames.
+type FrameTooltipAreas = Arc<Mutex<Vec<(i32, i32, i32, i32, String)>>>;
 
 /// Toolbar button handles of a frame-grid document.
 #[derive(Debug)]
@@ -933,8 +936,7 @@ pub fn build_gfx_sheet_document(
     let mouse_key = doc_key.clone();
     let key_key = doc_key.clone();
     let drop_key = doc_key.clone();
-    let frame_tooltips: Arc<Mutex<Vec<(i32, i32, i32, i32, String)>>> =
-        Arc::new(Mutex::new(Vec::new()));
+    let frame_tooltips: FrameTooltipAreas = Arc::new(Mutex::new(Vec::new()));
     let tip_model = frame_tooltips.clone();
     let canvas = ui.add(
         scroll,

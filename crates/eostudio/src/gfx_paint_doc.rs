@@ -346,6 +346,8 @@ struct ClientToolbarLayoutKey {
     layer: Option<String>,
 }
 
+type FrameTooltipAreas = Arc<Mutex<Vec<(i32, i32, i32, i32, String)>>>;
+
 /// One graphics paint canvas document's state.
 #[derive(Debug)]
 pub struct GfxPaintDocument {
@@ -442,7 +444,7 @@ pub struct GfxPaintDocument {
     frame_strip_user_height: Option<i32>,
     frame_strip_initialized: bool,
     pending_fit: bool,
-    frame_tooltips: Arc<Mutex<Vec<(i32, i32, i32, i32, String)>>>,
+    frame_tooltips: FrameTooltipAreas,
 }
 
 impl GfxPaintDocument {
@@ -3717,8 +3719,7 @@ pub fn build_gfx_paint_document(
     );
     let frame_mouse_key = doc_key.clone();
     let frame_key_key = doc_key.clone();
-    let frame_tooltips: Arc<Mutex<Vec<(i32, i32, i32, i32, String)>>> =
-        Arc::new(Mutex::new(Vec::new()));
+    let frame_tooltips: FrameTooltipAreas = Arc::new(Mutex::new(Vec::new()));
     let tip_model = frame_tooltips.clone();
     let frame_canvas = ui.add(
         frame_scroll,
