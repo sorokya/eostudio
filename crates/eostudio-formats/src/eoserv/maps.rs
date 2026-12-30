@@ -40,7 +40,8 @@ use super::roles::lock_lookup;
 /// (`../etheos/src/map.cpp:478-482`), so only direct `maps/<digits>.emf`
 /// entries are loadable maps.
 pub fn classify_etheos_path(path: &str) -> Option<u32> {
-    let rest = path.strip_prefix("maps/")?;
+    let lower = crate::paths::lower_path(path);
+    let rest = lower.strip_prefix("maps/")?;
     if rest.contains('/') {
         return None;
     }

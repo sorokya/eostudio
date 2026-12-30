@@ -19,5 +19,6 @@ pub mod gui_export;
 pub mod import_flow;
 pub mod loss;
 pub mod migrate;
+mod paths;
 pub mod survey;
 pub mod vanilla;

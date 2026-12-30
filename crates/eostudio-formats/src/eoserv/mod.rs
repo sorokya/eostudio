@@ -140,6 +140,24 @@ pub fn template_path(name: &str) -> String {
     format!("eoserv/{name}")
 }
 
+/// Whether `path` is one of the EOSERV data files the importer reads.
+///
+/// Matching ignores ASCII case of folders, file names and extensions.
+pub fn recognizes_data(path: &str) -> bool {
+    let lower = crate::paths::lower_path(path);
+    let pub_path = match lower.strip_prefix("pub/") {
+        Some(rest) => !rest.contains('/'),
+        None => !lower.contains('/'),
+    };
+    if (pub_path && pubs::table_for_path(path).is_some())
+        || maps::classify_etheos_path(path).is_some()
+        || quests::classify_eoserv_path(path).is_some()
+    {
+        return true;
+    }
+    !lower.contains('/') && EOSERV_INI_FILES.contains(&lower.as_str())
+}
+
 /// Parse a signed integer from an INI field, with a `file:line` error.
 pub fn parse_int(text: &str, file: &str, line: usize, what: &str) -> Result<i64, EoservError> {
     let trimmed = text.trim();
@@ -254,19 +272,33 @@ pub(crate) fn import_with_policy_mode(
     let mut quest_files: Vec<(String, u32, Vec<u8>)> = Vec::new();
     let mut ini_files: BTreeMap<&'static str, EoservFile> = BTreeMap::new();
     let mut passthrough: Vec<EoservFile> = Vec::new();
+    let mut seen_paths: BTreeMap<String, String> = BTreeMap::new();
+    let claim = |seen: &mut BTreeMap<String, String>, original: &str| -> Result<(), EoservError> {
+        match crate::paths::claim_source_path(seen, original) {
+            Ok(()) => Ok(()),
+            Err((first, second)) => Err(EoservError::invalid(
+                &second,
+                crate::paths::case_conflict_message(&first, &second),
+            )),
+        }
+    };
 
-    for file in normalized {
-        if pubs::table_for_path(&file.path).is_some() {
+    for mut file in normalized {
+        let original = file.path.clone();
+        let lower = crate::paths::lower_path(&original);
+        if let Some(table) = pubs::table_for_path(&original) {
+            claim(&mut seen_paths, &original)?;
+            file.path = pubs::pub_path(table).map(str::to_owned).unwrap_or(lower);
             pub_files.push(file);
-        } else if let Some(id) = maps::classify_etheos_path(&file.path) {
-            map_files.push((file.path, id, file.bytes));
-        } else if let Some(id) = quests::classify_eoserv_path(&file.path) {
-            quest_files.push((file.path, id, file.bytes));
-        } else if let Some(name) = EOSERV_INI_FILES
-            .iter()
-            .copied()
-            .find(|name| file.path == *name)
-        {
+        } else if let Some(id) = maps::classify_etheos_path(&original) {
+            claim(&mut seen_paths, &original)?;
+            map_files.push((format!("maps/{id:05}.emf"), id, file.bytes));
+        } else if let Some(id) = quests::classify_eoserv_path(&original) {
+            claim(&mut seen_paths, &original)?;
+            quest_files.push((format!("quests/{id:05}.eqf"), id, file.bytes));
+        } else if let Some(name) = EOSERV_INI_FILES.iter().copied().find(|name| lower == *name) {
+            claim(&mut seen_paths, &original)?;
+            file.path = name.to_owned();
             ini_files.insert(name, file);
         } else {
             passthrough.push(file);
@@ -610,6 +642,55 @@ pub(crate) fn to_numeric_record(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn case_only_duplicate_eoserv_paths_are_rejected() {
+        let mut project = Project::from_preset("0.3.x", "Case").unwrap();
+        let error = import(
+            &[
+                EoservFile {
+                    path: "Shops.ini".into(),
+                    bytes: b"3.name = Shop\n".to_vec(),
+                },
+                EoservFile {
+                    path: "shops.ini".into(),
+                    bytes: b"3.name = Shop\n".to_vec(),
+                },
+            ],
+            &mut project,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("Shops.ini"), "{error}");
+        assert!(error.contains("shops.ini"), "{error}");
+        assert!(error.contains("differ only in case"), "{error}");
+    }
+
+    #[test]
+    fn uppercase_eoserv_ini_imports_and_exports_the_standard_name() {
+        let mut project = Project::from_preset("0.3.x", "Case").unwrap();
+        let shops = b"# Shop information\nVersion = 2\n3.name = Potion Shop\n3.trade = 2,100,50\n";
+        import(
+            &[EoservFile {
+                path: "Shops.ini".into(),
+                bytes: shops.to_vec(),
+            }],
+            &mut project,
+        )
+        .expect("import uppercase Shops.ini");
+        assert_eq!(project.tables["shops"].len(), 1);
+        let exported = export(&mut project).expect("export eoserv");
+        let exported_shops = exported
+            .files
+            .iter()
+            .find(|file| file.path == "shops.ini")
+            .expect("standard shops.ini exported");
+        assert!(!exported_shops.bytes.is_empty());
+        assert!(
+            !exported.files.iter().any(|file| file.path == "Shops.ini"),
+            "exports must use the standard file name"
+        );
+    }
 
     fn read_tree(root: &std::path::Path) -> Vec<(String, Vec<u8>)> {
         fn walk(root: &std::path::Path, dir: &std::path::Path, out: &mut Vec<(String, Vec<u8>)>) {

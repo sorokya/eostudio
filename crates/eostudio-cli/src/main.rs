@@ -151,11 +151,11 @@ fn run() -> Result<()> {
             .filter(|arg| arg.as_str() != "-h" && arg.as_str() != "--help")
             .cloned()
             .collect();
-        if tokens.is_empty() {
-            if let Some(text) = help::render_topic(&["help".to_owned()]) {
-                print!("{text}");
-                return Ok(());
-            }
+        if tokens.is_empty()
+            && let Some(text) = help::render_topic(&["help".to_owned()])
+        {
+            print!("{text}");
+            return Ok(());
         }
         match help::render_topic(&tokens) {
             Some(text) => {
@@ -278,28 +278,28 @@ fn run() -> Result<()> {
             {
                 return usage_error(&command, format!("unknown preset `{preset}`"));
             }
-            match format.as_str() {
-                "vanilla" => import_vanilla(
+            match ImportFormat::parse(&format) {
+                Some(ImportFormat::Vanilla) => import_vanilla(
                     Path::new(&src),
                     Path::new(&project),
                     preset.as_deref(),
                     detect,
                     conflicts,
                 ),
-                "client" => import_client(
+                Some(ImportFormat::Client) => import_client(
                     Path::new(&src),
                     Path::new(&project),
                     preset.as_deref(),
                     conflicts,
                 ),
-                "eoserv" => import_eoserv(
+                Some(ImportFormat::Eoserv) => import_eoserv(
                     Path::new(&src),
                     Path::new(&project),
                     preset.as_deref(),
                     loss_json.as_deref(),
                     conflicts,
                 ),
-                "deep" => import_deep(
+                Some(ImportFormat::Deep) => import_deep(
                     Path::new(&src),
                     Path::new(&project),
                     preset.as_deref(),
@@ -307,7 +307,7 @@ fn run() -> Result<()> {
                     loss_json.as_deref(),
                     conflicts,
                 ),
-                _ => unreachable!(),
+                None => unreachable!(),
             }
         }
         Some("export") => {
@@ -680,25 +680,276 @@ fn new_project(dir: &Path, preset: &str, name: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-fn ensure_project(project_dir: &Path, preset: &str) -> Result<Project> {
-    if !project_dir.exists() {
-        new_project(project_dir, preset, None)?;
-    } else {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ImportFormat {
+    Vanilla,
+    Client,
+    Eoserv,
+    Deep,
+}
+
+const IMPORT_FORMATS: [ImportFormat; 4] = [
+    ImportFormat::Vanilla,
+    ImportFormat::Client,
+    ImportFormat::Eoserv,
+    ImportFormat::Deep,
+];
+
+impl ImportFormat {
+    fn parse(name: &str) -> Option<Self> {
+        match name {
+            "vanilla" => Some(Self::Vanilla),
+            "client" => Some(Self::Client),
+            "eoserv" => Some(Self::Eoserv),
+            "deep" => Some(Self::Deep),
+            _ => None,
+        }
+    }
+
+    fn cli_name(self) -> &'static str {
+        match self {
+            Self::Vanilla => "vanilla",
+            Self::Client => "client",
+            Self::Eoserv => "eoserv",
+            Self::Deep => "deep",
+        }
+    }
+
+    fn data_name(self) -> &'static str {
+        match self {
+            Self::Vanilla => "Vanilla",
+            Self::Client => "client",
+            Self::Eoserv => "EOSERV",
+            Self::Deep => "Deep",
+        }
+    }
+
+    fn expected(self) -> &'static str {
+        match self {
+            Self::Vanilla => {
+                "expected a server folder with pub/dat001.eif, maps/00001.emf or quests/00001.txt data"
+            }
+            Self::Client => {
+                "expected a client folder with pub/dat001.eif, gfx/gfx001.egf, data/dat001.edf or help/*.ehf files"
+            }
+            Self::Eoserv => {
+                "expected a data folder with pub/dat001.eif, maps/00001.emf, quests/00001.eqf or shops.ini"
+            }
+            Self::Deep => {
+                "expected a data folder with pub/dat001.eif, maps/00001.emf, quests/00001.eqf or pub/serv_shops.epf"
+            }
+        }
+    }
+
+    fn looks_like(self) -> &'static str {
+        match self {
+            Self::Vanilla => "a Vanilla server folder",
+            Self::Client => "a client folder",
+            Self::Eoserv => "an EOSERV data folder",
+            Self::Deep => "a Deep data folder",
+        }
+    }
+
+    fn recognizes(self, path: &str) -> bool {
+        match self {
+            Self::Vanilla => vanilla::recognizes_data(path),
+            Self::Client => client::recognizes_data(path),
+            Self::Eoserv => eoserv::recognizes_data(path),
+            Self::Deep => deep::recognizes_data(path),
+        }
+    }
+}
+
+fn recognized_count(format: ImportFormat, files: &[InputFile]) -> usize {
+    files
+        .iter()
+        .filter(|file| format.recognizes(&file.path))
+        .count()
+}
+
+fn find_data_subfolder(format: ImportFormat, files: &[InputFile]) -> Option<String> {
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for file in files {
+        let parts: Vec<&str> = file.path.split('/').collect();
+        for depth in 1..parts.len() {
+            let rest = parts[depth..].join("/");
+            if format.recognizes(&rest) {
+                *counts.entry(parts[..depth].join("/")).or_insert(0) += 1;
+            }
+        }
+    }
+    let mut candidates: Vec<(String, usize)> =
+        counts.into_iter().filter(|(_, count)| *count > 0).collect();
+    candidates.sort_by(|left, right| {
+        right
+            .1
+            .cmp(&left.1)
+            .then_with(|| left.0.split('/').count().cmp(&right.0.split('/').count()))
+            .then_with(|| left.0.cmp(&right.0))
+    });
+    candidates.into_iter().next().map(|(path, _)| path)
+}
+
+fn join_display(base: &Path, relative: &str) -> String {
+    let joined = base.join(relative);
+    let text = joined.to_string_lossy();
+    text.strip_prefix("./").unwrap_or(&text).to_owned()
+}
+
+fn other_format_suggestion(
+    requested: ImportFormat,
+    files: &[InputFile],
+) -> Option<(ImportFormat, Option<String>)> {
+    let mut best: Option<(ImportFormat, usize)> = None;
+    for format in IMPORT_FORMATS {
+        if format == requested {
+            continue;
+        }
+        let count = recognized_count(format, files);
+        if count > 0 && best.is_none_or(|(_, best_count)| count > best_count) {
+            best = Some((format, count));
+        }
+    }
+    if let Some((format, _)) = best {
+        return Some((format, None));
+    }
+    let mut best: Option<(ImportFormat, String, usize)> = None;
+    for format in IMPORT_FORMATS {
+        if format == requested {
+            continue;
+        }
+        if let Some(subfolder) = find_data_subfolder(format, files) {
+            let count = files
+                .iter()
+                .filter(|file| {
+                    file.path
+                        .strip_prefix(&format!("{subfolder}/"))
+                        .is_some_and(|rest| format.recognizes(rest))
+                })
+                .count();
+            if count > 0
+                && best
+                    .as_ref()
+                    .is_none_or(|(_, _, best_count)| count > *best_count)
+            {
+                best = Some((format, subfolder, count));
+            }
+        }
+    }
+    best.map(|(format, subfolder, _)| (format, Some(subfolder)))
+}
+
+fn ensure_recognized(format: ImportFormat, files: &[InputFile], src_dir: &Path) -> Result<()> {
+    if recognized_count(format, files) > 0 {
+        return Ok(());
+    }
+    let mut message = format!(
+        "no {} data files found in {}\n{}",
+        format.data_name(),
+        src_dir.display(),
+        format.expected()
+    );
+    if let Some(subfolder) = find_data_subfolder(format, files) {
+        message.push_str(&format!(
+            "\nFound {} data in `{}`: import that folder instead",
+            format.data_name(),
+            join_display(src_dir, &subfolder)
+        ));
+    } else if let Some((other, subfolder)) = other_format_suggestion(format, files) {
+        match subfolder {
+            Some(subfolder) => message.push_str(&format!(
+                "\nThis looks like {} in `{}`: use `import {}`.",
+                other.looks_like(),
+                join_display(src_dir, &subfolder),
+                other.cli_name()
+            )),
+            None => message.push_str(&format!(
+                "\nThis looks like {}: use `import {}`.",
+                other.looks_like(),
+                other.cli_name()
+            )),
+        }
+    }
+    bail!("{message}")
+}
+
+struct ImportTarget {
+    project: Project,
+    fresh: bool,
+}
+
+fn prepare_import_target(project_dir: &Path, preset: &str) -> Result<ImportTarget> {
+    if project_dir.join("eostudio.toml").exists() {
+        let root = project_dir.to_string_lossy().into_owned();
+        let project = Project::load(&NativeFs, &root)
+            .with_context(|| format!("loading project {}", project_dir.display()))?;
+        return Ok(ImportTarget {
+            project,
+            fresh: false,
+        });
+    }
+    if project_dir.exists() {
         if !project_dir.is_dir() {
             bail!("{} is not a directory", project_dir.display());
         }
-        if directory_is_empty(project_dir)? {
-            new_project(project_dir, preset, None)?;
-        } else if !project_dir.join("eostudio.toml").exists() {
+        if !directory_is_empty(project_dir)? {
             bail!(
                 "{} is not empty and is not an EO Studio project",
                 project_dir.display()
             );
         }
     }
+    let name = project_dir
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "project".to_owned());
+    let project = Project::from_preset(preset, &name)
+        .with_context(|| format!("creating project for {}", project_dir.display()))?;
+    Ok(ImportTarget {
+        project,
+        fresh: true,
+    })
+}
+
+fn save_imported_project(
+    target: &mut ImportTarget,
+    project_dir: &Path,
+    preset: &str,
+) -> Result<()> {
     let root = project_dir.to_string_lossy().into_owned();
-    Project::load(&NativeFs, &root)
-        .with_context(|| format!("loading project {}", project_dir.display()))
+    if target.fresh {
+        create_project_files(&NativeFs, &root, &target.project.manifest)
+            .with_context(|| format!("writing new project in {}", project_dir.display()))?;
+        target
+            .project
+            .save_bulk(&NativeFs, &root)
+            .with_context(|| format!("saving project {}", project_dir.display()))?;
+        init_git(project_dir)?;
+        if !git_lfs_available() {
+            eprintln!(
+                "warning: git-lfs is not installed; graphics PNGs will be committed as ordinary files"
+            );
+        }
+        println!(
+            "created project `{}` in {} (preset {preset})",
+            target.project.manifest.name,
+            project_dir.display()
+        );
+    } else {
+        target
+            .project
+            .save(&NativeFs, &root)
+            .with_context(|| format!("saving project {}", project_dir.display()))?;
+    }
+    Ok(())
+}
+
+fn print_other_files_kept(count: usize) {
+    match count {
+        0 => println!("no other files kept unchanged"),
+        1 => println!("1 other file kept unchanged"),
+        other => println!("{other} other files kept unchanged"),
+    }
 }
 
 fn detect_vanilla_preset(files: &[InputFile]) -> Result<String> {
@@ -708,7 +959,8 @@ fn detect_vanilla_preset(files: &[InputFile]) -> Result<String> {
     let mut failures = Vec::new();
     for file in files {
         let path = file.path.replace('\\', "/");
-        let Some(rest) = path.strip_prefix("pub/") else {
+        let lower = path.to_ascii_lowercase();
+        let Some(rest) = lower.strip_prefix("pub/") else {
             continue;
         };
         if rest.contains('/') {
@@ -766,6 +1018,7 @@ fn print_import_report(report: &vanilla::ImportReport) {
         .join(", ");
     println!("counts: {counts}");
     println!("passthrough files: {}", report.passthrough.len());
+    print_other_files_kept(report.passthrough.len());
     for path in &report.passthrough {
         println!("  passthrough {path}");
     }
@@ -788,13 +1041,13 @@ fn import_vanilla(
 ) -> Result<()> {
     let files = read_directory(src_dir)
         .with_context(|| format!("reading source directory {}", src_dir.display()))?;
+    ensure_recognized(ImportFormat::Vanilla, &files, src_dir)?;
     let preset = if detect {
         detect_vanilla_preset(&files)?
     } else {
         preset_option.unwrap_or(presets::DEFAULT_PRESET).to_owned()
     };
-    let fresh = !project_dir.join("eostudio.toml").exists();
-    let mut project = ensure_project(project_dir, &preset)?;
+    let mut target = prepare_import_target(project_dir, &preset)?;
     let vanilla_files: Vec<VanillaFile> = files
         .iter()
         .map(|file| VanillaFile {
@@ -803,17 +1056,11 @@ fn import_vanilla(
         })
         .collect();
     let start = Instant::now();
-    let report = vanilla::import_with_policy(&vanilla_files, &mut project, policy)
+    let report = vanilla::import_with_policy(&vanilla_files, &mut target.project, policy)
         .with_context(|| format!("importing {}", src_dir.display()))?;
     let import_time = start.elapsed();
-    let root = project_dir.to_string_lossy().into_owned();
     let save_start = Instant::now();
-    if fresh {
-        project.save_bulk(&NativeFs, &root)
-    } else {
-        project.save(&NativeFs, &root)
-    }
-    .with_context(|| format!("saving project {}", project_dir.display()))?;
+    save_imported_project(&mut target, project_dir, &preset)?;
     let save_time = save_start.elapsed();
     println!(
         "imported {} files from {} into {} (preset {preset})",
@@ -841,6 +1088,7 @@ fn print_client_import_report(report: &ClientImportReport) {
         .join(", ");
     println!("counts: {counts}");
     println!("passthrough files: {}", report.passthrough.len());
+    print_other_files_kept(report.passthrough.len());
     println!("skipped files: {}", report.skipped.len());
     for skipped in &report.skipped {
         println!("  skipped {} ({})", skipped.path, skipped.reason);
@@ -900,9 +1148,9 @@ fn import_client(
 ) -> Result<()> {
     let files = read_directory(src_dir)
         .with_context(|| format!("reading source directory {}", src_dir.display()))?;
+    ensure_recognized(ImportFormat::Client, &files, src_dir)?;
     let preset = preset_option.unwrap_or(presets::DEFAULT_PRESET).to_owned();
-    let fresh = !project_dir.join("eostudio.toml").exists();
-    let mut project = ensure_project(project_dir, &preset)?;
+    let mut target = prepare_import_target(project_dir, &preset)?;
     let client_files: Vec<ClientFile> = files
         .iter()
         .map(|file| ClientFile {
@@ -911,17 +1159,11 @@ fn import_client(
         })
         .collect();
     let start = Instant::now();
-    let report = client::import_with_policy(&client_files, &mut project, policy)
+    let report = client::import_with_policy(&client_files, &mut target.project, policy)
         .with_context(|| format!("importing client {}", src_dir.display()))?;
     let import_time = start.elapsed();
-    let root = project_dir.to_string_lossy().into_owned();
     let save_start = Instant::now();
-    if fresh {
-        project.save_bulk(&NativeFs, &root)
-    } else {
-        project.save(&NativeFs, &root)
-    }
-    .with_context(|| format!("saving project {}", project_dir.display()))?;
+    save_imported_project(&mut target, project_dir, &preset)?;
     let save_time = save_start.elapsed();
     println!(
         "imported {} files from {} into {} (preset {preset})",
@@ -1037,6 +1279,7 @@ fn compare_egf(source: &[u8], exported: &[u8]) -> std::result::Result<usize, Str
 fn roundtrip_client(src_dir: &Path) -> Result<()> {
     let source_files = read_directory(src_dir)
         .with_context(|| format!("reading source directory {}", src_dir.display()))?;
+    ensure_recognized(ImportFormat::Client, &source_files, src_dir)?;
     let temp = TempRoot::new("roundtrip-client")?;
     let project_dir = temp.path.join("project");
     let out_dir = temp.path.join("out");
@@ -1273,6 +1516,7 @@ fn first_diff_offset(left: &[u8], right: &[u8]) -> Option<usize> {
 fn roundtrip_vanilla(src_dir: &Path) -> Result<()> {
     let source_files = read_directory(src_dir)
         .with_context(|| format!("reading source directory {}", src_dir.display()))?;
+    ensure_recognized(ImportFormat::Vanilla, &source_files, src_dir)?;
     let temp = TempRoot::new("roundtrip")?;
     let project_dir = temp.path.join("project");
     let out_dir = temp.path.join("out");
@@ -1411,6 +1655,7 @@ fn import_eoserv(
 ) -> Result<()> {
     let files = read_directory(src_dir)
         .with_context(|| format!("reading source directory {}", src_dir.display()))?;
+    ensure_recognized(ImportFormat::Eoserv, &files, src_dir)?;
     let eoserv_files: Vec<EoservFile> = files
         .iter()
         .map(|file| EoservFile {
@@ -1419,20 +1664,13 @@ fn import_eoserv(
         })
         .collect();
     let preset = preset_option.unwrap_or(presets::DEFAULT_PRESET).to_owned();
-    let fresh = !project_dir.join("eostudio.toml").exists();
-    let mut project = ensure_project(project_dir, &preset)?;
+    let mut target = prepare_import_target(project_dir, &preset)?;
     let start = Instant::now();
-    let report = eoserv::import_with_policy(&eoserv_files, &mut project, policy)
+    let report = eoserv::import_with_policy(&eoserv_files, &mut target.project, policy)
         .with_context(|| format!("importing EOSERV {}", src_dir.display()))?;
     let import_time = start.elapsed();
-    let root = project_dir.to_string_lossy().into_owned();
     let save_start = Instant::now();
-    if fresh {
-        project.save_bulk(&NativeFs, &root)
-    } else {
-        project.save(&NativeFs, &root)
-    }
-    .with_context(|| format!("saving project {}", project_dir.display()))?;
+    save_imported_project(&mut target, project_dir, &preset)?;
     let save_time = save_start.elapsed();
     println!(
         "imported {} files from {} into {} (preset {preset})",
@@ -1444,6 +1682,7 @@ fn import_eoserv(
     print_import_counts(&report.counts);
     println!("{}", report.conflicts.note(policy));
     println!("passthrough files: {}", report.passthrough.len());
+    print_other_files_kept(report.passthrough.len());
     println!("warnings: {}", report.warnings.len());
     for warning in &report.warnings {
         println!("  warning: {warning}");
@@ -1510,6 +1749,7 @@ fn export_eoserv(project_dir: &Path, out_dir: &Path, loss_json: Option<&Path>) -
 fn roundtrip_eoserv(src_dir: &Path, loss_json: Option<&Path>) -> Result<()> {
     let source_files = read_directory(src_dir)
         .with_context(|| format!("reading source directory {}", src_dir.display()))?;
+    ensure_recognized(ImportFormat::Eoserv, &source_files, src_dir)?;
     let temp = TempRoot::new("roundtrip-eoserv")?;
     let project_dir = temp.path.join("project");
     let out_dir = temp.path.join("out");
@@ -1647,6 +1887,7 @@ fn import_deep(
 ) -> Result<()> {
     let files = read_directory(src_dir)
         .with_context(|| format!("reading source directory {}", src_dir.display()))?;
+    ensure_recognized(ImportFormat::Deep, &files, src_dir)?;
     let deep_files: Vec<DeepFile> = files
         .iter()
         .map(|file| DeepFile {
@@ -1664,20 +1905,13 @@ fn import_deep(
     } else {
         preset_option.unwrap_or(presets::DEFAULT_PRESET).to_owned()
     };
-    let fresh = !project_dir.join("eostudio.toml").exists();
-    let mut project = ensure_project(project_dir, &preset)?;
+    let mut target = prepare_import_target(project_dir, &preset)?;
     let start = Instant::now();
-    let report = deep::import_with_policy(&deep_files, &mut project, policy)
+    let report = deep::import_with_policy(&deep_files, &mut target.project, policy)
         .with_context(|| format!("importing Deep data {}", src_dir.display()))?;
     let import_time = start.elapsed();
-    let root = project_dir.to_string_lossy().into_owned();
     let save_start = Instant::now();
-    if fresh {
-        project.save_bulk(&NativeFs, &root)
-    } else {
-        project.save(&NativeFs, &root)
-    }
-    .with_context(|| format!("saving project {}", project_dir.display()))?;
+    save_imported_project(&mut target, project_dir, &preset)?;
     let save_time = save_start.elapsed();
     println!(
         "imported {} files from {} into {} (preset {preset})",
@@ -1689,6 +1923,7 @@ fn import_deep(
     print_import_counts(&report.counts);
     println!("{}", report.conflicts.note(policy));
     println!("passthrough files: {}", report.passthrough.len());
+    print_other_files_kept(report.passthrough.len());
     println!("warnings: {}", report.warnings.len());
     for warning in &report.warnings {
         println!("  warning: {warning}");
@@ -1737,6 +1972,7 @@ fn export_deep(project_dir: &Path, out_dir: &Path, loss_json: Option<&Path>) -> 
 fn roundtrip_deep(src_dir: &Path, loss_json: Option<&Path>) -> Result<()> {
     let source_files = read_directory(src_dir)
         .with_context(|| format!("reading source directory {}", src_dir.display()))?;
+    ensure_recognized(ImportFormat::Deep, &source_files, src_dir)?;
     let temp = TempRoot::new("roundtrip-deep")?;
     let project_dir = temp.path.join("project");
     let out_dir = temp.path.join("out");
