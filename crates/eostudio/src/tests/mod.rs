@@ -34,6 +34,7 @@ mod maps;
 mod npcs;
 mod paint;
 mod quests;
+mod r12_eof;
 mod r12_layers;
 mod r2_records;
 mod record_layouts;
