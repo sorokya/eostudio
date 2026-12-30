@@ -1089,7 +1089,7 @@ pub fn build_gfx_sheet_document(
                 MouseKind::Down(MouseButton::Left) => Some(Msg::Gfx(GfxMsg::SheetClick {
                     doc: mouse_key.clone(),
                     point: event.position,
-                    toggle: event.modifiers.ctrl,
+                    toggle: event.modifiers.command(),
                     range: event.modifiers.shift,
                 })),
                 MouseKind::Move => Some(Msg::Gfx(GfxMsg::SheetHover {
@@ -1114,9 +1114,12 @@ pub fn build_gfx_sheet_document(
                     return None;
                 }
                 let modifiers = event.modifiers;
-                if modifiers.alt || modifiers.logo {
+                if modifiers.alt
+                    || ((modifiers.ctrl || modifiers.logo) && !modifiers.command())
+                {
                     return None;
                 }
+                let command = modifiers.command();
                 let handled = match event.key {
                     bevel::Key::Left
                     | bevel::Key::Right
@@ -1124,9 +1127,9 @@ pub fn build_gfx_sheet_document(
                     | bevel::Key::Down
                     | bevel::Key::Home
                     | bevel::Key::End
-                        if !modifiers.ctrl => true,
-                    bevel::Key::Space => true,
-                    bevel::Key::Char('a') if modifiers.ctrl => true,
+                        if !command => true,
+                    bevel::Key::Space if !command => true,
+                    bevel::Key::Char('a') if command => true,
                     _ => false,
                 };
                 handled.then(|| {
@@ -1750,6 +1753,8 @@ impl App {
                     bevel::Key::End => target = len as i64 - 1,
                     bevel::Key::Space => {
                         let index = current.clamp(0, len as i64 - 1) as usize;
+                        // Ctrl+Space stays Ctrl on macOS too, where Command+Space
+                        // is Spotlight.
                         if event.modifiers.ctrl {
                             if !sheet_doc.selected.remove(&index)
                                 && !sheet_doc.selected.insert(index)
@@ -1765,7 +1770,7 @@ impl App {
                         refresh_selection(ui, sheet_doc, &project, &source);
                         return;
                     }
-                    bevel::Key::Char('a') if event.modifiers.ctrl => {
+                    bevel::Key::Char('a') if event.modifiers.command() => {
                         sheet_doc.selected = (0..len).collect();
                         refresh_selection(ui, sheet_doc, &project, &source);
                         return;
@@ -1829,7 +1834,7 @@ impl App {
                 let before_zoom = sheet_doc.zoom;
                 match event.kind {
                     MouseKind::Wheel(lines) if lines != 0 => {
-                        if event.modifiers.ctrl {
+                        if event.modifiers.command() {
                             let delta = if lines > 0 { 1 } else { -1 };
                             zoom_step_at(ui, sheet_doc, delta, event.position);
                         } else {

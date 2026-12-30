@@ -2242,7 +2242,7 @@ pub fn handle_message(
                     }
                 }
                 ClientViewEvent::Key(event) => {
-                    if event.pressed && !event.modifiers.ctrl {
+                    if event.pressed && !event.modifiers.command() {
                         match event.key {
                             bevel::Key::Char('+') | bevel::Key::Char('=')
                                 if document.client_state.zoom_in(project, None) =>

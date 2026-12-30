@@ -4181,7 +4181,7 @@ fn handle_parts_mouse(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, event: Mous
         return;
     }
     let part = element.id.clone();
-    let shift = event.modifiers.shift || event.modifiers.ctrl;
+    let shift = event.modifiers.shift || event.modifiers.command();
     if let Some(document) = doc_mut(app, key)
         && let Some(doc) = document.gui.as_mut()
     {

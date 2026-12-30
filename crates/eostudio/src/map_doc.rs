@@ -4926,8 +4926,8 @@ pub fn handle_key(
     if !event.pressed {
         return None;
     }
-    let ctrl_only = event.modifiers.ctrl && !event.modifiers.alt && !event.modifiers.logo;
-    if ctrl_only {
+    let command_only = event.modifiers.command() && !event.modifiers.alt;
+    if command_only {
         match event.key {
             BevelKey::Char('=' | '+') => zoom_in(ui, doc, map, project, source),
             BevelKey::Char('-') => zoom_out(ui, doc, map, project, source),

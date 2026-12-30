@@ -397,7 +397,7 @@ pub(crate) fn form_key(
         }
         let tree_focused = tree_focused.load(Ordering::Relaxed);
         let quest_focused = quest_focused.load(Ordering::Relaxed);
-        if event.modifiers.ctrl && !event.modifiers.alt && !event.modifiers.logo {
+        if event.modifiers.command() && !event.modifiers.alt {
             match event.key {
                 bevel::Key::Char('=' | '+') => return Some(Msg::View(ViewMsg::MapZoomIn)),
                 bevel::Key::Char('-') => return Some(Msg::View(ViewMsg::MapZoomOut)),

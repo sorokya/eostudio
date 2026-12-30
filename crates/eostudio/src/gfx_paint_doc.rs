@@ -4026,7 +4026,7 @@ pub fn build_gfx_paint_document(
                     return None;
                 }
                 let modifiers = event.modifiers;
-                if modifiers.alt || modifiers.logo {
+                if modifiers.ctrl || modifiers.alt || modifiers.logo {
                     return None;
                 }
                 match event.key {
@@ -4035,15 +4035,11 @@ pub fn build_gfx_paint_document(
                     | bevel::Key::Up
                     | bevel::Key::Down
                     | bevel::Key::Space
-                    | bevel::Key::Enter
-                        if !modifiers.ctrl =>
-                    {
-                        Some(Msg::Paint(PaintMsg::PaletteKey {
-                            doc: palette_key_key.clone(),
-                            event: event.clone(),
-                        }))
-                    }
-                    bevel::Key::Char(c) if !modifiers.ctrl && is_paint_shortcut_char(c) => {
+                    | bevel::Key::Enter => Some(Msg::Paint(PaintMsg::PaletteKey {
+                        doc: palette_key_key.clone(),
+                        event: event.clone(),
+                    })),
+                    bevel::Key::Char(c) if is_paint_shortcut_char(c) => {
                         Some(Msg::Paint(PaintMsg::Key {
                             doc: palette_key_key.clone(),
                             event: event.clone(),
@@ -4110,7 +4106,7 @@ pub fn build_gfx_paint_document(
                     | bevel::Key::Delete
                     | bevel::Key::PageUp
                     | bevel::Key::PageDown => event.pressed,
-                    bevel::Key::Char(ch) if m.ctrl && ch.eq_ignore_ascii_case(&'a') => {
+                    bevel::Key::Char(ch) if m.command() && ch.eq_ignore_ascii_case(&'a') => {
                         event.pressed
                     }
                     bevel::Key::Char(ch) if !m.ctrl && !m.alt && !m.logo => {
@@ -4951,7 +4947,7 @@ impl App {
                                 refresh = true;
                             } else {
                                 refresh = true;
-                                if event.pressed && !event.modifiers.ctrl {
+                                if event.pressed && !event.modifiers.command() {
                                     match event.key {
                                         bevel::Key::Char('+') | bevel::Key::Char('=')
                                             if paint.client_state.zoom_in(&project, None) =>
@@ -5750,11 +5746,6 @@ impl App {
             return;
         }
         let modifiers = event.modifiers;
-        let command = if cfg!(target_os = "macos") {
-            modifiers.logo
-        } else {
-            modifiers.ctrl
-        };
         match event.key {
             bevel::Key::Escape => {
                 let mut restored = false;
@@ -5796,7 +5787,7 @@ impl App {
             bevel::Key::PageDown => {
                 self.handle_paint_action(ui, key, PaintAction::NextFrame);
             }
-            bevel::Key::Char(ch) if command && ch.eq_ignore_ascii_case(&'a') => {
+            bevel::Key::Char(ch) if modifiers.command() && ch.eq_ignore_ascii_case(&'a') => {
                 self.handle_paint_action(ui, key, PaintAction::SelectAll);
             }
             bevel::Key::Char(ch) if !modifiers.ctrl && !modifiers.alt && !modifiers.logo => {

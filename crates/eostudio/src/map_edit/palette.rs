@@ -1215,7 +1215,7 @@ fn build_graphic_palette(
                             }
                             let index = row * columns + col;
                             let graphic = state.rows.get(index).map(|(graphic, _)| *graphic)?;
-                            let edit = if event.modifiers.ctrl {
+                            let edit = if event.modifiers.command() {
                                 MapEditMsg::ToggleGraphicMix {
                                     layer: layer.clone(),
                                     graphic,
@@ -1472,7 +1472,7 @@ fn build_grid_palette(
                         bevel::MouseKind::Down(bevel::MouseButton::Left) => {
                             let index = palette_cell_index(event.position, columns)?;
                             let value = state.rows.get(index).map(|(value, _)| *value)?;
-                            let edit = if event.modifiers.ctrl {
+                            let edit = if event.modifiers.command() {
                                 MapEditMsg::ToggleGridMix {
                                     layer: layer.clone(),
                                     value,

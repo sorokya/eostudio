@@ -697,7 +697,7 @@ pub fn handle_mouse(
                     return;
                 }
             }
-            let copy = event.modifiers.ctrl;
+            let copy = event.modifiers.command();
             let drag = drag_mode_for_point(doc.edit.selection, tile, point, doc, copy);
             let keep_existing = matches!(
                 drag.mode,
