@@ -1723,26 +1723,33 @@ pub(crate) fn layout(ui: &mut Ui<Msg>, state: &LayersState, content_w: i32, h: i
             ui[$handle].set_bounds($x, $y, ($w).max(1), ($h).max(1));
         };
     }
-    let left_w = 230;
+    // Reserve the vertical scroll bar so the page never grows a horizontal one.
+    let avail_w = (content_w - 16).max(260);
+    let left_w = if avail_w >= 600 { 230 } else { 180 };
     let list_h = (h - 64).clamp(150, 360);
     set!(state.list, 8, 58, left_w, list_h);
-    set!(state.add_picture_btn, 8, 4, 128, 22);
-    set!(state.add_objects_btn, 140, 4, 94, 22);
+    set!(state.add_picture_btn, 8, 4, 128.min(left_w - 12), 22);
+    set!(
+        state.add_objects_btn,
+        12 + 128.min(left_w - 12),
+        4,
+        (left_w - 20 - 128.min(left_w - 12)).max(48),
+        22
+    );
     set!(state.add_tile_btn, 8, 30, 96, 22);
     set!(state.remove_btn, 108, 30, 60, 22);
     set!(state.up_btn, 172, 30, 24, 22);
-    set!(state.down_btn, 198, 30, 32, 22);
-    let list_w = left_w;
-    super::ui::fit_schema_grid_columns(ui, state.list, list_w, list_h, 0);
+    set!(state.down_btn, 198, 30, 26, 22);
+    super::ui::fit_schema_grid_columns(ui, state.list, left_w, list_h, 0);
 
-    let rx = 246;
-    let rw = (content_w - rx - 12).max(300);
-    let label_w = 100;
-    let edit_x = rx + label_w + 10;
-    let edit_w = (rw - label_w - 10).max(140);
+    let rx = left_w + 16;
+    let rw = (avail_w - rx - 8).max(220);
+    let label_w = (rw / 3).clamp(96, 124);
+    let edit_x = rx + label_w + 8;
+    let edit_w = (rw - label_w - 8).max(90);
 
     // Picture layer: main settings + live sample.
-    set!(state.pic_title, rx, 4, 240, 16);
+    set!(state.pic_title, rx, 4, rw, 16);
     set!(state.pic_name_label, rx, 28, label_w, 14);
     set!(state.pic_name_edit, edit_x, 22, edit_w, 21);
     set!(state.pic_gfx_label, rx, 54, label_w, 14);
@@ -1751,89 +1758,128 @@ pub(crate) fn layout(ui: &mut Ui<Msg>, state: &LayersState, content_w: i32, h: i
     set!(state.pic_pass_combo, edit_x, 74, edit_w, 21);
     set!(state.pic_align_label, rx, 106, label_w, 14);
     set!(state.pic_align_combo, edit_x, 100, edit_w.min(190), 21);
-    let offx_label = rx;
-    let offx_spin = rx + 48;
-    let offy_label = offx_spin + 68;
-    let offy_spin = offy_label + 54;
-    let opacity_label = offy_spin + 68;
-    let opacity_spin = (opacity_label + 50).min(rx + rw - 58);
-    set!(state.pic_offx_label, offx_label, 132, 46, 14);
-    set!(state.pic_offx_spin, offx_spin, 126, 62, 21);
-    set!(state.pic_offy_label, offy_label, 132, 46, 14);
-    set!(state.pic_offy_spin, offy_spin, 126, 62, 21);
-    set!(state.pic_opacity_label, opacity_label, 132, 48, 14);
-    set!(state.pic_opacity_spin, opacity_spin, 126, 58, 21);
-    set!(state.pic_anim_label, rx, 158, 70, 14);
-    set!(state.pic_anim_combo, rx + 74, 152, 110, 21);
+    let gap = 4;
+    let spin_w = (rw / 7).clamp(46, 56);
+    let small_label = ((rw - 3 * spin_w - 5 * gap) / 3).clamp(36, 70);
+    let mut x = rx;
+    set!(state.pic_offx_label, x, 132, small_label, 14);
+    x += small_label + gap;
+    set!(state.pic_offx_spin, x, 126, spin_w, 21);
+    x += spin_w + gap;
+    set!(state.pic_offy_label, x, 132, small_label, 14);
+    x += small_label + gap;
+    set!(state.pic_offy_spin, x, 126, spin_w, 21);
+    x += spin_w + gap;
+    set!(state.pic_opacity_label, x, 132, small_label, 14);
+    x += small_label + gap;
+    set!(
+        state.pic_opacity_spin,
+        x,
+        126,
+        spin_w.min(rw - (x - rx)),
+        21
+    );
+    set!(state.pic_anim_label, rx, 158, 68, 14);
+    set!(
+        state.pic_anim_combo,
+        rx + 72,
+        152,
+        (edit_w - 4).min(120),
+        21
+    );
     let sample_w = (rw - 230).clamp(130, 210);
     set!(state.pic_sample_view, rx, 178, sample_w, 96);
     set!(
         state.pic_sample_label,
         rx + sample_w + 8,
         180,
-        (rw - sample_w - 8).max(110),
+        (rw - sample_w - 8).max(100),
         40
     );
-    // Advanced picture group: two columns.
+    // Advanced picture group: two equal columns that shrink with the pane.
     let adv_y = 278;
-    let adv_h = 158;
+    let adv_h = 186;
     set!(state.pic_adv_group, rx, adv_y, rw, adv_h);
     let ax = rx + 12;
-    let ax2 = rx + (rw / 2).max(150) + 2;
-    let half_w = (rw / 2 - 28).max(120);
-    set!(state.pic_key_label, ax, adv_y + 20, 70, 14);
-    set!(
-        state.pic_key_edit,
-        ax + 74,
-        adv_y + 14,
-        (half_w - 74).max(90),
-        21
-    );
-    set!(state.pic_order_label, ax2, adv_y + 20, 88, 14);
-    set!(state.pic_order_spin, rx + rw - 62, adv_y + 14, 50, 21);
-    set!(state.pic_resoff_label, ax, adv_y + 44, 88, 14);
-    set!(state.pic_resoff_spin, ax + 92, adv_y + 38, 66, 21);
-    set!(state.pic_celloff_label, ax2, adv_y + 44, 82, 14);
-    set!(state.pic_celloff_spin, ax2 + 86, adv_y + 38, 56, 21);
-    set!(state.pic_thresh_label, ax, adv_y + 68, 90, 14);
-    set!(state.pic_thresh_spin, ax + 92, adv_y + 62, 66, 21);
-    set!(state.pic_frames_label, ax2, adv_y + 68, 60, 14);
-    set!(state.pic_frames_spin, ax2 + 86, adv_y + 62, 56, 21);
-    set!(state.pic_fill_label, ax, adv_y + 92, 88, 14);
+    let inner_w = (rw - 24).max(160);
+    let col_gap = 8;
+    let col_w = ((inner_w - col_gap) / 2).max(72);
+    let ax2 = ax + col_w + col_gap;
+    let field_label = 88.min((col_w / 2).max(60));
+    let field_gap = 4;
+    let ctrl_x = ax + field_label + field_gap;
+    let ctrl_w = (col_w - field_label - field_gap).max(44);
+    let ctrl_x2 = ax2 + field_label + field_gap;
+    let ctrl_w2 = (col_w - field_label - field_gap).max(44);
+    set!(state.pic_key_label, ax, adv_y + 20, field_label, 14);
+    set!(state.pic_key_edit, ctrl_x, adv_y + 14, ctrl_w, 21);
+    set!(state.pic_order_label, ax2, adv_y + 20, field_label, 14);
+    set!(state.pic_order_spin, ctrl_x2, adv_y + 14, ctrl_w2, 21);
+    set!(state.pic_resoff_label, ax, adv_y + 44, field_label, 14);
+    set!(state.pic_resoff_spin, ctrl_x, adv_y + 38, ctrl_w, 21);
+    set!(state.pic_celloff_label, ax2, adv_y + 44, field_label, 14);
+    set!(state.pic_celloff_spin, ctrl_x2, adv_y + 38, ctrl_w2, 21);
+    set!(state.pic_thresh_label, ax, adv_y + 68, field_label, 14);
+    set!(state.pic_thresh_spin, ctrl_x, adv_y + 62, ctrl_w, 21);
+    set!(state.pic_frames_label, ax2, adv_y + 68, field_label, 14);
+    set!(state.pic_frames_spin, ctrl_x2, adv_y + 62, ctrl_w2, 21);
+    set!(state.pic_fill_label, ax, adv_y + 92, field_label, 14);
     set!(
         state.pic_fill_combo,
-        ax + 92,
+        ctrl_x,
         adv_y + 86,
-        (rw - 116).max(120),
+        (inner_w - field_label - field_gap).max(80),
         21
     );
-    set!(state.pic_icon_label, ax, adv_y + 116, 88, 14);
-    let icon_btn_w = (rw - 12 - 92 - 54 - 4 - 12).max(80);
-    set!(state.pic_icon_btn, ax + 92, adv_y + 110, icon_btn_w, 21);
+    set!(state.pic_icon_label, ax, adv_y + 116, field_label, 14);
+    let icon_btn_w = (inner_w - field_label - field_gap - 58 - 4).max(70);
+    set!(state.pic_icon_btn, ctrl_x, adv_y + 110, icon_btn_w, 21);
     set!(
         state.pic_icon_clear_btn,
-        ax + 92 + icon_btn_w + 4,
+        ctrl_x + icon_btn_w + 4,
         adv_y + 110,
-        54,
+        58.min(inner_w - field_label - field_gap - icon_btn_w - 4),
         21
     );
-    set!(state.pic_spechidden_check, ax2, adv_y + 136, 150, 18);
-    set!(state.pic_store_label, ax, adv_y + 140, 88, 14);
-    set!(state.pic_store_combo, ax + 92, adv_y + 134, 150, 21);
+    set!(state.pic_store_label, ax, adv_y + 140, field_label, 14);
+    set!(
+        state.pic_store_combo,
+        ctrl_x,
+        adv_y + 134,
+        (inner_w - field_label - field_gap).min(220).max(80),
+        21
+    );
+    set!(
+        state.pic_spechidden_check,
+        ax,
+        adv_y + 162,
+        190.min(inner_w),
+        18
+    );
 
     // Objects layer.
-    set!(state.obj_title, rx, 4, 240, 16);
+    set!(state.obj_title, rx, 4, rw, 16);
     set!(state.obj_name_label, rx, 28, label_w, 14);
-    set!(state.obj_stack_check, rx + rw - 156, 26, 156, 18);
-    set!(state.obj_name_edit, edit_x, 22, (edit_w - 166).max(100), 21);
-    set!(state.obj_requires_label, rx, 54, label_w + 4, 14);
-    set!(state.obj_requires_combo, edit_x, 48, edit_w, 21);
-    set!(state.obj_marker_color_label, rx, 80, label_w, 14);
-    set!(state.obj_marker_color_btn, edit_x, 74, 54, 21);
-    set!(state.obj_marker_glyph_label, edit_x + 94, 80, 56, 14);
-    set!(state.obj_marker_glyph_btn, edit_x + 150, 74, 68, 21);
-    let fields_y = 104;
-    let fields_h = 150;
+    set!(state.obj_name_edit, edit_x, 22, edit_w, 21);
+    set!(state.obj_stack_check, edit_x, 50, 180.min(edit_w), 18);
+    set!(state.obj_requires_label, rx, 80, label_w, 14);
+    set!(state.obj_requires_combo, edit_x, 74, edit_w, 21);
+    let marker_label_w = (label_w - 16).max(72);
+    let marker_btn_x = rx + marker_label_w + 8;
+    let symbol_label_x = marker_btn_x + 54 + 10;
+    let symbol_btn_x = symbol_label_x + 56;
+    set!(state.obj_marker_color_label, rx, 108, marker_label_w, 14);
+    set!(state.obj_marker_color_btn, marker_btn_x, 102, 54, 21);
+    set!(state.obj_marker_glyph_label, symbol_label_x, 108, 56, 14);
+    set!(
+        state.obj_marker_glyph_btn,
+        symbol_btn_x,
+        102,
+        (rx + rw - symbol_btn_x).clamp(50, 76),
+        21
+    );
+    let fields_y = 132;
+    let fields_h = 146;
     set!(state.obj_fields_grid, rx, fields_y, rw, fields_h);
     super::ui::fit_schema_grid_columns(ui, state.obj_fields_grid, rw, fields_h, FIELD_COL_LABEL);
     set!(state.obj_addfield_btn, rx, fields_y + fields_h + 4, 94, 22);
@@ -1850,7 +1896,7 @@ pub(crate) fn layout(ui: &mut Ui<Msg>, state: &LayersState, content_w: i32, h: i
         state.obj_detail_help,
         rx + 54,
         detail_y,
-        (rw - 54).max(150),
+        (rw - 54).max(120),
         40
     );
     let obj_adv_y = detail_y + 46;
@@ -1860,7 +1906,7 @@ pub(crate) fn layout(ui: &mut Ui<Msg>, state: &LayersState, content_w: i32, h: i
         state.obj_key_edit,
         rx + 86,
         obj_adv_y + 12,
-        (rw - 104).max(100),
+        (rw - 104).max(90),
         21
     );
     set!(state.obj_store_label, rx + 12, obj_adv_y + 46, 88, 14);
@@ -1868,15 +1914,15 @@ pub(crate) fn layout(ui: &mut Ui<Msg>, state: &LayersState, content_w: i32, h: i
         state.obj_store_combo,
         rx + 102,
         obj_adv_y + 40,
-        (rw - 120).max(120),
+        (rw - 120).max(100),
         21
     );
 
     // Tile types.
-    set!(state.tile_title, rx, 4, 240, 16);
-    set!(state.tile_hint, rx, 24, rw, 24);
-    let tile_grid_h = (h - 86).clamp(110, 320);
-    set!(state.tile_grid, rx, 52, rw, tile_grid_h);
+    set!(state.tile_title, rx, 4, rw, 16);
+    set!(state.tile_hint, rx, 24, rw, 28);
+    let tile_grid_h = (h - 64).clamp(110, 320);
+    set!(state.tile_grid, rx, 54, rw, tile_grid_h);
     super::ui::fit_schema_grid_columns(ui, state.tile_grid, rw, tile_grid_h, 0);
 }
 

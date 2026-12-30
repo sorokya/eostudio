@@ -2380,6 +2380,33 @@ fn layout_fields(ui: &mut Ui<Msg>, state: &mut SchemaDoc, content_w: i32, h: i32
 /// not, columns shrink toward their header widths so all headers stay visible
 /// without horizontal scrolling. Only if even the headers cannot fit does the
 /// grid scroll.
+fn shrink_columns(minimum: &[i32], usable: i32) -> Vec<i32> {
+    let count = minimum.len();
+    if count == 0 {
+        return Vec::new();
+    }
+    let total: i64 = minimum.iter().map(|width| i64::from(*width)).sum();
+    if total <= 0 || usable <= 0 {
+        return vec![1; count];
+    }
+    let usable = usable.max(count as i32);
+    let mut widths = Vec::with_capacity(count);
+    let mut assigned = 0i32;
+    for (col, width) in minimum.iter().enumerate() {
+        if col + 1 == count {
+            widths.push((usable - assigned).max(1));
+        } else {
+            let scaled = (i64::from(*width) * i64::from(usable) / total).max(1) as i32;
+            let scaled = scaled
+                .min(usable - assigned - (count - col - 1) as i32)
+                .max(1);
+            widths.push(scaled);
+            assigned += scaled;
+        }
+    }
+    widths
+}
+
 pub(super) fn fit_schema_grid_columns(
     ui: &mut Ui<Msg>,
     grid: Handle<Grid<Msg>>,
@@ -2447,10 +2474,10 @@ pub(super) fn fit_schema_grid_columns(
             }
             widths[widest_slack] += target_slack - assigned;
         } else {
-            widths = minimum.clone();
+            widths = shrink_columns(&minimum, usable);
         }
     } else {
-        widths = minimum.clone();
+        widths = shrink_columns(&minimum, usable);
     }
     for (col, width) in widths.into_iter().enumerate() {
         if ui[grid].columns()[col].get_width() != width {

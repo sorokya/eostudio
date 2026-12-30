@@ -832,38 +832,125 @@ fn r12_step0_maps_schema_pages_are_fixed() {
 
 #[test]
 fn r12_layers_page_layout_fits_900x700_and_1024x768() {
-    let Some((mut h, _temp, _hooks, _project)) = open_review_project("r12-layout-900", 900, 700)
-    else {
-        eprintln!("skipping r12_layers_page_layout_fits_900x700_and_1024x768: no test data");
-        return;
-    };
-    let doc = DocKey::Schema("maps".to_owned());
-    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    settle(&mut h);
-    tab(&mut h, &doc, 1);
-    let scroll_rect = {
-        let state = schema_state(&h, &doc);
-        let scroll = state.scrolls[1];
-        h.widget_rect(scroll).expect("layers scroll")
-    };
-    let state = schema_state(&h, &doc);
-    let layers = state.layers.as_ref().expect("layers page");
-    for (name, rect) in [
-        ("layer list", h.widget_rect(layers.list)),
-        ("picture name", h.widget_rect(layers.pic_name_edit)),
-        ("graphics file", h.widget_rect(layers.pic_gfx_combo)),
-        ("draw pass", h.widget_rect(layers.pic_pass_combo)),
-        ("advanced group", h.widget_rect(layers.pic_adv_group)),
-    ] {
-        let rect = rect.unwrap_or_else(|| panic!("{name} visible"));
-        assert!(
-            rect.x >= scroll_rect.x - 1
-                && rect.right() <= scroll_rect.right() + 1
-                && rect.y >= scroll_rect.y - 1,
-            "{name} stays inside the 900x700 layers pane: {rect:?} vs {scroll_rect:?}"
-        );
+    for (width, height) in [(900, 700), (1024, 768)] {
+        let Some((mut h, _temp, _hooks, _project)) =
+            open_review_project(&format!("r12-layout-{width}"), width, height)
+        else {
+            eprintln!("skipping r12_layers_page_layout_fits: no test data");
+            return;
+        };
+        let doc = DocKey::Schema("maps".to_owned());
+        h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        settle(&mut h);
+        tab(&mut h, &doc, 1);
+        let scroll = schema_state(&h, &doc).scrolls[1];
+        let rows = schema_state(&h, &doc).layers.as_ref().unwrap().rows.clone();
+        for (kind, label) in [
+            (crate::schema_doc::layers::LayerKind::Picture, "picture"),
+            (crate::schema_doc::layers::LayerKind::Objects, "objects"),
+            (
+                crate::schema_doc::layers::LayerKind::TileTypes,
+                "tile types",
+            ),
+        ] {
+            let row = rows
+                .iter()
+                .position(|row| row.kind == kind)
+                .expect("layer kind row");
+            send_schema(
+                &mut h,
+                SchemaMsg::LayerSelect {
+                    doc: doc.clone(),
+                    row,
+                },
+            );
+            settle(&mut h);
+            let scroll_rect = h.widget_rect(scroll).expect("layers scroll");
+            assert!(
+                !h.ui()[scroll].scroll_bars().1,
+                "{width}x{height} {label}: no sideways page scrollbar"
+            );
+            let right_limit = scroll_rect.right() - 2;
+            let layers = schema_state(&h, &doc).layers.as_ref().unwrap();
+            let mut handles: Vec<(&str, Option<bevel::Rect>)> = vec![
+                ("layer list", h.widget_rect(layers.list)),
+                ("add picture", h.widget_rect(layers.add_picture_btn)),
+                ("add objects", h.widget_rect(layers.add_objects_btn)),
+                ("add tile type", h.widget_rect(layers.add_tile_btn)),
+                ("remove", h.widget_rect(layers.remove_btn)),
+                ("up", h.widget_rect(layers.up_btn)),
+                ("down", h.widget_rect(layers.down_btn)),
+            ];
+            match kind {
+                crate::schema_doc::layers::LayerKind::Picture => {
+                    handles.extend([
+                        ("name", h.widget_rect(layers.pic_name_edit)),
+                        ("graphics file", h.widget_rect(layers.pic_gfx_combo)),
+                        ("drawn", h.widget_rect(layers.pic_pass_combo)),
+                        ("position", h.widget_rect(layers.pic_align_combo)),
+                        ("opacity", h.widget_rect(layers.pic_opacity_spin)),
+                        ("animation", h.widget_rect(layers.pic_anim_combo)),
+                        ("sample", h.widget_rect(layers.pic_sample_view)),
+                        ("sample label", h.widget_rect(layers.pic_sample_label)),
+                        ("advanced", h.widget_rect(layers.pic_adv_group)),
+                        ("key", h.widget_rect(layers.pic_key_edit)),
+                        ("order", h.widget_rect(layers.pic_order_spin)),
+                        ("fill", h.widget_rect(layers.pic_fill_combo)),
+                        ("icon", h.widget_rect(layers.pic_icon_btn)),
+                        ("clear icon", h.widget_rect(layers.pic_icon_clear_btn)),
+                        ("hide on trap", h.widget_rect(layers.pic_spechidden_check)),
+                        ("storage", h.widget_rect(layers.pic_store_combo)),
+                    ]);
+                }
+                crate::schema_doc::layers::LayerKind::Objects => {
+                    handles.extend([
+                        ("name", h.widget_rect(layers.obj_name_edit)),
+                        ("stack", h.widget_rect(layers.obj_stack_check)),
+                        ("requires", h.widget_rect(layers.obj_requires_combo)),
+                        ("marker color", h.widget_rect(layers.obj_marker_color_btn)),
+                        ("marker symbol", h.widget_rect(layers.obj_marker_glyph_btn)),
+                        ("fields grid", h.widget_rect(layers.obj_fields_grid)),
+                        ("add field", h.widget_rect(layers.obj_addfield_btn)),
+                        ("remove field", h.widget_rect(layers.obj_removefield_btn)),
+                        ("help", h.widget_rect(layers.obj_detail_help)),
+                        ("advanced", h.widget_rect(layers.obj_adv_group)),
+                        ("key", h.widget_rect(layers.obj_key_edit)),
+                        ("storage", h.widget_rect(layers.obj_store_combo)),
+                    ]);
+                }
+                crate::schema_doc::layers::LayerKind::TileTypes => {
+                    handles.extend([
+                        ("tile hint", h.widget_rect(layers.tile_hint)),
+                        ("tile grid", h.widget_rect(layers.tile_grid)),
+                    ]);
+                }
+            }
+            for (name, rect) in handles {
+                let rect =
+                    rect.unwrap_or_else(|| panic!("{width}x{height} {label}: {name} visible"));
+                assert!(
+                    rect.x >= scroll_rect.x - 1
+                        && rect.right() <= right_limit
+                        && rect.y >= scroll_rect.y - 1,
+                    "{width}x{height} {label}: {name} stays inside the page width: {rect:?} vs {scroll_rect:?}"
+                );
+            }
+        }
+        if width == 900 {
+            send_schema(
+                &mut h,
+                SchemaMsg::LayerSelect {
+                    doc: doc.clone(),
+                    row: rows
+                        .iter()
+                        .position(|row| row.kind == crate::schema_doc::layers::LayerKind::Picture)
+                        .unwrap(),
+                },
+            );
+            settle(&mut h);
+            save_app_screenshot(&mut h, "r12-layers-page-900x700.png");
+        }
     }
-    save_app_screenshot(&mut h, "r12-layers-page-900x700.png");
 }
 
 fn add_demo_layers_through_ui(h: &mut Harness<App>, schema_doc: &DocKey) {
