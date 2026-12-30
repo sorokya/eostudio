@@ -39,6 +39,7 @@ pub enum Msg {
     Command(CommandMsg),
     Ref(RefMsg),
     Map(MapMsg),
+    Arena(crate::arena_doc::ArenaMsg),
     CoordPicker(CoordPickerMsg),
     Preview(PreviewMsg),
     Formula(FormulaMsg),

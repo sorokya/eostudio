@@ -1789,6 +1789,7 @@ impl App {
             Msg::Find(message) => self.handle_find(ui, message),
             Msg::Command(message) => self.handle_command_message(ui, message),
             Msg::Map(message) => self.handle_map_message(ui, message),
+            Msg::Arena(message) => crate::arena_doc::handle_message(self, ui, message),
             Msg::CoordPicker(message) => self.handle_coord_picker_message(ui, message),
             Msg::Preview(message) => self.handle_preview_message(ui, message),
             Msg::Formula(message) => self.handle_formula_message(ui, message),
