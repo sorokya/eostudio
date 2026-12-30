@@ -2557,3 +2557,92 @@ fn r12_record_editors_keep_pixels_outside_the_document_unchanged() {
     settle(&mut h);
     r12_assert_tree_clear(&mut h, &flyout_base, flyout, "stat curve over tree flyout");
 }
+
+fn r12_overlap(a: bevel::Rect, b: bevel::Rect) -> bevel::Rect {
+    let x0 = a.x.max(b.x);
+    let y0 = a.y.max(b.y);
+    let x1 = a.right().min(b.right());
+    let y1 = a.bottom().min(b.bottom());
+    bevel::Rect::new(x0, y0, (x1 - x0).max(0), (y1 - y0).max(0))
+}
+
+#[test]
+fn r12_tree_flyout_matches_with_problems_shown_and_hidden() {
+    let Some((mut h, _temp, _hooks)) = open_project("r12-line-flyout", 1024, 768) else {
+        eprintln!(
+            "skipping r12_tree_flyout_matches_with_problems_shown_and_hidden: test data is missing"
+        );
+        return;
+    };
+    let project = h.app().open.as_ref().expect("project").project.clone();
+    let npc_key = u1_find_npc_with_drops_and_talk(&project)
+        .or_else(|| m47_v1_sorted_keys(&project, "npcs").into_iter().next())
+        .expect("an npc");
+    m47_v1_close_all_docs(&mut h);
+    m47_v1_open_record(&mut h, "npcs", &npc_key);
+    w2_settle_thumbs(&mut h);
+    settle(&mut h);
+
+    // Slide the project tree out over the open record by hovering its auto-hide tab.
+    let host = h.app().dock;
+    let project_panel = h.app().project_panel;
+    assert!(h.ui().set_panel_auto_hidden(project_panel, true));
+    settle(&mut h);
+    let host_rect = h.widget_rect(host).expect("dock host");
+    let tab = h.ui()[host]
+        .auto_hide_rect("project")
+        .expect("project auto-hide tab");
+    let tab_point = Point::new(
+        host_rect.x + tab.x + tab.width / 2,
+        host_rect.y + tab.y + tab.height / 2,
+    );
+    h.pointer_move(Point::new(1, 1));
+    h.pointer_move(tab_point);
+    h.run_timers();
+    settle(&mut h);
+    assert!(h.ui()[host].is_flyout_open("project"));
+    let shown_rect = h
+        .widget_rect(project_panel)
+        .expect("tree panel with Problems");
+    let shown = h.render();
+
+    // Hide the bottom dock (Problems and the panels sharing its tab group). The tree flyout
+    // keeps its pixels; only its bottom rows may grow into the freed height.
+    for panel in [
+        h.app().problems_panel,
+        h.app().output_panel,
+        h.app().find_panel,
+        h.app().git_panel,
+    ] {
+        h.ui().close_panel(panel);
+    }
+    settle(&mut h);
+    if !h.ui()[host].is_flyout_open("project") {
+        let tab = h.ui()[host]
+            .auto_hide_rect("project")
+            .expect("project auto-hide tab");
+        h.pointer_move(Point::new(1, 1));
+        h.pointer_move(Point::new(
+            host_rect.x + tab.x + tab.width / 2,
+            host_rect.y + tab.y + tab.height / 2,
+        ));
+        h.run_timers();
+        settle(&mut h);
+    }
+    assert!(h.ui()[host].is_flyout_open("project"));
+    let hidden_rect = h
+        .widget_rect(project_panel)
+        .expect("tree panel without Problems");
+    let hidden = h.render();
+
+    let overlap = r12_overlap(shown_rect, hidden_rect);
+    assert!(
+        !overlap.is_empty(),
+        "the tree flyout has a common area: {shown_rect:?}, {hidden_rect:?}"
+    );
+    if let Some((count, bbox)) = r12_diff_in_rect(&shown, &hidden, overlap) {
+        panic!(
+            "the tree flyout changed in {count} pixels inside {bbox:?} when Problems was hidden ({shown_rect:?} vs {hidden_rect:?})"
+        );
+    }
+}
