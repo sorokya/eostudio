@@ -340,8 +340,8 @@ server, with these differences:
 ## EOSERV files
 
 These are text files with one `key = value` on each line. Lines that start with `#` are comments.
-When you build, EO Studio keeps your comments and the order of the lines. The links lead to the
-files that come with etheos, with the full rules in their comments.
+When you build, EO Studio writes the files anew, so comments in the imported files are not kept. The
+links lead to the files that come with etheos, with the full rules in their comments.
 
 `Version = 2` at the top of `shops.ini`, `skills.ini` and `home.ini` means that the number of a shop,
 skill master or inn is the NPC's behavior id. With version 1, it is the NPC's own number.
@@ -371,8 +371,7 @@ Building for REOSERV writes a folder that you copy over your REOSERV folder:
 
 Each arena in `Arenas.ron` has a `map`, a `rate` (the time between rounds in seconds), a `block` (how many
 fighters a round waits for) and `spawns` with `from` and `to` tiles. EO Studio also imports
-`Arenas.local.ron` and the older `arenas.toml`. If you change arenas, comments in the file are lost, and
-the build report says so.
+`Arenas.local.ron` and the older `arenas.toml`. Building always writes a new `Arenas.ron`.
 
 ## Maps
 

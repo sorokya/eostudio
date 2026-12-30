@@ -32,6 +32,7 @@ You can now change everything about your server's data in the schema editor, inc
 ### Good to know
 
 - Projects made with 0.1.0 open as before. Builds no longer contain files that EO Studio doesn't edit, such as sounds. Copy a client build over a complete client.
+- EOSERV's `.ini` files are written anew when you build. Your data stays the same, but comments you wrote in the imported files are not kept.
 - Clients and servers read changed data files only if their own code knows the changes.
 
 ## 0.1.0 - 2026-12-30
