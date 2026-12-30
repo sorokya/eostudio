@@ -1620,6 +1620,10 @@ pub struct Layout {
     /// (`server`, `client`, `eoserv`, `deep`). `None` keeps the built-in
     /// defaults for built-in tables.
     pub builds: Option<Vec<BuildKind>>,
+    /// Whether export appends a trailing record named `eof` as an export
+    /// artifact. Built-in split Vanilla tables always have one; custom tables
+    /// default to no unless their schema sets `eof = true`.
+    pub eof: bool,
     pub header: Header,
     /// Ordered encoding items for the body of one record/document.
     pub items: Vec<LayoutItem>,

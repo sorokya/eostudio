@@ -284,25 +284,23 @@ fn record_name<'a>(record: &'a Record, schema: &'a Schema) -> &'a str {
         .unwrap_or("")
 }
 
-/// Whether this layout's pub files end with an `eof` export record: the
-/// built-in client/server pubs carry a checksum header and all such tables
-/// use the trailing export record.
+/// Whether this layout's pub files end with an `eof` export record.
+///
+/// Release 0.1.0 only appended one for the four built-in split Vanilla tables
+/// (`items`, `npcs`, `spells`, `classes`). Other built-in tables (shops,
+/// inns, drops, talk, trainers and the Deep `serv_*.epf` files) never had
+/// one. A custom table opts in with `eof = true` in its layout; the default
+/// is no.
 pub fn is_eof_pub_schema(schema: &Schema, layout: &str) -> bool {
-    schema.layout(layout).is_some_and(|layout| {
-        layout
-            .header
-            .items
-            .iter()
-            .any(|item| item.role == HeaderRole::Checksum)
-    })
+    if schema.layout(layout).is_some_and(|layout| layout.eof) {
+        return true;
+    }
+    layout == VANILLA_LAYOUT && is_eof_pub_table(&schema.table)
 }
 
 /// Whether a built-in table's Vanilla pub files end with an `eof` record.
 pub fn is_eof_pub_table(table: &str) -> bool {
-    presets::preset_names().iter().any(|preset| {
-        presets::load_table(preset, table)
-            .is_some_and(|schema| is_eof_pub_schema(&schema, VANILLA_LAYOUT))
-    })
+    matches!(table, "items" | "npcs" | "spells" | "classes")
 }
 
 /// Drops the final record when its name is exactly `eof`, returning its raw

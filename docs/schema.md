@@ -520,6 +520,10 @@ magic = "EPT"
   table keeps its known builds; a custom file belongs to all four builds (a
   `deep` layout belongs to the Deep build). A custom table with no file for a
   build is named in that build's loss report.
+- `eof` — optional boolean (default `false`). When true, import treats the
+  final record named `eof` as an export artifact and export appends one. Only
+  the built-in `items`, `npcs`, `spells` and `classes` Vanilla layouts use it
+  by default; other built-in tables and the Deep `serv_*.epf` files do not.
 - `header` — optional file header table:
   - `magic` — literal magic bytes as a string (`"EIF"`, `"ESF"`, ...).
   - `items` — ordered array of header items:

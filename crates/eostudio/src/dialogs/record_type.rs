@@ -464,6 +464,7 @@ fn simple_layout(table: &str, stored_id: bool) -> Layout {
         file: None,
         split: None,
         builds: None,
+        eof: false,
         header: Header {
             magic: Some(magic),
             items: vec![

@@ -282,6 +282,9 @@ fn write_layout(out: &mut String, format: &str, layout: &Layout) {
         let names: Vec<String> = builds.iter().map(|build| string(build.name())).collect();
         key_value(out, "builds", &format!("[{}]", names.join(", ")));
     }
+    if layout.eof {
+        key_value(out, "eof", "true");
+    }
     if layout.header.magic.is_some()
         || !layout.header.items.is_empty()
         || !layout.header.fields.is_empty()

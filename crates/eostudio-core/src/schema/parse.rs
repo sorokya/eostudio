@@ -414,6 +414,8 @@ struct RawLayout {
     #[serde(default)]
     builds: Option<Spanned<Vec<Spanned<String>>>>,
     #[serde(default)]
+    eof: Option<Spanned<bool>>,
+    #[serde(default)]
     header: Option<Spanned<RawHeader>>,
     #[serde(default)]
     items: Vec<Spanned<RawLayoutItem>>,
@@ -3306,6 +3308,7 @@ impl<'a> Validator<'a> {
             file,
             split,
             builds,
+            eof: raw.eof.as_ref().is_some_and(|eof| *eof.get_ref()),
             header,
             items,
             encodings,

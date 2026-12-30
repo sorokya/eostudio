@@ -70,6 +70,7 @@ default = 0
 file = "pub/dpt001.epf"
 split = 2
 builds = ["server", "client", "eoserv", "deep"]
+eof = true
 
 [layouts.vanilla.header]
 magic = "EPT"
@@ -181,6 +182,46 @@ fn vanilla_custom_pets_split_round_trips_bytes_and_keeps_header_and_eof() {
         exported_map.get("pub/dpt002.epf").copied(),
         Some(part2.as_slice())
     );
+}
+
+#[test]
+fn custom_table_without_eof_flag_keeps_a_trailing_record_named_eof() {
+    let source = PETS.replace("eof = true\n", "");
+    assert!(!source.contains("eof = true"));
+    let mut project = project_with_schema("pets", &source);
+    let schema = project.schema("pets").expect("pets").clone();
+    let rex = record(
+        &schema,
+        &[
+            ("name", Value::Str("Rex".into())),
+            ("graphic_id", Value::Int(10)),
+        ],
+    );
+    let eof = record(
+        &schema,
+        &[
+            ("name", Value::Str("eof".into())),
+            ("graphic_id", Value::Int(7)),
+        ],
+    );
+    let bytes = encode_part(&schema, [111, 222], 5, &[rex, eof]);
+    let report = vanilla::import(
+        &[vanilla::VanillaFile {
+            path: "pub/dpt001.epf".into(),
+            bytes: bytes.clone(),
+        }],
+        &mut project,
+    )
+    .expect("import custom pets");
+    assert_eq!(report.counts["pets"], 2);
+    assert!(project.tables["pets"].contains_key(&Key::new("eof").unwrap()));
+    assert!(project.manifest.files["pub/dpt001.epf"].eof.is_none());
+    let exported = vanilla::export(&mut project).expect("export custom pets");
+    let file = exported
+        .iter()
+        .find(|file| file.path == "pub/dpt001.epf")
+        .expect("pets file");
+    assert_eq!(file.bytes, bytes);
 }
 
 #[test]

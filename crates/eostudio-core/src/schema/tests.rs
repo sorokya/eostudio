@@ -3741,6 +3741,7 @@ max = 64008
 file = "pub/dpt001.epf"
 split = 900
 builds = ["server", "client", "eoserv", "deep"]
+eof = true
 magic = ""
 "#;
     let source = source.replace("magic = \"\"\n", "");
@@ -3751,6 +3752,7 @@ magic = ""
     let layout = schema.layout("vanilla").expect("vanilla layout");
     assert_eq!(layout.file.as_deref(), Some("pub/dpt001.epf"));
     assert_eq!(layout.split, Some(900));
+    assert!(layout.eof);
     assert_eq!(
         layout.builds.as_deref(),
         Some(
@@ -3772,6 +3774,7 @@ magic = ""
         written.contains("builds = [\"server\", \"client\", \"eoserv\", \"deep\"]"),
         "{written}"
     );
+    assert!(written.contains("eof = true"), "{written}");
     let reparsed = Schema::parse("schema/pets.toml", &written, &["pets"]).expect("reparse");
     assert_eq!(reparsed.label, schema.label);
     assert_eq!(reparsed.singular, schema.singular);
@@ -3779,6 +3782,7 @@ magic = ""
     assert_eq!(reparsed.layout("vanilla").unwrap().file, layout.file);
     assert_eq!(reparsed.layout("vanilla").unwrap().split, layout.split);
     assert_eq!(reparsed.layout("vanilla").unwrap().builds, layout.builds);
+    assert!(reparsed.layout("vanilla").unwrap().eof);
     assert_eq!(reparsed.to_toml(), written);
 }
 
