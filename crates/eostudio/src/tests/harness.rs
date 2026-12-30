@@ -221,43 +221,6 @@ impl Drop for TempDir {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn fresh_temp_dirs_survive_sweep_with_or_without_unlocked_lock() {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |duration| duration.as_nanos());
-        let parent = std::env::temp_dir().join(format!(
-            "eostudio-sweep-test-{}-{nanos}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&parent).expect("parent");
-        let with_lock = parent.join("eostudio-a1-fresh-lock-test");
-        let without_lock = parent.join("eostudio-a1-fresh-no-lock-test");
-        fs::create_dir_all(&with_lock).expect("with lock dir");
-        fs::create_dir_all(&without_lock).expect("without lock dir");
-        let lock = with_lock.join(".lock");
-        fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&lock)
-            .expect("create unlocked lock file");
-        sweep_stale_temp_dirs_in(&parent);
-        assert!(
-            with_lock.exists() && lock.exists(),
-            "a fresh directory with an unlocked lock survives the sweep"
-        );
-        assert!(
-            without_lock.exists(),
-            "a fresh directory without a lock survives the sweep"
-        );
-        let _ = fs::remove_dir_all(&parent);
-    }
-}
-
 /// Restores the test hooks when a test ends, even on panic.
 pub(super) struct TestHooks;
 
@@ -2715,4 +2678,41 @@ pub(super) fn is_start_page_link(app: &App, id: bevel::WidgetId) -> bool {
     ]
     .contains(&id)
         || page.problem_links.iter().any(|link| link.id() == id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fresh_temp_dirs_survive_sweep_with_or_without_unlocked_lock() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_nanos());
+        let parent = std::env::temp_dir().join(format!(
+            "eostudio-sweep-test-{}-{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&parent).expect("parent");
+        let with_lock = parent.join("eostudio-a1-fresh-lock-test");
+        let without_lock = parent.join("eostudio-a1-fresh-no-lock-test");
+        fs::create_dir_all(&with_lock).expect("with lock dir");
+        fs::create_dir_all(&without_lock).expect("without lock dir");
+        let lock = with_lock.join(".lock");
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&lock)
+            .expect("create unlocked lock file");
+        sweep_stale_temp_dirs_in(&parent);
+        assert!(
+            with_lock.exists() && lock.exists(),
+            "a fresh directory with an unlocked lock survives the sweep"
+        );
+        assert!(
+            without_lock.exists(),
+            "a fresh directory without a lock survives the sweep"
+        );
+        let _ = fs::remove_dir_all(&parent);
+    }
 }
