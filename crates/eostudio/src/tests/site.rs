@@ -2103,6 +2103,7 @@ fn capture_schema_field(out: &Path) {
         key: item_key.clone(),
     };
     open_doc(&mut h, item_doc.clone());
+    select_doc_tab(&mut h, &item_doc, "Stats");
     w2_settle_thumbs(&mut h);
     let schema_doc = DocKey::Schema("items".to_owned());
     open_doc(&mut h, schema_doc.clone());
@@ -2118,7 +2119,7 @@ fn capture_schema_field(out: &Path) {
         schema_doc_state(&h, &schema_doc).active_tab,
         crate::schema_doc::TAB_FIELDS
     );
-    assert_eq!(w2_editor(&h, &item_doc).active_tab_caption(), "General");
+    assert_eq!(w2_editor(&h, &item_doc).active_tab_caption(), "Stats");
 
     let add_field_btn = schema_doc_state(&h, &schema_doc).add_field_btn;
     let add_field_point = widget_center(h.widget_rect(add_field_btn).expect("Add Field visible"));
@@ -2232,7 +2233,7 @@ fn capture_schema_field(out: &Path) {
         Some(item_doc.panel_id().as_str()),
         "clicking the item tab activates the item"
     );
-    assert_eq!(w2_editor(&d.h, &item_doc).active_tab_caption(), "General");
+    assert_eq!(w2_editor(&d.h, &item_doc).active_tab_caption(), "Stats");
 
     let editor = w2_editor(&d.h, &item_doc);
     let field_path = eostudio_core::edit::FieldPath::new("mana_regen");
