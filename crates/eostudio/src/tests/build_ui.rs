@@ -1535,6 +1535,10 @@ fn import_flow_real_server_and_client_conflicts_and_choosing_source() {
                 // "Other ... Files" rows show the folder and its file count.
                 continue;
             }
+            if source == "Original server" {
+                // The built-in arenas come from no file.
+                continue;
+            }
             assert!(
                 !source.starts_with('/'),
                 "source path is relative to its added folder: {source:?}"
