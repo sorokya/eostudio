@@ -182,10 +182,55 @@ fn icon_display_name(name: &str) -> String {
     out
 }
 
+/// Icons that make sense as a record-type picture in the project tree.
+const RECORD_ICON_NAMES: &[&str] = &[
+    "items",
+    "npcs",
+    "spells",
+    "classes",
+    "shops",
+    "inns",
+    "skill_masters",
+    "drops",
+    "talk",
+    "maps",
+    "quests",
+    "graphics",
+    "strings",
+    "help_pages",
+    "schemas",
+    "formulas",
+    "interface",
+    "default",
+];
+
 pub fn icons_for_combo() -> Vec<&'static str> {
-    let mut names: Vec<&'static str> = ICON_NAMES.to_vec();
+    icons_for_combo_with_current(None)
+}
+
+/// Record-type icons, plus `current` when a hand-written schema uses an icon
+/// outside the usual record pictures so its existing value stays selectable.
+pub fn icons_for_combo_with_current(current: Option<&str>) -> Vec<&'static str> {
+    let mut names: Vec<&'static str> = RECORD_ICON_NAMES
+        .iter()
+        .copied()
+        .filter(|name| ICON_NAMES.contains(name))
+        .collect();
+    if let Some(current) = current
+        && let Some(name) = ICON_NAMES.iter().copied().find(|name| *name == current)
+        && !names.contains(&name)
+    {
+        names.push(name);
+    }
     names.sort_by_key(|name| icon_display_name(name));
     names
+}
+
+pub fn icon_images(names: &[&str]) -> Vec<Option<bevel::Image>> {
+    names
+        .iter()
+        .map(|name| eostudio::table_icons::icon_for_name(name).map(eostudio::icons::image))
+        .collect()
 }
 
 pub fn icon_display_label(name: &str) -> String {
@@ -250,6 +295,7 @@ pub fn show_new_record_type_dialog(
             .style(ComboStyle::DropDownList)
             .hint("Picture shown in the project tree")
             .items(icons.iter().map(|name| icon_display_name(name)))
+            .row_images(icon_images(&icons))
             .selected(default_icon)
             .bounds(148, 70, 220, 21)
             .on_change(|row| Msg::Tree(TreeMsg::NewRecordTypeIcon(row.unwrap_or(0)))),

@@ -477,6 +477,99 @@ fn read_tree_paths(root: &Path) -> Vec<(String, Vec<u8>)> {
 }
 
 #[test]
+fn r12_record_icons_have_pictures_and_keep_a_hand_written_schema_icon_selectable() {
+    let temp = TempDir::new("r12-record-icons");
+    let project_dir = temp.path.join("project");
+    let (_guard, _item) = setup_project(&project_dir);
+    let root = project_dir.to_string_lossy().into_owned();
+    let mut project = Project::load(&NativeFs, &root).expect("reload project");
+    let source = r#"
+table = "pets"
+label = "Pets"
+singular = "Pet"
+icon = "undo"
+
+[[fields]]
+name = "name"
+type = "string"
+max_length = 8
+default = ""
+roles = ["name"]
+"#;
+    let mut known: Vec<String> = project.schemas.keys().cloned().collect();
+    known.push("pets".to_owned());
+    let known_refs: Vec<&str> = known.iter().map(String::as_str).collect();
+    let schema = Schema::parse("schema/pets.toml", source, &known_refs).expect("pets schema");
+    project.set_schema("pets", schema, source.as_bytes().to_vec());
+    project.ensure_schema_table("pets");
+    project.save(&NativeFs, &root).expect("save project");
+
+    let (_hooks, mut h) = launch(project_dir, 1024, 768);
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::NewRecordType,
+        node_key: "table:schemas".to_owned(),
+    }));
+    h.paint();
+    {
+        let dialog = h
+            .app()
+            .new_record_type_dialog
+            .as_ref()
+            .expect("New Record Type dialog opens");
+        for expected in ["items", "npcs", "maps", "quests", "default"] {
+            assert!(
+                dialog.icon_names.contains(&expected),
+                "record icon {expected} is offered: {:?}",
+                dialog.icon_names
+            );
+        }
+        for excluded in ["undo", "align_left", "delete", "save", "zoom_in"] {
+            assert!(
+                !dialog.icon_names.contains(&excluded),
+                "action icon {excluded} is not a record icon: {:?}",
+                dialog.icon_names
+            );
+        }
+        let combo = dialog.icon_combo;
+        let image = h.ui()[combo].row_image(0).expect("icon row has a picture");
+        assert_eq!((image.width(), image.height()), (16, 16));
+        h.click_widget(combo);
+        h.paint();
+        assert!(h.ui()[combo].is_dropped_down());
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        h.paint();
+    }
+    h.send(Msg::Tree(TreeMsg::NewRecordTypeResult(ModalResult::Cancel)));
+    h.paint();
+
+    let schema_doc = DocKey::Schema("pets".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(schema_doc.clone())));
+    h.paint();
+    h.paint();
+    let (state_names, combo, selected, row_image) = {
+        let state = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == schema_doc)
+            .and_then(|document| document.schema_doc.as_ref())
+            .expect("schema document");
+        let names = state.icon_names.clone();
+        let combo = state.icon_combo;
+        let selected = h.ui()[combo].selection();
+        let row_image = selected
+            .and_then(|row| h.ui()[combo].row_image(row))
+            .map(|image| (image.width(), image.height()));
+        (names, combo, selected, row_image)
+    };
+    assert!(state_names.contains(&"undo"), "{state_names:?}");
+    let expected_selected = state_names.iter().position(|name| *name == "undo").unwrap() + 1;
+    assert_eq!(selected, Some(expected_selected));
+    assert_eq!(row_image, Some((16, 16)));
+    assert!(h.ui()[combo].row_image(1).is_some());
+}
+
+#[test]
 fn r12_record_without_header_fields_has_no_empty_record_box() {
     let temp = TempDir::new("r12-no-header");
     let project_dir = temp.path.join("project");

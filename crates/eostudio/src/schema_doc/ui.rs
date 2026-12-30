@@ -222,7 +222,11 @@ pub(super) fn build(
                 }
             }),
     );
-    let icon_names = crate::dialogs::record_type::icons_for_combo();
+    let icon_names = crate::dialogs::record_type::icons_for_combo_with_current(
+        project
+            .schema(table)
+            .and_then(|schema| schema.icon.as_deref()),
+    );
     let icon_label = ui.add(
         scrolls[TAB_FIELDS],
         label("Icon:", false).bounds(0, 0, 32, 14),
@@ -239,6 +243,9 @@ pub(super) fn build(
                         .iter()
                         .map(|name| crate::dialogs::record_type::icon_display_label(name)),
                 ),
+            )
+            .row_images(
+                std::iter::once(None).chain(crate::dialogs::record_type::icon_images(&icon_names)),
             )
             .bounds(0, 0, 150, 21)
             .on_change({
@@ -1653,6 +1660,18 @@ fn refresh_metadata(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
         ui[state.singular_edit].select(0, 0);
     }
     ui[state.singular_edit].set_enabled(true);
+    if let Some(icon) = schema.icon.as_deref()
+        && let Some(name) = eostudio_core::schema::ICON_NAMES
+            .iter()
+            .copied()
+            .find(|name| *name == icon)
+        && !state.icon_names.contains(&name)
+    {
+        state.icon_names.push(name);
+        state
+            .icon_names
+            .sort_by_key(|name| crate::dialogs::record_type::icon_display_label(name));
+    }
     let mut items = vec!["(App default)".to_owned()];
     items.extend(
         state
@@ -1660,6 +1679,9 @@ fn refresh_metadata(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
             .iter()
             .map(|name| crate::dialogs::record_type::icon_display_label(name)),
     );
+    let images = std::iter::once(None)
+        .chain(crate::dialogs::record_type::icon_images(&state.icon_names))
+        .collect::<Vec<_>>();
     let selected = schema
         .icon
         .as_deref()
@@ -1667,6 +1689,7 @@ fn refresh_metadata(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
         .map(|index| index + 1)
         .unwrap_or(0);
     set_combo(ui, state.icon_combo, &items, selected);
+    ui[state.icon_combo].set_row_images(images);
     ui[state.icon_combo].set_enabled(true);
 }
 

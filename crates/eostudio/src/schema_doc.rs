@@ -2388,12 +2388,14 @@ fn icon_edit(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, row: usize) {
     let Some(schema) = open.project.schema(&table) else {
         return;
     };
+    let icon_names = document_index(app, doc_key)
+        .and_then(|index| app.documents[index].schema_doc.as_ref())
+        .map(|state| state.icon_names.clone())
+        .unwrap_or_else(crate::dialogs::record_type::icons_for_combo);
     let value = if row == 0 {
         None
     } else {
-        crate::dialogs::record_type::icons_for_combo()
-            .get(row - 1)
-            .map(|name| (*name).to_owned())
+        icon_names.get(row - 1).map(|name| (*name).to_owned())
     };
     if schema.icon == value {
         return;
