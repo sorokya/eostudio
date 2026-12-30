@@ -53,6 +53,12 @@ fn last_request(fake: &bevel::testing::FakePicker) -> PickerRequest {
         .expect("a picker request was recorded")
 }
 
+fn late_cancel(h: &mut Harness<App>, fake: &bevel::testing::FakePicker, clock: &mut Duration) {
+    *clock += Duration::from_secs(1);
+    h.set_elapsed(*clock);
+    answer(h, fake, PickerOutcome::Cancelled);
+}
+
 fn start_app(label: &str) -> (Harness<App>, TempDir, TestHooks) {
     let temp = TempDir::new(label);
     let config = temp.path.join("config");
@@ -97,6 +103,8 @@ fn system_picker_carries_options_for_every_place() {
         eprintln!("skipping system_picker_carries_options_for_every_place: test data missing");
         return;
     };
+    h.use_virtual_clock();
+    let mut clock = Duration::ZERO;
     let fake = install_fake_picker(&mut h);
 
     // 1. Open Project -> Browse (Open).
@@ -122,7 +130,7 @@ fn system_picker_carries_options_for_every_place() {
         }
         other => panic!("Open Project requested {other:?}"),
     }
-    answer(&mut h, &fake, PickerOutcome::Cancelled);
+    late_cancel(&mut h, &fake, &mut clock);
     assert!(
         h.app().open_dialog,
         "cancelling Browse keeps Open Project open"
@@ -144,7 +152,7 @@ fn system_picker_carries_options_for_every_place() {
         }
         other => panic!("Settings folder requested {other:?}"),
     }
-    answer(&mut h, &fake, PickerOutcome::Cancelled);
+    late_cancel(&mut h, &fake, &mut clock);
     assert!(h.app().folder_pick.is_none());
     h.send(Msg::Work(WorkMsg::SettingsResult(ModalResult::Cancel)));
     settle(&mut h);
@@ -162,7 +170,7 @@ fn system_picker_carries_options_for_every_place() {
         }
         other => panic!("Import Add Files requested {other:?}"),
     }
-    answer(&mut h, &fake, PickerOutcome::Cancelled);
+    late_cancel(&mut h, &fake, &mut clock);
     assert!(h.app().import_file_dialog.is_none());
     h.send(Msg::Work(WorkMsg::ImportResult(ModalResult::Cancel)));
     settle(&mut h);
@@ -181,7 +189,7 @@ fn system_picker_carries_options_for_every_place() {
         }
         other => panic!("Loss report save requested {other:?}"),
     }
-    answer(&mut h, &fake, PickerOutcome::Cancelled);
+    late_cancel(&mut h, &fake, &mut clock);
     assert!(h.app().loss_file_dialog.is_none());
 
     // 5. Graphics -> Replace image (Open).
@@ -221,7 +229,7 @@ fn system_picker_carries_options_for_every_place() {
         }
         other => panic!("Graphics Replace requested {other:?}"),
     }
-    answer(&mut h, &fake, PickerOutcome::Cancelled);
+    late_cancel(&mut h, &fake, &mut clock);
     assert!(h.app().gfx_file_dialog.is_none());
 
     // 6. Graphics -> Export one bitmap (Save).
@@ -252,7 +260,7 @@ fn system_picker_carries_options_for_every_place() {
         }
         other => panic!("Graphics Export requested {other:?}"),
     }
-    answer(&mut h, &fake, PickerOutcome::Cancelled);
+    late_cancel(&mut h, &fake, &mut clock);
     assert!(h.app().gfx_file_dialog.is_none());
 
     // 7. Graphics -> Export a folder (Folder).
@@ -280,7 +288,7 @@ fn system_picker_carries_options_for_every_place() {
         }
         other => panic!("Graphics Export Folder requested {other:?}"),
     }
-    answer(&mut h, &fake, PickerOutcome::Cancelled);
+    late_cancel(&mut h, &fake, &mut clock);
     assert!(h.app().gfx_folder_dialog.is_none());
     drop(h);
     drop(_hooks);
@@ -290,6 +298,7 @@ fn system_picker_carries_options_for_every_place() {
 #[test]
 fn cancel_changes_nothing_and_double_click_browse_opens_only_one_picker() {
     let (mut h, _temp, _hooks) = start_app("r12-native-double");
+    h.use_virtual_clock();
     let fake = install_fake_picker(&mut h);
     let form = open_project_dialog(&mut h);
     h.send(Msg::Project(ProjectMsg::OpenDialogPath(
@@ -312,6 +321,7 @@ fn cancel_changes_nothing_and_double_click_browse_opens_only_one_picker() {
     assert_eq!(fake.pending(), 1);
     assert_eq!(h.app().open_dialog_path, "before-cancel");
 
+    h.set_elapsed(Duration::from_millis(301));
     answer(&mut h, &fake, PickerOutcome::Cancelled);
     assert!(h.app().open_file_dialog.is_none());
     assert!(h.app().open_dialog, "cancel keeps Open Project open");
@@ -507,5 +517,182 @@ fn answer_after_the_asking_document_is_gone_is_ignored() {
     assert!(
         h.app().gfx_dialog.is_none(),
         "an answer for a closed document opens nothing"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_quick_cancel_opens_bevel_dialog_and_remembers_broken_picker() {
+    let (mut h, temp, _hooks) = start_app("r12-native-quick");
+    h.use_virtual_clock();
+    let fake = install_fake_picker(&mut h);
+    let form = open_project_dialog(&mut h);
+    let picked = temp.path.join("picked");
+    fs::create_dir_all(&picked).expect("picked folder");
+    let manifest = picked.join("eostudio.toml");
+    fs::write(&manifest, "").expect("manifest file");
+    h.send(Msg::Project(ProjectMsg::OpenDialogPath(
+        manifest.to_string_lossy().into_owned(),
+    )));
+    click_in(&mut h, form, "Browse\u{2026}");
+    assert_eq!(fake.pending(), 1);
+    h.set_elapsed(Duration::from_millis(100));
+    answer(&mut h, &fake, PickerOutcome::Cancelled);
+    let dialog = h
+        .app()
+        .open_file_dialog
+        .as_ref()
+        .expect("fallback bevel dialog");
+    assert!(
+        !dialog.is_native(),
+        "quick cancel fell back to bevel's dialog"
+    );
+    let fallback_form = dialog.form().expect("fallback bevel dialog form");
+    assert_ne!(fallback_form, form);
+    assert_eq!(fake.requests().len(), 1);
+    assert_eq!(fake.pending(), 0);
+
+    // The fallback dialog's answer arrives through the same app result message.
+    h.send(Msg::Project(ProjectMsg::OpenFileDialogAction(
+        bevel::FileDialogAction::Accept,
+    )));
+    settle(&mut h);
+    assert!(h.app().open_file_dialog.is_none());
+    assert_eq!(
+        h.app().open_dialog_path,
+        picked.to_string_lossy(),
+        "the fallback dialog returned the chosen project folder"
+    );
+
+    // The next request goes straight to bevel's dialog, without asking the fake again.
+    click_in(&mut h, form, "Browse\u{2026}");
+    let dialog = h
+        .app()
+        .open_file_dialog
+        .as_ref()
+        .expect("second bevel dialog");
+    assert!(!dialog.is_native());
+    assert!(dialog.form().is_some());
+    assert_eq!(fake.requests().len(), 1, "no second system picker call");
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    settle(&mut h);
+    assert!(h.app().open_file_dialog.is_none());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_late_cancel_stays_cancel_and_does_not_remember() {
+    let (mut h, _temp, _hooks) = start_app("r12-native-late");
+    h.use_virtual_clock();
+    let fake = install_fake_picker(&mut h);
+    let form = open_project_dialog(&mut h);
+    click_in(&mut h, form, "Browse\u{2026}");
+    assert_eq!(fake.pending(), 1);
+    h.set_elapsed(Duration::from_millis(301));
+    answer(&mut h, &fake, PickerOutcome::Cancelled);
+    assert!(h.app().open_file_dialog.is_none());
+    assert!(h.app().open_dialog);
+
+    click_in(&mut h, form, "Browse\u{2026}");
+    assert_eq!(fake.requests().len(), 2, "the fake is still used");
+    assert_eq!(fake.pending(), 1);
+    h.set_elapsed(Duration::from_millis(700));
+    answer(&mut h, &fake, PickerOutcome::Cancelled);
+    assert!(h.app().open_file_dialog.is_none());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_quick_cancel_applies_to_saving_and_folders() {
+    let (mut h, _temp, _hooks) = start_app("r12-native-quick-save");
+    h.use_virtual_clock();
+    let fake = install_fake_picker(&mut h);
+    h.send(Msg::Work(WorkMsg::TestOpenLossReport));
+    settle(&mut h);
+    h.send(Msg::Work(WorkMsg::LossExportJson));
+    assert_eq!(fake.pending(), 1);
+    h.set_elapsed(Duration::from_millis(50));
+    answer(&mut h, &fake, PickerOutcome::Cancelled);
+    let dialog = h
+        .app()
+        .loss_file_dialog
+        .as_ref()
+        .expect("fallback save dialog");
+    assert!(!dialog.is_native());
+    assert!(dialog.form().is_some());
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    settle(&mut h);
+    assert!(h.app().loss_file_dialog.is_none());
+    drop(h);
+    drop(_hooks);
+
+    let (mut h, _temp2, _hooks2) = start_app("r12-native-quick-folder");
+    h.use_virtual_clock();
+    let fake = install_fake_picker(&mut h);
+    h.send(Msg::Menu(MenuMsg::Options));
+    let settings_form = h
+        .app()
+        .settings_dialog
+        .as_ref()
+        .map(|dialog| dialog.form)
+        .expect("Settings dialog");
+    h.send(Msg::Work(WorkMsg::BrowseFolder(
+        FolderTarget::SettingsProjects,
+    )));
+    assert_eq!(fake.pending(), 1);
+    h.set_elapsed(Duration::from_millis(50));
+    answer(&mut h, &fake, PickerOutcome::Cancelled);
+    let pick = h
+        .app()
+        .folder_pick
+        .as_ref()
+        .expect("fallback folder dialog");
+    assert!(!pick.dialog.is_native());
+    let fallback_form = pick.dialog.form().expect("fallback folder form");
+    assert_ne!(fallback_form, settings_form);
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    settle(&mut h);
+    assert!(h.app().folder_pick.is_none());
+    assert_eq!(fake.requests().len(), 1);
+    h.send(Msg::Work(WorkMsg::BrowseFolder(
+        FolderTarget::SettingsProjects,
+    )));
+    let pick = h
+        .app()
+        .folder_pick
+        .as_ref()
+        .expect("direct folder fallback");
+    assert!(!pick.dialog.is_native());
+    assert_eq!(fake.requests().len(), 1, "remembered for folders too");
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    settle(&mut h);
+    assert!(h.app().folder_pick.is_none());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_quick_cancel_after_owner_closed_opens_nothing() {
+    let (mut h, _temp, _hooks) = start_app("r12-native-quick-gone");
+    h.use_virtual_clock();
+    let fake = install_fake_picker(&mut h);
+    let form = open_project_dialog(&mut h);
+    click_in(&mut h, form, "Browse\u{2026}");
+    assert_eq!(fake.pending(), 1);
+    h.ui().close(form);
+    settle(&mut h);
+    h.set_elapsed(Duration::from_millis(50));
+    answer(&mut h, &fake, PickerOutcome::Cancelled);
+    let dialog = h
+        .app()
+        .open_file_dialog
+        .as_ref()
+        .expect("native handle still recorded");
+    assert!(dialog.is_native(), "no bevel fallback was opened");
+    assert!(dialog.form().is_none());
+    assert!(
+        !h.widgets::<Button<Msg>>().into_iter().any(|button| {
+            h.widget_rect(button).is_some() && h.ui()[button].caption().replace('&', "") == "Open"
+        }),
+        "no fallback file dialog form is visible"
     );
 }
