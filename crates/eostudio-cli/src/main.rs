@@ -396,6 +396,7 @@ fn run() -> Result<()> {
                 );
             }
             let mut loss_json = None;
+            let mut allow_errors = false;
             while let Some(arg) = args.next() {
                 match arg.as_str() {
                     "--loss-json" => {
@@ -405,20 +406,35 @@ fn run() -> Result<()> {
                             "--loss-json needs a file",
                         )?));
                     }
+                    "--allow-errors" => allow_errors = true,
                     other => return unknown_option(&command, other),
                 }
             }
             match format.as_str() {
-                "vanilla" => {
-                    export_vanilla(Path::new(&project), Path::new(&out), loss_json.as_deref())
-                }
-                "client" => {
-                    export_client(Path::new(&project), Path::new(&out), loss_json.as_deref())
-                }
-                "eoserv" => {
-                    export_eoserv(Path::new(&project), Path::new(&out), loss_json.as_deref())
-                }
-                "deep" => export_deep(Path::new(&project), Path::new(&out), loss_json.as_deref()),
+                "vanilla" => export_vanilla(
+                    Path::new(&project),
+                    Path::new(&out),
+                    loss_json.as_deref(),
+                    allow_errors,
+                ),
+                "client" => export_client(
+                    Path::new(&project),
+                    Path::new(&out),
+                    loss_json.as_deref(),
+                    allow_errors,
+                ),
+                "eoserv" => export_eoserv(
+                    Path::new(&project),
+                    Path::new(&out),
+                    loss_json.as_deref(),
+                    allow_errors,
+                ),
+                "deep" => export_deep(
+                    Path::new(&project),
+                    Path::new(&out),
+                    loss_json.as_deref(),
+                    allow_errors,
+                ),
                 _ => unreachable!(),
             }
         }
@@ -1232,7 +1248,12 @@ fn write_client_file_tree(root: &Path, files: &[ClientFile]) -> Result<()> {
     Ok(())
 }
 
-fn export_client(project_dir: &Path, out_dir: &Path, loss_json: Option<&Path>) -> Result<()> {
+fn export_client(
+    project_dir: &Path,
+    out_dir: &Path,
+    loss_json: Option<&Path>,
+    allow_errors: bool,
+) -> Result<()> {
     let root = project_dir.to_string_lossy().into_owned();
     let load_start = Instant::now();
     let mut project = Project::load(&NativeFs, &root)
@@ -1259,6 +1280,7 @@ fn export_client(project_dir: &Path, out_dir: &Path, loss_json: Option<&Path>) -
         load_time.as_secs_f64() * 1000.0,
         export_time.as_secs_f64() * 1000.0
     );
+    report_left_out_records(&project, allow_errors)?;
     Ok(())
 }
 
@@ -1454,7 +1476,12 @@ fn write_file_tree(root: &Path, files: &[VanillaFile]) -> Result<()> {
     Ok(())
 }
 
-fn export_vanilla(project_dir: &Path, out_dir: &Path, loss_json: Option<&Path>) -> Result<()> {
+fn export_vanilla(
+    project_dir: &Path,
+    out_dir: &Path,
+    loss_json: Option<&Path>,
+    allow_errors: bool,
+) -> Result<()> {
     let root = project_dir.to_string_lossy().into_owned();
     let load_start = Instant::now();
     let mut project = Project::load(&NativeFs, &root)
@@ -1480,6 +1507,7 @@ fn export_vanilla(project_dir: &Path, out_dir: &Path, loss_json: Option<&Path>) 
         load_time.as_secs_f64() * 1000.0,
         export_time.as_secs_f64() * 1000.0
     );
+    report_left_out_records(&project, allow_errors)?;
     Ok(())
 }
 
@@ -1672,6 +1700,46 @@ fn write_loss_json(path: &Path, report: &LossReport) -> Result<()> {
     Ok(())
 }
 
+fn is_unreadable_record_path(project: &Project, path: &str) -> bool {
+    let Some((dir, rest)) = path.split_once('/') else {
+        return false;
+    };
+    if rest.is_empty() || rest.contains('/') {
+        return false;
+    }
+    if dir == "quests" {
+        return matches!(
+            rest.rsplit_once('.').map(|(_, ext)| ext),
+            Some("toml" | "txt" | "eqf" | "oqf")
+        );
+    }
+    project.schemas.contains_key(dir) && rest.ends_with(".toml")
+}
+
+fn report_left_out_records(project: &Project, allow_errors: bool) -> Result<()> {
+    let left_out: Vec<&str> = project
+        .broken_files
+        .values()
+        .filter(|file| is_unreadable_record_path(project, &file.path))
+        .map(|file| file.path.as_str())
+        .collect();
+    if left_out.is_empty() {
+        return Ok(());
+    }
+    let count = left_out.len();
+    let noun = if count == 1 { "record" } else { "records" };
+    println!("left out: {count} {noun} that couldn't be read:");
+    for path in &left_out {
+        println!("  {path}");
+    }
+    if !allow_errors {
+        bail!(
+            "{count} {noun} couldn't be read and were left out; pass --allow-errors to export without them"
+        );
+    }
+    Ok(())
+}
+
 fn print_loss_report(report: &LossReport) {
     print!("{}", report.to_text());
 }
@@ -1761,7 +1829,12 @@ fn print_import_counts(counts: &BTreeMap<String, usize>) {
     println!("counts: {counts}");
 }
 
-fn export_eoserv(project_dir: &Path, out_dir: &Path, loss_json: Option<&Path>) -> Result<()> {
+fn export_eoserv(
+    project_dir: &Path,
+    out_dir: &Path,
+    loss_json: Option<&Path>,
+    allow_errors: bool,
+) -> Result<()> {
     let root = project_dir.to_string_lossy().into_owned();
     let load_start = Instant::now();
     let mut project = Project::load(&NativeFs, &root)
@@ -1787,6 +1860,7 @@ fn export_eoserv(project_dir: &Path, out_dir: &Path, loss_json: Option<&Path>) -
         load_time.as_secs_f64() * 1000.0,
         export_time.as_secs_f64() * 1000.0
     );
+    report_left_out_records(&project, allow_errors)?;
     Ok(())
 }
 
@@ -1983,7 +2057,12 @@ fn import_deep(
     Ok(())
 }
 
-fn export_deep(project_dir: &Path, out_dir: &Path, loss_json: Option<&Path>) -> Result<()> {
+fn export_deep(
+    project_dir: &Path,
+    out_dir: &Path,
+    loss_json: Option<&Path>,
+    allow_errors: bool,
+) -> Result<()> {
     let root = project_dir.to_string_lossy().into_owned();
     let load_start = Instant::now();
     let mut project = Project::load(&NativeFs, &root)
@@ -2009,6 +2088,7 @@ fn export_deep(project_dir: &Path, out_dir: &Path, loss_json: Option<&Path>) -> 
         load_time.as_secs_f64() * 1000.0,
         export_time.as_secs_f64() * 1000.0
     );
+    report_left_out_records(&project, allow_errors)?;
     Ok(())
 }
 

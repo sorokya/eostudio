@@ -1432,3 +1432,78 @@ fn cli_imports_and_exports_a_custom_table_into_two_projects_with_same_bytes() {
     let second = read_tree(&exported2);
     assert_eq!(second.get("pub/dpt001.epf"), Some(pet_bytes));
 }
+
+#[test]
+fn cli_export_reports_unreadable_records_and_allow_errors_writes_all_formats() {
+    use eostudio_core::project::NativeFs;
+    let temp = TempDir::new("export-unreadable-record");
+    let project_dir = temp.path.join("project");
+    custom_project_with_pets(&project_dir);
+    let root = project_dir.to_string_lossy().into_owned();
+    let mut project = Project::load(&NativeFs, &root).expect("load project");
+    let schema = project.schema("pets").expect("pets schema").clone();
+    let mut record = default_record(&schema);
+    record.insert("name".into(), Value::Str("Mia".into()));
+    record.insert("graphic_id".into(), Value::Int(1));
+    project.insert_record("pets", Key::new("mia").expect("key"), record);
+    project.save(&NativeFs, &root).expect("save project");
+    write_file(&project_dir, "pets/rex.toml", b"name = 5\ngraphic_id = 1\n");
+
+    for format in ["vanilla", "client", "eoserv", "deep"] {
+        let out = temp.path.join(format!("out-{format}"));
+        let output = run(&[
+            "export",
+            format,
+            &project_dir.to_string_lossy(),
+            &out.to_string_lossy(),
+        ]);
+        let text = stdout(&output);
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{format} export with an unreadable record exits 1:\nstdout:\n{text}\nstderr:\n{}",
+            stderr(&output)
+        );
+        assert!(
+            text.contains("left out: 1 record"),
+            "{format} reports the count:\n{text}"
+        );
+        assert!(
+            text.contains("pets/rex.toml"),
+            "{format} names the unreadable file:\n{text}"
+        );
+        assert!(
+            text.trim_end().ends_with("pets/rex.toml"),
+            "{format} lists left-out records on its last lines:\n{text}"
+        );
+        let exported = read_tree(&out);
+        assert!(
+            !exported.is_empty(),
+            "{format} still writes its output files:\n{text}"
+        );
+
+        let allowed = temp.path.join(format!("allowed-{format}"));
+        let output = run(&[
+            "export",
+            format,
+            &project_dir.to_string_lossy(),
+            &allowed.to_string_lossy(),
+            "--allow-errors",
+        ]);
+        let allowed_text = stdout(&output);
+        assert!(
+            output.status.success(),
+            "{format} --allow-errors succeeds:\n{allowed_text}\n{}",
+            stderr(&output)
+        );
+        assert!(
+            allowed_text.contains("left out: 1 record") && allowed_text.contains("pets/rex.toml"),
+            "{format} --allow-errors still reports the record:\n{allowed_text}"
+        );
+        assert_eq!(
+            read_tree(&allowed),
+            exported,
+            "{format} writes the same files with and without --allow-errors"
+        );
+    }
+}

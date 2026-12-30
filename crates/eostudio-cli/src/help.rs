@@ -133,26 +133,44 @@ const COMMANDS: &[CommandHelp] = &[
     },
     CommandHelp {
         name: "export vanilla",
-        usage: "eostudio-cli export vanilla <project_dir> <out_dir>",
+        usage: "eostudio-cli export vanilla <project_dir> <out_dir> [options]",
         summary: "Export a project as a Vanilla server folder.",
-        options: &[],
-        examples: &["eostudio-cli export vanilla ./my-world ./out"],
+        options: &[OptionHelp {
+            flag: "--allow-errors",
+            description: "write files and exit successfully even when some records can't be read (default: off)",
+        }],
+        examples: &[
+            "eostudio-cli export vanilla ./my-world ./out",
+            "eostudio-cli export vanilla ./my-world ./out --allow-errors",
+        ],
     },
     CommandHelp {
         name: "export client",
-        usage: "eostudio-cli export client <project_dir> <out_dir>",
+        usage: "eostudio-cli export client <project_dir> <out_dir> [options]",
         summary: "Export a project as a client folder.",
-        options: &[],
-        examples: &["eostudio-cli export client ./my-world ./out"],
+        options: &[OptionHelp {
+            flag: "--allow-errors",
+            description: "write files and exit successfully even when some records can't be read (default: off)",
+        }],
+        examples: &[
+            "eostudio-cli export client ./my-world ./out",
+            "eostudio-cli export client ./my-world ./out --allow-errors",
+        ],
     },
     CommandHelp {
         name: "export eoserv",
         usage: "eostudio-cli export eoserv <project_dir> <out_dir> [options]",
         summary: "Export a project as an EOSERV or etheos data folder.",
-        options: &[OptionHelp {
-            flag: "--loss-json FILE",
-            description: "save the list of things that could not be carried over exactly (default: no file)",
-        }],
+        options: &[
+            OptionHelp {
+                flag: "--loss-json FILE",
+                description: "save the list of things that could not be carried over exactly (default: no file)",
+            },
+            OptionHelp {
+                flag: "--allow-errors",
+                description: "write files and exit successfully even when some records can't be read (default: off)",
+            },
+        ],
         examples: &[
             "eostudio-cli export eoserv ./my-world ./out",
             "eostudio-cli export eoserv ./my-world ./out --loss-json loss.json",
@@ -162,10 +180,16 @@ const COMMANDS: &[CommandHelp] = &[
         name: "export deep",
         usage: "eostudio-cli export deep <project_dir> <out_dir> [options]",
         summary: "Export a project as a Deep (EoPub) data folder.",
-        options: &[OptionHelp {
-            flag: "--loss-json FILE",
-            description: "save the list of things that could not be carried over exactly (default: no file)",
-        }],
+        options: &[
+            OptionHelp {
+                flag: "--loss-json FILE",
+                description: "save the list of things that could not be carried over exactly (default: no file)",
+            },
+            OptionHelp {
+                flag: "--allow-errors",
+                description: "write files and exit successfully even when some records can't be read (default: off)",
+            },
+        ],
         examples: &[
             "eostudio-cli export deep ./my-world ./out",
             "eostudio-cli export deep ./my-world ./out --loss-json loss.json",
