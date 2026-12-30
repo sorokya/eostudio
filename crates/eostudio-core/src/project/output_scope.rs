@@ -1,9 +1,13 @@
-//! Resolves a target's output folder and classifies folders outside the
-//! project, so the app and command line can ask for consent.
+//! Resolves a target's output folder, refuses folders that contain `.git`, and
+//! classifies folders outside the project so the app and command line can ask
+//! for consent.
 
+use std::fmt;
 use std::path::{Path, PathBuf};
 
+use super::Project;
 use super::native_fs::canonicalize_or_normalize;
+use super::output::contains_git_part;
 
 /// Why an output folder outside the project needs a stronger warning.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,6 +26,30 @@ pub struct OutsideOutput {
     pub display: String,
     pub kind: OutsideOutputKind,
 }
+
+/// Why an output folder can never be used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutputFolderRefusal {
+    GitPart,
+}
+
+impl OutputFolderRefusal {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::GitPart => {
+                "This folder is part of a Git folder. Choose another folder, for example build/vanilla."
+            }
+        }
+    }
+}
+
+impl fmt::Display for OutputFolderRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.message())
+    }
+}
+
+impl std::error::Error for OutputFolderRefusal {}
 
 fn trim_trailing_separators(path: &str) -> &str {
     let bytes = path.as_bytes();
@@ -166,19 +194,46 @@ fn classify_kind(path: &Path) -> OutsideOutputKind {
     OutsideOutputKind::Ordinary
 }
 
-/// Returns `None` when `output` resolves inside `project_root` (or equals it),
-/// otherwise the full resolved folder and how strongly to warn about it.
-pub fn classify_output(project_root: &str, output: &str) -> Option<OutsideOutput> {
-    let project = canonicalize_or_normalize(Path::new(project_root));
-    let resolved = canonicalize_or_normalize(&resolve_output_folder(project_root, output));
-    if same_or_inside(&project, &resolved) {
-        return None;
+/// Checks an output folder, refusing `.git` parts.
+pub fn check_output_target(
+    project_root: &str,
+    output: &str,
+    _protected_dirs: &[String],
+    _protected_files: &[String],
+) -> Result<Option<OutsideOutput>, OutputFolderRefusal> {
+    let raw = resolve_output_folder(project_root, output);
+    if contains_git_part(output) || contains_git_part(&display_full_path(&raw)) {
+        return Err(OutputFolderRefusal::GitPart);
     }
-    Some(OutsideOutput {
+    let resolved = canonicalize_or_normalize(&raw);
+    if contains_git_part(&display_full_path(&resolved)) {
+        return Err(OutputFolderRefusal::GitPart);
+    }
+    let project = canonicalize_or_normalize(Path::new(project_root));
+    if same_or_inside(&project, &resolved) {
+        return Ok(None);
+    }
+    Ok(Some(OutsideOutput {
         display: display_full_path(&resolved),
         kind: classify_kind(&resolved),
         path: resolved,
-    })
+    }))
+}
+
+/// Like [`check_output_target`], checking the output of an open project.
+pub fn check_project_output(
+    _project: &Project,
+    project_root: &str,
+    output: &str,
+) -> Result<Option<OutsideOutput>, OutputFolderRefusal> {
+    check_output_target(project_root, output, &[], &[])
+}
+
+/// Backwards-compatible outside classification.
+pub fn classify_output(project_root: &str, output: &str) -> Option<OutsideOutput> {
+    check_output_target(project_root, output, &[], &[])
+        .ok()
+        .flatten()
 }
 
 #[cfg(test)]
@@ -194,18 +249,53 @@ mod tests {
         let project = temp.join("project");
         let root = project.to_string_lossy().into_owned();
 
-        assert_eq!(classify_output(&root, "build/vanilla"), None);
-        assert_eq!(classify_output(&root, "."), None);
-
-        let outside = classify_output(&root, "../outside").expect("outside");
-        assert_eq!(outside.kind, OutsideOutputKind::Ordinary);
+        assert!(
+            check_output_target(&root, "build/vanilla", &[], &[])
+                .unwrap()
+                .is_none()
+        );
+        let outside = check_output_target(&root, "../outside", &[], &[])
+            .unwrap()
+            .expect("outside");
         assert!(outside.display.ends_with("outside"), "{}", outside.display);
-
         let absolute = temp.join("absolute");
-        let outside = classify_output(&root, &absolute.to_string_lossy()).expect("outside");
-        assert_eq!(outside.kind, OutsideOutputKind::Ordinary);
-
+        let outside = check_output_target(&root, &absolute.to_string_lossy(), &[], &[])
+            .unwrap()
+            .expect("outside");
+        assert!(outside.display.ends_with("absolute"), "{}", outside.display);
         let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn git_output_folders_are_refused() {
+        let temp = std::env::temp_dir().join(format!("eostudio-output-git-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp);
+        std::fs::create_dir_all(temp.join("project")).expect("temp project");
+        let project = temp.join("project");
+        let root = project.to_string_lossy().into_owned();
+        for bad in [
+            ".git",
+            "out/.git",
+            "out/GIT~1",
+            "out/.git::$DATA",
+            "../outside/.git",
+        ] {
+            assert_eq!(
+                check_output_target(&root, bad, &[], &[]),
+                Err(OutputFolderRefusal::GitPart),
+                "{bad}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn refusal_messages_name_the_way_out() {
+        assert!(
+            OutputFolderRefusal::GitPart
+                .message()
+                .contains("Choose another folder, for example build/vanilla.")
+        );
     }
 
     #[test]

@@ -130,6 +130,7 @@ pub fn gui_export(args: &[String]) -> Result<()> {
         let root = project_dir.to_string_lossy().into_owned();
         let project = Project::load(&NativeFs, &root)
             .with_context(|| format!("loading project {}", project_dir.display()))?;
+        crate::check_export_folder(&project, project_dir, &out_dir)?;
         let data = project.gui_data();
         let words = project_texts(&project, &data)?;
         let mut needed = sprite_sources(&data, options.all_sprites);

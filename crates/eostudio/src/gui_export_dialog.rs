@@ -10,7 +10,9 @@ use bevel::{
     Label, ModalResult, TextColor, Ui,
 };
 use eostudio_core::gui::GuiData;
-use eostudio_core::project::{NativeFs, OutputFile, Project, write_output_files};
+use eostudio_core::project::{
+    NativeFs, OutputFile, Project, check_project_output, write_output_files,
+};
 use eostudio_egf::bitmap::Rgba8Image;
 use eostudio_formats::gui_export::model::{ExportPicture, used_sprites};
 use eostudio_formats::gui_export::pictures::FigureImages;
@@ -406,6 +408,18 @@ impl App {
                 update_dialog(ui, dialog);
             }
             return;
+        }
+        if let Some(open) = self.open.as_ref() {
+            let root = open.path.to_string_lossy();
+            if let Err(refusal) = check_project_output(&open.project, &root, &output) {
+                let message = refusal.message().to_owned();
+                if let Some(dialog) = self.gui_export_dialog.as_mut() {
+                    dialog.last_error = message.clone();
+                    update_dialog(ui, dialog);
+                }
+                status::set_message(ui, self.status, message);
+                return;
+            }
         }
         let bitmap_source = self.bitmaps.clone();
         let rendered = {

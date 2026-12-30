@@ -463,3 +463,80 @@ fn opening_a_link_outside_the_project_is_refused() {
     drop(h);
     drop(hooks);
 }
+
+fn assert_output_folders_refused_in_app(label: &str, initial: &str, bad_folders: &[(&str, &str)]) {
+    let temp = TempDir::new(label);
+    let project = temp.path.join("project");
+    empty_project(&project, &[("vanilla", initial)]);
+    let before = tree_contents(&project);
+    let (mut h, hooks) = open_app(&temp, "forbidden", &project);
+
+    h.send(Msg::Menu(MenuMsg::BuildTarget("vanilla".to_owned())));
+    h.paint();
+    let ok = wait_for_button(&mut h, "OK");
+    let text = dialog_text(&mut h);
+    assert!(
+        text.contains("Choose another folder, for example build/vanilla."),
+        "refusal message has the way out:\n{text}"
+    );
+    assert!(
+        h.app().build_state.pending_outside.is_none(),
+        "a refused folder is not asked about as outside consent"
+    );
+    h.click_widget(ok);
+    h.paint();
+    assert_eq!(tree_contents(&project), before, "nothing was written");
+
+    h.send(Msg::Menu(MenuMsg::ManageTargets));
+    h.paint();
+    let (output_edit, validation, ok_button) = {
+        let dialog = h.app().targets_dialog.as_ref().expect("targets dialog");
+        let row = dialog
+            .names
+            .iter()
+            .position(|name| name == "vanilla")
+            .expect("vanilla row");
+        h.send(Msg::Work(WorkMsg::TargetsSelect(row)));
+        h.paint();
+        let dialog = h.app().targets_dialog.as_ref().expect("targets dialog");
+        (dialog.output_edit, dialog.validation, dialog.ok)
+    };
+    for (bad, expected_prefix) in bad_folders {
+        h.ui()[output_edit].set_text((*bad).to_owned());
+        h.send(Msg::Work(WorkMsg::TargetsOutput((*bad).to_owned())));
+        h.paint();
+        let caption = h.ui()[validation].caption().to_owned();
+        assert!(
+            caption.starts_with(expected_prefix)
+                && caption.contains("Choose another folder, for example build/vanilla."),
+            "validation for {bad}: {caption}"
+        );
+        assert!(!h.ui()[ok_button].is_enabled(), "{bad} disables OK");
+    }
+    h.ui()[output_edit].set_text("build/vanilla".to_owned());
+    h.send(Msg::Work(WorkMsg::TargetsOutput(
+        "build/vanilla".to_owned(),
+    )));
+    h.paint();
+    assert!(
+        h.ui()[ok_button].is_enabled(),
+        "a normal folder is accepted"
+    );
+    let cancel = dialog_button(&mut h, "Cancel").expect("cancel targets");
+    h.click_widget(cancel);
+    h.paint();
+    drop(h);
+    drop(hooks);
+}
+
+#[test]
+fn git_output_folders_are_refused_in_app_and_build_targets() {
+    assert_output_folders_refused_in_app(
+        "r12-forbidden-git-app",
+        ".git",
+        &[
+            (".git", "This folder is part of a Git folder."),
+            ("build/.git", "This folder is part of a Git folder."),
+        ],
+    );
+}

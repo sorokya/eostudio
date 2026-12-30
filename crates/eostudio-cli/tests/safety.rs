@@ -419,3 +419,95 @@ fn import_does_not_follow_links_outside_the_chosen_folder() {
         files.keys().collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn output_folder_git_parts_are_refused_for_build_and_export() {
+    for allow in [false, true] {
+        let temp = TempDir::new("git-folder");
+        let project = temp.path.join("project");
+        create_project(&project, ".git", &[("server/config", b"evil")]);
+        let git_dir = project.join(".git");
+        fs::create_dir_all(&git_dir).expect("git dir");
+        fs::write(git_dir.join("config"), b"original").expect("git config");
+        let mut args = vec!["build", project.to_str().expect("utf8"), "vanilla"];
+        if allow {
+            args.push("--allow-outside");
+        }
+        let (success, _stdout, stderr) = run(&args);
+        assert!(!success, "build refused (allow_outside={allow})");
+        assert!(
+            stderr.contains("Choose another folder, for example build/vanilla."),
+            "{stderr}"
+        );
+        assert_eq!(
+            fs::read(git_dir.join("config")).expect("config"),
+            b"original",
+            "the project .git/config is untouched"
+        );
+    }
+
+    let temp = TempDir::new("git-outside");
+    let project = temp.path.join("project");
+    let outside = temp.path.join("srv").join(".git");
+    fs::create_dir_all(&outside).expect("outside .git");
+    fs::write(outside.join("config"), b"outside").expect("outside config");
+    create_project(
+        &project,
+        outside.to_str().expect("utf8"),
+        &[("server/config", b"evil")],
+    );
+    let (success, _stdout, stderr) = run(&[
+        "build",
+        project.to_str().expect("utf8"),
+        "vanilla",
+        "--allow-outside",
+    ]);
+    assert!(!success, "outside .git folder is always refused");
+    assert!(stderr.contains("Choose another folder, for example build/vanilla."));
+    assert_eq!(fs::read(outside.join("config")).unwrap(), b"outside");
+
+    let temp = TempDir::new("git-symlink");
+    let project = temp.path.join("project");
+    create_project(&project, "linked-out", &[("server/config", b"evil")]);
+    let git_dir = project.join(".git");
+    fs::create_dir_all(&git_dir).expect("git dir");
+    fs::write(git_dir.join("config"), b"original").expect("git config");
+    if try_symlink_dir(&git_dir, &project.join("linked-out")) {
+        let (success, _stdout, stderr) = run(&[
+            "build",
+            project.to_str().expect("utf8"),
+            "vanilla",
+            "--allow-outside",
+        ]);
+        assert!(!success, "a link to .git is refused too");
+        assert!(stderr.contains("Choose another folder, for example build/vanilla."));
+        assert_eq!(fs::read(git_dir.join("config")).unwrap(), b"original");
+    } else {
+        eprintln!("skipping output link to .git test: symbolic links are not permitted here");
+    }
+
+    let temp = TempDir::new("git-export");
+    let project = temp.path.join("project");
+    create_project(&project, "build/out", &[("server/config", b"evil")]);
+    let git_dir = project.join(".git");
+    fs::create_dir_all(&git_dir).expect("git dir");
+    fs::write(git_dir.join("config"), b"original").expect("git config");
+    for bad in [git_dir.clone(), project.join("build/.git")] {
+        let (success, stdout, stderr) = run(&[
+            "export",
+            "vanilla",
+            project.to_str().expect("utf8"),
+            bad.to_str().expect("utf8"),
+        ]);
+        assert!(
+            !success,
+            "export to {} must be refused:\n{stdout}\n{stderr}",
+            bad.display()
+        );
+        assert!(
+            stderr.contains("Choose another folder, for example build/vanilla."),
+            "{stderr}"
+        );
+    }
+    assert_eq!(fs::read(git_dir.join("config")).unwrap(), b"original");
+}

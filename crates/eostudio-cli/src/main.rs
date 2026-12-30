@@ -13,7 +13,7 @@ use anyhow::{Context, Result, bail};
 use eostudio_core::idlock::{self, IdLock, IdMapping};
 use eostudio_core::index::RefIndex;
 use eostudio_core::project::{
-    Manifest, NativeFs, OutputFile, Project, ServerSchema, Target, classify_output,
+    Manifest, NativeFs, OutputFile, Project, ServerSchema, Target, check_project_output,
     create_project_files, write_output_files,
 };
 use eostudio_core::schema::presets;
@@ -1229,6 +1229,19 @@ fn write_output_tree(
     Ok(())
 }
 
+pub(crate) fn check_export_folder(
+    project: &Project,
+    project_dir: &Path,
+    out_dir: &Path,
+) -> Result<()> {
+    let root = project_dir.to_string_lossy();
+    let out = out_dir.to_string_lossy();
+    if let Err(refusal) = check_project_output(project, &root, &out) {
+        bail!("{refusal}");
+    }
+    Ok(())
+}
+
 fn write_client_file_tree(
     root: &Path,
     files: &[ClientFile],
@@ -1246,6 +1259,7 @@ fn export_client(project_dir: &Path, out_dir: &Path) -> Result<()> {
     let load_start = Instant::now();
     let mut project = Project::load(&NativeFs, &root)
         .with_context(|| format!("loading project {}", project_dir.display()))?;
+    check_export_folder(&project, project_dir, out_dir)?;
     let load_time = load_start.elapsed();
     let export_start = Instant::now();
     let files = client::export(&mut project, &NativeFs, &root)
@@ -1460,6 +1474,7 @@ fn export_vanilla(project_dir: &Path, out_dir: &Path) -> Result<()> {
     let load_start = Instant::now();
     let mut project = Project::load(&NativeFs, &root)
         .with_context(|| format!("loading project {}", project_dir.display()))?;
+    check_export_folder(&project, project_dir, out_dir)?;
     let load_time = load_start.elapsed();
     let export_start = Instant::now();
     let files = vanilla::export(&mut project)
@@ -1489,6 +1504,7 @@ fn export_client_drawing(
     let root = project_dir.to_string_lossy().into_owned();
     let project = Project::load(&NativeFs, &root)
         .with_context(|| format!("loading project {}", project_dir.display()))?;
+    check_export_folder(&project, project_dir, out_dir)?;
     let rendered: Vec<_> = formats
         .iter()
         .map(|format| {
@@ -1767,6 +1783,7 @@ fn export_eoserv(project_dir: &Path, out_dir: &Path, loss_json: Option<&Path>) -
     let load_start = Instant::now();
     let mut project = Project::load(&NativeFs, &root)
         .with_context(|| format!("loading project {}", project_dir.display()))?;
+    check_export_folder(&project, project_dir, out_dir)?;
     let load_time = load_start.elapsed();
     let export_start = Instant::now();
     let export = eoserv::export(&mut project)
@@ -1986,6 +2003,7 @@ fn export_deep(project_dir: &Path, out_dir: &Path, loss_json: Option<&Path>) -> 
     let load_start = Instant::now();
     let mut project = Project::load(&NativeFs, &root)
         .with_context(|| format!("loading project {}", project_dir.display()))?;
+    check_export_folder(&project, project_dir, out_dir)?;
     let load_time = load_start.elapsed();
     let export_start = Instant::now();
     let export = deep::export(&mut project)
@@ -2175,9 +2193,14 @@ fn build_project(
             (name.clone(), target)
         })
         .collect();
+    for (name, target) in &targets {
+        if let Err(refusal) = check_project_output(&project, &root, &target.output) {
+            bail!("target `{name}`: {refusal}");
+        }
+    }
     if !allow_outside {
         for (name, target) in &targets {
-            if let Some(outside) = classify_output(&root, &target.output) {
+            if let Ok(Some(outside)) = check_project_output(&project, &root, &target.output) {
                 bail!(
                     "target `{name}` builds into {}, which is outside the project folder; \
                      pass --allow-outside to build there",

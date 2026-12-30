@@ -74,11 +74,13 @@ pub use manifest::{
 #[cfg(not(target_arch = "wasm32"))]
 pub use native_fs::NativeFs;
 pub use output::{
-    OutputError, OutputFile, OutputPathError, validate_relative_path, write_output_files,
+    OutputError, OutputFile, OutputPathError, contains_git_part, validate_relative_path,
+    write_output_files,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use output_scope::{
-    OutsideOutput, OutsideOutputKind, classify_output, output_folder_key, resolve_output_folder,
+    OutputFolderRefusal, OutsideOutput, OutsideOutputKind, check_output_target,
+    check_project_output, classify_output, output_folder_key, resolve_output_folder,
 };
 
 pub const MANIFEST_FILE: &str = "eostudio.toml";

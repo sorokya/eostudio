@@ -134,6 +134,13 @@ pub trait Fs: Send + Sync {
         Ok(false)
     }
 
+    /// Checks the output folder itself (after resolving links) for a reserved
+    /// folder part such as `.git`. The default has no links.
+    fn check_output_root(&self, root: &str) -> Result<(), FsError> {
+        let _ = root;
+        Ok(())
+    }
+
     /// Checks that writing `relative` below `root` does not follow a link
     /// leading outside `root`. The default (in-memory) filesystem has no links.
     fn check_output_path(&self, root: &str, relative: &str) -> Result<(), FsError> {

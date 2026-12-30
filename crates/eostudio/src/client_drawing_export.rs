@@ -9,7 +9,7 @@ use bevel::{
     Label, ModalResult, TextColor, Ui,
 };
 use eostudio_core::client_tables::ClientCategory;
-use eostudio_core::project::{NativeFs, OutputFile, write_output_files};
+use eostudio_core::project::{NativeFs, OutputFile, check_project_output, write_output_files};
 use eostudio_formats::client_drawing::{
     self, ClientDrawingExportOptions, ClientDrawingFormat, parse_category,
 };
@@ -339,6 +339,16 @@ impl App {
         let Some(open) = self.open.as_ref() else {
             return;
         };
+        let root = open.path.to_string_lossy();
+        if let Err(refusal) = check_project_output(&open.project, &root, &output) {
+            let message = refusal.message().to_owned();
+            if let Some(dialog) = self.client_drawing_export_dialog.as_mut() {
+                dialog.last_error = message.clone();
+                update_dialog(ui, dialog);
+            }
+            status::set_message(ui, self.status, message);
+            return;
+        }
         let rendered = match client_drawing::render_client_drawing(
             &open.project.client_tables,
             format,

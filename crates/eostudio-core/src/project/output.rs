@@ -71,8 +71,16 @@ impl<'a> OutputFile<'a> {
 pub enum OutputError {
     #[error("cannot write {file}: {reason}")]
     InvalidPath { file: String, reason: String },
+    #[error("{message}")]
+    InvalidFolder { folder: String, message: String },
     #[error("cannot write {file}: {message}")]
     Fs { file: String, message: String },
+}
+
+/// Whether any part of `path` is `.git` in a Windows or macOS spelling.
+pub fn contains_git_part(path: &str) -> bool {
+    path.split(['/', '\\'])
+        .any(|part| !part.is_empty() && is_git_name(part))
 }
 
 /// Characters that Windows or macOS may ignore when comparing short names, or
@@ -99,7 +107,7 @@ fn fold_name(part: &str) -> String {
         .to_ascii_lowercase()
 }
 
-fn is_git_name(part: &str) -> bool {
+pub(crate) fn is_git_name(part: &str) -> bool {
     // A colon starts a Windows alternate data stream; test the name before
     // it too so `.git::$DATA` is still recognized as `.git`.
     let base = part.split(':').next().unwrap_or(part);
@@ -199,6 +207,21 @@ pub fn write_output_files(
     output_folder: &str,
     files: &[OutputFile<'_>],
 ) -> Result<usize, OutputError> {
+    let folder_message = "The output folder cannot be inside a .git folder. Choose another folder, for example build/vanilla.";
+    if contains_git_part(output_folder) {
+        return Err(OutputError::InvalidFolder {
+            folder: output_folder.to_owned(),
+            message: folder_message.to_owned(),
+        });
+    }
+    fs.check_output_root(output_folder)
+        .map_err(|error| OutputError::InvalidFolder {
+            folder: output_folder.to_owned(),
+            message: match error {
+                FsError::Other { message, .. } => message,
+                FsError::NotFound { .. } => folder_message.to_owned(),
+            },
+        })?;
     for file in files {
         if let Err(reason) = validate_relative_path(file.path) {
             return Err(OutputError::InvalidPath {
@@ -343,6 +366,23 @@ mod tests {
         let text = error.to_string();
         assert!(text.contains("passthrough/server/.git/config"), "{text}");
         assert!(fs.snapshot().is_empty(), "no file may be written");
+    }
+
+    #[test]
+    fn output_folder_with_git_part_is_refused_before_writing() {
+        let fs = MemoryFs::new();
+        for folder in [".git", "out/.git", "out/GIT~1", "out/.git::$DATA"] {
+            let error = write_output_files(&fs, folder, &[OutputFile::new("a.txt", b"a")])
+                .expect_err(folder);
+            let text = error.to_string();
+            assert!(
+                text.contains("Choose another folder, for example build/vanilla."),
+                "{folder}: {text}"
+            );
+            assert!(fs.snapshot().is_empty(), "{folder} wrote files");
+        }
+        assert!(contains_git_part("/tmp/out/.git"));
+        assert!(!contains_git_part("/tmp/out/git"));
     }
 
     #[test]

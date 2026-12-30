@@ -11,7 +11,7 @@ use bevel::{MessageButtons, MessageIcon, ModalResult, Ui};
 use eostudio_core::index::RefIndex;
 use eostudio_core::project::{
     DirEntry, Fs, FsError, Manifest, NativeFs, OutsideOutput, Project, Target, TargetFormat,
-    classify_output, create_project_files, ordered_target_names, output_folder_key,
+    check_project_output, create_project_files, ordered_target_names, output_folder_key,
 };
 use eostudio_core::schema::presets;
 use eostudio_core::validate;
@@ -912,33 +912,70 @@ impl App {
         }
         let mut outside: Vec<OutsideOutput> = Vec::new();
         let mut approvals: Vec<(String, String)> = Vec::new();
-        if !is_export {
+        let mut refused: Option<String> = None;
+        {
             let project_root = open.path.to_string_lossy().into_owned();
             let project_key = crate::settings::Settings::project_key(&open.path);
             let mut seen = BTreeSet::new();
-            let names: Vec<&str> = match &request {
-                JobRequest::Targets(names) => names.iter().map(String::as_str).collect(),
-                JobRequest::Export { .. } => Vec::new(),
+            let targets: Vec<(String, &Target)> = match &request {
+                JobRequest::Targets(names) => names
+                    .iter()
+                    .filter_map(|name| {
+                        open.project
+                            .manifest
+                            .targets
+                            .get(name)
+                            .map(|target| (name.clone(), target))
+                    })
+                    .collect(),
+                JobRequest::Export { label, target } => vec![(label.clone(), target)],
             };
-            for name in names {
-                let Some(target) = open.project.manifest.targets.get(name) else {
-                    continue;
-                };
-                let Some(folder) = classify_output(&project_root, &target.output) else {
-                    continue;
-                };
-                let output_key = output_folder_key(&folder.path);
-                if self
-                    .settings
-                    .build_output_allowed(&project_key, &output_key)
-                {
-                    continue;
-                }
-                approvals.push((project_key.clone(), output_key));
-                if seen.insert(folder.display.clone()) {
-                    outside.push(folder);
+            for (_name, target) in targets {
+                match check_project_output(&open.project, &project_root, &target.output) {
+                    Err(error) => {
+                        refused = Some(error.message().to_owned());
+                        break;
+                    }
+                    Ok(None) => continue,
+                    Ok(Some(_)) if is_export => continue,
+                    Ok(Some(folder)) => {
+                        let output_key = output_folder_key(&folder.path);
+                        if self
+                            .settings
+                            .build_output_allowed(&project_key, &output_key)
+                        {
+                            continue;
+                        }
+                        approvals.push((project_key.clone(), output_key));
+                        if seen.insert(folder.display.clone()) {
+                            outside.push(folder);
+                        }
+                    }
                 }
             }
+        }
+        if let Some(message) = refused {
+            self.log_output(ui, message.clone());
+            status::set_message(ui, self.status, "Output folder refused");
+            if is_export {
+                if let Some(dialog) = self.export_dialog.as_mut() {
+                    dialog.running = false;
+                    dialog.job_token = None;
+                    dialog.last_error = message.clone();
+                    ui[dialog.status_label].set_caption(message);
+                    ui[dialog.ok].set_enabled(true);
+                }
+            } else {
+                ui.message_box(
+                    self.form,
+                    &message,
+                    "Build",
+                    MessageIcon::Error,
+                    MessageButtons::Ok,
+                    |_| Msg::Work(WorkMsg::BuildOverrideResult(ModalResult::Cancel)),
+                );
+            }
+            return None;
         }
         if !outside.is_empty() {
             let message = crate::dialogs::output_consent::output_consent_message(&outside);

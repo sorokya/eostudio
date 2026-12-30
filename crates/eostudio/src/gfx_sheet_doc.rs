@@ -2481,6 +2481,10 @@ impl App {
             .as_ref()
             .map(|open| open.path.to_string_lossy().into_owned())
             .unwrap_or_default();
+        if let Err(refusal) = eostudio_core::project::check_project_output(&project, &root, path) {
+            self.show_sheet_error(ui, refusal.message());
+            return;
+        }
         let folder = std::path::Path::new(path);
         match purpose {
             GfxSheetFolderPurpose::Frames { doc, frames } => {

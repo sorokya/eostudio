@@ -579,6 +579,17 @@ impl Fs for NativeFs {
         Ok(!path_is_within(&canonical_root, &resolved))
     }
 
+    fn check_output_root(&self, root: &str) -> Result<(), FsError> {
+        let canonical = canonicalize_or_normalize(Path::new(root));
+        if super::output::contains_git_part(&canonical.to_string_lossy()) {
+            return Err(FsError::other(
+                root,
+                "The output folder cannot be inside a .git folder. Choose another folder, for example build/vanilla.",
+            ));
+        }
+        Ok(())
+    }
+
     fn check_output_path(&self, root: &str, relative: &str) -> Result<(), FsError> {
         resolve_output_path(root, relative).map(|_| ())
     }

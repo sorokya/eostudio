@@ -1893,6 +1893,10 @@ impl App {
             .as_ref()
             .map(|open| open.path.to_string_lossy().into_owned())
             .unwrap_or_default();
+        if let Err(refusal) = eostudio_core::project::check_project_output(&project, &root, &path) {
+            self.show_gfx_error(ui, "Export failed", refusal.message());
+            return;
+        }
         let folder = Path::new(&path);
         let extension = pick.format.extension();
         let mut outputs = Vec::new();
