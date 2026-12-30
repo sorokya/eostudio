@@ -183,6 +183,9 @@ pub(crate) struct AddFieldDialog {
     pub label: String,
     pub name: String,
     pub auto_name: bool,
+    /// Whether the user has edited the label or name yet; an untouched dialog
+    /// does not show an empty-label validation error.
+    touched: bool,
     pub parent_value: String,
     pub type_value: String,
     pub type_before_ref: Option<String>,
@@ -2899,7 +2902,12 @@ fn add_field_dialog_error(dialog: &AddFieldDialog, schema: &Schema) -> Option<St
 
 fn refresh_add_field_dialog(ui: &mut Ui<Msg>, dialog: &AddFieldDialog, schema: &Schema) {
     let error = add_field_dialog_error(dialog, schema);
-    ui[dialog.error].set_caption(error.clone().unwrap_or_default());
+    let untouched_empty_label = !dialog.touched && dialog.label.trim().is_empty();
+    ui[dialog.error].set_caption(if untouched_empty_label {
+        String::new()
+    } else {
+        error.clone().unwrap_or_default()
+    });
     ui[dialog.ok].set_enabled(error.is_none());
     let ref_chosen = !dialog.ref_value.is_empty();
     ui[dialog.type_combo].set_enabled(!ref_chosen);
@@ -3147,6 +3155,7 @@ fn open_add_field_dialog(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
         label: String::new(),
         name: "new_field".to_owned(),
         auto_name: true,
+        touched: false,
         parent_value: default_parent,
         type_value: default_type,
         type_before_ref: None,
@@ -3191,6 +3200,7 @@ fn add_field_option(
     };
     match key {
         AddFieldOption::Label => {
+            dialog.touched = true;
             dialog.label = value.to_owned();
             if dialog.auto_name {
                 dialog.name = field_name_from_label(value);
@@ -3199,6 +3209,7 @@ fn add_field_option(
             }
         }
         AddFieldOption::Name => {
+            dialog.touched = true;
             dialog.name = value.to_owned();
             dialog.auto_name = dialog.name == field_name_from_label(&dialog.label);
         }
