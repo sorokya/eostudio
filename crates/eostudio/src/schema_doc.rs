@@ -316,7 +316,7 @@ pub struct SchemaDoc {
     pub layout_split_label: Handle<Label>,
     pub layout_split_edit: Handle<Edit<Msg>>,
     pub layout_builds_label: Handle<Label>,
-    pub layout_builds_edit: Handle<Edit<Msg>>,
+    pub layout_builds_checks: [Handle<bevel::CheckBox<Msg>>; 4],
     pub layout_header_add_btn: Handle<Button<Msg>>,
     pub layout_header_remove_btn: Handle<Button<Msg>>,
     pub layout_header_grid: Handle<Grid<Msg>>,
@@ -1580,6 +1580,9 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: SchemaMsg
         SchemaMsg::LayoutBuilds { doc, text } => {
             layout_settings_edit(app, ui, &doc, LayoutSetting::Builds, &text);
         }
+        SchemaMsg::LayoutBuildToggle { doc, build, on } => {
+            layout_builds_toggle(app, ui, &doc, build, on);
+        }
         SchemaMsg::FieldCell {
             doc,
             row,
@@ -2411,6 +2414,80 @@ fn icon_edit(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, row: usize) {
                 command,
                 "edit record type icon",
                 false,
+                |_| {},
+            );
+        }
+        Err(error) => status::set_message(ui, app.status, error),
+    }
+}
+
+fn layout_builds_toggle(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    doc_key: &DocKey,
+    toggled: BuildKind,
+    on: bool,
+) {
+    let Some(table) = schema_table(doc_key) else {
+        return;
+    };
+    let Some(open) = app.open.as_ref() else {
+        return;
+    };
+    let Some(schema) = open.project.schema(&table) else {
+        return;
+    };
+    let Some(state) =
+        document_index(app, doc_key).and_then(|index| app.documents[index].schema_doc.as_ref())
+    else {
+        return;
+    };
+    let Some(format) = state.selected_layout_name().map(str::to_owned) else {
+        return;
+    };
+    let Some(layout) = schema.layout(format.as_str()) else {
+        return;
+    };
+    let current_builds = eostudio_core::schema::resolved_builds(schema, &format, layout);
+    let builds: Vec<BuildKind> = BuildKind::ALL
+        .iter()
+        .copied()
+        .filter(|build| {
+            if *build == toggled {
+                on
+            } else {
+                current_builds.contains(build)
+            }
+        })
+        .collect();
+    if builds.is_empty() {
+        status::set_message(ui, app.status, "Choose at least one build.");
+        refresh_schema_doc(app, ui, doc_key);
+        return;
+    }
+    let entry = eostudio_core::schema::file_entry_for_layout(schema, &format, layout);
+    let settings = LayoutFileSettings {
+        file: layout
+            .file
+            .clone()
+            .or_else(|| entry.as_ref().map(|entry| entry.file.clone())),
+        split: layout
+            .split
+            .or_else(|| entry.as_ref().and_then(|entry| entry.split)),
+        builds: Some(builds),
+    };
+    let command = with_project_command(app, &table, |project, table| {
+        SchemaCommand::set_layout_file_settings(project, table, format.clone(), settings.clone())
+    });
+    match command {
+        Ok(command) => {
+            run_command(
+                app,
+                ui,
+                doc_key,
+                &table,
+                command,
+                "edit file builds",
                 |_| {},
             );
         }

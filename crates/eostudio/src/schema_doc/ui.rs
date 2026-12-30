@@ -1,16 +1,16 @@
 //! Widgets, refresh and layout for the schema editor document.
 
 use bevel::{
-    Button, Canvas, ColorRole, Column, ComboBox, ComboStyle, Edit, Grid, GridColumn, Handle, Image,
-    ImageList, Label, ListBox, ListItem, ListView, ListViewStyle, Memo, PageControl, Panel, Point,
-    Rect, ScrollBars, ScrollBox, TabSheet, TextColor, Ui,
+    Button, Canvas, CheckBox, ColorRole, Column, ComboBox, ComboStyle, Edit, Grid, GridColumn,
+    Handle, Image, ImageList, Label, ListBox, ListItem, ListView, ListViewStyle, Memo, PageControl,
+    Panel, Point, Rect, ScrollBars, ScrollBox, TabSheet, TextColor, Ui,
 };
 use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{ThumbKey, ThumbService, record_icon};
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
 use eostudio_core::record::{Record, Value, refs_to_ids};
-use eostudio_core::schema::{Role, Schema};
+use eostudio_core::schema::{BuildKind, Role, Schema};
 use eostudio_core::schema_edit::{SchemaFieldPath, encode_sample};
 
 use super::{
@@ -885,22 +885,36 @@ pub(super) fn build(
         scrolls[TAB_LAYOUTS],
         label("Builds:", false).bounds(0, 0, 44, 14),
     );
-    let layout_builds_edit = ui.add(
-        scrolls[TAB_LAYOUTS],
-        Edit::new("")
-            .accessible_name("File builds")
-            .hint("Builds that contain this file: Server, Client, EOSERV, Deep")
-            .bounds(0, 0, 180, 21)
-            .on_change({
-                let doc = doc_key.clone();
-                move |text| {
-                    Msg::Schema(SchemaMsg::LayoutBuilds {
-                        doc: doc.clone(),
-                        text,
-                    })
-                }
-            }),
-    );
+    let mut layout_builds_checks = Vec::new();
+    for (title, build) in [
+        ("Server", BuildKind::Server),
+        ("Client", BuildKind::Client),
+        ("EOSERV", BuildKind::Eoserv),
+        ("Deep", BuildKind::Deep),
+    ] {
+        let check = ui.add(
+            scrolls[TAB_LAYOUTS],
+            CheckBox::new(title)
+                .accessible_name(title)
+                .hint("Include this file in the build")
+                .checked(true)
+                .bounds(0, 0, 50, 17)
+                .on_change({
+                    let doc = doc_key.clone();
+                    move |on| {
+                        Msg::Schema(SchemaMsg::LayoutBuildToggle {
+                            doc: doc.clone(),
+                            build,
+                            on,
+                        })
+                    }
+                }),
+        );
+        layout_builds_checks.push(check);
+    }
+    let layout_builds_checks: [Handle<CheckBox<Msg>>; 4] = layout_builds_checks
+        .try_into()
+        .expect("four build check boxes");
     let layout_header_label = ui.add(
         scrolls[TAB_LAYOUTS],
         label("File Header", true).bounds(0, 0, 100, 14),
@@ -1154,7 +1168,7 @@ pub(super) fn build(
         layout_split_label,
         layout_split_edit,
         layout_builds_label,
-        layout_builds_edit,
+        layout_builds_checks,
         layout_header_add_btn,
         layout_header_remove_btn,
         layout_header_grid,
@@ -1901,14 +1915,14 @@ fn refresh_layouts(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
         {
             ui[state.layout_header_magic_edit].set_text("");
         }
-        for (handle, text) in [
-            (state.layout_file_edit, String::new()),
-            (state.layout_split_edit, String::new()),
-            (state.layout_builds_edit, String::new()),
-        ] {
+        for handle in [state.layout_file_edit, state.layout_split_edit] {
             if !ui[handle].text().is_empty() && !ui.has_focus(handle) {
-                ui[handle].set_text(text);
+                ui[handle].set_text("");
             }
+            ui[handle].set_enabled(false);
+        }
+        for handle in state.layout_builds_checks {
+            ui[handle].set_checked(false);
             ui[handle].set_enabled(false);
         }
         ui[state.layout_header_grid].set_cells(Vec::<Vec<String>>::new());
@@ -1951,15 +1965,12 @@ fn refresh_layouts(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
     } else {
         Vec::new()
     };
-    let builds_text = super::builds_text(&builds);
-    if ui[state.layout_builds_edit].text() != builds_text && !ui.has_focus(state.layout_builds_edit)
-    {
-        ui[state.layout_builds_edit].set_text(builds_text);
-        ui[state.layout_builds_edit].select(0, 0);
+    for (index, handle) in state.layout_builds_checks.into_iter().enumerate() {
+        ui[handle].set_checked(builds.contains(&BuildKind::ALL[index]));
+        ui[handle].set_enabled(true);
     }
     ui[state.layout_file_edit].set_enabled(true);
     ui[state.layout_split_edit].set_enabled(true);
-    ui[state.layout_builds_edit].set_enabled(true);
     let header_cells: Vec<Vec<String>> = layout
         .header
         .items
@@ -2781,19 +2792,24 @@ fn layout_layouts(ui: &mut Ui<Msg>, state: &mut SchemaDoc, content_w: i32, h: i3
     let split_label_w = 88;
     let split_edit_w = 56;
     let builds_label_w = 44;
-    let file_edit_w = ((full_w * 32) / 100).clamp(110, 250);
-    let builds_edit_w = (full_w
-        - file_label_w
-        - 4
-        - file_edit_w
-        - 8
-        - split_label_w
-        - 4
-        - split_edit_w
-        - 8
-        - builds_label_w
-        - 4)
-    .max(90);
+    let build_gap = 4;
+    let build_widths = [54, 50, 64, 44];
+    let builds_span =
+        build_widths.iter().sum::<i32>() + build_gap * (build_widths.len() as i32 - 1);
+    let file_edit_w = ((full_w * 32) / 100).max(110).min(250).min(
+        (full_w
+            - file_label_w
+            - 4
+            - 8
+            - split_label_w
+            - 4
+            - split_edit_w
+            - 8
+            - builds_label_w
+            - 4
+            - builds_span)
+            .max(60),
+    );
     set_bounds!(
         ui,
         state.layout_file_label,
@@ -2836,14 +2852,12 @@ fn layout_layouts(ui: &mut Ui<Msg>, state: &mut SchemaDoc, content_w: i32, h: i3
         builds_label_w,
         14,
     );
-    set_bounds!(
-        ui,
-        state.layout_builds_edit,
-        builds_x + builds_label_w + 4,
-        file_row_y,
-        builds_edit_w,
-        21,
-    );
+    let mut build_x = builds_x + builds_label_w + 4;
+    for (index, handle) in state.layout_builds_checks.into_iter().enumerate() {
+        let width = build_widths[index];
+        set_bounds!(ui, handle, build_x, file_row_y + 2, width, 17);
+        build_x += width + build_gap;
+    }
     set_bounds!(
         ui,
         state.layout_header_label,

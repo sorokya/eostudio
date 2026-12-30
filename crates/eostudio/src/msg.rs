@@ -839,6 +839,12 @@ pub enum SchemaMsg {
         doc: DocKey,
         text: String,
     },
+    /// One build check box toggled in the schema editor's layout settings.
+    LayoutBuildToggle {
+        doc: DocKey,
+        build: eostudio_core::schema::BuildKind,
+        on: bool,
+    },
     FieldCell {
         doc: DocKey,
         row: usize,
