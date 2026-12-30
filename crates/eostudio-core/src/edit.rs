@@ -1311,12 +1311,13 @@ impl Command {
                 Ok(())
             }
             Self::DeleteSchema { table, lock, .. } => {
-                if project.take_schema(table).is_none() {
+                if !project.schemas.contains_key(table) {
                     return Err(EditError::Schema(format!(
                         "the schema `{table}` does not exist"
                     )));
                 }
                 project.remove_schema_table_data(table);
+                project.take_schema(table);
                 if lock.is_some() {
                     project.lock.remove_table(table);
                     project.mark_lock_dirty();
@@ -1674,8 +1675,8 @@ impl Command {
                 .revert(project, refs)
                 .map_err(|error| EditError::Schema(error.to_string())),
             Self::CreateSchema { table, .. } => {
-                project.take_schema(table);
                 project.remove_schema_table_data(table);
+                project.take_schema(table);
                 *refs = RefIndex::build(project);
                 Ok(())
             }
@@ -8920,6 +8921,54 @@ mod tests {
         let header = &moved.map_documents[&map_key].header;
         assert_eq!(header.get("relog_x"), Some(&Value::Int(1)));
         assert_eq!(header.get("relog_y"), Some(&Value::Int(1)));
+    }
+
+    #[test]
+    fn deleting_an_attached_schema_clears_owner_files_on_save_and_undo_restores_after_reopen() {
+        let (mut project, mut refs, npc, _item) = setup();
+        let fs = crate::project::MemoryFs::new();
+        project.save(&fs, "proj").unwrap();
+        let npc_text = |fs: &crate::project::MemoryFs| {
+            String::from_utf8(fs.snapshot()["proj/npcs/npc.toml"].clone()).unwrap()
+        };
+        let baseline_npc = npc_text(&fs);
+        assert!(baseline_npc.contains("[drops]"), "{baseline_npc}");
+
+        let command = delete_schema_command(&project, "drops").unwrap();
+        command.validate(&project).unwrap();
+        command.apply(&mut project, &mut refs).unwrap();
+        assert!(project.schema("drops").is_none());
+        assert!(!project.attached.contains_key("drops"));
+        project.save(&fs, "proj").unwrap();
+
+        let saved_npc = npc_text(&fs);
+        assert!(!saved_npc.contains("[drops]"), "{saved_npc}");
+        let mut reopened = Project::load(&fs, "proj").unwrap();
+        assert!(
+            reopened.broken_files.is_empty(),
+            "{:?}",
+            reopened.broken_files
+        );
+        assert!(reopened.schema("drops").is_none());
+        assert!(reopened.tables["npcs"].contains_key(&npc.key));
+
+        let mut reopened_refs = RefIndex::build(&reopened);
+        command.revert(&mut reopened, &mut reopened_refs).unwrap();
+        assert!(reopened.schema("drops").is_some());
+        let attached = &reopened.attached["drops"][&npc.key];
+        assert_eq!(attached.len(), 1);
+        let rows = match attached[0].get("drops") {
+            Some(Value::List(rows)) => rows.len(),
+            other => panic!("drops list: {other:?}"),
+        };
+        assert_eq!(rows, 2);
+        assert_index_consistent(&reopened, &reopened_refs);
+        reopened.save(&fs, "proj").unwrap();
+
+        let after = Project::load(&fs, "proj").unwrap();
+        assert!(after.broken_files.is_empty(), "{:?}", after.broken_files);
+        assert!(after.schema("drops").is_some());
+        assert_eq!(after.attached["drops"][&npc.key].len(), 1);
     }
 
     #[test]
