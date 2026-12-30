@@ -2007,3 +2007,65 @@ fn warp_highlight_fills_groups_marks_landings_fades_others_and_lines_warp_to_lan
     );
     let _ = WARP_LOCAL_MARKER;
 }
+
+#[test]
+fn old_odd_map_schema_values_draw_with_fallbacks_without_panicking() {
+    let source = presets::preset_sources("0.3.x")
+        .into_iter()
+        .find(|(table, _)| *table == "maps")
+        .expect("maps preset")
+        .1;
+    let source = source.replacen("color = \"#8a8f98\"", "color = \"#fff\"", 1);
+    let source = source.replacen("glyph = \"wall\"", "glyph = \"my-wall\"", 1);
+    let source = source.replacen(
+        "# Grid layers: the tile-spec grid.",
+        "[[map.graphic_layers]]\nkey = \"My Picture!\"\nlabel = \"Odd Picture\"\ngfx = \"gfx003\"\npass = \"row\"\nanchor = \"top_left\"\n\n# Grid layers: the tile-spec grid.",
+        1,
+    );
+    let schema = Schema::parse("schema/maps.toml", &source, presets::TABLE_NAMES)
+        .expect("odd old map schema loads");
+    let style = crate::map::spec_style(&schema, 0);
+    assert_eq!(style.color, [140, 140, 140], "fallback colour");
+    assert_eq!(style.glyph, crate::map::SpecGlyph::Reserved);
+    let bitmap = crate::map::spec_bitmap(&schema, 0);
+    assert_eq!((bitmap.width, bitmap.height), (64, 32));
+
+    let mut map = MapDocument::empty(&schema);
+    set_map_name(&mut map, &schema, "Odd");
+    set_map_size(&mut map, &schema, 2, 2);
+    map.graphic_layers
+        .get_mut("ground")
+        .expect("ground")
+        .rows
+        .push(GraphicRow {
+            y: 0,
+            tiles: vec![GraphicTile { x: 0, graphic: 1 }],
+        });
+    map.grid_layers
+        .get_mut("specs")
+        .expect("specs")
+        .rows
+        .push(GridRow {
+            y: 0,
+            tiles: vec![GridTile {
+                x: 0,
+                value: Value::Enum("wall".into()),
+            }],
+        });
+    let mut source = MemoryBitmapSource::new();
+    source.insert(key(3, 101), solid(64, 32, [10, 20, 30, 255]));
+    let options = MapRenderOptions::default()
+        .with_center(0, 0)
+        .with_editor_overlays(true);
+    let mut hooks = RecordingHook::default();
+    let scene = map_scene(
+        &map,
+        &schema,
+        IRect::new(0, 0, 620, 300),
+        &Clock::from_ticks(0),
+        &source,
+        &options,
+        &mut hooks,
+    );
+    assert!(!scene.sprites.is_empty(), "odd old schema still draws");
+}

@@ -1589,15 +1589,6 @@ impl<'a> Validator<'a> {
             let raw = layer.get_ref();
             let key = raw.key.get_ref().clone();
             let path = format!("{base}.graphic_layers.{key}");
-            if let Err(error) = crate::keys::Key::new(key.clone()) {
-                self.error(
-                    raw.key.span(),
-                    format!("{path}.key"),
-                    SchemaErrorKind::InvalidMapLayer {
-                        message: format!("invalid layer key `{key}`: {error}"),
-                    },
-                );
-            }
             if !keys.insert(key.clone()) {
                 self.error(
                     raw.key.span(),
@@ -1791,15 +1782,6 @@ impl<'a> Validator<'a> {
             let raw = layer.get_ref();
             let key = raw.key.get_ref().clone();
             let path = format!("{base}.grid_layers.{key}");
-            if let Err(error) = crate::keys::Key::new(key.clone()) {
-                self.error(
-                    raw.key.span(),
-                    format!("{path}.key"),
-                    SchemaErrorKind::InvalidMapLayer {
-                        message: format!("invalid layer key `{key}`: {error}"),
-                    },
-                );
-            }
             if !keys.insert(key.clone()) {
                 self.error(
                     raw.key.span(),
@@ -1848,15 +1830,6 @@ impl<'a> Validator<'a> {
             let raw = layer.get_ref();
             let key = raw.key.get_ref().clone();
             let path = format!("{base}.entity_layers.{key}");
-            if let Err(error) = crate::keys::Key::new(key.clone()) {
-                self.error(
-                    raw.key.span(),
-                    format!("{path}.key"),
-                    SchemaErrorKind::InvalidMapLayer {
-                        message: format!("invalid layer key `{key}`: {error}"),
-                    },
-                );
-            }
             if !keys.insert(key.clone()) {
                 self.error(
                     raw.key.span(),
@@ -2169,31 +2142,6 @@ impl<'a> Validator<'a> {
                 }
                 _ => {
                     invalid(self, "expected a resource reference string".to_owned());
-                    return None;
-                }
-            },
-            "color" => match &converted {
-                EnumAttrValue::String(text) if is_hex_color(text) => {}
-                EnumAttrValue::String(text) => {
-                    invalid(self, format!("color `{text}` must look like #rrggbb"));
-                    return None;
-                }
-                _ => {
-                    invalid(self, "expected a colour string like #rrggbb".to_owned());
-                    return None;
-                }
-            },
-            "glyph" => match &converted {
-                EnumAttrValue::String(text) if valid_map_glyph(text) => {}
-                EnumAttrValue::String(text) => {
-                    invalid(
-                        self,
-                        format!("glyph `{text}` must be one character or a symbol name"),
-                    );
-                    return None;
-                }
-                _ => {
-                    invalid(self, "expected a symbol name string".to_owned());
                     return None;
                 }
             },

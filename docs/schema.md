@@ -649,10 +649,11 @@ values as `level-above-cap`.
   encoding capacity) and malformed layout constructs (`invalid_layout`,
   `unknown_encoding`, `unknown_prefix`, `unknown_header_role`);
 - map layer errors (`invalid_map_layer`, `duplicate_map_layer`,
-  `unknown_map_layer_role`): layer keys must be lowercase slugs like record
-  keys (lowercase letters, digits, `_` and `-`, at most 64 characters),
-  `marker_color` and tile-spec `color` attributes must look like `#rrggbb`,
-  and `marker_glyph`/`glyph` must be one character or a symbol name;
+  `unknown_map_layer_role`): `marker_color` must look like `#rrggbb` and
+  `marker_glyph` must be one character or a symbol name. Older `color`/`glyph`
+  enum attributes and layer keys that release 0.1.0 accepted are kept unchanged
+  and fall back to the renderer defaults instead of stopping the project from
+  loading;
 - TOML syntax/type errors (`toml`), located using `toml::de::Error::span`.
 
 ## Map schemas
@@ -660,9 +661,11 @@ values as `level-above-cap`.
 The built-in `maps.toml` project schema describes EMF maps. It uses
 the same fields, enums, enum attributes, groups and layouts as record schemas,
 with four map-specific extensions. Header fields are ordinary top-level
-`[[fields]]`; each layer below is keyed by a unique lowercase slug that is also
-its map-TOML section name and its synthetic field name in the single-document
-layout.
+`[[fields]]`; each layer below is keyed by a unique name that is also its
+map-TOML section name and its synthetic field name in the single-document
+layout. The schema editor creates lowercase slug keys, `#rrggbb` colors and
+one-character or built-in symbol glyphs; odd keys and `color`/`glyph` values
+from older projects stay in the file unchanged.
 
 ### Graphic layers
 

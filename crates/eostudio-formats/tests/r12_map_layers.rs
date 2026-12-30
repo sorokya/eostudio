@@ -8,7 +8,9 @@ use eostudio_core::map_model::{
 };
 use eostudio_core::project::MemoryFs;
 use eostudio_core::record::{Record, Value};
-use eostudio_core::schema::{DefaultValue, EditorHints, Field, FieldType, Role, Schema, presets};
+use eostudio_core::schema::{
+    DefaultValue, EditorHints, EnumAttrValue, Field, FieldType, Role, Schema, presets,
+};
 use eostudio_core::schema_edit::{SchemaCommand, default_entity_layer, default_graphic_layer};
 use eostudio_formats::emf::{EMF_LAYOUT, decode_map, encode_map};
 
@@ -517,4 +519,177 @@ fn r12_unstored_map_losses_appear_once_in_every_export_and_only_with_maps() {
     assert_eq!(count(&eoserv.losses), (0, 0));
     let deep = eostudio_formats::deep::export(&mut project).expect("deep export without maps");
     assert_eq!(count(&deep.losses), (0, 0));
+}
+
+fn odd_or_normal_maps_source(odd: bool) -> String {
+    let source = presets::preset_sources("0.3.x")
+        .into_iter()
+        .find(|(table, _)| *table == "maps")
+        .expect("maps preset")
+        .1;
+    let (color, glyph) = if odd {
+        ("#fff", "my-wall")
+    } else {
+        ("#8a8f98", "wall")
+    };
+    let source = source.replacen("color = \"#8a8f98\"", &format!("color = \"{color}\""), 1);
+    let source = source.replacen("glyph = \"wall\"", &format!("glyph = \"{glyph}\""), 1);
+    let (music_color, music_glyph) = if odd {
+        ("gray", "")
+    } else {
+        ("#8a8f98", "wall")
+    };
+    let source = source.replacen(
+        "[enum_attrs.MusicControl.finish_play_repeat]\nlabel = \"Finish, Repeat\"",
+        &format!(
+            "[enum_attrs.MusicControl.finish_play_repeat]\nlabel = \"Finish, Repeat\"\ncolor = \"{music_color}\"\nglyph = \"{music_glyph}\""
+        ),
+        1,
+    );
+    let (picture_key, grid_key, objects_key) = if odd {
+        ("My Picture!", "My Grid!", "My Objects!")
+    } else {
+        ("odd_picture", "odd_grid", "odd_objects")
+    };
+    let source = source.replacen(
+        "# Grid layers: the tile-spec grid.",
+        &format!(
+            "[[map.graphic_layers]]\nkey = \"{picture_key}\"\nlabel = \"Odd Picture\"\ngfx = \"gfx003\"\npass = \"row\"\nanchor = \"top_left\"\n\n# Grid layers: the tile-spec grid."
+        ),
+        1,
+    );
+    let source = source.replacen(
+        "[[map.grid_layers]]\nkey = \"specs\"",
+        &format!(
+            "[[map.grid_layers]]\nkey = \"{grid_key}\"\nlabel = \"Odd Grid\"\nenum = \"TileSpec\"\nfield = \"odd_tile_spec\"\n\n[[map.grid_layers]]\nkey = \"specs\""
+        ),
+        1,
+    );
+    source.replacen(
+        "[[map.entity_layers]]\nkey = \"spawns\"",
+        &format!(
+            "[[map.entity_layers]]\nkey = \"{objects_key}\"\nlabel = \"Odd Objects\"\nstack = false\nrow_grouped = false\n\n[[map.entity_layers]]\nkey = \"spawns\""
+        ),
+        1,
+    )
+}
+
+fn project_with_maps_source(source: &str) -> eostudio_core::project::Project {
+    let mut project =
+        eostudio_core::project::Project::from_preset("0.3.x", "Odd Maps").expect("preset");
+    let schema = Schema::parse("schema/maps.toml", source, presets::TABLE_NAMES)
+        .expect("odd maps schema loads");
+    project.schemas.insert("maps".to_owned(), schema.clone());
+    project
+        .schema_files
+        .insert("maps".to_owned(), source.as_bytes().to_vec());
+    let mut map = MapDocument::empty(&schema);
+    map.header
+        .insert("name".into(), Value::Str("Test Map".into()));
+    map.header.insert("width".into(), Value::Int(10));
+    map.header.insert("height".into(), Value::Int(10));
+    map.graphic_layers
+        .get_mut("ground")
+        .expect("ground")
+        .rows
+        .push(GraphicRow {
+            y: 0,
+            tiles: vec![GraphicTile { x: 0, graphic: 1 }],
+        });
+    map.grid_layers
+        .get_mut("specs")
+        .expect("specs")
+        .rows
+        .push(GridRow {
+            y: 0,
+            tiles: vec![GridTile {
+                x: 0,
+                value: Value::Enum("wall".into()),
+            }],
+        });
+    project.insert_map_document(Key::new("test_map").unwrap(), map);
+    project
+}
+
+#[test]
+fn r12_odd_old_map_values_load_export_identically_and_survive_edits() {
+    let odd_source = odd_or_normal_maps_source(true);
+    let normal_source = odd_or_normal_maps_source(false);
+    let mut odd = project_with_maps_source(&odd_source);
+    let mut normal = project_with_maps_source(&normal_source);
+
+    let odd_vanilla = eostudio_formats::vanilla::export_with_losses(&mut odd)
+        .expect("odd vanilla export")
+        .files
+        .into_iter()
+        .map(|file| (file.path, file.bytes))
+        .collect::<Vec<_>>();
+    let normal_vanilla = eostudio_formats::vanilla::export_with_losses(&mut normal)
+        .expect("normal vanilla export")
+        .files
+        .into_iter()
+        .map(|file| (file.path, file.bytes))
+        .collect::<Vec<_>>();
+    assert_eq!(odd_vanilla, normal_vanilla, "vanilla bytes");
+
+    let odd_eoserv = eostudio_formats::eoserv::export(&mut odd)
+        .expect("odd eoserv export")
+        .files
+        .into_iter()
+        .map(|file| (file.path, file.bytes))
+        .collect::<Vec<_>>();
+    let normal_eoserv = eostudio_formats::eoserv::export(&mut normal)
+        .expect("normal eoserv export")
+        .files
+        .into_iter()
+        .map(|file| (file.path, file.bytes))
+        .collect::<Vec<_>>();
+    assert_eq!(odd_eoserv, normal_eoserv, "eoserv bytes");
+
+    let odd_deep = eostudio_formats::deep::export(&mut odd)
+        .expect("odd deep export")
+        .files
+        .into_iter()
+        .map(|file| (file.path, file.bytes))
+        .collect::<Vec<_>>();
+    let normal_deep = eostudio_formats::deep::export(&mut normal)
+        .expect("normal deep export")
+        .files
+        .into_iter()
+        .map(|file| (file.path, file.bytes))
+        .collect::<Vec<_>>();
+    assert_eq!(odd_deep, normal_deep, "deep bytes");
+
+    // Editing another field keeps every odd old value unchanged in the file.
+    let mut refs = RefIndex::build(&odd);
+    let mut layer = odd
+        .schema("maps")
+        .unwrap()
+        .graphic_layer("My Picture!")
+        .unwrap()
+        .clone();
+    layer.label = "Renamed Picture".into();
+    let command = SchemaCommand::update_graphic_layer(&odd, "My Picture!", layer, None)
+        .expect("edit odd-key layer");
+    apply(&command, &mut odd, &mut refs);
+    let command = SchemaCommand::set_enum_attr(
+        &odd,
+        "maps",
+        "TileSpec",
+        "wall",
+        "label",
+        Some(EnumAttrValue::String("Wall Renamed".into())),
+    )
+    .expect("edit odd tile type");
+    apply(&command, &mut odd, &mut refs);
+    let saved = std::str::from_utf8(&odd.schema_files["maps"]).expect("schema text");
+    assert!(saved.contains("key = \"My Picture!\""), "{saved}");
+    assert!(saved.contains("key = \"My Grid!\""), "{saved}");
+    assert!(saved.contains("key = \"My Objects!\""), "{saved}");
+    assert!(saved.contains("color = \"#fff\""), "{saved}");
+    assert!(saved.contains("glyph = \"my-wall\""), "{saved}");
+    assert!(saved.contains("color = \"gray\""), "{saved}");
+    assert!(saved.contains("glyph = \"\""), "{saved}");
+    assert!(saved.contains("label = \"Renamed Picture\""), "{saved}");
+    assert!(saved.contains("label = \"Wall Renamed\""), "{saved}");
 }

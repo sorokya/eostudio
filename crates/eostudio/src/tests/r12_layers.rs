@@ -3005,3 +3005,131 @@ fn r12_maps_file_layouts_hides_file_settings_and_fits() {
         save_app_screenshot(&mut h, &format!("r12-maps-file-layouts-{label}.png"));
     }
 }
+
+#[test]
+fn r12_odd_old_layer_and_tile_values_survive_editor_edits() {
+    let source = eostudio_core::schema::presets::preset_sources("0.3.x")
+        .into_iter()
+        .find(|(table, _)| *table == "maps")
+        .expect("maps preset")
+        .1;
+    let source = source.replacen("color = \"#8a8f98\"", "color = \"#fff\"", 1);
+    let source = source.replacen("glyph = \"wall\"", "glyph = \"my-wall\"", 1);
+    let source = source.replacen(
+        "# Grid layers: the tile-spec grid.",
+        "[[map.graphic_layers]]\nkey = \"My Picture!\"\nlabel = \"Odd Picture\"\ngfx = \"gfx003\"\npass = \"row\"\nanchor = \"top_left\"\n\n# Grid layers: the tile-spec grid.",
+        1,
+    );
+    let source = source.replacen(
+        "[[map.entity_layers]]\nkey = \"spawns\"",
+        "[[map.entity_layers]]\nkey = \"My Objects!\"\nlabel = \"Odd Objects\"\nstack = false\nrow_grouped = false\n\n[[map.entity_layers]]\nkey = \"spawns\"",
+        1,
+    );
+
+    let temp = TempDir::new("r12-odd-editor");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&project_dir).expect("project dir");
+    let root = project_dir.to_string_lossy().into_owned();
+    let mut project = Project::from_preset("0.3.x", "Odd Editor").expect("preset");
+    let schema = eostudio_core::schema::Schema::parse(
+        "schema/maps.toml",
+        &source,
+        eostudio_core::schema::presets::TABLE_NAMES,
+    )
+    .expect("odd maps schema loads");
+    project.set_schema("maps", schema, source.as_bytes().to_vec());
+    project.ensure_schema_table("maps");
+    project.save(&NativeFs, &root).expect("save project");
+
+    let config = temp.path.join("config");
+    fs::create_dir_all(&config).expect("config dir");
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(
+            h.wait_for_message(std::time::Duration::from_secs(30)),
+            "project load timed out"
+        );
+    }
+    let main_form = h.app().form;
+    h.ui().set_form_size(main_form, 1024, 768);
+    h.paint();
+    h.paint();
+    let doc = DocKey::Schema("maps".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    settle(&mut h);
+    tab(&mut h, &doc, 1);
+    settle(&mut h);
+
+    let rows = schema_state(&h, &doc).layers.as_ref().unwrap().rows.clone();
+    let picture_row = rows
+        .iter()
+        .position(|row| row.key == "My Picture!")
+        .expect("odd picture layer row");
+    send_schema(
+        &mut h,
+        SchemaMsg::LayerSelect {
+            doc: doc.clone(),
+            row: picture_row,
+        },
+    );
+    send_schema(
+        &mut h,
+        SchemaMsg::LayerSetting {
+            doc: doc.clone(),
+            key: "name".into(),
+            value: "Renamed Picture".into(),
+        },
+    );
+    let objects_row = rows
+        .iter()
+        .position(|row| row.key == "My Objects!")
+        .expect("odd objects layer row");
+    send_schema(
+        &mut h,
+        SchemaMsg::LayerSelect {
+            doc: doc.clone(),
+            row: objects_row,
+        },
+    );
+    send_schema(
+        &mut h,
+        SchemaMsg::LayerSetting {
+            doc: doc.clone(),
+            key: "name".into(),
+            value: "Renamed Objects".into(),
+        },
+    );
+    let tiles_row = rows
+        .iter()
+        .position(|row| row.kind == crate::schema_doc::layers::LayerKind::TileTypes)
+        .expect("tile types row");
+    send_schema(
+        &mut h,
+        SchemaMsg::LayerSelect {
+            doc: doc.clone(),
+            row: tiles_row,
+        },
+    );
+    send_schema(
+        &mut h,
+        SchemaMsg::LayerTileCell {
+            doc: doc.clone(),
+            row: 0,
+            col: 0,
+            text: "Wall Renamed".into(),
+        },
+    );
+
+    let saved = {
+        let project = &h.app().open.as_ref().unwrap().project;
+        String::from_utf8(project.schema_files["maps"].clone()).expect("schema text")
+    };
+    assert!(saved.contains("key = \"My Picture!\""), "{saved}");
+    assert!(saved.contains("key = \"My Objects!\""), "{saved}");
+    assert!(saved.contains("color = \"#fff\""), "{saved}");
+    assert!(saved.contains("glyph = \"my-wall\""), "{saved}");
+    assert!(saved.contains("label = \"Renamed Picture\""), "{saved}");
+    assert!(saved.contains("label = \"Renamed Objects\""), "{saved}");
+    assert!(saved.contains("label = \"Wall Renamed\""), "{saved}");
+}

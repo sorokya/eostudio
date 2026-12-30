@@ -2774,6 +2774,14 @@ fn is_hex_color(text: &str) -> bool {
     hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+fn truncate_key(text: &str, max: usize) -> String {
+    let mut out: String = text.chars().take(max).collect();
+    while out.ends_with('_') {
+        out.pop();
+    }
+    out
+}
+
 fn slug_from_name(name: &str) -> String {
     let mut out = String::new();
     let mut previous_sep = false;
@@ -2792,9 +2800,20 @@ fn slug_from_name(name: &str) -> String {
     if out.is_empty() {
         "layer".to_owned()
     } else if out.chars().next().is_some_and(|ch| ch.is_ascii_digit()) {
-        format!("layer_{out}")
+        let mut prefixed = format!("layer_{out}");
+        prefixed = truncate_key(&prefixed, eostudio_core::keys::MAX_KEY_LEN);
+        if prefixed.is_empty() {
+            "layer".to_owned()
+        } else {
+            prefixed
+        }
     } else {
-        out
+        let truncated = truncate_key(&out, eostudio_core::keys::MAX_KEY_LEN);
+        if truncated.is_empty() {
+            "layer".to_owned()
+        } else {
+            truncated
+        }
     }
 }
 
@@ -2807,12 +2826,21 @@ fn unique_key(schema: &Schema, base: &str) -> String {
                     || map.entity_layers.iter().any(|layer| layer.key == key)
             })
     };
-    if !exists(base) {
-        return base.to_owned();
+    let base = truncate_key(base, eostudio_core::keys::MAX_KEY_LEN);
+    let base = if base.is_empty() {
+        "layer".to_owned()
+    } else {
+        base
+    };
+    if !exists(&base) {
+        return base;
     }
     let mut suffix = 2;
     loop {
-        let candidate = format!("{base}_{suffix}");
+        let suffix_text = format!("_{suffix}");
+        let keep = eostudio_core::keys::MAX_KEY_LEN.saturating_sub(suffix_text.len());
+        let stem = truncate_key(&base, keep);
+        let candidate = format!("{stem}{suffix_text}");
         if !exists(&candidate) {
             return candidate;
         }
