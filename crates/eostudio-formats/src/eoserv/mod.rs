@@ -1,5 +1,4 @@
-//! EOSERV/etheos server data import and export (DESIGN.md §5, §11 M9;
-//! `docs/milestones/M9.md` task A).
+//! EOSERV/etheos server data import and export (DESIGN.md §5).
 //!
 //! The source formats are the EOSERV/etheos data folder:
 //! - single-file client pubs `pub/dat001.eif`, `pub/dtn001.enf`,

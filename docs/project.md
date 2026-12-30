@@ -1,6 +1,6 @@
 # The project format
 
-A project is a plain-text folder (DESIGN.md §4, D12). It is meant to be
+A project is a plain-text folder ([DESIGN.md](../DESIGN.md) §4). It is meant to be
 committed to git and diffed one record at a time. `eostudio-cli new <dir>`
 creates the skeleton; `eostudio-cli import vanilla` fills it from a Vanilla
 server folder and `eostudio-cli import client` fills it from a 0.0.28 client
@@ -10,7 +10,7 @@ folder.
 
 ```text
 eostudio.toml              manifest (this document)
-formulas.toml              project formulas and class stat groups (M4.5 F6)
+formulas.toml              project formulas and class stat groups
 schema/<table>.toml        record schemas copied from a preset
 schema/strings.toml        client string tables: EDF layouts, groups and languages
 ids.lock.toml              key -> numeric id lock, per table
@@ -21,7 +21,7 @@ classes/<key>.toml
 shops/<key>.toml
 skill_masters/<key>.toml
 inns/<key>.toml
-maps/<key>.toml            project maps (DESIGN.md §4.5)
+maps/<key>.toml            project maps
 quests/<key>.oqf           original 0.0.28 quest sources (verbatim text)
 quests/<key>.eqf           EO+ quest sources (verbatim text)
 gfx/gfxNNN/<id>.png        one PNG per EGF RT_BITMAP resource id
@@ -104,7 +104,7 @@ order = ["iron_sword", "wooden_sword"]
   directory name).
 - `preset` is the built-in schema preset the project's `schema/` was copied
   from (`0.3.x` or `0.0.28`). From then on `schema/` is authoritative. The
-  preset also determines the export game version (DESIGN D2); there is no
+  preset also determines the export game version; there is no
   separate `target_game_version` field.
 - `[targets]` holds the project's build/export targets, one
   `[targets.<name>]` table each (`name` is a lowercase key):
@@ -205,7 +205,7 @@ import"). `_meta.toml` therefore carries overrides only where these remaining
 format fields genuinely differ.
 
 Junk side data from the original DIB (non-zero row padding, the unused 16-bpp
-high bit, trailing bytes) is dropped on import (M2.1 decision): PNGs keep the
+high bit, trailing bytes) is dropped on import: PNGs keep the
 decoded pixels and the format keeps only bit depth, compression and masks.
 Project load lists `gfx/<file>/` and reads `_meta.toml` only; PNG bytes
 are read and decoded lazily through the `Fs` trait. Saving rewrites only

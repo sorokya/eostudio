@@ -6,8 +6,8 @@ positions, orders, blends and animates the pieces. It is written as a reimplemen
 ## Citation key and confidence
 
 - `file.cpp`/`file.h` without a prefix means
-  `../eo-verity/client/game-0.3.29k/<file>` (the 0.3.29K source of truth).
-- `game/file.cpp` means `../eo-verity/client/game/<file>` (the 0.0.28 comparison source).
+  [`eo-verity/client/game-0.3.29k/`](https://github.com/ExileStudios/eo-verity/tree/f781020f731387fd25d5b98a39f152e208ff060a/client/game-0.3.29k) (the 0.3.29K source of truth).
+- `game/file.cpp` means [`eo-verity/client/game/`](https://github.com/ExileStudios/eo-verity/tree/f781020f731387fd25d5b98a39f152e208ff060a/client/game) (the 0.0.28 comparison source).
 - `crates/eostudio-core/src/map.rs`, `crates/eostudio-core/src/gfx_ids.rs` and `docs/egf.md` are EO
   Studio files in this repository.
 - **Verified** = directly visible in the cited code. **Derived** = arithmetic rearrangement or
@@ -947,7 +947,7 @@ The draw calls, in exact order, are:
    (`TMainForm.cpp:1545-1554`), while `crates/eostudio-formats/src/emf.rs:110-113` notes the server adds one. Should the Rust
    renderer treat stored values as inclusive maxima (client behavior) or always add one? Real
    map data verification is needed.
-   **Resolved (M4 review):** inclusive. The server agrees (`eo-verity server/src/game/Mapcontrol.cpp:879`), and EO Studio's map model already stores the tile count as `stored + 1`; the renderer iterates `0..=stored`.
+   Inclusive. The server agrees (`eo-verity server/src/game/Mapcontrol.cpp:879`), and EO Studio's map model already stores the tile count as `stored + 1`; the renderer iterates `0..=stored`.
 4. **Chest/board/jukebox art location — Resolved (F2): it is layer 1 `objects` (`gfx004`).**
    The loader clears `objects[x][y]` while parsing spec rows (`Mapprotection.cpp:239-269`), but
    reads the nine graphic layers afterwards (`Mapprotection.cpp:307-436`, layer 1 at
