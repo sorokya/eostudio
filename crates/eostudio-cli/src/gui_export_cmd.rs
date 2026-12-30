@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use eostudio_core::client_tables::ClientTables;
 use eostudio_core::gui::{GuiData, builtin, builtin_for_preset};
 use eostudio_core::project::{NativeFs, Project};
@@ -37,14 +37,32 @@ pub fn gui_export(args: &[String]) -> Result<()> {
     while let Some(arg) = iter.next() {
         match arg.as_str() {
             "--format" => {
-                let value = iter.next().context("--format needs a value")?;
-                options.format = GuiExportFormat::parse(value)
-                    .with_context(|| format!("unknown GUI export format `{value}`"))?;
+                let value = iter.next().ok_or_else(|| {
+                    crate::usage_error_value("gui-export", "--format needs a value")
+                })?;
+                options.format = match GuiExportFormat::parse(value) {
+                    Some(format) => format,
+                    None => {
+                        return crate::usage_error(
+                            "gui-export",
+                            format!("unknown GUI export format `{value}`"),
+                        );
+                    }
+                };
             }
             "--pictures" => {
-                let value = iter.next().context("--pictures needs a value")?;
-                options.pictures = GuiPictures::parse(value)
-                    .with_context(|| format!("unknown pictures mode `{value}`"))?;
+                let value = iter.next().ok_or_else(|| {
+                    crate::usage_error_value("gui-export", "--pictures needs a value")
+                })?;
+                options.pictures = match GuiPictures::parse(value) {
+                    Some(pictures) => pictures,
+                    None => {
+                        return crate::usage_error(
+                            "gui-export",
+                            format!("unknown pictures mode `{value}`"),
+                        );
+                    }
+                };
             }
             "--all-sprites" => options.all_sprites = true,
             "--include-pictures"
@@ -58,29 +76,41 @@ pub fn gui_export(args: &[String]) -> Result<()> {
             "--no-example" => options.include_example = false,
             "--builtin" => builtin_mode = true,
             "--preset" => {
-                let value = iter.next().context("--preset needs a value")?;
+                let value = iter.next().ok_or_else(|| {
+                    crate::usage_error_value("gui-export", "--preset needs a value")
+                })?;
                 preset = match value.to_ascii_lowercase().as_str() {
                     "0.3.x" | "0.3.29k" => "0.3.x".to_owned(),
                     "0.0.28" => "0.0.28".to_owned(),
-                    _ => bail!("unknown GUI preset `{value}` (expected 0.3.x or 0.0.28)"),
+                    _ => {
+                        return crate::usage_error(
+                            "gui-export",
+                            format!("unknown GUI preset `{value}` (expected 0.3.x or 0.0.28)"),
+                        );
+                    }
                 };
             }
             "--client" => {
-                let value = iter.next().context("--client needs a directory")?;
+                let value = iter.next().ok_or_else(|| {
+                    crate::usage_error_value("gui-export", "--client needs a directory")
+                })?;
+                crate::reject_dash_argument("gui-export", value)?;
                 client_dir = Some(PathBuf::from(value));
             }
-            other if other.starts_with('-') => bail!("unknown gui-export option `{other}`"),
+            other if other.starts_with('-') => {
+                return crate::unknown_option("gui-export", other);
+            }
             other => positional.push(other.to_owned()),
         }
     }
     let (project_dir, out_dir) = if builtin_mode {
         if positional.len() != 1 {
-            bail!("gui-export --builtin needs <out_dir>");
+            return crate::usage_error("gui-export", "gui-export --builtin needs <out_dir>");
         }
         (None, PathBuf::from(&positional[0]))
     } else {
         if positional.len() != 2 {
-            bail!("gui-export needs <project_dir> <out_dir>");
+            return crate::usage_error("gui-export", "gui-export needs <project_dir> <out_dir>");
         }
         (
             Some(PathBuf::from(&positional[0])),

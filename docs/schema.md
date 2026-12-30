@@ -4,7 +4,7 @@ This is the complete reference. To add a field or an item type step by step, see
 [Your own fields](custom-fields.md).
 
 Each project carries `schema/<table>.toml` for every record-based data file
-(DESIGN.md §4.8, D23). A schema has two parts:
+([DESIGN.md](../DESIGN.md) §4.8). A schema has two parts:
 
 - **Fields** describe what a record holds: value type and bounds, roles,
   references, editor hints and default. Fields are the canonical model; record
@@ -13,7 +13,7 @@ Each project carries `schema/<table>.toml` for every record-based data file
   formats (`vanilla`, `deep`, ...). A field absent from a layout is a loss when
   exporting to that format.
 
-The full survey of every encoding used by the 2013 data files, and what the layout language supports today, is in [docs/encodings.md](encodings.md).
+The files that the built-in layouts describe are listed in [File formats](file-formats.md).
 
 A project's schema copy is authoritative and versioned in git. Schemas are
 parsed and validated by `eostudio_core::schema::Schema::parse(file, source,
@@ -114,13 +114,13 @@ file = "dat005"
   encoding and a layout. `lines` is one logical entry per line. `list` is one
   line holding words each terminated by `delimiter`; the editor presents one
   row per word, allows add/remove/move/sort, and writes the words back with
-  the delimiter after each word (`../eo-verity/client/game/Packetcontrols.cpp:52-79`).
+  the delimiter after each word ([`eo-verity/client/game/Packetcontrols.cpp:52-79`](https://github.com/ExileStudios/eo-verity/blob/f781020f731387fd25d5b98a39f152e208ff060a/client/game/Packetcontrols.cpp#L52-L79)).
   `derived` is a read-only generated file: `credits_check` builds
   `DAT001.ID{size*3013-11:145:aeo_count:size*21}` from the encoded credits
-  table (`../eo-verity/client/game/Ctrl_credits.cpp:141-214`) and is what
+  table ([`eo-verity/client/game/Ctrl_credits.cpp:141-214`](https://github.com/ExileStudios/eo-verity/blob/f781020f731387fd25d5b98a39f152e208ff060a/client/game/Ctrl_credits.cpp#L141-L214)) and is what
   client export writes for `dat002.edf`. `indexed = true` on a `lines` table
   marks rows the client looks up by line number: song names use
-  `Strings[song_id - 1]` (`../eo-verity/client/game-0.3.29k/Stringunit.cpp:119`),
+  `Strings[song_id - 1]` ([`eo-verity/client/game-0.3.29k/Stringunit.cpp:119`](https://github.com/ExileStudios/eo-verity/blob/f781020f731387fd25d5b98a39f152e208ff060a/client/game-0.3.29k/Stringunit.cpp#L119)),
   so the studio keeps every row at its position and offers only "Add at End"
   and "Clear" (a cleared row stays as an empty line). The Credits table is
   scrolled in order (`Animationprotector.cpp:293-306`) and the word filter is
@@ -132,7 +132,7 @@ file = "dat005"
   `client/strings/<file>.toml`, and a missing entry shows empty. A `pairs`
   group reads two lines per row and language, shown as Title and Message
   columns: the 0.3.29K client reads dialog `id` as title line `2*id-2` and
-  message line `2*id-1` (`../eo-verity/client/game-0.3.29k/Stringunit.cpp:80-83`),
+  message line `2*id-1` ([`eo-verity/client/game-0.3.29k/Stringunit.cpp:80-83`](https://github.com/ExileStudios/eo-verity/blob/f781020f731387fd25d5b98a39f152e208ff060a/client/game-0.3.29k/Stringunit.cpp#L80-L83)),
   and UI text `id` as line `id - 1` (`Stringunit.cpp:101`). Both preset groups
   set `indexed = true` (`indexed` defaults to false for both layouts), so rows
   keep their line positions: "Add at End" appends a blank row to every language file and
@@ -173,7 +173,7 @@ combat = ["Passive", "Aggressive", "Reserved3", "Reserved4", "Reserved5"]
   `has_flag(label, flag)` tests membership). `Schema::enum_has_flag(enum,
   label, flag)` and `Schema::field_has_flag(field, record, flag)` read them
   from code; `Project::npc_is_fightable(record)` checks an NPC's `combat` flag.
-- Per-value enum attributes (M4.9 task F, `[enum_attrs.<Enum>.<Variant>]`
+- Per-value enum attributes (`[enum_attrs.<Enum>.<Variant>]`
   tables) join the same `EnumDef` as a second map keyed by variant label. The
   top-level split keeps flags (one named set of labels) separate from
   attributes (per-value key/value hints) while both merge into one enum
@@ -367,7 +367,7 @@ The known role set lives in `eostudio_core::schema::ROLE_NAMES`:
 - `min_level`, `max_level`, `trade_list`, `buy_price`, `sell_price`,
   `max_amount`, `craft_list`, `ingredient_list`, `price`, `skill_list`,
   `level_requirement`, `skill_requirements`, `min_amount` — shop, skill-master
-  and drop field roles used by the EOSERV/Deep mappings (D37).
+  and drop field roles used by the EOSERV/Deep mappings.
 - `sleep_cost`, `alternate_spawn_level`, `question_list`, `question`,
   `answer` — inn fields used by the EOSERV/Deep mappings.
 - `talk_messages`, `talk_message` — NPC ambient talk lines.
@@ -482,7 +482,7 @@ A `[layouts.<format>]` table has:
   - `magic` — literal magic bytes as a string (`"EIF"`, `"ESF"`, ...).
   - `items` — ordered array of header items:
     `{ name = "optional", role = "checksum" | "record_count" | "version", encoding = "char" | "short" | "three" | "int" | "byte" }`.
-    Checksum items carry the pub signature (DESIGN.md §4.6); a `record_count`
+    Checksum items carry the pub signature; a `record_count`
     item supplies the number of records, and if there is no `record_count`
     item records are read until end of file. A pub header may have only
     `magic` (for example eo-protocol's `ShopFile` has `ESF` then records).
@@ -598,7 +598,7 @@ values as `level-above-cap`.
 
 ## Map schemas
 
-The built-in `maps.toml` project schema describes EMF maps (M7, D37). It uses
+The built-in `maps.toml` project schema describes EMF maps. It uses
 the same fields, enums, enum attributes, groups and layouts as record schemas,
 with four map-specific extensions. Header fields are ordinary top-level
 `[[fields]]`; each layer below is keyed by a unique name that is also its
@@ -832,7 +832,7 @@ as `char`. `name_length`, `trades_count` and `crafts_count` are layout-only
 `length` items, and the fixed four-ingredient array matches the
 `ingredients` list's exact `min_items = 4`, `max_items = 4` bounds.
 
-Its `deep` layout matches the official EoPub editor's `serv_shops.epf` export (loader reference `../reoserv/src/utils/load_shop_file.rs`, `load_pub`,
+Its `deep` layout matches the official EoPub editor's `serv_shops.epf` export (loader reference [`reoserv/src/utils/load_shop_file.rs`](https://github.com/sorokya/reoserv/blob/6ab1cf74089311bfce7a7fb22f80fc3feebcaf19/src/utils/load_shop_file.rs), `load_pub`,
 `serv_shops.epf` branch): magic `ESF`, two checksum shorts, a short record
 count, a version char, and `min_level`/`max_level` as `short`.
 
@@ -1067,7 +1067,7 @@ items = [
 Two built-in schema presets ship in `crates/eostudio-core/presets/`:
 
 - `0.3.x` (the default, `presets::DEFAULT_PRESET`) — the PubStudio / 0.3.29K-era
-  data model. It has no private-server `aoe_area` fields (D23); projects that
+  data model. It has no private-server `aoe_area` fields; projects that
   want them rename the reserved fields in their own schema copy.
 - `0.0.28` — the original 0.0.28 server/client model.
 
@@ -1174,7 +1174,7 @@ names and version handling, described below.
 ### Deep layouts
 
 The `deep` layouts describe the official EoPub editor's `serv_*.epf` export
-(loader reference `../reoserv/src/utils/load_*_file.rs`):
+(compare the [loaders in REOSERV](https://github.com/sorokya/reoserv/tree/6ab1cf74089311bfce7a7fb22f80fc3feebcaf19/src/utils)):
 
 - **Shops** (`serv_shops.epf`): magic `ESF`, two checksum shorts, short record
   count, version char; `min_level` and `max_level` are shorts instead of

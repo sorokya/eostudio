@@ -19,7 +19,7 @@
 //! the passthrough tree verbatim so an EOSERV/Deep data folder still
 //! round-trips byte for byte.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use eostudio_core::keys::{Key, KeyAllocator};
 use eostudio_core::map_model::MapDocument;
@@ -40,7 +40,8 @@ use super::roles::lock_lookup;
 /// (`../etheos/src/map.cpp:478-482`), so only direct `maps/<digits>.emf`
 /// entries are loadable maps.
 pub fn classify_etheos_path(path: &str) -> Option<u32> {
-    let rest = path.strip_prefix("maps/")?;
+    let lower = crate::paths::lower_path(path);
+    let rest = lower.strip_prefix("maps/")?;
     if rest.contains('/') {
         return None;
     }
@@ -90,7 +91,7 @@ pub(crate) fn import(
     sorted.sort_by(|left, right| (left.1, &left.0).cmp(&(right.1, &right.0)));
 
     let mut raw_maps: Vec<(u32, String, MapDocument)> = Vec::with_capacity(sorted.len());
-    let mut seen_ids: BTreeSet<u32> = BTreeSet::new();
+    let mut seen_ids: BTreeMap<u32, String> = BTreeMap::new();
     for (path, id, bytes) in sorted {
         if *id == 0 {
             return Err(EoservError::invalid(
@@ -98,9 +99,13 @@ pub(crate) fn import(
                 "map id 0 is reserved and cannot be stored in the project",
             ));
         }
-        if !seen_ids.insert(*id) {
-            return Err(EoservError::invalid(path, format!("duplicate map id {id}")));
+        if let Some(first) = seen_ids.get(id) {
+            return Err(EoservError::invalid(
+                path,
+                format!("duplicate map id {id}; both `{first}` and `{path}` are the same map"),
+            ));
         }
+        seen_ids.insert(*id, path.clone());
         let map =
             decode_map(&schema, EMF_LAYOUT, path, bytes).map_err(|source| EoservError::Emf {
                 path: path.clone(),

@@ -218,16 +218,24 @@ pub fn gui_check(args: &[String]) -> Result<()> {
             "--strict" => strict = true,
             "--no-bitmaps" => no_bitmaps = true,
             "--preset" => {
-                preset = iter.next().context("--preset needs a value")?.clone();
+                preset = iter
+                    .next()
+                    .ok_or_else(|| crate::usage_error_value("gui-check", "--preset needs a value"))?
+                    .clone();
             }
             "--client" => {
-                let value = iter.next().context("--client needs a directory")?;
+                let value = iter.next().ok_or_else(|| {
+                    crate::usage_error_value("gui-check", "--client needs a directory")
+                })?;
+                crate::reject_dash_argument("gui-check", value)?;
                 client_dir = Some(PathBuf::from(value));
             }
-            other if other.starts_with('-') => bail!("unknown gui-check option `{other}`"),
+            other if other.starts_with('-') => {
+                return crate::unknown_option("gui-check", other);
+            }
             other => {
                 if folder.is_some() {
-                    bail!("gui-check takes at most one folder");
+                    return crate::usage_error("gui-check", "gui-check takes at most one folder");
                 }
                 folder = Some(PathBuf::from(other));
             }
@@ -1937,31 +1945,54 @@ pub fn gui_compare(args: &[String]) -> Result<()> {
     while let Some(arg) = iter.next() {
         match arg.as_str() {
             "--preset" => {
-                preset = iter.next().context("--preset needs a value")?.clone();
+                preset = iter
+                    .next()
+                    .ok_or_else(|| {
+                        crate::usage_error_value("gui-compare", "--preset needs a value")
+                    })?
+                    .clone();
             }
             "--screen" => {
-                let value = iter.next().context("--screen needs a screen key")?;
+                let value = iter.next().ok_or_else(|| {
+                    crate::usage_error_value("gui-compare", "--screen needs a screen key")
+                })?;
                 screen_filter = Some(value.clone());
             }
             "--out" => {
-                let value = iter.next().context("--out needs a directory")?;
+                let value = iter.next().ok_or_else(|| {
+                    crate::usage_error_value("gui-compare", "--out needs a directory")
+                })?;
+                crate::reject_dash_argument("gui-compare", value)?;
                 out_dir = Some(PathBuf::from(value));
             }
             "--gfx" => {
-                let value = iter.next().context("--gfx needs a directory")?;
+                let value = iter.next().ok_or_else(|| {
+                    crate::usage_error_value("gui-compare", "--gfx needs a directory")
+                })?;
+                crate::reject_dash_argument("gui-compare", value)?;
                 gfx_dir = Some(PathBuf::from(value));
             }
             "--strict" => strict = true,
-            other if other.starts_with('-') => bail!("unknown gui-compare option `{other}`"),
+            other if other.starts_with('-') => {
+                return crate::unknown_option("gui-compare", other);
+            }
             other => {
                 if reference_dir.is_some() {
-                    bail!("gui-compare takes one reference folder");
+                    return crate::usage_error(
+                        "gui-compare",
+                        "gui-compare takes one reference folder",
+                    );
                 }
                 reference_dir = Some(PathBuf::from(other));
             }
         }
     }
-    let reference_dir = reference_dir.context("gui-compare needs <reference folder>")?;
+    let reference_dir = match reference_dir {
+        Some(dir) => dir,
+        None => {
+            return crate::usage_error("gui-compare", "gui-compare needs <reference folder>");
+        }
+    };
     let out_dir = out_dir.unwrap_or_else(|| PathBuf::from("target/gui-compare"));
     fs::create_dir_all(&out_dir).with_context(|| format!("creating {}", out_dir.display()))?;
     let gfx_dir = gfx_dir

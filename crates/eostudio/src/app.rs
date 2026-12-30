@@ -9,10 +9,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use bevel::{
-    Anchors, Application, Bevel, Canvas, CommandBarStyle, DockGroupLayout, DockHost, DockLayout,
-    DockPanel, DockPanelLayout, DockSide, Edit, EditAction, Font, FormId, Grid, Handle, ListView,
-    Memo, MenuItem, MessageButtons, MessageIcon, ModalResult, Panel, PickList, ScrollBars,
-    ScrollBox, StatusBar, ToolBar, TreeView, Ui, WidgetId,
+    Align, Anchors, Application, Bevel, Canvas, CommandBarStyle, DockGroupLayout, DockHost,
+    DockLayout, DockPanel, DockPanelLayout, DockSide, Edit, EditAction, Font, FormId, Grid, Handle,
+    ListView, Memo, MenuItem, MessageButtons, MessageIcon, ModalResult, Panel, PickList, Point,
+    ScrollBars, ScrollBox, StatusBar, ToolBar, TreeView, Ui, WidgetId,
 };
 use eostudio_core::edit::{self, Command, FieldPath, RecordRef, UndoStack};
 use eostudio_core::gfx_usage::MapUsageCache;
@@ -8117,21 +8117,22 @@ impl App {
         self.refresh_commands(ui);
     }
 
-    fn build_record_document(&self, ui: &mut Ui<Msg>, key: &DocKey) -> Option<Document> {
-        let open = self.open.as_ref()?;
-        let target = record_target(&open.project, key)?;
-        let title = document_title(Some(&open.project), key);
-        let id = key.panel_id();
-        let root = Panel::new().bevel_outer(Bevel::None);
-        let (panel, root) =
-            ui.dock_document(self.dock, DockPanel::new(title.as_str()).id(id), root);
+    fn build_record_editor_on(
+        &self,
+        ui: &mut Ui<Msg>,
+        root: Handle<Panel>,
+        key: &DocKey,
+        target: &RecordRef,
+        project: &Project,
+        refs: &RefIndex,
+    ) -> record_editor::RecordEditor {
         let mut editor = record_editor::build_record_editor(
             ui,
             root,
             key,
-            &target,
-            &open.project,
-            &open.refs,
+            target,
+            project,
+            refs,
             self.ref_ui.service(),
             self.bitmaps.as_ref(),
         );
@@ -8139,10 +8140,57 @@ impl App {
             let widths = self.settings.grid_columns_for(project_key);
             record_editor::apply_saved_grid_widths(ui, &mut editor, &widths);
         }
-        if let Some(caption) = self.remembered_tabs.get(&target.table).cloned() {
-            record_editor::select_tab_by_caption(ui, &mut editor, &open.project, &caption);
+        editor
+    }
+
+    /// Moves a rebuilt document back to the document tab slot it occupied before
+    /// its panel was replaced (a map key rename changes the stable panel id).
+    fn place_rebuilt_document(
+        &self,
+        ui: &mut Ui<Msg>,
+        group: usize,
+        desired_order: &[String],
+        desired_active: Option<&str>,
+    ) {
+        let Some(mut layout) = ui.dock_layout(self.dock) else {
+            return;
+        };
+        let mut ordered: Vec<String> = desired_order
+            .iter()
+            .filter(|id| {
+                layout
+                    .panels
+                    .iter()
+                    .any(|panel| panel.document && !panel.closed && &panel.id == *id)
+            })
+            .cloned()
+            .collect();
+        let mut current: Vec<(String, u32)> = layout
+            .panels
+            .iter()
+            .filter(|panel| panel.document && !panel.closed && panel.group as usize == group)
+            .map(|panel| (panel.id.clone(), panel.order))
+            .collect();
+        current.sort_by_key(|(_, order)| *order);
+        for (id, _) in current {
+            if !ordered.contains(&id) {
+                ordered.push(id);
+            }
         }
-        Some(Document::new(key.clone(), panel, Some(editor), None, None))
+        for (order, id) in ordered.iter().enumerate() {
+            if let Some(panel) = layout
+                .panels
+                .iter_mut()
+                .find(|panel| panel.document && !panel.closed && &panel.id == id)
+            {
+                panel.group = group as u32;
+                panel.order = order as u32;
+                if let Some(active) = desired_active {
+                    panel.active = id == active;
+                }
+            }
+        }
+        ui.apply_dock_layout(self.dock, &layout);
     }
 
     fn rebuild_open_documents(&mut self, ui: &mut Ui<Msg>) {
@@ -8156,34 +8204,88 @@ impl App {
             let Some(index) = self.documents.iter().position(|doc| doc.key == key) else {
                 continue;
             };
-            let mut old = self.documents.remove(index);
-            let pinned = old.pinned;
-            let caption = old
-                .editor
-                .as_ref()
-                .map(|editor| editor.active_tab_base_caption())
-                .filter(|caption| !caption.is_empty());
-            ui.remove_panel(old.panel);
-            let Some(mut new_document) = self.build_record_document(ui, &key) else {
+            let Some(old_editor) = self.documents[index].editor.take() else {
                 continue;
             };
-            if let Some(caption) = caption
-                && let Some(editor) = new_document.editor.as_mut()
-                && let Some(open) = self.open.as_ref()
-            {
-                record_editor::select_tab_by_caption(ui, editor, &open.project, &caption);
+            let panel = self.documents[index].panel;
+            let active_caption = old_editor.active_tab_base_caption();
+            let caption = (!active_caption.is_empty()).then_some(active_caption);
+            let old_scrolls: Vec<(String, Point)> = old_editor
+                .tab_layouts
+                .iter()
+                .map(|tab| (tab.base_caption.clone(), ui[tab.scroll].position()))
+                .collect();
+            let old_memory: Vec<(String, record_editor::FocusMemory)> = old_editor
+                .tab_layouts
+                .iter()
+                .enumerate()
+                .filter_map(|(tab_index, tab)| {
+                    old_editor
+                        .tab_memory
+                        .get(&tab_index)
+                        .cloned()
+                        .map(|memory| (tab.base_caption.clone(), memory))
+                })
+                .collect();
+            let initial_focus_done = old_editor.initial_focus_done.get();
+            let old_root = old_editor.root;
+            drop(old_editor);
+            ui.remove(old_root);
+            let root = ui.add(
+                panel,
+                Panel::new().bevel_outer(Bevel::None).align(Align::Client),
+            );
+            let Some((target, project, refs)) = self.open.as_ref().and_then(|open| {
+                record_target(&open.project, &key)
+                    .map(|target| (target, Arc::clone(&open.project), Arc::clone(&open.refs)))
+            }) else {
+                // The record is gone: close its tab.
+                self.documents.remove(index);
+                ui.remove_panel(panel);
+                continue;
+            };
+            let mut editor = self.build_record_editor_on(ui, root, &key, &target, &project, &refs);
+            editor.initial_focus_done.set(initial_focus_done);
+            for (tab_index, tab) in editor.tab_layouts.iter().enumerate() {
+                let mut memory = old_memory
+                    .iter()
+                    .find(|(caption, _)| caption == &tab.base_caption)
+                    .map(|(_, memory)| memory.clone())
+                    .unwrap_or(record_editor::FocusMemory {
+                        field: None,
+                        cell: None,
+                        caret: None,
+                        scroll: Point::default(),
+                        recorded: false,
+                    });
+                if let Some((_, position)) = old_scrolls
+                    .iter()
+                    .find(|(caption, _)| caption == &tab.base_caption)
+                {
+                    memory.scroll = *position;
+                    memory.recorded = true;
+                }
+                editor.tab_memory.insert(tab_index, memory);
             }
-            new_document.undo = std::mem::take(&mut old.undo);
-            new_document.save_point = old.save_point;
-            new_document.save_cursor = old.save_cursor;
-            new_document.dirty = old.dirty;
-            new_document.preview = old.preview;
-            new_document.pinned = pinned;
-            ui.set_panel_dirty(new_document.panel, new_document.dirty);
-            ui.set_panel_preview(new_document.panel, new_document.preview);
-            ui.set_panel_tab_pinned(new_document.panel, new_document.pinned);
-            let index = index.min(self.documents.len());
-            self.documents.insert(index, new_document);
+            if let Some(caption) = caption {
+                record_editor::select_tab_by_caption(ui, &mut editor, &project, &caption);
+            }
+            ui.relayout(self.form);
+            let root_rect = ui.widget_rect(root).or_else(|| ui.widget_rect(panel));
+            if let Some(rect) = root_rect.filter(|rect| rect.width > 40) {
+                record_editor::layout_editor_in(ui, &mut editor, rect.width, Some(rect.height));
+            }
+            ui.relayout(self.form);
+            for (caption, position) in &old_scrolls {
+                if let Some(tab) = editor
+                    .tab_layouts
+                    .iter()
+                    .find(|tab| &tab.base_caption == caption)
+                {
+                    ui[tab.scroll].scroll_to(*position);
+                }
+            }
+            self.documents[index].editor = Some(editor);
         }
 
         let map_keys: Vec<DocKey> = self
@@ -8241,6 +8343,22 @@ impl App {
             }
             // A map key rename changed the document's stable panel id, so the
             // tab has to be rebuilt; carry every bit of map and undo state over.
+            let old_panel_id = self.documents[index].key.panel_id();
+            let old_group = ui[self.dock].document_group_of(&old_panel_id);
+            let old_order: Vec<String> = old_group
+                .map(|group| {
+                    ui[self.dock]
+                        .document_group_order(group)
+                        .into_iter()
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let old_active = old_group.and_then(|group| {
+                ui[self.dock]
+                    .active_document_id_in_group(group)
+                    .map(str::to_owned)
+            });
             let mut old = self.documents.remove(index);
             let preview = old.preview;
             let pinned = old.pinned;
@@ -8299,6 +8417,27 @@ impl App {
             };
             let index = index.min(self.documents.len());
             self.documents.insert(index, built);
+            if let Some(group) = old_group {
+                let new_panel_id = DocKey::Map(map_key.clone()).panel_id();
+                let desired_order: Vec<String> = old_order
+                    .into_iter()
+                    .map(|id| {
+                        if id == old_panel_id {
+                            new_panel_id.clone()
+                        } else {
+                            id
+                        }
+                    })
+                    .collect();
+                let desired_active = old_active.map(|id| {
+                    if id == old_panel_id {
+                        new_panel_id.clone()
+                    } else {
+                        id
+                    }
+                });
+                self.place_rebuilt_document(ui, group, &desired_order, desired_active.as_deref());
+            }
             if let Some(open) = self.open.as_ref()
                 && let Some(source) = self.bitmaps.as_ref()
                 && let Some(map) = open.project.map_documents.get(&map_key)

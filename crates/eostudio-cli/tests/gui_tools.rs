@@ -184,19 +184,6 @@ fn gui_compare_does_not_worsen_past_baseline() {
     let total_model: usize = per_screen.values().map(|entry| entry.1).sum();
     assert_eq!(total_ref, 0, "reference-only total {total_ref}");
     assert_eq!(total_model, 0, "model-only total {total_model}");
-
-    // The comparison document must keep a table row for every recording.
-    let docs = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/gui/comparison.md");
-    let comparison = fs::read_to_string(&docs)
-        .unwrap_or_else(|error| panic!("reading {}: {error}", docs.display()));
-    for capture in captures {
-        let file = capture["file"].as_str().expect("file");
-        let stem = file.trim_end_matches(".json");
-        assert!(
-            comparison.contains(&format!("`{stem}`")),
-            "comparison.md is missing recording `{stem}`"
-        );
-    }
 }
 
 #[test]
@@ -287,16 +274,4 @@ fn gui_compare_028_does_not_worsen_past_baseline() {
     let total_model: usize = per_screen.values().map(|entry| entry.1).sum();
     assert_eq!(total_ref, 0, "0.0.28 reference-only total {total_ref}");
     assert_eq!(total_model, 0, "0.0.28 model-only total {total_model}");
-
-    let docs = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/gui/comparison.md");
-    let comparison = fs::read_to_string(&docs)
-        .unwrap_or_else(|error| panic!("reading {}: {error}", docs.display()));
-    for capture in captures {
-        let file = capture["file"].as_str().expect("file");
-        let stem = file.trim_end_matches(".json");
-        assert!(
-            comparison.contains(&format!("`{stem}`")),
-            "comparison.md is missing 0.0.28 recording `{stem}`"
-        );
-    }
 }

@@ -240,8 +240,7 @@ fn format_for_table(table: &str) -> &'static str {
     }
 }
 
-/// Best-effort cause note based on the shape of the difference. The detailed
-/// causes are written up in docs/milestones/M0-survey.md; this covers the
+/// Best-effort cause note based on the shape of the difference. It covers the
 /// common patterns so the CLI table is readable.
 fn describe_diff(path: &str, format: &str, original: &[u8], roundtrip: &[u8]) -> Option<String> {
     if original.len() != roundtrip.len() {

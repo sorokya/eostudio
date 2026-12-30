@@ -1197,3 +1197,46 @@ fn appearance_switch_with_project_open_refreshes_and_stays_quick() {
         );
     }
 }
+
+#[test]
+#[ignore = "r12 import dialog screenshot review (writes r12-*.png; run with --ignored)"]
+fn r12_import_dialog_other_files_screenshots() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping r12_import_dialog_other_files_screenshots: server data missing");
+        return;
+    };
+    let Some(client) = eostudio_testdata::client() else {
+        eprintln!("skipping r12_import_dialog_other_files_screenshots: client data missing");
+        return;
+    };
+    for (label, theme, scheme) in [
+        ("classic", "Classic", "Windows Standard"),
+        ("classic-dark", "Classic", "Classic Dark"),
+    ] {
+        let (mut h, _temp, _hooks) =
+            seeded_app(&format!("r12-import-dialog-{label}"), theme, scheme);
+        let main_form = h.app().form;
+        h.ui().set_form_size(main_form, 1024, 768);
+        settle(&mut h);
+        h.send(Msg::Menu(MenuMsg::ImportProject));
+        settle(&mut h);
+        assert!(h.app().import_dialog.is_some());
+        h.send(Msg::Work(WorkMsg::ImportAddPaths(vec![
+            server.clone(),
+            client.clone(),
+        ])));
+        settle(&mut h);
+        let row = h
+            .app()
+            .import_dialog
+            .as_ref()
+            .expect("import dialog open")
+            .rows
+            .iter()
+            .position(|row| row.info.label == "Other Server Files")
+            .expect("other server row");
+        h.send(Msg::Work(WorkMsg::ImportSelect(Some(row))));
+        settle(&mut h);
+        save_app_screenshot(&mut h, &format!("r12-import-dialog-{label}-1024x768.png"));
+    }
+}

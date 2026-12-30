@@ -1,7 +1,7 @@
 # Git and the id lock
 
 EO Studio projects commit `ids.lock.toml`, the key → numeric id table used by exports
-(DESIGN.md §4.3). Two branches that each add records to the same table will usually both
+([DESIGN.md](../DESIGN.md) §4.3). Two branches that each add records to the same table will usually both
 allocate the same next id for their new key. A normal text merge sees both lines as new and
 reports a conflict, even though the ids can be reconciled mechanically.
 
@@ -33,7 +33,7 @@ Then make sure the repository's `.gitattributes` contains:
 ids.lock.toml merge=eostudio-ids
 ```
 
-New projects created with `eostudio-cli new` get both for you (D12), together
+New projects created with `eostudio-cli new` get both for you, together
 with LF line-ending rules for canonical project text (`* text=auto eol=lf`) and
 verbatim handling for quest sources and passthrough files. Existing projects
 are not changed when opened.
@@ -53,7 +53,7 @@ are not changed when opened.
 
 ## Merge rules
 
-From DESIGN.md §4.3 and `crates/eostudio-core/src/idlock.rs`:
+The rules are in `crates/eostudio-core/src/idlock.rs`:
 
 - The result is the union of the keys in ours and theirs, per table. Keys deleted on both
   sides are dropped; tables keep their high water mark so deleted ids are never reused.

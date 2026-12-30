@@ -284,8 +284,8 @@ group = "Reserved"
 help = "Reserved value with no effect in game. Leave it as imported."
 order = 16
 
-# The game level cap is 253 (M4.7 Q1; the exp table overflows past it:
-# eo-verity server/src/game/Gamecontrol.cpp:18-24, docs/milestones/M4.7.md:7-8).
+# The game level cap is 253 (the exp table overflows past it:
+# eo-verity server/src/game/Gamecontrol.cpp:18-24).
 [[fields]]
 name = "max_skill_level"
 type = "int"

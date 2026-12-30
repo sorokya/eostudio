@@ -106,9 +106,16 @@ fn invalid(path: impl Into<String>, message: impl Into<String>) -> VanillaError 
 }
 
 /// Maps a Vanilla pub path (`pub/dat001.eif`, ...) to its schema table.
+///
+/// File names are matched without regard to ASCII case.
 pub fn table_for_path(path: &str) -> Option<&'static str> {
     let normalized = path.replace('\\', "/");
-    let name = normalized.rsplit('/').next().unwrap_or(&normalized);
+    let lower = normalized
+        .rsplit('/')
+        .next()
+        .unwrap_or(&normalized)
+        .to_ascii_lowercase();
+    let name = lower.as_str();
     if name == "dts001.esf" {
         Some("shops")
     } else if name == "dsm001.emf" {
@@ -234,7 +241,8 @@ fn split_pub_path(table: &str, part: u32) -> Option<String> {
 }
 
 fn classify_pub(path: &str) -> Option<(String, Option<u32>)> {
-    let rest = path.strip_prefix("pub/")?;
+    let lower = crate::paths::lower_path(path);
+    let rest = lower.strip_prefix("pub/")?;
     if rest.contains('/') {
         return None;
     }
@@ -247,7 +255,8 @@ fn classify_pub(path: &str) -> Option<(String, Option<u32>)> {
 }
 
 fn classify_map(path: &str) -> Option<(u32, String)> {
-    let rest = path.strip_prefix("maps/")?;
+    let lower = crate::paths::lower_path(path);
+    let rest = lower.strip_prefix("maps/")?;
     if rest.contains('/') {
         return None;
     }
@@ -260,7 +269,8 @@ fn classify_map(path: &str) -> Option<(u32, String)> {
 }
 
 fn classify_quest(path: &str) -> Option<(u32, String)> {
-    let rest = path.strip_prefix("quests/")?;
+    let lower = crate::paths::lower_path(path);
+    let rest = lower.strip_prefix("quests/")?;
     if rest.contains('/') {
         return None;
     }
@@ -270,6 +280,13 @@ fn classify_quest(path: &str) -> Option<(u32, String)> {
     }
     let id = stem.parse::<u32>().ok()?;
     Some((id, stem.to_owned()))
+}
+
+/// Whether `path` is one of the Vanilla server data files the importer reads.
+///
+/// Matching ignores ASCII case of folders, file names and extensions.
+pub fn recognizes_data(path: &str) -> bool {
+    classify_pub(path).is_some() || classify_map(path).is_some() || classify_quest(path).is_some()
 }
 
 // ---------------------------------------------------------------------------
@@ -380,10 +397,36 @@ pub(crate) fn import_with_policy_mode(
     let mut pub_parts: BTreeMap<String, Vec<(u32, RawPart)>> = BTreeMap::new();
     let mut raw_maps: Vec<(u32, String, MapDocument)> = Vec::new();
     let mut raw_quests: Vec<(u32, String, Vec<u8>)> = Vec::new();
+    let mut map_source_paths: BTreeMap<u32, String> = BTreeMap::new();
+    let mut quest_source_paths: BTreeMap<u32, String> = BTreeMap::new();
     let mut passthrough: Vec<(String, Vec<u8>)> = Vec::new();
 
-    for (path, bytes) in normalized {
-        if let Some((table, part)) = classify_pub(&path) {
+    let mut seen_paths: BTreeMap<String, String> = BTreeMap::new();
+    for (source_path, _) in &normalized {
+        if classify_pub(source_path).is_none()
+            && classify_map(source_path).is_none()
+            && classify_quest(source_path).is_none()
+        {
+            continue;
+        }
+        if let Err((first, second)) = crate::paths::claim_source_path(&mut seen_paths, source_path)
+        {
+            return Err(invalid(
+                &second,
+                crate::paths::case_conflict_message(&first, &second),
+            ));
+        }
+    }
+    for (source_path, bytes) in normalized {
+        if let Some((table, part)) = classify_pub(&source_path) {
+            let path = if split_format(&table).is_some() {
+                split_pub_path(&table, part.unwrap_or(1))
+                    .unwrap_or_else(|| crate::paths::lower_path(&source_path))
+            } else {
+                fixed_pub_path(&table)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| crate::paths::lower_path(&source_path))
+            };
             let schema = project
                 .schema(&table)
                 .ok_or_else(|| VanillaError::MissingSchema {
@@ -392,13 +435,13 @@ pub(crate) fn import_with_policy_mode(
             let (header, records) =
                 codec::decode(schema, VANILLA_LAYOUT, &bytes).map_err(|source| {
                     VanillaError::Codec {
-                        path: path.clone(),
+                        path: source_path.clone(),
                         source,
                     }
                 })?;
             let content_hash =
                 bodies_hash(schema, &records).map_err(|source| VanillaError::Codec {
-                    path: path.clone(),
+                    path: source_path.clone(),
                     source,
                 })?;
             // Validate the part size of split tables for diagnostics.
@@ -412,23 +455,41 @@ pub(crate) fn import_with_policy_mode(
                     content_hash,
                 },
             ));
-        } else if let Some((id, _stem)) = classify_map(&path) {
+        } else if let Some((id, _stem)) = classify_map(&source_path) {
+            if let Some(first) = map_source_paths.get(&id) {
+                return Err(invalid(
+                    &source_path,
+                    format!(
+                        "duplicate map id {id}; both `{first}` and `{source_path}` are the same map"
+                    ),
+                ));
+            }
+            map_source_paths.insert(id, source_path.clone());
             let schema = project
                 .schema("maps")
                 .ok_or_else(|| VanillaError::MissingSchema {
                     table: "maps".to_owned(),
                 })?;
-            let map = decode_map(schema, EMF_LAYOUT, &path, &bytes).map_err(|source| {
+            let map = decode_map(schema, EMF_LAYOUT, &source_path, &bytes).map_err(|source| {
                 VanillaError::Emf {
-                    path: path.clone(),
+                    path: source_path.clone(),
                     source,
                 }
             })?;
-            raw_maps.push((id, path, map));
-        } else if let Some((id, _stem)) = classify_quest(&path) {
-            raw_quests.push((id, path, bytes));
+            raw_maps.push((id, source_path, map));
+        } else if let Some((id, _stem)) = classify_quest(&source_path) {
+            if let Some(first) = quest_source_paths.get(&id) {
+                return Err(invalid(
+                    &source_path,
+                    format!(
+                        "duplicate quest id {id}; both `{first}` and `{source_path}` are the same quest"
+                    ),
+                ));
+            }
+            quest_source_paths.insert(id, source_path.clone());
+            raw_quests.push((id, source_path, bytes));
         } else {
-            passthrough.push((path, bytes));
+            passthrough.push((source_path, bytes));
         }
     }
 
@@ -1491,6 +1552,57 @@ mod tests {
     fn raw_blank(schema: &Schema) -> Record {
         let blank = default_record(schema);
         refs_to_ids(&blank, schema, &|_, _| None).expect("blank refs to ids")
+    }
+
+    #[test]
+    fn case_only_duplicate_vanilla_paths_are_rejected_and_uppercase_imports() {
+        let schema = presets::load_table("0.3.x", "items").unwrap();
+        let mut record = raw_blank(&schema);
+        record.insert("name".into(), Value::Str("Case Item".into()));
+        let header = CodecHeader {
+            magic: Some("EIF".into()),
+            checksums: vec![1, 2],
+            record_count: None,
+            version: Some(0),
+        };
+        let bytes = codec_encode(&schema, VANILLA_LAYOUT, &header, &[record]).unwrap();
+
+        let mut project = Project::from_preset("0.3.x", "Case").unwrap();
+        let error = import(
+            &[
+                VanillaFile {
+                    path: "PUB/DAT001.EIF".into(),
+                    bytes: bytes.clone(),
+                },
+                VanillaFile {
+                    path: "pub/dat001.eif".into(),
+                    bytes: bytes.clone(),
+                },
+            ],
+            &mut project,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("PUB/DAT001.EIF"), "{error}");
+        assert!(error.contains("pub/dat001.eif"), "{error}");
+        assert!(error.contains("differ only in case"), "{error}");
+
+        let mut project = Project::from_preset("0.3.x", "Uppercase").unwrap();
+        let report = import(
+            &[VanillaFile {
+                path: "PUB/DAT001.EIF".into(),
+                bytes,
+            }],
+            &mut project,
+        )
+        .unwrap();
+        assert_eq!(report.counts["items"], 1);
+        let exported = export(&mut project).unwrap();
+        assert!(exported.iter().any(|file| file.path == "pub/dat001.eif"));
+        assert!(
+            !exported.iter().any(|file| file.path == "PUB/DAT001.EIF"),
+            "exports must use the standard file name"
+        );
     }
 
     #[test]

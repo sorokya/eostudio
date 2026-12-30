@@ -48,6 +48,10 @@ pub fn pub_path(table: &str) -> Option<&'static str> {
 }
 
 /// Classifies an EOSERV pub path (`pub/dat001.eif`, ...) to its table.
+///
+/// Used by the app's Import dialog, which accepts a pub file from any folder.
+/// The command line uses [`import_table_for_path`] so copies in other folders
+/// stay ordinary files.
 pub fn table_for_path(path: &str) -> Option<&'static str> {
     let normalized = path.replace('\\', "/");
     let table = crate::vanilla::table_for_path(&normalized)?;
@@ -55,6 +59,15 @@ pub fn table_for_path(path: &str) -> Option<&'static str> {
         "items" | "npcs" | "spells" | "classes" => Some(table),
         _ => None,
     }
+}
+
+/// Classifies an EOSERV pub path that the folder importer reads: directly in
+/// the source root or directly in `pub/`.
+pub fn import_table_for_path(path: &str) -> Option<&'static str> {
+    if !crate::paths::is_root_or_pub_file(path) {
+        return None;
+    }
+    table_for_path(path)
 }
 
 fn schema_name_field(schema: &Schema) -> Option<&eostudio_core::schema::Field> {
@@ -91,7 +104,7 @@ pub(crate) fn import(
     }
     let mut grouped: BTreeMap<&'static str, Vec<&EoservFile>> = BTreeMap::new();
     for file in files {
-        let Some(table) = table_for_path(&file.path) else {
+        let Some(table) = import_table_for_path(&file.path) else {
             continue;
         };
         grouped.entry(table).or_default().push(file);
@@ -138,7 +151,10 @@ pub(crate) fn import(
         }
         let content_hash =
             bodies_hash(&schema, &combined).map_err(|source| EoservError::Codec {
-                path: output_path.clone(),
+                path: group
+                    .first()
+                    .map(|file| file.path.clone())
+                    .unwrap_or_else(|| output_path.clone()),
                 source,
             })?;
 
@@ -306,7 +322,7 @@ pub(crate) fn export(
             .manifest
             .files
             .keys()
-            .any(|candidate| table_for_path(candidate) == Some(*table));
+            .any(|candidate| import_table_for_path(candidate) == Some(*table));
         if !has_records && !has_source_meta {
             continue;
         }

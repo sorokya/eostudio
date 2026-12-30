@@ -17,7 +17,7 @@ layout encoding.
 
 Combat fields are described briefly here. The hit-chance, damage, armor,
 element, critical, experience, level, HP/TP/SP, weight and class stat-group
-formulas live in `docs/combat.md` (written in parallel).
+formulas live in `docs/combat.md`.
 
 ## Citation key
 
@@ -26,13 +26,13 @@ tree:
 
 | Prefix | Source |
 |---|---|
-| `S/` | `../eo-verity/server/src/game/` — the original Endless Online server |
-| `K/` | `../eo-verity/client/game-0.3.29k/` — the 0.3.29K client |
+| `S/` | [`eo-verity/server/src/game/`](https://github.com/ExileStudios/eo-verity/tree/f781020f731387fd25d5b98a39f152e208ff060a/server/src/game) — the original Endless Online server |
+| `K/` | [`eo-verity/client/game-0.3.29k/`](https://github.com/ExileStudios/eo-verity/tree/f781020f731387fd25d5b98a39f152e208ff060a/client/game-0.3.29k) — the 0.3.29K client |
 | `P/` | `crates/eostudio-core/presets/0.3.x/` — the default preset |
-| full path | a file in this worktree, e.g. `docs/rendering/map.md:700` |
+| full path | a file in this repository, e.g. `docs/rendering/map.md:700` |
 
 For example, `S/Npcvalues.cpp:256-287` is
-`../eo-verity/server/src/game/Npcvalues.cpp:256-287`.
+[`eo-verity/server/src/game/Npcvalues.cpp:256-287`](https://github.com/ExileStudios/eo-verity/blob/f781020f731387fd25d5b98a39f152e208ff060a/server/src/game/Npcvalues.cpp#L256-L287).
 
 ## Time-valued fields and units
 
@@ -52,8 +52,8 @@ interpretation in real time:
   time). The help gives each server's multiplier.
 
 The original server's timer fired every 15.625 ms in practice, so its own
-"second" of 100 timer periods is 1.5625 real seconds (`../eo-verity/docs/server/CONFIG.md`
-`tick_ms`, `../eo-verity/docs/server/SEMANTICS.md` S-TIMER). Not every timed
+"second" of 100 timer periods is 1.5625 real seconds ([`eo-verity/docs/server/CONFIG.md`](https://github.com/ExileStudios/eo-verity/blob/f781020f731387fd25d5b98a39f152e208ff060a/docs/server/CONFIG.md)
+`tick_ms`, [`eo-verity/docs/server/SEMANTICS.md`](https://github.com/ExileStudios/eo-verity/blob/f781020f731387fd25d5b98a39f152e208ff060a/docs/server/SEMANTICS.md) S-TIMER). Not every timed
 field counts those seconds: NPC respawn is wall-clock seconds, cast time is
 based on the client's hundredths-of-a-second clock, and client drunk/cast
 animation runs from the client's 120 ms controller tick. The app shows the
@@ -98,17 +98,17 @@ Every other integer field uses the full encoding capacity.
 
 | Table | Field | Range | Reason |
 |---|---|---|---|
-| `classes` | `stat_group` | 0-4 | Groups 0-3 select a combat conversion; group 4 (Peasant) adds no group-derived stats (`S/Packets.cpp:8430-8462`, `../etheos/data/formulas.ini:38-66`). |
+| `classes` | `stat_group` | 0-4 | Groups 0-3 select a combat conversion; group 4 (Peasant) adds no group-derived stats (`S/Packets.cpp:8430-8462`, [`etheos/data/formulas.ini:38-66`](https://github.com/ethanmoffat/etheos/blob/d6b6395d5ae28e1b20cd72f33fbf23ba921e7919/data/formulas.ini#L38-L66)). |
 | `drops` | `drops.rate` | 0-64000 | Drop chance is one roll out of 64000 (`S/Npcvalues.cpp:256-286`). |
 | `inns` | `spawn_x`, `spawn_y`, `sleep_x`, `sleep_y`, `alternate_spawn_x`, `alternate_spawn_y` | 0-249 | Tile coordinates in the client's 250×250 map arrays (`K/Mapprotection.h:54-70`, `K/Mapprotection.cpp:184-188`). |
-| `items` | `spec2`, `spec3` (Teleport case only, M5) | 0-249 | Teleport scroll X/Y tile coordinates in the client's 250×250 map arrays (`K/Mapprotection.h:54-70`, `K/Mapprotection.cpp:184-188`); `spec2` also holds armor gender 0/1. |
+| `items` | `spec2`, `spec3` (Teleport case only) | 0-249 | Teleport scroll X/Y tile coordinates in the client's 250×250 map arrays (`K/Mapprotection.h:54-70`, `K/Mapprotection.cpp:184-188`); `spec2` also holds armor gender 0/1. |
 | `items` | `element_damage` | 0-100 | Element power is capped at 100 in the element score calculation (`S/Gamecontrol.cpp:108-114`). |
-| `items` | `level_requirement` | 0-253 | Character level cap 253: the experience table overflows past level 253 (`S/Gamecontrol.cpp:18-24`, `docs/milestones/M4.7.md`). |
+| `items` | `level_requirement` | 0-253 | Character level cap 253: the experience table overflows past level 253 (`S/Gamecontrol.cpp:18-24`). |
 | `npcs` | `element_weakness_damage` | 0-100 | Element power is capped at 100 in the element score calculation (`S/Gamecontrol.cpp:108-114`). |
 | `shops` | `trades.max_amount` | 0-100 | The server bans a player who buys or sells more than 100 at once (`S/Packets.cpp:3502-3507`, `3546-3551`). |
 | `spells` | `element_power` | 0-100 | Element power is capped at 100 in the element score calculation (`S/Gamecontrol.cpp:108-114`). |
-| `spells` | `max_skill_level` | 0-253 | Character level cap 253: the experience table overflows past level 253 (`S/Gamecontrol.cpp:18-24`, `docs/milestones/M4.7.md`). |
-| `talk` | `rate` | 0-100 | Talk chance is a percentage; the server rolls `random(100)` and compares the rate (`S/Npcvalues.cpp:231-249`, `../eolib-rs/eo-protocol/xml/pub/server/protocol.xml:204-207`). |
+| `spells` | `max_skill_level` | 0-253 | Character level cap 253: the experience table overflows past level 253 (`S/Gamecontrol.cpp:18-24`). |
+| `talk` | `rate` | 0-100 | Talk chance is a percentage; the server rolls `random(100)` and compares the rate (`S/Npcvalues.cpp:231-249`, [`eo-protocol/xml/pub/server/protocol.xml:204-207`](https://github.com/Cirras/eo-protocol/blob/7fe75e651e11ef04ff5b6aca37c34c8d5517e9eb/xml/pub/server/protocol.xml#L204-L207)). |
 
 Char-encoded level fields (`npcs.level`, `shops.min_level`, `shops.max_level`,
 `skill_masters.min_level`, `skill_masters.max_level`,
@@ -266,7 +266,7 @@ Doll graphic, Experience, and so on). Sources: `S/Itemvalues.cpp:202-336`,
 | `air_resistance` (Air resistance) | int 0-252 | Same; tooltip shows `Xa`. Unused in combat. | Keep 0. | `P/items.toml`; `S/Itemvalues.cpp:151`; `K/Ctrl_tooltip.cpp:350-354` |
 | `water_resistance` (Water resistance) | int 0-252 | Same; tooltip shows `Xw`. Unused in combat. | Keep 0. | `P/items.toml`; `S/Itemvalues.cpp:152`; `K/Ctrl_tooltip.cpp:355-359` |
 | `fire_resistance` (Fire resistance) | int 0-252 | Same; tooltip shows `Xf`. Unused in combat. | Keep 0. | `P/items.toml`; `S/Itemvalues.cpp:153`; `K/Ctrl_tooltip.cpp:360-368` |
-| `spec1` (Special value) | int 0-16194276 | Type-dependent value, shown with a per-type case. Server uses: equipment doll graphic (`GetSpecValueForTypes`), Teleport map, ExpReward experience, EffectPotion effect id, HairDye colour, Key number. Client also uses: VisualDocument id, HairTool hair style, Transformation skin, SkillBook spell id, Alcohol drunk time, and the tooltip transform preview. Other types disable the field. For Alcohol, `spec1` is drunk time in `units`: the original server sends the drink result without reading it (`S/Packets.cpp:2642-2651`); the 0.3.29K game client reads it and stays drunk for 10 ticks per unit plus 100 base ticks (`K/Packetproces.cpp:1230-1233`, `K/Ctrl_chat.cpp:1067-1071`), with its controller ticking every 20th 6 ms tick = 120 ms (`K/TMainForm.cpp:500,1345-1370`), so 1.2 real s per unit + 12 s. EOSERV consumes the drink with no drunk effect (`../etheos/src/handlers/Item.cpp:195-208`); REOSERV sends Alcohol without a duration (`../reoserv/src/map/map/character/use_item.rs:156-158`). | Use 0 unless the selected `type` documents a use; for wearables this is the doll/equipment graphic. | `P/items.toml`; `S/Itemvalues.cpp:202-267`; `S/Packets.cpp:2606-2660`; `S/Players.cpp:436-445`; `K/Ctrl_inventory.cpp:192-245`; `K/Ctrl_inventory.cpp:285-300`; `K/Packetproces.cpp:1225-1236`; `K/Ctrl_tooltip.cpp:113`; `K/Ctrl_tooltip.cpp:432-437`; `K/Packetproces.cpp:1230-1233`; `K/Ctrl_chat.cpp:187-198,1067-1071`; `K/TMainForm.cpp:500,1345-1370`; `../etheos/src/handlers/Item.cpp:195-208`; `../reoserv/src/map/map/character/use_item.rs:156-158` |
+| `spec1` (Special value) | int 0-16194276 | Type-dependent value, shown with a per-type case. Server uses: equipment doll graphic (`GetSpecValueForTypes`), Teleport map, ExpReward experience, EffectPotion effect id, HairDye colour, Key number. Client also uses: VisualDocument id, HairTool hair style, Transformation skin, SkillBook spell id, Alcohol drunk time, and the tooltip transform preview. Other types disable the field. For Alcohol, `spec1` is drunk time in `units`: the original server sends the drink result without reading it (`S/Packets.cpp:2642-2651`); the 0.3.29K game client reads it and stays drunk for 10 ticks per unit plus 100 base ticks (`K/Packetproces.cpp:1230-1233`, `K/Ctrl_chat.cpp:1067-1071`), with its controller ticking every 20th 6 ms tick = 120 ms (`K/TMainForm.cpp:500,1345-1370`), so 1.2 real s per unit + 12 s. EOSERV consumes the drink with no drunk effect ([`etheos/src/handlers/Item.cpp:195-208`](https://github.com/ethanmoffat/etheos/blob/d6b6395d5ae28e1b20cd72f33fbf23ba921e7919/src/handlers/Item.cpp#L195-L208)); REOSERV sends Alcohol without a duration ([`reoserv/src/map/map/character/use_item.rs:156-158`](https://github.com/sorokya/reoserv/blob/6ab1cf74089311bfce7a7fb22f80fc3feebcaf19/src/map/map/character/use_item.rs#L156-L158)). | Use 0 unless the selected `type` documents a use; for wearables this is the doll/equipment graphic. | `P/items.toml`; `S/Itemvalues.cpp:202-267`; `S/Packets.cpp:2606-2660`; `S/Players.cpp:436-445`; `K/Ctrl_inventory.cpp:192-245`; `K/Ctrl_inventory.cpp:285-300`; `K/Packetproces.cpp:1225-1236`; `K/Ctrl_tooltip.cpp:113`; `K/Ctrl_tooltip.cpp:432-437`; `K/Packetproces.cpp:1230-1233`; `K/Ctrl_chat.cpp:187-198,1067-1071`; `K/TMainForm.cpp:500,1345-1370`; [`etheos/src/handlers/Item.cpp:195-208`](https://github.com/ethanmoffat/etheos/blob/d6b6395d5ae28e1b20cd72f33fbf23ba921e7919/src/handlers/Item.cpp#L195-L208); [`reoserv/src/map/map/character/use_item.rs:156-158`](https://github.com/sorokya/reoserv/blob/6ab1cf74089311bfce7a7fb22f80fc3feebcaf19/src/map/map/character/use_item.rs#L156-L158) |
 | `spec2` (Special 2) | int 0-252 (0-249 for Teleport, per-case bounds) | Teleport scroll X coordinate (server; 0-249), or Armor gender 0 female / 1 male (server equip check and client equip check), shown as the choice Female/Male for Armor. 0.3.29K client names it `gender`. Only enabled for Teleport and Armor. | 0 or 1 for armour; 0-249 for scroll X. | `P/items.toml`; `S/Itemvalues.cpp:230-241`; `S/Itemvalues.cpp:269-279`; `S/Packets.cpp:2734-2735`; `K/Itemvalues.cpp:182`; `K/Ctrl_tooltip.cpp:166-171`; `K/Ctrl_inventory.cpp:424-445` |
 | `spec3` (Special 3) | int 0-252 (0-249 for Teleport, per-case bounds) | Teleport scroll Y coordinate (server). Client loads it but does not use it directly. Only enabled for Teleport. | Set with `spec1` map and `spec2` X. | `P/items.toml`; `S/Itemvalues.cpp:230-241`; `S/Packets.cpp:2734-2735`; `K/Itemvalues.cpp:183` |
 | `level_requirement` (Level requirement) | int 0-253 | Server rejects equipping and refuses to read a Teleport scroll when player level is lower. Client refuses equip and shows the level in the tooltip. Enabled for wearables and Teleport. Capped at the game level cap 253 (project `formulas.toml max_level` may lower it further). | 0 none; typical 1-200. | `P/items.toml`; `S/Packets.cpp:3094-3095`; `S/Packets.cpp:2726-2732`; `K/Ctrl_inventory.cpp:337-342`; `K/Ctrl_tooltip.cpp:376-382`; `docs/combat.md:§1.6` |
@@ -328,8 +328,8 @@ Untargetable, Monster4 and Monster5 (`K/Npcvalues.h:14-31`).
   types 1–5); `talk` applies to every NPC type.
 - Sources: `S/Npcvalues.cpp:301`; `S/Packets.cpp:9229-9230, 9739`;
   `K/Sys_mouse.cpp:3147-3183`; the Deep loader reference
-  `../reoserv/src/map/map/character/attack.rs:195-205`, `cast_spell.rs:449` (kill-steal
-  protection, M4.8 findings).
+  [`reoserv/src/map/map/character/attack.rs:195-205`](https://github.com/sorokya/reoserv/blob/6ab1cf74089311bfce7a7fb22f80fc3feebcaf19/src/map/map/character/attack.rs#L195-L205), `cast_spell.rs:449` (kill-steal
+  protection).
 
 ### NPC fields
 
@@ -352,7 +352,7 @@ Untargetable, Monster4 and Monster5 (`K/Npcvalues.h:14-31`).
 | `return_damage` (Return damage) | int 0-252 | Loaded by server and client but not copied to live NPCs or used by combat; no client display path. Unused/reserved. | Keep 0. | `P/npcs.toml`; `S/Npcvalues.cpp:310`; `S/Npcvalue.h:20`; `K/Npcvalues.cpp:174`; `K/Npcvalue.h:26` |
 | `element` (Element) | enum Element | Client shows its icon in the NPC hover label; server loads it but does not copy it to live NPCs and does not use it for combat. | 0 none; 1-6 for element-themed NPCs. | `P/npcs.toml`; `S/Npcvalues.cpp:311`; `K/Npcvalues.cpp:175`; `K/Sys_npcs.cpp:519-520`; `K/Gfx_playername.cpp:67-69` |
 | `element_damage` (Element damage) | int 0-64008 | Loaded by server and client but not read beyond loading. Unused/reserved. | Keep 0. | `P/npcs.toml`; `S/Npcvalues.cpp:312`; `K/Npcvalues.cpp:176` |
-| `element_weakness` (Element weakness) | enum Element | Element the NPC attacks with and is weak to (paired with `element_weakness_damage`): server writes it into the live NPC's weakness table and uses it for outgoing attacks and incoming hit multipliers; client Discover popup shows it. | 0 none; 1-6 for elemental NPCs; 0 disables elemental bonuses. | `P/npcs.toml`; `S/Npcvalues.cpp:313`; `S/Mapcontrol.cpp:939-943`; `S/Npccontrol.cpp:425-449`; `S/Packets.cpp:9320-9345`; `K/Npcvalues.cpp:177`; `../eo-verity/client/adapt/Fixes03.cpp:14-19` |
+| `element_weakness` (Element weakness) | enum Element | Element the NPC attacks with and is weak to (paired with `element_weakness_damage`): server writes it into the live NPC's weakness table and uses it for outgoing attacks and incoming hit multipliers; client Discover popup shows it. | 0 none; 1-6 for elemental NPCs; 0 disables elemental bonuses. | `P/npcs.toml`; `S/Npcvalues.cpp:313`; `S/Mapcontrol.cpp:939-943`; `S/Npccontrol.cpp:425-449`; `S/Packets.cpp:9320-9345`; `K/Npcvalues.cpp:177`; [`eo-verity/client/adapt/Fixes03.cpp:14-19`](https://github.com/ExileStudios/eo-verity/blob/f781020f731387fd25d5b98a39f152e208ff060a/client/adapt/Fixes03.cpp#L14-L19) |
 | `element_weakness_damage` (Element weakness damage) | int 0-100 | Power used with `element_weakness` in the server's `Combat_CalcElementMult` for both outgoing NPC attacks and incoming hits; client loads it but does not use it in combat. | 0-100 typical; 0 disables the bonus. | `P/npcs.toml`; `S/Npcvalues.cpp:314`; `S/Mapcontrol.cpp:942-943`; `S/Npccontrol.cpp:431-448`; `S/Packets.cpp:9322-9345`; `K/Npcvalues.cpp:178` |
 | `level` (Level) | int 0-252 | Loaded by server and client; server does not copy it to live NPCs or use it in combat. Client shows it in the NPC memo title. Char-encoded, so validation caps it at 252 (the project level cap is 253). | 1-100 typical. | `P/npcs.toml`; `S/Npcvalues.cpp:315`; `K/Npcvalues.cpp:179`; `K/Ctrl_memo.cpp:353` |
 | `experience` (Experience) | int 0-16194276 | Server awards it to the killer (shared by party) on NPC death; client loads it and shows it in the NPC memo. | 5-1000 typical. | `P/npcs.toml`; `S/Npcvalues.cpp:316`; `S/Npcvalues.cpp:338-349`; `S/Packets.cpp:9364-9366`; `K/Npcvalues.cpp:180`; `K/Ctrl_memo.cpp:358` |
@@ -388,7 +388,7 @@ for casting UI, tooltips, icons and effects (`S/Packets.cpp:9505-10008`,
 | `graphic_id` (Effect graphic) | int 0-64008 | Client plays gfx024 effect layers starting at `3*graphic_id+98` when the spell casts; server sends the spell id and does not use the graphic. 0 means no effect in practice. | 1-50 typical. | `P/spells.toml`; `K/Skillvalues.cpp:165`; `K/Packetproces.cpp:1702-1706`; `K/Packetproces.cpp:1942-1946`; `docs/rendering/effects.md:422-445` |
 | `tp_cost` (TP cost) | int 0-64008 | Server checks and subtracts TP when casting (target, self or group); refuses if caster has less. Client pre-checks mana/TP and shows `Xtp` in tooltip. | 0 free; typical 5-100. | `P/spells.toml`; `S/Skillvalues.cpp:212-222`; `S/Packets.cpp:9579-9590`; `S/Packets.cpp:9925-9939`; `S/Packets.cpp:9983-9996`; `K/Ctrl_spells.cpp:809-816`; `K/Ctrl_tooltip.cpp:560-561` |
 | `sp_cost` (SP cost) | int 0-64008 | Client shows `Xsp` and subtracts stamina (SP) from status when a spell response arrives; server never reads it. Client-side stamina cost only. | 0-50 typical. | `P/spells.toml`; `S/Skillvalues.cpp:126`; `K/Skillvalues.cpp:167`; `K/Ctrl_tooltip.cpp:562-563`; `K/Packetproces.cpp:1707-1711`; `K/Packetproces.cpp:1782-1783`; `K/Packetproces.cpp:2096-2099` |
-| `cast_time` (Cast time) | int 0-252, `units` | Cast time units; 0 is instant. Original server: expects `30*cast_time` hundredths of a real second (0.30 s per unit) after the chant's client timestamp and refuses elderly casts, with late casts accepted (`S/Packets.cpp:9520-9522,9570-9573`; client timestamp is `Now()/10`, `K/Packetoperations.cpp:362-371`). EOSERV: waits `0.47*cast_time` real seconds and checks timestamps within about 0.47-0.50 s per unit (`../etheos/src/handlers/Spell.cpp:43,73-82,121-130,151-160`). REOSERV: expects 30 hundredths (0.30 s) per unit like the original (`../reoserv/src/player/player/handlers/spell.rs:39-41`). Game client: casts for `4*cast_time` controller ticks and uses the same for shout duration (`K/Ctrl_spells.cpp:880-895,912-925`), each tick 120 ms (every 20th 6 ms timer tick, `K/TMainForm.cpp:500,1345-1370`), so 0.48 s per unit. | Typical 1-10. | `P/spells.toml`; `S/Skillvalues.cpp:237-249`; `S/Packets.cpp:9520-9522`; `K/Ctrl_spells.cpp:918`; `K/Packetproces.cpp:1691-1693`; `../etheos/src/handlers/Spell.cpp:43,73-82`; `../reoserv/src/player/player/handlers/spell.rs:39-41` |
+| `cast_time` (Cast time) | int 0-252, `units` | Cast time units; 0 is instant. Original server: expects `30*cast_time` hundredths of a real second (0.30 s per unit) after the chant's client timestamp and refuses elderly casts, with late casts accepted (`S/Packets.cpp:9520-9522,9570-9573`; client timestamp is `Now()/10`, `K/Packetoperations.cpp:362-371`). EOSERV: waits `0.47*cast_time` real seconds and checks timestamps within about 0.47-0.50 s per unit (`../etheos/src/handlers/Spell.cpp:43,73-82,121-130,151-160`). REOSERV: expects 30 hundredths (0.30 s) per unit like the original ([`reoserv/src/player/player/handlers/spell.rs:39-41`](https://github.com/sorokya/reoserv/blob/6ab1cf74089311bfce7a7fb22f80fc3feebcaf19/src/player/player/handlers/spell.rs#L39-L41)). Game client: casts for `4*cast_time` controller ticks and uses the same for shout duration (`K/Ctrl_spells.cpp:880-895,912-925`), each tick 120 ms (every 20th 6 ms timer tick, `K/TMainForm.cpp:500,1345-1370`), so 0.48 s per unit. | Typical 1-10. | `P/spells.toml`; `S/Skillvalues.cpp:237-249`; `S/Packets.cpp:9520-9522`; `K/Ctrl_spells.cpp:918`; `K/Packetproces.cpp:1691-1693`; `../etheos/src/handlers/Spell.cpp:43,73-82`; [`reoserv/src/player/player/handlers/spell.rs:39-41`](https://github.com/sorokya/reoserv/blob/6ab1cf74089311bfce7a7fb22f80fc3feebcaf19/src/player/player/handlers/spell.rs#L39-L41) |
 | `nature` (Nature) | enum SkillNature | Client reads this as `category` and uses it as the status-message category (`category + 7`) and spell/skill tab grouping. Server does not read it. | 0 spell, 1 skill. | `P/spells.toml`; `S/Skillvalues.cpp:128`; `K/Skillvalues.cpp:169`; `K/Ctrl_spells.cpp:207`; `K/Ctrl_spells.cpp:852`; `K/Ctrl_skills.cpp:148` |
 | `reserved_esf_constant` (Reserved (ESF constant)) | int 0-252, reserved | Hidden reserved byte preserved for byte identity; neither server nor client reads it for gameplay. Client calls it `spare_byte`; test data often stores 0 or 1. | Leave as imported. | `P/spells.toml`; `docs/schema.md`; `S/Skillvalues.cpp:129`; `K/Skillvalues.cpp:170` |
 | `type` (Type) | enum SkillType | Server acts on 0 Heal and 1 Attack; client additionally routes 2 Bard to the musician window and 3 Discover to a weakness-popup/target flow; tooltips label all four. | 0 heal, 1 attack, 2 bard, 3 discover. | `P/spells.toml`; `S/Skillvalues.cpp:200-210`; `S/Packets.cpp:9578-9579`; `S/Packets.cpp:9604-9661`; `S/Packets.cpp:9982-9995`; `K/Ctrl_spells.cpp:830-846`; `K/Ctrl_tooltip.cpp:476-500` |
@@ -396,7 +396,7 @@ for casting UI, tooltips, icons and effects (`S/Packets.cpp:9505-10008`,
 | `element_power` (Element power) | int 0-100 | Passed to the server's elemental multiplier for attack spells; shown in attack-spell extended tooltips as elemental damage. | 0-100 typical. | `P/spells.toml`; `S/Skillvalues.cpp:182-183`; `S/Gamecontrol.cpp:92-105`; `K/Ctrl_tooltip.cpp:520-522` |
 | `target_restrict` (Target restriction) | enum SkillTargetRestrict | Client uses it as `selected_target_kind`: 0 allows NPC targeting, 1 player/friendly targeting, 2 both; server does not validate it. | 0 NPC spell, 1 friendly/self spell, 2 opponent/any-target spell. | `P/spells.toml`; `S/Skillvalues.cpp:133`; `K/Ctrl_spells.cpp:854`; `K/Sys_mouse.cpp:3026-3028`; `K/Sys_mouse.cpp:3048-3050` |
 | `target_type` (Target type) | enum SkillTargetType | Server uses 0 normal targeted cast, 1 self-cast (`AC_SELF`), 3 group cast (`AC_GROUP`); 2 causes early return in `AC_TARGET`. Client treats 0/2 as awaiting a target, 1 as self, 3 as group. | 0 normal, 1 self heal, 3 group heal; 2 reserved. | `P/spells.toml`; `S/Skillvalues.cpp:188-198`; `S/Packets.cpp:9567-9575`; `S/Packets.cpp:9913-9921`; `S/Packets.cpp:9971-9979`; `K/Ctrl_spells.cpp:847-893`; `K/Ctrl_tooltip.cpp:478-483` |
-| `target_time` (Target time) | int 0-252, `units` | Reserved for buff/debuff duration in eo-protocol; the original server only stores it (`S/Skillvalues.cpp:135`; no getter), EOSERV does not read it (`../etheos/src/eodata.cpp:296-309`), REOSERV loads it but never reads it (`../reoserv/src/utils/load_spell_file.rs:55`), and the game client only stores it (`K/Skillvalues.cpp:176`). | Leave 0. | `P/spells.toml`; `S/Skillvalues.cpp:135`; `K/Skillvalues.cpp:176`; `../etheos/src/eodata.cpp:296-309`; `../reoserv/src/utils/load_spell_file.rs:55` |
+| `target_time` (Target time) | int 0-252, `units` | Reserved for buff/debuff duration in eo-protocol; the original server only stores it (`S/Skillvalues.cpp:135`; no getter), EOSERV does not read it ([`etheos/src/eodata.cpp:296-309`](https://github.com/ethanmoffat/etheos/blob/d6b6395d5ae28e1b20cd72f33fbf23ba921e7919/src/eodata.cpp#L296-L309)), REOSERV loads it but never reads it ([`reoserv/src/utils/load_spell_file.rs:55`](https://github.com/sorokya/reoserv/blob/6ab1cf74089311bfce7a7fb22f80fc3feebcaf19/src/utils/load_spell_file.rs#L55)), and the game client only stores it (`K/Skillvalues.cpp:176`). | Leave 0. | `P/spells.toml`; `S/Skillvalues.cpp:135`; `K/Skillvalues.cpp:176`; [`etheos/src/eodata.cpp:296-309`](https://github.com/ethanmoffat/etheos/blob/d6b6395d5ae28e1b20cd72f33fbf23ba921e7919/src/eodata.cpp#L296-L309); [`reoserv/src/utils/load_spell_file.rs:55`](https://github.com/sorokya/reoserv/blob/6ab1cf74089311bfce7a7fb22f80fc3feebcaf19/src/utils/load_spell_file.rs#L55) |
 | `reserved_skill_range_area` (Reserved (skill range area)) | int 0-252, reserved | Hidden reserved byte preserved for byte identity; server never uses it. 0.3.29K client calls it `area` and shows 1-5 as `aoe` (2-5 as 3x3 to 9x9) in extended tooltips. | Leave as imported. | `P/spells.toml`; `docs/schema.md`; `S/Skillvalues.cpp:136`; `K/Skillvalues.cpp:177`; `K/Ctrl_tooltip.cpp:473`; `K/Ctrl_tooltip.cpp:501-512` |
 | `max_skill_level` (Maximum skill level) | int 0-253 | Loaded by server and client but not read by server or client gameplay code. Unused/reserved. Capped at the game level cap 253 (project `formulas.toml max_level` may lower it further). | Keep imported value or 0. | `P/spells.toml`; `S/Skillvalues.cpp:124`; `S/Skillvalue.h:24`; `K/Skillvalues.cpp:178`; `K/Skillvalue.h:10` |
 | `min_damage` (Minimum damage) | int 0-64008 | For Attack spells, added to the caster's minimum damage before the damage roll against players or NPCs; client tooltip shows `min-max`. | 5-500 typical. | `P/spells.toml`; `S/Skillvalues.cpp:160-172`; `S/Packets.cpp:9647-9657`; `S/Packets.cpp:9763-9773`; `K/Ctrl_tooltip.cpp:515-518` |
@@ -665,7 +665,7 @@ spawns, doors, chests, specs and warps for gameplay and does not draw anything
 | `spawns.npc` | ref `npcs` (id) | NPC record id spawned on the server. | Existing NPC id. | `crates/eostudio-core/src/map.rs:57-66`; `S/Mapcontrol.cpp:921-924` |
 | `spawns.x`, `spawns.y` | int 0-252 each | Spawn tile; server lets the NPC wander up to 2 tiles from it and respawns there (slow NPCs stand on it). | Inside map bounds. | `crates/eostudio-core/src/map.rs:57-66`; `S/Mapcontrol.cpp:921-922`; `S/Npccontrol.cpp:62-93` |
 | `spawns.spawn_type` | int 0-252 | Server maps spawn_type to the NPC's action interval (`act_ticks`): 0/1 -> 1, 2 -> 2, 3 -> 3, 4 -> 6, 5 -> 12, 6 -> 24, 7+ -> 48; values >= 7 behave as 48. Values with act interval >= 24 make the NPC stand at its spawn point. Client ignores it. | 0-7; higher is slower. | `crates/eostudio-core/src/map.rs:57-66`; `S/Npc.cpp:10-30`; `S/Npccontrol.cpp:88-94` |
-| `spawns.time` | int 0-64008 (EO short, `s`) | Respawn delay in real seconds after the NPC dies. Original server: compares `spawn_time` with whole real seconds from `Now()` since death and checks every 6th NPC step; after each respawn the next wait is base + random 0-19 s (`S/Npc.cpp:36-40`; `S/Npccontrol.cpp:52-79`). Static NPCs (spawn type 7) use this value as the facing direction (`base_spawn_time % 4`). EOSERV: real seconds; its timer checks once a second and scales by `SpawnRate` (default 100% = 1.0) (`../etheos/src/world.cpp:50-70,462`, `../etheos/config/rates.ini:31-33`). REOSERV: real seconds; `spawn_npcs` runs once per real second and decrements `spawn_ticks` by one (`../reoserv/src/world/world/tick.rs:58-59`, `../reoserv/src/world/mod.rs:1-3`, `../reoserv/src/map/map/events/spawn_npcs.rs:74`). Game client ignores it (`K/Mapprotection.cpp:198-207`). | 5-300 common. | `crates/eostudio-core/src/map.rs:57-66`; `P/maps.toml`; `S/Npc.cpp:36-40`; `S/Npccontrol.cpp:52-94`; `../etheos/src/world.cpp:50-70,462`; `../reoserv/src/world/world/tick.rs:58-59`; `../reoserv/src/map/map/events/spawn_npcs.rs:74`; `K/Mapprotection.cpp:198-207` |
+| `spawns.time` | int 0-64008 (EO short, `s`) | Respawn delay in real seconds after the NPC dies. Original server: compares `spawn_time` with whole real seconds from `Now()` since death and checks every 6th NPC step; after each respawn the next wait is base + random 0-19 s (`S/Npc.cpp:36-40`; `S/Npccontrol.cpp:52-79`). Static NPCs (spawn type 7) use this value as the facing direction (`base_spawn_time % 4`). EOSERV: real seconds; its timer checks once a second and scales by `SpawnRate` (default 100% = 1.0) (`../etheos/src/world.cpp:50-70,462`, [`etheos/config/rates.ini:31-33`](https://github.com/ethanmoffat/etheos/blob/d6b6395d5ae28e1b20cd72f33fbf23ba921e7919/config/rates.ini#L31-L33)). REOSERV: real seconds; `spawn_npcs` runs once per real second and decrements `spawn_ticks` by one ([`reoserv/src/world/world/tick.rs:58-59`](https://github.com/sorokya/reoserv/blob/6ab1cf74089311bfce7a7fb22f80fc3feebcaf19/src/world/world/tick.rs#L58-L59), [`reoserv/src/world/mod.rs:1-3`](https://github.com/sorokya/reoserv/blob/6ab1cf74089311bfce7a7fb22f80fc3feebcaf19/src/world/mod.rs#L1-L3), [`reoserv/src/map/map/events/spawn_npcs.rs:74`](https://github.com/sorokya/reoserv/blob/6ab1cf74089311bfce7a7fb22f80fc3feebcaf19/src/map/map/events/spawn_npcs.rs#L74)). Game client ignores it (`K/Mapprotection.cpp:198-207`). | 5-300 common. | `crates/eostudio-core/src/map.rs:57-66`; `P/maps.toml`; `S/Npc.cpp:36-40`; `S/Npccontrol.cpp:52-94`; `../etheos/src/world.cpp:50-70,462`; [`reoserv/src/world/world/tick.rs:58-59`](https://github.com/sorokya/reoserv/blob/6ab1cf74089311bfce7a7fb22f80fc3feebcaf19/src/world/world/tick.rs#L58-L59); [`reoserv/src/map/map/events/spawn_npcs.rs:74`](https://github.com/sorokya/reoserv/blob/6ab1cf74089311bfce7a7fb22f80fc3feebcaf19/src/map/map/events/spawn_npcs.rs#L74); `K/Mapprotection.cpp:198-207` |
 | `spawns.amount` | int 0-252 | Number of copies the server spawns from this one record at the same tile. Client ignores it. | 1 normally, more for packs. | `crates/eostudio-core/src/map.rs:57-66`; `S/Mapcontrol.cpp:916-923` |
 | `doors` (`[[doors]]`) | list | Legacy door-key records: x, y, key. Server stores them in `legacy_door_key_list`; client `AddDoor` uses them for locked-door interaction. | Add a row for a keyed door. | `crates/eostudio-core/src/map.rs:69-75`; `S/Mapcontrol.cpp:948-957`; `K/Mapprotection.cpp:208-218` |
 | `doors.x`, `doors.y` | int 0-252 each | Door tile. | Inside map bounds. | `crates/eostudio-core/src/map.rs:69-75`; `S/Mapcontrol.cpp:953-955` |
@@ -675,7 +675,7 @@ spawns, doors, chests, specs and warps for gameplay and does not draw anything
 | `chests.key` | int 0-64008 | Required key number; 0 opens for anyone, >0 requires a Key item with matching `spec1`. | Key item spec1 or 0. | `crates/eostudio-core/src/map.rs:78-87`; `S/Mapcontrol.cpp:707`; `S/Packets.cpp:3381-3395`; `S/Players.cpp:436-445` |
 | `chests.chest_slot` | int 0-252 | Chest slot index; server groups spawns by slot (up to four alternatives per slot). | 0-4 sequential. | `crates/eostudio-core/src/map.rs:78-87`; `S/Mapcontrol.cpp:708-740`; `S/Packets.cpp:3330-3338` |
 | `chests.item` | ref `items` (id) | Item spawned in the chest slot. | Existing item id. | `crates/eostudio-core/src/map.rs:78-87`; `S/Mapcontrol.cpp:710-751` |
-| `chests.time` | int 0-64008 (EO short, `periods`) | Refill time in original-server chest periods. The original server decrements the countdown once per chest tick and calls the chest tick every 5000 main timer firings (`S/MainForm.cpp:215-239`; `S/Chestcontrol.cpp:32-53,40-81`), picking one of the slot's rows at random on refill. The timer was requested at 10 ms (50 s per period) but ran at 15.625 ms on the original's Windows hosts (`../eo-verity/docs/server/CONFIG.md` `tick_ms`, `SEMANTICS.md` S-TIMER), so one stored period is 78.125 real seconds; 10 periods are about 13 minutes. EOSERV: real minutes; it loads `time * 60.0` seconds and checks every second (`../etheos/src/map.cpp:51-110,361-365,693`). REOSERV: real minutes; it compares elapsed time with `Duration::try_minutes(spawn_time)` (`../reoserv/src/map/map/events/spawn_items.rs:33-36`), checked every `chest_spawn_rate` ticks (default 480 = 60 s at 125 ms, `../reoserv/src/settings.rs:446-448`, `../reoserv/src/world/world/tick.rs:76-78`). Game client ignores it (`K/Mapprotection.cpp:219-228`). | Keep imported values. | `crates/eostudio-core/src/map.rs:78-87`; `P/maps.toml`; `S/MainForm.cpp:220,238-239`; `S/Chestcontrol.cpp:32-81`; `../etheos/src/map.cpp:51-110,361-365,693`; `../reoserv/src/map/map/events/spawn_items.rs:33-36`; `K/Mapprotection.cpp:219-228` |
+| `chests.time` | int 0-64008 (EO short, `periods`) | Refill time in original-server chest periods. The original server decrements the countdown once per chest tick and calls the chest tick every 5000 main timer firings (`S/MainForm.cpp:215-239`; `S/Chestcontrol.cpp:32-53,40-81`), picking one of the slot's rows at random on refill. The timer was requested at 10 ms (50 s per period) but ran at 15.625 ms on the original's Windows hosts ([`eo-verity/docs/server/CONFIG.md`](https://github.com/ExileStudios/eo-verity/blob/f781020f731387fd25d5b98a39f152e208ff060a/docs/server/CONFIG.md) `tick_ms`, `SEMANTICS.md` S-TIMER), so one stored period is 78.125 real seconds; 10 periods are about 13 minutes. EOSERV: real minutes; it loads `time * 60.0` seconds and checks every second (`../etheos/src/map.cpp:51-110,361-365,693`). REOSERV: real minutes; it compares elapsed time with `Duration::try_minutes(spawn_time)` ([`reoserv/src/map/map/events/spawn_items.rs:33-36`](https://github.com/sorokya/reoserv/blob/6ab1cf74089311bfce7a7fb22f80fc3feebcaf19/src/map/map/events/spawn_items.rs#L33-L36)), checked every `chest_spawn_rate` ticks (default 480 = 60 s at 125 ms, [`reoserv/src/settings.rs:446-448`](https://github.com/sorokya/reoserv/blob/6ab1cf74089311bfce7a7fb22f80fc3feebcaf19/src/settings.rs#L446-L448), [`reoserv/src/world/world/tick.rs:76-78`](https://github.com/sorokya/reoserv/blob/6ab1cf74089311bfce7a7fb22f80fc3feebcaf19/src/world/world/tick.rs#L76-L78)). Game client ignores it (`K/Mapprotection.cpp:219-228`). | Keep imported values. | `crates/eostudio-core/src/map.rs:78-87`; `P/maps.toml`; `S/MainForm.cpp:220,238-239`; `S/Chestcontrol.cpp:32-81`; `../etheos/src/map.cpp:51-110,361-365,693`; [`reoserv/src/map/map/events/spawn_items.rs:33-36`](https://github.com/sorokya/reoserv/blob/6ab1cf74089311bfce7a7fb22f80fc3feebcaf19/src/map/map/events/spawn_items.rs#L33-L36); `K/Mapprotection.cpp:219-228` |
 | `chests.amount` | int 0-16194276 | Stack amount in the slot. | 1-100 typical. | `crates/eostudio-core/src/map.rs:78-87`; `S/Mapcontrol.cpp:715,749`; `S/Chestcontrol.cpp:110-116` |
 | `warps` (`[[warps]]`) | list | Warp rows: x, y, destination `{ map, x, y }`, level_required, door. Server marks the tile as a warp and warps players when walking onto it or idling on it; client adds a level gate and minimap marker, and treats a locked warp as a door. | One row per warp tile. | `crates/eostudio-core/src/map.rs:104-124`; `S/Mapcontrol.cpp:1023-1044`; `S/Packets.cpp:8383-8406`; `S/Packets.cpp:10213-10258`; `K/Mapprotection.cpp:273-305` |
 | `warps.x`, `warps.y` | int 0-252 each | Warp source tile. | Inside map bounds. | `crates/eostudio-core/src/map.rs:104-124`; `S/Mapcontrol.cpp:1031-1035` |
@@ -753,9 +753,7 @@ client array and resource formula (`g + 100` in its gfx library) are:
 Quests are not record rows in the 0.3.x schema presets. A project stores each
 quest as verbatim `.oqf` (original 0.0.28 grammar) or `.eqf` (EO+ grammar)
 source text, identified by its filename number; the source can carry symbolic
-references and optional metadata is described in the design but not part of a
-fixed field schema (`docs/project.md:22-27`, `crates/eostudio-core/src/project/mod.rs:90-96`,
-`DESIGN.md:105-118`). The server treats the quest file number as the quest id:
+references, see [The project format](project.md). The server treats the quest file number as the quest id:
 it loads `quests/<id>.txt` for ids 1..max_quests. A quest is usually started
 by talking to the NPC whose `behavior_id` equals that quest file number
 (`S/Questengine.cpp:60-100`, `S/Packets.cpp:5441-5444`), while other quest NPCs
@@ -766,56 +764,29 @@ the next token as the quest name and `version` takes the next token as the
 version number (`S/Questengine.cpp:384-420`; `S/Quest.h:22-34`). All other
 tokens are states, actions and rules in the quest language, not record fields
 of the presets (`S/Questengine.cpp:60-100`, `S/Questengine.cpp:271-460`). In
-EO Studio quests are edited as text with symbolic references (`DESIGN.md:105-118`).
+EO Studio quests are edited as text with symbolic references.
 
-## Open questions
+## Known differences and quirks
 
-- **Skill master INT/WIS naming — resolved (M4.7 Q1):** in the project model
-  `int_requirement` is INT and `wis_requirement` is WIS. The vanilla wire
-  offsets put WIS at +18 and INT at +20 (the reverse of the protocol XML
-  names), so the 0.3.x and 0.0.28 vanilla layouts bind `wis_requirement`
-  first and `int_requirement` second; the Deep layout binds `int_requirement`
-  at +18 and `wis_requirement` at +20 because the Deep loader's check compares INT at
-  +18 and WIS at +20 (`S/Learnvalues.cpp:66-68`, `S/Packets.cpp:5570-5572`,
-  `K/Packetproces.cpp:4368-4376`, `learn_skill.rs:66-68`).
-- **Map tile spec 17 (`npc_boundary`)** is stored in `spec_grid` by the client
-  but has no blocked/tile-spec branch in the 0.3.29K loader
-  (`K/Mapprotection.cpp:240-269`, `docs/rendering/map.md:726`), while the
-  server stores it as an internal special tile that players can walk through
-  (`GetTileBlock(..., true)`), NPC wandering treats as blocked
-  (`GetTileBlock(..., false)`), and drops are allowed on
-  (`S/Mapcontrol.cpp:988-992`, `S/Mapcontrol.cpp:475-500`,
-  `S/Mapcontrol.cpp:590-626`, `S/Packets.cpp:10159`,
-  `S/Npccontrol.cpp:491-503`). What should the editor preview show for it?
-- **Map chest refill `time` units — resolved:** the stored value counts
-  original-server chest periods of 5000 main timer firings
-  (`S/MainForm.cpp:215-239`, `S/Chestcontrol.cpp:40-53`), which at the
-  original's actual 15.625 ms timer is 78.125 real seconds each (the requested
-  10 ms timer's "50 s" was not what ran). The schema unit is `periods`; EOSERV
-  and REOSERV read it as real minutes.
-- **Items with client-only types (5, 7, 8, 26-29) and client-only special
-  values:** the original server enum only handles a subset (`S/Itemvalue.h:16-39`,
-  `S/Packets.cpp:2559-2772`) while the 0.3.29K client has UI for
-  Transformation, SkillBook, VisualDocument, TitleCertificate, HairTool, Buff
-  and Debuff (`K/Itemvalue.h:10-41`, `K/Ctrl_inventory.cpp:192-244`). Should
-  help or validation warn when a server-unsupported type is used?
-- **Item stat requirements and the one-byte-early STR read — resolved
-  (M4.7 Q1):** the editor, validation and tooltips use the aligned
-  `str_requirement` field the 0.3.29K client reads (`K/Itemvalues.cpp:185-186`).
-  The original server's one-byte-early read (`S/Itemvalues.cpp:97-99`,
-  `docs/schema.md`) is documented only and never emulated; the file layout
-  is unchanged.
-- **Deep layout fields vs vanilla:** `sleep_cost` (inns) and
-  `reserved_talk_byte` (talk) exist only in Deep layouts and are discarded by
-  the loader; `drops.rate` is scaled from 1/10000 in Deep
-  (`docs/schema.md`). Their help says keep 0/imported; should exports
-  synthesise or report them as losses?
-- **Combat fields marked tooltip-only:** item resistances, item return damage,
-  spell accuracy/evade/armor/return damage, spell stat bonuses, `tp_heal` and
-  `sp_heal` are loaded/displayed but not used by the original server; confirm
-  whether future `formulas.toml` work intends to activate any of them (see
-  `docs/combat.md`).
-- **Quest metadata:** `DESIGN.md` mentions optional `quests/<key>.toml`
-  metadata (`DESIGN.md:115-117`), but the project model stores only verbatim
-  source text and dialect (`crates/eostudio-core/src/project/mod.rs:90-96`);
-  should a metadata schema be added?
+- **Skill master INT and WIS.** The original server stores the WIS requirement at offset 18 and INT at
+  20, the reverse of the names in the protocol XML. Deep stores INT at 18 and WIS at 20. Each layout
+  binds the right field (`S/Learnvalues.cpp:66-68`, `S/Packets.cpp:5570-5572`,
+  `K/Packetproces.cpp:4368-4376`).
+- **Map tile type 17 (`npc_boundary`).** The client stores it but does nothing with it
+  (`K/Mapprotection.cpp:240-269`). On the server, players can walk there, NPCs can't, and items can be
+  dropped (`S/Mapcontrol.cpp:988-992`, `475-500`, `590-626`, `S/Npccontrol.cpp:491-503`).
+- **Chest refill time.** The value counts periods of 5,000 server timer ticks
+  (`S/MainForm.cpp:215-239`, `S/Chestcontrol.cpp:40-53`), which is 78.125 seconds each. EOSERV and
+  REOSERV read the same value as minutes.
+- **Item types that only the client knows (5, 7, 8 and 26 to 29).** The 0.3.29K client has windows for
+  Transformation, SkillBook, VisualDocument, TitleCertificate, HairTool, Buff and Debuff
+  (`K/Itemvalue.h:10-41`, `K/Ctrl_inventory.cpp:192-244`). The original server handles none of them
+  (`S/Itemvalue.h:16-39`, `S/Packets.cpp:2559-2772`).
+- **Item STR requirement.** The original server reads it one byte too early
+  (`S/Itemvalues.cpp:97-99`). EO Studio uses the field the client reads
+  (`K/Itemvalues.cpp:185-186`), and the file layout is the same.
+- **Fields only in Deep.** `sleep_cost` of inns and the reserved byte of talk don't exist in the
+  original files, and drop rates are out of 10,000 instead of 64,000. See [File formats](file-formats.md).
+- **Shown but not used by the original server:** item resistances and return damage; the accuracy,
+  evade, armor, return damage and stat bonuses of spells; `tp_heal` and `sp_heal`. See
+  [Combat](combat.md).
